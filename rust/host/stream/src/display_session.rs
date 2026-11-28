@@ -17,6 +17,7 @@ mod apply;
 mod baseline;
 mod lifecycle;
 mod mode_report;
+mod monitor_override;
 mod policy;
 mod remembered;
 mod restore;
@@ -34,6 +35,7 @@ pub use apply::{displays_settling, prepare_stream};
 use baseline::GoldenLease;
 pub use lifecycle::{Ready, StreamPreparation, retime};
 use mode_report::ModeReport;
+pub use monitor_override::MonitorOverride;
 #[cfg(test)]
 use policy::joined_report;
 pub(crate) use policy::{

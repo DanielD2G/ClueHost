@@ -288,3 +288,38 @@ fn a_layout_key_without_a_character_keeps_the_usual_name() {
     }
     use_layout(&[]);
 }
+
+/// Host live monitor switching (`Ctrl + Alt + Shift + F1`–`F12`) must pass through Nightjar
+/// Desktop untouched, including `F12` (unmodified `F12` remains local Screenshot).
+#[test]
+fn desktop_stream_passes_monitor_switch_f1_to_f12_chords_through() {
+    isolate_thread_hotkeys_for_test();
+    let ctrl_alt_shift = SDL_Keymod(SDL_KMOD_LCTRL.0 | SDL_KMOD_LALT.0 | SDL_KMOD_LSHIFT.0);
+    for scancode in [
+        SDL_SCANCODE_F1,
+        SDL_SCANCODE_F2,
+        SDL_SCANCODE_F3,
+        SDL_SCANCODE_F4,
+        SDL_SCANCODE_F5,
+        SDL_SCANCODE_F6,
+        SDL_SCANCODE_F7,
+        SDL_SCANCODE_F8,
+        SDL_SCANCODE_F9,
+        SDL_SCANCODE_F10,
+        SDL_SCANCODE_F11,
+        SDL_SCANCODE_F12,
+    ] {
+        assert_eq!(
+            key_action(Scope::Stream, scancode, ctrl_alt_shift),
+            None,
+            "Ctrl+Alt+Shift+scancode({}) must reach the host",
+            scancode.0
+        );
+    }
+    // Other modified F12 chords also reach the host; plain F12 (even with NumLock) still takes a screenshot.
+    for mods in [SDL_KMOD_LCTRL, SDL_KMOD_LALT, SDL_KMOD_LSHIFT, SDL_KMOD_LGUI] {
+        assert_eq!(key_action(Scope::Stream, SDL_SCANCODE_F12, mods), None);
+    }
+    assert_eq!(key_action(Scope::Stream, SDL_SCANCODE_F12, SDL_KMOD_NONE), Some(Action::Screenshot));
+    assert_eq!(key_action(Scope::Stream, SDL_SCANCODE_F12, SDL_KMOD_NUM), Some(Action::Screenshot));
+}

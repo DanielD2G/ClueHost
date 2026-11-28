@@ -3,6 +3,7 @@
 use super::Prepared;
 use super::apply::{applied_mode, retry_refused_layout};
 use super::mode_report::ModeReport;
+use super::monitor_override::MonitorOverride;
 use super::policy::{
     frame_policy, joined_report, profile_choice, resumed_profile, stream_mode, take_profile,
 };
@@ -25,7 +26,7 @@ use butterpollo_win_io::limiter;
 use std::{
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -83,6 +84,9 @@ impl Drop for StreamPreparation {
                 prepared.keep_chosen_layout();
                 prepared.keep_chosen_resolution();
                 prepared.keep_chosen_scale();
+                if self.display.clears_override_on_drop.load(Ordering::Acquire) {
+                    self.display.clear_monitor_override();
+                }
             }
         }
         if let Some(retained) = &self.display.retained {
@@ -109,6 +113,9 @@ pub struct Ready {
     /// One game window's stream (`Ready::window`): never kept for a
     /// reconnect, whose launch prepares and checks the window again.
     game_window: bool,
+    /// Whether detaching this display's last transport clears its shared monitor override
+    /// (`true` for owners, `false` for joined guests sharing the owner's override slot).
+    clears_override_on_drop: AtomicBool,
     /// The launch's policy, or the stream request's once `retime` raised it.
     pub(super) framegen: Mutex<Policy>,
     mode_report: ModeReport,
@@ -197,6 +204,7 @@ impl Ready {
             identity,
             joined,
             game_window: false,
+            clears_override_on_drop: AtomicBool::new(true),
             framegen: Mutex::new(framegen),
             mode_report,
             turned,
@@ -278,6 +286,7 @@ impl Ready {
             identity: None,
             joined: false,
             game_window: true,
+            clears_override_on_drop: AtomicBool::new(true),
             framegen: Mutex::new(framegen),
             mode_report,
             turned: Arc::new(Mutex::new(None)),
@@ -313,6 +322,9 @@ impl Ready {
                     self.mode_report.publish(applied_mode(&prepared.output));
                 }
                 prepared.put_scale_back()?;
+                if self.clears_override_on_drop.load(Ordering::Acquire) {
+                    self.target.set_monitor_override(None);
+                }
                 self.target.publish(prepared.capture_target());
                 self.active.fetch_add(1, Ordering::AcqRel);
                 prepared.machine.attach_stream();
@@ -423,8 +435,46 @@ impl Ready {
         self.target.current()
     }
 
+    pub fn capture_target_with_override(&self) -> ((String, u64), bool) {
+        self.target.current_with_override()
+    }
+
+    pub fn is_game_window(&self) -> bool {
+        self.game_window
+    }
+
     pub fn display_target(&self) -> (String, u64) {
-        self.target.display.lock().unwrap().clone()
+        self.target.display_target()
+    }
+
+    pub fn prepared_display_target(&self) -> (String, u64) {
+        self.target.prepared_display_target()
+    }
+
+    pub fn set_monitor_override(&self, display: Option<String>) -> bool {
+        self.target.set_monitor_override(display)
+    }
+
+    pub fn clear_monitor_override(&self) -> bool {
+        self.target.set_monitor_override(None)
+    }
+
+    pub fn clear_monitor_override_if(&self, expected: &str) -> bool {
+        self.target.clear_monitor_override_if(expected)
+    }
+
+    pub fn bind_monitor_override(&self, shared: Arc<MonitorOverride>, clears_on_drop: bool) {
+        self.clears_override_on_drop
+            .store(clears_on_drop, Ordering::Release);
+        self.target.bind_monitor_override(shared);
+    }
+
+    pub fn has_monitor_override(&self) -> bool {
+        self.target.has_monitor_override()
+    }
+
+    pub fn target_revision(&self) -> u64 {
+        self.target.revision()
     }
 
     pub fn show_app_window(&self, window: Option<String>) -> bool {
@@ -472,6 +522,8 @@ impl Ready {
 pub(super) struct CaptureTarget {
     display: Arc<Mutex<(String, u64)>>,
     window: Arc<Mutex<Option<String>>>,
+    monitor_override: Arc<Mutex<Arc<MonitorOverride>>>,
+    revision: Arc<AtomicU64>,
 }
 
 impl CaptureTarget {
@@ -479,22 +531,71 @@ impl CaptureTarget {
         Self {
             display: Arc::new(Mutex::new(target)),
             window: Arc::new(Mutex::new(None)),
+            monitor_override: Arc::new(Mutex::new(Arc::new(MonitorOverride::default()))),
+            revision: Arc::new(AtomicU64::new(1)),
+        }
+    }
+    fn override_state(&self) -> Arc<MonitorOverride> {
+        self.monitor_override.lock().unwrap().clone()
+    }
+    pub(super) fn bind_monitor_override(&self, shared: Arc<MonitorOverride>) {
+        let mut slot = self.monitor_override.lock().unwrap();
+        if !Arc::ptr_eq(&slot, &shared) {
+            *slot = shared;
+            self.revision.fetch_add(1, Ordering::AcqRel);
         }
     }
     pub(super) fn current(&self) -> (String, u64) {
-        match &*self.window.lock().unwrap() {
+        self.current_with_override().0
+    }
+    pub(super) fn current_with_override(&self) -> ((String, u64), bool) {
+        if let Some(overridden) = self.override_state().current() {
+            return (overridden, true);
+        }
+        let target = match &*self.window.lock().unwrap() {
             Some(window) => (window.clone(), 0),
             None => self.display.lock().unwrap().clone(),
+        };
+        (target, false)
+    }
+    pub(super) fn display_target(&self) -> (String, u64) {
+        if let Some(overridden) = self.override_state().current() {
+            return overridden;
         }
+        self.display.lock().unwrap().clone()
+    }
+    pub(super) fn prepared_display_target(&self) -> (String, u64) {
+        self.display.lock().unwrap().clone()
     }
     pub(super) fn publish(&self, target: (String, u64)) {
-        *self.display.lock().unwrap() = target;
+        let mut display = self.display.lock().unwrap();
+        if *display != target {
+            *display = target;
+            self.revision.fetch_add(1, Ordering::AcqRel);
+        }
     }
     pub(super) fn show_window(&self, window: Option<String>) -> bool {
         let mut shown = self.window.lock().unwrap();
         let changed = *shown != window;
-        *shown = window;
+        if changed {
+            *shown = window;
+            self.revision.fetch_add(1, Ordering::AcqRel);
+        }
         changed
+    }
+    pub(super) fn set_monitor_override(&self, display: Option<String>) -> bool {
+        self.override_state().set(display)
+    }
+    pub(super) fn clear_monitor_override_if(&self, expected: &str) -> bool {
+        self.override_state().clear_if(expected)
+    }
+    pub(super) fn has_monitor_override(&self) -> bool {
+        self.override_state().is_set()
+    }
+    pub(super) fn revision(&self) -> u64 {
+        self.revision
+            .load(Ordering::Acquire)
+            .wrapping_add(self.override_state().revision())
     }
 }
 
