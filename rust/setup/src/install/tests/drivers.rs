@@ -593,6 +593,7 @@ fn vdisplay_and_vgamepad_driver_contracts_stay_enforced() {
 
     let entry = include_str!("../../../../drivers/rubylight-vgamepad/driver/src/entry.rs");
     assert!(entry.contains("WdfIoQueueDispatchParallel"));
+    assert!(entry.contains("NumberOfPresentedRequests"));
     assert!(!entry.contains("WdfIoQueueDispatchSequential"));
     let device = include_str!("../../../../drivers/rubylight-vgamepad/driver/src/device.rs");
     assert!(device.contains("control_lock: Mutex<()>"));

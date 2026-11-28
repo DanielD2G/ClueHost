@@ -170,7 +170,8 @@ pub(super) fn run<P: Pads>(
         if let Some(policy) = pending_policy
             && let Some(pads_now) = &mut pads
         {
-            pads_now.warnings(shared.warnings.lock().unwrap().clone());
+            let current_warnings = shared.warnings.lock().unwrap().clone();
+            pads_now.warnings(current_warnings);
             if let Err(error) = pads_now.set_policy(policy)
                 && !pads_now.lost()
             {
@@ -277,7 +278,8 @@ pub(super) fn run<P: Pads>(
                 }
             }
             let Some(pads_now) = &mut pads else { continue };
-            pads_now.warnings(shared.warnings.lock().unwrap().clone());
+            let current_warnings = shared.warnings.lock().unwrap().clone();
+            pads_now.warnings(current_warnings);
             match &event {
                 Event::Arrival { id, .. } if *id < 16 => {
                     shared

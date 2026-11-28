@@ -327,8 +327,23 @@ impl GamepadThread {
         policy: butterpollo_input_policy::input_policy::Policy,
         warnings: Arc<butterpollo_session::session::Warnings>,
     ) -> std::io::Result<Self> {
-        let unmapped_grips = policy.unmapped_back_grips();
         let pad_warnings = warnings.clone();
+        Self::spawn_with_open_policy(
+            profile,
+            policy,
+            move |policy| Gamepads::open_options(profile, policy, pad_warnings.clone()),
+            warnings,
+        )
+    }
+    fn spawn_with_open_policy<P: Pads + 'static>(
+        profile: u16,
+        policy: butterpollo_input_policy::input_policy::Policy,
+        mut open: impl FnMut(butterpollo_input_policy::input_policy::Policy) -> Result<P>
+        + Send
+        + 'static,
+        warnings: Arc<butterpollo_session::session::Warnings>,
+    ) -> std::io::Result<Self> {
+        let unmapped_grips = policy.unmapped_back_grips();
         let polling = Polling {
             every: POLL,
             fast: policy.feedback_fast_poll,
@@ -339,11 +354,9 @@ impl GamepadThread {
         let worker_policy = Arc::clone(&open_policy);
         let mut thread = Self::spawn_polled(
             move || {
-                Gamepads::open_options(
-                    profile,
-                    worker_policy.lock().unwrap().clone(),
-                    pad_warnings.clone(),
-                )
+                // Drop the mutex guard before opening the driver so `set_policy` never stalls behind driver I/O.
+                let policy = worker_policy.lock().unwrap().clone();
+                open(policy)
             },
             warnings,
             polling,

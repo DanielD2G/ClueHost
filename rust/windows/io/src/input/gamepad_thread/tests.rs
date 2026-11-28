@@ -533,3 +533,46 @@ fn a_drivers_feedback_event_is_forwarded_without_waiting_for_the_poll() {
         };
     }
 }
+
+#[test]
+fn set_policy_does_not_block_while_driver_open_stalls() {
+    use butterpollo_input_policy::input_policy::Policy;
+    let gate = Arc::new(Gate::default());
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let policy = || Policy::resolve(&Default::default()).unwrap();
+    let pads = GamepadThread::spawn_with_open_policy(
+        0,
+        policy(),
+        {
+            let (gate, log) = (gate.clone(), log.clone());
+            move |_policy| {
+                gate.pass();
+                Ok(Fake {
+                    gate: gate.clone(),
+                    log: log.clone(),
+                    plugged: false,
+                    feedback: Vec::new(),
+                })
+            }
+        },
+        Default::default(),
+    )
+    .unwrap();
+    // Trigger the worker to enter `open` and stall on the closed gate.
+    pads.send(state(0, 1, 1, 0));
+    gate.wait_entered(1);
+    let (done_tx, done_rx) = mpsc::channel();
+    let pads = Arc::new(pads);
+    let updater = Arc::clone(&pads);
+    let join = std::thread::spawn(move || {
+        updater.set_policy(policy());
+        let _ = done_tx.send(());
+    });
+    assert!(
+        done_rx.recv_timeout(Duration::from_secs(2)).is_ok(),
+        "set_policy stalled while driver open was blocked"
+    );
+    join.join().unwrap();
+    gate.open();
+    pads.stop_within(Duration::from_secs(5)).unwrap();
+}

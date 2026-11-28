@@ -181,6 +181,8 @@ unsafe extern "C" fn evt_driver_device_add(
         EvtIoDeviceControl: Some(evt_io_device_control),
         ..Default::default()
     };
+    // Writing a union field is safe, and `-1` (`ULONG::MAX`) matches `WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE`.
+    queue_cfg.Settings.Parallel.NumberOfPresentedRequests = ULONG::MAX;
     let mut queue: WDFQUEUE = core::ptr::null_mut();
     // SAFETY: `device` and `queue_cfg` are live initialized locals; `queue` receives the handle.
     let queue_st = unsafe {

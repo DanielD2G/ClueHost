@@ -141,8 +141,6 @@ impl Pool {
                 if entry.profile == profile && entry.policy.same_pad_hardware(&policy) {
                     entry.policy = policy.clone();
                     entry.idle = Instant::now();
-                    entry.pads.set_warnings(launch.warnings.clone());
-                    entry.pads.set_policy(policy.clone());
                     Some(entry.pads.clone())
                 } else {
                     None
@@ -152,6 +150,8 @@ impl Pool {
             }
         };
         if let Some(pads) = reused {
+            pads.set_warnings(launch.warnings.clone());
+            pads.set_policy(policy);
             self.stop_removed(removed);
             return Ok(pads);
         }
@@ -207,13 +207,28 @@ impl Pool {
     /// pad it has (a guest made view-only mid-stream), and plugs them in again with its next
     /// controller input. False when there is no such session.
     pub fn unplug(&self, key: &str) -> bool {
-        let removed = {
+        enum Action {
+            Missing,
+            Clear(Arc<GamepadThread>),
+            Remove(Arc<GamepadThread>),
+        }
+        let action = {
             let mut entries = self.0.lock().unwrap();
             let Some(entry) = entries.get(key) else {
                 return false;
             };
             if Arc::strong_count(&entry.pads) > 1 {
-                entry.pads.send(Input::Controller {
+                Action::Clear(entry.pads.clone())
+            } else {
+                entries
+                    .remove(key)
+                    .map_or(Action::Missing, |entry| Action::Remove(entry.pads))
+            }
+        };
+        match action {
+            Action::Missing => false,
+            Action::Clear(pads) => {
+                pads.send(Input::Controller {
                     id: 0,
                     active: 0,
                     buttons: 0,
@@ -221,15 +236,13 @@ impl Pool {
                     right_trigger: 0,
                     sticks: [0; 4],
                 });
-                None
-            } else {
-                entries.remove(key).map(|entry| entry.pads)
+                true
             }
-        };
-        if let Some(pads) = removed {
-            self.stop_removed(vec![pads]);
+            Action::Remove(pads) => {
+                self.stop_removed(vec![pads]);
+                true
+            }
         }
-        true
     }
     /// Whether a stream still holds any controller session; parked ones
     /// waiting for a reconnect do not count.
