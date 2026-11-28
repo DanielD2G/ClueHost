@@ -35,6 +35,9 @@ pub mod ring;
 // Exercise the driver's actual GPU-independent retry policy in ordinary workspace CI,
 // without linking the WDK driver. This adds no host-driver wire format or public API.
 #[cfg(test)]
+#[path = "../../rubylight-vdisplay/driver/src/cursor_arm.rs"]
+mod cursor_arm;
+#[cfg(test)]
 #[path = "../../rubylight-vdisplay/driver/src/frame_retry.rs"]
 mod frame_retry;
 #[cfg(test)]

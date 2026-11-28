@@ -256,7 +256,6 @@ pub(crate) struct Carried {
     shape: Option<CarriedShape>,
     position: [i32; 2],
     visible: bool,
-    sdr_white_nits: Option<f32>,
 }
 /// The last shape's pixels, without the GPU copy.
 #[derive(Clone)]
@@ -317,10 +316,11 @@ impl State {
             }),
             position: self.position,
             visible: self.visible,
-            sdr_white_nits: self.sdr_white_nits,
         }
     }
-    /// Start from `carried` until the capture reports otherwise.
+    /// Start from `carried` until the capture reports otherwise. Monitor-specific HDR cursor
+    /// white level is intentionally not carried so switching between `idd-push` and `ddx`
+    /// never leaks another display's white level.
     pub fn resume(&mut self, gpu: &Device, carried: Carried) -> Result<()> {
         if self.cursor.is_some() {
             return Ok(());
@@ -328,12 +328,12 @@ impl State {
         if let Some(shape) = carried.shape {
             self.cursor = Some(Cursor {
                 hotspot: shape.hotspot,
-                sdr_white_nits: carried.sdr_white_nits,
+                sdr_white_nits: None,
                 ..Cursor::upload(gpu, shape.width, shape.height, shape.logic, shape.pixels)?
             });
             self.position = carried.position;
             self.visible = carried.visible;
-            self.sdr_white_nits = carried.sdr_white_nits;
+            self.sdr_white_nits = None;
         }
         Ok(())
     }
@@ -362,12 +362,22 @@ impl State {
     pub fn set_hidden(&mut self) {
         self.visible = false;
     }
+    /// Clear any virtual-display HDR cursor white level override (used by DXGI updates).
+    pub(crate) fn clear_sdr_white(&mut self) {
+        self.sdr_white_nits = None;
+        if let Some(cursor) = &mut self.cursor {
+            cursor.sdr_white_nits = None;
+        }
+    }
     pub fn update(
         &mut self,
         gpu: &Device,
         duplicate: &IDXGIOutputDuplication,
         info: &DXGI_OUTDUPL_FRAME_INFO,
     ) -> Result<()> {
+        // Desktop Duplication uses the display's own SDR white level; clear any virtual
+        // display override that may have been set earlier.
+        self.clear_sdr_white();
         if info.PointerShapeBufferSize > 0 {
             if info.PointerShapeBufferSize > 8 * 1024 * 1024 {
                 bail!("desktop pointer buffer is too large");
@@ -568,5 +578,19 @@ mod tests {
             ]
         );
         Ok(())
+    }
+    #[test]
+    fn clear_sdr_white_resets_virtual_display_override_and_carry_omits_it() {
+        let mut state = State {
+            position: [12, 34],
+            visible: true,
+            sdr_white_nits: Some(240.0),
+            ..Default::default()
+        };
+        let carried = state.carry();
+        assert_eq!(carried.position, [12, 34]);
+        assert!(carried.visible);
+        state.clear_sdr_white();
+        assert_eq!(state.sdr_white_nits, None);
     }
 }

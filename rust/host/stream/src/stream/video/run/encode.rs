@@ -92,21 +92,13 @@ pub(super) fn encode_frame(
 ) -> Result<EncodeStep> {
     let SessionThread { m, s, .. } = *thread;
     // RTX HDR uses its own SDR white and scale; otherwise follow Windows' SDR brightness for HDR
-    // and an HDR desktop (FP16, or PQ that an SDR stream tone-maps). On an HDR desktop with a
-    // separated virtual-display hardware cursor, prefer `QueryHardwareCursor3`'s `SdrWhiteLevel`
-    // when provided so cursor compositing matches DWM's white level.
+    // and an HDR desktop (FP16, or PQ that an SDR stream tone-maps). Keep whole-frame
+    // `sdrWhiteScale` steady on `image.gpu.sdr_white_nits()` rather than overriding it from a
+    // transient pointer snapshot, since `sdrWhiteScale` also scales SDR-of-FP16 desktops and
+    // the Couch Menu overlay and would flash when the cursor hides or shows.
     let wanted_luminance = enhancer.luminance().or_else(|| {
-        (stream.hdr || image.pixel != butterpollo_win_graphics::capture::Pixel::Bgra8).then(|| {
-            let white = if image.pixel != butterpollo_win_graphics::capture::Pixel::Bgra8 {
-                image
-                    .pointer()
-                    .and_then(|p| p.sdr_white_nits)
-                    .unwrap_or_else(|| image.gpu.sdr_white_nits())
-            } else {
-                image.gpu.sdr_white_nits()
-            };
-            (white, 1.0)
-        })
+        (stream.hdr || image.pixel != butterpollo_win_graphics::capture::Pixel::Bgra8)
+            .then(|| (image.gpu.sdr_white_nits(), 1.0))
     });
     if let Some((white, scale)) = wanted_luminance
         && (rebuilt || *applied_luminance != Some((white, scale)))

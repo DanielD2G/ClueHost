@@ -295,6 +295,10 @@ impl Host {
     /// Probe whether the installed Rubylight virtual display driver advertises
     /// `CAP_HARDWARE_CURSOR` and publish the result for protocol offers.
     pub fn refresh_vdisplay_hardware_cursor(&self) {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.reconnect_fixture.is_some() {
+            return;
+        }
         let supported =
             butterpollo_win_display::display::rubylight_vdd::hardware_cursor_supported();
         self.vdisplay_hardware_cursor

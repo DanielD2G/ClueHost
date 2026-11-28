@@ -210,6 +210,9 @@ impl Prepared {
             physical_only,
         )?;
         let virtual_mode = selection.virtual_mode;
+        if virtual_mode {
+            h.refresh_vdisplay_hardware_cursor();
+        }
         let output = selection.output.as_str();
         let (framegen, device_mode) =
             frame_policy(app.as_ref(), launch, stream, config, virtual_mode)?;

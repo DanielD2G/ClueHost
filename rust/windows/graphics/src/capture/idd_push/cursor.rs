@@ -53,6 +53,16 @@ pub(super) fn wants_hardware_cursor(
     (caps & CAP_HARDWARE_CURSOR != 0) && (config.client_cursor() || config.frame_warp())
 }
 
+/// Whether `idd-push` may cache a desktop snapshot for cursor-only static-desktop updates.
+/// Non-separated frames already have DWM's software cursor baked into the texture and must
+/// never be cached (or re-published after hardware cursor activates).
+pub(super) const fn should_cache_last_desktop(
+    cursor_attached: bool,
+    separated_cursor: bool,
+) -> bool {
+    cursor_attached && separated_cursor
+}
+
 /// Shared memory mapping for the cursor header and two ping-pong shape buffers.
 pub(super) struct CursorSection {
     pub(super) handle: OwnedHandle,
@@ -125,6 +135,27 @@ impl CursorSection {
             return None;
         }
         Some(meta)
+    }
+
+    /// Copy the newest committed shape (`header.shape_seq()`) into `dst`, retrying across
+    /// concurrent rapid updates by re-reading `header.shape_seq()` on each attempt.
+    pub(super) fn read_latest_shape_into(
+        &self,
+        already_seen: u64,
+        dst: &mut Vec<u8>,
+    ) -> Option<(u64, ShapeMeta)> {
+        let header = self.header();
+        for _ in 0..4 {
+            let seq = header.shape_seq();
+            if seq == 0 || seq == already_seen {
+                return None;
+            }
+            if let Some(meta) = self.read_shape_into(seq, dst) {
+                return Some((seq, meta));
+            }
+            std::hint::spin_loop();
+        }
+        None
     }
 }
 
@@ -285,18 +316,10 @@ impl CursorChannel {
         let mut shape_changed = false;
         let white_nits = sdr_white_nits(pos.sdr_white_level);
         if pos.shape_seq != 0 && pos.shape_seq != self.last_shape_seq {
-            let mut loaded = None;
-            for _ in 0..4 {
-                if let Some(meta) = self
-                    .section
-                    .read_shape_into(pos.shape_seq, &mut self.scratch)
-                {
-                    loaded = Some(meta);
-                    break;
-                }
-                std::hint::spin_loop();
-            }
-            if let Some(meta) = loaded {
+            if let Some((loaded_seq, meta)) = self
+                .section
+                .read_latest_shape_into(self.last_shape_seq, &mut self.scratch)
+            {
                 self.state.update_raw(
                     gpu,
                     pos.visible,
@@ -311,7 +334,7 @@ impl CursorChannel {
                     )),
                     white_nits,
                 )?;
-                self.last_shape_seq = pos.shape_seq;
+                self.last_shape_seq = loaded_seq;
                 shape_changed = true;
             } else {
                 // Could not read a consistent shape on this pass; update position/visibility
@@ -440,5 +463,63 @@ mod tests {
         assert_ne!(a, 0);
         assert_ne!(b, 0);
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn last_desktop_is_only_cached_when_cursor_is_attached_and_separated() {
+        assert!(!should_cache_last_desktop(false, false));
+        assert!(!should_cache_last_desktop(false, true));
+        assert!(!should_cache_last_desktop(true, false));
+        assert!(should_cache_last_desktop(true, true));
+    }
+
+    #[test]
+    fn read_latest_shape_recovers_after_rapid_slot_overwrite() -> Result<()> {
+        let section = CursorSection::new()?;
+        let header = section.header();
+        header.init_host(19);
+
+        let write_shape = |pixel: u8, shape_id: u32| -> (u64, ShapeMeta, [u8; 4]) {
+            let seq = header.next_shape_seq();
+            let slot = header.begin_shape_write(seq);
+            let pixels = [pixel, pixel.wrapping_add(1), pixel.wrapping_add(2), 255];
+            // SAFETY: test owns the single `CursorSection` mapping; offset + len fits `SECTION_BYTES`.
+            unsafe {
+                let dst = section
+                    .base
+                    .cast::<u8>()
+                    .add(cursor::slot_pixel_offset(slot));
+                std::ptr::copy_nonoverlapping(pixels.as_ptr(), dst, pixels.len());
+            }
+            let meta = ShapeMeta {
+                seq,
+                shape_id,
+                shape_type: ShapeType::Alpha,
+                width: 1,
+                height: 1,
+                pitch: 4,
+                data_bytes: 4,
+                hotspot_x: 0,
+                hotspot_y: 0,
+            };
+            header.commit_shape_write(slot, meta);
+            (seq, meta, pixels)
+        };
+
+        // Write three shapes back-to-back so seq 1's ping-pong slot is overwritten by seq 3.
+        let (seq1, _, _) = write_shape(10, 1);
+        let (_seq2, _, _) = write_shape(20, 2);
+        let (seq3, meta3, pixels3) = write_shape(30, 3);
+
+        let mut buf = Vec::new();
+        assert!(section.read_shape_into(seq1, &mut buf).is_none());
+        let (got_seq, got_meta) = section
+            .read_latest_shape_into(0, &mut buf)
+            .expect("latest committed shape is readable after older slot overwrite");
+        assert_eq!(got_seq, seq3);
+        assert_eq!(got_meta, meta3);
+        assert_eq!(buf, pixels3);
+        assert!(section.read_latest_shape_into(seq3, &mut buf).is_none());
+        Ok(())
     }
 }

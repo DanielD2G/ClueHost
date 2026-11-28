@@ -8,13 +8,13 @@
 //! stall the swap-chain frame push hot path (`rlvd-swapchain`).
 //!
 //! **No-invisible-cursor invariant:** `cursor::State::Active` is published only after
-//! `IddCxMonitorSetupHardwareCursor` succeeds AND an initial query succeeds. Mode commits,
-//! swap-chain unassignment, setup failure, query failure, or teardown immediately publish
-//! `State::Inactive` or `State::Failed` and restore software cursor composition when still
-//! attached to a live monitor, so the host never leaves the cursor out of video unless the
-//! OS is actually separating it.
+//! `IddCxMonitorSetupHardwareCursor` succeeds, an initial query succeeds with a valid shape
+//! when visible, AND the atomic [`ArmControl`] epoch is unchanged and still wants armed.
+//! Mode commits, swap-chain unassignment, setup failure, query/shape failure, or teardown
+//! immediately publish `State::Inactive` or `State::Failed` and restore software cursor
+//! composition when still attached to a live monitor.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
 use rubylight_vdisplay_proto::control::SetHardwareCursorRequest;
@@ -24,6 +24,9 @@ use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
 use windows::Win32::System::Memory::{FILE_MAP_READ, FILE_MAP_WRITE, MapViewOfFile};
 use windows::Win32::System::Threading::{INFINITE, SetEvent, WaitForMultipleObjects};
 
+use crate::cursor_arm::{
+    ArmControl, ArmSnapshot, CommitDecision, is_path_inactive_status, is_v3_unsupported,
+};
 use crate::monitor::Monitor;
 use crate::worker::{OwnedHandle, OwnedView};
 
@@ -119,7 +122,7 @@ impl CursorHandles {
 pub struct HardwareCursor {
     generation: u32,
     handles: Arc<CursorHandles>,
-    rearm_pending: Arc<AtomicBool>,
+    arm_ctrl: Arc<ArmControl>,
     rearm_event: Arc<OwnedHandle>,
     stop_event: Arc<OwnedHandle>,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -127,8 +130,8 @@ pub struct HardwareCursor {
 
 impl HardwareCursor {
     /// Spawn the monitor's dedicated `rlvd-cursor` worker. Returns `Err(handles)` if internal
-    /// events or the thread could not be created (the caller restores software cursor / fails
-    /// the IOCTL without leaking handles).
+    /// events or the thread could not be created (the caller fails the IOCTL without leaking
+    /// handles).
     pub fn start(
         monitor: Weak<Monitor>,
         iddcx_event: Arc<OwnedHandle>,
@@ -142,10 +145,10 @@ impl HardwareCursor {
         };
         let generation = handles.generation;
         let handles = Arc::new(handles);
-        let rearm_pending = Arc::new(AtomicBool::new(true));
+        let arm_ctrl = Arc::new(ArmControl::new_armed());
 
         let worker_handles = Arc::clone(&handles);
-        let worker_rearm = Arc::clone(&rearm_pending);
+        let worker_arm_ctrl = Arc::clone(&arm_ctrl);
         let worker_rearm_ev = Arc::clone(&rearm_event);
         let worker_stop_ev = Arc::clone(&stop_event);
         let thread = std::thread::Builder::new()
@@ -155,7 +158,7 @@ impl HardwareCursor {
                     monitor,
                     iddcx_event,
                     worker_handles,
-                    worker_rearm,
+                    worker_arm_ctrl,
                     worker_rearm_ev,
                     worker_stop_ev,
                 );
@@ -164,7 +167,7 @@ impl HardwareCursor {
             Ok(thread) => Ok(Self {
                 generation,
                 handles,
-                rearm_pending,
+                arm_ctrl,
                 rearm_event,
                 stop_event,
                 thread: Some(thread),
@@ -183,17 +186,22 @@ impl HardwareCursor {
         self.generation
     }
 
-    /// Immediately publish `State::Inactive` (e.g., on mode commit or swap-chain unassign) so
-    /// the host keeps the OS cursor visible in video until re-arm succeeds.
+    /// Immediately cancel arming, publish `State::Inactive`, and wake `rlvd-cursor` so any
+    /// in-flight arm attempt cannot overwrite `Inactive` and stray `iddcx_event` signals stop
+    /// querying an inactive path.
     pub fn mark_inactive(&self) {
+        self.arm_ctrl.mark_inactive();
         self.handles.header().set_state(cursor::State::Inactive);
+        // SAFETY: `rearm_event` is an owned event alive for the lifetime of `self`.
+        let _ = unsafe { SetEvent(self.rearm_event.as_raw()) };
         self.handles.signal();
     }
 
-    /// Mark inactive and wake the cursor worker to re-run `IddCxMonitorSetupHardwareCursor`.
+    /// Bump epoch, publish `State::Inactive`, and wake `rlvd-cursor` to re-run
+    /// `IddCxMonitorSetupHardwareCursor`.
     pub fn request_rearm(&self) {
+        self.arm_ctrl.request_rearm();
         self.handles.header().set_state(cursor::State::Inactive);
-        self.rearm_pending.store(true, Ordering::Release);
         // SAFETY: `rearm_event` is an owned event alive for the lifetime of `self`.
         let _ = unsafe { SetEvent(self.rearm_event.as_raw()) };
         self.handles.signal();
@@ -202,13 +210,13 @@ impl HardwareCursor {
     /// Stop the worker thread and recover the adopted handles unclosed (used when a monitor
     /// tore down between worker spawn and installation so the IOCTL can fail cleanly).
     pub fn into_handles(mut self) -> CursorHandles {
+        self.arm_ctrl.mark_inactive();
         // SAFETY: `stop_event` is an owned manual-reset event alive for the lifetime of `self`.
         let _ = unsafe { SetEvent(self.stop_event.as_raw()) };
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
         self.handles.header().set_state(cursor::State::Inactive);
-        // Move `handles` out while skipping `Drop` (thread is already joined above).
         let handles = Arc::clone(&self.handles);
         drop(self);
         Arc::try_unwrap(handles)
@@ -219,6 +227,7 @@ impl HardwareCursor {
 
 impl Drop for HardwareCursor {
     fn drop(&mut self) {
+        self.arm_ctrl.mark_inactive();
         // SAFETY: `stop_event` is an owned manual-reset event alive for the lifetime of `self`.
         let _ = unsafe { SetEvent(self.stop_event.as_raw()) };
         if let Some(thread) = self.thread.take() {
@@ -230,7 +239,8 @@ impl Drop for HardwareCursor {
 }
 
 /// Tell IddCx to revert `monitor` to software cursor composition (no alpha, no XOR support)
-/// so DWM draws the OS cursor directly into the swap chain again.
+/// so DWM draws the OS cursor directly into the swap chain again. Never call with any monitor
+/// mutex held or during `EvtDeviceD0Exit`.
 pub fn disarm_ddi(monitor: &Monitor, iddcx_event: &OwnedHandle) {
     monitor
         .stats
@@ -268,7 +278,7 @@ pub fn disarm_ddi(monitor: &Monitor, iddcx_event: &OwnedHandle) {
 }
 
 struct WorkerState {
-    armed: bool,
+    armed_at: Option<ArmSnapshot>,
     use_v3: bool,
     last_shape_id: u32,
     last_x: i32,
@@ -281,7 +291,7 @@ impl WorkerState {
         // SAFETY: called after IddCx loaded the driver.
         let use_v3 = unsafe { wdk_iddcx::query_hardware_cursor3_available() };
         Self {
-            armed: false,
+            armed_at: None,
             use_v3,
             last_shape_id: u32::MAX,
             last_x: 0,
@@ -332,7 +342,7 @@ fn query_ddi(
                 sdr_white_level: out.SdrWhiteLevel,
             });
         }
-        if st == crate::STATUS_NOT_SUPPORTED || st == crate::STATUS_NOT_IMPLEMENTED {
+        if is_v3_unsupported(st) {
             dbglog!("[rlvd] IddCxMonitorQueryHardwareCursor3 returned {st:#x}; falling back to *2");
             *use_v3 = false;
         } else {
@@ -400,35 +410,47 @@ fn query_and_publish(
 
     if res.is_visible && res.shape_updated {
         let info = res.shape_info;
-        if let Some(shape_type) = shape_type_from_iddcx(info.CursorType) {
-            let data_bytes = info.Pitch.saturating_mul(info.Height);
-            let meta = ShapeMeta {
-                seq: header.next_shape_seq(),
-                shape_id: info.ShapeId,
-                shape_type,
-                width: info.Width,
-                height: info.Height,
-                pitch: info.Pitch,
-                data_bytes,
-                hotspot_x: info.XHot as i32,
-                hotspot_y: info.YHot as i32,
-            };
-            if meta.valid(cursor::SLOT_BYTES) && (data_bytes as usize) <= scratch.len() {
-                let slot = header.begin_shape_write(meta.seq);
-                handles.write_slot_pixels(slot, &scratch[..data_bytes as usize]);
-                header.commit_shape_write(slot, meta);
-                state.last_shape_id = info.ShapeId;
-            } else {
-                dbglog!(
-                    "[rlvd] hardware cursor shape rejected: type={} {}x{} pitch={} bytes={}",
-                    info.CursorType,
-                    info.Width,
-                    info.Height,
-                    info.Pitch,
-                    data_bytes
-                );
-            }
+        let Some(shape_type) = shape_type_from_iddcx(info.CursorType) else {
+            dbglog!(
+                "[rlvd] hardware cursor shape unsupported type={} ({}x{}); reverting to software cursor",
+                info.CursorType,
+                info.Width,
+                info.Height
+            );
+            return Err(crate::STATUS_NOT_SUPPORTED);
+        };
+        let data_bytes = info.Pitch.saturating_mul(info.Height);
+        let meta = ShapeMeta {
+            seq: header.next_shape_seq(),
+            shape_id: info.ShapeId,
+            shape_type,
+            width: info.Width,
+            height: info.Height,
+            pitch: info.Pitch,
+            data_bytes,
+            hotspot_x: info.XHot as i32,
+            hotspot_y: info.YHot as i32,
+        };
+        if !meta.valid(cursor::SLOT_BYTES) || (data_bytes as usize) > scratch.len() {
+            dbglog!(
+                "[rlvd] hardware cursor shape rejected: type={} {}x{} pitch={} bytes={}; reverting to software cursor",
+                info.CursorType,
+                info.Width,
+                info.Height,
+                info.Pitch,
+                data_bytes
+            );
+            return Err(crate::STATUS_INVALID_PARAMETER);
         }
+        let slot = header.begin_shape_write(meta.seq);
+        handles.write_slot_pixels(slot, &scratch[..data_bytes as usize]);
+        header.commit_shape_write(slot, meta);
+        state.last_shape_id = info.ShapeId;
+    } else if res.is_visible && header.shape_seq() == 0 {
+        dbglog!(
+            "[rlvd] hardware cursor reported visible with no shape payload; reverting to software cursor"
+        );
+        return Err(crate::STATUS_INVALID_PARAMETER);
     }
 
     if res.position_valid {
@@ -448,99 +470,135 @@ fn query_and_publish(
     Ok(())
 }
 
-fn try_arm(
+fn sync_arm(
     monitor: &Monitor,
     iddcx_event: &OwnedHandle,
     handles: &CursorHandles,
+    arm_ctrl: &ArmControl,
     state: &mut WorkerState,
     scratch: &mut [u8],
 ) {
-    state.armed = false;
-    monitor
-        .stats
-        .hardware_cursor_active
-        .store(false, Ordering::Release);
     let header = handles.header();
-    // SAFETY: called after IddCx loaded the driver.
-    let setup_ok = unsafe { wdk_iddcx::setup_hardware_cursor_available() };
-    // SAFETY: called after IddCx loaded the driver.
-    let query_ok = state.use_v3 || unsafe { wdk_iddcx::query_hardware_cursor2_available() };
-    if !setup_ok || !query_ok {
-        dbglog!(
-            "[rlvd] hardware cursor DDI unavailable (setup={setup_ok} query={query_ok}); leaving software cursor"
-        );
-        header.set_state(cursor::State::Failed(crate::STATUS_NOT_SUPPORTED as u32));
-        handles.signal();
-        return;
-    }
+    loop {
+        state.armed_at = None;
+        monitor
+            .stats
+            .hardware_cursor_active
+            .store(false, Ordering::Release);
+        header.set_state(cursor::State::Inactive);
 
-    let setup_status = {
-        let Some(_ddi) = monitor.ddi() else {
-            header.set_state(cursor::State::Inactive);
+        let snap = arm_ctrl.snapshot();
+        if !snap.want_armed() || monitor.is_gone() {
             handles.signal();
             return;
-        };
-        let Some(object) = monitor.object() else {
-            header.set_state(cursor::State::Inactive);
+        }
+
+        // SAFETY: called after IddCx loaded the driver.
+        let setup_ok = unsafe { wdk_iddcx::setup_hardware_cursor_available() };
+        // SAFETY: called after IddCx loaded the driver.
+        let query_ok = state.use_v3 || unsafe { wdk_iddcx::query_hardware_cursor2_available() };
+        if !setup_ok || !query_ok {
+            dbglog!(
+                "[rlvd] hardware cursor DDI unavailable (setup={setup_ok} query={query_ok}); leaving software cursor"
+            );
+            header.set_state(cursor::State::Failed(crate::STATUS_NOT_SUPPORTED as u32));
             handles.signal();
             return;
-        };
-        let in_args = iddcx::IDARG_IN_SETUP_HWCURSOR {
-            CursorInfo: iddcx::IDDCX_CURSOR_CAPS {
-                Size: core::mem::size_of::<iddcx::IDDCX_CURSOR_CAPS>() as u32,
-                ColorXorCursorSupport:
-                    iddcx::IDDCX_XOR_CURSOR_SUPPORT::IDDCX_XOR_CURSOR_SUPPORT_FULL,
-                AlphaCursorSupport: 1,
-                MaxX: handles.max_width,
-                MaxY: handles.max_height,
-            },
-            hNewCursorDataAvailable: iddcx_event.as_raw().0,
-        };
-        // SAFETY: `object` arrived, `_ddi` prevents departure until return, and `iddcx_event`
-        // outlives the monitor.
-        unsafe { wdk_iddcx::IddCxMonitorSetupHardwareCursor(object, &in_args) }
-    };
-
-    if !wdk_iddcx::nt_success(setup_status) {
-        dbglog!(
-            "[rlvd] IddCxMonitorSetupHardwareCursor(target={}) failed: {setup_status:#x}",
-            monitor.target_id()
-        );
-        if monitor.has_swap_chain() {
-            header.set_state(cursor::State::Failed(setup_status as u32));
-        } else {
-            header.set_state(cursor::State::Inactive);
         }
-        handles.signal();
-        return;
-    }
 
-    // Force an immediate read of the current cursor state before publishing Active.
-    state.last_shape_id = u32::MAX;
-    match query_and_publish(monitor, handles, state, scratch) {
-        Ok(()) => {
-            state.armed = true;
-            monitor
-                .stats
-                .hardware_cursor_active
-                .store(true, Ordering::Release);
-            header.set_state(cursor::State::Active);
-            handles.signal();
+        let setup_status = {
+            let Some(_ddi) = monitor.ddi() else {
+                header.set_state(cursor::State::Inactive);
+                handles.signal();
+                return;
+            };
+            let Some(object) = monitor.object() else {
+                header.set_state(cursor::State::Inactive);
+                handles.signal();
+                return;
+            };
+            let in_args = iddcx::IDARG_IN_SETUP_HWCURSOR {
+                CursorInfo: iddcx::IDDCX_CURSOR_CAPS {
+                    Size: core::mem::size_of::<iddcx::IDDCX_CURSOR_CAPS>() as u32,
+                    ColorXorCursorSupport:
+                        iddcx::IDDCX_XOR_CURSOR_SUPPORT::IDDCX_XOR_CURSOR_SUPPORT_FULL,
+                    AlphaCursorSupport: 1,
+                    MaxX: handles.max_width,
+                    MaxY: handles.max_height,
+                },
+                hNewCursorDataAvailable: iddcx_event.as_raw().0,
+            };
+            // SAFETY: `object` arrived, `_ddi` prevents departure until return, and
+            // `iddcx_event` outlives the monitor.
+            unsafe { wdk_iddcx::IddCxMonitorSetupHardwareCursor(object, &in_args) }
+        };
+
+        if !wdk_iddcx::nt_success(setup_status) {
             dbglog!(
-                "[rlvd] hardware cursor armed on target {} ({}x{}, query v{})",
-                monitor.target_id(),
-                handles.max_width,
-                handles.max_height,
-                if state.use_v3 { 3 } else { 2 }
+                "[rlvd] IddCxMonitorSetupHardwareCursor(target={}) failed: {setup_status:#x}",
+                monitor.target_id()
             );
+            if is_path_inactive_status(setup_status) || !monitor.has_swap_chain() {
+                header.set_state(cursor::State::Inactive);
+            } else {
+                header.set_state(cursor::State::Failed(setup_status as u32));
+            }
+            handles.signal();
+            return;
         }
-        Err(st) => {
-            dbglog!(
-                "[rlvd] initial hardware cursor query failed ({st:#x}); reverting to software cursor"
-            );
-            disarm_ddi(monitor, iddcx_event);
-            header.set_state(cursor::State::Failed(st as u32));
+
+        // Force an immediate read of the current cursor state before publishing Active.
+        state.last_shape_id = u32::MAX;
+        if let Err(st) = query_and_publish(monitor, handles, state, scratch) {
+            if is_path_inactive_status(st) || !arm_ctrl.matches_active(snap) {
+                dbglog!(
+                    "[rlvd] initial hardware cursor query interrupted on inactive path ({st:#x})"
+                );
+                header.set_state(cursor::State::Inactive);
+            } else {
+                dbglog!(
+                    "[rlvd] initial hardware cursor query failed ({st:#x}); reverting to software cursor"
+                );
+                disarm_ddi(monitor, iddcx_event);
+                header.set_state(cursor::State::Failed(st as u32));
+            }
             handles.signal();
+            return;
+        }
+
+        match arm_ctrl.commit_decision(snap, monitor.is_gone()) {
+            CommitDecision::Activate => {
+                state.armed_at = Some(snap);
+                monitor
+                    .stats
+                    .hardware_cursor_active
+                    .store(true, Ordering::Release);
+                header.set_state(cursor::State::Active);
+                handles.signal();
+                dbglog!(
+                    "[rlvd] hardware cursor armed on target {} ({}x{}, query v{})",
+                    monitor.target_id(),
+                    handles.max_width,
+                    handles.max_height,
+                    if state.use_v3 { 3 } else { 2 }
+                );
+                return;
+            }
+            CommitDecision::Retry => {
+                // Another active mode commit or swap-chain assign landed while we were
+                // arming; loop immediately to re-arm against the newest epoch.
+                continue;
+            }
+            CommitDecision::StayInactive => {
+                // `mark_inactive` or teardown ran while arming was in flight: keep Inactive
+                // and disarm software cursor if the monitor is still alive.
+                if !monitor.is_gone() {
+                    disarm_ddi(monitor, iddcx_event);
+                }
+                header.set_state(cursor::State::Inactive);
+                handles.signal();
+                return;
+            }
         }
     }
 }
@@ -549,7 +607,7 @@ fn run_worker(
     monitor: Weak<Monitor>,
     iddcx_event: Arc<OwnedHandle>,
     handles: Arc<CursorHandles>,
-    rearm_pending: Arc<AtomicBool>,
+    arm_ctrl: Arc<ArmControl>,
     rearm_event: Arc<OwnedHandle>,
     stop_event: Arc<OwnedHandle>,
 ) {
@@ -562,10 +620,15 @@ fn run_worker(
     ];
 
     // Arm immediately if a swap chain/path is already active when the host attaches.
-    if rearm_pending.swap(false, Ordering::AcqRel)
-        && let Some(m) = monitor.upgrade()
-    {
-        try_arm(&m, &iddcx_event, &handles, &mut state, &mut scratch);
+    if let Some(m) = monitor.upgrade() {
+        sync_arm(
+            &m,
+            &iddcx_event,
+            &handles,
+            &arm_ctrl,
+            &mut state,
+            &mut scratch,
+        );
     }
 
     loop {
@@ -579,21 +642,53 @@ fn run_worker(
             break;
         };
         if waited.0 == WAIT_OBJECT_0.0 + 1 {
-            rearm_pending.store(false, Ordering::Release);
-            try_arm(&m, &iddcx_event, &handles, &mut state, &mut scratch);
+            sync_arm(
+                &m,
+                &iddcx_event,
+                &handles,
+                &arm_ctrl,
+                &mut state,
+                &mut scratch,
+            );
         } else if waited.0 == WAIT_OBJECT_0.0 + 2 {
-            if !state.armed {
+            let Some(armed_at) = state.armed_at else {
+                continue;
+            };
+            if !arm_ctrl.matches_active(armed_at) {
+                state.armed_at = None;
+                m.stats
+                    .hardware_cursor_active
+                    .store(false, Ordering::Release);
+                handles.header().set_state(cursor::State::Inactive);
                 continue;
             }
             match query_and_publish(&m, &handles, &mut state, &mut scratch) {
-                Ok(()) => handles.signal(),
+                Ok(()) => {
+                    if arm_ctrl.matches_active(armed_at) {
+                        handles.signal();
+                    } else {
+                        state.armed_at = None;
+                        m.stats
+                            .hardware_cursor_active
+                            .store(false, Ordering::Release);
+                        handles.header().set_state(cursor::State::Inactive);
+                    }
+                }
                 Err(st) => {
-                    dbglog!(
-                        "[rlvd] hardware cursor query failed ({st:#x}); reverting to software cursor"
-                    );
-                    state.armed = false;
-                    disarm_ddi(&m, &iddcx_event);
-                    handles.header().set_state(cursor::State::Failed(st as u32));
+                    state.armed_at = None;
+                    m.stats
+                        .hardware_cursor_active
+                        .store(false, Ordering::Release);
+                    if is_path_inactive_status(st) || !arm_ctrl.matches_active(armed_at) {
+                        dbglog!("[rlvd] hardware cursor query stopped on inactive path ({st:#x})");
+                        handles.header().set_state(cursor::State::Inactive);
+                    } else {
+                        dbglog!(
+                            "[rlvd] hardware cursor query failed ({st:#x}); reverting to software cursor"
+                        );
+                        disarm_ddi(&m, &iddcx_event);
+                        handles.header().set_state(cursor::State::Failed(st as u32));
+                    }
                     handles.signal();
                 }
             }

@@ -203,21 +203,6 @@ impl Session {
             generation: next_generation(status.ring_generation),
         };
         let frame = Arc::new(crate::timing::Signal::new()?);
-        let cursor = if cursor::wants_hardware_cursor(control.caps(), config) {
-            match CursorChannel::attach(&*control, &remote, monitor.session_id, frame.raw()) {
-                Ok(channel) => Some(channel),
-                Err(error) => {
-                    tracing::warn!(
-                        output = %name,
-                        error = %format!("{error:#}"),
-                        "Rubylight virtual display hardware cursor unavailable; keeping the OS cursor in video"
-                    );
-                    None
-                }
-            }
-        } else {
-            None
-        };
         let ring = Self::make_ring(
             &gpu,
             compute_device,
@@ -243,7 +228,7 @@ impl Session {
             wants_handoff,
             zero_copy,
             frame,
-            cursor,
+            cursor: None,
             last_desktop: None,
             staging: None,
             started: false,
@@ -260,6 +245,25 @@ impl Session {
                 return Err(error);
             }
             session.use_keyed_ring(&format!("initialization failed: {error:#}"), true)?;
+        }
+        // Attach hardware cursor only after the frame ring is created and delivered so an
+        // early `Session::new` failure never leaves the driver armed with an orphaned cursor.
+        if cursor::wants_hardware_cursor(session.control.caps(), config) {
+            match CursorChannel::attach(
+                &*session.control,
+                &session.remote,
+                session.monitor.session_id,
+                session.frame.raw(),
+            ) {
+                Ok(channel) => session.cursor = Some(channel),
+                Err(error) => {
+                    tracing::warn!(
+                        output = %name,
+                        error = %format!("{error:#}"),
+                        "Rubylight virtual display hardware cursor unavailable; keeping the OS cursor in video"
+                    );
+                }
+            }
         }
         tracing::info!(
             output = %name,
@@ -369,8 +373,13 @@ impl Session {
                 "image"
             );
             let image = std::sync::Arc::new(image);
-            if self.cursor.is_some() {
+            // Only cache frames whose texture has no baked-in DWM software cursor; clear any
+            // previous cache when a non-separated frame arrives so an Inactive -> Active flip
+            // never re-publishes a frame with a frozen software cursor underneath.
+            if cursor::should_cache_last_desktop(self.cursor.is_some(), image.separated_cursor) {
                 self.last_desktop = Some(image.clone());
+            } else {
+                self.last_desktop = None;
             }
             return Ok(Some(image));
         }
