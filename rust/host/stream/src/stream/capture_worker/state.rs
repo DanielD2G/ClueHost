@@ -31,6 +31,9 @@ pub(in crate::stream) struct CaptureKey {
     idd_fence_ring: bool,
     background: bool,
     constant_rate: bool,
+    /// Isolates live-switchable owner streams (plus joined guests of the same
+    /// owner) from unrelated background, Remote Monitor, or owner sessions.
+    switch_scope: Option<String>,
 }
 
 impl CaptureKey {
@@ -80,7 +83,13 @@ impl CaptureKey {
             idd_fence_ring: config.idd_push_fence_ring(),
             background: butterpollo_session::background::enabled(config),
             constant_rate,
+            switch_scope: None,
         }
+    }
+
+    pub(in crate::stream) fn with_switch_scope(mut self, scope: Option<String>) -> Self {
+        self.switch_scope = scope;
+        self
     }
 }
 
@@ -138,6 +147,43 @@ impl Targets {
             .unwrap_or_else(PoisonError::into_inner)
             .last_capture = target.clone();
         target
+    }
+
+    pub(super) fn target_revision(&self) -> u64 {
+        let live = {
+            let mut state = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+            state.attached.retain(|entry| entry.strong_count() > 0);
+            state.attached.iter().find_map(Weak::upgrade)
+        };
+        live.map_or(0, |ready| ready.target_revision())
+    }
+
+    pub(super) fn capture_target_with_override(&self) -> ((String, u64), bool) {
+        let (live, fallback) = {
+            let mut state = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+            state.attached.retain(|entry| entry.strong_count() > 0);
+            let live = state.attached.iter().find_map(Weak::upgrade);
+            (live, state.last_capture.clone())
+        };
+        let Some(ready) = live else {
+            return (fallback, false);
+        };
+        let (target, is_override) = ready.capture_target_with_override();
+        drop(ready);
+        self.inner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .last_capture = target.clone();
+        (target, is_override)
+    }
+
+    pub(super) fn clear_monitor_override_if(&self, output: &str) -> bool {
+        let live = {
+            let mut state = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+            state.attached.retain(|entry| entry.strong_count() > 0);
+            state.attached.iter().find_map(Weak::upgrade)
+        };
+        live.is_some_and(|ready| ready.clear_monitor_override_if(output))
     }
 
     pub(super) fn display_target(&self) -> (String, u64) {

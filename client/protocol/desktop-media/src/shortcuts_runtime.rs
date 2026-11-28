@@ -194,6 +194,19 @@ fn hotkey_action(scancode: SDL_Scancode, mods: SDL_Keymod) -> Option<Action> {
         .map(|(_, action)| action)
 }
 
+/// Whether `chord` matches `mods` in `scope`. Inside a stream, `KEYS` entries require exact
+/// modifier bits so modified chords like `Ctrl+Alt+Shift+F12` pass through to the host.
+fn chord_matches(scope: Scope, chord: Chord, mods: SDL_Keymod) -> bool {
+    if scope == Scope::Stream {
+        let want = u8::from(chord.shift)
+            | (u8::from(chord.ctrl) << 1)
+            | (u8::from(chord.alt) << 2);
+        modifier_bits(mods) == want
+    } else {
+        chord.held(mods)
+    }
+}
+
 /// What a key press does in `scope`, by its physical key and the modifiers held.
 pub fn key_action(scope: Scope, scancode: SDL_Scancode, mods: SDL_Keymod) -> Option<Action> {
     if scope == Scope::Stream
@@ -204,7 +217,11 @@ pub fn key_action(scope: Scope, scancode: SDL_Scancode, mods: SDL_Keymod) -> Opt
     shortcuts::KEYS
         .iter()
         .filter(|b| b.scope.covers(scope))
-        .find(|b| b.chords.iter().any(|c| c.key.scancode() == Some(scancode) && c.held(mods)))
+        .find(|b| {
+            b.chords
+                .iter()
+                .any(|c| c.key.scancode() == Some(scancode) && chord_matches(scope, *c, mods))
+        })
         .map(|b| b.action)
 }
 

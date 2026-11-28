@@ -191,6 +191,28 @@ impl SessionThread<'_> {
             };
             drop(previous);
         }
+        if let Some(scope) = Media::switch_scope(&h, &s, c, &prepared) {
+            let shared = {
+                let mut overrides = h.monitor_overrides.lock().unwrap();
+                overrides.retain(|_, state| state.strong_count() > 0);
+                if let Some(existing) = overrides.get(&scope).and_then(Weak::upgrade) {
+                    existing
+                } else {
+                    let fresh = Arc::new(crate::display_session::MonitorOverride::default());
+                    overrides.insert(scope, Arc::downgrade(&fresh));
+                    fresh
+                }
+            };
+            let is_owner = s.launch.guest().is_none();
+            prepared.bind_monitor_override(shared, is_owner);
+            if is_owner {
+                let mut targets = h.monitor_targets.lock().unwrap();
+                targets.retain(|_, target| target.strong_count() > 0);
+                if !s.stopping() {
+                    targets.insert(s.launch.id.clone(), Arc::downgrade(&prepared));
+                }
+            }
+        }
         let output = prepared.output();
         *s.output.write().unwrap() = output.clone();
         Ok(StreamDisplay { output, prepared })
@@ -230,7 +252,7 @@ impl SessionThread<'_> {
     ) -> Result<Option<Captured<'a>>> {
         let SessionThread { m, h, s } = *self;
         let first_wait = Instant::now();
-        let (latest, capture_wake) = m.open_session_capture(&s, &c, &prepared, latest)?;
+        let (latest, capture_wake) = m.open_session_capture(&h, &s, &c, &prepared, latest)?;
         let first = {
             let waiting_since = Instant::now();
             let deadline = waiting_since + Duration::from_secs(10);

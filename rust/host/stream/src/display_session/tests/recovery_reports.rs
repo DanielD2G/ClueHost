@@ -484,6 +484,122 @@ fn an_app_window_is_laid_over_the_display_target_which_the_heartbeat_keeps_publi
     assert!(target.show_window(None));
     assert_eq!(target.current(), (r"\.\DISPLAY10".into(), 4));
 }
+
+#[test]
+fn monitor_override_outranks_window_survives_heartbeat_and_restores_on_clear() {
+    let target = CaptureTarget::new((r"\\.\DISPLAY1".into(), 1));
+    let window = r"window:0x2056c/812@\\.\DISPLAY1".to_owned();
+    let initial_rev = target.revision();
+    assert!(target.show_window(Some(window.clone())));
+    assert!(target.revision() > initial_rev);
+
+    // Override takes precedence over both app window and prepared display.
+    assert!(target.set_monitor_override(Some(r"\\.\DISPLAY2".into())));
+    assert!(target.has_monitor_override());
+    let after_override_rev = target.revision();
+    assert!(after_override_rev > initial_rev + 1);
+    let override_current = target.current();
+    assert_eq!(override_current.0, r"\\.\DISPLAY2");
+    assert_eq!(target.display_target(), override_current);
+    assert_eq!(
+        target.prepared_display_target(),
+        (r"\\.\DISPLAY1".into(), 1)
+    );
+
+    // Selecting the same override (case-insensitively) is a no-op.
+    assert!(!target.set_monitor_override(Some(r"\\.\display2".into())));
+    assert_eq!(target.revision(), after_override_rev);
+
+    // Heartbeat publish updates prepared display without clobbering monitor_override.
+    target.publish((r"\\.\DISPLAY1".into(), 2));
+    assert_eq!(
+        target.prepared_display_target(),
+        (r"\\.\DISPLAY1".into(), 2)
+    );
+    assert_eq!(target.current(), override_current);
+
+    // Conditional clear leaves a newer override untouched.
+    assert!(!target.clear_monitor_override_if(r"\\.\DISPLAY9"));
+    assert!(target.has_monitor_override());
+    assert!(target.clear_monitor_override_if(r"\\.\display2"));
+    assert!(!target.has_monitor_override());
+    assert!(target.revision() > after_override_rev);
+    assert_eq!(target.current(), (window, 0));
+    assert_eq!(target.display_target(), (r"\\.\DISPLAY1".into(), 2));
+
+    // Shared MonitorOverride keeps sibling targets (reconnected owner / guests) synchronized.
+    let shared = Arc::new(crate::display_session::MonitorOverride::default());
+    let peer = CaptureTarget::new((r"\\.\DISPLAY1".into(), 1));
+    target.bind_monitor_override(shared.clone());
+    peer.bind_monitor_override(shared);
+    let peer_rev = peer.revision();
+    assert!(target.set_monitor_override(Some(r"\\.\DISPLAY3".into())));
+    assert!(peer.revision() > peer_rev);
+    assert_eq!(peer.current().0, r"\\.\DISPLAY3");
+    assert!(peer.clear_monitor_override_if(r"\\.\DISPLAY3"));
+    assert!(!target.has_monitor_override());
+    assert!(!peer.has_monitor_override());
+}
+
+#[test]
+fn guest_stream_preparation_drop_preserves_shared_monitor_override_while_owner_drop_clears_it() {
+    use crate::state::test_support::Fixture;
+    let f = Fixture::new();
+    let config = Config::default();
+    let shared = Arc::new(crate::display_session::MonitorOverride::default());
+
+    let mut owner_prepared = test_prepared(&f.host);
+    owner_prepared.output = r"\\.\DISPLAY1".into();
+    let owner_limiter = butterpollo_win_io::limiter::Lease::acquire(
+        &f.host.directory,
+        &config,
+        &owner_prepared.framegen,
+    )
+    .unwrap();
+    let owner_stream = Ready::prepare((owner_prepared, owner_limiter)).unwrap();
+    owner_stream
+        .display
+        .bind_monitor_override(shared.clone(), true);
+
+    let mut guest_prepared = test_prepared(&f.host);
+    guest_prepared.output = r"\\.\DISPLAY1".into();
+    let guest_limiter = butterpollo_win_io::limiter::Lease::acquire(
+        &f.host.directory,
+        &config,
+        &guest_prepared.framegen,
+    )
+    .unwrap();
+    let guest_stream = Ready::prepare((guest_prepared, guest_limiter)).unwrap();
+    guest_stream
+        .display
+        .bind_monitor_override(shared.clone(), false);
+
+    assert!(
+        owner_stream
+            .display
+            .set_monitor_override(Some(r"\\.\DISPLAY2".into()))
+    );
+    assert_eq!(guest_stream.display.output(), r"\\.\DISPLAY2");
+
+    // Dropping the guest's StreamPreparation does not clear the owner's live override,
+    // and resuming that retained guest display preserves it too.
+    let guest_display = guest_stream.display.clone();
+    drop(guest_stream);
+    assert!(shared.is_set());
+    assert_eq!(owner_stream.display.output(), r"\\.\DISPLAY2");
+    let resumed_guest = guest_display
+        .resume(&f.host.directory, &config, Default::default())
+        .unwrap();
+    assert!(shared.is_set());
+    assert_eq!(owner_stream.display.output(), r"\\.\DISPLAY2");
+    assert_eq!(resumed_guest.display.output(), r"\\.\DISPLAY2");
+    drop(resumed_guest);
+    assert!(shared.is_set());
+
+    // Dropping the owner's last StreamPreparation clears the shared override.
+    drop(owner_stream);
+    assert!(!shared.is_set());
+}
 #[test]
 fn a_capped_streams_display_keeps_its_size_for_the_mode_matches_and_resumes() {
     use crate::state::test_support::Fixture;
