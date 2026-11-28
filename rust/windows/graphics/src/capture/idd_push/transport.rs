@@ -3,7 +3,32 @@
 
 use super::*;
 
+/// Convert a stream frame period into a millihertz rate hint for the driver's ring header
+/// (`0` when unset).
+pub(super) fn period_to_millihz(period: Duration) -> u32 {
+    if period.is_zero() {
+        return 0;
+    }
+    (1_000_000_000_000u128 / period.as_nanos().max(1)).clamp(1_000, 1_000_000) as u32
+}
+
 impl Session {
+    pub(in crate::capture) fn set_claim_grid(&mut self, grid: Arc<Mutex<ClaimGrid>>) {
+        self.claim_grid = Some(grid);
+        self.sync_stream_rate(true);
+    }
+
+    pub(super) fn sync_stream_rate(&mut self, force: bool) {
+        let rate_mhz = self
+            .claim_grid
+            .as_ref()
+            .map(|grid| period_to_millihz(grid.lock().unwrap().period))
+            .unwrap_or(0);
+        if force || rate_mhz != self.last_stream_rate_mhz {
+            self.last_stream_rate_mhz = rate_mhz;
+            self.ring.section.header().set_stream_rate_mhz(rate_mhz);
+        }
+    }
     /// A failed fence allocation never prevents the keyed-mutex capture path.
     pub(super) fn make_ring(
         gpu: &Device,
@@ -126,6 +151,7 @@ impl Session {
                 }
             }
         }
+        self.sync_stream_rate(true);
         let layout = self.ring.layout;
         let mut delivery = Delivery {
             remote: &self.remote,
@@ -235,6 +261,7 @@ impl Session {
         {
             return Err(loss.into());
         }
+        self.sync_stream_rate(false);
         let header = self.ring.section.header();
         if let Some(fences) = &self.ring.fences
             && let Some(recovery) = fence_recovery(

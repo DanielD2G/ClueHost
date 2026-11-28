@@ -16,6 +16,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::thread::{self, JoinHandle};
+use std::time::Instant;
 
 use rubylight_vdisplay_proto::ring;
 use wdk_sys::iddcx::{
@@ -33,10 +34,10 @@ use windows::Win32::System::Threading::{SetEvent, WaitForMultipleObjects, WaitFo
 use windows::core::Interface;
 
 use crate::direct_3d_device::Direct3DDevice;
-use crate::frame_retry::PendingFrame;
+use crate::frame_retry::{BurstPacer, PendingFrame, RetainedSnapshotPolicy, burst_min_interval};
 use crate::frame_ring::{Frame, OpenRing, Pushed, RingHandles, qpc_now};
 use crate::monitor::Monitor;
-use crate::worker::{Mmcss, OwnedHandle, Sendable};
+use crate::worker::{Mmcss, OwnedHandle, Sendable, wait_pace};
 
 /// `E_PENDING`: the swap chain is valid but DWM composed nothing new.
 const E_PENDING: u32 = 0x8000_000A;
@@ -56,6 +57,15 @@ fn rt_gpu_enabled() -> bool {
     use std::sync::OnceLock;
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| crate::log::knob("RLVD_NO_RT_GPU").is_none())
+}
+
+/// Pace sustained over-rate swap-chain bursts (default on) so desktop animations on a
+/// 1000 Hz virtual display do not run the swap chain at 500+ fps while the stream encodes
+/// at 60-144 fps. `RLVD_NO_BURST_PACE` (any value, then a device restart) turns it off.
+fn burst_pace_enabled() -> bool {
+    use std::sync::OnceLock;
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| crate::log::knob("RLVD_NO_BURST_PACE").is_none())
 }
 
 pub struct SwapChainProcessor {
@@ -203,11 +213,27 @@ impl SwapChainProcessor {
         }
         drop(dxgi_device);
 
+        let burst_pace = burst_pace_enabled();
+        let pace_timer = if burst_pace {
+            let timer = OwnedHandle::high_res_timer();
+            dbglog!(
+                "[rlvd] swap-chain: burst pacing enabled (high_res_timer={}, target={target_id}; RLVD_NO_BURST_PACE disables)",
+                timer.is_some()
+            );
+            timer
+        } else {
+            dbglog!(
+                "[rlvd] swap-chain: burst pacing disabled via RLVD_NO_BURST_PACE (target={target_id})"
+            );
+            None
+        };
+
         let Some(worker_guard) = WorkerRingGuard::enter(monitor) else {
             return;
         };
         let worker_id = worker_guard.worker_id;
         let mut rings = RingState::default();
+        let mut pacer = BurstPacer::default();
         let mut logged_frame = false;
         loop {
             // Checked every pass: during a continuous burst the success branch never reaches
@@ -225,7 +251,9 @@ impl SwapChainProcessor {
             let Some(owner) = monitor.upgrade() else {
                 break;
             };
-            rings.refresh(&owner, device, worker_id);
+            if rings.refresh(&owner, device, worker_id) {
+                pacer.on_idle();
+            }
             // Hand the strong count back before anything blocks.
             drop(owner);
             rings.beat();
@@ -248,6 +276,7 @@ impl SwapChainProcessor {
             };
 
             if (hr as u32) == E_PENDING {
+                pacer.on_idle();
                 // A final desktop update may have arrived while all ring slots were busy.
                 // Retry only the owned retained copy, after giving a newer acquisition
                 // priority. No IddCx surface remains in use here.
@@ -280,6 +309,7 @@ impl SwapChainProcessor {
                 );
                 break;
             } else if hr_success(hr) {
+                let acquire_at = Instant::now();
                 let frame = Frame {
                     present_qpc: buffer.MetaData.PresentDisplayQPCTime,
                     acquire_qpc: qpc_now(),
@@ -301,13 +331,24 @@ impl SwapChainProcessor {
                     if let Ok(tex) = res.cast::<ID3D11Texture2D>()
                         && let Some(owner) = monitor.upgrade()
                     {
-                        lost = rings.push(&owner, device, &tex, frame);
+                        lost = rings.push(&owner, device, &tex, frame, acquire_at);
                     }
                 }
                 // SAFETY: the swap chain is live.
                 let hr = unsafe { wdk_iddcx::IddCxSwapChainFinishedProcessingFrame(swap_chain) };
                 if !hr_success(hr) || lost {
                     break;
+                }
+                // Pace only after FinishedProcessingFrame succeeded and all surface refs are
+                // dropped; wake interrupts immediately on ring changes or stop.
+                if burst_pace && !terminate.load(Ordering::Relaxed) {
+                    let min_interval = burst_min_interval(rings.is_open(), rings.stream_rate_mhz());
+                    let wait = pacer.on_frame(acquire_at, Instant::now(), min_interval);
+                    if !wait.is_zero() {
+                        // SAFETY: `wake` is this processor's wake event, closed only after
+                        // this thread joins.
+                        unsafe { wait_pace(wake, pace_timer.as_ref(), wait) };
+                    }
                 }
             } else {
                 // Abandoned (e.g. DXGI_ERROR_ACCESS_LOST): the OS assigns a new one.
@@ -379,9 +420,19 @@ struct Retained {
     texture: Option<(ID3D11Texture2D, D3D11_TEXTURE2D_DESC)>,
     /// Metadata for this owned image, and whether the current ring still needs it.
     pending: PendingFrame,
+    /// When the active ring last published a frame (for idle-gap snapshot detection).
+    last_published: Option<Instant>,
+    /// When `texture` was last updated with a driver-owned snapshot copy.
+    last_retained: Option<Instant>,
 }
 
 impl Retained {
+    fn matches_shape(&self, desc: &D3D11_TEXTURE2D_DESC) -> bool {
+        self.texture.as_ref().is_some_and(|(_, d)| {
+            (d.Width, d.Height, d.Format) == (desc.Width, desc.Height, desc.Format)
+        })
+    }
+
     /// A texture of `width` x `height` in `format` on `device`, made on first use or when
     /// the shape changes.
     fn texture(
@@ -398,6 +449,7 @@ impl Retained {
         {
             self.texture = None;
             self.pending.clear();
+            self.last_retained = None;
             let desc = D3D11_TEXTURE2D_DESC {
                 Width: width,
                 Height: height,
@@ -437,8 +489,9 @@ impl Retained {
         surface: &ID3D11Texture2D,
         desc: &D3D11_TEXTURE2D_DESC,
         frame: Frame,
+        now: Instant,
     ) {
-        self.keep_with(device, surface, desc, frame, true);
+        self.keep_with(device, surface, desc, frame, true, now);
     }
 
     /// Keep a driver-owned copy of a published `surface` without queueing an immediate retry,
@@ -449,8 +502,9 @@ impl Retained {
         surface: &ID3D11Texture2D,
         desc: &D3D11_TEXTURE2D_DESC,
         frame: Frame,
+        now: Instant,
     ) {
-        self.keep_with(device, surface, desc, frame, false);
+        self.keep_with(device, surface, desc, frame, false, now);
     }
 
     fn keep_with(
@@ -460,9 +514,11 @@ impl Retained {
         desc: &D3D11_TEXTURE2D_DESC,
         frame: Frame,
         pending: bool,
+        now: Instant,
     ) {
         // An unretainable newer image must not leave an older image eligible for retry.
         self.pending.clear();
+        self.last_retained = None;
         if desc.SampleDesc.Count != 1 || desc.ArraySize != 1 || desc.MipLevels > 1 {
             return;
         }
@@ -478,17 +534,20 @@ impl Retained {
         } else {
             self.pending.mark_published(frame);
         }
+        self.last_retained = Some(now);
     }
 
     /// Take the newest image back from a ring that is going away.
     fn take_from(&mut self, device: &Direct3DDevice, ring: &OpenRing, handles: &RingHandles) {
         self.pending.clear();
+        self.last_retained = None;
         let format = DXGI_FORMAT(handles.format as i32);
         let Some(texture) = self.texture(device, handles.width, handles.height, format) else {
             return;
         };
         if let Some(frame) = ring.copy_newest(device, texture) {
             self.pending.set(frame);
+            self.last_retained = Some(Instant::now());
         }
     }
 
@@ -549,10 +608,21 @@ impl RingState {
         self.drain_query = None;
     }
 
+    fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
+
+    fn stream_rate_mhz(&self) -> u32 {
+        self.handles
+            .as_ref()
+            .map_or(0, |h| h.header().stream_rate_mhz())
+    }
+
     /// Re-read the ring when its generation moved, and open it on `device` once per ring.
-    fn refresh(&mut self, monitor: &Monitor, device: &Direct3DDevice, worker_id: u64) {
+    /// Returns `true` when the ring generation changed.
+    fn refresh(&mut self, monitor: &Monitor, device: &Direct3DDevice, worker_id: u64) -> bool {
         if self.seen == Some(monitor.ring_gen.load(Ordering::Acquire)) {
-            return;
+            return false;
         }
         let (seq, handles) = monitor.ring();
         self.seen = Some(seq);
@@ -560,7 +630,7 @@ impl RingState {
             && open.is(h)
         {
             monitor.note_ring_settled(worker_id, Some(h.generation), seq);
-            return;
+            return true;
         }
         // Never touch host textures on ring clear (`handles` is `None`) or for a fence ring
         // (no keyed mutex to synchronize cross-process reads against host teardown).
@@ -575,7 +645,7 @@ impl RingState {
         monitor.note_ring_settled(worker_id, None, seq);
         self.handles = handles;
         let Some(h) = &self.handles else {
-            return;
+            return true;
         };
         match OpenRing::open(h.clone(), device) {
             Ok(mut open) => {
@@ -602,6 +672,7 @@ impl RingState {
                 h.header().set_status(status, detail);
             }
         }
+        true
     }
 
     /// Stamp the drain loop alive into the header.
@@ -646,6 +717,7 @@ impl RingState {
         device: &Direct3DDevice,
         surface: &ID3D11Texture2D,
         frame: Frame,
+        now: Instant,
     ) -> bool {
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         // SAFETY: `surface` is live; `desc` is a live local.
@@ -666,25 +738,36 @@ impl RingState {
                 h.header()
                     .set_surface(desc.Width, desc.Height, desc.Format.0 as u32);
             }
-            self.retained.keep(device, surface, &desc, frame);
+            self.retained.keep(device, surface, &desc, frame, now);
             return false;
         };
         match open.push(device, surface, &desc, frame) {
             Pushed::Published => {
                 stats.pushed.fetch_add(1, Ordering::AcqRel);
-                // Keep a driver-owned copy after the host-facing flush so a ring clear or
-                // fence-ring replace can seed the next ring without reading host textures.
-                self.retained.keep_published(device, surface, &desc, frame);
+                let should_retain = RetainedSnapshotPolicy::should_snapshot(
+                    self.retained.matches_shape(&desc),
+                    self.retained.pending.is_pending(),
+                    now,
+                    self.retained.last_published,
+                    self.retained.last_retained,
+                );
+                self.retained.last_published = Some(now);
+                if should_retain {
+                    // Keep a driver-owned copy after the host-facing flush so a ring clear or
+                    // fence-ring replace can seed the next ring without reading host textures.
+                    self.retained
+                        .keep_published(device, surface, &desc, frame, now);
+                }
                 false
             }
             Pushed::Dropped => {
                 // Every texture is the host's; this image is newer than any of them.
-                self.retained.keep(device, surface, &desc, frame);
+                self.retained.keep(device, surface, &desc, frame, now);
                 false
             }
             Pushed::Mismatch => {
                 // The host rebuilds the ring at this surface's shape; it is seeded from this.
-                self.retained.keep(device, surface, &desc, frame);
+                self.retained.keep(device, surface, &desc, frame, now);
                 false
             }
             Pushed::DeviceLost => {

@@ -740,6 +740,7 @@ impl Media {
         first: &GpuImage,
         prepared: &crate::display_session::Ready,
         encoder: &mut Option<Encoder>,
+        rtx_hdr_peak: Option<u16>,
     ) -> Result<()> {
         let stream = s.effective_config();
         *encoder = Some(wb::new_encoder_gpu(&stream, first, c, &s.launch.warnings)?);
@@ -783,9 +784,9 @@ impl Media {
         }
         // HDR metadata describes the captured source, independent of receiver
         // brightness. RTX HDR's picture is generated at its own peak, not the
-        // SDR monitor's; its enhancer reports the same from its first frame.
+        // SDR monitor's; its enhancer reports that peak once it has run on `first`.
         let mut display_metadata = first.gpu.hdr_metadata();
-        if let Some(peak) = crate::nvidia_enhance::generated_peak(c, stream.hdr, first.pixel) {
+        if let Some(peak) = rtx_hdr_peak {
             display_metadata = display_metadata.generated(peak);
         }
         let metadata = self.set_display_hdr_metadata(s, display_metadata);

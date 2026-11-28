@@ -78,6 +78,8 @@ pub struct Session {
     opened: Instant,
     next_check: Instant,
     counted: (Instant, Counters),
+    claim_grid: Option<Arc<Mutex<ClaimGrid>>>,
+    last_stream_rate_mhz: u32,
     /// Released after `Drop` cleared the ring.
     _exclusive: Exclusive,
 }
@@ -223,6 +225,8 @@ impl Session {
             opened: now,
             next_check: now,
             counted: (now, Counters::default()),
+            claim_grid: None,
+            last_stream_rate_mhz: 0,
             _exclusive: exclusive,
         };
         if let Err(error) = session.deliver() {

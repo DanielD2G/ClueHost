@@ -49,6 +49,7 @@ impl SessionThread<'_> {
         let Captured {
             latest,
             capture_wake,
+            mut enhancer,
             mut focus,
             focus_verify,
             gpu_adapter,
@@ -235,9 +236,6 @@ impl SessionThread<'_> {
         // still pins the allocation so its address can't be reused by a new
         // `GpuImage` and compare equal.
         let mut last_image: Option<std::sync::Weak<GpuImage>> = None;
-        // RTX HDR or RTX Video enhancement; a no-op without the NVIDIA
-        // component or when neither runs.
-        let mut enhancer = crate::nvidia_enhance::Enhancer::default();
         // The couch menu's panel; one atomic load a frame while closed.
         let mut menu = crate::couch_menu::VideoOverlay::default();
         // Frame Warp's passes over captures, for a client that asked (0x5543).
@@ -563,6 +561,11 @@ impl SessionThread<'_> {
             if let Some(tuned) = enhancer.tune(&h, &raw_image, &base_config) {
                 runtime_config = tuned;
                 runtime_revision = runtime_revision.wrapping_add(1);
+            }
+            if enhancer.will_change(&s, &runtime_config, runtime_revision, &raw_image) {
+                // One-time NGX model/shader initialization can take >150 ms; mark
+                // EncoderCreate so live toggles do not fire a false Phase::Picture stall.
+                progress.mark(crate::stall_watch::Phase::EncoderCreate);
             }
             let (mut image, enhancement_changed) =
                 enhancer.apply(&s, &runtime_config, runtime_revision, raw_image.clone());

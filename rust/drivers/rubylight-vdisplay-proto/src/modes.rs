@@ -128,12 +128,14 @@ pub fn union_history(into: &mut Vec<Mode>, history: &[Mode], fastest_mhz: u32) {
 }
 
 /// The list a monitor advertises: the requested mode first, then the requested resolution
-/// at the slower [`REQUESTED_RESOLUTION_RATES`], then the fallbacks, then whatever it
-/// advertised before (`history`, empty when it is created) at no rate above the requested
-/// one.
+/// at the slower [`REQUESTED_RESOLUTION_RATES`], then the fallbacks capped at the faster of
+/// the requested rate and 60 Hz (never above the requested rate on the requested resolution),
+/// then whatever it advertised before (`history`, empty when it is created) at no rate above
+/// the requested one.
 #[must_use]
 pub fn advertised_modes(requested: Mode, history: &[Mode]) -> Vec<Mode> {
     let fastest = requested.refresh_mhz.iter().copied().max().unwrap_or(0);
+    let fallback_cap = fastest.max(60_000);
     let same_resolution = Mode {
         width: requested.width,
         height: requested.height,
@@ -144,9 +146,12 @@ pub fn advertised_modes(requested: Mode, history: &[Mode]) -> Vec<Mode> {
     };
     let mut fallbacks = default_modes();
     for mode in &mut fallbacks {
-        if (mode.width, mode.height) == (requested.width, requested.height) {
-            mode.refresh_mhz.retain(|&rate| rate <= fastest);
-        }
+        let cap = if (mode.width, mode.height) == (requested.width, requested.height) {
+            fastest
+        } else {
+            fallback_cap
+        };
+        mode.refresh_mhz.retain(|&rate| rate <= cap);
     }
     fallbacks.retain(|mode| !mode.refresh_mhz.is_empty());
     let mut modes = vec![requested];
@@ -336,7 +341,11 @@ mod tests {
 
     #[test]
     fn a_4k_stream_offers_1440p_without_prior_mode_history() {
-        for rate in [119_880, 120_000, 240_000] {
+        for (rate, expected_1440p) in [
+            (119_880, &[60_000][..]),
+            (120_000, &[60_000, 120_000][..]),
+            (240_000, &[60_000, 120_000, 240_000][..]),
+        ] {
             let requested = mode(3840, 2160, &[rate]);
             let list = advertised_modes(requested.clone(), &[]);
             assert_eq!((list[0].width, list[0].height), (3840, 2160));
@@ -344,8 +353,16 @@ mod tests {
             let available: Vec<_> = flatten(&list)
                 .map(|m| (m.width, m.height, m.refresh_mhz))
                 .collect();
-            for fallback_rate in [60_000, 120_000, 240_000] {
+            for &fallback_rate in expected_1440p {
                 assert!(available.contains(&(2560, 1440, fallback_rate)));
+            }
+            for &rate_1440p in &[60_000, 120_000, 240_000] {
+                if !expected_1440p.contains(&rate_1440p) {
+                    assert!(
+                        !available.contains(&(2560, 1440, rate_1440p)),
+                        "4K@{rate} must not advertise 1440p@{rate_1440p}"
+                    );
+                }
             }
             assert!(available.contains(&(1920, 1080, 60_000)));
             assert!(available.contains(&(1280, 720, 60_000)));
@@ -353,14 +370,21 @@ mod tests {
     }
 
     #[test]
+    fn a_4k_60hz_stream_caps_1440p_and_1080p_fallbacks_to_60hz() {
+        let list = advertised_modes(mode(3840, 2160, &[60_000]), &[]);
+        assert_eq!(list[0], mode(3840, 2160, &[60_000]));
+        assert_eq!(list[1], mode(2560, 1440, &[60_000]));
+        assert_eq!(list[2], mode(1920, 1080, &[60_000]));
+        assert_eq!(list[3], mode(1280, 720, &[60_000]));
+        assert!(flatten(&list).all(|m| m.refresh_mhz <= 60_000), "{list:?}");
+    }
+
+    #[test]
     fn adding_1440p_fallbacks_preserves_a_remembered_custom_refresh() {
         // A remembered rate above the request is dropped (issue #119); one below it stays.
         let history = [mode(2560, 1440, &[165_000, 119_880])];
         let list = advertised_modes(mode(3840, 2160, &[120_000]), &history);
-        assert_eq!(
-            list[1],
-            mode(2560, 1440, &[60_000, 120_000, 240_000, 119_880])
-        );
+        assert_eq!(list[1], mode(2560, 1440, &[60_000, 120_000, 119_880]));
         assert_eq!(list.iter().filter(|m| m.width == 2560).count(), 1);
     }
 

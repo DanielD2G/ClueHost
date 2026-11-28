@@ -220,6 +220,8 @@ impl Capture {
             wgc.grid = enabled.then_some(grid);
         } else if let Self::WgcWorker(worker) = self {
             worker.set_claim_grid(enabled.then_some(grid));
+        } else if let Self::IddPush(session) = self {
+            session.set_claim_grid(grid);
         }
     }
     pub fn publication_deadline(&self) -> Option<Instant> {

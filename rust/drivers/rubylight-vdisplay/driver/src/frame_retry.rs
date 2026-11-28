@@ -1,4 +1,107 @@
-//! GPU-independent state for delivering the final image after a busy ring becomes free.
+//! GPU-independent state for delivering the final image after a busy ring becomes free,
+//! throttling retained snapshot copies, and pacing sustained over-rate swap-chain bursts.
+
+use std::time::{Duration, Instant};
+
+/// Minimum interval between retained-texture snapshots during continuous presentation
+/// (at most 2 extra copies/s instead of duplicating every published frame).
+pub const RETAINED_REFRESH_INTERVAL: Duration = Duration::from_millis(500);
+/// Gap since the last published frame above which a published frame is retained immediately,
+/// keeping sparse idle desktop updates (clock ticks, clicks, menus) fresh.
+pub const RETAINED_IDLE_GAP: Duration = Duration::from_millis(50);
+
+/// Policy deciding whether a `Pushed::Published` frame should also update the driver-owned
+/// retained snapshot texture used to seed replacement and reconnect rings.
+pub struct RetainedSnapshotPolicy;
+
+impl RetainedSnapshotPolicy {
+    pub fn should_snapshot(
+        shape_matches: bool,
+        had_pending: bool,
+        now: Instant,
+        last_published: Option<Instant>,
+        last_retained: Option<Instant>,
+    ) -> bool {
+        if !shape_matches || had_pending {
+            return true;
+        }
+        let Some(retained_at) = last_retained else {
+            return true;
+        };
+        if now.saturating_duration_since(retained_at) >= RETAINED_REFRESH_INTERVAL {
+            return true;
+        }
+        last_published
+            .is_some_and(|published| now.saturating_duration_since(published) >= RETAINED_IDLE_GAP)
+    }
+}
+
+/// Number of consecutive sub-interval acquisitions allowed with zero pacing delay before
+/// burst pacing engages (lets paired DWM compositions `<2 ms` apart pass unpaced).
+pub const BURST_GRACE: u32 = 2;
+
+/// Minimum acquisition interval enforced during sustained over-rate bursts. Active games at
+/// `<= 2x stream_fps` never trip this threshold and see zero added latency.
+pub fn burst_min_interval(ring_open: bool, stream_rate_mhz: u32) -> Duration {
+    if !ring_open {
+        return Duration::from_millis(16);
+    }
+    if stream_rate_mhz >= 1_000 {
+        let period_us = 1_000_000_000u64 / u64::from(stream_rate_mhz);
+        Duration::from_micros((period_us / 2).clamp(2_000, 8_000))
+    } else {
+        Duration::from_millis(4)
+    }
+}
+
+/// Paces sustained over-rate swap-chain bursts (e.g. desktop animations on a 1000 Hz virtual
+/// display) after `IddCxSwapChainFinishedProcessingFrame`, without adding latency to idle
+/// updates, paired compositions, or games presenting at or below `2x stream_fps`.
+#[derive(Default, Debug)]
+pub struct BurstPacer {
+    last_acquire: Option<Instant>,
+    paced_until: Option<Instant>,
+    fast_streak: u32,
+}
+
+impl BurstPacer {
+    pub fn on_frame(
+        &mut self,
+        acquire_at: Instant,
+        finish_at: Instant,
+        min_interval: Duration,
+    ) -> Duration {
+        let previous = self.last_acquire.replace(acquire_at);
+        let fast = previous
+            .is_some_and(|prev| acquire_at.saturating_duration_since(prev) < min_interval)
+            || self
+                .paced_until
+                .is_some_and(|target| acquire_at.saturating_duration_since(target) < min_interval);
+        if fast {
+            self.fast_streak = self.fast_streak.saturating_add(1);
+        } else {
+            self.fast_streak = 0;
+        }
+        if self.fast_streak < BURST_GRACE {
+            self.paced_until = None;
+            return Duration::ZERO;
+        }
+        let wait = acquire_at
+            .checked_add(min_interval)
+            .map_or(Duration::ZERO, |target| {
+                target
+                    .saturating_duration_since(finish_at)
+                    .min(min_interval)
+            });
+        self.paced_until = (!wait.is_zero()).then(|| finish_at + wait);
+        wait
+    }
+
+    pub fn on_idle(&mut self) {
+        self.fast_streak = 0;
+        self.paced_until = None;
+    }
+}
 
 /// One frame as the swap chain delivered it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -228,5 +331,212 @@ mod tests {
         assert_eq!(seeded, [seed_frame]);
         assert!(!pending.is_pending());
         assert_eq!(pending.current(), Some(seed_frame));
+    }
+
+    #[test]
+    fn retained_snapshot_policy_throttles_continuous_bursts_and_keeps_sparse_updates_fresh() {
+        let t0 = Instant::now();
+        // First published frame always snapshots (no retained texture yet).
+        assert!(RetainedSnapshotPolicy::should_snapshot(
+            true, false, t0, None, None
+        ));
+
+        // Continuous frames 8 ms apart skip extra GPU copies until RETAINED_REFRESH_INTERVAL.
+        let mut last_pub = t0;
+        let mut last_ret = t0;
+        let mut snapshots = 1u32;
+        for step in 1..=125 {
+            let now = t0 + Duration::from_millis(step * 8);
+            let take = RetainedSnapshotPolicy::should_snapshot(
+                true,
+                false,
+                now,
+                Some(last_pub),
+                Some(last_ret),
+            );
+            last_pub = now;
+            if take {
+                last_ret = now;
+                snapshots += 1;
+            }
+        }
+        // Over 1000 ms (t=0..=1000ms): snapshots at t=0 and t=504ms (at t=1000ms only 496ms
+        // elapsed since t=504ms), then t=1008ms triggers the next refresh -> <= 2/s steady.
+        assert_eq!(snapshots, 2);
+        let at_1008 = t0 + Duration::from_millis(126 * 8);
+        assert!(RetainedSnapshotPolicy::should_snapshot(
+            true,
+            false,
+            at_1008,
+            Some(last_pub),
+            Some(last_ret),
+        ));
+        last_pub = at_1008;
+        last_ret = at_1008;
+
+        // Sparse desktop update after >= 50 ms idle gap snapshots immediately.
+        let after_gap = last_pub + RETAINED_IDLE_GAP;
+        assert!(RetainedSnapshotPolicy::should_snapshot(
+            true,
+            false,
+            after_gap,
+            Some(last_pub),
+            Some(last_ret),
+        ));
+        // Just under the idle gap does not snapshot if recently retained.
+        let before_gap = last_pub + RETAINED_IDLE_GAP - Duration::from_millis(1);
+        assert!(!RetainedSnapshotPolicy::should_snapshot(
+            true,
+            false,
+            before_gap,
+            Some(last_pub),
+            Some(last_pub),
+        ));
+    }
+
+    #[test]
+    fn retained_snapshot_policy_always_snapshots_on_shape_mismatch_or_pending_dropped_frame() {
+        let t0 = Instant::now();
+        let t1 = t0 + Duration::from_millis(2);
+        // Shape change must snapshot immediately even 2 ms after the previous snapshot.
+        assert!(RetainedSnapshotPolicy::should_snapshot(
+            false,
+            false,
+            t1,
+            Some(t0),
+            Some(t0),
+        ));
+        // An earlier Dropped frame queued in `pending` MUST be overwritten/cleared by the
+        // next Published frame so the stale dropped frame can never retry on E_PENDING.
+        assert!(RetainedSnapshotPolicy::should_snapshot(
+            true,
+            true,
+            t1,
+            Some(t0),
+            Some(t0),
+        ));
+    }
+
+    #[test]
+    fn burst_min_interval_scales_with_stream_rate_and_caps_uncaptured_displays() {
+        assert_eq!(burst_min_interval(false, 0), Duration::from_millis(16));
+        assert_eq!(
+            burst_min_interval(false, 240_000),
+            Duration::from_millis(16)
+        );
+        assert_eq!(burst_min_interval(true, 0), Duration::from_millis(4));
+        assert_eq!(burst_min_interval(true, 999), Duration::from_millis(4));
+        assert_eq!(burst_min_interval(true, 30_000), Duration::from_millis(8));
+        assert_eq!(burst_min_interval(true, 60_000), Duration::from_millis(8));
+        assert_eq!(
+            burst_min_interval(true, 90_000),
+            Duration::from_micros(5_555)
+        );
+        assert_eq!(
+            burst_min_interval(true, 120_000),
+            Duration::from_micros(4_166)
+        );
+        assert_eq!(
+            burst_min_interval(true, 144_000),
+            Duration::from_micros(3_472)
+        );
+        assert_eq!(
+            burst_min_interval(true, 240_000),
+            Duration::from_micros(2_083)
+        );
+        assert_eq!(burst_min_interval(true, 360_000), Duration::from_millis(2));
+        assert_eq!(
+            burst_min_interval(true, 1_000_000),
+            Duration::from_millis(2)
+        );
+    }
+
+    #[test]
+    fn burst_pacer_allows_paired_compositions_and_games_at_or_below_2x_with_zero_delay() {
+        let mut pacer = BurstPacer::default();
+        let min_interval = burst_min_interval(true, 60_000); // 8 ms (125 Hz)
+        let t0 = Instant::now();
+
+        // Active 120 fps game (8.33 ms spacing) never trips burst pacing.
+        for i in 0..20u64 {
+            let acq = t0 + Duration::from_micros(i * 8_333);
+            let fin = acq + Duration::from_micros(300);
+            assert_eq!(pacer.on_frame(acq, fin, min_interval), Duration::ZERO);
+        }
+
+        // Paired DWM compositions (< 2 ms apart) followed by idle pass with zero delay.
+        pacer.on_idle();
+        let pair_start = t0 + Duration::from_secs(1);
+        assert_eq!(
+            pacer.on_frame(
+                pair_start,
+                pair_start + Duration::from_micros(300),
+                min_interval
+            ),
+            Duration::ZERO
+        );
+        assert_eq!(
+            pacer.on_frame(
+                pair_start + Duration::from_millis(1),
+                pair_start + Duration::from_micros(1_300),
+                min_interval
+            ),
+            Duration::ZERO
+        );
+        pacer.on_idle();
+        assert_eq!(
+            pacer.on_frame(
+                pair_start + Duration::from_millis(2),
+                pair_start + Duration::from_micros(2_300),
+                min_interval
+            ),
+            Duration::ZERO
+        );
+    }
+
+    #[test]
+    fn burst_pacer_sustains_pacing_through_continuous_burst_and_resets_on_idle() {
+        let mut pacer = BurstPacer::default();
+        let min_interval = burst_min_interval(true, 60_000); // 8 ms
+        let t0 = Instant::now();
+
+        // First two fast frames use BURST_GRACE (0 ms delay).
+        assert_eq!(
+            pacer.on_frame(t0, t0 + Duration::from_micros(400), min_interval),
+            Duration::ZERO
+        );
+        assert_eq!(
+            pacer.on_frame(
+                t0 + Duration::from_millis(1),
+                t0 + Duration::from_micros(1_400),
+                min_interval
+            ),
+            Duration::ZERO
+        );
+        // Third fast frame triggers pacing for the remainder of min_interval.
+        let acq3 = t0 + Duration::from_millis(2);
+        let fin3 = acq3 + Duration::from_micros(400);
+        let wait3 = pacer.on_frame(acq3, fin3, min_interval);
+        assert_eq!(wait3, Duration::from_micros(7_600));
+
+        // Immediately after waking from the paced wait without hitting E_PENDING,
+        // the burst is still active so frame 4 stays paced instead of resetting streak.
+        let acq4 = fin3 + wait3 + Duration::from_micros(200);
+        let fin4 = acq4 + Duration::from_micros(400);
+        let wait4 = pacer.on_frame(acq4, fin4, min_interval);
+        assert_eq!(wait4, Duration::from_micros(7_600));
+
+        // Slow frame processing (>= min_interval) yields zero extra wait.
+        let acq5 = fin4 + wait4 + Duration::from_micros(100);
+        let fin5 = acq5 + min_interval + Duration::from_millis(1);
+        assert_eq!(pacer.on_frame(acq5, fin5, min_interval), Duration::ZERO);
+
+        // Idle resets the streak so the next burst gets fresh grace.
+        pacer.on_idle();
+        let acq6 = fin5 + Duration::from_millis(1);
+        assert_eq!(
+            pacer.on_frame(acq6, acq6 + Duration::from_micros(300), min_interval),
+            Duration::ZERO
+        );
     }
 }

@@ -127,6 +127,18 @@ fn vrr_virtual_display_uses_fixed_1000_hz_without_changing_stream_rate() {
     assert_eq!(p.display_rate, Rate(59940));
 }
 #[test]
+fn vrr_respects_explicit_480_hz_virtual_display_refresh() {
+    for value in ["480hz", "480", "fixed-480hz", "8x"] {
+        let c = Config::parse(&format!("virtual_display_refresh={value}")).unwrap();
+        let p = Policy::resolve(&c, Rate(120_000), true, "none", false, false)
+            .unwrap()
+            .with_vrr(&c, true, true);
+        assert_eq!(p.display_rate, Rate(480_000), "{value}");
+        assert_eq!(p.rate, Rate(120_000), "{value}");
+        assert_eq!(p.capture, "wgc", "{value}");
+    }
+}
+#[test]
 fn a_device_display_mode_keeps_the_streams_limiter_rate() {
     for (setting, limit) in [("", 116_000), ("frame_limiter_fps_limit=58", 58_000)] {
         for (mode, display) in [

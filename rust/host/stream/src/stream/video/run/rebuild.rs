@@ -445,4 +445,46 @@ mod runtime_config_tests {
             "video session loop must read live &runtime_config rather than startup &c"
         );
     }
+
+    #[test]
+    fn startup_enhancer_runs_before_configure_encoder_and_live_switch_avoids_picture_stall() {
+        let setup_src = include_str!("../setup.rs").replace("\r\n", "\n");
+        let fallback_pos = setup_src
+            .find("fallback_hdr_if_sdr")
+            .expect("fallback_hdr_if_sdr in setup.rs");
+        let apply_pos = setup_src
+            .find("enhancer.apply(&s, &c, 0, first.clone())")
+            .expect("initial enhancer.apply in setup.rs");
+        let configure_pos = setup_src
+            .find("m.configure_encoder(&s, &c, &first_for_encoder")
+            .expect("configure_encoder with enhanced first frame in setup.rs");
+        assert!(
+            fallback_pos < apply_pos && apply_pos < configure_pos,
+            "initial enhancement must run after HDR fallback and before configure_encoder"
+        );
+
+        let run_src = include_str!("../run.rs").replace("\r\n", "\n");
+        assert!(
+            !run_src.contains("Enhancer::default()"),
+            "run.rs must reuse the initialized Enhancer carried on Captured"
+        );
+        let tune_in_run = run_src
+            .find("enhancer.tune(&h, &raw_image, &base_config)")
+            .expect("enhancer.tune in run.rs");
+        let apply_in_run = run_src
+            .find("enhancer.apply(&s, &runtime_config, runtime_revision, raw_image.clone())")
+            .expect("enhancer.apply in run.rs");
+        assert!(tune_in_run < apply_in_run);
+        let between_tune_and_apply = &run_src[tune_in_run..apply_in_run];
+        let will_change_pos = between_tune_and_apply
+            .find("enhancer.will_change(")
+            .expect("enhancer.will_change guard before enhancer.apply");
+        let phase_pos = between_tune_and_apply
+            .find("Phase::EncoderCreate")
+            .expect("Phase::EncoderCreate mark before enhancer.apply");
+        assert!(
+            will_change_pos < phase_pos,
+            "live enhancement switch must mark Phase::EncoderCreate under enhancer.will_change before enhancer.apply"
+        );
+    }
 }

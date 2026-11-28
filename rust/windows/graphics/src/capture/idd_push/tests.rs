@@ -465,3 +465,27 @@ fn latest_written_seq_tracks_latest_published_and_in_flight_writing_slots() {
     ));
     assert_eq!(fences::latest_written_seq_in(&header, 4), 8);
 }
+
+#[test]
+fn period_to_millihz_converts_stream_periods_and_clamps_bounds() {
+    use butterpollo_media_policy::framegen::Rate;
+
+    assert_eq!(transport::period_to_millihz(Duration::ZERO), 0);
+    for rate in [59_940, 60_000, 90_000, 120_000, 144_000, 240_000] {
+        assert_eq!(
+            transport::period_to_millihz(Rate(rate).period()),
+            rate,
+            "{rate}"
+        );
+    }
+    assert_eq!(
+        transport::period_to_millihz(Duration::from_secs(10)),
+        1_000,
+        "very slow periods clamp to 1 Hz"
+    );
+    assert_eq!(
+        transport::period_to_millihz(Duration::from_nanos(1)),
+        1_000_000,
+        "very fast periods clamp to 1000 Hz"
+    );
+}
