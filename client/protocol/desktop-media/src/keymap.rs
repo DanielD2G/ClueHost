@@ -96,9 +96,8 @@ pub fn virtual_key(scancode: SDL_Scancode, system_keys: bool) -> Option<(u16, u8
         SDL_SCANCODE_LANG1 | SDL_SCANCODE_INTERNATIONAL4 => 0x1C,
         SDL_SCANCODE_LANG2 | SDL_SCANCODE_INTERNATIONAL5 => 0x1D,
         SDL_SCANCODE_INTERNATIONAL2 | SDL_SCANCODE_LANG3 | SDL_SCANCODE_LANG4 => 0xF2,
-        SDL_SCANCODE_MUTE => 0xAD,
-        SDL_SCANCODE_VOLUMEDOWN => 0xAE,
-        SDL_SCANCODE_VOLUMEUP => 0xAF,
+        // Volume and mute keys stay local: the client OS already acts on them locally, so
+        // forwarding them changes both the client and host volume at once.
         SDL_SCANCODE_MEDIA_NEXT_TRACK => 0xB0,
         SDL_SCANCODE_MEDIA_PREVIOUS_TRACK => 0xB1,
         SDL_SCANCODE_MEDIA_STOP => 0xB2,
@@ -131,9 +130,12 @@ mod tests {
         assert_eq!(virtual_key(SDL_SCANCODE_INTERNATIONAL5, false), Some((0x1D, 0)));
         assert_eq!(virtual_key(SDL_SCANCODE_INTERNATIONAL2, false), Some((0xF2, 0)));
         assert_eq!(virtual_key(SDL_SCANCODE_LANG3, false), Some((0xF2, 0)));
-        assert_eq!(virtual_key(SDL_SCANCODE_MUTE, false), Some((0xAD, 0)));
-        assert_eq!(virtual_key(SDL_SCANCODE_VOLUMEDOWN, false), Some((0xAE, 0)));
-        assert_eq!(virtual_key(SDL_SCANCODE_VOLUMEUP, false), Some((0xAF, 0)));
+        assert_eq!(virtual_key(SDL_SCANCODE_MUTE, false), None);
+        assert_eq!(virtual_key(SDL_SCANCODE_MUTE, true), None);
+        assert_eq!(virtual_key(SDL_SCANCODE_VOLUMEDOWN, false), None);
+        assert_eq!(virtual_key(SDL_SCANCODE_VOLUMEDOWN, true), None);
+        assert_eq!(virtual_key(SDL_SCANCODE_VOLUMEUP, false), None);
+        assert_eq!(virtual_key(SDL_SCANCODE_VOLUMEUP, true), None);
         assert_eq!(virtual_key(SDL_SCANCODE_MEDIA_PLAY_PAUSE, false), Some((0xB3, 0)));
     }
 }

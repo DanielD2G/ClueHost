@@ -119,6 +119,11 @@ fn shortcuts_and_keys_without_a_code_stay_on_the_main_loop() {
     assert!(direct_key(Some(PRESENTING), (0, 0), SDL_SCANCODE_TAB, chord, false).is_some(), "the chord's release");
     assert!(direct_key(Some(PRESENTING), (0, 0), SDL_SCANCODE_TAB, SDL_KMOD_NONE, true).is_some(), "Tab alone");
     assert_eq!(direct_key(Some(PRESENTING), (0, 0), SDL_SCANCODE_UNKNOWN, SDL_KMOD_NONE, true), None);
+    let with_system_keys = Rules { keys: Some(KeyRules { system_keys: true, right_alt_as_meta: false }), ..PRESENTING };
+    for volume in [SDL_SCANCODE_MUTE, SDL_SCANCODE_VOLUMEDOWN, SDL_SCANCODE_VOLUMEUP] {
+        assert_eq!(key_input(volume, SDL_KMOD_NONE, true, false), None);
+        assert_eq!(direct_key(Some(with_system_keys), (0, 0), volume, SDL_KMOD_NONE, true), None);
+    }
 }
 
 #[test]
