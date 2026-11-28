@@ -606,11 +606,15 @@ mod tests {
             .insert("forward_rumble".into(), "false".into());
         let same_thread = acquire_for(&f.host, &owner, &config).unwrap();
         assert_eq!(Arc::as_ptr(&same_thread), owner_ptr);
+        let old_thread = Arc::downgrade(&same_thread);
         drop(same_thread);
 
         config.values.insert("gamepad".into(), "vhf_xbox".into());
         let new_thread = acquire_for(&f.host, &owner, &config).unwrap();
-        assert_ne!(Arc::as_ptr(&new_thread), owner_ptr);
+        assert!(
+            old_thread.upgrade().is_none(),
+            "changing gamepad profile must drop the parked pad thread before opening a replacement"
+        );
         drop(new_thread);
     }
 
