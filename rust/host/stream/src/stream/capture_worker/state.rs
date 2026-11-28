@@ -29,6 +29,7 @@ pub(in crate::stream) struct CaptureKey {
     wgc_cursor: bool,
     wgc_helper_scheduling: bool,
     idd_fence_ring: bool,
+    idd_hardware_cursor: bool,
     background: bool,
     constant_rate: bool,
     /// Isolates live-switchable owner streams (plus joined guests of the same
@@ -81,6 +82,7 @@ impl CaptureKey {
             wgc_helper_scheduling: !matches!(kind, "ddx" | "dxgi")
                 && config::wgc_helper_streaming_scope(config),
             idd_fence_ring: config.idd_push_fence_ring(),
+            idd_hardware_cursor: config.client_cursor() || config.frame_warp(),
             background: butterpollo_session::background::enabled(config),
             constant_rate,
             switch_scope: None,

@@ -76,6 +76,7 @@ impl Session {
         layout.kind = Kind::KeyedMutex;
         layout.generation = next_generation(layout.generation);
         let next = Ring::keyed(&self.gpu, layout)?;
+        self.last_desktop = None;
         if self.ring.fences.is_some() {
             // Drain the driver's D3D11 work on the old fence ring before dropping
             // its D3D12 shared textures and fences (#148).
@@ -228,6 +229,7 @@ impl Session {
             FenceScope::new(&self.monitor, self.adapter),
             Some(self.remote.clone()),
         )?;
+        self.last_desktop = None;
         if self.ring.fences.is_some() {
             // Synchronously clear and drain the previous fence ring before dropping
             // its shared D3D12 resources (#148).

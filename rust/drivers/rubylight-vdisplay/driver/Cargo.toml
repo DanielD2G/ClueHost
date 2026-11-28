@@ -4,8 +4,7 @@
 # Desktop Duplication.
 #
 # Based on punktfunk's pf-vdisplay by Enrico Bühler (unom), MIT OR Apache-2.0. The in-driver
-# encoder, hardware cursor and remote-session (seat) adapter of that driver are not part of
-# this phase.
+# encoder and remote-session (seat) adapter of that driver are not part of this driver.
 [package]
 name = "rubylight-vdisplay"
 edition.workspace = true

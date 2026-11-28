@@ -213,7 +213,7 @@ The second line appears only when the host offers something, and stock clients i
 | `0x553C` | Rate change | `rate_change::RateChangeRequest`, `rate_change::RateChangeResult` | both | for a launch with `rlRateChange=1` | none |
 | `0x553D` | Pipeline rates | `pipeline_rates::PipelineRatesRequest`, `pipeline_rates::PipelineRatesReport` | both | always | `PipelineRatesVersion` |
 | `0x553E` | Keyboard layout | `keyboard_layout::KeyboardLayout` | client to host | while `keyboard` is on and `keyboard_layout = client` (the default) | `KeyboardLayoutVersion` |
-| `0x5540` | Cursor shape request | `cursor_shape::CursorShapeRequest` | client to host | while `client_cursor` is on (the default) and `capture` is `ddx` or `dxgi` | `CursorShapeVersion` |
+| `0x5540` | Cursor shape request | `cursor_shape::CursorShapeRequest` | client to host | while `client_cursor` is on (the default) and capture is `ddx`/`dxgi`, or `idd-push` (`auto` virtual display) with a hardware-cursor-capable `rubylight-vdisplay` driver | `CursorShapeVersion` |
 | `0x5541` | Cursor shape | `cursor_shape::CursorShape` | host to client | with `0x5540` | `CursorShapeVersion` |
 | `0x5543` | Frame Warp request | `frame_warp_v2::RequestV2` | client to host | while `frame_warp` is on (the default) | `FrameWarpProtocol` |
 | `0x5544` | Frame Warp model | `frame_warp::Model` | host to client | with `0x5543` | `FrameWarpProtocol` |

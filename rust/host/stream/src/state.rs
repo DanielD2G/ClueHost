@@ -139,6 +139,9 @@ pub struct Host {
     /// NVIDIA component (`butterpollo_media_policy::nvidia_enhance` bits); 0 without
     /// it and on other GPUs.
     pub nvidia_enhancements: std::sync::atomic::AtomicU8,
+    /// Whether the installed Rubylight virtual display driver advertises
+    /// `CAP_HARDWARE_CURSOR` (probed on startup and refreshed when virtual displays open).
+    pub vdisplay_hardware_cursor: std::sync::atomic::AtomicBool,
     /// Why the startup check found an enhancement unavailable, per
     /// enhancement, for the console; empty in other builds.
     pub nvidia_enhancement_errors: Mutex<Vec<(&'static str, String)>>,
@@ -287,6 +290,15 @@ impl Host {
     /// that starts wakes it by itself ([`Sessions::with_waker`]).
     pub fn wake_maintenance(&self) {
         self.maintain_wake.notify_one();
+    }
+
+    /// Probe whether the installed Rubylight virtual display driver advertises
+    /// `CAP_HARDWARE_CURSOR` and publish the result for protocol offers.
+    pub fn refresh_vdisplay_hardware_cursor(&self) {
+        let supported =
+            butterpollo_win_display::display::rubylight_vdd::hardware_cursor_supported();
+        self.vdisplay_hardware_cursor
+            .store(supported, std::sync::atomic::Ordering::Release);
     }
 
     /// What [`Host::wake_maintenance`] notifies.

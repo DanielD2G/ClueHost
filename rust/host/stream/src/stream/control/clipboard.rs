@@ -108,7 +108,7 @@ pub(super) fn handle_clipboard_and_focus_packet(
             let Ok(config) = p.config(h, s) else {
                 return true;
             };
-            let offered = crate::extensions::offered(h, &config).cursor_shape;
+            let offered = crate::extensions::cursor_shape_for_launch(h, &config, &s.launch);
             match s.client_cursor.on_request(payload, offered, p.cursor_owner) {
                 Some(enabled) => {
                     tracing::info!(

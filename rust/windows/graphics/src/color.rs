@@ -200,11 +200,11 @@ pub(crate) fn scrgb_pq10(light: [f32; 3]) -> [u16; 3] {
         (signal * 1023.).round() as u16
     })
 }
-pub(crate) fn pointer_linear(value: u8) -> f32 {
-    srgb_table()[value as usize] * 1.25
+pub(crate) fn pointer_linear_scaled(value: u8, white_scale: f32) -> f32 {
+    srgb_table()[value as usize] * white_scale
 }
-pub(crate) fn pointer_srgb(linear: f32) -> f32 {
-    let value = (linear / 1.25).clamp(0., 1.);
+pub(crate) fn pointer_srgb_scaled(linear: f32, white_scale: f32) -> f32 {
+    let value = (linear / white_scale.max(0.0001)).clamp(0., 1.);
     if value <= 0.0031308 {
         value * 12.92
     } else {

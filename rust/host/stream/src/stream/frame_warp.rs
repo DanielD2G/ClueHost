@@ -9,7 +9,8 @@
 //! from the thumbnails and HUD masks these passes already read back, measured on the CPU
 //! (`butterpollo_media_policy::frame_warp::confidence`), so there is no
 //! `compute_frame_warp_v2.rs` and no second pass over the capture. Whether the host's pointer
-//! shows comes with each capture ([`GpuImage::pointer`], Desktop Duplication only).
+//! shows comes with each capture ([`GpuImage::pointer`], Desktop Duplication and cursor-separated
+//! `idd-push` on `rubylight-vdisplay`).
 
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, SyncSender};

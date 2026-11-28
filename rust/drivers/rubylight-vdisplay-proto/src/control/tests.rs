@@ -399,6 +399,119 @@ fn fence_ring_request_extends_the_ring_request() {
 }
 
 #[test]
+fn hardware_cursor_requests_round_trip_and_validate() {
+    let request = SetHardwareCursorRequest {
+        session_id: 0x6000_0000_0000_0099,
+        generation: 5,
+        max_width: crate::cursor::MAX_DIM,
+        max_height: crate::cursor::MAX_DIM,
+        section_bytes: crate::cursor::SECTION_BYTES as u32,
+        section: 0x400,
+        event: 0x404,
+    };
+    let bytes = request.encode();
+    assert_eq!(bytes.len(), SetHardwareCursorRequest::SIZE);
+    assert_eq!(SetHardwareCursorRequest::decode(&bytes), Ok(request));
+    let handles: Vec<u64> = request.handles().collect();
+    assert_eq!(handles, [0x400, 0x404]);
+
+    let mut reserved = bytes;
+    reserved[47] = 1;
+    assert_eq!(
+        SetHardwareCursorRequest::decode(&reserved),
+        Err(WireError::Invalid("reserved"))
+    );
+    for (bad, field) in [
+        (
+            SetHardwareCursorRequest {
+                session_id: 0,
+                ..request
+            },
+            "session id",
+        ),
+        (
+            SetHardwareCursorRequest {
+                generation: 0,
+                ..request
+            },
+            "generation",
+        ),
+        (
+            SetHardwareCursorRequest {
+                max_width: 0,
+                ..request
+            },
+            "cursor size",
+        ),
+        (
+            SetHardwareCursorRequest {
+                max_height: crate::cursor::MAX_DIM + 1,
+                ..request
+            },
+            "cursor size",
+        ),
+        (
+            SetHardwareCursorRequest {
+                section_bytes: (crate::cursor::SECTION_BYTES - 1) as u32,
+                ..request
+            },
+            "section size",
+        ),
+        (
+            SetHardwareCursorRequest {
+                section: 0,
+                ..request
+            },
+            "handle",
+        ),
+        (
+            SetHardwareCursorRequest {
+                event: request.section,
+                ..request
+            },
+            "duplicate handles",
+        ),
+    ] {
+        assert_eq!(
+            SetHardwareCursorRequest::decode(&bad.encode()),
+            Err(WireError::Invalid(field)),
+            "{field}"
+        );
+    }
+
+    let clear_any = ClearHardwareCursorRequest {
+        session_id: 0x6000_0000_0000_0099,
+        generation: 0,
+    };
+    assert_eq!(
+        ClearHardwareCursorRequest::decode(&clear_any.encode()),
+        Ok(clear_any)
+    );
+    let clear_scoped = ClearHardwareCursorRequest {
+        session_id: 0x6000_0000_0000_0099,
+        generation: 5,
+    };
+    assert_eq!(
+        ClearHardwareCursorRequest::decode(&clear_scoped.encode()),
+        Ok(clear_scoped)
+    );
+    let bad_clear = ClearHardwareCursorRequest {
+        session_id: 0,
+        generation: 1,
+    };
+    assert_eq!(
+        ClearHardwareCursorRequest::decode(&bad_clear.encode()),
+        Err(WireError::Invalid("session id"))
+    );
+    let mut bad_reserved = clear_scoped.encode();
+    bad_reserved[15] = 1;
+    assert_eq!(
+        ClearHardwareCursorRequest::decode(&bad_reserved),
+        Err(WireError::Invalid("reserved"))
+    );
+}
+
+#[test]
 fn capabilities_are_distinct_bits() {
     let caps = [
         CAP_FRAME_RING,
@@ -406,6 +519,7 @@ fn capabilities_are_distinct_bits() {
         CAP_UPDATE_MODES,
         CAP_SCOPED_CLEAR,
         CAP_FENCE_RING,
+        CAP_HARDWARE_CURSOR,
     ];
     for (i, a) in caps.iter().enumerate() {
         assert_eq!(a.count_ones(), 1);

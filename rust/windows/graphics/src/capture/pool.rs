@@ -50,6 +50,11 @@ pub struct Image {
 #[derive(Clone)]
 pub struct GpuImage {
     pub(crate) cursor: Option<crate::cursor::Cursor>,
+    /// True when the capture backend actively separated the OS cursor from `texture`
+    /// (Desktop Duplication, or `idd-push` with `rubylight-vdisplay` hardware cursor active).
+    /// False whenever DWM already composited the OS cursor into `texture`, so callers never
+    /// hide the client cursor without a visible OS cursor or double-draw it.
+    pub(crate) separated_cursor: bool,
     pub width: u32,
     pub height: u32,
     pub pixel: Pixel,
@@ -87,7 +92,7 @@ pub struct GpuImage {
     /// the capture does not repeat.
     pub origin: u64,
 }
-/// A shown pointer Desktop Duplication supplied beside a picture.
+/// A shown pointer supplied beside a picture (Desktop Duplication or `idd-push` hardware cursor).
 pub struct PointerShape<'a> {
     pub width: u32,
     pub height: u32,
@@ -96,18 +101,27 @@ pub struct PointerShape<'a> {
     /// Logic alpha (0 transparent, 128 inverts the screen by the pixel's color, 255
     /// opaque) for monochrome and masked shapes; straight alpha otherwise.
     pub logic: bool,
+    /// HDR cursor white level in nits when supplied by the virtual display driver (`QueryHardwareCursor3`).
+    pub sdr_white_nits: Option<f32>,
     /// `width * height` RGBA pixels, rows top to bottom; a shape seen again shares them.
     pub pixels: &'a std::sync::Arc<[u8]>,
 }
 impl GpuImage {
+    /// Whether this picture came from a capture that actively separated the OS pointer from
+    /// the desktop surface (`ddx`, or `idd-push` while the virtual display driver reports
+    /// hardware cursor active).
+    pub fn cursor_separated(&self) -> bool {
+        self.separated_cursor
+    }
     /// The pointer drawn into this picture, when the capture supplies it apart from the
-    /// desktop (Desktop Duplication) and it is shown.
+    /// desktop (`ddx` or cursor-separated `idd-push`) and it is shown.
     pub fn pointer(&self) -> Option<PointerShape<'_>> {
         self.cursor.as_ref().map(|cursor| PointerShape {
             width: cursor.width,
             height: cursor.height,
             hotspot: cursor.hotspot,
             logic: cursor.logic,
+            sdr_white_nits: cursor.sdr_white_nits,
             pixels: &cursor.pixels,
         })
     }
@@ -125,6 +139,7 @@ impl GpuImage {
         let now = Instant::now();
         Self {
             cursor: None,
+            separated_cursor: false,
             width,
             height,
             pixel,
@@ -149,6 +164,7 @@ impl GpuImage {
         self.acquired = source.acquired;
         self.published = source.published;
         self.cursor = source.cursor.clone();
+        self.separated_cursor = source.separated_cursor;
         self.focus = source.focus;
         self.repeat = source.repeat;
         self.origin = source.origin;

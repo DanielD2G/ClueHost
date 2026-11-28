@@ -21,6 +21,7 @@ mod direct_3d_device;
 mod entry;
 mod frame_retry;
 mod frame_ring;
+mod hardware_cursor;
 mod lifecycle;
 mod monitor;
 mod registry;

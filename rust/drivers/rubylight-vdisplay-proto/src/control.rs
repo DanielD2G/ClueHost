@@ -15,7 +15,9 @@ use crate::modes;
 use crate::ring;
 
 mod frame_ring;
+mod hardware_cursor;
 pub use frame_ring::{ClearFrameRingRequest, SetFenceRingRequest, SetFrameRingRequest};
+pub use hardware_cursor::{ClearHardwareCursorRequest, SetHardwareCursorRequest};
 
 /// `FILE_DEVICE_UNKNOWN`.
 pub const DEVICE_TYPE: u32 = 0x22;
@@ -69,9 +71,18 @@ pub const IOCTL_CLEAR_FRAME_RING_GENERATION: u32 = ctl_code(0xB0B);
 /// its handles as [`IOCTL_SET_FRAME_RING`] does. Present when the driver reports
 /// [`CAP_FENCE_RING`].
 pub const IOCTL_SET_FENCE_RING: u32 = ctl_code(0xB0C);
+/// Opt a monitor into hardware cursor separation and share its cursor snapshot section and
+/// notification event. Input [`SetHardwareCursorRequest`]; on success the driver owns its
+/// handles, on failure it owns none and the host closes them remotely. Present when the
+/// driver reports [`CAP_HARDWARE_CURSOR`].
+pub const IOCTL_SET_HARDWARE_CURSOR: u32 = ctl_code(0xB0D);
+/// Disarm hardware cursor separation on a monitor (optionally scoped by generation) so DWM
+/// returns to compositing the OS cursor into the swap chain. Input
+/// [`ClearHardwareCursorRequest`]. Present when the driver reports [`CAP_HARDWARE_CURSOR`].
+pub const IOCTL_CLEAR_HARDWARE_CURSOR: u32 = ctl_code(0xB0E);
 
 /// Every IOCTL this protocol defines, for the uniqueness test and the driver's dispatch.
-pub const ALL_IOCTLS: [u32; 13] = [
+pub const ALL_IOCTLS: [u32; 15] = [
     IOCTL_GET_INFO,
     IOCTL_ADD,
     IOCTL_REMOVE,
@@ -85,6 +96,8 @@ pub const ALL_IOCTLS: [u32; 13] = [
     IOCTL_DRAIN_LOG,
     IOCTL_CLEAR_FRAME_RING_GENERATION,
     IOCTL_SET_FENCE_RING,
+    IOCTL_SET_HARDWARE_CURSOR,
+    IOCTL_CLEAR_HARDWARE_CURSOR,
 ];
 
 /// NTSTATUS values the driver completes requests with, and the Win32 error each becomes in
@@ -211,6 +224,10 @@ pub const CAP_SCOPED_CLEAR: u32 = 1 << 3;
 /// keyed-mutex rings to a driver without it, and a driver with it still takes them from a
 /// host that sends one.
 pub const CAP_FENCE_RING: u32 = 1 << 4;
+/// [`InfoReply::caps`]: [`IOCTL_SET_HARDWARE_CURSOR`] and [`IOCTL_CLEAR_HARDWARE_CURSOR`]
+/// opt a monitor into hardware cursor separation via [`crate::cursor`]. Hosts talk to older
+/// drivers without this bit by leaving the OS cursor composited in the swap chain.
+pub const CAP_HARDWARE_CURSOR: u32 = 1 << 5;
 
 /// [`IOCTL_GET_INFO`] reply.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -500,6 +517,8 @@ pub const MONITOR_SWAP_CHAIN: u32 = 1 << 1;
 pub const MONITOR_RING: u32 = 1 << 2;
 /// [`MonitorStatus::flags`]: that ring's textures are open on the rendering device.
 pub const MONITOR_RING_OPEN: u32 = 1 << 3;
+/// [`MonitorStatus::flags`]: hardware cursor separation is currently active on this monitor.
+pub const MONITOR_HARDWARE_CURSOR: u32 = 1 << 4;
 
 /// [`IOCTL_QUERY_MONITOR`] output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]

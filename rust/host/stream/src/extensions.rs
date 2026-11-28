@@ -50,6 +50,7 @@ pub fn stream_offered(h: &Shared, config: &Config, dolby: u8, launch: &Launch) -
         rate_change: rate_change(&launch.options),
         clipboard_sync: clipboard_sync(config, launch),
         launch_curtain_stream: launch_curtain_stream(config, launch),
+        cursor_shape: cursor_shape_for_launch(h, config, launch),
         ..offer(h, config, dolby)
     }
 }
@@ -127,7 +128,7 @@ fn offer(h: &Shared, config: &Config, dolby: u8) -> Offered {
         text_input: text_input(h, config),
         keyboard_layout: keyboard_layout(h, config),
         pen_barrel_roll: pen_barrel_roll(config),
-        cursor_shape: cursor_shape(config),
+        cursor_shape: cursor_shape(h, config, None),
         pipeline_rates: pipeline_rates(h, config),
         // `rlDisplayScale` is read on every virtual display launch.
         display_scale: true,
@@ -236,18 +237,68 @@ fn pen_barrel_roll(config: &Config) -> bool {
 }
 
 /// Input (F): cursor shapes for a client-drawn cursor (0x5540), while `client_cursor` is
-/// on and the stream captures with Desktop Duplication: the one capture that supplies the
-/// pointer apart from the desktop, so the stream can leave it out of the video.
-fn cursor_shape(config: &Config) -> bool {
-    config.client_cursor()
-        && matches!(
-            config
-                .get("capture", "auto")
-                .trim()
-                .to_ascii_lowercase()
-                .as_str(),
-            "ddx" | "dxgi"
-        )
+/// on and the stream uses a capture that can supply the pointer apart from the desktop:
+/// Desktop Duplication (`ddx`/`dxgi`), or Rubylight virtual display driver push
+/// (`idd-push`, or `auto` on a virtual display) when the installed `rubylight-vdisplay`
+/// driver advertises `CAP_HARDWARE_CURSOR`.
+pub fn cursor_shape_for_launch(h: &Shared, config: &Config, launch: &Launch) -> bool {
+    cursor_shape(h, config, Some(launch))
+}
+
+fn cursor_shape(h: &Shared, config: &Config, launch: Option<&Launch>) -> bool {
+    let driver_hw_cursor = h
+        .vdisplay_hardware_cursor
+        .load(std::sync::atomic::Ordering::Acquire);
+    let windows_11 = butterpollo_win_display::display::virtual_display_os();
+    cursor_shape_with(config, driver_hw_cursor, windows_11, launch)
+}
+
+fn virtual_display_active(config: &Config, windows_11: bool, launch: Option<&Launch>) -> bool {
+    if let Some(launch) = launch {
+        if launch.nucleus.is_some() {
+            return false;
+        }
+        if butterpollo_session::background::enabled(config) {
+            return true;
+        }
+        if let Some(override_mode) = launch
+            .client
+            .extra
+            .get("virtual_display_mode")
+            .and_then(serde_json::Value::as_str)
+            .filter(|s| !s.is_empty() && *s != "global")
+        {
+            return override_mode != "disabled";
+        }
+    }
+    if butterpollo_session::background::enabled(config)
+        || config.boolean("dd_activate_virtual_display", false)
+    {
+        return true;
+    }
+    config.virtual_display_mode(windows_11) != "disabled"
+}
+
+fn cursor_shape_with(
+    config: &Config,
+    driver_hw_cursor: bool,
+    windows_11: bool,
+    launch: Option<&Launch>,
+) -> bool {
+    if !config.client_cursor() {
+        return false;
+    }
+    match config
+        .get("capture", "auto")
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "ddx" | "dxgi" => true,
+        "idd-push" | "idd_push" => driver_hw_cursor,
+        "" | "auto" => driver_hw_cursor && virtual_display_active(config, windows_11, launch),
+        _ => false,
+    }
 }
 
 /// Video: Frame Warp 2 (0x5543-0x5546 and the meta 0x5549), while `frame_warp`
@@ -368,10 +419,12 @@ mod tests {
         }
     }
 
-    /// The client-drawn cursor is offered only with Desktop Duplication capture, which
-    /// supplies the pointer apart, and while `client_cursor` is on.
+    /// The client-drawn cursor is offered with Desktop Duplication capture, or with
+    /// Rubylight virtual display driver push (`idd-push` / `auto` virtual display) when the
+    /// installed driver advertises `CAP_HARDWARE_CURSOR`, while `client_cursor` is on.
     #[test]
-    fn cursor_shapes_need_desktop_duplication() {
+    fn cursor_shapes_need_desktop_duplication_or_vdisplay_hardware_cursor() {
+        // Without a hardware-cursor virtual display driver: Desktop Duplication only.
         for (text, offered) in [
             ("", false),
             ("capture = auto\n", false),
@@ -382,7 +435,45 @@ mod tests {
             ("capture = ddx\nclient_cursor = false\n", false),
         ] {
             let config = Config::parse(text).unwrap();
-            assert_eq!(cursor_shape(&config), offered, "{text}");
+            assert_eq!(
+                cursor_shape_with(&config, false, true, None),
+                offered,
+                "no driver hw cursor: {text}"
+            );
+        }
+
+        // With `CAP_HARDWARE_CURSOR` advertised by `rubylight-vdisplay`:
+        for (text, windows_11, offered) in [
+            ("", true, true),
+            ("capture = auto\n", true, true),
+            (
+                "capture = auto\nvirtual_display_mode = disabled\n",
+                true,
+                false,
+            ),
+            (
+                "capture = auto\nvirtual_display_mode = disabled\ndd_activate_virtual_display = true\n",
+                true,
+                true,
+            ),
+            ("capture = auto\n", false, false),
+            (
+                "capture = auto\nvirtual_display_mode = per_client\n",
+                false,
+                true,
+            ),
+            ("capture = idd-push\n", false, true),
+            ("capture = idd-push\nclient_cursor = false\n", true, false),
+            ("capture = wgc\n", true, false),
+            ("capture = ddx\n", true, true),
+            ("capture = auto\nclient_cursor = false\n", true, false),
+        ] {
+            let config = Config::parse(text).unwrap();
+            assert_eq!(
+                cursor_shape_with(&config, true, windows_11, None),
+                offered,
+                "driver hw cursor (win11={windows_11}): {text}"
+            );
         }
     }
 

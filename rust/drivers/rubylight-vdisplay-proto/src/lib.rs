@@ -27,6 +27,7 @@ extern crate alloc;
 extern crate std;
 
 pub mod control;
+pub mod cursor;
 pub mod edid;
 pub mod modes;
 pub mod ring;

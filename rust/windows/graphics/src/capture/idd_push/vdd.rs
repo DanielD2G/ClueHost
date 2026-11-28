@@ -1,6 +1,8 @@
 //! Decoupled Rubylight virtual display driver bridge and WUDFHost handle duplicator.
 use anyhow::{Context, Result};
-use rubylight_vdisplay_proto::control::{MonitorStatus, SetFenceRingRequest, SetFrameRingRequest};
+use rubylight_vdisplay_proto::control::{
+    MonitorStatus, SetFenceRingRequest, SetFrameRingRequest, SetHardwareCursorRequest,
+};
 use windows::Win32::Foundation::{
     CloseHandle, DUPLICATE_CLOSE_SOURCE, DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE,
     WAIT_OBJECT_0,
@@ -27,6 +29,8 @@ pub trait VddControl: Send + Sync {
     fn set_fence_ring(&self, request: &SetFenceRingRequest) -> Result<()>;
     fn clear_frame_ring(&self, session_id: u64) -> Result<()>;
     fn clear_frame_ring_generation(&self, session_id: u64, generation: u32) -> Result<()>;
+    fn set_hardware_cursor(&self, request: &SetHardwareCursorRequest) -> Result<()>;
+    fn clear_hardware_cursor(&self, session_id: u64, generation: u32) -> Result<()>;
 }
 
 /// Lookup and driver control bridge supplied by `rust/host` (backed by `butterpollo-win-display`).
