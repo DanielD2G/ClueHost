@@ -46,6 +46,7 @@ pub mod resolution_scale;
 pub mod roaming;
 pub mod rumble;
 pub mod safe_area;
+pub mod sc26_hid;
 pub mod settings_catalog_gen;
 pub mod shortcuts;
 pub mod simple_profile;

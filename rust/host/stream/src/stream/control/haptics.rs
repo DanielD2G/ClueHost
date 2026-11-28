@@ -186,9 +186,13 @@ pub(in crate::stream) fn pad_reports(
                         rumble.forward(feedback_allowed(*kind), *kind, payload)
                     }))
             }
-            PadReport::Motion { id, capabilities } => {
-                sends.messages.extend(motion_requests(id, capabilities))
-            }
+            PadReport::Motion {
+                id,
+                capabilities,
+                rate_hz,
+            } => sends
+                .messages
+                .extend(motion_requests_at_rate(id, capabilities, rate_hz)),
         }
     }
     sends
@@ -196,13 +200,24 @@ pub(in crate::stream) fn pad_reports(
 
 /// Ask the client for an arrived pad's accelerometer (kind 1) and gyroscope
 /// (kind 2) at 200 Hz, when it has them.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(in crate::stream) fn motion_requests(id: u8, capabilities: u16) -> Vec<(u16, Vec<u8>)> {
+    motion_requests_at_rate(id, capabilities, 200)
+}
+
+/// Ask the client for an arrived pad's accelerometer (kind 1) and gyroscope
+/// (kind 2) at `rate_hz` (`250 Hz` for `vhf_steam`, `200 Hz` for other profiles).
+pub(in crate::stream) fn motion_requests_at_rate(
+    id: u8,
+    capabilities: u16,
+    rate_hz: u16,
+) -> Vec<(u16, Vec<u8>)> {
     [(0x10, 1), (0x20, 2)]
         .into_iter()
         .filter(|(sensor, _)| capabilities & sensor != 0)
         .map(|(_, kind)| {
             let mut payload = u16::from(id).to_le_bytes().to_vec();
-            payload.extend_from_slice(&200u16.to_le_bytes());
+            payload.extend_from_slice(&rate_hz.to_le_bytes());
             payload.push(kind);
             (MOTION_EVENT_REQUEST, payload)
         })

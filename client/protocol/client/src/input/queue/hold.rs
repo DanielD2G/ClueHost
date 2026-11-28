@@ -18,6 +18,7 @@ pub(super) struct Held {
     arrivals: [Option<Pending>; MAX_CONTROLLERS as usize],
     identities: [Option<Pending>; MAX_CONTROLLERS as usize],
     speaker_bindings: [Option<Pending>; MAX_CONTROLLERS as usize],
+    steam_attributes: [Option<Pending>; MAX_CONTROLLERS as usize],
     motion: [[Option<Pending>; MAX_MOTION_TYPES]; MAX_CONTROLLERS as usize],
     batteries: [Option<Pending>; MAX_CONTROLLERS as usize],
     touch: Option<Pending>,
@@ -35,6 +36,7 @@ impl Default for Held {
             arrivals: Default::default(),
             identities: Default::default(),
             speaker_bindings: Default::default(),
+            steam_attributes: Default::default(),
             motion: Default::default(),
             batteries: Default::default(),
             touch: None,
@@ -98,8 +100,16 @@ impl InputQueue {
                 ..
             } => {
                 use rubylight_protocol::ps_speaker_pcm::{CTYPE_PS, PS_SPEAKER_CAPABILITY};
+                use rubylight_protocol::steam_controller::{
+                    LI_CCAP_STEAM_ATTRIBUTES, LI_CTYPE_STEAM,
+                };
                 if kind != CTYPE_PS || capabilities & PS_SPEAKER_CAPABILITY == 0 {
                     held.clear_speaker_binding(number);
+                }
+                if (kind != LI_CTYPE_STEAM || capabilities & LI_CCAP_STEAM_ATTRIBUTES == 0)
+                    && let Some(slot) = held.steam_attributes.get_mut(usize::from(number))
+                {
+                    *slot = None;
                 }
                 if let Some(slot) = held.arrivals.get_mut(usize::from(number)) {
                     *slot = Some(pending);
@@ -112,6 +122,11 @@ impl InputQueue {
             }
             InputEvent::SpeakerBinding { number, .. } => {
                 if let Some(slot) = held.speaker_bindings.get_mut(usize::from(number)) {
+                    *slot = Some(pending);
+                }
+            }
+            InputEvent::SteamAttributes(attributes) => {
+                if let Some(slot) = held.steam_attributes.get_mut(usize::from(attributes.controller)) {
                     *slot = Some(pending);
                 }
             }
@@ -226,12 +241,13 @@ impl InputQueue {
                 })
             )
         };
-        // Each identity and speaker binding goes before the arrivals: the host picks the pad
-        // and takes the binding on arrival.
+        // Each identity, speaker binding, and Steam attributes packet goes before the arrivals:
+        // the host picks the pad and takes the binding or attributes on arrival.
         for slot in held
             .identities
             .iter()
             .chain(&held.speaker_bindings)
+            .chain(&held.steam_attributes)
             .chain(&held.arrivals)
         {
             send(slot, out);

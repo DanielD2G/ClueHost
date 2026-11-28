@@ -209,7 +209,8 @@ fn motion_is_requested_after_async_attach_completes() {
         got,
         Some(PadReport::Motion {
             id: 0,
-            capabilities: 0x30
+            capabilities: 0x30,
+            rate_hz: 200,
         })
     );
 }

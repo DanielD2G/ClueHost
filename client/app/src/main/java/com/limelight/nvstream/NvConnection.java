@@ -676,12 +676,21 @@ public class NvConnection {
         return canSendControllerInput() ? MoonBridge.sendControllerIdentityEvent(n, vid, pid) : MoonBridge.LI_ERR_UNSUPPORTED;
     }
 
+    public int sendSteamAttributesEvent(byte n, byte[] attributesPacket) {
+        if (attributesPacket == null) return 0;
+        return canSendControllerInput() ? MoonBridge.sendSteamAttributesEvent(n, attributesPacket) : MoonBridge.LI_ERR_UNSUPPORTED;
+    }
+
     public int sendControllerArrivalEvent(byte n, short mask, byte type, int btnFlags, short caps) {
         return canSendControllerInput() ? MoonBridge.sendControllerArrivalEvent(n, mask, type, btnFlags, caps) : MoonBridge.LI_ERR_UNSUPPORTED;
     }
 
     public int sendControllerTouchEvent(byte n, byte et, int id, float x, float y, float p) {
         return canSendControllerInput() ? MoonBridge.sendControllerTouchEvent(n, et, id, x, y, p) : MoonBridge.LI_ERR_UNSUPPORTED;
+    }
+
+    public int sendControllerTouchEvent(byte n, byte et, byte touchpad, int id, float x, float y, float p) {
+        return canSendControllerInput() ? MoonBridge.sendControllerTouchEvent(n, et, touchpad, id, x, y, p) : MoonBridge.LI_ERR_UNSUPPORTED;
     }
 
     public int sendControllerMotionEvent(byte n, byte mt, float x, float y, float z) {

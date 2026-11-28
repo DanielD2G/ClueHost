@@ -19,7 +19,8 @@ impl Gamepads {
     pub fn launch_controllers(&self, settings: &crate::config::Settings) -> String {
         let players = Controllers::from_saved(settings.controllers, settings.multi_controller);
         let mut listed = 0u16;
-        self.pads
+        let mut entries: Vec<String> = self
+            .pads
             .iter()
             .filter_map(|pad| {
                 let sent = players.sent_index(pad.index)?;
@@ -38,8 +39,9 @@ impl Gamepads {
                 };
                 Some(format!("{sent}:{kind}:{caps}:{buttons}"))
             })
-            .collect::<Vec<_>>()
-            .join(",")
+            .collect();
+        entries.extend(self.sc26.launch_controllers(settings, &mut listed));
+        entries.join(",")
     }
 
     /// The gamepad slots a launch sends as PlayStation controllers (`psmap`), as
@@ -56,10 +58,20 @@ impl Gamepads {
 
     /// Tells the host about every controller (at stream start).
     pub fn announce_all(&mut self, queue: &mut InputQueue) {
+        let used: Vec<u8> = self.pads.iter().map(|p| p.index).collect();
+        let _ = self.sc26.scan(
+            &self.arbitration,
+            &used,
+            self.one_player,
+            self.controller_limit(),
+            true,
+        );
+        self.assign_slots();
         let mask = self.active_mask();
         for pad in self.pads.iter_mut().filter(|pad| !pad.refused) {
             announce(pad, mask, self.motion, queue);
         }
+        self.sc26.announce_all(mask, self.motion, queue);
     }
 
     pub fn announce_new(&mut self, queue: &mut InputQueue) {
@@ -71,6 +83,50 @@ impl Gamepads {
         {
             announce(pad, mask, self.motion, queue);
         }
+        self.sc26.announce_new(mask, self.motion, queue);
+    }
+
+    /// Scans for hotplugged physical SC26 devices and drains HID input/battery reports into `queue`.
+    pub fn poll_sc26(&mut self, queue: Option<&mut InputQueue>) {
+        let used: Vec<u8> = self.pads.iter().map(|p| p.index).collect();
+        let scan_removed = self.sc26.scan(
+            &self.arbitration,
+            &used,
+            self.one_player,
+            self.controller_limit(),
+            false,
+        );
+        self.assign_slots();
+        let mask = self.active_mask();
+        let mut queue = queue;
+        if let Some(q) = queue.as_deref_mut() {
+            for slot in scan_removed {
+                self.send_removed(slot, q);
+            }
+            self.sc26.announce_new(mask, self.motion, q);
+        }
+        let poll_removed = self.sc26.poll_all(queue.as_deref_mut(), mask, self.motion);
+        if let Some(q) = queue {
+            for slot in poll_removed {
+                self.send_removed(slot, q);
+            }
+        }
+    }
+
+    /// Routes host `0x5504` (`SteamHaptic`) directly to matching SC26 hardware.
+    pub fn steam_haptic(&mut self, haptic: &rubylight_protocol::steam_controller::SteamHaptic) {
+        if self.disable_rumble {
+            return;
+        }
+        let _ = self.sc26.handle_haptic(haptic);
+    }
+
+    /// Routes host `0x5505` (`SteamSettings`) directly to matching SC26 hardware.
+    pub fn steam_settings(
+        &mut self,
+        settings: &rubylight_protocol::steam_controller::SteamSettings,
+    ) {
+        let _ = self.sc26.handle_settings(settings);
     }
 
     /// The host forgets gamepad `index` ([`Self::removed`]): a neutral state with it out of the
@@ -176,8 +232,10 @@ impl Gamepads {
         input: Option<&nightjar_core::session::InputHandle>,
     ) {
         if !self.motion {
+            self.sc26.set_motion(index, kind, 0, false);
             return;
         }
+        self.sc26.set_motion(index, kind, rate_hz, self.motion);
         let (sensor, slot, label) = match kind {
             motion_type::ACCEL => (SDL_SENSOR_ACCEL, 0usize, "accel"),
             motion_type::GYRO => (SDL_SENSOR_GYRO, 1usize, "gyro"),
@@ -259,11 +317,13 @@ impl Gamepads {
         // The next stream sets its host's ([`Self::set_limit`]).
         self.limit = None;
         self.refused_notice_shown = false;
+        self.sc26.reset();
         self.assign_slots();
     }
 
     pub fn close_all(&mut self) {
         self.forget_opened();
+        self.sc26.close_all();
         for pad in self.pads.drain(..) {
             if let Some(audio) = &pad.audio {
                 audio.reset(pad.handle);

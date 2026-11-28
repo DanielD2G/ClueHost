@@ -326,6 +326,14 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         usb.handleSetAdaptiveTriggers(controllerNumber, eventFlags, typeLeft, typeRight, left, right);
     }
 
+    public synchronized void handleSteamHaptic(short controllerNumber, byte[] report) {
+        usb.handleSteamHaptic(controllerNumber, report);
+    }
+
+    public synchronized void handleSteamSettings(short controllerNumber, byte command, byte[] triples) {
+        usb.handleSteamSettings(controllerNumber, command, triples);
+    }
+
     boolean checksGyroLiveness(short controllerNumber, SensorManager controllerSensors) { return motion.checksGyroLiveness(controllerNumber, controllerSensors); }
     void fallBackToDeviceSensors(InputDeviceContext context) { motion.fallBackToDeviceSensors(context); }
     public void handleSetMotionEventState(final short controllerNumber, final byte motionType, short reportRateHz) { motion.handleSetMotionEventState(controllerNumber, motionType, reportRateHz); }
@@ -385,6 +393,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     }
 
     @Override public void reportControllerTouch(int controllerId, byte eventType, int pointerId, float x, float y, float pressure) { usb.reportControllerTouch(controllerId, eventType, pointerId, x, y, pressure); }
+    @Override public void reportControllerTouch(int controllerId, byte eventType, byte touchpad, int pointerId, float x, float y, float pressure) { usb.reportControllerTouch(controllerId, eventType, touchpad, pointerId, x, y, pressure); }
     @Override public void reportControllerMotion(int controllerId, byte motionType, float x, float y, float z) { usb.reportControllerMotion(controllerId, motionType, x, y, z); }
     @Override public void reportControllerBattery(int controllerId, byte state, byte percentage) { usb.reportControllerBattery(controllerId, state, percentage); }
     @Override public void deviceStartFailed(int usbDeviceId) { failedUsbDevices.add(usbDeviceId); }

@@ -322,6 +322,12 @@ public abstract class MoonBridgeForwarders implements MoonBridgeConstants {
         return RustBridge.sendControllerIdentityEvent(controllerNumber, vendorId, productId);
     }
 
+    /** Physical Steam Controller (2026) firmware attributes (0x5500_0008), sent before LI_CTYPE_STEAM arrival. */
+    public static int sendSteamAttributesEvent(byte controllerNumber, byte[] attributesPacket) {
+        if (attributesPacket == null || !RustBridge.isAvailable()) return LI_ERR_UNSUPPORTED;
+        return RustBridge.sendSteamAttributesEvent(controllerNumber, attributesPacket);
+    }
+
     public static int sendControllerArrivalEvent(byte controllerNumber, short activeGamepadMask, byte type, int supportedButtonFlags, short capabilities) {
         if (!RustBridge.isAvailable()) return LI_ERR_UNSUPPORTED;
         return RustBridge.sendControllerArrivalEvent(controllerNumber, activeGamepadMask, type, supportedButtonFlags, capabilities);
@@ -330,6 +336,11 @@ public abstract class MoonBridgeForwarders implements MoonBridgeConstants {
     public static int sendControllerTouchEvent(byte controllerNumber, byte eventType, int pointerId, float x, float y, float pressure) {
         if (!RustBridge.isAvailable()) return LI_ERR_UNSUPPORTED;
         return RustBridge.sendControllerTouchEvent(controllerNumber, eventType, pointerId, x, y, pressure);
+    }
+
+    public static int sendControllerTouchEvent(byte controllerNumber, byte eventType, byte touchpad, int pointerId, float x, float y, float pressure) {
+        if (!RustBridge.isAvailable()) return LI_ERR_UNSUPPORTED;
+        return RustBridge.sendControllerTouchEvent(controllerNumber, eventType, touchpad, pointerId, x, y, pressure);
     }
 
     public static int sendControllerMotionEvent(byte controllerNumber, byte motionType, float x, float y, float z) {

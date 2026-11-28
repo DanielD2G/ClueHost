@@ -127,6 +127,24 @@ impl Gamepads {
         }
         // Pausing dropped its USB audio (`removed`): it comes back before the arrival goes.
         if resumed && audio { self.auto_audio(); }
+        let sdl_used: Vec<u8> = self.pads.iter().map(|p| p.index).collect();
+        let one_player = self.one_player;
+        let limit = self.controller_limit();
+        let sc26_removed = match &mut sink {
+            QueueSink::None => self.sc26.arbitrate(&self.arbitration, &sdl_used, one_player, limit, None),
+            QueueSink::Direct(q) => self.sc26.arbitrate(&self.arbitration, &sdl_used, one_player, limit, Some(*q)),
+            QueueSink::Handle(handle) => {
+                let mut removed = Vec::new();
+                handle.input(|q| {
+                    removed = self.sc26.arbitrate(&self.arbitration, &sdl_used, one_player, limit, Some(q));
+                });
+                removed
+            }
+        };
+        self.assign_slots();
+        for slot in sc26_removed {
+            sink.with(|q| self.send_removed(slot, q));
+        }
         sink.with(|q| self.announce_new(q));
         self.arbitration.applied(generation);
         failed
@@ -134,7 +152,7 @@ impl Gamepads {
 
     /// The controllers paused while forwarded over USB.
     pub fn paused_count(&self) -> usize {
-        self.paused.len()
+        self.paused.len() + self.sc26.paused_count()
     }
 }
 

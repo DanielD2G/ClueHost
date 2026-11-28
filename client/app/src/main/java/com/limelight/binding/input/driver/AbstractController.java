@@ -152,6 +152,12 @@ public abstract class AbstractController {
 
     public void setMotionEventState(byte motionType, short reportRateHz) {}
 
+    public void steamHaptic(byte[] report) {}
+
+    public void steamSettings(byte command, byte[] triples) {}
+
+    public byte[] readSteamAttributesPacket(byte controllerNumber) { return null; }
+
     protected void notifyDeviceRemoved() {
         listener.deviceRemoved(this);
     }

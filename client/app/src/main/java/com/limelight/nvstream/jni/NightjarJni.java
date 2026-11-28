@@ -170,6 +170,8 @@ public final class NightjarJni {
 
     public static native int sendControllerIdentityEvent(byte controllerNumber, int vendorId, int productId);
 
+    public static native int sendSteamAttributesEvent(byte controllerNumber, byte[] attributesPacket);
+
     public static native int touchpadTransport();
 
     public static native int touchpadFrame(
@@ -184,6 +186,10 @@ public final class NightjarJni {
 
     public static native int sendControllerTouchEvent(
             byte controllerNumber, byte eventType, int pointerId,
+            float x, float y, float pressure);
+
+    public static native int sendControllerTouchEvent2(
+            byte controllerNumber, byte eventType, byte touchpad, int pointerId,
             float x, float y, float pressure);
 
     public static native int sendControllerMotionEvent(

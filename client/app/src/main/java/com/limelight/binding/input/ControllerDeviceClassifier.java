@@ -168,22 +168,20 @@ final class ControllerDeviceClassifier {
             }
         }
 
-        // Count all USB devices that match our drivers
+        // Count all USB devices that match our drivers (including plug-and-play Steam Controller 2026)
         PreferenceConfiguration config = PreferenceConfiguration.readPreferences(context);
-        if (config.usbDriver || config.usbDualSense || config.usbSwitchPro) {
-            UsbManager usbManager = (UsbManager) context.getSystemService(Context.USB_SERVICE);
-            if (usbManager != null) {
-                for (UsbDevice dev : usbManager.getDeviceList().values()) {
-                    // We explicitly check not to claim devices that appear as InputDevices
-                    // otherwise we will double count them.
-                    if (UsbDriverService.shouldClaimDevice(dev, config) &&
-                            !UsbDriverService.isRecognizedInputDevice(dev)) {
-                        LimeLog.info("Counting UsbDevice: " + dev.getDeviceName());
-                        if (isPlayStation(dev.getVendorId(), dev.getProductId())) {
-                            playStation |= 1 << count;
-                        }
-                        mask |= 1 << count++;
+        UsbManager usbManager = (UsbManager) context.getSystemService(Context.USB_SERVICE);
+        if (usbManager != null) {
+            for (UsbDevice dev : usbManager.getDeviceList().values()) {
+                // We explicitly check not to claim devices that appear as InputDevices
+                // otherwise we will double count them.
+                if (UsbDriverService.shouldClaimDevice(dev, config) &&
+                        !UsbDriverService.isRecognizedInputDevice(dev)) {
+                    LimeLog.info("Counting UsbDevice: " + dev.getDeviceName());
+                    if (isPlayStation(dev.getVendorId(), dev.getProductId())) {
+                        playStation |= 1 << count;
                     }
+                    mask |= 1 << count++;
                 }
             }
         }

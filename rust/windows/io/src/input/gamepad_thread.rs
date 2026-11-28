@@ -82,10 +82,11 @@ pub enum PadReport {
         data: Vec<u8>,
     },
     /// A controller arrived on a profile with motion sensors; the client's
-    /// arrival capabilities say which sensors to ask for.
+    /// arrival capabilities say which sensors to ask for at `rate_hz`.
     Motion {
         id: u8,
         capabilities: u16,
+        rate_hz: u16,
     },
 }
 
@@ -141,6 +142,11 @@ pub(super) trait Pads {
         0
     }
     fn motion_supported(&self, id: u16) -> bool;
+    /// Target motion sensor reporting rate (Hz) for controller `id` (`250 Hz` for `vhf_steam`,
+    /// `200 Hz` otherwise).
+    fn motion_rate_hz(&self, _id: u16) -> u16 {
+        super::gamepads::DEFAULT_MOTION_RATE_HZ
+    }
     /// Whether any pad is plugged in, and so feedback needs polling.
     fn plugged(&self) -> bool;
     /// Registers a wake callback invoked when background pad attachment finishes.
@@ -227,6 +233,9 @@ impl Pads for Gamepads {
     }
     fn motion_supported(&self, id: u16) -> bool {
         Gamepads::motion_supported(self, id)
+    }
+    fn motion_rate_hz(&self, id: u16) -> u16 {
+        Gamepads::motion_rate_hz(self, id)
     }
     fn plugged(&self) -> bool {
         !self.active.is_empty()

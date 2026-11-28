@@ -306,8 +306,8 @@ public class MoonBridge extends MoonBridgeForwarders {
         }
     }
 
-    // Steam Controller (2026) haptic report (0x5504) and settings write (0x5505). A host sends them only for a controller that advertised LI_CCAP_STEAM_HAPTIC or
-    // LI_CCAP_STEAM_SETTINGS, which Nightjar never does yet.
+    // Steam Controller (2026) haptic report (0x5504) and settings write (0x5505) routed to the
+    // physical SteamController2026Driver when a controller advertises LI_CCAP_STEAM_HAPTIC / SETTINGS.
     public static void bridgeClSteamHaptic(short controllerNumber, byte[] report) {
         NvConnectionListener listener = connectionListener;
         if (listener != null) listener.steamHaptic(controllerNumber, report);

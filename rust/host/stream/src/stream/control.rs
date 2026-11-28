@@ -23,7 +23,7 @@ pub(super) use extensions::server_command;
 #[cfg(test)]
 pub(super) use haptics::{
     FEEDBACK_CHANNEL, MOTION_EVENT_REQUEST, PadSends, RUMBLE_MARKER, RumbleForwarded,
-    haptics_negotiated, motion_requests, pad_reports,
+    haptics_negotiated, motion_requests, motion_requests_at_rate, pad_reports,
 };
 #[cfg(test)]
 pub(super) use input::{

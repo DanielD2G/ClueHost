@@ -574,7 +574,8 @@ fn feedback_and_motion_are_reported_back() {
         [
             PadReport::Motion {
                 id: 2,
-                capabilities: 0x30
+                capabilities: 0x30,
+                rate_hz: 200,
             },
             PadReport::Feedback {
                 id: 0,

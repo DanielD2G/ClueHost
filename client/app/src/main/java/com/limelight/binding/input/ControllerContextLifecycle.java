@@ -535,10 +535,18 @@ final class ControllerContextLifecycle {
         byte type = context.arrivalType();
         if (!handler.prefConfig.sendControllers) return;
         handler.conn.sendControllerIdentityEvent((byte) context.controllerNumber, context.vendorId, context.productId);
+        short arrivalCaps = handler.slots.withSteamControls((short) context.controllerNumber, capabilities, context.buttonMap);
+        if (type == MoonBridge.LI_CTYPE_STEAM
+                && (arrivalCaps & com.limelight.binding.input.driver.SteamController2026Driver.LI_CCAP_STEAM_ATTRIBUTES) != 0) {
+            byte[] steamAttrs = context.device.readSteamAttributesPacket((byte) context.controllerNumber);
+            if (steamAttrs != null) {
+                handler.conn.sendSteamAttributesEvent((byte) context.controllerNumber, steamAttrs);
+            }
+        }
         int result = handler.conn.sendControllerArrivalEvent((byte) context.controllerNumber, handler.getActiveControllerMask(),
                 type, handler.slots.withSteamControlButtons((short) context.controllerNumber,
                         context.device.getSupportedButtonFlags() | context.buttonMap.targetButtonFlags()),
-                handler.slots.withSteamControls((short) context.controllerNumber, capabilities, context.buttonMap));
+                arrivalCaps);
         if (result != 0) {
             if (!context.arrivalPending) {
                 LimeLog.warning("USB controller announcement deferred: slot=" + context.controllerNumber + ", rc=" + result);

@@ -94,6 +94,28 @@ final class ControllerUsbRouter {
         }
     }
 
+    void handleSteamHaptic(short controllerNumber, byte[] report) {
+        if (handler.stopped || !handler.rumbleAllowed || report == null) {
+            return;
+        }
+        for (ControllerHandler.UsbDeviceContext context : handler.usbDeviceContexts.values()) {
+            if (context.assignedControllerNumber && context.controllerNumber == controllerNumber) {
+                context.device.steamHaptic(report);
+            }
+        }
+    }
+
+    void handleSteamSettings(short controllerNumber, byte command, byte[] triples) {
+        if (handler.stopped) {
+            return;
+        }
+        for (ControllerHandler.UsbDeviceContext context : handler.usbDeviceContexts.values()) {
+            if (context.assignedControllerNumber && context.controllerNumber == controllerNumber) {
+                context.device.steamSettings(command, triples);
+            }
+        }
+    }
+
     void handleSetControllerLED(short controllerNumber, byte r, byte g, byte b) {
         if (handler.stopped) {
             return;
@@ -384,10 +406,18 @@ final class ControllerUsbRouter {
     }
 
     void reportControllerTouch(int controllerId, byte eventType, int pointerId, float x, float y, float pressure) {
+        reportControllerTouch(controllerId, eventType, (byte) 0, pointerId, x, y, pressure);
+    }
+
+    void reportControllerTouch(int controllerId, byte eventType, byte touchpad, int pointerId, float x, float y, float pressure) {
         ControllerHandler.UsbDeviceContext context = handler.usbDeviceContexts.get(controllerId);
         if (!handler.stopped && handler.inputEnabled && handler.prefConfig.sendControllers && context != null && context.assignedControllerNumber &&
                 (context.capabilities() & MoonBridge.LI_CCAP_TOUCHPAD) != 0) {
-            handler.conn.sendControllerTouchEvent((byte) context.controllerNumber, eventType, pointerId, x, y, pressure);
+            if (touchpad == 0) {
+                handler.conn.sendControllerTouchEvent((byte) context.controllerNumber, eventType, pointerId, x, y, pressure);
+            } else {
+                handler.conn.sendControllerTouchEvent((byte) context.controllerNumber, eventType, touchpad, pointerId, x, y, pressure);
+            }
         }
     }
 
@@ -444,6 +474,10 @@ final class ControllerUsbRouter {
                     (context.capabilities() & MoonBridge.LI_CCAP_TOUCHPAD) != 0) {
                 handler.conn.sendControllerTouchEvent((byte) context.controllerNumber, MoonBridge.LI_TOUCH_EVENT_CANCEL_ALL,
                         0, 0, 0, 0);
+                if ((context.capabilities() & MoonBridge.LI_CCAP_DUAL_TOUCHPAD) != 0) {
+                    handler.conn.sendControllerTouchEvent((byte) context.controllerNumber, MoonBridge.LI_TOUCH_EVENT_CANCEL_ALL,
+                            (byte) 1, 1, 0, 0, 0);
+                }
             }
             handler.slots.releaseControllerNumber(context);
             handler.usbDeviceContexts.remove(controller.getControllerId(), context);

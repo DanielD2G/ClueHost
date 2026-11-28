@@ -525,7 +525,10 @@ final class GameStreamUiSetup {
             ((FrameLayout) game.streamView.getParent()).addView(game.menuButton, game.menuButton.layoutParams());
             game.touchInput.updateMenuButton();
         }
-        if ((game.prefConfig.usbDriver || game.prefConfig.usbDualSense || game.prefConfig.usbSwitchPro)
+        // Always bind UsbDriverService for primary streams so plug-and-play Steam Controller (2026)
+        // USB devices work with zero extra settings; UsbDriverService.shouldClaimDevice still gates
+        // Xbox/DualSense/Switch Pro behind their existing preferences.
+        if (!DualScreen.isSecond(game.getIntent())
                 && game.app.getRole() != NvApp.Role.REMOTE_MONITOR) {
             game.usbDriverReleased = false;
             game.usbDriverServiceBound = game.bindService(

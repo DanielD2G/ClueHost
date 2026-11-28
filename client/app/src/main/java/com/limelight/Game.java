@@ -696,6 +696,16 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
         controllerHandler.handleSetAdaptiveTriggers(controllerNumber, eventFlags, typeLeft, typeRight, left, right);
     }
 
+    @Override
+    public void steamHaptic(short controllerNumber, byte[] report) {
+        controllerHandler.handleSteamHaptic(controllerNumber, report);
+    }
+
+    @Override
+    public void steamSettings(short controllerNumber, byte command, byte[] triples) {
+        controllerHandler.handleSteamSettings(controllerNumber, command, triples);
+    }
+
     @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) { streamConnection.startConnectionOnSurface(); }
     @Override public void surfaceCreated(SurfaceHolder holder) { streamConnection.configureVideoSurface(holder.getSurface()); }
     @Override public void surfaceDestroyed(SurfaceHolder holder) { streamConnection.destroyVideoSurface(); }

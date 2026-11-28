@@ -149,6 +149,9 @@ final class RustBridge {
     static int sendControllerIdentityEvent(byte controllerNumber, int vendorId, int productId) {
         return NightjarJni.sendControllerIdentityEvent(controllerNumber, vendorId, productId);
     }
+    static int sendSteamAttributesEvent(byte controllerNumber, byte[] attributesPacket) {
+        return NightjarJni.sendSteamAttributesEvent(controllerNumber, attributesPacket);
+    }
     /** How the host takes a physical touchpad's fingers: {@link MoonBridge#TOUCHPAD_NONE}, _INDIVIDUAL or _FRAME. */
     static int touchpadTransport() { return NightjarJni.touchpadTransport(); }
     /** One motion event of a physical touchpad: the first {@code count} fingers on it, positions 0-1 on its surface. */
@@ -162,6 +165,9 @@ final class RustBridge {
     }
     static int sendControllerTouchEvent(byte controllerNumber, byte eventType, int pointerId, float x, float y, float pressure) {
         return NightjarJni.sendControllerTouchEvent(controllerNumber, eventType, pointerId, x, y, pressure);
+    }
+    static int sendControllerTouchEvent(byte controllerNumber, byte eventType, byte touchpad, int pointerId, float x, float y, float pressure) {
+        return NightjarJni.sendControllerTouchEvent2(controllerNumber, eventType, touchpad, pointerId, x, y, pressure);
     }
     static int sendControllerMotionEvent(byte controllerNumber, byte motionType, float x, float y, float z) {
         return NightjarJni.sendControllerMotionEvent(controllerNumber, motionType, x, y, z);

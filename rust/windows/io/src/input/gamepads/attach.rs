@@ -67,10 +67,11 @@ impl Gamepads {
         let Some(global) = self.active.get(&id).copied() else {
             return;
         };
+        let profile = self.profiles.remove(&id);
+        self.log_and_reset_slot_feedback(id, global, profile);
         self.active.remove(&id);
         self.recreated_at.remove(&id);
         self.dropped.remove(&id);
-        self.profiles.remove(&id);
         self.states.remove(&id);
         self.last_feedback.remove(&id);
         self.feedback_failures.remove(&id);
@@ -443,11 +444,12 @@ impl Gamepads {
                 return Ok(());
             }
             // Some clients send arrival capabilities after their first state.
+            let old_profile = self.profiles.remove(&id);
+            self.log_and_reset_slot_feedback(id, global, old_profile);
             self.backend.unplug(u32::from(global))?;
             self.active.remove(&id);
             self.recreated_at.remove(&id);
             self.dropped.remove(&id);
-            self.profiles.remove(&id);
             self.last_feedback.remove(&id);
             self.feedback_failures.remove(&id);
             self.pointers.retain(|(pad, _), _| u16::from(*pad) != id);

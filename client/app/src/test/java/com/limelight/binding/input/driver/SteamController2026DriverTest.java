@@ -1,0 +1,410 @@
+/**
+ * Unit tests for {@link SteamController2026Driver}, {@link UsbDriverService} plug-and-play
+ * claiming and Track 8C {@link com.limelight.binding.usb.UsbForwarding} arbitration,
+ * {@link MoonBridge} {@code 0x5504}/{@code 0x5505} routing, {@code 0x5500_0008} attributes on
+ * connect/reconnect, and {@code 0x40_0000} / {@code 0x4000} flag isolation.
+ */
+package com.limelight.binding.input.driver;
+
+import android.app.Application;
+import android.content.Context;
+import android.content.Intent;
+import android.hardware.usb.UsbConfiguration;
+import android.hardware.usb.UsbConstants;
+import android.hardware.usb.UsbDevice;
+import android.hardware.usb.UsbDeviceConnection;
+import android.hardware.usb.UsbEndpoint;
+import android.hardware.usb.UsbInterface;
+import android.hardware.usb.UsbManager;
+import android.os.Looper;
+import android.os.Parcelable;
+
+import com.limelight.nvstream.NvConnectionListener;
+import com.limelight.nvstream.input.ControllerPacket;
+import com.limelight.nvstream.jni.MoonBridge;
+import com.limelight.preferences.PreferenceConfiguration;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.android.controller.ServiceController;
+import org.robolectric.annotation.Config;
+import org.robolectric.shadow.api.Shadow;
+import org.robolectric.shadows.ShadowUsbManager;
+import org.robolectric.util.ReflectionHelpers;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.Assert.*;
+import static org.robolectric.Shadows.shadowOf;
+import static org.robolectric.util.ReflectionHelpers.ClassParameter.from;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 33, application = Application.class,
+        shadows = {UsbPads.Connection.class, com.limelight.PcViewLifecycleTest.NoNativeMoonBridge.class},
+        instrumentedPackages = "com.limelight.nvstream.jni")
+public class SteamController2026DriverTest {
+    private final Application app = RuntimeEnvironment.getApplication();
+    private final UsbPads.Recorder listener = new UsbPads.Recorder();
+    private ServiceController<UsbDriverService> service;
+
+    @Before
+    public void resetPads() {
+        UsbPads.Connection.reset();
+    }
+
+    @After
+    public void tearDown() {
+        if (service != null) {
+            service.destroy();
+            service = null;
+        }
+        MoonBridge.cleanupBridge();
+    }
+
+    private ShadowUsbManager usbManager() {
+        return shadowOf((UsbManager) app.getSystemService(Context.USB_SERVICE));
+    }
+
+    private static UsbEndpoint intEndpoint(int address, int maxPacket) {
+        return ReflectionHelpers.callConstructor(UsbEndpoint.class,
+                from(int.class, address),
+                from(int.class, UsbConstants.USB_ENDPOINT_XFER_INT),
+                from(int.class, maxPacket),
+                from(int.class, 1));
+    }
+
+    private static UsbInterface hidInterface(int id, int subclass, int protocol, UsbEndpoint... endpoints) {
+        UsbInterface iface = ReflectionHelpers.callConstructor(UsbInterface.class,
+                from(int.class, id), from(int.class, 0), from(String.class, "sc26"),
+                from(int.class, UsbConstants.USB_CLASS_HID),
+                from(int.class, subclass), from(int.class, protocol));
+        ReflectionHelpers.callInstanceMethod(iface, "setEndpoints", from(Parcelable[].class, endpoints));
+        return iface;
+    }
+
+    private static UsbDevice sc26Device(String name, int productId) {
+        UsbDevice dev = Shadow.newInstanceOf(UsbDevice.class);
+        ReflectionHelpers.setField(dev, "mName", name);
+        ReflectionHelpers.setField(dev, "mVendorId", SteamController2026Driver.VALVE_VENDOR_ID);
+        ReflectionHelpers.setField(dev, "mProductId", productId);
+        ReflectionHelpers.setField(dev, "mConfigurations", new UsbConfiguration[0]);
+        // Interface 0 = boot mouse (must be skipped), Interface 2 = vendor HID controller.
+        UsbInterface bootMouse = hidInterface(0, 1, 2, intEndpoint(0x81, 8));
+        UsbInterface controllerIf = hidInterface(2, 0, 0, intEndpoint(0x83, 64), intEndpoint(0x03, 64));
+        ReflectionHelpers.setField(dev, "mInterfaces", new UsbInterface[]{bootMouse, controllerIf});
+        return dev;
+    }
+
+    private static byte[] buildInputReport(int rawButtons, short lt, short rt,
+                                           short lx, short ly, short rx, short ry,
+                                           short lpx, short lpy, int lpp,
+                                           short rpx, short rpy, int rpp,
+                                           short gx, short gy, short gz) {
+        ByteBuffer b = ByteBuffer.allocate(SteamController2026Driver.INPUT_REPORT_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        b.put(SteamController2026Driver.INPUT_REPORT_ID);
+        b.put((byte) 7); // sequence
+        b.putInt(rawButtons);
+        b.putShort(lt).putShort(rt);
+        b.putShort(lx).putShort(ly).putShort(rx).putShort(ry);
+        b.putShort(lpx).putShort(lpy).putShort((short) lpp);
+        b.putShort(rpx).putShort(rpy).putShort((short) rpp);
+        b.putInt(123456); // imu timestamp
+        b.putShort((short) 0).putShort((short) 0).putShort((short) 16384); // accel +1g on Moonlight Y
+        b.putShort(gx).putShort(gy).putShort(gz);
+        b.putShort((short) 32767).putShort((short) 0).putShort((short) 0).putShort((short) 0);
+        return b.array();
+    }
+
+    @Test
+    public void detectsUsbAndPuckAndSkipsBootMouseInterface() {
+        UsbDevice usb = sc26Device("/dev/bus/usb/001/020", SteamController2026Driver.PRODUCT_ID_USB);
+        UsbDevice puck = sc26Device("/dev/bus/usb/001/021", SteamController2026Driver.PRODUCT_ID_PUCK);
+
+        assertTrue(SteamController2026Driver.canClaimDevice(usb));
+        assertTrue(SteamController2026Driver.canClaimDevice(puck));
+        assertFalse(SteamController2026Driver.canClaimDevice(UsbPads.dualSense("/dev/bus/usb/001/022")));
+        assertEquals(2, SteamController2026Driver.findHidInterface(usb).getId());
+        assertEquals(SteamController2026Driver.LI_SCATTR_TRANSPORT_USB,
+                SteamController2026Driver.transportForProductId(SteamController2026Driver.PRODUCT_ID_USB));
+        assertEquals(SteamController2026Driver.LI_SCATTR_TRANSPORT_PUCK,
+                SteamController2026Driver.transportForProductId(SteamController2026Driver.PRODUCT_ID_PUCK));
+
+        // Zero new settings: plug-and-play claiming works even with legacy USB toggles off.
+        PreferenceConfiguration defaults = new PreferenceConfiguration();
+        defaults.usbDriver = false;
+        defaults.usbDualSense = false;
+        defaults.usbSwitchPro = false;
+        assertTrue(UsbDriverService.shouldClaimDevice(app, usb, defaults));
+        assertTrue(UsbDriverService.shouldClaimDevice(app, puck, defaults));
+    }
+
+    @Test
+    public void decodesInputDualTrackpadsMotionAndBatteryReports() {
+        UsbDevice usb = sc26Device("/dev/bus/usb/001/023", SteamController2026Driver.PRODUCT_ID_USB);
+        UsbDeviceConnection conn = Shadow.newInstanceOf(UsbDeviceConnection.class);
+        List<String> touches = new ArrayList<>();
+        List<String> motions = new ArrayList<>();
+        AtomicInteger lastButtons = new AtomicInteger();
+        AtomicReference<String> lastBattery = new AtomicReference<>();
+
+        UsbDriverListener spy = new UsbDriverListener() {
+            @Override public void reportControllerState(int id, int buttons, float lx, float ly, float rx, float ry, float lt, float rt) {
+                lastButtons.set(buttons);
+            }
+            @Override public void reportControllerTouch(int id, byte eventType, int pointerId, float x, float y, float p) {
+                touches.add("0:" + eventType + ":" + pointerId);
+            }
+            @Override public void reportControllerTouch(int id, byte eventType, byte touchpad, int pointerId, float x, float y, float p) {
+                touches.add(touchpad + ":" + eventType + ":" + pointerId);
+            }
+            @Override public void reportControllerMotion(int id, byte motionType, float x, float y, float z) {
+                motions.add(motionType + ":" + Math.round(x) + ":" + Math.round(y) + ":" + Math.round(z));
+            }
+            @Override public void reportControllerBattery(int id, byte state, byte pct) {
+                lastBattery.set(state + ":" + pct);
+            }
+            @Override public void deviceRemoved(AbstractController controller) {}
+            @Override public void deviceAdded(AbstractController controller) {}
+        };
+
+        SteamController2026Driver driver = new SteamController2026Driver(usb, conn, 4, spy);
+        assertEquals(MoonBridge.LI_CTYPE_STEAM, driver.getType());
+        assertNotEquals(0, driver.getCapabilities() & SteamController2026Driver.LI_CCAP_STEAM_ATTRIBUTES);
+        assertNotEquals(0, driver.getCapabilities() & SteamController2026Driver.LI_CCAP_STEAM_HAPTIC);
+        assertNotEquals(0, driver.getCapabilities() & SteamController2026Driver.LI_CCAP_STEAM_SETTINGS);
+        assertNotEquals(0, driver.getCapabilities() & MoonBridge.LI_CCAP_DUAL_TOUCHPAD);
+
+        int rawButtons = SteamController2026Driver.SC26_BTN_A
+                | SteamController2026Driver.SC26_BTN_R4
+                | SteamController2026Driver.SC26_BTN_LEFT_GRIP_TOUCH
+                | SteamController2026Driver.SC26_BTN_LEFT_STICK_TOUCH
+                | SteamController2026Driver.SC26_BTN_LEFT_PAD_TOUCH
+                | SteamController2026Driver.SC26_BTN_RIGHT_PAD_TOUCH
+                | SteamController2026Driver.SC26_BTN_RIGHT_TRIGGER_CLICK;
+        byte[] report = buildInputReport(
+                rawButtons, (short) 32767, (short) 0,
+                (short) 16384, (short) -16384, (short) 0, (short) 0,
+                (short) -16384, (short) 16384, 16384,
+                (short) 16384, (short) -16384, 24000,
+                (short) 16384, (short) -8192, (short) 0);
+
+        // Motion off initially: no motion reports emitted.
+        driver.handleReport(report, report.length);
+        assertEquals(
+                ControllerPacket.A_FLAG
+                        | ControllerPacket.PADDLE1_FLAG
+                        | SteamController2026Driver.LEFT_GRIP_TOUCH_FLAG
+                        | SteamController2026Driver.LEFT_STICK_TOUCH_FLAG
+                        | SteamController2026Driver.RIGHT_TRIGGER_CLICK_FLAG,
+                lastButtons.get());
+        assertTrue(touches.contains("0:" + MoonBridge.LI_TOUCH_EVENT_DOWN + ":0"));
+        assertTrue(touches.contains("1:" + MoonBridge.LI_TOUCH_EVENT_DOWN + ":1"));
+        assertTrue(motions.isEmpty());
+
+        // Enable gyro and accel at 250 Hz, then re-deliver input report.
+        driver.setMotionEventState(MoonBridge.LI_MOTION_TYPE_ACCEL, (short) 250);
+        driver.setMotionEventState(MoonBridge.LI_MOTION_TYPE_GYRO, (short) 250);
+        driver.handleReport(report, report.length);
+        assertTrue(motions.contains(MoonBridge.LI_MOTION_TYPE_ACCEL + ":0:10:0"));
+        assertTrue(motions.contains(MoonBridge.LI_MOTION_TYPE_GYRO + ":1000:0:500"));
+
+        // Battery report 0x43.
+        byte[] batt = new byte[SteamController2026Driver.BATTERY_REPORT_SIZE];
+        batt[0] = SteamController2026Driver.BATTERY_REPORT_ID;
+        batt[1] = 2; // charging
+        batt[2] = 75;
+        driver.handleReport(batt, batt.length);
+        assertEquals(MoonBridge.LI_BATTERY_STATE_CHARGING + ":75", lastBattery.get());
+    }
+
+    @Test
+    public void buildsSteamAttributesPacket0x55000008AndRebuildsPerSlotOnReconnect() {
+        byte[] attrReply = new byte[SteamController2026Driver.FEATURE_REPORT_SIZE];
+        attrReply[0] = SteamController2026Driver.FEATURES_REPORT_ID;
+        attrReply[1] = SteamController2026Driver.CMD_GET_ATTRIBUTES_VALUES;
+        attrReply[2] = 15;
+        ByteBuffer.wrap(attrReply, 3, 15).order(ByteOrder.LITTLE_ENDIAN)
+                .put(SteamController2026Driver.ATTR_FIRMWARE_BUILD_TIME).putInt(0x6A4D_85E3)
+                .put(SteamController2026Driver.ATTR_BOOTLOADER_BUILD_TIME).putInt(0x68D2_F92E)
+                .put(SteamController2026Driver.ATTR_BOARD_REVISION).putInt(74);
+
+        byte[] devInfo = new byte[SteamController2026Driver.FEATURE_REPORT_SIZE];
+        devInfo[0] = SteamController2026Driver.FEATURES_REPORT_ID;
+        devInfo[1] = SteamController2026Driver.CMD_GET_DEVICE_INFO;
+        devInfo[2] = 41;
+        devInfo[3] = 0;
+        byte[] buildId = "26e1f7ef1955".getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(buildId, 0, devInfo, 12, buildId.length);
+        byte[] unit = "FXA2026".getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(unit, 0, devInfo, 28, unit.length);
+
+        byte[] boardReply = new byte[SteamController2026Driver.FEATURE_REPORT_SIZE];
+        boardReply[0] = SteamController2026Driver.FEATURES_REPORT_ID;
+        boardReply[1] = SteamController2026Driver.CMD_GET_STRING_ATTRIBUTE;
+        boardReply[2] = 20;
+        boardReply[3] = SteamController2026Driver.STRING_ATTR_BOARD_SERIAL;
+        byte[] board = "BX2026".getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(board, 0, boardReply, 4, board.length);
+
+        byte[] pkt = SteamController2026Driver.buildAttributesPacket(
+                (byte) 3, SteamController2026Driver.LI_SCATTR_TRANSPORT_PUCK,
+                attrReply, devInfo, null, boardReply);
+        assertEquals(SteamController2026Driver.STEAM_ATTRIBUTES_BYTES, pkt.length);
+        ByteBuffer view = ByteBuffer.wrap(pkt);
+        assertEquals(80, view.order(ByteOrder.BIG_ENDIAN).getInt(0));
+        view.order(ByteOrder.LITTLE_ENDIAN);
+        assertEquals(SteamController2026Driver.STEAM_ATTRIBUTES_MAGIC, view.getInt(4));
+        assertEquals((byte) 3, pkt[8]);
+        assertEquals(SteamController2026Driver.LI_SCATTR_TRANSPORT_PUCK, pkt[9]);
+        assertEquals(0x6A4D_85E3, view.getInt(12));
+        assertEquals(0x68D2_F92E, view.getInt(16));
+        assertEquals(74, view.getInt(20));
+        assertEquals("26e1f7ef1955", new String(pkt, 36, 12, StandardCharsets.US_ASCII));
+        assertEquals("FXA2026", new String(pkt, 52, 7, StandardCharsets.US_ASCII));
+        assertEquals("BX2026", new String(pkt, 68, 6, StandardCharsets.US_ASCII));
+    }
+
+    @Test
+    public void routes0x5504And0x5505ThroughMoonBridgeToDriver() throws Exception {
+        UsbDevice usb = sc26Device("/dev/bus/usb/001/024", SteamController2026Driver.PRODUCT_ID_USB);
+        UsbDeviceConnection conn = Shadow.newInstanceOf(UsbDeviceConnection.class);
+        SteamController2026Driver driver = new SteamController2026Driver(usb, conn, 1, listener);
+        assertTrue(driver.start());
+        try {
+            // Re-reading attributes on reconnect returns a valid 84-byte 0x5500_0008 packet.
+            byte[] reconnectAttrs = driver.readSteamAttributesPacket((byte) 2);
+            assertNotNull(reconnectAttrs);
+            assertEquals(SteamController2026Driver.STEAM_ATTRIBUTES_BYTES, reconnectAttrs.length);
+            assertEquals((byte) 2, reconnectAttrs[8]);
+
+            // Route 0x5504 & 0x5505 through MoonBridge's bridgeCl* callbacks to the driver.
+            MoonBridge.setupBridge(null, null, new NvConnectionListener() {
+                @Override public void stageStarting(String stage) {}
+                @Override public void stageComplete(String stage) {}
+                @Override public void stageFailed(String stage, int portFlags, int errorCode) {}
+                @Override public void connectionStarted() {}
+                @Override public void connectionTerminated(int errorCode) {}
+                @Override public void connectionStatusUpdate(int connectionStatus) {}
+                @Override public void displayMessage(String message) {}
+                @Override public void displayTransientMessage(String message) {}
+                @Override public void rumble(short controllerNumber, short lowFreqMotor, short highFreqMotor) {}
+                @Override public void rumbleTriggers(short controllerNumber, short leftTrigger, short rightTrigger) {}
+                @Override public void setHdrMode(boolean enabled, byte[] hdrMetadata) {}
+                @Override public void setMotionEventState(short controllerNumber, byte motionType, short reportRateHz) {}
+                @Override public void setControllerLED(short controllerNumber, byte r, byte g, byte b) {}
+                @Override public void steamHaptic(short controllerNumber, byte[] report) {
+                    if (controllerNumber == 0) driver.steamHaptic(report);
+                }
+                @Override public void steamSettings(short controllerNumber, byte command, byte[] triples) {
+                    if (controllerNumber == 0) driver.steamSettings(command, triples);
+                }
+            }, () -> false);
+
+            int controlsBefore = UsbPads.Connection.controlsEnded.get();
+            byte[] haptic = new byte[]{(byte) 0x82, 0, 2, (byte) 0xFA};
+            MoonBridge.bridgeClSteamHaptic((short) 0, haptic);
+            assertEquals(1, UsbPads.Connection.outputs.size());
+            assertArrayEquals(haptic, UsbPads.Connection.outputs.get(0));
+
+            // Malformed haptic report ID or length is dropped cleanly.
+            MoonBridge.bridgeClSteamHaptic((short) 0, new byte[]{(byte) 0x80, 1, 2});
+            assertEquals(1, UsbPads.Connection.outputs.size());
+
+            // 0x5505 settings write dispatches HID feature SET_REPORT control transfer.
+            MoonBridge.bridgeClSteamSettings((short) 0, SteamController2026Driver.CMD_SET_SETTINGS_VALUES,
+                    new byte[]{SteamController2026Driver.SETTING_LIZARD_MODE, 0, 0});
+            assertTrue(UsbPads.Connection.controlsEnded.get() > controlsBefore);
+        } finally {
+            MoonBridge.setupBridge(null, null, null, null);
+            driver.stop();
+            UsbPads.await(() -> UsbPads.Connection.closes.get() == 1);
+        }
+    }
+
+    @Test
+    public void isolates0x400000Switch2CButtonFromLeftGripTouchAndScopes0x4000() {
+        int bit = SteamController2026Driver.LEFT_GRIP_TOUCH_FLAG;
+        assertEquals(bit, SteamController2026Driver.SWITCH2_C_BUTTON_FLAG);
+        assertEquals(0x0040_0000, bit);
+
+        // Steam Controller keeps 0x40_0000 as LEFT_GRIP_TOUCH_FLAG even without ControllerIdentityVersion.
+        assertEquals(bit | ControllerPacket.A_FLAG,
+                SteamController2026Driver.filterButtonFlags(
+                        MoonBridge.LI_CTYPE_STEAM, SteamController2026Driver.FULL_CAPABILITIES,
+                        bit | ControllerPacket.A_FLAG, false));
+
+        // Switch 2 (Nintendo) keeps 0x40_0000 only with ControllerIdentityVersion.
+        assertEquals(ControllerPacket.A_FLAG,
+                SteamController2026Driver.filterButtonFlags(
+                        MoonBridge.LI_CTYPE_NINTENDO, MoonBridge.LI_CCAP_GYRO,
+                        bit | ControllerPacket.A_FLAG, false));
+        assertEquals(bit | ControllerPacket.A_FLAG,
+                SteamController2026Driver.filterButtonFlags(
+                        MoonBridge.LI_CTYPE_NINTENDO, MoonBridge.LI_CCAP_GYRO,
+                        bit | ControllerPacket.A_FLAG, true));
+
+        // Xbox / PlayStation without grip sense never leak 0x40_0000.
+        assertEquals(ControllerPacket.B_FLAG,
+                SteamController2026Driver.filterButtonFlags(
+                        MoonBridge.LI_CTYPE_PS, MoonBridge.LI_CCAP_RUMBLE,
+                        bit | ControllerPacket.B_FLAG, true));
+
+        // 0x4000 scoping: Steam keeps LI_CCAP_STEAM_ATTRIBUTES; PS keeps speaker 0x4000 without Steam haptics/settings; Xbox drops 0x4000.
+        assertEquals(SteamController2026Driver.FULL_CAPABILITIES,
+                SteamController2026Driver.scopeCapabilities(MoonBridge.LI_CTYPE_STEAM, SteamController2026Driver.FULL_CAPABILITIES));
+        short psDirty = (short) (0x4000 | SteamController2026Driver.LI_CCAP_STEAM_HAPTIC
+                | SteamController2026Driver.LI_CCAP_STEAM_SETTINGS | MoonBridge.LI_CCAP_RUMBLE);
+        assertEquals((short) (0x4000 | MoonBridge.LI_CCAP_RUMBLE),
+                SteamController2026Driver.scopeCapabilities(MoonBridge.LI_CTYPE_PS, psDirty));
+        assertEquals(0,
+                SteamController2026Driver.scopeCapabilities(MoonBridge.LI_CTYPE_XBOX, SteamController2026Driver.FULL_CAPABILITIES)
+                        & (SteamController2026Driver.LI_CCAP_STEAM_ATTRIBUTES
+                        | SteamController2026Driver.LI_CCAP_STEAM_HAPTIC
+                        | SteamController2026Driver.LI_CCAP_STEAM_SETTINGS));
+    }
+
+    @Test
+    public void honorsUsbForwardingArbitrationYieldAndReclaimWithoutReplug() throws Exception {
+        UsbPads.Connection.inputReport = buildInputReport(
+                0, (short) 0, (short) 0, (short) 0, (short) 0, (short) 0, (short) 0,
+                (short) 0, (short) 0, 0, (short) 0, (short) 0, 0, (short) 0, (short) 0, (short) 0);
+        UsbDevice pad = sc26Device("/dev/bus/usb/001/026", SteamController2026Driver.PRODUCT_ID_USB);
+        usbManager().addOrUpdateUsbDevice(pad, true);
+
+        // Even with legacy USB toggles disabled, UsbDriverService claims SC26 plug-and-play.
+        service = Robolectric.buildService(UsbDriverService.class).create();
+        UsbDriverService.UsbDriverBinder binder = (UsbDriverService.UsbDriverBinder) service.get().onBind(new Intent());
+        binder.setListener(listener);
+        binder.start();
+        UsbPads.await(() -> listener.has("added"));
+        assertEquals(1, UsbPads.Connection.claims.get());
+
+        // USB forwarding claims the device: local HID driver yields and releases immediately.
+        UsbDriverService.releaseActiveDevice(pad);
+        UsbDriverService.awaitDeviceRelease(pad, 2000);
+        UsbPads.await(() -> UsbPads.Connection.closes.get() == 1 && listener.has("removed"));
+        assertEquals(UsbPads.Connection.claims.get(), UsbPads.Connection.releases.get());
+
+        // Stray attach broadcast while forwarded must not reclaim it.
+        app.sendBroadcast(new Intent(UsbManager.ACTION_USB_DEVICE_ATTACHED).putExtra(UsbManager.EXTRA_DEVICE, pad));
+        shadowOf(Looper.getMainLooper()).idleFor(1500, java.util.concurrent.TimeUnit.MILLISECONDS);
+        assertEquals(1, UsbPads.Connection.claims.get());
+
+        // Forwarding ends (detach or stream end): UsbDriverService reclaims without replug.
+        UsbDriverService.onForwardingEnded(pad);
+        shadowOf(Looper.getMainLooper()).idle();
+        UsbPads.await(() -> UsbPads.Connection.claims.get() == 2);
+        assertEquals(2, UsbPads.Connection.claims.get());
+    }
+}

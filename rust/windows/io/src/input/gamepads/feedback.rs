@@ -8,6 +8,27 @@ pub(super) struct FeedbackFailure {
     pub(super) reported: Option<Instant>,
 }
 
+/// Compact 12-byte per-slot feedback counters accumulated in memory during play (zero hot-path
+/// logging) and logged once when the controller unplugs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(C)]
+pub(in crate::input) struct SlotFeedbackCounters {
+    /// Forwarded haptic / rumble / PlayStation feedback reports (including `0x5504` Steam haptics).
+    pub(in crate::input) haptic: u32,
+    /// Forwarded `0x5505` Steam Controller settings writes.
+    pub(in crate::input) settings: u32,
+    /// Dropped, malformed, or downgraded (fallback-rumble) feedback reports.
+    pub(in crate::input) dropped: u32,
+}
+
+const _: () = assert!(std::mem::size_of::<SlotFeedbackCounters>() == 12);
+
+impl SlotFeedbackCounters {
+    pub(in crate::input) const fn total(self) -> u64 {
+        self.haptic as u64 + self.settings as u64 + self.dropped as u64
+    }
+}
+
 /// Feedback reports read from one pad per poll at most. The VHF driver hands
 /// out one pending report per call, so a game writing faster than the poll
 /// left a backlog, and its rumble lagged or ran on after it stopped.
@@ -187,21 +208,48 @@ impl Gamepads {
             }
         }
         let arrivals = &self.arrivals;
+        let active = &self.active;
         let steam_haptics = &mut self.steam_haptics;
+        let slot_feedback = &mut self.slot_feedback;
         reports.retain_mut(|(id, kind, data)| {
+            let slot = active
+                .get(id)
+                .copied()
+                .map(usize::from)
+                .filter(|&s| s < slot_feedback.len());
             let (_, capabilities) = arrivals.get(id).copied().unwrap_or_default();
             match steam_pad::route(*id, *kind, data, capabilities) {
-                None => true,
+                None => {
+                    if let Some(s) = slot {
+                        slot_feedback[s].haptic = slot_feedback[s].haptic.saturating_add(1);
+                    }
+                    true
+                }
                 Some(Some(steam_pad::Feedback::Forward(packet, payload))) => {
+                    if let Some(s) = slot {
+                        if *kind == steam_pad::DRIVER_STEAM_SETTINGS {
+                            slot_feedback[s].settings = slot_feedback[s].settings.saturating_add(1);
+                        } else {
+                            slot_feedback[s].haptic = slot_feedback[s].haptic.saturating_add(1);
+                        }
+                    }
                     *kind = packet;
                     *data = payload;
                     true
                 }
                 Some(Some(steam_pad::Feedback::Rumble(haptic))) => {
+                    if let Some(s) = slot {
+                        slot_feedback[s].dropped = slot_feedback[s].dropped.saturating_add(1);
+                    }
                     steam_haptics.push(haptic);
                     false
                 }
-                Some(None) => false,
+                Some(None) => {
+                    if let Some(s) = slot {
+                        slot_feedback[s].dropped = slot_feedback[s].dropped.saturating_add(1);
+                    }
+                    false
+                }
             }
         });
         for (id, deck) in &mut self.decks {
@@ -222,5 +270,31 @@ impl Gamepads {
             );
         }
         reports
+    }
+
+    /// Logs and resets a driver slot's 12-byte feedback counter summary once at controller unplug.
+    pub(super) fn log_and_reset_slot_feedback(
+        &mut self,
+        id: u16,
+        global: u16,
+        profile: Option<u16>,
+    ) {
+        let idx = usize::from(global);
+        if idx >= self.slot_feedback.len() {
+            return;
+        }
+        let counters = std::mem::take(&mut self.slot_feedback[idx]);
+        if counters.total() == 0 {
+            return;
+        }
+        tracing::info!(
+            controller = id,
+            slot = global,
+            profile = profile.map_or("unknown", profile_name),
+            haptic = counters.haptic,
+            settings = counters.settings,
+            dropped = counters.dropped,
+            "virtual controller feedback summary"
+        );
     }
 }

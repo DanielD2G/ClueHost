@@ -16,9 +16,13 @@ mod touch;
 use attach::profile_name;
 #[cfg(test)]
 use attach::{steam_controls_fallback, switch_fallback};
-use feedback::FeedbackFailure;
 #[cfg(test)]
 use feedback::{FEEDBACK_DRAIN, poll_feedback};
+use feedback::{FeedbackFailure, SlotFeedbackCounters};
+/// Default client motion sensor request rate (Hz) for DualSense, DS4, and Switch Pro profiles.
+pub(in crate::input) const DEFAULT_MOTION_RATE_HZ: u16 = 200;
+/// Motion sensor request rate (Hz) for `vhf_steam` (matches the Steam Controller 2026's 4 ms HID cadence).
+pub(in crate::input) const VHF_STEAM_MOTION_RATE_HZ: u16 = 250;
 pub use slots::open_interface;
 #[cfg(test)]
 use slots::reclaim;
@@ -46,6 +50,8 @@ pub struct Gamepads {
     feedback_failures: BTreeMap<u16, FeedbackFailure>,
     /// Feedback reports read from the driver since the thread last asked.
     feedback_drained: usize,
+    /// Compact 12-byte per-slot feedback counters logged once when a controller unplugs.
+    slot_feedback: [SlotFeedbackCounters; 16],
     /// When each pad the driver's device lost was last created again: a driver
     /// that stays gone is asked [`RECREATE_RETRY`] apart for that pad, from
     /// the input path and the feedback poll, not at every state and poll.
@@ -92,6 +98,9 @@ pub struct Gamepads {
     /// Each Steam Controller client's real firmware attributes, applied
     /// again whenever its pad is plugged anew.
     steam_attributes: BTreeMap<u16, steam_pad::SteamAttributes>,
+    /// Pre-arrival `0x5500_0008` attributes buffered until `Event::Arrival` confirms
+    /// `LI_CTYPE_STEAM` + `LI_CCAP_STEAM_ATTRIBUTES` (discarded for any other arrival).
+    pending_steam_attributes: BTreeMap<u16, steam_pad::SteamAttributes>,
     /// Haptic reports for Steam Controller pads whose client has no real pads:
     /// the gamepad thread synthesizes rumble from them.
     steam_haptics: Vec<steam_pad::SteamHaptic>,
@@ -260,6 +269,7 @@ impl Gamepads {
             last_feedback: BTreeMap::new(),
             feedback_failures: BTreeMap::new(),
             feedback_drained: 0,
+            slot_feedback: [SlotFeedbackCounters::default(); 16],
             recreated_at: BTreeMap::new(),
             dropped: BTreeSet::new(),
             driver_host: None,
@@ -277,6 +287,7 @@ impl Gamepads {
             identities: BTreeMap::new(),
             warnings,
             steam_attributes: BTreeMap::new(),
+            pending_steam_attributes: BTreeMap::new(),
             steam_haptics: Vec::new(),
             steam_attributes_unsupported: false,
             lost: false,
@@ -322,6 +333,8 @@ impl Gamepads {
                     }
                 }
                 self.steam_attributes.retain(|i, _| active & (1 << *i) != 0);
+                self.pending_steam_attributes
+                    .retain(|i, _| active & (1 << *i) != 0);
                 self.dualsense_failed.retain(|i| active & (1 << *i) != 0);
                 self.states.retain(|i, _| active & (1 << *i) != 0);
                 // A pad this state turns back on is not on its way out: only
@@ -433,8 +446,21 @@ impl Gamepads {
                 self.pending_motion_requests
                     .retain(|(i, _)| u16::from(*i) != id);
                 self.arrivals.insert(id, (*kind, *capabilities));
-                // A Steam Controller sends its attributes after each arrival.
-                self.steam_attributes.remove(&id);
+                // Accept pre-arrival 0x5500_0008 attributes only when Arrival confirms
+                // LI_CTYPE_STEAM + LI_CCAP_STEAM_ATTRIBUTES (preserving 0x4000 scoping);
+                // a client may also send attributes after arrival.
+                if *kind == butterpollo_input_policy::input_policy::CTYPE_STEAM
+                    && *capabilities & steam_pad::LI_CCAP_STEAM_ATTRIBUTES != 0
+                {
+                    if let Some(pending) = self.pending_steam_attributes.remove(&id) {
+                        self.steam_attributes.insert(id, pending);
+                    } else {
+                        self.steam_attributes.remove(&id);
+                    }
+                } else {
+                    self.pending_steam_attributes.remove(&id);
+                    self.steam_attributes.remove(&id);
+                }
                 self.dualsense_failed.remove(&id);
                 if let Some(pad) = self.dualsenses.get(&id) {
                     pad.capabilities(*capabilities);
@@ -550,15 +576,22 @@ impl Gamepads {
             Event::SteamAttributes(attributes) => {
                 use steam_pad::LI_CCAP_STEAM_ATTRIBUTES;
                 let id = u16::from(attributes.controller);
-                // Only from a Steam Controller that announced them.
-                if !self.arrivals.get(&id).is_some_and(|(kind, capabilities)| {
-                    *kind == butterpollo_input_policy::input_policy::CTYPE_STEAM
-                        && capabilities & LI_CCAP_STEAM_ATTRIBUTES != 0
-                }) {
-                    return Ok(());
+                match self.arrivals.get(&id).copied() {
+                    Some((kind, capabilities))
+                        if kind == butterpollo_input_policy::input_policy::CTYPE_STEAM
+                            && capabilities & LI_CCAP_STEAM_ATTRIBUTES != 0 =>
+                    {
+                        self.pending_steam_attributes.remove(&id);
+                        self.steam_attributes.insert(id, *attributes);
+                        self.send_steam_attributes(id);
+                    }
+                    Some(_) => {
+                        return Ok(());
+                    }
+                    None => {
+                        self.pending_steam_attributes.insert(id, *attributes);
+                    }
                 }
-                self.steam_attributes.insert(id, *attributes);
-                self.send_steam_attributes(id);
             }
             Event::ControllerIdentity(identity) => {
                 let id = u16::from(identity.controller);

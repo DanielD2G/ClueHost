@@ -235,6 +235,27 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_sendControlle
     input(|q| q.send_controller_identity(controller as u8, vendor as u16, product as u16))
 }
 
+/// Sends a physical Steam Controller (2026)'s 84-byte firmware attributes packet (`0x5500_0008`)
+/// before its `LI_CTYPE_STEAM` arrival (on initial connect and reconnect).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_sendSteamAttributesEvent(
+    env: JNIEnv,
+    _: JClass,
+    controller: jbyte,
+    packet: JByteArray,
+) -> jint {
+    let Ok(bytes) = env.convert_byte_array(&packet) else {
+        return -3;
+    };
+    let Ok(mut attributes) =
+        rubylight_protocol::steam_controller::SteamAttributes::decode(&bytes)
+    else {
+        return -3;
+    };
+    attributes.controller = controller as u8;
+    input(|q| q.send_steam_attributes(attributes))
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_sendControllerArrivalEvent(
     _: JNIEnv,
@@ -274,6 +295,32 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_sendControlle
             controller as u8,
             event as u8,
             0,
+            pointer_id as u32,
+            x,
+            y,
+            pressure,
+        )
+    })
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_sendControllerTouchEvent2(
+    _: JNIEnv,
+    _: JClass,
+    controller: jbyte,
+    event: jbyte,
+    touchpad: jbyte,
+    pointer_id: jint,
+    x: jfloat,
+    y: jfloat,
+    pressure: jfloat,
+) -> jint {
+    input(|q| {
+        q.send_controller_touch(
+            controller as u8,
+            event as u8,
+            touchpad as u8,
             pointer_id as u32,
             x,
             y,

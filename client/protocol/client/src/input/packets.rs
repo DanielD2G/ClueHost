@@ -24,6 +24,8 @@ pub mod magic {
     pub const CONTROLLER_TOUCH: u32 = 0x5500_0005;
     pub const CONTROLLER_MOTION: u32 = 0x5500_0006;
     pub const CONTROLLER_BATTERY: u32 = 0x5500_0007;
+    /// Physical Steam Controller (2026) firmware attributes (`rubylight_protocol::steam_controller`).
+    pub const STEAM_ATTRIBUTES: u32 = rubylight_protocol::steam_controller::STEAM_ATTRIBUTES_MAGIC;
     /// Foundation Sunshine's laptop touchpad packets (Moonlight V+'s moonlight-common-c).
     pub const TOUCHPAD: u32 = 0x5500_0009;
     pub const TOUCHPAD_FRAME: u32 = 0x5500_000A;
@@ -165,6 +167,9 @@ pub enum InputEvent {
         number: u8,
         owner: u64,
     },
+    /// Physical Steam Controller (2026) firmware attributes (`0x5500_0008`), sent before its
+    /// `LI_CTYPE_STEAM` arrival so the host's virtual Steam Controller matches hardware.
+    SteamAttributes(rubylight_protocol::steam_controller::SteamAttributes),
     Touch {
         event: u8,
         pointer_id: u32,
@@ -254,6 +259,7 @@ impl InputEvent {
             Self::ControllerArrival { .. } => magic::CONTROLLER_ARRIVAL,
             Self::ControllerIdentity { .. } => magic::CONTROLLER_IDENTITY,
             Self::SpeakerBinding { .. } => rubylight_protocol::ps_speaker_pcm::BINDING_MAGIC,
+            Self::SteamAttributes(_) => magic::STEAM_ATTRIBUTES,
             Self::Touch { .. } => magic::TOUCH,
             Self::Pen {
                 roll: rubylight_protocol::pen::ROLL_UNKNOWN,
@@ -373,6 +379,11 @@ impl InputEvent {
                 le16(out, u16::from(number));
                 le16(out, rubylight_protocol::ps_speaker_pcm::BINDING_VERSION);
                 out.extend_from_slice(&owner.to_le_bytes());
+            }
+            Self::SteamAttributes(attributes) => {
+                out.clear();
+                out.extend_from_slice(&attributes.encode());
+                return;
             }
             Self::Touch {
                 event,
@@ -524,6 +535,9 @@ impl InputEvent {
             | Self::ControllerTouch { number, .. }
             | Self::ControllerBattery { number, .. } => {
                 channel::GAMEPAD_BASE + number % MAX_CONTROLLERS
+            }
+            Self::SteamAttributes(attributes) => {
+                channel::GAMEPAD_BASE + attributes.controller % MAX_CONTROLLERS
             }
             Self::ControllerMotion { number, .. } => {
                 channel::SENSOR_BASE + number % MAX_CONTROLLERS

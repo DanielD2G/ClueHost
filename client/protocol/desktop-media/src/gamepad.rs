@@ -101,6 +101,8 @@ pub struct Gamepads {
     /// Controllers whose Bluetooth audio stopped this stream ([`Self::reap_bt_audio`]): not
     /// opened again until they reconnect (a new instance id) or the next stream starts.
     bt_audio_failed: Vec<SDL_JoystickID>,
+    /// Direct `SDL_hid_*` driver for physical Steam Controller (2026) (`28de:1302`/`1304`).
+    sc26: crate::steam_controller_2026::Sc26Manager,
 }
 
 /// The physical buttons of a quit combo, as bits of `1 << SDL_GamepadButton`. Face buttons are
@@ -127,7 +129,7 @@ pub fn quit_mask(combo: crate::config::GamepadQuitCombo) -> u32 {
 impl Gamepads {
     /// Snapshot for `nightjar-desktop-ui` without exposing `sdl3-sys`.
     pub fn view(&self) -> PadsView {
-        let pads = self
+        let mut pads: Vec<PadEntry> = self
             .pads
             .iter()
             .map(|pad| {
@@ -141,6 +143,7 @@ impl Gamepads {
                 }
             })
             .collect();
+        pads.extend(self.sc26.pad_entries());
         PadsView {
             pads,
             mappings: self.mappings.clone(),
@@ -183,7 +186,24 @@ impl Gamepads {
         if self.pads.iter().any(|p| p.id == id) {
             return Ok(());
         }
-        let used: Vec<u8> = self.pads.iter().map(|p| p.index).collect();
+        // SAFETY: read-only SDL query by joystick instance id before opening.
+        let (pre_vid, pre_pid) =
+            unsafe { (SDL_GetGamepadVendorForID(id), SDL_GetGamepadProductForID(id)) };
+        if nightjar_policy::sc26_hid::is_sc26(pre_vid, pre_pid) {
+            // Claimed directly by the SC26 HID driver so SDL does not open a duplicate handle.
+            let used: Vec<u8> = self.pads.iter().map(|p| p.index).collect();
+            let _ = self.sc26.scan(
+                &self.arbitration,
+                &used,
+                self.one_player,
+                self.controller_limit(),
+                true,
+            );
+            self.assign_slots();
+            return Ok(());
+        }
+        let mut used: Vec<u8> = self.pads.iter().map(|p| p.index).collect();
+        used.extend(self.sc26.used_indices());
         if self.forwarded_here(id) {
             return Ok(());
         }
@@ -345,6 +365,7 @@ impl Gamepads {
                 pad.sent_as = 0;
                 pad.refused = false;
             }
+            self.sc26.assign_slots(&[false; MAX_PADS], true, limit as u8);
             self.refresh_deck_imu();
             return;
         }
@@ -368,6 +389,7 @@ impl Gamepads {
             pad.sent_as = pad.index;
             pad.refused = false;
         }
+        self.sc26.assign_slots(&taken, false, limit as u8);
         self.refresh_deck_imu();
     }
 
@@ -379,13 +401,15 @@ impl Gamepads {
         self.limit = Some(limit.clamp(1, MAX_PADS as u8));
         self.refused_notice_shown = false;
         self.assign_slots();
-        self.pads.iter().filter(|pad| pad.refused).count()
+        self.pads.iter().filter(|pad| pad.refused).count() + self.sc26.refused_count()
     }
 
     /// The once-a-stream notice for the controllers this host has no slot for, if one is past the
     /// limit: "This PC takes 4 controllers".
     pub fn refused_notice(&mut self) -> Option<String> {
-        if self.refused_notice_shown || !self.pads.iter().any(|pad| pad.refused) {
+        if self.refused_notice_shown
+            || (!self.pads.iter().any(|pad| pad.refused) && !self.sc26.has_refused())
+        {
             return None;
         }
         self.refused_notice_shown = true;
@@ -406,6 +430,7 @@ impl Gamepads {
                 .iter()
                 .filter(|p| !p.refused)
                 .fold(0, |m, p| m | (1 << p.sent_as))
+                | self.sc26.active_mask()
         }
     }
 
@@ -415,7 +440,9 @@ impl Gamepads {
         match Controllers::from_saved(settings.controllers, settings.multi_controller) {
             Controllers::Off => 0,
             Controllers::OnePlayer => 1,
-            Controllers::PlayerEach => self.pads.iter().fold(0, |m, p| m | (1 << p.index)),
+            Controllers::PlayerEach => {
+                self.pads.iter().fold(0, |m, p| m | (1 << p.index)) | self.sc26.launch_mask()
+            }
         }
     }
 

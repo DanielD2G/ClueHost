@@ -316,8 +316,17 @@ pub(super) fn run<P: Pads>(
                 continue;
             }
             for (id, capabilities) in pads_now.motion_requests() {
-                tracing::debug!(controller = id, "asking the client for controller motion");
-                report(PadReport::Motion { id, capabilities });
+                let rate_hz = pads_now.motion_rate_hz(u16::from(id));
+                tracing::debug!(
+                    controller = id,
+                    rate_hz,
+                    "asking the client for controller motion"
+                );
+                report(PadReport::Motion {
+                    id,
+                    capabilities,
+                    rate_hz,
+                });
             }
             match applied {
                 Err(error) => shared.warnings.lock().unwrap().event("input_gamepad_injection", format!("Controller input failed ({error:#}); some controls may not work. Check the selected gamepad profile and virtual driver."), butterpollo_session::session::EVENT_PERIOD),
@@ -352,7 +361,12 @@ pub(super) fn run<P: Pads>(
                     } = event
                         && pads_now.motion_supported(u16::from(id))
                     {
-                        report(PadReport::Motion { id, capabilities });
+                        let rate_hz = pads_now.motion_rate_hz(u16::from(id));
+                        report(PadReport::Motion {
+                            id,
+                            capabilities,
+                            rate_hz,
+                        });
                     }
                 }
             }
@@ -379,8 +393,17 @@ pub(super) fn run<P: Pads>(
                 tracing::debug!(%error, "controller refresh failed");
             }
             for (id, capabilities) in pads.motion_requests() {
-                tracing::debug!(controller = id, "asking the client for controller motion");
-                report(PadReport::Motion { id, capabilities });
+                let rate_hz = pads.motion_rate_hz(u16::from(id));
+                tracing::debug!(
+                    controller = id,
+                    rate_hz,
+                    "asking the client for controller motion"
+                );
+                report(PadReport::Motion {
+                    id,
+                    capabilities,
+                    rate_hz,
+                });
             }
             sync_audio_ready(pads.audio_ready());
             shared

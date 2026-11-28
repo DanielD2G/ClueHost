@@ -200,6 +200,11 @@ impl Streaming {
             let failed = pads.arbitrate_handle(input.as_ref(), audio);
             for why in failed { self.show_toast(why.message()); }
         }
+        if self.settings.controllers && self.facts.role != AppRole::RemoteMonitor && !self.menu_visible && !self.curtain_down() && (self.focused || self.settings.background_controllers) {
+            self.session.input(|q| pads.poll_sc26(Some(q)));
+        } else {
+            pads.poll_sc26(None);
+        }
         self.route_microphones(pads);
         *lock(&self.shared.controller_audio) = pads.pads.iter().filter_map(|p| p.audio.as_ref().map(|audio| Arc::downgrade(&audio.playback))).collect();
         self.controller_mouse_active = false;
@@ -331,7 +336,8 @@ impl Streaming {
                 self.cursor.default_cursor();
                 self.cursor_error(reason.to_owned());
             }
-            // Steam Controller haptics and settings stay unhandled: no arrival advertises them.
+            ControlEvent::SteamHaptic(haptic) => pads.steam_haptic(&haptic),
+            ControlEvent::SteamSettings(settings) => pads.steam_settings(&settings),
             ControlEvent::SteamRejected { message_type, error } => {
                 eprintln!(
                     "nightjar: dropping Steam Controller message {message_type:#06x}: {error:?}"

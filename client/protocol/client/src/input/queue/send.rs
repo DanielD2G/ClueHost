@@ -249,6 +249,20 @@ impl InputQueue {
         })
     }
 
+    /// Sends a physical Steam Controller (2026)'s firmware attributes (`0x5500_0008`) on a Sunshine
+    /// stream before its `LI_CTYPE_STEAM` arrival. Nothing is sent to GFE hosts.
+    pub fn send_steam_attributes(
+        &mut self,
+        mut attributes: rubylight_protocol::steam_controller::SteamAttributes,
+    ) -> Result<(), InputError> {
+        self.check()?;
+        if !self.sunshine {
+            return Ok(());
+        }
+        attributes.controller %= MAX_CONTROLLERS;
+        self.offer_event(InputEvent::SteamAttributes(attributes))
+    }
+
     /// Announces a controller to Sunshine hosts, then sends a neutral state for hosts that do
     /// not take arrivals.
     pub fn send_controller_arrival(

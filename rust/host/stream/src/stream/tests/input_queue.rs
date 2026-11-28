@@ -439,6 +439,13 @@ fn an_arrived_pad_is_asked_for_the_sensors_it_has() {
         motion_requests(1, 0x20),
         [(MOTION_EVENT_REQUEST, vec![1, 0, 200, 0, 2])]
     );
+    assert_eq!(
+        crate::stream::control::motion_requests_at_rate(2, 0x30, 250),
+        [
+            (MOTION_EVENT_REQUEST, vec![2, 0, 250, 0, 1]),
+            (MOTION_EVENT_REQUEST, vec![2, 0, 250, 0, 2])
+        ]
+    );
     assert!(motion_requests(1, 0x0f).is_empty());
 }
 

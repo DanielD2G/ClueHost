@@ -204,6 +204,8 @@ impl Drop for Gamepads {
             return;
         }
         for (i, global) in self.active.clone() {
+            let profile = self.profiles.get(&i).copied();
+            self.log_and_reset_slot_feedback(i, global, profile);
             if self.lost {
                 SLOTS.lock().unwrap()[global as usize] = false;
                 continue;

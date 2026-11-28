@@ -159,8 +159,7 @@ public class ControllerTestActivity extends NightjarActivity implements UsbDrive
                 rumbleActions, lightActions, rumbleNote, lightsNote);
         PreferenceConfiguration config = PreferenceConfiguration.readPreferences(this);
         outputs.configure(config);
-        usbBound = (config.usbDriver || config.usbDualSense || config.usbSwitchPro) &&
-                bindService(new Intent(this, UsbDriverService.class), usbConnection, Context.BIND_AUTO_CREATE);
+        usbBound = bindService(new Intent(this, UsbDriverService.class), usbConnection, Context.BIND_AUTO_CREATE);
         inputManager = (InputManager) getSystemService(Context.INPUT_SERVICE);
         inputManager.registerInputDeviceListener(this, handler);
         UiHelper.notifyNewRootView(this);

@@ -272,3 +272,55 @@ fn replacing_dualsense_with_xbox_in_slot_0_clears_owner_and_held_binding() {
         "PS arrival without speaker cap must not replay binding"
     );
 }
+
+#[test]
+fn steam_attributes_encode_on_gamepad_channel_and_replay_before_arrival() {
+    use rubylight_protocol::steam_controller::{
+        LI_CCAP_STEAM_ATTRIBUTES, LI_SCATTR_FIRMWARE_BUILD_TIME, LI_SCATTR_TRANSPORT_USB,
+        SteamAttributes,
+    };
+    let attrs = SteamAttributes {
+        controller: 2,
+        transport: LI_SCATTR_TRANSPORT_USB,
+        valid_mask: LI_SCATTR_FIRMWARE_BUILD_TIME,
+        firmware_build_time: 0x6A4D_85E3,
+        ..Default::default()
+    };
+
+    // Normal send: 0x5500_0008 precedes LI_CTYPE_STEAM arrival on the same gamepad channel.
+    let mut q = queue(&sunshine());
+    q.send_steam_attributes(attrs).unwrap();
+    q.send_controller_arrival(2, 1 << 2, CTYPE_STEAM, 0xFFFF, LI_CCAP_STEAM_ATTRIBUTES | 0x800)
+        .unwrap();
+    let packets = sent(&mut q);
+    assert!(matches!(&packets[0], (ch, Err(Input::SteamAttributes(a))) if *ch == packets[1].0 && *a == attrs));
+    assert!(matches!(&packets[1], (_, Err(Input::Arrival { id: 2, kind: CTYPE_STEAM, capabilities, .. })) if *capabilities == 0x4800));
+
+    // Held across silence: SteamAttributes replays before Arrival on reconnect.
+    let mut q = queue(&sunshine());
+    q.send_steam_attributes(attrs).unwrap();
+    q.send_controller_arrival(2, 1 << 2, CTYPE_STEAM, 0xFFFF, LI_CCAP_STEAM_ATTRIBUTES | 0x800)
+        .unwrap();
+    let (now, mut out) = (Instant::now(), Vec::new());
+    q.poll(now, true, &mut out);
+    assert!(out.is_empty() && q.is_holding());
+    q.poll(now, false, &mut out);
+    let kinds: Vec<_> = out
+        .iter()
+        .filter_map(|p| decode(&p.data).ok())
+        .filter(|e| matches!(e, Input::SteamAttributes(_) | Input::Arrival { .. }))
+        .collect();
+    assert!(matches!(kinds.first(), Some(Input::SteamAttributes(a)) if *a == attrs));
+    assert!(matches!(kinds.get(1), Some(Input::Arrival { id: 2, kind: CTYPE_STEAM, .. })));
+
+    // Replaced by a non-Steam arrival during silence: held SteamAttributes is dropped.
+    q.send_steam_attributes(attrs).unwrap();
+    q.send_controller_arrival(2, 1 << 2, CTYPE_PS, 0xFFFF, 0).unwrap();
+    out.clear();
+    q.poll(now, true, &mut out);
+    q.poll(now, false, &mut out);
+    assert!(out
+        .iter()
+        .filter_map(|p| decode(&p.data).ok())
+        .all(|e| !matches!(e, Input::SteamAttributes(_))));
+}

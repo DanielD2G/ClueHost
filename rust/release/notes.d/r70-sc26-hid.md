@@ -1,0 +1,2 @@
+# Steam Controller (2026) host polish
+- **Higher gyro polling for virtual Steam Controllers.** Virtual Steam Controller slots now request client accelerometer and gyroscope updates at 250 Hz (up from 200 Hz) to match the physical Steam Controller (2026) HID cadence, accept pre-arrival firmware attributes from clients, and log a single per-slot feedback summary when a controller disconnects instead of logging during gameplay.

@@ -85,6 +85,19 @@ public class UsbDriverService extends Service implements UsbDriverListener {
     }
 
     @Override
+    public void reportControllerTouch(int controllerId, byte eventType, byte touchpad, int pointerId, float x, float y, float pressure) {
+        reportLock.readLock().lock();
+        try {
+            UsbDriverListener current = listener;
+            if (started && current != null && claimedControllerIds.contains(controllerId)) {
+                current.reportControllerTouch(controllerId, eventType, touchpad, pointerId, x, y, pressure);
+            }
+        } finally {
+            reportLock.readLock().unlock();
+        }
+    }
+
+    @Override
     public void reportControllerMotion(int controllerId, byte motionType, float x, float y, float z) {
         reportLock.readLock().lock();
         try {
@@ -348,7 +361,9 @@ public class UsbDriverService extends Service implements UsbDriverListener {
     }
 
     private static boolean isControllerForDevice(AbstractController controller, UsbDevice device) {
-        return (controller instanceof DualSenseController &&
+        return (controller instanceof SteamController2026Driver &&
+                ((SteamController2026Driver)controller).getUsbDeviceId() == device.getDeviceId()) ||
+                (controller instanceof DualSenseController &&
                 ((DualSenseController)controller).getUsbDeviceId() == device.getDeviceId()) ||
                 (controller instanceof SwitchProController &&
                 ((SwitchProController)controller).getUsbDeviceId() == device.getDeviceId()) ||
@@ -428,7 +443,10 @@ public class UsbDriverService extends Service implements UsbDriverListener {
 
             AbstractController controller;
 
-            if (DualSenseController.canClaimDevice(device)) {
+            if (SteamController2026Driver.canClaimDevice(device)) {
+                controller = new SteamController2026Driver(device, connection, nextDeviceId++, this);
+            }
+            else if (DualSenseController.canClaimDevice(device)) {
                 controller = new DualSenseController(device, connection, nextDeviceId++, this,
                         PreferenceConfiguration.readPreferences(this).usbDualSenseHaptics ? usbManager : null);
             }
@@ -538,6 +556,10 @@ public class UsbDriverService extends Service implements UsbDriverListener {
     }
 
     public static boolean shouldClaimDevice(UsbDevice device, PreferenceConfiguration config) {
+        // Physical Steam Controller (2026) USB (28de:1302) and wireless puck (28de:1304) are plug-and-play.
+        if (SteamController2026Driver.canClaimDevice(device)) {
+            return true;
+        }
         // Android's InputDevice API cannot apply DualSense adaptive trigger effects.
         if (DualSenseController.canClaimDevice(device)) {
             return config.usbDualSense;
@@ -556,7 +578,7 @@ public class UsbDriverService extends Service implements UsbDriverListener {
     private void start() {
         reportLock.writeLock().lock();
         try {
-            if (started || usbManager == null || (!prefConfig.usbDriver && !prefConfig.usbDualSense && !prefConfig.usbSwitchPro)) {
+            if (started || usbManager == null) {
                 return;
             }
             started = true;

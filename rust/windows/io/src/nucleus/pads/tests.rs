@@ -489,6 +489,7 @@ fn a_pad_s_rumble_goes_to_its_player_s_controller() {
     let motion = PadReport::Motion {
         id: 0,
         capabilities: 0,
+        rate_hz: 200,
     };
     assert_eq!(feedback(motion, 1), None);
 }

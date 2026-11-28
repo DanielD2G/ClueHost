@@ -32,6 +32,7 @@ impl Gamepads {
                 send_state(pad, mask, queue);
             }
         }
+        self.sc26.release(mask, queue);
     }
 
     /// Tracks local escape chords (Menu, Quit, Hold-Guide) while the Launch Curtain hides the PC

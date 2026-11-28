@@ -467,3 +467,129 @@ fn virtual_touch_mapping_keeps_controller_lifecycles_and_profiles_separate() {
     assert_eq!(&cancel_contact[12..14], &[0, 4]);
     assert!(pointers.is_empty());
 }
+
+#[test]
+fn vhf_steam_requests_250_hz_motion_and_logs_12_byte_feedback_summary_on_unplug() {
+    use butterpollo_input_policy::input_policy::{
+        CTYPE_STEAM, VHF_DUALSENSE, VHF_STEAM_CONTROLLER,
+    };
+    use butterpollo_input_policy::steam_pad::{
+        DRIVER_STEAM_HAPTIC, DRIVER_STEAM_SETTINGS, LI_CCAP_STEAM_ATTRIBUTES, SteamAttributes,
+    };
+    use rubylight_protocol::steam_controller::{
+        LI_CCAP_STEAM_HAPTIC, LI_CCAP_STEAM_SETTINGS, LI_SCATTR_FIRMWARE_BUILD_TIME,
+        STEAM_SETTINGS_SET_VALUES,
+    };
+
+    assert_eq!(std::mem::size_of::<SlotFeedbackCounters>(), 12);
+
+    let _stranded = stranded_slots();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("unplug-feedback.log");
+    let file = std::fs::File::create(&path).unwrap();
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_target(false)
+        .with_max_level(tracing::Level::INFO)
+        .with_writer(move || file.try_clone().unwrap())
+        .finish();
+
+    tracing::subscriber::with_default(subscriber, || {
+        let mut pads = scripted_pads();
+        pads.profile = VHF_STEAM_CONTROLLER;
+        pads.available |= 1 << (VHF_STEAM_CONTROLLER - 1);
+
+        // Pre-arrival 0x5500_0008 attributes are promoted on LI_CTYPE_STEAM arrival.
+        let attrs = SteamAttributes {
+            controller: 0,
+            valid_mask: LI_SCATTR_FIRMWARE_BUILD_TIME,
+            firmware_build_time: 0x6A4D_85E3,
+            ..Default::default()
+        };
+        pads.apply(&Event::SteamAttributes(attrs)).unwrap();
+        pads.apply(&Event::Arrival {
+            id: 0,
+            kind: CTYPE_STEAM,
+            capabilities: LI_CCAP_STEAM_HAPTIC
+                | LI_CCAP_STEAM_SETTINGS
+                | LI_CCAP_STEAM_ATTRIBUTES
+                | 0x30,
+            buttons: 0xFFFF,
+        })
+        .unwrap();
+        assert_eq!(pads.steam_attributes.get(&0), Some(&attrs));
+
+        // Motion rate is 250 Hz for vhf_steam vs 200 Hz for DualSense.
+        assert_eq!(pads.motion_rate_hz(0), VHF_STEAM_MOTION_RATE_HZ);
+        assert_eq!(pads.motion_rate_hz(0), 250);
+        pads.profiles.insert(1, VHF_DUALSENSE);
+        assert_eq!(pads.motion_rate_hz(1), DEFAULT_MOTION_RATE_HZ);
+        assert_eq!(pads.motion_rate_hz(1), 200);
+
+        let slot = pads.active[&0];
+        let mut haptic = vec![4u8, 0, 0, 0, 0x82, 0, 2, 0xFA];
+        haptic.resize(16, 0);
+        let mut settings = vec![STEAM_SETTINGS_SET_VALUES, 1, 0, 0, 0, 9, 0, 0];
+        settings.resize(32, 0);
+        let malformed = vec![0u8; 16];
+        script(&mut pads).feedback.insert(
+            u32::from(slot),
+            VecDeque::from([
+                Ok(Some((DRIVER_STEAM_HAPTIC, haptic))),
+                Ok(Some((DRIVER_STEAM_SETTINGS, settings))),
+                Ok(Some((DRIVER_STEAM_HAPTIC, malformed))),
+            ]),
+        );
+
+        let before_poll = std::fs::read_to_string(&path).unwrap();
+        let out = pads.feedback();
+        assert_eq!(out.len(), 2);
+        let during_play = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            before_poll, during_play,
+            "zero hot-path logging during play"
+        );
+        assert_eq!(
+            pads.slot_feedback[usize::from(slot)],
+            SlotFeedbackCounters {
+                haptic: 1,
+                settings: 1,
+                dropped: 1,
+            }
+        );
+
+        // Unplugging the controller emits exactly one compact summary log and resets counters.
+        pads.apply(&state(0, 0)).unwrap();
+        assert_eq!(
+            pads.slot_feedback[usize::from(slot)],
+            SlotFeedbackCounters::default()
+        );
+        let after_unplug = std::fs::read_to_string(&path).unwrap();
+        let summaries: Vec<_> = after_unplug
+            .lines()
+            .filter(|l| l.contains("virtual controller feedback summary"))
+            .collect();
+        assert_eq!(summaries.len(), 1, "{after_unplug}");
+        assert!(
+            summaries[0].contains("profile=\"vhf_steam\""),
+            "{summaries:?}"
+        );
+        assert!(summaries[0].contains("haptic=1"), "{summaries:?}");
+        assert!(summaries[0].contains("settings=1"), "{summaries:?}");
+        assert!(summaries[0].contains("dropped=1"), "{summaries:?}");
+
+        // Pre-arrival SteamAttributes followed by a non-Steam arrival is discarded cleanly.
+        pads.apply(&Event::SteamAttributes(attrs)).unwrap();
+        pads.apply(&Event::Arrival {
+            id: 0,
+            kind: 2,
+            capabilities: LI_CCAP_STEAM_ATTRIBUTES,
+            buttons: 0xFFFF,
+        })
+        .unwrap();
+        assert!(pads.steam_attributes.is_empty());
+        assert!(pads.pending_steam_attributes.is_empty());
+        pads.active.clear();
+    });
+}

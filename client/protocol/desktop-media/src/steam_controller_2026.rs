@@ -1,0 +1,1247 @@
+//! Direct `SDL_hid_*` driver for the physical Steam Controller (2026) over USB (`28de:1302`)
+//! and its wireless puck (`28de:1304`) across Windows, Linux, and macOS.
+//!
+//! Claims the vendor HID interface (`usage_page == 0xFF00` on Windows/macOS, or the controller
+//! hidraw node on Linux), reads hardware firmware attributes (`0x5500_0008`), announces
+//! `LI_CTYPE_STEAM` with full SC26 capabilities, streams buttons/sticks/triggers/dual-trackpad/
+//! motion/battery reports, forwards host `0x5504` (`SteamHaptic`) and `0x5505` (`SteamSettings`)
+//! directly back to hardware, and yields/resumes cleanly under [`crate::usb_arbitration`].
+
+use std::ffi::{CStr, CString};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use nightjar_core::input::InputQueue;
+use nightjar_core::input::packets::motion_type;
+use nightjar_policy::sc26_hid::{
+    self, AttributesBuilder, BATTERY_REPORT_ID, BATTERY_REPORT_SIZE, CMD_GET_ATTRIBUTES_VALUES,
+    CMD_GET_DEVICE_INFO, CMD_GET_STRING_ATTRIBUTE, FEATURE_REPORT_SIZE, FEATURES_REPORT_ID,
+    HID_VENDOR_USAGE_PAGE, INPUT_REPORT_ID, INPUT_REPORT_SIZE, InputReport,
+    STRING_ATTR_BOARD_SERIAL, STRING_ATTR_UNIT_SERIAL, SUPPORTED_BUTTON_FLAGS, TrackpadTracker,
+    VALVE_VENDOR_ID,
+};
+use rubylight_protocol::steam_controller::{LI_CTYPE_STEAM, SteamHaptic, SteamSettings};
+use sdl3_sys::everything::*;
+
+use crate::gamepad_types::MAX_PADS;
+use crate::pads_view::{PadBrand, PadEntry};
+use crate::usb_arbitration::{self, PadIdentity, Registry};
+
+/// How often the manager rescans for hotplugged physical SC26 HID endpoints.
+const RESCAN_INTERVAL: Duration = Duration::from_secs(1);
+/// Upper bound on HID reports drained per tick so a flood never starves the event loop.
+const MAX_REPORTS_PER_TICK: usize = 32;
+
+/// One enumerated SC26 HID interface candidate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HidDeviceInfo {
+    pub path: String,
+    pub vid: u16,
+    pub pid: u16,
+    pub usage_page: u16,
+    pub interface_number: i32,
+    pub busid: Option<String>,
+}
+
+/// Returns whether an enumerated HID interface belongs to the SC26 vendor controller collection
+/// (excluding the lizard mouse/keyboard boot collections on Windows and macOS).
+pub fn is_sc26_hid_interface(info: &HidDeviceInfo) -> bool {
+    if !sc26_hid::is_sc26(info.vid, info.pid) {
+        return false;
+    }
+    info.usage_page == HID_VENDOR_USAGE_PAGE || info.usage_page == 0
+}
+
+/// Abstract HID handle implemented by SDL3's `SDL_hid_*` API in production and mocks in tests.
+pub trait HidDevice: Send + 'static {
+    fn read_timeout(&mut self, buf: &mut [u8], timeout_ms: i32) -> Result<usize, String>;
+    fn write_output(&mut self, report: &[u8]) -> Result<usize, String>;
+    fn send_feature_report(&mut self, report: &[u8]) -> Result<usize, String>;
+    fn get_feature_report(&mut self, buf: &mut [u8]) -> Result<usize, String>;
+}
+
+/// Abstract HID enumeration and open backend.
+pub trait HidBackend: Send + Sync + 'static {
+    fn enumerate_sc26(&self) -> Vec<HidDeviceInfo>;
+    fn open(&self, path: &str) -> Result<Box<dyn HidDevice>, String>;
+}
+
+struct SdlHidDevice(*mut SDL_hid_device);
+
+// SAFETY: Each `SdlHidDevice` is exclusively owned by `Sc26Controller` and closed once on drop.
+unsafe impl Send for SdlHidDevice {}
+
+impl HidDevice for SdlHidDevice {
+    fn read_timeout(&mut self, buf: &mut [u8], timeout_ms: i32) -> Result<usize, String> {
+        // SAFETY: `self.0` is an open `SDL_hid_device`; `buf` is valid for `buf.len()` bytes.
+        let n = unsafe { SDL_hid_read_timeout(self.0, buf.as_mut_ptr(), buf.len(), timeout_ms) };
+        if n < 0 {
+            Err(crate::sdl::error())
+        } else {
+            Ok(n as usize)
+        }
+    }
+
+    fn write_output(&mut self, report: &[u8]) -> Result<usize, String> {
+        // SAFETY: `self.0` is an open `SDL_hid_device`; `report` is valid for `report.len()`.
+        let n = unsafe { SDL_hid_write(self.0, report.as_ptr(), report.len()) };
+        if n < 0 {
+            Err(crate::sdl::error())
+        } else {
+            Ok(n as usize)
+        }
+    }
+
+    fn send_feature_report(&mut self, report: &[u8]) -> Result<usize, String> {
+        // SAFETY: `self.0` is an open `SDL_hid_device`; `report` is valid for `report.len()`.
+        let n = unsafe { SDL_hid_send_feature_report(self.0, report.as_ptr(), report.len()) };
+        if n < 0 {
+            Err(crate::sdl::error())
+        } else {
+            Ok(n as usize)
+        }
+    }
+
+    fn get_feature_report(&mut self, buf: &mut [u8]) -> Result<usize, String> {
+        // SAFETY: `self.0` is an open `SDL_hid_device`; `buf` is valid for `buf.len()`.
+        let n = unsafe { SDL_hid_get_feature_report(self.0, buf.as_mut_ptr(), buf.len()) };
+        if n < 0 {
+            Err(crate::sdl::error())
+        } else {
+            Ok(n as usize)
+        }
+    }
+}
+
+impl Drop for SdlHidDevice {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` was opened by `SDL_hid_open_path` and is closed once.
+        unsafe { SDL_hid_close(self.0) };
+    }
+}
+
+/// Production HID backend using SDL3's cross-platform `SDL_hid_*` API (Windows, Linux, macOS).
+pub struct SdlHidBackend;
+
+impl HidBackend for SdlHidBackend {
+    fn enumerate_sc26(&self) -> Vec<HidDeviceInfo> {
+        let mut found = Vec::new();
+        // SAFETY: `SDL_hid_enumerate` returns a linked list freed by `SDL_hid_free_enumeration`.
+        unsafe {
+            let head = SDL_hid_enumerate(VALVE_VENDOR_ID, 0);
+            let mut cur = head;
+            while !cur.is_null() {
+                let info = &*cur;
+                if !info.path.is_null() {
+                    let path = CStr::from_ptr(info.path).to_string_lossy().into_owned();
+                    let busid = usb_arbitration::busid_of_path(&path);
+                    let candidate = HidDeviceInfo {
+                        path,
+                        vid: info.vendor_id,
+                        pid: info.product_id,
+                        usage_page: info.usage_page,
+                        interface_number: info.interface_number,
+                        busid,
+                    };
+                    if is_sc26_hid_interface(&candidate)
+                        && !found
+                            .iter()
+                            .any(|existing: &HidDeviceInfo| existing.path == candidate.path)
+                    {
+                        found.push(candidate);
+                    }
+                }
+                cur = info.next;
+            }
+            if !head.is_null() {
+                SDL_hid_free_enumeration(head);
+            }
+        }
+        found
+    }
+
+    fn open(&self, path: &str) -> Result<Box<dyn HidDevice>, String> {
+        let c_path = CString::new(path).map_err(|_| "HID path contains NUL byte".to_owned())?;
+        // SAFETY: `c_path` is a valid NUL-terminated C string.
+        let handle = unsafe { SDL_hid_open_path(c_path.as_ptr()) };
+        if handle.is_null() {
+            Err(crate::sdl::error())
+        } else {
+            Ok(Box::new(SdlHidDevice(handle)))
+        }
+    }
+}
+
+fn query_feature_reply(
+    dev: &mut dyn HidDevice,
+    request: &[u8; FEATURE_REPORT_SIZE],
+    expected_cmd: u8,
+) -> Option<[u8; FEATURE_REPORT_SIZE]> {
+    if dev.send_feature_report(request).is_err() {
+        return None;
+    }
+    let mut reply = [0u8; FEATURE_REPORT_SIZE];
+    for _ in 0..3 {
+        reply.fill(0);
+        reply[0] = FEATURES_REPORT_ID;
+        if let Ok(n) = dev.get_feature_report(&mut reply)
+            && n >= 3
+            && reply[0] == FEATURES_REPORT_ID
+            && reply[1] == expected_cmd
+        {
+            return Some(reply);
+        }
+    }
+    None
+}
+
+/// Initializes a freshly opened SC26 HID handle (disabling lizard mode) and queries firmware
+/// attributes (`0x83`, `0xF2`, `0xAE`) for `0x5500_0008`.
+fn init_and_probe(dev: &mut dyn HidDevice, pid: u16) -> AttributesBuilder {
+    let _ = dev.send_feature_report(&sc26_hid::build_clear_digital_mappings_request());
+    let _ = dev.send_feature_report(&sc26_hid::build_disable_lizard_mode_request());
+
+    let mut builder = AttributesBuilder::for_pid(0, pid).unwrap_or_default();
+    if let Some(reply) = query_feature_reply(
+        dev,
+        &sc26_hid::build_get_attributes_request(),
+        CMD_GET_ATTRIBUTES_VALUES,
+    ) {
+        builder.apply_attributes_reply(&reply);
+    }
+    if let Some(reply) = query_feature_reply(
+        dev,
+        &sc26_hid::build_get_device_info_request(0),
+        CMD_GET_DEVICE_INFO,
+    ) {
+        builder.apply_device_info_reply(&reply);
+    }
+    for tag in [STRING_ATTR_UNIT_SERIAL, STRING_ATTR_BOARD_SERIAL] {
+        if let Some(reply) = query_feature_reply(
+            dev,
+            &sc26_hid::build_get_string_attribute_request(tag),
+            CMD_GET_STRING_ATTRIBUTE,
+        ) {
+            builder.apply_string_attribute_reply(&reply);
+        }
+    }
+    builder
+}
+
+struct Sc26Controller {
+    info: HidDeviceInfo,
+    device: Box<dyn HidDevice>,
+    index: u8,
+    sent_as: u8,
+    refused: bool,
+    announced: bool,
+    seen_generation: u64,
+    attributes: AttributesBuilder,
+    trackpads: TrackpadTracker,
+    last_input: InputReport,
+    last_battery: Option<sc26_hid::BatteryReport>,
+    accel_rate_hz: u16,
+    gyro_rate_hz: u16,
+    imu_enabled: bool,
+}
+
+impl Sc26Controller {
+    fn pad_identity(&self) -> PadIdentity {
+        PadIdentity {
+            vid: self.info.vid,
+            pid: self.info.pid,
+            busid: self.info.busid.clone(),
+            seen: self.seen_generation,
+        }
+    }
+
+    fn key(&self) -> String {
+        format!("usb:{:04x}:{:04x}", self.info.vid, self.info.pid)
+    }
+
+    fn name(&self) -> String {
+        sc26_hid::product_name(self.info.pid).to_owned()
+    }
+
+    fn sync_imu(&mut self, want: bool) {
+        if self.imu_enabled != want {
+            let _ = self
+                .device
+                .send_feature_report(&sc26_hid::build_set_imu_mode_request(want));
+            self.imu_enabled = want;
+        }
+    }
+
+    /// Re-queries hardware attributes and sends `ControllerIdentity`, `0x5500_0008`
+    /// (`SteamAttributes`), and `LI_CTYPE_STEAM` arrival in order.
+    fn announce(&mut self, active_mask: u16, motion: bool, queue: &mut InputQueue) {
+        if self.refused {
+            return;
+        }
+        let fresh = init_and_probe(self.device.as_mut(), self.info.pid);
+        if fresh.build().valid_mask != 0 {
+            self.attributes = fresh;
+        }
+        let slot = self.sent_as;
+        let caps =
+            sc26_hid::scope_capabilities(LI_CTYPE_STEAM, sc26_hid::arrival_capabilities(motion));
+        let _ = queue.send_controller_identity(slot, self.info.vid, self.info.pid);
+        let _ = queue.send_steam_attributes(self.attributes.build_for_slot(slot));
+        let _ = queue.send_controller_arrival(
+            slot,
+            active_mask,
+            LI_CTYPE_STEAM,
+            SUPPORTED_BUTTON_FLAGS,
+            caps,
+        );
+        self.announced = true;
+        if let Some(battery) = self.last_battery {
+            let _ = queue.send_controller_battery(slot, battery.state, battery.percentage);
+        }
+    }
+
+    /// Drains non-blocking HID reports and emits host events when `queue` is supplied.
+    /// Returns `false` if the HID read failed (device unplugged/lost).
+    fn poll(&mut self, queue: Option<&mut InputQueue>, active_mask: u16, motion: bool) -> bool {
+        let mut buf = [0u8; FEATURE_REPORT_SIZE];
+        let mut queue = queue;
+        for _ in 0..MAX_REPORTS_PER_TICK {
+            let len = match self.device.read_timeout(&mut buf, 0) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(_) => return false,
+            };
+            let report = &buf[..len];
+            if len >= INPUT_REPORT_SIZE && report[0] == INPUT_REPORT_ID {
+                if let Some(decoded) = sc26_hid::decode_input_report(report) {
+                    self.last_input = decoded;
+                    if let Some(q) = queue.as_deref_mut()
+                        && !self.refused
+                        && self.announced
+                    {
+                        let caps = sc26_hid::arrival_capabilities(motion);
+                        let buttons = sc26_hid::filter_button_flags(
+                            LI_CTYPE_STEAM,
+                            caps,
+                            decoded.buttons,
+                            q.controller_identity(),
+                        );
+                        let _ = q.send_controller(
+                            u16::from(self.sent_as),
+                            active_mask,
+                            buttons,
+                            decoded.left_trigger,
+                            decoded.right_trigger,
+                            decoded.left_stick,
+                            decoded.right_stick,
+                        );
+                        for ev in self
+                            .trackpads
+                            .update(decoded.left_pad, decoded.right_pad)
+                            .into_iter()
+                            .flatten()
+                        {
+                            let _ = q.send_controller_touch(
+                                self.sent_as,
+                                ev.event,
+                                ev.touchpad,
+                                ev.pointer_id,
+                                ev.x,
+                                ev.y,
+                                ev.pressure,
+                            );
+                        }
+                        if motion {
+                            if self.accel_rate_hz != 0 {
+                                let [ax, ay, az] = decoded.accel_ms2;
+                                let _ = q.send_controller_motion(
+                                    self.sent_as,
+                                    motion_type::ACCEL,
+                                    ax,
+                                    ay,
+                                    az,
+                                );
+                            }
+                            if self.gyro_rate_hz != 0 {
+                                let [gx, gy, gz] = decoded.gyro_dps;
+                                let _ = q.send_controller_motion(
+                                    self.sent_as,
+                                    motion_type::GYRO,
+                                    gx,
+                                    gy,
+                                    gz,
+                                );
+                            }
+                        }
+                    }
+                }
+            } else if len >= BATTERY_REPORT_SIZE
+                && report[0] == BATTERY_REPORT_ID
+                && let Some(battery) = sc26_hid::decode_battery_report(report)
+            {
+                let changed = self.last_battery != Some(battery);
+                self.last_battery = Some(battery);
+                if changed
+                    && let Some(q) = queue.as_deref_mut()
+                    && !self.refused
+                    && self.announced
+                {
+                    let _ =
+                        q.send_controller_battery(self.sent_as, battery.state, battery.percentage);
+                }
+            }
+        }
+        true
+    }
+
+    fn cancel_contacts(&mut self, queue: &mut InputQueue) {
+        for ev in self.trackpads.cancel_all().into_iter().flatten() {
+            let _ = queue.send_controller_touch(
+                self.sent_as,
+                ev.event,
+                ev.touchpad,
+                ev.pointer_id,
+                0.0,
+                0.0,
+                0.0,
+            );
+        }
+    }
+
+    fn preview_raw(&self) -> (u32, [i16; 6]) {
+        let r = self.last_input;
+        let trig = |v: u8| ((i32::from(v) * 32767) / 255) as i16;
+        (
+            r.buttons,
+            [
+                r.left_stick.0,
+                r.left_stick.1,
+                r.right_stick.0,
+                r.right_stick.1,
+                trig(r.left_trigger),
+                trig(r.right_trigger),
+            ],
+        )
+    }
+}
+
+/// Manages all directly claimed physical Steam Controller (2026) HID devices alongside SDL pads.
+pub struct Sc26Manager {
+    backend: Arc<dyn HidBackend>,
+    controllers: Vec<Sc26Controller>,
+    paused: Vec<(String, PadIdentity)>,
+    last_scan: Option<Instant>,
+}
+
+impl Default for Sc26Manager {
+    fn default() -> Self {
+        Self::with_backend(Arc::new(SdlHidBackend))
+    }
+}
+
+impl Sc26Manager {
+    pub fn with_backend(backend: Arc<dyn HidBackend>) -> Self {
+        Self {
+            backend,
+            controllers: Vec::new(),
+            paused: Vec::new(),
+            last_scan: None,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.controllers.is_empty()
+    }
+
+    pub fn count(&self) -> usize {
+        self.controllers.len()
+    }
+
+    pub fn paused_count(&self) -> usize {
+        self.paused.len()
+    }
+
+    pub fn used_indices(&self) -> impl Iterator<Item = u8> + '_ {
+        self.controllers.iter().map(|c| c.index)
+    }
+
+    /// Scans for newly attached `28de:1302` / `28de:1304` HID interfaces, skipping any claimed by
+    /// USB forwarding in `arbitration`. Returns slots removed if an already-open device vanished.
+    pub fn scan(
+        &mut self,
+        arbitration: &Registry,
+        sdl_used_indices: &[u8],
+        one_player: bool,
+        limit: u8,
+        force: bool,
+    ) -> Vec<u8> {
+        let now = Instant::now();
+        if !force
+            && self
+                .last_scan
+                .is_some_and(|at| now.duration_since(at) < RESCAN_INTERVAL)
+        {
+            return Vec::new();
+        }
+        self.last_scan = Some(now);
+
+        let enumerated = self.backend.enumerate_sc26();
+        let present_paths: Vec<&str> = enumerated.iter().map(|d| d.path.as_str()).collect();
+        self.paused
+            .retain(|(path, _)| present_paths.contains(&path.as_str()));
+
+        let mut removed_slots = Vec::new();
+        let mut i = 0;
+        while i < self.controllers.len() {
+            if !present_paths.contains(&self.controllers[i].info.path.as_str()) {
+                let gone = self.controllers.remove(i);
+                if !gone.refused {
+                    removed_slots.push(gone.sent_as);
+                }
+            } else {
+                i += 1;
+            }
+        }
+
+        let forwarded = arbitration.forwarded();
+        let generation = arbitration.generation();
+        for info in enumerated {
+            if self.controllers.iter().any(|c| c.info.path == info.path) {
+                continue;
+            }
+            if self.paused.iter().any(|(path, _)| *path == info.path) {
+                continue;
+            }
+            let identity = PadIdentity {
+                vid: info.vid,
+                pid: info.pid,
+                busid: info.busid.clone(),
+                seen: generation,
+            };
+            if !forwarded.is_empty() {
+                let mut open: Vec<(usize, PadIdentity)> = self
+                    .controllers
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| (i, c.pad_identity()))
+                    .collect();
+                let candidate_key = open.len();
+                open.push((candidate_key, identity.clone()));
+                let paused: Vec<(usize, PadIdentity)> = self
+                    .paused
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (_, id))| (candidate_key + 1 + i, id.clone()))
+                    .collect();
+                if usb_arbitration::plan(&open, &paused, &forwarded)
+                    .pause
+                    .contains(&candidate_key)
+                {
+                    self.paused.push((info.path, identity));
+                    continue;
+                }
+            }
+            let Some(index) = (0..MAX_PADS as u8).find(|slot| {
+                !sdl_used_indices.contains(slot)
+                    && !self.controllers.iter().any(|c| c.index == *slot)
+            }) else {
+                continue;
+            };
+            let Ok(mut device) = self.backend.open(&info.path) else {
+                continue;
+            };
+            let attributes = init_and_probe(device.as_mut(), info.pid);
+            let mut controller = Sc26Controller {
+                info,
+                device,
+                index,
+                sent_as: if one_player { 0 } else { index },
+                refused: !one_player && index >= limit,
+                announced: false,
+                seen_generation: generation,
+                attributes,
+                trackpads: TrackpadTracker::default(),
+                last_input: InputReport::default(),
+                last_battery: None,
+                accel_rate_hz: 0,
+                gyro_rate_hz: 0,
+                imu_enabled: false,
+            };
+            let _ = controller.poll(None, 0, false);
+            self.controllers.push(controller);
+        }
+        removed_slots
+    }
+
+    /// Reassigns slots alongside SDL pads when `OnePlayer` or the host controller limit changes.
+    pub fn assign_slots(&mut self, sdl_taken: &[bool; MAX_PADS], one_player: bool, limit: u8) {
+        let limit = usize::from(limit);
+        if one_player {
+            for c in &mut self.controllers {
+                c.sent_as = 0;
+                c.refused = false;
+            }
+            return;
+        }
+        let mut taken = *sdl_taken;
+        for c in &self.controllers {
+            if usize::from(c.index) < limit {
+                taken[usize::from(c.index)] = true;
+            }
+        }
+        for c in &mut self.controllers {
+            if usize::from(c.index) >= limit {
+                let Some(slot) = (0..limit).find(|&slot| !taken[slot]) else {
+                    c.refused = true;
+                    c.announced = false;
+                    continue;
+                };
+                c.index = slot as u8;
+                taken[slot] = true;
+            }
+            c.sent_as = c.index;
+            c.refused = false;
+        }
+    }
+
+    pub fn active_mask(&self) -> u16 {
+        self.controllers
+            .iter()
+            .filter(|c| !c.refused)
+            .fold(0, |m, c| m | (1 << c.sent_as))
+    }
+
+    pub fn launch_mask(&self) -> u32 {
+        self.controllers.iter().fold(0, |m, c| m | (1 << c.index))
+    }
+
+    pub fn launch_controllers(
+        &self,
+        settings: &crate::config::Settings,
+        listed: &mut u16,
+    ) -> Vec<String> {
+        let players = nightjar_policy::controllers::Controllers::from_saved(
+            settings.controllers,
+            settings.multi_controller,
+        );
+        let caps = sc26_hid::scope_capabilities(
+            LI_CTYPE_STEAM,
+            sc26_hid::arrival_capabilities(settings.controller_motion),
+        );
+        self.controllers
+            .iter()
+            .filter_map(|c| {
+                let sent = players.sent_index(c.index)?;
+                if *listed & (1 << sent) != 0 {
+                    return None;
+                }
+                *listed |= 1 << sent;
+                Some(format!(
+                    "{sent}:{LI_CTYPE_STEAM}:{caps}:{SUPPORTED_BUTTON_FLAGS}"
+                ))
+            })
+            .collect()
+    }
+
+    pub fn has_refused(&self) -> bool {
+        self.controllers.iter().any(|c| c.refused)
+    }
+
+    pub fn refused_count(&self) -> usize {
+        self.controllers.iter().filter(|c| c.refused).count()
+    }
+
+    pub fn announce_all(&mut self, active_mask: u16, motion: bool, queue: &mut InputQueue) {
+        for c in &mut self.controllers {
+            if !c.refused {
+                c.announce(active_mask, motion, queue);
+            }
+        }
+    }
+
+    pub fn announce_new(&mut self, active_mask: u16, motion: bool, queue: &mut InputQueue) {
+        for c in &mut self.controllers {
+            if !c.announced && !c.refused {
+                c.announce(active_mask, motion, queue);
+            }
+        }
+    }
+
+    /// Polls all connected SC26 controllers for HID input/battery reports. Returns any slots whose
+    /// HID handle failed (unplugged) so the caller can notify the host.
+    pub fn poll_all(
+        &mut self,
+        mut queue: Option<&mut InputQueue>,
+        active_mask: u16,
+        motion: bool,
+    ) -> Vec<u8> {
+        let mut removed = Vec::new();
+        let mut i = 0;
+        while i < self.controllers.len() {
+            let alive = self.controllers[i].poll(queue.as_deref_mut(), active_mask, motion);
+            if !alive {
+                let mut gone = self.controllers.remove(i);
+                if let Some(q) = queue.as_deref_mut() {
+                    gone.cancel_contacts(q);
+                }
+                if !gone.refused && gone.announced {
+                    removed.push(gone.sent_as);
+                }
+            } else {
+                i += 1;
+            }
+        }
+        removed
+    }
+
+    /// Routes host `0x5504` (`SteamHaptic`) directly to matching SC26 hardware via HID output report.
+    pub fn handle_haptic(&mut self, haptic: &SteamHaptic) -> bool {
+        let Some((buf, len)) = sc26_hid::encode_haptic_output_report(haptic) else {
+            return false;
+        };
+        let mut delivered = false;
+        for c in &mut self.controllers {
+            if !c.refused
+                && u16::from(c.sent_as) == haptic.controller
+                && c.device.write_output(&buf[..len]).is_ok()
+            {
+                delivered = true;
+            }
+        }
+        delivered
+    }
+
+    /// Routes host `0x5505` (`SteamSettings`) directly to matching SC26 hardware via HID feature report.
+    pub fn handle_settings(&mut self, settings: &SteamSettings) -> bool {
+        let Some(report) = sc26_hid::encode_settings_feature_report(settings) else {
+            return false;
+        };
+        let mut delivered = false;
+        for c in &mut self.controllers {
+            if !c.refused
+                && u16::from(c.sent_as) == settings.controller
+                && c.device.send_feature_report(&report).is_ok()
+            {
+                delivered = true;
+            }
+        }
+        delivered
+    }
+
+    /// Applies host motion rate updates (`0x5501`) and enables/disables hardware IMU streaming.
+    pub fn set_motion(&mut self, index: u16, kind: u8, rate_hz: u16, motion_enabled: bool) {
+        let effective = if motion_enabled { rate_hz } else { 0 };
+        for c in &mut self.controllers {
+            if u16::from(c.sent_as) != index {
+                continue;
+            }
+            match kind {
+                motion_type::ACCEL => c.accel_rate_hz = effective,
+                motion_type::GYRO => c.gyro_rate_hz = effective,
+                _ => continue,
+            }
+            let want_imu = c.accel_rate_hz != 0 || c.gyro_rate_hz != 0;
+            c.sync_imu(want_imu);
+        }
+    }
+
+    /// Releases held buttons and cancels trackpad contacts on stream pause or focus loss.
+    pub fn release(&mut self, active_mask: u16, queue: &mut InputQueue) {
+        for c in &mut self.controllers {
+            if !c.refused && c.announced {
+                c.cancel_contacts(queue);
+                let _ = queue.send_controller(
+                    u16::from(c.sent_as),
+                    active_mask,
+                    0,
+                    0,
+                    0,
+                    (0, 0),
+                    (0, 0),
+                );
+            }
+        }
+    }
+
+    /// Resets per-stream announcement and IMU state at stream end so reconnects re-send `0x5500_0008`.
+    pub fn reset(&mut self) {
+        for c in &mut self.controllers {
+            c.announced = false;
+            c.accel_rate_hz = 0;
+            c.gyro_rate_hz = 0;
+            c.sync_imu(false);
+            c.trackpads = TrackpadTracker::default();
+        }
+    }
+
+    /// Yields open SC26 HID handles that match active USB-forwarding claims and resumes paused ones
+    /// when forwarding ends. Returns removed slots so the host clears them immediately.
+    pub fn arbitrate(
+        &mut self,
+        arbitration: &Registry,
+        sdl_used_indices: &[u8],
+        one_player: bool,
+        limit: u8,
+        mut queue: Option<&mut InputQueue>,
+    ) -> Vec<u8> {
+        let forwarded = arbitration.forwarded();
+        let open: Vec<(usize, PadIdentity)> = self
+            .controllers
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (i, c.pad_identity()))
+            .collect();
+        let pause_base = open.len();
+        let paused: Vec<(usize, PadIdentity)> = self
+            .paused
+            .iter()
+            .enumerate()
+            .map(|(i, (_, id))| (pause_base + i, id.clone()))
+            .collect();
+        let plan = usb_arbitration::plan(&open, &paused, &forwarded);
+        let pause_paths: Vec<String> = plan
+            .pause
+            .into_iter()
+            .filter_map(|i| self.controllers.get(i).map(|c| c.info.path.clone()))
+            .collect();
+        let resume_paths: Vec<String> = plan
+            .resume
+            .into_iter()
+            .filter_map(|i| {
+                i.checked_sub(pause_base)
+                    .and_then(|idx| self.paused.get(idx))
+                    .map(|(p, _)| p.clone())
+            })
+            .collect();
+
+        let mut removed = Vec::new();
+        for path in pause_paths {
+            if let Some(pos) = self.controllers.iter().position(|c| c.info.path == path) {
+                let mut gone = self.controllers.remove(pos);
+                let identity = gone.pad_identity();
+                if let Some(q) = queue.as_deref_mut()
+                    && !gone.refused
+                    && gone.announced
+                {
+                    gone.cancel_contacts(q);
+                    removed.push(gone.sent_as);
+                }
+                // Drop closes the HID handle immediately so USB forwarding can open the device.
+                drop(gone);
+                self.paused.push((path, identity));
+            }
+        }
+
+        if !resume_paths.is_empty() {
+            for path in &resume_paths {
+                self.paused.retain(|(p, _)| p != path);
+            }
+            let _ = self.scan(arbitration, sdl_used_indices, one_player, limit, true);
+        }
+        removed
+    }
+
+    /// Exposes connected SC26 controllers as [`PadEntry`] items for Controller Studio telemetry.
+    pub fn pad_entries(&self) -> Vec<PadEntry> {
+        self.controllers
+            .iter()
+            .map(|c| {
+                let raw = c.preview_raw();
+                PadEntry {
+                    index: c.index,
+                    key: c.key(),
+                    name: c.name(),
+                    brand: PadBrand::Xbox,
+                    read_raw: Some(Arc::new(move || raw)),
+                }
+            })
+            .collect()
+    }
+
+    pub fn close_all(&mut self) {
+        self.controllers.clear();
+        self.paused.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
+
+    use nightjar_core::control::negotiation::{HostCapabilities, feature};
+    use nightjar_core::input::packets::magic;
+    use nightjar_policy::sc26_hid::{
+        ATTR_BOARD_REVISION, ATTR_BOOTLOADER_BUILD_TIME, ATTR_FIRMWARE_BUILD_TIME,
+        BATTERY_REPORT_ID, BATTERY_REPORT_SIZE, CHARGE_CHARGING, INPUT_REPORT_ID,
+        INPUT_REPORT_SIZE, SC26_PUCK_PRODUCT_ID, SC26_USB_PRODUCT_ID, SETTING_IMU_MODE,
+        SETTING_LIZARD_MODE, sc26_btn,
+    };
+    use rubylight_protocol::controller_identity::ControllerIdentity;
+    use rubylight_protocol::steam_controller::{
+        LEFT_GRIP_TOUCH_FLAG, LI_CCAP_STEAM_ATTRIBUTES, LI_SCATTR_TRANSPORT_PUCK,
+        LI_SCATTR_TRANSPORT_USB, STEAM_SETTINGS_SET_VALUES, SteamAttributes,
+    };
+
+    #[derive(Default)]
+    struct MockState {
+        devices: Vec<HidDeviceInfo>,
+        open_count: usize,
+        close_count: usize,
+        in_reports: VecDeque<Vec<u8>>,
+        written_outputs: Vec<Vec<u8>>,
+        sent_features: Vec<Vec<u8>>,
+        next_feature_reply: Option<[u8; FEATURE_REPORT_SIZE]>,
+        fw_build_time: u32,
+        unit_serial: &'static str,
+    }
+
+    struct MockHidDevice {
+        state: Arc<Mutex<MockState>>,
+    }
+
+    impl HidDevice for MockHidDevice {
+        fn read_timeout(&mut self, buf: &mut [u8], _timeout_ms: i32) -> Result<usize, String> {
+            let mut st = self.state.lock().unwrap();
+            let Some(pkt) = st.in_reports.pop_front() else {
+                return Ok(0);
+            };
+            let len = pkt.len().min(buf.len());
+            buf[..len].copy_from_slice(&pkt[..len]);
+            Ok(len)
+        }
+
+        fn write_output(&mut self, report: &[u8]) -> Result<usize, String> {
+            self.state
+                .lock()
+                .unwrap()
+                .written_outputs
+                .push(report.to_vec());
+            Ok(report.len())
+        }
+
+        fn send_feature_report(&mut self, report: &[u8]) -> Result<usize, String> {
+            let mut st = self.state.lock().unwrap();
+            st.sent_features.push(report.to_vec());
+            if report.len() >= 3 && report[0] == FEATURES_REPORT_ID {
+                let mut reply = [0u8; FEATURE_REPORT_SIZE];
+                reply[0] = FEATURES_REPORT_ID;
+                reply[1] = report[1];
+                match report[1] {
+                    CMD_GET_ATTRIBUTES_VALUES => {
+                        reply[2] = 15;
+                        reply[3] = ATTR_FIRMWARE_BUILD_TIME;
+                        reply[4..8].copy_from_slice(&st.fw_build_time.to_le_bytes());
+                        reply[8] = ATTR_BOOTLOADER_BUILD_TIME;
+                        reply[9..13].copy_from_slice(&0x68D2_F92Eu32.to_le_bytes());
+                        reply[13] = ATTR_BOARD_REVISION;
+                        reply[14..18].copy_from_slice(&74u32.to_le_bytes());
+                        st.next_feature_reply = Some(reply);
+                    }
+                    CMD_GET_DEVICE_INFO => {
+                        reply[2] = 41;
+                        reply[3] = 0;
+                        reply[12..24].copy_from_slice(b"26e1f7ef1955");
+                        let serial = st.unit_serial.as_bytes();
+                        reply[28..28 + serial.len()].copy_from_slice(serial);
+                        st.next_feature_reply = Some(reply);
+                    }
+                    CMD_GET_STRING_ATTRIBUTE => {
+                        let tag = report[3];
+                        reply[2] = 20;
+                        reply[3] = tag;
+                        let text = if tag == STRING_ATTR_BOARD_SERIAL {
+                            b"BOARD01".as_slice()
+                        } else {
+                            st.unit_serial.as_bytes()
+                        };
+                        reply[4..4 + text.len()].copy_from_slice(text);
+                        st.next_feature_reply = Some(reply);
+                    }
+                    _ => {}
+                }
+            }
+            Ok(report.len())
+        }
+
+        fn get_feature_report(&mut self, buf: &mut [u8]) -> Result<usize, String> {
+            let mut st = self.state.lock().unwrap();
+            let Some(reply) = st.next_feature_reply.take() else {
+                return Ok(0);
+            };
+            let len = reply.len().min(buf.len());
+            buf[..len].copy_from_slice(&reply[..len]);
+            Ok(len)
+        }
+    }
+
+    impl Drop for MockHidDevice {
+        fn drop(&mut self) {
+            self.state.lock().unwrap().close_count += 1;
+        }
+    }
+
+    struct MockBackend(Arc<Mutex<MockState>>);
+
+    impl HidBackend for MockBackend {
+        fn enumerate_sc26(&self) -> Vec<HidDeviceInfo> {
+            self.0
+                .lock()
+                .unwrap()
+                .devices
+                .iter()
+                .filter(|d| is_sc26_hid_interface(d))
+                .cloned()
+                .collect()
+        }
+
+        fn open(&self, _path: &str) -> Result<Box<dyn HidDevice>, String> {
+            self.0.lock().unwrap().open_count += 1;
+            Ok(Box::new(MockHidDevice {
+                state: Arc::clone(&self.0),
+            }))
+        }
+    }
+
+    fn sunshine_queue() -> InputQueue {
+        let caps = HostCapabilities {
+            app_version: [7, 1, 431, -1],
+            feature_flags: feature::CONTROLLER_TOUCH_EVENTS,
+            ..Default::default()
+        };
+        let mut q = InputQueue::new(&caps);
+        q.set_controller_identity(true);
+        let _ = drain(&mut q);
+        q
+    }
+
+    fn drain(q: &mut InputQueue) -> Vec<Vec<u8>> {
+        let mut out = Vec::new();
+        q.poll(Instant::now(), false, &mut out);
+        out.into_iter().map(|p| p.data).collect()
+    }
+
+    fn pkt_magic(pkt: &[u8]) -> u32 {
+        u32::from_le_bytes([pkt[4], pkt[5], pkt[6], pkt[7]])
+    }
+
+    fn sc26_info(pid: u16, busid: &str) -> HidDeviceInfo {
+        HidDeviceInfo {
+            path: format!("/dev/hidraw-{pid:04x}"),
+            vid: VALVE_VENDOR_ID,
+            pid,
+            usage_page: HID_VENDOR_USAGE_PAGE,
+            interface_number: 2,
+            busid: Some(busid.to_owned()),
+        }
+    }
+
+    #[test]
+    fn connects_sends_attributes_before_arrival_and_resends_on_reconnect() {
+        let state = Arc::new(Mutex::new(MockState {
+            devices: vec![
+                // Lizard mouse interface must be ignored.
+                HidDeviceInfo {
+                    path: "/dev/hidraw-mouse".into(),
+                    vid: VALVE_VENDOR_ID,
+                    pid: SC26_USB_PRODUCT_ID,
+                    usage_page: 0x0001,
+                    interface_number: 0,
+                    busid: Some("1-2".into()),
+                },
+                sc26_info(SC26_USB_PRODUCT_ID, "1-2"),
+            ],
+            fw_build_time: 0x6A4D_85E3,
+            unit_serial: "FXA001",
+            ..Default::default()
+        }));
+        let registry = Registry::new();
+        let mut mgr = Sc26Manager::with_backend(Arc::new(MockBackend(state.clone())));
+        let mut q = sunshine_queue();
+
+        assert!(mgr.scan(&registry, &[], false, 16, true).is_empty());
+        assert_eq!(mgr.count(), 1);
+        mgr.announce_all(mgr.active_mask(), true, &mut q);
+
+        let pkts = drain(&mut q);
+        let id = ControllerIdentity::decode(&pkts[0]).expect("controller identity first");
+        assert_eq!(
+            (id.vendor, id.product),
+            (VALVE_VENDOR_ID, SC26_USB_PRODUCT_ID)
+        );
+        let attrs = SteamAttributes::decode(&pkts[1]).expect("0x5500_0008 before arrival");
+        assert_eq!(attrs.controller, 0);
+        assert_eq!(attrs.transport, LI_SCATTR_TRANSPORT_USB);
+        assert_eq!(attrs.firmware_build_time, 0x6A4D_85E3);
+        assert_eq!(&attrs.unit_serial[..6], b"FXA001");
+        assert_eq!(pkt_magic(&pkts[2]), magic::CONTROLLER_ARRIVAL);
+        assert_eq!(pkts[2][8], 0);
+        assert_eq!(pkts[2][9], LI_CTYPE_STEAM);
+        let caps = u16::from_le_bytes([pkts[2][10], pkts[2][11]]);
+        assert_ne!(caps & LI_CCAP_STEAM_ATTRIBUTES, 0);
+
+        // Simulate reconnect: reset clears announced, next announce_all re-sends 0x5500_0008 before arrival.
+        mgr.reset();
+        state.lock().unwrap().fw_build_time = 0x6B00_0001;
+        mgr.announce_all(mgr.active_mask(), true, &mut q);
+        let reconnected = drain(&mut q);
+        let attrs2 = SteamAttributes::decode(&reconnected[1]).expect("reconnect attributes");
+        assert_eq!(attrs2.firmware_build_time, 0x6B00_0001);
+        assert_eq!(pkt_magic(&reconnected[2]), magic::CONTROLLER_ARRIVAL);
+        assert_eq!(reconnected[2][9], LI_CTYPE_STEAM);
+    }
+
+    #[test]
+    fn streams_input_dual_trackpad_battery_motion_and_forwards_0x5504_0x5505() {
+        let state = Arc::new(Mutex::new(MockState {
+            devices: vec![sc26_info(SC26_PUCK_PRODUCT_ID, "1-3")],
+            fw_build_time: 0x6A4D_85E3,
+            unit_serial: "PUCK99",
+            ..Default::default()
+        }));
+        let registry = Registry::new();
+        let mut mgr = Sc26Manager::with_backend(Arc::new(MockBackend(state.clone())));
+        let mut q = sunshine_queue();
+
+        mgr.scan(&registry, &[], false, 16, true);
+        mgr.announce_all(mgr.active_mask(), true, &mut q);
+        let init_pkts = drain(&mut q);
+        let attrs = SteamAttributes::decode(&init_pkts[1]).expect("puck attributes");
+        assert_eq!(attrs.transport, LI_SCATTR_TRANSPORT_PUCK);
+
+        // Enable gyro + accel motion (host 0x5501 at 250 Hz).
+        mgr.set_motion(0, motion_type::ACCEL, 250, true);
+        mgr.set_motion(0, motion_type::GYRO, 250, true);
+        assert!(state.lock().unwrap().sent_features.iter().any(|f| {
+            f.len() >= 6
+                && f[0] == FEATURES_REPORT_ID
+                && f[1] == 0x87
+                && f[3] == SETTING_IMU_MODE
+                && f[4] == 0x18
+        }));
+
+        // Push an input report (left grip touch 0x40_0000 + both trackpads + gyro) and battery report.
+        let mut input = vec![0u8; INPUT_REPORT_SIZE];
+        input[0] = INPUT_REPORT_ID;
+        let bits = sc26_btn::A
+            | sc26_btn::LEFT_GRIP_TOUCH
+            | sc26_btn::LEFT_PAD_TOUCH
+            | sc26_btn::RIGHT_PAD_TOUCH;
+        input[2..6].copy_from_slice(&bits.to_le_bytes());
+        input[22..24].copy_from_slice(&20000u16.to_le_bytes());
+        input[28..30].copy_from_slice(&25000u16.to_le_bytes());
+        input[40..42].copy_from_slice(&16384i16.to_le_bytes());
+
+        let mut battery = vec![0u8; BATTERY_REPORT_SIZE];
+        battery[0] = BATTERY_REPORT_ID;
+        battery[1] = CHARGE_CHARGING;
+        battery[2] = 88;
+        {
+            let mut st = state.lock().unwrap();
+            st.in_reports.push_back(input);
+            st.in_reports.push_back(battery);
+        }
+
+        assert!(
+            mgr.poll_all(Some(&mut q), mgr.active_mask(), true)
+                .is_empty()
+        );
+        let pkts = drain(&mut q);
+        assert!(pkts.iter().any(|p| {
+            if pkt_magic(p) != magic::MULTI_CONTROLLER || p.len() < 34 {
+                return false;
+            }
+            let lo = u16::from_le_bytes([p[16], p[17]]) as u32;
+            let hi = u16::from_le_bytes([p[30], p[31]]) as u32;
+            ((hi << 16) | lo) & LEFT_GRIP_TOUCH_FLAG != 0
+        }));
+        assert!(
+            pkts.iter()
+                .any(|p| pkt_magic(p) == magic::CONTROLLER_TOUCH && p[9] == 1 && p[11] == 0)
+        );
+        assert!(
+            pkts.iter()
+                .any(|p| pkt_magic(p) == magic::CONTROLLER_TOUCH && p[9] == 1 && p[11] == 1)
+        );
+        assert!(
+            pkts.iter()
+                .any(|p| pkt_magic(p) == magic::CONTROLLER_MOTION && p[9] == motion_type::GYRO)
+        );
+        assert!(
+            pkts.iter()
+                .any(|p| pkt_magic(p) == magic::CONTROLLER_BATTERY && p[9] == 3 && p[10] == 88)
+        );
+
+        // Forward 0x5504 haptic and 0x5505 settings back to hardware.
+        let haptic = SteamHaptic::new(0, &[0x82, 0, 2, 0xFA]).unwrap();
+        assert!(mgr.handle_haptic(&haptic));
+        let settings =
+            SteamSettings::new(0, STEAM_SETTINGS_SET_VALUES, &[[SETTING_LIZARD_MODE, 0, 0]])
+                .unwrap();
+        assert!(mgr.handle_settings(&settings));
+
+        let st = state.lock().unwrap();
+        assert_eq!(
+            st.written_outputs.last().map(Vec::as_slice),
+            Some([0x82, 0, 2, 0xFA].as_slice())
+        );
+        assert!(
+            st.sent_features
+                .last()
+                .is_some_and(|f| f[0] == 0x01 && f[1] == 0x87 && f[2] == 3)
+        );
+    }
+
+    #[test]
+    fn yields_hid_handle_on_usb_forward_claim_and_resumes_with_fresh_attributes() {
+        let state = Arc::new(Mutex::new(MockState {
+            devices: vec![sc26_info(SC26_USB_PRODUCT_ID, "1-4")],
+            fw_build_time: 0x6A4D_85E3,
+            unit_serial: "FXA777",
+            ..Default::default()
+        }));
+        let registry = Registry::new();
+        let mut mgr = Sc26Manager::with_backend(Arc::new(MockBackend(state.clone())));
+        let mut q = sunshine_queue();
+
+        mgr.scan(&registry, &[], false, 16, true);
+        mgr.announce_all(mgr.active_mask(), true, &mut q);
+        let _ = drain(&mut q);
+        assert_eq!(state.lock().unwrap().open_count, 1);
+        assert_eq!(state.lock().unwrap().close_count, 0);
+
+        // Claim for USB forwarding: HID handle closes immediately and slot 0 is reported removed.
+        let owner = registry.owner();
+        let claim = registry.claim(
+            owner,
+            usb_arbitration::Forwarded::new(VALVE_VENDOR_ID, SC26_USB_PRODUCT_ID, "1-4"),
+        );
+        let removed = mgr.arbitrate(&registry, &[], false, 16, Some(&mut q));
+        assert_eq!(removed, vec![0]);
+        assert_eq!(mgr.count(), 0);
+        assert_eq!(mgr.paused_count(), 1);
+        assert_eq!(state.lock().unwrap().close_count, 1);
+
+        // Release USB forwarding (detach / stream end): resumes HID and re-sends 0x5500_0008 + arrival.
+        drop(claim);
+        let removed = mgr.arbitrate(&registry, &[], false, 16, Some(&mut q));
+        assert!(removed.is_empty());
+        assert_eq!(mgr.count(), 1);
+        assert_eq!(mgr.paused_count(), 0);
+        assert_eq!(state.lock().unwrap().open_count, 2);
+
+        mgr.announce_new(mgr.active_mask(), true, &mut q);
+        let resumed = drain(&mut q);
+        assert!(
+            resumed
+                .iter()
+                .any(|p| SteamAttributes::decode(p).is_ok_and(|a| a.controller == 0))
+        );
+        assert!(
+            resumed
+                .iter()
+                .any(|p| pkt_magic(p) == magic::CONTROLLER_ARRIVAL && p[9] == LI_CTYPE_STEAM)
+        );
+    }
+}

@@ -39,6 +39,7 @@ pub mod render_device;
 pub mod sdl;
 pub mod second_screen;
 pub mod shortcuts_runtime;
+pub mod steam_controller_2026;
 pub mod stream;
 pub mod timing_csv;
 pub mod usb;

@@ -68,9 +68,12 @@ impl Gamepads {
     /// Forgets a pad the driver no longer holds, freeing its slot for another
     /// controller.
     pub(super) fn forget_pad(&mut self, id: u16, global: u16) {
+        let profile = self.profiles.remove(&id);
+        self.log_and_reset_slot_feedback(id, global, profile);
         self.active.remove(&id);
-        self.profiles.remove(&id);
         self.arrivals.remove(&id);
+        self.steam_attributes.remove(&id);
+        self.pending_steam_attributes.remove(&id);
         self.steam_at_arrival.remove(&id);
         self.forget_steam_fallback(id);
         self.states.remove(&id);
@@ -212,6 +215,16 @@ impl Gamepads {
                 self.profiles.get(&id).copied(),
                 Some(5..=7 | VHF_STEAM_CONTROLLER | VIGEM_DS4)
             )
+    }
+    /// Target motion sensor reporting rate (Hz) requested from the client for controller `id`:
+    /// `250 Hz` on `vhf_steam` (matches the Steam Controller 2026's 4 ms HID polling interval),
+    /// `200 Hz` on all other motion-capable profiles.
+    pub fn motion_rate_hz(&self, id: u16) -> u16 {
+        if self.profiles.get(&id).copied() == Some(VHF_STEAM_CONTROLLER) {
+            VHF_STEAM_MOTION_RATE_HZ
+        } else {
+            DEFAULT_MOTION_RATE_HZ
+        }
     }
 }
 
