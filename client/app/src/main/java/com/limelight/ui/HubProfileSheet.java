@@ -9,8 +9,8 @@ import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.jni.Json;
 import com.limelight.utils.Dialog;
 
-import java.util.ArrayList;
-import java.util.List;
+import java.util.LinkedHashSet;
+import java.util.Set;
 
 /**
  * Synced Host Hub profiles, host-override badges, and concurrent-edit conflict chooser rendered
@@ -84,7 +84,7 @@ public final class HubProfileSheet {
         if (snapshot == null) return;
         Json.Arr overrides = snapshot.optArray("host_overrides_summary");
         if (overrides == null || overrides.length() == 0) return;
-        List<String> keys = new ArrayList<>();
+        Set<String> keys = new LinkedHashSet<>();
         for (int i = 0; i < overrides.length(); i++) {
             Json.Obj entry = overrides.optObject(i);
             if (entry == null) continue;
@@ -93,7 +93,8 @@ public final class HubProfileSheet {
                 Json.Arr locked = entry.optArray("locked_keys");
                 if (locked != null) {
                     for (int j = 0; j < locked.length(); j++) {
-                        keys.add(locked.optString(j, ""));
+                        String key = locked.optString(j, "");
+                        if (!key.isEmpty()) keys.add(key);
                     }
                 }
             }

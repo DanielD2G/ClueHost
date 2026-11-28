@@ -10,6 +10,10 @@ import com.limelight.nvstream.jni.Json;
 import com.limelight.nvstream.jni.NightjarJni;
 import com.limelight.utils.CacheHelper;
 
+import org.bouncycastle.asn1.x500.X500Name;
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 import org.junit.After;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -19,7 +23,12 @@ import org.robolectric.annotation.Config;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.math.BigInteger;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.cert.X509Certificate;
 import java.util.Collections;
+import java.util.Date;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -217,6 +226,132 @@ public class HubSyncControllerTest {
         HubSyncController.HostState denied = HubSyncController.syncOnce(app, HOST_UUID, deniedBackend, Collections.emptyMap());
         assertEquals(HubSyncController.SyncStatus.PERMISSION_DENIED, denied.status);
         assertEquals(1, denied.outbox.size());
+        // stateFor reloads persisted status and must preserve PERMISSION_DENIED for HubProfileSheet.
+        assertEquals(HubSyncController.SyncStatus.PERMISSION_DENIED, HubSyncController.stateFor(app, HOST_UUID).status);
+    }
+
+    private static X509Certificate selfSignedCert(long serial) throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(2048);
+        KeyPair keys = generator.generateKeyPair();
+        X500Name name = new X500Name("CN=Hub PC " + serial);
+        return new JcaX509CertificateConverter().getCertificate(new JcaX509v3CertificateBuilder(
+                name, BigInteger.valueOf(serial), new Date(0), new Date(4102444800000L), name, keys.getPublic())
+                .build(new JcaContentSignerBuilder("SHA256withRSA").build(keys.getPrivate())));
+    }
+
+    @Test
+    public void deleteConflictRefreshesAndRetriesAndCertReplaceForgetsThenSyncs() throws Exception {
+        Application app = RuntimeEnvironment.getApplication();
+        HubSyncController.HostState seed = HubSyncController.stateFor(app, HOST_UUID);
+        seed.outbox.add(Json.obj().put("op", "delete").put("id", "stale-del").put("base_revision", 5L));
+        HubSyncStore.saveToDisk(app.getFilesDir(), HOST_UUID, seed);
+
+        AtomicInteger deleteAttempts = new AtomicInteger();
+        HubSyncController.HubBackend deleteConflictBackend = new HubSyncController.HubBackend() {
+            @Override
+            public Json.Obj fetchSnapshot(String ifNoneMatch, boolean allDevices) {
+                return Json.obj().put("status", "ok").put("etag", "\"rev:6:0001\"")
+                        .put("snapshot", Json.obj().put("snapshot_revision", 6L)
+                                .put("profiles", Json.arr().add(Json.obj().put("id", "stale-del").put("revision", 6L)))
+                                .put("covers", Json.arr()));
+            }
+
+            @Override public Json.Obj putProfile(String id, String ifMatch, Json.Obj w) { return Json.obj(); }
+
+            @Override
+            public Json.Obj deleteProfile(String id, String ifMatch) {
+                int call = deleteAttempts.incrementAndGet();
+                if (call == 1) {
+                    assertEquals("5", ifMatch);
+                    return Json.obj().put("status", "conflict").put("current_revision", 6L);
+                }
+                assertEquals("6", ifMatch);
+                return Json.obj().put("status", "ok").put("deleted", true).put("snapshot_revision", 7L);
+            }
+
+            @Override public Json.Obj fetchCoverToFile(int appId, String ifNoneMatch, File destFile) { return Json.obj(); }
+            @Override public Json.Obj mergeThreeWay(Json.Obj b, Json.Obj l, Json.Obj r) { return Json.obj(); }
+            @Override public Json.Arr coversToFetch(Json.Arr rc, Json.Obj le) { return Json.arr(); }
+        };
+
+        HubSyncController.HostState afterRetry = HubSyncController.syncOnce(
+                app, HOST_UUID, deleteConflictBackend, Collections.emptyMap());
+        assertEquals(HubSyncController.SyncStatus.SYNCED, afterRetry.status);
+        assertTrue(afterRetry.outbox.isEmpty());
+        assertEquals(2, deleteAttempts.get());
+
+        // DELETE 409 where fresh snapshot shows profile already deleted pops outbox without retrying.
+        HubSyncController.HostState goneSeed = HubSyncController.stateFor(app, HOST_UUID);
+        goneSeed.outbox.add(Json.obj().put("op", "delete").put("id", "already-gone").put("base_revision", 2L));
+        HubSyncStore.saveToDisk(app.getFilesDir(), HOST_UUID, goneSeed);
+        AtomicInteger goneDeleteCalls = new AtomicInteger();
+        HubSyncController.HubBackend goneBackend = new HubSyncController.HubBackend() {
+            @Override
+            public Json.Obj fetchSnapshot(String ifNoneMatch, boolean allDevices) {
+                return Json.obj().put("status", "ok").put("etag", "\"rev:8:0002\"")
+                        .put("snapshot", Json.obj().put("snapshot_revision", 8L)
+                                .put("profiles", Json.arr()).put("covers", Json.arr()));
+            }
+
+            @Override public Json.Obj putProfile(String id, String ifMatch, Json.Obj w) { return Json.obj(); }
+            @Override
+            public Json.Obj deleteProfile(String id, String ifMatch) {
+                goneDeleteCalls.incrementAndGet();
+                return Json.obj().put("status", "conflict").put("current_revision", 0L);
+            }
+            @Override public Json.Obj fetchCoverToFile(int appId, String ifNoneMatch, File destFile) { return Json.obj(); }
+            @Override public Json.Obj mergeThreeWay(Json.Obj b, Json.Obj l, Json.Obj r) { return Json.obj(); }
+            @Override public Json.Arr coversToFetch(Json.Arr rc, Json.Obj le) { return Json.arr(); }
+        };
+        HubSyncController.HostState afterGone = HubSyncController.syncOnce(
+                app, HOST_UUID, goneBackend, Collections.emptyMap());
+        assertEquals(HubSyncController.SyncStatus.SYNCED, afterGone.status);
+        assertTrue(afterGone.outbox.isEmpty());
+        assertEquals(1, goneDeleteCalls.get());
+
+        // Cert replacement on paired online PC clears old Hub state, retains new cert hash, and triggers sync.
+        String xml = "<root status_code=\"200\"><appversion>7.1.431.-1</appversion><PairStatus>1</PairStatus>"
+                + "<RustHostVersion>7.0.0</RustHostVersion><Permission>4294967295</Permission>"
+                + "<NativeApiVersion>1</NativeApiVersion></root>";
+        String capsJson = Json.parseObject(NightjarJni.capabilitiesCall(
+                Json.obj().put("op", "from_xml").put("xml", xml).toString()))
+                .getObject("ok").getString("json");
+        HostCapabilities caps = HostCapabilities.fromJson(capsJson);
+
+        ComputerDetails pc = new ComputerDetails();
+        pc.uuid = HOST_UUID;
+        pc.state = ComputerDetails.State.ONLINE;
+        pc.pairState = PairingManager.PairState.PAIRED;
+        pc.caps = caps;
+        pc.serverCert = selfSignedCert(1L);
+        HubSyncController.onPumpSnapshot(app, pc, details -> null);
+        assertNotNull(HubSyncController.stateFor(app, HOST_UUID).snapshot);
+
+        // Replace cert: old snapshot must be cleared and awaiting-caps trigger registered immediately.
+        pc.serverCert = selfSignedCert(2L);
+        CountDownLatch resyncLatch = new CountDownLatch(1);
+        HubSyncController.onPumpSnapshot(app, pc, details -> {
+            resyncLatch.countDown();
+            return null;
+        });
+        assertTrue(HubSyncController.stateFor(app, HOST_UUID).snapshot == null);
+        KnownCapabilities.record(HOST_UUID,
+                "{\"api_version\":1,\"host\":{\"name\":\"Test\",\"version\":\"7.0.0\",\"unique_id\":\"" + HOST_UUID + "\"},"
+                        + "\"features\":[\"hub.sync\"],"
+                        + "\"permissions\":{\"list\":true,\"view\":true,\"launch\":true,\"host_control\":false,\"file_upload\":false,\"file_download\":false}}");
+        assertTrue(resyncLatch.await(5, TimeUnit.SECONDS));
+
+        // Unpair snapshot with null caps still forgets persisted Hub state.
+        HubSyncController.queueProfilePut(app, HOST_UUID, "draft", 0L, null,
+                Json.obj().put("scope", "device").put("name", "Draft"), null);
+        assertEquals(1, HubSyncController.stateFor(app, HOST_UUID).outbox.size());
+        ComputerDetails unpairedNoCaps = new ComputerDetails();
+        unpairedNoCaps.uuid = HOST_UUID;
+        unpairedNoCaps.pairState = PairingManager.PairState.NOT_PAIRED;
+        unpairedNoCaps.caps = null;
+        HubSyncController.onPumpSnapshot(app, unpairedNoCaps, details -> null);
+        assertTrue(HubSyncController.stateFor(app, HOST_UUID).outbox.isEmpty());
     }
 
     @Test

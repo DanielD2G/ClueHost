@@ -886,7 +886,7 @@ Modules (serde shapes as in the examples above, all `snake_case`; the source is 
 
 ## Host Hub Sync (`hub.sync`)
 
-- `GET /api/native/v1/hub/snapshot` (`list`, optional `?all_devices=1` needing `host_control`): returns `HubSnapshot` with `ETag: "rev:<N>"` (or `304 Not Modified` on `If-None-Match`). Caller identities normalize `#screen2` via `device_uuid`.
+- `GET /api/native/v1/hub/snapshot` (`list`, optional `?all_devices=1` needing `host_control`): returns `HubSnapshot` with `ETag: "rev:<N>:<digest>"` (or `304 Not Modified` on `If-None-Match`). Caller identities normalize `#screen2` via `device_uuid`.
 - `PUT /api/native/v1/hub/profiles/{id}` (`launch` own device, `host_control` for shared or other devices; required `If-Match: "<rev>"`, `"0"` to create; up to 64 KiB JSON body, above returning `413 too_large`; mismatch returning `409 revision_conflict` with `X-Hub-Current-Revision`). Enforces ID `^[a-z0-9][a-z0-9_-]{0,63}$`, 64 profiles per device, 256 host-wide.
 - `DELETE /api/native/v1/hub/profiles/{id}` (same ownership + `If-Match` CAS): deletes the profile and returns `ProfileDeleteResult`.
 - `GET /api/native/v1/hub/covers/{app_id}` (`list`): streams custom app cover PNG/JPEG/WebP bytes with `ETag: "sha256:<hex>"`, `Cache-Control: private, max-age=0, must-revalidate`, and `304 Not Modified` when `If-None-Match` matches.

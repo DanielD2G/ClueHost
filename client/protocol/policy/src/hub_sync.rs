@@ -314,6 +314,9 @@ impl SyncEngine {
     }
 
     pub fn queue_put(&mut self, id: String, write: ProfileWrite, now_unix_ms: u64) {
+        if self.conflict.as_ref().is_some_and(|c| c.id == id) {
+            self.conflict = None;
+        }
         let base = self
             .snapshot
             .as_ref()
@@ -331,6 +334,9 @@ impl SyncEngine {
     }
 
     pub fn queue_delete(&mut self, id: &str, now_unix_ms: u64) {
+        if self.conflict.as_ref().is_some_and(|c| c.id == id) {
+            self.conflict = None;
+        }
         let base = self
             .snapshot
             .as_ref()
@@ -371,6 +377,9 @@ impl SyncEngine {
 
     pub fn on_delete_succeeded(&mut self, id: &str, snapshot_revision: u64) {
         self.outbox.retain(|op| op.id() != id);
+        if self.conflict.as_ref().is_some_and(|c| c.id == id) {
+            self.conflict = None;
+        }
         if let Some(ref mut snap) = self.snapshot {
             snap.profiles.retain(|p| p.id != id);
             if snapshot_revision > snap.snapshot_revision {
@@ -508,6 +517,7 @@ impl SyncEngine {
                         *slot = conflict.remote;
                     } else {
                         snap.profiles.push(conflict.remote);
+                        snap.profiles.sort_by(|a, b| a.id.cmp(&b.id));
                     }
                 }
                 self.status = if self.outbox.is_empty() {
@@ -526,11 +536,16 @@ impl SyncEngine {
                     write: copy_write,
                     queued_unix_ms: now_unix_ms,
                 });
-                if let Some(ref mut snap) = self.snapshot
-                    && conflict.server_revision > 0
-                    && let Some(slot) = snap.profiles.iter_mut().find(|p| p.id == target_id)
-                {
-                    *slot = conflict.remote;
+                if let Some(ref mut snap) = self.snapshot {
+                    if conflict.server_revision == 0 {
+                        snap.profiles.retain(|p| p.id != target_id);
+                    } else if let Some(slot) = snap.profiles.iter_mut().find(|p| p.id == target_id)
+                    {
+                        *slot = conflict.remote;
+                    } else {
+                        snap.profiles.push(conflict.remote);
+                        snap.profiles.sort_by(|a, b| a.id.cmp(&b.id));
+                    }
                 }
                 self.status = SyncStatus::ReconcilingOutbox;
             }

@@ -30,10 +30,15 @@ pub(super) fn draw(
             .color(*ON_SURFACE_VARIANT),
         );
         ui.add_space(10.0);
+        let display_name = if conflict.remote.name.is_empty() {
+            conflict.local.name.as_str()
+        } else {
+            conflict.remote.name.as_str()
+        };
         ui.label(
             RichText::new(trf(
                 "Profile: {} (PC revision {})",
-                &[&conflict.remote.name, &conflict.server_revision],
+                &[&display_name, &conflict.server_revision],
             ))
             .font(semibold(text::BODY)),
         );
@@ -128,10 +133,17 @@ pub(super) fn draw_override_notice(
         return y;
     }
     let width = (right - left).max(120.0);
-    let keys: Vec<&str> = active
-        .iter()
-        .flat_map(|o| o.locked_keys.iter().map(String::as_str))
-        .collect();
+    let mut keys: Vec<&str> = Vec::new();
+    for o in &active {
+        for k in &o.locked_keys {
+            if !k.is_empty() && !keys.contains(&k.as_str()) {
+                keys.push(k.as_str());
+            }
+        }
+    }
+    if keys.is_empty() {
+        return y;
+    }
     let title = tr("Overridden on PC for this game");
     let detail = trf("PC override precedence applies ({}).", &[&keys.join(", ")]);
     let line1 = ui

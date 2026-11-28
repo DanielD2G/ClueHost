@@ -145,3 +145,66 @@ fn plans_cover_fetches_only_when_etag_differs() {
     ]);
     assert!(covers_to_fetch(&remote, &weak).is_empty());
 }
+
+#[test]
+fn save_as_copy_keeps_remote_create_and_prunes_remote_delete() {
+    // Two devices created the same profile ID offline: SaveAsCopy inserts the winning remote profile.
+    let mut engine = SyncEngine::from_cached(Some(HubSnapshot::default()), Vec::new());
+    let local_write = ProfileWrite {
+        scope: ProfileScope::Device,
+        name: "Mine".into(),
+        ..Default::default()
+    };
+    engine.queue_put("couch".into(), local_write, 10);
+    let remote = profile(1, 90, 35_000, None);
+    assert!(engine.reconcile_conflict("couch", Some(&remote)).is_none());
+    assert!(engine.conflict.is_some());
+    engine.resolve_conflict(
+        ConflictChoice::SaveAsCopy {
+            new_id: "couch-1".into(),
+            new_name: "Mine (copy)".into(),
+        },
+        20,
+    );
+    assert!(engine.conflict.is_none());
+    let snap_ids: Vec<&str> = engine
+        .snapshot
+        .as_ref()
+        .unwrap()
+        .profiles
+        .iter()
+        .map(|p| p.id.as_str())
+        .collect();
+    assert_eq!(snap_ids, vec!["couch"]);
+
+    // Remote deleted profile: SaveAsCopy prunes the deleted ID from snapshot and queues the copy.
+    let mut snap = HubSnapshot::default();
+    snap.profiles.push(profile(2, 60, 20_000, None));
+    let mut del_engine = SyncEngine::from_cached(Some(snap), Vec::new());
+    del_engine.queue_put(
+        "couch".into(),
+        profile_to_write(&profile(2, 120, 20_000, None)),
+        30,
+    );
+    assert!(del_engine.reconcile_conflict("couch", None).is_none());
+    del_engine.resolve_conflict(
+        ConflictChoice::SaveAsCopy {
+            new_id: "couch-2".into(),
+            new_name: "Couch (copy)".into(),
+        },
+        40,
+    );
+    assert!(del_engine.snapshot.as_ref().unwrap().profiles.is_empty());
+
+    // on_delete_succeeded clears any stale pending conflict for the deleted ID.
+    del_engine.conflict = Some(ProfileConflict {
+        id: "gone".into(),
+        server_revision: 1,
+        conflicting_fields: vec!["name".into()],
+        base: None,
+        local: ProfileWrite::default(),
+        remote: profile(1, 60, 20_000, None),
+    });
+    del_engine.on_delete_succeeded("gone", 9);
+    assert!(del_engine.conflict.is_none());
+}

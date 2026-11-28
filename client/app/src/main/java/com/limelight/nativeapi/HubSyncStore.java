@@ -95,6 +95,17 @@ final class HubSyncStore {
                 }
             } catch (Json.SyntaxException ignored) {}
         }
+        String statusRaw = readText(new File(dir, "status.txt"));
+        if (statusRaw != null && !statusRaw.trim().isEmpty()) {
+            try {
+                HubSyncController.SyncStatus parsed =
+                        HubSyncController.SyncStatus.valueOf(statusRaw.trim());
+                if (parsed != HubSyncController.SyncStatus.UNSUPPORTED
+                        || (state.snapshot == null && state.outbox.isEmpty())) {
+                    state.status = parsed;
+                }
+            } catch (IllegalArgumentException ignored) {}
+        }
         String conflictRaw = readText(new File(dir, "conflict.json"));
         if (conflictRaw != null) {
             try {
@@ -114,6 +125,9 @@ final class HubSyncStore {
         if (state.snapshot != null) writeAtomicText(new File(dir, "snapshot.json"), state.snapshot.toString());
         if (state.snapshotEtag != null && !state.snapshotEtag.isEmpty()) {
             writeAtomicText(new File(dir, "snapshot_etag.txt"), state.snapshotEtag);
+        }
+        if (state.status != null) {
+            writeAtomicText(new File(dir, "status.txt"), state.status.name());
         }
         Json.Arr outboxArr = Json.arr();
         for (Json.Obj op : state.outbox) outboxArr.add(op);

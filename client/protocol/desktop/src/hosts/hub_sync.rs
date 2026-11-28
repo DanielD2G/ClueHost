@@ -16,7 +16,7 @@ use nightjar_core::http::{
 use nightjar_desktop_ui::hosts_model::HubStateView;
 use nightjar_desktop_ui::ui::HubConflictChoice;
 use nightjar_policy::hub_sync::{
-    ConflictChoice, OutboxOp, SyncEngine, SyncStatus, covers_to_fetch,
+    ConflictChoice, OutboxOp, SyncEngine, SyncStatus, covers_to_fetch, stale_local_cover_ids,
 };
 
 use super::hub_cache;
@@ -55,6 +55,22 @@ impl Host {
             }
         }
         out
+    }
+}
+
+fn status_after_local_mutation(host: &Host) -> SyncStatus {
+    if host.hub_engine.outbox.is_empty() {
+        if host.hub_engine.conflict.is_some() {
+            SyncStatus::ConflictPending
+        } else if host.reach == super::Reach::Online && host.hub_engine.snapshot.is_some() {
+            SyncStatus::Synced
+        } else {
+            SyncStatus::OfflineDegraded
+        }
+    } else if host.reach == super::Reach::Online {
+        SyncStatus::ReconcilingOutbox
+    } else {
+        SyncStatus::OfflineDegraded
     }
 }
 
@@ -157,7 +173,7 @@ impl Hosts {
         host.hub_seq = host.hub_seq.wrapping_add(1);
         host.hub_persist_epoch.fetch_add(1, Ordering::AcqRel);
         host.hub_engine.queue_put(profile_id, write, now);
-        host.hub_engine.status = SyncStatus::ReconcilingOutbox;
+        host.hub_engine.status = status_after_local_mutation(host);
         if let Some(ref dir) = store_dir
             && !host.record.unique_id.is_empty()
         {
@@ -178,7 +194,7 @@ impl Hosts {
         host.hub_seq = host.hub_seq.wrapping_add(1);
         host.hub_persist_epoch.fetch_add(1, Ordering::AcqRel);
         host.hub_engine.queue_delete(profile_id, now);
-        host.hub_engine.status = SyncStatus::ReconcilingOutbox;
+        host.hub_engine.status = status_after_local_mutation(host);
         if let Some(ref dir) = store_dir
             && !host.record.unique_id.is_empty()
         {
@@ -276,8 +292,10 @@ pub(crate) fn sync_hub_cycle(
         }
     }
 
-    // Reconcile pending outbox mutations in order.
-    while let Some(op) = engine.outbox.first().cloned() {
+    // Reconcile pending outbox mutations in order while no user conflict decision is pending.
+    while engine.conflict.is_none()
+        && let Some(op) = engine.outbox.first().cloned()
+    {
         match op {
             OutboxOp::Put {
                 id,
@@ -300,7 +318,14 @@ pub(crate) fn sync_hub_cycle(
     }
 
     // Sync any changed covers when connected and permitted.
-    if let Some(snap) = engine.snapshot.clone() {
+    if !matches!(
+        engine.status,
+        SyncStatus::OfflineDegraded | SyncStatus::PermissionDenied
+    ) && let Some(snap) = engine.snapshot.clone()
+    {
+        for stale in stale_local_cover_ids(&snap.covers, cover_etags) {
+            cover_etags.remove(&stale);
+        }
         let missing: Vec<(u32, String)> = covers_to_fetch(&snap.covers, cover_etags)
             .into_iter()
             .map(|c| (c.app_id, c.etag.clone()))
@@ -360,7 +385,11 @@ fn refresh_snapshot_for_conflict(client: &HostClient, engine: &mut SyncEngine) -
         }
         Ok(HubSnapshotResult::NotModified) => true,
         Err(err) => {
-            classify_replay_error(engine, &err);
+            if is_permission_error(&err) {
+                engine.on_forbidden(err.to_string());
+            } else {
+                engine.on_offline(Some(err.to_string()));
+            }
             false
         }
     }
@@ -416,17 +445,13 @@ fn replay_put(
                         return false;
                     }
                     Err(err) => {
-                        classify_replay_error(engine, &err);
-                        return false;
+                        return classify_replay_error(engine, &err);
                     }
                 }
             }
             false
         }
-        Err(err) => {
-            classify_replay_error(engine, &err);
-            false
-        }
+        Err(err) => classify_replay_error(engine, &err),
     }
 }
 
@@ -475,17 +500,13 @@ fn replay_delete(
                         return false;
                     }
                     Err(err) => {
-                        classify_replay_error(engine, &err);
-                        return false;
+                        return classify_replay_error(engine, &err);
                     }
                 }
             }
             engine.conflict.is_none()
         }
-        Err(err) => {
-            classify_replay_error(engine, &err);
-            false
-        }
+        Err(err) => classify_replay_error(engine, &err),
     }
 }
 
@@ -515,9 +536,11 @@ fn is_permission_error(err: &HttpError) -> bool {
     }
 }
 
-fn classify_replay_error(engine: &mut SyncEngine, err: &HttpError) {
+/// Handles a replay HTTP error; returns `true` when a permanent 4xx op was dropped so remaining ops proceed.
+fn classify_replay_error(engine: &mut SyncEngine, err: &HttpError) -> bool {
     if is_permission_error(err) {
         engine.on_forbidden(err.to_string());
+        false
     } else if !matches!(
         err,
         HttpError::Api {
@@ -526,12 +549,16 @@ fn classify_replay_error(engine: &mut SyncEngine, err: &HttpError) {
         }
     ) {
         engine.on_offline(Some(err.to_string()));
+        false
     } else {
         engine.last_error = Some(err.to_string());
-        engine.outbox.remove(0);
+        if !engine.outbox.is_empty() {
+            engine.outbox.remove(0);
+        }
         if engine.outbox.is_empty() {
             engine.status = SyncStatus::Synced;
         }
+        true
     }
 }
 
@@ -554,180 +581,5 @@ fn persist_engine(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use nightjar_core::http::native_api::hub::ProfileScope;
-
-    #[test]
-    fn offline_outbox_survives_before_sync() {
-        let mut engine = SyncEngine::from_cached(None, Vec::new());
-        let write = ProfileWrite {
-            scope: ProfileScope::Device,
-            name: "Travel 720p".into(),
-            ..Default::default()
-        };
-        engine.queue_put("travel-720".into(), write, 100);
-        let view = hub_view_from_engine(&engine);
-        assert_eq!(view.pending_outbox_count, 1);
-        assert_eq!(view.profiles.len(), 1);
-        assert_eq!(view.profiles[0].name, "Travel 720p");
-    }
-
-    #[test]
-    fn hosts_queue_hub_put_and_delete_persist_outbox_to_store() {
-        let dir = std::env::temp_dir().join(format!("nightjar-hosts-hub-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let store = Store::at(dir.clone()).unwrap();
-        let mut record = crate::config::HostRecord {
-            unique_id: "host-hub-test".into(),
-            name: "PC".into(),
-            address: "127.0.0.1".into(),
-            ..Default::default()
-        };
-        record.server_certificate =
-            Some("-----BEGIN CERTIFICATE-----\nAA==\n-----END CERTIFICATE-----\n".into());
-        let mut hosts = Hosts::without_discovery(vec![record], std::sync::Arc::new(|| {}));
-        hosts.load_cached_hubs(&store);
-        let host_id = hosts.list[0].id;
-
-        let write = ProfileWrite {
-            scope: ProfileScope::Device,
-            name: "Couch 4K".into(),
-            ..Default::default()
-        };
-        hosts.queue_hub_put(host_id, "couch-4k".into(), write);
-        assert_eq!(hosts.list[0].native.hub.pending_outbox_count, 1);
-
-        let cached = hub_cache::load_host_cache(store.dir(), "host-hub-test");
-        assert_eq!(cached.outbox.len(), 1);
-
-        hosts.queue_hub_delete(host_id, "couch-4k");
-        assert_eq!(hosts.list[0].native.hub.pending_outbox_count, 0);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn save_as_copy_caps_name_at_120_chars() {
-        let long = "x".repeat(120);
-        let copy = capped_copy_name(&long);
-        assert_eq!(copy.chars().count(), 120);
-        assert!(copy.ends_with(" (copy)"));
-    }
-
-    #[test]
-    fn forget_pairing_and_remove_clear_hub_state_and_cache() {
-        let dir =
-            std::env::temp_dir().join(format!("nightjar-hosts-unpair-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let store = Store::at(dir.clone()).unwrap();
-        let mut record = crate::config::HostRecord {
-            unique_id: "host-unpair-hub".into(),
-            name: "PC".into(),
-            address: "127.0.0.1".into(),
-            ..Default::default()
-        };
-        record.server_certificate =
-            Some("-----BEGIN CERTIFICATE-----\nAA==\n-----END CERTIFICATE-----\n".into());
-        let mut hosts = Hosts::without_discovery(vec![record], std::sync::Arc::new(|| {}));
-        hosts.load_cached_hubs(&store);
-        let host_id = hosts.list[0].id;
-        hosts.queue_hub_put(
-            host_id,
-            "couch-4k".into(),
-            ProfileWrite {
-                scope: ProfileScope::Device,
-                name: "Couch".into(),
-                ..Default::default()
-            },
-        );
-        hosts.list[0].hub_cover_etags.insert(1, "sha256:abc".into());
-        assert!(
-            !hub_cache::load_host_cache(store.dir(), "host-unpair-hub")
-                .outbox
-                .is_empty()
-        );
-
-        hosts.forget_pairing(host_id);
-        assert_eq!(hosts.list[0].native.hub.pending_outbox_count, 0);
-        assert!(hosts.list[0].hub_cover_etags.is_empty());
-        assert!(
-            hub_cache::load_host_cache(store.dir(), "host-unpair-hub")
-                .outbox
-                .is_empty()
-        );
-
-        hosts.queue_hub_put(
-            host_id,
-            "couch-2".into(),
-            ProfileWrite {
-                scope: ProfileScope::Device,
-                name: "Couch 2".into(),
-                ..Default::default()
-            },
-        );
-        hosts.remove(host_id);
-        assert!(
-            hub_cache::load_host_cache(store.dir(), "host-unpair-hub")
-                .outbox
-                .is_empty()
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn persist_epoch_and_seq_guard_against_stale_inflight_writes() {
-        let dir = std::env::temp_dir().join(format!("nightjar-hosts-epoch-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let store = Store::at(dir.clone()).unwrap();
-        let mut record = crate::config::HostRecord {
-            unique_id: "host-epoch-hub".into(),
-            name: "PC".into(),
-            address: "127.0.0.1".into(),
-            ..Default::default()
-        };
-        record.server_certificate =
-            Some("-----BEGIN CERTIFICATE-----\nAA==\n-----END CERTIFICATE-----\n".into());
-        let mut hosts = Hosts::without_discovery(vec![record], std::sync::Arc::new(|| {}));
-        hosts.load_cached_hubs(&store);
-        let host_id = hosts.list[0].id;
-        let stale_seq = hosts.list[0].hub_seq;
-        let persist_epoch = Arc::clone(&hosts.list[0].hub_persist_epoch);
-        let expected = persist_epoch.load(Ordering::Acquire);
-
-        // Concurrent unpair bumps hub_persist_epoch and clears cache: stale persist must be a no-op.
-        hosts.forget_pairing(host_id);
-        let mut stale_engine = SyncEngine::from_cached(None, Vec::new());
-        stale_engine.queue_put(
-            "stale".into(),
-            ProfileWrite {
-                scope: ProfileScope::Device,
-                name: "Stale".into(),
-                ..Default::default()
-            },
-            1,
-        );
-        persist_engine(
-            Some(store.dir()),
-            "host-epoch-hub",
-            &stale_engine,
-            &BTreeMap::new(),
-            &persist_epoch,
-            expected,
-        );
-        assert!(
-            hub_cache::load_host_cache(store.dir(), "host-epoch-hub")
-                .outbox
-                .is_empty()
-        );
-        assert_ne!(stale_seq, hosts.list[0].hub_seq);
-
-        assert!(is_not_found_error(&HttpError::Api {
-            status: 404,
-            error: Box::new(nightjar_core::http::native_api::error::ApiError::new(
-                ErrorCode::NotFound,
-                "Missing",
-            )),
-        }));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
+#[path = "hub_sync/tests.rs"]
+mod tests;

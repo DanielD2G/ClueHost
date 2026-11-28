@@ -369,13 +369,10 @@ impl Hosts {
                 Event::HubSync { id, epoch, seq, engine, cover_etags, updated_covers } => {
                     let mut resync = false;
                     let mut conflict_out = None;
-                    if let Some(host) = self.get_mut(id) {
+                    if let Some(host) = self.get_mut(id).filter(|h| h.native_epoch == epoch) {
                         host.hub_inflight = false;
                         resync = std::mem::take(&mut host.hub_resync_pending);
-                        if host.native_epoch == epoch
-                            && host.hub_seq == seq
-                            && host.record.server_certificate.is_some()
-                        {
+                        if host.hub_seq == seq && host.record.server_certificate.is_some() {
                             let conflict_appeared = host.hub_engine.conflict.is_none() && engine.conflict.is_some();
                             host.hub_engine = *engine;
                             host.hub_cover_etags = cover_etags;
@@ -407,7 +404,7 @@ impl Hosts {
                                     updated_covers,
                                 });
                             }
-                        } else if host.native_epoch == epoch && host.record.server_certificate.is_some() {
+                        } else if host.record.server_certificate.is_some() {
                             resync = true;
                         }
                     }

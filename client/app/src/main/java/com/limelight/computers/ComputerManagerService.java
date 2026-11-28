@@ -494,7 +494,8 @@ public class ComputerManagerService extends Service {
                     scheduleVpnStun(details.uuid, details.externalPort);
                 }
                 if (details.state == ComputerDetails.State.ONLINE) wakeTargets.polled(details);
-                com.limelight.nativeapi.HubSyncController.onPumpSnapshot(this, details, this::nativeClient);
+                final Context appCtx = getApplicationContext();
+                com.limelight.nativeapi.HubSyncController.onPumpSnapshot(this, details, d -> com.limelight.nativeapi.HubSyncController.nativeClientFor(appCtx, d));
                 ComputerManagerListener currentListener = listener;
                 if (currentListener != null && !destroyed) currentListener.notifyComputerUpdated(details);
             } catch (Json.SyntaxException ignored) {

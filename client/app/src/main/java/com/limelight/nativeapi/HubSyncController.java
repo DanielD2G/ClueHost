@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -93,9 +94,16 @@ public final class HubSyncController {
         final String deletedId;
         final Json.Obj conflict;
         final String error;
+        final long rebasedRevision;
 
         ReplayStep(StepKind kind, Json.Obj freshSnapshot, String freshSnapshotEtag,
                    Json.Obj savedProfile, String deletedId, Json.Obj conflict, String error) {
+            this(kind, freshSnapshot, freshSnapshotEtag, savedProfile, deletedId, conflict, error, -1L);
+        }
+
+        ReplayStep(StepKind kind, Json.Obj freshSnapshot, String freshSnapshotEtag,
+                   Json.Obj savedProfile, String deletedId, Json.Obj conflict, String error,
+                   long rebasedRevision) {
             this.kind = kind;
             this.freshSnapshot = freshSnapshot;
             this.freshSnapshotEtag = freshSnapshotEtag;
@@ -103,6 +111,7 @@ public final class HubSyncController {
             this.deletedId = deletedId;
             this.conflict = conflict;
             this.error = error;
+            this.rebasedRevision = rebasedRevision;
         }
     }
 
@@ -185,12 +194,20 @@ public final class HubSyncController {
         return HubSyncStore.normalizeEtag(etag);
     }
 
+    /** Builds a {@link NativeApiClient} using the application context (never capturing an Activity or Service). */
+    public static NativeApiClient nativeClientFor(Context context, ComputerDetails details) {
+        if (context == null || details == null) return null;
+        Context appCtx = context.getApplicationContext();
+        if (appCtx == null) appCtx = context;
+        HostEndpoint endpoint = HostEndpoint.of(details, new IdentityManager(appCtx).getUniqueId(),
+                PlatformBinding.getCryptoProvider(appCtx));
+        return endpoint == null ? null : new NativeApiClient(new JniNativeApiTransport(), endpoint);
+    }
+
     /** Builds a live {@link HubBackend} for {@code details}, or returns {@code null} if unpaired/offline. */
     public static HubBackend backendFor(Context context, ComputerDetails details) {
-        if (context == null || details == null) return null;
-        HostEndpoint endpoint = HostEndpoint.of(details, new IdentityManager(context).getUniqueId(),
-                PlatformBinding.getCryptoProvider(context));
-        return endpoint == null ? null : nativeBackend(new NativeApiClient(new JniNativeApiTransport(), endpoint));
+        NativeApiClient client = nativeClientFor(context, details);
+        return client == null ? null : nativeBackend(client);
     }
 
     /** Resolves cached {@link NvApp} entries keyed by app ID so covers match {@link NvApp#getAssetCacheKey}. */
@@ -222,7 +239,7 @@ public final class HubSyncController {
 
     /** Processes a host-manager event snapshot: cleans up unpair/cert changes and syncs online PCs. */
     public static void onPumpSnapshot(Context context, ComputerDetails details, ClientFactory clients) {
-        if (context == null || details == null || details.uuid == null || details.caps == null) return;
+        if (context == null || details == null || details.uuid == null) return;
         final String uuid = details.uuid;
         int certHash = 0;
         if (details.serverCert != null) {
@@ -234,17 +251,20 @@ public final class HubSyncController {
         boolean certReplaced = prevCert != null && prevCert != 0 && certHash != 0 && certHash != prevCert;
         boolean unpaired = details.pairState == PairingManager.PairState.NOT_PAIRED
                 || (details.state == ComputerDetails.State.ONLINE && details.serverCert == null);
-        if (unpaired || certReplaced) {
-            if (certHash == 0) LAST_CERT_HASH.remove(uuid);
-            else LAST_CERT_HASH.put(uuid, certHash);
-            if (CLEANED_UNPAIRED.add(uuid) || certReplaced) {
+        if (unpaired) {
+            if (CLEANED_UNPAIRED.add(uuid)) {
                 forget(context, uuid);
+            } else if (certHash == 0) {
+                LAST_CERT_HASH.remove(uuid);
             }
             return;
         }
+        if (certReplaced) {
+            forget(context, uuid);
+        }
         if (certHash != 0) LAST_CERT_HASH.put(uuid, certHash);
         if (details.pairState == PairingManager.PairState.PAIRED) CLEANED_UNPAIRED.remove(uuid);
-        if (details.state == ComputerDetails.State.ONLINE) {
+        if (details.state == ComputerDetails.State.ONLINE && details.caps != null) {
             onHostOnline(context, details, clients);
         }
     }
@@ -330,8 +350,14 @@ public final class HubSyncController {
                                             Json.Obj baseProfile, Json.Obj write, HubBackend backend) {
         synchronized (lockFor(hostUuid)) {
             HostState state = HubSyncStore.loadFromDisk(context.getFilesDir(), hostUuid);
+            if (state.pendingConflict != null && id.equals(state.pendingConflict.optString("id"))) {
+                state.pendingConflict = null;
+            }
             HubSyncStore.upsertOutboxPut(state.outbox, id, baseRevision, baseProfile, write);
-            if (state.status == SyncStatus.UNSUPPORTED) state.status = SyncStatus.OFFLINE_DEGRADED;
+            if (state.status == SyncStatus.UNSUPPORTED || state.status == SyncStatus.SYNCED
+                    || (state.status == SyncStatus.CONFLICT_PENDING && state.pendingConflict == null)) {
+                state.status = SyncStatus.OFFLINE_DEGRADED;
+            }
             HubSyncStore.saveToDisk(context.getFilesDir(), hostUuid, state);
             STATES.put(hostUuid, state);
         }
@@ -368,7 +394,9 @@ public final class HubSyncController {
                         .put("base_revision", 0L)
                         .put("write", copyWrite));
             } else if ("use_host".equals(choice)) {
-                HubSyncStore.applyProfileIntoSnapshot(state, conflict.optObject("remote"));
+                Json.Obj remote = conflict.optObject("remote");
+                if (remote != null) HubSyncStore.applyProfileIntoSnapshot(state, remote);
+                else HubSyncStore.removeProfileFromSnapshot(state, id);
             }
             state.status = state.outbox.isEmpty() ? SyncStatus.SYNCED : SyncStatus.OFFLINE_DEGRADED;
             HubSyncStore.saveToDisk(context.getFilesDir(), hostUuid, state);
@@ -450,6 +478,14 @@ public final class HubSyncController {
                             && sentOp.optString("id").equals(st.outbox.get(0).optString("id"))) {
                         st.outbox.get(0).put("base_revision", step.savedProfile.optLong("revision", 0L));
                         st.outbox.get(0).put("base", step.savedProfile);
+                    } else if (step.deletedId != null && !st.outbox.isEmpty()
+                            && step.deletedId.equals(st.outbox.get(0).optString("id"))) {
+                        if ("delete".equals(st.outbox.get(0).optString("op"))) {
+                            st.outbox.remove(0);
+                        } else {
+                            st.outbox.get(0).put("base_revision", 0L);
+                            st.outbox.get(0).put("base", null);
+                        }
                     }
                     HubSyncStore.saveToDisk(filesDir, hostUuid, st);
                     STATES.put(hostUuid, st);
@@ -466,6 +502,9 @@ public final class HubSyncController {
                     st.pendingConflict = step.conflict;
                     st.status = SyncStatus.CONFLICT_PENDING;
                 } else {
+                    if (sameHead && step.rebasedRevision >= 0L && !st.outbox.isEmpty()) {
+                        st.outbox.get(0).put("base_revision", step.rebasedRevision);
+                    }
                     st.status = step.kind == StepKind.PERMISSION_DENIED
                             ? SyncStatus.PERMISSION_DENIED : SyncStatus.OFFLINE_DEGRADED;
                     st.lastError = step.error;
@@ -482,6 +521,7 @@ public final class HubSyncController {
         synchronized (lock) {
             if (epochCounter(hostUuid).get() != startEpoch) return new HostState();
             HostState st = HubSyncStore.loadFromDisk(filesDir, hostUuid);
+            pruneStaleCoverEtags(st);
             st.coverEtags.putAll(downloadedEtags);
             st.status = st.pendingConflict != null ? SyncStatus.CONFLICT_PENDING
                     : (!st.outbox.isEmpty() ? SyncStatus.OFFLINE_DEGRADED : SyncStatus.SYNCED);
@@ -489,6 +529,19 @@ public final class HubSyncController {
             STATES.put(hostUuid, st);
             return st;
         }
+    }
+
+    private static void pruneStaleCoverEtags(HostState st) {
+        if (st.snapshot == null || st.coverEtags.isEmpty()) return;
+        Json.Arr covers = st.snapshot.optArray("covers");
+        Set<Integer> active = new HashSet<>();
+        if (covers != null) {
+            for (int i = 0; i < covers.length(); i++) {
+                Json.Obj c = covers.optObject(i);
+                if (c != null) active.add(c.optInt("app_id", 0));
+            }
+        }
+        st.coverEtags.keySet().retainAll(active);
     }
 
     private static ReplayStep executeOutboxStep(Json.Obj op, HubBackend backend) {
@@ -499,11 +552,15 @@ public final class HubSyncController {
             if ("delete".equals(kind)) {
                 try {
                     Json.Obj reply = backend.deleteProfile(id, ifMatch);
-                    if ("ok".equals(reply.optString("status"))) {
+                    String status = reply.optString("status");
+                    if ("ok".equals(status)) {
                         return new ReplayStep(StepKind.OK, null, null, null, id, null, null);
                     }
+                    if ("conflict".equals(status)) {
+                        return resolveDeleteConflictUnlocked(id, backend);
+                    }
                     return new ReplayStep(StepKind.OFFLINE, null, null, null, null, null,
-                            "Unexpected delete response: " + reply.optString("status"));
+                            "Unexpected delete response: " + status);
                 } catch (NativeApiException e) {
                     if (isNotFoundError(e)) {
                         return new ReplayStep(StepKind.OK, null, null, null, id, null, null);
@@ -523,6 +580,36 @@ public final class HubSyncController {
             }
             return resolvePutConflictUnlocked(id, op.optObject("base"), write, backend);
         } catch (NativeApiException e) {
+            return classifyReplayException(e);
+        }
+    }
+
+    private static ReplayStep resolveDeleteConflictUnlocked(String id, HubBackend backend)
+            throws NativeApiException {
+        Json.Obj fresh = backend.fetchSnapshot(null, false);
+        Json.Obj freshSnap = "ok".equals(fresh.optString("status")) ? fresh.getObject("snapshot") : null;
+        String freshEtag = "ok".equals(fresh.optString("status")) ? fresh.optString("etag", null) : null;
+        Json.Obj remote = HubSyncStore.findProfileInSnapshot(freshSnap, id);
+        if (remote == null) {
+            return new ReplayStep(StepKind.OK, freshSnap, freshEtag, null, id, null, null);
+        }
+        long newRev = remote.optLong("revision", 0L);
+        try {
+            Json.Obj retry = backend.deleteProfile(id, Long.toString(newRev));
+            String retryStatus = retry.optString("status");
+            if ("ok".equals(retryStatus)) {
+                return new ReplayStep(StepKind.OK, freshSnap, freshEtag, null, id, null, null);
+            }
+            if ("conflict".equals(retryStatus)) {
+                return new ReplayStep(StepKind.OFFLINE, freshSnap, freshEtag, null, null, null,
+                        "Profile changed again during delete.", newRev);
+            }
+            return new ReplayStep(StepKind.OFFLINE, freshSnap, freshEtag, null, null, null,
+                    "Unexpected delete retry status: " + retryStatus, newRev);
+        } catch (NativeApiException e) {
+            if (isNotFoundError(e)) {
+                return new ReplayStep(StepKind.OK, freshSnap, freshEtag, null, id, null, null);
+            }
             return classifyReplayException(e);
         }
     }
@@ -614,6 +701,10 @@ public final class HubSyncController {
                 File dest = CacheHelper.openPath(true, cacheDir, "boxart", hostUuid, app.getAssetCacheKey() + ".png");
                 File tmp = new File(dest.getParentFile(), dest.getName() + ".hubtmp");
                 Json.Obj reply = backend.fetchCoverToFile(appId, localEtags.get(appId), tmp);
+                if (epochCounter(hostUuid).get() != startEpoch) {
+                    if (tmp.exists()) tmp.delete();
+                    return downloaded;
+                }
                 if ("ok".equals(reply.optString("status"))) {
                     boolean renamed = false;
                     if (tmp.isFile()) {
