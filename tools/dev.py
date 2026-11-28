@@ -688,6 +688,7 @@ def host_env(target, lock_directory=None, fast=False, set_target_dir_env=False):
     env['LIBCLANG_PATH'] = str(msys / 'bin')
     env['BUTTERPOLLO_VULKAN_INCLUDE'] = str(msys / 'include')
     env['BUTTERPOLLO_PYROWAVE_ROOT'] = str(pyrowave)
+    env.setdefault('BUTTERPOLLO_SHADER_CACHE_DIR', str(build_lock.pool_directory(lock_directory) / 'shader-cache'))
     if set_target_dir_env and target is not None:
         env['CARGO_TARGET_DIR'] = str(target)
     env['CARGO_BUILD_JOBS'] = str(build_lock.cargo_jobs(lock_directory))

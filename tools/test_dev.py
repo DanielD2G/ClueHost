@@ -404,6 +404,40 @@ class EnvironmentAndNextest(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, 'rl-env: .*gcc.exe is missing'):
                         dev.host_env(target)
 
+    def test_host_env_wires_shader_cache_dir_from_pool_and_respects_override(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = pathlib.Path(directory)
+            cargo_home, msys_root, pyrowave = self._fake_sdk(base)
+            target = base / 'target'
+            pool = base / 'pool'
+            locks = base / 'locks'
+            base_env = {
+                'CARGO_HOME': str(cargo_home),
+                'RUBYLIGHT_MSYS_ROOT': str(msys_root),
+                'BUTTERPOLLO_PYROWAVE_ROOT': str(pyrowave),
+                'PATH': f'{msys_root / "ucrt64/bin"};{os.environ.get("PATH", "")}',
+            }
+
+            with mock.patch.dict(os.environ, {**base_env, 'RUBYLIGHT_TARGET_POOL': str(pool)}, clear=False):
+                os.environ.pop('BUTTERPOLLO_SHADER_CACHE_DIR', None)
+                env = dev.host_env(target, lock_directory=locks)
+                self.assertEqual(env['BUTTERPOLLO_SHADER_CACHE_DIR'], str(pool.resolve() / 'shader-cache'))
+
+            with mock.patch.dict(os.environ, base_env, clear=False):
+                os.environ.pop('RUBYLIGHT_TARGET_POOL', None)
+                os.environ.pop('BUTTERPOLLO_SHADER_CACHE_DIR', None)
+                env = dev.host_env(target, lock_directory=locks)
+                self.assertEqual(env['BUTTERPOLLO_SHADER_CACHE_DIR'], str(locks.resolve() / 'target-pool' / 'shader-cache'))
+
+            for override in (str(base / 'custom-cache'), '0', 'off'):
+                with mock.patch.dict(
+                    os.environ,
+                    {**base_env, 'RUBYLIGHT_TARGET_POOL': str(pool), 'BUTTERPOLLO_SHADER_CACHE_DIR': override},
+                    clear=False,
+                ):
+                    env = dev.host_env(target, lock_directory=locks)
+                    self.assertEqual(env['BUTTERPOLLO_SHADER_CACHE_DIR'], override)
+
     def test_gnu_lld_isolation_and_service_rustflags_stripping(self):
         with tempfile.TemporaryDirectory() as directory:
             base = pathlib.Path(directory)

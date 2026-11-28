@@ -58,3 +58,20 @@ pub mod shaders {
     pub const COLOR_HLSL: &str = include_str!("shaders/color.hlsl");
     pub const RTX_VIDEO_HLSL: &str = include_str!("shaders/rtx_video.hlsl");
 }
+
+#[cfg(test)]
+#[path = "../build_shaders.rs"]
+mod build_shaders;
+
+#[cfg(test)]
+mod tests {
+    use super::shaders;
+
+    #[test]
+    fn precompiled_shaders_embed_valid_dxbc() {
+        let vertex = shaders::shader_bytecode(b"vertex\0", b"vs_5_0\0")
+            .expect("vertex shader bytecode embedded");
+        assert!(vertex.starts_with(b"DXBC"), "expected DXBC magic header");
+        assert!(shaders::shader_bytecode(b"missing\0", b"ps_5_0\0").is_none());
+    }
+}
