@@ -266,6 +266,7 @@ impl Hosts {
 
     /// The PC no longer lists this device: drop the certificate and what needed it.
     pub(super) fn forget_pairing(&mut self, id: u64) {
+        let store_dir = self.store_dir.clone();
         let uid = {
             let Some(host) = self.get_mut(id) else { return };
             host.record.server_certificate = None;
@@ -277,12 +278,16 @@ impl Hosts {
             Arc::make_mut(&mut host.art_sized).clear();
             Arc::make_mut(&mut host.art_retry).clear();
             host.native = Native::default();
+            host.reset_hub_state();
             host.set_classic_apps(None);
             host.native_epoch += 1;
             host.record.unique_id.clone()
         };
         if !uid.is_empty() && !self.list.iter().any(|h| h.id != id && h.paired() && h.record.unique_id == uid) {
             self.wake_relay_keys.forget(&uid);
+        }
+        if let Some(dir) = store_dir.filter(|_| !uid.is_empty()) {
+            crate::hosts::hub_cache::clear_host_cache(&dir, &uid);
         }
     }
 }
