@@ -53,6 +53,17 @@ bool deviceIsSuitable(VkApi& vk, VkPhysicalDevice device) {
     return true;
 }
 
+void recordCustomDriverNotLoaded(const VkApi& vk) {
+    const char* err = vk.customDriverError();
+    if (vk.customNotVulkan()) {
+        ALOGR("Custom Vulkan driver is not an Android Vulkan driver%s%s",
+              err[0] ? ": " : "", err);
+    } else {
+        ALOGR("Custom Vulkan driver did not load%s%s",
+              err[0] ? ": " : "", err);
+    }
+}
+
 }  // namespace
 
 void recordError(int priority, const char* format, ...) {
@@ -152,15 +163,33 @@ void VulkanRenderer::prepareDevice(uint32_t queueFamily, bool hdrMetadata, bool 
     setup.info.ppEnabledExtensionNames = setup.extensions.data();
 }
 
-bool VulkanRenderer::probe() {
+bool VulkanRenderer::probe(const std::string& customHooksDir,
+                           const std::string& customDriverDir,
+                           const std::string& customDriverName) {
+    {
+        std::lock_guard<std::mutex> lock(gLastErrorMutex);
+        gLastError.clear();
+    }
     if (!loadNdkApi()) {
         ALOGR("The NDK media APIs the Vulkan renderer needs are missing (Android 10 or newer)");
         return false;
     }
 
+    const bool useCustom = !customDriverDir.empty() && !customDriverName.empty();
+    CustomVulkanDriver* custom = nullptr;
+    if (useCustom) {
+        custom = openCustomVulkanDriver(customHooksDir, customDriverDir, customDriverName);
+        if (!custom || !custom->library) {
+            const char* err = custom ? custom->errorMessage() : "custom drivers require arm64";
+            ALOGR("Custom Vulkan driver could not open%s%s", err[0] ? ": " : "", err);
+            return false;
+        }
+    }
+
     VkApi vk;
-    if (!vk.loadGlobal()) {
-        ALOGR("No Vulkan driver (libvulkan.so) could be loaded");
+    if (!vk.loadGlobal(custom)) {
+        ALOGR("%s", useCustom ? "Custom Vulkan driver loader could not be initialized"
+                              : "No Vulkan driver (libvulkan.so) could be loaded");
         return false;
     }
 
@@ -168,6 +197,9 @@ bool VulkanRenderer::probe() {
     InstanceSetup setup;
     VkInstance instance = createVkInstance(vk, &hasColorspaceExt, setup);
     if (instance == VK_NULL_HANDLE) {
+        if (useCustom && !vk.usingRequestedDriver()) {
+            recordCustomDriverNotLoaded(vk);
+        }
         return false;
     }
 
@@ -176,18 +208,33 @@ bool VulkanRenderer::probe() {
         uint32_t count = 0;
         vk.vkEnumeratePhysicalDevices(instance, &count, nullptr);
         std::vector<VkPhysicalDevice> devices(count);
-        vk.vkEnumeratePhysicalDevices(instance, &count, devices.data());
-        for (VkPhysicalDevice device : devices) {
-            if (deviceIsSuitable(vk, device)) {
-                suitable = true;
-                break;
+        if (count > 0) {
+            vk.vkEnumeratePhysicalDevices(instance, &count, devices.data());
+            devices.resize(count);
+        }
+        // The adrenotools hook falls back to the system driver when the custom driver fails to
+        // load; verify the requested custom driver actually loaded before accepting any GPU.
+        if (useCustom && !vk.usingRequestedDriver()) {
+            recordCustomDriverNotLoaded(vk);
+        } else if (useCustom && devices.empty()) {
+            ALOGR("Custom Vulkan driver listed no Vulkan GPU");
+        } else {
+            for (VkPhysicalDevice device : devices) {
+                if (deviceIsSuitable(vk, device)) {
+                    suitable = true;
+                    break;
+                }
             }
         }
     }
 
     vk.vkDestroyInstance(instance, nullptr);
     if (!suitable) {
-        ALOGR("No Vulkan device supports what the renderer needs (see the lines above)");
+        if (lastError().empty()) {
+            ALOGR("No Vulkan device supports what the renderer needs (see the lines above)");
+        } else {
+            ALOGI("No Vulkan device supports what the renderer needs (%s)", lastError().c_str());
+        }
     }
     gProbeHdrColorSpaces = suitable && hasColorspaceExt;
     return suitable;
@@ -252,8 +299,32 @@ bool VulkanRenderer::init(ANativeWindow* output) {
     outputWindow_ = output;
     hdr10PlusWindow_ = Hdr10PlusWindow(output);
 
-    if (!vk_.loadGlobal() || !createInstance() || !pickDevice() || !createDevice() ||
-            !createFrameResources() || !createShaderModules()) {
+    const bool useCustom = !config_.customDriverDir.empty() && !config_.customDriverName.empty();
+    CustomVulkanDriver* custom = nullptr;
+    if (useCustom) {
+        custom = openCustomVulkanDriver(config_.customDriverHooksDir, config_.customDriverDir,
+                                        config_.customDriverName);
+        if (!custom || !custom->library) {
+            const char* err = custom ? custom->errorMessage() : "custom drivers require arm64";
+            ALOGR("Custom Vulkan driver could not open%s%s", err[0] ? ": " : "", err);
+            return false;
+        }
+    }
+
+    if (!vk_.loadGlobal(custom)) {
+        if (lastError().empty()) {
+            ALOGR("%s", useCustom ? "Custom Vulkan driver loader could not be initialized"
+                                  : "No Vulkan driver (libvulkan.so) could be loaded");
+        }
+        return false;
+    }
+    if (!createInstance()) {
+        if (useCustom && !vk_.usingRequestedDriver()) {
+            recordCustomDriverNotLoaded(vk_);
+        }
+        return false;
+    }
+    if (!pickDevice() || !createDevice() || !createFrameResources() || !createShaderModules()) {
         return false;
     }
 
@@ -377,7 +448,18 @@ bool VulkanRenderer::pickDevice() {
     uint32_t count = 0;
     vk_.vkEnumeratePhysicalDevices(instance_, &count, nullptr);
     std::vector<VkPhysicalDevice> devices(count);
-    vk_.vkEnumeratePhysicalDevices(instance_, &count, devices.data());
+    if (count > 0) {
+        vk_.vkEnumeratePhysicalDevices(instance_, &count, devices.data());
+        devices.resize(count);
+    }
+    if (!vk_.usingRequestedDriver()) {
+        recordCustomDriverNotLoaded(vk_);
+        return false;
+    }
+    if (vk_.custom != nullptr && devices.empty()) {
+        ALOGR("Custom Vulkan driver listed no Vulkan GPU");
+        return false;
+    }
 
     for (VkPhysicalDevice device : devices) {
         if (!deviceIsSuitable(vk_, device)) {
@@ -428,15 +510,20 @@ bool VulkanRenderer::pickDevice() {
                 timestampValidBits_ = families[i].timestampValidBits;
                 timestampPeriodNs_ = props.limits.timestampPeriod;
                 vendorId_ = props.vendorID;
-                ALOGI("Using %s (Vulkan %u.%u.%u), queue family %u", props.deviceName,
+                ALOGI("Using %s (Vulkan %u.%u.%u)%s, queue family %u", props.deviceName,
                       VK_API_VERSION_MAJOR(props.apiVersion), VK_API_VERSION_MINOR(props.apiVersion),
-                      VK_API_VERSION_PATCH(props.apiVersion), i);
+                      VK_API_VERSION_PATCH(props.apiVersion),
+                      vk_.custom != nullptr ? " (custom driver)" : "", i);
                 return true;
             }
         }
     }
 
-    ALOGE("No suitable Vulkan device");
+    if (lastError().empty()) {
+        ALOGE("No suitable Vulkan device");
+    } else {
+        ALOGW("No suitable Vulkan device (%s)", lastError().c_str());
+    }
     return false;
 }
 

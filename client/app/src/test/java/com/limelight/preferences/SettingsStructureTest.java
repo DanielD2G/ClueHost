@@ -552,11 +552,11 @@ public class SettingsStructureTest {
     }
 
     @Test
-    public void gpuDriverIsHiddenWithoutAnArm64AdrenoGpu() {
+    public void gpuDriverIsHiddenWithoutAnArm64AdrenoOrMaliGpu() {
         try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
             StreamSettings.SettingsFragment advanced = open(controller.get(), "advanced");
             assertNull(advanced.getPreferenceScreen().findPreference("gpu_driver"));
-            assertNull(resultGroup(search(controller.get(), "Snapdragon"), "gpu_driver"));
+            assertNull(resultGroup(search(controller.get(), "GPU driver"), "gpu_driver"));
         }
     }
 
@@ -564,7 +564,7 @@ public class SettingsStructureTest {
     @Config(sdk = 30, shadows = {com.limelight.PcViewLifecycleTest.NoNativeMoonBridge.class,
             GpuDriverSettingsTest.SupportedDriverStore.class},
             instrumentedPackages = {"com.limelight.nvstream.jni", "com.limelight.binding.video"})
-    public void gpuDriverIsShownOnArm64AdrenoDevices() {
+    public void gpuDriverIsShownOnArm64AdrenoAndMaliDevices() {
         try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
             StreamSettings screen = controller.get();
             Preference driver = open(screen, "advanced").getPreferenceScreen().findPreference("gpu_driver");
@@ -572,6 +572,22 @@ public class SettingsStructureTest {
             assertEquals(screen.getString(R.string.gpu_driver_system), driver.getSummary().toString());
             // It is an expert option now, no longer next to upscaling.
             assertNull(open(screen, "display").getPreferenceScreen().findPreference("gpu_driver"));
+        }
+    }
+
+    @Test
+    @Config(sdk = 30, shadows = {com.limelight.PcViewLifecycleTest.NoNativeMoonBridge.class,
+            com.limelight.binding.video.GpuDriverStoreTest.MaliOnlyGpu.class},
+            instrumentedPackages = {"com.limelight.nvstream.jni", "com.limelight.binding.video"})
+    public void maliDeviceShowsCustomGpuDriverButKeepsAdrenoMaxClocksHidden() {
+        org.robolectric.shadows.ShadowBuild.setSupportedAbis(new String[] {"arm64-v8a"});
+        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+            StreamSettings screen = controller.get();
+            PreferenceScreen advanced = open(screen, "advanced").getPreferenceScreen();
+            assertNotNull("Custom GPU driver row must show on arm64 Mali devices",
+                    advanced.findPreference("gpu_driver"));
+            assertNull("Adreno KGSL max clocks must stay hidden on Mali devices",
+                    advanced.findPreference(PreferenceConfiguration.GPU_MAX_CLOCKS_PREF_STRING));
         }
     }
 

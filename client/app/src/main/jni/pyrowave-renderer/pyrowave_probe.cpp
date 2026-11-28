@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Adapted from joemossjr16/artemis-android-pyrowave 387d3a5c.
-// Vulkan capability/readiness probing, custom Adreno driver loading and KGSL clock control.
+// Vulkan capability/readiness probing, custom Adreno/Mali driver loading and Adreno KGSL clock control.
 
 #include "pyrowave_vulkan.h"
 
@@ -37,27 +37,31 @@ CustomDriverLibrary *customDriverLibrary(const std::string &hooks, const std::st
 #if defined(__aarch64__)
     static std::mutex mutex;
     // Hook namespaces retain their parameters. Keep each immutable driver's loader alive
-    // until process exit rather than unloading code another Vulkan instance may still use.
-    static std::map<std::string, std::unique_ptr<CustomDriverLibrary>> libraries;
+    // until process exit and share one process-wide handle with libvulkan_renderer.so via libadrenotools.so.
+    static std::map<std::pair<std::string, std::string>, std::unique_ptr<CustomDriverLibrary>> libraries;
     std::lock_guard<std::mutex> lock(mutex);
-    auto &driver = libraries[directory];
+    auto &driver = libraries[std::make_pair(directory, name)];
     if (!driver) {
         driver = std::make_unique<CustomDriverLibrary>();
         // The opt-in library's namespace resolver must never run for system-driver users.
         driver->adrenotools = dlopen("libadrenotools.so", RTLD_NOW | RTLD_LOCAL);
-        auto openDriver = driver->adrenotools == nullptr ? nullptr :
-            reinterpret_cast<decltype(&adrenotools_open_libvulkan)>(dlsym(driver->adrenotools, "adrenotools_open_libvulkan"));
+        auto openCached = driver->adrenotools == nullptr ? nullptr :
+            reinterpret_cast<decltype(&adrenotools_open_cached_custom_libvulkan)>(
+                dlsym(driver->adrenotools, "adrenotools_open_cached_custom_libvulkan"));
         if (driver->adrenotools == nullptr) {
             const char *error = dlerror();
-            snprintf(driver->error, sizeof(driver->error), "libadrenotools.so: %s", error ? error : "not found");
-        } else if (openDriver == nullptr) {
-            snprintf(driver->error, sizeof(driver->error), "libadrenotools.so has no adrenotools_open_libvulkan");
+            snprintf(driver->openError, sizeof(driver->openError), "libadrenotools.so: %s", error ? error : "not found");
+        } else if (openCached == nullptr) {
+            snprintf(driver->openError, sizeof(driver->openError),
+                     "libadrenotools.so has no adrenotools_open_cached_custom_libvulkan");
         } else {
-            driver->library = openDriver(RTLD_NOW | RTLD_LOCAL, ADRENOTOOLS_DRIVER_CUSTOM,
-                    nullptr, hooks.c_str(), directory.c_str(), name.c_str(), nullptr, nullptr, &driver->loaded,
-                    driver->error, sizeof(driver->error));
-            if (driver->library == nullptr && driver->error[0] == '\0') {
-                snprintf(driver->error, sizeof(driver->error),
+            adrenotools_custom_driver_handle handle = {};
+            openCached(RTLD_NOW | RTLD_LOCAL, hooks.c_str(), directory.c_str(), name.c_str(), &handle);
+            driver->library = handle.library;
+            driver->loaded = handle.loaded;
+            driver->error = handle.error;
+            if (driver->library == nullptr && driver->errorMessage()[0] == '\0') {
+                snprintf(driver->openError, sizeof(driver->openError),
                          "adrenotools could not open the system Vulkan loader with its hooks");
             }
         }
@@ -358,8 +362,9 @@ Readiness probeReadiness(bool tenBit, CustomDriverLibrary *custom) {
     const auto result = static_cast<Readiness>(pyroCustomDriverReadiness(
         custom->library != nullptr, vk.usingRequestedDriver(), vk.customNotVulkan(), stage, readiness));
     if (result != READY) {
+        const char *error = custom->errorMessage();
         LOGW("Custom Vulkan driver PyroWave readiness: %d (probe %d, stage %d)%s%s", result, readiness, stage,
-             custom->error[0] ? ": " : "", custom->error);
+             error[0] ? ": " : "", error);
     }
     return result;
 }

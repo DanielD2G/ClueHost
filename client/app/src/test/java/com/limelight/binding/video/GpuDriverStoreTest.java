@@ -14,6 +14,9 @@ import org.junit.rules.TemporaryFolder;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
+import org.robolectric.annotation.Implementation;
+import org.robolectric.annotation.Implements;
+import org.robolectric.shadows.ShadowBuild;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -287,6 +290,136 @@ public class GpuDriverStoreTest {
 
         assertNull("Native crash must deselect active driver", GpuDriverStore.selected(context));
         assertTrue(GpuDriverStore.usedFallback(context));
+    }
+
+    @Implements(value = PyroWaveDecoderRenderer.class, isInAndroidSdk = false)
+    public static class MaliOnlyGpu {
+        @Implementation protected static boolean hasAdrenoGpu() { return false; }
+        @Implementation protected static boolean hasMaliGpu() { return true; }
+    }
+
+    @Implements(value = PyroWaveDecoderRenderer.class, isInAndroidSdk = false)
+    public static class AdrenoOnlyGpu {
+        @Implementation protected static boolean hasAdrenoGpu() { return true; }
+        @Implementation protected static boolean hasMaliGpu() { return false; }
+    }
+
+    @Implements(value = PyroWaveDecoderRenderer.class, isInAndroidSdk = false)
+    public static class NoSupportedGpu {
+        @Implementation protected static boolean hasAdrenoGpu() { return false; }
+        @Implementation protected static boolean hasMaliGpu() { return false; }
+    }
+
+    @Test
+    @Config(sdk = 29, shadows = MaliOnlyGpu.class, instrumentedPackages = "com.limelight.binding.video")
+    public void isSupportedAllowsArm64MaliDevicesAndAcceptsMaliVendorsWhileRejectingQualcomm() throws Exception {
+        ShadowBuild.setSupportedAbis(new String[] {"arm64-v8a"});
+        assertTrue("arm64 Android 10+ Mali device must be supported", GpuDriverStore.isSupported());
+
+        for (String vendor : new String[] {"Mesa", "ARM", "Arm", "Mali", "MediaTek", "PanVK"}) {
+            Map<String, byte[]> files = new LinkedHashMap<>();
+            String meta = METADATA.replace("\"vendor\":\"Mesa\"", "\"vendor\":\"" + vendor + "\"")
+                    .replace("libvulkan_freedreno.so", "libvulkan_panfrost.so");
+            files.put("meta.json", meta.getBytes(StandardCharsets.UTF_8));
+            files.put("libvulkan_panfrost.so", elf());
+            GpuDriverStore.Driver installed = install(files);
+            assertEquals(vendor, installed.vendor);
+            GpuDriverStore.remove(context, installed);
+        }
+
+        Map<String, byte[]> qcomFiles = packageFiles();
+        qcomFiles.put("meta.json", METADATA.replace("\"vendor\":\"Mesa\"", "\"vendor\":\"Qualcomm\"")
+                .getBytes(StandardCharsets.UTF_8));
+        assertThrows("Qualcomm driver must be rejected on Mali-only device", IOException.class,
+                () -> install(qcomFiles));
+    }
+
+    @Test
+    @Config(sdk = 29, shadows = AdrenoOnlyGpu.class, instrumentedPackages = "com.limelight.binding.video")
+    public void isSupportedAllowsArm64AdrenoDevicesAndRejectsMaliOnlyVendors() throws Exception {
+        ShadowBuild.setSupportedAbis(new String[] {"arm64-v8a"});
+        assertTrue("arm64 Android 10+ Adreno device must be supported", GpuDriverStore.isSupported());
+
+        for (String vendor : new String[] {"Mesa", "Qualcomm"}) {
+            Map<String, byte[]> files = packageFiles();
+            files.put("meta.json", METADATA.replace("\"vendor\":\"Mesa\"", "\"vendor\":\"" + vendor + "\"")
+                    .getBytes(StandardCharsets.UTF_8));
+            GpuDriverStore.Driver installed = install(files);
+            assertEquals(vendor, installed.vendor);
+            GpuDriverStore.remove(context, installed);
+        }
+
+        for (String vendor : new String[] {"ARM", "Arm", "Mali", "MediaTek", "PanVK"}) {
+            Map<String, byte[]> files = packageFiles();
+            files.put("meta.json", METADATA.replace("\"vendor\":\"Mesa\"", "\"vendor\":\"" + vendor + "\"")
+                    .getBytes(StandardCharsets.UTF_8));
+            assertThrows(vendor + " driver must be rejected on Adreno-only device", IOException.class,
+                    () -> install(files));
+        }
+    }
+
+    @Test
+    @Config(sdk = 29, shadows = NoSupportedGpu.class, instrumentedPackages = "com.limelight.binding.video")
+    public void isSupportedRejectsDevicesWithoutAdrenoOrMali() {
+        ShadowBuild.setSupportedAbis(new String[] {"arm64-v8a"});
+        assertFalse(GpuDriverStore.isSupported());
+    }
+
+    @Test
+    @Config(sdk = 29, shadows = MaliOnlyGpu.class, instrumentedPackages = "com.limelight.binding.video")
+    public void maliDeviceNeverAppliesAdrenoKgslMaxClocksAndClearsStaleMarker() {
+        android.content.SharedPreferences defaults = android.preference.PreferenceManager.getDefaultSharedPreferences(context);
+        defaults.edit().putBoolean("pyrowave_max_clocks_active", true).commit();
+        PyroWaveDecoderRenderer renderer = new PyroWaveDecoderRenderer();
+        renderer.setMaxClocks(context, true);
+        assertFalse("Mali device must never activate Adreno KGSL max clocks", renderer.hasMaxClocks());
+        assertFalse("Stale max-clocks marker must be cleared without opening KGSL",
+                defaults.getBoolean("pyrowave_max_clocks_active", true));
+    }
+
+    @Test
+    public void vendorValidationMatrixEnforcesGpuFamilyWhenDistinguishable() throws Exception {
+        // Mesa is cross-family (Turnip on Adreno and PanVK on Mali).
+        for (boolean adreno : new boolean[] {false, true}) {
+            for (boolean mali : new boolean[] {false, true}) {
+                GpuDriverStore.validateVendor("Mesa", adreno, mali);
+                assertThrows(IOException.class, () -> GpuDriverStore.validateVendor("Other", adreno, mali));
+                assertThrows(IOException.class, () -> GpuDriverStore.validateVendor("NVIDIA", adreno, mali));
+            }
+        }
+        // Adreno-only rejects Mali-specific vendors.
+        GpuDriverStore.validateVendor("Qualcomm", true, false);
+        for (String maliVendor : new String[] {"ARM", "Arm", "Mali", "MediaTek", "PanVK"}) {
+            assertThrows(maliVendor, IOException.class, () -> GpuDriverStore.validateVendor(maliVendor, true, false));
+        }
+        // Mali-only rejects Qualcomm.
+        assertThrows(IOException.class, () -> GpuDriverStore.validateVendor("Qualcomm", false, true));
+        for (String maliVendor : new String[] {"ARM", "Arm", "Mali", "MediaTek", "PanVK"}) {
+            GpuDriverStore.validateVendor(maliVendor, false, true);
+        }
+        // When device GPU nodes are absent (host JVM tests), all known vendors pass.
+        for (String valid : new String[] {"Mesa", "Qualcomm", "ARM", "Arm", "Mali", "MediaTek", "PanVK"}) {
+            GpuDriverStore.validateVendor(valid, false, false);
+        }
+    }
+
+    @Test
+    public void beginUseWithoutClearingFallbackPreservesPyroWaveNoticeWhileGuardingCrash() throws Exception {
+        GpuDriverStore.Driver driver = install(packageFiles());
+        GpuDriverStore.select(context, driver);
+        assertTrue(GpuDriverStore.beginUse(context, driver));
+        GpuDriverStore.endUse(context, driver, PyroWaveDecoderRenderer.DRIVER_NO_GPU);
+        assertTrue(GpuDriverStore.usedFallback(context));
+        assertEquals(R.string.gpu_driver_failed_no_gpu, GpuDriverStore.fallbackSummary(context));
+
+        assertTrue(GpuDriverStore.beginUse(context, driver, false));
+        assertEquals(driver.id, context.getSharedPreferences("gpu-drivers", Context.MODE_PRIVATE).getString("active", ""));
+        assertTrue(GpuDriverStore.usedFallback(context));
+        assertEquals(R.string.gpu_driver_failed_no_gpu, GpuDriverStore.fallbackSummary(context));
+        GpuDriverStore.endUse(context, driver, 0);
+        assertEquals("", context.getSharedPreferences("gpu-drivers", Context.MODE_PRIVATE).getString("active", ""));
+        assertEquals(driver.id, GpuDriverStore.selected(context).id);
+        assertEquals(R.string.gpu_driver_failed_no_gpu, GpuDriverStore.fallbackSummary(context));
     }
 
     private static byte[] elf() {

@@ -46,6 +46,10 @@ struct RendererConfig {
     std::string codec;           // h264, hevc or av1, for pacer traces
     std::string decoderName;     // The MediaCodec decoder, for pacer traces
     std::string traceDirectory;  // Where pacer traces go when enabled (see PacerTrace)
+    // Optional custom Vulkan driver from GpuDriverStore (empty = system libvulkan.so)
+    std::string customDriverHooksDir;
+    std::string customDriverDir;
+    std::string customDriverName;
     // Frame Warp's table (frame_warp_api.h) when the stream draws it, else null
     const FrameWarpApi* frameWarp = nullptr;
 };
@@ -96,8 +100,10 @@ using FramePtr = std::shared_ptr<VideoFrame>;
 // FramePacer choosing the frame for each one.
 class VulkanRenderer {
 public:
-    // Whether this device can run the renderer at all
-    static bool probe();
+    // Whether this device (or the optional custom Vulkan driver) can run the renderer at all
+    static bool probe(const std::string& customHooksDir = {},
+                      const std::string& customDriverDir = {},
+                      const std::string& customDriverName = {});
     // The last probe() found VK_EXT_swapchain_colorspace, which the native HDR colour spaces need:
     // only then is HLG asked for on this renderer (VulkanRendererBridge.drawsHlg)
     static bool probedHdrColorSpaces();

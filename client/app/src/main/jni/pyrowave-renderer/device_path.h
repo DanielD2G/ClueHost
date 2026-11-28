@@ -15,7 +15,7 @@ constexpr uint32_t PYRO_VULKAN_1_3 = (1u << 22) | (3u << 12);
 // view can hold this many elements (pyrowave_common.cpp).
 constexpr uint32_t PYRO_TEXEL_BUFFER_ELEMENTS = 16u * 1024u * 1024u;
 
-// Why a custom Adreno driver (Snapdragon GPU driver setting) could not run PyroWave, ahead of the
+// Why a custom Adreno or Mali driver (Custom GPU driver setting) could not run PyroWave, ahead of the
 // device checks. They follow Readiness in pyrowave_renderer.cpp, whose codes 1-9 are the device
 // checks', and PyroWaveDecoderRenderer.customDriverFailureSummary turns them into the notice.
 constexpr int PYRO_DRIVER_NOT_OPENED = 10;   // the system Vulkan loader did not open with the hooks

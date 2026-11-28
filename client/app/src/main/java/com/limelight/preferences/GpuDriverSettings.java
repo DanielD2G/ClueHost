@@ -25,6 +25,7 @@ import com.google.android.material.radiobutton.MaterialRadioButton;
 import com.limelight.R;
 import com.limelight.binding.video.GpuDriverStore;
 import com.limelight.binding.video.PyroWaveDecoderRenderer;
+import com.limelight.binding.video.VulkanRendererBridge;
 import com.limelight.utils.UiHelper;
 
 import java.io.IOException;
@@ -49,6 +50,7 @@ public class GpuDriverSettings extends NightjarActivity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        VulkanRendererBridge.setAppContext(this);
         UiHelper.setLocale(this);
         setContentView(R.layout.activity_gpu_driver_settings);
         MaterialToolbar toolbar = TopAppBar.configure(this, R.id.gpu_driver_toolbar, getString(R.string.gpu_driver_title), 0);

@@ -3252,7 +3252,7 @@ category = "category_advanced_settings"
 tier = "main"
 kind = "action"
 scope = "global"
-advice = "Import and select a compatible Snapdragon Vulkan driver for PyroWave. Shown on arm64 Adreno devices only. The system driver remains the default; changes apply to the next stream."
+advice = "Import and select a compatible Adreno or Mali (MediaTek) Vulkan driver for PyroWave and Vulkan video rendering. Shown on arm64 Adreno and Mali devices only. The system driver remains the default; changes apply to the next stream."
 
 [[android_setting]]
 key = "checkbox_gpu_max_clocks"

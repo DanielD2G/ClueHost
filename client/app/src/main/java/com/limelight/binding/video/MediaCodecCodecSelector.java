@@ -503,6 +503,7 @@ final class MediaCodecCodecSelector {
     }
 
     int pickHdrFormat(int hostHdrFormats, int videoFormats, boolean packed444, boolean frameWarpListed) {
+        VulkanRendererBridge.setAppContext(r.context);
         r.vulkanHelper.vulkanHdrLimit = HdrFormatPolicy.DrawnLimit.NONE;
         r.vulkanHelper.vulkanForFrameWarp = false;
         pyroWaveHdrLimit = HdrFormatPolicy.DrawnLimit.NONE;

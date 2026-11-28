@@ -1,8 +1,11 @@
 package com.limelight.binding.video;
 
+import android.content.Context;
 import android.view.Surface;
 
 import com.limelight.LimeLog;
+
+import java.io.File;
 
 /**
  * Java side of the native Vulkan video renderer (app/src/main/jni/vulkan).
@@ -22,19 +25,105 @@ public class VulkanRendererBridge {
     /** The output window refused HDR10+, for the rest of the stream; HDR10's static metadata stays. */
     public static final int HDR10_PLUS_REFUSED = 2;
 
+    interface NativeOps {
+        void loadLibrary();
+        boolean probe(String customHooksDir, String customDriverDir, String customDriverName);
+        boolean probedHdrColorSpaces();
+        String lastError();
+        long create(Surface output, int streamWidth, int streamHeight, int streamFps,
+                    int framePacing, int jitterBuffer, int ditherMode, int colorspace,
+                    boolean fullRange, boolean tenBit, boolean hlg, float displayRefreshHz,
+                    String codec, String decoderName, String traceDirectory,
+                    boolean frontBuffer, long frameWarpApi,
+                    String customHooksDir, String customDriverDir, String customDriverName);
+        Surface getDecoderSurface(long handle);
+        void destroy(long handle);
+    }
+
+    static final NativeOps DEFAULT_NATIVE_OPS = new NativeOps() {
+        @Override
+        public void loadLibrary() {
+            System.loadLibrary("vulkan_renderer");
+        }
+
+        @Override
+        public boolean probe(String customHooksDir, String customDriverDir, String customDriverName) {
+            return customDriverDir != null
+                    ? nativeProbeCustom(customHooksDir, customDriverDir, customDriverName)
+                    : nativeProbe();
+        }
+
+        @Override
+        public boolean probedHdrColorSpaces() {
+            return nativeProbedHdrColorSpaces();
+        }
+
+        @Override
+        public String lastError() {
+            return nativeLastError();
+        }
+
+        @Override
+        public long create(Surface output, int streamWidth, int streamHeight, int streamFps,
+                           int framePacing, int jitterBuffer, int ditherMode, int colorspace,
+                           boolean fullRange, boolean tenBit, boolean hlg, float displayRefreshHz,
+                           String codec, String decoderName, String traceDirectory,
+                           boolean frontBuffer, long frameWarpApi,
+                           String customHooksDir, String customDriverDir, String customDriverName) {
+            return nativeCreate(output, streamWidth, streamHeight, streamFps, framePacing, jitterBuffer, ditherMode,
+                    colorspace, fullRange, tenBit, hlg, displayRefreshHz, codec, decoderName, traceDirectory,
+                    frontBuffer, frameWarpApi, customHooksDir, customDriverDir, customDriverName);
+        }
+
+        @Override
+        public Surface getDecoderSurface(long handle) {
+            return nativeGetDecoderSurface(handle);
+        }
+
+        @Override
+        public void destroy(long handle) {
+            nativeDestroy(handle);
+        }
+    };
+
+    static volatile NativeOps nativeOps = DEFAULT_NATIVE_OPS;
+
     private static Boolean supported;
     private static boolean hdrColorSpaces;
     private static String unsupportedReason;
+    private static volatile Context appContext;
 
     // handle and decoderSurface are used under the gate's lock once the renderer is running
     private final RendererGate gate = new RendererGate();
     private long handle;
     private Surface decoderSurface;
+    private GpuDriverStore.Driver activeCustomDriver;
+    private Context activeDriverContext;
     // Set when the native stop returned: the renderer no longer uses the output window
     private volatile boolean stopped;
 
     VulkanRendererBridge(long handle) {
         this.handle = handle;
+    }
+
+    /**
+     * Supplies the application context so the Vulkan video renderer can use the user's selected
+     * custom Vulkan driver from {@link GpuDriverStore} when one is configured.
+     */
+    public static void setAppContext(Context context) {
+        if (context == null) return;
+        Context app = context.getApplicationContext();
+        appContext = app != null ? app : context;
+    }
+
+    static void setAppContextForTest(Context context) {
+        appContext = context;
+    }
+
+    static synchronized void onCustomDriverChanged() {
+        supported = null;
+        hdrColorSpaces = false;
+        unsupportedReason = null;
     }
 
     /**
@@ -45,16 +134,47 @@ public class VulkanRendererBridge {
         if (supported == null) {
             long startNs = System.nanoTime();
             boolean result = false;
+            boolean hdr = false;
+            String reason = null;
             try {
-                System.loadLibrary("vulkan_renderer");
-                result = nativeProbe();
-                hdrColorSpaces = result && nativeProbedHdrColorSpaces();
+                nativeOps.loadLibrary();
+                Context ctx = appContext;
+                GpuDriverStore.Driver custom = (ctx != null && GpuDriverStore.isSupported())
+                        ? GpuDriverStore.selected(ctx) : null;
+                if (custom != null) {
+                    if (GpuDriverStore.beginUse(ctx, custom, false)) {
+                        try {
+                            String hooks = ctx.getApplicationInfo().nativeLibraryDir;
+                            String dir = custom.directory.getAbsolutePath() + File.separator;
+                            result = nativeOps.probe(hooks, dir, custom.libraryName);
+                            if (result) {
+                                hdr = nativeOps.probedHdrColorSpaces();
+                            } else {
+                                String detail = nativeOps.lastError();
+                                LimeLog.warning("Custom GPU driver \"" + custom.name
+                                        + "\" unavailable for Vulkan video renderer ("
+                                        + (detail == null || detail.isEmpty() ? "probe failed" : detail)
+                                        + "); checking system Vulkan driver");
+                            }
+                        } finally {
+                            GpuDriverStore.endUse(ctx, custom, 0);
+                        }
+                    } else {
+                        LimeLog.warning("Custom GPU driver skipped for Vulkan probe: its in-use marker could not be saved");
+                    }
+                }
                 if (!result) {
-                    unsupportedReason = nativeLastError();
+                    result = nativeOps.probe(null, null, null);
+                    hdr = result && nativeOps.probedHdrColorSpaces();
+                    if (!result) {
+                        reason = nativeOps.lastError();
+                    }
                 }
             } catch (UnsatisfiedLinkError e) {
-                unsupportedReason = "native library unavailable: " + e.getMessage();
+                reason = "native library unavailable: " + e.getMessage();
             }
+            hdrColorSpaces = hdr;
+            unsupportedReason = result ? null : reason;
             LimeLog.info("Vulkan renderer supported: " + result + " (probe took " +
                     (System.nanoTime() - startNs) / 1000000 + " ms)" +
                     (result ? ", HDR colour spaces: " + hdrColorSpaces : "") +
@@ -79,7 +199,7 @@ public class VulkanRendererBridge {
 
     /** The native layer's last error text, or null; for the reason a start failed. */
     public static synchronized String getLastError() {
-        return supported == null || !supported ? null : nativeLastError();
+        return supported == null || !supported ? null : nativeOps.lastError();
     }
 
     /**
@@ -107,22 +227,73 @@ public class VulkanRendererBridge {
             return null;
         }
 
-        long handle = nativeCreate(output, streamWidth, streamHeight, streamFps, framePacing, jitterBuffer, ditherMode,
-                colorspace, fullRange, tenBit, hlg, displayRefreshHz, codec, decoderName, traceDirectory, frontBuffer,
-                frameWarpApi);
+        Context ctx = appContext;
+        GpuDriverStore.Driver custom = (ctx != null && GpuDriverStore.isSupported())
+                ? GpuDriverStore.selected(ctx) : null;
+        if (custom != null) {
+            if (GpuDriverStore.beginUse(ctx, custom, false)) {
+                String hooks = ctx.getApplicationInfo().nativeLibraryDir;
+                String dir = custom.directory.getAbsolutePath() + File.separator;
+                boolean handedOff = false;
+                try {
+                    long customHandle = nativeOps.create(output, streamWidth, streamHeight, streamFps, framePacing,
+                            jitterBuffer, ditherMode, colorspace, fullRange, tenBit, hlg, displayRefreshHz, codec,
+                            decoderName, traceDirectory, frontBuffer, frameWarpApi, hooks, dir, custom.libraryName);
+                    if (customHandle != 0) {
+                        VulkanRendererBridge bridge = new VulkanRendererBridge(customHandle);
+                        bridge.activeCustomDriver = custom;
+                        bridge.activeDriverContext = ctx;
+                        bridge.decoderSurface = nativeOps.getDecoderSurface(customHandle);
+                        if (bridge.decoderSurface != null) {
+                            handedOff = true;
+                            LimeLog.info("Vulkan video renderer started with custom GPU driver: " + custom.name);
+                            return bridge;
+                        }
+                        String detail = nativeOps.lastError();
+                        LimeLog.warning("Custom GPU driver \"" + custom.name
+                                + "\" produced no decoder surface ("
+                                + (detail == null || detail.isEmpty() ? "unknown error" : detail)
+                                + "); falling back to system Vulkan driver");
+                        handedOff = true;
+                        bridge.destroy();
+                    } else {
+                        String detail = nativeOps.lastError();
+                        LimeLog.warning("Custom GPU driver \"" + custom.name
+                                + "\" could not start Vulkan video renderer ("
+                                + (detail == null || detail.isEmpty() ? "init failed" : detail)
+                                + "); falling back to system Vulkan driver");
+                    }
+                } finally {
+                    if (!handedOff) {
+                        GpuDriverStore.endUse(ctx, custom, 0);
+                    }
+                }
+            } else {
+                LimeLog.warning("Custom GPU driver skipped for Vulkan video renderer: its in-use marker could not be saved; using system Vulkan driver");
+            }
+        }
+
+        long handle = nativeOps.create(output, streamWidth, streamHeight, streamFps, framePacing, jitterBuffer,
+                ditherMode, colorspace, fullRange, tenBit, hlg, displayRefreshHz, codec, decoderName, traceDirectory,
+                frontBuffer, frameWarpApi, null, null, null);
         if (handle == 0) {
-            LimeLog.warning("Vulkan renderer could not start: " + nativeLastError());
+            LimeLog.warning("Vulkan renderer could not start: " + nativeOps.lastError());
             return null;
         }
 
         VulkanRendererBridge bridge = new VulkanRendererBridge(handle);
-        bridge.decoderSurface = nativeGetDecoderSurface(handle);
+        bridge.decoderSurface = nativeOps.getDecoderSurface(handle);
         if (bridge.decoderSurface == null) {
-            LimeLog.warning("Vulkan renderer has no decoder surface: " + nativeLastError());
+            LimeLog.warning("Vulkan renderer has no decoder surface: " + nativeOps.lastError());
             bridge.destroy();
             return null;
         }
         return bridge;
+    }
+
+    /** Name of the custom GPU driver active on this renderer, or null if using the system Vulkan driver. */
+    public String getCustomDriverName() {
+        return activeCustomDriver != null ? activeCustomDriver.name : null;
     }
 
     /** Surface for the decoder to render into */
@@ -431,20 +602,29 @@ public class VulkanRendererBridge {
      */
     public void destroy() {
         gate.free(() -> {
-            if (decoderSurface != null) {
-                decoderSurface.release();
-                decoderSurface = null;
-            }
-            if (handle != 0) {
-                long startNs = System.nanoTime();
-                nativeDestroy(handle);
-                handle = 0;
-                LimeLog.info("Vulkan renderer freed in " + (System.nanoTime() - startNs) / 1000000 + " ms");
+            try {
+                if (decoderSurface != null) {
+                    decoderSurface.release();
+                    decoderSurface = null;
+                }
+                if (handle != 0) {
+                    long startNs = System.nanoTime();
+                    nativeOps.destroy(handle);
+                    handle = 0;
+                    LimeLog.info("Vulkan renderer freed in " + (System.nanoTime() - startNs) / 1000000 + " ms");
+                }
+            } finally {
+                if (activeCustomDriver != null && activeDriverContext != null) {
+                    GpuDriverStore.endUse(activeDriverContext, activeCustomDriver, 0);
+                }
+                activeCustomDriver = null;
+                activeDriverContext = null;
             }
         });
     }
 
     private static native boolean nativeProbe();
+    private static native boolean nativeProbeCustom(String customHooksDir, String customDriverDir, String customDriverName);
     private static native boolean nativeProbedHdrColorSpaces();
     private static native String nativeLastError();
     private static native String nativeFatalReason(long handle);
@@ -452,7 +632,8 @@ public class VulkanRendererBridge {
                                             int framePacing, int jitterBuffer, int ditherMode, int colorspace,
                                             boolean fullRange, boolean tenBit, boolean hlg, float displayRefreshHz,
                                             String codec, String decoderName, String traceDirectory,
-                                            boolean frontBuffer, long frameWarpApi);
+                                            boolean frontBuffer, long frameWarpApi,
+                                            String customHooksDir, String customDriverDir, String customDriverName);
     private static native Surface nativeGetDecoderSurface(long handle);
     private static native void nativeNoteReceived(long handle, long hostPtsUs, long receiveTimeUs, long enqueueTimeUs,
                                                   char hostProcessingLatency, long sessionNowUs);

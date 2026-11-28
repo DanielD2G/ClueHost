@@ -189,6 +189,7 @@ final class MediaCodecVulkanHelper {
     }
 
     void setupUpscaling() {
+        VulkanRendererBridge.setAppContext(r.context);
         Display display = r.outputDisplay;
         float panelHz = display.getMode().getRefreshRate();
         r.upscalingPolicy = new UpscalingPolicy(Math.max(1, Math.min(r.refreshRate, Math.round(panelHz))));
@@ -322,6 +323,7 @@ final class MediaCodecVulkanHelper {
     }
 
     VulkanRendererBridge createVulkanRenderer() {
+        VulkanRendererBridge.setAppContext(r.context);
         VulkanRendererBridge renderer = VulkanRendererBridge.create(r.renderTarget,
                 r.initialWidth, r.initialHeight, r.refreshRate, r.prefs.framePacing,
                 VULKAN_JITTER_BUFFER, 0, r.getPreferredColorSpace(),

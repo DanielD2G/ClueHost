@@ -37,7 +37,7 @@ __attribute__((visibility("default"))) void init_gsl(void *alloc, void *alloc64,
 
 // Nightjar: keeps why the custom driver did not load, for the app's notice.
 static void record_custom_driver_error(const char *error) {
-    if ((hook_params->featureFlags & ADRENOTOOLS_DRIVER_CUSTOM) && hook_params->customDriverError &&
+    if (hook_params && (hook_params->featureFlags & ADRENOTOOLS_DRIVER_CUSTOM) && hook_params->customDriverError &&
         hook_params->customDriverErrorSize)
         snprintf(hook_params->customDriverError, hook_params->customDriverErrorSize, "%s", error ? error : "unknown error");
 }
@@ -48,13 +48,14 @@ __attribute__((visibility("default"))) void *hook_android_dlopen_ext(const char 
         return android_dlopen_ext(filename, flags, extinfo);
     }};
 
-    LOGI("hook_android_dlopen_ext: filename: %s", filename);
+    LOGI("hook_android_dlopen_ext: filename: %s", filename ? filename : "(null)");
 
-    // Ignore non-vulkan libraries
-    if (!strstr(filename, "vulkan."))
+    // Ignore non-vulkan libraries. Android's Vulkan HAL opens vulkan.<variant>.so across vendors
+    // (vulkan.adreno.so, vulkan.mali.so, vulkan.mt*.so, vulkan.<board>.so), all matched by "vulkan.".
+    if (!filename || !strstr(filename, "vulkan."))
         return android_dlopen_ext(filename, flags, extinfo);
 
-    if (extinfo->library_namespace == nullptr || !(extinfo->flags & ANDROID_DLEXT_USE_NAMESPACE)) {
+    if (extinfo == nullptr || extinfo->library_namespace == nullptr || !(extinfo->flags & ANDROID_DLEXT_USE_NAMESPACE)) {
         LOGI("hook_android_dlopen_ext: hook failed: namespace not supplied!");
         record_custom_driver_error("the system loader gave no driver namespace");
         return fallback();
@@ -168,7 +169,9 @@ __attribute__((visibility("default"))) void *hook_android_dlopen_ext(const char 
 }
 
 __attribute__((visibility("default"))) void *hook_android_load_sphal_library(const char *filename, int flags) {
-    LOGI("hook_android_load_sphal_library: filename: %s", filename);
+    LOGI("hook_android_load_sphal_library: filename: %s", filename ? filename : "(null)");
+    if (!filename)
+        return nullptr;
 
     // https://android.googlesource.com/platform/system/core/+/master/libvndksupport/linker.cpp
     for (const char *name : {"sphal", "vendor", "default"}) {

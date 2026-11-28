@@ -281,7 +281,7 @@ final class StreamSettingsRowBindings {
         if (!PyroWaveDecoderRenderer.hasAdrenoGpu()) {
             fragment.removeSetting(PreferenceConfiguration.GPU_MAX_CLOCKS_PREF_STRING);
         }
-        // The same check as the driver screen: custom drivers load on arm64 Adreno devices only.
+        // The same check as the driver screen: custom drivers load on arm64 Adreno and Mali devices.
         if (!activity.supportsGpuDrivers()) {
             fragment.removeSetting("gpu_driver");
         }

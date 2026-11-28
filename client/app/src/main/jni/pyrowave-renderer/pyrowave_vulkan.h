@@ -214,10 +214,14 @@ const char *const DEVICE_EXTENSIONS[] = {
 struct CustomDriverLibrary {
     void *adrenotools = nullptr;
     void *library = nullptr;
-    uint32_t loaded = 0;
-    // Why the driver did not load (the dynamic linker's message), for the app's log. Written
-    // while the loader first opens the driver, which readiness probes do under readinessMutex.
-    char error[512] = {};
+    uint32_t *loaded = nullptr;
+    // Points into libadrenotools.so's process-wide cache once opened; openError covers dlopen/dlsym failures.
+    const char *error = nullptr;
+    char openError[512] = {};
+
+    const char *errorMessage() const {
+        return (error != nullptr && error[0] != '\0') ? error : openError;
+    }
 };
 
 struct VulkanLoader {
@@ -263,11 +267,13 @@ struct VulkanLoader {
 
     // The hook writes 1 once the custom driver loaded, 2 when it turned the library away.
     bool usingRequestedDriver() const {
-        return custom == nullptr || __atomic_load_n(&custom->loaded, __ATOMIC_ACQUIRE) == 1;
+        return custom == nullptr ||
+               (custom->loaded != nullptr && __atomic_load_n(custom->loaded, __ATOMIC_ACQUIRE) == 1);
     }
 
     bool customNotVulkan() const {
-        return custom != nullptr && __atomic_load_n(&custom->loaded, __ATOMIC_ACQUIRE) == 2;
+        return custom != nullptr && custom->loaded != nullptr &&
+               __atomic_load_n(custom->loaded, __ATOMIC_ACQUIRE) == 2;
     }
 
     bool loadInstance(VkInstance instance) {

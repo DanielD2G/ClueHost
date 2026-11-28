@@ -225,6 +225,11 @@ public final class PyroWaveDecoderRenderer {
         return new File("/dev/kgsl-3d0").exists();
     }
 
+    /** Whether this device has an ARM Mali GPU (e.g. MediaTek Dimensity/Helio, Exynos, Tensor). */
+    public static boolean hasMaliGpu() {
+        return new File("/dev/mali0").exists();
+    }
+
     // SGSR serves single-frame GPU upscaling: it is a single pass, cheaper than FSR's two.
     static int upscaleMode(UpscalingPolicy.Mode mode) {
         return mode == UpscalingPolicy.Mode.FSR1 || mode == UpscalingPolicy.Mode.SGSR1 ? 1 :
@@ -295,9 +300,14 @@ public final class PyroWaveDecoderRenderer {
     }
 
     @SuppressLint("ApplySharedPref") // Must reach disk before a driver crash could kill the process.
-    private void setMaxClocks(Context context, boolean enabled) {
+    void setMaxClocks(Context context, boolean enabled) {
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
         boolean stale = prefs.getBoolean(MAX_CLOCKS_ACTIVE, false) && maxClocksContext == null;
+        if (!hasAdrenoGpu()) {
+            maxClocksContext = null;
+            if (stale) prefs.edit().putBoolean(MAX_CLOCKS_ACTIVE, false).commit();
+            return;
+        }
         if (!enabled && !stale) return;
         if (!LIBRARY_LOADED) return;
         boolean applied = nativeSetGpuMaxClocks(enabled);
@@ -632,7 +642,7 @@ public final class PyroWaveDecoderRenderer {
     synchronized void restoreClocks() {
         if (maxClocksContext == null) return;
         Context context = maxClocksContext;
-        nativeSetGpuMaxClocks(false);
+        if (hasAdrenoGpu()) nativeSetGpuMaxClocks(false);
         maxClocksContext = null;
         PreferenceManager.getDefaultSharedPreferences(context).edit().putBoolean(MAX_CLOCKS_ACTIVE, false).apply();
     }

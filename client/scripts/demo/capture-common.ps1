@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $package = 'com.butterpollo.client.debug'
 $component = "$package/com.limelight.demo.DemoLauncherActivity"
@@ -34,7 +34,7 @@ function Find-FFmpeg {
 # Labels the capture looks up that differ per app language (Set-CaptureLocale switches them).
 $script:labels = @{ 'Presets' = 'Presets'; 'Native preset' = 'Native (recommended)'; 'Display & image' = 'Display & image'
     'Client-side upscaling' = 'Upscaling'; 'Display on the PC' = 'Display on the PC'; 'Video' = 'Video'
-    'Video codec' = 'Video codec'; 'Controls' = 'Controls'; 'Advanced' = 'Advanced'; 'GPU driver' = 'Snapdragon GPU driver'
+    'Video codec' = 'Video codec'; 'Controls' = 'Controls'; 'Advanced' = 'Advanced'; 'GPU driver' = 'Custom GPU driver'
     'PC display mode' = 'Display arrangement'; 'USB controllers' = 'USB controllers'
     'More display' = 'More Display & image settings'; 'Sharp FSR' = 'Sharp (FSR)' }
 
@@ -49,7 +49,7 @@ function Set-CaptureLocale([string]$Locale) {
             'More display' = 'Weitere Einstellungen für Display und Bild'; 'Sharp FSR' = 'Scharf (FSR)' } }
         default { @{ 'Presets' = 'Presets'; 'Native preset' = 'Native (recommended)'; 'Display & image' = 'Display & image'
             'Client-side upscaling' = 'Upscaling'; 'Display on the PC' = 'Display on the PC'; 'Video' = 'Video'
-            'Video codec' = 'Video codec'; 'Controls' = 'Controls'; 'Advanced' = 'Advanced'; 'GPU driver' = 'Snapdragon GPU driver'
+            'Video codec' = 'Video codec'; 'Controls' = 'Controls'; 'Advanced' = 'Advanced'; 'GPU driver' = 'Custom GPU driver'
             'PC display mode' = 'Display arrangement'; 'USB controllers' = 'USB controllers'
             'More display' = 'More Display & image settings'; 'Sharp FSR' = 'Sharp (FSR)' } }
     }

@@ -22,6 +22,9 @@ LOCAL_SRC_FILES := \
     vulkan_renderer_warp_import.cpp
 
 LOCAL_C_INCLUDES := $(LOCAL_PATH)
+ifeq ($(TARGET_ARCH_ABI),arm64-v8a)
+LOCAL_C_INCLUDES += $(LOCAL_PATH)/../adrenotools/include
+endif
 LOCAL_CPPFLAGS += -std=c++17 -Wall -DVKR_FRAME_PACER_SEPARATE_TUS -include $(LOCAL_PATH)/li_compat.h
 
 # Vulkan and the API 26+ NDK libraries are loaded at runtime (see ndk_api.h and vk_api.h),

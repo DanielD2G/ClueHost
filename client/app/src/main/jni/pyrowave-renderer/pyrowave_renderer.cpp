@@ -67,7 +67,8 @@ Java_com_limelight_binding_video_PyroWaveDecoderRenderer_nativeGetCustomDriverEr
     CustomDriverLibrary *custom = customDriverLibrary(jniString(env, hooks), jniString(env, directory), jniString(env, name));
     if (custom == nullptr) return nullptr;
     std::lock_guard<std::mutex> lock(readinessMutex);
-    return custom->error[0] ? env->NewStringUTF(custom->error) : nullptr;
+    const char *error = custom->errorMessage();
+    return error[0] ? env->NewStringUTF(error) : nullptr;
 }
 
 JNIEXPORT jlong JNICALL
