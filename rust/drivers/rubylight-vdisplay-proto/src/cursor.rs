@@ -223,7 +223,7 @@ impl ShapeMeta {
         }
         let row_bytes = match self.shape_type {
             ShapeType::Monochrome => {
-                if self.height > MAX_DIM * 2 || self.height % 2 != 0 {
+                if self.height > MAX_DIM * 2 || !self.height.is_multiple_of(2) {
                     return false;
                 }
                 self.width.div_ceil(8)

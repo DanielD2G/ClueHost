@@ -20,6 +20,9 @@ pub(crate) enum RawShapeKind {
     Monochrome,
 }
 
+/// Raw cursor shape fields `(kind, width, raw_height, pitch, hotspot, bytes)`.
+pub(crate) type RawShape<'a> = (RawShapeKind, u32, u32, u32, [i32; 2], &'a [u8]);
+
 pub(crate) struct Shape {
     pub(crate) width: u32,
     pub(crate) height: u32,
@@ -338,12 +341,12 @@ impl State {
         Ok(())
     }
     /// Update pointer state from a non-DXGI backend (`rubylight-vdisplay` hardware cursor).
-    pub fn update_raw(
+    pub(crate) fn update_raw(
         &mut self,
         gpu: &Device,
         visible: bool,
         position: Option<[i32; 2]>,
-        shape: Option<(RawShapeKind, u32, u32, u32, [i32; 2], &[u8])>,
+        shape: Option<RawShape<'_>>,
         sdr_white_nits: Option<f32>,
     ) -> Result<()> {
         if let Some((kind, width, raw_height, pitch, hotspot, bytes)) = shape {

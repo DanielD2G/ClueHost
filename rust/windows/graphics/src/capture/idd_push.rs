@@ -688,16 +688,15 @@ impl Session {
         let Some(channel) = self.cursor.take() else {
             return;
         };
-        if !self.remote.has_exited() {
-            if let Err(error) = self
+        if !self.remote.has_exited()
+            && let Err(error) = self
                 .control
                 .clear_hardware_cursor(self.monitor.session_id, channel.generation)
-            {
-                tracing::debug!(
-                    error = %format!("{error:#}"),
-                    "Rubylight hardware cursor was already cleared"
-                );
-            }
+        {
+            tracing::debug!(
+                error = %format!("{error:#}"),
+                "Rubylight hardware cursor was already cleared"
+            );
         }
         drop(channel);
     }
