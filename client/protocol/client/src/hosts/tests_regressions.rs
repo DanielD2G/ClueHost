@@ -637,16 +637,18 @@ fn parallel_poll_direct_cancellable_wakes_and_exits_immediately_on_cancel() {
     let p1 = l1.local_addr().unwrap().port();
     let l2 = TcpListener::bind("127.0.0.1:0").unwrap();
     let p2 = l2.local_addr().unwrap().port();
-    let (acc_tx, acc_rx) = mpsc::channel();
+    let (acc1_tx, acc1_rx) = mpsc::channel();
+    let (acc2_tx, acc2_rx) = mpsc::channel();
     let (rel_tx, rel_rx) = mpsc::channel();
     let srv1 = std::thread::spawn(move || {
         let (_s, _) = l1.accept().unwrap();
-        let _ = acc_tx.send(());
+        let _ = acc1_tx.send(());
         let _ = rel_rx.recv_timeout(Duration::from_secs(5));
     });
     let (rel2_tx, rel2_rx) = mpsc::channel();
     let srv2 = std::thread::spawn(move || {
         let (_s, _) = l2.accept().unwrap();
+        let _ = acc2_tx.send(());
         let _ = rel2_rx.recv_timeout(Duration::from_secs(5));
     });
 
@@ -668,18 +670,25 @@ fn parallel_poll_direct_cancellable_wakes_and_exits_immediately_on_cancel() {
     ];
     let cancel_bg = cancel.clone();
     let trigger = std::thread::spawn(move || {
-        let _ = acc_rx.recv_timeout(Duration::from_secs(2));
+        let a1 = acc1_rx.recv_timeout(Duration::from_secs(2)).is_ok();
+        let a2 = acc2_rx.recv_timeout(Duration::from_secs(2)).is_ok();
         std::thread::sleep(Duration::from_millis(20));
         let t0 = Instant::now();
         cancel_bg.cancel();
-        t0
+        (t0, a1, a2)
     });
 
     let outcome = parallel_poll_direct_cancellable(&pool, &candidates, None, None, true, Some(&cancel));
-    let cancelled_at = trigger.join().unwrap();
+    let (cancelled_at, a1, a2) = trigger.join().unwrap();
     let wake_latency = cancelled_at.elapsed();
     let _ = rel_tx.send(());
     let _ = rel2_tx.send(());
+    if !a1 {
+        let _ = std::net::TcpStream::connect(("127.0.0.1", p1));
+    }
+    if !a2 {
+        let _ = std::net::TcpStream::connect(("127.0.0.1", p2));
+    }
     let _ = srv1.join();
     let _ = srv2.join();
 
