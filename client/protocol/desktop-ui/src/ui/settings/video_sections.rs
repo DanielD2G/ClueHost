@@ -36,9 +36,10 @@ pub(super) fn draw_video_sections(
             ui.add_space(space::M);
         }
         // Stream smoothness
-        let (mut choices, custom) = simple_state(s, &display, &caps, vrr_offered);
+        let (mut choices, _) = simple_state(s, &display, &caps, vrr_offered);
+        let smoothness_custom = simple_row_custom(s, &display, &caps, vrr_offered, SimpleRow::Smoothness);
         let mut smoothness = choices.smoothness;
-        let smoothness_text = if custom { tr("Custom") } else { tr(simple_smoothness_name(smoothness)) };
+        let smoothness_text = if smoothness_custom { tr("Custom") } else { tr(simple_smoothness_name(smoothness)) };
         rows.defer_reset();
         setting_row(ui, s, rows, &["simple_smoothness"], "Stream smoothness",
             "Auto follows the screen and decoder: the newest picture at each refresh, with variable refresh rate where the screen offers it. Smoothest holds every frame for a steady cadence with a little more delay; Lowest delay never waits. Leave it on Auto unless a game judders or feels slow.",
@@ -62,9 +63,10 @@ pub(super) fn draw_video_sections(
             simple_apply_row(s, &display, &caps, choices, SimpleRow::Smoothness);
         }
         // Picture quality
-        let (mut choices, custom) = simple_state(s, &display, &caps, vrr_offered);
+        let (mut choices, _) = simple_state(s, &display, &caps, vrr_offered);
+        let picture_custom = simple_row_custom(s, &display, &caps, vrr_offered, SimpleRow::Picture);
         let mut picture = choices.picture;
-        let picture_text = if custom { tr("Custom") } else { tr(simple_picture_name(picture)) };
+        let picture_text = if picture_custom { tr("Custom") } else { tr(simple_picture_name(picture)) };
         rows.defer_reset();
         setting_row(ui, s, rows, &["simple_picture"], "Picture quality",
             "Sets the bitrate: Best spends more network for a sharper picture, Save data uses less and lowers quality when the link struggles. Leave it on Auto unless you need the extra sharpness or the lower data use.",
@@ -93,9 +95,10 @@ pub(super) fn draw_video_sections(
             "This device's own resolution and refresh rate. Lower it under Video if the stream stutters.",
             |ui, _| ui.label(RichText::new(trf("{0}×{1} at {2} Hz", &[&display.width, &display.height, &(display.refresh_hz.round() as u32)])).color(*ON_SURFACE)));
         // HDR
-        let (mut choices, custom) = simple_state(s, &display, &caps, vrr_offered);
+        let (mut choices, _) = simple_state(s, &display, &caps, vrr_offered);
+        let hdr_custom = simple_row_custom(s, &display, &caps, vrr_offered, SimpleRow::Hdr);
         let mut hdr = choices.hdr;
-        let hdr_text = if custom { tr("Custom") } else { tr(simple_hdr_name(hdr)) };
+        let hdr_text = if hdr_custom { tr("Custom") } else { tr(simple_hdr_name(hdr)) };
         rows.defer_reset();
         setting_row(ui, s, rows, &["simple_hdr"], "HDR",
             "Brighter highlights and richer color on an HDR screen. Auto turns it on only where this screen, the decoder and the PC support it; leave it on Auto unless HDR looks washed out.",

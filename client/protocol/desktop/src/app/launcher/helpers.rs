@@ -74,6 +74,15 @@ impl App {
             return false;
         }
         let keys = self.nav_repeat.due(Instant::now(), |pad, input| {
+            let sc26_held = match input {
+                nav_repeat::Input::Button(button) => self.pads.sc26_nav_held(pad, Some(button), None),
+                nav_repeat::Input::Axis(axis, positive) => {
+                    self.pads.sc26_nav_held(pad, None, Some((axis, positive)))
+                }
+            };
+            if let Some(held) = sc26_held {
+                return held;
+            }
             // SAFETY: SDL gamepad queries on the main thread; a null gamepad has left.
             unsafe {
                 let gamepad = SDL_GetGamepadFromID(SDL_JoystickID(pad));

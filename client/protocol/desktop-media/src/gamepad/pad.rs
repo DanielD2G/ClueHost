@@ -63,7 +63,7 @@ pub struct Pad {
 /// A Guide press while holding it opens the stream menu. The press is kept from the PC until it is
 /// known to be short (then the PC gets a whole tap), part of a chord, or long (then it is the menu's).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum Guide {
+pub(crate) enum Guide {
     #[default]
     Up,
     /// Down since then, not sent yet.
@@ -78,7 +78,7 @@ pub(super) enum Guide {
 
 /// How long the PC sees a short Guide press held: long enough for games and the system to notice it
 /// (moonlight-android's minimum is 25 ms).
-pub(super) const GUIDE_TAP: std::time::Duration = std::time::Duration::from_millis(50);
+pub(crate) const GUIDE_TAP: std::time::Duration = std::time::Duration::from_millis(50);
 
 impl Pad {
     /// Physical `(buttons, axes)` as SDL reports them right now (must run on the UI thread).

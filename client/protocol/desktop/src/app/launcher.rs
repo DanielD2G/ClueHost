@@ -85,6 +85,35 @@ impl App {
         }
     }
 
+    pub(crate) fn handle_sc26_launcher_events(&mut self, events: &[SDL_Event]) {
+        for event in events {
+            // SAFETY: reading event type and matching union fields.
+            let kind = SDL_EventType(unsafe { event.r#type });
+            if kind == SDL_EVENT_GAMEPAD_REMOVED {
+                let pad_id = unsafe { event.gdevice.which.0 };
+                self.stick_nav.remove_pad(pad_id);
+                self.nav_repeat.remove_pad(pad_id);
+                continue;
+            }
+            if let Some(source) = input_source::of(event, |id| self.pads.real_pad_type(id)) {
+                if matches!(source, input_source::InputSource::Pad(_)) {
+                    self.screen_awake.active(Instant::now());
+                }
+                self.launcher.input_source = source;
+            }
+            if matches!(
+                kind,
+                SDL_EVENT_GAMEPAD_BUTTON_DOWN
+                    | SDL_EVENT_GAMEPAD_BUTTON_UP
+                    | SDL_EVENT_GAMEPAD_AXIS_MOTION
+            ) && (self.launcher.screen != Screen::Controllers || !self.launcher.controller_test)
+                && self.navigate(event)
+            {
+                self.window_changed = true;
+            }
+        }
+    }
+
     pub(super) fn handle_launcher_event(&mut self, event: &SDL_Event) {
         #[cfg(target_os = "macos")]
         if self.take_pairing_url(event) { return; }
@@ -172,8 +201,13 @@ impl App {
                 self.launcher.notify(tr("Controller not connected"), why.message());
             }
         }
-        // Scan and drain physical SC26 HID pads so launch masks and Controller Studio stay live.
-        self.pads.poll_sc26(None);
+        // Scan and drain physical SC26 HID pads only when controllers are enabled so Lizard Mode
+        // stays untouched while Controllers is Off.
+        if self.launcher.settings.controllers {
+            let _ = self.pads.poll_sc26(None, false);
+            let sc26_events = self.pads.take_sc26_events();
+            self.handle_sc26_launcher_events(&sc26_events);
+        }
         // What Nightjar left shared in usbipd-win when it stopped: asked about once at start.
         #[cfg(windows)]
         {
@@ -200,7 +234,11 @@ impl App {
             || matches!(self.launcher.dialog, Dialog::Pairing { .. })
             || self.identity.is_some() || self.autostream.is_some()
             || self.launcher.pin.as_ref().is_some_and(pin_ui::PinLock::busy);
-        let timeout = if busy { 16 } else { 250 };
+        let timeout = if busy || (self.launcher.settings.controllers && self.pads.has_sc26()) {
+            16
+        } else {
+            250
+        };
         // A held direction wakes the loop for its next step.
         let timeout = self.nav_repeat.next(Instant::now()).map_or(timeout, |next| timeout.min(next.as_millis().min(250) as i32 + 1));
         // So does egui while it animates or settles a layout, at most once per refresh: without

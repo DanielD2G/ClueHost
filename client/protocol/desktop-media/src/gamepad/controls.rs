@@ -53,63 +53,38 @@ impl Gamepads {
                 return None;
             }
             let b = event.gbutton;
-            let pad = self.find(b.which)?;
             if usize::from(b.button) >= BUTTON_MAP.len() {
                 return None;
             }
-            let flag = 1 << b.button;
-            let guide = i32::from(b.button) == SDL_GAMEPAD_BUTTON_GUIDE.0
-                || (back_as_guide && i32::from(b.button) == SDL_GAMEPAD_BUTTON_BACK.0);
-            if guide_hold.is_some() && guide {
-                match (b.down, pad.guide) {
-                    (true, _) if pad.raw_buttons != 0 => pad.guide = Guide::Passed,
-                    (true, _) => {
-                        pad.guide = Guide::Held(std::time::Instant::now());
-                        pad.guide_bit = flag;
-                        return None;
-                    }
-                    (false, Guide::Held(_) | Guide::Opened | Guide::Tapped(_)) => {
-                        pad.guide = Guide::Up;
-                        return None;
-                    }
-                    (false, Guide::Up | Guide::Passed) => pad.guide = Guide::Up,
-                }
-            } else if b.down && matches!(pad.guide, Guide::Held(_)) {
-                pad.raw_buttons |= pad.guide_bit;
-                pad.guide = Guide::Passed;
+            if let Some(sc) = self.sc26.find_by_synthetic_id_mut(b.which) {
+                return step_curtain_chord(
+                    &mut sc.chord.raw_buttons,
+                    &mut sc.chord.back_waiting,
+                    &mut sc.chord.guide,
+                    &mut sc.chord.guide_bit,
+                    b.button,
+                    b.down,
+                    back_as_guide,
+                    back_opens_menu,
+                    guide_hold,
+                    quit,
+                    menu,
+                );
             }
-            if back_opens_menu && i32::from(b.button) == SDL_GAMEPAD_BUTTON_BACK.0 {
-                if !b.down {
-                    return std::mem::take(&mut pad.back_waiting).then_some(Action::Menu);
-                }
-                let held = pad.raw_buttons | flag;
-                if held != quit && held != menu {
-                    pad.back_waiting = pad.raw_buttons != 0 && held & !quit == 0;
-                    return (!pad.back_waiting).then_some(Action::Menu);
-                }
-                pad.back_waiting = true;
-            } else if b.down {
-                pad.raw_buttons |= flag;
-            } else {
-                pad.raw_buttons &= !flag;
-            }
-            let held = pad.raw_buttons
-                | if pad.back_waiting {
-                    1 << SDL_GAMEPAD_BUTTON_BACK.0
-                } else {
-                    0
-                };
-            if b.down && (held == quit || held == menu) {
-                pad.raw_buttons = 0;
-                pad.back_waiting = false;
-                pad.guide = Guide::Up;
-                return Some(if held == quit {
-                    Action::Quit
-                } else {
-                    Action::Menu
-                });
-            }
-            None
+            let pad = self.find(b.which)?;
+            step_curtain_chord(
+                &mut pad.raw_buttons,
+                &mut pad.back_waiting,
+                &mut pad.guide,
+                &mut pad.guide_bit,
+                b.button,
+                b.down,
+                back_as_guide,
+                back_opens_menu,
+                guide_hold,
+                quit,
+                menu,
+            )
         }
     }
 
@@ -126,7 +101,7 @@ impl Gamepads {
         suppress_host: bool,
         queue: &mut InputQueue,
     ) -> bool {
-        let (pad_settings, mask) = (self.pad_settings(), self.active_mask());
+        let (pad_settings, mask, motion) = (self.pad_settings(), self.active_mask(), self.motion);
         let mut open = false;
         for pad in &mut self.pads {
             match pad.guide {
@@ -149,6 +124,44 @@ impl Gamepads {
                 _ => {}
             }
         }
+        let mut sc26_release: Vec<(u8, u32)> = Vec::new();
+        for sc in self.sc26.controllers_mut() {
+            match sc.chord.guide {
+                Guide::Held(at)
+                    if self
+                        .guide_hold
+                        .is_some_and(|hold| now.duration_since(at) >= hold) =>
+                {
+                    sc.chord.guide = Guide::Opened;
+                    open = true;
+                }
+                Guide::Tapped(at) if suppress_host || now.duration_since(at) >= GUIDE_TAP => {
+                    let released_bit = sc.chord.guide_bit;
+                    sc.chord.raw_buttons &= !released_bit;
+                    sc.chord.guide = Guide::Up;
+                    if !suppress_host {
+                        let clear_mask = if pad_settings.back_as_guide
+                            && released_bit == (1u32 << SDL_GAMEPAD_BUTTON_BACK.0)
+                        {
+                            nightjar_core::input::packets::button::SPECIAL
+                                | nightjar_core::input::packets::button::BACK
+                        } else {
+                            crate::steam_controller_2026::sdl_button_bit_to_moonlight(released_bit)
+                        };
+                        let mut buttons = sc.last_input.buttons & !clear_mask;
+                        if self.back_opens_menu {
+                            buttons &= !nightjar_core::input::packets::button::BACK;
+                        }
+                        sc26_release.push((sc.index, buttons));
+                    }
+                }
+                _ => {}
+            }
+        }
+        for (index, buttons) in sc26_release {
+            self.sc26
+                .send_buttons_override(index, mask, motion, buttons, queue);
+        }
         open
     }
 
@@ -157,6 +170,11 @@ impl Gamepads {
         self.pads
             .iter()
             .any(|pad| matches!(pad.guide, Guide::Held(_) | Guide::Tapped(_)))
+            || self
+                .sc26
+                .controllers()
+                .iter()
+                .any(|sc| matches!(sc.chord.guide, Guide::Held(_) | Guide::Tapped(_)))
     }
 
     pub fn update_mouse(&mut self, queue: &mut InputQueue) -> bool {
@@ -217,4 +235,73 @@ impl Gamepads {
 
 pub(super) fn cancel_touchpad_contacts(pad: &mut Pad, queue: &mut InputQueue) {
     pad.cancel_touchpad_contacts(queue);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn step_curtain_chord(
+    raw_buttons: &mut u32,
+    back_waiting: &mut bool,
+    guide_state: &mut Guide,
+    guide_bit: &mut u32,
+    button: u8,
+    down: bool,
+    back_as_guide: bool,
+    back_opens_menu: bool,
+    guide_hold: Option<std::time::Duration>,
+    quit: u32,
+    menu: u32,
+) -> Option<Action> {
+    let flag = 1u32 << button;
+    let guide = i32::from(button) == SDL_GAMEPAD_BUTTON_GUIDE.0
+        || (back_as_guide && i32::from(button) == SDL_GAMEPAD_BUTTON_BACK.0);
+    if guide_hold.is_some() && guide {
+        match (down, *guide_state) {
+            (true, _) if *raw_buttons != 0 => *guide_state = Guide::Passed,
+            (true, _) => {
+                *guide_state = Guide::Held(std::time::Instant::now());
+                *guide_bit = flag;
+                return None;
+            }
+            (false, Guide::Held(_) | Guide::Opened | Guide::Tapped(_)) => {
+                *guide_state = Guide::Up;
+                return None;
+            }
+            (false, Guide::Up | Guide::Passed) => *guide_state = Guide::Up,
+        }
+    } else if down && matches!(*guide_state, Guide::Held(_)) {
+        *raw_buttons |= *guide_bit;
+        *guide_state = Guide::Passed;
+    }
+    if back_opens_menu && i32::from(button) == SDL_GAMEPAD_BUTTON_BACK.0 {
+        if !down {
+            return std::mem::take(back_waiting).then_some(Action::Menu);
+        }
+        let held = *raw_buttons | flag;
+        if held != quit && held != menu {
+            *back_waiting = *raw_buttons != 0 && held & !quit == 0;
+            return (!*back_waiting).then_some(Action::Menu);
+        }
+        *back_waiting = true;
+    } else if down {
+        *raw_buttons |= flag;
+    } else {
+        *raw_buttons &= !flag;
+    }
+    let held = *raw_buttons
+        | if *back_waiting {
+            1 << SDL_GAMEPAD_BUTTON_BACK.0
+        } else {
+            0
+        };
+    if down && (held == quit || held == menu) {
+        *raw_buttons = 0;
+        *back_waiting = false;
+        *guide_state = Guide::Up;
+        return Some(if held == quit {
+            Action::Quit
+        } else {
+            Action::Menu
+        });
+    }
+    None
 }

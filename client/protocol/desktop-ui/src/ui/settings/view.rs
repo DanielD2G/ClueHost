@@ -353,3 +353,45 @@ pub(crate) fn simple_state(s: &Settings, display: &Display, caps: &simple::Capab
         None => (simple::Choices { hdr: simple_effective_hdr(s), ..stored }, true),
     }
 }
+
+/// Whether one Recommended row's own concrete settings differ from its stored simple choice.
+///
+/// Unrelated advanced overrides (e.g., manual bitrate, custom resolution, or FPS) only affect
+/// the row that owns them, matching [`simple_apply_row`]. `SimpleRow::Hdr` reflects
+/// [`simple_effective_hdr`] and never shows `"Custom"`.
+pub(crate) fn simple_row_custom(
+    s: &Settings,
+    display: &Display,
+    caps: &simple::Capabilities,
+    vrr_offered: bool,
+    row: SimpleRow,
+) -> bool {
+    let current = simple_current(s, display, caps, vrr_offered);
+    let stored = simple::Choices {
+        smoothness: s.simple_smoothness,
+        picture: s.simple_picture,
+        hdr: simple_effective_hdr(s),
+    };
+    let wanted = simple::values(stored, caps);
+    match row {
+        SimpleRow::Smoothness => {
+            current.pacing != Some(wanted.pacing)
+                || current.vrr != wanted.vrr
+                || current.latency_switches != wanted.latency_switches
+                || current.drop_late_frames != wanted.drop_late_frames
+                || current.host_frame_times != wanted.host_frame_times
+                || wanted.real_vrr.is_some_and(|r| current.real_vrr != r)
+        }
+        SimpleRow::Picture => {
+            let bitrate = match current.bitrate_milli {
+                None => simple::Bitrate::Default,
+                Some(milli) => simple::Bitrate::Factor(milli),
+            };
+            bitrate != wanted.bitrate
+                || current.codec != wanted.codec
+                || current.adaptive_bitrate != wanted.adaptive_bitrate
+                || current.adaptive_quality != Some(wanted.adaptive_quality)
+        }
+        SimpleRow::Hdr => false,
+    }
+}

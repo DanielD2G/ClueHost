@@ -9,8 +9,8 @@ use crate::theme::{
     ON_SURFACE_VARIANT, OUTLINE_VARIANT, SURFACE_LOW,
 };
 use crate::ui::settings::{
-    frame_pacing_choice, simple_caps, simple_hdr_name, simple_smoothness_name, simple_state,
-    FramePacingChoice,
+    frame_pacing_choice, simple_caps, simple_hdr_name, simple_row_custom, simple_smoothness_name,
+    simple_state, FramePacingChoice, SimpleRow,
 };
 use crate::ui::{glass, spring, Display};
 use egui::{pos2, vec2, CornerRadius, Id, Rect, Sense, Shape, Stroke, StrokeKind, Ui};
@@ -37,9 +37,11 @@ pub(in crate::ui) fn recommended_strip(
     hdr_display: bool,
 ) {
     let caps = simple_caps(display, hdr_display, vrr_offered);
-    let (choices, custom) = simple_state(s, display, &caps, vrr_offered);
+    let (choices, _) = simple_state(s, display, &caps, vrr_offered);
+    let smoothness_custom = simple_row_custom(s, display, &caps, vrr_offered, SimpleRow::Smoothness);
+    let hdr_custom = simple_row_custom(s, display, &caps, vrr_offered, SimpleRow::Hdr);
 
-    let smoothness_val = if custom {
+    let smoothness_val = if smoothness_custom {
         tr("Custom").to_owned()
     } else {
         tr(simple_smoothness_name(choices.smoothness)).to_owned()
@@ -50,13 +52,13 @@ pub(in crate::ui) fn recommended_strip(
         frame_pacing_choice(s)
     };
 
-    let hdr_mode = if custom {
+    let hdr_mode = if hdr_custom {
         if s.hdr { tr("On") } else { tr("Off") }
     } else {
         tr(simple_hdr_name(choices.hdr))
     };
     let hdr_effective = s.hdr
-        || (!custom
+        || (!hdr_custom
             && choices.hdr == nightjar_policy::simple_profile::Hdr::Auto
             && hdr_display);
 

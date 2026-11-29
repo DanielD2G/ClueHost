@@ -4,9 +4,7 @@
 //! Supports mouse drag and keyboard / gamepad D-pad 5% stepping on all sliders.
 
 use egui::{Color32, CornerRadius, Key, RichText, Sense, Ui, vec2};
-use nightjar_policy::party_audio::{
-    enablement, pan_short_label, slot_controls_editable, step_pan_pct, step_volume_pct,
-};
+use nightjar_policy::party_audio::{enablement, pan_short_label, slot_controls_editable};
 use rubylight_native_api::party_audio::{DuckingLevel, HostOutputMode, PartyAudioState, SlotMix};
 
 use crate::glyphs::Icon;
@@ -317,7 +315,6 @@ fn percent_slider(
     enabled: bool,
     focus: bool,
 ) -> (bool, bool) {
-    let max_pct = *range.end();
     let mut continuous = false;
     let mut discrete = false;
     ui.horizontal(|ui| {
@@ -335,16 +332,10 @@ fn percent_slider(
         if focus {
             response.request_focus();
         }
-        if response.has_focus() {
-            if ui.input(|i| i.key_pressed(Key::ArrowLeft)) {
-                *value = step_volume_pct(*value, -1, max_pct);
-                discrete = true;
-            } else if ui.input(|i| i.key_pressed(Key::ArrowRight)) {
-                *value = step_volume_pct(*value, 1, max_pct);
-                discrete = true;
-            }
-        }
-        if response.drag_stopped() {
+        let stepped_by_key = response.changed()
+            && response.has_focus()
+            && ui.input(|i| i.key_pressed(Key::ArrowLeft) || i.key_pressed(Key::ArrowRight));
+        if response.drag_stopped() || stepped_by_key {
             discrete = true;
         } else if response.changed() {
             continuous = true;
@@ -376,16 +367,10 @@ fn pan_slider(
             .show_value(false)
             .step_by(5.0);
         let response = ui.push_id(id, |ui| ui.add(slider)).inner;
-        if response.has_focus() {
-            if ui.input(|i| i.key_pressed(Key::ArrowLeft)) {
-                *pan = step_pan_pct(*pan, -1);
-                discrete = true;
-            } else if ui.input(|i| i.key_pressed(Key::ArrowRight)) {
-                *pan = step_pan_pct(*pan, 1);
-                discrete = true;
-            }
-        }
-        if response.drag_stopped() {
+        let stepped_by_key = response.changed()
+            && response.has_focus()
+            && ui.input(|i| i.key_pressed(Key::ArrowLeft) || i.key_pressed(Key::ArrowRight));
+        if response.drag_stopped() || stepped_by_key {
             discrete = true;
         } else if response.changed() {
             continuous = true;
@@ -468,5 +453,82 @@ mod tests {
             });
             out.textures_delta.clear();
         }
+    }
+
+    fn key_press_input(key: Key) -> egui::RawInput {
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(452.0, 480.0))),
+            events: vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn volume_and_pan_sliders_step_by_exactly_five_per_arrow_press() {
+        let run = |ctx: &egui::Context, input: egui::RawInput, f: &mut dyn FnMut(&mut Ui)| {
+            let mut out = ctx.run_ui(input, f);
+            out.textures_delta.clear();
+        };
+
+        let ctx = egui::Context::default();
+        let mut vol = 85u16;
+        // Frame 1: focus the volume slider.
+        run(
+            &ctx,
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(452.0, 480.0))),
+                ..Default::default()
+            },
+            &mut |ui| {
+                let res = percent_slider(ui, "test-vol", "Game volume", &mut vol, 0..=100, true, true);
+                assert_eq!(res, (false, false));
+            },
+        );
+        // Frame 2: single ArrowRight steps 85 -> 90 discretely (not 95).
+        run(&ctx, key_press_input(Key::ArrowRight), &mut |ui| {
+            let res = percent_slider(ui, "test-vol", "Game volume", &mut vol, 0..=100, true, false);
+            assert_eq!(res, (false, true));
+        });
+        assert_eq!(vol, 90);
+        // Frame 3: single ArrowLeft steps 90 -> 85 discretely (not 80).
+        run(&ctx, key_press_input(Key::ArrowLeft), &mut |ui| {
+            let res = percent_slider(ui, "test-vol", "Game volume", &mut vol, 0..=100, true, false);
+            assert_eq!(res, (false, true));
+        });
+        assert_eq!(vol, 85);
+
+        let pan_ctx = egui::Context::default();
+        let mut pan = 0i16;
+        // Frame 1: draw pan slider; Frame 2: Tab focuses the sole slider.
+        for input in [
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(452.0, 480.0))),
+                ..Default::default()
+            },
+            key_press_input(Key::Tab),
+        ] {
+            run(&pan_ctx, input, &mut |ui| {
+                let res = pan_slider(ui, "test-pan", "Stereo pan", &mut pan, true);
+                assert_eq!(res, (false, false));
+            });
+        }
+        // Frame 3: single ArrowRight steps 0 -> +5 discretely (not +10).
+        run(&pan_ctx, key_press_input(Key::ArrowRight), &mut |ui| {
+            let res = pan_slider(ui, "test-pan", "Stereo pan", &mut pan, true);
+            assert_eq!(res, (false, true));
+        });
+        assert_eq!(pan, 5);
+        // Frame 4: single ArrowLeft steps +5 -> 0 discretely (not -5).
+        run(&pan_ctx, key_press_input(Key::ArrowLeft), &mut |ui| {
+            let res = pan_slider(ui, "test-pan", "Stereo pan", &mut pan, true);
+            assert_eq!(res, (false, true));
+        });
+        assert_eq!(pan, 0);
     }
 }

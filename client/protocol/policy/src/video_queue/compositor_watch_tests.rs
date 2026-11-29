@@ -86,16 +86,54 @@ fn trigger1_gives_up_if_hal_never_delivers_callbacks() {
         now += SEC_NS;
         w.poll(now, false, false);
     }
-    // Trigger probe
+    // Two Trigger 1 attempts (initial SurfaceControl + one escalated VIEW_ALPHA retry) each expire -> Stop.
+    for attempt in 0..2 {
+        for i in 0..3 {
+            feed_second(&mut w, now, 60, |_| FRAME_60_NS, |_| None);
+            now += SEC_NS;
+            let act = w.poll(now, false, false);
+            if i == 2 {
+                assert_eq!(act, CompositorAction::KeepOn, "attempt {attempt} should start KeepOn");
+            } else {
+                assert_eq!(act, CompositorAction::None);
+            }
+        }
+        let mut stopped = false;
+        for _ in 0..5 {
+            feed_second(&mut w, now, 60, |_| FRAME_60_NS, |_| None);
+            now += SEC_NS;
+            if w.poll(now, false, false) == CompositorAction::Stop {
+                stopped = true;
+            }
+        }
+        assert!(stopped, "attempt {attempt} should emit Stop after 5 s");
+        assert!(!w.is_locked_on());
+    }
+    // After the second failure, Trigger 1 gives up for the rest of the stream.
+    for _ in 0..10 {
+        feed_second(&mut w, now, 60, |_| FRAME_60_NS, |_| None);
+        now += SEC_NS;
+        assert_eq!(w.poll(now, false, false), CompositorAction::None);
+    }
+}
+
+#[test]
+fn trigger1_retries_once_for_escalated_keepalive_and_locks_on_recovery() {
+    let mut w = CompositorWatch::new();
+    let mut now = SEC_NS;
+    w.poll(now, false, false);
+    for _ in 0..2 {
+        feed_second(&mut w, now, 60, |_| FRAME_60_NS, |_| None);
+        now += SEC_NS;
+        w.poll(now, false, false);
+    }
+    // Attempt 1 enters KeepOn and times out with Stop.
     for i in 0..3 {
         feed_second(&mut w, now, 60, |_| FRAME_60_NS, |_| None);
         now += SEC_NS;
-        let act = w.poll(now, false, false);
-        if i == 2 {
-            assert_eq!(act, CompositorAction::KeepOn);
-        }
+        let expected = if i == 2 { CompositorAction::KeepOn } else { CompositorAction::None };
+        assert_eq!(w.poll(now, false, false), expected);
     }
-    // 5 s probe expires -> Stop, never retries Trigger 1
     let mut stopped = false;
     for _ in 0..5 {
         feed_second(&mut w, now, 60, |_| FRAME_60_NS, |_| None);
@@ -106,11 +144,19 @@ fn trigger1_gives_up_if_hal_never_delivers_callbacks() {
     }
     assert!(stopped);
     assert!(!w.is_locked_on());
-    for _ in 0..10 {
+
+    // Dead callbacks persist -> Trigger 1 re-enters once for the escalated keepalive path.
+    for i in 0..3 {
         feed_second(&mut w, now, 60, |_| FRAME_60_NS, |_| None);
         now += SEC_NS;
-        assert_eq!(w.poll(now, false, false), CompositorAction::None);
+        let expected = if i == 2 { CompositorAction::KeepOn } else { CompositorAction::None };
+        assert_eq!(w.poll(now, false, false), expected);
     }
+    // Escalated keepalive restores render callbacks -> LockedOn.
+    feed_second(&mut w, now, 60, |_| FRAME_60_NS, |_| Some(FRAME_60_NS));
+    now += SEC_NS;
+    assert_eq!(w.poll(now, false, false), CompositorAction::None);
+    assert!(w.is_locked_on());
 }
 
 #[test]

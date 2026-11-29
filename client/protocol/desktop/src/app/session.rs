@@ -403,7 +403,16 @@ impl App {
         };
         // SAFETY: the window lives as long as the app.
         let away = unsafe { SDL_GetWindowFlags(window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN) != 0 };
+        let sc26_route_local = streaming.menu_visible || streaming.curtain_down();
         streaming.drain_notices(&mut self.pads, away);
+        let sc26_events = self.pads.take_sc26_events();
+        let sc26_opened_menu = !sc26_route_local
+            && streaming.guide_menu_pending()
+            && self.pads.has_sc26();
+        if sc26_opened_menu {
+            self.overlay.input =
+                input_source::InputSource::Pad(nightjar_desktop_ui::glyphs::Style::Xbox);
+        }
         if let Some(name) = streaming.open_guide_menu(window, &mut self.pads) {
             if !streaming.menu_visible {
                 streaming.toggle_menu(window, &mut self.pads);
@@ -420,6 +429,12 @@ impl App {
                 streaming.show_toast(trf("{} wants to join your game", &[&name]));
             }
         }
+        if !sc26_events.is_empty() {
+            self.dispatch_sc26_stream_events(&sc26_events, sc26_route_local);
+        }
+        let Some((streaming, _)) = self.streaming.as_mut() else {
+            return;
+        };
         streaming.follow_text_field(window);
         streaming.follow_fullscreen(window);
         streaming.follow_curtain(window, &mut self.pads);
@@ -439,6 +454,12 @@ impl App {
         // The launch curtain's ring turns as the menu animates.
         let menu_visible = streaming.menu_visible || streaming.curtain_down();
         let wait = if renderer_lost || streaming.exit.is_some() { stream::Wait::Now } else { streaming.wait() };
+        let wait = match wait {
+            stream::Wait::For(d) if self.pads.has_sc26() && (pad_active || menu_visible) => {
+                stream::Wait::For(d.min(Duration::from_millis(16)))
+            }
+            other => other,
+        };
         self.wait_stream_events(wait, menu_frame, menu_visible, pad_active, direct_pad_us);
         // A held D-pad or stick steps the stream menu again, as in the launcher.
         if self.streaming.as_ref().is_some_and(|(s, _)| s.menu_visible) {

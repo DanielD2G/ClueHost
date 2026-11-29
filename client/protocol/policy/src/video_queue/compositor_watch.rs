@@ -27,6 +27,7 @@ const MAX_GAP_SAMPLES: usize = 512;
 const TRIGGER1_MIN_RELEASES: u32 = 15;
 const TRIGGER1_DEAD_STREAK_SECS: u8 = 3;
 const TRIGGER1_PROBE_NS: u64 = 5_000_000_000;
+const TRIGGER1_MAX_FAILURES: u8 = 2;
 
 const TRIGGER2_MIN_RELEASES: u32 = 20;
 const TRIGGER2_MIN_RENDER_GAPS: usize = 10;
@@ -123,6 +124,7 @@ pub struct CompositorWatch {
     prev_release_ns: Option<u64>,
     prev_render_ns: Option<u64>,
     bucket: Bucket,
+    trigger1_failures: u8,
     trigger1_gave_up: bool,
     keep_on_active: bool,
     recent_pulses_ns: VecDeque<u64>,
@@ -149,6 +151,7 @@ impl CompositorWatch {
             prev_release_ns: None,
             prev_render_ns: None,
             bucket: Bucket::default(),
+            trigger1_failures: 0,
             trigger1_gave_up: false,
             keep_on_active: false,
             recent_pulses_ns: VecDeque::new(),
@@ -388,14 +391,16 @@ impl CompositorWatch {
                     return CompositorAction::None;
                 }
                 if now_ns.saturating_sub(started_ns) >= TRIGGER1_PROBE_NS {
-                    self.trigger1_gave_up = true;
+                    self.trigger1_failures = self.trigger1_failures.saturating_add(1);
+                    self.trigger1_gave_up = self.trigger1_failures >= TRIGGER1_MAX_FAILURES;
                     self.state = State::Watching {
                         dead_cb_streak: 0,
                         judder_streak: 0,
                         cooldown_until_ns: now_ns,
                     };
                     self.push_event(format!(
-                        "CompositorWatch: render callbacks did not recover within 5s (rendered={rendered}/{expected_cb}); stopping keepalive"
+                        "CompositorWatch: render callbacks did not recover within 5s (attempt {}/{TRIGGER1_MAX_FAILURES}, rendered={rendered}/{expected_cb}); stopping keepalive",
+                        self.trigger1_failures
                     ));
                     return CompositorAction::Stop;
                 }

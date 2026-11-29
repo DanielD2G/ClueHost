@@ -357,6 +357,41 @@ impl Streaming {
         }
     }
 
+    /// Routes a synthetic SC26 gamepad event while the Launch Curtain is down (without menu):
+    /// plain A/B acts on the curtain, and Hold-Guide / Back / Quit / Menu chords still fire.
+    pub fn handle_sc26_curtain(
+        &mut self,
+        event: &SDL_Event,
+        window: *mut SDL_Window,
+        pads: &mut Gamepads,
+    ) -> bool {
+        if !self.curtain_down() || self.menu_visible {
+            return false;
+        }
+        // SAFETY: union members read by event type.
+        unsafe {
+            let kind = SDL_EventType(event.r#type);
+            if !launch_curtain::pad_input(kind) {
+                return false;
+            }
+            if kind == SDL_EVENT_GAMEPAD_BUTTON_DOWN
+                && pads.curtain_button_clean(event.gbutton.which)
+                && self.curtain_press(
+                    launch_curtain::pad_press(event.gbutton.button, pads.swap_face_buttons),
+                    pads,
+                )
+            {
+                return true;
+            }
+            match pads.handle_curtain(event) {
+                Some(Action::Quit) => self.exit = Some(Exit::User),
+                Some(Action::Menu) => self.toggle_menu(window, pads),
+                _ => {}
+            }
+            true
+        }
+    }
+
     fn picture_size(&self, area: (i32, i32)) -> (i32, i32) {
         if self.facts.role == AppRole::InputOnly {
             return area;

@@ -20,7 +20,7 @@ pub use crate::gamepad_types::*;
 mod arbitration;
 mod audio;
 mod controls;
-mod pad;
+pub(crate) mod pad;
 mod protocol;
 mod steam_deck_imu;
 
@@ -103,6 +103,12 @@ pub struct Gamepads {
     bt_audio_failed: Vec<SDL_JoystickID>,
     /// Direct `SDL_hid_*` driver for physical Steam Controller (2026) (`28de:1302`/`1304`).
     sc26: crate::steam_controller_2026::Sc26Manager,
+    /// When `true` (`settings.controllers == false`), SC26 HID is never opened so Lizard Mode
+    /// stays untouched.
+    sc26_disabled: bool,
+    /// Synthetic SDL gamepad events emitted from physical SC26 button/stick/trigger transitions
+    /// (and unplugs) for Launcher, Control Center, and Launch Curtain routing.
+    sc26_events: Vec<SDL_Event>,
     /// Windows only: `SDL_INIT_GAMEPAD` temporarily shut down while a USB forwarding open/import
     /// runs so SDL HIDAPI/DirectInput handles cannot block `usbipd-win` (`#213`), alongside
     /// bystander pads to restore silently once opening finishes.
@@ -159,6 +165,11 @@ impl Gamepads {
     }
 
     pub fn configure(&mut self, settings: &crate::config::Settings) {
+        self.sc26_disabled = !settings.controllers;
+        if self.sc26_disabled {
+            self.sc26.close_all();
+            self.sc26_events.clear();
+        }
         self.swap_face_buttons = settings.swap_face_buttons;
         self.motion = settings.controller_motion;
         self.back_opens_menu = settings.back_opens_menu;
@@ -184,7 +195,41 @@ impl Gamepads {
                     pad.guide = Guide::Up;
                 }
             }
+            for sc in self.sc26.controllers_mut() {
+                if matches!(sc.chord.guide, Guide::Held(_) | Guide::Opened) {
+                    sc.chord.guide = Guide::Up;
+                }
+            }
         }
+    }
+
+    /// True while at least one physical SC26 HID controller is currently open.
+    pub fn has_sc26(&self) -> bool {
+        !self.sc26.is_empty()
+    }
+
+    /// Drains queued synthetic SDL events produced by physical SC26 transitions since the last call.
+    pub fn take_sc26_events(&mut self) -> Vec<SDL_Event> {
+        std::mem::take(&mut self.sc26_events)
+    }
+
+    /// Queries held button/axis state for a synthetic SC26 joystick ID (for `nav_repeat`);
+    /// returns `None` when `pad_id` is not an open SC26 so the caller falls through to SDL.
+    pub fn sc26_nav_held(
+        &self,
+        pad_id: u32,
+        button: Option<u8>,
+        axis: Option<(u8, bool)>,
+    ) -> Option<bool> {
+        let id = SDL_JoystickID(pad_id);
+        if let Some(btn) = button {
+            return self.sc26.nav_button_held(id, btn);
+        }
+        if let Some((ax, positive)) = axis {
+            let value = i32::from(self.sc26.nav_axis_value(id, ax)?);
+            return Some(if positive { value > 12000 } else { value < -12000 });
+        }
+        None
     }
 
     /// Opens a newly attached gamepad. One that SDL cannot open, or one past the [`MAX_PADS`]
@@ -198,15 +243,18 @@ impl Gamepads {
             unsafe { (SDL_GetGamepadVendorForID(id), SDL_GetGamepadProductForID(id)) };
         if nightjar_policy::sc26_hid::is_sc26(pre_vid, pre_pid) {
             // Claimed directly by the SC26 HID driver so SDL does not open a duplicate handle.
-            let used: Vec<u8> = self.pads.iter().map(|p| p.index).collect();
-            let _ = self.sc26.scan(
-                &self.arbitration,
-                &used,
-                self.one_player,
-                self.controller_limit(),
-                true,
-            );
-            self.assign_slots();
+            // Keep Lizard Mode untouched when controllers are disabled.
+            if !self.sc26_disabled {
+                let used: Vec<u8> = self.pads.iter().map(|p| p.index).collect();
+                let _ = self.sc26.scan(
+                    &self.arbitration,
+                    &used,
+                    self.one_player,
+                    self.controller_limit(),
+                    true,
+                );
+                self.assign_slots();
+            }
             return Ok(());
         }
         let mut used: Vec<u8> = self.pads.iter().map(|p| p.index).collect();
@@ -345,11 +393,23 @@ impl Gamepads {
                 pad.guide = Guide::Opened;
             }
         }
+        for sc in self.sc26.controllers_mut() {
+            sc.chord.raw_buttons = 0;
+            sc.chord.back_waiting = false;
+            if matches!(sc.chord.guide, Guide::Held(_)) {
+                sc.chord.guide = Guide::Opened;
+            }
+        }
     }
 
     /// True when pad `id` has no other buttons or Guide held under the Launch Curtain, so a plain
     /// `A` or `B` press acts on the curtain rather than completing a quit or menu chord.
     pub fn curtain_button_clean(&self, id: SDL_JoystickID) -> bool {
+        if let Some(sc) = self.sc26.find_by_synthetic_id(id) {
+            return sc.chord.raw_buttons == 0
+                && !sc.chord.back_waiting
+                && matches!(sc.chord.guide, Guide::Up);
+        }
         self.pads
             .iter()
             .find(|p| p.id == id)
@@ -472,6 +532,9 @@ impl Gamepads {
     /// The type of this gamepad if it is a real pad, with a stick: SDL also calls some other devices
     /// gamepads.
     pub fn real_pad_type(&self, id: SDL_JoystickID) -> Option<SDL_GamepadType> {
+        if self.sc26.has_synthetic_id(id) {
+            return Some(SDL_GAMEPAD_TYPE_XBOX360);
+        }
         let pad = self.pads.iter().find(|p| p.id == id)?;
         // SAFETY: the handle lives as long as its Pad.
         unsafe {

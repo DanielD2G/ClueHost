@@ -23,9 +23,91 @@ use nightjar_policy::sc26_hid::{
 use rubylight_protocol::steam_controller::{LI_CTYPE_STEAM, SteamHaptic, SteamSettings};
 use sdl3_sys::everything::*;
 
-use crate::gamepad_types::MAX_PADS;
+use crate::gamepad::pad::Guide;
+use crate::gamepad_types::{BUTTON_MAP, MAX_PADS, invert};
 use crate::pads_view::{PadBrand, PadEntry};
 use crate::usb_arbitration::{self, PadIdentity, Registry};
+
+/// Synthetic `SDL_JoystickID` base assigned to directly claimed physical SC26 devices for local
+/// UI navigation (`App::navigate`, Control Center, Launch Curtain) and repeat tracking.
+pub const SC26_JOYSTICK_ID_BASE: u32 = 0x5C26_0000;
+
+/// Returns the synthetic `SDL_JoystickID` for a physical SC26 in controller slot `index`.
+pub const fn sc26_joystick_id(index: u8) -> SDL_JoystickID {
+    SDL_JoystickID(SC26_JOYSTICK_ID_BASE | (index as u32))
+}
+
+/// Converts Moonlight button flags into SDL `1 << SDL_GamepadButton` bitmask (`0..BUTTON_MAP.len()`).
+pub(crate) fn moonlight_buttons_to_sdl_mask(buttons: u32) -> u32 {
+    let mut sdl = 0u32;
+    for (idx, &flag) in BUTTON_MAP.iter().enumerate() {
+        if buttons & flag != 0 {
+            sdl |= 1u32 << idx;
+        }
+    }
+    sdl
+}
+
+/// Converts a single SDL button mask (`1 << SDL_GamepadButton`) back to its Moonlight button bit.
+pub(crate) fn sdl_button_bit_to_moonlight(sdl_bit: u32) -> u32 {
+    if sdl_bit == 0 {
+        return 0;
+    }
+    let idx = sdl_bit.trailing_zeros() as usize;
+    BUTTON_MAP.get(idx).copied().unwrap_or(0)
+}
+
+fn trigger_u8_to_sdl_i16(v: u8) -> i16 {
+    ((i32::from(v) * 32767) / 255) as i16
+}
+
+fn synth_button_event(which: SDL_JoystickID, button: u8, down: bool) -> SDL_Event {
+    let mut ev: SDL_Event = unsafe { std::mem::zeroed() };
+    ev.gbutton = SDL_GamepadButtonEvent {
+        r#type: if down {
+            SDL_EVENT_GAMEPAD_BUTTON_DOWN
+        } else {
+            SDL_EVENT_GAMEPAD_BUTTON_UP
+        },
+        which,
+        button,
+        down,
+        ..Default::default()
+    };
+    ev
+}
+
+fn synth_axis_event(which: SDL_JoystickID, axis: SDL_GamepadAxis, value: i16) -> SDL_Event {
+    let mut ev: SDL_Event = unsafe { std::mem::zeroed() };
+    ev.gaxis = SDL_GamepadAxisEvent {
+        r#type: SDL_EVENT_GAMEPAD_AXIS_MOTION,
+        which,
+        axis: axis.0 as u8,
+        value,
+        ..Default::default()
+    };
+    ev
+}
+
+pub(crate) fn synth_removed_event(which: SDL_JoystickID) -> SDL_Event {
+    let mut ev: SDL_Event = unsafe { std::mem::zeroed() };
+    ev.gdevice = SDL_GamepadDeviceEvent {
+        r#type: SDL_EVENT_GAMEPAD_REMOVED,
+        which,
+        ..Default::default()
+    };
+    ev
+}
+
+/// Per-SC26 local chord state mirroring SDL `Pad`'s Guide-hold, Back-menu, and quit-combo fields.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Sc26ChordState {
+    pub(crate) raw_buttons: u32,
+    pub(crate) prev_live_buttons: u32,
+    pub(crate) back_waiting: bool,
+    pub(crate) guide: Guide,
+    pub(crate) guide_bit: u32,
+}
 
 /// How often the manager rescans for hotplugged physical SC26 HID endpoints.
 const RESCAN_INTERVAL: Duration = Duration::from_secs(1);
@@ -252,29 +334,33 @@ fn init_and_probe(dev: &mut dyn HidDevice, pid: u16) -> AttributesBuilder {
     builder
 }
 
-struct Sc26Controller {
+pub(crate) struct Sc26Controller {
     info: HidDeviceInfo,
     device: Box<dyn HidDevice>,
-    index: u8,
-    sent_as: u8,
-    refused: bool,
-    announced: bool,
+    pub(crate) index: u8,
+    pub(crate) sent_as: u8,
+    pub(crate) refused: bool,
+    pub(crate) announced: bool,
     needs_probe: bool,
     seen_generation: u64,
     attributes: AttributesBuilder,
     trackpads: TrackpadTracker,
-    last_input: InputReport,
+    pub(crate) last_input: InputReport,
     last_battery: Option<sc26_hid::BatteryReport>,
     accel_rate_hz: u16,
     gyro_rate_hz: u16,
     last_accel_at: Option<Instant>,
     last_gyro_at: Option<Instant>,
     imu_enabled: bool,
+    prev_local_buttons: u32,
+    prev_local_axes: [i16; 4],
+    pub(crate) chord: Sc26ChordState,
 }
 
 /// Decoded SC26 host event captured off-lock during non-blocking HID draining.
 pub enum Sc26QueuedEvent {
     Input {
+        index: u8,
         slot: u8,
         decoded: InputReport,
         touches: [Option<sc26_hid::TrackpadEvent>; 2],
@@ -294,11 +380,21 @@ pub struct Sc26Drained {
     pub removed_slots: Vec<u8>,
     pub cancelled_touches: Vec<(u8, sc26_hid::TrackpadEvent)>,
     pub events: Vec<Sc26QueuedEvent>,
+    pub local_events: Vec<SDL_Event>,
 }
 
 impl Sc26Drained {
     pub fn is_empty(&self) -> bool {
-        self.removed_slots.is_empty() && self.cancelled_touches.is_empty() && self.events.is_empty()
+        self.removed_slots.is_empty()
+            && self.cancelled_touches.is_empty()
+            && self.events.is_empty()
+    }
+
+    /// True when flushing to `InputQueue` has work given whether live stream input is active.
+    pub fn has_host_work(&self, send_live: bool) -> bool {
+        !self.removed_slots.is_empty()
+            || !self.cancelled_touches.is_empty()
+            || (send_live && !self.events.is_empty())
     }
 }
 
@@ -393,8 +489,15 @@ impl Sc26Controller {
 
     /// Drains non-blocking HID reports outside `InputQueue` locks. Returns `false` if the HID
     /// read failed (device unplugged/lost).
-    fn drain_hid(&mut self, motion: bool, now: Instant, out: &mut Vec<Sc26QueuedEvent>) -> bool {
+    fn drain_hid(
+        &mut self,
+        motion: bool,
+        now: Instant,
+        out: &mut Vec<Sc26QueuedEvent>,
+        local_events: &mut Vec<SDL_Event>,
+    ) -> bool {
         let mut buf = [0u8; FEATURE_REPORT_SIZE];
+        let which = sc26_joystick_id(self.index);
         for _ in 0..MAX_REPORTS_PER_TICK {
             let len = match self.device.read_timeout(&mut buf, 0) {
                 Ok(0) => break,
@@ -405,6 +508,35 @@ impl Sc26Controller {
             if len >= INPUT_REPORT_SIZE && report[0] == INPUT_REPORT_ID {
                 if let Some(decoded) = sc26_hid::decode_input_report(report) {
                     self.last_input = decoded;
+                    let sdl_buttons = moonlight_buttons_to_sdl_mask(decoded.buttons);
+                    let changed = sdl_buttons ^ self.prev_local_buttons;
+                    if changed != 0 {
+                        for bit in 0..BUTTON_MAP.len() {
+                            if changed & (1u32 << bit) != 0 {
+                                let down = sdl_buttons & (1u32 << bit) != 0;
+                                local_events.push(synth_button_event(which, bit as u8, down));
+                            }
+                        }
+                        self.prev_local_buttons = sdl_buttons;
+                    }
+                    let axes = [
+                        decoded.left_stick.0,
+                        invert(decoded.left_stick.1),
+                        trigger_u8_to_sdl_i16(decoded.left_trigger),
+                        trigger_u8_to_sdl_i16(decoded.right_trigger),
+                    ];
+                    const LOCAL_AXES: [SDL_GamepadAxis; 4] = [
+                        SDL_GAMEPAD_AXIS_LEFTX,
+                        SDL_GAMEPAD_AXIS_LEFTY,
+                        SDL_GAMEPAD_AXIS_LEFT_TRIGGER,
+                        SDL_GAMEPAD_AXIS_RIGHT_TRIGGER,
+                    ];
+                    for (idx, axis) in LOCAL_AXES.into_iter().enumerate() {
+                        if axes[idx] != self.prev_local_axes[idx] {
+                            local_events.push(synth_axis_event(which, axis, axes[idx]));
+                            self.prev_local_axes[idx] = axes[idx];
+                        }
+                    }
                     if !self.refused && self.announced {
                         let touches = self.trackpads.update(decoded.left_pad, decoded.right_pad);
                         let send_accel =
@@ -412,6 +544,7 @@ impl Sc26Controller {
                         let send_gyro =
                             motion && motion_due(&mut self.last_gyro_at, self.gyro_rate_hz, now);
                         out.push(Sc26QueuedEvent::Input {
+                            index: self.index,
                             slot: self.sent_as,
                             decoded,
                             touches,
@@ -438,7 +571,7 @@ impl Sc26Controller {
         true
     }
 
-    fn take_cancelled_contacts(&mut self) -> Vec<(u8, sc26_hid::TrackpadEvent)> {
+    pub(crate) fn take_cancelled_contacts(&mut self) -> Vec<(u8, sc26_hid::TrackpadEvent)> {
         self.trackpads
             .cancel_all()
             .into_iter()
@@ -528,13 +661,27 @@ impl Sc26Manager {
         limit: u8,
         force: bool,
     ) -> Vec<u8> {
+        self.scan_ex(arbitration, sdl_used_indices, one_player, limit, force)
+            .0
+    }
+
+    /// Like [`Self::scan`], also returning removed controller indices (for local synthetic unplug
+    /// events) and cancelled trackpad contacts from vanished devices.
+    pub(crate) fn scan_ex(
+        &mut self,
+        arbitration: &Registry,
+        sdl_used_indices: &[u8],
+        one_player: bool,
+        limit: u8,
+        force: bool,
+    ) -> (Vec<u8>, Vec<u8>, Vec<(u8, sc26_hid::TrackpadEvent)>) {
         let now = Instant::now();
         if !force
             && self
                 .last_scan
                 .is_some_and(|at| now.duration_since(at) < RESCAN_INTERVAL)
         {
-            return Vec::new();
+            return (Vec::new(), Vec::new(), Vec::new());
         }
         self.last_scan = Some(now);
 
@@ -544,11 +691,15 @@ impl Sc26Manager {
             .retain(|(path, _)| present_paths.contains(&path.as_str()));
 
         let mut removed_slots = Vec::new();
+        let mut removed_indices = Vec::new();
+        let mut cancelled_touches = Vec::new();
         let mut i = 0;
         while i < self.controllers.len() {
             if !present_paths.contains(&self.controllers[i].info.path.as_str()) {
-                let gone = self.controllers.remove(i);
+                let mut gone = self.controllers.remove(i);
+                removed_indices.push(gone.index);
                 if !gone.refused && gone.announced {
+                    cancelled_touches.extend(gone.take_cancelled_contacts());
                     removed_slots.push(gone.sent_as);
                 }
             } else {
@@ -622,12 +773,17 @@ impl Sc26Manager {
                 last_accel_at: None,
                 last_gyro_at: None,
                 imu_enabled: false,
+                prev_local_buttons: 0,
+                prev_local_axes: [0; 4],
+                chord: Sc26ChordState::default(),
             };
             let mut discarded = Vec::new();
-            let _ = controller.drain_hid(false, now, &mut discarded);
+            let mut discarded_local = Vec::new();
+            let _ = controller.drain_hid(false, now, &mut discarded, &mut discarded_local);
+            controller.chord.prev_live_buttons = controller.prev_local_buttons;
             self.controllers.push(controller);
         }
-        removed_slots
+        (removed_slots, removed_indices, cancelled_touches)
     }
 
     /// Reassigns slots alongside SDL pads when `OnePlayer` or the host controller limit changes.
@@ -745,9 +901,17 @@ impl Sc26Manager {
         let mut drained = Sc26Drained::default();
         let mut i = 0;
         while i < self.controllers.len() {
-            let alive = self.controllers[i].drain_hid(motion, now, &mut drained.events);
+            let alive = self.controllers[i].drain_hid(
+                motion,
+                now,
+                &mut drained.events,
+                &mut drained.local_events,
+            );
             if !alive {
                 let mut gone = self.controllers.remove(i);
+                drained
+                    .local_events
+                    .push(synth_removed_event(sc26_joystick_id(gone.index)));
                 if !gone.refused && gone.announced {
                     drained
                         .cancelled_touches
@@ -768,6 +932,18 @@ impl Sc26Manager {
         motion: bool,
         queue: &mut InputQueue,
     ) -> Vec<u8> {
+        Self::flush_drained_mode(drained, active_mask, motion, true, queue)
+    }
+
+    /// Enqueues cancelled touches unconditionally and gates live input/battery events on
+    /// `send_live`, always returning unplugged slots so disconnect cleanup never strands pads.
+    pub fn flush_drained_mode(
+        drained: Sc26Drained,
+        active_mask: u16,
+        motion: bool,
+        send_live: bool,
+        queue: &mut InputQueue,
+    ) -> Vec<u8> {
         for (slot, ev) in drained.cancelled_touches {
             let _ = queue.send_controller_touch(
                 slot,
@@ -779,11 +955,15 @@ impl Sc26Manager {
                 0.0,
             );
         }
+        if !send_live {
+            return drained.removed_slots;
+        }
         let caps = sc26_hid::arrival_capabilities(motion);
         let has_identity = queue.controller_identity();
         for ev in drained.events {
             match ev {
                 Sc26QueuedEvent::Input {
+                    index: _,
                     slot,
                     decoded,
                     touches,
@@ -912,6 +1092,10 @@ impl Sc26Manager {
     /// Releases held buttons and cancels trackpad contacts on stream pause or focus loss.
     pub fn release(&mut self, active_mask: u16, queue: &mut InputQueue) {
         for c in &mut self.controllers {
+            c.chord.raw_buttons = 0;
+            c.chord.back_waiting = false;
+            c.chord.guide = Guide::Up;
+            c.chord.prev_live_buttons = c.prev_local_buttons;
             if !c.refused && c.announced {
                 c.cancel_contacts(queue);
                 let _ = queue.send_controller(
@@ -925,6 +1109,89 @@ impl Sc26Manager {
                 );
             }
         }
+    }
+
+    pub(crate) fn has_synthetic_id(&self, id: SDL_JoystickID) -> bool {
+        self.controllers
+            .iter()
+            .any(|c| sc26_joystick_id(c.index) == id)
+    }
+
+    pub(crate) fn find_by_synthetic_id(&self, id: SDL_JoystickID) -> Option<&Sc26Controller> {
+        self.controllers
+            .iter()
+            .find(|c| sc26_joystick_id(c.index) == id)
+    }
+
+    pub(crate) fn find_by_synthetic_id_mut(
+        &mut self,
+        id: SDL_JoystickID,
+    ) -> Option<&mut Sc26Controller> {
+        self.controllers
+            .iter_mut()
+            .find(|c| sc26_joystick_id(c.index) == id)
+    }
+
+    pub(crate) fn find_by_index_mut(&mut self, index: u8) -> Option<&mut Sc26Controller> {
+        self.controllers.iter_mut().find(|c| c.index == index)
+    }
+
+    pub(crate) fn controllers(&self) -> &[Sc26Controller] {
+        &self.controllers
+    }
+
+    pub(crate) fn controllers_mut(&mut self) -> &mut [Sc26Controller] {
+        &mut self.controllers
+    }
+
+    pub(crate) fn nav_button_held(&self, id: SDL_JoystickID, button: u8) -> Option<bool> {
+        let c = self.find_by_synthetic_id(id)?;
+        Some(usize::from(button) < BUTTON_MAP.len() && (c.prev_local_buttons & (1u32 << button)) != 0)
+    }
+
+    pub(crate) fn nav_axis_value(&self, id: SDL_JoystickID, axis: u8) -> Option<i16> {
+        let c = self.find_by_synthetic_id(id)?;
+        match SDL_GamepadAxis(i32::from(axis)) {
+            SDL_GAMEPAD_AXIS_LEFTX => Some(c.prev_local_axes[0]),
+            SDL_GAMEPAD_AXIS_LEFTY => Some(c.prev_local_axes[1]),
+            SDL_GAMEPAD_AXIS_LEFT_TRIGGER => Some(c.prev_local_axes[2]),
+            SDL_GAMEPAD_AXIS_RIGHT_TRIGGER => Some(c.prev_local_axes[3]),
+            _ => Some(0),
+        }
+    }
+
+    /// Sends a controller's current state with an explicit Moonlight button mask (e.g. releasing
+    /// a short Guide tap after `GUIDE_TAP`).
+    pub(crate) fn send_buttons_override(
+        &mut self,
+        index: u8,
+        active_mask: u16,
+        motion: bool,
+        buttons_override: u32,
+        queue: &mut InputQueue,
+    ) {
+        let Some(c) = self.find_by_index_mut(index) else {
+            return;
+        };
+        if c.refused || !c.announced {
+            return;
+        }
+        let caps = sc26_hid::arrival_capabilities(motion);
+        let buttons = sc26_hid::filter_button_flags(
+            LI_CTYPE_STEAM,
+            caps,
+            buttons_override,
+            queue.controller_identity(),
+        );
+        let _ = queue.send_controller(
+            u16::from(c.sent_as),
+            active_mask,
+            buttons,
+            c.last_input.left_trigger,
+            c.last_input.right_trigger,
+            c.last_input.left_stick,
+            c.last_input.right_stick,
+        );
     }
 
     /// Resets per-stream announcement and IMU state at stream end so reconnects re-probe and

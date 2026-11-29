@@ -212,6 +212,61 @@ fn changing_one_recommended_row_never_wipes_manual_bitrate_or_mode() {
 }
 
 #[test]
+fn recommended_rows_and_preview_strip_show_per_row_state_with_manual_bitrate() {
+    use crate::ui::settings::{simple_row_custom, SimpleRow};
+    let mut f = settings_with(Settings { bitrate_kbps: 150_000, ..Settings::default() });
+    f.l.tearing_supported = true;
+    f.l.hdr_display = true;
+    f.l.settings_view.hdr_probed = true;
+    f.l.settings_view.section = "Recommended";
+    f.settle();
+
+    let caps = simple_caps(&f.l.display, true, true);
+    // Manual bitrate makes Picture quality Custom, while Smoothness and HDR stay non-Custom.
+    assert!(!simple_row_custom(&f.l.settings, &f.l.display, &caps, true, SimpleRow::Smoothness));
+    assert!(simple_row_custom(&f.l.settings, &f.l.display, &caps, true, SimpleRow::Picture));
+    assert!(!simple_row_custom(&f.l.settings, &f.l.display, &caps, true, SimpleRow::Hdr));
+    assert!(row_words(&f, "Picture quality").contains(&"Custom"), "{:?}", row_words(&f, "Picture quality"));
+    assert!(row_words(&f, "Stream smoothness").contains(&"Auto (recommended)"), "{:?}", row_words(&f, "Stream smoothness"));
+    assert!(row_words(&f, "HDR").contains(&"Off"), "{:?}", row_words(&f, "HDR"));
+    assert!(
+        f.placed.iter().any(|(t, ..)| t == "Auto (recommended)"),
+        "preview strip should not snap Smoothness to Custom"
+    );
+
+    // Picking Stream smoothness -> Smoothest updates both the dropdown and the top Pacing chip.
+    click_value(&mut f, "Stream smoothness", "Auto (recommended)");
+    click_last(&mut f, "Smoothest");
+    f.settle();
+    assert_eq!(f.l.settings.bitrate_kbps, 150_000);
+    assert!(!simple_row_custom(&f.l.settings, &f.l.display, &caps, true, SimpleRow::Smoothness));
+    assert!(simple_row_custom(&f.l.settings, &f.l.display, &caps, true, SimpleRow::Picture));
+    assert!(row_words(&f, "Stream smoothness").contains(&"Smoothest"), "{:?}", row_words(&f, "Stream smoothness"));
+    assert!(row_words(&f, "Picture quality").contains(&"Custom"), "{:?}", row_words(&f, "Picture quality"));
+    let smoothest_count = f.placed.iter().filter(|(t, ..)| t == "Smoothest").count();
+    assert!(smoothest_count >= 2, "expected Smoothest in both preview strip and dropdown, got {smoothest_count}");
+
+    // Picking HDR -> Auto (recommended) and back to Off updates both the dropdown and top HDR chip.
+    click_value(&mut f, "HDR", "Off");
+    click_last(&mut f, "Auto (recommended)");
+    f.settle();
+    assert!(f.l.settings.hdr);
+    assert_eq!(f.l.settings.bitrate_kbps, 150_000);
+    assert!(row_words(&f, "HDR").contains(&"Auto (recommended)"), "{:?}", row_words(&f, "HDR"));
+    let hdr_auto_count = f.placed.iter().filter(|(t, ..)| t == "Auto (recommended)").count();
+    assert!(hdr_auto_count >= 2, "expected Auto (recommended) in both HDR preview chip and dropdown, got {hdr_auto_count}");
+
+    click_value(&mut f, "HDR", "Auto (recommended)");
+    click_last(&mut f, "Off");
+    f.settle();
+    assert!(!f.l.settings.hdr);
+    assert_eq!(f.l.settings.bitrate_kbps, 150_000);
+    assert!(row_words(&f, "HDR").contains(&"Off"), "{:?}", row_words(&f, "HDR"));
+    let hdr_off_count = f.placed.iter().filter(|(t, ..)| t == "Off").count();
+    assert!(hdr_off_count >= 2, "expected Off in both HDR preview chip and dropdown, got {hdr_off_count}");
+}
+
+#[test]
 fn a_non_vrr_first_launch_reads_auto_not_custom() {
     let display = Display { width: 1920, height: 1080, refresh_hz: 60.0, refresh_reported: true };
     let caps = simple_caps(&display, false, false);

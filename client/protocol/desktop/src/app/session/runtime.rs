@@ -231,6 +231,40 @@ impl App {
             }
         false
     }
+
+    /// Routes synthetic SC26 gamepad transitions into Control Center navigation or Launch Curtain
+    /// dismissal/chords while cleaning up stick/repeat state on SC26 unplug.
+    pub(super) fn dispatch_sc26_stream_events(&mut self, events: &[SDL_Event], route_local: bool) {
+        for event in events {
+            // SAFETY: reading event type and matching union fields.
+            let kind = SDL_EventType(unsafe { event.r#type });
+            if kind == SDL_EVENT_GAMEPAD_REMOVED {
+                let pad_id = unsafe { event.gdevice.which.0 };
+                self.stick_nav.remove_pad(pad_id);
+                self.nav_repeat.remove_pad(pad_id);
+                continue;
+            }
+            if !route_local {
+                continue;
+            }
+            let Some((streaming, _)) = self.streaming.as_ref() else {
+                return;
+            };
+            if streaming.menu_visible {
+                let _ = self.dispatch_stream_menu(event, kind, None, false);
+            } else if streaming.curtain_down() && self.stream_controllers_allowed() {
+                if let Some(source) = input_source::of(event, |id| self.pads.real_pad_type(id))
+                    && source != self.overlay.input
+                {
+                    self.overlay.input = source;
+                }
+                let window = self.window;
+                if let Some((streaming, _)) = self.streaming.as_mut() {
+                    streaming.handle_sc26_curtain(event, window, &mut self.pads);
+                }
+            }
+        }
+    }
 }
 
 /// Persists overlay, bitrate-keep and automatic-USB toggles changed inside the stream menu.

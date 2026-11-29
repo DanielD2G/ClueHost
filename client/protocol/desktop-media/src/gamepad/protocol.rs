@@ -4,16 +4,20 @@
 //! `app/streaming/input/gamepad.cpp` (GPL-3.0, Cameron Gutman and contributors).
 
 use nightjar_core::input::InputQueue;
-use nightjar_core::input::packets::{capability, motion_type};
+use nightjar_core::input::packets::{button, capability, motion_type};
 use nightjar_core::session::InputHandle;
 use nightjar_policy::controllers::Controllers;
 use rubylight_protocol::ps_speaker_pcm::PS_SPEAKER_CAPABILITY;
 use sdl3_sys::everything::*;
 
 use crate::gamepad_types::*;
-use crate::steam_controller_2026::Sc26Manager;
+use crate::steam_controller_2026::{
+    Sc26Manager, Sc26QueuedEvent, moonlight_buttons_to_sdl_mask, sc26_joystick_id,
+    sdl_button_bit_to_moonlight, synth_removed_event,
+};
 
-use super::{Gamepads, Pad};
+use super::pad::Guide;
+use super::{Action, Gamepads, Pad, quit_mask};
 
 impl Gamepads {
     /// Rubylight's prepared controller list for a launch with `settings`: empty with "Controllers"
@@ -100,29 +104,41 @@ impl Gamepads {
     }
 
     /// Scans for hotplugged physical SC26 devices and drains HID input/battery reports outside the
-    /// `InputQueue` mutex. Locks `input` (waking the control thread) ONLY when SC26 actually has
-    /// removals, new announcements, or decoded reports to send — zero overhead when no SC26 is attached.
-    pub fn poll_sc26_handle(&mut self, input: Option<&InputHandle>) {
-        self.poll_sc26_with(|f| {
+    /// `InputQueue` mutex. Always flushes disconnects (`scan_removed`, `poll_removed`) and
+    /// `cancelled_touches` when `input` is present, while gating new announcements and live
+    /// `Input`/`Battery` reports on `send_live`. Locks `input` ONLY when there is actual host work.
+    pub fn poll_sc26_handle(
+        &mut self,
+        input: Option<&InputHandle>,
+        send_live: bool,
+    ) -> Option<Action> {
+        self.poll_sc26_with(send_live, |f| {
             if let Some(handle) = input {
                 handle.input(f);
             }
-        });
+        })
     }
 
     /// Scans for hotplugged physical SC26 devices and drains HID input/battery reports into `queue`.
-    pub fn poll_sc26(&mut self, queue: Option<&mut InputQueue>) {
+    pub fn poll_sc26(&mut self, queue: Option<&mut InputQueue>, send_live: bool) -> Option<Action> {
         let mut queue = queue;
-        self.poll_sc26_with(|f| {
+        self.poll_sc26_with(send_live, |f| {
             if let Some(q) = queue.as_deref_mut() {
                 f(q);
             }
-        });
+        })
     }
 
-    pub(crate) fn poll_sc26_with(&mut self, mut with_queue: impl FnMut(&mut dyn FnMut(&mut InputQueue))) {
+    pub(crate) fn poll_sc26_with(
+        &mut self,
+        send_live: bool,
+        mut with_queue: impl FnMut(&mut dyn FnMut(&mut InputQueue)),
+    ) -> Option<Action> {
+        if self.sc26_disabled && self.sc26.is_empty() {
+            return None;
+        }
         let used: Vec<u8> = self.pads.iter().map(|p| p.index).collect();
-        let scan_removed = self.sc26.scan(
+        let (scan_removed, scan_removed_indices, scan_cancelled) = self.sc26.scan_ex(
             &self.arbitration,
             &used,
             self.one_player,
@@ -131,10 +147,25 @@ impl Gamepads {
         );
         self.sc26.probe_needed();
         self.assign_slots();
-        let drained = self.sc26.drain_reports(self.motion);
-        let needs_announce = self.sc26.has_unannounced();
-        if scan_removed.is_empty() && drained.is_empty() && !needs_announce {
-            return;
+        let mut drained = self.sc26.drain_reports(self.motion);
+        if !scan_cancelled.is_empty() {
+            drained.cancelled_touches.extend(scan_cancelled);
+        }
+        for idx in scan_removed_indices {
+            self.push_sc26_event(synth_removed_event(sc26_joystick_id(idx)));
+        }
+        for ev in std::mem::take(&mut drained.local_events) {
+            self.push_sc26_event(ev);
+        }
+
+        let mut action = None;
+        if send_live {
+            action = self.apply_sc26_live_chords(&mut drained);
+        }
+
+        let needs_announce = send_live && self.sc26.has_unannounced();
+        if scan_removed.is_empty() && !drained.has_host_work(send_live) && !needs_announce {
+            return action;
         }
         let mask = self.active_mask();
         let motion = self.motion;
@@ -147,12 +178,183 @@ impl Gamepads {
                 self.sc26.announce_new(mask, motion, q);
             }
             if let Some(pending) = drained.take() {
-                let poll_removed = Sc26Manager::flush_drained(pending, mask, motion, q);
+                let poll_removed =
+                    Sc26Manager::flush_drained_mode(pending, mask, motion, send_live, q);
                 for slot in poll_removed {
                     self.send_removed(slot, q);
                 }
             }
         });
+        action
+    }
+
+    fn push_sc26_event(&mut self, event: SDL_Event) {
+        const MAX_QUEUED: usize = 128;
+        if self.sc26_events.len() >= MAX_QUEUED {
+            self.sc26_events.drain(..self.sc26_events.len() + 1 - MAX_QUEUED);
+        }
+        self.sc26_events.push(event);
+    }
+
+    fn apply_sc26_live_chords(
+        &mut self,
+        drained: &mut crate::steam_controller_2026::Sc26Drained,
+    ) -> Option<Action> {
+        let back_opens_menu = self.back_opens_menu;
+        let back_as_guide = self.back_as_guide && !back_opens_menu;
+        let guide_hold = self.guide_hold;
+        let quit = quit_mask(self.quit_combo);
+        let menu = crate::shortcuts::stream_controls_mask();
+        let now = std::time::Instant::now();
+        let mut action = None;
+
+        for ev in &mut drained.events {
+            let Sc26QueuedEvent::Input {
+                index,
+                decoded,
+                touches,
+                send_accel,
+                send_gyro,
+                ..
+            } = ev
+            else {
+                continue;
+            };
+            let Some(c) = self.sc26.find_by_index_mut(*index) else {
+                continue;
+            };
+            let sdl_buttons = moonlight_buttons_to_sdl_mask(decoded.buttons);
+            let changed = sdl_buttons ^ c.chord.prev_live_buttons;
+            c.chord.prev_live_buttons = sdl_buttons;
+
+            let mut tapped_bit = 0u32;
+            let mut neutralize = false;
+            // Process non-Back buttons before Back so simultaneous HID presses (e.g. Start+Back+LB+RB
+            // arriving in one 1 ms report while back_opens_menu is enabled) complete the quit/menu chord.
+            let back_idx = SDL_GAMEPAD_BUTTON_BACK.0 as usize;
+            let bit_order = (0..BUTTON_MAP.len())
+                .filter(|&b| b != back_idx)
+                .chain(std::iter::once(back_idx));
+            for bit in bit_order {
+                let flag = 1u32 << bit;
+                if changed & flag == 0 {
+                    continue;
+                }
+                let down = (sdl_buttons & flag) != 0;
+                let is_guide = bit as i32 == SDL_GAMEPAD_BUTTON_GUIDE.0
+                    || (back_as_guide && bit as i32 == SDL_GAMEPAD_BUTTON_BACK.0);
+                if guide_hold.is_some() && is_guide {
+                    match (down, c.chord.guide) {
+                        (true, held) => {
+                            if matches!(held, Guide::Tapped(_)) {
+                                c.chord.raw_buttons &= !c.chord.guide_bit;
+                            }
+                            if c.chord.raw_buttons != 0 {
+                                c.chord.guide = Guide::Passed;
+                            } else {
+                                c.chord.guide = Guide::Held(now);
+                                c.chord.guide_bit = flag;
+                                continue;
+                            }
+                        }
+                        (false, Guide::Held(_)) => {
+                            c.chord.raw_buttons |= flag;
+                            c.chord.guide_bit = flag;
+                            c.chord.guide = Guide::Tapped(now);
+                            tapped_bit |= flag;
+                            continue;
+                        }
+                        (false, Guide::Opened | Guide::Tapped(_)) => {
+                            if c.chord.guide == Guide::Opened {
+                                c.chord.guide = Guide::Up;
+                            }
+                            continue;
+                        }
+                        (false, Guide::Up | Guide::Passed) => c.chord.guide = Guide::Up,
+                    }
+                } else if down && matches!(c.chord.guide, Guide::Held(_)) {
+                    c.chord.raw_buttons |= c.chord.guide_bit;
+                    c.chord.guide = Guide::Passed;
+                }
+
+                if back_opens_menu && bit as i32 == SDL_GAMEPAD_BUTTON_BACK.0 {
+                    if !down {
+                        if std::mem::take(&mut c.chord.back_waiting) {
+                            action = Some(Action::Menu);
+                        }
+                        continue;
+                    }
+                    let held = c.chord.raw_buttons | flag;
+                    if held != quit && held != menu {
+                        c.chord.back_waiting = c.chord.raw_buttons != 0 && (held & !quit) == 0;
+                        if !c.chord.back_waiting {
+                            action = Some(Action::Menu);
+                        }
+                        continue;
+                    }
+                    c.chord.back_waiting = true;
+                } else if down {
+                    c.chord.raw_buttons |= flag;
+                } else {
+                    c.chord.raw_buttons &= !flag;
+                }
+
+                let held = c.chord.raw_buttons
+                    | if c.chord.back_waiting {
+                        1u32 << SDL_GAMEPAD_BUTTON_BACK.0
+                    } else {
+                        0
+                    };
+                if down && (held == quit || held == menu) {
+                    action = Some(if held == quit {
+                        Action::Quit
+                    } else {
+                        Action::Menu
+                    });
+                    c.chord.raw_buttons = 0;
+                    c.chord.back_waiting = false;
+                    c.chord.guide = Guide::Up;
+                    neutralize = true;
+                    break;
+                }
+            }
+
+            if neutralize {
+                drained.cancelled_touches.extend(c.take_cancelled_contacts());
+                *decoded = Default::default();
+                *touches = [None, None];
+                *send_accel = false;
+                *send_gyro = false;
+            } else {
+                if back_opens_menu {
+                    decoded.buttons &= !button::BACK;
+                }
+                if back_as_guide && (decoded.buttons & button::BACK) != 0 {
+                    decoded.buttons = (decoded.buttons & !button::BACK) | button::SPECIAL;
+                }
+                if matches!(c.chord.guide, Guide::Held(_) | Guide::Opened) {
+                    let suppressed = if back_as_guide
+                        && c.chord.guide_bit == (1u32 << SDL_GAMEPAD_BUTTON_BACK.0)
+                    {
+                        button::SPECIAL | button::BACK
+                    } else {
+                        sdl_button_bit_to_moonlight(c.chord.guide_bit)
+                    };
+                    decoded.buttons &= !suppressed;
+                }
+                if tapped_bit != 0 || matches!(c.chord.guide, Guide::Tapped(_)) {
+                    let tapped = if back_as_guide
+                        && c.chord.guide_bit == (1u32 << SDL_GAMEPAD_BUTTON_BACK.0)
+                    {
+                        button::SPECIAL
+                    } else {
+                        sdl_button_bit_to_moonlight(c.chord.guide_bit)
+                    };
+                    decoded.buttons |= tapped;
+                }
+            }
+        }
+        action
     }
 
     /// Routes host `0x5504` (`SteamHaptic`) directly to matching SC26 hardware.

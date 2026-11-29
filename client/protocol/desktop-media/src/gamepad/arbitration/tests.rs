@@ -137,7 +137,7 @@ fn poll_sc26_never_locks_or_wakes_input_queue_when_empty_or_idle() {
     };
     let mut queue_locks = 0usize;
     for _ in 0..5 {
-        pads.poll_sc26_with(|_| {
+        let _ = pads.poll_sc26_with(true, |_| {
             queue_locks += 1;
         });
     }
@@ -145,6 +145,398 @@ fn poll_sc26_never_locks_or_wakes_input_queue_when_empty_or_idle() {
         queue_locks, 0,
         "default path with no SC26 attached must never lock InputQueue or wake the control thread"
     );
+}
+
+#[test]
+fn sc26_disabled_when_controllers_off_never_opens_hid_or_disables_lizard_mode() {
+    use std::sync::{Arc, Mutex};
+    use crate::steam_controller_2026::{HidBackend, HidDevice, HidDeviceInfo, Sc26Manager};
+
+    #[derive(Default)]
+    struct CountingState {
+        opens: usize,
+        features: Vec<Vec<u8>>,
+    }
+    struct CountingDev(Arc<Mutex<CountingState>>);
+    impl HidDevice for CountingDev {
+        fn read_timeout(&mut self, _buf: &mut [u8], _timeout_ms: i32) -> Result<usize, String> {
+            Ok(0)
+        }
+        fn write_output(&mut self, report: &[u8]) -> Result<usize, String> {
+            Ok(report.len())
+        }
+        fn send_feature_report(&mut self, report: &[u8]) -> Result<usize, String> {
+            self.0.lock().unwrap().features.push(report.to_vec());
+            Ok(report.len())
+        }
+        fn get_feature_report(&mut self, _buf: &mut [u8]) -> Result<usize, String> {
+            Ok(0)
+        }
+    }
+    struct CountingBackend(Arc<Mutex<CountingState>>);
+    impl HidBackend for CountingBackend {
+        fn enumerate_sc26(&self) -> Vec<HidDeviceInfo> {
+            vec![HidDeviceInfo {
+                path: "sc26-usb-0".into(),
+                vid: 0x28DE,
+                pid: 0x1302,
+                usage_page: 0xFF00,
+                interface_number: 2,
+                busid: None,
+            }]
+        }
+        fn open(&self, _path: &str) -> Result<Box<dyn HidDevice>, String> {
+            self.0.lock().unwrap().opens += 1;
+            Ok(Box::new(CountingDev(Arc::clone(&self.0))))
+        }
+    }
+
+    let state = Arc::new(Mutex::new(CountingState::default()));
+    let mut pads = Gamepads {
+        sc26: Sc26Manager::with_backend(Arc::new(CountingBackend(Arc::clone(&state)))),
+        ..Default::default()
+    };
+    pads.configure(&crate::config::Settings {
+        controllers: false,
+        ..Default::default()
+    });
+    for _ in 0..3 {
+        let _ = pads.poll_sc26(None, false);
+    }
+    assert_eq!(state.lock().unwrap().opens, 0, "SC26 HID must not be opened when controllers=false");
+    assert!(
+        state.lock().unwrap().features.is_empty(),
+        "Lizard Mode disable report must not be sent when controllers=false"
+    );
+    assert!(!pads.has_sc26());
+
+    // Turning controllers on opens SC26 on the next poll; turning it off closes it again.
+    pads.configure(&crate::config::Settings {
+        controllers: true,
+        ..Default::default()
+    });
+    let _ = pads.poll_sc26(None, false);
+    assert_eq!(state.lock().unwrap().opens, 1);
+    assert!(pads.has_sc26());
+
+    pads.configure(&crate::config::Settings {
+        controllers: false,
+        ..Default::default()
+    });
+    assert!(!pads.has_sc26());
+}
+
+#[test]
+fn sc26_unplug_while_send_live_false_flushes_removal_and_cancelled_touches() {
+    use std::collections::VecDeque;
+    use std::sync::{Arc, Mutex};
+    use crate::steam_controller_2026::{HidBackend, HidDevice, HidDeviceInfo, Sc26Manager};
+    use nightjar_core::input::packets::magic;
+    use nightjar_policy::sc26_hid::{INPUT_REPORT_ID, INPUT_REPORT_SIZE, sc26_btn};
+
+    #[derive(Default)]
+    struct MockSt {
+        present: bool,
+        fail_read: bool,
+        reports: VecDeque<Vec<u8>>,
+    }
+    struct MockDev(Arc<Mutex<MockSt>>);
+    impl HidDevice for MockDev {
+        fn read_timeout(&mut self, buf: &mut [u8], _timeout_ms: i32) -> Result<usize, String> {
+            let mut st = self.0.lock().unwrap();
+            if st.fail_read {
+                return Err("unplugged".into());
+            }
+            let Some(pkt) = st.reports.pop_front() else {
+                return Ok(0);
+            };
+            let n = pkt.len().min(buf.len());
+            buf[..n].copy_from_slice(&pkt[..n]);
+            Ok(n)
+        }
+        fn write_output(&mut self, report: &[u8]) -> Result<usize, String> {
+            Ok(report.len())
+        }
+        fn send_feature_report(&mut self, report: &[u8]) -> Result<usize, String> {
+            Ok(report.len())
+        }
+        fn get_feature_report(&mut self, _buf: &mut [u8]) -> Result<usize, String> {
+            Ok(0)
+        }
+    }
+    struct MockBackend(Arc<Mutex<MockSt>>);
+    impl HidBackend for MockBackend {
+        fn enumerate_sc26(&self) -> Vec<HidDeviceInfo> {
+            if self.0.lock().unwrap().present {
+                vec![HidDeviceInfo {
+                    path: "sc26-usb-0".into(),
+                    vid: 0x28DE,
+                    pid: 0x1302,
+                    usage_page: 0xFF00,
+                    interface_number: 2,
+                    busid: None,
+                }]
+            } else {
+                Vec::new()
+            }
+        }
+        fn open(&self, _path: &str) -> Result<Box<dyn HidDevice>, String> {
+            Ok(Box::new(MockDev(Arc::clone(&self.0))))
+        }
+    }
+
+    let make_report = |seq: u8, buttons: u32| {
+        let mut pkt = vec![0u8; INPUT_REPORT_SIZE];
+        pkt[0] = INPUT_REPORT_ID;
+        pkt[1] = seq;
+        pkt[2..6].copy_from_slice(&buttons.to_le_bytes());
+        pkt
+    };
+
+    let st = Arc::new(Mutex::new(MockSt { present: true, ..Default::default() }));
+    let mut pads = Gamepads {
+        sc26: Sc26Manager::with_backend(Arc::new(MockBackend(Arc::clone(&st)))),
+        ..Default::default()
+    };
+    let mut queue = InputQueue::new(&HostCapabilities {
+        app_version: [7, 1, 431, -1],
+        feature_flags: 0x03 | nightjar_core::control::negotiation::feature::CONTROLLER_TOUCH_EVENTS,
+        ..Default::default()
+    });
+    let drain_q = |q: &mut InputQueue| -> Vec<Vec<u8>> {
+        let mut out = Vec::new();
+        q.poll(std::time::Instant::now(), false, &mut out);
+        out.into_iter().map(|p| p.data).collect()
+    };
+    pads.prepare_sc26_announce();
+    pads.announce_all(&mut queue);
+    let _ = drain_q(&mut queue);
+
+    // Touch down while live -> active trackpad contact on host.
+    st.lock().unwrap().reports.push_back(make_report(1, sc26_btn::LEFT_PAD_TOUCH));
+    let _ = pads.poll_sc26(Some(&mut queue), true);
+    let live_packets = drain_q(&mut queue);
+    assert!(!live_packets.is_empty());
+
+    // While Control Center is open / Curtain is down (send_live = false):
+    // live button presses must NOT lock or write to InputQueue, yet emit local synthetic events.
+    st.lock().unwrap().reports.push_back(make_report(2, sc26_btn::LEFT_PAD_TOUCH | sc26_btn::A));
+    let mut locks = 0usize;
+    let _ = pads.poll_sc26_with(false, |f| {
+        locks += 1;
+        f(&mut queue);
+    });
+    assert_eq!(locks, 0, "live SC26 buttons with send_live=false must not lock InputQueue");
+    assert!(drain_q(&mut queue).is_empty());
+    let local = pads.take_sc26_events();
+    assert!(
+        local.iter().any(|e| unsafe {
+            SDL_EventType(e.r#type) == SDL_EVENT_GAMEPAD_BUTTON_DOWN
+                && e.gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH.0 as u8
+        }),
+        "expected synthetic local button-down event for A"
+    );
+
+    // Unplug while send_live = false -> cancelled touch AND send_removed MUST be flushed.
+    {
+        let mut guard = st.lock().unwrap();
+        guard.present = false;
+        guard.fail_read = true;
+    }
+    let _ = pads.poll_sc26(Some(&mut queue), false);
+    let unplug_packets = drain_q(&mut queue);
+    let has_touch_cancel = unplug_packets
+        .iter()
+        .any(|p| p.len() >= 8 && u32::from_le_bytes(p[4..8].try_into().unwrap()) == magic::CONTROLLER_TOUCH);
+    let has_controller_clear = unplug_packets
+        .iter()
+        .any(|p| {
+            p.len() >= 14
+                && u32::from_le_bytes(p[4..8].try_into().unwrap()) == magic::MULTI_CONTROLLER
+                && u16::from_le_bytes(p[12..14].try_into().unwrap()) == 0
+        });
+    assert!(has_touch_cancel, "unplug under send_live=false must cancel active SC26 trackpad contacts");
+    assert!(has_controller_clear, "unplug under send_live=false must send_removed with active_mask=0");
+    assert!(!pads.has_sc26());
+}
+
+#[test]
+fn sc26_local_nav_curtain_guide_hold_back_and_quit_chords() {
+    use std::collections::VecDeque;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+    use crate::steam_controller_2026::{
+        HidBackend, HidDevice, HidDeviceInfo, Sc26Manager, sc26_joystick_id,
+    };
+    use nightjar_core::input::packets::{button, magic};
+    use nightjar_policy::sc26_hid::{INPUT_REPORT_ID, INPUT_REPORT_SIZE, sc26_btn};
+
+    #[derive(Default)]
+    struct MockSt {
+        reports: VecDeque<Vec<u8>>,
+    }
+    struct MockDev(Arc<Mutex<MockSt>>);
+    impl HidDevice for MockDev {
+        fn read_timeout(&mut self, buf: &mut [u8], _timeout_ms: i32) -> Result<usize, String> {
+            let Some(pkt) = self.0.lock().unwrap().reports.pop_front() else {
+                return Ok(0);
+            };
+            let n = pkt.len().min(buf.len());
+            buf[..n].copy_from_slice(&pkt[..n]);
+            Ok(n)
+        }
+        fn write_output(&mut self, report: &[u8]) -> Result<usize, String> {
+            Ok(report.len())
+        }
+        fn send_feature_report(&mut self, report: &[u8]) -> Result<usize, String> {
+            Ok(report.len())
+        }
+        fn get_feature_report(&mut self, _buf: &mut [u8]) -> Result<usize, String> {
+            Ok(0)
+        }
+    }
+    struct MockBackend(Arc<Mutex<MockSt>>);
+    impl HidBackend for MockBackend {
+        fn enumerate_sc26(&self) -> Vec<HidDeviceInfo> {
+            vec![HidDeviceInfo {
+                path: "sc26-usb-0".into(),
+                vid: 0x28DE,
+                pid: 0x1302,
+                usage_page: 0xFF00,
+                interface_number: 2,
+                busid: None,
+            }]
+        }
+        fn open(&self, _path: &str) -> Result<Box<dyn HidDevice>, String> {
+            Ok(Box::new(MockDev(Arc::clone(&self.0))))
+        }
+    }
+
+    let make_report = |seq: u8, buttons: u32, lx: i16, ly: i16| {
+        let mut pkt = vec![0u8; INPUT_REPORT_SIZE];
+        pkt[0] = INPUT_REPORT_ID;
+        pkt[1] = seq;
+        pkt[2..6].copy_from_slice(&buttons.to_le_bytes());
+        pkt[10..12].copy_from_slice(&lx.to_le_bytes());
+        pkt[12..14].copy_from_slice(&ly.to_le_bytes());
+        pkt
+    };
+    let host_buttons = |packets: &[Vec<u8>]| -> Vec<u32> {
+        packets
+            .iter()
+            .filter(|p| p.len() >= 34 && u32::from_le_bytes(p[4..8].try_into().unwrap()) == magic::MULTI_CONTROLLER)
+            .map(|p| {
+                let lo = u32::from(u16::from_le_bytes(p[16..18].try_into().unwrap()));
+                let hi = u32::from(u16::from_le_bytes(p[30..32].try_into().unwrap())) << 16;
+                lo | hi
+            })
+            .collect()
+    };
+
+    let st = Arc::new(Mutex::new(MockSt::default()));
+    let mut pads = Gamepads {
+        sc26: Sc26Manager::with_backend(Arc::new(MockBackend(Arc::clone(&st)))),
+        ..Default::default()
+    };
+    pads.configure(&crate::config::Settings {
+        controllers: true,
+        guide_hold_ms: 1000,
+        back_opens_menu: true,
+        gamepad_quit_combo: crate::config::GamepadQuitCombo::StartSelectLbRb,
+        ..Default::default()
+    });
+    let mut queue = InputQueue::new(&HostCapabilities {
+        app_version: [7, 1, 431, -1],
+        feature_flags: 0x03,
+        ..Default::default()
+    });
+    let drain_q = |q: &mut InputQueue| -> Vec<Vec<u8>> {
+        let mut out = Vec::new();
+        q.poll(Instant::now(), false, &mut out);
+        out.into_iter().map(|p| p.data).collect()
+    };
+    pads.prepare_sc26_announce();
+    pads.announce_all(&mut queue);
+    let _ = drain_q(&mut queue);
+
+    // 1. Launcher / Control Center local navigation events (D-pad Down + Left stick Up -> SDL -Y).
+    let sc26_id = sc26_joystick_id(0);
+    assert!(pads.real_pad_type(sc26_id) == Some(SDL_GAMEPAD_TYPE_XBOX360));
+    st.lock().unwrap().reports.push_back(make_report(1, sc26_btn::DPAD_DOWN, 0, 30_000));
+    let _ = pads.poll_sc26(Some(&mut queue), false);
+    let nav_events = pads.take_sc26_events();
+    assert!(nav_events.iter().any(|e| unsafe {
+        SDL_EventType(e.r#type) == SDL_EVENT_GAMEPAD_BUTTON_DOWN
+            && e.gbutton.which == sc26_id
+            && e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_DOWN.0 as u8
+    }));
+    assert!(nav_events.iter().any(|e| unsafe {
+        SDL_EventType(e.r#type) == SDL_EVENT_GAMEPAD_AXIS_MOTION
+            && e.gaxis.which == sc26_id
+            && e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY.0 as u8
+            && e.gaxis.value == -30_000
+    }));
+    assert_eq!(
+        pads.sc26_nav_held(sc26_id.0, Some(SDL_GAMEPAD_BUTTON_DPAD_DOWN.0 as u8), None),
+        Some(true)
+    );
+    assert_eq!(
+        pads.sc26_nav_held(sc26_id.0, None, Some((SDL_GAMEPAD_AXIS_LEFTY.0 as u8, false))),
+        Some(true)
+    );
+
+    // 2. Launch Curtain chords via synthetic SC26 events (Hold Guide + Back).
+    let mut guide_down: SDL_Event = unsafe { std::mem::zeroed() };
+    guide_down.gbutton = SDL_GamepadButtonEvent {
+        r#type: SDL_EVENT_GAMEPAD_BUTTON_DOWN,
+        which: sc26_id,
+        button: SDL_GAMEPAD_BUTTON_GUIDE.0 as u8,
+        down: true,
+        ..Default::default()
+    };
+    assert!(pads.curtain_button_clean(sc26_id));
+    assert_eq!(pads.handle_curtain(&guide_down), None);
+    assert!(!pads.curtain_button_clean(sc26_id));
+    assert!(pads.guide_waiting());
+    assert!(pads.guide_tick_mode(Instant::now() + Duration::from_millis(1100), true, &mut queue));
+    let mut guide_up = guide_down;
+    guide_up.r#type = SDL_EVENT_GAMEPAD_BUTTON_UP.0;
+    guide_up.gbutton.down = false;
+    assert_eq!(pads.handle_curtain(&guide_up), None);
+    pads.clear_curtain_state();
+
+    // Reset live button baseline before live stream chord checks.
+    st.lock().unwrap().reports.push_back(make_report(2, 0, 0, 0));
+    let _ = pads.poll_sc26(Some(&mut queue), true);
+    let _ = pads.take_sc26_events();
+    let _ = drain_q(&mut queue);
+
+    // 3. Live stream Hold Guide suppresses host SPECIAL and opens menu after guide_hold_ms.
+    st.lock().unwrap().reports.push_back(make_report(3, sc26_btn::STEAM, 0, 0));
+    assert_eq!(pads.poll_sc26(Some(&mut queue), true), None);
+    let pkts = drain_q(&mut queue);
+    assert!(host_buttons(&pkts).iter().all(|&b| b & button::SPECIAL == 0));
+    assert!(pads.guide_waiting());
+    assert!(pads.guide_tick_mode(Instant::now() + Duration::from_millis(1100), false, &mut queue));
+    st.lock().unwrap().reports.push_back(make_report(4, 0, 0, 0));
+    let _ = pads.poll_sc26(Some(&mut queue), true);
+    let _ = drain_q(&mut queue);
+
+    // 4. Live stream Back button opens Control Center and strips BACK from host.
+    st.lock().unwrap().reports.push_back(make_report(5, sc26_btn::MENU, 0, 0));
+    assert_eq!(pads.poll_sc26(Some(&mut queue), true), Some(crate::gamepad::Action::Menu));
+    let pkts = drain_q(&mut queue);
+    assert!(host_buttons(&pkts).iter().all(|&b| b & button::BACK == 0));
+    st.lock().unwrap().reports.push_back(make_report(6, 0, 0, 0));
+    let _ = pads.poll_sc26(Some(&mut queue), true);
+    let _ = drain_q(&mut queue);
+
+    // 5. Live stream Quit chord (Start + Back + LB + RB) returns Action::Quit and neutralizes host state.
+    let quit_bits = sc26_btn::VIEW | sc26_btn::MENU | sc26_btn::L | sc26_btn::R;
+    st.lock().unwrap().reports.push_back(make_report(7, quit_bits, 10_000, 10_000));
+    assert_eq!(pads.poll_sc26(Some(&mut queue), true), Some(crate::gamepad::Action::Quit));
+    let pkts = drain_q(&mut queue);
+    assert_eq!(host_buttons(&pkts).last().copied(), Some(0));
 }
 
 #[cfg(windows)]
