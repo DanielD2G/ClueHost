@@ -11,6 +11,28 @@ layout(push_constant) uniform Color { int ten_bit; int hdr; int full_range; int 
 #include "ycbcr.glsl"
 #ifdef FRAME_WARP
 #include "frame_warp.glsl"
+
+// SMPTE ST 2084 EOTF, returning linear light where 1.0 is 10000 nits (matching vulkan/shaders/video_common.glsl)
+vec3 pqToLinear(vec3 e) {
+    const float m1 = 0.1593017578125;
+    const float m2 = 78.84375;
+    const float c1 = 0.8359375;
+    const float c2 = 18.8515625;
+    const float c3 = 18.6875;
+    vec3 ep = pow(max(e, 0.0), vec3(1.0 / m2));
+    return pow(max(ep - c1, 0.0) / (c2 - c3 * ep), vec3(1.0 / m1));
+}
+
+// SMPTE ST 2084 inverse EOTF (OETF), mapping linear light (1.0 = 10000 nits) to PQ signal
+vec3 linearToPq(vec3 y) {
+    const float m1 = 0.1593017578125;
+    const float m2 = 78.84375;
+    const float c1 = 0.8359375;
+    const float c2 = 18.8515625;
+    const float c3 = 18.6875;
+    vec3 ym = pow(clamp(y, 0.0, 1.0), vec3(m1));
+    return pow((c1 + c2 * ym) / (1.0 + c3 * ym), vec3(m2));
+}
 #endif
 
 void main() {
@@ -21,7 +43,14 @@ void main() {
 #endif
     vec3 rgb = pyroPlanesToRgb(uv, color.ten_bit, color.hdr, color.full_range);
 #ifdef FRAME_WARP
-    rgb *= warpFade;
+    if (warpFade < 1.0) {
+        if (color.hdr != 0) {
+            // PQ HDR: attenuate in linear light so border vignette never shifts hue
+            rgb = linearToPq(pqToLinear(clamp(rgb, 0.0, 1.0)) * warpFade);
+        } else {
+            rgb *= warpFade;
+        }
+    }
 #endif
     frag = vec4(clamp(rgb, 0.0, 1.0), 1.0);
 }

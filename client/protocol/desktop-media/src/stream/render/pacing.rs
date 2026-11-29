@@ -402,8 +402,12 @@ impl Streaming {
                 return true;
             }
         }
-        // One shift for all of a frame's slices and its own present (`Presenter::draw`).
-        if let Some(warp) = self.frame_warp.as_mut() { self.texture.warp = warp.draw(Some(self.racer.seq())); }
+        // One shift for all of a frame's slices and its own present (`Presenter::draw`),
+        // predicted forward by the same display scanout lead as whole frames.
+        if let Some(warp) = self.frame_warp.as_mut() {
+            warp.set_refresh_hz(self.plan.display.refresh_hz);
+            self.texture.warp = warp.draw(Some(self.racer.seq()));
+        }
         let had_redraw = std::mem::replace(&mut self.needs_redraw, false);
         let flipped = self.render_flip(renderer, draw_overlay, true, false, None);
         if flipped.refused && had_redraw { self.needs_redraw = true; }
@@ -502,6 +506,10 @@ impl Streaming {
             next_picture_us,
         };
         let frame_us = self.pacer.frame_us();
-        self.frame_warp.as_mut().is_some_and(|warp| warp.repeat_now(now, timing, frame_us))
+        let refresh_hz = self.plan.display.refresh_hz;
+        self.frame_warp.as_mut().is_some_and(|warp| {
+            warp.set_refresh_hz(refresh_hz);
+            warp.repeat_now(now, timing, frame_us)
+        })
     }
 }

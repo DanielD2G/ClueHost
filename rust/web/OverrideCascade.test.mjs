@@ -7,13 +7,16 @@ import { createTestServer } from './test-server.mjs';
 // the game page and the device page write their own layer. Also the game page's cover-lit header.
 globalThis.location = new URL('http://localhost/');
 globalThis.window = new EventTarget();
-let server, render, lib, Cards, Header, studio, allowed;
+let server, render, lib, Cards, Header, DeviceEditor, DeviceOverrides, AppDraft, studio, allowed;
 before(async () => {
   server = await createTestServer();
   ({ render } = await server.ssrLoadModule('svelte/server'));
   lib = await server.ssrLoadModule('/src/components/library/override-cascade.ts');
   ({ default: Cards } = await server.ssrLoadModule('/src/components/library/OverrideCascadeCards.svelte'));
   ({ default: Header } = await server.ssrLoadModule('/src/components/library/GameStudioHeader.svelte'));
+  ({ default: DeviceEditor } = await server.ssrLoadModule('/src/components/devices/DeviceEditor.svelte'));
+  ({ default: DeviceOverrides } = await server.ssrLoadModule('/src/components/library/DeviceOverrides.svelte'));
+  ({ AppDraft } = await server.ssrLoadModule('/src/components/library/draft.svelte.ts'));
   studio = await server.ssrLoadModule('/src/components/library/game-studio.ts');
   ({ OVERRIDE_ALLOWED: allowed } = await server.ssrLoadModule('/src/lib/schema/overrides.gen.ts'));
 });
@@ -39,7 +42,7 @@ test('every card is a setting the catalog lets a layer override, and the #140 ke
   assert.equal(new Set(lib.CASCADE_KEYS).size, lib.CASCADE_KEYS.length);
   assert.deepEqual(lib.CASCADE_GROUPS.map(group => group.title), ['Display', 'Stream and codec', 'Sound', 'Input']);
   for (const key of ['dd_resolution_option', 'dd_refresh_rate_option', 'dd_hdr_option', 'virtual_display_refresh', 'dd_activate_virtual_display',
-    'max_bitrate', 'fec_percentage', 'hevc_mode', 'av1_mode', 'packed_444', 'frame_limiter_enable', 'frame_limiter_provider', 'frame_limiter_fps_limit',
+    'max_bitrate', 'fec_percentage', 'hevc_mode', 'av1_mode', 'packed_444', 'phase_lock', 'frame_limiter_enable', 'frame_limiter_provider', 'frame_limiter_fps_limit',
     'virtual_sink', 'audio_capture_mode', 'stream_mic', 'audio_surround_714', 'mouse_mode', 'controller']) {
     assert.ok(lib.CASCADE_KEYS.includes(key), key);
   }
@@ -155,6 +158,34 @@ test('each page writes only its own layer, through its own save', () => {
   assert.match(device, /bind:invalid=\{cascadeInvalid\}/);
   assert.match(device, /couchInvalid \|\| cascadeInvalid/);
   assert.match(game, /draft\.setCascadeInvalid\(device, bad\)/);
+  // DeviceEditor owns play_audio_on_pc in its Sound section and skips it in the cascade cards.
+  assert.match(device, /DEVICE_CASCADE_SKIP = \['play_audio_on_pc'\]/);
+  assert.match(device, /skip=\{DEVICE_CASCADE_SKIP\}/);
+});
+
+test('DeviceEditor does not duplicate play_audio_on_pc and DeviceOverrides surfaces app play-audio-on-pc', () => {
+  const deviceHtml = render(DeviceEditor, {
+    props: {
+      client: { uuid: 'u', name: 'TV', perm: 0x071f1f00, enabled: true, connected: false, config_overrides: { play_audio_on_pc: true } },
+      sleepUnavailable: null,
+    },
+  }).body;
+  // Rendered once in Sound, never duplicated as a cascade card in Stream settings.
+  assert.equal((deviceHtml.match(/Play audio on this PC too/g) ?? []).length, 1);
+  assert.doesNotMatch(deviceHtml, /id="[^"]*-cascade-play_audio_on_pc"/);
+
+  // App-level play-audio-on-pc appears under "This game" in Per-device overrides cascade preview.
+  const draft = new AppDraft({
+    name: 'Game',
+    cmd: 'game.exe',
+    'working-dir': '',
+    'prep-cmd': [],
+    uuid: 'a',
+    'play-audio-on-pc': true,
+    'device-overrides': { tv: {} },
+  });
+  const overridesHtml = render(DeviceOverrides, { props: { draft } }).body;
+  assert.match(overridesHtml, /Play audio on this PC too[\s\S]*?App override[\s\S]*?This game[\s\S]*?On/);
 });
 
 test('the game page opens with a cover-lit header: launcher, name, state, stream profile and quick actions', () => {

@@ -7,7 +7,9 @@
 //! combined play.
 
 use super::calibrate::MAX_LAG_US;
-use super::rls::{COLD_CHUNKS, LAMBDA_MAX, LAMBDA_MIN, LOCK_FIT, RlsFit, UNLOCK_FIT};
+use super::rls::{
+    COLD_CHUNKS, LAMBDA_MAX, LAMBDA_MIN, LOCK_FIT, REFIT_MARGIN, REFIT_SHARE, RlsFit, UNLOCK_FIT,
+};
 
 /// Candidate lag step (microseconds) for the joint grid: 0..=200 ms in 8 ms steps (26 lags).
 const LAG_STEP_US: u64 = 8_000;
@@ -305,6 +307,14 @@ impl JointStickGyro {
             self.best = None;
             return;
         };
+        if (self.stick_locked || self.gyro_locked)
+            && let Some(current) = self.best
+            && let Some(kept) = self.share(current.place)
+            && kept.share + REFIT_MARGIN.min(REFIT_SHARE * (1.0 - kept.share)) >= top.share
+        {
+            self.best = Some(kept);
+            return;
+        }
         let chosen = (0..=top.place.lag)
             .map(|lag| Place {
                 curve: top.place.curve,
@@ -412,10 +422,18 @@ mod tests {
             ];
             joint.update(m, |curve, lag| {
                 let shift = (lag as f64 - true_lag as f64) / 50_000.0;
-                let curve_scale = if curve == (0.15, 1.0) { 1.0 } else { 0.85 };
+                let warp_curve = |v: f64| {
+                    if curve == (0.15, 1.0) {
+                        v
+                    } else {
+                        // A mismatched curve changes the response nonlinearly rather than by
+                        // a constant scalar factor (which RLS absorbs into `g_s`).
+                        v.signum() * v.abs().powf(1.5)
+                    }
+                };
                 let us = [
-                    (0.03 * ((phase - shift) * 0.7).sin() + 0.02) * curve_scale,
-                    (0.02 * ((phase - shift) * 0.5).cos()) * curve_scale,
+                    warp_curve(0.03 * ((phase - shift) * 0.7).sin() + 0.02),
+                    warp_curve(0.02 * ((phase - shift) * 0.5).cos()),
                 ];
                 let ug = [
                     0.08 * ((phase - shift) * 1.1).cos(),
@@ -445,5 +463,51 @@ mod tests {
         }
         assert!(joint.stick_locked_fit().is_none());
         assert!(joint.gyro_locked_fit().is_none());
+    }
+
+    #[test]
+    fn locked_joint_fit_keeps_place_within_refit_hysteresis() {
+        let axis_with_share = |share: f64| JointAxis {
+            g_s: 1.0,
+            g_g: 1.0,
+            s_ss: 1.0,
+            s_gg: 1.0,
+            s_sg: 0.0,
+            s_sm: 1.0,
+            s_gm: 1.0,
+            s_mm: 2.0 / share,
+            input_s: 1.0,
+            input_g: 1.0,
+            chunks_s: 12.0,
+            chunks_g: 12.0,
+            ..JointAxis::default()
+        };
+        let current = Place { curve: 0, lag: 4 };
+        let rival = Place { curve: 1, lag: 6 };
+
+        let mut joint = JointStickGyro::new();
+        joint.cells[current.curve][current.lag][0] = axis_with_share(0.90);
+        joint.select();
+        assert_eq!(joint.best.unwrap().place, current);
+
+        // Lock one channel; a rival +0.02 higher is within REFIT_MARGIN.min(REFIT_SHARE * 0.10) = 0.025.
+        joint.stick_locked = true;
+        joint.cells[rival.curve][rival.lag][0] = axis_with_share(0.92);
+        joint.select();
+        assert_eq!(joint.best.unwrap().place, current);
+
+        // A rival exceeding the hysteresis margin (+0.04 > 0.025) replaces the locked place.
+        joint.cells[rival.curve][rival.lag][0] = axis_with_share(0.94);
+        joint.select();
+        assert_eq!(joint.best.unwrap().place, rival);
+
+        // When unlocked, even the +0.02 rival wins immediately.
+        let mut unlocked = JointStickGyro::new();
+        unlocked.cells[current.curve][current.lag][0] = axis_with_share(0.90);
+        unlocked.select();
+        assert_eq!(unlocked.best.unwrap().place, current);
+        unlocked.cells[rival.curve][rival.lag][0] = axis_with_share(0.92);
+        unlocked.select();
+        assert_eq!(unlocked.best.unwrap().place, rival);
     }
 }

@@ -196,24 +196,38 @@ pub fn focus_cursor(image: &GpuImage, (width, height): (u32, u32)) -> Option<(i3
     ))
 }
 
-fn scale_cursor_hotspot(
+/// Maps a cursor hotspot from `source` capture coordinates into `target` encoded picture
+/// pixels, matching the aspect-preserving letterbox placement used by `color.hlsl`
+/// (`butterpollo_media_policy::display_policy::letterbox`). The hotspot offset is clamped
+/// inside `size` and the resulting source pixel is clamped inside `source`.
+pub fn scale_cursor_hotspot(
     position: [i32; 2],
     hotspot: [i32; 2],
     size: (u32, u32),
     source: (u32, u32),
     target: (u32, u32),
 ) -> (i32, i32) {
-    let scale = |pos: i32, hot: i32, extent: u32, src: u32, dst: u32| {
-        let offset = if extent > 0 {
+    if source.0 == 0 || source.1 == 0 || target.0 == 0 || target.1 == 0 {
+        return (0, 0);
+    }
+    let (ox, oy, pw, ph) = butterpollo_media_policy::display_policy::letterbox(source, target);
+    let scale = |pos: i32, hot: i32, extent: u32, src: u32, offset: u32, active: u32| -> i32 {
+        if active == 0 {
+            return offset as i32;
+        }
+        let hot_offset = if extent > 0 {
             hot.clamp(0, extent.saturating_sub(1) as i32)
         } else {
             0
         };
-        ((i64::from(pos) + i64::from(offset)) * i64::from(dst) / i64::from(src.max(1))) as i32
+        let src_coord = (i64::from(pos) + i64::from(hot_offset)).clamp(0, i64::from(src) - 1);
+        let scaled = ((src_coord * i64::from(active) + i64::from(src) / 2) / i64::from(src))
+            .min(i64::from(active - 1));
+        (i64::from(offset) + scaled) as i32
     };
     (
-        scale(position[0], hotspot[0], size.0, source.0, target.0),
-        scale(position[1], hotspot[1], size.1, source.1, target.1),
+        scale(position[0], hotspot[0], size.0, source.0, ox, pw),
+        scale(position[1], hotspot[1], size.1, source.1, oy, ph),
     )
 }
 
@@ -237,6 +251,55 @@ mod tests {
         assert_eq!(
             scale_cursor_hotspot([100, 200], [99, -5], (32, 32), (1920, 1080), (1920, 1080)),
             (131, 200)
+        );
+        // Zero-sized source or target returns (0, 0) safely.
+        assert_eq!(
+            scale_cursor_hotspot([100, 200], [4, 4], (32, 32), (0, 1080), (1920, 1080)),
+            (0, 0)
+        );
+        assert_eq!(
+            scale_cursor_hotspot([100, 200], [4, 4], (32, 32), (1920, 1080), (1920, 0)),
+            (0, 0)
+        );
+    }
+
+    #[test]
+    fn scale_cursor_hotspot_respects_letterboxing_and_pillarboxing() {
+        // 21:9 (2560x1080) -> 16:9 (1920x1080): letterbox places active rect at (0, 134, 1920, 810).
+        assert_eq!(
+            scale_cursor_hotspot([0, 0], [0, 0], (32, 32), (2560, 1080), (1920, 1080)),
+            (0, 134)
+        );
+        assert_eq!(
+            scale_cursor_hotspot([1280, 540], [0, 0], (32, 32), (2560, 1080), (1920, 1080)),
+            (960, 539)
+        );
+        assert_eq!(
+            scale_cursor_hotspot([2559, 1079], [0, 0], (32, 32), (2560, 1080), (1920, 1080)),
+            (1919, 943)
+        );
+        // Off-screen cursor coordinates clamp inside the active picture, never into black bars.
+        assert_eq!(
+            scale_cursor_hotspot([-20, -20], [0, 0], (32, 32), (2560, 1080), (1920, 1080)),
+            (0, 134)
+        );
+        assert_eq!(
+            scale_cursor_hotspot([2600, 1200], [31, 31], (32, 32), (2560, 1080), (1920, 1080)),
+            (1919, 943)
+        );
+
+        // 4:3 (1440x1080) -> 16:9 (1920x1080): pillarbox places active rect at (240, 0, 1440, 1080).
+        assert_eq!(
+            scale_cursor_hotspot([0, 0], [0, 0], (32, 32), (1440, 1080), (1920, 1080)),
+            (240, 0)
+        );
+        assert_eq!(
+            scale_cursor_hotspot([720, 540], [0, 0], (32, 32), (1440, 1080), (1920, 1080)),
+            (960, 540)
+        );
+        assert_eq!(
+            scale_cursor_hotspot([1439, 1079], [0, 0], (32, 32), (1440, 1080), (1920, 1080)),
+            (1679, 1079)
         );
     }
 }

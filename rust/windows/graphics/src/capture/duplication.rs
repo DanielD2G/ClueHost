@@ -325,7 +325,7 @@ impl Duplication {
                 image.cursor = self.cursor.snapshot();
                 image.separated_cursor = true;
                 image.published = Instant::now();
-                image.origin = origin;
+                image.origin = next_duplication_origin(image.origin, desktop_updated, origin);
                 image.desktop_updated = desktop_updated;
             }
             Ok(image)
@@ -383,6 +383,14 @@ impl Duplication {
 impl Drop for Duplication {
     fn drop(&mut self) {
         let _ = self.release_frame();
+    }
+}
+
+fn next_duplication_origin(cached_origin: u64, desktop_updated: bool, fresh_origin: u64) -> u64 {
+    if !desktop_updated && cached_origin != 0 {
+        cached_origin
+    } else {
+        fresh_origin
     }
 }
 
@@ -593,5 +601,12 @@ mod tests {
         assert!(!duplication_skips_frame(0, 0, true, false, true));
         assert!(!duplication_skips_frame(0, 0, true, true, false));
         assert!(!duplication_skips_frame(0, 0, true, true, true));
+    }
+
+    #[test]
+    fn duplication_preserves_cached_origin_on_cursor_only_updates() {
+        assert_eq!(next_duplication_origin(7, false, 8), 7);
+        assert_eq!(next_duplication_origin(0, false, 8), 8);
+        assert_eq!(next_duplication_origin(7, true, 8), 8);
     }
 }

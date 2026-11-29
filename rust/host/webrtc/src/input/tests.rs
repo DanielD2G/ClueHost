@@ -788,3 +788,217 @@ fn cursor_channel_streams_binary_shapes_positions_and_fans_out_to_guests() {
     r.core.finish(r.at(100));
     assert!(!r.core.session.client_cursor.active());
 }
+
+#[test]
+fn coalesced_cursor_shape_waits_for_next_due_instead_of_busy_spinning() {
+    use butterpollo_input_policy::client_cursor::{INTERVAL, Pointer};
+
+    let mut r = rig(u32::MAX);
+    let owner_bin = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+    let owner_log = owner_bin.clone();
+    r.core.control_binary = Some(Box::new(move |data| {
+        owner_log.lock().unwrap().push(data);
+        true
+    }));
+    r.core.cursor_request(true, true, true);
+
+    let pixels_a: Arc<[u8]> = Arc::from(vec![255u8; 4 * 4 * 4]);
+    let ptr_a = Pointer {
+        width: 4,
+        height: 4,
+        hotspot: [0, 0],
+        logic: false,
+        pixels: &pixels_a,
+    };
+    r.core.session.client_cursor.note(Some(ptr_a), "");
+    // First shape has never sent yet: wake immediately (emits IMAGE + initial CursorPosition).
+    assert_eq!(r.core.wait(r.at(0)), Some(Duration::ZERO));
+    assert!(r.core.poll(r.at(0)));
+    assert_eq!(owner_bin.lock().unwrap().len(), 2);
+
+    // A second shape within the 16 ms coalescing window stays queued, so wait() must sleep
+    // until next_due (capped at CURSOR_POLL) rather than returning ZERO and busy-spinning.
+    let pixels_b: Arc<[u8]> = Arc::from(vec![128u8; 4 * 4 * 4]);
+    let ptr_b = Pointer {
+        width: 4,
+        height: 4,
+        hotspot: [0, 0],
+        logic: false,
+        pixels: &pixels_b,
+    };
+    r.core.session.client_cursor.note(Some(ptr_b), "");
+    assert!(r.core.poll(r.at(2)));
+    assert_eq!(owner_bin.lock().unwrap().len(), 2, "still coalesced");
+    assert!(r.core.session.client_cursor.queued());
+    assert!(!r.core.session.client_cursor.pos_queued());
+    assert_eq!(r.core.wait(r.at(2)), Some(CURSOR_POLL));
+    assert_eq!(
+        r.core.wait(r.at(12)),
+        Some(INTERVAL - Duration::from_millis(12))
+    );
+    assert_eq!(r.core.wait(r.at(16)), Some(Duration::ZERO));
+
+    // A queued position still wakes immediately even while a shape is coalesced.
+    r.core.session.client_cursor.note_with_position(
+        Some(ptr_b),
+        "",
+        Some([640, 360]),
+        (1920, 1080),
+    );
+    assert_eq!(r.core.wait(r.at(2)), Some(Duration::ZERO));
+    assert!(r.core.poll(r.at(16)));
+    assert_eq!(owner_bin.lock().unwrap().len(), 4, "shape B + position");
+}
+
+#[test]
+fn cursor_lru_keeps_active_shapes_bounded_and_recovers_late_guests() {
+    use butterpollo_input_policy::client_cursor::{CursorShape, Pointer};
+    use std::sync::atomic::AtomicBool;
+
+    fn make_pixels(tag: u8) -> Arc<[u8]> {
+        let mut buf = vec![255u8; 4 * 4 * 4];
+        buf[0] = tag;
+        buf[1] = tag.wrapping_mul(3);
+        Arc::from(buf)
+    }
+    fn pointer_of(pixels: &Arc<[u8]>) -> Pointer<'_> {
+        Pointer {
+            width: 4,
+            height: 4,
+            hotspot: [0, 0],
+            logic: false,
+            pixels,
+        }
+    }
+
+    let mut r = rig(u32::MAX);
+    let owner_bin = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+    let owner_log = owner_bin.clone();
+    r.core.control_binary = Some(Box::new(move |data| {
+        owner_log.lock().unwrap().push(data);
+        true
+    }));
+    r.core.cursor_request(true, true, true);
+
+    let pixels_1 = make_pixels(1);
+    r.core
+        .session
+        .client_cursor
+        .note(Some(pointer_of(&pixels_1)), "");
+    assert!(r.core.poll(r.at(0)));
+    let id_1 = match CursorShape::decode(&owner_bin.lock().unwrap()[0][2..]).unwrap() {
+        CursorShape::Image { id, .. } => id,
+        other => panic!("expected Image, got {other:?}"),
+    };
+
+    // Unwatching a guest that never opened `control` is a clean no-op.
+    r.core.cursor_unwatch(999);
+
+    // If a watcher's initial send fails, `seen_ids` is not poisoned.
+    let g1_open = Arc::new(AtomicBool::new(false));
+    let g1_bin = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+    {
+        let open = g1_open.clone();
+        let log = g1_bin.clone();
+        r.core.cursor_watch_with(
+            10,
+            Box::new(move |data| {
+                if !open.load(Ordering::Acquire) {
+                    return false;
+                }
+                log.lock().unwrap().push(data);
+                true
+            }),
+        );
+    }
+    assert_eq!(r.core.cursor_watchers[&10].seen_ids.len(), 0);
+
+    // Once the channel accepts sends, returning to `id_1` delivers `IMAGE(id_1)` instead of `SHOW`.
+    g1_open.store(true, Ordering::Release);
+    let mut ms = 20u64;
+    let pixels_2 = make_pixels(2);
+    r.core
+        .session
+        .client_cursor
+        .note(Some(pointer_of(&pixels_2)), "");
+    assert!(r.core.poll(r.at(ms)));
+    ms += 20;
+    g1_bin.lock().unwrap().clear();
+    r.core
+        .session
+        .client_cursor
+        .note(Some(pointer_of(&pixels_1)), "");
+    assert!(r.core.poll(r.at(ms)));
+    assert!(matches!(
+        CursorShape::decode(&g1_bin.lock().unwrap()[0][2..]).unwrap(),
+        CursorShape::Image { id, .. } if id == id_1
+    ));
+
+    // Push past 64 unique shapes while periodically touching `id_1` via SHOW so it stays in the
+    // 32-entry LRU without being wiped by a bulk clear.
+    for tag in 3u8..=67 {
+        ms += 20;
+        let pixels = make_pixels(tag);
+        r.core
+            .session
+            .client_cursor
+            .note(Some(pointer_of(&pixels)), "");
+        assert!(r.core.poll(r.at(ms)));
+        if tag.is_multiple_of(15) {
+            ms += 20;
+            r.core
+                .session
+                .client_cursor
+                .note(Some(pointer_of(&pixels_1)), "");
+            assert!(r.core.poll(r.at(ms)));
+        }
+    }
+    assert_eq!(r.core.cursor_images.len(), CURSOR_CACHE_ENTRIES);
+    assert_eq!(
+        r.core.cursor_watchers[&10].seen_ids.len(),
+        CURSOR_CACHE_ENTRIES
+    );
+
+    // A late guest joining after >64 shapes still gets `IMAGE(id_1)` when the host switches back
+    // to `id_1`, and a guest joining right after that `SHOW` gets `IMAGE(id_1)` as initial replay.
+    let g2_bin = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+    let g2_log = g2_bin.clone();
+    r.core.cursor_watch_with(
+        11,
+        Box::new(move |data| {
+            g2_log.lock().unwrap().push(data);
+            true
+        }),
+    );
+    g2_bin.lock().unwrap().clear();
+    owner_bin.lock().unwrap().clear();
+
+    ms += 20;
+    r.core
+        .session
+        .client_cursor
+        .note(Some(pointer_of(&pixels_1)), "");
+    assert!(r.core.poll(r.at(ms)));
+    assert!(matches!(
+        CursorShape::decode(&owner_bin.lock().unwrap()[0][2..]).unwrap(),
+        CursorShape::Show { id } if id == id_1
+    ));
+    assert!(matches!(
+        CursorShape::decode(&g2_bin.lock().unwrap()[0][2..]).unwrap(),
+        CursorShape::Image { id, .. } if id == id_1
+    ));
+
+    let g3_bin = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+    let g3_log = g3_bin.clone();
+    r.core.cursor_watch_with(
+        12,
+        Box::new(move |data| {
+            g3_log.lock().unwrap().push(data);
+            true
+        }),
+    );
+    assert!(matches!(
+        CursorShape::decode(&g3_bin.lock().unwrap()[0][2..]).unwrap(),
+        CursorShape::Image { id, .. } if id == id_1
+    ));
+}

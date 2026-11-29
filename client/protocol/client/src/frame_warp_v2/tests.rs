@@ -585,3 +585,78 @@ fn rotational_homography_handles_diagonal_turns_and_in_plane_roll() {
         "positive roll rotates top edge right: {top:?}"
     );
 }
+
+#[test]
+fn tilted_gyro_yaw_produces_zero_in_plane_roll_in_predictor() {
+    // Tilted handheld yaw turns project onto both Y and Z gyro axes. Without host calibration for
+    // 6-DOF camera roll, Frame Warp must keep a pure 2-DOF yaw+pitch homography (`h01 == 0`) so
+    // the image never twists on the unused 3rd gyro axis.
+    let run = |xyz: [f32; 3]| {
+        let mut p = Predictor::new(Some(0));
+        p.set_request(request(true));
+        p.on_model(Model {
+            mouse_locked: false,
+            focal: 500.0,
+            ..mouse_model()
+        });
+        for at in (0..=SETTLED).step_by(4 * MS as usize) {
+            p.note_motion(0, GYRO, xyz, at);
+        }
+        let packets = (SETTLED / (4 * MS)) as u32 + 1;
+        p.on_tags(
+            &Tags {
+                model_generation: 1,
+                tags: vec![Tag {
+                    frame: 2,
+                    ..Tag::default()
+                }],
+            },
+            SETTLED,
+        );
+        p.on_meta(
+            FrameWarpV2Meta {
+                flags: meta_flags::GYRO_LOCKED,
+                gyro_seq: packets - 20,
+                gyro_held_us: 0,
+                gyro_gain: [-400.0, -300.0],
+                ..meta(2, 1.0)
+            },
+            SETTLED,
+        );
+        p.warp(2, SETTLED);
+        p.warp(2, SETTLED + FADE.as_micros() as u64)
+    };
+
+    // Pure yaw + heavy unused Z-axis roll: zero off-diagonal cross terms (`v2[2..4] == [0, 0]`).
+    let tilted_yaw = run([0.0, 90.0, 120.0]);
+    assert!(tilted_yaw.active, "{tilted_yaw:?}");
+    assert!(tilted_yaw.pixels[0].abs() > 10.0, "{tilted_yaw:?}");
+    assert_eq!(
+        tilted_yaw.v2[2], 0.0,
+        "no h01 roll on pure yaw: {:?}",
+        tilted_yaw.v2
+    );
+    assert_eq!(
+        tilted_yaw.v2[3], 0.0,
+        "no h10 on pure yaw: {:?}",
+        tilted_yaw.v2
+    );
+
+    // Combined yaw+pitch with vs without Z-axis roll must be bit-identical 2-DOF homography
+    // (`h01 == 0`, exact 2-DOF yaw-pitch coupling in `h10`).
+    let diag_flat = run([30.0, 90.0, 0.0]);
+    let diag_tilted = run([30.0, 90.0, 150.0]);
+    assert_eq!(diag_tilted.pixels, diag_flat.pixels);
+    assert_eq!(diag_tilted.lens, diag_flat.lens);
+    assert_eq!(diag_tilted.v2, diag_flat.v2);
+    assert_eq!(
+        diag_tilted.v2[2], 0.0,
+        "2-DOF homography keeps h01 == 0: {:?}",
+        diag_tilted.v2
+    );
+    assert!(
+        diag_tilted.v2[3].abs() > 1e-4,
+        "2-DOF diagonal keeps h10 coupling: {:?}",
+        diag_tilted.v2
+    );
+}

@@ -47,10 +47,19 @@ vec3 linearToPq(vec3 y) {
     return pow((c1 + c2 * ym) / (1.0 + c3 * ym), vec3(m2));
 }
 
+// HLG signal to normalised linear scene light, and back
+vec3 hlgToLinear(vec3 e) {
+    return vec3(hlgInverseOetf(e.r), hlgInverseOetf(e.g), hlgInverseOetf(e.b));
+}
+
+vec3 linearToHlg(vec3 y) {
+    return vec3(hlgOetf(y.r), hlgOetf(y.g), hlgOetf(y.b));
+}
+
 // HLG signal to display light in nits on the BT.2100 reference display: the inverse OETF, then
 // the OOTF, which raises the scene luminance to the system gamma
 vec3 hlgToNits(vec3 e) {
-    vec3 scene = vec3(hlgInverseOetf(e.r), hlgInverseOetf(e.g), hlgInverseOetf(e.b));
+    vec3 scene = hlgToLinear(e);
     float ys = dot(scene, vec3(0.2627, 0.6780, 0.0593));
     return pc.params.w * pow(ys, HLG_SYSTEM_GAMMA - 1.0) * scene;
 }

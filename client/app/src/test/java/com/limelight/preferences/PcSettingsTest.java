@@ -107,7 +107,8 @@ public class PcSettingsTest {
             assertEquals(TestHosts.rubylight().familyLabel(app), toolbar.getSubtitle().toString());
             // Debug only on request or while the PC sets its value, as in Settings (SettingsHideTest).
             assertEquals(List.of(app.getString(R.string.settings_section_video), app.getString(R.string.pc_settings_display),
-                    app.getString(R.string.pc_settings_connection), app.getString(R.string.pc_settings_host)), groups(screen));
+                    app.getString(R.string.settings_section_audio), app.getString(R.string.pc_settings_connection),
+                    app.getString(R.string.pc_settings_host)), groups(screen));
         } finally {
             controller.pause().stop().destroy();
         }
@@ -117,8 +118,8 @@ public class PcSettingsTest {
     public void aHostWithoutDisplayControlsHasNoDisplayGroup() {
         ActivityController<HostStreamSettings> controller = open("sunshine-hub", TestHosts.fixture("sunshine-serverinfo.xml"));
         try {
-            assertEquals(List.of(app.getString(R.string.settings_section_video), app.getString(R.string.pc_settings_connection),
-                    app.getString(R.string.pc_settings_host)), groups(controller.get()));
+            assertEquals(List.of(app.getString(R.string.settings_section_video), app.getString(R.string.settings_section_audio),
+                    app.getString(R.string.pc_settings_connection), app.getString(R.string.pc_settings_host)), groups(controller.get()));
         } finally {
             controller.pause().stop().destroy();
         }

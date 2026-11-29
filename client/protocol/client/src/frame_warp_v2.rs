@@ -28,7 +28,7 @@ use crate::frame_warp::{EDGE_RAMP, REBASE_IDLE};
 use rubylight_protocol::frame_warp::HELD_NONE;
 pub use rubylight_protocol::frame_warp_v2::{
     BIAS_STILL_RATE, FRAME_WARP_V2_META_MESSAGE_TYPE, FrameWarpV2Meta, GyroAxes, GyroBias,
-    MAX_HUD_GUARD, RequestV2, YawSource, from_unit16, gyro_rate, gyro_roll_rate, meta_flags,
+    MAX_HUD_GUARD, RequestV2, YawSource, from_unit16, gyro_rate, meta_flags,
 };
 use rubylight_protocol::frame_warp_v2::{DEFAULT_EDGE_FADE, DEFAULT_HUD_GUARD, reading_tag};
 
@@ -36,8 +36,6 @@ use rubylight_protocol::frame_warp_v2::{DEFAULT_EDGE_FADE, DEFAULT_HUD_GUARD, re
 pub const CONFIDENCE_ATTACK_US: f32 = 40_000.0;
 /// How long the envelope's rise takes, microseconds.
 pub const CONFIDENCE_RELEASE_US: u64 = 180_000;
-/// Largest in-plane gyro roll angle applied by the 3x3 homography, radians (~6 degrees).
-pub const MAX_GYRO_ROLL_RAD: f32 = 0.10;
 /// How far the edge fill reflects the picture back from its edge, as a share of how far past
 /// the edge a point is ([`edge_v2`]): a quarter keeps a silhouette crossing the edge from
 /// appearing twice.
@@ -186,8 +184,6 @@ struct GyroSample {
     seq: u32,
     /// Yaw and pitch rate less the bias, radians per second, with the yaw from y and from z.
     rate: [[f32; 2]; 2],
-    /// In-plane roll rate less the bias, radians per second, for yaw from y and from z.
-    roll: [f32; 2],
     /// The reading's `reading_tag`.
     tag: u16,
 }
@@ -217,7 +213,6 @@ pub struct V2 {
     last_sent_us: Option<u64>,
     samples: VecDeque<GyroSample>,
     bias: [GyroBias; 2],
-    roll_bias: [GyroBias; 2],
 }
 
 /// `a` comes after `b` in wrapping order.
@@ -238,7 +233,6 @@ impl V2 {
             last_sent_us: None,
             samples: VecDeque::new(),
             bias: [GyroBias::default(); 2],
-            roll_bias: [GyroBias::default(); 2],
         }
     }
 
@@ -260,10 +254,6 @@ impl V2 {
             self.bias[0].observe(gyro_rate(xyz, axes(YawSource::Y), false)),
             self.bias[1].observe(gyro_rate(xyz, axes(YawSource::Z), true)),
         ];
-        let roll = [
-            self.roll_bias[0].observe([gyro_roll_rate(xyz, axes(YawSource::Y), false), 0.0])[0],
-            self.roll_bias[1].observe([gyro_roll_rate(xyz, axes(YawSource::Z), true), 0.0])[0],
-        ];
         self.last_sent_us = Some(now_us);
         self.gyro_seq = self.gyro_seq.wrapping_add(1);
         let at_us = self
@@ -274,7 +264,6 @@ impl V2 {
             at_us,
             seq: self.gyro_seq,
             rate,
-            roll,
             tag: reading_tag(xyz),
         });
         while self.samples.len() > GYRO_SAMPLES
@@ -402,68 +391,6 @@ impl V2 {
             }
         }
         [meta.gyro_gain[0] * angle[0], meta.gyro_gain[1] * angle[1]]
-    }
-
-    /// Integrated in-plane gyro roll angle (radians) over the unreflected window for `frame`,
-    /// clamped to `[-MAX_GYRO_ROLL_RAD, MAX_GYRO_ROLL_RAD]`, or 0 when gyro is not locked.
-    pub fn gyro_roll(&self, frame: u32, now_us: u64) -> f32 {
-        if !self.gyro_locked() {
-            return 0.0;
-        }
-        let Some(meta) = self.meta(frame).or(self.newest) else {
-            return 0.0;
-        };
-        let Some(newest) = self.samples.back() else {
-            return 0.0;
-        };
-        let host_seq = meta.gyro_seq.wrapping_add(self.seq_offset);
-        if host_seq != newest.seq && after(host_seq, newest.seq) {
-            return 0.0;
-        }
-        let earliest = now_us.saturating_sub(MAX_GYRO_WINDOW_US);
-        let start = if meta.gyro_held_us == HELD_NONE || meta.gyro_seq == 0 {
-            earliest
-        } else {
-            let back = newest.seq.wrapping_sub(host_seq) as usize;
-            match self
-                .samples
-                .len()
-                .checked_sub(back + 1)
-                .and_then(|i| self.samples.get(i))
-            {
-                Some(sample) if sample.seq == host_seq => {
-                    sample.at_us + u64::from(meta.gyro_held_us)
-                }
-                _ => earliest,
-            }
-        }
-        .clamp(earliest, now_us);
-        let axis = usize::from(meta.has(meta_flags::GYRO_YAW_Z));
-        let first = self
-            .samples
-            .iter()
-            .rposition(|s| s.at_us <= start)
-            .unwrap_or(0);
-        let mut roll = 0.0f32;
-        for (i, sample) in self.samples.iter().enumerate().skip(first) {
-            let end = self
-                .samples
-                .get(i + 1)
-                .map_or(now_us, |next| next.at_us)
-                .min(now_us);
-            let from = sample.at_us.max(start);
-            if end > from {
-                let held = (end - from) as f32 / 1_000_000.0;
-                roll += sample.roll[axis] * held;
-            }
-        }
-        // Only apply roll when both axes carry real sensitivity (avoid spinning a 1-axis game).
-        let roll_scale = if meta.gyro_gain[0].abs() > 1.0 && meta.gyro_gain[1].abs() > 1.0 {
-            meta.gyro_gain[0].signum()
-        } else {
-            0.0
-        };
-        (roll * roll_scale).clamp(-MAX_GYRO_ROLL_RAD, MAX_GYRO_ROLL_RAD)
     }
 
     /// Host-measured camera angular velocity in picture pixels per second for `frame`

@@ -397,11 +397,21 @@ fn a_client_holding_each_frame_for_several_refreshes_locks_at_the_stream_period(
 #[test]
 fn fps_limit_below_screen_refresh_is_not_overridden_by_phase_lock() {
     // Regression for Rubylight #176: Balanced with FPS limit requests (screen_hz - 1), e.g.
-    // 89 fps on 90 Hz (1.11% off) or 59 fps on 60 Hz (1.67% off). PhaseSync must leave those
-    // streams at their requested rate while still locking fractional broadcast rates (0.1% off).
+    // 89 fps on 90 Hz, 239 on 240 Hz, or 479 on 480 Hz. PhaseSync must leave those streams
+    // at their requested rate while still locking fractional broadcast rates (0.1% off,
+    // within the 0.2% / 2000 ppm tolerance).
     let now = Instant::now();
     let lead = PhaseLock::DEFAULT_MARGIN_NS as i32;
-    for (client_hz, stream_fps) in [(60u32, 59u64), (90, 89), (120, 119), (144, 143)] {
+    for (client_hz, stream_fps) in [
+        (60u32, 59u64),
+        (90, 89),
+        (120, 119),
+        (144, 143),
+        (200, 199),
+        (240, 239),
+        (360, 359),
+        (480, 479),
+    ] {
         let mut sync = PhaseSync::default();
         sync.on_payload(now, &report(1_000_000_000 / client_hz, lead));
         let nominal = Duration::from_nanos(1_000_000_000 / stream_fps);
@@ -415,6 +425,8 @@ fn fps_limit_below_screen_refresh_is_not_overridden_by_phase_lock() {
         (16_666_667u32, 16_683_350u64), // 59.94 fps on 60 Hz
         (8_333_333, 8_341_675),         // 119.88 fps on 120 Hz
         (8_341_675, 16_666_667),        // 60 fps on 119.88 Hz (2x)
+        (4_166_667, 4_170_837),         // 239.76 fps on 240 Hz
+        (2_083_333, 2_085_419),         // 479.52 fps on 480 Hz
     ] {
         let mut sync = PhaseSync::default();
         sync.on_payload(now, &report(client_ns, lead));
@@ -424,4 +436,41 @@ fn fps_limit_below_screen_refresh_is_not_overridden_by_phase_lock() {
             "{stream_ns} ns on {client_ns} ns must still lock"
         );
     }
+}
+
+#[test]
+fn disabling_phase_sync_ignores_reports_and_starts_clean_on_reenable() {
+    let mut now = Instant::now();
+    let mut sync = PhaseSync::default();
+    let nominal = Duration::from_nanos(8_333_333);
+    let lead = PhaseLock::DEFAULT_MARGIN_NS as i32;
+
+    assert!(sync.enabled());
+    assert!(sync.on_payload(now, &report(8_333_333, lead)).is_some());
+    assert!(sync.interval(now, nominal).is_some());
+
+    // Disable mid-stream: existing lock clears, and heavily drifted reports arriving
+    // while disabled must neither lock nor accumulate `trim_ns`.
+    sync.set_enabled(false);
+    assert!(!sync.enabled());
+    assert!(!sync.locked(now));
+    assert_eq!(sync.interval(now, nominal), None);
+    for _ in 0..40 {
+        now += Duration::from_millis(500);
+        assert!(sync.on_payload(now, &report(8_333_333, 0)).is_none());
+        assert_eq!(sync.interval(now, nominal), None);
+    }
+
+    // Re-enable mid-stream: stays unlocked until a fresh report arrives, and starts
+    // with zero carried-over trim (a centered report lands at nominal period).
+    sync.set_enabled(true);
+    assert!(sync.enabled());
+    assert!(!sync.locked(now));
+    assert_eq!(sync.interval(now, nominal), None);
+    now += Duration::from_millis(500);
+    assert!(sync.on_payload(now, &report(8_333_333, lead)).is_some());
+    let interval = sync
+        .interval(now, nominal)
+        .expect("locks cleanly on fresh report after re-enable");
+    assert_eq!(interval, nominal);
 }

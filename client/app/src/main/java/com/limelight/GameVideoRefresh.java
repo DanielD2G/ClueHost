@@ -456,7 +456,11 @@ final class GameVideoRefresh {
         } else if (action == com.limelight.binding.video.CompositorWatch.ACTION_KEEP_ON) {
             output.setAutoCompositorKeepalive(true);
         } else if (action == com.limelight.binding.video.CompositorWatch.ACTION_STOP) {
-            output.setAutoCompositorKeepalive(false);
+            if (overlayVisible || manualOn) {
+                output.clearAutoCompositorKeepalive();
+            } else {
+                output.setAutoCompositorKeepalive(false);
+            }
         }
     }
 

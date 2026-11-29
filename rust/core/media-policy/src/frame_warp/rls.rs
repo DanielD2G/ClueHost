@@ -68,8 +68,8 @@ const UNLOCK_MISSES: u32 = 5;
 /// A locked fit keeps its lag and curve unless another explains this much more of the motion,
 /// or this share of what it leaves unexplained when that is less (the calibrator's margins):
 /// on smooth input many lags fit almost alike, and a lag that wandered would jolt every tag.
-const REFIT_MARGIN: f64 = 0.03;
-const REFIT_SHARE: f64 = 0.25;
+pub(super) const REFIT_MARGIN: f64 = 0.03;
+pub(super) const REFIT_SHARE: f64 = 0.25;
 
 /// Stick curves tried: the calibrator's dead zones and exponents.
 pub const STICK_CURVES: [(f32, f32); 15] = [

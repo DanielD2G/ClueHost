@@ -28,6 +28,9 @@ pub const PLAYOUT_DELAY_URI: &str = "http://www.webrtc.org/experiments/rtp-hdrex
 pub const CONTROL_LABEL: &str = "control";
 pub const GAMEPAD_LABEL: &str = "gamepad";
 pub const INPUT_LABEL: &str = "input";
+/// SCTP send buffer across DataChannels: a burst of 96x96 RGBA cursor `IMAGE` frames (~36 KiB
+/// each) plus positions and rumble exceeds str0m's 128 KiB default before SACKs arrive.
+pub const SCTP_MAX_BUFFERED_AMOUNT: usize = 1024 * 1024;
 /// The protocol's stereo fmtp. str0m has no `maxaveragebitrate`, so the line is written as text.
 const STEREO_FMTP: &str =
     "minptime=20;maxaveragebitrate=128000;stereo=1;sprop-stereo=1;useinbandfec=0";
@@ -234,7 +237,9 @@ pub fn rtc_config(spec: &OfferSpec) -> Result<RtcConfig> {
         .set_extension_map(exts)
         .set_stats_interval(Some(crate::bwe::STATS_INTERVAL))
         // A 4K keyframe is a few thousand packets; the default keeps 1000.
-        .set_send_buffer_video(4096);
+        .set_send_buffer_video(4096)
+        // Absorb bursts of up to 96x96 RGBA cursor `IMAGE` frames on `control`.
+        .set_sctp_max_buffered_amount(SCTP_MAX_BUFFERED_AMOUNT);
     let (codec, format) = video_codec_and_format(&spec.video)?;
     let codecs = config.codec_config();
     codecs.add_config(

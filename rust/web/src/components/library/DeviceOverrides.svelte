@@ -4,7 +4,7 @@
   import Field from '../Field.svelte';
   import GameFiles from './GameFiles.svelte';
   import OverrideCascadeCards from './OverrideCascadeCards.svelte';
-  import { CASCADE_KEYS, type Layer } from './override-cascade';
+  import { CASCADE_KEYS, isSet, type Layer } from './override-cascade';
   import { api, type Client } from '../../lib/api';
   import { presets } from '../../lib/stream-presets';
   import { profileOf, profiles } from './radeon';
@@ -62,12 +62,20 @@
 
   const record = (value: unknown): Record<string, unknown> | undefined =>
     value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
+  /** The app's overrides, including top-level app keys that map into cascade settings (`effective_config`). */
+  function appLayerValues(): Record<string, unknown> | undefined {
+    const config = record(draft.app[CONFIG_KEY]);
+    const playAudio = draft.app['play-audio-on-pc'];
+    if (!isSet(playAudio) || isSet(config?.play_audio_on_pc)) return config;
+    return { ...config, play_audio_on_pc: playAudio };
+  }
   /** Who decides a setting for this game on `device`, the deciding layer first (override-cascade.ts). */
   function layersOf(device: string): Layer[] {
     const client = clients.find((known) => known.uuid === device);
+    const appValues = appLayerValues();
     return [
       { id: 'pair', name: 'This game, this device', values: record(record(record(draft.app['device-overrides'])?.[device])?.[CONFIG_KEY]) },
-      { id: 'app', name: 'This game', values: record(draft.app[CONFIG_KEY]) },
+      { id: 'app', name: 'This game', values: appValues },
       { id: 'device', name: client?.name ?? 'This device', values: record(client?.config_overrides) },
       { id: 'host', name: 'Host', values: host },
     ];

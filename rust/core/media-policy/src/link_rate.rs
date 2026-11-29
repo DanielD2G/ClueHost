@@ -230,9 +230,14 @@ pub struct LinkRate {
     rtt_floor: VecDeque<(Instant, Duration)>,
     /// Since when every RTT sample was over the floor by [`QUEUE_MARGIN`].
     queue_since: Option<Instant>,
-    /// The excess over the floor when `queue_since` began, so `State::Full`
-    /// can tell a growing bufferbloat queue apart from a flat route-change step.
-    queue_start_excess: Option<Duration>,
+    /// The excess over the floor when the current watch first reached
+    /// [`QUEUE_FULL_MARGIN`], so `State::Full` measures growth after crossing
+    /// into a deep queue rather than during an EWMA step response from [`QUEUE_MARGIN`].
+    queue_full_excess: Option<Duration>,
+    /// Recent `(at, excess)` samples spanning `QUEUE_HOLD / 2` during a queue
+    /// watch, so `State::Full` verifies the queue is still growing rather than
+    /// flattening onto a higher route-change RTT plateau.
+    queue_recent: VecDeque<(Instant, Duration)>,
     /// A probe raised the rate at this time.
     raised_at: Option<Instant>,
     /// A loss cut was made at this time: a queue that stands on after it
@@ -352,7 +357,8 @@ impl LinkRate {
             minimum_rtt: None,
             rtt_floor: VecDeque::with_capacity(FLOOR_BUCKETS),
             queue_since: None,
-            queue_start_excess: None,
+            queue_full_excess: None,
+            queue_recent: VecDeque::with_capacity(16),
             raised_at: None,
             loss_cut_at: None,
             queue_quiet_until: None,

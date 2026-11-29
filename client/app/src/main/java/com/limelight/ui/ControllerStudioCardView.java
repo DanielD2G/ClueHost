@@ -190,9 +190,34 @@ public final class ControllerStudioCardView extends View {
 
     private void updateAccessibilitySummary() {
         String faces = swapFaceButtons ? "B A Y X" : "A B X Y";
-        setContentDescription(getResources().getString(
+        String summary = getResources().getString(
                 R.string.controller_studio_a11y_summary,
-                faces, stickDeadzonePercent, triggerDeadzonePercent));
+                faces, stickDeadzonePercent, triggerDeadzonePercent);
+        if (stickOuterDeadzonePercent > 0) {
+            summary += ", " + getResources().getString(R.string.title_seekbar_stick_outer_deadzone)
+                    + " " + stickOuterDeadzonePercent + "%";
+        }
+        setContentDescription(summary);
+    }
+
+    /**
+     * Maps a normalized physical stick deflection in {@code [0, 1]} to a radius fraction inside
+     * the stick well so inner and outer deadzone rings share one consistent scale and never cross.
+     */
+    static float stickRingShare(float deflectionFraction) {
+        float clamped = Math.max(0f, Math.min(1f, deflectionFraction));
+        return 0.10f + 0.85f * clamped;
+    }
+
+    String deadzoneReadout() {
+        if (stickOuterDeadzonePercent > 0) {
+            return getResources().getString(
+                    R.string.controller_studio_deadzone_readout_outer,
+                    stickDeadzonePercent, stickOuterDeadzonePercent, triggerDeadzonePercent);
+        }
+        return getResources().getString(
+                R.string.controller_studio_deadzone_readout,
+                stickDeadzonePercent, triggerDeadzonePercent);
     }
 
     @Override
@@ -358,7 +383,7 @@ public final class ControllerStudioCardView extends View {
 
         // Left stick (upper-left) & Right stick (lower-right) with live deadzone ring.
         float stickR = hh * 0.28f;
-        float dzShare = Math.max(0.14f, Math.min(0.82f, Math.abs(stickDeadzonePercent) / 30f));
+        float dzShare = stickRingShare(Math.abs(stickDeadzonePercent) / 100f);
         drawStickWell(canvas, cx - hw * 0.52f, cy - hh * 0.22f, stickR, dzShare, ink, moon, accentInk, highContrast);
         drawStickWell(canvas, cx + hw * 0.26f, cy + hh * 0.08f, stickR * 0.92f, dzShare, ink, moon, accentInk, highContrast);
 
@@ -421,18 +446,25 @@ public final class ControllerStudioCardView extends View {
         strokePaint.setStrokeWidth((highContrast ? 1.6f : 1.2f) * dp);
         strokePaint.setColor(highContrast ? ink : ColorUtils.setAlphaComponent(ink, 0x52));
         canvas.drawCircle(cx, cy, r, strokePaint);
+        float innerStroke = (highContrast ? 1.75f : 1.25f) * dp;
+        float outerStroke = (highContrast ? 1.5f : 1.1f) * dp;
         float dzR = r * dzShare;
+        float outerR = 0f;
+        if (stickOuterDeadzonePercent > 0) {
+            outerR = r * stickRingShare(1f - stickOuterDeadzonePercent / 100f);
+            float strokeGap = (innerStroke + outerStroke) * 0.5f + dp;
+            dzR = Math.min(dzR, Math.max(0f, outerR - strokeGap));
+        }
         if (!highContrast) {
             fillPaint.setColor(ColorUtils.setAlphaComponent(moon, 0x28));
             canvas.drawCircle(cx, cy, dzR, fillPaint);
         }
         if (stickOuterDeadzonePercent > 0) {
-            float outerR = r * Math.max(0.5f, 1f - stickOuterDeadzonePercent / 100f);
-            dashedPaint.setStrokeWidth((highContrast ? 1.5f : 1.1f) * dp);
+            dashedPaint.setStrokeWidth(outerStroke);
             dashedPaint.setColor(accentInk);
             canvas.drawCircle(cx, cy, outerR, dashedPaint);
         }
-        strokePaint.setStrokeWidth((highContrast ? 1.75f : 1.25f) * dp);
+        strokePaint.setStrokeWidth(innerStroke);
         strokePaint.setColor(accentInk);
         canvas.drawCircle(cx, cy, dzR, strokePaint);
     }
@@ -458,9 +490,7 @@ public final class ControllerStudioCardView extends View {
     private void drawDeadzoneCurve(Canvas canvas, RectF area, int ink, int muted, int moon,
                                    int accentInk, boolean highContrast) {
         String title = getResources().getString(R.string.title_seekbar_deadzone);
-        String readout = getResources().getString(
-                R.string.controller_studio_deadzone_readout,
-                stickDeadzonePercent, triggerDeadzonePercent);
+        String readout = deadzoneReadout();
 
         textPaint.setTextSize(12f * sp);
         float titleW = textPaint.measureText(title);

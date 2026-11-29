@@ -11,24 +11,54 @@ use sdl3_sys::everything::*;
 /// `REMOTE_CURSOR_HIDE_DEBOUNCE_MS` (https://github.com/qiin2333/moonlight-qt, GPL-3.0).
 pub const HIDE_DELAY: Duration = Duration::from_millis(150);
 
+/// Converts straight-alpha RGBA bytes to premultiplied RGBA in place so GPU bilinear scaling
+/// does not darken transparent edges and `ui_pq` encodes cursors identically to egui's textures.
+fn premultiply_rgba(rgba: &mut [u8]) {
+    for px in rgba.as_chunks_mut::<4>().0 {
+        let a = u16::from(px[3]);
+        px[0] = ((u16::from(px[0]) * a + 127) / 255) as u8;
+        px[1] = ((u16::from(px[1]) * a + 127) / 255) as u8;
+        px[2] = ((u16::from(px[2]) * a + 127) / 255) as u8;
+    }
+}
+
 /// One cached cursor image for overlay sprite rendering in Captured mouse (relative) mode,
 /// where SDL hides the OS cursor during `SDL_SetWindowRelativeMouseMode(true)`.
 struct OverlaySprite {
     width: u32,
     height: u32,
     hotspot: (f32, f32),
+    scale_percent: u16,
     rgba: Vec<u8>,
     texture: *mut SDL_Texture,
 }
 
 impl OverlaySprite {
-    fn new(width: u32, height: u32, hotspot: (f32, f32), rgba: Vec<u8>) -> Self {
+    fn new(
+        width: u32,
+        height: u32,
+        hotspot: (f32, f32),
+        scale_percent: u16,
+        mut rgba: Vec<u8>,
+    ) -> Self {
+        premultiply_rgba(&mut rgba);
         Self {
             width,
             height,
             hotspot,
+            scale_percent: scale_percent.max(1),
             rgba,
             texture: std::ptr::null_mut(),
+        }
+    }
+
+    fn draw_rect(&self, wx: f32, wy: f32, dpi: f32) -> SDL_FRect {
+        let scale = dpi * 100.0 / f32::from(self.scale_percent.max(1));
+        SDL_FRect {
+            x: wx - self.hotspot.0 * scale,
+            y: wy - self.hotspot.1 * scale,
+            w: self.width as f32 * scale,
+            h: self.height as f32 * scale,
         }
     }
 
@@ -40,7 +70,7 @@ impl OverlaySprite {
         }
     }
 
-    /// Ensures the RGBA bitmap is uploaded to `renderer` and returns the texture, or null.
+    /// Ensures the premultiplied RGBA bitmap is uploaded to `renderer` and returns the texture, or null.
     unsafe fn ensure_texture(&mut self, renderer: *mut SDL_Renderer) -> *mut SDL_Texture {
         if !self.texture.is_null() || self.width == 0 || self.height == 0 {
             return self.texture;
@@ -58,7 +88,7 @@ impl OverlaySprite {
             return std::ptr::null_mut();
         }
         unsafe {
-            SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+            SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND_PREMULTIPLIED);
             if !SDL_UpdateTexture(
                 tex,
                 std::ptr::null(),
@@ -108,7 +138,7 @@ fn default_arrow_sprite() -> OverlaySprite {
             }
         }
     }
-    OverlaySprite::new(w, h, (0.0, 0.0), rgba)
+    OverlaySprite::new(w, h, (0.0, 0.0), 100, rgba)
 }
 
 #[derive(Default)]
@@ -161,7 +191,9 @@ impl Cursor {
                 CursorShape::Hide => {
                     self.hide_at = hide_due(self.hide_at, SDL_CursorVisible(), Instant::now());
                 }
-                CursorShape::Default => self.default_cursor(),
+                CursorShape::Default => {
+                    self.default_cursor();
+                }
                 CursorShape::Show { id } => {
                     if self.failed.contains(&id) {
                         self.default_cursor();
@@ -194,8 +226,8 @@ impl Cursor {
                     let width = u32::from(width);
                     let height = u32::from(height);
                     let (w, h, x, y) = geometry(width, height, hotspot_x, hotspot_y, scale_percent);
-                    let source = RgbaImage::from_raw(width, height, rgba)
-                        .expect("validated cursor image");
+                    let source =
+                        RgbaImage::from_raw(width, height, rgba).expect("validated cursor image");
                     let mut pixels = scale(source, w, h);
                     let surface = SDL_CreateSurfaceFrom(
                         w as i32,
@@ -271,17 +303,17 @@ impl Cursor {
                 self.overlay_hidden = false;
                 let width = u32::from(width);
                 let height = u32::from(height);
-                let (w, h, x, y) = geometry(width, height, hotspot_x, hotspot_y, scale_percent);
-                let source = RgbaImage::from_raw(width, height, rgba)
-                    .expect("validated cursor image");
-                let pixels = scale(source, w, h).into_raw();
+                let hx = f32::from(hotspot_x).min(width.saturating_sub(1) as f32);
+                let hy = f32::from(hotspot_y).min(height.saturating_sub(1) as f32);
                 if let Some(index) = self.overlay_cache.iter().position(|(key, _)| *key == id) {
                     let (_, mut old) = self.overlay_cache.remove(index).unwrap();
                     old.destroy();
                 }
                 self.failed.remove(&id);
-                self.overlay_cache
-                    .push_back((id, OverlaySprite::new(w, h, (x as f32, y as f32), pixels)));
+                self.overlay_cache.push_back((
+                    id,
+                    OverlaySprite::new(width, height, (hx, hy), scale_percent, rgba),
+                ));
                 if self.overlay_cache.len() > 32 {
                     let (_, mut old) = self.overlay_cache.pop_front().unwrap();
                     old.destroy();
@@ -292,14 +324,29 @@ impl Cursor {
         }
     }
 
-    pub fn default_cursor(&self) {
+    /// Resets the cursor back to the default arrow. Returns `true` when overlay mode cleared
+    /// state and needs a redraw.
+    pub fn default_cursor(&mut self) -> bool {
         if self.overlay_mode {
-            return;
+            self.overlay_current = None;
+            self.overlay_hidden = false;
+            self.hide_at = None;
+            return true;
         }
+        self.hide_at = None;
         unsafe {
             SDL_SetCursor(SDL_GetDefaultCursor());
             SDL_ShowCursor();
         }
+        false
+    }
+
+    /// Whether [`Self::draw_overlay`] will issue a texture draw this frame.
+    pub fn draws_overlay(&self) -> bool {
+        self.enabled
+            && self.overlay_mode
+            && !self.overlay_hidden
+            && self.host_position.is_some_and(|p| p.visible)
     }
 
     /// How long until a hide from the PC takes effect, for the loop's wait.
@@ -350,8 +397,14 @@ impl Cursor {
 
     /// Draws the synced host cursor sprite onto `renderer` inside `dst` when Captured mouse
     /// (relative) mode is active and the host cursor is visible (e.g. an in-game pause/inventory
-    /// menu while SDL hides the OS cursor).
-    pub fn draw_overlay(&mut self, renderer: *mut SDL_Renderer, dst: &SDL_FRect) {
+    /// menu while SDL hides the OS cursor). On Linux HDR10 PQ video-only frames, `render_state`
+    /// carries the PQ UI state so SDL encodes the cursor into the PQ target without dropping it.
+    pub fn draw_overlay(
+        &mut self,
+        renderer: *mut SDL_Renderer,
+        dst: &SDL_FRect,
+        render_state: *mut SDL_GPURenderState,
+    ) {
         if !self.enabled || !self.overlay_mode || self.overlay_hidden || renderer.is_null() {
             return;
         }
@@ -384,13 +437,14 @@ impl Cursor {
             if tex.is_null() {
                 return;
             }
-            let rect = SDL_FRect {
-                x: wx - sprite.hotspot.0 * dpi,
-                y: wy - sprite.hotspot.1 * dpi,
-                w: sprite.width as f32 * dpi,
-                h: sprite.height as f32 * dpi,
-            };
+            let rect = sprite.draw_rect(wx, wy, dpi);
+            if !render_state.is_null() {
+                SDL_SetGPURenderState(renderer, render_state);
+            }
             SDL_RenderTexture(renderer, tex, std::ptr::null(), &rect);
+            if !render_state.is_null() {
+                SDL_SetGPURenderState(renderer, std::ptr::null_mut());
+            }
         }
     }
 
@@ -436,12 +490,8 @@ fn scale(source: RgbaImage, w: u32, h: u32) -> RgbaImage {
         let [r, g, b, a] = source.get_pixel(x, y).0.map(|c| f32::from(c) / 255.0);
         Rgba([r * a, g * a, b * a, a])
     });
-    let scaled = image::imageops::resize(
-        &premultiplied,
-        w,
-        h,
-        image::imageops::FilterType::Triangle,
-    );
+    let scaled =
+        image::imageops::resize(&premultiplied, w, h, image::imageops::FilterType::Triangle);
     let byte = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
     RgbaImage::from_fn(w, h, |x, y| {
         let [r, g, b, a] = scaled.get_pixel(x, y).0;
@@ -479,7 +529,11 @@ mod tests {
     fn scaling_keeps_the_edges_of_a_cursor_their_colour() {
         // A white cursor on fully transparent black, halved: the edge pixels mix the two.
         let source = RgbaImage::from_fn(8, 8, |x, _| {
-            if x < 4 { Rgba([255, 255, 255, 255]) } else { Rgba([0, 0, 0, 0]) }
+            if x < 4 {
+                Rgba([255, 255, 255, 255])
+            } else {
+                Rgba([0, 0, 0, 0])
+            }
         });
         let scaled = scale(source, 4, 4);
         for pixel in scaled.pixels() {
@@ -547,8 +601,14 @@ mod tests {
             .unwrap();
         assert!((x - 600.0).abs() < 0.05, "x={x}");
         assert!((y - 550.0).abs() < 0.05, "y={y}");
-        cursor.apply_position(CursorPosition { visible: false, ..pos });
-        assert_eq!(cursor.synced_window_point((100.0, 50.0, 1000.0, 500.0)), None);
+        cursor.apply_position(CursorPosition {
+            visible: false,
+            ..pos
+        });
+        assert_eq!(
+            cursor.synced_window_point((100.0, 50.0, 1000.0, 500.0)),
+            None
+        );
         cursor.clear();
         assert!(!cursor.want_position);
         assert_eq!(cursor.host_position, None);
@@ -560,22 +620,35 @@ mod tests {
         cursor.enabled = true;
         cursor.overlay_mode = true;
         cursor.want_position = true;
-        let rgba = [255u8, 0, 0, 255].repeat(4 * 4);
-        assert!(cursor
-            .apply(CursorShape::Image {
-                id: 7,
-                width: 4,
-                height: 4,
-                hotspot_x: 1,
-                hotspot_y: 2,
-                scale_percent: 200,
-                rgba,
-            })
-            .unwrap());
+        assert!(!cursor.draws_overlay(), "no host position yet");
+        let rgba = [200u8, 100, 50, 128].repeat(4 * 4);
+        assert!(
+            cursor
+                .apply(CursorShape::Image {
+                    id: 7,
+                    width: 4,
+                    height: 4,
+                    hotspot_x: 1,
+                    hotspot_y: 2,
+                    scale_percent: 200,
+                    rgba,
+                })
+                .unwrap()
+        );
         assert_eq!(cursor.overlay_current, Some(7));
         assert_eq!(cursor.overlay_cache.len(), 1);
-        assert_eq!(cursor.overlay_cache[0].1.width, 2);
-        assert_eq!(cursor.overlay_cache[0].1.height, 2);
+        let sprite = &cursor.overlay_cache[0].1;
+        // Native host resolution is preserved and scaled at draw time by `dpi * 100 / scale_percent`.
+        assert_eq!(
+            (sprite.width, sprite.height, sprite.scale_percent),
+            (4, 4, 200)
+        );
+        // Uploaded RGBA is premultiplied for `SDL_BLENDMODE_BLEND_PREMULTIPLIED` and `ui_pq`.
+        assert_eq!(&sprite.rgba[..4], &[100, 50, 25, 128]);
+        let r1 = sprite.draw_rect(100.0, 200.0, 1.0);
+        assert_eq!((r1.x, r1.y, r1.w, r1.h), (99.5, 199.0, 2.0, 2.0));
+        let r2 = sprite.draw_rect(100.0, 200.0, 2.0);
+        assert_eq!((r2.x, r2.y, r2.w, r2.h), (99.0, 198.0, 4.0, 4.0));
         assert!(!cursor.overlay_hidden);
 
         let pos = CursorPosition {
@@ -585,6 +658,7 @@ mod tests {
             seq: 1,
         };
         assert!(cursor.apply_position(pos));
+        assert!(cursor.draws_overlay());
         // Duplicate position does not force a redraw.
         assert!(!cursor.apply_position(CursorPosition { seq: 2, ..pos }));
 
@@ -595,6 +669,15 @@ mod tests {
         let due = cursor.hide_at.unwrap();
         assert!(cursor.tick(due));
         assert!(cursor.overlay_hidden);
+        assert!(!cursor.draws_overlay());
+
+        // `default_cursor` (e.g. on `CursorShapeRejected`) resets overlay sprite, hidden flag, and pending hide.
+        cursor.hide_at = Some(Instant::now() + HIDE_DELAY);
+        assert!(cursor.default_cursor());
+        assert_eq!(cursor.overlay_current, None);
+        assert!(!cursor.overlay_hidden);
+        assert_eq!(cursor.hide_at, None);
+        assert!(cursor.draws_overlay());
 
         // Show cached id brings it back immediately.
         assert!(cursor.apply(CursorShape::Show { id: 7 }).unwrap());
@@ -602,5 +685,6 @@ mod tests {
         cursor.clear();
         assert!(!cursor.overlay_mode);
         assert!(cursor.overlay_cache.is_empty());
+        assert!(!cursor.draws_overlay());
     }
 }

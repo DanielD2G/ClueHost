@@ -101,6 +101,9 @@ void main() {
         if (pc.params.z == OUTPUT_PASSTHROUGH && pc.params2.z > 0.5 && pc.params2.z < 1.5) {
             // PQ HDR passthrough: attenuate in linear light so border vignette never shifts hue
             outColor.rgb = linearToPq(pqToLinear(outColor.rgb) * fade);
+        } else if (pc.params.z == OUTPUT_PASSTHROUGH && pc.params2.z > 1.5) {
+            // HLG HDR passthrough: attenuate in linear scene light so border vignette preserves hue
+            outColor.rgb = linearToHlg(hlgToLinear(outColor.rgb) * fade);
         } else {
             outColor.rgb *= fade;
         }

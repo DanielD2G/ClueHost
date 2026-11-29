@@ -27,6 +27,14 @@ pub fn device_config(h: &Shared, client: &butterpollo_session::state::Client) ->
 /// brightness.
 fn device_layer(config: &mut Config, client: &butterpollo_session::state::Client) -> Result<bool> {
     let mut peak_chosen = false;
+    if let Some(value) = client
+        .extra
+        .get("phase_lock")
+        .filter(|v| !v.is_null() && v.as_str() != Some(""))
+    {
+        let single = serde_json::Map::from_iter([("phase_lock".into(), value.clone())]);
+        apply_overrides(config, &single)?;
+    }
     if let Some(overrides) = client
         .extra
         .get("config_overrides")
@@ -97,6 +105,7 @@ pub fn effective_config(h: &Shared, launch: &Launch) -> Result<Config> {
             ("gamepad", "gamepad"),
             ("dd-configuration-option", "dd_configuration_option"),
             ("prefer-10bit-sdr", "prefer_sdr_10bit"),
+            ("phase-lock", "phase_lock"),
             // How long a touch or pen tap holds its left-button release back
             // (the host's `absolute_left_release_delay`), and whether native
             // pen/touch injection is used for this app (`native_pen_touch`).
@@ -471,11 +480,7 @@ pub(super) fn wgc_helper_streaming_scope(config: &Config) -> bool {
 }
 
 pub(super) fn idd_hardware_cursor(config: &Config) -> bool {
-    let focus_uses_cursor = butterpollo_media_policy::encoder_focus::Requested::parse(
-        config.get("encoder_focus", "off"),
-    ) == Ok(butterpollo_media_policy::encoder_focus::Requested::Centre);
-    let rtx_enhancer = config.boolean("rtx_video", false) || config.boolean("rtx_hdr", false);
-    config.client_cursor() || config.frame_warp() || focus_uses_cursor || rtx_enhancer
+    butterpollo_media_policy::capture_policy::idd_hardware_cursor(config)
 }
 
 pub(super) fn capture_poll_interval_us(config: &Config) -> u64 {
@@ -682,5 +687,37 @@ mod tests {
         let app_off = effective_config(&f.host, &launch).unwrap();
         assert!(!app_off.boolean("play_audio_on_pc", true));
         assert!(!plays_host_audio(&app_off, &launch));
+    }
+
+    #[test]
+    fn phase_lock_overrides_per_device_and_per_app() {
+        let f = crate::state::test_support::Fixture::new();
+        let mut client = f.client(u32::MAX);
+        // Default: enabled.
+        let base = effective_config(&f.host, &f.launch(client.clone(), Role::Stream)).unwrap();
+        assert!(phase_lock_enabled(&base));
+
+        // Top-level device field (`console.client`) disables phase lock.
+        client
+            .extra
+            .insert("phase_lock".into(), serde_json::json!(false));
+        let dev_off = effective_config(&f.host, &f.launch(client.clone(), Role::Stream)).unwrap();
+        assert!(!phase_lock_enabled(&dev_off));
+
+        // `config_overrides` on the device overrides the top-level device field.
+        client.extra.insert(
+            "config_overrides".into(),
+            serde_json::json!({"phase_lock": true}),
+        );
+        let dev_override =
+            effective_config(&f.host, &f.launch(client.clone(), Role::Stream)).unwrap();
+        assert!(phase_lock_enabled(&dev_override));
+
+        // Top-level app field (`phase-lock` from `console.app`) overrides device and host.
+        f.host.apps.write().unwrap()[0]
+            .extra
+            .insert("phase-lock".into(), serde_json::json!(false));
+        let app_off = effective_config(&f.host, &f.launch(client, Role::Stream)).unwrap();
+        assert!(!phase_lock_enabled(&app_off));
     }
 }

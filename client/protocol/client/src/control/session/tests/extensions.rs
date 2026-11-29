@@ -165,10 +165,14 @@ fn pipeline_rates_are_requested_and_heard() {
         enabled: true,
         interval_ms: 1000,
     };
-    s.send(ClientMessage::PipelineRatesRequest(request)).unwrap();
+    s.send(ClientMessage::PipelineRatesRequest(request))
+        .unwrap();
     let sent = host_reads(&mut s);
     assert_eq!(sent.len(), 1);
-    assert_eq!((sent[0].0, sent[0].1, sent[0].2), (0, Delivery::Reliable, 0x553D));
+    assert_eq!(
+        (sent[0].0, sent[0].1, sent[0].2),
+        (0, Delivery::Reliable, 0x553D)
+    );
     assert_eq!(PipelineRatesRequest::decode(&sent[0].3), Some(request));
 
     let report = PipelineRatesReport {
@@ -221,9 +225,7 @@ fn pipeline_rates_are_requested_and_heard() {
 
 #[test]
 fn rate_changes_are_asked_and_answered_only_where_announced() {
-    use rubylight_protocol::rate_change::{
-        Outcome, RateChangeRequest, RateChangeResult, Reason,
-    };
+    use rubylight_protocol::rate_change::{Outcome, RateChangeRequest, RateChangeResult, Reason};
     let mut s = ControlSession::new(
         HostCapabilities {
             control_messages: vec![0x5530, 0x553c],
@@ -243,7 +245,10 @@ fn rate_changes_are_asked_and_answered_only_where_announced() {
     s.send(ClientMessage::RateChange(request)).unwrap();
     let sent = host_reads(&mut s);
     assert_eq!(sent.len(), 1);
-    assert_eq!((sent[0].0, sent[0].1, sent[0].2), (0, Delivery::Reliable, 0x553C));
+    assert_eq!(
+        (sent[0].0, sent[0].1, sent[0].2),
+        (0, Delivery::Reliable, 0x553C)
+    );
     assert_eq!(RateChangeRequest::decode(&sent[0].3), Some(request));
     // A request that asks for nothing is the query for the stream's bitrate and rate: sent.
     let query = RateChangeRequest::query(4);
@@ -290,7 +295,10 @@ fn rate_changes_are_asked_and_answered_only_where_announced() {
     feed(&mut s, &unknown);
     assert_eq!(
         s.take_events(),
-        [ControlEvent::RateChange(result), ControlEvent::RateChange(result)]
+        [
+            ControlEvent::RateChange(result),
+            ControlEvent::RateChange(result)
+        ]
     );
 
     // A host that did not announce 0x553C, as for a launch without `rlRateChange=1`, is
@@ -472,9 +480,7 @@ fn clipboard_frames_go_both_ways_only_once_announced() {
 
 #[test]
 fn quick_suspend_goes_both_ways_only_once_announced() {
-    use rubylight_protocol::quick_suspend::{
-        ClientRequest, HostState, Message, Op, Reason, State,
-    };
+    use rubylight_protocol::quick_suspend::{ClientRequest, HostState, Message, Op, Reason, State};
     let mut s = ControlSession::new(
         HostCapabilities {
             control_messages: vec![0x5530, 0x554B],
@@ -564,18 +570,23 @@ fn launch_curtain_states_are_heard_only_once_announced() {
     s.start(t0);
     host_reads(&mut s);
     let frame = state.encode().unwrap();
-    s.handle_datagram(t0, &from_host(1, 0x5548, &frame)).unwrap();
+    s.handle_datagram(t0, &from_host(1, 0x5548, &frame))
+        .unwrap();
     // A short frame and one of version 0 are no state.
     s.handle_datagram(t0, &from_host(2, 0x5548, &frame[..10]))
         .unwrap();
     let mut zero = frame.clone();
     zero[0] = 0;
     s.handle_datagram(t0, &from_host(3, 0x5548, &zero)).unwrap();
-    assert_eq!(s.take_events(), [ControlEvent::LaunchCurtain(state.clone())]);
+    assert_eq!(
+        s.take_events(),
+        [ControlEvent::LaunchCurtain(state.clone())]
+    );
 
     // A launch that did not ask hears nothing, even if the host sends it.
     let mut bare = session(SessionOptions::default());
-    bare.handle_datagram(t0, &from_host(1, 0x5548, &frame)).unwrap();
+    bare.handle_datagram(t0, &from_host(1, 0x5548, &frame))
+        .unwrap();
     assert_eq!(bare.take_events(), []);
 }
 
@@ -771,4 +782,34 @@ fn cursor_position_needs_0x5542_and_drops_stale_sequences() {
     };
     feed(&mut v2_host, 0x5542, &pos7.encode());
     assert_eq!(v2_host.take_events(), [ControlEvent::CursorPosition(pos7)]);
+
+    // Disabling and re-enabling cursor shapes must NOT reset monotonic `cursor_position_seq`:
+    // stale in-flight 0x5542 packets from before the toggle stay dropped while newer ones pass.
+    v2_host
+        .send(ClientMessage::CursorShapeRequest {
+            enabled: false,
+            want_position: false,
+        })
+        .unwrap();
+    v2_host
+        .send(ClientMessage::CursorShapeRequest {
+            enabled: true,
+            want_position: true,
+        })
+        .unwrap();
+    host_reads(&mut v2_host);
+    feed(&mut v2_host, 0x5542, &pos6.encode());
+    feed(&mut v2_host, 0x5542, &pos7.encode());
+    assert!(
+        v2_host.take_events().is_empty(),
+        "stale packets <= 7 stay dropped after re-enable"
+    );
+    let pos8 = CursorPosition {
+        visible: true,
+        x_norm: 1234,
+        y_norm: 5678,
+        seq: 8,
+    };
+    feed(&mut v2_host, 0x5542, &pos8.encode());
+    assert_eq!(v2_host.take_events(), [ControlEvent::CursorPosition(pos8)]);
 }

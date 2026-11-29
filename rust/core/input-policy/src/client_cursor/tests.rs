@@ -495,3 +495,64 @@ fn follow_output_recomputes_scale_after_monitor_switch() {
         CursorShape::Image { ref image, .. } if image.scale == 200
     ));
 }
+
+#[test]
+fn cursor_position_seq_stays_monotonic_across_disable_and_reenable() {
+    let cursor = ClientCursor::default();
+    let arrow = solid(4, 4, [10, 20, 30, 255]);
+    let enable = CursorShapeRequest {
+        enabled: true,
+        max_edge: 96,
+        want_position: true,
+    }
+    .encode_bytes();
+    let disable = CursorShapeRequest {
+        enabled: false,
+        max_edge: 96,
+        want_position: false,
+    }
+    .encode_bytes();
+
+    assert_eq!(cursor.on_request(&enable, true, 1), Some(true));
+    assert!(cursor.note_with_position(
+        Some(pointer(&arrow, 4, 4)),
+        "D1",
+        Some([100, 100]),
+        (1920, 1080),
+    ));
+    let first = CursorPosition::decode(&cursor.take_position(1).unwrap()).unwrap();
+    assert_eq!(first.seq, 1);
+
+    assert!(cursor.note_with_position(
+        Some(pointer(&arrow, 4, 4)),
+        "D1",
+        Some([200, 150]),
+        (1920, 1080),
+    ));
+    let second = CursorPosition::decode(&cursor.take_position(1).unwrap()).unwrap();
+    assert_eq!(second.seq, 2);
+
+    // Disable and re-enable (and also re-enable directly without disabling):
+    // seq must stay strictly greater than prior packets so in-flight unreliable
+    // 0x5542 packets cannot poison the client's monotonic filter.
+    assert_eq!(cursor.on_request(&disable, true, 1), Some(false));
+    assert_eq!(cursor.on_request(&enable, true, 1), Some(true));
+    assert!(cursor.note_with_position(
+        Some(pointer(&arrow, 4, 4)),
+        "D1",
+        Some([300, 200]),
+        (1920, 1080),
+    ));
+    let third = CursorPosition::decode(&cursor.take_position(1).unwrap()).unwrap();
+    assert_eq!(third.seq, 3);
+
+    assert_eq!(cursor.on_request(&enable, true, 1), Some(true));
+    assert!(cursor.note_with_position(
+        Some(pointer(&arrow, 4, 4)),
+        "D1",
+        Some([400, 250]),
+        (1920, 1080),
+    ));
+    let fourth = CursorPosition::decode(&cursor.take_position(1).unwrap()).unwrap();
+    assert_eq!(fourth.seq, 4);
+}

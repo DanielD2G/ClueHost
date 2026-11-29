@@ -601,6 +601,24 @@ pub(super) fn prepare_launch_app(
             let channels = crate::stream::audio_encoder::surround_channels(
                 args.get("surroundAudioInfo").map(String::as_str),
             ) as usize;
+            // On resume across devices (or after toggling `play_audio_on_pc`), drop a
+            // sole-owner retained app route whose routing mode or sink differs before
+            // re-acquiring so `Route::acquire` can switch between virtual and PC speakers.
+            if launch.role == Role::Stream && launch.guest().is_none() {
+                let stale = {
+                    let mut retained = h.app_audio.lock().unwrap();
+                    if retained.as_ref().is_some_and(|existing| {
+                        std::sync::Arc::strong_count(existing) == 1
+                            && existing.is_sole_active()
+                            && !existing.matches_request(&config, effective_host_audio)
+                    }) {
+                        retained.take()
+                    } else {
+                        None
+                    }
+                };
+                drop(stale);
+            }
             match butterpollo_win_io::audio_route::Route::acquire(
                 &config,
                 &h.directory,

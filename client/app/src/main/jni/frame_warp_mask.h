@@ -16,10 +16,23 @@
 // picture pixels (GlesUpscaler.REDRAW_SHIFT_PX).
 constexpr float kFrameWarpRedrawPx = 0.25f;
 
+// A picture is also drawn again once its off-diagonal homography cross terms (h01, h10 in
+// out[10..12]) moved at least this far, matching nightjar_core's 1e-4 cross-term activity floor
+// (GlesUpscaler.REDRAW_CROSS).
+constexpr float kFrameWarpRedrawCross = 1e-4f;
+
 // Whether a shift of (x, y) picture pixels moved far enough from the one on screen, (drawnX,
 // drawnY), to draw the picture again.
 inline bool frameWarpMoved(float drawnX, float drawnY, float x, float y) {
     return std::hypot(x - drawnX, y - drawnY) >= kFrameWarpRedrawPx;
+}
+
+// Whether a shift (x, y) or its off-diagonal homography cross terms (h01, h10) moved far enough
+// from the ones on screen to draw the picture again.
+inline bool frameWarpMoved(float drawnX, float drawnY, float drawnH01, float drawnH10,
+                           float x, float y, float h01, float h10) {
+    return frameWarpMoved(drawnX, drawnY, x, y) ||
+           std::hypot(h01 - drawnH01, h10 - drawnH10) >= kFrameWarpRedrawCross;
 }
 
 // What warp() writes (frame_warp_api.h) for a picture drawn as it is, into `out`: no shift, the
@@ -36,26 +49,32 @@ inline void frameWarpStill(float *out) {
 struct FrameWarpDrawn {
     // The shift on screen, picture pixels
     float px[2] = {0.0f, 0.0f};
+    // Off-diagonal rotational homography cross terms on screen (out[10], out[11]: h01, h10)
+    float cross[2] = {0.0f, 0.0f};
     // The draw's shift was active: the host's model is locked, or fading out after it unlocked
     bool active = false;
     // FrameWarpApi::input_seq as the draw read it, before its warp()
     uint32_t inputSeq = 0;
 
     // A draw that `code` and `out` came from (warp(), frame_warp_api.h), with input_seq read
-    // before it. The shift in pixels says whether the picture moved: the lens terms turn with it.
+    // before it. Both the centre shift in pixels and the off-diagonal homography cross terms
+    // (pure roll / diagonal coupling) track whether the picture moved.
     void note(int32_t code, const float *out, uint32_t seq) {
         active = code != FRAME_WARP_INACTIVE;
         px[0] = active ? out[2] : 0.0f;
         px[1] = active ? out[3] : 0.0f;
+        cross[0] = active ? out[10] : 0.0f;
+        cross[1] = active ? out[11] : 0.0f;
         inputSeq = seq;
     }
 
     // Whether the shift may have moved since the draw: only while the model is locked, and then
-    // while the shift on screen is not zero (a fade or the turn in flight still changes it), input
-    // was sent since, or the stick is deflected (its turn grows without new input)
+    // while the shift or cross terms on screen are not zero (a fade or the turn in flight still
+    // changes them), input was sent since, or the stick is deflected (its turn grows without new
+    // input)
     bool mayMove(const FrameWarpApi *api) const {
         if (!active) return false;
-        if (px[0] != 0.0f || px[1] != 0.0f) return true;
+        if (px[0] != 0.0f || px[1] != 0.0f || cross[0] != 0.0f || cross[1] != 0.0f) return true;
         return api->input_seq() != inputSeq || api->stick_deflected() != 0;
     }
 };

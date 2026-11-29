@@ -253,9 +253,7 @@ fn hdr_constant(config: &butterpollo_media_policy::rtsp::Negotiated) -> u32 {
 /// in the upper 16 bits.
 fn pack_pointer_mode(logic: bool, sdr_white_nits: Option<f32>) -> u32 {
     let mode = if logic { 2u32 } else { 1u32 };
-    let white_nits = sdr_white_nits
-        .filter(|n| n.is_finite() && *n > 0.0)
-        .map_or(0u32, |n| (n.round().clamp(80.0, 1000.0) as u32) & 0xFFFF);
+    let white_nits = u32::from(crate::cursor::quantize_sdr_white_nits(sdr_white_nits));
     mode | (white_nits << 16)
 }
 

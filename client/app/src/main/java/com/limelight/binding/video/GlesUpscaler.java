@@ -85,9 +85,10 @@ final class GlesUpscaler implements AutoCloseable, SurfaceTexture.OnFrameAvailab
     private int warpUniform, lensUniform, maskTexture;
     private final GlesFrameWarpV2 warpV2 = new GlesFrameWarpV2();
     private int maskGeneration = -1;
-    // The decoder time of the picture on screen (-1 before one), and the shift it was last drawn with, picture px.
+    // The decoder time of the picture on screen (-1 before one), and the shift & homography cross terms it was last drawn with.
     private long shownPtsUs = -1;
     private float drawnShiftX, drawnShiftY;
+    private float drawnCrossH01, drawnCrossH10;
     // Whether that draw's shift was active (the host's model locked, or fading out after it unlocked), and the input
     // count it reflected (MoonBridge.frameWarpInputState(), read before the shift): frame_warp_mask.h's FrameWarpDrawn.
     private boolean drawnActive;
@@ -102,8 +103,10 @@ final class GlesUpscaler implements AutoCloseable, SurfaceTexture.OnFrameAvailab
     private long refreshFollowsNs;
     private final long[] refreshGapsNs = new long[4];
     private int refreshGapIndex;
-    // A redraw between pictures moves the shift by at least this much, picture px.
+    // A redraw between pictures moves the shift by at least this much, picture px, or moves the
+    // off-diagonal homography cross terms (h01, h10) by at least REDRAW_CROSS.
     static final float REDRAW_SHIFT_PX = 0.25f;
+    static final float REDRAW_CROSS = 1e-4f;
 
     GlesUpscaler(Context context, Surface output, UpscalingPolicy.Mode mode, int width, int height,
                  boolean stretch, int sharpness, UpscalingPolicy policy) {
@@ -372,6 +375,8 @@ final class GlesUpscaler implements AutoCloseable, SurfaceTexture.OnFrameAvailab
         if (code >= 0 && code != maskGeneration) refreshMask();
         drawnShiftX = active ? warpOut[2] : 0f;
         drawnShiftY = active ? warpOut[3] : 0f;
+        drawnCrossH01 = GlesFrameWarpV2.value(active, warpOut, 2);
+        drawnCrossH10 = GlesFrameWarpV2.value(active, warpOut, 3);
         drawnActive = active;
         drawnInputSeq = inputSeq;
         GLES30.glUniform3f(warpUniform, active ? warpOut[0] : 0f, active ? warpOut[1] : 0f,
@@ -395,15 +400,27 @@ final class GlesUpscaler implements AutoCloseable, SurfaceTexture.OnFrameAvailab
         return Math.hypot(x - drawnX, y - drawnY) >= REDRAW_SHIFT_PX;
     }
 
+    /** Whether a shift or its off-diagonal homography cross terms (h01, h10) moved enough to draw again. */
+    static boolean needsRedraw(float drawnX, float drawnY, float drawnH01, float drawnH10,
+                               float x, float y, float h01, float h10) {
+        return needsRedraw(drawnX, drawnY, x, y)
+                || Math.hypot(h01 - drawnH01, h10 - drawnH10) >= REDRAW_CROSS;
+    }
+
     /**
      * Whether the shift of the picture on screen may have moved since it was drawn with {@code drawnX, drawnY}
      * (picture px, {@code active} its code was) and input count {@code drawnSeq}, given {@code inputState} now
-     * (MoonBridge.frameWarpInputState()): only with a locked model, and then while the shift on screen is not zero, input
-     * was sent since, or the stick is deflected. As frame_warp_mask.h's FrameWarpDrawn::mayMove().
+     * (MoonBridge.frameWarpInputState()): only with a locked model, and then while the shift or cross terms on screen
+     * are not zero, input was sent since, or the stick is deflected. As frame_warp_mask.h's FrameWarpDrawn::mayMove().
      */
     static boolean mayMove(boolean active, float drawnX, float drawnY, int drawnSeq, long inputState) {
+        return mayMove(active, drawnX, drawnY, 0f, 0f, drawnSeq, inputState);
+    }
+
+    static boolean mayMove(boolean active, float drawnX, float drawnY, float drawnH01, float drawnH10,
+                           int drawnSeq, long inputState) {
         if (!active) return false;
-        if (drawnX != 0f || drawnY != 0f) return true;
+        if (drawnX != 0f || drawnY != 0f || drawnH01 != 0f || drawnH10 != 0f) return true;
         return (int) inputState != drawnSeq || (inputState & MoonBridge.FRAME_WARP_STICK_DEFLECTED) != 0;
     }
 
@@ -431,8 +448,8 @@ final class GlesUpscaler implements AutoCloseable, SurfaceTexture.OnFrameAvailab
             refreshGapIndex = (refreshGapIndex + 1) % refreshGapsNs.length;
         }
         refreshFollowsNs = 0;
-        if (shownPtsUs < 0 || !mayMove(drawnActive, drawnShiftX, drawnShiftY, drawnInputSeq,
-                MoonBridge.frameWarpInputState())) return;
+        if (shownPtsUs < 0 || !mayMove(drawnActive, drawnShiftX, drawnShiftY, drawnCrossH01, drawnCrossH10,
+                drawnInputSeq, MoonBridge.frameWarpInputState())) return;
         postRefresh();
         refreshFollowsNs = frameTimeNanos;
         // A redraw stamped now would queue behind a picture asked for a later refresh.
@@ -444,7 +461,9 @@ final class GlesUpscaler implements AutoCloseable, SurfaceTexture.OnFrameAvailab
             // Peeked, so a refresh that draws nothing is not counted; the redraw takes its own shift (applyWarp)
             int code = MoonBridge.frameWarpPeekForPts(shownPtsUs, warpOut);
             boolean active = code != MoonBridge.FRAME_WARP_INACTIVE;
-            if (!needsRedraw(drawnShiftX, drawnShiftY, active ? warpOut[2] : 0f, active ? warpOut[3] : 0f)) return;
+            if (!needsRedraw(drawnShiftX, drawnShiftY, drawnCrossH01, drawnCrossH10,
+                    active ? warpOut[2] : 0f, active ? warpOut[3] : 0f,
+                    GlesFrameWarpV2.value(active, warpOut, 2), GlesFrameWarpV2.value(active, warpOut, 3))) return;
             long nowNs = System.nanoTime();
             workStartNs = nowNs;
             gpuStartNs = nowNs;

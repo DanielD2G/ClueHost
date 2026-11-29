@@ -55,6 +55,10 @@ pub struct ClientCursor {
 #[derive(Default)]
 struct State {
     session: Option<Session>,
+    /// Monotonically increasing sequence number for `0x5542` across the whole
+    /// stream lifetime so disable/re-enable cycles never reset below in-flight
+    /// unreliable packets.
+    pos_seq: u32,
 }
 
 struct Session {
@@ -81,8 +85,6 @@ struct Session {
     last_pos: Option<(bool, u16, u16)>,
     /// Whether `last_pos` has not been emitted yet.
     pos_dirty: bool,
-    /// Monotonically increasing sequence number for `0x5542`.
-    pos_seq: u32,
 }
 
 #[derive(Clone)]
@@ -124,7 +126,6 @@ impl ClientCursor {
                 scale_pending: false,
                 last_pos: None,
                 pos_dirty: false,
-                pos_seq: 0,
             });
             self.pos_dirty.store(false, Ordering::Release);
         } else if state.session.as_ref().is_some_and(|s| s.owner == owner) {
@@ -291,20 +292,22 @@ impl ClientCursor {
     /// Takes the newest cursor position (0x5542) for control peer `owner`, if any.
     pub fn take_position(&self, owner: usize) -> Option<[u8; CURSOR_POSITION_BYTES]> {
         let mut state = self.state.lock().unwrap();
-        let session = state.session.as_mut().filter(|s| s.owner == owner)?;
-        if !session.want_position || !session.pos_dirty {
-            return None;
-        }
-        session.pos_dirty = false;
-        self.pos_dirty.store(false, Ordering::Release);
-        let (visible, x_norm, y_norm) = session.last_pos?;
-        session.pos_seq = session.pos_seq.wrapping_add(1);
+        let (visible, x_norm, y_norm) = {
+            let session = state.session.as_mut().filter(|s| s.owner == owner)?;
+            if !session.want_position || !session.pos_dirty {
+                return None;
+            }
+            session.pos_dirty = false;
+            self.pos_dirty.store(false, Ordering::Release);
+            session.last_pos?
+        };
+        state.pos_seq = state.pos_seq.wrapping_add(1);
         Some(
             CursorPosition {
                 visible,
                 x_norm,
                 y_norm,
-                seq: session.pos_seq,
+                seq: state.pos_seq,
             }
             .encode(),
         )

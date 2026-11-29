@@ -224,7 +224,12 @@ impl Streaming {
                 eprintln!("nightjar: packed full-chroma presentation failed");
                 self.exit = Some(Exit::Ended(Some(tr(PACKED_UNSHOWN).to_owned())));
             }
-            self.cursor.draw_overlay(renderer, &dst);
+            let cursor_state = if self.cursor.draws_overlay() {
+                self.ui_state(renderer)
+            } else {
+                std::ptr::null_mut()
+            };
+            self.cursor.draw_overlay(renderer, &dst, cursor_state);
         }
         draw_overlay(self, renderer);
         // The display probe reads the scan line around the present (nothing with the beam race off,
@@ -415,6 +420,7 @@ impl Streaming {
         let mut rows = None;
         let mut freshly_uploaded = false;
         let mut scanned_out = false;
+        let kms_was_engaged = self.kms_engaged();
         let mut upload_failed: Option<present::Pending> = None;
         if let Some(p) = &mut picture {
             if self.facts.phase_lock && self.pacer.mode == PacingMode::Vsync && self.focused && !self.menu_visible {
@@ -552,8 +558,11 @@ impl Streaming {
         // capped at 8 ms) so right-stick and gyro turns align with photons on screen.
         if let Some(warp) = self.frame_warp.as_mut() {
             if let Some(p) = &picture { warp.picture(p.decoded.number, p.decoded.race_seq, p.decoded.ready_us); }
-            let lead_us = (pump::refresh_period_us(self.plan.display.refresh_hz) / 2).min(8_000);
-            self.texture.warp = warp.draw_with_lead(None, std::time::Duration::from_micros(lead_us));
+            warp.set_refresh_hz(self.plan.display.refresh_hz);
+            self.texture.warp = warp.draw(None);
+        }
+        if self.kms_engaged() != kms_was_engaged {
+            self.sync_cursor_mode(window);
         }
         let had_redraw = std::mem::replace(&mut self.needs_redraw, false);
         let (flipped, by_kms) = match self.kms_flip(window, &mut draw_overlay, has_picture) {
@@ -735,6 +744,7 @@ impl Streaming {
         if lends { self.direct_motion.presenting(None); }
         if committed.is_err() {
             self.add_toast(tr("Video planes are unavailable; the stream is drawn by the renderer. The log says why."));
+            self.sync_cursor_mode(window);
             self.needs_redraw = true;
             return None;
         }

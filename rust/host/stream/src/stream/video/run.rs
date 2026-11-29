@@ -186,6 +186,10 @@ impl SessionThread<'_> {
         let mut vpe_gave_way = false;
         let mut base_config = c.clone();
         let mut runtime_config = c.clone();
+        s.phase_sync
+            .lock()
+            .unwrap()
+            .set_enabled(config::phase_lock_enabled(&runtime_config));
         // The runtime configuration's revision, raised whenever it is
         // replaced: the enhancement choice below is parsed again only then,
         // not for every picture.
@@ -304,6 +308,10 @@ impl SessionThread<'_> {
                     }
                     config_version = version;
                     runtime_config = base_config.clone();
+                    s.phase_sync
+                        .lock()
+                        .unwrap()
+                        .set_enabled(config::phase_lock_enabled(&runtime_config));
                     resolution_cap = runtime_config.max_stream_resolution();
                     runtime_revision = runtime_revision.wrapping_add(1);
                     if let Some(due) = &mut calibration_due {

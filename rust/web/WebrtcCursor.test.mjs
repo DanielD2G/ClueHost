@@ -175,3 +175,37 @@ test('overlayPosition maps normalized coordinates accurately inside letterboxed 
   const padded = cursor.overlayPosition(65535, 65535, { left: 0, top: 0, width: 1920, height: 1082 }, { width: 1920, height: 1082 }, { width: 1920, height: 1080 });
   assert.ok(Math.abs(padded.x - 1920) < 0.01 && Math.abs(padded.y - 1080) < 0.01, JSON.stringify(padded));
 });
+
+test('Default shape clears lastPos so a restarted cursor session with low seq is accepted', () => {
+  const ctrl = new cursor.CursorController(undefined, fakeEncoder, 0);
+  ctrl.apply(shapeImageFrame(1, 16, 16, 0, 0, 100, 1));
+  assert.equal(ctrl.apply(positionFrame(true, 10000, 20000, 500)), true);
+  assert.equal(ctrl.overlay?.xNorm, 10000);
+
+  // Owner disables client cursor -> host sends Default; lastPos must clear.
+  assert.equal(ctrl.apply(shapeSimpleFrame(1, 0)), true);
+  assert.equal(ctrl.css, '');
+  assert.equal(ctrl.overlay, null);
+
+  // Owner re-enables client cursor -> pos_seq restarts at 1 and must NOT be dropped as stale.
+  ctrl.apply(shapeImageFrame(2, 16, 16, 0, 0, 100, 2));
+  assert.equal(ctrl.apply(positionFrame(true, 30000, 40000, 1)), true);
+  assert.equal(ctrl.overlay?.xNorm, 30000);
+  assert.equal(ctrl.overlay?.yNorm, 40000);
+});
+
+test('stream pages gate client cursor on fine pointers, sync overlay on video resize/fullscreen, and disable on quit', async () => {
+  const { readFileSync } = await import('node:fs');
+  const streamSrc = readFileSync(new URL('./src/pages/Stream.svelte', import.meta.url), 'utf8');
+  assert.match(streamSrc, /matchMedia\('\(pointer: fine\)'\)\.matches[\s\S]*?current\.requestCursorShapes\(true, true\)/);
+
+  for (const file of ['./src/guest/Guest.svelte', './src/play/Play.svelte']) {
+    const src = readFileSync(new URL(file, import.meta.url), 'utf8');
+    assert.match(src, /<video[^>]*onresize=\{syncCursor\}/, `${file} syncs cursor on video resize`);
+    assert.match(src, /onfullscreenchange=\{\(\) => \{[\s\S]*?syncCursor\(\);[\s\S]*?\}\}/, `${file} syncs cursor on fullscreenchange`);
+  }
+
+  const playSrc = readFileSync(new URL('./src/play/Play.svelte', import.meta.url), 'utf8');
+  const quitBody = playSrc.slice(playSrc.indexOf('async function quit()'), playSrc.indexOf('function focusFirst()'));
+  assert.match(quitBody, /requestCursorShapes\(false, false\)/, 'Play.svelte disables cursor shapes on quit');
+});

@@ -243,3 +243,19 @@ fn a_host_without_the_component_reports_nothing_offered() {
 fn status_of(h: &Shared, key: &str) -> bool {
     status(h)[key].as_bool().unwrap()
 }
+
+#[test]
+fn cached_enhancement_reuses_static_desktop_cursor_updates_and_repeats() {
+    // Same source Arc always reuses.
+    assert!(active::can_reuse_cached(true, 0, 0, false, true));
+    // Constant-rate repeat with matching non-zero origin reuses.
+    assert!(active::can_reuse_cached(false, 7, 7, true, true));
+    // Static-desktop cursor-only update (`!desktop_updated`) with matching non-zero origin reuses.
+    assert!(active::can_reuse_cached(false, 7, 7, false, false));
+    // Fresh desktop frame (`desktop_updated && !repeat`) must re-run NGX even if origin matched.
+    assert!(!active::can_reuse_cached(false, 7, 7, false, true));
+    // Mismatched or zero origin must never reuse a different source Arc.
+    assert!(!active::can_reuse_cached(false, 7, 8, false, false));
+    assert!(!active::can_reuse_cached(false, 0, 0, false, false));
+    assert!(!active::can_reuse_cached(false, 0, 0, true, true));
+}

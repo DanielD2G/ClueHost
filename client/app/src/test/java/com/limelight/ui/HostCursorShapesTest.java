@@ -28,6 +28,7 @@ import static org.junit.Assert.*;
 public class HostCursorShapesTest {
     private static final class CountingCursorView extends LocalCursorView {
         int shapes;
+        int moves;
         float hotspotX;
 
         CountingCursorView(Context context) {
@@ -38,6 +39,11 @@ public class HostCursorShapesTest {
             shapes++;
             this.hotspotX = hotspotX;
             super.setCursor(cursor, hotspotX, hotspotY);
+        }
+
+        @Override public void moveTo(float x, float y) {
+            moves++;
+            super.moveTo(x, y);
         }
     }
 
@@ -139,5 +145,35 @@ public class HostCursorShapesTest {
         };
         cursor.setCursor(sameSize, 2, 2);
         assertFalse(cursor.isLayoutRequested());
+    }
+
+    @Test public void acceptPositionCoalescesBurstAndStopsAfterClose() {
+        Context context = RuntimeEnvironment.getApplication();
+        View streamView = new View(context);
+        streamView.layout(0, 0, 1000, 500);
+        CountingCursorView cursor = new CountingCursorView(context);
+        TrackpadPointer pointer = new TrackpadPointer(null, streamView, cursor, false, null, null);
+        pointer.setReferenceSize(1000, 500);
+        pointer.setLocalCursor(true);
+        HostCursorShapes shapes = new HostCursorShapes(context.getResources(), cursor, pointer, () -> fail("rejected"));
+        try {
+            cursor.moves = 0;
+            // A burst before the UI looper runs must coalesce to one update with the newest coordinates.
+            shapes.acceptPosition(true, 10000, 10000);
+            shapes.acceptPosition(true, 30000, 40000);
+            shapes.acceptPosition(true, 65535, 0);
+            ShadowLooper.idleMainLooper();
+            assertEquals(1, cursor.moves);
+            assertEquals(999f, ReflectionHelpers.<Float>getField(pointer, "cursorX"), 1e-3f);
+            assertEquals(0f, ReflectionHelpers.<Float>getField(pointer, "cursorY"), 1e-3f);
+        } finally {
+            shapes.close();
+        }
+        // Positions queued after close() are dropped.
+        cursor.moves = 0;
+        shapes.acceptPosition(true, 0, 65535);
+        ShadowLooper.idleMainLooper();
+        assertEquals(0, cursor.moves);
+        assertEquals(999f, ReflectionHelpers.<Float>getField(pointer, "cursorX"), 1e-3f);
     }
 }

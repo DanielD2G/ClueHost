@@ -1,5 +1,5 @@
 use super::*;
-use crate::fec::{ReedSolomon, AUDIO_PARITY_MATRIX};
+use crate::fec::{AUDIO_PARITY_MATRIX, ReedSolomon};
 
 /// Data packets plus two parity packets after every fourth, as GFE and Sunshine send them.
 fn stream(count: u16, size: usize) -> Vec<Vec<u8>> {
@@ -82,7 +82,9 @@ fn drops_backlog_then_plays_in_order() {
 
 #[test]
 fn dolby_chunks_recovered_by_fec_come_out_as_whole_frames() {
-    use rubylight_protocol::audio_ext::{chunks_for, ChunkHeader, CHUNK_BYTES, CHUNK_PAYLOAD_BYTES};
+    use rubylight_protocol::audio_ext::{
+        CHUNK_BYTES, CHUNK_PAYLOAD_BYTES, ChunkHeader, chunks_for,
+    };
     // Eight 640 kbit/s AC3 frames of three chunks each: six FEC blocks.
     let frames: Vec<Vec<u8>> = (0..8u8)
         .map(|index| {
@@ -118,7 +120,10 @@ fn dolby_chunks_recovered_by_fec_come_out_as_whole_frames() {
     rx.packets_to_drop = 0;
     let played = run(&mut rx, &packets);
     assert_eq!(rx.stats().packet_count_fec_recovered, 2);
-    assert_eq!(played, frames[2..].iter().cloned().map(Some).collect::<Vec<_>>());
+    assert_eq!(
+        played,
+        frames[2..].iter().cloned().map(Some).collect::<Vec<_>>()
+    );
 }
 
 /// Eight 640 kbit/s AC3 frames (2560 bytes each, the longest AC3 frame), distinct per frame.
@@ -149,8 +154,13 @@ fn unchunked_dolby_frames_over_1400_bytes_arrive_whole_and_fec_repairs_them() {
                 }
                 let mut packet_iv = [0u8; 16];
                 packet_iv[..4].copy_from_slice(&(0x1234 + seq as u32).to_be_bytes());
-                crate::crypto::cbc_encrypt(&KEY, &packet_iv, frame, crate::crypto::CbcPadding::Pkcs7)
-                    .unwrap()
+                crate::crypto::cbc_encrypt(
+                    &KEY,
+                    &packet_iv,
+                    frame,
+                    crate::crypto::CbcPadding::Pkcs7,
+                )
+                .unwrap()
             })
             .collect();
         let mut packets = stream_of(payloads);
@@ -162,17 +172,23 @@ fn unchunked_dolby_frames_over_1400_bytes_arrive_whole_and_fec_repairs_them() {
         let mut rx = AudioReceiver::new(AudioConfig {
             packet_duration_ms: 32,
             encryption: encrypted.then_some(AudioEncryption { key: KEY, iv }),
-            ..config()
         });
         rx.unchunked_frames();
         assert_eq!(rx.max_packet_size(), MAX_UNCHUNKED_PACKET_SIZE);
         rx.packets_to_drop = 0;
         let played = run(&mut rx, &packets);
         let stats = rx.stats();
-        assert_eq!((stats.packet_count_fec_recovered, stats.decrypt_failures), (2, 0));
+        assert_eq!(
+            (stats.packet_count_fec_recovered, stats.decrypt_failures),
+            (2, 0)
+        );
         assert_eq!(stats.packet_count_invalid, 0);
         // The first block only synchronizes the queue.
-        assert_eq!(played, frames[4..].iter().cloned().map(Some).collect::<Vec<_>>(), "{encrypted}");
+        assert_eq!(
+            played,
+            frames[4..].iter().cloned().map(Some).collect::<Vec<_>>(),
+            "{encrypted}"
+        );
     }
 }
 
@@ -298,7 +314,14 @@ fn reordered_packets_drain_buffered_contiguous_packets_immediately() {
     assert_eq!(run(&mut rx, &[data(6).clone()]).len(), 1);
     assert_eq!(run(&mut rx, &[data(7).clone()]).len(), 1);
     assert!(run(&mut rx, &[data(3).clone()]).is_empty());
-    assert_eq!(run(&mut rx, &[data(8).clone(), data(9).clone(), data(10).clone()]).len(), 3);
+    assert_eq!(
+        run(
+            &mut rx,
+            &[data(8).clone(), data(9).clone(), data(10).clone()]
+        )
+        .len(),
+        3
+    );
     assert!(run(&mut rx, &[data(12).clone()]).is_empty());
     let played = run(&mut rx, &[data(11).clone()]);
     assert_eq!(

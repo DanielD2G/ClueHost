@@ -503,6 +503,11 @@ impl Forwarder {
             .collect()
     }
 
+    /// Whether [`Self::end`] has been called (the stream ended and no new attachments are accepted).
+    pub fn is_ended(&self) -> bool {
+        self.inner.table().ended
+    }
+
     /// The stream ended or dropped: everything detaches here (the host detaches its side
     /// itself) and nothing attaches any more.
     pub fn end(&self) {

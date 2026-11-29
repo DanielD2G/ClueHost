@@ -154,6 +154,7 @@ struct CursorKey {
     width: u32,
     height: u32,
     logic: bool,
+    sdr_white_nits: u16,
     pixels_ptr: usize,
 }
 
@@ -199,6 +200,7 @@ impl MetaKey {
                 width: cursor.width,
                 height: cursor.height,
                 logic: cursor.logic,
+                sdr_white_nits: crate::cursor::quantize_sdr_white_nits(cursor.sdr_white_nits),
                 pixels_ptr: Arc::as_ptr(&cursor.pixels).cast::<u8>() as usize,
             }),
             overlay: overlay.map(|overlay| OverlayKey {
@@ -530,5 +532,22 @@ mod tests {
         let mut bad = make_frame(0, 320, 180, 2, Some(1));
         bad[24..28].copy_from_slice(&100u32.to_le_bytes());
         assert!(scan_sequence_offsets(&bad).is_err());
+    }
+
+    #[test]
+    fn cursor_key_distinguishes_sdr_white_nits() {
+        let base = CursorKey {
+            position: [10, 20],
+            width: 32,
+            height: 32,
+            logic: false,
+            sdr_white_nits: crate::cursor::quantize_sdr_white_nits(Some(200.0)),
+            pixels_ptr: 0x2000,
+        };
+        let mut other = base;
+        other.sdr_white_nits = crate::cursor::quantize_sdr_white_nits(Some(300.0));
+        assert_ne!(base, other);
+        other.sdr_white_nits = crate::cursor::quantize_sdr_white_nits(None);
+        assert_ne!(base, other);
     }
 }

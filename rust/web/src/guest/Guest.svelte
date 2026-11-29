@@ -287,7 +287,12 @@
     stopped();
   }}
 />
-<svelte:document onfullscreenchange={() => (fullscreen = !!document.fullscreenElement)} />
+<svelte:document
+  onfullscreenchange={() => {
+    fullscreen = !!document.fullscreenElement;
+    syncCursor();
+  }}
+/>
 
 <main class="media-plane" class:live={phase === 'streaming'}>
   {#if phase !== 'streaming'}
@@ -323,7 +328,7 @@
         oncontextmenu={(event) => event.preventDefault()}
         onblur={blurred}
       >
-        <video id="guest-video" bind:this={video} autoplay playsinline></video>
+        <video id="guest-video" bind:this={video} autoplay playsinline onresize={syncCursor}></video>
         {#if overlayCursor && phase === 'streaming' && (!typing || !surfaceFocused)}
           <img
             class="remote-cursor"

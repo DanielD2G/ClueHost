@@ -85,6 +85,21 @@ fn a_cancelled_password_prompt_stops_the_automatic_attach_until_the_user_acts() 
     assert_eq!(auto_due(std::slice::from_ref(&deck), &auto, &quiet.lock().unwrap(), |_| false, &mut HashMap::new(), Instant::now()), vec![(deck, Route::Direct)]);
 }
 
+#[test]
+fn attach_now_refuses_ended_forwarder_without_claiming_arbitration() {
+    let forwarder = nightjar_core::usb::Forwarder::new(
+        |_| Ok(()),
+        |_| Err("unused".into()),
+        || {},
+    );
+    assert!(!forwarder.is_ended());
+    forwarder.end();
+    assert!(forwarder.is_ended());
+    let local = plugged("1-2", 0x28de, 0x1304, None);
+    let err = attach_now(&forwarder, 9_999_999, Route::Direct, false, &local).unwrap_err();
+    assert_eq!(err, attach_error(&AttachError::Ended));
+}
+
 /// The native answer with these features and the usb permission.
 fn native(features: &str, usb: bool) -> NativeCapabilities {
     serde_json::from_str(&format!(

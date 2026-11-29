@@ -5,5 +5,5 @@
 # with LF line endings): a unit test
 # (`pyrowave_gpu::tests::the_planes_module_was_built_from_the_shader_as_it_is`) compares them.
 pyrowave.hlsl a61a5ed24760691aec16d0aa332948d7f7ba31f1b88a72a758fb38fd18cb2a74
-frame_warp.hlsl 982a4d1a31b59d280ef17772632d4fbf9193429aea2ce43ba944de289fd018b9
-pyrowave-planes.spv 35ac47f53a7fc38460862e553d5ed0a0eb611171a57d117ee4696171cc726a3f
+frame_warp.hlsl bee12b862902153e79354306d424e2796343d37f66059ebbc14258230fad7162
+pyrowave-planes.spv 5c83e22ebfa1e44e27e17ef32adb835b780dbf8742203ef45e59c7275151d549

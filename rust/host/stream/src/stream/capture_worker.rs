@@ -563,15 +563,13 @@ impl Media {
                         signal.reset()?;
                     }
                     progress.mark(crate::stall_watch::Phase::Capture);
-                    // The publication identity this picture carries when the
-                    // capture repeats (`capture = wgcc`): the worker's
-                    // counter, which a repeat keeps. 0 when the capture
-                    // does not repeat; a picture the capture did not return
-                    // must not spend one.
-                    let publication = constant
-                        .as_ref()
-                        .map(|_| origin.wrapping_add(1).max(1))
-                        .unwrap_or(0);
+                    // Monotonic non-zero publication identity for every fresh
+                    // desktop capture. Constant-rate repeats (`capture = wgcc`)
+                    // and static-desktop cursor-only updates (`idd-push`, `ddx`)
+                    // preserve the cached desktop's origin so repeat caches and
+                    // NVIDIA enhancements recognize unchanged desktop pixels. A
+                    // capture that returns `None` must not spend an origin.
+                    let publication = origin.wrapping_add(1).max(1);
                     let captured = (|| {
                         #[cfg(debug_assertions)]
                         crate::soak_fault::check("DXGI_ERROR_ACCESS_LOST")?;
@@ -583,8 +581,10 @@ impl Media {
                             capture_warnings.clear("capture_recovery");
                             let (captured, focus, desktop_updated) =
                                 (image.captured, image.focus, image.desktop_updated);
-                            if let Some(rate) = &mut constant {
+                            if desktop_updated || image.origin == publication {
                                 origin = publication;
+                            }
+                            if let Some(rate) = &mut constant {
                                 rate.published(image.published);
                             }
                             worker.publish_capture(image, captured, focus, desktop_updated)?;

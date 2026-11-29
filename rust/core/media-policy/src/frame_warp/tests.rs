@@ -129,6 +129,13 @@ fn the_measurer_leaves_out_what_stands_still_with_the_gpus_hud() {
     });
     assert!(measurer.both.is_none() && measurer.hud.is_none());
     assert!(measurer.still.mask().is_some());
+    // A thumbnail/picture reset clears what stood still too so stale static pixels
+    // from an earlier picture or session are forgotten.
+    measurer.catch_up(Resets {
+        thumbnail: 1,
+        hud: 1,
+    });
+    assert!(measurer.still.mask().is_none());
 }
 
 #[test]

@@ -294,6 +294,7 @@ public final class HubProfileSheet {
         int scale = stream.optInt("resolution_scale_pct", 0);
         String codec = stream.optString("codec", "");
         Object hdrRaw = stream.raw("hdr");
+        Object hostAudioRaw = stream.raw("play_audio_on_host");
         StringBuilder sb = new StringBuilder();
         if (w > 0 && h > 0) sb.append(w).append('×').append(h);
         if (fps > 0) {
@@ -315,6 +316,13 @@ public final class HubProfileSheet {
         if (scale > 0) {
             if (sb.length() > 0) sb.append(" · ");
             sb.append(scale).append('%');
+        }
+        if (hostAudioRaw instanceof Boolean) {
+            if (sb.length() > 0) sb.append(" · ");
+            sb.append(activity.getString(R.string.title_checkbox_host_audio))
+                    .append(": ")
+                    .append(activity.getString((Boolean) hostAudioRaw
+                            ? R.string.host_profile_on : R.string.host_profile_off));
         }
         return sb.toString();
     }

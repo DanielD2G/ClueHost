@@ -129,15 +129,16 @@ impl Streaming {
             let props = SDL_GetRendererProperties(renderer);
             let pq_output = crate::sdl::output_decision() == Some(Ok(crate::handheld::Output::Pq));
             let planes_direct = unscaled && self.texture.draws_planes_direct();
-            // What `draw_overlay` in app/overlay.rs draws: nothing, or egui meshes, which write PQ themselves
-            // (`ui_pq`) where a frame could be video only but for them.
-            let meshes = self.draws_overlay_meshes();
+            // What `draw_overlay` in app/overlay.rs and `cursor.draw_overlay` draw: nothing, or
+            // textured draws that write PQ themselves (`ui_pq`) where a frame could be video only
+            // but for them.
+            let ui_draws = self.draws_overlay_meshes() || self.cursor.draws_overlay();
             let frame = present::VideoOnlyFrame {
                 pq_output,
                 planes_direct,
                 nothing_else: self.facts.role != nightjar_core::http::AppRole::InputOnly
                     && !self.mic_only()
-                    && (!meshes || (pq_output && planes_direct && self.texture.ui_draws_pq(renderer))),
+                    && (!ui_draws || (pq_output && planes_direct && self.texture.ui_draws_pq(renderer))),
                 read_back: SDL_GetBooleanProperty(props, READ_BACK_PROPERTY.as_ptr(), false),
             };
             let (asked, line) = self.texture.video_only().wanted(frame, session::now_us());

@@ -343,7 +343,8 @@ impl Session {
             if let Some(channel) = &mut self.cursor {
                 match channel.sync(&self.gpu) {
                     Ok(sync) => {
-                        image.cursor = sync.cursor;
+                        image.cursor =
+                            cursor::sanitize_cursor_for_surface(sync.cursor, image.pixel);
                         image.separated_cursor = sync.active;
                     }
                     Err(error) => {
@@ -406,7 +407,7 @@ impl Session {
                 }
                 let mut image = (**cached).clone();
                 let stamp = Instant::now();
-                image.cursor = sync.cursor;
+                image.cursor = cursor::sanitize_cursor_for_surface(sync.cursor, image.pixel);
                 image.separated_cursor = sync.active;
                 image.captured = stamp;
                 image.wgc_stamp = None;

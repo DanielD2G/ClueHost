@@ -429,6 +429,7 @@
     const from = stream;
     if (quitting || !from || from.closed) return;
     cursor.reset();
+    from.requestCursorShapes(false, false);
     quitting = true;
     libraryRun++;
     attempt = null;
@@ -601,7 +602,12 @@
 </script>
 
 <svelte:window onkeydown={windowKey} onkeyup={windowKeyUp} onblur={blurred} onpointerdown={pointed} onpointermove={pointed} onresize={syncCursor} onpagehide={() => stream?.close()} />
-<svelte:document onfullscreenchange={() => (fullscreen = !!document.fullscreenElement)} />
+<svelte:document
+  onfullscreenchange={() => {
+    fullscreen = !!document.fullscreenElement;
+    syncCursor();
+  }}
+/>
 
 <main class="media-plane" class:live class:hinted={footHints} bind:this={page}>
   {#if !live}
@@ -657,7 +663,7 @@
       oncontextmenu={(event) => event.preventDefault()}
       onblur={blurred}
     >
-      <video id="play-video" bind:this={video} autoplay playsinline></video>
+      <video id="play-video" bind:this={video} autoplay playsinline onresize={syncCursor}></video>
       {#if overlayCursor && phase === 'stream' && !menu && source !== 'mouse'}
         <img
           class="remote-cursor"

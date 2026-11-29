@@ -329,6 +329,7 @@ final class GameVideoOutput {
                 autoCompositorKeepalive = false;
                 autoCompositorPulse = false;
                 autoCompositorViewFallback = false;
+                surfaceControlKeepaliveTried = false;
                 game.bitrateHandler.removeCallbacks(endCompositorPulse);
             }
         }

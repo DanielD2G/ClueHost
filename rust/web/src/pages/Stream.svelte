@@ -226,7 +226,11 @@
     buttons = 0;
     wheelInput = new Wheel();
     cursor.reset();
-    current.requestCursorShapes(true, true);
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: fine)').matches) {
+      current.requestCursorShapes(true, true);
+    } else {
+      current.requestCursorShapes(false, false);
+    }
     // Called before the first await: `video.play()` needs the click's user gesture in Safari.
     const started = current.start(app.id, choice, video, (text) => (status = text));
     try {

@@ -722,6 +722,9 @@ const ARBITRATION_WAIT: Duration = Duration::from_millis(1000);
 /// Opens `local` and asks the PC to attach it; what failed, for the user. A controller among
 /// them is paused here from now until the attachment ends ([`crate::usb_arbitration`]).
 fn attach_now(forwarder: &Forwarder, owner: u64, route: Route, by_hand: bool, local: &Local) -> Result<u32, String> {
+    if forwarder.is_ended() {
+        return Err(attach_error(&AttachError::Ended));
+    }
     // An unshared usbipd-win device needs Windows' administrator prompt, so automatic attach
     // refuses it before claiming controller arbitration (avoiding a needless gamepad drop).
     if route == Route::Usbipd && !by_hand && !local.usbipd.is_shared() {

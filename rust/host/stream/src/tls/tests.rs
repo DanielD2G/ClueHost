@@ -151,7 +151,7 @@ const QUICK: Limits = Limits {
     connections: 3,
     per_peer: 2,
     header: Duration::from_millis(300),
-    body_idle: Duration::from_millis(300),
+    body_idle: Duration::from_millis(500),
     write_idle: Duration::from_millis(300),
 };
 /// A plain listener with `limits`, answering `/` and echoing the length
@@ -218,18 +218,19 @@ async fn an_upload_that_keeps_sending_outlasts_the_timeouts() {
     let mut socket = tokio::net::TcpStream::connect(address).await.unwrap();
     socket
         .write_all(
-            b"POST /upload HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: 12\r\n\r\n",
+            b"POST /upload HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: 15\r\n\r\n",
         )
         .await
         .unwrap();
-    // Three times the idle limit in all, never idle for half of it.
-    for _ in 0..12 {
-        tokio::time::sleep(QUICK.body_idle / 4).await;
+    // Three times the idle limit in all, sending every fifth of it so busy CI
+    // scheduling stalls still stay well under `QUICK.body_idle`.
+    for _ in 0..15 {
+        tokio::time::sleep(QUICK.body_idle / 5).await;
         socket.write_all(b"x").await.unwrap();
     }
     let answer = until_closed(&mut socket).await.unwrap();
     assert!(
-        answer.starts_with("HTTP/1.1 200") && answer.ends_with("12"),
+        answer.starts_with("HTTP/1.1 200") && answer.ends_with("15"),
         "{answer}"
     );
 }

@@ -611,6 +611,8 @@ impl Measurer {
     pub fn catch_up(&mut self, resets: Resets) {
         if resets.thumbnail != self.previous_resets {
             self.previous = None;
+            self.still.clear();
+            self.both = None;
             self.previous_resets = resets.thumbnail;
         }
         if resets.hud != self.hud_resets {

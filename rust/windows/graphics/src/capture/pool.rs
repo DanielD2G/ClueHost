@@ -165,7 +165,7 @@ impl GpuImage {
     }
     /// Take `source`'s timing, pointer, focus and content identity for a
     /// picture made from it (the NVIDIA image enhancements).
-    pub(crate) fn inherit(&mut self, source: &GpuImage) {
+    pub fn inherit(&mut self, source: &GpuImage) {
         self.captured = source.captured;
         self.wgc_stamp = source.wgc_stamp;
         self.acquired = source.acquired;
@@ -176,6 +176,14 @@ impl GpuImage {
         self.repeat = source.repeat;
         self.origin = source.origin;
         self.desktop_updated = source.desktop_updated;
+    }
+    /// Clears any per-cursor HDR white level (`sdr_white_nits`) so downstream
+    /// compositing falls back to the frame's own `sdrWhiteScale` (used when RTX HDR
+    /// generates an FP16 scRGB picture from an SDR desktop).
+    pub fn clear_cursor_sdr_white(&mut self) {
+        if let Some(cursor) = &mut self.cursor {
+            cursor.sdr_white_nits = None;
+        }
     }
     /// Leave the pointer out of this picture, for a device that draws it itself. Only a
     /// pointer the capture supplies apart can be left out.

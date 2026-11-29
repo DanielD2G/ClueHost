@@ -217,11 +217,20 @@ pub(super) fn encode_frame(
         && {
             let separated = can_leave_pointer_out(backend, image.cursor_separated());
             let raw_pointer = image.pointer().filter(|_| separated);
+            let picture = if image.width > 0 && image.height > 0 {
+                (stream.width, stream.height)
+            } else {
+                (0, 0)
+            };
             let hotspot_pos = raw_pointer.as_ref().map(|p| {
-                [
-                    p.position[0].saturating_add(p.hotspot[0]),
-                    p.position[1].saturating_add(p.hotspot[1]),
-                ]
+                let (x, y) = butterpollo_win_graphics::encoder::scale_cursor_hotspot(
+                    p.position,
+                    p.hotspot,
+                    (p.width, p.height),
+                    (image.width, image.height),
+                    picture,
+                );
+                [x, y]
             });
             let pointer = raw_pointer.map(|p| butterpollo_input_policy::client_cursor::Pointer {
                 width: p.width,
@@ -234,7 +243,7 @@ pub(super) fn encode_frame(
                 pointer,
                 &image.gpu.display.display_name,
                 hotspot_pos,
-                (image.width, image.height),
+                picture,
             ) {
                 let _ = m.control_wake.send(&[1]);
             }

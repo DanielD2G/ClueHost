@@ -441,6 +441,21 @@ impl Media {
                 let host_audio = super::plays_host_audio(&config, &s.launch);
                 audio_check = Instant::now() + Duration::from_secs(1);
                 if route.is_none() {
+                    if retains_app_audio(&s.launch) {
+                        let stale = {
+                            let mut retained = h.app_audio.lock().unwrap();
+                            if retained.as_ref().is_some_and(|existing| {
+                                Arc::strong_count(existing) == 1
+                                    && existing.is_sole_active()
+                                    && !existing.matches_request(&config, host_audio)
+                            }) {
+                                retained.take()
+                            } else {
+                                None
+                            }
+                        };
+                        drop(stale);
+                    }
                     match butterpollo_win_io::audio_route::Route::acquire(
                         &config,
                         &h.directory,

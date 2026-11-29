@@ -647,4 +647,5 @@
     <string name="party_audio_bt_a2dp_notice">Bluetooth kulaklıkların stereo kalması için cihazın dahili mikrofonu kullanılıyor.</string>
     <string name="title_seekbar_stick_outer_deadzone">Çubuk dış ölü bölgesi</string>
     <string name="summary_seekbar_stick_outer_deadzone">Fiziksel kenara ulaşmadan tam çubuk hareketine erişir. Çubuk kenarda tam hıza ulaşamıyorsa artırın; dış kısımda hassas nişan alma aralığını daralttığı için gerekmiyorsa 0 olarak bırakın.</string>
+    <string name="controller_studio_deadzone_readout_outer">%1$d%% · Dış %2$d%% · Tetik %3$d%%</string>
 </resources>

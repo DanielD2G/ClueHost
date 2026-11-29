@@ -493,11 +493,27 @@ final class GameMenuActions {
         game.hostExitRequested = true;
         new Thread(() -> {
             try {
-                client.installHostUpdate();
-                com.limelight.nativeapi.KnownUpdates.forget(details.uuid);
+                com.limelight.nativeapi.NativePcPower.Update update = client.installHostUpdate();
+                if (update.offered() == null && !update.inProgress) {
+                    game.runOnUiThread(() -> {
+                        game.bitrateHandler.removeCallbacks(hostExitFailed);
+                        game.hostExitRequested = false;
+                        if (game.foreground && generation == game.foregroundGeneration
+                                && game.connected && !game.isFinishing()) {
+                            game.messages.alert(R.string.host_update_none, Toast.LENGTH_LONG);
+                        } else {
+                            Toast.makeText(app, R.string.host_update_none, Toast.LENGTH_LONG).show();
+                        }
+                    });
+                    return;
+                }
                 com.limelight.console.HostFeed.noteStreamEnded(details.uuid);
+                String targetVersion = update.offered() != null ? update.offered() : version;
+                String toast = update.waitingFor != null && !update.waitingFor.isEmpty()
+                        ? app.getString(R.string.host_update_waiting, update.waitingFor)
+                        : app.getString(R.string.host_update_started, targetVersion);
                 game.runOnUiThread(() -> {
-                    Toast.makeText(app, app.getString(R.string.host_update_started, version), Toast.LENGTH_LONG).show();
+                    Toast.makeText(app, toast, Toast.LENGTH_LONG).show();
                     game.finish();
                 });
             } catch (com.limelight.nativeapi.NativeApiException | RuntimeException e) {

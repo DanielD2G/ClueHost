@@ -130,8 +130,7 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
         StreamSettings activity = (StreamSettings) getActivity();
         if (!activity.searchQuery.isEmpty()) return false;
         String raw = getArguments() == null ? null : getArguments().getString(ARG_SECTION);
-        String normalized = StreamSettings.normalizeSection(raw);
-        return StreamSettings.CONTROLLER_SECTION.equals(raw) || "input".equals(normalized);
+        return StreamSettings.CONTROLLER_SECTION.equals(raw);
     }
 
     private void syncStudioCard() {

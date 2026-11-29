@@ -278,8 +278,16 @@ public class GameTvDisplayCompatibilityTest {
 
         game.onPause();
         assertNull("pause clears unlocked keepalive synchronously", game.videoOutput.compositorHeartbeat);
+        assertFalse("pause resets surfaceControlKeepaliveTried for unlocked probe",
+                game.videoOutput.surfaceControlKeepaliveTried);
         game.onResume();
         assertNull("unlocked keepalive does not resume after pause", game.videoOutput.compositorHeartbeat);
+
+        // Next Stage 2 probe after pause/resume must still try the silent stream keepalive first.
+        game.videoOutput.setAutoCompositorKeepalive(true);
+        shadowOf(Looper.getMainLooper()).idle();
+        assertFalse("pause must not cause premature escalation to 100 ms View fallback",
+                game.videoOutput.autoCompositorViewFallback);
     }
 
     @Test

@@ -323,3 +323,46 @@ fn a_growing_deep_queue_at_startup_cuts_from_initial_full_state() {
         "startup queue cut should prevent buffer-overflow loss"
     );
 }
+
+/// A flat route-change RTT step smoothed through ENet's EWMA rises from
+/// `QUEUE_MARGIN` (+15 ms) past `QUEUE_FULL_MARGIN` (+80 ms) before flattening
+/// out. From `State::Full`, it must never falsely trigger a queue cut, while a
+/// genuinely growing queue smoothed through the same EWMA still cuts.
+#[test]
+fn a_flat_ewma_route_change_step_in_full_state_never_cuts_while_a_growing_queue_does() {
+    // 1. Flat +100 ms and +120 ms route-change steps under 100 ms EWMA (alpha = 0.1)
+    // and 500 ms ENet ping EWMA (alpha = 1/8).
+    for step_ms in [100.0f64, 120.0] {
+        for (tick_ms, alpha) in [(100u64, 0.1f64), (500u64, 0.125f64)] {
+            let mut rig = Rig::new(40_000);
+            rig.clean(3_000);
+            assert_eq!(rig.lr.state(), State::Full);
+            let mut shown = 0.0f64;
+            for _ in 0..(30_000 / tick_ms) {
+                shown += (step_ms - shown) * alpha;
+                rig.rtt = Duration::from_millis(20 + shown.round() as u64);
+                rig.run(tick_ms, |_, _, _| {});
+            }
+            assert!(
+                queue_changes(&rig).is_empty(),
+                "flat +{step_ms} ms step (tick={tick_ms} ms, alpha={alpha}) falsely cut: {:?}",
+                rig.changes
+            );
+        }
+    }
+
+    // 2. Genuinely growing queue from initial `State::Full` through the same EWMA cuts cleanly.
+    let mut rig = Rig::new(40_000);
+    rig.clean(3_000);
+    assert_eq!(rig.lr.state(), State::Full);
+    let mut queue = 0.0f64;
+    let _ = queue_for(&mut rig, 30_000, 15_000, &mut queue);
+    let cuts = queue_changes(&rig);
+    assert!(
+        !cuts.is_empty(),
+        "growing queue from State::Full must cut: {:?}",
+        rig.changes
+    );
+    assert_eq!(cuts[0].1.kind, ChangeKind::StepDown);
+    assert!(rig.kbps < 40_000);
+}

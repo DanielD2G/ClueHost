@@ -1119,6 +1119,12 @@ label = "Prefer 10-bit SDR"
 control = "bool"
 
 [[console.app]]
+key = "phase-lock"
+group = "App display and frame generation"
+label = "Phase lock (time captures to client display refresh; empty uses the host's)"
+control = "bool"
+
+[[console.app]]
 key = "absolute-left-release-delay"
 group = "App display and frame generation"
 label = "Touch and pen click delay (milliseconds, 0 to 1000; empty uses the host's 10)"
@@ -1239,6 +1245,12 @@ choices = ["exclusive", "extended", "extended_primary", "extended_isolated", "ex
 key = "prefer_10bit_sdr"
 group = "Device preferences"
 label = "Prefer 10-bit SDR"
+control = "bool"
+
+[[console.client]]
+key = "phase_lock"
+group = "Device preferences"
+label = "Phase lock (time captures to client display refresh; empty uses the host's)"
 control = "bool"
 
 [[console.client]]

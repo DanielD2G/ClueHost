@@ -8,14 +8,14 @@ use crate::glyphs::Style;
 use crate::pads_view::{PadBrand, PadsView};
 use crate::strings::tr;
 use crate::theme::{
-    high_contrast, look, radius, regular, semibold, shade, space, text, Look, ACCENT_TEXT, MOON,
-    ON_MOON, ON_SURFACE, ON_SURFACE_VARIANT, OUTLINE, OUTLINE_VARIANT, SURFACE, SURFACE_HIGH,
+    ACCENT_TEXT, Look, MOON, ON_MOON, ON_SURFACE, ON_SURFACE_VARIANT, OUTLINE, OUTLINE_VARIANT,
+    SURFACE, SURFACE_HIGH, high_contrast, look, radius, regular, semibold, shade, space, text,
 };
 use crate::ui::settings_previews::Ink;
 use crate::ui::{glass, spring};
 use egui::{
-    pos2, vec2, Align2, Color32, CornerRadius, Id, Painter, Rect, Sense, Shape, Stroke, StrokeKind,
-    Ui,
+    Align2, Color32, CornerRadius, Id, Painter, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2,
+    vec2,
 };
 
 const CARD_PAD: f32 = 14.0;
@@ -44,7 +44,12 @@ pub(in crate::ui) enum StudioLayout {
 }
 
 impl StudioLayout {
-    pub const ALL: [Self; 4] = [Self::Xbox, Self::PlayStation, Self::Nintendo, Self::SteamDeck];
+    pub const ALL: [Self; 4] = [
+        Self::Xbox,
+        Self::PlayStation,
+        Self::Nintendo,
+        Self::SteamDeck,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -107,6 +112,33 @@ pub(in crate::ui) fn stick_response(x: f32, deadzone_pct: u32, outer_deadzone_pc
     }
 }
 
+/// Normalized `(inner, outer)` deadzone ring radii in `0.0..=1.0` on a consistent radial scale so
+/// the inner deadzone ring never renders outside the outer saturation ring.
+fn stick_ring_fractions(deadzone_pct: u32, outer_deadzone_pct: u32) -> (f32, f32) {
+    let outer = (1.0 - (outer_deadzone_pct as f32 / 100.0).clamp(0.0, 0.5)).clamp(0.5, 1.0);
+    let inner = (deadzone_pct as f32 / 100.0).clamp(0.0, 0.95).min(outer);
+    (inner, outer)
+}
+
+/// Sample points `(x, y)` in `0.0..=1.0` for the stick response curve plot, handling the
+/// degenerate `outer_limit <= dz` case as a clean vertical step at `dz`.
+fn response_curve_points(dz_anim: f32, outer_anim: f32) -> Vec<(f32, f32)> {
+    let dz_anim = dz_anim.clamp(0.0, 0.95);
+    let outer_anim = outer_anim.clamp(0.0, 0.5);
+    let outer_limit = (1.0 - outer_anim).max(dz_anim);
+    let dz_pct = (dz_anim * 100.0).round() as u32;
+    let outer_pct = (outer_anim * 100.0).round() as u32;
+    if outer_limit <= dz_anim + 1e-4 || 100u32.saturating_sub(outer_pct) <= dz_pct {
+        vec![(0.0, 0.0), (dz_anim, 0.0), (dz_anim, 1.0), (1.0, 1.0)]
+    } else {
+        let mid_x = (dz_anim + outer_limit) * 0.5;
+        [0.0_f32, dz_anim, mid_x, outer_limit, 1.0]
+            .into_iter()
+            .map(|x| (x, stick_response(x, dz_pct, outer_pct)))
+            .collect()
+    }
+}
+
 /// Renders the Visual Controller Studio card at the top of `Controls` / `Controller`.
 pub(in crate::ui) fn show(
     ui: &mut Ui,
@@ -133,7 +165,11 @@ pub(in crate::ui) fn show(
     } else {
         19.0 + ui
             .painter()
-            .layout_no_wrap(labels.scope.to_owned(), regular(text::CAPTION), *ON_SURFACE_VARIANT)
+            .layout_no_wrap(
+                labels.scope.to_owned(),
+                regular(text::CAPTION),
+                *ON_SURFACE_VARIANT,
+            )
             .size()
             .x
     };
@@ -151,18 +187,36 @@ pub(in crate::ui) fn show(
     let side_by_side = avail >= 560.0;
     let header_stacked = avail < 520.0 || title_w + scope_w + 12.0 + pills_w > inner_w;
     let header_h = if header_stacked { 58.0 } else { 32.0 };
-    let body_h = if side_by_side { PANEL_H } else { PANEL_H * 2.0 + space::M };
+    let body_h = if side_by_side {
+        PANEL_H
+    } else {
+        PANEL_H * 2.0 + space::M
+    };
     let card_h = CARD_PAD * 2.0 + header_h + space::S + body_h;
     let (card_rect, _) = ui.allocate_exact_size(vec2(avail, card_h), Sense::hover());
 
     if ui.is_rect_visible(card_rect) {
         let mut bg = Vec::new();
-        glass::group(&mut bg, ui.ctx(), card_rect, f32::from(radius::PANEL), shade::TINT_GROUP_FILL.get());
+        glass::group(
+            &mut bg,
+            ui.ctx(),
+            card_rect,
+            f32::from(radius::PANEL),
+            shade::TINT_GROUP_FILL.get(),
+        );
         ui.painter().extend(bg);
     }
 
     let inner = card_rect.shrink(CARD_PAD);
-    paint_header(ui, inner, header_stacked, layered, active_layout, pick_id, labels);
+    paint_header(
+        ui,
+        inner,
+        header_stacked,
+        layered,
+        active_layout,
+        pick_id,
+        labels,
+    );
 
     let body_top = inner.top() + header_h + space::S;
     let (pad_rect, curve_rect) = if side_by_side {
@@ -171,12 +225,18 @@ pub(in crate::ui) fn show(
         let curve_w = (inner.width() - gap - pad_w).max(120.0);
         (
             Rect::from_min_size(pos2(inner.left(), body_top), vec2(pad_w, PANEL_H)),
-            Rect::from_min_size(pos2(inner.left() + pad_w + gap, body_top), vec2(curve_w, PANEL_H)),
+            Rect::from_min_size(
+                pos2(inner.left() + pad_w + gap, body_top),
+                vec2(curve_w, PANEL_H),
+            ),
         )
     } else {
         (
             Rect::from_min_size(pos2(inner.left(), body_top), vec2(inner.width(), PANEL_H)),
-            Rect::from_min_size(pos2(inner.left(), body_top + PANEL_H + space::M), vec2(inner.width(), PANEL_H)),
+            Rect::from_min_size(
+                pos2(inner.left(), body_top + PANEL_H + space::M),
+                vec2(inner.width(), PANEL_H),
+            ),
         )
     };
 
@@ -200,12 +260,18 @@ fn paint_header(
     let title_pos = pos2(inner.left(), inner.top() + 4.0);
     painter.galley(title_pos, title.clone(), *ON_SURFACE);
 
-    let pill_y = if stacked { inner.top() + 26.0 } else { inner.top() + 1.0 };
+    let pill_y = if stacked {
+        inner.top() + 26.0
+    } else {
+        inner.top() + 1.0
+    };
     let pills: Vec<_> = StudioLayout::ALL
         .into_iter()
         .map(|layout| {
             let words = layout.label();
-            let g = ui.painter().layout_no_wrap(words.to_owned(), semibold(text::CAPTION), *ON_SURFACE);
+            let g =
+                ui.painter()
+                    .layout_no_wrap(words.to_owned(), semibold(text::CAPTION), *ON_SURFACE);
             let w = g.size().x + 16.0;
             (layout, words, g, w)
         })
@@ -219,16 +285,28 @@ fn paint_header(
     };
 
     if !layered {
-        let scope = ui
-            .painter()
-            .layout_no_wrap(labels.scope.to_owned(), regular(text::CAPTION), *ON_SURFACE_VARIANT);
+        let scope = ui.painter().layout_no_wrap(
+            labels.scope.to_owned(),
+            regular(text::CAPTION),
+            *ON_SURFACE_VARIANT,
+        );
         let sx = title_pos.x + title.size().x + 10.0;
-        let limit_x = if stacked { inner.right() } else { pills_left - 8.0 };
+        let limit_x = if stacked {
+            inner.right()
+        } else {
+            pills_left - 8.0
+        };
         if sx + 9.0 + scope.size().x <= limit_x {
-            ui.painter()
-                .circle_filled(pos2(sx + 3.0, title_pos.y + title.size().y / 2.0), 2.5, *ACCENT_TEXT);
+            ui.painter().circle_filled(
+                pos2(sx + 3.0, title_pos.y + title.size().y / 2.0),
+                2.5,
+                *ACCENT_TEXT,
+            );
             ui.painter().galley(
-                pos2(sx + 9.0, title_pos.y + (title.size().y - scope.size().y) / 2.0),
+                pos2(
+                    sx + 9.0,
+                    title_pos.y + (title.size().y - scope.size().y) / 2.0,
+                ),
                 scope,
                 *ON_SURFACE_VARIANT,
             );
@@ -245,20 +323,38 @@ fn paint_header(
         }
         let selected = layout == active;
         let resp = ui.interact(rect, pick_id.with(layout as u8), Sense::click());
-        resp.widget_info(move || egui::WidgetInfo::selected(egui::Role::Button, true, selected, words));
+        resp.widget_info(move || {
+            egui::WidgetInfo::selected(egui::Role::Button, true, selected, words)
+        });
         if resp.clicked() {
             ui.data_mut(|d| d.insert_temp(pick_id, layout));
         }
         let round = CornerRadius::same(15);
         let (fill, stroke, ink) = if selected {
-            let f = if high_contrast() { Color32::TRANSPARENT } else { MOON.gamma_multiply(0.18) };
+            let f = if high_contrast() {
+                Color32::TRANSPARENT
+            } else {
+                MOON.gamma_multiply(0.18)
+            };
             (f, Stroke::new(1.3, *ACCENT_TEXT), *ACCENT_TEXT)
         } else {
-            let f = if resp.hovered() || resp.has_focus() { *SURFACE_HIGH } else { *SURFACE };
+            let f = if resp.hovered() || resp.has_focus() {
+                *SURFACE_HIGH
+            } else {
+                *SURFACE
+            };
             (f, Stroke::new(1.0, *OUTLINE_VARIANT), *ON_SURFACE_VARIANT)
         };
-        ui.painter().rect(rect, round, fill, stroke, StrokeKind::Inside);
-        ui.painter().galley(pos2(rect.center().x - g.size().x / 2.0, rect.center().y - g.size().y / 2.0), g, ink);
+        ui.painter()
+            .rect(rect, round, fill, stroke, StrokeKind::Inside);
+        ui.painter().galley(
+            pos2(
+                rect.center().x - g.size().x / 2.0,
+                rect.center().y - g.size().y / 2.0,
+            ),
+            g,
+            ink,
+        );
         crate::ui::focus_ring(ui, rect, &resp, 12);
     }
 }
@@ -269,16 +365,30 @@ fn panel_box(painter: &Painter, rect: Rect) {
         Look::Night => Color32::from_rgb(0x11, 0x13, 0x19),
         Look::Oled | Look::HighContrast => Color32::BLACK,
     };
-    painter.rect(rect, CornerRadius::same(radius::CONTROL), fill, Stroke::new(1.0, *OUTLINE_VARIANT), StrokeKind::Inside);
+    painter.rect(
+        rect,
+        CornerRadius::same(radius::CONTROL),
+        fill,
+        Stroke::new(1.0, *OUTLINE_VARIANT),
+        StrokeKind::Inside,
+    );
 }
 
-fn paint_controller_panel(ui: &mut Ui, rect: Rect, s: &Settings, layout: StudioLayout, labels: &Labels<'_>) {
+fn paint_controller_panel(
+    ui: &mut Ui,
+    rect: Rect,
+    s: &Settings,
+    layout: StudioLayout,
+    labels: &Labels<'_>,
+) {
     let painter = ui.painter();
     panel_box(painter, rect);
 
     let stage = Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - 26.0));
     let c = stage.center() + vec2(0.0, 4.0);
-    let u = (stage.width() / 248.0).min(stage.height() / 136.0).clamp(0.55, 1.25);
+    let u = (stage.width() / 248.0)
+        .min(stage.height() / 136.0)
+        .clamp(0.55, 1.25);
     let p = |dx: f32, dy: f32| c + vec2(dx * u, dy * u);
 
     let body_fill = match look() {
@@ -293,49 +403,129 @@ fn paint_controller_panel(ui: &mut Ui, rect: Rect, s: &Settings, layout: StudioL
 
     for side in [-1.0_f32, 1.0] {
         let trig = Rect::from_center_size(p(side * 60.0, -49.0), vec2(32.0 * u, 11.0 * u));
-        painter.rect(trig, CornerRadius::same(4), body_fill, quiet_rim, StrokeKind::Inside);
+        painter.rect(
+            trig,
+            CornerRadius::same(4),
+            body_fill,
+            quiet_rim,
+            StrokeKind::Inside,
+        );
         let fill_w = trig.width() * active_trig;
         let bar = if side < 0.0 {
-            Rect::from_min_size(pos2(trig.right() - fill_w, trig.top()), vec2(fill_w, trig.height()))
+            Rect::from_min_size(
+                pos2(trig.right() - fill_w, trig.top()),
+                vec2(fill_w, trig.height()),
+            )
         } else {
             Rect::from_min_size(trig.min, vec2(fill_w, trig.height()))
         };
         if !high_contrast() {
-            painter.rect_filled(bar.shrink(2.0), CornerRadius::same(2), MOON.gamma_multiply(0.55));
+            painter.rect_filled(
+                bar.shrink(2.0),
+                CornerRadius::same(2),
+                MOON.gamma_multiply(0.55),
+            );
         }
         let bump = Rect::from_center_size(p(side * 58.0, -37.0), vec2(38.0 * u, 8.0 * u));
-        painter.rect(bump, CornerRadius::same(3), body_fill, rim, StrokeKind::Inside);
+        painter.rect(
+            bump,
+            CornerRadius::same(3),
+            body_fill,
+            rim,
+            StrokeKind::Inside,
+        );
     }
 
     if layout == StudioLayout::SteamDeck {
         let deck = Rect::from_center_size(p(0.0, 2.0), vec2(204.0 * u, 84.0 * u));
-        painter.rect(deck, CornerRadius::same((18.0 * u) as u8), body_fill, rim, StrokeKind::Inside);
+        painter.rect(
+            deck,
+            CornerRadius::same((18.0 * u) as u8),
+            body_fill,
+            rim,
+            StrokeKind::Inside,
+        );
         let screen = Rect::from_center_size(p(0.0, 2.0), vec2(90.0 * u, 56.0 * u));
-        painter.rect(screen, CornerRadius::same(4), shade::TINT_TRACK_FILL.get(), Stroke::new(1.2, *ACCENT_TEXT), StrokeKind::Inside);
+        painter.rect(
+            screen,
+            CornerRadius::same(4),
+            shade::TINT_TRACK_FILL.get(),
+            Stroke::new(1.2, *ACCENT_TEXT),
+            StrokeKind::Inside,
+        );
         for side in [-1.0_f32, 1.0] {
             let pad = Rect::from_center_size(p(side * 64.0, 18.0), vec2(20.0 * u, 20.0 * u));
-            painter.rect(pad, CornerRadius::same(3), *SURFACE, Stroke::new(1.1, *ACCENT_TEXT), StrokeKind::Inside);
+            painter.rect(
+                pad,
+                CornerRadius::same(3),
+                *SURFACE,
+                Stroke::new(1.1, *ACCENT_TEXT),
+                StrokeKind::Inside,
+            );
         }
     } else {
-        painter.add(Shape::convex_polygon(vec![p(-68.0, -32.0), p(68.0, -32.0), p(76.0, 18.0), p(-76.0, 18.0)], body_fill, Stroke::NONE));
+        painter.add(Shape::convex_polygon(
+            vec![
+                p(-68.0, -32.0),
+                p(68.0, -32.0),
+                p(76.0, 18.0),
+                p(-76.0, 18.0),
+            ],
+            body_fill,
+            Stroke::NONE,
+        ));
         for side in [-1.0_f32, 1.0] {
             painter.add(Shape::convex_polygon(
-                vec![p(side * 40.0, -20.0), p(side * 86.0, -14.0), p(side * 95.0, 32.0), p(side * 80.0, 47.0), p(side * 60.0, 43.0), p(side * 40.0, 18.0)],
+                vec![
+                    p(side * 40.0, -20.0),
+                    p(side * 86.0, -14.0),
+                    p(side * 95.0, 32.0),
+                    p(side * 80.0, 47.0),
+                    p(side * 60.0, 43.0),
+                    p(side * 40.0, 18.0),
+                ],
                 body_fill,
                 Stroke::NONE,
             ));
         }
         painter.add(Shape::closed_line(
-            vec![p(-66.0, -32.0), p(66.0, -32.0), p(86.0, -14.0), p(96.0, 32.0), p(82.0, 48.0), p(62.0, 44.0), p(42.0, 18.0), p(-42.0, 18.0), p(-62.0, 44.0), p(-82.0, 48.0), p(-96.0, 32.0), p(-86.0, -14.0)],
+            vec![
+                p(-66.0, -32.0),
+                p(66.0, -32.0),
+                p(86.0, -14.0),
+                p(96.0, 32.0),
+                p(82.0, 48.0),
+                p(62.0, 44.0),
+                p(42.0, 18.0),
+                p(-42.0, 18.0),
+                p(-62.0, 44.0),
+                p(-82.0, 48.0),
+                p(-96.0, 32.0),
+                p(-86.0, -14.0),
+            ],
             rim,
         ));
     }
 
     if layout == StudioLayout::PlayStation {
         let tp = Rect::from_center_size(p(0.0, -15.0), vec2(54.0 * u, 24.0 * u));
-        let tp_stroke = if s.gamepad_touchpad_as_mouse { Stroke::new(1.6, *ACCENT_TEXT) } else { quiet_rim };
-        let tp_fill = if s.gamepad_touchpad_as_mouse && !high_contrast() { MOON.gamma_multiply(0.16) } else { *SURFACE };
-        painter.rect(tp, CornerRadius::same(4), tp_fill, tp_stroke, StrokeKind::Inside);
+        let tp_stroke = if s.gamepad_touchpad_as_mouse {
+            Stroke::new(1.6, *ACCENT_TEXT)
+        } else {
+            quiet_rim
+        };
+        let tp_fill = if s.gamepad_touchpad_as_mouse && !high_contrast() {
+            MOON.gamma_multiply(0.16)
+        } else {
+            *SURFACE
+        };
+        painter.rect(
+            tp,
+            CornerRadius::same(4),
+            tp_fill,
+            tp_stroke,
+            StrokeKind::Inside,
+        );
         painter.circle_stroke(p(0.0, 6.0), 4.5 * u, Stroke::new(1.3, *ACCENT_TEXT));
     } else if layout != StudioLayout::SteamDeck {
         painter.circle_stroke(p(0.0, -14.0), 6.0 * u, Stroke::new(1.5, *ACCENT_TEXT));
@@ -346,52 +536,109 @@ fn paint_controller_panel(ui: &mut Ui, rect: Rect, s: &Settings, layout: StudioL
     let (l_stick, dpad, r_stick) = match layout {
         StudioLayout::PlayStation => (p(-28.0, 10.0), p(-56.0, -10.0), p(28.0, 10.0)),
         StudioLayout::SteamDeck => (p(-64.0, -14.0), p(-86.0, -4.0), p(64.0, -14.0)),
-        StudioLayout::Xbox | StudioLayout::Nintendo => (p(-54.0, -10.0), p(-30.0, 8.0), p(30.0, 8.0)),
+        StudioLayout::Xbox | StudioLayout::Nintendo => {
+            (p(-54.0, -10.0), p(-30.0, 8.0), p(30.0, 8.0))
+        }
     };
 
     let stick_r = 12.5 * u;
-    let dz_frac = (s.deadzone as f32 / 50.0).clamp(0.14, 0.85);
-    let outer_frac = (1.0 - s.stick_outer_deadzone as f32 / 100.0).clamp(0.5, 1.0);
+    let (dz_frac, outer_frac) = stick_ring_fractions(s.deadzone, s.stick_outer_deadzone);
     for center in [l_stick, r_stick] {
         painter.circle(center, stick_r, *SURFACE, quiet_rim);
-        if !high_contrast() {
-            painter.circle_filled(center, stick_r * dz_frac, MOON.gamma_multiply(0.22));
+        if dz_frac > 0.0 {
+            if !high_contrast() {
+                painter.circle_filled(center, stick_r * dz_frac, MOON.gamma_multiply(0.22));
+            }
+            painter.circle_stroke(center, stick_r * dz_frac, Stroke::new(1.5, *ACCENT_TEXT));
         }
         if s.stick_outer_deadzone > 0 {
             painter.circle_stroke(center, stick_r * outer_frac, Stroke::new(1.1, *ACCENT_TEXT));
         }
-        painter.circle_stroke(center, stick_r * dz_frac, Stroke::new(1.5, *ACCENT_TEXT));
     }
 
     let (arm, thick) = (7.5 * u, 4.6 * u);
-    painter.rect_filled(Rect::from_center_size(dpad, vec2(arm * 2.0, thick)), CornerRadius::same(2), *OUTLINE);
-    painter.rect_filled(Rect::from_center_size(dpad, vec2(thick, arm * 2.0)), CornerRadius::same(2), *OUTLINE);
+    painter.rect_filled(
+        Rect::from_center_size(dpad, vec2(arm * 2.0, thick)),
+        CornerRadius::same(2),
+        *OUTLINE,
+    );
+    painter.rect_filled(
+        Rect::from_center_size(dpad, vec2(thick, arm * 2.0)),
+        CornerRadius::same(2),
+        *OUTLINE,
+    );
 
-    let cluster = if layout == StudioLayout::SteamDeck { p(84.0, -6.0) } else { p(56.0, -10.0) };
-    let step = if layout == StudioLayout::SteamDeck { 8.5 * u } else { 11.5 * u };
-    let btn_r = if layout == StudioLayout::SteamDeck { 4.8 * u } else { 6.2 * u };
+    let cluster = if layout == StudioLayout::SteamDeck {
+        p(84.0, -6.0)
+    } else {
+        p(56.0, -10.0)
+    };
+    let step = if layout == StudioLayout::SteamDeck {
+        8.5 * u
+    } else {
+        11.5 * u
+    };
+    let btn_r = if layout == StudioLayout::SteamDeck {
+        4.8 * u
+    } else {
+        6.2 * u
+    };
     let glyphs = layout.face_labels(s.swap_face_buttons);
-    let offsets = [vec2(0.0, step), vec2(step, 0.0), vec2(-step, 0.0), vec2(0.0, -step)];
+    let offsets = [
+        vec2(0.0, step),
+        vec2(step, 0.0),
+        vec2(-step, 0.0),
+        vec2(0.0, -step),
+    ];
     let highlight_all = s.swap_face_buttons || layout == StudioLayout::Nintendo;
     for (idx, (off, glyph)) in offsets.into_iter().zip(glyphs).enumerate() {
         let bc = cluster + off;
         let accent = idx == 0 || highlight_all;
-        let fill = if idx == 0 && !high_contrast() { *MOON } else { *SURFACE };
-        let stroke = if accent { Stroke::new(1.4, *ACCENT_TEXT) } else { Stroke::new(1.1, *OUTLINE) };
+        let fill = if idx == 0 && !high_contrast() {
+            *MOON
+        } else {
+            *SURFACE
+        };
+        let stroke = if accent {
+            Stroke::new(1.4, *ACCENT_TEXT)
+        } else {
+            Stroke::new(1.1, *OUTLINE)
+        };
         painter.circle(bc, btn_r, fill, stroke);
-        let ink = if idx == 0 && !high_contrast() { *ON_MOON } else if accent { *ACCENT_TEXT } else { *ON_SURFACE };
-        painter.text(bc, Align2::CENTER_CENTER, glyph, semibold((9.5 * u).clamp(8.0, 11.5)), ink);
+        let ink = if idx == 0 && !high_contrast() {
+            *ON_MOON
+        } else if accent {
+            *ACCENT_TEXT
+        } else {
+            *ON_SURFACE
+        };
+        painter.text(
+            bc,
+            Align2::CENTER_CENTER,
+            glyph,
+            semibold((9.5 * u).clamp(8.0, 11.5)),
+            ink,
+        );
     }
 
     let pills = [
         (labels.motion, s.controller_motion),
-        (labels.touchpad, s.gamepad_touchpad_as_mouse || layout == StudioLayout::PlayStation),
+        (
+            labels.touchpad,
+            s.gamepad_touchpad_as_mouse || layout == StudioLayout::PlayStation,
+        ),
         (labels.vibration, !s.disable_rumble),
     ];
     let avail_pills = (rect.width() - 20.0 - 16.0).max(60.0);
     let natural: Vec<f32> = pills
         .iter()
-        .map(|(word, _)| painter.layout_no_wrap((*word).to_owned(), regular(text::CAPTION), *ON_SURFACE).size().x + 16.0)
+        .map(|(word, _)| {
+            painter
+                .layout_no_wrap((*word).to_owned(), regular(text::CAPTION), *ON_SURFACE)
+                .size()
+                .x
+                + 16.0
+        })
         .collect();
     let natural_sum: f32 = natural.iter().sum();
     let per_pill_max = if natural_sum <= avail_pills {
@@ -402,7 +649,11 @@ fn paint_controller_panel(ui: &mut Ui, rect: Rect, s: &Settings, layout: StudioL
     let mut x = rect.left() + 10.0;
     let foot_y = rect.bottom() - 21.0;
     for (word, active) in pills {
-        let mut job = egui::text::LayoutJob::simple_singleline(word.to_owned(), regular(text::CAPTION), *ON_SURFACE);
+        let mut job = egui::text::LayoutJob::simple_singleline(
+            word.to_owned(),
+            regular(text::CAPTION),
+            *ON_SURFACE,
+        );
         job.wrap = egui::text::TextWrapping::truncate_at_width((per_pill_max - 14.0).max(20.0));
         let g = painter.layout_job(job);
         let w = (g.size().x + 16.0).min(rect.right() - 8.0 - x);
@@ -410,9 +661,25 @@ fn paint_controller_panel(ui: &mut Ui, rect: Rect, s: &Settings, layout: StudioL
             break;
         }
         let pill = Rect::from_min_size(pos2(x, foot_y), vec2(w, 16.0));
-        painter.circle_filled(pos2(pill.left() + 6.0, pill.center().y), 2.6, if active { *ACCENT_TEXT } else { *OUTLINE_VARIANT });
-        let ink = if active { *ON_SURFACE } else { *ON_SURFACE_VARIANT };
-        painter.galley(pos2(pill.left() + 12.0, pill.center().y - g.size().y / 2.0), g, ink);
+        painter.circle_filled(
+            pos2(pill.left() + 6.0, pill.center().y),
+            2.6,
+            if active {
+                *ACCENT_TEXT
+            } else {
+                *OUTLINE_VARIANT
+            },
+        );
+        let ink = if active {
+            *ON_SURFACE
+        } else {
+            *ON_SURFACE_VARIANT
+        };
+        painter.galley(
+            pos2(pill.left() + 12.0, pill.center().y - g.size().y / 2.0),
+            g,
+            ink,
+        );
         x += w + 8.0;
     }
 }
@@ -422,7 +689,11 @@ fn paint_curve_panel(ui: &mut Ui, rect: Rect, s: &Settings, labels: &Labels<'_>)
     panel_box(painter, rect);
 
     let inner = rect.shrink(10.0);
-    let heading = painter.layout_no_wrap(labels.stick_response.to_owned(), semibold(text::CAPTION), *ON_SURFACE);
+    let heading = painter.layout_no_wrap(
+        labels.stick_response.to_owned(),
+        semibold(text::CAPTION),
+        *ON_SURFACE,
+    );
     let head_h = heading.size().y;
     painter.galley(inner.min, heading, *ON_SURFACE);
 
@@ -444,18 +715,36 @@ fn paint_curve_panel(ui: &mut Ui, rect: Rect, s: &Settings, labels: &Labels<'_>)
     let foot_str = if s.stick_outer_deadzone > 0 {
         format!(
             "{}: {}% / {}%  ·  {}: {}%",
-            labels.stick_deadzone, s.deadzone, s.stick_outer_deadzone, labels.trigger_deadzone, s.trigger_deadzone
+            labels.stick_deadzone,
+            s.deadzone,
+            s.stick_outer_deadzone,
+            labels.trigger_deadzone,
+            s.trigger_deadzone
         )
     } else {
-        format!("{}: {}%  ·  {}: {}%", labels.stick_deadzone, s.deadzone, labels.trigger_deadzone, s.trigger_deadzone)
+        format!(
+            "{}: {}%  ·  {}: {}%",
+            labels.stick_deadzone, s.deadzone, labels.trigger_deadzone, s.trigger_deadzone
+        )
     };
-    let mut foot_job = egui::text::LayoutJob::simple_singleline(foot_str, regular(text::CAPTION), *ON_SURFACE_VARIANT);
+    let mut foot_job = egui::text::LayoutJob::simple_singleline(
+        foot_str,
+        regular(text::CAPTION),
+        *ON_SURFACE_VARIANT,
+    );
     foot_job.wrap = egui::text::TextWrapping::truncate_at_width(inner.width().max(40.0));
     let foot = painter.layout_job(foot_job);
     let foot_h = foot.size().y;
-    painter.galley(pos2(inner.left(), inner.bottom() - foot_h), foot, *ON_SURFACE_VARIANT);
+    painter.galley(
+        pos2(inner.left(), inner.bottom() - foot_h),
+        foot,
+        *ON_SURFACE_VARIANT,
+    );
 
-    let plot = Rect::from_min_max(pos2(inner.left() + 2.0, inner.top() + head_h + 6.0), pos2(inner.right() - 2.0, inner.bottom() - foot_h - 6.0));
+    let plot = Rect::from_min_max(
+        pos2(inner.left() + 2.0, inner.top() + head_h + 6.0),
+        pos2(inner.right() - 2.0, inner.bottom() - foot_h - 6.0),
+    );
     if plot.width() < 24.0 || plot.height() < 24.0 {
         return;
     }
@@ -465,40 +754,76 @@ fn paint_curve_panel(ui: &mut Ui, rect: Rect, s: &Settings, labels: &Labels<'_>)
         let t = step as f32 / 4.0;
         let gx = egui::lerp(plot.left()..=plot.right(), t);
         let gy = egui::lerp(plot.top()..=plot.bottom(), t);
-        painter.line_segment([pos2(gx, plot.top()), pos2(gx, plot.bottom())], Stroke::new(1.0, ink.quiet));
-        painter.line_segment([pos2(plot.left(), gy), pos2(plot.right(), gy)], Stroke::new(1.0, ink.quiet));
+        painter.line_segment(
+            [pos2(gx, plot.top()), pos2(gx, plot.bottom())],
+            Stroke::new(1.0, ink.quiet),
+        );
+        painter.line_segment(
+            [pos2(plot.left(), gy), pos2(plot.right(), gy)],
+            Stroke::new(1.0, ink.quiet),
+        );
     }
 
-    painter.extend(Shape::dashed_line(&[plot.left_bottom(), plot.right_top()], Stroke::new(1.1, ink.reference.gamma_multiply(0.55)), 4.0, 3.0));
+    painter.extend(Shape::dashed_line(
+        &[plot.left_bottom(), plot.right_top()],
+        Stroke::new(1.1, ink.reference.gamma_multiply(0.55)),
+        4.0,
+        3.0,
+    ));
 
     let knee_x = egui::lerp(plot.left()..=plot.right(), dz_anim);
     let outer_limit = (1.0 - outer_anim).max(dz_anim);
     let outer_x = egui::lerp(plot.left()..=plot.right(), outer_limit);
     if dz_anim > 0.005 && !ink.high {
-        painter.rect_filled(Rect::from_min_max(pos2(plot.left(), plot.top()), pos2(knee_x, plot.bottom())), CornerRadius::ZERO, MOON.gamma_multiply(0.10));
+        painter.rect_filled(
+            Rect::from_min_max(pos2(plot.left(), plot.top()), pos2(knee_x, plot.bottom())),
+            CornerRadius::ZERO,
+            MOON.gamma_multiply(0.10),
+        );
     }
     if outer_anim > 0.005 && !ink.high {
-        painter.rect_filled(Rect::from_min_max(pos2(outer_x, plot.top()), pos2(plot.right(), plot.bottom())), CornerRadius::ZERO, MOON.gamma_multiply(0.10));
+        painter.rect_filled(
+            Rect::from_min_max(pos2(outer_x, plot.top()), pos2(plot.right(), plot.bottom())),
+            CornerRadius::ZERO,
+            MOON.gamma_multiply(0.10),
+        );
     }
     if dz_anim > 0.005 {
-        painter.extend(Shape::dashed_line(&[pos2(knee_x, plot.top()), pos2(knee_x, plot.bottom())], Stroke::new(1.1, *ACCENT_TEXT), 3.0, 3.0));
+        painter.extend(Shape::dashed_line(
+            &[pos2(knee_x, plot.top()), pos2(knee_x, plot.bottom())],
+            Stroke::new(1.1, *ACCENT_TEXT),
+            3.0,
+            3.0,
+        ));
     }
     if outer_anim > 0.005 {
-        painter.extend(Shape::dashed_line(&[pos2(outer_x, plot.top()), pos2(outer_x, plot.bottom())], Stroke::new(1.1, *ACCENT_TEXT), 3.0, 3.0));
+        painter.extend(Shape::dashed_line(
+            &[pos2(outer_x, plot.top()), pos2(outer_x, plot.bottom())],
+            Stroke::new(1.1, *ACCENT_TEXT),
+            3.0,
+            3.0,
+        ));
     }
     if !ink.high {
         painter.add(Shape::convex_polygon(
-            vec![pos2(knee_x, plot.bottom()), pos2(outer_x, plot.top()), plot.right_top(), plot.right_bottom()],
+            vec![
+                pos2(knee_x, plot.bottom()),
+                pos2(outer_x, plot.top()),
+                plot.right_top(),
+                plot.right_bottom(),
+            ],
             ink.wash,
             Stroke::NONE,
         ));
     }
-    let dz_pct = (dz_anim * 100.0).round() as u32;
-    let outer_pct = (outer_anim * 100.0).round() as u32;
-    let mid_x = (dz_anim + outer_limit) * 0.5;
-    let pts: Vec<_> = [0.0_f32, dz_anim, mid_x, outer_limit, 1.0]
+    let pts: Vec<_> = response_curve_points(dz_anim, outer_anim)
         .into_iter()
-        .map(|x| pos2(egui::lerp(plot.left()..=plot.right(), x), egui::lerp(plot.bottom()..=plot.top(), stick_response(x, dz_pct, outer_pct))))
+        .map(|(x, y)| {
+            pos2(
+                egui::lerp(plot.left()..=plot.right(), x),
+                egui::lerp(plot.bottom()..=plot.top(), y),
+            )
+        })
         .collect();
     painter.add(Shape::line(pts, Stroke::new(2.4, ink.get)));
     painter.circle_filled(pos2(knee_x, plot.bottom()), 3.2, ink.get);
@@ -515,9 +840,18 @@ mod tests {
     fn layouts_adapt_face_labels_and_nintendo_swap() {
         assert_eq!(StudioLayout::Xbox.face_labels(false), ["A", "B", "X", "Y"]);
         assert_eq!(StudioLayout::Xbox.face_labels(true), ["B", "A", "Y", "X"]);
-        assert_eq!(StudioLayout::PlayStation.face_labels(false), ["×", "○", "□", "△"]);
-        assert_eq!(StudioLayout::Nintendo.face_labels(false), ["B", "A", "Y", "X"]);
-        assert_eq!(StudioLayout::SteamDeck.face_labels(false), ["A", "B", "X", "Y"]);
+        assert_eq!(
+            StudioLayout::PlayStation.face_labels(false),
+            ["×", "○", "□", "△"]
+        );
+        assert_eq!(
+            StudioLayout::Nintendo.face_labels(false),
+            ["B", "A", "Y", "X"]
+        );
+        assert_eq!(
+            StudioLayout::SteamDeck.face_labels(false),
+            ["A", "B", "X", "Y"]
+        );
     }
 
     #[test]
@@ -531,6 +865,38 @@ mod tests {
         assert!((stick_response(0.45, 10, 20) - 0.5).abs() < 1e-4);
         assert!((stick_response(0.80, 10, 20) - 1.0).abs() < 1e-4);
         assert!((stick_response(1.0, 10, 20) - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn deadzone_rings_share_scale_and_degenerate_curve_steps_cleanly() {
+        // Consistent [0..=1] radial scaling: inner never renders outside outer.
+        for dz in [0, 10, 35, 50, 70, 95] {
+            for outer in [0, 15, 35, 50] {
+                let (inner_r, outer_r) = stick_ring_fractions(dz, outer);
+                assert!(
+                    inner_r <= outer_r,
+                    "inner ring {inner_r} exceeded outer ring {outer_r} for dz={dz}%, outer={outer}%"
+                );
+            }
+        }
+        assert_eq!(stick_ring_fractions(35, 35), (0.35, 0.65));
+        assert_eq!(stick_ring_fractions(70, 50), (0.50, 0.50));
+
+        // Degenerate `outer_limit <= dz`: vertical step from (dz, 0) to (dz, 1), not a ramp to (1, 1).
+        assert_eq!(
+            response_curve_points(0.60, 0.50),
+            vec![(0.0, 0.0), (0.60, 0.0), (0.60, 1.0), (1.0, 1.0)]
+        );
+        assert_eq!(
+            response_curve_points(0.50, 0.50),
+            vec![(0.0, 0.0), (0.50, 0.0), (0.50, 1.0), (1.0, 1.0)]
+        );
+        // Normal curve ramps linearly from dz to 1 - outer.
+        let normal = response_curve_points(0.10, 0.20);
+        assert_eq!(normal.len(), 5);
+        assert_eq!(normal[1], (0.10, 0.0));
+        assert!((normal[2].0 - 0.45).abs() < 1e-5 && (normal[2].1 - 0.5).abs() < 1e-5);
+        assert!((normal[3].0 - 0.80).abs() < 1e-5 && (normal[3].1 - 1.0).abs() < 1e-5);
     }
 
     #[test]
@@ -569,7 +935,11 @@ mod tests {
             run_frame(Vec::new());
             ctx.memory_mut(|m| m.request_focus(ids[0]));
             run_frame(Vec::new());
-            assert_eq!(ctx.memory(|m| m.focused()), Some(ids[0]), "width={width}: starts on Xbox");
+            assert_eq!(
+                ctx.memory(|m| m.focused()),
+                Some(ids[0]),
+                "width={width}: starts on Xbox"
+            );
             for expected in &ids[1..] {
                 run_frame(vec![egui::Event::Key {
                     key: egui::Key::Tab,

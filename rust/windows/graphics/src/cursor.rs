@@ -9,6 +9,15 @@ use windows::Win32::Graphics::{
     Dxgi::{Common::*, *},
 };
 
+/// Quantizes an optional per-cursor HDR white level in nits to the packed integer
+/// representation used by `color.hlsl` (`80..=1000`, or `0` when absent, non-positive,
+/// or non-finite so the shader falls back to whole-frame `sdrWhiteScale`).
+pub(crate) fn quantize_sdr_white_nits(sdr_white_nits: Option<f32>) -> u16 {
+    sdr_white_nits
+        .filter(|n| n.is_finite() && *n > 0.0)
+        .map_or(0u16, |n| n.round().clamp(80.0, 1000.0) as u16)
+}
+
 /// Raw pixel encoding of a hardware pointer shape from DXGI or `rubylight-vdisplay`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RawShapeKind {
@@ -135,6 +144,18 @@ impl Cursor {
                 shape.pixels.into(),
             )?
         })
+    }
+    /// Constructs a 1x1 white RGBA cursor on `gpu` for unit tests.
+    #[cfg(test)]
+    pub(crate) fn test_rgba(
+        gpu: &Device,
+        position: [i32; 2],
+        sdr_white_nits: Option<f32>,
+    ) -> Result<Self> {
+        let mut cursor = Self::upload(gpu, 1, 1, false, std::sync::Arc::from([255u8; 4]))?;
+        cursor.position = position;
+        cursor.sdr_white_nits = sdr_white_nits;
+        Ok(cursor)
     }
     /// A decoded shape as a texture on `gpu`.
     fn upload(

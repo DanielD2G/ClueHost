@@ -226,6 +226,8 @@ pub struct FrameWarp {
     stick: AtomicU32,
     /// The stick dead zone of the host's latest model (`f32` bits; 0 before one).
     stick_deadzone: AtomicU32,
+    /// Configured stream frame rate in Hz (`f32` bits; 0 when unknown), preserved across resets.
+    fps: AtomicU32,
 }
 
 impl FrameWarp {
@@ -243,7 +245,16 @@ impl FrameWarp {
             input_seq: AtomicU32::new(0),
             stick: AtomicU32::new(0),
             stick_deadzone: AtomicU32::new(0.0f32.to_bits()),
+            fps: AtomicU32::new(0),
         })
+    }
+
+    /// Configures the stream's nominal frame rate in Hz for single-tag extrapolation.
+    pub fn set_fps(&self, fps: f32) {
+        if fps.is_finite() && fps > 0.0 {
+            self.fps.store(fps.to_bits(), Ordering::Release);
+            self.predictor().set_fps(fps);
+        }
     }
 
     /// The request that starts (or stops) this stream's Frame Warp on the host. The host
@@ -253,7 +264,12 @@ impl FrameWarp {
     /// finds its yaw axis).
     pub fn request(&self, enabled: bool) -> RequestV2 {
         if self.started.swap(enabled, Ordering::AcqRel) != enabled && enabled {
-            *self.predictor() = Predictor::new(self.controller);
+            let mut predictor = Predictor::new(self.controller);
+            let fps = f32::from_bits(self.fps.load(Ordering::Acquire));
+            if fps.is_finite() && fps > 0.0 {
+                predictor.set_fps(fps);
+            }
+            *self.predictor() = predictor;
             *self.mask.lock().unwrap_or_else(|e| e.into_inner()) = None;
             self.stick_deadzone
                 .store(0.0f32.to_bits(), Ordering::Release);
@@ -440,6 +456,13 @@ pub struct Predictor {
     weight_at_us: Option<u64>,
     tags: [Option<Tag>; TAG_SLOTS],
     newest: Option<u32>,
+    /// Configured stream frame period in seconds (`1.0 / fps`), when known.
+    configured_frame_period_s: Option<f32>,
+    /// Frame period in seconds estimated from consecutive tag arrival intervals when `set_fps`
+    /// has not been called.
+    observed_frame_period_s: Option<f32>,
+    /// Latest `(frame, now_us)` observed in `on_tags`, for estimating the tag interval.
+    last_tag_at: Option<(u32, u64)>,
     mouse: (i32, i32),
     mouse_offset: (i32, i32),
     last_mouse_us: Option<u64>,
@@ -472,6 +495,9 @@ impl Predictor {
             weight_at_us: None,
             tags: [None; TAG_SLOTS],
             newest: None,
+            configured_frame_period_s: None,
+            observed_frame_period_s: None,
+            last_tag_at: None,
             mouse: (0, 0),
             mouse_offset: (0, 0),
             last_mouse_us: None,
@@ -552,6 +578,18 @@ impl Predictor {
         self.mask_cells = cells;
     }
 
+    pub fn set_fps(&mut self, fps: f32) {
+        if fps.is_finite() && fps > 0.0 {
+            self.configured_frame_period_s = Some(1.0 / fps.clamp(1.0, 1000.0));
+        }
+    }
+
+    fn frame_period_s(&self) -> f32 {
+        self.configured_frame_period_s
+            .or(self.observed_frame_period_s)
+            .unwrap_or(1.0 / 60.0)
+    }
+
     pub fn on_tags(&mut self, tags: &Tags, now_us: u64) {
         let mut newest: Option<Tag> = None;
         for tag in &tags.tags {
@@ -564,6 +602,20 @@ impl Predictor {
         if self.newest.is_some_and(|n| !after(tag.frame, n)) {
             return;
         }
+        if let Some((prev_frame, prev_us)) = self.last_tag_at {
+            let frame_diff = tag.frame.wrapping_sub(prev_frame);
+            if (1..=60).contains(&frame_diff) && now_us > prev_us {
+                let per_frame_us = (now_us - prev_us) / u64::from(frame_diff);
+                if (2_000..=100_000).contains(&per_frame_us) {
+                    let sample = per_frame_us as f32 / 1_000_000.0;
+                    self.observed_frame_period_s = Some(match self.observed_frame_period_s {
+                        Some(prev) => prev * 0.75 + sample * 0.25,
+                        None => sample,
+                    });
+                }
+            }
+        }
+        self.last_tag_at = Some((tag.frame, now_us));
         self.newest = Some(tag.frame);
         let idle = |last: Option<u64>| {
             last.is_none_or(|at| now_us.saturating_sub(at) >= REBASE_IDLE.as_micros() as u64)
@@ -600,7 +652,7 @@ impl Predictor {
                 let focal = model.lens().unwrap_or(f32::from(model.picture_width) * 0.5);
                 if let Some(rate_px_s) = self.v2.omega_px_per_sec(frame, focal) {
                     let ahead = frame.wrapping_sub(a.frame) as f32;
-                    let dt = ahead * (1.0 / 60.0);
+                    let dt = ahead * self.frame_period_s();
                     if model.mouse_gain[0].abs() > 1e-3 {
                         let dx = (rate_px_s[0] * dt / model.mouse_gain[0]).round() as i32;
                         extrapolated.mouse_x = a.mouse_x.wrapping_add(dx);
@@ -695,7 +747,7 @@ impl Predictor {
     fn update_weight(&mut self, locked: bool, now_us: u64) {
         let target = if locked { 1.0 } else { 0.0 };
         let elapsed = self.weight_at_us.map_or(0, |at| now_us.saturating_sub(at));
-        self.weight_at_us = Some(now_us);
+        self.weight_at_us = Some(now_us.max(self.weight_at_us.unwrap_or(0)));
         let step = elapsed as f32 / FADE.as_micros() as f32;
         self.weight = if self.weight < target {
             (self.weight + step).min(target)
@@ -772,13 +824,12 @@ impl Predictor {
         for ((value, limit), factor) in shift.iter_mut().zip(model.max_offset).zip(scale) {
             *value = value.clamp(-limit, limit) * factor;
         }
-        // Under a lens the picture turns in 3D via exact rotational homography (including
-        // yaw-pitch cross coupling and in-plane gyro roll).
-        let roll = self.v2.gyro_roll(frame, now_us) * self.weight * confidence * pitch_confidence;
+        // Under a lens the picture turns in 3D via exact 2-DOF rotational homography
+        // `R_x(pitch) * R_y(-yaw)` (zero in-plane roll until host roll calibration exists).
         let (shift, lens, cross) = match model.lens() {
             Some(focal) => lens_homography(
                 shift,
-                roll,
+                0.0,
                 focal,
                 (model.picture_width, model.picture_height),
             ),

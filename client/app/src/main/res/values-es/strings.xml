@@ -647,4 +647,5 @@
     <string name="party_audio_bt_a2dp_notice">Se usa el micrófono integrado del dispositivo para mantener los auriculares Bluetooth en estéreo.</string>
     <string name="title_seekbar_stick_outer_deadzone">Zona muerta exterior del stick</string>
     <string name="summary_seekbar_stick_outer_deadzone">Alcanza el recorrido máximo del stick antes del borde físico. Súbela si un stick no llega a la velocidad máxima en el borde; reduce el margen para apuntar con precisión cerca del límite, así que déjala en 0 en caso contrario.</string>
+    <string name="controller_studio_deadzone_readout_outer">%1$d%% · Ext. %2$d%% · Gatillo %3$d%%</string>
 </resources>

@@ -342,6 +342,8 @@ fn surround_fallback_drops_714_to_71_and_rechecks_cleanly() -> Result<()> {
         directory: dir.path().to_path_buf(),
         sink: "{virtual}".into(),
         virtual_sink: true,
+        host_audio: false,
+        requested_sink: String::new(),
         owns_journal: true,
         users: 1,
         channels: BTreeMap::from([(1, 8)]),
@@ -411,6 +413,8 @@ fn failed_surround_preserves_journal_format_and_shared_channels_for_teardown() -
         directory: dir.path().to_path_buf(),
         sink: "{virtual}".into(),
         virtual_sink: true,
+        host_audio: false,
+        requested_sink: String::new(),
         owns_journal: true,
         users: 1,
         channels: BTreeMap::from([(1, 2)]),
@@ -506,6 +510,8 @@ fn set_channels_refuses_to_alter_unclaimed_sink_format() -> Result<()> {
         directory: dir.path().to_path_buf(),
         sink: "{virtual}".into(),
         virtual_sink: true,
+        host_audio: false,
+        requested_sink: String::new(),
         owns_journal: true,
         users: 1,
         channels: BTreeMap::from([(1, 2)]),
@@ -555,7 +561,7 @@ fn capture_only_route_preserves_pending_recovery_journal_and_skips_restore_on_dr
     // `owns_journal = false`.
     let route = {
         let mut active = ACTIVE.lock().unwrap();
-        let route = acquire_capture_only(&mut active, &config, dir.path(), 2, &endpoints)?;
+        let route = acquire_capture_only(&mut active, &config, dir.path(), false, 2, &endpoints)?;
         assert!(!active.as_ref().unwrap().owns_journal);
         route
     };
@@ -574,6 +580,8 @@ fn capture_only_route_preserves_pending_recovery_journal_and_skips_restore_on_dr
         directory: dir.path().into(),
         sink: "{sink}".into(),
         virtual_sink: false,
+        host_audio: false,
+        requested_sink: "{sink}".into(),
         owns_journal: false,
         users: 1,
         channels: BTreeMap::from([(1, 2)]),
@@ -600,6 +608,8 @@ fn capture_only_route_preserves_pending_recovery_journal_and_skips_restore_on_dr
         directory: dir.path().into(),
         sink: "{virtual}".into(),
         virtual_sink: true,
+        host_audio: false,
+        requested_sink: String::new(),
         owns_journal: true,
         users: 2,
         channels: BTreeMap::from([(1, 2), (2, 6)]),
@@ -707,6 +717,8 @@ fn redirects_to_virtual_sink_requires_live_non_capture_only_distinct_virtual_sin
         directory: directory.into(),
         sink: sink.into(),
         virtual_sink,
+        host_audio: false,
+        requested_sink: String::new(),
         owns_journal,
         users: 1,
         channels: BTreeMap::new(),
@@ -744,4 +756,86 @@ fn redirects_to_virtual_sink_requires_live_non_capture_only_distinct_virtual_sin
         dir,
         "{phys}"
     ));
+}
+
+#[test]
+fn select_acquire_sink_ignores_virtual_sink_when_host_audio_enabled() -> Result<()> {
+    let ep = |id: &str, name: &str, default: bool, virtual_sink: bool| Endpoint {
+        id: id.into(),
+        name: name.into(),
+        description: name.into(),
+        adapter: "Adapter".into(),
+        default,
+        virtual_sink,
+    };
+    let endpoints = [
+        ep("{phys}", "PC Speakers", true, false),
+        ep("{avr}", "HDMI AVR", false, false),
+        ep("{virt}", "Steam Streaming Speakers", false, true),
+    ];
+
+    // Global virtual_sink set, host_audio = true, no audio_sink -> PC default speakers, managed_virtual = false.
+    let cfg = Config::parse("virtual_sink = Steam Streaming Speakers\n")?;
+    let (selected, _default, managed_virtual) = select_acquire_sink(&endpoints, &cfg, true, false)?;
+    assert_eq!(selected.id, "{phys}");
+    assert!(!managed_virtual);
+
+    // Global virtual_sink set + audio_sink set, host_audio = true -> audio_sink (PC AVR), managed_virtual = false.
+    let cfg = Config::parse("virtual_sink = Steam Streaming Speakers\naudio_sink = HDMI AVR\n")?;
+    let (selected, _default, managed_virtual) = select_acquire_sink(&endpoints, &cfg, true, false)?;
+    assert_eq!(selected.id, "{avr}");
+    assert!(!managed_virtual);
+
+    // Same config with host_audio = false -> virtual_sink, managed_virtual = true.
+    let (selected, _default, managed_virtual) =
+        select_acquire_sink(&endpoints, &cfg, false, false)?;
+    assert_eq!(selected.id, "{virt}");
+    assert!(managed_virtual);
+
+    // host_audio = true also allows audio_sink_capture_only even when global virtual_sink is set.
+    let capture_only_cfg = Config::parse(
+        "virtual_sink = Steam Streaming Speakers\naudio_sink = HDMI AVR\naudio_sink_capture_only = true\n",
+    )?;
+    assert!(!desired_capture_only(&capture_only_cfg, false));
+    assert!(desired_capture_only(&capture_only_cfg, true));
+    Ok(())
+}
+
+#[test]
+fn route_matches_request_detects_host_audio_and_sink_changes_for_resume() -> Result<()> {
+    let dir = Path::new("C:\\ProgramData\\Butterpollo\\config");
+    let virtual_route = Route {
+        sink: "{virt}".into(),
+        directory: dir.into(),
+        keep_default: true,
+        capture_only: false,
+        virtual_sink: true,
+        host_audio: false,
+        requested_sink: "Steam Streaming Speakers".into(),
+        id: DETACHED,
+    };
+    let same = Config::parse("virtual_sink = Steam Streaming Speakers\n")?;
+    assert!(virtual_route.matches_request(&same, false));
+    // Resuming on a device with play_audio_on_pc / host_audio = true does NOT match.
+    assert!(!virtual_route.matches_request(&same, true));
+    // Changing virtual_sink does NOT match.
+    let other_virt = Config::parse("virtual_sink = VB-Cable\n")?;
+    assert!(!virtual_route.matches_request(&other_virt, false));
+
+    let host_route = Route {
+        sink: "{phys}".into(),
+        directory: dir.into(),
+        keep_default: true,
+        capture_only: false,
+        virtual_sink: false,
+        host_audio: true,
+        requested_sink: String::new(),
+        id: DETACHED,
+    };
+    assert!(host_route.matches_request(&same, true));
+    assert!(!host_route.matches_request(&same, false));
+    let with_audio_sink =
+        Config::parse("virtual_sink = Steam Streaming Speakers\naudio_sink = HDMI AVR\n")?;
+    assert!(!host_route.matches_request(&with_audio_sink, true));
+    Ok(())
 }

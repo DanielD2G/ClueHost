@@ -114,7 +114,9 @@ pub(super) fn pc_line_of(host: &Host) -> PcLine {
 /// Why an offline PC did not answer (the last check's error, with its next step), while it is not
 /// being checked again.
 pub(super) fn offline_reason(host: &Host) -> Option<&str> {
-    (host.reach == Reach::Offline && !host.checking).then_some(host.error.as_deref()).flatten()
+    (host.reach == Reach::Offline && !host.checking)
+        .then_some(host.error.as_deref())
+        .flatten()
 }
 
 /// The words for a path to a PC (`nightjar_core::internet`), to translate where shown.
@@ -173,17 +175,31 @@ pub(super) fn card_game(host: &Host, recents: &[crate::config::Recent]) -> Optio
         return Some(app);
     }
     let unique = host.record.unique_id.as_str();
-    let last = recents.iter().filter(|r| !unique.is_empty() && r.host == unique).max_by_key(|r| r.at)?;
+    let last = recents
+        .iter()
+        .filter(|r| !unique.is_empty() && r.host == unique)
+        .max_by_key(|r| r.at)?;
     let listed = host
         .library()
-        .and_then(|l| l.games.iter().find(|g| !last.install_id.is_empty() && g.install_id == last.install_id))
+        .and_then(|l| {
+            l.games
+                .iter()
+                .find(|g| !last.install_id.is_empty() && g.install_id == last.install_id)
+        })
         .map(|g| g.app_id as i32);
     Some(listed.unwrap_or(last.app_id as i32))
 }
 
 /// A small screen on a stand, in the state of its PC, showing `game`'s cover once it is here
 /// ([`card_game`]). `face` is the screen's rect; the stand hangs below it.
-fn monitor(ui: &Ui, out: &mut Vec<Shape>, host: &Host, game: Option<i32>, face: Rect, reveal_id: Id) {
+fn monitor(
+    ui: &Ui,
+    out: &mut Vec<Shape>,
+    host: &Host,
+    game: Option<i32>,
+    face: Rect,
+    reveal_id: Id,
+) {
     use nightjar_policy::tile::{tile_pair, title_hash};
     let ctx = ui.ctx();
     let w = face.width();
@@ -358,7 +374,13 @@ pub(super) fn action_width(ui: &Ui, action: PcAction, most: f32) -> f32 {
 }
 
 /// A PC's action. Its halo paints after the page so the next card never cuts it.
-pub(super) fn action_button(ui: &mut Ui, rect: Rect, id: Id, action: PcAction, said: &str) -> Response {
+pub(super) fn action_button(
+    ui: &mut Ui,
+    rect: Rect,
+    id: Id,
+    action: PcAction,
+    said: &str,
+) -> Response {
     let response = ui.interact(rect, id, Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), said));
     let ctx = ui.ctx().clone();
@@ -403,7 +425,11 @@ fn update_host_button(ui: &mut Ui, rect: Rect, id: Id, words: &str, said: &str) 
     let fill = *crate::theme::MOON_CONTAINER;
     glass::solid(&mut out, &ctx, shown, r, fill);
     lift_shapes(&mut out, &ctx, shown, r, feel.hovered, feel.pressed);
-    let rim_color = if high { t::HC_COLOR_RIM } else { *crate::theme::MOON };
+    let rim_color = if high {
+        t::HC_COLOR_RIM
+    } else {
+        *crate::theme::MOON
+    };
     let rim_w = if high { 2.0 } else { 1.0 };
     glass::rim(&mut out, &ctx, shown, r, rim_w, &|_| rim_color);
     let ink = *crate::theme::ON_MOON_CONTAINER;
@@ -421,7 +447,11 @@ fn update_host_button(ui: &mut Ui, rect: Rect, id: Id, words: &str, said: &str) 
 fn update_pill_width(ui: &Ui, words: &str, most: f32) -> f32 {
     let text_w = ui
         .painter()
-        .layout_no_wrap(words.to_owned(), semibold(t::TYPE_BODY_SIZE), Color32::WHITE)
+        .layout_no_wrap(
+            words.to_owned(),
+            semibold(t::TYPE_BODY_SIZE),
+            Color32::WHITE,
+        )
         .size()
         .x;
     // Match `action_words` horizontal budget (`2 * space::M` + 18 px icon + 8 px gap + rounding slack).
@@ -463,7 +493,14 @@ fn status_line(ui: &Ui, out: &mut Vec<Shape>, at: Pos2, room: f32, line: &PcLine
 }
 
 /// [`status_line`] saying `words`: the line's own, or more after them (where the PC is).
-pub(super) fn status_words(ui: &Ui, out: &mut Vec<Shape>, at: Pos2, room: f32, line: &PcLine, words: &str) -> bool {
+pub(super) fn status_words(
+    ui: &Ui,
+    out: &mut Vec<Shape>,
+    at: Pos2,
+    room: f32,
+    line: &PcLine,
+    words: &str,
+) -> bool {
     const FONT: f32 = 15.0;
     let ctx = ui.ctx();
     let ink: Color32 = match line {
@@ -516,12 +553,7 @@ pub(super) fn status_words(ui: &Ui, out: &mut Vec<Shape>, at: Pos2, room: f32, l
 }
 
 impl Launcher {
-    pub(super) fn hosts(
-        &mut self,
-        ui: &mut Ui,
-        view: &View<'_>,
-        commands: &mut Vec<Command>,
-    ) {
+    pub(super) fn hosts(&mut self, ui: &mut Ui, view: &View<'_>, commands: &mut Vec<Command>) {
         if let Some(state) = first_run_of(view.hosts) {
             self.first_run(ui, view, state, commands);
             return;
@@ -554,7 +586,11 @@ impl Launcher {
         if view.hosts.list.len() <= columns {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = space::S;
-                let words = if view.hosts.discovering { tr("Looking for other PCs on this network") } else { tr("Can’t search this network for PCs") };
+                let words = if view.hosts.discovering {
+                    tr("Looking for other PCs on this network")
+                } else {
+                    tr("Can’t search this network for PCs")
+                };
                 ui.label(RichText::new(words).color(ON_SURFACE_VARIANT));
                 if !view.hosts.discovering {
                     let again = link_button(ui, "Search again");
@@ -641,11 +677,20 @@ impl Launcher {
             // The name takes two lines before it is cut: the card has room above its action, and
             // two similar names stay apart. The status line moves down by what the second adds.
             let font = semibold(t::TYPE_SECTION_SIZE);
-            let mut job = egui::text::LayoutJob::simple(name.to_owned(), font.clone(), *ON_SURFACE, words_room);
+            let mut job = egui::text::LayoutJob::simple(
+                name.to_owned(),
+                font.clone(),
+                *ON_SURFACE,
+                words_room,
+            );
             job.wrap.max_rows = 2;
             let galley = ui.painter().layout_job(job);
             name_cut = galley.elided;
-            let one_row = ui.painter().layout_no_wrap("A".to_owned(), font, *ON_SURFACE).size().y;
+            let one_row = ui
+                .painter()
+                .layout_no_wrap("A".to_owned(), font, *ON_SURFACE)
+                .size()
+                .y;
             let extra = (galley.size().y - one_row).max(0.0);
             out.push(Shape::galley(
                 pos2(words_left, name_center - one_row / 2.0 - extra / 2.0),
@@ -664,7 +709,10 @@ impl Launcher {
         // Why an offline PC did not answer, with its next step, where the card has no room for it.
         let why = offline_reason(host);
         if name_cut || line_cut || why.is_some() {
-            let _ = card.clone().on_hover_text(match why { Some(why) => format!("{said}\n{why}"), None => said.clone() });
+            let _ = card.clone().on_hover_text(match why {
+                Some(why) => format!("{said}\n{why}"),
+                None => said.clone(),
+            });
         }
         // A running PC's art comes as any cover does; its list comes first when nothing asked yet.
         if host.reach == Reach::Online && host.paired() && host.running_app().is_some() {
@@ -693,7 +741,11 @@ impl Launcher {
             let wanted_pill = update_pill_width(ui, words, rem);
             let pill_rect = (rem >= 88.0)
                 .then(|| Rect::from_min_size(pos2(ux, foot.y), vec2(wanted_pill, ACTION_H)));
-            (act_w, pill_rect)
+            if pill_rect.is_some() {
+                (act_w, pill_rect)
+            } else {
+                (action_width(ui, action, avail_buttons), None)
+            }
         } else {
             (action_width(ui, action, avail_buttons), None)
         };
@@ -706,7 +758,11 @@ impl Launcher {
             action,
             &format!("{}, {name}, {}", action.words(), line.words()),
         );
-        let update_response = match (update_rect, update_offer.as_deref(), update_label.as_deref()) {
+        let update_response = match (
+            update_rect,
+            update_offer.as_deref(),
+            update_label.as_deref(),
+        ) {
             (Some(urect), Some(version), Some(words)) => Some(update_host_button(
                 ui,
                 urect,

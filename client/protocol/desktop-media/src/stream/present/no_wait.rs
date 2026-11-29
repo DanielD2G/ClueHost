@@ -109,7 +109,7 @@ pub(crate) fn egl_no_wait_sleep_ns(
             return step.min(rem_ns);
         }
     }
-    no_wait_sleep_ns(remaining, refresh_hz, Some(last_ust_us.max(1)), now_us, 1_000_000)
+    no_wait_sleep_ns(remaining, refresh_hz, (last_ust_us > 0).then_some(last_ust_us), now_us, 1_000_000)
 }
 
 /// Presents at the next refresh unless the last picture still waits for one, trying again for
@@ -372,6 +372,9 @@ mod tests {
             egl_no_wait_sleep_ns(Duration::from_micros(300), hz, last_ust, 1_012_800),
             300_000
         );
+        // Zero or negative `last_ust_us` must fall back to 1 ms polling instead of synthesizing `Some(1)`.
+        assert_eq!(egl_no_wait_sleep_ns(Duration::from_millis(8), hz, 0, 2_000), 1_000_000);
+        assert_eq!(egl_no_wait_sleep_ns(Duration::from_millis(8), hz, -500, 2_000), 1_000_000);
         // Zero remaining budget sleeps nothing.
         assert_eq!(egl_no_wait_sleep_ns(Duration::ZERO, hz, last_ust, 1_012_800), 0);
     }

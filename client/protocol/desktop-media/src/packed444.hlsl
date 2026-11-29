@@ -122,14 +122,15 @@ float4 present(float4 position : SV_Position) : SV_Target {
     float2 q = (position.xy - destination.xy) * (size / destination.zw);
     // Frame Warp, in the picture's pixels: whole ones when a flat picture is drawn at its own size.
     float fade = 1;
-    if (any(warp != 0)) {
+    bool warped = any(warp != 0) || any(warpV2.zw != 0);
+    if (warped) {
         float2 shift = warp.xy * size;
         q = frameWarpShifted(q, size, destination.z == width && destination.w == height && frameWarpFlat() ? round(shift) : shift, fade);
     }
     float2 at = clamp(q - 0.5, 0, float2(width - 1, height - 1));
     uint2 p = uint2(at);
     float3 rgb;
-    if (destination.z != width || destination.w != height || (any(warp != 0) && !frameWarpFlat())) {
+    if (destination.z != width || destination.w != height || (warped && !frameWarpFlat())) {
         float2 weight = frac(at);
         rgb = lerp(reconstructRow(p, weight.x),
                    reconstructRow(uint2(p.x, min(p.y + 1, height - 1)), weight.x), weight.y);

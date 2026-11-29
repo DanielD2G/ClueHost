@@ -647,4 +647,5 @@
     <string name="party_audio_bt_a2dp_notice">Le micro intégré est utilisé pour conserver la stéréo sur le casque Bluetooth.</string>
     <string name="title_seekbar_stick_outer_deadzone">Zone morte extérieure du stick</string>
     <string name="summary_seekbar_stick_outer_deadzone">Atteint l\'inclinaison maximale du stick avant le bord physique. Augmentez-la si un stick n\'atteint pas la vitesse maximale au bord ; cela réduit la marge pour viser finement près du bord, laissez donc à 0 sinon.</string>
+    <string name="controller_studio_deadzone_readout_outer">%1$d%% · Ext. %2$d%% · Gâchette %3$d%%</string>
 </resources>

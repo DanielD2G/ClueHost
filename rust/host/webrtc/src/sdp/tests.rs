@@ -343,3 +343,10 @@ fn answer_to(spec: &OfferSpec, offer: &str) -> String {
     let mut client = client(spec, CLIENT.parse().unwrap());
     answer(&mut client, offer)
 }
+
+#[test]
+fn rtc_config_reserves_sctp_buffer_for_cursor_image_bursts() {
+    let config = rtc_config(&spec(VideoCodec::H264, false)).unwrap();
+    assert_eq!(config.sctp_max_buffered_amount(), SCTP_MAX_BUFFERED_AMOUNT);
+    assert!(config.sctp_max_buffered_amount() >= 512 * 1024);
+}

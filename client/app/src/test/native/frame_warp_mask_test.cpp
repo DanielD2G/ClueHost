@@ -133,6 +133,10 @@ void redrawsOnlyAfterAQuarterPixel() {
     // Diagonal: 0.2 across and 0.2 down is 0.28 pixels
     assert(frameWarpMoved(0.0f, 0.0f, 0.2f, 0.2f));
     assert(!frameWarpMoved(0.0f, 0.0f, 0.15f, 0.15f));
+    // Pure in-plane roll / off-diagonal homography cross terms (h01, h10) trigger redraws too
+    assert(!frameWarpMoved(0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 5e-5f, 0.0f));
+    assert(frameWarpMoved(0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1e-4f, 0.0f));
+    assert(frameWarpMoved(0.0f, 0.0f, -0.02f, 0.05f, 0.0f, 0.0f, 0.0f, 0.0f));
 }
 
 void looksAgainOnlyWhileLockedAndSomethingMoves() {
@@ -167,9 +171,17 @@ void looksAgainOnlyWhileLockedAndSomethingMoves() {
     assert(drawn.px[0] == 19.2f && drawn.px[1] == 0.0f);
     assert(drawn.mayMove(&api));
 
-    // An inactive draw keeps no shift
-    drawn.note(FRAME_WARP_INACTIVE, turning, 11);
-    assert(!drawn.active && drawn.px[0] == 0.0f);
+    // Pure roll / off-diagonal homography cross terms (out[10], out[11]) also keep redraws active
+    const float rolling[FRAME_WARP_FLOATS] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                              1.0f, 1.0f, 0.35f, 2.0f, -0.02f, 0.05f};
+    drawn.note(FRAME_WARP_NO_MASK, rolling, 11);
+    assert(drawn.px[0] == 0.0f && drawn.px[1] == 0.0f);
+    assert(drawn.cross[0] == -0.02f && drawn.cross[1] == 0.05f);
+    assert(drawn.mayMove(&api));
+
+    // An inactive draw keeps no shift or cross terms
+    drawn.note(FRAME_WARP_INACTIVE, rolling, 11);
+    assert(!drawn.active && drawn.px[0] == 0.0f && drawn.cross[0] == 0.0f && drawn.cross[1] == 0.0f);
 }
 
 void aPictureDrawnAsItIsHasNoShiftAndAFlatPicturesLens() {

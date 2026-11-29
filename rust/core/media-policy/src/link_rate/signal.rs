@@ -31,8 +31,7 @@ impl LinkRate {
             self.events.roll(now);
             self.events.prune(now);
             if let Some(why) = self.triggered(now) {
-                self.queue_since = None;
-                self.queue_start_excess = None;
+                self.clear_queue_watch();
                 self.on_evidence(now, why, fec, period, current_kbps);
             } else if self.standing_queue(now, busy) {
                 self.queue_cut(now, fec, period, current_kbps);
@@ -71,6 +70,12 @@ impl LinkRate {
         self.rtt_floor.iter().map(|(_, low)| *low).min()
     }
 
+    pub(super) fn clear_queue_watch(&mut self) {
+        self.queue_since = None;
+        self.queue_full_excess = None;
+        self.queue_recent.clear();
+    }
+
     /// The RTT has been over the floor by [`QUEUE_MARGIN`] in every sample for
     /// [`QUEUE_HOLD`] while video is busy: a lossless queue stands in the path.
     /// A queue that a cut did not change at all is no queue (see
@@ -86,8 +91,7 @@ impl LinkRate {
             self.queue_steps = 0;
         }
         if !(busy && self.ping_fresh(now) && excess.is_some_and(|e| e > QUEUE_MARGIN)) {
-            self.queue_since = None;
-            self.queue_start_excess = None;
+            self.clear_queue_watch();
             return false;
         }
         if self.queue_quiet_until.is_some_and(|until| now < until) {
@@ -114,24 +118,65 @@ impl LinkRate {
                     return false;
                 }
                 self.queue_since = Some(now);
-                self.queue_start_excess = excess;
+                self.queue_full_excess = None;
+                self.queue_recent.clear();
                 now
             }
         };
+        if let Some(cur) = excess {
+            if cur >= QUEUE_FULL_MARGIN {
+                self.queue_full_excess.get_or_insert(cur);
+            } else {
+                self.queue_full_excess = None;
+            }
+            while self
+                .queue_recent
+                .get(1)
+                .is_some_and(|(at, _)| now.saturating_duration_since(*at) >= QUEUE_HOLD)
+            {
+                self.queue_recent.pop_front();
+            }
+            if self.queue_recent.len() >= 32 {
+                self.queue_recent.pop_front();
+            }
+            self.queue_recent.push_back((now, cur));
+        }
         if now.saturating_duration_since(since) < QUEUE_HOLD {
             return false;
         }
         if !caused {
-            // From initial `State::Full` (no prior cut or probe), require both
-            // a deep queue (`QUEUE_FULL_MARGIN`) and measurable growth since
-            // crossing `QUEUE_MARGIN` (`QUEUE_GROWTH_MARGIN`) so a sudden flat
-            // route-change RTT step or shallow queue never triggers a queue cut.
+            // From initial `State::Full` (no prior cut or probe), require a
+            // deep queue (`>= QUEUE_FULL_MARGIN`), measurable growth *after*
+            // crossing `QUEUE_FULL_MARGIN` (`>= full_start + QUEUE_GROWTH_MARGIN`),
+            // and sustained (non-decelerating) growth across the second half of
+            // `QUEUE_HOLD`: an EWMA of a flat route-change RTT step decays by
+            // `e^-1` per second (`second_half < first_half / 2`), whereas a
+            // genuinely filling buffer keeps climbing.
+            let growing_after_full = self
+                .queue_full_excess
+                .zip(excess)
+                .is_some_and(|(full_start, cur)| cur >= full_start + QUEUE_GROWTH_MARGIN);
+            let growing_recently = excess.is_some_and(|cur| {
+                let Some(&(_, first_excess)) = self.queue_recent.front() else {
+                    return false;
+                };
+                let Some(&(_, mid_excess)) = self
+                    .queue_recent
+                    .iter()
+                    .rev()
+                    .find(|(at, _)| now.saturating_duration_since(*at) >= QUEUE_HOLD / 2)
+                else {
+                    return false;
+                };
+                let first_half = mid_excess.saturating_sub(first_excess);
+                let second_half = cur.saturating_sub(mid_excess);
+                second_half >= QUEUE_GROWTH_MARGIN / 2
+                    && second_half.saturating_mul(2) >= first_half
+            });
             let growing_full_queue = self.state == State::Full
                 && excess.is_some_and(|e| e >= QUEUE_FULL_MARGIN)
-                && self
-                    .queue_start_excess
-                    .zip(excess)
-                    .is_some_and(|(start, cur)| cur >= start + QUEUE_GROWTH_MARGIN);
+                && growing_after_full
+                && growing_recently;
             if !growing_full_queue {
                 return false;
             }
@@ -142,8 +187,7 @@ impl LinkRate {
                 // Draining, only slowly: the cut works, wait for it. The
                 // ENet round trip is smoothed and lags a queue by seconds.
                 self.queue_excess = Some(excess);
-                self.queue_since = None;
-                self.queue_start_excess = None;
+                self.clear_queue_watch();
                 return false;
             }
             let flat = excess.abs_diff(before) <= slack;
@@ -157,8 +201,7 @@ impl LinkRate {
                 self.rtt_floor.push_back((now, self.rtt));
                 self.raised_at = None;
                 self.loss_cut_at = None;
-                self.queue_since = None;
-                self.queue_start_excess = None;
+                self.clear_queue_watch();
                 self.queue_excess = None;
                 self.queue_steps = 0;
                 return false;

@@ -227,14 +227,20 @@ impl ControlSession {
             want_position,
         } = message
         {
-            if enabled && want_position && !self.caps.supports_control_message(ptype::CURSOR_SHAPE_REQUEST) {
+            if enabled
+                && want_position
+                && !self
+                    .caps
+                    .supports_control_message(ptype::CURSOR_SHAPE_REQUEST)
+            {
                 return Err(SendError::Unsupported);
             }
             // Shapes and positions are accepted from just before an enable goes out, so the
             // host's first answer is not dropped, and refused from just before a disable.
+            // Keep `cursor_position_seq` monotonic across toggles so stale in-flight 0x5542
+            // packets from before a disable/re-enable cannot overwrite newer host positions.
             self.cursor_shapes = enabled;
             self.cursor_positions = enabled && want_position;
-            self.cursor_position_seq = None;
         }
         if let ClientMessage::FrameWarpRequest(request) = message {
             // As for cursor shapes: accepted from just before an enable goes out.
@@ -244,7 +250,6 @@ impl ControlSession {
             if matches!(message, ClientMessage::CursorShapeRequest { .. }) {
                 self.cursor_shapes = false;
                 self.cursor_positions = false;
-                self.cursor_position_seq = None;
             }
             if matches!(message, ClientMessage::FrameWarpRequest(_)) {
                 self.frame_warp_on = false;

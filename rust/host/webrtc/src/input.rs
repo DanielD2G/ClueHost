@@ -39,7 +39,7 @@ use butterpollo_stream::{
     stream::{RUMBLE_DATA, RUMBLE_TRIGGER_DATA, feedback_packets},
 };
 use std::{
-    collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    collections::{BTreeMap, VecDeque},
     sync::{Arc, atomic::Ordering, mpsc},
     time::{Duration, Instant},
 };
@@ -78,6 +78,8 @@ const CURSOR_POLL: Duration = Duration::from_millis(8);
 const WEBRTC_CURSOR_OWNER: usize = 0x5745_4252;
 /// Largest cursor edge requested by WebRTC browsers (matches `rubylight_protocol::cursor_shape::MAX_EDGE`).
 const WEBRTC_CURSOR_MAX_EDGE: u16 = 96;
+/// Matches `rubylight_protocol::cursor_shape::CACHE_ENTRIES` and browser `CURSOR_CACHE_ENTRIES`.
+const CURSOR_CACHE_ENTRIES: usize = 32;
 /// How often a worker that holds something looks at whether the session is stopping, in case the
 /// transport takes a moment to report it closed.
 const STOP_POLL: Duration = Duration::from_millis(100);
@@ -93,10 +95,90 @@ pub(crate) fn frame_cursor_message(kind: u16, payload: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Bounded LRU of framed `0x5541` `IMAGE` packets, least recently used first.
+#[derive(Default)]
+struct CursorImageCache {
+    entries: VecDeque<(u32, Vec<u8>)>,
+}
+
+impl CursorImageCache {
+    fn insert(&mut self, id: u32, frame: Vec<u8>) {
+        if let Some(pos) = self.entries.iter().position(|(k, _)| *k == id) {
+            self.entries.remove(pos);
+        }
+        self.entries.push_back((id, frame));
+        if self.entries.len() > CURSOR_CACHE_ENTRIES {
+            self.entries.pop_front();
+        }
+    }
+
+    /// Looks up `id` and marks it most recently used.
+    fn touch(&mut self, id: u32) -> Option<&[u8]> {
+        let pos = self.entries.iter().position(|(k, _)| *k == id)?;
+        let entry = self.entries.remove(pos)?;
+        self.entries.push_back(entry);
+        self.entries.back().map(|(_, frame)| frame.as_slice())
+    }
+
+    fn get(&self, id: u32) -> Option<&[u8]> {
+        self.entries
+            .iter()
+            .find(|(k, _)| *k == id)
+            .map(|(_, frame)| frame.as_slice())
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
+
+/// Bounded LRU of cursor shape ids a guest has received, least recently used first.
+#[derive(Default)]
+struct CursorIdLru {
+    ids: VecDeque<u32>,
+}
+
+impl CursorIdLru {
+    /// Marks `id` as most recently used and returns `true` if it was already cached.
+    fn touch(&mut self, id: u32) -> bool {
+        if let Some(pos) = self.ids.iter().position(|&k| k == id) {
+            self.ids.remove(pos);
+            self.ids.push_back(id);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn insert(&mut self, id: u32) {
+        if let Some(pos) = self.ids.iter().position(|&k| k == id) {
+            self.ids.remove(pos);
+        }
+        self.ids.push_back(id);
+        if self.ids.len() > CURSOR_CACHE_ENTRIES {
+            self.ids.pop_front();
+        }
+    }
+
+    fn clear(&mut self) {
+        self.ids.clear();
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.ids.len()
+    }
+}
+
 /// A guest's `control` channel watching binary cursor frames while the owner hides the OS cursor.
 struct CursorWatcher {
     send: Reply,
-    seen_ids: HashSet<u32>,
+    seen_ids: CursorIdLru,
 }
 
 /// The state of one session's input, driven by [`run`] and by the tests with a clock of their own.
@@ -112,7 +194,7 @@ struct Core {
     /// Guests receiving binary cursor frames so view-only/co-op guests still see the pointer.
     cursor_watchers: BTreeMap<u64, CursorWatcher>,
     /// Cached `0x5541` `IMAGE` frames by id so newly joining guests never miss a `SHOW` reference.
-    cursor_images: HashMap<u32, Vec<u8>>,
+    cursor_images: CursorImageCache,
     /// Most recent `0x5541` frame (full image/hide/default) and `0x5542` position frame.
     last_cursor_shape: Option<Vec<u8>>,
     last_cursor_pos: Option<Vec<u8>>,
@@ -149,7 +231,7 @@ impl Core {
             control: None,
             control_binary: None,
             cursor_watchers: BTreeMap::new(),
-            cursor_images: HashMap::new(),
+            cursor_images: CursorImageCache::default(),
             last_cursor_shape: None,
             last_cursor_pos: None,
             denied: 0,
@@ -488,14 +570,16 @@ impl Core {
     }
 
     fn cursor_watch_with(&mut self, id: u64, mut send: Reply) {
-        let mut seen_ids = HashSet::new();
+        let mut seen_ids = CursorIdLru::default();
         if self.session.client_cursor.active() {
             if let Some(frame) = &self.last_cursor_shape {
-                if frame.len() >= 10 && frame[3] == 3 {
+                let sent = send(frame.clone());
+                if sent && frame.len() >= 10 && frame[3] == 3 {
                     let shape_id = u32::from_le_bytes([frame[6], frame[7], frame[8], frame[9]]);
-                    seen_ids.insert(shape_id);
+                    if shape_id != 0 {
+                        seen_ids.insert(shape_id);
+                    }
                 }
-                let _ = send(frame.clone());
             }
             if let Some(pos) = &self.last_cursor_pos {
                 let _ = send(pos.clone());
@@ -531,14 +615,11 @@ impl Core {
                 0
             };
             if kind == 3 && shape_id != 0 {
-                if self.cursor_images.len() >= 64 {
-                    self.cursor_images.clear();
-                }
                 self.cursor_images.insert(shape_id, frame.clone());
                 self.last_cursor_shape = Some(frame.clone());
             } else if kind == 2 && shape_id != 0 {
-                if let Some(img) = self.cursor_images.get(&shape_id) {
-                    self.last_cursor_shape = Some(img.clone());
+                if let Some(img) = self.cursor_images.touch(shape_id) {
+                    self.last_cursor_shape = Some(img.to_vec());
                 }
             } else {
                 self.last_cursor_shape = Some(frame.clone());
@@ -547,16 +628,23 @@ impl Core {
                 send(frame.clone());
             }
             for watcher in self.cursor_watchers.values_mut() {
-                if kind == 2 && shape_id != 0 && !watcher.seen_ids.contains(&shape_id) {
-                    if let Some(img) = self.cursor_images.get(&shape_id) {
-                        watcher.seen_ids.insert(shape_id);
-                        let _ = (watcher.send)(img.clone());
-                        continue;
+                if kind == 2 && shape_id != 0 {
+                    if watcher.seen_ids.touch(shape_id) {
+                        let _ = (watcher.send)(frame.clone());
+                    } else if let Some(img) = self.cursor_images.get(shape_id) {
+                        if (watcher.send)(img.to_vec()) {
+                            watcher.seen_ids.insert(shape_id);
+                        }
+                    } else {
+                        let _ = (watcher.send)(frame.clone());
                     }
                 } else if kind == 3 && shape_id != 0 {
-                    watcher.seen_ids.insert(shape_id);
+                    if (watcher.send)(frame.clone()) {
+                        watcher.seen_ids.insert(shape_id);
+                    }
+                } else {
+                    let _ = (watcher.send)(frame.clone());
                 }
-                let _ = (watcher.send)(frame.clone());
             }
         }
         if self.session.client_cursor.pos_queued()
@@ -612,16 +700,18 @@ impl Core {
             || !self.channel.held().is_empty()
             || self.guests.values().any(|g| !g.channel.held().is_empty());
         let cursor_due = if self.session.client_cursor.active() {
-            if self.session.client_cursor.queued() || self.session.client_cursor.pos_queued() {
+            if self.session.client_cursor.pos_queued() {
                 Some(now)
-            } else {
+            } else if self.session.client_cursor.queued() {
                 Some(
                     self.session
                         .client_cursor
                         .next_due()
-                        .unwrap_or(now + CURSOR_POLL)
+                        .unwrap_or(now)
                         .min(now + CURSOR_POLL),
                 )
+            } else {
+                Some(now + CURSOR_POLL)
             }
         } else {
             None

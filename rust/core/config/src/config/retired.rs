@@ -21,7 +21,7 @@ pub use fold::{
     folded_bitrate_adaptation_below, folded_disconnect_behavior, folded_hdr, folded_in_layer,
     folded_packet_pacing, folded_packet_pacing_below, folded_playnite_focus,
     folded_remove_remote_monitor, folded_remove_remote_monitor_below, folded_updates,
-    holds_retired_settings, min_qp_switch_on, pyrowave_fec_is_default,
+    holds_retired_settings, min_qp_switch_on, predates_7_0_migrations, pyrowave_fec_is_default,
 };
 
 /// Settings whose values select features Rubylight removed. A value of
@@ -194,7 +194,7 @@ pub fn migrate_overrides(overrides: &mut serde_json::Map<String, serde_json::Val
     changed |= fold_remove_remote_monitor_decided(overrides);
     changed |= fold_disconnect_behavior(overrides);
     changed |= fold_min_qp(overrides, |_| false, false);
-    changed |= fold_playnite_focus(overrides);
+    changed |= fold_playnite_focus(overrides, None);
     let before = overrides.len();
     overrides.retain(|key, _| !removed(key));
     changed |= overrides.len() != before;

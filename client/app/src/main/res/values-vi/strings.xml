@@ -647,4 +647,5 @@
     <string name="party_audio_bt_a2dp_notice">Đang dùng micrô tích hợp của thiết bị để giữ âm thanh stereo cho tai nghe Bluetooth.</string>
     <string name="title_seekbar_stick_outer_deadzone">Vùng chết ngoài của cần</string>
     <string name="summary_seekbar_stick_outer_deadzone">Đạt độ nghiêng tối đa của cần trước khi chạm mép vật lý. Tăng lên nếu cần không đạt tốc độ tối đa ở mép; việc này thu hẹp khoảng ngắm tinh gần mép nên hãy để 0 nếu không cần.</string>
+    <string name="controller_studio_deadzone_readout_outer">%1$d%% · Ngoài %2$d%% · Cò %3$d%%</string>
 </resources>

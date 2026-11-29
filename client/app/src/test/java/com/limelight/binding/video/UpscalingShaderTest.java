@@ -48,8 +48,8 @@ public class UpscalingShaderTest {
         assertTrue(warp.contains("uniform vec4 lens;"));
         assertTrue(warp.contains("uniform vec4 uWarpV2;"));
         assertTrue(warp.contains("uniform lowp sampler2D hudMask;"));
-        // No shift reads no mask; the mask only when it applies.
-        assertTrue(warp.contains("if (warp.x != 0.0 || warp.y != 0.0) {"));
+        // No shift or cross coupling reads no mask; the mask only when it applies.
+        assertTrue(warp.contains("if (warp.x != 0.0 || warp.y != 0.0 || uWarpV2.z != 0.0 || uWarpV2.w != 0.0) {"));
         assertTrue(warp.contains("if (warp.z > 0.5) {"));
         // The mask is in picture space with rows from the top; upscale.vert's uv has y up.
         assertTrue(warp.contains("vec2 picture = vec2(uv.x, 1.0 - uv.y);"));
@@ -58,7 +58,7 @@ public class UpscalingShaderTest {
         // the position less the shift for a flat picture; then taken back inside past the edges and faded with the
         // distance past them, as the PC's row says (the same rule as the Vulkan, PyroWave and desktop presenters).
         int centred = warp.indexOf("vec2 q = picture - 0.5;");
-        int turned = warp.indexOf("vec2 p = 0.5 + (q * lens.zw - warp.xy) / max(1.0 + dot(q, lens.xy), 0.25);");
+        int turned = warp.indexOf("vec2 p = 0.5 + num / max(1.0 + dot(q, lens.xy), 0.25);");
         assertTrue(centred > 0 && turned > centred);
         assertFalse(warp.contains("picture - warp.xy;"));
         int filled = warp.indexOf("vec2 shifted = frameWarpEdgeV2(p, uWarpV2.x, edgeFade);");
@@ -72,7 +72,7 @@ public class UpscalingShaderTest {
         assertTrue(warp.indexOf("fade = edgeFade;", probe) > probe);
         assertTrue(warp.indexOf("at = vec2(shifted.x, 1.0 - shifted.y);") > probe);
         assertTrue(warp.contains("textureTransform * vec4(at, 0.0, 1.0)"));
-        assertTrue(warp.contains(".rgb * fade, 1.0)"));
+        assertTrue(warp.contains("vec4(rgb * fade, 1.0)"));
     }
 
     // The row reaches warp.frag as the PC gave it, through GlesFrameWarpV2, and a picture drawn as it is has none.

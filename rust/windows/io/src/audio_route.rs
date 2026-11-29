@@ -69,6 +69,8 @@ struct Active {
     directory: PathBuf,
     sink: String,
     virtual_sink: bool,
+    host_audio: bool,
+    requested_sink: String,
     /// Whether this active route owns `audio-recovery.json` (false for `capture_only` routes,
     /// which never mutate defaults or overwrite a pending crash-recovery journal).
     owns_journal: bool,
@@ -90,6 +92,8 @@ pub struct Route {
     keep_default: bool,
     capture_only: bool,
     virtual_sink: bool,
+    host_audio: bool,
+    requested_sink: String,
     /// This stream's place among the users of the shared sink.
     id: u64,
 }
@@ -379,10 +383,70 @@ impl AudioPreparation<Route> for Arc<Route> {
         self.clone()
     }
 }
+fn desired_capture_only(config: &Config, host_audio: bool) -> bool {
+    config.boolean("audio_sink_capture_only", false)
+        && !config.get("audio_sink", "").is_empty()
+        && (host_audio || config.get("virtual_sink", "").is_empty())
+}
+
+fn desired_sink_name(config: &Config, host_audio: bool) -> &str {
+    if host_audio {
+        config.get("audio_sink", "")
+    } else {
+        let virtual_sink = config.get("virtual_sink", "");
+        if virtual_sink.is_empty() {
+            config.get("audio_sink", "")
+        } else {
+            virtual_sink
+        }
+    }
+}
+
+/// Picks `(selected, default, managed_virtual)` for `Route::acquire`.
+/// When `host_audio` is true, `virtual_sink` is ignored so sound stays on the
+/// PC's speakers (`audio_sink` or the Windows default playback endpoint) with
+/// `managed_virtual = false`.
+fn select_acquire_sink<'a>(
+    available: &'a [Endpoint],
+    config: &Config,
+    host_audio: bool,
+    capture_only: bool,
+) -> Result<(&'a Endpoint, &'a Endpoint, bool)> {
+    let default = select_fallback_default(available).context("no default playback endpoint")?;
+    if capture_only {
+        let configured = config.get("audio_sink", "");
+        let selected = find(available, configured)
+            .context("configured capture-only audio sink is unavailable")?;
+        return Ok((selected, default, selected.virtual_sink));
+    }
+    if host_audio {
+        let configured = config.get("audio_sink", "");
+        let selected = if configured.is_empty() {
+            default
+        } else {
+            find(available, configured).context("configured audio sink is unavailable")?
+        };
+        return Ok((selected, default, false));
+    }
+    let virtual_sink = config.get("virtual_sink", "");
+    let selected = if !virtual_sink.is_empty() {
+        find(available, virtual_sink).context("configured virtual audio sink is unavailable")?
+    } else {
+        available
+            .iter()
+            .find(|endpoint| endpoint.virtual_sink)
+            .or_else(|| find(available, config.get("audio_sink", "")))
+            .unwrap_or(default)
+    };
+    let managed_virtual = selected.virtual_sink || !virtual_sink.is_empty();
+    Ok((selected, default, managed_virtual))
+}
+
 fn acquire_capture_only(
     active: &mut Option<Active>,
     config: &Config,
     directory: &Path,
+    host_audio: bool,
     channels: usize,
     available: &[Endpoint],
 ) -> Result<Route> {
@@ -396,6 +460,8 @@ fn acquire_capture_only(
         directory: directory.into(),
         sink: selected.id.clone(),
         virtual_sink: selected.virtual_sink,
+        host_audio,
+        requested_sink: configured.to_owned(),
         owns_journal: false,
         users: 1,
         channels: channel_requests,
@@ -406,6 +472,8 @@ fn acquire_capture_only(
         keep_default: config.boolean("keep_sink_default", true),
         capture_only: true,
         virtual_sink: selected.virtual_sink,
+        host_audio,
+        requested_sink: configured.to_owned(),
         id,
     })
 }
@@ -421,8 +489,31 @@ impl Route {
             keep_default: false,
             capture_only: true,
             virtual_sink: false,
+            host_audio: false,
+            requested_sink: String::new(),
             id: DETACHED,
         }
+    }
+    /// Whether this route matches the routing mode and configured sink requested
+    /// by `(config, host_audio)`.
+    pub fn matches_request(&self, config: &Config, host_audio: bool) -> bool {
+        let want_capture_only = desired_capture_only(config, host_audio);
+        let want_sink = desired_sink_name(config, host_audio);
+        self.host_audio == host_audio
+            && self.capture_only == want_capture_only
+            && self.requested_sink.eq_ignore_ascii_case(want_sink)
+    }
+    /// Whether this route is the sole active user of the Windows audio route
+    /// (no other live stream shares it).
+    pub fn is_sole_active(&self) -> bool {
+        if self.id == DETACHED {
+            return true;
+        }
+        ACTIVE
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_none_or(|active| active.directory == self.directory && active.users <= 1)
     }
     pub fn warning(&self, host_audio: bool) -> Option<&'static str> {
         virtual_sink_warning(host_audio, self.capture_only, self.virtual_sink)
@@ -435,9 +526,7 @@ impl Route {
     ) -> Result<Self> {
         let _com = crate::os_helpers::ComGuard::new()?;
         let mut active = ACTIVE.lock().unwrap();
-        let capture_only = config.boolean("audio_sink_capture_only", false)
-            && !config.get("audio_sink", "").is_empty()
-            && config.get("virtual_sink", "").is_empty();
+        let capture_only = desired_capture_only(config, host_audio);
         if let Some(shared) = active.as_mut() {
             if shared.directory != directory {
                 bail!("audio is owned by another host configuration");
@@ -449,12 +538,21 @@ impl Route {
                 keep_default: config.boolean("keep_sink_default", true),
                 capture_only: capture_only || !shared.owns_journal,
                 virtual_sink: shared.virtual_sink,
+                host_audio: shared.host_audio,
+                requested_sink: shared.requested_sink.clone(),
                 id: NEXT_ROUTE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             });
         }
         let mut available = endpoints()?;
         if capture_only {
-            return acquire_capture_only(&mut active, config, directory, channels, &available);
+            return acquire_capture_only(
+                &mut active,
+                config,
+                directory,
+                host_audio,
+                channels,
+                &available,
+            );
         }
         // Taken before any driver installation, which can move the defaults.
         // Recording roles already on a host endpoint keep the user's choice.
@@ -503,33 +601,9 @@ impl Route {
                 available = endpoints()?;
             }
         }
-        let configured = config.get("virtual_sink", "");
-        let configured = if configured.is_empty() {
-            config.get("audio_sink", "")
-        } else {
-            configured
-        };
-        let default =
-            select_fallback_default(&available).context("no default playback endpoint")?;
-        let selected = if capture_only {
-            find(&available, configured)
-                .context("configured capture-only audio sink is unavailable")?
-        } else if !host_audio || !config.get("virtual_sink", "").is_empty() {
-            if !config.get("virtual_sink", "").is_empty() {
-                find(&available, configured)
-                    .context("configured virtual audio sink is unavailable")?
-            } else {
-                available
-                    .iter()
-                    .find(|endpoint| endpoint.virtual_sink)
-                    .or_else(|| find(&available, configured))
-                    .unwrap_or(default)
-            }
-        } else if configured.is_empty() {
-            default
-        } else {
-            find(&available, configured).context("configured audio sink is unavailable")?
-        };
+        let requested_sink = desired_sink_name(config, host_audio).to_owned();
+        let (selected, default, managed_virtual) =
+            select_acquire_sink(&available, config, host_audio, capture_only)?;
         let mut journal = Journal {
             before,
             applied: if capture_only {
@@ -540,7 +614,6 @@ impl Route {
             format: None,
             capture_before,
         };
-        let managed_virtual = selected.virtual_sink || !config.get("virtual_sink", "").is_empty();
         if let Some(message) = virtual_sink_warning(host_audio, capture_only, managed_virtual) {
             tracing::warn!("{message}");
         }
@@ -632,6 +705,8 @@ impl Route {
             directory: directory.into(),
             sink: selected.id.clone(),
             virtual_sink: managed_virtual,
+            host_audio,
+            requested_sink: requested_sink.clone(),
             owns_journal: true,
             users: 1,
             channels: channel_requests,
@@ -642,6 +717,8 @@ impl Route {
             keep_default: config.boolean("keep_sink_default", true),
             capture_only,
             virtual_sink: managed_virtual,
+            host_audio,
+            requested_sink,
             id,
         })
     }

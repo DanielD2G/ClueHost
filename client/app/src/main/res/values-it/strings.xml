@@ -647,4 +647,5 @@
     <string name="party_audio_bt_a2dp_notice">Microfono integrato in uso per mantenere le cuffie Bluetooth in stereo.</string>
     <string name="title_seekbar_stick_outer_deadzone">Zona morta esterna dello stick</string>
     <string name="summary_seekbar_stick_outer_deadzone">Raggiunge la corsa massima dello stick prima del bordo fisico. Aumentala se uno stick non arriva alla velocità massima sul bordo; riduce il margine per la mira fine esterna, quindi lasciala a 0 altrimenti.</string>
+    <string name="controller_studio_deadzone_readout_outer">%1$d%% · Est. %2$d%% · Grilletto %3$d%%</string>
 </resources>

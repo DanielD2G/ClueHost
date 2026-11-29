@@ -382,18 +382,6 @@ pub fn gyro_rate(xyz_deg_s: [f32; 3], axes: GyroAxes, yaw_z: bool) -> [f32; 2] {
     ]
 }
 
-/// The motion packet's roll rate in radians per second (the gyro axis perpendicular to yaw and
-/// pitch: `z` when yaw is `y`, `y` when yaw is `z`). Non-finite readings yield 0.
-pub fn gyro_roll_rate(xyz_deg_s: [f32; 3], axes: GyroAxes, yaw_z: bool) -> f32 {
-    let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
-    let yaw_z = match axes.yaw {
-        YawSource::Y => false,
-        YawSource::Z => true,
-        YawSource::Auto => yaw_z,
-    };
-    finite(if yaw_z { xyz_deg_s[1] } else { xyz_deg_s[2] }) * RADIANS_PER_DEGREE
-}
-
 /// A gyro rate this slow on both axes, radians per second (about 3 degrees per second), counts
 /// as the pad lying still.
 pub const BIAS_STILL_RATE: f32 = 0.05;

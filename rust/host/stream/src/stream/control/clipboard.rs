@@ -240,7 +240,7 @@ pub(super) fn send_clipboard_and_focus_updates(
             Ok(message) => {
                 if let Err(e) = host.peer_mut(peer_id).send(
                     0,
-                    &Packet::new(message, PacketKind::Unreliable { sequenced: false }),
+                    &Packet::new(message, PacketKind::AlwaysUnreliable { sequenced: false }),
                 ) {
                     tracing::debug!(error = %e, "cursor position not sent");
                 }

@@ -223,27 +223,6 @@ pub fn merge_center_reticle(mask: &mut Mask, still_size: (usize, usize), still: 
     }
 }
 
-#[cfg(test)]
-mod reticle_tests {
-    use super::*;
-
-    #[test]
-    fn center_reticle_merges_only_central_still_pixels() {
-        let (tw, th) = (100, 100);
-        let mut still = vec![false; tw * th];
-        // A 1-pixel crosshair dot at centre (50, 50) and an outer stray pixel at (10, 10).
-        still[50 * tw + 50] = true;
-        still[10 * tw + 10] = true;
-        let mut mask = Mask::new(0, 50, 50);
-        merge_center_reticle(&mut mask, (tw, th), &still);
-        assert!(mask.get(25, 25), "central reticle pixel must be masked");
-        assert!(
-            !mask.get(5, 5),
-            "outer still pixel must not grow the HUD mask"
-        );
-    }
-}
-
 /// HUD pieces up to twice this share of the picture's height apart are joined into one region
 /// (16 pixels each way at 1080p). A translucent HUD, grey text on a panel or a ring of icons,
 /// changes with the scene behind it, so the GPU finds it only where it is nearly opaque, in
@@ -334,5 +313,26 @@ fn spread(line: &[bool], reach: usize, value: bool, mut put: impl FnMut(usize)) 
         if count > 0 && line[i] != value {
             put(i);
         }
+    }
+}
+
+#[cfg(test)]
+mod reticle_tests {
+    use super::*;
+
+    #[test]
+    fn center_reticle_merges_only_central_still_pixels() {
+        let (tw, th) = (100, 100);
+        let mut still = vec![false; tw * th];
+        // A 1-pixel crosshair dot at centre (50, 50) and an outer stray pixel at (10, 10).
+        still[50 * tw + 50] = true;
+        still[10 * tw + 10] = true;
+        let mut mask = Mask::new(0, 50, 50);
+        merge_center_reticle(&mut mask, (tw, th), &still);
+        assert!(mask.get(25, 25), "central reticle pixel must be masked");
+        assert!(
+            !mask.get(5, 5),
+            "outer still pixel must not grow the HUD mask"
+        );
     }
 }

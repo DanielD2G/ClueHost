@@ -8,6 +8,8 @@ using namespace vkr;
 // Compile the shaders' actual HLG curve as C++.
 namespace glsl {
 using std::exp;
+using std::log;
+using std::sqrt;
 static float max(float a, float b) { return a > b ? a : b; }
 #include "../../main/jni/vulkan/shaders/hlg.glsl"
 }
@@ -114,6 +116,16 @@ static void hlgCurve() {
     // BT.2100 Table 5: the signal for 75% HLG reference white
     same(glsl::hlgInverseOetf(0.75f), 0.26496, 1e-4);
     assert(glsl::HLG_SYSTEM_GAMMA == 1.2f);
+    // Forward OETF matches the inverse across both segments and clamps out-of-range scene light
+    same(glsl::hlgOetf(-0.1f), 0.0, 1e-7);
+    same(glsl::hlgOetf(0.0f), 0.0, 1e-7);
+    same(glsl::hlgOetf(1.0f / 12.0f), 0.5, 1e-6);
+    same(glsl::hlgOetf(0.26496f), 0.75, 1e-4);
+    same(glsl::hlgOetf(1.0f), 1.0, 1e-4);
+    same(glsl::hlgOetf(1.5f), 1.0, 1e-4);
+    for (float s : {0.0f, 0.25f, 0.5f, 0.65f, 0.75f, 0.9f, 1.0f}) {
+        same(glsl::hlgOetf(glsl::hlgInverseOetf(s)), s, 1e-5);
+    }
 }
 
 int main() {

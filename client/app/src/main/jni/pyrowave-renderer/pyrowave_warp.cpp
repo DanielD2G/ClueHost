@@ -109,7 +109,9 @@ bool Renderer::redrawSlot(int index, int64_t vsyncNs) {
     // Peeked, so a vsync that draws nothing is not counted; setWarpShift() takes what is drawn
     float peeked[FRAME_WARP_FLOATS] = {};
     const bool active = warp->peek(warpSlots[index].frameNumber, peeked) != FRAME_WARP_INACTIVE;
-    if (!frameWarpMoved(warpDrawn.px[0], warpDrawn.px[1], active ? peeked[2] : 0.0f, active ? peeked[3] : 0.0f)) {
+    if (!frameWarpMoved(warpDrawn.px[0], warpDrawn.px[1], warpDrawn.cross[0], warpDrawn.cross[1],
+                        active ? peeked[2] : 0.0f, active ? peeked[3] : 0.0f,
+                        active ? peeked[10] : 0.0f, active ? peeked[11] : 0.0f)) {
         return true;
     }
     if (!applyPendingHdr()) return false;

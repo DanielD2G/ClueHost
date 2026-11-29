@@ -647,4 +647,5 @@
     <string name="party_audio_bt_a2dp_notice">블루투스 헤드폰의 스테레오 음질을 유지하기 위해 기기 내장 마이크를 사용합니다.</string>
     <string name="title_seekbar_stick_outer_deadzone">스틱 외부 데드존</string>
     <string name="summary_seekbar_stick_outer_deadzone">물리적 끝부분에 닿기 전에 스틱 최대 입력에 도달합니다. 끝까지 밀어도 최대 속도가 나오지 않으면 높이세요. 바깥쪽 미세 조준 범위가 줄어드므로 문제가 없다면 0으로 두세요.</string>
+    <string name="controller_studio_deadzone_readout_outer">%1$d%% · 외부 %2$d%% · 트리거 %3$d%%</string>
 </resources>

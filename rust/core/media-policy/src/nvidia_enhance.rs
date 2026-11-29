@@ -77,6 +77,17 @@ pub fn rtx_video_enabled(config: &Config) -> bool {
     config.boolean("rtx_video", false) && rtx_video_quality(config).is_some()
 }
 
+/// RTX Video enhancement is enabled (non-zero intensity) and this host offers it.
+pub fn rtx_video_runs(config: &Config) -> bool {
+    offered(config) & RTX_VIDEO != 0 && rtx_video_enabled(config)
+}
+
+/// Whether either NVIDIA image enhancement (RTX HDR or RTX Video) can run for
+/// this stream configuration.
+pub fn any_runs(config: &Config) -> bool {
+    rtx_hdr_runs(config) || rtx_video_runs(config)
+}
+
 /// The quality level (NVIDIA's VSR level 1 Low to 4 Ultra) for the strength
 /// `rtx_video_intensity`, 0 to 100 like Foundation's 0 to 1 intensity
 /// (default 100, its 1.0): each quarter one level up. 0 leaves pictures
@@ -663,5 +674,36 @@ hdr_peak_brightness = 2000
                 assert!(error.contains(reason), "{error}");
             }
         }
+    }
+
+    #[test]
+    fn any_runs_requires_offered_and_actually_enabled_enhancements() {
+        // Bare rtx_hdr without runtime override never runs, even when offered.
+        let mut cfg = config("rtx_hdr = true\n");
+        cfg.values.insert(OFFERED_KEY.into(), ALL.to_string());
+        assert!(!rtx_hdr_runs(&cfg));
+        assert!(!any_runs(&cfg));
+
+        // Marked rtx_hdr runs only when RTX_HDR is offered.
+        cfg.values.insert(marker("rtx_hdr"), "true".into());
+        assert!(rtx_hdr_runs(&cfg));
+        assert!(any_runs(&cfg));
+        cfg.values.insert(OFFERED_KEY.into(), RTX_VIDEO.to_string());
+        assert!(!rtx_hdr_runs(&cfg));
+        assert!(!any_runs(&cfg));
+
+        // rtx_video with intensity 0 never runs even when offered.
+        let mut vid = config("rtx_video = true\nrtx_video_intensity = 0\n");
+        vid.values.insert(OFFERED_KEY.into(), ALL.to_string());
+        assert!(!rtx_video_runs(&vid));
+        assert!(!any_runs(&vid));
+
+        // Positive intensity runs only when RTX_VIDEO is offered.
+        vid.values.insert("rtx_video_intensity".into(), "50".into());
+        assert!(rtx_video_runs(&vid));
+        assert!(any_runs(&vid));
+        vid.values.insert(OFFERED_KEY.into(), "0".into());
+        assert!(!rtx_video_runs(&vid));
+        assert!(!any_runs(&vid));
     }
 }

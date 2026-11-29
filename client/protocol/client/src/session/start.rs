@@ -310,6 +310,9 @@ pub(super) fn start(
         )?;
     parts.control = Some(control.clone());
     if let Some(warp) = config.frame_warp.as_ref().filter(|_| !config.remote_monitor) {
+        if stream.fps > 0 {
+            warp.set_fps(stream.fps as f32);
+        }
         // A host that did not announce the meta (0x5549) refuses the request here: nothing goes
         // out, and the stream runs without Frame Warp.
         match control.send(ClientMessage::FrameWarpRequest(warp.request(true))) {

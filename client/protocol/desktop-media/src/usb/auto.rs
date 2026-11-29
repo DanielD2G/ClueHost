@@ -186,12 +186,25 @@ impl Panel {
                                 opening.lock().unwrap_or_else(PoisonError::into_inner).busids.iter().any(|b| b == busid)
                                     || forwarder.list().iter().any(|a| a.is_active() && a.busid == busid)
                             };
+                            let stream_ended = || {
+                                !matches!(stopped.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty))
+                                    || forwarder.is_ended()
+                            };
+                            if stream_ended() {
+                                return;
+                            }
                             let now = Instant::now();
                             #[cfg(windows)]
-                            if needs_usbipd_probe(&local, &wanted, &hushed, &busy, &tried, now) {
+                            if needs_usbipd_probe(&local, &wanted, &hushed, busy, &tried, now) {
                                 super::offer_usbipd(&mut local);
+                                if stream_ended() {
+                                    return;
+                                }
                             }
                             for (device, route) in auto_due(&local, &wanted, &hushed, busy, &mut tried, now) {
+                                if stream_ended() {
+                                    return;
+                                }
                                 if !opening.lock().unwrap_or_else(PoisonError::into_inner).try_start(&device.busid) {
                                     continue;
                                 }

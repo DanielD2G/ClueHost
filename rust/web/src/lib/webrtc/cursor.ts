@@ -297,9 +297,10 @@ export class CursorController {
     this.hidden = false;
 
     if (shape.type === 'default') {
-      const changed = this.css !== '' || this.currentId !== null || !wasActive;
+      const changed = this.css !== '' || this.currentId !== null || this.lastPos !== null || !wasActive;
       this.currentId = null;
       this.css = '';
+      this.lastPos = null;
       if (changed) this.onchange?.();
       return changed;
     }

@@ -416,7 +416,8 @@ final class PadCustomInspector {
         tile.setText("+ " + label);
         tile.setContentDescription(context.getString(R.string.pad_edit_add_control, label));
         tile.setGravity(Gravity.CENTER);
-        tile.setSingleLine(true);
+        tile.setMaxLines(1);
+        tile.setHorizontallyScrolling(false);
         tile.setEllipsize(TextUtils.TruncateAt.END);
         tile.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         tile.setTypeface(Typeface.DEFAULT_BOLD);
@@ -643,7 +644,8 @@ final class PadCustomInspector {
         TextView chip = new TextView(context);
         chip.setText(text);
         chip.setGravity(Gravity.CENTER);
-        chip.setSingleLine(true);
+        chip.setMaxLines(1);
+        chip.setHorizontallyScrolling(false);
         chip.setEllipsize(TextUtils.TruncateAt.END);
         chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         chip.setMinHeight(dp(48));

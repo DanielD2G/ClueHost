@@ -69,7 +69,8 @@ public class HubProfileSheetTest {
                 .put("codec", "hevc")
                 .put("hdr", true)
                 .put("upscaling", "fsr1")
-                .put("resolution_scale_pct", 100);
+                .put("resolution_scale_pct", 100)
+                .put("play_audio_on_host", true);
         Json.Obj nonApplicableStream = Json.obj()
                 .put("upscaling", "metalfx");
 
@@ -108,6 +109,8 @@ public class HubProfileSheetTest {
                     text != null && text.toString().contains("Mac MetalFX Only"));
         }
         assertNotNull("Applicable synced profile must render as a clickable action button", applyButton);
+        assertTrue("Profile summary must surface play_audio_on_host",
+                applyButton.getText().toString().contains(activity.getString(R.string.title_checkbox_host_audio)));
         assertTrue("Non-applicable synced profile must still render as read-only info text",
                 containsText(decor, "Mac MetalFX Only"));
 
@@ -124,6 +127,7 @@ public class HubProfileSheetTest {
         assertEquals(Boolean.TRUE, saved.hdr);
         assertEquals(UpscalingPolicy.Mode.FSR1, saved.upscalingMode);
         assertEquals(Integer.valueOf(100), saved.renderScale);
+        assertEquals(Boolean.TRUE, saved.playHostAudio);
         assertEquals("Refresh callback must run once", 1, refreshed.get());
         assertEquals(activity.getString(R.string.host_profile_saved), ShadowToast.getTextOfLatestToast());
         assertFalse("Sheet must dismiss after applying synced profile", sheet.isShowing());

@@ -371,8 +371,7 @@ impl LinkRate {
         let excess = self
             .rtt_floor()
             .map_or(Duration::ZERO, |low| self.rtt.saturating_sub(low));
-        self.queue_since = None;
-        self.queue_start_excess = None;
+        self.clear_queue_watch();
         self.queue_quiet_until = Some(now + QUEUE_SETTLE);
         if cur <= floor {
             // Nothing to cut; a delay alone never makes a floor.

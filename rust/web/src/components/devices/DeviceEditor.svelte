@@ -203,7 +203,10 @@
   let presetOpen = $state(untrack(() => presetUnknown));
   const gamepadUnknown = $derived(draft.gamepad !== '' && !GAMEPAD_OPTIONS.some((option) => option.value === draft.gamepad));
   let controllerOpen = $state(untrack(() => gamepadUnknown));
-  let streamOpen = $state(untrack(() => setCount(CASCADE_KEYS, draft.other_overrides) > 0));
+  const DEVICE_CASCADE_SKIP = ['play_audio_on_pc'] as const;
+  let streamOpen = $state(
+    untrack(() => setCount(CASCADE_KEYS.filter((key) => !DEVICE_CASCADE_SKIP.includes(key as (typeof DEVICE_CASCADE_SKIP)[number])), draft.other_overrides) > 0),
+  );
   let soundOpen = $state(untrack(() => Object.values(draft.audio).some((value) => value !== '') || draft.audio_sink !== ''));
   const openWithUnknown = $derived(
     draft.couch.couch_menu_open_with !== '' &&
@@ -329,6 +332,7 @@
           { id: 'device', name: draft.name.trim() || 'This device', values: draft.other_overrides },
           { id: 'host', name: 'Host', values: hostConfig },
         ]}
+        skip={DEVICE_CASCADE_SKIP}
         hostError={hostConfigError}
         bind:invalid={cascadeInvalid}
         onset={(key, value) => {

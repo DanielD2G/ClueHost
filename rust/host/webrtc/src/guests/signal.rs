@@ -86,8 +86,11 @@ enum End {
 }
 
 /// What the media threads report to the guest's socket.
+#[derive(Debug, PartialEq, Eq)]
 enum Link {
     Connected,
+    ControlOpen,
+    ControlClosed,
     Closed,
 }
 
@@ -146,7 +149,13 @@ impl Bridge {
                     input.input(data, binary);
                 }
             }
+            TransportEvent::ChannelOpen(label) if label == sdp::CONTROL_LABEL => {
+                let _ = self.link.send(Link::ControlOpen);
+            }
             TransportEvent::ChannelClosed { label } => {
+                if label == sdp::CONTROL_LABEL {
+                    let _ = self.link.send(Link::ControlClosed);
+                }
                 if let Some(input) = input {
                     input.channel_closed(&label);
                 }
@@ -379,8 +388,8 @@ async fn guest(
         Err(end) => return end,
     };
     let candidates = handle.candidate_sender();
+    let control = handle.control_sender();
     owner.followers.add(id, handle.feed());
-    owner.input.cursor_watch(id, handle.control_sender());
     let _following = Following {
         followers: owner.followers.clone(),
         input: owner.input.clone(),
@@ -389,7 +398,9 @@ async fn guest(
     };
     // Keyframe requests wait until ICE/DTLS connects (`IdrReason::Connected` /
     // `TransportEvent::Connected`), so joining never burns `KEYFRAME_INTERVAL`
-    // while `write_video` would still drop the IDR.
+    // while `write_video` would still drop the IDR. Cursor watching likewise waits
+    // until `control` opens (`Link::ControlOpen`) so the initial `IMAGE` + `POS`
+    // replay is not silently dropped before SCTP comes up.
 
     let connect = tokio::time::sleep(CONNECT_TIMEOUT);
     tokio::pin!(connect);
@@ -410,6 +421,12 @@ async fn guest(
                     }
                 }
                 Some(Link::Connected) => {}
+                Some(Link::ControlOpen) => {
+                    owner.input.cursor_watch(id, control.clone());
+                }
+                Some(Link::ControlClosed) => {
+                    owner.input.cursor_unwatch(id);
+                }
                 Some(Link::Closed) | None => {
                     return refused("connection-lost", "The connection to the host was lost.");
                 }
@@ -610,4 +627,39 @@ fn start(
         input.control(handle.control_sender());
     }
     Ok(handle)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn guest_cursor_watch_waits_for_control_channel_open() {
+        let (link, mut linked) = unbounded_channel();
+        let bridge = Bridge {
+            guests: Arc::new(Guests::default()),
+            input: None,
+            session: Weak::new(),
+            link,
+            backoff: Mutex::default(),
+        };
+        bridge.event(TransportEvent::Connected);
+        assert_eq!(linked.try_recv().ok(), Some(Link::Connected));
+        assert!(linked.try_recv().is_err());
+
+        bridge.event(TransportEvent::ChannelOpen(sdp::GAMEPAD_LABEL.into()));
+        bridge.event(TransportEvent::ChannelOpen(sdp::INPUT_LABEL.into()));
+        assert!(
+            linked.try_recv().is_err(),
+            "non-control channels must not arm cursor watching"
+        );
+
+        bridge.event(TransportEvent::ChannelOpen(sdp::CONTROL_LABEL.into()));
+        assert_eq!(linked.try_recv().ok(), Some(Link::ControlOpen));
+
+        bridge.event(TransportEvent::ChannelClosed {
+            label: sdp::CONTROL_LABEL.into(),
+        });
+        assert_eq!(linked.try_recv().ok(), Some(Link::ControlClosed));
+    }
 }

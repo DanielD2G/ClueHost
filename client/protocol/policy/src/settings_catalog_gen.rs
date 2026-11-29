@@ -422,7 +422,7 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
         android_key: "checkbox_host_audio",
         desktop_key: "play_audio_on_host",
         tier: "main",
-        scope: "global",
+        scope: "layer",
     },
     SharedSetting {
         android_key: "checkbox_enable_mic",

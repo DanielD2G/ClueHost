@@ -44,19 +44,30 @@ pub(super) fn next_generation() -> u32 {
 }
 
 /// Whether `idd-push` should opt into hardware cursor separation for `config` on a driver
-/// advertising `caps`. Arms whenever any cursor-aware consumer (`client_cursor`, `frame_warp`,
-/// `encoder_focus = centre`, `rtx_video`, or `rtx_hdr`) is enabled; otherwise DWM keeps
-/// compositing the OS cursor into the swap chain untouched.
+/// advertising `caps`. Delegates consumer gating to
+/// [`butterpollo_media_policy::capture_policy::idd_hardware_cursor`].
 pub(super) fn wants_hardware_cursor(
     caps: u32,
     config: &butterpollo_config::config::Config,
 ) -> bool {
-    let focus_uses_cursor = butterpollo_media_policy::encoder_focus::Requested::parse(
-        config.get("encoder_focus", "off"),
-    ) == Ok(butterpollo_media_policy::encoder_focus::Requested::Centre);
-    let rtx_enhancer = config.boolean("rtx_video", false) || config.boolean("rtx_hdr", false);
     (caps & CAP_HARDWARE_CURSOR != 0)
-        && (config.client_cursor() || config.frame_warp() || focus_uses_cursor || rtx_enhancer)
+        && butterpollo_media_policy::capture_policy::idd_hardware_cursor(config)
+}
+
+/// Drops per-cursor HDR white level (`sdr_white_nits`) when the captured desktop surface
+/// is SDR (`Pixel::Bgra8`). An SDR surface has no HDR desktop white level to match, and if
+/// RTX HDR later upgrades that surface to FP16 scRGB, a stale 80-nit default from
+/// `QueryHardwareCursor3` would otherwise override RTX HDR's `sdrWhiteScale` and render a
+/// dim cursor.
+pub(super) fn sanitize_cursor_for_surface(
+    cursor: Option<host_cursor::Cursor>,
+    pixel: crate::capture::Pixel,
+) -> Option<host_cursor::Cursor> {
+    let mut cursor = cursor?;
+    if pixel == crate::capture::Pixel::Bgra8 {
+        cursor.sdr_white_nits = None;
+    }
+    Some(cursor)
 }
 
 /// Whether `idd-push` may cache a desktop snapshot for cursor-only static-desktop updates.
@@ -426,16 +437,71 @@ mod tests {
             &focus_static_only
         ));
 
-        let rtx_video_only =
+        let mut rtx_video_only =
             Config::parse("client_cursor = false\nframe_warp = false\nrtx_video = true\n").unwrap();
+        // Unoffered (e.g. AMD host or missing component): does not arm.
+        assert!(!wants_hardware_cursor(CAP_HARDWARE_CURSOR, &rtx_video_only));
+        // Offered with intensity = 0: does not arm.
+        rtx_video_only.values.insert(
+            butterpollo_media_policy::nvidia_enhance::OFFERED_KEY.into(),
+            butterpollo_media_policy::nvidia_enhance::ALL.to_string(),
+        );
+        rtx_video_only
+            .values
+            .insert("rtx_video_intensity".into(), "0".into());
+        assert!(!wants_hardware_cursor(CAP_HARDWARE_CURSOR, &rtx_video_only));
+        // Offered with positive intensity: arms.
+        rtx_video_only
+            .values
+            .insert("rtx_video_intensity".into(), "75".into());
         assert!(wants_hardware_cursor(CAP_HARDWARE_CURSOR, &rtx_video_only));
 
-        let rtx_hdr_only =
+        let mut rtx_hdr_only =
             Config::parse("client_cursor = false\nframe_warp = false\nrtx_hdr = true\n").unwrap();
+        rtx_hdr_only.values.insert(
+            butterpollo_media_policy::nvidia_enhance::OFFERED_KEY.into(),
+            butterpollo_media_policy::nvidia_enhance::ALL.to_string(),
+        );
+        // Bare host rtx_hdr without runtime override marker never runs and does not arm.
+        assert!(!wants_hardware_cursor(CAP_HARDWARE_CURSOR, &rtx_hdr_only));
+        // With runtime override marker and RTX_HDR offered: arms.
+        rtx_hdr_only.values.insert(
+            butterpollo_media_policy::nvidia_enhance::marker("rtx_hdr"),
+            "true".into(),
+        );
         assert!(wants_hardware_cursor(CAP_HARDWARE_CURSOR, &rtx_hdr_only));
+        // Without RTX_HDR offered: does not arm.
+        rtx_hdr_only.values.insert(
+            butterpollo_media_policy::nvidia_enhance::OFFERED_KEY.into(),
+            butterpollo_media_policy::nvidia_enhance::RTX_VIDEO.to_string(),
+        );
+        assert!(!wants_hardware_cursor(CAP_HARDWARE_CURSOR, &rtx_hdr_only));
 
         let both_off = Config::parse("client_cursor = false\nframe_warp = false\n").unwrap();
         assert!(!wants_hardware_cursor(CAP_HARDWARE_CURSOR, &both_off));
+    }
+
+    #[test]
+    fn sanitize_cursor_drops_sdr_white_nits_on_sdr_surface_only() -> Result<()> {
+        let gpu = Device::warp_for_test()?;
+        let make = |nits: Option<f32>| host_cursor::Cursor::test_rgba(&gpu, [0, 0], nits);
+        let sdr =
+            sanitize_cursor_for_surface(Some(make(Some(80.0))?), crate::capture::Pixel::Bgra8)
+                .expect("cursor kept");
+        assert_eq!(sdr.sdr_white_nits, None);
+
+        let hdr_fp16 =
+            sanitize_cursor_for_surface(Some(make(Some(240.0))?), crate::capture::Pixel::RgbaF16)
+                .expect("cursor kept");
+        assert_eq!(hdr_fp16.sdr_white_nits, Some(240.0));
+
+        let hdr_pq =
+            sanitize_cursor_for_surface(Some(make(Some(200.0))?), crate::capture::Pixel::Rgba10Pq)
+                .expect("cursor kept");
+        assert_eq!(hdr_pq.sdr_white_nits, Some(200.0));
+
+        assert!(sanitize_cursor_for_surface(None, crate::capture::Pixel::RgbaF16).is_none());
+        Ok(())
     }
 
     #[test]

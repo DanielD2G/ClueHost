@@ -39,6 +39,47 @@ impl Device {
     pub(crate) fn forget_color(&mut self) {
         self.color = None;
     }
+    /// Headless-CI-safe WARP software D3D11 device for unit tests that construct [`super::GpuImage`].
+    #[cfg(test)]
+    pub(crate) fn warp_for_test() -> Result<Self> {
+        use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL_11_0};
+        let mut device = None;
+        let mut context = None;
+        // SAFETY: WARP is Windows' software D3D11 runtime; output pointers are live locals.
+        unsafe {
+            D3D11CreateDevice(
+                None,
+                D3D_DRIVER_TYPE_WARP,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                Some(&[D3D_FEATURE_LEVEL_11_0]),
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                Some(&mut context),
+            )?;
+        }
+        Ok(Self {
+            device: device.context("WARP D3D11 device")?,
+            context: context.context("WARP D3D11 context")?,
+            output: None,
+            display: std::sync::Arc::new(Display {
+                device_id: String::new(),
+                display_name: "WARP".into(),
+                friendly_name: "WARP".into(),
+                width: 16,
+                height: 16,
+                x: 0,
+                y: 0,
+                primary: true,
+                adapter: "WARP".into(),
+                adapter_index: 0,
+                output_index: 0,
+            }),
+            vendor: 0x10de,
+            color: None,
+        })
+    }
     /// The D3D11 device's identity, to tell a recreated device from this one.
     pub fn key(&self) -> usize {
         self.device.as_raw() as usize

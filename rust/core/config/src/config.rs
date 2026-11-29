@@ -55,8 +55,9 @@ pub use retired::{
     folded_hdr, folded_in_layer, folded_packet_pacing, folded_packet_pacing_below,
     folded_playnite_focus, folded_remove_remote_monitor, folded_remove_remote_monitor_below,
     folded_updates, holds_retired_settings, migrate_app, migrate_overrides, min_qp_switch_on,
-    removed, replace_retired, replacement, retired_background_mode, retired_encoder,
-    retired_frame_generation, retired_frame_limiter_provider, retired_name, retired_warning,
+    predates_7_0_migrations, removed, replace_retired, replacement, retired_background_mode,
+    retired_encoder, retired_frame_generation, retired_frame_limiter_provider, retired_name,
+    retired_warning,
 };
 use text::{bracket_depth, decode, strip_comment};
 pub use values::{
@@ -173,8 +174,10 @@ impl Config {
     /// until the console next saves, which writes every setting under the
     /// name it is held under here.
     fn rename_keys(&mut self) {
-        // Whether an earlier release wrote this file, before its old names go.
-        let old_file = holds_retired_settings(&self.values);
+        // Whether a pre-7.0 release wrote this file, before its old names go.
+        // Only keys retired before v7.0.0 trigger pre-7.0 migrations (`fold_library_sync`,
+        // `fold_min_qp_values`), so v7.0.x files holding 7.1+-retired keys keep their settings.
+        let pre_7_0_file = predates_7_0_migrations(&self.values);
         for &(old, new) in RENAMED_KEYS {
             if let Some(value) = self.values.remove(old)
                 && !self.values.contains_key(new)
@@ -184,7 +187,7 @@ impl Config {
         }
         // Each launcher's sync options fold into the shared Library sync
         // settings; a launcher that differs keeps its key as an override.
-        fold_library_sync(&mut self.values, old_file);
+        fold_library_sync(&mut self.values, pre_7_0_file);
         if let Some(request) = self.values.remove(HDR_REQUEST)
             && let Some(folded) = folded_in_layer(
                 self.values.get(HDR_OPTION).map_or("auto", String::as_str),
@@ -258,7 +261,7 @@ impl Config {
         // The Minimum quantizer switch folds into the minimum QPs: on keeps
         // them (the old defaults where none is saved), off clears them. An
         // earlier file without the switch had it off.
-        fold_min_qp_values(&mut self.values, old_file);
+        fold_min_qp_values(&mut self.values, pre_7_0_file);
         // Playnite stop-after-first-confirmation folds into Confirm game focus = 1,
         // unless focusing was already disabled (0).
         let exit_on_first = self.values.remove(PLAYNITE_FOCUS_EXIT_ON_FIRST);

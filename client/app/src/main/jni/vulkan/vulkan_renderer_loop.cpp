@@ -534,7 +534,9 @@ bool VulkanRenderer::warpRefresh(int64_t vsyncNs) {
     // Peeked, so a refresh that draws nothing is not counted; renderFrame() takes the shift it draws
     float out[FRAME_WARP_FLOATS] = {};
     const bool active = warpApi_->peek(current_->frameNumber, out) != FRAME_WARP_INACTIVE;
-    if (!frameWarpMoved(warpDrawn_.px[0], warpDrawn_.px[1], active ? out[2] : 0.0f, active ? out[3] : 0.0f)) {
+    if (!frameWarpMoved(warpDrawn_.px[0], warpDrawn_.px[1], warpDrawn_.cross[0], warpDrawn_.cross[1],
+                        active ? out[2] : 0.0f, active ? out[3] : 0.0f,
+                        active ? out[10] : 0.0f, active ? out[11] : 0.0f)) {
         return false;
     }
 

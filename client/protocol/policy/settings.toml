@@ -2809,7 +2809,7 @@ category = "category_audio_main"
 tier = "main"
 kind = "bool"
 xml_default = "false"
-scope = "global"
+scope = "layer"
 desktop_key = "play_audio_on_host"
 advice = "Enable to hear audio on the PC as well as Android."
 

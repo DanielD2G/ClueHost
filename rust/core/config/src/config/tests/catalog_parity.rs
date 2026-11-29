@@ -135,8 +135,8 @@ fn generated_console_catalog_preserves_layers_and_choice_labels() {
 
     assert_eq!(GRIPS.len(), 20);
     assert_eq!(GLOBAL.len(), 196);
-    assert_eq!(APP.len(), 42);
-    assert_eq!(CLIENT.len(), 23);
+    assert_eq!(APP.len(), 43);
+    assert_eq!(CLIENT.len(), 24);
 
     let global_keys: BTreeSet<&str> = GLOBAL.iter().map(|s| s.key).collect();
     assert_eq!(global_keys.len(), GLOBAL.len());

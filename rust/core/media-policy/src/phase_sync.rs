@@ -29,6 +29,9 @@ pub struct PhaseSync {
     aside_reported: Option<bool>,
     /// [`Self::interval`] stood aside on its last call.
     aside: bool,
+    /// When `true`, incoming reports are ignored and no phase-locked interval is
+    /// emitted so toggling `phase_lock` off mid-stream never accumulates `trim_ns`.
+    disabled: bool,
 }
 
 impl PhaseSync {
@@ -42,8 +45,27 @@ impl PhaseSync {
     /// game or desktop near the threshold does not restart the lock again and again.
     const LEAVE_RATE_FRAMES: u32 = 4 * Self::SOURCE_FRAMES;
 
-    /// Applies a report payload. Returns the report, or `None` when it is malformed.
+    /// Whether phase lock is currently enabled for this stream.
+    pub fn enabled(&self) -> bool {
+        !self.disabled
+    }
+
+    /// Enables or disables phase lock mid-stream. Any transition resets the
+    /// filter so reports arriving while disabled never accumulate `trim_ns`
+    /// and re-enabling starts clean from the next client report.
+    pub fn set_enabled(&mut self, enabled: bool) {
+        let disabled = !enabled;
+        if self.disabled != disabled {
+            self.disabled = disabled;
+            self.reset();
+        }
+    }
+
+    /// Applies a report payload. Returns the report, or `None` when disabled or malformed.
     pub fn on_payload(&mut self, now: Instant, payload: &[u8]) -> Option<Report> {
+        if self.disabled {
+            return None;
+        }
         let report = Report::decode(payload)?;
         self.expire(now);
         self.lock.on_report(&report);
@@ -159,6 +181,9 @@ impl PhaseSync {
     /// phase error it no longer steers (to its clamp, a 1% rate error, within seconds): when
     /// it steers again it starts over, locking on the next report.
     pub fn interval(&mut self, now: Instant, nominal: Duration) -> Option<Duration> {
+        if self.disabled {
+            return None;
+        }
         self.expire(now);
         let aside = self.standing_aside();
         if std::mem::replace(&mut self.aside, aside) && !aside {
@@ -170,11 +195,12 @@ impl PhaseSync {
         let client_ns = self.lock.period_ns().filter(|&period| period > 0)?;
         let nominal_ns = i64::try_from(nominal.as_nanos()).unwrap_or(i64::MAX);
         // Client refreshes per stream frame: 2 for 60 fps on a 120 Hz phone. Keep the match
-        // within 0.5% so fractional broadcast rates (59.94/60, 119.88/120: 0.1%) still lock,
-        // while an explicit 1-fps-below-refresh cap (59 on 60, 89 on 90, 119 on 120) is not
-        // overridden back up to the panel's refresh rate.
+        // within 0.2% (2000 ppm) so fractional broadcast rates (59.94/60, 119.88/120,
+        // 239.76/240, 479.52/480: 0.1%) still lock with 2x margin, while an explicit
+        // 1-fps-below-refresh cap (59 on 60 up through 239 on 240, 359 on 360, 479 on 480)
+        // is not overridden back up to the panel's refresh rate.
         let refreshes = nominal_ns.saturating_add(client_ns / 2) / client_ns;
-        if refreshes < 1 || (refreshes * client_ns - nominal_ns).abs() > nominal_ns / 200 {
+        if refreshes < 1 || (refreshes * client_ns - nominal_ns).abs() > nominal_ns / 500 {
             return None;
         }
         let interval = self.lock.next_interval_ns(nominal_ns) + (refreshes - 1) * client_ns;

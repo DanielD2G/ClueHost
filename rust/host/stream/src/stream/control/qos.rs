@@ -58,20 +58,20 @@ pub(super) fn handle_qos_packet(
             }
         }
         butterpollo_media_policy::phase_sync::REPORT_MESSAGE_TYPE => {
-            match s
-                .phase_sync
-                .lock()
-                .unwrap()
-                .on_payload(Instant::now(), payload)
-            {
-                Some(report) => tracing::debug!(
-                    lead_ns = report.lead_ns,
-                    spread_ns = report.spread_ns,
-                    period_ns = report.period_ns,
-                    frames = report.frames,
-                    "phase lock report"
-                ),
-                None => tracing::debug!(len = payload.len(), "invalid phase lock report"),
+            let mut sync = s.phase_sync.lock().unwrap();
+            if !sync.enabled() {
+                tracing::trace!("phase lock report ignored while disabled");
+            } else {
+                match sync.on_payload(Instant::now(), payload) {
+                    Some(report) => tracing::debug!(
+                        lead_ns = report.lead_ns,
+                        spread_ns = report.spread_ns,
+                        period_ns = report.period_ns,
+                        frames = report.frames,
+                        "phase lock report"
+                    ),
+                    None => tracing::debug!(len = payload.len(), "invalid phase lock report"),
+                }
             }
         }
         // Deferred until the socket is unheld so `host_send_us` matches actual send time.

@@ -96,9 +96,10 @@ float2 frameWarpShifted(float2 q, float2 size, float2 shift, out float fade) {
     return source;
 }
 
-// `frameWarpShifted` by the row's shift; `q` as it is, at full brightness, for an all-zero row.
+// `frameWarpShifted` by the row's shift; `q` as it is, at full brightness, for an all-zero row
+// with zero homography cross terms.
 float2 frameWarp(float2 q, float2 size, out float fade) {
     fade = 1;
-    if (all(warp == 0)) return q;
+    if (all(warp == 0) && all(warpV2.zw == 0)) return q;
     return frameWarpShifted(q, size, warp.xy * size, fade);
 }

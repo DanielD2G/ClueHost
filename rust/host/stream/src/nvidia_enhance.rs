@@ -377,6 +377,37 @@ mod active {
         time::{Duration, Instant},
     };
 
+    pub(super) fn can_reuse_cached(
+        same_source: bool,
+        cached_origin: u64,
+        image_origin: u64,
+        repeat: bool,
+        desktop_updated: bool,
+    ) -> bool {
+        same_source
+            || ((repeat || !desktop_updated) && cached_origin != 0 && cached_origin == image_origin)
+    }
+
+    fn reuse_cached_enhanced(
+        enhanced: &Arc<GpuImage>,
+        image: &Arc<GpuImage>,
+        wanted: Enhancement,
+        same_source: bool,
+    ) -> Arc<GpuImage> {
+        if same_source && !image.repeat && image.desktop_updated {
+            return enhanced.clone();
+        }
+        // A constant-rate repeat or static-desktop cursor-only update shares
+        // the enhanced desktop texture without re-running NGX inference, while
+        // refreshing timestamps, focus, cursor state, and `desktop_updated`.
+        let mut reused = (**enhanced).clone();
+        reused.inherit(image);
+        if wanted == Enhancement::RtxHdr {
+            reused.clear_cursor_sdr_white();
+        }
+        Arc::new(reused)
+    }
+
     #[derive(Default)]
     pub(super) struct Inner {
         pub(super) selected: Enhancement,
@@ -468,26 +499,20 @@ mod active {
             {
                 self.last = None;
             }
-            if let Some((source, origin, enhanced)) = &self.last
-                && (std::ptr::eq(source.as_ptr(), Arc::as_ptr(&image))
-                    // A repeat carries the origin of the picture it repeats:
-                    // the converted copy is already the same content.
-                    || (image.repeat && *origin != 0 && *origin == image.origin))
-            {
-                if !image.repeat {
-                    return (enhanced.clone(), changed);
+            if let Some((source, origin, enhanced)) = &self.last {
+                let same_source = std::ptr::eq(source.as_ptr(), Arc::as_ptr(&image));
+                if can_reuse_cached(
+                    same_source,
+                    *origin,
+                    image.origin,
+                    image.repeat,
+                    image.desktop_updated,
+                ) {
+                    return (
+                        reuse_cached_enhanced(enhanced, &image, wanted, same_source),
+                        changed,
+                    );
                 }
-                // A repeat is a picture of its own to the stream: the same
-                // converted texture, its own stamps, and no second pass.
-                let mut repeat = (**enhanced).clone();
-                repeat.captured = image.captured;
-                repeat.acquired = image.acquired;
-                repeat.published = image.published;
-                repeat.wgc_stamp = image.wgc_stamp;
-                repeat.focus = image.focus;
-                repeat.repeat = true;
-                repeat.origin = image.origin;
-                return (Arc::new(repeat), changed);
             }
             match self.convert(config, wanted, &image) {
                 Ok(enhanced) => {

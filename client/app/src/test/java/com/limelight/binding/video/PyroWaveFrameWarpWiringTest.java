@@ -107,7 +107,12 @@ public class PyroWaveFrameWarpWiringTest {
         for (String pass : new String[] {"planar_csc.frag", "sgsr.frag"}) {
             String source = read("src/main/jni/pyrowave-renderer/shaders/" + pass);
             assertTrue(pass, source.contains("= frameWarpUv(") && source.contains(", warpFade);"));
-            assertTrue(pass, source.contains("#ifdef FRAME_WARP\n    rgb *= warpFade;\n#endif"));
+            if (pass.equals("planar_csc.frag")) {
+                assertTrue(pass, source.contains("rgb = linearToPq(pqToLinear(clamp(rgb, 0.0, 1.0)) * warpFade);"));
+                assertTrue(pass, source.contains("rgb *= warpFade;"));
+            } else {
+                assertTrue(pass, source.contains("#ifdef FRAME_WARP\n    rgb *= warpFade;\n#endif"));
+            }
         }
     }
 

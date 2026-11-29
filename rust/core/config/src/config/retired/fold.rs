@@ -443,11 +443,45 @@ pub fn fold_min_qp(
     true
 }
 
+/// Retired/renamed keys that already existed before v7.0.0 folded
+/// `nvenc_enable_min_qp` and the per-launcher `library_*` sync switches.
+/// Kept as a frozen list so keys retired in 7.1+ (such as
+/// `playnite_focus_exit_on_first`) never mark a v7.0.x config as pre-7.0
+/// and wipe active `nvenc_min_qp_*` or re-enable per-launcher sync.
+const PRE_7_0_RETIRED_KEYS: &[&str] = &[
+    // Folded before v7.0.0:
+    "dd_hdr_request_override",
+    "link_rate_adaptation",
+    "congestion_control",
+    "pacing_max_bitrate_kbps",
+    "host_adaptive_pacing",
+    "wireless_adaptive_pacing",
+    "remote_monitor_disconnect_on_stream_end",
+    "remote_monitor_disconnect_on_client_disconnect",
+    "dd_config_revert_on_disconnect",
+    "nvenc_enable_min_qp",
+    "auto_update",
+    // Renamed before v7.0.0:
+    "rtss_path",
+    "nvenc_force_split_encode",
+    "rtx_hdr_peak_brightness",
+    "frame_limiter_auto_virtual_framegen",
+    "experimental_packed_444",
+];
+
 /// Whether a configuration file was written by an earlier release.
 pub fn holds_retired_settings(values: &BTreeMap<String, String>) -> bool {
     values.keys().any(|key| {
         FOLDED_KEYS.contains(&key.as_str()) || RENAMED_KEYS.iter().any(|(old, _)| old == key)
     })
+}
+
+/// Whether a configuration file predates v7.0.0's `nvenc_min_qp_*` and
+/// `library_*` sync migrations.
+pub fn predates_7_0_migrations(values: &BTreeMap<String, String>) -> bool {
+    values
+        .keys()
+        .any(|key| PRE_7_0_RETIRED_KEYS.contains(&key.as_str()))
 }
 
 /// The minimum QPs of a configuration file ([`fold_min_qp`] over its settings).
@@ -556,7 +590,14 @@ pub fn folded_playnite_focus(
 }
 
 /// [`folded_playnite_focus`] over a JSON layer.
-pub fn fold_playnite_focus(layer: &mut serde_json::Map<String, serde_json::Value>) -> bool {
+/// `held` is the host's current `playnite_focus_attempts` value when applying a
+/// partial update, so sending `{"playnite_focus_exit_on_first": true}` respects
+/// an already-disabled (`<= 0`) `playnite_focus_attempts` unless the update
+/// itself explicitly supplies `playnite_focus_attempts`.
+pub fn fold_playnite_focus(
+    layer: &mut serde_json::Map<String, serde_json::Value>,
+    held: Option<&str>,
+) -> bool {
     let Some(exit_on_first) = layer.remove(PLAYNITE_FOCUS_EXIT_ON_FIRST) else {
         return false;
     };
@@ -565,7 +606,10 @@ pub fn fold_playnite_focus(layer: &mut serde_json::Map<String, serde_json::Value
         serde_json::Value::Null => None,
         other => Some(other.to_string()),
     };
-    let attempts = layer.get(PLAYNITE_FOCUS_ATTEMPTS).and_then(text);
+    let attempts = match layer.get(PLAYNITE_FOCUS_ATTEMPTS) {
+        Some(value) => text(value),
+        None => held.map(str::to_owned),
+    };
     if folded_playnite_focus(attempts.as_deref(), text(&exit_on_first).as_deref()).is_some() {
         layer.insert(PLAYNITE_FOCUS_ATTEMPTS.to_owned(), 1.into());
     }

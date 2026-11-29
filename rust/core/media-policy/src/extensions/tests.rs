@@ -189,7 +189,7 @@ fn partial_offers_keep_their_order_and_add_opus() {
     };
     assert_eq!(
         offered.describe_lines(),
-        "a=x-rl-audio.codecs:3\r\na=x-rl-control:0x5539,0x5540\r\n"
+        "a=x-rl-audio.codecs:3\r\na=x-rl-control:0x5539,0x5540,0x5542\r\n"
     );
     let hdr = Offered {
         hdr_formats: hdr::HLG | 0x20,

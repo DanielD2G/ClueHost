@@ -42,6 +42,7 @@ struct CursorKey {
     width: u32,
     height: u32,
     logic: bool,
+    sdr_white_nits: u16,
     pixels_ptr: usize,
 }
 
@@ -81,6 +82,7 @@ impl MetaKey {
                 width: cursor.width,
                 height: cursor.height,
                 logic: cursor.logic,
+                sdr_white_nits: crate::cursor::quantize_sdr_white_nits(cursor.sdr_white_nits),
                 pixels_ptr: Arc::as_ptr(&cursor.pixels).cast::<u8>() as usize,
             }),
             overlay: overlay.map(|overlay| OverlayKey {
@@ -156,6 +158,7 @@ mod tests {
                 width: 32,
                 height: 32,
                 logic: false,
+                sdr_white_nits: 200,
                 pixels_ptr: 0x2000,
             }),
             overlay: Some(OverlayKey {
@@ -195,6 +198,10 @@ mod tests {
 
         let mut changed = base;
         changed.cursor.as_mut().unwrap().position = [11, 20];
+        assert_ne!(base, changed);
+
+        let mut changed = base;
+        changed.cursor.as_mut().unwrap().sdr_white_nits = 300;
         assert_ne!(base, changed);
 
         let mut changed = base;

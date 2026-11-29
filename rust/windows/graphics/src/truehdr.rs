@@ -116,7 +116,7 @@ impl Filter {
                 } else {
                     self.device.context.Flush();
                 }
-                converted.inherit(image);
+                inherit_rtx_hdr(&mut converted, image);
                 Ok(converted)
             })();
             self.lock.Leave();
@@ -124,6 +124,16 @@ impl Filter {
         }
     }
 }
+
+/// Copies timing, pointer, focus, and content identity from an SDR source capture
+/// onto its RTX HDR FP16 output, stripping any per-cursor `sdr_white_nits` so
+/// `color.hlsl` composites the cursor with RTX HDR's `sdrWhiteScale` instead of an
+/// 80-nit fallback.
+fn inherit_rtx_hdr(converted: &mut GpuImage, source: &GpuImage) {
+    converted.inherit(source);
+    converted.clear_cursor_sdr_white();
+}
+
 impl Drop for Filter {
     fn drop(&mut self) {
         // SAFETY: `state` came from create and is destroyed once, here; `_dll` is dropped after
@@ -132,5 +142,59 @@ impl Drop for Filter {
             (self.destroy)(self.state);
         }
         self.state = ptr::null_mut();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use windows::Win32::Graphics::Dxgi::Common::{
+        DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_SAMPLE_DESC,
+    };
+
+    fn make_texture(gpu: &Device, format: DXGI_FORMAT) -> Result<Arc<ID3D11Texture2D>> {
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: 16,
+            Height: 16,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: format,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+            ..Default::default()
+        };
+        let mut tex = None;
+        // SAFETY: `gpu.device` is live and `desc` describes a valid 16x16 texture.
+        unsafe { gpu.device.CreateTexture2D(&desc, None, Some(&mut tex))? };
+        Ok(Arc::new(tex.context("WARP texture")?))
+    }
+
+    #[test]
+    fn inherit_rtx_hdr_keeps_separated_cursor_and_clears_sdr_white_nits() -> Result<()> {
+        let gpu = Device::warp_for_test()?;
+        let src_tex = make_texture(&gpu, DXGI_FORMAT_B8G8R8A8_UNORM)?;
+        let dst_tex = make_texture(&gpu, DXGI_FORMAT_R16G16B16A16_FLOAT)?;
+
+        let mut source = GpuImage::from_texture(gpu.clone(), src_tex, 16, 16, Pixel::Bgra8, None);
+        source.origin = 42;
+        source.desktop_updated = false;
+        source.separated_cursor = true;
+        source.cursor = Some(crate::cursor::Cursor::test_rgba(&gpu, [5, 6], Some(80.0))?);
+
+        let mut converted = GpuImage::from_texture(gpu, dst_tex, 16, 16, Pixel::RgbaF16, None);
+        inherit_rtx_hdr(&mut converted, &source);
+
+        assert!(converted.cursor_separated());
+        assert_eq!(converted.origin, 42);
+        assert!(!converted.desktop_updated);
+        let pointer = converted.pointer().expect("cursor inherited");
+        assert_eq!(pointer.position, [5, 6]);
+        assert_eq!(pointer.sdr_white_nits, None);
+        Ok(())
     }
 }

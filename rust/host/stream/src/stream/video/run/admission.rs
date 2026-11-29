@@ -377,10 +377,10 @@ pub(super) fn advance_pacing(
                     pacer.set_period(begin, interval);
                 }
                 None => {
+                    if !phase_lock_enabled {
+                        s.phase_sync.lock().unwrap().set_enabled(false);
+                    }
                     if std::mem::take(phase_locked) {
-                        if !phase_lock_enabled {
-                            s.phase_sync.lock().unwrap().reset();
-                        }
                         *grid_period = period;
                         pacer.set_period(begin, period);
                     }
@@ -403,10 +403,10 @@ pub(super) fn advance_pacing(
             }
             None => {
                 cadence.submitted(begin);
+                if !phase_lock_enabled {
+                    s.phase_sync.lock().unwrap().set_enabled(false);
+                }
                 if std::mem::take(phase_locked) {
-                    if !phase_lock_enabled {
-                        s.phase_sync.lock().unwrap().reset();
-                    }
                     *grid_period = period;
                 }
             }

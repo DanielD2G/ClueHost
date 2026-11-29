@@ -2,7 +2,7 @@
 //! shaders' edge fill (`Fill`). The HUD probe is not drawn here: a point whose shifted source
 //! lands on the HUD keeps its own pixel (`frame_warp_v2`'s module documentation says why).
 
-use nightjar_core::frame_warp::{source, FLAT, MIN_DEPTH};
+use nightjar_core::frame_warp::{FLAT, MIN_DEPTH, source_homography};
 use sdl3_sys::everything::*;
 
 use super::WarpDraw;
@@ -91,7 +91,10 @@ impl Piece {
 
     /// The part on which `sign * form` is not negative.
     fn cut(&self, form: Form, sign: f32) -> Self {
-        let mut out = Self { at: self.at, len: 0 };
+        let mut out = Self {
+            at: self.at,
+            len: 0,
+        };
         let mut push = |at: [f32; 2]| {
             if out.len < PIECE {
                 out.at[out.len] = at;
@@ -113,24 +116,30 @@ impl Piece {
     }
 }
 
-/// The most a picture turned through `lens` under `shift` bends: a bound on the second derivative
-/// of `source` along any line across the destination.
-pub(super) fn lens_bend(shift: [f32; 2], lens: [f32; 4]) -> f32 {
-    // source = 0.5 + n / d with n = q * lens.zw - shift and d = 1 + dot(q, lens.xy); its second
-    // derivative along a line is at most 2 k (|lens.zw| + |n| k / d) / d².
+/// The most a picture turned through `lens` and `cross` under `shift` bends: a bound on the
+/// second derivative of `source_homography` along any line across the destination.
+pub(super) fn lens_bend(shift: [f32; 2], lens: [f32; 4], cross: [f32; 2]) -> f32 {
+    // source = 0.5 + n / d with n = [q.x * lens.z + q.y * cross.x, q.x * cross.y + q.y * lens.w] - shift
+    // and d = 1 + dot(q, lens.xy); its second derivative along a line is at most 2 k (scale + |n| k / d) / d².
     let k = lens[0].abs() + lens[1].abs();
     let d = (1.0 - 0.5 * k).max(MIN_DEPTH);
-    let scale = lens[2].abs().max(lens[3].abs());
+    let scale = (lens[2].abs() + cross[0].abs()).max(cross[1].abs() + lens[3].abs());
     let n = 0.5 * scale + shift[0].abs().max(shift[1].abs());
     2.0 * k * (scale + n * k / d) / (d * d)
 }
 
-/// How many cells a side draw a picture turned through `lens` under `shift` within `LENS_ERROR`
-/// of the mapping, from how much it bends at most (`lens_bend`): 4 to `MAX_LENS_CELLS`.
-pub(super) fn lens_cells(shift: [f32; 2], lens: [f32; 4]) -> usize {
+/// How many cells a side draw a picture turned through `lens` and `cross` under `shift` within
+/// `LENS_ERROR` of the mapping, from how much it bends at most (`lens_bend`): 4 to `MAX_LENS_CELLS`.
+pub(super) fn lens_cells(shift: [f32; 2], lens: [f32; 4], cross: [f32; 2]) -> usize {
     // A chord of length h is off by bend h² / 8 at most.
-    let cells = (lens_bend(shift, lens) / (8.0 * LENS_ERROR)).sqrt().ceil();
-    if cells.is_finite() { (cells as usize).clamp(4, MAX_LENS_CELLS) } else { MAX_LENS_CELLS }
+    let cells = (lens_bend(shift, lens, cross) / (8.0 * LENS_ERROR))
+        .sqrt()
+        .ceil();
+    if cells.is_finite() {
+        (cells as usize).clamp(4, MAX_LENS_CELLS)
+    } else {
+        MAX_LENS_CELLS
+    }
 }
 
 /// The triangles that draw a shifted picture on the SDL renderer path, and the buffers they are
@@ -143,6 +152,7 @@ pub struct Mesh {
     pub(super) vertices: Vec<SDL_Vertex>,
     cached_shift: [u32; 2],
     cached_lens: [u32; 4],
+    cached_cross: [u32; 2],
     cached_areas: Vec<[u32; 4]>,
     cached_fill: Fill,
     built: bool,
@@ -150,41 +160,60 @@ pub struct Mesh {
 
 impl std::fmt::Debug for Mesh {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Mesh").field("corners", &self.corners.len()).field("triangles", &(self.indices.len() / 3)).finish()
+        f.debug_struct("Mesh")
+            .field("corners", &self.corners.len())
+            .field("triangles", &(self.indices.len() / 3))
+            .finish()
     }
 }
 
 impl Mesh {
-    /// The picture shifted by `shift` (fractions of the picture) through `lens`, with the edge
-    /// `fill` where the shift uncovers the outside; over it the picture unshifted wherever the
-    /// shifted one would show the HUD `areas` a second time, beside themselves; then the `areas` in
-    /// place. Cut where the fill bends (`edge_cuts`), and where both axes darken along the line on
-    /// which they darken alike, each triangle of a flat picture samples and darkens linearly:
-    /// what the shaders do per pixel (their smoothstep darkening within `RAMP_CUTS`' bound). A
-    /// lens bends the mapping, which is drawn as cells small enough to be within `LENS_ERROR` of
-    /// it (`lens`).
-    pub fn build(&mut self, shift: [f32; 2], lens: [f32; 4], areas: &[[f32; 4]], fill: Fill) {
+    /// The picture shifted by `shift` (fractions of the picture) through `lens` and off-diagonal
+    /// homography cross terms `cross` (`[h01, h10]`), with the edge `fill` where the shift
+    /// uncovers the outside; over it the picture unshifted wherever the shifted one would show the
+    /// HUD `areas` a second time, beside themselves; then the `areas` in place. Cut where the fill
+    /// bends (`edge_cuts`), and where both axes darken along the line on which they darken alike,
+    /// each triangle of a flat picture samples and darkens linearly: what the shaders do per pixel
+    /// (their smoothstep darkening within `RAMP_CUTS`' bound). A lens or cross coupling bends the
+    /// mapping, which is drawn as cells small enough to be within `LENS_ERROR` of it (`lens`).
+    pub fn build(
+        &mut self,
+        shift: [f32; 2],
+        lens: [f32; 4],
+        cross: [f32; 2],
+        areas: &[[f32; 4]],
+        fill: Fill,
+    ) {
         let shift_bits = shift.map(f32::to_bits);
         let lens_bits = lens.map(f32::to_bits);
+        let cross_bits = cross.map(f32::to_bits);
         let same_areas = self.cached_areas.len() == areas.len()
             && self
                 .cached_areas
                 .iter()
                 .zip(areas)
                 .all(|(a, b)| *a == b.map(f32::to_bits));
-        if self.built && self.cached_shift == shift_bits && self.cached_lens == lens_bits && same_areas && self.cached_fill == fill {
+        if self.built
+            && self.cached_shift == shift_bits
+            && self.cached_lens == lens_bits
+            && self.cached_cross == cross_bits
+            && same_areas
+            && self.cached_fill == fill
+        {
             return;
         }
         self.cached_shift = shift_bits;
         self.cached_lens = lens_bits;
+        self.cached_cross = cross_bits;
         self.cached_fill = fill;
         self.cached_areas.clear();
-        self.cached_areas.extend(areas.iter().map(|a| a.map(f32::to_bits)));
+        self.cached_areas
+            .extend(areas.iter().map(|a| a.map(f32::to_bits)));
         self.built = true;
         self.corners.clear();
         self.indices.clear();
-        if lens != FLAT {
-            return self.lens(shift, lens, areas, fill);
+        if lens != FLAT || cross != [0.0, 0.0] {
+            return self.lens(shift, lens, cross, areas, fill);
         }
         let (xs, columns) = edge_cuts(shift[0], fill);
         let (ys, rows) = edge_cuts(shift[1], fill);
@@ -211,15 +240,23 @@ impl Mesh {
         }
     }
 
-    /// `build` for a picture turned through a lens. `source` is a ratio of two linear forms of the
-    /// output point, so every line of the picture is a line of the destination: the cells are cut
-    /// exactly along the lines on which the edge fill bends, and the HUD's ghosts are the areas'
-    /// exact outlines; only between those lines is the mapping drawn straight.
-    fn lens(&mut self, shift: [f32; 2], lens: [f32; 4], areas: &[[f32; 4]], fill: Fill) {
+    /// `build` for a picture turned through a lens or off-diagonal homography cross terms.
+    /// `source_homography` is a ratio of two linear forms of the output point, so every line of
+    /// the picture is a line of the destination: the cells are cut exactly along the lines on
+    /// which the edge fill bends, and the HUD's ghosts are the areas' exact outlines; only
+    /// between those lines is the mapping drawn straight.
+    fn lens(
+        &mut self,
+        shift: [f32; 2],
+        lens: [f32; 4],
+        cross: [f32; 2],
+        areas: &[[f32; 4]],
+        fill: Fill,
+    ) {
         // source = 0.5 + (across, down) / max(depth, MIN_DEPTH), each a form of the output point.
         let depth: Form = [lens[0], lens[1], 1.0 - 0.5 * (lens[0] + lens[1])];
-        let across: Form = [lens[2], 0.0, -0.5 * lens[2] - shift[0]];
-        let down: Form = [0.0, lens[3], -0.5 * lens[3] - shift[1]];
+        let across: Form = [lens[2], cross[0], -0.5 * (lens[2] + cross[0]) - shift[0]];
+        let down: Form = [cross[1], lens[3], -0.5 * (cross[1] + lens[3]) - shift[1]];
         // Where the depth is its own and where it is held at the least, on either side of a line.
         let ahead: Form = [depth[0], depth[1], depth[2] - MIN_DEPTH];
         let whole = Piece::rect([0.0, 0.0, 1.0, 1.0]);
@@ -227,8 +264,10 @@ impl Mesh {
         let sides = [(depth, 1.0), ([0.0, 0.0, MIN_DEPTH], -1.0)];
         let sides = &sides[..if held { 2 } else { 1 }];
         // The line on which `axis` samples the picture at `at`: axis / depth = at - 0.5.
-        let line = |axis: Form, depth: Form, at: f32| -> Form { std::array::from_fn(|i| axis[i] - (at - 0.5) * depth[i]) };
-        let cells = lens_cells(shift, lens);
+        let line = |axis: Form, depth: Form, at: f32| -> Form {
+            std::array::from_fn(|i| axis[i] - (at - 0.5) * depth[i])
+        };
+        let cells = lens_cells(shift, lens, cross);
         let step = 1.0 / cells as f32;
         let (fill_bends, len) = fill.bends();
         for &(depth, side) in sides {
@@ -241,9 +280,17 @@ impl Mesh {
                 for column in 0..cells {
                     let (x, y) = (column as f32 * step, row as f32 * step);
                     // The last cell ends on the edge itself.
-                    let end = |cell: usize, at: f32| if cell + 1 == cells { 1.0 } else { at + step };
+                    let end =
+                        |cell: usize, at: f32| if cell + 1 == cells { 1.0 } else { at + step };
                     let cell = Piece::rect([x, y, end(column, x), end(row, y)]);
-                    self.pieces(shift, lens, if held { cell.cut(ahead, side) } else { cell }, &bends[..2 * len], fill);
+                    self.pieces(
+                        shift,
+                        lens,
+                        cross,
+                        if held { cell.cut(ahead, side) } else { cell },
+                        &bends[..2 * len],
+                        fill,
+                    );
                 }
             }
         }
@@ -264,7 +311,11 @@ impl Mesh {
                                 piece = piece.cut(line(axis, depth, hi), -1.0);
                             }
                         }
-                        let mut corners = [Corner { at: [0.0; 2], uv: [0.0; 2], fade: 1.0 }; PIECE];
+                        let mut corners = [Corner {
+                            at: [0.0; 2],
+                            uv: [0.0; 2],
+                            fade: 1.0,
+                        }; PIECE];
                         for (corner, &at) in corners.iter_mut().zip(piece.corners()) {
                             (corner.at, corner.uv) = (at, at);
                         }
@@ -280,20 +331,31 @@ impl Mesh {
 
     /// `piece` of a lens cell cut along each of `bends` that crosses it, each part then drawn
     /// (`darkened`).
-    fn pieces(&mut self, shift: [f32; 2], lens: [f32; 4], piece: Piece, bends: &[Form], fill: Fill) {
+    fn pieces(
+        &mut self,
+        shift: [f32; 2],
+        lens: [f32; 4],
+        cross: [f32; 2],
+        piece: Piece,
+        bends: &[Form],
+        fill: Fill,
+    ) {
         if piece.len < 3 {
             return;
         }
         let Some((&bend, rest)) = bends.split_first() else {
             let corner = |at: [f32; 2]| {
-                let (uv, fade) = fill.edge(source(at, shift, lens));
+                let (uv, fade) = fill.edge(source_homography(at, shift, lens, cross));
                 Corner { at, uv, fade }
             };
             let mut corners = [corner(piece.at[0]); PIECE];
             let mut gaps = [0.0; PIECE];
             for (i, &at) in piece.corners().iter().enumerate() {
-                let sampled = source(at, shift, lens);
-                (corners[i], gaps[i]) = (corner(at), fill.axis(sampled[1]).1 - fill.axis(sampled[0]).1);
+                let sampled = source_homography(at, shift, lens, cross);
+                (corners[i], gaps[i]) = (
+                    corner(at),
+                    fill.axis(sampled[1]).1 - fill.axis(sampled[0]).1,
+                );
             }
             return self.darkened(&corners[..piece.len], &gaps[..piece.len], corner);
         };
@@ -305,17 +367,26 @@ impl Mesh {
             above |= value > 1e-6;
         }
         if below && above {
-            self.pieces(shift, lens, piece.cut(bend, 1.0), rest, fill);
-            self.pieces(shift, lens, piece.cut(bend, -1.0), rest, fill);
+            self.pieces(shift, lens, cross, piece.cut(bend, 1.0), rest, fill);
+            self.pieces(shift, lens, cross, piece.cut(bend, -1.0), rest, fill);
         } else {
-            self.pieces(shift, lens, piece, rest, fill);
+            self.pieces(shift, lens, cross, piece, rest, fill);
         }
     }
 
     /// The rectangle `[x0, y0, x1, y1]` of the picture where it is, at full brightness.
     fn in_place(&mut self, [x0, y0, x1, y1]: [f32; 4]) {
-        let corner = |x: f32, y: f32| Corner { at: [x, y], uv: [x, y], fade: 1.0 };
-        self.polygon(&[corner(x0, y0), corner(x1, y0), corner(x1, y1), corner(x0, y1)]);
+        let corner = |x: f32, y: f32| Corner {
+            at: [x, y],
+            uv: [x, y],
+            fade: 1.0,
+        };
+        self.polygon(&[
+            corner(x0, y0),
+            corner(x1, y0),
+            corner(x1, y1),
+            corner(x0, y1),
+        ]);
     }
 
     /// The cell `[x0, y0, x1, y1]` between cuts: a quad, or, where one axis alone would draw it
@@ -328,7 +399,12 @@ impl Mesh {
         };
         // How much brighter the y axis alone draws a corner than the x axis: linear in a cell.
         let gap = |c: &Corner| fill.axis(c.at[1] - shift[1]).1 - fill.axis(c.at[0] - shift[0]).1;
-        let quad = [corner([x0, y0]), corner([x1, y0]), corner([x1, y1]), corner([x0, y1])];
+        let quad = [
+            corner([x0, y0]),
+            corner([x1, y0]),
+            corner([x1, y1]),
+            corner([x0, y1]),
+        ];
         self.darkened(&quad, &quad.map(|c| gap(&c)), corner);
     }
 
@@ -342,9 +418,15 @@ impl Mesh {
             return;
         }
         let count = corners.len();
-        let (mut darker_x, mut x_count, mut darker_y, mut y_count) = ([corners[0]; PIECE + 2], 0, [corners[0]; PIECE + 2], 0);
+        let (mut darker_x, mut x_count, mut darker_y, mut y_count) =
+            ([corners[0]; PIECE + 2], 0, [corners[0]; PIECE + 2], 0);
         for i in 0..count {
-            let (a, b, ga, gb) = (corners[i], corners[(i + 1) % count], gaps[i], gaps[(i + 1) % count]);
+            let (a, b, ga, gb) = (
+                corners[i],
+                corners[(i + 1) % count],
+                gaps[i],
+                gaps[(i + 1) % count],
+            );
             if ga >= 0.0 {
                 darker_x[x_count] = a;
                 x_count += 1;
@@ -355,7 +437,10 @@ impl Mesh {
             }
             if ga * gb < 0.0 {
                 let t = ga / (ga - gb);
-                let alike = corner([a.at[0] + t * (b.at[0] - a.at[0]), a.at[1] + t * (b.at[1] - a.at[1])]);
+                let alike = corner([
+                    a.at[0] + t * (b.at[0] - a.at[0]),
+                    a.at[1] + t * (b.at[1] - a.at[1]),
+                ]);
                 darker_x[x_count] = alike;
                 darker_y[y_count] = alike;
                 x_count += 1;
@@ -380,13 +465,30 @@ impl Mesh {
 
     /// The vertices and indices of the built triangles drawn into `destination` from `source` of a
     /// texture `texture` texels large, as `SDL_RenderTexture` maps a source rectangle.
-    pub fn geometry(&mut self, source: SDL_FRect, texture: (f32, f32), destination: SDL_FRect) -> (&[SDL_Vertex], &[i32]) {
+    pub fn geometry(
+        &mut self,
+        source: SDL_FRect,
+        texture: (f32, f32),
+        destination: SDL_FRect,
+    ) -> (&[SDL_Vertex], &[i32]) {
         self.vertices.clear();
-        self.vertices.extend(self.corners.iter().map(|c| SDL_Vertex {
-            position: SDL_FPoint { x: destination.x + c.at[0] * destination.w, y: destination.y + c.at[1] * destination.h },
-            color: SDL_FColor { r: c.fade, g: c.fade, b: c.fade, a: 1.0 },
-            tex_coord: SDL_FPoint { x: (source.x + c.uv[0] * source.w) / texture.0, y: (source.y + c.uv[1] * source.h) / texture.1 },
-        }));
+        self.vertices
+            .extend(self.corners.iter().map(|c| SDL_Vertex {
+                position: SDL_FPoint {
+                    x: destination.x + c.at[0] * destination.w,
+                    y: destination.y + c.at[1] * destination.h,
+                },
+                color: SDL_FColor {
+                    r: c.fade,
+                    g: c.fade,
+                    b: c.fade,
+                    a: 1.0,
+                },
+                tex_coord: SDL_FPoint {
+                    x: (source.x + c.uv[0] * source.w) / texture.0,
+                    y: (source.y + c.uv[1] * source.h) / texture.1,
+                },
+            }));
         (&self.vertices, &self.indices)
     }
 }
@@ -396,7 +498,9 @@ impl Mesh {
 pub fn unshifted(path: &str, error: &str) {
     static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        eprintln!("nightjar: Frame Warp: {path} could not shift the picture ({error}); it draws the picture unshifted");
+        eprintln!(
+            "nightjar: Frame Warp: {path} could not shift the picture ({error}); it draws the picture unshifted"
+        );
     }
 }
 
@@ -407,21 +511,53 @@ pub fn unshifted(path: &str, error: &str) {
 ///
 /// # Safety
 /// `renderer` and `texture` are live, on the calling thread.
-pub unsafe fn render_texture(renderer: *mut SDL_Renderer, texture: *mut SDL_Texture, source: Option<&SDL_FRect>, destination: &SDL_FRect, warp: &WarpDraw,
-    mesh: &mut Mesh) -> bool {
+pub unsafe fn render_texture(
+    renderer: *mut SDL_Renderer,
+    texture: *mut SDL_Texture,
+    source: Option<&SDL_FRect>,
+    destination: &SDL_FRect,
+    warp: &WarpDraw,
+    mesh: &mut Mesh,
+) -> bool {
     // SAFETY: caller guarantees `renderer` and `texture` are live on the calling thread.
     unsafe {
-        let plain = || SDL_RenderTexture(renderer, texture, source.map_or(std::ptr::null(), |rect| rect as *const _), destination);
+        let plain = || {
+            SDL_RenderTexture(
+                renderer,
+                texture,
+                source.map_or(std::ptr::null(), |rect| rect as *const _),
+                destination,
+            )
+        };
         if warp.is_identity() {
             return plain();
         }
         let (mut width, mut height) = (0.0, 0.0);
         if SDL_GetTextureSize(texture, &mut width, &mut height) && width > 0.0 && height > 0.0 {
-            let source = source.copied().unwrap_or(SDL_FRect { x: 0.0, y: 0.0, w: width, h: height });
-            mesh.build(warp.shift, warp.lens, warp.mask().map_or(&[][..], |hud| hud.areas()), Fill::of(warp.v2_row()));
+            let source = source.copied().unwrap_or(SDL_FRect {
+                x: 0.0,
+                y: 0.0,
+                w: width,
+                h: height,
+            });
+            let v2 = warp.v2_row();
+            mesh.build(
+                warp.shift,
+                warp.lens,
+                [v2[2], v2[3]],
+                warp.mask().map_or(&[][..], |hud| hud.areas()),
+                Fill::of(v2),
+            );
             // SDL copies the vertices into its queue: the mesh is free again once this returns.
             let (vertices, indices) = mesh.geometry(source, (width, height), *destination);
-            if SDL_RenderGeometry(renderer, texture, vertices.as_ptr(), vertices.len() as i32, indices.as_ptr(), indices.len() as i32) {
+            if SDL_RenderGeometry(
+                renderer,
+                texture,
+                vertices.as_ptr(),
+                vertices.len() as i32,
+                indices.as_ptr(),
+                indices.len() as i32,
+            ) {
                 return true;
             }
         }

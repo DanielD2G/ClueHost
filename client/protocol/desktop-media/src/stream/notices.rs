@@ -346,7 +346,9 @@ impl Streaming {
                 }
             }
             ControlEvent::CursorShapeRejected(reason) if self.cursor.enabled => {
-                self.cursor.default_cursor();
+                if self.cursor.default_cursor() {
+                    self.needs_redraw = true;
+                }
                 self.cursor_error(reason.to_owned());
             }
             ControlEvent::SteamHaptic(haptic) => pads.steam_haptic(&haptic),

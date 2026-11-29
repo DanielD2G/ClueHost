@@ -36,6 +36,7 @@ pub const APP: &[Setting] = console_settings! {
         "capture-window-closed", "When the window closes", Choice(&["display", "end"]);
         "capture-window-frame", "Window's frame", Choice(&["full", "client"]);
         "prefer-10bit-sdr", "Prefer 10-bit SDR", Bool;
+        "phase-lock", "Phase lock (time captures to client display refresh; empty uses the host's)", Bool;
         "absolute-left-release-delay", "Touch and pen click delay (milliseconds, 0 to 1000; empty uses the host's 10)", Number;
         "native-pen-touch", "Native pen and touch (empty uses the host's)", Bool;
         "frame-generation-mode", "Frame generation", Choice(&["none", "game-provided"]);
@@ -63,6 +64,7 @@ pub const CLIENT: &[Setting] = console_settings! {
         "virtual_display_mode", "Virtual display mode", Choice(&["disabled", "per_client", "shared"]);
         "virtual_display_layout", "Virtual display layout", Choice(&["exclusive", "extended", "extended_primary", "extended_isolated", "extended_primary_isolated"]);
         "prefer_10bit_sdr", "Prefer 10-bit SDR", Bool;
+        "phase_lock", "Phase lock (time captures to client display refresh; empty uses the host's)", Bool;
         "hdr_profile", "HDR ICC profile filename", Text;
         "allow_client_commands", "Run this device's connection commands", Bool;
         "do", "Connection commands", Json;
