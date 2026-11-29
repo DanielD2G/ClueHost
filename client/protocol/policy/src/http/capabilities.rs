@@ -242,6 +242,15 @@ impl HostCapabilities {
             .is_some_and(|e| e.hdr_dynamic_control)
     }
 
+    /// Whether the host's `/serverinfo` advertises `PartyAudioVersion >= 1` and accepts
+    /// `rlPartyAudio=1` at launch so `DESCRIBE` can offer `0x554C` even before `/capabilities`
+    /// has been merged. Full UI/Native API availability still requires `Feature::PartyAudio`.
+    pub fn party_audio_control(&self) -> bool {
+        self.evidence
+            .as_ref()
+            .is_some_and(|e| e.party_audio_version >= 1)
+    }
+
     /// `MaxVideoPacket`: the largest video packet this host accepts, including a client's 32-byte
     /// encryption header. 0 when it offers no more than stock Moonlight's 1400 bytes; a stream's
     /// DESCRIBE offer may be smaller still.

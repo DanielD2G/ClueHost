@@ -73,8 +73,8 @@ fn send_throttled(cmd: PartyAudioCommand, continuous: bool) -> bool {
             None => true,
         }
     } else {
-        // Flush any stale queued drag first so discrete toggles/releases always land last.
-        let _ = throttle.flush_all(now);
+        // Clear any stale queued drag on this channel only (preserving other channels' drags).
+        throttle.record_discrete(now, &cmd);
         engine::send(ClientMessage::PartyAudio(cmd))
     }
 }

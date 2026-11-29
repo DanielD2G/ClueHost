@@ -480,7 +480,7 @@ impl LaunchRequest {
                 rubylight_protocol::launch_curtain::LAUNCH_PARAMETER
             ));
         }
-        if self.party_audio && self.role == AppRole::Stream && caps.has(Feature::PartyAudio) {
+        if self.party_audio && self.role == AppRole::Stream && caps.party_audio_control() {
             q.push_str(&format!(
                 "&{}=1",
                 rubylight_protocol::party_audio::LAUNCH_PARAMETER

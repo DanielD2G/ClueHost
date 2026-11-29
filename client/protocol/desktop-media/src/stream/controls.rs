@@ -422,6 +422,7 @@ impl Streaming {
         if self.menu_visible {
             self.refresh_host_audio();
         } else {
+            self.flush_party_audio();
             self.session_page_open = false;
             self.session_page_busy = false;
             self.close_session_page_requested = false;

@@ -21,6 +21,7 @@ import com.limelight.binding.video.PyroWaveDecoderRenderer;
 import com.limelight.computers.HostNotices;
 import com.limelight.computers.HostPackedModes;
 import com.limelight.computers.InternetPlay;
+import com.limelight.nativeapi.KnownCapabilities;
 import com.limelight.nvstream.av.audio.AudioRenderer;
 import com.limelight.nvstream.av.video.VideoDecoderRenderer;
 import com.limelight.nvstream.http.ComputerDetails;
@@ -327,6 +328,14 @@ final class NvConnectionPreflight {
             return false;
         }
         ComputerDetails details = h.getComputerDetails(serverInfo);
+        String knownNative = KnownCapabilities.of(details.uuid);
+        if (knownNative != null && details.caps != null) {
+            try {
+                details.caps = details.caps.withNativeCapabilities(knownNative);
+            } catch (JSONException ignored) {
+                // Keep serverinfo capabilities intact if cached native JSON is stale/malformed.
+            }
+        }
         conn.hostDetails = details;
         context.isNvidiaServerSoftware = details.nvidiaServer;
         context.hostCaps = details.caps;

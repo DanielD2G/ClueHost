@@ -342,12 +342,10 @@ fn percent_slider(
                 discrete = true;
             }
         }
-        if response.changed() {
-            if response.drag_stopped() {
-                discrete = true;
-            } else {
-                continuous = true;
-            }
+        if response.drag_stopped() {
+            discrete = true;
+        } else if response.changed() {
+            continuous = true;
         }
     });
     (continuous, discrete)
@@ -385,12 +383,10 @@ fn pan_slider(
                 discrete = true;
             }
         }
-        if response.changed() {
-            if response.drag_stopped() {
-                discrete = true;
-            } else {
-                continuous = true;
-            }
+        if response.drag_stopped() {
+            discrete = true;
+        } else if response.changed() {
+            continuous = true;
         }
     });
     (continuous, discrete)

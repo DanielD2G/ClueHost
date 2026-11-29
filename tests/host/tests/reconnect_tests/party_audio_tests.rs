@@ -6,7 +6,7 @@
 use super::*;
 use rubylight_protocol::party_audio::{
     DUCK_SUBTLE_Q15, LAUNCH_PARAMETER, Opcode, PARTY_AUDIO_CONTROL_MESSAGE_TYPE, PartyAudioCommand,
-    PartyAudioState, UNITY_GAIN_Q15, flags, pct_to_gain_q15,
+    PartyAudioState, UNITY_GAIN_Q15, flags, pct_to_gain_q15, slot_flags,
 };
 
 async fn describe_control_lines(h: &Harness, launch: &Launch, sequence: u32) -> Result<String> {
@@ -90,8 +90,56 @@ async fn opted_in_party_audio_control_syncs_mix_and_blocks_guest_host_output() -
     assert_eq!(first.flags & flags::HOST_COUCH_MIRROR, 0);
     assert_eq!(first.slots.len(), 1);
 
-    // Owner updates own mix (game 75%, voice 150%, subtle ducking).
+    // Solo DSP bypass stays off at defaults, activates on CouchMirror, and returns to bypass off.
+    let (_, owner_controls) = h.h.party_audio.register_stream(&owner_session);
+    assert!(!owner_controls.is_active());
     let mut owner_seq = 0u32;
+    send_party_command(
+        &owner_client,
+        &owner_launch,
+        &mut owner_seq,
+        PartyAudioCommand {
+            opcode: Opcode::SetHostOutput,
+            flags: flags::HOST_COUCH_MIRROR,
+            revision: first.revision,
+            game_gain_q15: UNITY_GAIN_Q15,
+            voice_gain_q15: UNITY_GAIN_Q15,
+            duck_depth_q15: rubylight_protocol::party_audio::DUCK_OFF_Q15,
+            target_pan_q15: 0,
+            target_slot_id: 0,
+        },
+    );
+    until("solo CouchMirror activates DSP controls", WAIT, || {
+        owner_controls.is_active()
+            && decoded_states(&owner_client)
+                .last()
+                .is_some_and(|s| s.flags & flags::HOST_COUCH_MIRROR != 0)
+    })
+    .await;
+    send_party_command(
+        &owner_client,
+        &owner_launch,
+        &mut owner_seq,
+        PartyAudioCommand {
+            opcode: Opcode::SetHostOutput,
+            flags: 0,
+            revision: 0,
+            game_gain_q15: UNITY_GAIN_Q15,
+            voice_gain_q15: UNITY_GAIN_Q15,
+            duck_depth_q15: rubylight_protocol::party_audio::DUCK_OFF_Q15,
+            target_pan_q15: 0,
+            target_slot_id: 0,
+        },
+    );
+    until("solo RemoteOnly restores DSP bypass", WAIT, || {
+        !owner_controls.is_active()
+            && decoded_states(&owner_client)
+                .last()
+                .is_some_and(|s| s.flags & flags::HOST_COUCH_MIRROR == 0)
+    })
+    .await;
+
+    // Owner updates own mix (game 75%, voice 150%, subtle ducking).
     send_party_command(
         &owner_client,
         &owner_launch,
@@ -177,6 +225,24 @@ async fn opted_in_party_audio_control_syncs_mix_and_blocks_guest_host_output() -
         decoded_states(&guest_client)
             .last()
             .is_some_and(|s| s.flags & flags::HOST_COUCH_MIRROR != 0)
+    })
+    .await;
+
+    // Voice activity edge on guest's mic broadcasts live `SPEAKING | MIC_ACTIVE` to owner.
+    let (guest_bus, guest_slot_id) =
+        h.h.party_audio
+            .slot_for_launch(&guest_session.launch.id)
+            .expect("guest slot registered");
+    h.h.party_audio
+        .push_voice_pcm(guest_bus, guest_slot_id, &[0.5f32; 240]);
+    until("owner receives live speaking StateSync", WAIT, || {
+        decoded_states(&owner_client).last().is_some_and(|s| {
+            s.slots.iter().any(|slot| {
+                slot.slot_id == guest_slot_id
+                    && slot.flags & slot_flags::MIC_ACTIVE != 0
+                    && slot.flags & slot_flags::SPEAKING != 0
+            })
+        })
     })
     .await;
 

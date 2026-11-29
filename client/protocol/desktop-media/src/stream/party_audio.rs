@@ -11,10 +11,10 @@ use nightjar_core::http::native_api::party_audio::{
     DuckingLevel, HostOutputMode, OwnMixWrite, PartyAudioState as ApiState, PartyAudioWrite,
     SlotMix, SlotUpdate,
 };
-use nightjar_policy::party_audio::{ducking_to_wire, slider_pct_to_q15, wire_to_ducking};
+use nightjar_policy::party_audio::{ducking_to_wire, wire_to_ducking};
 use rubylight_protocol::party_audio::{
     PartyAudioState as WireState, flags as wire_flags, gain_q15_to_pct, pan_pct_to_q15,
-    pan_q15_to_pct, slot_flags,
+    pan_q15_to_pct, pct_to_gain_q15, slot_flags,
 };
 
 use super::Streaming;
@@ -158,16 +158,18 @@ impl Streaming {
         let (duck_depth_q15, ducking_enabled) = ducking_to_wire(ducking);
         let cmd = own_mix_command(
             rev,
-            slider_pct_to_q15(game, 100),
-            slider_pct_to_q15(voice, 200),
+            pct_to_gain_q15(game, 100),
+            pct_to_gain_q15(voice, 200),
             duck_depth_q15,
             ducking_enabled,
             muted,
         );
         if self.party_audio.control_offered {
+            let now = Instant::now();
             let to_send = if continuous {
-                self.party_audio.throttle.push_slider(Instant::now(), cmd)
+                self.party_audio.throttle.push_slider(now, cmd)
             } else {
+                self.party_audio.throttle.record_discrete(now, &cmd);
                 Some(cmd)
             };
             if let Some(cmd) = to_send {
@@ -216,13 +218,15 @@ impl Streaming {
             rev,
             slot_id,
             muted_for_me,
-            slider_pct_to_q15(volume, 200),
+            pct_to_gain_q15(volume, 200),
             pan_pct_to_q15(pan),
         );
         if self.party_audio.control_offered {
+            let now = Instant::now();
             let to_send = if continuous {
-                self.party_audio.throttle.push_slider(Instant::now(), cmd)
+                self.party_audio.throttle.push_slider(now, cmd)
             } else {
+                self.party_audio.throttle.record_discrete(now, &cmd);
                 Some(cmd)
             };
             if let Some(cmd) = to_send {
@@ -276,6 +280,17 @@ impl Streaming {
         }
     }
 
+    /// Flushes all pending throttled slider edits immediately when leaving the Party Audio page or
+    /// closing the Control Center so the final dragged value is never stranded in the throttle.
+    pub fn flush_party_audio(&mut self) {
+        if !self.party_audio.control_offered || !self.party_audio.throttle.has_pending() {
+            return;
+        }
+        for cmd in self.party_audio.throttle.flush_all(Instant::now()) {
+            let _ = self.session.send(ClientMessage::PartyAudio(cmd));
+        }
+    }
+
     /// Handles a `0x554C StateSync` event received on the control stream.
     pub(super) fn party_audio_wire_sync(&mut self, wire: WireState) {
         if self.party_audio.apply_wire(&wire) {
@@ -310,5 +325,62 @@ impl Streaming {
                 let result = client.write_party_audio(&write).map_err(|e| e.to_string());
                 shared.notify(Notice::PartyAudio(result));
             });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rubylight_protocol::party_audio::SlotSummary;
+
+    #[test]
+    fn send_echo_decode_round_trip_preserves_slider_percentages_without_ratcheting() {
+        let mut party = PartyAudio::new(true, true);
+        for (game, voice, slot_vol, pan) in [
+            (0u16, 0u16, 0u16, -100i16),
+            (25, 50, 50, -35),
+            (50, 100, 125, 0),
+            (75, 150, 175, 45),
+            (100, 200, 200, 100),
+        ] {
+            let (duck_depth_q15, duck_on) = ducking_to_wire(DuckingLevel::Subtle);
+            let own_cmd = own_mix_command(
+                1,
+                pct_to_gain_q15(game, 100),
+                pct_to_gain_q15(voice, 200),
+                duck_depth_q15,
+                duck_on,
+                false,
+            );
+            let slot_cmd = guest_slot_command(
+                1,
+                2,
+                false,
+                pct_to_gain_q15(slot_vol, 200),
+                pan_pct_to_q15(pan),
+            );
+            let echoed = WireState {
+                flags: wire_flags::PARTY_ACTIVE | wire_flags::DUCKING_ENABLED,
+                revision: 2,
+                game_gain_q15: own_cmd.game_gain_q15,
+                voice_gain_q15: own_cmd.voice_gain_q15,
+                duck_depth_q15: own_cmd.duck_depth_q15,
+                target_pan_q15: 0,
+                target_slot_id: 1,
+                slots: vec![SlotSummary {
+                    slot_id: 2,
+                    flags: slot_flags::MIC_ACTIVE,
+                    gain_q15: slot_cmd.voice_gain_q15,
+                    pan_q15: slot_cmd.target_pan_q15,
+                }],
+            };
+            party.apply_wire(&echoed);
+            let state = party.state.as_ref().unwrap();
+            assert_eq!(state.own_mix.game_volume_pct, game);
+            assert_eq!(state.own_mix.voice_volume_pct, voice);
+            assert_eq!(state.own_mix.ducking, DuckingLevel::Subtle);
+            assert_eq!(state.slots[0].volume_pct, slot_vol);
+            assert_eq!(state.slots[0].pan, pan);
+        }
     }
 }

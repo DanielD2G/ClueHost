@@ -47,8 +47,23 @@ impl PartyTap {
         if !native || opus.is_empty() {
             return;
         }
-        let Some((bus_index, slot_id)) = h.party_audio.slot_for_launch(&session.launch.id) else {
-            return;
+        // Fast path: reuse cached `(bus_index, slot_id)` verified lock-free against `PartyVoiceBus`
+        // so normal 20 ms voice packets never take `PartyHub::inner`'s mutex.
+        let (bus_index, slot_id) = match self.talkers.get(&session.launch.id) {
+            Some(existing)
+                if h.party_audio
+                    .voice_bus()
+                    .slot(existing.bus_index)
+                    .is_some_and(|slot| slot.occupied() && slot.slot_id() == existing.slot_id) =>
+            {
+                (existing.bus_index, existing.slot_id)
+            }
+            _ => {
+                let Some(resolved) = h.party_audio.slot_for_launch(&session.launch.id) else {
+                    return;
+                };
+                resolved
+            }
         };
         let talker = self
             .talkers
@@ -99,9 +114,13 @@ impl PartyTap {
     /// Marks silent talkers idle and evicts ended sessions.
     pub(super) fn sweep(&mut self, h: &Shared) {
         let now = Instant::now();
+        let bus = h.party_audio.voice_bus();
         self.talkers.retain(|launch_id, talker| {
-            let still_live = h.party_audio.slot_for_launch(launch_id)
-                == Some((talker.bus_index, talker.slot_id));
+            let still_live = bus
+                .slot(talker.bus_index)
+                .is_some_and(|slot| slot.occupied() && slot.slot_id() == talker.slot_id)
+                || h.party_audio.slot_for_launch(launch_id)
+                    == Some((talker.bus_index, talker.slot_id));
             if !still_live {
                 return false;
             }
@@ -111,5 +130,6 @@ impl PartyTap {
             }
             true
         });
+        h.party_audio.flush_vad_broadcast();
     }
 }

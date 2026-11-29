@@ -32,9 +32,11 @@ use std::{
         Arc, Mutex, PoisonError, RwLock,
         atomic::{AtomicBool, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 const WARNING_MIRROR: &str = "party_audio_mirror";
+const VAD_BROADCAST_MIN_INTERVAL: Duration = Duration::from_millis(120);
 const MIRROR_UNAVAILABLE_MSG: &str = "Could not play on PC speakers while streaming (device busy or disconnected). Headphones and remote devices continue normally.";
 const MIRROR_OWNER_ONLY_MSG: &str =
     "Only the device hosting this session can change PC speaker output.";
@@ -72,6 +74,8 @@ struct HubInner {
     mirror_fault: Option<String>,
     owner_recall: HashMap<(String, u32), SavedOwnerMix>,
     revision: u64,
+    last_vad_broadcast: Option<Instant>,
+    vad_broadcast_dirty: bool,
 }
 
 /// Host-wide coordinator for Couch Party Audio slots, mix controls, and PC speaker mirroring.
@@ -258,24 +262,63 @@ impl PartyHub {
             .map(|p| (p.bus_index, p.slot_id))
     }
 
-    /// Pushes decoded mono 48 kHz voice PCM directly into the lock-free voice slot ring.
+    /// Pushes decoded mono 48 kHz voice PCM directly into the lock-free voice slot ring, and
+    /// broadcasts a rate-limited `0x554C StateSync` off any stream audio thread on `(mic_active,
+    /// speaking)` edge transitions so live speaking LEDs update immediately.
     pub fn push_voice_pcm(&self, bus_index: usize, slot_id: u32, pcm: &[f32]) {
         if let Some(slot) = self.voice_bus.slot(bus_index)
             && slot.occupied()
             && slot.slot_id() == slot_id
+            && slot.push_mono(pcm)
         {
-            slot.push_mono(pcm);
+            self.broadcast_vad_edge();
         }
     }
 
-    /// Marks a slot's microphone as idle (no recent speech) without allocating.
+    /// Marks a slot's microphone as idle (no recent speech) and broadcasts an edge update if
+    /// `speaking` cleared.
     pub fn mark_voice_idle(&self, bus_index: usize, slot_id: u32) {
         if let Some(slot) = self.voice_bus.slot(bus_index)
             && slot.occupied()
             && slot.slot_id() == slot_id
+            && slot.set_mic_idle()
         {
-            slot.set_mic_idle();
+            self.broadcast_vad_edge();
         }
+    }
+
+    fn broadcast_vad_edge(&self) {
+        let now = Instant::now();
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        if inner
+            .last_vad_broadcast
+            .is_some_and(|last| now.saturating_duration_since(last) < VAD_BROADCAST_MIN_INTERVAL)
+        {
+            inner.vad_broadcast_dirty = true;
+            return;
+        }
+        inner.vad_broadcast_dirty = false;
+        inner.last_vad_broadcast = Some(now);
+        inner.revision = inner.revision.wrapping_add(1);
+        queue_broadcast(&mut inner, &self.voice_bus);
+    }
+
+    /// Flushes any rate-limited `(mic_active, speaking)` edge transition once the cooldown window
+    /// elapses so a brief speech burst never leaves a speaking LED stuck on.
+    pub fn flush_vad_broadcast(&self) {
+        let now = Instant::now();
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        if !inner.vad_broadcast_dirty
+            || inner.last_vad_broadcast.is_some_and(|last| {
+                now.saturating_duration_since(last) < VAD_BROADCAST_MIN_INTERVAL
+            })
+        {
+            return;
+        }
+        inner.vad_broadcast_dirty = false;
+        inner.last_vad_broadcast = Some(now);
+        inner.revision = inner.revision.wrapping_add(1);
+        queue_broadcast(&mut inner, &self.voice_bus);
     }
 
     /// Ensures all live `Role::Stream` sessions are synced into the participant table.
@@ -512,6 +555,7 @@ impl PartyHub {
                         .write()
                         .unwrap_or_else(PoisonError::into_inner) = None;
                     inner.revision = inner.revision.wrapping_add(1);
+                    recompute_active(&mut inner);
                     inner.mirror.take()
                 };
                 drop(dropped);
@@ -526,6 +570,7 @@ impl PartyHub {
                     inner.host_output_mode = HostOutputMode::CouchMirror;
                     inner.mirror_fault = None;
                     inner.revision = inner.revision.wrapping_add(1);
+                    recompute_active(&mut inner);
                     return Ok(());
                 }
                 let weak_host = Arc::downgrade(h);
@@ -548,6 +593,7 @@ impl PartyHub {
                                 .unwrap_or_else(PoisonError::into_inner) = Some(ring);
                             self.mirror_active.store(true, Ordering::Release);
                             inner.revision = inner.revision.wrapping_add(1);
+                            recompute_active(&mut inner);
                             inner.mirror.replace(mirror)
                         };
                         drop(old);
@@ -559,6 +605,7 @@ impl PartyHub {
                         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
                         inner.host_output_mode = HostOutputMode::RemoteOnly;
                         inner.mirror_fault = Some(MIRROR_UNAVAILABLE_MSG.to_owned());
+                        recompute_active(&mut inner);
                         h.warnings.set(WARNING_MIRROR, MIRROR_UNAVAILABLE_MSG);
                         Err(Failure::new(
                             ErrorCode::TemporarilyUnavailable,
@@ -585,6 +632,7 @@ impl PartyHub {
             inner.host_output_mode = HostOutputMode::RemoteOnly;
             inner.mirror_fault = Some(reason.clone());
             inner.revision = inner.revision.wrapping_add(1);
+            recompute_active(&mut inner);
             queue_broadcast(&mut inner, &self.voice_bus);
             inner.mirror.take()
         };

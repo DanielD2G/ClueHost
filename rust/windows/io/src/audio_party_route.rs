@@ -94,16 +94,9 @@ impl CouchMirrorRing {
         if frames == 0 {
             return;
         }
+        // Single-writer ring (matching `PartyVoiceSlot`): producer owns `write_pos` exclusively
+        // and never touches `read_pos`; the consumer snaps `read_pos` forward on overflow.
         let mut w = self.write_pos.load(Ordering::Relaxed);
-        let r = self.read_pos.load(Ordering::Acquire);
-        let needed = (frames * 2) as u64;
-        if w.saturating_sub(r) + needed > RING_SAMPLES as u64 {
-            // Advance reader atomically to drop oldest frames on overrun so producer never stalls.
-            let target_r = (w + needed).saturating_sub(RING_SAMPLES as u64);
-            // Keep stereo frame alignment (even sample count).
-            let aligned_r = target_r + (target_r & 1);
-            self.read_pos.store(aligned_r, Ordering::Release);
-        }
         match channels {
             2 => {
                 for &sample in &pcm[..frames * 2] {
@@ -177,12 +170,13 @@ impl CouchMirrorRing {
         }
         let w = self.write_pos.load(Ordering::Acquire);
         let mut r = self.read_pos.load(Ordering::Relaxed);
-        let avail_samples = w.saturating_sub(r) as usize;
-        let avail_frames = (avail_samples / 2).min(RING_SAMPLES / 2);
-        if avail_samples > RING_SAMPLES {
-            // Producer wrapped past us; resync to most recent full ring.
-            r = w.saturating_sub(RING_SAMPLES as u64);
-            r += r & 1;
+        let avail_samples = w.wrapping_sub(r);
+        let avail_frames = ((avail_samples / 2) as usize).min(RING_SAMPLES / 2);
+        if avail_samples > RING_SAMPLES as u64 {
+            // Producer wrapped past us; snap consumer-owned `read_pos` to the most recent full
+            // stereo-aligned ring window without racing the producer.
+            r = w.wrapping_sub(RING_SAMPLES as u64);
+            r = r.wrapping_add(r & 1);
         }
         let take_frames = avail_frames.min(max_frames);
         for slot in out.iter_mut().take(take_frames * 2) {
@@ -408,10 +402,16 @@ impl CouchMirror {
 impl Drop for CouchMirror {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
-        if let Some(handle) = self.thread.take() {
+        let on_mirror_thread = self
+            .thread
+            .as_ref()
+            .is_some_and(|handle| handle.thread().id() == thread::current().id());
+        if let Some(handle) = self.thread.take()
+            && !on_mirror_thread
+        {
             let _ = handle.join();
         }
-        if let Err(error) = recover(&self.directory) {
+        if !on_mirror_thread && let Err(error) = recover(&self.directory) {
             tracing::warn!(%error, "party-audio recovery will retry on startup");
         }
     }
@@ -428,48 +428,67 @@ fn mirror_thread(
     on_fault: Option<Arc<dyn Fn(String) + Send + Sync>>,
     ready_tx: std::sync::mpsc::SyncSender<Result<()>>,
 ) {
-    let open_result = open_mirror_client(&directory, &endpoint_id);
-    let (client, render, buffer_frames) = match open_result {
-        Ok(opened) => {
-            let _ = ready_tx.send(Ok(()));
-            opened
-        }
-        Err(error) => {
-            let _ = recover(&directory);
-            let _ = ready_tx.send(Err(error));
-            return;
-        }
-    };
-    let mut scratch = vec![0.0f32; (buffer_frames as usize).saturating_mul(2).max(960)];
-    while !stop.load(Ordering::Acquire) {
-        // SAFETY: `client` and `render` are live COM interfaces opened on this thread under COM.
-        let step = unsafe { render_step(&client, &render, buffer_frames, &ring, &mut scratch) };
-        if let Err(error) = step {
-            let reason = format!(
-                "Host speaker mirror stopped ({error:#}); remote streams continue unaffected."
-            );
-            tracing::warn!(endpoint = %endpoint_id, "{reason}");
-            *fault_reason.lock().unwrap() = Some(reason.clone());
-            faulted.store(true, Ordering::Release);
-            if let Some(cb) = &on_fault {
-                cb(reason);
+    let mut fault_to_notify: Option<String> = None;
+    {
+        // Hold COM initialized for the entire lifetime of `IAudioClient` / `IAudioRenderClient`,
+        // including `client.Stop()` and interface drop before `CoUninitialize()`.
+        let _com = match crate::os_helpers::ComGuard::new() {
+            Ok(guard) => guard,
+            Err(error) => {
+                let _ = ready_tx.send(Err(error));
+                return;
             }
-            break;
+        };
+        let open_result = open_mirror_client(&directory, &endpoint_id);
+        let (client, render, buffer_frames) = match open_result {
+            Ok(opened) => {
+                let _ = ready_tx.send(Ok(()));
+                opened
+            }
+            Err(error) => {
+                let _ = recover(&directory);
+                let _ = ready_tx.send(Err(error));
+                return;
+            }
+        };
+        let mut scratch = vec![0.0f32; (buffer_frames as usize).saturating_mul(2).max(960)];
+        while !stop.load(Ordering::Acquire) {
+            // SAFETY: `client` and `render` are live COM interfaces opened on this thread under `_com`.
+            let step = unsafe { render_step(&client, &render, buffer_frames, &ring, &mut scratch) };
+            if let Err(error) = step {
+                let reason = format!(
+                    "Host speaker mirror stopped ({error:#}); remote streams continue unaffected."
+                );
+                tracing::warn!(endpoint = %endpoint_id, "{reason}");
+                *fault_reason.lock().unwrap() = Some(reason.clone());
+                faulted.store(true, Ordering::Release);
+                fault_to_notify = Some(reason);
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
         }
-        thread::sleep(Duration::from_millis(5));
+        // SAFETY: `client` is live and started on this thread under `_com`.
+        unsafe {
+            let _ = client.Stop();
+        }
+        drop(render);
+        drop(client);
     }
-    // SAFETY: `client` is live and started on this thread.
-    unsafe {
-        let _ = client.Stop();
-    }
+    // Restore physical speaker mute/volume BEFORE notifying `on_fault` (which may drop `CouchMirror`).
     let _ = recover(&directory);
+    if let Some(reason) = fault_to_notify
+        && let Some(cb) = &on_fault
+    {
+        cb(reason);
+    }
 }
 
+/// Caller must hold an active [`crate::os_helpers::ComGuard`] on the current thread for the full
+/// lifetime of the returned COM interfaces.
 fn open_mirror_client(
     directory: &Path,
     endpoint_id: &str,
 ) -> Result<(IAudioClient, IAudioRenderClient, u32)> {
-    let _com = crate::os_helpers::ComGuard::new()?;
     let wide = crate::text::to_wide(endpoint_id);
     // SAFETY: COM is initialized on this thread; `wide` outlives `GetDevice`; format lives across
     // `Initialize`.
@@ -674,6 +693,42 @@ mod tests {
         assert!(!did_restore);
         assert!(!touched);
         assert!(!journal_path(dir.path()).exists());
+        Ok(())
+    }
+
+    #[test]
+    fn dropping_couch_mirror_from_its_own_thread_does_not_self_join_deadlock() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let holder: Arc<Mutex<Option<CouchMirror>>> = Arc::new(Mutex::new(None));
+        let holder_for_thread = holder.clone();
+        let (tx, rx) = std::sync::mpsc::sync_channel::<()>(0);
+        let handle = thread::spawn(move || {
+            // Wait until the main thread has placed the `CouchMirror` handle into `holder`.
+            let _ = rx.recv();
+            let mirror = holder_for_thread.lock().unwrap().take();
+            // Dropping `CouchMirror` on its own thread must skip `handle.join()` rather than deadlock.
+            drop(mirror);
+        });
+        *holder.lock().unwrap() = Some(CouchMirror {
+            endpoint_id: "{test}".into(),
+            endpoint_name: "Test Speakers".into(),
+            ring: Arc::new(CouchMirrorRing::new()),
+            stop: Arc::new(AtomicBool::new(false)),
+            faulted: Arc::new(AtomicBool::new(false)),
+            fault_reason: Arc::new(Mutex::new(None)),
+            directory: dir.path().to_path_buf(),
+            thread: Some(handle),
+        });
+        tx.send(()).unwrap();
+        // Wait up to 2 s for the thread to drop `CouchMirror` and clear the slot cleanly.
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while holder.lock().unwrap().is_some() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "CouchMirror::drop deadlocked on self-join"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
         Ok(())
     }
 }

@@ -114,20 +114,25 @@ impl PartyVoiceSlot {
         f32::from_bits(self.rms_bits.load(Ordering::Relaxed))
     }
 
-    pub fn set_mic_idle(&self) {
-        self.speaking.store(false, Ordering::Release);
+    /// Marks this slot as silent (no recent voice activity). Returns `true` if `speaking`
+    /// transitioned from `true` to `false`.
+    pub fn set_mic_idle(&self) -> bool {
+        let was_speaking = self.speaking.swap(false, Ordering::Release);
         self.rms_bits.store(0.0f32.to_bits(), Ordering::Relaxed);
+        was_speaking
     }
 
     pub fn set_mic_inactive(&self) {
         self.mic_active.store(false, Ordering::Release);
-        self.set_mic_idle();
+        let _ = self.set_mic_idle();
     }
 
     /// Appends decoded mono 48 kHz PCM samples from the microphone thread without locking.
-    pub fn push_mono(&self, pcm: &[f32]) {
+    /// Returns `true` if `(mic_active, speaking)` transitioned so callers can broadcast an edge
+    /// update off any stream audio thread.
+    pub fn push_mono(&self, pcm: &[f32]) -> bool {
         if pcm.is_empty() {
-            return;
+            return false;
         }
         let mut pos = self.write_pos.load(Ordering::Relaxed);
         let mut energy = 0.0f32;
@@ -143,10 +148,11 @@ impl PartyVoiceSlot {
         }
         let rms = (energy / pcm.len() as f32).sqrt();
         self.rms_bits.store(rms.to_bits(), Ordering::Relaxed);
-        self.mic_active.store(true, Ordering::Release);
-        self.speaking
-            .store(rms >= VAD_RMS_THRESHOLD, Ordering::Release);
+        let now_speaking = rms >= VAD_RMS_THRESHOLD;
+        let prev_active = self.mic_active.swap(true, Ordering::Release);
+        let prev_speaking = self.speaking.swap(now_speaking, Ordering::Release);
         self.write_pos.store(pos, Ordering::Release);
+        !prev_active || prev_speaking != now_speaking
     }
 
     /// Reads up to `out.len()` frames for one consumer whose private cursor is `read_pos`.
@@ -299,7 +305,7 @@ impl PartyControls {
 
     #[inline]
     pub fn is_active(&self) -> bool {
-        self.active.load(Ordering::Relaxed)
+        self.active.load(Ordering::Acquire)
     }
 
     pub fn set_active(&self, active: bool) {

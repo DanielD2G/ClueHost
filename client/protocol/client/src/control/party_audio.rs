@@ -130,6 +130,23 @@ impl PartyAudioThrottle {
         }
     }
 
+    /// Records an immediately sent discrete edit (toggle, button, or slider release) for `cmd`'s
+    /// channel: clears any stale queued continuous drag on that channel only and updates its
+    /// `last_sent` timestamp without disturbing pending drags on other channels.
+    pub fn record_discrete(&mut self, now: Instant, cmd: &PartyAudioCommand) {
+        let key = match cmd.opcode {
+            Opcode::SetOwnMix => Channel::OwnMix,
+            Opcode::SetGuestSlot => Channel::GuestSlot(cmd.target_slot_id),
+            Opcode::SetHostOutput | Opcode::StateSync => return,
+        };
+        let entry = self.channels.entry(key).or_insert(SlotThrottle {
+            last_sent: None,
+            pending: None,
+        });
+        entry.last_sent = Some(now);
+        entry.pending = None;
+    }
+
     /// Emits any coalesced commands whose 50 ms interval has elapsed by `now`.
     pub fn poll_due(&mut self, now: Instant) -> Vec<PartyAudioCommand> {
         let mut out = Vec::new();
@@ -200,6 +217,33 @@ mod tests {
         let trailing = throttle.poll_due(start + Duration::from_millis(160));
         assert_eq!(trailing.len(), 1);
         assert_eq!(trailing[0].game_gain_q15, 99 * 300);
+        assert!(!throttle.has_pending());
+    }
+
+    #[test]
+    fn record_discrete_clears_only_matching_channel_pending_drag() {
+        let mut throttle = PartyAudioThrottle::default();
+        let t0 = Instant::now();
+        let own_a = own_mix_command(1, 20_000, UNITY_GAIN_Q15, DUCK_OFF_Q15, false, false);
+        let own_b = own_mix_command(2, 18_000, UNITY_GAIN_Q15, DUCK_OFF_Q15, false, false);
+        let slot2_a = guest_slot_command(1, 2, false, 30_000, 0);
+        let slot2_b = guest_slot_command(2, 2, false, 24_000, -10_000);
+
+        // First drags send immediately; follow-up drags 5 ms later queue per channel.
+        assert!(throttle.push_slider(t0, own_a).is_some());
+        assert!(throttle.push_slider(t0 + Duration::from_millis(5), own_b).is_none());
+        assert!(throttle.push_slider(t0, slot2_a).is_some());
+        assert!(throttle.push_slider(t0 + Duration::from_millis(5), slot2_b).is_none());
+
+        // Discrete own-mix toggle at t+10ms must cancel stale `own_b` while preserving `slot2_b`.
+        let own_mute = own_mix_command(3, 18_000, UNITY_GAIN_Q15, DUCK_OFF_Q15, false, true);
+        throttle.record_discrete(t0 + Duration::from_millis(10), &own_mute);
+
+        let due = throttle.poll_due(t0 + Duration::from_millis(80));
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].opcode, Opcode::SetGuestSlot);
+        assert_eq!(due[0].target_slot_id, 2);
+        assert_eq!(due[0].voice_gain_q15, 24_000);
         assert!(!throttle.has_pending());
     }
 }

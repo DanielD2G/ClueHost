@@ -239,6 +239,38 @@ fn launch_curtain_is_asked_only_of_a_host_that_offers_it_for_a_picture() {
 }
 
 #[test]
+fn party_audio_is_asked_when_serverinfo_advertises_version_even_without_native_caps() {
+    let xml = RUBYLIGHT.replace(
+        "</root>",
+        "<PartyAudioVersion>1</PartyAudioVersion></root>",
+    );
+    // XML-only capabilities (matching Android preflight before `/capabilities` merge):
+    // `Feature::PartyAudio` is still Unknown until native `audio.party` is merged, yet
+    // `rlPartyAudio=1` must go out on `/launch` so the host advertises `0x554C` in DESCRIBE.
+    let offered = ServerInfo::parse(&xml, 47989).unwrap().capabilities;
+    assert!(!offered.has(nightjar_policy::http::Feature::PartyAudio));
+    assert!(offered.party_audio_control());
+    let asked = LaunchRequest {
+        party_audio: true,
+        ..request()
+    };
+    assert_eq!(
+        asked.query(&offered, false),
+        request()
+            .query(&offered, false)
+            .replace("&corever=1", "&rlPartyAudio=1&corever=1")
+    );
+    for role in [AppRole::InputOnly, AppRole::RemoteMonitor] {
+        let launch = LaunchRequest { role, ..asked.clone() };
+        assert!(!launch.query(&offered, false).contains("rlPartyAudio"));
+    }
+    for caps in [rubylight(), HostCapabilities::UNKNOWN] {
+        assert_eq!(asked.query(&caps, false), request().query(&caps, false));
+    }
+    assert!(!request().query(&offered, false).contains("rlPartyAudio"));
+}
+
+#[test]
 fn image_enhancement_choices_go_only_for_what_the_host_offers() {
     let chosen = LaunchRequest {
         rtx_hdr: Some(true),
