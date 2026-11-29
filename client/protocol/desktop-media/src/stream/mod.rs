@@ -46,6 +46,7 @@ mod upscale;
 mod metalfx;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub mod macos_vt;
+#[cfg(any(target_os = "macos", test, feature = "test-support"))]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub mod macos_metal_present;
 pub fn metalfx_supported() -> bool {
