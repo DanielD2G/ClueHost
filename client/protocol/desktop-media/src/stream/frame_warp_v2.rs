@@ -31,15 +31,15 @@ pub const RAMP_CUTS: usize = 8;
 pub const MAX_BENDS: usize = 2 * RAMP_CUTS + 4;
 
 impl WarpDraw {
-    /// The shaders' `warpV2` row: the edge fill's strength (0 to 1) and the HUD probe's reach
-    /// (whole mask cells, 0 to `MAX_HUD_GUARD`), then the confidence and the flags as they came.
-    /// All zero for an identity draw, which the shaders skip.
+    /// The shaders' `warpV2` row: the edge fill's strength (0 to 1), the HUD probe's reach
+    /// (whole mask cells, 0 to `MAX_HUD_GUARD`), and the off-diagonal 3x3 rotational homography
+    /// cross terms `[h01, h10]` (clamped to `[-1, 1]`). All zero for an identity draw.
     pub fn v2_row(&self) -> [f32; 4] {
         if self.is_identity() {
             return [0.0; 4];
         }
-        let [strength, reach, confidence, flags] = self.v2.map(|v| if v.is_finite() { v } else { 0.0 });
-        [strength.clamp(0.0, 1.0), reach.clamp(0.0, f32::from(MAX_HUD_GUARD)).floor(), confidence, flags]
+        let [strength, reach, h01, h10] = self.v2.map(|v| if v.is_finite() { v } else { 0.0 });
+        [strength.clamp(0.0, 1.0), reach.clamp(0.0, f32::from(MAX_HUD_GUARD)).floor(), h01.clamp(-1.0, 1.0), h10.clamp(-1.0, 1.0)]
     }
 }
 

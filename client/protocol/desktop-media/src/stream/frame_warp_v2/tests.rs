@@ -11,14 +11,14 @@ use nightjar_core::http::{AppRole, Feature, ServerInfo};
 
 #[test]
 fn the_row_goes_to_the_shaders_clamped_and_only_beside_a_shift() {
-    let shifted = WarpDraw { shift: [0.01, 0.0], v2: [0.9, 2.0, 0.75, 33.0], ..WarpDraw::default() };
-    assert_eq!(shifted.v2_row(), [0.9, 2.0, 0.75, 33.0], "the fill, the probe, the confidence and the flags");
+    let shifted = WarpDraw { shift: [0.01, 0.0], v2: [0.9, 2.0, 0.05, -0.04], ..WarpDraw::default() };
+    assert_eq!(shifted.v2_row(), [0.9, 2.0, 0.05, -0.04], "the fill, the probe, and the homography cross terms");
     assert_eq!(WarpDraw { shift: [0.0, 0.0], ..shifted.clone() }.v2_row(), [0.0; 4], "an identity draw sends zeros, which no shader reads");
     let wild = WarpDraw { v2: [1.7, 20.5, f32::NAN, f32::INFINITY], ..shifted.clone() };
-    assert_eq!(wild.v2_row(), [1.0, f32::from(MAX_HUD_GUARD), 0.0, 0.0], "the most strength and reach, nothing unknown");
-    assert_eq!(WarpDraw { v2: [-0.5, 2.7, 1.0, 0.0], ..shifted }.v2_row(), [0.0, 2.0, 1.0, 0.0], "no negative strength, whole cells");
-    let warp = Warp { pixels: [10.0, 0.0], uv: [0.01, 0.0], active: true, v2: [0.5, 3.0, 1.0, 32.0], ..Warp::default() };
-    assert_eq!(WarpDraw::of(&warp, None).v2_row(), [0.5, 3.0, 1.0, 32.0], "the predictor's row is the one drawn");
+    assert_eq!(wild.v2_row(), [1.0, f32::from(MAX_HUD_GUARD), 0.0, 0.0], "the most strength and reach, nothing non-finite");
+    assert_eq!(WarpDraw { v2: [-0.5, 2.7, 2.5, -2.5], ..shifted }.v2_row(), [0.0, 2.0, 1.0, -1.0], "clamped strength, whole cells, bounded cross terms");
+    let warp = Warp { pixels: [10.0, 0.0], uv: [0.01, 0.0], active: true, v2: [0.5, 3.0, -0.02, 0.03], ..Warp::default() };
+    assert_eq!(WarpDraw::of(&warp, None).v2_row(), [0.5, 3.0, -0.02, 0.03], "the predictor's row is the one drawn");
     assert_eq!(WarpDraw::of(&Warp { active: false, ..warp }, None).v2_row(), [0.0; 4]);
 }
 

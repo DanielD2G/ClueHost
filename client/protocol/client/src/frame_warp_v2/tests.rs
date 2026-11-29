@@ -140,7 +140,10 @@ fn the_hud_probe_finds_the_background_behind_the_shift() {
         "nothing within {MAX_HUD_GUARD} cells"
     );
     let near = hud_probe([0.95, 0.5], shift, [10.0, 10.0], 100, 0.0, wide);
-    assert!(near.is_some_and(|(at, _)| at[0] < 0.2), "eight cells back: {near:?}");
+    assert!(
+        near.is_some_and(|(at, _)| at[0] < 0.2),
+        "eight cells back: {near:?}"
+    );
 }
 
 #[test]
@@ -334,7 +337,10 @@ fn a_repeated_reading_leaves_the_counts_as_they_are() {
         },
         200 * MS,
     );
-    assert_eq!(v2.seq_offset, 0, "the reading where the counts put it matches: they stay");
+    assert_eq!(
+        v2.seq_offset, 0,
+        "the reading where the counts put it matches: they stay"
+    );
     // A tag that matches nothing changes nothing either.
     v2.on_meta(
         FrameWarpV2Meta {
@@ -365,10 +371,13 @@ fn the_row_carries_the_fill_hints() {
     );
     let row = v2.row(3);
     assert!((row[0] - 0.2).abs() < 1e-6, "{row:?}");
-    assert_eq!(row[1], 4.0);
-    assert_eq!(row[2], 1.0);
-    assert_eq!(row[3], f32::from(meta_flags::HUD_SOFT_EDGE));
-    // A host that fills nothing and probes nothing.
+    // HUD_SOFT_EDGE bumps a non-zero HUD probe reach by +1 cell (capped at MAX_HUD_GUARD).
+    assert_eq!(row[1], 5.0);
+    assert_eq!(row[2], 0.0);
+    assert_eq!(row[3], 0.0);
+    let cross_row = v2.row_with_cross(3, [0.05, -0.04]);
+    assert_eq!(&cross_row[2..4], &[0.05, -0.04]);
+    // A host that fills nothing and probes nothing (HUD_SOFT_EDGE does not turn on a 0 guard).
     v2.on_meta(
         FrameWarpV2Meta {
             edge_fade_strength: 0,
@@ -497,4 +506,82 @@ fn before_any_meta_the_shift_is_whole_with_the_default_row() {
     );
     assert_eq!(warp.v2, DEFAULT_ROW);
     assert_eq!(p.status(SETTLED).v2.meta, None);
+}
+
+#[test]
+fn pitch_clamped_fades_vertical_shift_while_keeping_horizontal_yaw() {
+    let mut p = Predictor::new(None);
+    p.set_request(request(false));
+    p.on_model(mouse_model());
+    p.warp(0, SETTLED - FADE.as_micros() as u64 - 1);
+    p.note_mouse(100, 100, SETTLED);
+    p.on_tags(
+        &Tags {
+            model_generation: 1,
+            tags: vec![Tag {
+                frame: 5,
+                mouse_x: 60,
+                mouse_y: 60,
+                ..Tag::default()
+            }],
+        },
+        SETTLED,
+    );
+    p.on_meta(meta(5, 1.0), SETTLED);
+    let full = p.warp(5, SETTLED + MS);
+    assert_eq!(full.pixels, [-20.0, -10.0]);
+
+    // Host signals PITCH_CLAMPED while keeping camera_confidence = 1.0.
+    p.on_meta(
+        FrameWarpV2Meta {
+            flags: meta_flags::PITCH_CLAMPED,
+            ..meta(6, 1.0)
+        },
+        SETTLED + 2 * MS,
+    );
+    p.warp(5, SETTLED + 2 * MS);
+    let clamped = p.warp(5, SETTLED + 102 * MS);
+    assert!(
+        (clamped.pixels[0] - (-20.0)).abs() < 0.01,
+        "yaw must remain full strength: {clamped:?}"
+    );
+    assert!(
+        clamped.pixels[1].abs() < 1.0,
+        "pitch must decay smoothly toward zero: {clamped:?}"
+    );
+}
+
+#[test]
+fn rotational_homography_handles_diagonal_turns_and_in_plane_roll() {
+    use crate::frame_warp::{lens_homography, source_homography};
+    let size = (1920, 1080);
+    let focal = 960.0; // 90 deg horizontal FOV
+    // Pure single-axis turn with 0 roll has zero off-diagonal cross terms.
+    let (_, _, cross_x) = lens_homography([40.0, 0.0], 0.0, focal, size);
+    assert!(
+        cross_x[0].abs() < 1e-6 && cross_x[1].abs() < 1e-6,
+        "{cross_x:?}"
+    );
+    // Diagonal turn produces exact non-zero yaw-pitch cross coupling h10.
+    let (shift_d, lens_d, cross_d) = lens_homography([80.0, 60.0], 0.0, focal, size);
+    assert!(
+        cross_d[1].abs() > 1e-3,
+        "diagonal cross coupling: {cross_d:?}"
+    );
+    let uv = [shift_d[0] / 1920.0, shift_d[1] / 1080.0];
+    let center = source_homography([0.5, 0.5], uv, lens_d, cross_d);
+    assert!((center[0] - (0.5 - uv[0])).abs() < 1e-5);
+    assert!((center[1] - (0.5 - uv[1])).abs() < 1e-5);
+    // Pure in-plane roll rotates corners around the center symmetrically.
+    let (shift_r, lens_r, cross_r) = lens_homography([0.0, 0.0], 0.05, focal, size);
+    assert!(shift_r[0].abs() < 1e-5 && shift_r[1].abs() < 1e-5);
+    assert!(
+        cross_r[0] < -0.02 && cross_r[1] > 0.05,
+        "roll terms: {cross_r:?}"
+    );
+    let top = source_homography([0.5, 0.25], [0.0, 0.0], lens_r, cross_r);
+    assert!(
+        top[0] > 0.5,
+        "positive roll rotates top edge right: {top:?}"
+    );
 }

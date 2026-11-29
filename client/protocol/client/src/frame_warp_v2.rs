@@ -28,7 +28,7 @@ use crate::frame_warp::{EDGE_RAMP, REBASE_IDLE};
 use rubylight_protocol::frame_warp::HELD_NONE;
 pub use rubylight_protocol::frame_warp_v2::{
     BIAS_STILL_RATE, FRAME_WARP_V2_META_MESSAGE_TYPE, FrameWarpV2Meta, GyroAxes, GyroBias,
-    MAX_HUD_GUARD, RequestV2, YawSource, from_unit16, gyro_rate, meta_flags,
+    MAX_HUD_GUARD, RequestV2, YawSource, from_unit16, gyro_rate, gyro_roll_rate, meta_flags,
 };
 use rubylight_protocol::frame_warp_v2::{DEFAULT_EDGE_FADE, DEFAULT_HUD_GUARD, reading_tag};
 
@@ -36,16 +36,18 @@ use rubylight_protocol::frame_warp_v2::{DEFAULT_EDGE_FADE, DEFAULT_HUD_GUARD, re
 pub const CONFIDENCE_ATTACK_US: f32 = 40_000.0;
 /// How long the envelope's rise takes, microseconds.
 pub const CONFIDENCE_RELEASE_US: u64 = 180_000;
+/// Largest in-plane gyro roll angle applied by the 3x3 homography, radians (~6 degrees).
+pub const MAX_GYRO_ROLL_RAD: f32 = 0.10;
 /// How far the edge fill reflects the picture back from its edge, as a share of how far past
 /// the edge a point is ([`edge_v2`]): a quarter keeps a silhouette crossing the edge from
 /// appearing twice.
 pub const EDGE_V2_REFLECT: f32 = 0.25;
-/// The shader row ([`V2::row`]) before the host's first meta: the default fill and HUD probe at
-/// full confidence.
+/// The shader row ([`V2::row`]) before the host's first meta: the default fill and HUD probe,
+/// and zero off-diagonal homography cross terms (`[h01, h10]`).
 pub const DEFAULT_ROW: [f32; 4] = [
     DEFAULT_EDGE_FADE as f32 / 255.0,
     DEFAULT_HUD_GUARD as f32,
-    1.0,
+    0.0,
     0.0,
 ];
 /// Metas kept, by frame number.
@@ -184,6 +186,8 @@ struct GyroSample {
     seq: u32,
     /// Yaw and pitch rate less the bias, radians per second, with the yaw from y and from z.
     rate: [[f32; 2]; 2],
+    /// In-plane roll rate less the bias, radians per second, for yaw from y and from z.
+    roll: [f32; 2],
     /// The reading's `reading_tag`.
     tag: u16,
 }
@@ -206,12 +210,14 @@ pub struct V2 {
     metas: [Option<FrameWarpV2Meta>; META_SLOTS],
     newest: Option<FrameWarpV2Meta>,
     envelope: Envelope,
+    pitch_envelope: Envelope,
     gyro_seq: u32,
     seq_offset: u32,
     /// When the last gyro packet went out.
     last_sent_us: Option<u64>,
     samples: VecDeque<GyroSample>,
     bias: [GyroBias; 2],
+    roll_bias: [GyroBias; 2],
 }
 
 /// `a` comes after `b` in wrapping order.
@@ -226,11 +232,13 @@ impl V2 {
             metas: [None; META_SLOTS],
             newest: None,
             envelope: Envelope::default(),
+            pitch_envelope: Envelope::default(),
             gyro_seq: 0,
             seq_offset: 0,
             last_sent_us: None,
             samples: VecDeque::new(),
             bias: [GyroBias::default(); 2],
+            roll_bias: [GyroBias::default(); 2],
         }
     }
 
@@ -252,6 +260,10 @@ impl V2 {
             self.bias[0].observe(gyro_rate(xyz, axes(YawSource::Y), false)),
             self.bias[1].observe(gyro_rate(xyz, axes(YawSource::Z), true)),
         ];
+        let roll = [
+            self.roll_bias[0].observe([gyro_roll_rate(xyz, axes(YawSource::Y), false), 0.0])[0],
+            self.roll_bias[1].observe([gyro_roll_rate(xyz, axes(YawSource::Z), true), 0.0])[0],
+        ];
         self.last_sent_us = Some(now_us);
         self.gyro_seq = self.gyro_seq.wrapping_add(1);
         let at_us = self
@@ -262,6 +274,7 @@ impl V2 {
             at_us,
             seq: self.gyro_seq,
             rate,
+            roll,
             tag: reading_tag(xyz),
         });
         while self.samples.len() > GYRO_SAMPLES
@@ -391,24 +404,128 @@ impl V2 {
         [meta.gyro_gain[0] * angle[0], meta.gyro_gain[1] * angle[1]]
     }
 
+    /// Integrated in-plane gyro roll angle (radians) over the unreflected window for `frame`,
+    /// clamped to `[-MAX_GYRO_ROLL_RAD, MAX_GYRO_ROLL_RAD]`, or 0 when gyro is not locked.
+    pub fn gyro_roll(&self, frame: u32, now_us: u64) -> f32 {
+        if !self.gyro_locked() {
+            return 0.0;
+        }
+        let Some(meta) = self.meta(frame).or(self.newest) else {
+            return 0.0;
+        };
+        let Some(newest) = self.samples.back() else {
+            return 0.0;
+        };
+        let host_seq = meta.gyro_seq.wrapping_add(self.seq_offset);
+        if host_seq != newest.seq && after(host_seq, newest.seq) {
+            return 0.0;
+        }
+        let earliest = now_us.saturating_sub(MAX_GYRO_WINDOW_US);
+        let start = if meta.gyro_held_us == HELD_NONE || meta.gyro_seq == 0 {
+            earliest
+        } else {
+            let back = newest.seq.wrapping_sub(host_seq) as usize;
+            match self
+                .samples
+                .len()
+                .checked_sub(back + 1)
+                .and_then(|i| self.samples.get(i))
+            {
+                Some(sample) if sample.seq == host_seq => {
+                    sample.at_us + u64::from(meta.gyro_held_us)
+                }
+                _ => earliest,
+            }
+        }
+        .clamp(earliest, now_us);
+        let axis = usize::from(meta.has(meta_flags::GYRO_YAW_Z));
+        let first = self
+            .samples
+            .iter()
+            .rposition(|s| s.at_us <= start)
+            .unwrap_or(0);
+        let mut roll = 0.0f32;
+        for (i, sample) in self.samples.iter().enumerate().skip(first) {
+            let end = self
+                .samples
+                .get(i + 1)
+                .map_or(now_us, |next| next.at_us)
+                .min(now_us);
+            let from = sample.at_us.max(start);
+            if end > from {
+                let held = (end - from) as f32 / 1_000_000.0;
+                roll += sample.roll[axis] * held;
+            }
+        }
+        // Only apply roll when both axes carry real sensitivity (avoid spinning a 1-axis game).
+        let roll_scale = if meta.gyro_gain[0].abs() > 1.0 && meta.gyro_gain[1].abs() > 1.0 {
+            meta.gyro_gain[0].signum()
+        } else {
+            0.0
+        };
+        (roll * roll_scale).clamp(-MAX_GYRO_ROLL_RAD, MAX_GYRO_ROLL_RAD)
+    }
+
+    /// Host-measured camera angular velocity in picture pixels per second for `frame`
+    /// (`omega_mrad_s` from `0x5549`), for extrapolating a single prior tag cleanly.
+    pub fn omega_px_per_sec(&self, frame: u32, focal: f32) -> Option<[f32; 2]> {
+        if !(focal.is_finite() && focal > 0.0) {
+            return None;
+        }
+        let meta = self.meta(frame).or(self.newest)?;
+        if meta.omega_mrad_s == [0, 0] {
+            return None;
+        }
+        // Content moves opposite to camera omega.
+        Some([
+            -(meta.omega_mrad_s[0] as f32) * 0.001 * focal,
+            -(meta.omega_mrad_s[1] as f32) * 0.001 * focal,
+        ])
+    }
+
     /// The envelope at `now_us`, toward the newest meta's confidence (1 before any).
     pub fn confidence(&mut self, now_us: u64) -> f32 {
         let target = self.newest.map_or(1.0, |meta| meta.confidence());
         self.envelope.update(target, now_us)
     }
 
-    /// The shader row for picture `frame`: the edge fill's strength (0 to 1, 0 holds the edge's
-    /// pixels), the HUD probe's reach in mask cells (0 probes nothing), the envelope and the
-    /// meta's flags; [`DEFAULT_ROW`]'s fill and probe before the host's first meta.
+    /// Vertical pitch envelope at `now_us`: decays to 0 when the host sets
+    /// [`meta_flags::PITCH_CLAMPED`] (e.g. camera at +/-89 deg stop) while leaving horizontal yaw
+    /// unaffected.
+    pub fn pitch_confidence(&mut self, now_us: u64) -> f32 {
+        let target = self.newest.map_or(1.0, |meta| {
+            if meta.has(meta_flags::PITCH_CLAMPED) {
+                0.0
+            } else {
+                1.0
+            }
+        });
+        self.pitch_envelope.update(target, now_us)
+    }
+
+    /// The shader row for picture `frame` with zero off-diagonal homography cross terms.
     pub fn row(&self, frame: u32) -> [f32; 4] {
+        self.row_with_cross(frame, [0.0; 2])
+    }
+
+    /// The shader row for picture `frame`:
+    /// - `x`: edge fill strength (0 to 1)
+    /// - `y`: HUD probe reach in mask cells (automatically bumped by +1 while `HUD_SOFT_EDGE` is
+    ///   reported and `hud_guard > 0`)
+    /// - `z`, `w`: off-diagonal 3x3 rotational homography terms `[h01, h10]`
+    pub fn row_with_cross(&self, frame: u32, cross: [f32; 2]) -> [f32; 4] {
         let Some(meta) = self.meta(frame).or(self.newest) else {
-            return [DEFAULT_ROW[0], DEFAULT_ROW[1], self.envelope.value(), DEFAULT_ROW[3]];
+            return [DEFAULT_ROW[0], DEFAULT_ROW[1], cross[0], cross[1]];
         };
+        let mut guard = meta.hud_guard.min(MAX_HUD_GUARD);
+        if guard > 0 && meta.has(meta_flags::HUD_SOFT_EDGE) {
+            guard = guard.saturating_add(1).min(MAX_HUD_GUARD);
+        }
         [
             f32::from(meta.edge_fade_strength) / 255.0,
-            f32::from(meta.hud_guard.min(MAX_HUD_GUARD)),
-            self.envelope.value(),
-            f32::from(meta.flags),
+            f32::from(guard),
+            cross[0],
+            cross[1],
         ]
     }
 

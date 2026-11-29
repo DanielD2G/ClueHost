@@ -215,6 +215,15 @@ pub fn start(bridge: Arc<Bridge>, params: StartParams) -> i32 {
     *lock(&ENGINE.clipboard) = None;
     // Before the session starts: the renderers ask for it as the video starts.
     crate::frame_warp::begin(params.config.frame_warp.clone());
+    let rate_x100 = params.config.stream.client_refresh_rate_x100;
+    let lead_us = if rate_x100 > 0 {
+        (50_000_000u64 / rate_x100 as u64).min(8_000)
+    } else if params.config.stream.fps > 0 {
+        (500_000u64 / params.config.stream.fps as u64).min(8_000)
+    } else {
+        0
+    };
+    crate::frame_warp::set_scanout_lead_us(lead_us);
 
     let microphone_requested = params.config.stream.microphone;
     let controller_identity = params.controller_identity;

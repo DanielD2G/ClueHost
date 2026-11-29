@@ -53,18 +53,21 @@ bool frameWarpProbe(vec2 p, out vec2 at, out float fade) {
 void main() {
     vec2 at = uv;
     float fade = 1.0;
+    vec2 borderTangent = vec2(0.0);
     // The shift is the same for every pixel, so this branch is too: without one, no mask is read
-    if (warp.x != 0.0 || warp.y != 0.0) {
+    if (warp.x != 0.0 || warp.y != 0.0 || uWarpV2.z != 0.0 || uWarpV2.w != 0.0) {
         vec2 picture = vec2(uv.x, 1.0 - uv.y);
         bool hud = false;
         if (warp.z > 0.5) {
             hud = texture(hudMask, picture).r > 0.5;
         }
         if (!hud) {
-            // From the picture's centre, turned through the lens terms (nightjar_core's
-            // frame_warp::source): picture - warp.xy for a flat picture
+            // From the picture's centre, turned in 3D via exact rotational homography
+            // (nightjar_core's frame_warp::source_homography): picture - warp.xy for a flat picture
             vec2 q = picture - 0.5;
-            vec2 p = 0.5 + (q * lens.zw - warp.xy) / max(1.0 + dot(q, lens.xy), 0.25);
+            vec2 num = vec2(q.x * lens.z + q.y * uWarpV2.z,
+                            q.x * uWarpV2.w + q.y * lens.w) - warp.xy;
+            vec2 p = 0.5 + num / max(1.0 + dot(q, lens.xy), 0.25);
             float edgeFade;
             vec2 shifted = frameWarpEdgeV2(p, uWarpV2.x, edgeFade);
             // Where the shifted position lands on the HUD, the scene behind it is not in the
@@ -76,9 +79,21 @@ void main() {
             }
             if (found) {
                 fade = edgeFade;
+                vec2 outDist = max(-p, p - 1.0);
+                if (max(outDist.x, outDist.y) > 0.0) {
+                    borderTangent = outDist.x >= outDist.y ? vec2(0.0, 0.0025) : vec2(0.0025, 0.0);
+                }
                 at = vec2(shifted.x, 1.0 - shifted.y);
             }
         }
     }
-    color = vec4(texture(source, (textureTransform * vec4(at, 0.0, 1.0)).xy).rgb * fade, 1.0);
+    vec3 rgb = texture(source, (textureTransform * vec4(at, 0.0, 1.0)).xy).rgb;
+    if (borderTangent.x != 0.0 || borderTangent.y != 0.0) {
+        vec2 a0 = clamp(at - borderTangent, 0.0, 1.0);
+        vec2 a1 = clamp(at + borderTangent, 0.0, 1.0);
+        vec3 s0 = texture(source, (textureTransform * vec4(a0, 0.0, 1.0)).xy).rgb;
+        vec3 s1 = texture(source, (textureTransform * vec4(a1, 0.0, 1.0)).xy).rgb;
+        rgb = rgb * 0.5 + (s0 + s1) * 0.25;
+    }
+    color = vec4(rgb * fade, 1.0);
 }

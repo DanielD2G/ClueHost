@@ -547,10 +547,12 @@ impl Streaming {
         let window = unsafe { SDL_GetRenderWindow(renderer) };
         if held_before_draw { self.hold_for_turn_lending(renderer, window); }
         let draw_begin_us = session::now_us();
-        // Frame Warp's shift for the picture, as late before its draw as it can be.
+        // Frame Warp's shift for the picture, predicted forward to mid-scanout (half a refresh,
+        // capped at 8 ms) so right-stick and gyro turns align with photons on screen.
         if let Some(warp) = self.frame_warp.as_mut() {
             if let Some(p) = &picture { warp.picture(p.decoded.number, p.decoded.race_seq, p.decoded.ready_us); }
-            self.texture.warp = warp.draw(None);
+            let lead_us = (pump::refresh_period_us(self.plan.display.refresh_hz) / 2).min(8_000);
+            self.texture.warp = warp.draw_with_lead(None, std::time::Duration::from_micros(lead_us));
         }
         let had_redraw = std::mem::replace(&mut self.needs_redraw, false);
         let (flipped, by_kms) = match self.kms_flip(window, &mut draw_overlay, has_picture) {

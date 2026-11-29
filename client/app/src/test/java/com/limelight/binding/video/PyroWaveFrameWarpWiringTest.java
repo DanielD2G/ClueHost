@@ -85,13 +85,13 @@ public class PyroWaveFrameWarpWiringTest {
     @Test
     public void bothPassesShiftFillAndProbeAlike() throws Exception {
         String warp = read("src/main/jni/pyrowave-renderer/shaders/frame_warp.glsl");
-        int zero = warp.indexOf("if (frameWarp.shift.x == 0.0 && frameWarp.shift.y == 0.0) return uv;");
+        int zero = warp.indexOf("if (frameWarp.shift.x == 0.0 && frameWarp.shift.y == 0.0\n"
+                + "        && frameWarp.v2.z == 0.0 && frameWarp.v2.w == 0.0) return uv;");
         int masked = warp.indexOf("if (frameWarp.shift.z > 0.5) {\n        if (texture(u_hud, uv).r > 0.5) return uv;");
         assertTrue(zero > 0 && masked > zero);
-        // From the picture's centre through the lens terms, which is uv less the shift for a flat picture
+        // From the picture's centre through the exact 3x3 rotational homography
         int centred = warp.indexOf("vec2 q = uv - 0.5;");
-        int turned = warp.indexOf("vec2 p = 0.5 + (q * frameWarp.lens.zw - frameWarp.shift.xy) / "
-                + "max(1.0 + dot(q, frameWarp.lens.xy), 0.25);");
+        int turned = warp.indexOf("vec2 p = 0.5 + num / max(1.0 + dot(q, frameWarp.lens.xy), 0.25);");
         assertTrue(centred > masked && turned > centred);
         assertFalse(warp.contains("uv - frameWarp.shift.xy;"));
         int filled = warp.indexOf("vec2 source = frameWarpEdgeV2(p, frameWarp.v2.x, edgeFade);");
@@ -177,7 +177,7 @@ public class PyroWaveFrameWarpWiringTest {
         String core = read("../protocol/client/src/frame_warp.rs");
         assertTrue(core.contains("pub const FLAT: [f32; 4] = [0.0, 0.0, 1.0, 1.0];"));
         assertTrue(core.contains("pub const MIN_DEPTH: f32 = 0.25;"));
-        assertTrue(core.contains("pub fn source(p: [f32; 2], shift: [f32; 2], lens: [f32; 4]) -> [f32; 2] {"));
+        assertTrue(core.contains("pub fn source_homography(p: [f32; 2], shift: [f32; 2], lens: [f32; 4], cross: [f32; 2]) -> [f32; 2] {"));
         String[][] shaders = {
                 {"src/main/jni/vulkan/shaders/video_warp.frag", "picture", "pc.warpLens", "pc.warp", "pc.warpV2"},
                 {"src/main/assets/shaders/warp.frag", "picture", "lens", "warp", "uWarpV2"},
@@ -188,16 +188,17 @@ public class PyroWaveFrameWarpWiringTest {
             // Indentation aside
             String text = read(shader[0]).replaceAll("(?m)^ +", "");
             String mapping = "vec2 q = " + shader[1] + " - 0.5;\n"
-                    + "vec2 p = 0.5 + (q * " + shader[2] + ".zw - " + shader[3] + ".xy) / max(1.0 + dot(q, "
-                    + shader[2] + ".xy), 0.25);\n"
+                    + "vec2 num = vec2(q.x * " + shader[2] + ".z + q.y * " + shader[4] + ".z,\n"
+                    + "q.x * " + shader[4] + ".w + q.y * " + shader[2] + ".w) - " + shader[3] + ".xy;\n"
+                    + "vec2 p = 0.5 + num / max(1.0 + dot(q, " + shader[2] + ".xy), 0.25);\n"
                     // The edge fill follows, from the turned position, as strong as the row says
                     + "float edgeFade;\n";
             assertTrue(shader[0], text.contains(mapping));
             assertTrue(shader[0], text.indexOf(" = frameWarpEdgeV2(p, " + shader[4] + ".x, edgeFade);")
                     > text.indexOf(mapping));
-            // With no shift nothing is turned: the picture is drawn as it is
+            // With no shift or cross coupling nothing is turned: the picture is drawn as it is
             assertTrue(shader[0], text.contains(shader[3] + ".x != 0.0 || " + shader[3] + ".y != 0.0")
-                    || text.contains(shader[3] + ".x == 0.0 && " + shader[3] + ".y == 0.0) return uv;"));
+                    || text.contains(shader[3] + ".x == 0.0 && " + shader[3] + ".y == 0.0"));
         }
     }
 

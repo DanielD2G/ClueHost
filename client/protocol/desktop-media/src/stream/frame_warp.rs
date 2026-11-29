@@ -406,6 +406,12 @@ impl Presenter {
         self.draw_at(slice, Instant::now())
     }
 
+    /// As [`Self::draw`], predicting forward by `lead` (clamped to `MAX_SCANOUT_LEAD`) toward
+    /// the target display scanout instant so stick/gyro turns reflect scanout time.
+    pub fn draw_with_lead(&mut self, slice: Option<u64>, lead: std::time::Duration) -> WarpDraw {
+        self.draw_at(slice, Instant::now() + lead.min(nightjar_core::frame_warp::MAX_SCANOUT_LEAD))
+    }
+
     pub fn draw_at(&mut self, slice: Option<u64>, now: Instant) -> WarpDraw {
         self.poll_mask();
         let shift = match slice {

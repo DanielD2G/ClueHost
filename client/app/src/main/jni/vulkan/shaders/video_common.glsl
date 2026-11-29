@@ -6,11 +6,11 @@ layout(push_constant) uniform PushConstants {
     vec4 uvRect;
     vec4 uvClamp;
     vec4 params;   // x = dither amplitude, y = frame counter, z = output mode, w = content peak nits
-    vec4 params2;  // x = SDR reference white nits, y = quarter turns clockwise to pre-rotate by
+    vec4 params2;  // x = SDR reference white nits, y = quarter turns clockwise to pre-rotate by, z = HDR passthrough transfer (0=SDR, 1=PQ, 2=HLG)
     vec4 warp;     // Frame Warp (video_warp.frag): xy = shift of the picture's centre as fractions of the picture, z = 1 to keep the HUD mask in place
     vec4 warpRect; // Frame Warp: xy = UV of the picture's top-left corner, zw = its UV size (the crop less any padding)
-    vec4 warpLens; // Frame Warp: the lens terms the rest of the picture is turned through, xy = k, zw = n (0, 0, 1, 1 for a flat picture)
-    vec4 warpV2;   // Frame Warp's row (frame_warp_v2_pc.h): x = edge fill strength, y = HUD probe reach in mask cells, zw informational
+    vec4 warpLens; // Frame Warp: the lens terms the rest of the picture is turned through, xy = k, zw = h00, h11 (0, 0, 1, 1 for a flat picture)
+    vec4 warpV2;   // Frame Warp's row (frame_warp_v2_pc.h): x = edge fill strength, y = HUD probe reach in mask cells, zw = off-diagonal homography [h01, h10]
 } pc;
 
 const float OUTPUT_PASSTHROUGH = 0.0;
@@ -34,6 +34,17 @@ vec3 pqToLinear(vec3 e) {
     const float c3 = 18.6875;
     vec3 ep = pow(max(e, 0.0), vec3(1.0 / m2));
     return pow(max(ep - c1, 0.0) / (c2 - c3 * ep), vec3(1.0 / m1));
+}
+
+// SMPTE ST 2084 inverse EOTF (OETF), mapping linear light (1.0 = 10000 nits) to PQ signal
+vec3 linearToPq(vec3 y) {
+    const float m1 = 0.1593017578125;
+    const float m2 = 78.84375;
+    const float c1 = 0.8359375;
+    const float c2 = 18.8515625;
+    const float c3 = 18.6875;
+    vec3 ym = pow(clamp(y, 0.0, 1.0), vec3(m1));
+    return pow((c1 + c2 * ym) / (1.0 + c3 * ym), vec3(m2));
 }
 
 // HLG signal to display light in nits on the BT.2100 reference display: the inverse OETF, then

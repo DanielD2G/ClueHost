@@ -60,14 +60,17 @@ vec2 frameWarpUv(vec2 uv, out float fade) {
     fade = 1.0;
     // The shift is the same for every pixel, so these branches are too: no shift reads no mask, and
     // the mask is read only when it applies
-    if (frameWarp.shift.x == 0.0 && frameWarp.shift.y == 0.0) return uv;
+    if (frameWarp.shift.x == 0.0 && frameWarp.shift.y == 0.0
+        && frameWarp.v2.z == 0.0 && frameWarp.v2.w == 0.0) return uv;
     if (frameWarp.shift.z > 0.5) {
         if (texture(u_hud, uv).r > 0.5) return uv;
     }
-    // From the picture's centre, turned through the lens terms (nightjar_core's
-    // frame_warp::source): uv - frameWarp.shift.xy for a flat picture
+    // From the picture's centre, turned in 3D via exact rotational homography
+    // (nightjar_core's frame_warp::source_homography): uv - frameWarp.shift.xy for a flat picture
     vec2 q = uv - 0.5;
-    vec2 p = 0.5 + (q * frameWarp.lens.zw - frameWarp.shift.xy) / max(1.0 + dot(q, frameWarp.lens.xy), 0.25);
+    vec2 num = vec2(q.x * frameWarp.lens.z + q.y * frameWarp.v2.z,
+                    q.x * frameWarp.v2.w + q.y * frameWarp.lens.w) - frameWarp.shift.xy;
+    vec2 p = 0.5 + num / max(1.0 + dot(q, frameWarp.lens.xy), 0.25);
     float edgeFade;
     vec2 source = frameWarpEdgeV2(p, frameWarp.v2.x, edgeFade);
     // Where the shifted position lands on the HUD, the scene behind it is not in the picture: the

@@ -60,19 +60,21 @@ float2 frameWarpProbe(float2 unfilled, float2 source, float2 size, float2 shift,
     return source;
 }
 
-// Whether the picture moves alike everywhere: no lens, so a shift only slides it.
+// Whether the picture moves alike everywhere: no lens and no roll/cross coupling, so a shift
+// only slides it.
 bool frameWarpFlat() {
-    return all(warpLens == float4(0, 0, 1, 1));
+    return all(warpLens == float4(0, 0, 1, 1)) && all(warpV2.zw == 0);
 }
 
 // Where the output point `q` samples the picture, before the edge fill, when its centre is
-// shifted by `shift` (the same unit) (nightjar_core::frame_warp::source): `q` less the shift for
-// a flat picture, to the bit; through a lens, turned as a camera turning shows it, the edges
-// farther than the centre.
+// shifted by `shift` (the same unit) (nightjar_core::frame_warp::source_homography): `q` less the
+// shift for a flat picture, to the bit; through a lens, turned in 3D via exact rotational
+// homography (`warpLens` = `[kx, ky, h00, h11]`, `warpV2.zw` = `[h01, h10]`).
 float2 frameWarpSource(float2 q, float2 size, float2 shift) {
     if (frameWarpFlat()) return q - shift;
     float2 c = q / size - 0.5;
-    return (0.5 + (c * warpLens.zw - shift / size) / max(1 + dot(c, warpLens.xy), 0.25)) * size;
+    float2 num = float2(c.x * warpLens.z + c.y * warpV2.z, c.x * warpV2.w + c.y * warpLens.w) - shift / size;
+    return (0.5 + num / max(1 + dot(c, warpLens.xy), 0.25)) * size;
 }
 
 // Where the output point `q` samples the picture under a shift of `shift` at its centre (the

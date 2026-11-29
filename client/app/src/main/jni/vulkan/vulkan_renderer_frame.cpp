@@ -190,6 +190,7 @@ bool VulkanRenderer::renderFrame(const FramePtr& frame, uint64_t presentId, int6
     pc.params[3] = hlg ? kHlgNominalPeakNits : contentPeakNits;
     pc.params2[0] = kSdrWhiteNits;
     pc.params2[1] = static_cast<float>(std::max(quarterTurns(preTransform_), 0));
+    pc.params2[2] = (hdrActive_ && outputHdr_) ? (hlg ? 2.0f : 1.0f) : 0.0f;
 
     // Frame Warp: the picture's shift as of now, as fractions of the picture, and the lens terms
     // the rest of it is turned through. The input count is read first, so input sent while the

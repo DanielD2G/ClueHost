@@ -51,8 +51,9 @@ bool frameWarpProbe(vec2 p, out vec2 at, out float fade) {
 void main() {
     vec2 uv = vUv;
     float fade = 1.0;
+    vec2 borderTangent = vec2(0.0);
     // The shift is the same for every pixel, so this branch is too: without one, no mask is read
-    if (pc.warp.x != 0.0 || pc.warp.y != 0.0) {
+    if (pc.warp.x != 0.0 || pc.warp.y != 0.0 || pc.warpV2.z != 0.0 || pc.warpV2.w != 0.0) {
         // 0 to 1 over the picture, which a decoder's padding can leave narrower than the crop drawn
         vec2 picture = (vUv - pc.warpRect.xy) / pc.warpRect.zw;
         // The mask's cell is the one this pixel is in, unshifted
@@ -61,10 +62,12 @@ void main() {
             hud = texture(uHud, picture).r > 0.5;
         }
         if (!hud) {
-            // From the picture's centre, turned through the lens terms (nightjar_core's
-            // frame_warp::source): picture - pc.warp.xy for a flat picture
+            // From the picture's centre, turned in 3D via exact rotational homography
+            // (nightjar_core's frame_warp::source_homography): picture - pc.warp.xy for a flat picture
             vec2 q = picture - 0.5;
-            vec2 p = 0.5 + (q * pc.warpLens.zw - pc.warp.xy) / max(1.0 + dot(q, pc.warpLens.xy), 0.25);
+            vec2 num = vec2(q.x * pc.warpLens.z + q.y * pc.warpV2.z,
+                            q.x * pc.warpV2.w + q.y * pc.warpLens.w) - pc.warp.xy;
+            vec2 p = 0.5 + num / max(1.0 + dot(q, pc.warpLens.xy), 0.25);
             float edgeFade;
             vec2 shifted = frameWarpEdgeV2(p, pc.warpV2.x, edgeFade);
             // Where the shifted position lands on the HUD, the scene behind it is not in the
@@ -76,10 +79,30 @@ void main() {
             }
             if (found) {
                 fade = edgeFade;
+                vec2 outDist = max(-p, p - 1.0);
+                if (max(outDist.x, outDist.y) > 0.0) {
+                    // Tangential blur axis along the uncovered border (zero cost on interior pixels)
+                    borderTangent = outDist.x >= outDist.y ? vec2(0.0, 0.0025) : vec2(0.0025, 0.0);
+                }
                 uv = pc.warpRect.xy + shifted * pc.warpRect.zw;
             }
         }
     }
-    outColor = outputColor(texture(uVideo, clamp(uv, pc.uvClamp.xy, pc.uvClamp.zw)).rgb);
-    outColor.rgb *= fade;
+    vec2 clampedUv = clamp(uv, pc.uvClamp.xy, pc.uvClamp.zw);
+    vec3 sampled = texture(uVideo, clampedUv).rgb;
+    if (borderTangent.x != 0.0 || borderTangent.y != 0.0) {
+        vec2 stepUv = borderTangent * pc.warpRect.zw;
+        vec3 s0 = texture(uVideo, clamp(clampedUv - stepUv, pc.uvClamp.xy, pc.uvClamp.zw)).rgb;
+        vec3 s1 = texture(uVideo, clamp(clampedUv + stepUv, pc.uvClamp.xy, pc.uvClamp.zw)).rgb;
+        sampled = sampled * 0.5 + (s0 + s1) * 0.25;
+    }
+    outColor = outputColor(sampled);
+    if (fade < 1.0) {
+        if (pc.params.z == OUTPUT_PASSTHROUGH && pc.params2.z > 0.5 && pc.params2.z < 1.5) {
+            // PQ HDR passthrough: attenuate in linear light so border vignette never shifts hue
+            outColor.rgb = linearToPq(pqToLinear(outColor.rgb) * fade);
+        } else {
+            outColor.rgb *= fade;
+        }
+    }
 }
