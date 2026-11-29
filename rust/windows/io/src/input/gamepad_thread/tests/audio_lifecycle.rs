@@ -371,7 +371,12 @@ fn an_unmapped_back_grip_press_shows_a_hint_and_still_reaches_the_pads() {
     let entries = warnings.snapshot();
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].code, "input_back_grips");
-    gate.wait_until(|| log.lock().unwrap().len() == 2);
+    let l4 = format!("{:?}", state(0, 1, 0x02_0000, 0));
+    let r4 = format!("{:?}", state(0, 1, 0x01_0000, 0));
+    gate.wait_until(|| log.lock().unwrap().iter().any(|entry| entry == &r4));
+    let reached = log.lock().unwrap().clone();
+    assert!(reached.iter().any(|entry| entry == &l4));
+    assert!(matches!(reached.len(), 2 | 3));
 }
 
 /// A Steam Controller that Automatic chose (on-screen Steam Controller controls while Steam
