@@ -1,27 +1,26 @@
-//! The Control Center: the dock a stream opens over its video in place of the 6.x stream menu
-//! (client/design/README.md, "Control Center"). This file is its frame: where it sits
-//! (`nightjar_policy::control_center::placement`), what it is painted on (`surface`), the rail of
-//! modules, the page and the footer pinned under it, and what it keeps between openings ([`State`]:
-//! the module shown and the focus). `control_center_cards.rs` draws a page's cards, `stream_menu.rs`
-//! fills the pages and the app hosts it.
+//! The Nightjar 7.0 "Obsidian Ruby" Control Center drawer over a live stream.
 //!
-//! Night-locked: every colour is a `SURFACE_CONTROL_CENTER_*` token, the same in the night, day and
-//! OLED themes; high contrast takes solid black and a 2 px rim. Closed it draws nothing: `show` is
-//! only called while the stream's menu is up, and [`video_glass`] says what the presenter may hold.
+//! Replaces the narrow vertical 8-icon rail with a focused **4-pill top tab bar** (`Quick`,
+//! `Picture`, `Audio`, `Controls & PC`) switchable via `LB`/`RB`, `LT`/`RT`, `Ctrl+Tab`, or
+//! pointer/D-pad, paired with a compact live telemetry header (`FPS · ms · codec/HDR`), spacious
+//! 2-column Obsidian Ruby cards, and a pinned footer (`Return to stream` Ruby | smoked obsidian
+//! `Disconnect` | outlined soft-danger `Quit game`).
+//!
+//! Night-locked and **zero stream-time blur**: never installs a blur boundary or samples
+//! `LIVE_BACKDROP`; closed, it costs the stream nothing.
 
-use egui::{pos2, vec2, Align2, Color32, Context, CornerRadius, Id, Key, Modifiers, Order, Rect, Sense, Ui, UiBuilder};
+use egui::{pos2, vec2, Color32, Context, CornerRadius, Id, Key, Modifiers, Order, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder};
 use nightjar_policy::control_center::{self as model, Dock, Module, Placement, Surface};
 use nightjar_policy::ui_feedback_contract::Event;
 use nightjar_policy::viewport_scale::FormFactor;
 
-use super::control_center_cards::{amber, inks, line};
+use super::control_center_cards::{inks, line, ruby_fill};
 use super::design_tokens as tokens;
 use super::{feedback_hook, glass};
-use crate::glyphs::{self, Icon, Piece};
+use crate::glyphs::{self, Piece};
 use crate::input_source::InputSource;
-use crate::live_glass::LIVE_BACKDROP;
 use crate::strings::tr;
-use crate::theme::{regular, semibold, text};
+use crate::theme::{obsidian_ruby as ob, regular, semibold, text};
 
 pub mod video_glass;
 
@@ -29,34 +28,118 @@ pub mod video_glass;
 pub const RADIUS: f32 = 24.0;
 /// Around the page inside the dock.
 pub const MARGIN: f32 = 16.0;
-/// A window narrower than this takes the dock's compact width. The tokens have the two widths,
-/// not where one becomes the other.
+/// A window narrower than this takes the dock's compact width.
 pub const COMPACT_BELOW: f32 = 960.0;
 /// How much of the window the sheet takes, where `placement` gives the sheet.
 const SHEET_PART: f32 = 0.72;
-/// The scrim's share of the blurred video under the dock's fill, so the video is as dim under
-/// the dock as beside it (the blur is taken of the bare frame).
-const BACKDROP_DIM: u8 = 166;
-const RAIL_CELL: f32 = 56.0;
-const RAIL_GAP: f32 = 4.0;
+/// Height of the 4-pill top tab bar.
+pub const TAB_BAR_H: f32 = 38.0;
+const TAB_BAR_PAD: f32 = 3.0;
+const TAB_GAP: f32 = 3.0;
+const TAB_RADIUS: u8 = 10;
+const TAB_BAR_RADIUS: u8 = 12;
+
+/// The four focused tabs of the Obsidian Ruby Control Center drawer, grouping the policy's
+/// modules cleanly inside the Desktop UI layer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum DrawerTab {
+    /// Quick controls, Clips / Instant Replay, and live Bitrate slider.
+    #[default]
+    Quick,
+    /// Picture settings, Bitrate & Rate controls, Stream Doctor, video size, encoder load.
+    Picture,
+    /// Microphone, host audio switches, DualSense USB audio.
+    Audio,
+    /// Controller, PC commands & clipboard, USB devices, Guests, and Power / Reconnect.
+    ControlsPc,
+}
+
+impl DrawerTab {
+    pub const ALL: [DrawerTab; 4] = [
+        DrawerTab::Quick,
+        DrawerTab::Picture,
+        DrawerTab::Audio,
+        DrawerTab::ControlsPc,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            DrawerTab::Quick => "quick",
+            DrawerTab::Picture => "picture",
+            DrawerTab::Audio => "audio",
+            DrawerTab::ControlsPc => "controls_pc",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            DrawerTab::Quick => tr("Quick"),
+            DrawerTab::Picture => tr("Picture"),
+            DrawerTab::Audio => tr("Audio"),
+            DrawerTab::ControlsPc => tr("Controls & PC"),
+        }
+    }
+
+    /// The policy modules grouped into this drawer tab, in presentation order.
+    pub fn modules(self) -> &'static [Module] {
+        match self {
+            DrawerTab::Quick => &[Module::Quick, Module::Clips],
+            DrawerTab::Picture => &[Module::Picture],
+            DrawerTab::Audio => &[Module::Audio],
+            DrawerTab::ControlsPc => &[Module::Controller, Module::Pc, Module::Guests, Module::Power],
+        }
+    }
+
+    /// Which drawer tab owns `module`.
+    pub fn of(module: Module) -> Self {
+        match module {
+            Module::Quick | Module::Clips => DrawerTab::Quick,
+            Module::Picture => DrawerTab::Picture,
+            Module::Audio => DrawerTab::Audio,
+            Module::Controller | Module::Pc | Module::Guests | Module::Power => DrawerTab::ControlsPc,
+        }
+    }
+
+    /// Tabs that have at least one non-empty module in `dock`.
+    pub fn available(dock: &Dock) -> Vec<DrawerTab> {
+        Self::ALL
+            .into_iter()
+            .filter(|tab| tab.modules().iter().any(|m| dock.page(*m).is_some()))
+            .collect()
+    }
+
+    /// Steps to the next (`forward`) or previous available tab, stopping at the ends.
+    pub fn step(self, dock: &Dock, forward: bool) -> DrawerTab {
+        let tabs = Self::available(dock);
+        let Some(pos) = tabs.iter().position(|t| *t == self) else {
+            return tabs.first().copied().unwrap_or(DrawerTab::Quick);
+        };
+        let next = if forward {
+            (pos + 1).min(tabs.len().saturating_sub(1))
+        } else {
+            pos.saturating_sub(1)
+        };
+        tabs[next]
+    }
+}
 
 /// What the Control Center keeps while a stream runs, so opening it again lands where it was left.
 #[derive(Clone, Debug)]
 pub struct State {
-    /// The module whose page shows.
-    pub module: Module,
-    /// The control that had the focus, on a module's page.
+    /// The active tab in the 4-pill top bar.
+    pub tab: DrawerTab,
+    /// The control that had the focus on a tab's page.
     focus: Option<Id>,
     open: bool,
-    /// The focus was on the rail last frame: moving along it there turns the pages.
-    on_rail: bool,
-    /// A trigger asked for the next (true) or previous module since the last frame.
+    /// Focus was on the tab bar last frame: moving Left/Right along it switches tabs immediately.
+    on_tabs: bool,
+    /// A bumper (`LB`/`RB`) or trigger (`LT`/`RT`) requested stepping forward (`true`) or back.
     step: Option<bool>,
 }
 
 impl Default for State {
     fn default() -> Self {
-        Self { module: Module::Quick, focus: None, open: false, on_rail: false, step: None }
+        Self { tab: DrawerTab::Quick, focus: None, open: false, on_tabs: false, step: None }
     }
 }
 
@@ -64,7 +147,7 @@ impl State {
     /// The Control Center closed: the next frame it draws is an opening.
     pub fn closed(&mut self) {
         self.open = false;
-        self.on_rail = false;
+        self.on_tabs = false;
         self.step = None;
     }
 
@@ -72,24 +155,26 @@ impl State {
         self.open
     }
 
-    /// A trigger steps to the next (`forward`) or previous module; the next frame turns the page.
+    /// A bumper (`LB`/`RB`) or trigger (`LT`/`RT`) steps to the next (`forward`) or previous tab.
     pub fn request_step(&mut self, forward: bool) {
         self.step = Some(forward);
     }
 
-    /// Shows `module`: a button ran a card of another module, or a guest asked to join. The page's
-    /// first control takes the focus.
+    /// Shows the drawer tab that owns `module` (used by hotkeys and guest join notifications).
     pub fn select(&mut self, ctx: &Context, module: Module) {
-        if self.module != module {
-            self.module = module;
-            // What had the focus is on the page left.
+        self.select_tab(ctx, DrawerTab::of(module));
+    }
+
+    /// Shows `tab` and clears stale focus from the tab left behind.
+    pub fn select_tab(&mut self, ctx: &Context, tab: DrawerTab) {
+        if self.tab != tab {
+            self.tab = tab;
             self.focus = None;
             surrender(ctx);
         }
     }
 
-    /// A page a card opened was left: the focus goes back to that card. Gone with its card, the
-    /// page's first control takes it.
+    /// A sub-page opened by a card was left: restore focus to that card.
     pub fn restore_focus(&self, ctx: &Context) {
         surrender(ctx);
         if let Some(id) = self.focus {
@@ -106,9 +191,9 @@ fn surrender(ctx: &Context) {
     });
 }
 
-/// A module's button on the rail.
-pub fn rail_id(module: Module) -> Id {
-    Id::unique(("control-center-rail", module.key()))
+/// A tab pill's own focus/interaction id in the 4-pill top tab bar.
+pub fn tab_id(tab: DrawerTab) -> Id {
+    Id::unique(("control-center-tab", tab.key()))
 }
 
 /// Where the Control Center's parts are in a window.
@@ -117,29 +202,29 @@ pub struct Geometry {
     pub placement: Placement,
     /// The whole dock (or sheet).
     pub panel: Rect,
-    pub rail: Rect,
-    /// Header, page and footer, inside the margin.
+    /// Header, 4-pill tab bar, scrolling page and pinned footer, inside the panel margin.
     pub content: Rect,
 }
 
-/// The dock at the right edge over the window's whole height, compact in a narrow window; the
-/// sheet over the lower part only where the policy's `placement` says so.
+/// The dock at the right edge over the window's whole height (full width for content — no narrow
+/// vertical left rail), compact in a narrow window; bottom sheet only on tall narrow portrait.
 pub fn geometry(screen: Rect) -> Geometry {
     let placement = model::placement(FormFactor::Desktop, screen.width(), screen.height());
-    let rail_size = tokens::SIZE_CONTROL_CENTER_RAIL;
     match placement {
         Placement::Dock => {
-            let width = if screen.width() < COMPACT_BELOW { tokens::SIZE_CONTROL_CENTER_WIDTH_COMPACT } else { tokens::SIZE_CONTROL_CENTER_WIDTH };
+            let width = if screen.width() < COMPACT_BELOW {
+                tokens::SIZE_CONTROL_CENTER_WIDTH_COMPACT
+            } else {
+                tokens::SIZE_CONTROL_CENTER_WIDTH
+            };
             let panel = Rect::from_min_max(pos2(screen.right() - width.min(screen.width()), screen.top()), screen.max);
-            let rail = Rect::from_min_max(panel.min, pos2(panel.left() + rail_size, panel.bottom()));
-            let content = Rect::from_min_max(pos2(rail.right(), panel.top()), panel.max).shrink(MARGIN);
-            Geometry { placement, panel, rail, content }
+            let content = panel.shrink(MARGIN);
+            Geometry { placement, panel, content }
         }
         Placement::Sheet => {
             let panel = Rect::from_min_max(pos2(screen.left(), screen.bottom() - (screen.height() * SHEET_PART).round()), screen.max);
-            let rail = Rect::from_min_max(panel.min, pos2(panel.right(), panel.top() + rail_size));
-            let content = Rect::from_min_max(pos2(panel.left(), rail.bottom()), panel.max).shrink(MARGIN);
-            Geometry { placement, panel, rail, content }
+            let content = panel.shrink(MARGIN);
+            Geometry { placement, panel, content }
         }
     }
 }
@@ -147,15 +232,17 @@ pub fn geometry(screen: Rect) -> Geometry {
 /// What one frame of the Control Center shows around its page.
 #[derive(Clone, Copy, Debug)]
 pub struct Frame<'a> {
-    /// The game, or the page a card opened.
+    /// The game, or the sub-page a card opened.
     pub title: &'a str,
-    /// The stream's mode, or where the page belongs.
+    /// Live compact telemetry (`FPS · ms · codec/HDR`), or where the sub-page belongs.
     pub line: &'a str,
-    /// What `nightjar_policy::control_center::surface` gave for the open dock.
+    /// Optional live health indicator dot color (`[r, g, b]`) beside the telemetry line.
+    pub telemetry_dot: Option<[u8; 3]>,
+    /// What `nightjar_policy::control_center::surface` gave for the open dock (zero blur enforced).
     pub surface: Surface,
-    /// What was used last: the rail hints its triggers or its keys.
+    /// What was used last: hints shoulder bumpers (`LB`/`RB`) or `Ctrl+Tab`.
     pub input: InputSource,
-    /// A page a card opened, or a question, is up: the rail rests until it is left.
+    /// A sub-page or confirmation is up: the 4-pill tab bar rests until it is left.
     pub sub_page: bool,
 }
 
@@ -166,231 +253,216 @@ pub struct Shown {
     pub scrim_clicked: bool,
 }
 
-/// A module's name on the rail, as Android's `control_center_<key>` strings say it.
-pub fn module_label(module: Module) -> &'static str {
-    match module {
-        Module::Quick => tr("Quick"),
-        Module::Picture => tr("Picture"),
-        Module::Audio => tr("Audio"),
-        Module::Clips => tr("Clips"),
-        Module::Pc => tr("PC"),
-        Module::Controller => tr("Controller"),
-        Module::Guests => tr("Guests"),
-        Module::Power => tr("Power"),
-    }
-}
-
-/// The module icons the glyph set has none for, drawn on its 18-point grid in its stroke.
-fn module_icon(painter: &egui::Painter, rect: Rect, module: Module, color: Color32) {
-    let s = rect.width() / 18.0;
-    let at = |x: f32, y: f32| rect.min + vec2(x, y) * s;
-    let stroke = egui::Stroke::new(1.6 * s.max(1.0), color);
-    match module {
-        Module::Picture => glyphs::icon(painter, rect, Icon::Screen, color),
-        Module::Audio => glyphs::icon(painter, rect, Icon::Speaker, color),
-        Module::Pc => glyphs::icon(painter, rect, Icon::Terminal, color),
-        Module::Controller => glyphs::icon(painter, rect, Icon::Controller, color),
-        Module::Power => glyphs::icon(painter, rect, Icon::Power, color),
-        // A bolt.
-        Module::Quick => {
-            let bolt = vec![at(10.5, 1.5), at(4.0, 10.0), at(8.6, 10.0), at(7.5, 16.5), at(14.0, 8.0), at(9.4, 8.0)];
-            painter.add(egui::Shape::closed_line(bolt, stroke));
-        }
-        // A frame with the record dot.
-        Module::Clips => {
-            painter.rect_stroke(Rect::from_min_max(at(2.0, 4.0), at(16.0, 14.0)), 3.0 * s, stroke, egui::StrokeKind::Middle);
-            painter.circle_filled(at(9.0, 9.0), 2.2 * s, color);
-        }
-        // Two players.
-        Module::Guests => {
-            painter.circle_stroke(at(7.0, 6.0), 2.6 * s, stroke);
-            painter.add(egui::Shape::line(vec![at(2.5, 15.5), at(2.5, 14.0), at(4.5, 11.6), at(9.5, 11.6), at(11.5, 14.0), at(11.5, 15.5)], stroke));
-            painter.circle_stroke(at(13.2, 7.2), 2.0 * s, stroke);
-            painter.add(egui::Shape::line(vec![at(13.6, 11.8), at(15.6, 13.6), at(15.6, 15.5)], stroke));
-        }
-    }
-}
-
-/// The triggers that step through the modules, as the controller in hand names them.
-fn triggers(style: glyphs::Style) -> (&'static str, &'static str) {
+/// The shoulder bumpers that switch tabs, as the controller in hand names them.
+fn bumpers(style: glyphs::Style) -> (&'static str, &'static str) {
     if style == glyphs::Style::PlayStation {
-        ("L2", "R2")
+        ("L1", "R1")
     } else if style == glyphs::Style::Nintendo {
-        ("ZL", "ZR")
+        ("L", "R")
     } else {
-        ("LT", "RT")
+        ("LB", "RB")
     }
 }
 
-fn paint_panel(ui: &Ui, g: &Geometry, surface: Surface) {
+/// Paints the restrained Smoked Obsidian drawer panel (zero stream-time blur, zero `LIVE_BACKDROP`).
+fn paint_panel(ui: &Ui, g: &Geometry, _surface: Surface) {
     let ctx = ui.ctx();
     let screen = ctx.content_rect();
-    if surface == Surface::Blurred && !crate::theme::high_contrast() {
-        // The video under the dock, blurred by whoever owns the frame: the stream's presenter (or
-        // the test canvas, which blurs what was drawn before this boundary).
-        glass::boundary(ui.painter(), vec![g.panel]);
-    }
-    ui.painter().rect_filled(screen, 0, tokens::SURFACE_CONTROL_CENTER_SCRIM);
+    ui.painter().rect_filled(screen, 0, ob::DRAWER_SCRIM);
     let high = crate::theme::high_contrast();
     let dock = g.placement == Placement::Dock;
-    // The side at the window's edge is drawn past it, so only the corners facing the video are round.
-    let outer = if dock { g.panel.with_max_x(g.panel.right() + RADIUS) } else { g.panel.with_max_y(g.panel.bottom() + RADIUS) };
+    let outer = if dock {
+        g.panel.with_max_x(g.panel.right() + RADIUS)
+    } else {
+        g.panel.with_max_y(g.panel.bottom() + RADIUS)
+    };
     let r = RADIUS as u8;
-    let corners = if dock { CornerRadius { nw: r, sw: r, ne: 0, se: 0 } } else { CornerRadius { nw: r, ne: r, sw: 0, se: 0 } };
-    let mut shapes = Vec::new();
-    let fill = match if high { Surface::Solid } else { surface } {
-        Surface::Blurred => {
-            let uv = Rect::from_min_max(
-                pos2((outer.left() - screen.left()) / screen.width(), (outer.top() - screen.top()) / screen.height()),
-                pos2((outer.right() - screen.left()) / screen.width(), (outer.bottom() - screen.top()) / screen.height()),
-            );
-            glass::image(&mut shapes, ctx, outer, RADIUS, LIVE_BACKDROP, uv, Color32::from_gray(BACKDROP_DIM));
-            tokens::SURFACE_CONTROL_CENTER_FILL
-        }
-        Surface::Baked => tokens::SURFACE_CONTROL_CENTER_BAKED_FILL,
-        Surface::Solid => tokens::SURFACE_CONTROL_CENTER_SOLID_FILL,
+    let corners = if dock {
+        CornerRadius { nw: r, sw: r, ne: 0, se: 0 }
+    } else {
+        CornerRadius { nw: r, ne: r, sw: 0, se: 0 }
     };
-    ui.painter().extend(std::mem::take(&mut shapes));
+    let fill = if high { ob::GLASS_SOLID_FILL } else { ob::DRAWER_PANEL_FILL };
     ui.painter().rect_filled(g.panel, corners, fill);
-    let (width, top, bottom) = if high {
-        (tokens::GLASS_MENU_SOLID_RIM_WIDTH, tokens::GLASS_MENU_SOLID_RIM_TOP, tokens::GLASS_MENU_SOLID_RIM_BOTTOM)
+    let (width, rim_color) = if high {
+        (2.0, ob::GLASS_SOLID_RIM)
     } else {
-        (1.0, tokens::SURFACE_CONTROL_CENTER_RIM_TOP, tokens::SURFACE_CONTROL_CENTER_RIM_BOTTOM)
+        (1.0, ob::DRAWER_PANEL_RIM)
     };
-    glass::rim(&mut shapes, ctx, outer, RADIUS, width, &glass::gradient(outer, 180.0, &[(0.0, top), (1.0, bottom)]));
+    let mut shapes = Vec::new();
+    glass::rim(&mut shapes, ctx, outer, RADIUS, width, &|_| rim_color);
     ui.painter().extend(shapes);
-    if high {
-        // No tint on black: a line parts the rail from the page.
-        let (from, to) = if dock { (g.rail.right_top(), g.rail.right_bottom()) } else { (g.rail.left_bottom(), g.rail.right_bottom()) };
-        ui.painter().line_segment([from, to], egui::Stroke::new(1.0, tokens::GLASS_MENU_SOLID_RIM_TOP));
-    } else {
-        ui.painter().rect_filled(g.rail, corners, tokens::SURFACE_CONTROL_CENTER_RAIL_FILL);
-    }
 }
 
+/// Compact live telemetry header: title + right-aligned bumper/key hint, live telemetry line below.
 fn header(ui: &mut Ui, rect: Rect, frame: &Frame<'_>) -> f32 {
     let (ink, quiet) = inks();
-    let title = line(ui, frame.title, semibold(text::CARD_TITLE), ink, rect.width());
-    let mode = line(ui, frame.line, regular(text::CAPTION), quiet, rect.width());
-    let top = rect.top() + 2.0;
-    let mode_top = top + title.size().y + 2.0;
-    let bottom = mode_top + mode.size().y;
+    let hint_w = if frame.sub_page {
+        0.0
+    } else {
+        match frame.input {
+            InputSource::Pad(style) => {
+                let (left, right) = bumpers(style);
+                let pieces = [Piece::Pill(left), Piece::Pill(right)];
+                let w = glyphs::width(ui, &pieces);
+                let at = pos2(rect.right() - w, rect.top() + 11.0);
+                glyphs::paint(ui, at, &pieces);
+                w + 10.0
+            }
+            InputSource::Keyboard => {
+                let keys = crate::shortcuts::Chord::ctrl(crate::shortcuts::Key::Tab).text();
+                let g = line(ui, &keys, regular(11.0), quiet, 96.0);
+                let w = g.size().x;
+                ui.painter().galley(pos2(rect.right() - w, rect.top() + 4.0), g, quiet);
+                w + 10.0
+            }
+            InputSource::None => 0.0,
+        }
+    };
+    let title = line(ui, frame.title, semibold(text::CARD_TITLE), ink, (rect.width() - hint_w).max(80.0));
+    let top = rect.top() + 1.0;
+    let mode_top = top + title.size().y + 3.0;
     ui.painter().galley(pos2(rect.left(), top), title, ink);
-    ui.painter().galley(pos2(rect.left(), mode_top), mode, quiet);
+
+    let (dot_offset, dot_color) = match frame.telemetry_dot {
+        Some([r, g, b]) => (13.0, Some(Color32::from_rgb(r, g, b))),
+        None => (0.0, None),
+    };
+    let mode = line(ui, frame.line, regular(text::CAPTION), quiet, (rect.width() - dot_offset).max(60.0));
+    if let Some(color) = dot_color {
+        ui.painter().circle_filled(pos2(rect.left() + 3.5, mode_top + mode.size().y / 2.0), 3.5, color);
+    }
+    let bottom = mode_top + mode.size().y;
+    ui.painter().galley(pos2(rect.left() + dot_offset, mode_top), mode, quiet);
     bottom
 }
 
-fn rail(ui: &mut Ui, state: &mut State, dock: &Dock, frame: &Frame<'_>, g: &Geometry) {
+/// 4-pill top tab bar (`Quick` | `Picture` | `Audio` | `Controls & PC`) directly under the header.
+fn tab_bar(ui: &mut Ui, state: &mut State, tabs: &[DrawerTab], frame: &Frame<'_>, bar: Rect) {
     let ctx = ui.ctx().clone();
-    let vertical = g.placement == Placement::Dock;
     let (ink, quiet) = inks();
+    let high = crate::theme::high_contrast();
+
     if !frame.sub_page {
         let focused = ctx.memory(|m| m.focused());
-        let on = dock.pages.iter().map(|page| page.module).find(|module| Some(rail_id(*module)) == focused);
-        if let Some(module) = on.filter(|module| *module != state.module) {
-            if state.on_rail {
-                // Along the rail the focus turns the pages, as a console's tabs do.
-                state.module = module;
+        let on = tabs.iter().copied().find(|tab| Some(tab_id(*tab)) == focused);
+        if let Some(tab) = on.filter(|tab| *tab != state.tab) {
+            if state.on_tabs {
+                // Moving Left/Right along the 4-pill tab bar turns the pages immediately.
+                state.tab = tab;
                 feedback_hook::report(&ctx, Event::FocusTick);
                 ctx.request_repaint();
             } else {
-                // Coming over from the page it lands on the module shown, and changes nothing.
-                ctx.memory_mut(|m| m.request_focus(rail_id(state.module)));
+                // Arriving from the page below lands on the active tab without switching it.
+                ctx.memory_mut(|m| m.request_focus(tab_id(state.tab)));
             }
         }
-        state.on_rail = on.is_some();
+        state.on_tabs = on.is_some();
     }
-    // The hints that step the modules: the triggers of the controller in hand, or the keys.
-    let (before, after) = match frame.input {
-        InputSource::Pad(style) => {
-            let (left, right) = triggers(style);
-            (Some(vec![Piece::Pill(left)]), Some(vec![Piece::Pill(right)]))
-        }
-        _ => (None, None),
-    };
-    let hint = glyphs::HEIGHT + 2.0 * RAIL_GAP;
-    let count = dock.pages.len().max(1) as f32;
-    let (lead, cell) = if vertical {
-        let tall = ((g.rail.height() - 2.0 * hint - 2.0 * RAIL_GAP) / count - RAIL_GAP).clamp(40.0, RAIL_CELL);
-        (hint, vec2(g.rail.width() - 2.0 * RAIL_GAP, tall))
+
+    // Smoked Obsidian track container.
+    let (track_fill, track_rim, track_w) = if high {
+        (Color32::BLACK, ob::GLASS_SOLID_RIM, 1.5)
     } else {
-        let lead = if before.is_some() { 44.0 } else { MARGIN };
-        (lead, vec2(((g.rail.width() - 2.0 * lead) / count - RAIL_GAP).clamp(32.0, 72.0), RAIL_CELL))
+        (ob::DRAWER_TAB_BAR_FILL, ob::DRAWER_PANEL_RIM, 1.0)
     };
-    let centred = |ui: &Ui, pieces: &[Piece], middle: egui::Pos2| {
-        glyphs::paint(ui, pos2(middle.x - glyphs::width(ui, pieces) / 2.0, middle.y), pieces);
-    };
-    if let (Some(before), Some(after)) = (&before, &after) {
-        let (first, last) = if vertical {
-            (pos2(g.rail.center().x, g.rail.top() + hint / 2.0 + RAIL_GAP), pos2(g.rail.center().x, g.rail.bottom() - hint / 2.0 - RAIL_GAP))
-        } else {
-            (pos2(g.rail.left() + lead / 2.0, g.rail.center().y), pos2(g.rail.right() - lead / 2.0, g.rail.center().y))
-        };
-        if !frame.sub_page {
-            centred(ui, before, first);
-            centred(ui, after, last);
-        }
-    } else if vertical && frame.input == InputSource::Keyboard && !frame.sub_page {
-        // The chord in the language in use ("Strg+Tab").
-        let keys = crate::shortcuts::Chord::ctrl(crate::shortcuts::Key::Tab).text();
-        ui.painter().text(pos2(g.rail.center().x, g.rail.bottom() - MARGIN), Align2::CENTER_BOTTOM, keys, regular(10.0), quiet);
+    ui.painter().rect_filled(bar, TAB_BAR_RADIUS, track_fill);
+    ui.painter().rect_stroke(bar, TAB_BAR_RADIUS, Stroke::new(track_w, track_rim), StrokeKind::Inside);
+
+    if tabs.is_empty() {
+        return;
     }
-    for (index, page) in dock.pages.iter().enumerate() {
-        let step = index as f32;
-        let min = if vertical {
-            pos2(g.rail.left() + RAIL_GAP, g.rail.top() + lead + RAIL_GAP + step * (cell.y + RAIL_GAP))
+
+    // Proportional widths based on measured labels + equal slack so "Controls & PC" / German fits cleanly.
+    let inner = bar.shrink(TAB_BAR_PAD);
+    let total_gaps = TAB_GAP * tabs.len().saturating_sub(1) as f32;
+    let avail = (inner.width() - total_gaps).max(40.0);
+    let measured: Vec<f32> = tabs
+        .iter()
+        .map(|tab| ui.painter().layout_no_wrap(tab.label().to_owned(), semibold(text::CAPTION), ink).size().x + 16.0)
+        .collect();
+    let sum: f32 = measured.iter().sum();
+    let widths: Vec<f32> = if sum <= avail {
+        let extra = (avail - sum) / tabs.len() as f32;
+        measured.iter().map(|w| w + extra).collect()
+    } else {
+        let scale = avail / sum.max(1.0);
+        measured.iter().map(|w| (w * scale).max(36.0)).collect()
+    };
+
+    let mut x = inner.left();
+    for (i, &tab) in tabs.iter().enumerate() {
+        let w = if i + 1 == tabs.len() {
+            (inner.right() - x).max(24.0)
         } else {
-            pos2(g.rail.left() + lead + step * (cell.x + RAIL_GAP), g.rail.top() + (g.rail.height() - cell.y) / 2.0)
+            widths[i]
         };
-        let rect = Rect::from_min_size(min, cell);
-        let selected = page.module == state.module;
-        let label = module_label(page.module);
+        let pill = Rect::from_min_size(pos2(x, inner.top()), vec2(w, inner.height()));
+        x += w + TAB_GAP;
+
+        let selected = tab == state.tab;
+        let label = tab.label();
         let sense = if frame.sub_page { Sense::hover() } else { Sense::click() };
-        let response = ui.interact(rect, rail_id(page.module), sense);
+        let response = ui.interact(pill, tab_id(tab), sense);
         if response.clicked() && !selected {
-            state.module = page.module;
+            state.tab = tab;
+            state.focus = None;
             feedback_hook::report(&ctx, Event::Confirm);
         }
+
         if selected {
-            let (fill, rim, width) = super::control_center_cards::card_colors(true);
-            ui.painter().rect_filled(rect, 14, fill);
-            ui.painter().rect_stroke(rect, 14, egui::Stroke::new(width, rim), egui::StrokeKind::Inside);
-        } else if response.hovered() {
-            ui.painter().rect_filled(rect, 14, tokens::SURFACE_CONTROL_CENTER_CARD_FILL);
+            let fill = ruby_fill();
+            ui.painter().rect_filled(pill, TAB_RADIUS, fill);
+            if high {
+                ui.painter().rect_stroke(pill, TAB_RADIUS, Stroke::new(1.5, ob::HC_RIM), StrokeKind::Inside);
+            }
+        } else if response.hovered() && !frame.sub_page {
+            ui.painter().rect_filled(pill, TAB_RADIUS, ob::DRAWER_CARD_FILL);
         }
-        super::focus_ring(ui, rect, &response, 14);
+
+        super::focus_ring(ui, pill, &response, TAB_RADIUS);
         let dim = if frame.sub_page && !selected { 0.45 } else { 1.0 };
-        let colour = if selected { amber() } else { quiet.gamma_multiply(dim) };
-        let icon = Rect::from_center_size(pos2(rect.center().x, rect.top() + (rect.height() * 0.36).round()), vec2(20.0, 20.0));
-        module_icon(ui.painter(), icon, page.module, colour);
-        let name = line(ui, label, regular(10.5), if selected { ink } else { quiet.gamma_multiply(dim) }, rect.width() - 2.0);
-        let at = pos2(rect.center().x - name.size().x / 2.0, rect.bottom() - (rect.height() * 0.1).round() - name.size().y);
-        ui.painter().galley(at, name, ink);
+        let label_ink = if selected {
+            ob::RUBY_ON_FILL
+        } else if response.hovered() && !frame.sub_page {
+            ink
+        } else {
+            quiet.gamma_multiply(dim)
+        };
+        let galley = line(ui, label, semibold(text::CAPTION), label_ink, (pill.width() - 8.0).max(16.0));
+        ui.painter().galley(pill.center() - galley.size() / 2.0, galley, label_ink);
         let (enabled, said) = (!frame.sub_page, label.to_owned());
         response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, enabled, selected, &said));
     }
-    // Nothing on the page took the focus (a page of read-only rows): the module shown takes it, so
-    // a controller always has somewhere to start from.
+
+    // Nothing on the page took focus: the active tab pill takes it so a controller always has a handle.
     if !frame.sub_page && ctx.memory(|m| m.focused().is_none()) {
-        ctx.memory_mut(|m| m.request_focus(rail_id(state.module)));
-        state.on_rail = true;
+        ctx.memory_mut(|m| m.request_focus(tab_id(state.tab)));
+        state.on_tabs = true;
     }
 }
 
-/// One frame of the open Control Center: the scrim over the video, the dock, the rail, and inside
-/// it `page` for the module shown (given a `Ui` that scrolls) and `footer` pinned under it.
-pub fn show(ctx: &Context, state: &mut State, dock: &Dock, frame: &Frame<'_>, page: impl FnOnce(&mut Ui, Module), footer: impl FnOnce(&mut Ui)) -> Shown {
+/// One frame of the open Control Center: scrim over video, restrained Smoked Obsidian panel,
+/// compact live telemetry header, 4-pill top tab bar, scrollable tab page, and pinned footer.
+pub fn show(
+    ctx: &Context,
+    state: &mut State,
+    dock: &Dock,
+    frame: &Frame<'_>,
+    page: impl FnOnce(&mut Ui, DrawerTab),
+    footer: impl FnOnce(&mut Ui),
+) -> Shown {
     let screen = ctx.content_rect();
     let g = geometry(screen);
     if !state.open {
         state.open = true;
-        // Where the focus was the last time: gone with its control, the page's first one takes it.
         if let Some(id) = state.focus {
             ctx.memory_mut(|m| m.request_focus(id));
         }
     }
-    if dock.page(state.module).is_none() {
-        state.module = dock.pages.first().map_or(Module::Quick, |page| page.module);
+    let available = DrawerTab::available(dock);
+    if !available.contains(&state.tab) {
+        state.tab = available.first().copied().unwrap_or(DrawerTab::Quick);
     }
     let mut step = state.step.take();
     if !frame.sub_page {
@@ -402,52 +474,70 @@ pub fn show(ctx: &Context, state: &mut State, dock: &Dock, frame: &Frame<'_>, pa
             }
         });
         if let Some(forward) = step {
-            let next = dock.step(state.module, forward);
-            if next != state.module {
-                state.module = next;
+            let next = state.tab.step(dock, forward);
+            if next != state.tab {
+                state.tab = next;
                 surrender(ctx);
                 feedback_hook::report(ctx, Event::FocusTick);
             }
         }
     }
-    let module = state.module;
+    let active_tab = state.tab;
     let mut shown = Shown::default();
     let mut footer_area = Rect::NOTHING;
-    egui::Area::new(Id::unique("control-center")).order(Order::Middle).fixed_pos(screen.min).constrain(false).fade_in(false).show(ctx, |ui| {
-        ui.set_clip_rect(screen);
-        let beside = if g.placement == Placement::Dock { screen.with_max_x(g.panel.left()) } else { screen.with_max_y(g.panel.top()) };
-        // A click only: focus never rests on the video.
-        shown.scrim_clicked = ui.interact(beside, Id::unique("control-center-scrim"), Sense::CLICK).clicked();
-        ui.interact(g.panel, Id::unique("control-center-panel"), Sense::CLICK);
-        paint_panel(ui, &g, frame.surface);
-        let header_bottom = header(ui, g.content, frame);
-        // The footer is pinned: its height is last frame's, the page scrolls in what is left.
-        let footer_id = Id::unique("control-center-footer-height");
-        let footer_height: f32 = ctx.data(|d| d.get_temp(footer_id)).unwrap_or(112.0);
-        let footer_rect = Rect::from_min_max(pos2(g.content.left(), g.content.bottom() - footer_height), g.content.max);
-        // Wider than the content by the focus ring's reach, so a ring at the edge is not cut.
-        let ring = 8.0;
-        let page_rect = Rect::from_min_max(pos2(g.content.left() - ring, header_bottom + MARGIN - ring), pos2(g.content.right() + ring, footer_rect.top() - MARGIN + ring));
-        if page_rect.height() > 8.0 {
-            ui.scope_builder(UiBuilder::new().max_rect(page_rect), |ui| {
-                egui::ScrollArea::vertical().id_salt(("control-center-page", module.key(), frame.sub_page)).auto_shrink(false).show(ui, |ui| {
-                    egui::Frame::new().inner_margin(egui::Margin::same(ring as i8)).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        page(ui, module);
-                    });
+    egui::Area::new(Id::unique("control-center"))
+        .order(Order::Middle)
+        .fixed_pos(screen.min)
+        .constrain(false)
+        .fade_in(false)
+        .show(ctx, |ui| {
+            ui.set_clip_rect(screen);
+            let beside = if g.placement == Placement::Dock {
+                screen.with_max_x(g.panel.left())
+            } else {
+                screen.with_max_y(g.panel.top())
+            };
+            shown.scrim_clicked = ui.interact(beside, Id::unique("control-center-scrim"), Sense::CLICK).clicked();
+            ui.interact(g.panel, Id::unique("control-center-panel"), Sense::CLICK);
+            paint_panel(ui, &g, frame.surface);
+
+            let header_bottom = header(ui, g.content, frame);
+            let tabs_rect = Rect::from_min_size(
+                pos2(g.content.left(), header_bottom + 12.0),
+                vec2(g.content.width(), TAB_BAR_H),
+            );
+            let footer_id = Id::unique("control-center-footer-height");
+            let footer_height: f32 = ctx.data(|d| d.get_temp(footer_id)).unwrap_or(108.0);
+            let footer_rect = Rect::from_min_max(pos2(g.content.left(), g.content.bottom() - footer_height), g.content.max);
+            let ring = 6.0;
+            let page_rect = Rect::from_min_max(
+                pos2(g.content.left() - ring, tabs_rect.bottom() + 12.0 - ring),
+                pos2(g.content.right() + ring, footer_rect.top() - 10.0),
+            );
+
+            // Paint the page before the tab bar so the first card claims default focus on open.
+            if page_rect.height() > 8.0 {
+                ui.scope_builder(UiBuilder::new().max_rect(page_rect), |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt(("control-center-page", active_tab.key(), frame.sub_page))
+                        .auto_shrink(false)
+                        .show(ui, |ui| {
+                            egui::Frame::new().inner_margin(egui::Margin::same(ring as i8)).show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                page(ui, active_tab);
+                            });
+                        });
                 });
-            });
-        }
-        footer_area = footer_rect;
-        let used = ui.scope_builder(UiBuilder::new().max_rect(footer_rect), footer).response.rect.height();
-        if (used - footer_height).abs() > 0.5 {
-            ctx.data_mut(|d| d.insert_temp(footer_id, used));
-            ctx.request_repaint();
-        }
-        rail(ui, state, dock, frame, &g);
-    });
-    // A card or the rail gets the focus back on the next opening, never a way out: A right after
-    // opening never leaves the stream, so the first card takes it instead.
+            }
+            footer_area = footer_rect;
+            let used = ui.scope_builder(UiBuilder::new().max_rect(footer_rect), footer).response.rect.height();
+            if (used - footer_height).abs() > 0.5 {
+                ctx.data_mut(|d| d.insert_temp(footer_id, used));
+                ctx.request_repaint();
+            }
+            tab_bar(ui, state, &available, frame, tabs_rect);
+        });
+
     if !frame.sub_page && let Some(id) = ctx.memory(|m| m.focused()) {
         let leaving = ctx.read_response(id).is_some_and(|r| footer_area.intersects(r.rect));
         state.focus = (!leaving).then_some(id);

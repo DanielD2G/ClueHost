@@ -108,7 +108,7 @@ pub(in crate::ui) fn night_hold() -> f32 {
 /// How much of the day's canvas washes over the cover by day: black comes out at the day's
 /// text-zone luminance.
 pub(in crate::ui) fn day_wash() -> f32 {
-    let canvas = t::DAY_COLOR_CANVAS;
+    let canvas = crate::theme::obsidian_ruby::DAY_CANVAS;
     let least = f32::from(canvas.r().min(canvas.g()).min(canvas.b())) / 255.0;
     (encoded(t::DAY_AMBIENT_TEXT_ZONE_MIN_LUMA) / least).min(1.0)
 }
@@ -199,7 +199,7 @@ pub(in crate::ui) fn shapes(place: &Place, source: &Source, look: Look, alpha: f
             if day {
                 let wash = day_wash();
                 let keep = Color32::from_gray(((1.0 - wash) * 255.0).round() as u8);
-                let canvas = t::DAY_COLOR_CANVAS;
+                let canvas = crate::theme::obsidian_ruby::DAY_CANVAS;
                 let add = move |m: f32| {
                     let by = wash * m * alpha;
                     let c = |v: u8| (f32::from(v) * by).round() as u8;
@@ -261,7 +261,7 @@ mod tests {
         let white_at_night = Color32::from_gray((night_hold() * 255.0).round() as u8);
         assert!(luminance(white_at_night) <= t::AMBIENT_TEXT_ZONE_MAX_LUMA + 0.003);
         let wash = day_wash();
-        let canvas = t::DAY_COLOR_CANVAS;
+        let canvas = crate::theme::obsidian_ruby::DAY_CANVAS;
         let black_by_day = Color32::from_rgb(
             (f32::from(canvas.r()) * wash) as u8,
             (f32::from(canvas.g()) * wash) as u8,

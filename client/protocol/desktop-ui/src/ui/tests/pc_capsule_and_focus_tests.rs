@@ -224,7 +224,7 @@ fn all_games_filters_by_store_and_by_what_is_installed() {
     }
     // The chosen chip is the filled one.
     let installed = chip(&f, "Installed").unwrap();
-    assert!(meshes_holding(&f.shapes, design_tokens::TINT_SELECTED_FILL).iter().any(|r| r.contains_rect(installed)), "the chosen chip is marked");
+    assert!(meshes_holding(&f.shapes, shade::TINT_SELECTED_FILL.get()).iter().any(|r| r.contains_rect(installed)), "the chosen chip is marked");
     assert_eq!(f.l.library_filter, console::LibraryFilter::Installed);
 }
 
@@ -244,7 +244,7 @@ fn a_risen_covers_ring_is_not_cut_at_the_top_of_the_grid() {
                 f.settle();
             }
             let cover = f.ctx.memory(|m| m.focused()).and_then(|id| f.ctx.read_response(id)).expect("the first cover has focus").rect;
-            let color = if high { design_tokens::HC_FOCUS_RING_COLOR } else { design_tokens::FOCUS_RING_COLOR };
+            let color = if high { crate::theme::obsidian_ruby::HC_FOCUS_RING_COLOR } else { shade::FOCUS_RING_COLOR.get() };
             let mut rings = Vec::new();
             for clipped in &f.shapes {
                 if let egui::Shape::Mesh(mesh) = &clipped.shape

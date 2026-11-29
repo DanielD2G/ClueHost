@@ -267,7 +267,7 @@ pub(in crate::ui) fn setting_row(
             let inherited = *inherited;
             let own = overrides.has(keys);
             let state = if own {
-                (trf("Otherwise {}", &[&value_text(key, inherited, &rows.display, rows.style)]), *MOON)
+                (trf("Otherwise {}", &[&value_text(key, inherited, &rows.display, rows.style)]), *ACCENT_TEXT)
             } else {
                 let from = rows.sources.iter().find(|(layer, _)| layer.has(keys)).map(|(_, from)| from.as_str());
                 (from.unwrap_or(tr("From main settings")).to_owned(), *ON_SURFACE_VARIANT)
@@ -574,7 +574,14 @@ pub(super) fn section_item(ui: &mut Ui, name: &str, current: bool, badge: Badge,
     let round = f32::from(radius::CONTROL);
     let mut shapes = Vec::new();
     if current {
-        glass::solid(&mut shapes, ui.ctx(), rect, round, if high_contrast() { *MOON_CONTAINER } else { design_tokens::TINT_SELECTED_FILL });
+        if high_contrast() {
+            glass::solid(&mut shapes, ui.ctx(), rect, round, *MOON_CONTAINER);
+            glass::rim(&mut shapes, ui.ctx(), rect, round, 1.5, &|_| crate::theme::obsidian_ruby::HC_RIM);
+        } else {
+            glass::solid(&mut shapes, ui.ctx(), rect, round, shade::TINT_SELECTED_FILL.get());
+            let rim = shade::TINT_SELECTED_RIM_TOP.get();
+            glass::rim(&mut shapes, ui.ctx(), rect, round, 1.0, &|_| rim);
+        }
     }
     lift_shapes(&mut shapes, ui.ctx(), rect, round, response.hovered(), pressed);
     let painter = ui.painter();

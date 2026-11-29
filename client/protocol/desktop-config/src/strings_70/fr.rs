@@ -15,8 +15,6 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Stream pixels", "Pixels du flux"),
     ("Quick", "Rapide"),
     ("Picture", "Image"),
-    ("Clips", "Extraits"),
-    ("Power", "Alimentation"),
     ("Video encoder", "Encodeur vidéo"),
     ("Forward with usbipd-win", "Transférer avec usbipd-win"),
     ("Windows keeps its own driver on the device: usbipd-win lends it to the PC while it is attached. Windows asks for administrator rights to share it, and again to stop.", "Windows garde son propre pilote sur l’appareil : usbipd-win le prête au PC tant qu’il est attaché. Windows demande des droits d’administrateur pour le partager, et à nouveau pour arrêter."),
@@ -226,4 +224,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Controller layout", "Disposition de manette"),
     ("Resolution scale", "Échelle de résolution"),
     ("Display", "Écran"),
+    ("Controls & PC", "Commandes et PC"),
+    ("Pacing", "Cadence"),
+    ("Video fit", "Ajustement vidéo"),
 ];

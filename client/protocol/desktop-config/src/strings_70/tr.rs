@@ -15,8 +15,6 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Stream pixels", "Yayın pikselleri"),
     ("Quick", "Hızlı"),
     ("Picture", "Görüntü"),
-    ("Clips", "Klipler"),
-    ("Power", "Güç"),
     ("Video encoder", "Video kodlayıcı"),
     ("Forward with usbipd-win", "usbipd-win ile yönlendir"),
     ("Windows keeps its own driver on the device: usbipd-win lends it to the PC while it is attached. Windows asks for administrator rights to share it, and again to stop.", "Windows cihazda kendi sürücüsünü tutar: usbipd-win cihazı bağlı olduğu sürece PC’ye ödünç verir. Windows paylaşmak için ve paylaşımı durdurmak için yeniden yönetici hakları ister."),
@@ -226,4 +224,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Controller layout", "Kumanda düzeni"),
     ("Resolution scale", "Çözünürlük ölçeği"),
     ("Display", "Ekran"),
+    ("Controls & PC", "Kontroller ve PC"),
+    ("Pacing", "Zamanlama"),
+    ("Video fit", "Video sığdırma"),
 ];

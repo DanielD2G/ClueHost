@@ -275,7 +275,7 @@ fn a_focused_controls_glow_ends_before_anything_cuts_it() {
         let panel = ctx.memory(|m| m.area_rect(egui::Id::unique("glow-test"))).expect("the panel's place");
         for shape in &output.shapes {
             let egui::Shape::Mesh(mesh) = &shape.shape else { continue };
-            if mesh.vertices.first().is_none_or(|v| v.color != crate::ui::design_tokens::FOCUS_HALO_COLOR) {
+            if mesh.vertices.first().is_none_or(|v| v.color != crate::theme::shade::FOCUS_HALO_COLOR.get()) {
                 continue;
             }
             let glow = mesh.calc_bounds();
@@ -306,8 +306,8 @@ fn a_focused_controls_glow_ends_before_anything_cuts_it() {
     let mut out = Vec::new();
     crate::ui::glass::focus(&mut out, &ctx, egui::Rect::from_min_size(egui::pos2(100.0, 100.0), vec2(80.0, 40.0)), 12.0, false);
     let egui::Shape::Mesh(mesh) = &out[0] else { panic!("the glow comes first") };
-    let reach = 100.0 - crate::ui::design_tokens::FOCUS_GAP - crate::ui::design_tokens::FOCUS_RING_WIDTH - mesh.calc_bounds().left();
-    assert!((reach - crate::ui::design_tokens::FOCUS_HALO_BLUR).abs() < 1.0, "outside a menu the glow keeps its reach: {reach}");
+    let reach = 100.0 - crate::theme::obsidian_ruby::FOCUS_GAP - crate::theme::obsidian_ruby::FOCUS_RING_WIDTH - mesh.calc_bounds().left();
+    assert!((reach - crate::theme::obsidian_ruby::FOCUS_HALO_BLUR).abs() < 1.0, "outside a menu the glow keeps its reach: {reach}");
 }
 
 /// Quit game in the footer is a quiet capsule with red words, not a solid red block louder than

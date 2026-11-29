@@ -499,7 +499,7 @@ pub(super) fn backdrop_shapes(f: &Frames) -> &[egui::Shape] {
     f.shapes
         .iter()
         .find_map(|clipped| match &clipped.shape {
-            egui::Shape::Vec(shapes) if matches!(shapes.first(), Some(egui::Shape::Rect(r)) if r.rect.min == Pos2::ZERO && r.fill == design_tokens::COLOR_CANVAS) => Some(shapes.as_slice()),
+            egui::Shape::Vec(shapes) if matches!(shapes.first(), Some(egui::Shape::Rect(r)) if r.rect.min == Pos2::ZERO && r.fill == crate::theme::obsidian_ruby::NIGHT_CANVAS) => Some(shapes.as_slice()),
             _ => None,
         })
         .expect("the backdrop under the page")

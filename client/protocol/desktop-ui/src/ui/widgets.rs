@@ -130,7 +130,7 @@ impl Tone {
                 let fill = if hovered || pressed { tint(*MOON_CONTAINER, *MOON, 0.14) } else { *MOON_CONTAINER };
                 (fill, *ON_MOON_CONTAINER)
             }
-            Tone::Danger if high_contrast() => (*state_fill(SURFACE_HIGH, hovered, pressed), *ERROR),
+            Tone::Danger if high_contrast() => (*SURFACE_LOWEST, *ERROR),
             Tone::Danger => (shade::COLOR_DANGER_FILL.get(), shade::COLOR_ON_DANGER_FILL.get()),
         }
     }
@@ -210,24 +210,25 @@ pub(crate) fn button_at_least(ui: &mut Ui, id: Option<egui::Id>, icon: Option<Ic
             Tone::Selected => {
                 if high_contrast() {
                     glass::solid(&mut shapes, ctx, rect, r, fill);
-                    glass::rim(&mut shapes, ctx, rect, r, 1.5, &|_| design_tokens::HC_COLOR_RIM);
+                    glass::rim(&mut shapes, ctx, rect, r, 1.5, &|_| crate::theme::obsidian_ruby::HC_RIM);
                 } else {
                     glass::solid(&mut shapes, ctx, rect, r, shade::TINT_SELECTED_FILL.get());
-                    let rim = glass::gradient(rect, 180.0, &[(0.0, shade::TINT_SELECTED_RIM_TOP.get()), (0.06, Color32::TRANSPARENT)]);
-                    glass::rim(&mut shapes, ctx, rect, r, 1.0, &rim);
+                    let hairline = shade::TINT_SELECTED_RIM_TOP.get();
+                    glass::rim(&mut shapes, ctx, rect, r, 1.0, &|_| hairline);
                 }
                 lift_shapes(&mut shapes, ctx, rect, r, hovered && enabled, pressed && enabled);
             }
             // No fill until pointed at.
             Tone::Plain => lift_shapes(&mut shapes, ctx, rect, r, hovered && enabled, pressed && enabled),
             Tone::Danger => {
+                // Visually isolated outlined soft-danger style for Quit game / Delete / Unpair / Remove PC.
                 if high_contrast() {
-                    glass::control(&mut shapes, ctx, rect, r);
-                    glass::rim(&mut shapes, ctx, rect, r, 1.5, &|_| *ERROR);
+                    glass::solid(&mut shapes, ctx, rect, r, *SURFACE_LOWEST);
+                    glass::rim(&mut shapes, ctx, rect, r, 2.0, &|_| *ERROR);
                 } else {
                     glass::solid(&mut shapes, ctx, rect, r, fill);
-                    let rim = glass::gradient(rect, 180.0, &[(0.0, shade::TINT_CONTROL_RIM_TOP.get()), (0.4, Color32::TRANSPARENT)]);
-                    glass::rim(&mut shapes, ctx, rect, r, 1.0, &rim);
+                    let line = shade::COLOR_DANGER_LINE.get();
+                    glass::rim(&mut shapes, ctx, rect, r, 1.0, &|_| line);
                 }
                 lift_shapes(&mut shapes, ctx, rect, r, hovered && enabled, pressed && enabled);
             }
@@ -235,7 +236,7 @@ pub(crate) fn button_at_least(ui: &mut Ui, id: Option<egui::Id>, icon: Option<Ic
         painter.extend(shapes);
         let mut x = rect.center().x - content / 2.0;
         if let Some(icon) = icon {
-            let icon_ink = if tone == Tone::Current { *MOON } else { ink };
+            let icon_ink = if tone == Tone::Current { *ACCENT_TEXT } else { ink };
             icons::paint(painter, icon, Rect::from_center_size(Pos2::new(x + 9.0, rect.center().y), Vec2::splat(18.0)), icon_ink);
             x += icon_w;
         }
@@ -427,9 +428,9 @@ pub(super) fn text_button(ui: &mut Ui, text: &str) -> Response {
     button(ui, None, tr(text), Tone::Plain, Size { height: 36.0, pad: 12.0, ..Size::CONTROL })
 }
 
-/// A link in running text (How to connect): amber words, underlined while pointed at.
+/// A link in running text (How to connect): ruby text accent, underlined while pointed at.
 pub(super) fn link_button(ui: &mut Ui, text: &str) -> Response {
-    let words = RichText::new(tr(text)).color(MOON).font(semibold(text::LABEL));
+    let words = RichText::new(tr(text)).color(ACCENT_TEXT).font(semibold(text::LABEL));
     let hovered = last_state(ui).0;
     let button = egui::Button::new(if hovered { words.underline() } else { words }).frame(false).min_size(vec2(0.0, 32.0));
     let response = ui.add(button).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -465,8 +466,9 @@ pub(super) fn spinner(ui: &mut Ui, radius: f32) {
             center + radius * 0.8 * vec2(a.cos(), a.sin())
         })
         .collect();
+    let ring = if high_contrast() { *ACCENT_TEXT } else { *MOON };
     ui.painter()
-        .add(egui::Shape::line(points, Stroke::new(2.5, MOON)));
+        .add(egui::Shape::line(points, Stroke::new(2.5, ring)));
     if !still {
         ui.ctx().request_repaint();
     }
@@ -574,7 +576,7 @@ pub(super) fn section_at(ui: &mut Ui, title: &str, jump: &mut Option<&'static st
 /// [`section_at`] for a page that keeps `below` of the window's top over its rows (the chrome, and
 /// what the page pins under it): a jump lands the heading there.
 pub(super) fn section_below(ui: &mut Ui, title: &str, jump: &mut Option<&'static str>, below: f32) {
-    ui.add_space(space::L);
+    ui.add_space(space::M);
     if jump.is_some_and(|j| j == title) {
         // It lands below the chrome, not beneath it.
         let at = ui.cursor().top() - below;
@@ -612,6 +614,9 @@ struct RowRun {
     right: f32,
 }
 
+/// Tightened height for single-line settings and PC details rows (36 px inner + 2×6 px padding).
+pub(crate) const GROUP_ROW_H: f32 = 48.0;
+
 /// One row of a settings group, as wide as the column up to [`SETTINGS_W`]. A row placed right
 /// after another joins its group. `add` draws what the row holds, inside its margins.
 pub(crate) fn group_row(ui: &mut Ui, add: impl FnOnce(&mut Ui)) -> Rect {
@@ -647,11 +652,11 @@ pub(crate) fn group_row(ui: &mut Ui, add: impl FnOnce(&mut Ui)) -> Rect {
         },
     };
     let rect = Frame::new()
-        .inner_margin(Margin::symmetric(18, 8))
+        .inner_margin(Margin::symmetric(16, 6))
         .show(ui, |ui| {
             // The frame's margin comes on top of the width set inside it.
-            ui.set_width(width - 2.0 * 18.0);
-            ui.set_min_height(design_tokens::SIZE_ROW_HEIGHT - 2.0 * 8.0);
+            ui.set_width(width - 2.0 * 16.0);
+            ui.set_min_height(36.0);
             add(ui);
         })
         .response
@@ -737,7 +742,7 @@ fn focus_first_option(ui: &Ui, button: &Response, first_option: Option<egui::Id>
     }
 }
 
-pub(super) const COMBO_HEIGHT: f32 = 40.0;
+pub(super) const COMBO_HEIGHT: f32 = 36.0;
 
 /// A settings row: label and description on the left, the control on the right.
 /// Every row takes the settings column's width at most, so rows line up on every page.
@@ -748,7 +753,7 @@ pub(crate) fn row(ui: &mut Ui, label: &str, description: &str, control: impl FnO
             let control_width = 240.0;
             if description.is_empty() {
                 // A label alone stands in the middle of the row, beside its control.
-                ui.set_min_height(design_tokens::SIZE_ROW_HEIGHT - 2.0 * 8.0);
+                ui.set_min_height(36.0);
                 ui.label(RichText::new(tr(label)).font(semibold(text::BODY)).color(ON_SURFACE));
             } else {
                 ui.vertical(|ui| {

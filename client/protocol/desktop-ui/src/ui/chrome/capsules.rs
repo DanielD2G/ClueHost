@@ -398,6 +398,62 @@ pub(in crate::ui) fn control_capsule(
     response
 }
 
+/// Visually isolated outlined soft-danger capsule (Quit game on Hero and Game Detail).
+pub(in crate::ui) fn danger_capsule(
+    ui: &mut Ui,
+    rect: Rect,
+    id: Id,
+    icon: Icon,
+    label: &str,
+    said: &str,
+    enabled: bool,
+) -> Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let response = ui.interact(rect, id, sense);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, said));
+    let ctx = ui.ctx().clone();
+    let feel = glass::feel(&ctx, &response, t::FOCUS_SCALE_CONTROL, 1.0);
+    let shown = glass::scaled_rect(rect, feel.scale);
+    let r = shown.height() / 2.0;
+    let mut out = Vec::new();
+    if !enabled {
+        glass::control(&mut out, &ctx, shown, r);
+    } else if high_contrast() {
+        glass::solid(&mut out, &ctx, shown, r, *SURFACE_LOWEST);
+        glass::rim(&mut out, &ctx, shown, r, 2.0, &|_| *ERROR);
+    } else {
+        glass::solid(&mut out, &ctx, shown, r, shade::COLOR_DANGER_FILL.get());
+        let line = shade::COLOR_DANGER_LINE.get();
+        glass::rim(&mut out, &ctx, shown, r, 1.0, &|_| line);
+    }
+    extend(ui, out);
+    if enabled {
+        hover_lift(ui, shown, r, feel);
+    }
+    let ink = if enabled { *ERROR } else { *OUTLINE };
+    let glyph = Rect::from_min_size(
+        pos2(shown.left() + 20.0, shown.center().y - 9.5),
+        Vec2::splat(19.0),
+    );
+    icons::paint(ui.painter(), icon, glyph, ink);
+    paint_text(
+        ui,
+        glyph.right() + 8.0,
+        shown.center().y,
+        label,
+        semibold(t::TYPE_BODY_SIZE),
+        ink,
+    );
+    if feel.focused {
+        paint_focus_ring(ui.painter(), shown, r as u8);
+    }
+    response
+}
+
 /// A round tinted control showing only its icon, for a row with no room for words (the hero's
 /// star, as on Android's Home): its words are its tooltip and what a screen reader says.
 pub(in crate::ui) fn icon_capsule(

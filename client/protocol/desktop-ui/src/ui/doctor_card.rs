@@ -179,7 +179,7 @@ pub fn show(ui: &mut Ui, view: &View<'_>) -> Option<Action> {
         ui.label(
             RichText::new(key)
                 .font(semibold(text::LABEL))
-                .color(cards::amber()),
+                .color(cards::ruby_ink()),
         );
     }
     ui.add_space(space::XS);

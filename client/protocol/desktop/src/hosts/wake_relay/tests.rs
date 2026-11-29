@@ -132,12 +132,15 @@ fn request_through_relays_picks_most_telling_miss_and_respects_cancel() {
     let cancel = AtomicBool::new(false);
     let mut progress = Vec::new();
     let mut seen = Vec::new();
+    let target = RelayTarget {
+        pc: "Gaming PC",
+        bind: BIND,
+        stun: &[],
+        bootstrap: &[],
+    };
     let (outcome, relays) = request_through_relays(
         &bundle,
-        "Gaming PC",
-        BIND,
-        &[],
-        &[],
+        &target,
         &cancel,
         &mut |line| progress.push(line),
         &mut |cfg, _, on_step| {
@@ -159,10 +162,7 @@ fn request_through_relays_picks_most_telling_miss_and_respects_cancel() {
     let mut dialed = false;
     let (cancelled, names) = request_through_relays(
         &bundle,
-        "Gaming PC",
-        BIND,
-        &[],
-        &[],
+        &target,
         &cancel,
         &mut |_| {},
         &mut |_, _, _| {

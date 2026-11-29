@@ -21,10 +21,10 @@ fn stage(f: &Frames) -> hero_stage::Placed {
     hero_stage::placed(&f.ctx).expect("Home drew its hero stage")
 }
 
-/// The meshes filled with Play's amber: each is one amber control.
+/// The meshes filled with Play's Rubylight Ruby: each is one primary Play CTA.
 fn amber_controls(f: &Frames) -> usize {
-    let mut found = meshes_holding(&f.shapes, design_tokens::PLAY_FILL_TOP);
-    for rect in meshes_holding(&f.shapes, design_tokens::PLAY_FILL_BOTTOM) {
+    let mut found = meshes_holding(&f.shapes, shade::PLAY_FILL_TOP.get());
+    for rect in meshes_holding(&f.shapes, shade::PLAY_FILL_BOTTOM.get()) {
         if !found.contains(&rect) {
             found.push(rect);
         }
@@ -189,29 +189,41 @@ fn with_no_games_home_is_the_dark_stage_and_one_line() {
     let middle = f.size.x / 2.0;
     assert!((words.center().x - middle).abs() < 2.0 && (way.center().x - middle).abs() < 2.0, "centred: {words:?} {way:?}");
     assert!(words.bottom() + 12.0 <= way.top(), "the way under the line, apart: {words:?} {way:?}");
-    // The stage keeps the hero's height: the PCs' shelf starts under it, not under the button.
+    // The stage keeps the compact hero's height: the PCs' shelf starts under it, not under the button.
     let pcs = f.placed.iter().filter(|(t, ..)| t == "PCs").map(|p| p.1).find(|r| r.top() > way.bottom()).expect("the PCs' shelf");
-    assert!(pcs.top() >= chrome::PAGE_TOP + 220.0, "under the stage: {pcs:?}, the way {way:?}");
+    assert!(pcs.top() >= chrome::PAGE_TOP + 156.0, "under the compact stage: {pcs:?}, the way {way:?}");
     assert_eq!(f.drawn.iter().filter(|t| *t == line).count(), 1, "said once: {:?}", f.drawn);
 }
 
 #[test]
+fn compact_hero_puts_continue_and_first_shelf_above_the_fold_at_720p() {
+    let f = demo_frames(vec2(1280.0, 720.0));
+    let at = stage(&f);
+    let foot = at.rail.map_or(at.stage.bottom(), |r| r.bottom().max(at.stage.bottom()));
+    assert!(foot <= 310.0, "compact hero + Continue finishes well above half of 720p: foot={foot} ({at:?})");
+    // At least one library shelf heading sits visibly above the 720p fold.
+    let shelf = f
+        .placed
+        .iter()
+        .filter(|(t, r, _)| r.top() > foot && r.bottom() < 720.0 && !t.trim().is_empty())
+        .count();
+    assert!(shelf > 0, "first library shelf sits above the 720p fold under foot={foot}");
+}
+
+#[test]
 fn the_heros_words_read_over_the_brightest_art_by_night_and_the_darkest_by_day() {
-    // By night the art and the ambient are held to the text zone's luminance: a white cover is
-    // the worst ground.
+    use crate::theme::obsidian_ruby as ob;
     let night = Color32::from_gray((hero_stage::night_hold() * 255.0).round() as u8);
-    for ink in [design_tokens::COLOR_LABEL, design_tokens::COLOR_LABEL_SECONDARY] {
+    for ink in [ob::NIGHT_ON_SURFACE, ob::NIGHT_ON_SURFACE_VARIANT] {
         assert!(contrast(ink, night) >= 4.5, "{ink:?} over {night:?}: {}", contrast(ink, night));
     }
-    // By day a black cover is washed toward the canvas, and the ambient (black at worst) lies
-    // under the backdrop's day wash (`backdrop::DAY_WASH`, 0.65).
-    let canvas = design_tokens::DAY_COLOR_CANVAS;
+    let canvas = ob::DAY_CANVAS;
     let washed = |by: f32| Color32::from_rgb((f32::from(canvas.r()) * by) as u8, (f32::from(canvas.g()) * by) as u8, (f32::from(canvas.b()) * by) as u8);
     for ground in [washed(hero_stage::day_wash()), washed(0.65)] {
-        assert!(contrast(design_tokens::DAY_COLOR_LABEL, ground) >= 4.5, "{ground:?}");
+        assert!(contrast(ob::DAY_ON_SURFACE, ground) >= 4.5, "{ground:?}");
     }
     let tile = hero_stage::held(design_tokens::TILE_PAIR6_TOP, true);
-    assert!(contrast(design_tokens::DAY_COLOR_LABEL, tile) >= 4.5, "a tile by day: {tile:?}");
+    assert!(contrast(ob::DAY_ON_SURFACE, tile) >= 4.5, "a tile by day: {tile:?}");
     crate::theme::own_look(Look::Day);
     assert_eq!(hero_stage::facts_ink(), *ON_SURFACE, "by day the facts take the full label colour");
     crate::theme::own_look(Look::Night);

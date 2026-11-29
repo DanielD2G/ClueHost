@@ -203,16 +203,32 @@ fn setting_keys(f: &Frames) -> Vec<&'static str> {
 }
 
 /// The words right of the row labelled `label`: its control's, and nothing of another row.
+/// The words drawn to the right of the setting row labelled `label` (its control value / Reset).
+/// Picks the last matching label that carries controls to its right so visual preview chips above
+/// the rows (such as `HDR`) do not shadow the setting row underneath.
 fn row_words<'f>(f: &'f Frames, label: &str) -> Vec<&'f str> {
-    let at = f.placed.iter().find(|(t, ..)| t == label).unwrap_or_else(|| panic!("{label} is not drawn: {:?}", f.drawn)).1;
-    f.placed.iter().filter(|(t, r, _)| t != label && r.left() > at.right() && (r.center().y - at.center().y).abs() < 24.0).map(|(t, ..)| t.as_str()).collect()
+    let words_for = |at: Rect| -> Vec<&'f str> {
+        f.placed.iter().filter(|(t, r, _)| t != label && r.left() > at.right() && (r.center().y - at.center().y).abs() < 24.0).map(|(t, ..)| t.as_str()).collect()
+    };
+    let matches: Vec<Rect> = f.placed.iter().filter(|(t, ..)| t == label).map(|(_, r, _)| *r).collect();
+    assert!(!matches.is_empty(), "{label} is not drawn: {:?}", f.drawn);
+    matches.iter().rev().map(|&at| words_for(at)).find(|w| !w.is_empty()).unwrap_or_default()
 }
 
 /// Clicks `text` in the row labelled `label`: its value, which opens its list.
 fn click_value(f: &mut Frames, label: &str, text: &str) -> Vec<Command> {
-    let row = f.placed.iter().find(|(t, ..)| t == label).unwrap_or_else(|| panic!("{label} is not drawn: {:?}", f.drawn)).1;
-    let at = f.placed.iter().find(|(t, r, _)| t == text && r.left() > row.right() && (r.center().y - row.center().y).abs() < 24.0)
-        .unwrap_or_else(|| panic!("{text:?} is not in {label}: {:?}", row_words(f, label))).1.center();
+    let rows: Vec<Rect> = f.placed.iter().filter(|(t, ..)| t == label).map(|(_, r, _)| *r).collect();
+    assert!(!rows.is_empty(), "{label} is not drawn: {:?}", f.drawn);
+    let at = rows
+        .iter()
+        .rev()
+        .find_map(|row| {
+            f.placed
+                .iter()
+                .find(|(t, r, _)| t == text && r.left() > row.right() && (r.center().y - row.center().y).abs() < 24.0)
+                .map(|(_, r, _)| r.center())
+        })
+        .unwrap_or_else(|| panic!("{text:?} is not in {label}: {:?}", row_words(f, label)));
     f.click_at(at, egui::PointerButton::Primary)
 }
 

@@ -4,8 +4,7 @@
 
 use egui::{Color32, Context, Pos2, Shape, Stroke};
 
-use crate::theme::{high_contrast, shade};
-use crate::ui::design_tokens as t;
+use crate::theme::{high_contrast, obsidian_ruby as ob, shade, MOON};
 use crate::ui::spring;
 
 const RINGS: usize = 3;
@@ -57,9 +56,9 @@ pub(super) fn paint(ctx: &Context, out: &mut Vec<Shape>, center: Pos2, radius: f
         return;
     }
     if high_contrast() {
-        let rim = t::HC_COLOR_RIM.gamma_multiply(shown.min(1.0));
+        let rim = ob::HC_RIM.gamma_multiply(shown.min(1.0));
         out.push(Shape::circle_stroke(center, radius * HC_RING_AT, Stroke::new(HC_RING_WIDTH, rim)));
-        out.push(Shape::circle_filled(center, POINT, rim));
+        out.push(Shape::circle_filled(center, POINT, ob::HC_RUBY_TEXT.gamma_multiply(shown.min(1.0))));
         return;
     }
     let moving = pulse != Pulse::Still && spring::motion(ctx);
@@ -77,7 +76,7 @@ pub(super) fn paint(ctx: &Context, out: &mut Vec<Shape>, center: Pos2, radius: f
             out.push(Shape::circle_stroke(center, radius * reach, Stroke::new(RING_WIDTH, ink(strength * shown))));
         }
     }
-    out.push(Shape::circle_filled(center, POINT, ink(shown)));
+    out.push(Shape::circle_filled(center, POINT, MOON.gamma_multiply(shown.clamp(0.0, 1.0))));
 }
 
 #[cfg(test)]
@@ -182,7 +181,7 @@ mod tests {
         crate::theme::own_look(Look::HighContrast);
         let ctx = warm(false);
         let (shapes, delay) = frame(&ctx, 1.0, 1.0, Pulse::Scanning);
-        assert_eq!(rings(&shapes), vec![(160.0 * HC_RING_AT, t::HC_COLOR_RIM)]);
+        assert_eq!(rings(&shapes), vec![(160.0 * HC_RING_AT, ob::HC_RIM)]);
         assert_eq!(delay, std::time::Duration::MAX);
     }
 

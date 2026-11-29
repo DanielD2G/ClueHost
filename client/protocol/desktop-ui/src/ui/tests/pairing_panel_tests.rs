@@ -120,13 +120,14 @@ fn a_failed_pairing_says_why_whole_in_the_error_colour() {
 /// The amber of the panel's action is the same by day, so its words stay dark on it: the day
 /// look's own ink for amber is white, which amber does not carry.
 #[test]
-fn try_again_keeps_its_dark_words_on_amber_by_day() {
+fn try_again_keeps_white_words_on_ruby_by_day() {
+    use crate::theme::obsidian_ruby as ob;
     let (mut f, _) = failed(false);
     f.l.settings.theme = crate::config::Theme::Light;
     f.settle();
-    assert_eq!(Color32::from(ON_SURFACE), design_tokens::DAY_COLOR_LABEL, "the day look is on");
-    assert_eq!(own_inks(&f, "Try again"), vec![design_tokens::COLOR_ON_MOON]);
-    assert_eq!(own_inks(&f, WHY), vec![design_tokens::DAY_COLOR_ERROR], "and the reason in the day's error colour");
+    assert_eq!(Color32::from(ON_SURFACE), ob::DAY_ON_SURFACE, "the day look is on");
+    assert_eq!(own_inks(&f, "Try again"), vec![ob::RUBY_ON_FILL]);
+    assert_eq!(own_inks(&f, WHY), vec![ob::DAY_ERROR], "and the reason in the day's error colour");
 }
 
 #[test]

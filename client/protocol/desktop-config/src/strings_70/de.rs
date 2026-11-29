@@ -15,8 +15,6 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Stream pixels", "Pixel des Streams"),
     ("Quick", "Schnell"),
     ("Picture", "Bild"),
-    ("Clips", "Mitschnitte"),
-    ("Power", "Ein/Aus"),
     ("Video encoder", "Video-Encoder"),
     ("Forward with usbipd-win", "Mit usbipd-win weiterleiten"),
     ("Windows keeps its own driver on the device: usbipd-win lends it to the PC while it is attached. Windows asks for administrator rights to share it, and again to stop.", "Windows behält seinen eigenen Treiber für das Gerät: usbipd-win leiht es dem PC, solange es verbunden ist. Windows fragt nach Administratorrechten, um es freizugeben, und noch einmal, um die Freigabe zu beenden."),
@@ -226,4 +224,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Controller layout", "Controller-Layout"),
     ("Resolution scale", "Auflösungsskalierung"),
     ("Display", "Anzeige"),
+    ("Controls & PC", "Steuerung & PC"),
+    ("Pacing", "Taktung"),
+    ("Video fit", "Bildanpassung"),
 ];

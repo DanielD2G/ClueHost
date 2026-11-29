@@ -1,12 +1,13 @@
-//! Tests of the Control Center's frame as the app hosts it: placement, the rail, navigation, the
-//! focus it keeps, the night lock and the contrast of its labels; and its screenshots.
+//! Tests of the Obsidian Ruby 4-tab Control Center drawer: placement, 4-pill top tab bar,
+//! LB/RB & LT/RT & Ctrl+Tab stepping, focus memory, night lock, zero stream-time blur, contrast
+//! over a white frame, and screenshots.
 
 use super::*;
 use crate::menu_style;
 use crate::session_page::HostExit;
 use crate::shortcuts::Shortcuts;
 use crate::stream_menu::{self, Available, Chosen, Leave};
-use crate::theme::{self, Look};
+use crate::theme::{self, obsidian_ruby as ob, Look};
 use crate::ui::control_center_cards as cards;
 use nightjar_policy::control_center::Gates;
 
@@ -89,9 +90,11 @@ impl Demo {
     }
 
     fn dock(&self) -> Dock {
-        // Instant Replay's cards on Clips when the stream offers Stream DVR, as `app::control_center` gates them.
         let gates = Gates { stream_dvr: self.available.dvr.is_some(), ..Gates::default() };
-        stream_menu::dock(&self.available, self.saved.data.len(), &Default::default(), &gates)
+        let mut buttons = nightjar_policy::stream_menu::Buttons::default();
+        buttons.insert(nightjar_policy::stream_menu::Hotkey::Lb, nightjar_policy::stream_menu::NO_TILE.into());
+        buttons.insert(nightjar_policy::stream_menu::Hotkey::Rb, nightjar_policy::stream_menu::NO_TILE.into());
+        stream_menu::dock(&self.available, self.saved.data.len(), &buttons, &gates)
     }
 
     fn frame(&mut self, ctx: &Context, events: Vec<egui::Event>) -> Vec<egui::epaint::ClippedShape> {
@@ -106,11 +109,19 @@ impl Demo {
             let ctx = ui.ctx().clone();
             if let Some((texture, tint)) = self.video {
                 let screen = ctx.content_rect();
-                egui::Image::from_texture((texture, screen.size())).uv(Rect::from_min_max(pos2(0.0, 0.3), pos2(1.0, 0.75))).tint(tint).paint_at(ui, screen);
+                egui::Image::from_texture((texture, screen.size()))
+                    .uv(Rect::from_min_max(pos2(0.0, 0.3), pos2(1.0, 0.75)))
+                    .tint(tint)
+                    .paint_at(ui, screen);
             }
             let frame = Frame {
                 title: self.sub_page.unwrap_or("Open World"),
-                line: if self.sub_page.is_some() { "Open World · Living Room PC" } else { "2560×1440 · 120 FPS · HEVC" },
+                line: if self.sub_page.is_some() {
+                    "Open World · Living Room PC"
+                } else {
+                    "120 FPS · 4 ms · 1440p HEVC HDR"
+                },
+                telemetry_dot: self.sub_page.is_none().then_some([0x45, 0xE0, 0xA0]),
                 surface: self.surface,
                 input: self.input,
                 sub_page: self.sub_page.is_some(),
@@ -122,10 +133,9 @@ impl Demo {
                 &mut self.state,
                 &dock,
                 &frame,
-                |ui, module| {
+                |ui, tab| {
                     let focus_first = ctx.memory(|m| m.focused().is_none());
                     if sub_page == Some(HELP) {
-                        // The help sheet brings its own way back: no footer under it (`app::control_center::show_page`).
                         menu_style::sheet(ui, crate::glyphs::Style::Xbox, crate::config::GamepadQuitCombo::default(), true, true, true);
                         return;
                     }
@@ -133,53 +143,73 @@ impl Demo {
                         stream_menu::shortcuts_page(ui, saved, focus_first);
                         return;
                     }
-                    if module == Module::Quick && let Some(notice) = notice {
+                    if tab == DrawerTab::Quick && let Some(notice) = notice {
                         cards::notice_row(ui, notice);
                         ui.add_space(cards::GAP);
                     }
-                    chosen = stream_menu::cards(ui, &dock, module, saved, None, focus_first);
-                    let page = dock.page(module).expect("the module shown has a page");
-                    if !page.cards.is_empty() {
+                    chosen = stream_menu::tab_cards(ui, &dock, tab, saved, None, focus_first);
+                    let has_cards = tab
+                        .modules()
+                        .iter()
+                        .filter_map(|m| dock.page(*m))
+                        .flat_map(|p| p.cards.iter())
+                        .any(|cell| !matches!(cell, nightjar_policy::stream_menu::Cell::Tile { id, .. } if *id == stream_menu::SLIDER));
+                    if has_cards {
                         ui.add_space(cards::GAP);
                     }
-                    if module == Module::Picture {
-                        cards::wide(ui, Icon::Gauge, "Quality", None, |ui| crate::stream_overlay_widgets::bitrate_slider(ui, kbps, true));
+                    if matches!(tab, DrawerTab::Quick | DrawerTab::Picture) && self.available.quality {
+                        cards::wide(ui, glyphs::Icon::Gauge, tr("Bitrate"), None, |ui| {
+                            crate::stream_overlay_widgets::bitrate_slider_bar(ui, kbps, true);
+                        });
                         ui.add_space(cards::GAP);
-                        cards::status_row(ui, Icon::Gauge, "Video encoder load", "62%");
                     }
-                    // As the app's pages: no empty group under a page of cards only (Clips).
-                    if page.rows.is_empty() {
+                    if tab == DrawerTab::Picture {
+                        cards::status_row(ui, glyphs::Icon::Pulse, "Video encoder load", "62%");
+                    }
+                    let rows: Vec<&'static str> = tab
+                        .modules()
+                        .iter()
+                        .filter_map(|m| dock.page(*m))
+                        .flat_map(|p| p.rows.iter().copied())
+                        .collect();
+                    if rows.is_empty() {
                         return;
                     }
                     menu_style::group(ui, |ui| {
-                        for id in &page.rows {
-                            match *id {
+                        for id in rows {
+                            match id {
                                 "night_mode" => {
-                                    menu_style::switch(ui, Icon::Speaker, "Night mode", night_mode);
+                                    menu_style::switch(ui, glyphs::Icon::Speaker, "Night mode", night_mode);
                                 }
                                 "image_clipboard_send" => {
-                                    menu_style::action(ui, Icon::Image, "Send image to PC", None);
+                                    menu_style::action(ui, glyphs::Icon::Image, "Send image to PC", None);
                                 }
                                 "image_clipboard_receive" => {
-                                    menu_style::action(ui, Icon::Image, "Copy PC image here", None);
+                                    menu_style::action(ui, glyphs::Icon::Image, "Copy PC image here", None);
                                 }
                                 "help" => {
-                                    menu_style::action(ui, Icon::Help, HELP, None);
+                                    menu_style::action(ui, glyphs::Icon::Help, HELP, None);
                                 }
                                 "usb_devices" => {
-                                    menu_style::action(ui, Icon::Usb, "USB devices", None);
+                                    menu_style::action(ui, glyphs::Icon::Usb, "USB devices", None);
                                 }
                                 "controller_settings" => {
-                                    menu_style::action(ui, Icon::Controller, "Controller settings", None);
+                                    menu_style::action(ui, glyphs::Icon::Controller, "Controller settings", None);
                                 }
                                 "session" => {
-                                    menu_style::action(ui, Icon::More, "Session & graphics", None);
+                                    menu_style::action(ui, glyphs::Icon::More, "Session & graphics", None);
                                 }
                                 "guests" => {
-                                    menu_style::action(ui, Icon::More, "Guests", None);
+                                    menu_style::action(ui, glyphs::Icon::More, "Guests", None);
+                                }
+                                "reconnect" => {
+                                    menu_style::action(ui, glyphs::Icon::More, "Reconnect", None);
+                                }
+                                "end_host_session" => {
+                                    menu_style::action(ui, glyphs::Icon::Power, "End session", None);
                                 }
                                 id => {
-                                    menu_style::action(ui, Icon::More, id, None);
+                                    menu_style::action(ui, glyphs::Icon::More, id, None);
                                 }
                             }
                         }
@@ -207,7 +237,6 @@ fn context() -> Context {
     theme::own_palette();
     let ctx = Context::default();
     theme::apply(&ctx);
-    // As `Gui::set_over_video` does before the stream's overlay draws.
     theme::set_over_video(&ctx, true);
     ctx
 }
@@ -231,7 +260,10 @@ fn texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, Color32)> {
         match shape {
             egui::Shape::Vec(list) => list.iter().for_each(|shape| walk(shape, out)),
             egui::Shape::Text(text) => {
-                let ink = text.override_text_color.or_else(|| text.galley.job.sections.first().map(|section| section.format.color)).unwrap_or(text.fallback_color);
+                let ink = text
+                    .override_text_color
+                    .or_else(|| text.galley.job.sections.first().map(|section| section.format.color))
+                    .unwrap_or(text.fallback_color);
                 out.push((text.galley.text().to_owned(), ink));
             }
             _ => {}
@@ -242,7 +274,6 @@ fn texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, Color32)> {
     out
 }
 
-/// The page title that stands for Shortcuts & help in a demo.
 const HELP: &str = "Shortcuts & help";
 
 fn paint(ctx: &Context, demo: &mut Demo) -> crate::shot::Canvas {
@@ -258,98 +289,104 @@ fn paint(ctx: &Context, demo: &mut Demo) -> crate::shot::Canvas {
 }
 
 #[test]
-fn the_dock_sits_at_the_right_edge_and_narrows_in_a_small_window() {
+fn the_dock_sits_at_the_right_edge_and_uses_full_width_without_a_vertical_rail() {
     let window = |w: f32, h: f32| geometry(Rect::from_min_size(egui::Pos2::ZERO, vec2(w, h)));
     let wide = window(1280.0, 800.0);
     assert_eq!(wide.placement, Placement::Dock);
     assert_eq!((wide.panel.width(), wide.panel.right(), wide.panel.height()), (tokens::SIZE_CONTROL_CENTER_WIDTH, 1280.0, 800.0));
-    assert_eq!(wide.rail.width(), tokens::SIZE_CONTROL_CENTER_RAIL);
-    assert!(wide.rail.left() == wide.panel.left() && wide.content.left() > wide.rail.right(), "the rail is the dock's left edge");
+    assert_eq!(wide.content.width(), tokens::SIZE_CONTROL_CENTER_WIDTH - 2.0 * MARGIN, "full drawer width goes to the 4-tab content");
     let small = window(720.0, 480.0);
     assert_eq!((small.placement, small.panel.width()), (Placement::Dock, tokens::SIZE_CONTROL_CENTER_WIDTH_COMPACT));
-    // A tall narrow window is the one place the policy gives the sheet.
     let tall = window(480.0, 900.0);
     assert_eq!(tall.placement, Placement::Sheet);
     assert_eq!((tall.panel.width(), tall.panel.bottom()), (480.0, 900.0));
-    assert!(tall.panel.top() > 200.0 && tall.rail.height() == tokens::SIZE_CONTROL_CENTER_RAIL);
-    // A narrow landscape window keeps the dock, never wider than the window.
+    assert!(tall.panel.top() > 200.0);
     assert_eq!(window(540.0, 400.0).placement, Placement::Dock);
     assert_eq!(window(300.0, 200.0).panel.width(), 300.0);
 }
 
 #[test]
-fn the_rail_lists_only_modules_with_something() {
+fn the_four_pill_top_tab_bar_groups_available_modules_cleanly() {
     let ctx = context();
     let mut demo = Demo::new();
     demo.settle(&ctx);
-    let dock = demo.dock();
-    for module in Module::ALL {
-        assert_eq!(ctx.read_response(rail_id(module)).is_some(), dock.page(module).is_some(), "{module:?}");
-    }
-    assert!(dock.page(Module::Clips).is_none(), "no gate is open: Clips has nothing");
-    // A plain stream: no microphone, PC page, controller extras or guests; the controller editor opens.
+    let shown: Vec<DrawerTab> = DrawerTab::ALL
+        .into_iter()
+        .filter(|tab| ctx.read_response(tab_id(*tab)).is_some())
+        .collect();
+    assert_eq!(shown, [DrawerTab::Quick, DrawerTab::Picture, DrawerTab::Audio, DrawerTab::ControlsPc]);
+
+    // A plain stream without audio switches omits the Audio tab cleanly.
     let (ctx, mut plain) = (context(), Demo::new());
     plain.available = Available { overlay: true, quality: true, controller_settings: true, ..Default::default() };
     plain.settle(&ctx);
-    let shown: Vec<Module> = Module::ALL.into_iter().filter(|module| ctx.read_response(rail_id(*module)).is_some()).collect();
-    assert_eq!(shown, [Module::Quick, Module::Picture, Module::Controller, Module::Power]);
+    let shown: Vec<DrawerTab> = DrawerTab::ALL
+        .into_iter()
+        .filter(|tab| ctx.read_response(tab_id(*tab)).is_some())
+        .collect();
+    assert_eq!(shown, [DrawerTab::Quick, DrawerTab::Picture, DrawerTab::ControlsPc]);
 }
 
 #[test]
-fn opening_puts_the_focus_on_the_first_card_and_left_reaches_the_rail() {
+fn opening_puts_the_focus_on_the_first_card_and_up_reaches_the_top_tab_bar() {
     let ctx = context();
     let mut demo = Demo::new();
     demo.settle(&ctx);
     assert_eq!(focused(&ctx), Some(stream_menu::card_id("controller_mouse")), "A right after opening never leaves the stream");
-    demo.frame(&ctx, key(Key::ArrowLeft, Modifiers::NONE));
+    demo.frame(&ctx, key(Key::ArrowUp, Modifiers::NONE));
     demo.settle(&ctx);
-    assert_eq!(focused(&ctx), Some(rail_id(Module::Quick)), "Left from the first column lands on the module shown");
-    assert_eq!(demo.state.module, Module::Quick);
-    // Along the rail the focus turns the pages.
-    demo.frame(&ctx, key(Key::ArrowDown, Modifiers::NONE));
-    demo.settle(&ctx);
-    assert_eq!((focused(&ctx), demo.state.module), (Some(rail_id(Module::Picture)), Module::Picture));
+    assert_eq!(focused(&ctx), Some(tab_id(DrawerTab::Quick)), "Up from top row lands on the active tab");
+    assert_eq!(demo.state.tab, DrawerTab::Quick);
+    // Moving right along the 4-pill top tab bar turns to Picture immediately.
     demo.frame(&ctx, key(Key::ArrowRight, Modifiers::NONE));
     demo.settle(&ctx);
-    let on_page = focused(&ctx).expect("Right goes into the page");
-    assert!(Module::ALL.iter().all(|module| rail_id(*module) != on_page));
-    assert_eq!(demo.state.module, Module::Picture, "and the page stays");
-    // Back over to the rail from lower down the page: still the module shown.
+    assert_eq!((focused(&ctx), demo.state.tab), (Some(tab_id(DrawerTab::Picture)), DrawerTab::Picture));
+    // Moving down enters the Picture page while keeping Picture selected.
     demo.frame(&ctx, key(Key::ArrowDown, Modifiers::NONE));
     demo.settle(&ctx);
-    demo.frame(&ctx, key(Key::ArrowLeft, Modifiers::NONE));
-    demo.settle(&ctx);
-    assert_eq!((focused(&ctx), demo.state.module), (Some(rail_id(Module::Picture)), Module::Picture));
+    let on_page = focused(&ctx).expect("Down goes into the page");
+    assert!(DrawerTab::ALL.iter().all(|tab| tab_id(*tab) != on_page));
+    assert_eq!(demo.state.tab, DrawerTab::Picture, "and the tab stays");
 }
 
 #[test]
-fn ctrl_tab_and_the_triggers_step_through_the_modules_and_stop_at_the_ends() {
+fn ctrl_tab_and_bumpers_or_triggers_step_through_the_four_tabs_and_stop_at_ends() {
     let ctx = context();
     let mut demo = Demo::new();
     demo.settle(&ctx);
     demo.frame(&ctx, key(Key::Tab, Modifiers::CTRL));
     demo.settle(&ctx);
-    assert_eq!(demo.state.module, Module::Picture);
+    assert_eq!(demo.state.tab, DrawerTab::Picture);
     assert!(focused(&ctx).is_some(), "the focus is not lost with the page");
     demo.frame(&ctx, key(Key::Tab, Modifiers::CTRL | Modifiers::SHIFT));
     demo.settle(&ctx);
-    assert_eq!(demo.state.module, Module::Quick);
+    assert_eq!(demo.state.tab, DrawerTab::Quick);
     assert_eq!(focused(&ctx), Some(stream_menu::card_id("controller_mouse")));
-    // The triggers ask through the state; before the first module there is nothing.
+    // Bumpers/triggers ask through the state; before Quick there is nothing.
     demo.state.request_step(false);
     demo.settle(&ctx);
-    assert_eq!(demo.state.module, Module::Quick);
-    let last = demo.dock().pages.last().unwrap().module;
-    for _ in 0..Module::ALL.len() + 2 {
+    assert_eq!(demo.state.tab, DrawerTab::Quick);
+    for _ in 0..DrawerTab::ALL.len() + 2 {
         demo.state.request_step(true);
         demo.frame(&ctx, Vec::new());
     }
-    assert_eq!((demo.state.module, last), (Module::Power, Module::Power), "the last module is where it stops");
-    // A page a card opened keeps the module: the triggers rest.
+    assert_eq!(demo.state.tab, DrawerTab::ControlsPc, "Controls & PC is where stepping stops");
+    // A sub-page holds the active tab while bumpers/triggers rest.
     demo.sub_page = Some("Shortcuts");
     demo.state.request_step(false);
     demo.frame(&ctx, key(Key::Tab, Modifiers::CTRL | Modifiers::SHIFT));
-    assert_eq!(demo.state.module, Module::Power);
+    assert_eq!(demo.state.tab, DrawerTab::ControlsPc);
+}
+
+#[test]
+fn quick_tab_surfaces_live_bitrate_slider_and_telemetry_header() {
+    let ctx = context();
+    let mut demo = Demo::new();
+    let shapes = demo.settle(&ctx);
+    let all = texts(&shapes);
+    assert!(all.iter().any(|(text, _)| text == "120 FPS · 4 ms · 1440p HEVC HDR"), "live telemetry header shown: {all:?}");
+    assert!(all.iter().any(|(text, _)| text == "Bitrate"), "live Bitrate slider card sits directly on Quick");
+    assert!(all.iter().any(|(text, _)| text == "40 Mbps"), "live bitrate readout shown on Quick: {all:?}");
 }
 
 #[test]
@@ -359,7 +396,6 @@ fn the_focus_returns_to_where_it_was_when_it_opens_again() {
     demo.settle(&ctx);
     ctx.memory_mut(|m| m.request_focus(stream_menu::card_id("overlay")));
     demo.settle(&ctx);
-    // Closed: the stream has the keys, and nothing of the dock is drawn.
     demo.state.closed();
     ctx.memory_mut(|m| m.surrender_focus(stream_menu::card_id("overlay")));
     for _ in 0..2 {
@@ -368,14 +404,13 @@ fn the_focus_returns_to_where_it_was_when_it_opens_again() {
     assert_eq!(focused(&ctx), None);
     demo.settle(&ctx);
     assert_eq!(focused(&ctx), Some(stream_menu::card_id("overlay")));
-    // On another module too, and a control that is gone gives way to the first card.
     demo.state.select(&ctx, Module::Audio);
     demo.settle(&ctx);
     assert_eq!(focused(&ctx), Some(stream_menu::card_id("microphone")));
     demo.state.closed();
     demo.available.microphone = None;
     demo.settle(&ctx);
-    assert_eq!(demo.state.module, Module::Audio, "the module is kept");
+    assert_eq!(demo.state.tab, DrawerTab::Audio, "the tab is kept");
     assert!(focused(&ctx).is_some(), "something has the focus again");
 }
 
@@ -384,7 +419,6 @@ fn a_way_out_that_had_the_focus_does_not_get_it_back_when_it_opens_again() {
     let ctx = context();
     let mut demo = Demo::new();
     demo.settle(&ctx);
-    // Tab down to the footer: Return to stream, Disconnect and Quit game stand under the page.
     let bottom = |ctx: &Context| focused(ctx).and_then(|id| ctx.read_response(id)).map_or(0.0, |r| r.rect.top());
     for _ in 0..40 {
         if bottom(&ctx) > 800.0 - 140.0 {
@@ -414,7 +448,7 @@ fn a_click_on_the_video_returns_to_the_stream_and_one_on_the_dock_does_not() {
     assert!(clicked);
     let g = geometry(Rect::from_min_size(egui::Pos2::ZERO, demo.size));
     let mut clicked = false;
-    for events in click(pos2(g.rail.center().x, g.rail.bottom() - 60.0)) {
+    for events in click(pos2(g.panel.left() + 8.0, g.panel.bottom() - 60.0)) {
         demo.frame(&ctx, events);
         clicked |= demo.shown.scrim_clicked;
     }
@@ -422,25 +456,23 @@ fn a_click_on_the_video_returns_to_the_stream_and_one_on_the_dock_does_not() {
 }
 
 #[test]
-fn the_footer_stays_under_every_page_with_one_red_control() {
+fn the_footer_stays_under_every_tab_with_one_outlined_soft_danger_control() {
     let ctx = context();
     let mut demo = Demo::new();
-    for module in [Module::Quick, Module::Picture, Module::Power] {
-        demo.state.select(&ctx, module);
+    for tab in [DrawerTab::Quick, DrawerTab::Picture, DrawerTab::ControlsPc] {
+        demo.state.select_tab(&ctx, tab);
         let texts = texts(&demo.settle(&ctx));
         for label in ["Return to stream", "Disconnect", "Quit game"] {
-            assert_eq!(texts.iter().filter(|(text, _)| text == label).count(), 1, "{label} on {module:?}");
+            assert_eq!(texts.iter().filter(|(text, _)| text == label).count(), 1, "{label} on {tab:?}");
         }
         let red = texts.iter().filter(|(_, ink)| *ink == *theme::ERROR).map(|(text, _)| text.as_str()).collect::<Vec<_>>();
-        assert_eq!(red, ["Quit game"], "the one red control on {module:?}");
+        assert_eq!(red, ["Quit game"], "the one red control on {tab:?}");
     }
-    // Clicking it asks through the same way out as before.
     demo.settle(&ctx);
     assert_eq!(demo.leave, None);
 }
 
-/// The dock and everything in it are Obsidian Night whatever the theme: the same inks and the
-/// same pixels by day and on OLED; high contrast is solid black with a bright rim.
+/// The dock is night-locked Smoked Obsidian whatever the theme; high contrast is solid black with a 2 px rim.
 #[test]
 fn the_control_center_is_night_in_every_theme_and_black_in_high_contrast() {
     let frame_in = |look: Look| {
@@ -449,14 +481,14 @@ fn the_control_center_is_night_in_every_theme_and_black_in_high_contrast() {
         theme::apply(&ctx);
         theme::set_over_video(&ctx, true);
         let mut demo = Demo::new();
-        demo.state.module = Module::Audio;
+        demo.state.tab = DrawerTab::Audio;
         let inks = texts(&demo.settle(&ctx));
         (inks, paint(&ctx, &mut demo))
     };
     let (night, night_canvas) = frame_in(Look::Night);
-    assert!(night.iter().any(|(text, ink)| text == "Open World" && *ink == tokens::SURFACE_CONTROL_CENTER_LABEL));
+    assert!(night.iter().any(|(text, ink)| text == "Open World" && *ink == ob::DRAWER_LABEL));
     let g = geometry(Rect::from_min_size(egui::Pos2::ZERO, vec2(1280.0, 800.0)));
-    let spots = [g.rail.center_bottom() - vec2(0.0, 40.0), g.content.center(), g.content.left_top() + vec2(40.0, 120.0), pos2(200.0, 400.0)];
+    let spots = [g.content.center(), g.content.left_top() + vec2(40.0, 140.0), pos2(200.0, 400.0)];
     for look in [Look::Day, Look::Oled] {
         let (inks, canvas) = frame_in(look);
         assert_eq!(inks, night, "{look:?}: every label keeps its night ink");
@@ -467,8 +499,8 @@ fn the_control_center_is_night_in_every_theme_and_black_in_high_contrast() {
     }
     let (high, canvas) = frame_in(Look::HighContrast);
     assert!(high.iter().any(|(text, ink)| text == "Open World" && *ink == Color32::WHITE));
-    let rail = g.rail.center_bottom() - vec2(0.0, 40.0);
-    let black = canvas.pixel(rail.x as usize, rail.y as usize);
+    let empty = g.content.center_bottom() - vec2(0.0, 160.0);
+    let black = canvas.pixel(empty.x as usize, empty.y as usize);
     assert!(black[..3].iter().all(|c| *c < 0.004), "high contrast is solid black: {black:?}");
     let rim = canvas.pixel(g.panel.left() as usize, 400);
     assert!(rim[..3].iter().all(|c| *c > 0.5), "with a bright rim: {rim:?}");
@@ -486,41 +518,34 @@ fn high_contrast_hides_the_video_under_the_dock() {
     let white = ctx.load_texture("white", egui::ColorImage::filled([4, 4], Color32::WHITE), egui::TextureOptions::LINEAR);
     let mut demo = Demo::new();
     demo.video = Some((white.id(), Color32::WHITE));
-    demo.state.module = Module::Power;
+    demo.state.tab = DrawerTab::Audio;
     let g = geometry(Rect::from_min_size(egui::Pos2::ZERO, demo.size));
-    for surface in [Surface::Solid, Surface::Blurred] {
+    for surface in [Surface::Solid, Surface::Baked, Surface::Blurred] {
         demo.surface = surface;
         let canvas = paint(&ctx, &mut demo);
-        for spot in [g.content.center(), g.rail.center_bottom() - vec2(0.0, 80.0)] {
-            let seen = canvas.pixel(spot.x as usize, spot.y as usize);
-            assert!(seen[..3].iter().all(|c| *c < 0.004), "{surface:?} at {spot:?}: {seen:?}");
-        }
+        let spot = g.content.center_bottom() - vec2(0.0, 160.0);
+        let seen = canvas.pixel(spot.x as usize, spot.y as usize);
+        assert!(seen[..3].iter().all(|c| *c < 0.004), "{surface:?} at {spot:?}: {seen:?}");
     }
     theme::own_palette();
 }
 
-/// The surface the policy gives decides the dock's fill: baked is the opaque night fill, blurred
-/// lets the (blurred) video through the lighter one.
+/// Zero stream-time blur: the Control Center never installs a blur callback or samples `LIVE_BACKDROP`.
 #[test]
-fn the_surface_decides_what_the_dock_is_painted_on() {
+fn control_center_never_requests_stream_time_blur() {
     let ctx = context();
     crate::live_glass::set_tier(&ctx, crate::live_glass::Tier::Live);
-    let white = ctx.load_texture("white", egui::ColorImage::filled([4, 4], Color32::WHITE), egui::TextureOptions::LINEAR);
     let mut demo = Demo::new();
-    demo.video = Some((white.id(), Color32::WHITE));
-    let g = geometry(Rect::from_min_size(egui::Pos2::ZERO, demo.size));
-    let spot = g.rail.center_bottom() - vec2(-120.0, 150.0);
-    let mut at = |surface: Surface| {
-        demo.surface = surface;
-        paint(&ctx, &mut demo).pixel(spot.x as usize, spot.y as usize)[1]
-    };
-    let (blurred, baked) = (at(Surface::Blurred), at(Surface::Baked));
-    assert!(baked < 0.2, "the baked fill hides a white frame: {baked}");
-    assert!(blurred > baked && blurred < 0.2, "the blurred one lets it glow through, still dark: {blurred} over {baked}");
+    demo.surface = Surface::Blurred;
+    let shapes = demo.settle(&ctx);
+    assert!(shapes.iter().all(|s| !matches!(s.shape, egui::Shape::Callback(_))), "no blur boundary callback");
+    assert!(
+        shapes.iter().all(|s| !matches!(&s.shape, egui::Shape::Mesh(m) if m.texture_id == crate::live_glass::LIVE_BACKDROP)),
+        "never samples LIVE_BACKDROP"
+    );
 }
 
-/// Over a white frame, the worst there is, both labels keep 4.5:1 on the dock: on the blurred
-/// surface, on the baked one and inside a card.
+/// Over a white frame, the worst there is, both labels keep >= 4.5:1 contrast on Smoked Obsidian.
 #[test]
 fn the_labels_keep_their_contrast_over_a_white_frame() {
     let ctx = context();
@@ -528,23 +553,21 @@ fn the_labels_keep_their_contrast_over_a_white_frame() {
     let white = ctx.load_texture("white", egui::ColorImage::filled([4, 4], Color32::WHITE), egui::TextureOptions::LINEAR);
     let mut demo = Demo::new();
     demo.video = Some((white.id(), Color32::WHITE));
-    demo.state.module = Module::Power;
     let g = geometry(Rect::from_min_size(egui::Pos2::ZERO, demo.size));
-    // An empty spot of the page, and one inside the first card of Quick.
-    let spots = [(Module::Power, g.content.center()), (Module::Quick, g.content.left_top() + vec2(100.0, 70.0))];
+    let spots = [
+        (DrawerTab::Audio, g.content.center_bottom() - vec2(0.0, 160.0)),
+        (DrawerTab::Quick, g.content.left_top() + vec2(100.0, 115.0)),
+    ];
     let linear = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
     let luminance = |rgb: [f32; 3]| 0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2]);
     let ink = |c: Color32| luminance([f32::from(c.r()) / 255.0, f32::from(c.g()) / 255.0, f32::from(c.b()) / 255.0]);
-    for surface in [Surface::Blurred, Surface::Baked] {
-        for (module, spot) in spots {
-            demo.surface = surface;
-            demo.state.module = module;
-            let seen = paint(&ctx, &mut demo).pixel(spot.x as usize, spot.y as usize);
-            let under = luminance([seen[0], seen[1], seen[2]]);
-            for (name, label) in [("label", tokens::SURFACE_CONTROL_CENTER_LABEL), ("secondary label", tokens::SURFACE_CONTROL_CENTER_LABEL_SECONDARY)] {
-                let ratio = (ink(label) + 0.05) / (under + 0.05);
-                assert!(ratio >= 4.5, "the {name} on {surface:?} at {module:?}: {ratio:.2}:1 over {seen:?}");
-            }
+    for (tab, spot) in spots {
+        demo.state.tab = tab;
+        let seen = paint(&ctx, &mut demo).pixel(spot.x as usize, spot.y as usize);
+        let under = luminance([seen[0], seen[1], seen[2]]);
+        for (name, label) in [("label", ob::DRAWER_LABEL), ("secondary label", ob::DRAWER_LABEL_SECONDARY)] {
+            let ratio = (ink(label) + 0.05) / (under + 0.05);
+            assert!(ratio >= 4.5, "the {name} at {tab:?}: {ratio:.2}:1 over {seen:?}");
         }
     }
 }
@@ -558,7 +581,6 @@ fn shoot(dir: &std::path::Path, name: &str, size: (f32, f32, f32), look: Look, b
     let art = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/src/debug/assets/demo/art/3.jpg");
     let art = image::load_from_memory(&std::fs::read(art).expect("the demo cover")).expect("a JPEG").to_rgba8();
     let mut pixels = egui::ColorImage::from_rgba_unmultiplied([art.width() as usize, art.height() as usize], &art);
-    // A bright frame (a snow field at noon) and a dark one (a cave) from the same picture.
     for pixel in &mut pixels.pixels {
         let lift = |c: u8| if bright { 150 + (u16::from(c) * 105 / 255) as u8 } else { (u16::from(c) * 70 / 255) as u8 };
         *pixel = Color32::from_rgb(lift(pixel.r()), lift(pixel.g()), lift(pixel.b()));
@@ -567,15 +589,13 @@ fn shoot(dir: &std::path::Path, name: &str, size: (f32, f32, f32), look: Look, b
     let mut demo = Demo::new();
     (demo.size, demo.ppp) = (vec2(size.0, size.1), size.2);
     demo.video = Some((video.id(), Color32::WHITE));
-    demo.surface = Surface::Blurred;
+    demo.surface = Surface::Baked;
     set(&mut demo);
     paint(&ctx, &mut demo).save(&dir.join(format!("{name}.png")));
     theme::own_palette();
 }
 
-/// The Control Center over a bright and a dark frame, each module, a card that is on, the slider
-/// card, a sub-page, the footer focused, by night, by day (still night) and in high contrast, at
-/// 1280x800, in a small window and at 4K's proportions:
+/// Visual review screenshots of the 4-tab Obsidian Ruby Control Center:
 /// `NIGHTJAR_SHOTS=<dir> cargo test -p nightjar-desktop-ui --lib control_center_screenshots -- --ignored`.
 #[test]
 #[ignore = "writes PNGs; set NIGHTJAR_SHOTS"]
@@ -585,13 +605,14 @@ fn control_center_screenshots() {
     let only = std::env::var("NIGHTJAR_SHOTS_ONLY").ok();
     let wanted = |name: &str| only.as_ref().is_none_or(|only| name.contains(only.as_str()));
     let deck = (1280.0, 800.0, 1.0);
-    for module in [Module::Quick, Module::Picture, Module::Audio, Module::Pc, Module::Controller, Module::Guests, Module::Power] {
+    for tab in DrawerTab::ALL {
         for bright in [true, false] {
-            let name = format!("cc-{}-{}", module.key(), if bright { "bright" } else { "dark" });
+            let name = format!("cc-{}-{}", tab.key(), if bright { "bright" } else { "dark" });
             if wanted(&name) {
                 shoot(&dir, &name, deck, Look::Night, bright, |demo| {
-                    demo.state.module = module;
+                    demo.state.tab = tab;
                     demo.available.mouse = Some(true);
+                    demo.available.dvr = Some(true);
                     demo.notice = Some("The game started at 1920×1080: the PC could not switch its display to 2560×1440.");
                     demo.input = InputSource::Pad(glyphs::Style::Xbox);
                 });
@@ -599,49 +620,22 @@ fn control_center_screenshots() {
         }
     }
     let cases = [
-        ("cc-day-quick", deck, Look::Day, true, Surface::Blurred),
-        ("cc-oled-quick", deck, Look::Oled, false, Surface::Blurred),
-        ("cc-high-contrast-quick", deck, Look::HighContrast, true, Surface::Solid),
-        ("cc-baked-quick", deck, Look::Night, true, Surface::Baked),
-        ("cc-small-quick", (720.0, 480.0, 1.0), Look::Night, true, Surface::Blurred),
-        ("cc-small-high-contrast", (720.0, 480.0, 1.0), Look::HighContrast, false, Surface::Solid),
-        ("cc-4k-quick", (1920.0, 1080.0, 2.0), Look::Night, false, Surface::Blurred),
-        ("cc-4k-day", (1920.0, 1080.0, 2.0), Look::Day, true, Surface::Blurred),
-        ("cc-sheet-quick", (480.0, 900.0, 1.0), Look::Night, true, Surface::Baked),
+        ("cc-day-quick", deck, Look::Day, true),
+        ("cc-oled-quick", deck, Look::Oled, false),
+        ("cc-high-contrast-quick", deck, Look::HighContrast, true),
+        ("cc-small-quick", (720.0, 480.0, 1.0), Look::Night, true),
+        ("cc-4k-quick", (1920.0, 1080.0, 2.0), Look::Night, false),
+        ("cc-sheet-quick", (480.0, 900.0, 1.0), Look::Night, true),
     ];
-    for (name, size, look, bright, surface) in cases {
+    for (name, size, look, bright) in cases {
         if wanted(name) {
             shoot(&dir, name, size, look, bright, |demo| {
-                demo.surface = surface;
                 demo.available.mouse = Some(true);
+                demo.input = InputSource::Pad(glyphs::Style::Xbox);
             });
         }
     }
     if wanted("cc-sub-page") {
         shoot(&dir, "cc-sub-page", deck, Look::Night, true, |demo| demo.sub_page = Some("Shortcuts"));
-    }
-    // Instant Replay while a recording runs, and Quick Suspend's paused game (Resume game on Power).
-    for (name, look, module) in [("cc-clips-recording", Look::Night, Module::Clips), ("cc-clips-day", Look::Day, Module::Clips), ("cc-power-paused", Look::Night, Module::Power)] {
-        if wanted(name) {
-            shoot(&dir, name, deck, look, true, |demo| {
-                demo.state.module = module;
-                demo.available.dvr = Some(true);
-                demo.available.suspend = Some(true);
-            });
-        }
-    }
-    for (name, look, size) in [("cc-help-sheet", Look::Night, deck), ("cc-help-sheet-day", Look::Day, deck), ("cc-help-sheet-4k", Look::Night, (1920.0, 1080.0, 2.0))] {
-        if wanted(name) {
-            shoot(&dir, name, size, look, true, |demo| demo.sub_page = Some(HELP));
-        }
-    }
-    if wanted("cc-picture-4k") {
-        shoot(&dir, "cc-picture-4k", (1920.0, 1080.0, 2.0), Look::Night, true, |demo| demo.state.module = Module::Picture);
-    }
-    if wanted("cc-picture-high-contrast") {
-        shoot(&dir, "cc-picture-high-contrast", deck, Look::HighContrast, true, |demo| {
-            demo.state.module = Module::Picture;
-            demo.surface = Surface::Solid;
-        });
     }
 }

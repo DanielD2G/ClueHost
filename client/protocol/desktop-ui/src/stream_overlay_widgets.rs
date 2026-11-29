@@ -114,12 +114,24 @@ impl Scrub {
 
 /// The bitrate slider. `value` (kbps) follows it; true when the new value should be sent.
 pub fn bitrate_slider(ui: &mut egui::Ui, value: &mut u32, enabled: bool) -> bool {
+    bitrate_slider_inner(ui, value, enabled, true)
+}
+
+/// Compact bitrate slider without a leading "Bitrate" label (for wide cards whose own header
+/// already titles the control).
+pub fn bitrate_slider_bar(ui: &mut egui::Ui, value: &mut u32, enabled: bool) -> bool {
+    bitrate_slider_inner(ui, value, enabled, false)
+}
+
+fn bitrate_slider_inner(ui: &mut egui::Ui, value: &mut u32, enabled: bool, show_label: bool) -> bool {
     let mut at = position(*value);
     let before = at;
     let response = ui
         .horizontal(|ui| {
-            ui.add_space(crate::menu_style::PAD);
-            ui.label(tr("Bitrate"));
+            if show_label {
+                ui.add_space(crate::menu_style::PAD);
+                ui.label(tr("Bitrate"));
+            }
             ui.add_enabled_ui(enabled, |ui| {
                 crate::theme::slider(
                     ui,

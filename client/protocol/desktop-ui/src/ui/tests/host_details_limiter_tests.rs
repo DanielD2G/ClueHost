@@ -18,7 +18,7 @@ fn assert_one_group(f: &Frames, rows: &[(&str, &str)]) -> Vec<(Rect, Rect)> {
         assert!((label.left() - rows[0].0.left()).abs() < 0.5 && (value.right() - rows[0].1.right()).abs() < 0.5, "one edge for the labels, one for the values: {rows:?}");
         assert!(label.right() + space::M <= value.left() + 0.5, "{label:?} {value:?}");
     }
-    assert!(rows.windows(2).all(|w| (w[1].0.center().y - w[0].0.center().y - design_tokens::SIZE_ROW_HEIGHT).abs() < 0.5), "the rows join: {rows:?}");
+    assert!(rows.windows(2).all(|w| (w[1].0.center().y - w[0].0.center().y - GROUP_ROW_H).abs() < 0.5), "the rows join: {rows:?}");
     rows
 }
 
@@ -32,7 +32,7 @@ fn the_pc_section_is_one_group_of_rows_down_to_the_web_ui() {
     let heading = topmost(&f, "PC").0;
     assert!(heading.bottom() <= rows[0].0.top(), "the heading over its rows: {heading:?} {rows:?}");
     // The web UI's row is the group's last: it starts where the GPU's ends, with no gap between them.
-    let ends = rows[2].0.center().y + design_tokens::SIZE_ROW_HEIGHT / 2.0;
+    let ends = rows[2].0.center().y + GROUP_ROW_H / 2.0;
     let web = topmost(&f, "The PC’s web UI").0;
     assert!(web.top() >= ends && web.top() - ends < 12.0, "{web:?} under a row that ends at {ends}");
     let mut inks = Vec::new();
@@ -97,7 +97,7 @@ fn the_limiter_rows_are_one_group_with_each_value_at_its_trailing_edge() {
         assert!(label.right() + space::M <= value.left() + 0.5, "{label:?} {value:?}");
     }
     // The rows join: a row's height from one to the next, with no gap between them.
-    assert!(rows.windows(2).all(|w| (w[1].0.center().y - w[0].0.center().y - design_tokens::SIZE_ROW_HEIGHT).abs() < 0.5), "{rows:?}");
+    assert!(rows.windows(2).all(|w| (w[1].0.center().y - w[0].0.center().y - GROUP_ROW_H).abs() < 0.5), "{rows:?}");
     // The group is the page's column: its values end near where the row under it ends its button.
     let button = f.placed.iter().find(|(t, ..)| t == "Test this PC").map(|p| p.1).expect("the page's check");
     assert!(rows[0].1.right() > button.right() && rows[0].1.right() - button.right() < 40.0, "{rows:?} {button:?}");

@@ -15,8 +15,6 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Stream pixels", "Пікселі трансляції"),
     ("Quick", "Швидке"),
     ("Picture", "Зображення"),
-    ("Clips", "Кліпи"),
-    ("Power", "Живлення"),
     ("Video encoder", "Відеокодер"),
     ("Forward with usbipd-win", "Переспрямувати через usbipd-win"),
     ("Windows keeps its own driver on the device: usbipd-win lends it to the PC while it is attached. Windows asks for administrator rights to share it, and again to stop.", "Windows зберігає власний драйвер пристрою: usbipd-win позичає його ПК, поки він під’єднаний. Windows запитує права адміністратора, щоб надати спільний доступ, і ще раз, щоб його припинити."),
@@ -226,4 +224,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Controller layout", "Розкладка контролера"),
     ("Resolution scale", "Масштаб роздільної здатності"),
     ("Display", "Дисплей"),
+    ("Controls & PC", "Керування та ПК"),
+    ("Pacing", "Темп кадрів"),
+    ("Video fit", "Масштаб відео"),
 ];

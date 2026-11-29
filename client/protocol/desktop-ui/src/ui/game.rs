@@ -1,7 +1,7 @@
 //! A game's page: its cover glowing in its own ambient, the state and store over a large title, the
 //! PC's line, the one moon button with Favourite and Quit game, and a few rows on the art.
 
-use super::chrome::{capsule_width, control_capsule, info_chip, play_button, play_width};
+use super::chrome::{capsule_width, control_capsule, danger_capsule, info_chip, play_button, play_width};
 use super::design_tokens as t;
 use super::dialogs::hide_keys_of;
 use super::pcs::{pc_action, pc_line_of, PcAction, PcLine};
@@ -9,30 +9,32 @@ use super::*;
 use super::{glass, spring};
 use egui::Shape;
 
-/// The cover's share of the page, its limits, and what it leaves under it in a short window.
-const COVER_SHARE: f32 = 0.2835;
-const COVER_MIN_W: f32 = 160.0;
-/// The widest any cover is drawn: covers are kept no larger than this page shows them.
+/// Compact Game Detail cover metrics (~25% tighter header so actions and rows sit above the fold).
+const COVER_SHARE: f32 = 0.22;
+const COVER_MIN_W: f32 = 144.0;
+/// The widest any cover is drawn on Game Detail (kept compact while preserving cache tier export).
 pub(super) const COVER_MAX_W: f32 = crate::hosts::COVER_POINTS[0];
-const COVER_FOOT: f32 = 48.0;
+const DETAIL_COVER_MAX_W: f32 = 248.0;
+const COVER_FOOT: f32 = 40.0;
 /// The glow of the cover's colour and the dark shadow under it.
-const GLOW_BLUR: f32 = 110.0;
-const SHADOW_Y: f32 = 30.0;
-const SHADOW_BLUR: f32 = 70.0;
+const GLOW_BLUR: f32 = 90.0;
+const SHADOW_Y: f32 = 22.0;
+const SHADOW_BLUR: f32 = 54.0;
 /// Between cover and column, as a share of the page and at most.
-const GAP_SHARE: f32 = 0.04;
-const GAP_LEAST: f32 = 24.0;
-const GAP_MOST: f32 = 52.0;
+const GAP_SHARE: f32 = 0.034;
+const GAP_LEAST: f32 = 22.0;
+const GAP_MOST: f32 = 40.0;
 /// Under this width the column moves below the cover.
 const COLUMN_LEAST: f32 = 400.0;
 const COLUMN_MOST: f32 = 820.0;
-const CHIP_H: f32 = 32.0;
+const CHIP_H: f32 = 30.0;
 const CHIP_GAP: f32 = 8.0;
-const TITLE_LEAST: f32 = 34.0;
-const TITLE_PER_WIDTH: f32 = 0.11;
-const PLAY_H: f32 = 64.0;
-const PLAY_LEAST_W: f32 = 228.0;
-const CAPSULE_H: f32 = 56.0;
+const TITLE_LEAST: f32 = 28.0;
+const TITLE_MOST: f32 = 40.0;
+const TITLE_PER_WIDTH: f32 = 0.085;
+const PLAY_H: f32 = 52.0;
+const PLAY_LEAST_W: f32 = 196.0;
+const CAPSULE_H: f32 = 48.0;
 const BUTTON_GAP: f32 = 12.0;
 const ROW_PAD: f32 = 18.0;
 const ROW_V_PAD: f32 = 11.0;
@@ -54,7 +56,7 @@ pub(super) struct GameLayout {
 pub(super) fn game_layout(top_left: Pos2, width: f32, bottom: f32) -> GameLayout {
     let tall = ((bottom - top_left.y - COVER_FOOT) / 1.5).max(COVER_MIN_W);
     let cover_w = (width * COVER_SHARE)
-        .clamp(COVER_MIN_W, COVER_MAX_W)
+        .clamp(COVER_MIN_W, DETAIL_COVER_MAX_W.min(COVER_MAX_W))
         .min(tall)
         .floor();
     let cover = Rect::from_min_size(top_left, vec2(cover_w, (cover_w * 1.5).floor()));
@@ -236,7 +238,7 @@ pub(super) fn facts_lines(facts: &nightjar_policy::game_info::cache::Facts) -> V
 }
 
 fn title_galley(ui: &Ui, title: &str, width: f32) -> std::sync::Arc<egui::Galley> {
-    let size = (width * TITLE_PER_WIDTH).clamp(TITLE_LEAST, t::TYPE_HERO_SIZE);
+    let size = (width * TITLE_PER_WIDTH).clamp(TITLE_LEAST, TITLE_MOST);
     let format = egui::TextFormat {
         font_id: semibold(size),
         color: *ON_SURFACE,
@@ -369,7 +371,7 @@ impl Launcher {
             info_chip(ui, x, mid, None, store);
         }
         // Their line is held without any, so a game that starts moves nothing.
-        y += CHIP_H + 14.0;
+        y += CHIP_H + 10.0;
         let title = title_galley(ui, &game.title, room);
         ui.painter()
             .galley(pos2(left, y), title.clone(), *ON_SURFACE);
@@ -377,7 +379,7 @@ impl Launcher {
         if title.elided {
             let _ = cover_response.clone().on_hover_text(game.title.clone());
         }
-        y += title_h + 8.0;
+        y += title_h + 6.0;
         // What IGDB says of the game, with the player's keys: its genres, themes and time to beat.
         // By the game id alone, as All games keys the same game's facts.
         let looked_up = crate::hosts::game_of(&game.title, game.game_id.as_deref(), None);
@@ -389,11 +391,11 @@ impl Launcher {
             for line in facts_lines(facts) {
                 let galley = ui.painter().layout(line, regular(t::TYPE_SUB_SIZE), *ON_SURFACE_VARIANT, room);
                 ui.painter().galley(pos2(left, y), galley.clone(), *ON_SURFACE_VARIANT);
-                y += galley.size().y + 4.0;
+                y += galley.size().y + 3.0;
             }
-            y += 6.0;
+            y += 4.0;
         }
-        y = self.pc_words(ui, host, &state, source.name, left, y, room) + 22.0;
+        y = self.pc_words(ui, host, &state, source.name, left, y, room) + 16.0;
 
         // One line, only when there is something to know.
         let problem = state.list_problem(host);
@@ -435,7 +437,7 @@ impl Launcher {
             y,
             commands,
         );
-        y += 26.0;
+        y += 20.0;
         let rows = self.game_rows(host, source, game, &state, &sources);
         y = self.paint_rows(
             ui,
@@ -613,7 +615,7 @@ impl Launcher {
             let closing = host.native.acting;
             let words = tr("Quit game");
             let rect = flow.place(capsule_width(ui, words), CAPSULE_H);
-            let r = control_capsule(
+            let r = danger_capsule(
                 ui,
                 rect,
                 Id::unique("game-end"),
@@ -671,13 +673,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_page_is_the_targets_at_1280_and_keeps_its_cover_in_a_short_window() {
+    fn the_page_is_compact_at_1280_and_keeps_its_cover_in_a_short_window() {
         let at = pos2(48.0, 156.0);
         let wide = game_layout(at, 1184.0, 800.0);
-        assert_eq!(wide.cover.size(), vec2(335.0, 502.0));
-        assert!(wide.column.left() - wide.cover.right() >= 47.0);
+        assert_eq!(wide.cover.size(), vec2(DETAIL_COVER_MAX_W, (DETAIL_COVER_MAX_W * 1.5).floor()));
+        assert!(wide.column.left() - wide.cover.right() >= GAP_LEAST);
         assert!(
-            (wide.column.right() - (48.0 + 1184.0)).abs() < 1.0,
+            wide.column.right() <= 48.0 + 1184.0 + 1.0,
             "{wide:?}"
         );
         // A short window shrinks the cover, not its shape.

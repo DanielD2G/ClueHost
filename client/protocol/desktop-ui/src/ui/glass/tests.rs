@@ -279,6 +279,15 @@ fn day_glass_has_its_own_recipe_and_solid_stays_the_same_in_every_look() {
         // The menus take the panel's glass by day.
         assert_eq!(day[2], day[1], "{tier:?}");
     }
+    // Every Obsidian Ruby material stays sheen-free (restrained smoked obsidian / mineral).
+    for tier in [Tier::Lens, Tier::Live, Tier::Baked, Tier::Solid] {
+        for look in [Look::Night, Look::Day, Look::Oled] {
+            for r in all(look, tier) {
+                assert_eq!(r.sheen_top, Color32::TRANSPARENT, "{look:?} {tier:?}: zero sheen");
+                assert_eq!(r.sheen_end, 0.0, "{look:?} {tier:?}: zero sheen");
+            }
+        }
+    }
     assert_eq!(all(Look::Day, Tier::Solid), all(Look::Night, Tier::Solid), "solid glass is high contrast's");
     crate::theme::own_palette();
 }

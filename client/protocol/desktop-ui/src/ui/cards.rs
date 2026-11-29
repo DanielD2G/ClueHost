@@ -324,7 +324,7 @@ pub(super) fn running_dot(out: &mut Vec<Shape>, cover: Rect) {
     let center = cover.right_bottom() - Vec2::splat(18.0);
     out.push(Shape::circle_filled(center, 10.0, SCRIM));
     // The disc is dark in every look, so by day too the dot keeps the night's light green.
-    out.push(Shape::circle_filled(center, 5.0, if look() == Look::Day { t::COLOR_OK } else { *OK }));
+    out.push(Shape::circle_filled(center, 5.0, if look() == Look::Day { crate::theme::obsidian_ruby::NIGHT_OK } else { *OK }));
 }
 
 /// A cover outside a grid: the game page's and a List line's. It takes no focus of its own.

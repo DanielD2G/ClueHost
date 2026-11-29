@@ -83,8 +83,9 @@ fn a_row_lightens_on_hover_and_focus_does_not_move_it() {
     let (shapes, _) = frame(Vec::new(), false);
     // The window is still fading in here, so its colours carry its opacity: compare without it.
     let row = fills(&shapes).into_iter().find(|(r, _)| *r == rest).map(|(_, c)| c).expect("the row's fill");
-    assert!(row.a() > 0 && row.a() <= t::TINT_CONTROL_FILL.a(), "hover lays a tint on the row: {row:?}");
-    assert!(same_colour(row, t::TINT_CONTROL_FILL), "the control tint under any opacity: {row:?}");
+    let expected_fill = shade::TINT_CONTROL_FILL.get();
+    assert!(row.a() > 0 && row.a() <= expected_fill.a(), "hover lays a tint on the row: {row:?}");
+    assert!(same_colour(row, expected_fill), "the control tint under any opacity: {row:?}");
     frame(vec![egui::Event::PointerMoved(Pos2::new(5.0, 5.0))], true);
     let (shapes, rect) = frame(Vec::new(), true);
     assert_eq!(rect, rest, "focus does not move or resize the row");
@@ -93,8 +94,8 @@ fn a_row_lightens_on_hover_and_focus_does_not_move_it() {
             && m.calc_bounds() != rest
             && m.vertices.iter().any(|v| v.color.a() > 0 && same_colour(v.color, colour))))
     };
-    assert!(around(t::FOCUS_RING_COLOR), "focus is the amber ring around the row");
-    assert!(around(t::FOCUS_HALO_COLOR), "with its glow");
+    assert!(around(shade::FOCUS_RING_COLOR.get()), "focus is the luminous ring around the row");
+    assert!(around(shade::FOCUS_HALO_COLOR.get()), "with its subtle halo");
 }
 
 /// A disabled main action (Resume while End or Close game runs) loses its amber and says so to
@@ -278,7 +279,7 @@ fn a_closed_menu_adds_nothing_to_the_stream() {
     let run = overlay.find("gui.run(").expect("the pass");
     assert!(overlay[..run].contains("!s.overlay_visible && toast.is_none() && !input_only && !s.menu_visible"), "no pass at all with nothing to show");
     let hud = include_str!("../ui/stream_hud.rs");
-    assert!(!hud.contains("glass::") && hud.contains("tokens::SURFACE_HUD_FILL"), "the HUD stands on its own surface, not on glass");
+    assert!(!hud.contains("glass::") && hud.contains("ob::SURFACE_HUD_FILL"), "the HUD stands on its own surface, not on glass");
     assert!(!overlay.contains("glass::"), "the overlay paints through the HUD and the Control Center");
     for source in [overlay, center.as_str(), hud] {
         assert!(!source.contains("LIVE_BACKDROP"), "nothing reads the stream");
@@ -354,7 +355,7 @@ fn leaving_sits_right_under_the_grid() {
     for source in [overlay, center.as_str()] {
         assert!(!source.contains("tr(\"Disconnect\")"), "Disconnect is the footer's");
     }
-    let cards = &menu[menu.find("pub fn cards(").expect("the cards")..];
+    let cards = &menu[menu.find("fn cards_for_modules(").expect("the cards")..];
     assert!(cards[..cards.find("
 }
 ").unwrap()].contains("focus_first && index == 0"), "the first card takes the focus");

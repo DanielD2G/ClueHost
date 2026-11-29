@@ -492,11 +492,12 @@ fn run_worker_loop(
             let mut st = shared.lock().unwrap_or_else(|e| e.into_inner());
             st.seen_reenroll = reenroll_seq;
         }
-        if active.is_none() && !streaming {
-            if !start_active(dir, backend, false, &mut active, shared, waker) {
-                wait_for(wake, CONFLICT_RETRY);
-                continue;
-            }
+        if active.is_none()
+            && !streaming
+            && !start_active(dir, backend, false, &mut active, shared, waker)
+        {
+            wait_for(wake, CONFLICT_RETRY);
+            continue;
         }
         if let Some(relay) = active.as_mut() {
             if streaming {

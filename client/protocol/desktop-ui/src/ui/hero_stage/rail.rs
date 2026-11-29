@@ -4,13 +4,13 @@
 
 use super::*;
 
-/// The rail's heading and one line's height.
-pub(super) const RAIL_HEAD: f32 = 38.0;
-pub(super) const RAIL_ROW: f32 = 73.0;
+/// Compact rail heading and row height (~26% tighter) matching the compact Hero stage.
+pub(super) const RAIL_HEAD: f32 = 30.0;
+pub(super) const RAIL_ROW: f32 = 54.0;
 /// Under the hero, a line is at least this wide before the next one moves down.
 pub(super) const LINE_LEAST: f32 = 260.0;
-const THUMB: Vec2 = vec2(38.0, 57.0);
-const INSET: f32 = 16.0;
+const THUMB: Vec2 = vec2(28.0, 42.0);
+const INSET: f32 = 14.0;
 
 /// How many lines stand side by side in a rail `width` wide: one beside the hero, as many as fit
 /// under it.
@@ -48,8 +48,8 @@ impl Launcher {
         let mut out = Vec::new();
         glass::group(&mut out, &ctx, rect, t::RADIUS_GROUP, shade::TINT_GROUP_ON_ART_FILL.get());
         ui.painter().extend(out);
-        let head = ui.painter().layout_no_wrap(tr("Continue").to_owned(), semibold(t::TYPE_HEADLINE_SIZE), *ON_SURFACE);
-        ui.painter().galley(rect.left_top() + vec2(INSET, 12.0), head, *ON_SURFACE);
+        let head = ui.painter().layout_no_wrap(tr("Continue").to_owned(), semibold(t::TYPE_BODY_SIZE), *ON_SURFACE);
+        ui.painter().galley(rect.left_top() + vec2(INSET, 7.0), head, *ON_SURFACE);
         let columns = columns.max(1);
         let line_w = rect.width() / columns as f32;
         let separator = Stroke::new(1.0, shade::TINT_SEPARATOR.get());
@@ -78,7 +78,7 @@ impl Launcher {
             glass::solid(&mut out, &ctx, line.shrink2(vec2(4.0, 1.0)), 14.0, lift);
             ui.painter().extend(out);
         }
-        let cover = Rect::from_min_size(pos2(line.left() + INSET, line.top() + 8.0), THUMB);
+        let cover = Rect::from_min_size(pos2(line.left() + INSET, line.center().y - THUMB.y / 2.0), THUMB);
         let art = shown_art(view, item.host, item.app);
         let mut out = Vec::new();
         cover_shapes(ui, &mut out, cover, cover.width(), 8.0, Id::unique(("cover-in", item.host, item.app)), &item.title, art, 1.0);

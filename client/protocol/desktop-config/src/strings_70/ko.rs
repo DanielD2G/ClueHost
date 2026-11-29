@@ -15,8 +15,6 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Stream pixels", "스트림 픽셀"),
     ("Quick", "빠른 실행"),
     ("Picture", "화면"),
-    ("Clips", "클립"),
-    ("Power", "전원"),
     ("Video encoder", "비디오 인코더"),
     ("Forward with usbipd-win", "usbipd-win으로 전달"),
     ("Windows keeps its own driver on the device: usbipd-win lends it to the PC while it is attached. Windows asks for administrator rights to share it, and again to stop.", "Windows는 이 장치에 자체 드라이버를 그대로 유지합니다. usbipd-win은 연결되어 있는 동안에만 장치를 PC에 빌려줍니다. 공유할 때와 공유를 멈출 때 Windows가 관리자 권한을 요청합니다."),
@@ -226,4 +224,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Controller layout", "컨트롤러 레이아웃"),
     ("Resolution scale", "해상도 배율"),
     ("Display", "디스플레이"),
+    ("Controls & PC", "제어 및 PC"),
+    ("Pacing", "페이싱"),
+    ("Video fit", "화면 맞춤"),
 ];

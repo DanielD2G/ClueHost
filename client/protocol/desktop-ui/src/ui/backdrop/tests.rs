@@ -99,11 +99,12 @@ fn the_stage_light_comes_from_the_top_centre_in_each_look() {
     crate::theme::own_look(Look::Night);
     let night = stage_bake(Look::Night);
     let lit = stage_at(&night, top);
+    let night_canvas = crate::theme::obsidian_ruby::NIGHT_CANVAS;
     assert!(lit[2] > lit[0] + 6.0, "cool: {lit:?}");
-    assert!(lit[1] > rgb(t::COLOR_CANVAS)[1] + 14.0, "it shows: {lit:?}");
+    assert!(lit[1] > rgb(night_canvas)[1] + 14.0, "it shows: {lit:?}");
     assert!(lit[1] < 60.0, "and stays a matte stage, no lamp: {lit:?}");
     assert!(stage_at(&night, side)[1] < lit[1] - 6.0, "less to the sides");
-    assert!(near(stage_at(&night, middle), rgb(t::COLOR_CANVAS), 3.5), "{:?}", stage_at(&night, middle));
+    assert!(near(stage_at(&night, middle), rgb(night_canvas), 3.5), "{:?}", stage_at(&night, middle));
 
     crate::theme::own_look(Look::Oled);
     let oled = stage_bake(Look::Oled);

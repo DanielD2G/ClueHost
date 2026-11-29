@@ -233,14 +233,14 @@ const LOOKS: [(Look, f64); 4] = [(Look::Night, 4.5), (Look::Day, 4.5), (Look::Ol
 #[test]
 fn text_meets_wcag_aa_in_every_look_and_seven_to_one_in_high_contrast() {
     for (look, floor) in LOOKS {
-        for text in [ON_SURFACE, ON_SURFACE_VARIANT, OUTLINE, MOON, ERROR, OK, WARN] {
+        for text in [ON_SURFACE, ON_SURFACE_VARIANT, OUTLINE, ACCENT_TEXT, ERROR, OK, WARN] {
             for ground in GROUNDS {
                 let ratio = contrast(color(look, text), color(look, ground));
                 assert!(ratio >= floor, "{look:?}: text {text:?} on {ground:?} is {ratio:.2}:1, wants {floor}");
             }
         }
         let on_moon = contrast(color(look, ON_MOON), color(look, MOON));
-        assert!(on_moon >= floor, "{look:?}: button text on the moon is {on_moon:.2}:1");
+        assert!(on_moon >= floor, "{look:?}: button text on ruby is {on_moon:.2}:1");
         let on_container = contrast(color(look, ON_MOON_CONTAINER), color(look, MOON_CONTAINER));
         assert!(on_container >= floor, "{look:?}: text on a selection is {on_container:.2}:1");
         let on_error = contrast(color(look, ON_ERROR_CONTAINER), color(look, ERROR_CONTAINER));
@@ -322,14 +322,14 @@ fn oled_is_the_night_palette_on_black() {
 
 #[test]
 fn by_day_every_role_has_its_own_colour_and_text_is_dark_on_light() {
-    // The words on a red button are white on the night's red and on the day's.
-    let on_red = usize::from(ON_ERROR_CONTAINER.0);
+    // White ink on the Rubylight Ruby action fill stays white in Night and Day.
+    let on_ruby = usize::from(ON_MOON.0);
     assert_ne!(color(Look::Day, ERROR_CONTAINER), color(Look::Night, ERROR_CONTAINER));
-    for i in (0..COUNT).filter(|i| *i != on_red) {
+    for i in (0..COUNT).filter(|i| *i != on_ruby) {
         assert_ne!(DAY[i], NORMAL[i], "role {i} has a day colour of its own");
     }
     for ground in [NIGHT, SURFACE_LOWEST, SURFACE, SURFACE_HIGHEST] {
-        for text in [ON_SURFACE, ON_SURFACE_VARIANT, MOON] {
+        for text in [ON_SURFACE, ON_SURFACE_VARIANT, MOON, ACCENT_TEXT] {
             assert!(luminance(color(Look::Day, text)) < luminance(color(Look::Day, ground)), "{text:?} on {ground:?}");
         }
     }
@@ -452,18 +452,20 @@ fn weak_and_disabled_text_stay_readable_in_both_palettes() {
 #[test]
 fn the_focus_ring_stands_out_from_every_surface_in_every_look() {
     for (look, _) in LOOKS {
+        let ring = if look == Look::HighContrast { ob::HC_FOCUS_RING_COLOR } else { shade::FOCUS_RING_COLOR.of(look) };
         for ground in GROUNDS {
-            let ratio = contrast(color(look, MOON), color(look, ground));
-            assert!(ratio >= 3.0, "{look:?}: ring on {ground:?} is {ratio:.2}:1, wants 3");
+            let ratio = contrast(ring, color(look, ground));
+            assert!(ratio >= 7.0, "{look:?}: luminous ring on {ground:?} is {ratio:.2}:1, wants >= 7");
         }
     }
-    // The ring is also thicker in high contrast.
+    // The ring is also thicker (4 px) in high contrast.
     TEST_HIGH.with(|h| h.set(Some(false)));
     let normal = focus_ring_width();
     TEST_HIGH.with(|h| h.set(Some(true)));
     let thick = focus_ring_width();
     TEST_HIGH.with(|h| h.set(None));
     assert!(thick > normal);
+    assert_eq!(thick, 4.0);
 }
 
 #[test]
@@ -504,18 +506,19 @@ fn hover_lifts_a_surface_one_step_and_pressing_two_never_past_the_brightest() {
 }
 
 #[test]
-fn hover_draws_no_outline_and_focus_stays_the_amber_ring() {
+fn hover_draws_no_outline_and_focus_stays_the_luminous_ring() {
     let ctx = egui::Context::default();
     own_palette();
     for look in [Look::Night, Look::Day, Look::Oled] {
         set_theme_look(&ctx, look, false);
         let v = ctx.global_style().visuals.clone();
         assert_eq!(v.widgets.hovered.bg_stroke, Stroke::NONE, "{look:?}: no outline on hover");
-        assert_eq!(v.widgets.active.bg_stroke.color, color(look, MOON), "{look:?}");
+        assert_eq!(v.widgets.active.bg_stroke.color, shade::FOCUS_RING_COLOR.of(look), "{look:?}");
     }
     set_look(&ctx, true, false);
     let v = ctx.global_style().visuals.clone();
     assert_eq!(v.widgets.hovered.bg_stroke, v.widgets.inactive.bg_stroke, "high contrast keeps the outline every control has, no brighter one");
+    assert_eq!(v.widgets.active.bg_stroke.color, ob::HC_FOCUS_RING_COLOR);
 }
 
 #[test]

@@ -29,7 +29,7 @@ pub(in crate::ui) const POSE: usize = 16;
 /// The picture's widest, and the least the words beside it keep.
 const PICTURE_W: f32 = 288.0;
 const WORDS_MIN: f32 = 150.0;
-const PAD: f32 = 12.0;
+const PAD: f32 = 10.0;
 
 /// What a card draws, for the value chosen.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -94,9 +94,10 @@ pub(in crate::ui) struct Ink {
 impl Ink {
     pub(in crate::ui) fn now() -> Self {
         let high = high_contrast();
+        let accent = if high { *ACCENT_TEXT } else { *MOON };
         Ink {
-            get: *MOON,
-            wash: if high { Color32::TRANSPARENT } else { MOON.gamma_multiply(0.2) },
+            get: accent,
+            wash: if high { Color32::TRANSPARENT } else { accent.gamma_multiply(0.22) },
             reference: *OUTLINE,
             quiet: if high { *OUTLINE_VARIANT } else { OUTLINE.gamma_multiply(0.34) },
             high,
@@ -182,10 +183,14 @@ fn fill() -> Color32 {
     shade::TINT_GROUP_FILL.get()
 }
 
-/// The card, as wide as the row and `size.previewCard` tall: the picture on the left, the value's
+/// Compact height for inline setting preview cards (tighter than the legacy 132 px card
+/// while keeping 3-line wrapped legends cleanly inside the card even at 720 px width).
+pub(in crate::ui) const CARD_H: f32 = 108.0;
+
+/// The card, as wide as the row and compactly proportioned: the picture on the left, the value's
 /// name and the legend beside it. It takes no focus: the row's control above it sets the value.
 pub(in crate::ui) fn card(ui: &mut Ui, card: &Card<'_>) -> Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), design_tokens::SIZE_PREVIEW_CARD), Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), CARD_H), Sense::hover());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, format!("{}: {}", card.title, card.caption)));
     // The springs step whether or not the card is on screen: one scrolled into view is at its value.
     let mut pose = card.picture.pose();
@@ -212,17 +217,17 @@ pub(in crate::ui) fn card(ui: &mut Ui, card: &Card<'_>) -> Response {
 /// The value's name and the legend, centred beside the picture.
 fn words(ui: &Ui, card: &Card<'_>, rect: Rect, ink: &Ink) {
     const SWATCH: Vec2 = vec2(18.0, 14.0);
-    const LINE_GAP: f32 = 5.0;
+    const LINE_GAP: f32 = 4.0;
     let painter = ui.painter();
     let name = painter.layout(card.caption.to_owned(), semibold(text::LABEL), *ON_SURFACE, rect.width());
     let room = (rect.width() - SWATCH.x - space::S).max(40.0);
     let lines: Vec<_> = card.legend.iter()
         .map(|(mark, meaning)| (*mark, painter.layout((*meaning).to_owned(), regular(text::CAPTION), *ON_SURFACE_VARIANT, room)))
         .collect();
-    let tall = name.size().y + space::S + lines.iter().map(|(_, g)| g.size().y.max(SWATCH.y) + LINE_GAP).sum::<f32>() - LINE_GAP;
+    let tall = name.size().y + space::XS + lines.iter().map(|(_, g)| g.size().y.max(SWATCH.y) + LINE_GAP).sum::<f32>() - LINE_GAP;
     let mut y = (rect.center().y - tall / 2.0).max(rect.top());
     painter.galley(pos2(rect.left(), y), name.clone(), *ON_SURFACE);
-    y += name.size().y + space::S;
+    y += name.size().y + space::XS;
     let mut marks = Vec::new();
     for (mark, meaning) in lines {
         // The mark on the meaning's first line.

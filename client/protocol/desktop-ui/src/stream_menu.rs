@@ -412,18 +412,59 @@ pub fn card_id(id: &str) -> egui::Id {
 /// last frame: it runs its card on whatever page that is. `focus_first` puts the focus on the
 /// first card, as when the Control Center opens.
 pub fn cards(ui: &mut Ui, dock: &Dock, module: Module, saved: &Shortcuts, hotkey: Option<Hotkey>, focus_first: bool) -> Option<Chosen> {
+    cards_for_modules(ui, dock, &[module], saved, hotkey, focus_first)
+}
+
+/// The cards for all policy modules grouped into `tab`, laid out two to a row.
+pub fn tab_cards(
+    ui: &mut Ui,
+    dock: &Dock,
+    tab: crate::ui::control_center::DrawerTab,
+    saved: &Shortcuts,
+    hotkey: Option<Hotkey>,
+    focus_first: bool,
+) -> Option<Chosen> {
+    cards_for_modules(ui, dock, tab.modules(), saved, hotkey, focus_first)
+}
+
+fn cards_for_modules(
+    ui: &mut Ui,
+    dock: &Dock,
+    modules: &[Module],
+    saved: &Shortcuts,
+    hotkey: Option<Hotkey>,
+    focus_first: bool,
+) -> Option<Chosen> {
     let pressed = hotkey
         .and_then(|key| dock.hotkey(key))
         .and_then(|(module, index)| dock.page(module).and_then(|page| page.cards.get(index)).map(chosen));
-    let Some(page) = dock.page(module) else { return pressed };
-    let shown: Vec<&Cell> = page.cards.iter().filter(|cell| !matches!(cell, Cell::Tile { id, .. } if *id == SLIDER)).collect();
+    let shown: Vec<&Cell> = modules
+        .iter()
+        .filter_map(|m| dock.page(*m))
+        .flat_map(|page| page.cards.iter())
+        .filter(|cell| !matches!(cell, Cell::Tile { id, .. } if *id == SLIDER))
+        .collect();
+    if shown.is_empty() {
+        return pressed;
+    }
     let mut picked = None;
     cards::grid(ui, shown.len(), |ui, index, width| {
         let cell = shown[index];
         let response = match cell {
             Cell::Tile { id, on, hotkey } => {
                 let (label, state) = card_text(id, *on);
-                cards::card(ui, card_id(id), width, &cards::Card { icon: if *id == "record" && *on == Some(true) { Icon::Stop } else { icon(id) }, label, state, on: *on, cap: hotkey.map(Hotkey::cap) })
+                cards::card(
+                    ui,
+                    card_id(id),
+                    width,
+                    &cards::Card {
+                        icon: if *id == "record" && *on == Some(true) { Icon::Stop } else { icon(id) },
+                        label,
+                        state,
+                        on: *on,
+                        cap: hotkey.map(Hotkey::cap),
+                    },
+                )
             }
             Cell::Shortcut(n) => {
                 let shortcut = &saved.data[*n];

@@ -67,7 +67,7 @@ pub(super) fn value_row(ui: &mut Ui, label: &str, value: &str) {
         let label_galley = ui.painter().layout(label.to_owned(), label_font, *ON_SURFACE, label_room);
         let (label_size, value_size) = (label_galley.size(), value_galley.size());
         let words = if beside { label_size.y.max(value_size.y) } else { label_size.y + UNDER_GAP + value_size.y };
-        let height = words.max(design_tokens::SIZE_ROW_HEIGHT - 2.0 * 8.0);
+        let height = words.max(GROUP_ROW_H - 2.0 * 6.0);
         let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{label}: {value}")));
         let middle = rect.center().y;

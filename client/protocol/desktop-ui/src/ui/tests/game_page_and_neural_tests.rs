@@ -114,7 +114,7 @@ fn a_focused_actions_halo_paints_after_the_next_card() {
     let hosts = Hosts::without_discovery(vec![record("Den", true, true), second], Arc::new(|| {}));
     let mut f = Frames::over(ctx, l, hosts);
     f.settle();
-    let ring = f.shapes.iter().position(|s| !meshes_holding(std::slice::from_ref(s), design_tokens::FOCUS_RING_COLOR).is_empty()).expect("the ring");
+    let ring = f.shapes.iter().position(|s| !meshes_holding(std::slice::from_ref(s), shade::FOCUS_RING_COLOR.get()).is_empty()).expect("the ring");
     let neighbour = f.shapes.iter().position(|s| {
         let mut shown = Vec::new();
         collect_visible(&s.shape, &mut shown);
@@ -407,10 +407,10 @@ fn a_menu_rows_ring_and_glow_end_before_the_list_cuts_them() {
         let row = f.ctx.memory(|m| m.focused()).and_then(|id| f.ctx.read_response(id)).expect("the first row has the focus").rect;
         let (glow, clip) = meshes_drawn(&f)
             .iter()
-            .find(|(mesh, _)| mesh.vertices.first().is_some_and(|v| v.color == design_tokens::FOCUS_HALO_COLOR))
+            .find(|(mesh, _)| mesh.vertices.first().is_some_and(|v| v.color == shade::FOCUS_HALO_COLOR.get()))
             .map(|(mesh, clip)| (mesh.calc_bounds(), *clip))
             .expect("the focused row glows");
-        assert!(glow.contains_rect(row.expand(design_tokens::FOCUS_GAP + design_tokens::FOCUS_RING_WIDTH)), "{glow:?} goes around the ring of {row:?}");
+        assert!(glow.contains_rect(row.expand(crate::theme::obsidian_ruby::FOCUS_GAP + crate::theme::obsidian_ruby::FOCUS_RING_WIDTH)), "{glow:?} goes around the ring of {row:?}");
         assert!(clip.expand(0.6).contains_rect(glow), "{glow:?} is cut by {clip:?}");
         f.press(Key::Escape);
         f.settle();

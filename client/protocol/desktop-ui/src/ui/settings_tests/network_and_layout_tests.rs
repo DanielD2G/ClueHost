@@ -501,7 +501,7 @@ fn a_switch_and_a_list_choice_have_the_designed_size() {
         (switch, choice)
     });
     assert_eq!(switch.size(), vec2(design_tokens::SIZE_SWITCH_W, design_tokens::SIZE_SWITCH_H));
-    assert_eq!(choice.height(), 40.0);
+    assert_eq!(choice.height(), COMBO_HEIGHT);
 }
 
 /// Opening a list with a controller (A, which egui gets as Enter) lands focus on its first option,

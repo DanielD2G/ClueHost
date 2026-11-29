@@ -12,7 +12,7 @@ use crate::theme::{
     ON_SURFACE, ON_SURFACE_VARIANT, OUTLINE, OUTLINE_VARIANT, SURFACE, SURFACE_HIGH,
 };
 use crate::ui::settings_previews::Ink;
-use crate::ui::{design_tokens, glass, spring};
+use crate::ui::{glass, spring};
 use egui::{
     pos2, vec2, Align2, Color32, CornerRadius, Id, Painter, Rect, Sense, Shape, Stroke, StrokeKind,
     Ui,
@@ -303,7 +303,7 @@ fn paint_controller_panel(ui: &mut Ui, rect: Rect, s: &Settings, layout: StudioL
         let deck = Rect::from_center_size(p(0.0, 2.0), vec2(204.0 * u, 84.0 * u));
         painter.rect(deck, CornerRadius::same((18.0 * u) as u8), body_fill, rim, StrokeKind::Inside);
         let screen = Rect::from_center_size(p(0.0, 2.0), vec2(90.0 * u, 56.0 * u));
-        painter.rect(screen, CornerRadius::same(4), design_tokens::TINT_TRACK_FILL, Stroke::new(1.2, *MOON), StrokeKind::Inside);
+        painter.rect(screen, CornerRadius::same(4), shade::TINT_TRACK_FILL.get(), Stroke::new(1.2, *MOON), StrokeKind::Inside);
         for side in [-1.0_f32, 1.0] {
             let pad = Rect::from_center_size(p(side * 64.0, 18.0), vec2(20.0 * u, 20.0 * u));
             painter.rect(pad, CornerRadius::same(3), *SURFACE, Stroke::new(1.1, *MOON), StrokeKind::Inside);

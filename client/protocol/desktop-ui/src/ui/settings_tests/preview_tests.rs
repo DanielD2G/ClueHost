@@ -24,7 +24,7 @@ fn cards_page(changed: Settings) -> Frames {
 /// The words in the card under the row labelled `label`, as drawn: the value's name, then the legend.
 fn card_words<'f>(f: &'f Frames, label: &str) -> Vec<&'f str> {
     let row = f.placed.iter().find(|(t, ..)| t == label).unwrap_or_else(|| panic!("{label} is not drawn: {:?}", f.drawn)).1;
-    let band = row.center().y + 30.0..row.center().y + 30.0 + design_tokens::SIZE_PREVIEW_CARD;
+    let band = row.center().y + 30.0..row.center().y + 30.0 + crate::ui::settings_previews::CARD_H;
     f.placed.iter().filter(|(_, r, _)| band.contains(&r.center().y) && r.left() > row.left()).map(|(t, ..)| t.as_str()).collect()
 }
 
@@ -39,11 +39,11 @@ fn each_shape(shape: &egui::Shape, visit: &mut dyn FnMut(&egui::Shape)) {
     }
 }
 
-/// The video as the Video size card draws it: the frame under the row with an amber line two
+/// The video as the Video size card draws it: the frame under the row with a ruby line two
 /// points wide.
 fn video_drawn(f: &Frames) -> Rect {
     let row = f.placed.iter().find(|(t, ..)| t == "Video size").expect("the row").1;
-    let band = row.center().y + 20.0..row.center().y + 34.0 + design_tokens::SIZE_PREVIEW_CARD;
+    let band = row.center().y + 20.0..row.center().y + 34.0 + crate::ui::settings_previews::CARD_H;
     let mut found = None;
     for clipped in &f.shapes {
         each_shape(&clipped.shape, &mut |shape| {
@@ -186,7 +186,7 @@ fn the_cards_fit_a_narrow_window() {
         let words: Vec<Rect> = f.placed.iter().filter(|(t, ..)| ["Frames shown", "Frames arrive", "Screen refresh"].contains(&t.as_str())).map(|p| p.1).collect();
         assert_eq!(words.len(), 3, "at {width}");
         for word in words {
-            assert!(word.top() > row.bottom() && word.bottom() < row.center().y + 34.0 + design_tokens::SIZE_PREVIEW_CARD, "at {width} the legend stays inside its card: {word:?} under {row:?}");
+            assert!(word.top() > row.bottom() && word.bottom() < row.center().y + 34.0 + crate::ui::settings_previews::CARD_H, "at {width} the legend stays inside its card: {word:?} under {row:?}");
         }
     }
 }

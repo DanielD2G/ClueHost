@@ -15,8 +15,6 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Stream pixels", "串流像素"),
     ("Quick", "快捷"),
     ("Picture", "畫面"),
-    ("Clips", "剪輯"),
-    ("Power", "電源"),
     ("Video encoder", "視訊編碼器"),
     ("Forward with usbipd-win", "透過 usbipd-win 轉送"),
     ("Windows keeps its own driver on the device: usbipd-win lends it to the PC while it is attached. Windows asks for administrator rights to share it, and again to stop.", "Windows 會繼續使用裝置本身的驅動程式：usbipd-win 只在連線期間把裝置借給電腦。分享裝置和停止分享時，Windows 都會要求系統管理員權限。"),
@@ -226,4 +224,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Controller layout", "控制器配置"),
     ("Resolution scale", "解析度縮放"),
     ("Display", "顯示器"),
+    ("Controls & PC", "控制與電腦"),
+    ("Pacing", "幀率步調"),
+    ("Video fit", "畫面適配"),
 ];

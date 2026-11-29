@@ -12,7 +12,7 @@ use crate::config::GamepadQuitCombo;
 use crate::glyphs::{self, icon, Icon, Piece, Style};
 use crate::shortcuts::{self, Action, Chord, Scope};
 use crate::strings::tr;
-use crate::theme::{high_contrast, radius, regular, semibold, shade, space, text, ERROR, MOON, ON_MOON, ON_MOON_CONTAINER, ON_SURFACE, ON_SURFACE_VARIANT};
+use crate::theme::{high_contrast, radius, regular, semibold, shade, space, text, ACCENT_TEXT, ERROR, ON_MOON, ON_MOON_CONTAINER, ON_SURFACE, ON_SURFACE_VARIANT, SURFACE_LOWEST};
 use crate::ui::{design_tokens as t, focus_ring, glass, lift_shapes, name_for_readers, round_button, toggle, Tone};
 
 /// The menus' width with their margin.
@@ -253,10 +253,10 @@ pub fn exit_button(ui: &mut Ui, width: f32, glyph: Icon, label: &str, keys: Opti
     exit_button_inked(ui, width, glyph, label, keys, tone, None)
 }
 
-/// [`exit_button`] for a way out that can't be taken back beside an everyday one: a quiet capsule
-/// with red words and icon, so it is not the loudest control. Its question keeps the solid red.
+/// [`exit_button`] for a way out that can't be taken back beside an everyday one: visually isolated
+/// outlined soft-danger pill (`#331416` fill, 1 px `#66282B` hairline, `#FF7070` ink).
 pub fn quiet_danger_exit_button(ui: &mut Ui, width: f32, glyph: Icon, label: &str, keys: Option<&str>) -> Response {
-    exit_button_inked(ui, width, glyph, label, keys, Tone::Quiet, Some(*ERROR))
+    exit_button_inked(ui, width, glyph, label, keys, Tone::Danger, Some(*ERROR))
 }
 
 fn exit_button_inked(ui: &mut Ui, width: f32, glyph: Icon, label: &str, keys: Option<&str>, tone: Tone, ink: Option<Color32>) -> Response {
@@ -271,8 +271,15 @@ fn exit_button_inked(ui: &mut Ui, width: f32, glyph: Icon, label: &str, keys: Op
     let (rect, mut response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     let r = (height / 2.0).min(EXIT / 2.0);
     let mut shapes = Vec::new();
-    if matches!(tone, Tone::Danger) && !high_contrast() {
-        glass::solid(&mut shapes, ui.ctx(), rect, r, tone.colors(false, false).0);
+    if matches!(tone, Tone::Danger) {
+        if high_contrast() {
+            glass::solid(&mut shapes, ui.ctx(), rect, r, *SURFACE_LOWEST);
+            glass::rim(&mut shapes, ui.ctx(), rect, r, 2.0, &|_| *ERROR);
+        } else {
+            glass::solid(&mut shapes, ui.ctx(), rect, r, shade::COLOR_DANGER_FILL.get());
+            let line = shade::COLOR_DANGER_LINE.get();
+            glass::rim(&mut shapes, ui.ctx(), rect, r, 1.0, &|_| line);
+        }
     } else {
         glass::control(&mut shapes, ui.ctx(), rect, r);
     }
@@ -390,11 +397,11 @@ pub fn tile(ui: &mut Ui, width: f32, glyph: Icon, label: &str, detail: Option<&s
     let mut shapes = Vec::new();
     if lit && high_contrast() {
         glass::solid(&mut shapes, ui.ctx(), rect, TILE_CORNER, t::SOLID_CONTROL_FILL);
-        glass::rim(&mut shapes, ui.ctx(), rect, TILE_CORNER, 2.0, &|_| *MOON);
+        glass::rim(&mut shapes, ui.ctx(), rect, TILE_CORNER, 2.0, &|_| *ACCENT_TEXT);
     } else if lit {
         glass::solid(&mut shapes, ui.ctx(), rect, TILE_CORNER, shade::TINT_SELECTED_FILL.get());
-        let rim = glass::gradient(rect, 180.0, &[(0.0, shade::TINT_SELECTED_RIM_TOP.get()), (0.5, Color32::TRANSPARENT)]);
-        glass::rim(&mut shapes, ui.ctx(), rect, TILE_CORNER, 1.0, &rim);
+        let line = shade::TINT_SELECTED_RIM_TOP.get();
+        glass::rim(&mut shapes, ui.ctx(), rect, TILE_CORNER, 1.0, &|_| line);
     } else {
         glass::control(&mut shapes, ui.ctx(), rect, TILE_CORNER);
     }
@@ -429,7 +436,7 @@ pub fn tile(ui: &mut Ui, width: f32, glyph: Icon, label: &str, detail: Option<&s
     let top = rect.top() + ((TILE - block) / 2.0).max(space::XS);
     if room_for_icon {
         let icon_rect = Rect::from_min_size(Pos2::new(rect.center().x - 11.0, top), vec2(22.0, 22.0));
-        icon(painter, icon_rect, glyph, if lit { *MOON } else { ink });
+        icon(painter, icon_rect, glyph, if lit { *ACCENT_TEXT } else { ink });
     }
     let label_top = if room_for_icon { top + 28.0 } else { top };
     painter.galley(Pos2::new(rect.center().x, label_top), galley.clone(), ink);

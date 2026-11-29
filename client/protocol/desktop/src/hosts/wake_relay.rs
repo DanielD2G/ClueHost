@@ -482,18 +482,23 @@ fn relay_configs(
     }
 }
 
+/// Target PC name and network endpoints shared across relay wake attempts.
+pub struct RelayTarget<'a> {
+    pub pc: &'a str,
+    pub bind: SocketAddr,
+    pub stun: &'a [String],
+    pub bootstrap: &'a [String],
+}
+
 /// Runs away wake across `bundle`'s relays in order, returning the final outcome and named relays.
 pub fn request_through_relays(
     bundle: &WakeRelayBundle,
-    pc: &str,
-    bind: SocketAddr,
-    stun: &[String],
-    bootstrap: &[String],
+    target: &RelayTarget<'_>,
     cancel: &AtomicBool,
     on_progress: &mut dyn FnMut(String),
     ask: &mut AskRelayFn<'_>,
 ) -> (Outcome, Vec<String>) {
-    let relays = match relay_configs(bundle, bind, stun, bootstrap) {
+    let relays = match relay_configs(bundle, target.bind, target.stun, target.bootstrap) {
         Ok(relays) => relays,
         Err(outcome) => return (outcome, Vec::new()),
     };
@@ -503,7 +508,7 @@ pub fn request_through_relays(
             return (Outcome::Cancelled, Vec::new());
         }
         let answer = ask(cfg, cancel, &mut |step| {
-            if let Some(line) = progress_message(&name, pc, &step) {
+            if let Some(line) = progress_message(&name, target.pc, &step) {
                 on_progress(line);
             }
         });
@@ -536,12 +541,15 @@ pub fn run_away_wake(
 ) -> (Outcome, Vec<String>) {
     let stun: Vec<String> = STUN_SERVERS.iter().map(|s| (*s).to_owned()).collect();
     let bootstrap: Vec<String> = DHT_BOOTSTRAP.iter().map(|s| (*s).to_owned()).collect();
+    let target = RelayTarget {
+        pc,
+        bind: BIND,
+        stun: &stun,
+        bootstrap: &bootstrap,
+    };
     request_through_relays(
         bundle,
-        pc,
-        BIND,
-        &stun,
-        &bootstrap,
+        &target,
         cancel,
         on_progress,
         &mut |cfg, cancel, progress| requester::request_wake(cfg, cancel, progress),

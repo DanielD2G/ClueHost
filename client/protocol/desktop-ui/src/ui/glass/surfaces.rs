@@ -234,26 +234,29 @@ pub(super) fn slice_middle(side: egui::Rangef, baked: f32) -> (f32, f32) {
     }
 }
 
-/// The focus language of every page: a dark gap, a thick ring, a warm halo behind them. High
-/// contrast: a thicker ring, no halo. `on_moon`: the paper ring that reads against the Play button.
-/// The halo stays outside the rectangle, so it goes before or after the focused thing's own shapes.
-/// Under [`with_halo_reach`] it fades out within that reach.
+/// The focus language of every page: a crisp dark/light gap, a luminous focus ring (`#F5F7FA`
+/// dark / `#111318` day / 4 px `#FFFFFF` high contrast), and a subtle outer halo (none in HC).
+/// Under [`with_halo_reach`] the halo fades out within that reach.
 pub fn focus(out: &mut Vec<Shape>, ctx: &Context, rect: Rect, r: f32, on_moon: bool) {
     let high = high_contrast();
     let (ring, width, gap) = if high {
         (
-            t::HC_FOCUS_RING_COLOR,
-            t::HC_FOCUS_RING_WIDTH,
-            t::HC_FOCUS_GAP,
+            ob::HC_FOCUS_RING_COLOR,
+            ob::HC_FOCUS_RING_WIDTH,
+            ob::HC_FOCUS_GAP,
         )
     } else if on_moon {
         (
             shade::FOCUS_RING_COLOR_ON_MOON.get(),
-            t::FOCUS_RING_WIDTH,
-            t::FOCUS_GAP,
+            ob::FOCUS_RING_WIDTH,
+            ob::FOCUS_GAP,
         )
     } else {
-        (shade::FOCUS_RING_COLOR.get(), t::FOCUS_RING_WIDTH, t::FOCUS_GAP)
+        (
+            shade::FOCUS_RING_COLOR.get(),
+            ob::FOCUS_RING_WIDTH,
+            ob::FOCUS_GAP,
+        )
     };
     if !high {
         let spread = gap + width;
@@ -263,12 +266,16 @@ pub fn focus(out: &mut Vec<Shape>, ctx: &Context, rect: Rect, r: f32, on_moon: b
             rect.expand(spread),
             r + spread,
             ctx.data(|d| d.get_temp(halo_reach_id()))
-                .unwrap_or(t::FOCUS_HALO_BLUR),
+                .unwrap_or(ob::FOCUS_HALO_BLUR),
             shade::FOCUS_HALO_COLOR.get(),
         );
     }
     let gap_rect = rect.expand(gap);
-    let gap_color = shade::FOCUS_GAP_COLOR.get();
+    let gap_color = if high {
+        Color32::BLACK
+    } else {
+        shade::FOCUS_GAP_COLOR.get()
+    };
     rim(out, ctx, gap_rect, r + gap, gap, &|_| gap_color);
     let ring_rect = rect.expand(gap + width);
     rim(out, ctx, ring_rect, r + gap + width, width, &|_| ring);
@@ -350,9 +357,22 @@ pub fn hud_surface(out: &mut Vec<Shape>, ctx: &Context, rect: Rect, r: f32) {
     finish(out, ctx, rect, r, &recipe);
 }
 
-/// The HUD's recipe: `glass.menu.hud`.
+/// The HUD's recipe: Smoked Obsidian fill, 1 px hairline, zero sheen and zero shadow.
 pub fn hud_recipe() -> Recipe {
-    recipe!(GLASS_MENU_HUD_BRIGHTNESS GLASS_MENU_HUD_FILL GLASS_MENU_HUD_SHEEN_TOP GLASS_MENU_HUD_SHEEN_END GLASS_MENU_HUD_RIM_TOP GLASS_MENU_HUD_RIM_MID GLASS_MENU_HUD_RIM_BOTTOM GLASS_MENU_HUD_RIM_WIDTH GLASS_MENU_HUD_SHADOW_COLOR GLASS_MENU_HUD_SHADOW_Y GLASS_MENU_HUD_SHADOW_BLUR)
+    Recipe {
+        brightness: 1.0,
+        fill: ob::SURFACE_HUD_FILL,
+        sheen_top: Color32::TRANSPARENT,
+        sheen_end: 0.0,
+        rim_top: ob::SURFACE_HUD_RIM,
+        rim_mid: ob::SURFACE_HUD_RIM,
+        rim_bottom: ob::SURFACE_HUD_RIM,
+        rim_width: 1.0,
+        shadow: Color32::TRANSPARENT,
+        shadow_y: 0.0,
+        shadow_blur: 0.0,
+        hairline: Color32::TRANSPARENT,
+    }
 }
 
 /// The baked recipe of `material`, reading nothing behind it: for what floats over anything on any
@@ -519,24 +539,24 @@ pub fn control(out: &mut Vec<Shape>, ctx: &Context, rect: Rect, r: f32) {
     rim(out, ctx, rect, r, 1.0, &color);
 }
 
-/// The ink on [`play`]: its amber is the same in every look, so its dark ink is too (black on high
-/// contrast's moon).
+/// The ink on [`play`]: pure white on Rubylight Ruby in every look.
 pub fn on_play() -> Color32 {
-    if high_contrast() { t::HC_COLOR_ON_MOON } else { t::COLOR_ON_MOON }
+    ob::RUBY_ON_FILL
 }
 
-/// The solid amber of Play, the one thing lit from inside.
+/// The solid Rubylight Ruby of Play, the one primary action lit with a restrained ruby glow.
 pub fn play(out: &mut Vec<Shape>, ctx: &Context, rect: Rect, r: f32) {
     if high_contrast() {
-        solid(out, ctx, rect, r, t::HC_COLOR_MOON);
+        solid(out, ctx, rect, r, ob::HC_RUBY_FILL);
+        rim(out, ctx, rect, r, 1.5, &|_| ob::HC_RIM);
         return;
     }
     soft(
         out,
         ctx,
-        rect.translate(vec2(0.0, 8.0)),
+        rect.translate(vec2(0.0, 6.0)),
         r,
-        t::PLAY_GLOW_BLUR,
+        ob::PLAY_GLOW_BLUR,
         shade::PLAY_GLOW.get(),
     );
     soft(
@@ -545,19 +565,22 @@ pub fn play(out: &mut Vec<Shape>, ctx: &Context, rect: Rect, r: f32) {
         rect.translate(vec2(0.0, 2.0)),
         r,
         6.0,
-        Color32::from_rgba_premultiplied(0, 0, 0, 90),
+        Color32::from_rgba_premultiplied(0, 0, 0, 82),
     );
     let fill = gradient(
         rect,
         180.0,
-        &[(0.0, t::PLAY_FILL_TOP), (1.0, t::PLAY_FILL_BOTTOM)],
+        &[
+            (0.0, shade::PLAY_FILL_TOP.get()),
+            (1.0, shade::PLAY_FILL_BOTTOM.get()),
+        ],
     );
     shaded(out, ctx, rect, r, &[], &fill);
     let edge = gradient(
         rect,
         180.0,
         &[
-            (0.0, t::PLAY_RIM_TOP),
+            (0.0, ob::PLAY_RIM_TOP),
             (0.45, Color32::TRANSPARENT),
             (1.0, shade::PLAY_RIM_BOTTOM.get()),
         ],
@@ -565,19 +588,13 @@ pub fn play(out: &mut Vec<Shape>, ctx: &Context, rect: Rect, r: f32) {
     rim(out, ctx, rect, r, 1.0, &edge);
 }
 
-/// A cover's lip and sheen, over its art.
+/// A cover's crisp 1 px hairline lip over its art (zero heavy glossy sheen).
 pub fn cover_finish(out: &mut Vec<Shape>, ctx: &Context, rect: Rect, r: f32, hover_boost: f32) {
     if high_contrast() {
-        rim(out, ctx, rect, r, 1.5, &|_| t::HC_COLOR_RIM);
+        rim(out, ctx, rect, r, 1.5, &|_| ob::HC_RIM);
         return;
     }
-    let sheen = gradient(
-        rect,
-        165.0,
-        &[(0.0, t::COVER_SHEEN_TOP), (0.26, Color32::TRANSPARENT)],
-    );
-    shaded(out, ctx, rect, r, &[0.1, 0.2, 0.3], &sheen);
-    // Every channel, as the colour is premultiplied: the night rim is white, the day one's foot dark.
+    // Every channel, as the colour is premultiplied: restrained hairline lip only.
     let boost = |c: Color32| {
         let up = |v: u8| (f32::from(v) * hover_boost).min(255.0) as u8;
         let a = up(c.a());

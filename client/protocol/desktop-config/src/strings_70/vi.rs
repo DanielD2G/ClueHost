@@ -15,8 +15,6 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Stream pixels", "Điểm ảnh của luồng"),
     ("Quick", "Nhanh"),
     ("Picture", "Hình ảnh"),
-    ("Clips", "Clip"),
-    ("Power", "Nguồn"),
     ("Video encoder", "Bộ mã hóa video"),
     ("Forward with usbipd-win", "Chuyển tiếp bằng usbipd-win"),
     ("Windows keeps its own driver on the device: usbipd-win lends it to the PC while it is attached. Windows asks for administrator rights to share it, and again to stop.", "Windows giữ trình điều khiển riêng cho thiết bị: usbipd-win cho PC mượn thiết bị khi nó đang được gắn. Windows yêu cầu quyền quản trị để chia sẻ thiết bị và yêu cầu lại khi dừng."),
@@ -226,4 +224,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Controller layout", "Bố cục tay cầm"),
     ("Resolution scale", "Tỉ lệ độ phân giải"),
     ("Display", "Màn hình"),
+    ("Controls & PC", "Điều khiển & PC"),
+    ("Pacing", "Nhịp khung"),
+    ("Video fit", "Khớp hình ảnh"),
 ];

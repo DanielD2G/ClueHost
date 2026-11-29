@@ -153,17 +153,17 @@ fn hover_lightens_a_card_and_focus_adds_one_ring_without_resizing() {
     let (action, _) = f.card_and_dots();
     let card = pc_card_rect(&f);
     let card_id = Id::unique(("pc-card", f.hosts.list[0].id));
-    let rings = |f: &Frames| -> Vec<Rect> { meshes_holding(&f.shapes, design_tokens::FOCUS_RING_COLOR).into_iter().filter(|r| r.intersects(card)).collect() };
+    let rings = |f: &Frames| -> Vec<Rect> { meshes_holding(&f.shapes, shade::FOCUS_RING_COLOR.get()).into_iter().filter(|r| r.intersects(card)).collect() };
     // Focused (the first action has focus on arrival): one ring around it, with a gap.
     let around = rings(&f);
     assert_eq!(around.len(), 1, "one ring: {around:?}");
     assert!(around[0].contains_rect(action) && around[0] != action, "outside the action: {around:?} around {action:?}");
     // Moved off and hovered: lighter, no outline of any colour, same rect.
-    let rest = meshes_holding(&f.shapes, design_tokens::HOVER_FILL_LIFT).len();
+    let rest = meshes_holding(&f.shapes, shade::HOVER_FILL_LIFT.get()).len();
     f.ctx.memory_mut(|m| m.surrender_focus(m.focused().unwrap()));
     hover_card(&mut f, card);
     assert!(rings(&f).is_empty(), "no outline on hover: {:?}", rings(&f));
-    assert!(meshes_holding(&f.shapes, design_tokens::HOVER_FILL_LIFT).len() > rest, "the hovered card is one step lighter");
+    assert!(meshes_holding(&f.shapes, shade::HOVER_FILL_LIFT.get()).len() > rest, "the hovered card is one step lighter");
     assert_eq!(f.ctx.read_response(card_id).unwrap().rect, card, "the card did not move or grow");
 }
 
@@ -556,18 +556,32 @@ fn a_bad_link_from_outside_is_refused_without_repeating_it() {
 fn only_what_cant_be_taken_back_is_red() {
     let mut f = Frames::new(record("PC", true, false), Reach::Online);
     let host = f.hosts.list[0].id;
-    // A dialog is still fading in on the last frame: red by its hue, not its exact value.
+    // A dialog is still fading in on the last frame: match outlined soft-danger red by hue
+    // (r > 2×g, b ≈ g, distinct from Rubylight Ruby whose blue channel sits well above green)
+    // and deduplicate overlapping fill+rim meshes belonging to the same button.
     let red = |f: &Frames| {
-        fn walk(shape: &egui::Shape, out: &mut usize) {
+        fn is_danger_hue(c: Color32) -> bool {
+            c.a() > 0x80
+                && c.r() > 0x28
+                && u16::from(c.r()) > u16::from(c.g()) * 2
+                && u16::from(c.r()) > u16::from(c.b()) * 2
+                && (i16::from(c.b()) - i16::from(c.g())).abs() <= 8
+        }
+        fn walk(shape: &egui::Shape, out: &mut Vec<Rect>) {
             match shape {
                 egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
-                egui::Shape::Mesh(mesh) if mesh.vertices.iter().any(|v| v.color.r() > 0x60 && v.color.g() < v.color.r() / 3 && v.color.b() < v.color.r() / 3 && v.color.a() > 0x80) => *out += 1,
+                egui::Shape::Mesh(mesh) if mesh.vertices.iter().any(|v| is_danger_hue(v.color)) => {
+                    let bounds = mesh.calc_bounds();
+                    if !out.iter().any(|r| (r.center() - bounds.center()).length() < 2.0) {
+                        out.push(bounds);
+                    }
+                }
                 _ => {}
             }
         }
-        let mut count = 0;
-        f.shapes.iter().for_each(|c| walk(&c.shape, &mut count));
-        count
+        let mut rects = Vec::new();
+        f.shapes.iter().for_each(|c| walk(&c.shape, &mut rects));
+        rects.len()
     };
     for dialog in [
         Dialog::ConfirmRemove { host, name: "PC".into() },

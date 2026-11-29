@@ -9,9 +9,8 @@
 
 use egui::{Align2, Color32, Context, Id, Margin, Order, Rect, RichText, Shape, Stroke, StrokeKind, Ui, Vec2};
 
-use super::design_tokens as tokens;
 use crate::strings::tr;
-use crate::theme::{regular, semibold, text};
+use crate::theme::{obsidian_ruby as ob, regular, semibold, text};
 
 /// The round of the statistics capsule and of a prompt.
 pub const CAPSULE_RADIUS: f32 = 12.0;
@@ -23,16 +22,16 @@ pub fn inks() -> (Color32, Color32) {
     if crate::theme::high_contrast() {
         (Color32::WHITE, Color32::WHITE)
     } else {
-        (tokens::SURFACE_HUD_LABEL, tokens::SURFACE_CONTROL_CENTER_LABEL_SECONDARY)
+        (ob::SURFACE_HUD_LABEL, ob::DRAWER_LABEL_SECONDARY)
     }
 }
 
-/// The HUD surface at `rect`: the fill and its rim, nothing sampled and nothing cast.
+/// The HUD surface at `rect`: Smoked Obsidian fill and 1 px hairline, nothing sampled or cast.
 pub fn surface(rect: Rect, radius: f32) -> Shape {
     let (fill, rim, width) = if crate::theme::high_contrast() {
-        (tokens::GLASS_MENU_SOLID_FILL, tokens::GLASS_MENU_SOLID_RIM_TOP, tokens::GLASS_MENU_SOLID_RIM_WIDTH)
+        (ob::GLASS_SOLID_FILL, ob::GLASS_SOLID_RIM, 2.0)
     } else {
-        (tokens::SURFACE_HUD_FILL, tokens::SURFACE_HUD_RIM, 1.0)
+        (ob::SURFACE_HUD_FILL, ob::SURFACE_HUD_RIM, 1.0)
     };
     Shape::Vec(vec![
         Shape::rect_filled(rect, radius, fill),
@@ -78,7 +77,7 @@ pub fn stats(ctx: &Context, anchor: Align2, offset: Vec2, stats: Stats<'_>) -> R
                     }
                 }
                 Stats::Lines { title, lines } => {
-                    ui.label(RichText::new(title).font(semibold(text::LABEL)).color(*crate::theme::MOON));
+                    ui.label(RichText::new(title).font(semibold(text::LABEL)).color(*crate::theme::ACCENT_TEXT));
                     ui.add_space(2.0);
                     ui.spacing_mut().interact_size.y = 16.0;
                     egui::Grid::new("stats").num_columns(2).spacing([14.0, 3.0]).show(ui, |ui| {
@@ -131,9 +130,9 @@ pub fn prompt<R>(ctx: &Context, id: &'static str, add: impl FnOnce(&mut Ui) -> R
         .inner
 }
 
-/// A prompt's heading, in amber.
+/// A prompt's heading, in ruby text accent.
 pub fn heading(ui: &mut Ui, text_: &str) {
-    ui.label(RichText::new(text_).font(semibold(text::TITLE)).color(*crate::theme::MOON));
+    ui.label(RichText::new(text_).font(semibold(text::TITLE)).color(*crate::theme::ACCENT_TEXT));
 }
 
 /// A line of a prompt.
@@ -248,6 +247,7 @@ mod tests {
     /// The HUD is shapes only: nothing samples the picture and nothing is cast around it.
     #[test]
     fn the_hud_has_no_blur_and_no_shadow() {
+        use crate::ui::design_tokens as tokens;
         assert_eq!((tokens::SURFACE_HUD_BLUR, tokens::SURFACE_HUD_SHADOW_BLUR), (0.0, 0.0));
         let Shape::Vec(shapes) = surface(Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 40.0)), CAPSULE_RADIUS) else { panic!("a fill and a rim") };
         assert_eq!(shapes.len(), 2);

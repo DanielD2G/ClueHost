@@ -139,11 +139,7 @@ fn secondary() -> Color32 {
 }
 
 fn on_selected() -> Color32 {
-    if high_contrast() {
-        *ON_SURFACE
-    } else {
-        shade::COLOR_ON_SELECTED.get()
-    }
+    *ON_SURFACE
 }
 
 /// A tab, capsule or button under the pointer or held: the one lift every control takes.
@@ -389,27 +385,12 @@ impl Launcher {
             );
             let mut out = Vec::new();
             if high_contrast() {
-                glass::solid(&mut out, &ctx, pill, r, *MOON_CONTAINER);
-                glass::rim(&mut out, &ctx, pill, r, 1.5, &|_| t::HC_COLOR_RIM);
+                glass::solid(&mut out, &ctx, pill, r, crate::theme::obsidian_ruby::HC_RUBY_SOFT);
+                glass::rim(&mut out, &ctx, pill, r, 1.5, &|_| crate::theme::obsidian_ruby::HC_RIM);
             } else {
-                glass::soft(
-                    &mut out,
-                    &ctx,
-                    pill.translate(vec2(0.0, 2.0)),
-                    r,
-                    10.0,
-                    Color32::from_rgba_premultiplied(0, 0, 0, 64),
-                );
                 glass::solid(&mut out, &ctx, pill, r, shade::TINT_SELECTED_FILL.get());
-                let rim = glass::gradient(
-                    pill,
-                    180.0,
-                    &[
-                        (0.0, shade::TINT_SELECTED_RIM_TOP.get()),
-                        (0.06, Color32::TRANSPARENT),
-                    ],
-                );
-                glass::rim(&mut out, &ctx, pill, r, 1.0, &rim);
+                let hairline = shade::TINT_SELECTED_RIM_TOP.get();
+                glass::rim(&mut out, &ctx, pill, r, 1.0, &|_| hairline);
             }
             extend(ui, out);
         }
@@ -431,11 +412,16 @@ impl Launcher {
             } else {
                 secondary()
             };
+            let icon_ink = if is_marked && !high_contrast() {
+                *ACCENT_TEXT
+            } else {
+                ink
+            };
             let icon = Rect::from_min_size(
                 pos2(tab.left() + tab_pad, tab.center().y - ICON / 2.0),
                 Vec2::splat(ICON),
             );
-            icons::paint(ui.painter(), destination_icon(screen), icon, ink);
+            icons::paint(ui.painter(), destination_icon(screen), icon, icon_ink);
             if worded {
                 paint_text(
                     ui,
@@ -513,6 +499,6 @@ impl Launcher {
 
 mod capsules;
 pub(super) use capsules::{
-    capsule_width, control_capsule, icon_capsule, info_chip, info_chip_width, pc_dot,
-    play_button, play_width,
+    capsule_width, control_capsule, danger_capsule, icon_capsule, info_chip, info_chip_width,
+    pc_dot, play_button, play_width,
 };

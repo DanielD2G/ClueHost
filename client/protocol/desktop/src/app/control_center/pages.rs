@@ -4,6 +4,7 @@
 //! question before a way out). Every action is the one the 6.x stream menu ran; what changed is
 //! where it stands.
 
+use nightjar_desktop_ui::ui::control_center::DrawerTab;
 use nightjar_desktop_ui::ui::control_center_cards as cards;
 use nightjar_policy::control_center::{Dock, Module};
 use nightjar_policy::stream_menu::{Cell, Hotkey};
@@ -33,8 +34,8 @@ pub(super) struct Host<'a> {
 }
 
 impl Host<'_> {
-    /// One frame of what the dock shows: `module`'s page, or the page a card opened.
-    pub(super) fn page(&mut self, ui: &mut egui::Ui, dock: &Dock, module: Module, page: &mut stream_menu::Page, pressed: Option<Hotkey>, focus_first: bool) {
+    /// One frame of what the dock shows: `tab`'s grouped page, or the sub-page a card opened.
+    pub(super) fn page(&mut self, ui: &mut egui::Ui, dock: &Dock, tab: DrawerTab, page: &mut stream_menu::Page, pressed: Option<Hotkey>, focus_first: bool) {
         let (window, s, pads) = (self.window, &mut *self.s, &mut *self.pads);
         match page {
             stream_menu::Page::Confirm(exit) => match stream_menu::confirm(ui, *exit, focus_first) {
@@ -76,10 +77,8 @@ impl Host<'_> {
                 stream_menu::Edited::Cancel => self.next = Some(stream_menu::Page::Shortcuts),
             },
             stream_menu::Page::Commands => self.commands(ui, focus_first),
-            // A module's page. More, Quality and Guests were pages of the 6.x menu; what they held
-            // stands on the modules' pages.
             stream_menu::Page::Grid | stream_menu::Page::More | stream_menu::Page::Quality | stream_menu::Page::Guests => {
-                self.module(ui, dock, module, pressed, focus_first);
+                self.tab_page(ui, dock, tab, pressed, focus_first);
             }
         }
         if matches!(page, stream_menu::Page::Shortcuts | stream_menu::Page::Editor(_) | stream_menu::Page::Commands) {
@@ -119,41 +118,97 @@ impl Host<'_> {
         }
     }
 
-    /// A module's page: a notice the launch left (on Quick), its cards, the bitrate's wide card
-    /// with the quality rows (where the stream offers them), the PC's encoder load (on Picture)
-    /// and the rows.
-    fn module(&mut self, ui: &mut egui::Ui, dock: &Dock, module: Module, pressed: Option<Hotkey>, focus_first: bool) {
-        // What the launch said still holds: it stays readable at the top of Quick.
-        if module == Module::Quick && let Some(notice) = self.s.launch_notice() {
+    /// A drawer tab's page:
+    /// - `Quick`: launch notice, Quick + Clips 2-col cards, live Bitrate slider directly on Quick,
+    ///   DVR notes, and Quick rows.
+    /// - `Picture`: Picture cards, Bitrate + Quality / Stream Doctor / Stream size controls,
+    ///   video encoder load, and Picture rows.
+    /// - `Audio`: Audio cards and host/controller audio rows.
+    /// - `ControlsPc`: grouped Controller, PC, Guests, and Power cards and rows.
+    fn tab_page(&mut self, ui: &mut egui::Ui, dock: &Dock, tab: DrawerTab, pressed: Option<Hotkey>, focus_first: bool) {
+        if tab == DrawerTab::Quick && let Some(notice) = self.s.launch_notice() {
             cards::notice_row(ui, notice);
             ui.add_space(cards::GAP);
         }
-        let chosen = stream_menu::cards(ui, dock, module, self.shortcuts, pressed, focus_first);
+        let chosen = stream_menu::tab_cards(ui, dock, tab, self.shortcuts, pressed, focus_first);
         self.chosen(chosen);
-        let Some(page) = dock.page(module) else { return };
-        let slider = page.cards.iter().any(|cell| matches!(cell, Cell::Tile { id, .. } if *id == stream_menu::SLIDER));
-        if page.cards.len() > usize::from(slider) {
+        let has_cards = tab
+            .modules()
+            .iter()
+            .filter_map(|m| dock.page(*m))
+            .flat_map(|p| p.cards.iter())
+            .any(|cell| !matches!(cell, Cell::Tile { id, .. } if *id == stream_menu::SLIDER));
+        if has_cards {
             ui.add_space(cards::GAP);
         }
-        if slider {
-            self.quality(ui);
+        // Live Bitrate slider directly on Quick for one-step access during gameplay.
+        if tab == DrawerTab::Quick && self.bitrate_slider_available() {
+            let apply = self.bitrate_card(ui);
+            if apply {
+                self.s.change_rates();
+            }
             ui.add_space(cards::GAP);
         }
-        // Read-only, and there only while the PC reports it (the statistics overlay asks for it).
-        if module == Module::Picture && let Some(load) = self.s.encoder_load() {
-            cards::status_row(ui, glyphs::Icon::Pulse, tr("Video encoder"), &load);
+        if tab == DrawerTab::Picture {
+            let has_slider_tile = dock
+                .page(Module::Picture)
+                .is_some_and(|p| p.cards.iter().any(|cell| matches!(cell, Cell::Tile { id, .. } if *id == stream_menu::SLIDER)));
+            if has_slider_tile {
+                self.quality(ui);
+                ui.add_space(cards::GAP);
+            }
+            if let Some(load) = self.s.encoder_load() {
+                cards::status_row(ui, glyphs::Icon::Pulse, tr("Video encoder"), &load);
+            }
         }
-        if module == Module::Clips && let Some(entries) = self.s.dvr_menu() {
+        if tab == DrawerTab::Quick && dock.page(Module::Clips).is_some() && let Some(entries) = self.s.dvr_menu() {
             let rows = entries.each_ref().map(|e| (e.op, e.label.as_str(), e.detail.as_str(), e.enabled, e.problem));
             stream_menu::dvr::notes(ui, &rows);
         }
-        if !page.rows.is_empty() {
+        let rows: Vec<&'static str> = tab
+            .modules()
+            .iter()
+            .filter_map(|m| dock.page(*m))
+            .flat_map(|p| p.rows.iter().copied())
+            .collect();
+        if !rows.is_empty() {
             menu_style::group(ui, |ui| {
-                for id in &page.rows {
+                for id in rows {
                     self.row(ui, id);
                 }
             });
         }
+    }
+
+    fn bitrate_slider_available(&self) -> bool {
+        let controls = self.s.menu_controls();
+        (self.s.facts.runtime_bitrate && controls.http_bitrate)
+            || (controls.rate_change && self.s.rate_change.is_some())
+    }
+
+    /// Draws the wide Obsidian Ruby live Bitrate slider card; returns true if `change_rates` should run.
+    fn bitrate_card(&mut self, ui: &mut egui::Ui) -> bool {
+        use glyphs::Icon;
+        use nightjar_desktop_ui::stream_overlay_widgets::bitrate_slider_bar;
+        let s = &mut *self.s;
+        let controls = s.menu_controls();
+        let http = s.facts.runtime_bitrate && controls.http_bitrate;
+        let rate_change = controls.rate_change && s.rate_change.is_some();
+        if !http && !rate_change {
+            return false;
+        }
+        self.slider_drawn = true;
+        let mut apply = false;
+        cards::wide(ui, Icon::Gauge, tr("Bitrate"), None, |ui| {
+            if http && bitrate_slider_bar(ui, &mut s.bitrate_kbps, !s.adaptive_bitrate && !s.bitrate_busy) {
+                s.set_bitrate();
+            }
+            if let Some(rates) = s.rate_change.as_mut().filter(|_| rate_change) {
+                let (busy, locked) = (rates.menu_busy(), rates.bitrate_locked());
+                apply |= bitrate_slider_bar(ui, &mut rates.menu_kbps, !busy && !locked);
+            }
+        });
+        apply
     }
 
     /// Runs the card that was chosen, as the 6.x grid ran its tile.
@@ -202,30 +257,16 @@ impl Host<'_> {
     fn quality(&mut self, ui: &mut egui::Ui) {
         use glyphs::Icon;
         use nightjar_core::http::AppRole;
-        use nightjar_desktop_ui::stream_overlay_widgets::bitrate_slider;
         let window = self.window;
+        let has_slider = self.bitrate_slider_available();
+        let mut apply = self.bitrate_card(ui);
         let s = &mut *self.s;
         let controls = s.menu_controls();
         let adaptive = s.facts.runtime_bitrate && s.facts.role == AppRole::Stream && !s.client_hint_active();
-        let http = s.facts.runtime_bitrate && controls.http_bitrate;
         let rate_change = controls.rate_change && s.rate_change.is_some();
         let report = s.facts.role != AppRole::InputOnly;
-        let mut apply = false;
-        if http || rate_change {
-            self.slider_drawn = true;
-            cards::wide(ui, Icon::Gauge, tr("Quality"), None, |ui| {
-                if http && bitrate_slider(ui, &mut s.bitrate_kbps, !s.adaptive_bitrate && !s.bitrate_busy) {
-                    s.set_bitrate();
-                }
-                if let Some(rates) = s.rate_change.as_mut().filter(|_| rate_change) {
-                    // Disabled until the PC said what it counts the stream's bitrate as.
-                    let (busy, locked) = (rates.menu_busy(), rates.bitrate_locked());
-                    apply |= bitrate_slider(ui, &mut rates.menu_kbps, !busy && !locked);
-                }
-            });
-        }
         if adaptive || rate_change || report || controls.size_editor {
-            if http || rate_change {
+            if has_slider {
                 ui.add_space(cards::GAP);
             }
             menu_style::group(ui, |ui| {

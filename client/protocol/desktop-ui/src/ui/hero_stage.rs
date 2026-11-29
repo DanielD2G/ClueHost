@@ -14,38 +14,42 @@ mod rail;
 use egui::layers::ShapeIdx;
 use egui::{Rangef, Shape};
 
-use super::chrome::{capsule_width, control_capsule, icon_capsule, play_button, play_width};
+use super::chrome::{capsule_width, danger_capsule, icon_capsule, play_button, play_width};
 use super::design_tokens as t;
 use super::glass;
 use super::home::Hero;
 use super::pcs::{pc_action, PcAction};
 use super::*;
 
-/// The cover's height: this share of the window's, within bounds; never more than this share of
-/// the stage's width.
-const COVER_OF_HEIGHT: f32 = 0.34;
-const COVER_LEAST_H: f32 = 220.0;
-const COVER_MOST_H: f32 = 360.0;
-const COVER_MOST_OF_WIDTH: f32 = 0.3;
+/// Compact Hero cover height (~30% shorter than 6.x) so Continue Playing and the first library
+/// shelf sit immediately above the fold on 720p handhelds, 1080p TVs, and desktop windows.
+const COVER_OF_HEIGHT: f32 = 0.24;
+const COVER_LEAST_H: f32 = 156.0;
+const COVER_MOST_H: f32 = 252.0;
+const COVER_MOST_OF_WIDTH: f32 = 0.26;
+/// Compact hero title metrics matching the shorter stage.
+const HERO_TITLE_SIZE: f32 = 34.0;
+const HERO_TITLE_LINE: f32 = 40.0;
+const HERO_PLAY_H: f32 = 48.0;
 /// Between the cover and the words, and between the words and the rail.
-const GAP: f32 = 32.0;
+const GAP: f32 = 24.0;
 const RAIL_W: f32 = 300.0;
 /// The words keep at least this much room beside the rail; with less, the rail goes under the hero.
-const WORDS_LEAST: f32 = 420.0;
-const RAIL_UNDER_GAP: f32 = 24.0;
+const WORDS_LEAST: f32 = 460.0;
+const RAIL_UNDER_GAP: f32 = 14.0;
 const TITLE_TO_FACTS: f32 = 4.0;
-const FACTS_TO_BUTTONS: f32 = 22.0;
+const FACTS_TO_BUTTONS: f32 = 14.0;
 /// From the line that says what stops Play to the buttons.
-const PROBLEM_GAP: f32 = 10.0;
+const PROBLEM_GAP: f32 = 8.0;
 /// Between Play and the second action: room for the focus ring of each.
-const BUTTON_GAP: f32 = 16.0;
+const BUTTON_GAP: f32 = 14.0;
 const DOT: f32 = 9.0;
 /// How wide the ambient's colour glows round the cover, and the deep shadow under it.
-const GLOW_BLUR: f32 = 70.0;
-const SHADOW_Y: f32 = 18.0;
-const SHADOW_BLUR: f32 = 44.0;
+const GLOW_BLUR: f32 = 60.0;
+const SHADOW_Y: f32 = 14.0;
+const SHADOW_BLUR: f32 = 36.0;
 /// Under the hero, before the first shelf.
-const FOOT: f32 = 12.0;
+const FOOT: f32 = 8.0;
 /// A stage without games: of the room around its line and its way to games, the share above them.
 const EMPTY_ABOVE: f32 = 0.45;
 
@@ -151,10 +155,10 @@ fn played_line(entry: Option<&console::Entry>, sources: &[Source<'_>], recents: 
     console::list_line(entry, console::last_played(entry, sources, recents), now)
 }
 
-/// The title on one line in `type.hero`, cut with "…" when it does not fit.
+/// The title on one line, cut with "…" when it does not fit.
 fn hero_title(ui: &Ui, left: f32, top: f32, width: f32, title: &str) {
     let format = egui::TextFormat {
-        font_id: semibold(t::TYPE_HERO_SIZE),
+        font_id: semibold(HERO_TITLE_SIZE),
         color: *ON_SURFACE,
         extra_letter_spacing: t::TYPE_HERO_TRACK,
         ..Default::default()
@@ -162,7 +166,7 @@ fn hero_title(ui: &Ui, left: f32, top: f32, width: f32, title: &str) {
     let mut job = egui::text::LayoutJob::single_section(title.to_owned(), format);
     job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(40.0));
     let galley = ui.painter().layout_job(job);
-    ui.painter().galley(pos2(left, top + (t::TYPE_HERO_LINE - galley.size().y) / 2.0), galley, *ON_SURFACE);
+    ui.painter().galley(pos2(left, top + (HERO_TITLE_LINE - galley.size().y) / 2.0), galley, *ON_SURFACE);
 }
 
 /// The one line of facts under the title: while the game runs or waits, a dot and its state, then
@@ -233,7 +237,7 @@ impl Launcher {
                 let width = at.words.max - at.words.min;
                 let facts_y = at.cover.bottom() - t::TYPE_BODY_LINE;
                 facts_line(ui, at.words.min, facts_y, width, GameState::Idle, &[pc, played.as_str()]);
-                hero_title(ui, at.words.min, facts_y - TITLE_TO_FACTS - t::TYPE_HERO_LINE, width, &hero.title);
+                hero_title(ui, at.words.min, facts_y - TITLE_TO_FACTS - HERO_TITLE_LINE, width, &hero.title);
             }
         }
         self.hero_cover(ui, view, hero, at.cover, cover_slot, game.is_some(), commands);
@@ -327,7 +331,7 @@ impl Launcher {
     ) {
         let (left, width) = (at.words.min, at.words.max - at.words.min);
         let state = self.play_state(host, source, game);
-        let buttons_y = at.cover.bottom() - t::SIZE_PLAY_HEIGHT;
+        let buttons_y = at.cover.bottom() - HERO_PLAY_H;
         // What stops Play stands above the buttons, as on the game's page; the words above it rise.
         let problem = state.list_problem(host);
         let mut above = buttons_y;
@@ -338,7 +342,7 @@ impl Launcher {
         }
         let facts_y = above - FACTS_TO_BUTTONS - t::TYPE_BODY_LINE;
         facts_line(ui, left, facts_y, width, state.detail.state, &[host.display_name(), played]);
-        hero_title(ui, left, facts_y - TITLE_TO_FACTS - t::TYPE_HERO_LINE, width, &game.title);
+        hero_title(ui, left, facts_y - TITLE_TO_FACTS - HERO_TITLE_LINE, width, &game.title);
         // Play starts from the PC's app list: read it while the player is here, not on the press.
         if state.detail.can_start && matches!(host.apps, Apps::NotLoaded) {
             commands.push(Command::LoadApps(host.id));
@@ -355,7 +359,7 @@ impl Launcher {
             let label = if state.resumes { tr("Resume") } else { tr("Play") };
             (label, Icon::Play, state.could_play(host), self.playing_soon(host.id, game.app_id), None)
         };
-        let play_rect = Rect::from_min_size(pos2(left, buttons_y), vec2(play_width(ui, label), t::SIZE_PLAY_HEIGHT));
+        let play_rect = Rect::from_min_size(pos2(left, buttons_y), vec2(play_width(ui, label), HERO_PLAY_H));
         // A game that can start takes the focus even while its app list is on the way, so the first
         // press is never spent on the second action. A list that came without it is no way to start it.
         let play = play_button(ui, play_rect, Id::unique("hero-play"), icon, label, enabled, working);
@@ -381,14 +385,14 @@ impl Launcher {
         let next = pos2(play_rect.right() + BUTTON_GAP, buttons_y);
         match second_action(away, problem.is_some(), state.detail.end != EndAction::None, star.is_some()) {
             Second::Retry => {
-                let rect = Rect::from_min_size(next, vec2(capsule_width(ui, tr("Try again")), t::SIZE_PLAY_HEIGHT));
+                let rect = Rect::from_min_size(next, vec2(capsule_width(ui, tr("Try again")), HERO_PLAY_H));
                 self.list_retry(ui, rect, "hero-retry", std::mem::take(first), host.id, commands);
             }
             Second::End => {
                 let closing = host.native.acting;
                 let label = tr("Quit game");
-                let rect = Rect::from_min_size(next, vec2(capsule_width(ui, label), t::SIZE_PLAY_HEIGHT));
-                let end = control_capsule(ui, rect, Id::unique("hero-end"), Icon::Power, label, label, !closing);
+                let rect = Rect::from_min_size(next, vec2(capsule_width(ui, label), HERO_PLAY_H));
+                let end = danger_capsule(ui, rect, Id::unique("hero-end"), Icon::Power, label, label, !closing);
                 let end_first = !closing && std::mem::take(first);
                 self.focus_item(&end, "hero-end", end_first);
                 if let Some(anchor) = menu_request_going(ui, &end, None, en("Quit game")) {
@@ -408,7 +412,7 @@ impl Launcher {
                     (tr("Add to favourites"), en("Add to favourites"))
                 };
                 let glyph = if starred { Icon::StarOn } else { Icon::Star };
-                let rect = Rect::from_min_size(next, Vec2::splat(t::SIZE_PLAY_HEIGHT));
+                let rect = Rect::from_min_size(next, Vec2::splat(HERO_PLAY_H));
                 let r = icon_capsule(ui, rect, Id::unique("hero-star"), glyph, said, true);
                 let star_first = std::mem::take(first);
                 self.focus_item(&r, "hero-star", star_first);

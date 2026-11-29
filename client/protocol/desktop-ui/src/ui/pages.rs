@@ -282,7 +282,7 @@ impl Launcher {
             }
             if state.is_some() {
                 // What the check says keeps clear of the focus ring of its button over it.
-                ui.add_space(space::XS);
+                ui.add_space(space::S);
             }
             match &state {
                 None => {}

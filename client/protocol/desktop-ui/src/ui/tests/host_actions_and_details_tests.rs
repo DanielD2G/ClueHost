@@ -540,7 +540,7 @@ fn the_top_bar_marks_the_destination_of_the_page_shown() {
     let tab = |f: &Frames, name: &str| f.placed.iter().find(|(t, r, _)| t == name && r.center().y < 60.0).map(|p| p.1).expect(name);
     let pcs = tab(&f, "PCs");
     let settings = tab(&f, "Settings");
-    let filled = |f: &Frames, at: Rect| meshes_holding(&f.shapes, design_tokens::TINT_SELECTED_FILL).iter().any(|r| r.contains_rect(at));
+    let filled = |f: &Frames, at: Rect| meshes_holding(&f.shapes, shade::TINT_SELECTED_FILL.get()).iter().any(|r| r.contains_rect(at));
     assert!(filled(&f, pcs), "PCs is marked on a PC's page");
     assert!(!filled(&f, settings), "Settings is not");
 }

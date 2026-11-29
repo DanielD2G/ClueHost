@@ -99,16 +99,36 @@ fn dock_now(s: &Streaming, overlay: &StreamOverlay, pads: &Gamepads, saved: usiz
     };
     // Instant Replay's cards on Clips: the host offers Stream DVR for this stream.
     let gates = Gates { stream_dvr: available.dvr.is_some(), ..Gates::default() };
-    stream_menu::dock(&available, saved, pads.menu_buttons(), &gates)
+    // LB and RB switch the 4-pill top tab bar directly in the Control Center drawer.
+    let mut buttons = pads.menu_buttons().clone();
+    buttons.insert(nightjar_policy::stream_menu::Hotkey::Lb, nightjar_policy::stream_menu::NO_TILE.to_owned());
+    buttons.insert(nightjar_policy::stream_menu::Hotkey::Rb, nightjar_policy::stream_menu::NO_TILE.to_owned());
+    stream_menu::dock(&available, saved, &buttons, &gates)
+}
+
+/// Builds the compact live telemetry line (`FPS · ms · codec/HDR`) and optional health dot color.
+fn telemetry_header(s: &Streaming, mode_line: &str) -> (String, Option<[u8; 3]>) {
+    let compact = s.overlay.compact.text.trim();
+    if compact.is_empty() {
+        return (mode_line.to_owned(), None);
+    }
+    let dot = Some(stream::overlay::health_rgb(s.overlay.compact.health));
+    // Extract the codec/HDR suffix from `mode_line` (e.g. "2560×1440 · 120 FPS · HEVC HDR" -> "HEVC HDR").
+    let suffix = mode_line.rsplit(" · ").next().map(str::trim).filter(|part| !part.is_empty() && !compact.contains(part));
+    let line = match suffix {
+        Some(codec) => format!("{compact} · {codec}"),
+        None => compact.to_owned(),
+    };
+    (line, dot)
 }
 
 /// A page of the Control Center that no module draws (Session and graphics, Shortcuts & help):
-/// it stands in the dock's frame with the rail at rest, as a page a card opened does, and brings
+/// it stands in the dock's frame with the tab bar at rest, as a page a card opened does, and brings
 /// its own ways back, so no footer is pinned under it.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn show_page(ctx: &egui::Context, s: &Streaming, overlay: &mut StreamOverlay, pads: &Gamepads, saved: usize, title: &str, line: &str, page: impl FnOnce(&mut egui::Ui)) {
     let dock = dock_now(s, overlay, pads, saved);
-    let frame = center::Frame { title, line, surface: surface(ctx), input: overlay.input, sub_page: true };
+    let frame = center::Frame { title, line, telemetry_dot: None, surface: surface(ctx), input: overlay.input, sub_page: true };
     let menu_focus = &mut overlay.menu_focus;
     center::show(ctx, &mut overlay.center, &dock, &frame, |ui, _| {
         gui::follow_focus(ui, menu_focus);
@@ -124,18 +144,23 @@ pub(crate) fn show(ctx: &egui::Context, window: *mut SDL_Window, s: &mut Streami
     let dock = dock_now(s, overlay, pads, shortcuts.data.len());
     overlay.menu_hotkeys = dock.buttons.keys().copied().collect();
     let mut page = std::mem::take(&mut overlay.menu_page);
-    // More, Quality and Guests were pages of the 6.x menu: their rows are the modules' own now.
+    // More, Quality and Guests were pages of the 6.x menu: their rows live in the 4 tabs now.
     if matches!(page, stream_menu::Page::More | stream_menu::Page::Quality | stream_menu::Page::Guests) {
         page = stream_menu::Page::Grid;
     }
     let on_module = page == stream_menu::Page::Grid;
     let question = matches!(page, stream_menu::Page::Confirm(_) | stream_menu::Page::ConfirmDisconnect);
-    let (heading, line) = if on_module { s.menu_header() } else { (page.title().to_owned(), title.to_owned()) };
-    // Y, X and the shoulders run what the user gave them, on whatever module's page that is.
+    let (heading, line, telemetry_dot) = if on_module {
+        let (h, mode_line) = s.menu_header();
+        let (telemetry, dot) = telemetry_header(s, &mode_line);
+        (h, telemetry, dot)
+    } else {
+        (page.title().to_owned(), title.to_owned(), None)
+    };
+    // Y and X run what the user gave them, on whichever drawer tab owns that card.
     let pressed = overlay.menu_hotkey.take().filter(|_| on_module);
     let button = pressed.and_then(|key| stream_menu::dock_button_leave(&dock, key));
     if let Some((module, index)) = pressed.and_then(|key| dock.hotkey(key)) {
-        // The page turns to the card the button ran, so what the press did shows.
         overlay.center.select(ctx, module);
         if let Some(nightjar_policy::stream_menu::Cell::Tile { id, .. }) = dock.page(module).and_then(|page| page.cards.get(index))
             && *id != stream_menu::SLIDER
@@ -145,7 +170,7 @@ pub(crate) fn show(ctx: &egui::Context, window: *mut SDL_Window, s: &mut Streami
     }
     // The key or button that also returns to the stream, beside Return to stream.
     let back = Some(glyphs::spoken(&overlay.input.back(pads.swap_face_buttons))).filter(|keys| on_module && !keys.is_empty());
-    let frame = center::Frame { title: &heading, line: &line, surface: surface(ctx), input: overlay.input, sub_page: !on_module };
+    let frame = center::Frame { title: &heading, line: &line, telemetry_dot, surface: surface(ctx), input: overlay.input, sub_page: !on_module };
     let mut host = pages::Host {
         ctx,
         window,
@@ -168,12 +193,12 @@ pub(crate) fn show(ctx: &egui::Context, window: *mut SDL_Window, s: &mut Streami
         &mut overlay.center,
         &dock,
         &frame,
-        |ui, module| {
+        |ui, tab| {
             gui::follow_focus(ui, menu_focus);
-            // Nothing focused: the Control Center just opened or a page changed. The first card
+            // Nothing focused: the Control Center just opened or a tab changed. The first card
             // takes the focus, so A right after opening never leaves the stream.
             let focus_first = ctx.memory(|m| m.focused().is_none());
-            host.page(ui, &dock, module, &mut page, pressed, focus_first);
+            host.page(ui, &dock, tab, &mut page, pressed, focus_first);
         },
         |ui| {
             leave = if question {

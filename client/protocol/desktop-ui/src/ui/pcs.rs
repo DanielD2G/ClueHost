@@ -375,9 +375,8 @@ pub(super) fn action_button(ui: &mut Ui, rect: Rect, id: Id, action: PcAction, s
     lift_shapes(&mut out, &ctx, shown, r, feel.hovered, feel.pressed);
     let ink = match action {
         PcAction::Resume(_) => glass::on_play(),
-        // The one PC action in amber ink, on a tint: never a second amber button.
-        PcAction::Pair if !high_contrast() => shade::COLOR_MOON_INK.get(),
-        PcAction::Pair => *MOON,
+        // The one PC action in ruby text accent, on a smoked surface: never a second filled Play CTA.
+        PcAction::Pair => *ACCENT_TEXT,
         _ => *ON_SURFACE,
     };
     action_words(ui, &mut out, shown, action.icon(), action.words(), ink);

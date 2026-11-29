@@ -357,7 +357,7 @@ impl Launcher {
         use crate::glyphs::Icon as Glyph;
         use crate::ui::control_center as center;
         use crate::ui::control_center_cards as cards;
-        use nightjar_policy::control_center::{Gates, Module, Surface};
+        use nightjar_policy::control_center::{Gates, Surface};
         use crate::session_page::HostExit;
         use crate::stream_menu;
         use crate::strings::tr;
@@ -394,35 +394,35 @@ impl Launcher {
             ..Default::default()
         };
         let dock = stream_menu::dock(&available, self.shortcuts.data.len(), &Default::default(), &Gates::default());
-        // The 6.x pages are modules now: Quality is Picture's page, More is the PC's, and a way out
-        // asks its question as a page of its own, with only Return to stream under it.
-        let module = match menu {
-            DemoMenu::Quality => Module::Picture,
-            DemoMenu::More => Module::Pc,
-            DemoMenu::Grid | DemoMenu::White | DemoMenu::Confirm => Module::Quick,
+        // The 6.x pages map onto the 4-tab Obsidian Ruby drawer: Quality -> Picture, More -> Controls & PC.
+        let tab = match menu {
+            DemoMenu::Quality => center::DrawerTab::Picture,
+            DemoMenu::More => center::DrawerTab::ControlsPc,
+            DemoMenu::Grid | DemoMenu::White | DemoMenu::Confirm => center::DrawerTab::Quick,
         };
         let question = menu == DemoMenu::Confirm;
         let mut state = center::State::default();
-        state.module = module;
+        state.tab = tab;
         let frame = center::Frame {
             title: if question { tr(HostExit::QuitApp.label()) } else { "Racing Game" },
-            line: if question { "Racing Game · Living Room PC" } else { "1080p · 120 FPS · HEVC HDR" },
+            line: if question { "Racing Game · Living Room PC" } else { "120 FPS · 4 ms · 1080p HEVC HDR" },
+            telemetry_dot: (!question).then_some([0x45, 0xE0, 0xA0]),
             surface: Surface::Baked,
             input: crate::input_source::InputSource::Pad(crate::glyphs::Style::Xbox),
             sub_page: question,
         };
         let saved = &self.shortcuts;
         let focus_first = ctx.memory(|m| m.focused().is_none());
-        center::show(&ctx, &mut state, &dock, &frame, |ui, module| {
+        center::show(&ctx, &mut state, &dock, &frame, |ui, tab| {
             if question {
                 stream_menu::confirm(ui, HostExit::QuitApp, focus_first);
                 return;
             }
-            stream_menu::cards(ui, &dock, module, saved, None, focus_first);
-            if module == Module::Picture {
+            stream_menu::tab_cards(ui, &dock, tab, saved, None, focus_first);
+            if matches!(tab, center::DrawerTab::Quick | center::DrawerTab::Picture) {
                 ui.add_space(cards::GAP);
                 let mut kbps = 80_000;
-                cards::wide(ui, Glyph::Gauge, tr("Quality"), None, |ui| crate::stream_overlay_widgets::bitrate_slider(ui, &mut kbps, true));
+                cards::wide(ui, Glyph::Gauge, tr("Bitrate"), None, |ui| crate::stream_overlay_widgets::bitrate_slider_bar(ui, &mut kbps, true));
             }
         }, |ui| {
             if question {

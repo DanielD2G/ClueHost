@@ -141,7 +141,7 @@ fn high_contrast_shows_one_plain_ring_that_stands() {
     rest(&mut f);
     let ring = rings(&f);
     assert_eq!(ring.len(), 1, "{ring:?}");
-    assert_eq!((ring[0].2, ring[0].3), (2.0, design_tokens::HC_COLOR_RIM));
+    assert_eq!((ring[0].2, ring[0].3), (2.0, crate::theme::obsidian_ruby::HC_RIM));
     let asked = asked(&f);
     for _ in 0..4 {
         f.frame(Vec::new());
