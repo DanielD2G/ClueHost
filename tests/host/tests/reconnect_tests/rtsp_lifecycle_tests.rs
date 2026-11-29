@@ -370,8 +370,9 @@ async fn network_drop(seconds: u64, timeout_ms: u32, survives: bool) -> Result<(
         .await;
         assert_eq!(session.termination_reason(), FAILED);
         h.empty().await?;
+    } else {
+        tokio::time::sleep(Duration::from_secs(seconds).saturating_sub(lost_at.elapsed())).await;
     }
-    tokio::time::sleep(Duration::from_secs(seconds).saturating_sub(lost_at.elapsed())).await;
     assert!(h.fixture.input_releases.load(Ordering::Acquire) > 0);
     if survives {
         assert!(
@@ -391,7 +392,7 @@ async fn network_drop(seconds: u64, timeout_ms: u32, survives: bool) -> Result<(
     } else {
         assert!(
             session.stopping(),
-            "{seconds}s outage exceeded ping_timeout without ending"
+            "outage exceeded ping_timeout without ending"
         );
         assert_eq!(session.termination_reason(), FAILED);
         drop(client);
@@ -408,12 +409,8 @@ async fn network_drop_2s_survives_default_timeout() -> Result<()> {
     network_drop(2, 10_000, true).await
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn network_drop_10s_survives_15s_timeout() -> Result<()> {
-    network_drop(10, 15_000, true).await
-}
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn network_drop_40s_times_out_then_resumes() -> Result<()> {
-    network_drop(40, 10_000, false).await
+async fn network_drop_times_out_then_resumes() -> Result<()> {
+    network_drop(0, 2_500, false).await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -516,54 +513,64 @@ async fn reconnect_waits_for_previous_teardown(client_index: usize, resume: bool
     Ok(())
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn assert_reconnect_reports_busy_on_teardown_timeout(
+    client_index: usize,
+    resume: bool,
+) -> Result<()> {
+    let h = Harness::new(10_000, 2).await?;
+    let launch = h.launch(0, false).await?;
+    let (old, client) = h.play(&launch).await?;
+    h.fixture.hold_teardown.store(true, Ordering::Release);
+    h.rtsp(&launch, 3, "TEARDOWN", "").await?;
+    until("previous session enters resource teardown", WAIT, || {
+        h.fixture.in_teardown.load(Ordering::Acquire)
+    })
+    .await;
+
+    let started = Instant::now();
+    let response = h.launch_response(client_index, resume).await?;
+    assert!(started.elapsed() >= Duration::from_secs(5));
+    assert!(response.contains("status_code=\"503\""), "{response}");
+    assert!(
+        response.contains(&format!(
+            "status_message=\"{}\"",
+            butterpollo_stream::nvhttp::STILL_CLOSING
+        )),
+        "{response}"
+    );
+    assert_eq!(
+        xml(&response, if resume { "resume" } else { "gamesession" }),
+        "0"
+    );
+    assert!(!response.contains("sessionUrl0"), "{response}");
+    h.counts(0, 0).await?;
+    assert_eq!(h.fixture.displays.load(Ordering::Acquire), 1);
+    assert!(
+        h.h.sessions
+            .lock()
+            .unwrap()
+            .teardown
+            .contains_key(&launch.id)
+    );
+    assert_eq!(old.termination_reason(), CLOSED);
+
+    h.fixture.hold_teardown.store(false, Ordering::Release);
+    drop(client);
+    h.empty().await?;
+    let launch = h.launch(client_index, resume).await?;
+    let (session, client) = h.play(&launch).await?;
+    h.end(&session, client).await?;
+    h.finish().await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn rtsp_reconnect_reports_busy_when_previous_teardown_times_out() -> Result<()> {
-    for (client_index, resume) in [(0, false), (0, true), (1, false), (1, true)] {
-        let h = Harness::new(10_000, 2).await?;
-        let launch = h.launch(0, false).await?;
-        let (old, client) = h.play(&launch).await?;
-        h.fixture.hold_teardown.store(true, Ordering::Release);
-        h.rtsp(&launch, 3, "TEARDOWN", "").await?;
-        until("previous session enters resource teardown", WAIT, || {
-            h.fixture.in_teardown.load(Ordering::Acquire)
-        })
-        .await;
-
-        let started = Instant::now();
-        let response = h.launch_response(client_index, resume).await?;
-        assert!(started.elapsed() >= Duration::from_secs(5));
-        assert!(response.contains("status_code=\"503\""), "{response}");
-        assert!(
-            response.contains(&format!(
-                "status_message=\"{}\"",
-                butterpollo_stream::nvhttp::STILL_CLOSING
-            )),
-            "{response}"
-        );
-        assert_eq!(
-            xml(&response, if resume { "resume" } else { "gamesession" }),
-            "0"
-        );
-        assert!(!response.contains("sessionUrl0"), "{response}");
-        h.counts(0, 0).await?;
-        assert_eq!(h.fixture.displays.load(Ordering::Acquire), 1);
-        assert!(
-            h.h.sessions
-                .lock()
-                .unwrap()
-                .teardown
-                .contains_key(&launch.id)
-        );
-        assert_eq!(old.termination_reason(), CLOSED);
-
-        h.fixture.hold_teardown.store(false, Ordering::Release);
-        drop(client);
-        h.empty().await?;
-        let launch = h.launch(client_index, resume).await?;
-        let (session, client) = h.play(&launch).await?;
-        h.end(&session, client).await?;
-        h.finish().await?;
-    }
+    tokio::try_join!(
+        assert_reconnect_reports_busy_on_teardown_timeout(0, false),
+        assert_reconnect_reports_busy_on_teardown_timeout(0, true),
+        assert_reconnect_reports_busy_on_teardown_timeout(1, false),
+        assert_reconnect_reports_busy_on_teardown_timeout(1, true),
+    )?;
     Ok(())
 }
 

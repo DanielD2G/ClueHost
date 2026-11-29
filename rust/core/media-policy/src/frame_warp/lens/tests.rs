@@ -298,28 +298,33 @@ fn a_hud_in_the_corners_does_not_narrow_the_lens() {
     use crate::frame_warp::motion::{Still, estimate_around};
     // Left in the measurement, this HUD's corner cells move too little and a 90 degree lens
     // reads as 81. The host knows it from the GPU's mask, or finds what stands still.
+    let layout = Layout::new(CONTENT, THUMBNAIL);
+    let focal = THUMBNAIL.0 as f64 * 0.5;
+    let hud: Vec<bool> = (0..THUMBNAIL.0 * THUMBNAIL.1)
+        .map(|i| hud_at(i % THUMBNAIL.0, i / THUMBNAIL.0).is_some_and(|part| part < 3))
+        .collect();
+    // Precompute the synthetic sequence once so `known = true` (0..=150) and `known = false`
+    // (0..=300) share the exact same frames instead of rendering 0..=150 twice.
+    let (mut yaw, mut pitch) = (0.0f64, 0.0f64);
+    let mut frames = Vec::with_capacity(301);
+    frames.push(with_hud(seen(focal, yaw, pitch, 0), 0));
+    for i in 1..=300u64 {
+        let step =
+            (3.2 + 1.8 * (i as f64 * 0.21).sin()) * if (i / 40) % 2 == 0 { 1.0 } else { -1.0 };
+        yaw += step / focal;
+        pitch += 0.6 * (i as f64 * 0.13).cos() / focal;
+        frames.push(with_hud(seen(focal, yaw, pitch, i), i));
+    }
     for known in [true, false] {
-        let layout = Layout::new(CONTENT, THUMBNAIL);
-        let focal = THUMBNAIL.0 as f64 * 0.5;
-        let hud: Vec<bool> = (0..THUMBNAIL.0 * THUMBNAIL.1)
-            .map(|i| hud_at(i % THUMBNAIL.0, i / THUMBNAIL.0).is_some_and(|part| part < 3))
-            .collect();
         let mut still = Still::default();
         let mut lens = Lens::default();
-        let (mut yaw, mut pitch) = (0.0f64, 0.0f64);
-        let mut previous = with_hud(seen(focal, yaw, pitch, 0), 0);
-        for i in 1..=if known { 150u64 } else { 300 } {
-            let step =
-                (3.2 + 1.8 * (i as f64 * 0.21).sin()) * if (i / 40) % 2 == 0 { 1.0 } else { -1.0 };
-            yaw += step / focal;
-            pitch += 0.6 * (i as f64 * 0.13).cos() / focal;
-            let current = with_hud(seen(focal, yaw, pitch, i), i);
+        let count = if known { 150usize } else { 300 };
+        for i in 1..=count {
             let left_out = if known { Some(&hud[..]) } else { still.mask() };
-            if let Some(motion) = estimate_around(&previous, &current, left_out) {
-                still.observe(&previous, &current, &motion);
+            if let Some(motion) = estimate_around(&frames[i - 1], &frames[i], left_out) {
+                still.observe(&frames[i - 1], &frames[i], &motion);
                 lens.observe(&layout, &motion);
             }
-            previous = current;
         }
         let found = degrees(&lens).unwrap_or_else(|| panic!("no lens, known {known}"));
         assert!((found - 90.0).abs() <= 2.5, "{found}, known {known}");

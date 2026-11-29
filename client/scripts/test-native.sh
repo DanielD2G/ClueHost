@@ -31,7 +31,7 @@ for mode in plain sanitized; do
 done
 
 if [ "${TEST_NATIVE_SKIP_WORKSPACE_TESTS:-0}" != "1" ]; then
-    cargo test --locked --manifest-path protocol/Cargo.toml --workspace --exclude nightjar-desktop --exclude nightjar-desktop-media
+    cargo test --locked --manifest-path protocol/Cargo.toml --workspace --exclude nightjar-desktop --exclude nightjar-desktop-media --exclude nightjar-desktop-ui --exclude nightjar-desktop-config
 fi
 cargo build --locked --manifest-path protocol/Cargo.toml -p rubylight-protocol-ffi --release
 c++ -std=c++17 -O2 "${sanitize[@]}" "$tests/pyrowave_frame_test.cpp" \

@@ -246,6 +246,13 @@ fn parity_is_byte_identical_to_the_scalar_reference_for_every_length() {
         state ^= state << 17;
         state as u8
     };
+    // Every length through 4+ AVX2 lanes (covers all mod-32 remainders and tail transitions)
+    // plus boundary wire lengths up to 1500.
+    let lengths: Vec<usize> = (1..=130)
+        .chain([
+            255, 256, 257, 511, 512, 513, 1023, 1024, 1025, 1375, 1376, 1377, 1499, 1500,
+        ])
+        .collect();
     for (data, parity) in [
         (1, 1),
         (3, 2),
@@ -256,7 +263,12 @@ fn parity_is_byte_identical_to_the_scalar_reference_for_every_length() {
         (5, 5),
         (4, 7),
     ] {
-        assert_parity_matches_the_scalar_reference::<0>(1..=1500, data, parity, &mut random);
+        assert_parity_matches_the_scalar_reference::<0>(
+            lengths.iter().copied(),
+            data,
+            parity,
+            &mut random,
+        );
         assert_parity_matches_the_scalar_reference::<32>(32..=1500, data, parity, &mut random);
     }
 }

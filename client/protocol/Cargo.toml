@@ -51,11 +51,19 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
-# RSA key generation (client identities, test hosts) takes minutes unoptimized.
+# RSA key generation and ring crypto/TLS (client identities, test hosts) take minutes unoptimized.
 [profile.dev.package.num-bigint-dig]
 opt-level = 3
 [profile.dev.package.rsa]
 opt-level = 3
+[profile.dev.package.ring]
+opt-level = 3
+[profile.dev.package.regex]
+opt-level = 2
+[profile.dev.package.regex-automata]
+opt-level = 2
+[profile.dev.package.regex-syntax]
+opt-level = 2
 
 # Pure-CPU UI rendering, font shaping, image codecs, and AEC3 DSP dependencies:
 # unoptimized, desktop UI and font_loader unit tests take 20-60 s each. Compiled once

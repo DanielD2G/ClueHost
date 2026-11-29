@@ -51,8 +51,17 @@ opt-level = 3
 [profile.dev.package.rsa]
 opt-level = 3
 
-# Pure-CPU crypto and compression dependencies used heavily in host tests;
-# compiled once per target/sccache and reused across edits.
+# Pure-CPU crypto, regex, and compression dependencies used heavily in host tests
+# (ring::pbkdf2 runs 600,000 HMAC iterations per console credential); compiled once
+# per target/cache and reused across edits.
+[profile.dev.package.ring]
+opt-level = 3
+[profile.dev.package.regex]
+opt-level = 2
+[profile.dev.package.regex-automata]
+opt-level = 2
+[profile.dev.package.regex-syntax]
+opt-level = 2
 [profile.dev.package.aes]
 opt-level = 2
 [profile.dev.package.aes-gcm]

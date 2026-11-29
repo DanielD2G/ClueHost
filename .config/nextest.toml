@@ -6,24 +6,20 @@ slow-timeout = { period = "15s", terminate-after = 4 }
 filter = 'test(=stream::frame_warp::tests::the_mesh_turns_a_picture_through_a_lens_as_the_shaders_do) | test(=ui::tests::layout_and_dialog_tests::every_option_is_reachable_with_the_keyboard)'
 slow-timeout = { period = "30s", terminate-after = 4 }
 
-# Fast local inner-loop profile (`tools/dev.ps1 check -Local`): skips the ~11 slowest (>25s)
-# wall-clock sleep, full-window layout sweep, and heavy CPU simulation tests while keeping
-# full coverage in [profile.default] and [profile.ci].
+# Fast local inner-loop profile (`tools/dev.ps1 check -Local`): skips the slowest (>25s)
+# full-window layout sweeps and heavy CPU simulation tests while keeping full coverage
+# in [profile.default] and [profile.ci].
 [profile.local]
 slow-timeout = { period = "15s", terminate-after = 4 }
 default-filter = '''
 not (
-    test(=rtsp_lifecycle_tests::network_drop_40s_times_out_then_resumes)
-    | test(=rtsp_lifecycle_tests::rtsp_reconnect_reports_busy_when_previous_teardown_times_out)
-    | test(=stream::frame_warp::tests::the_mesh_turns_a_picture_through_a_lens_as_the_shaders_do)
+    test(=stream::frame_warp::tests::the_mesh_turns_a_picture_through_a_lens_as_the_shaders_do)
     | test(=stream::pyrowave::race_tests::a_band_decodes_exactly_from_the_blocks_a_row_order_sends_before_its_cut)
     | test(=stream::playout::tests::steady_state_fast_devices_and_jitter_bursts_are_never_trimmed)
     | test(=stream::playout::tests::a_slow_device_clock_is_trimmed_a_packet_at_a_time_before_the_queue_limit)
     | test(=ui::tests::layout_and_dialog_tests::every_option_is_reachable_with_the_keyboard)
     | test(=ui::tests::cards_and_hover_tests::the_arrow_keys_keep_the_focus_clear_of_the_chrome_on_every_long_page)
     | test(=ui::tests::cards_and_hover_tests::the_tabs_never_run_under_the_search_button_in_a_narrow_window)
-    | test(=install::tests::staging::legacy_migrations_keep_complete_profiles_and_own_configured_files_and_covers)
-    | test(=packet::streamed_tests::streamed_frames_of_every_shape_reassemble_to_the_identical_frame)
 )
 '''
 

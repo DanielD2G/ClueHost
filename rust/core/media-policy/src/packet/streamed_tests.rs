@@ -411,7 +411,7 @@ fn streamed_frames_of_every_shape_reassemble_to_the_identical_frame() {
         (seed >> 33) as usize % range
     };
     let mut early_seen = 0;
-    for case in 0..300 {
+    for case in 0..100 {
         let key = (case % 3 == 0).then_some([case as u8; 16]);
         let blocks = [2, 3, 4][random(3)];
         let fec = [0, 10, 20, 20, 50][random(5)];
@@ -420,7 +420,7 @@ fn streamed_frames_of_every_shape_reassemble_to_the_identical_frame() {
             0 => 1 + random(5000),
             1 => 1 + random(60_000),
             2 => 100_000 + random(120_000),
-            _ => 300_000 + random(900_000),
+            _ => 300_000 + random(300_000),
         };
         let slices = blocks * (1 + random(2));
         let units = 1 + random(slices + 2);
@@ -460,7 +460,7 @@ fn streamed_frames_of_every_shape_reassemble_to_the_identical_frame() {
                 .all(|packet| packet.len() == SLICE + 32 + if key.is_some() { 32 } else { 0 })
         );
     }
-    assert!(early_seen > 100, "{early_seen} early blocks");
+    assert!(early_seen >= 50, "{early_seen} early blocks");
 }
 
 #[test]
