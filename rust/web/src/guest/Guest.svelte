@@ -4,7 +4,7 @@
   // with it and a name, plays picture and sound, and sends what the invite allows. Rubylight 7.0:
   // the page is a stage, dark in both themes, with the join card alone on it until the picture
   // fills it; the stream's bar floats over the picture and hides itself.
-  import { onDestroy } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
   import Badge from '../components/Badge.svelte';
   import Button from '../components/Button.svelte';
   import GuestJoinCard, { PERMISSION_TEXT } from './GuestJoinCard.svelte';
@@ -108,7 +108,9 @@
       };
       frame = requestAnimationFrame(tick);
     }
-    surface?.focus();
+    void tick().then(() => {
+      if (!gone && phase === 'streaming') surface?.focus();
+    });
   }
 
   function stopped() {
@@ -188,8 +190,9 @@
   // Keys and the mouse go to the host only with that permission, and while the picture has the focus.
   function key(event: KeyboardEvent, down: boolean) {
     if (phase !== 'streaming' || !typing) return;
-    // Ctrl+Alt+Shift+Z gives the keyboard back to the page, as in Moonlight.
+    // Ctrl+Alt+Shift+Z gives the keyboard and mouse back to the page, as in Moonlight.
     if (down && event.ctrlKey && event.altKey && event.shiftKey && event.code === 'KeyZ') {
+      event.preventDefault();
       surface?.blur();
       wake();
       return;
@@ -208,6 +211,8 @@
       event.preventDefault();
       surface?.focus();
       surface?.setPointerCapture(event.pointerId);
+    } else if (document.activeElement !== surface) {
+      return;
     }
     const size = { width: video.videoWidth, height: video.videoHeight };
     const shown = joined ? shownSize(size, joined) : size;
@@ -221,7 +226,7 @@
   }
 
   function wheel(event: WheelEvent) {
-    if (phase !== 'streaming' || !typing) return;
+    if (phase !== 'streaming' || !typing || document.activeElement !== surface) return;
     event.preventDefault();
     stream?.send(wheelInput.message(event.deltaX, event.deltaY, event.deltaMode));
   }

@@ -487,6 +487,12 @@
   // Keys and the mouse go to the PC while the picture has the focus.
   function key(event: KeyboardEvent, down: boolean) {
     if (phase !== 'stream' || menu) return;
+    // Ctrl+Alt+Shift+Z gives the keyboard and mouse back to the page, as in Moonlight.
+    if (down && event.ctrlKey && event.altKey && event.shiftKey && event.code === 'KeyZ') {
+      event.preventDefault();
+      surface?.blur();
+      return;
+    }
     if (keyAction(event) === 'back' && !event.repeat) backKey = down;
     event.preventDefault();
     unmute();
@@ -505,6 +511,8 @@
       unmute();
       surface?.focus();
       surface?.setPointerCapture(event.pointerId);
+    } else if (document.activeElement !== surface) {
+      return;
     }
     const size = { width: video.videoWidth, height: video.videoHeight };
     const shown = choice ? shownSize(size, choice) : size;
@@ -518,7 +526,7 @@
   }
 
   function wheel(event: WheelEvent) {
-    if (phase !== 'stream' || menu) return;
+    if (phase !== 'stream' || menu || document.activeElement !== surface) return;
     event.preventDefault();
     stream?.send(wheelInput.message(event.deltaX, event.deltaY, event.deltaMode));
   }

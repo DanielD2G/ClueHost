@@ -441,3 +441,13 @@ test('concurrent signalling requests preserve each other’s waiters and correla
   assert.ok(playMod.PlayStream);
   void socket;
 });
+
+test('browser stream pages gate pointer moves and wheel events on surface focus after Ctrl+Alt+Shift+Z', async () => {
+  const { readFileSync } = await import('node:fs');
+  for (const file of ['./src/pages/Stream.svelte', './src/guest/Guest.svelte', './src/play/Play.svelte']) {
+    const src = readFileSync(new URL(file, import.meta.url), 'utf8');
+    assert.match(src, /event\.code === 'KeyZ'[\s\S]*?event\.preventDefault\(\);[\s\S]*?surface\?\.blur\(\);/, `${file} releases focus on Ctrl+Alt+Shift+Z`);
+    assert.match(src, /else if \(document\.activeElement !== surface\)\s*\{\s*return;\s*\}/, `${file} ignores pointer moves when surface is unfocused`);
+    assert.match(src, /function wheel\(event: WheelEvent\)\s*\{[\s\S]*?document\.activeElement !== surface/, `${file} ignores wheel events when surface is unfocused`);
+  }
+});

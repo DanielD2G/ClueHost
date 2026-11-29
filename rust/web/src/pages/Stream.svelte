@@ -271,8 +271,9 @@
   // Input goes to the host only while the picture has the focus.
   function key(event: KeyboardEvent, down: boolean) {
     if (phase !== 'streaming') return;
-    // Ctrl+Alt+Shift+Z gives the keyboard back to the page, as in Moonlight.
+    // Ctrl+Alt+Shift+Z gives the keyboard and mouse back to the page, as in Moonlight.
     if (down && event.ctrlKey && event.altKey && event.shiftKey && event.code === 'KeyZ') {
+      event.preventDefault();
       surface?.blur();
       return;
     }
@@ -298,6 +299,8 @@
       event.preventDefault();
       surface?.focus();
       surface?.setPointerCapture(event.pointerId);
+    } else if (document.activeElement !== surface) {
+      return;
     }
     position(event);
     pressed(event.buttons);
@@ -309,7 +312,7 @@
   }
 
   function wheel(event: WheelEvent) {
-    if (phase !== 'streaming') return;
+    if (phase !== 'streaming' || document.activeElement !== surface) return;
     event.preventDefault();
     stream?.send(wheelInput.message(event.deltaX, event.deltaY, event.deltaMode));
   }
