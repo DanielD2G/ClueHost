@@ -64,6 +64,13 @@ impl Streaming {
             let hint = settings.lower_bitrate.client_hints();
             let mut rates = rate_change::RateChange::new(
                 bitrate_kbps, facts.fps.max(1) as u32 * 1000, hint, connecting.plan.bitrate_limit_kbps, 0);
+            if facts.format & VIDEO_FORMAT_MASK_PYROWAVE != 0 {
+                rates.set_hint_floor_kbps(nightjar_policy::pyrowave::minimum_kbps(
+                    facts.width.max(1) as u32,
+                    facts.height.max(1) as u32,
+                    facts.fps.max(1) as u32,
+                ));
+            }
             // A reconnect is a new session on the PC, whose controllers lower the bitrate again: Never,
             // and a bitrate the player chose before it, are sent once more.
             if rate_change::takeover_at_start(settings.lower_bitrate.keeps(), connecting.plan.bitrate_before_manual.is_some(), hint) { rates.keep_bitrate(); }

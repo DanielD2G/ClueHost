@@ -90,7 +90,16 @@ impl Streaming {
             rate.set_mode(u32::from(request.width), u32::from(request.height), request.fps_millihz.div_ceil(1000));
         }
         if let Some(rates) = &mut self.rate_change { rates.fps_set(request.fps_millihz); }
+        self.sync_hint_floor(u32::from(request.width), u32::from(request.height), request.fps_millihz.div_ceil(1000));
         true
+    }
+
+    pub(super) fn sync_hint_floor(&mut self, width: u32, height: u32, fps: u32) {
+        if self.facts.format & nightjar_core::sdp::VIDEO_FORMAT_MASK_PYROWAVE != 0
+            && let Some(rates) = &mut self.rate_change
+        {
+            rates.set_hint_floor_kbps(nightjar_policy::pyrowave::minimum_kbps(width, height, fps));
+        }
     }
 
     /// A new rate from the host: whether the stream has refreshes to spare, and what the hold learned.
@@ -118,6 +127,7 @@ impl Streaming {
         if let Some(rate) = &mut self.bitrate_policy {
             rate.set_mode(u32::from(mode.width), u32::from(mode.height), mode.fps_millihz.div_ceil(1000));
         }
+        self.sync_hint_floor(u32::from(mode.width), u32::from(mode.height), mode.fps_millihz.div_ceil(1000));
         if let Some(rates) = &mut self.rate_change { rates.fps_set(mode.fps_millihz); }
         self.stream_rate_changed(mode.fps_millihz.div_ceil(1000).max(1));
     }
@@ -249,6 +259,8 @@ impl Streaming {
                 let mode = self.requested_mode;
                 rate.set_mode(u32::from(mode.width), u32::from(mode.height), fps_millihz.div_ceil(1000));
             }
+            let mode = self.requested_mode;
+            self.sync_hint_floor(u32::from(mode.width), u32::from(mode.height), fps_millihz.div_ceil(1000));
         }
         if let Some(toast) = answer.toast { self.show_toast(toast); }
     }

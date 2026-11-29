@@ -100,9 +100,10 @@ pub struct RateChange {
     query_retried: bool,
     /// The PC said it lowered the bitrate before the answer came ([`Self::pc_lowered`]).
     cut_before_answer: bool,
-    /// The client-hint controller's cap and the cut a reconnect returns it to, for its start from
-    /// the PC's answer.
+    /// The client-hint controller's cap, optional codec detail floor, and the cut a reconnect
+    /// returns it to, for its start from the PC's answer.
     limit_kbps: u32,
+    floor_kbps: u32,
     resume_kbps: Option<u32>,
     bitrate_kbps: u32,
     fps_millihz: u32,
@@ -130,11 +131,21 @@ impl RateChange {
             query_retried: false,
             cut_before_answer: false,
             limit_kbps,
+            floor_kbps: 0,
             resume_kbps: None,
             bitrate_kbps,
             fps_millihz,
             menu_kbps: bitrate_kbps,
             menu_fps: f64::from(fps_millihz) / 1000.0,
+        }
+    }
+
+    /// Sets an optional codec detail floor (such as PyroWave's `minimum_kbps`) on the client-hint
+    /// controller, preserved when the controller restarts from the host's query answer.
+    pub fn set_hint_floor_kbps(&mut self, floor_kbps: u32) {
+        self.floor_kbps = floor_kbps;
+        if let Some(hint) = &mut self.hint {
+            hint.set_floor_kbps(floor_kbps);
         }
     }
 
@@ -436,6 +447,7 @@ impl RateChange {
                     if answer.bitrate_kbps.is_some()
                         && let Some(hint) = &mut self.hint {
                             *hint = client_hint::Bitrate::new(result.bitrate_kbps, self.limit_kbps, now_ms);
+                            if self.floor_kbps > 0 { hint.set_floor_kbps(self.floor_kbps); }
                             if let Some(kbps) = self.resume_kbps { hint.resume_from(kbps); }
                         }
                 } else {

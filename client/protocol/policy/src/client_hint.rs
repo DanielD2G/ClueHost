@@ -34,19 +34,42 @@ pub const INITIAL_CEILING_HOLD_MS: u64 = 30_000;
 /// Maximum backoff hold at a learned loss ceiling.
 pub const MAX_CEILING_HOLD_MS: u64 = 300_000;
 
+/// Maximum bitrate handled by [`range`] and [`Bitrate`]: matches [`crate::pyrowave::MAX_RUNTIME_KBPS`]
+/// so healthy high-bitrate PyroWave streams (>800 Mbps, up to 2 Gbps) are never clamped down.
+pub const MAX_KBPS: u32 = crate::pyrowave::MAX_RUNTIME_KBPS;
+
 /// The bounded range below a starting bitrate: 0.3x (at least 3 Mbps where `initial_kbps`
-/// allows it) up to `initial_kbps` itself, clamped within 0.5–800 Mbps.
+/// allows it) up to `initial_kbps` itself, clamped within 0.5–2000 Mbps.
 pub fn range(initial_kbps: u32) -> (u32, u32) {
-    let baseline = initial_kbps.clamp(500, 800_000);
+    let baseline = initial_kbps.clamp(500, MAX_KBPS);
     let low = 3000.max((f64::from(baseline) * 0.3) as u32);
     (baseline.min(low).max(500), baseline)
+}
+
+fn effective_min_kbps(base_min_kbps: u32, max_kbps: u32, floor_kbps: u32) -> u32 {
+    let base = base_min_kbps.min(max_kbps);
+    if floor_kbps == 0 {
+        return base;
+    }
+    // Match host `LinkRate`: honor PyroWave's detail floor while the ceiling has room above it,
+    // and fall back to half the ceiling when the stream already started at or below the floor so
+    // loss can still relieve a saturated link.
+    let floor = if floor_kbps < max_kbps {
+        floor_kbps
+    } else {
+        max_kbps / 2
+    };
+    base.max(floor).min(max_kbps)
 }
 
 /// Steers the stream's bitrate from this client's loss and heat, one 0x553C request at a time.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bitrate {
+    base_min_kbps: u32,
     min_kbps: u32,
     max_kbps: u32,
+    /// Optional codec detail floor (e.g. PyroWave's `minimum_kbps`); 0 for none.
+    floor_kbps: u32,
     /// This client's cap, lowered to a cap the host answered with; 0 for none.
     limit_kbps: u32,
     current_kbps: u32,
@@ -75,6 +98,13 @@ impl Bitrate {
         self.resume_kbps = (kbps > 0 && kbps < self.current_kbps).then_some(kbps);
     }
 
+    /// Sets an optional codec detail floor (such as [`crate::pyrowave::minimum_kbps`]), or `0` to
+    /// clear it. Preserved across host caps and manual overrides.
+    pub fn set_floor_kbps(&mut self, floor_kbps: u32) {
+        self.floor_kbps = floor_kbps;
+        self.min_kbps = effective_min_kbps(self.base_min_kbps, self.max_kbps, self.floor_kbps);
+    }
+
     /// Updates the device thermal level (`0` normal, `1` warm holds, `>= 2` hot steps down).
     pub fn set_thermal_level(&mut self, level: u32) {
         self.thermal_level = level;
@@ -83,15 +113,17 @@ impl Bitrate {
     /// `initial_kbps` is the stream's bitrate and `limit_kbps` this client's own cap (0 for
     /// none), which the range never exceeds.
     pub fn new(initial_kbps: u32, limit_kbps: u32, now_ms: u64) -> Self {
-        let (min_kbps, max_kbps) = range(initial_kbps);
+        let (base_min_kbps, max_kbps) = range(initial_kbps);
         let max_kbps = if limit_kbps > 0 {
             max_kbps.min(limit_kbps)
         } else {
             max_kbps
         };
         Self {
-            min_kbps: min_kbps.min(max_kbps),
+            base_min_kbps,
+            min_kbps: base_min_kbps.min(max_kbps),
             max_kbps,
+            floor_kbps: 0,
             limit_kbps,
             current_kbps: initial_kbps,
             started_ms: now_ms,
@@ -224,6 +256,9 @@ impl Bitrate {
             self.ceiling_until_ms = None;
             target = target.min(f64::from(safe_kbps));
         }
+        if target == current {
+            return None;
+        }
         let target = (target as u32).clamp(self.min_kbps, self.max_kbps);
         if target == self.current_kbps || (!self.client_owned && target > self.current_kbps) {
             return None;
@@ -242,7 +277,7 @@ impl Bitrate {
         if kbps < requested {
             self.limit_kbps = kbps;
             self.max_kbps = self.max_kbps.min(kbps);
-            self.min_kbps = self.min_kbps.min(self.max_kbps);
+            self.min_kbps = effective_min_kbps(self.base_min_kbps, self.max_kbps, self.floor_kbps);
         }
         if kbps > self.current_kbps {
             self.probed_from_kbps = Some(self.current_kbps);
@@ -274,13 +309,18 @@ impl Bitrate {
     /// The stream runs at `kbps` the user set by hand: the range follows it, as a new start
     /// under the same caps.
     pub fn overridden(&mut self, kbps: u32, now_ms: u64) {
-        *self = Self {
+        let floor_kbps = self.floor_kbps;
+        let mut next = Self {
             last_change_ms: Some(now_ms),
             client_owned: true,
             stopped: self.stopped,
             thermal_level: self.thermal_level,
             ..Self::new(kbps, self.limit_kbps, self.started_ms)
         };
+        if floor_kbps > 0 {
+            next.set_floor_kbps(floor_kbps);
+        }
+        *self = next;
     }
 
     /// Prefer bitrate reductions before lowering stream resolution for network congestion.
@@ -430,13 +470,87 @@ mod tests {
         assert_eq!(range(100), (500, 500));
         assert_eq!(range(100_000), (30_000, 100_000));
         assert_eq!(range(500_000), (150_000, 500_000));
-        assert_eq!(range(u32::MAX), (240_000, 800_000));
+        assert_eq!(range(900_000), (270_000, 900_000));
+        assert_eq!(range(1_490_000), (447_000, 1_490_000));
+        assert_eq!(range(u32::MAX), (600_000, 2_000_000));
 
         // Clean links stay quiet at the configured bitrate instead of over-probing to 2x.
         let mut clean = Bitrate::new(40_000, 0, 0);
         for second in 0..60 {
             assert_eq!(clean.sample(&tick(second, 0.0)), None, "second {second}");
         }
+    }
+
+    #[test]
+    fn healthy_high_bitrate_pyrowave_stream_never_clamps_and_recovers_to_full_rate() {
+        // High-bitrate PyroWave streams (>800 Mbps: 4K60 900 Mbps, 4K120 1.49 Gbps, 2.5G 1.59 Gbps)
+        // must never emit an unprovoked clamp down to 800 Mbps at t = 3 s on a 0%-loss link.
+        for initial_kbps in [900_000, 1_490_000, 1_592_525, 2_000_000] {
+            let mut healthy = Bitrate::new(initial_kbps, 0, 0);
+            assert_eq!(healthy.max_kbps(), initial_kbps);
+            for second in 0..60 {
+                assert_eq!(
+                    healthy.sample(&tick(second, 0.0)),
+                    None,
+                    "initial {initial_kbps} kbps emitted unexpected change at t={second}s"
+                );
+            }
+        }
+
+        // After a real loss cut on a 1,490,000 kbps stream, clean samples recover smoothly all the
+        // way back to 1,490,000 kbps rather than stalling at 800,000 kbps.
+        let mut c = Bitrate::new(1_490_000, 0, 0);
+        assert_eq!(c.sample(&tick(3, 0.0)), None);
+        let cut = c
+            .sample(&tick(4, 10.0))
+            .expect("loss > 5% cuts 1.49 Gbps stream");
+        assert_eq!(cut, (f64::from(1_490_000u32) * 0.7) as u32);
+        c.applied(cut, 4000);
+
+        let mut prev = cut;
+        let mut reached_full = false;
+        for second in 5..300 {
+            if let Some(next) = c.sample(&tick(second, 0.0)) {
+                assert!(
+                    next > prev && next <= 1_490_000,
+                    "monotonic recovery step expected: {prev} -> {next} at {second}s"
+                );
+                c.applied(next, second * 1000);
+                prev = next;
+                if next == 1_490_000 {
+                    reached_full = true;
+                    break;
+                }
+            }
+        }
+        assert!(reached_full, "stream should recover back to 1,490,000 kbps, stopped at {prev}");
+        assert_eq!(c.current_kbps(), 1_490_000);
+    }
+
+    #[test]
+    fn pyrowave_detail_floor_bounds_cuts_and_survives_override() {
+        // 4K60 PyroWave at 900 Mbps (detail floor 746,496 kbps): heavy loss stops at the floor.
+        let floor_4k60 = crate::pyrowave::minimum_kbps(3840, 2160, 60);
+        let mut c = Bitrate::new(900_000, 0, 0);
+        c.set_floor_kbps(floor_4k60);
+        assert_eq!(c.min_kbps(), floor_4k60);
+        assert_eq!(c.sample(&tick(3, 0.0)), None);
+        assert_eq!(c.sample(&tick(4, 10.0)), Some(floor_4k60));
+        c.applied(floor_4k60, 4000);
+        assert_eq!(c.sample(&tick(7, 10.0)), None, "already at PyroWave detail floor");
+
+        // Manual override to 1.59 Gbps preserves the PyroWave detail floor.
+        c.overridden(1_592_525, 8000);
+        assert_eq!((c.min_kbps(), c.max_kbps()), (floor_4k60, 1_592_525));
+
+        // 4K120 PyroWave starting right at its detail floor (1,492,992 kbps): falls back to half
+        // the ceiling (matching host LinkRate) so congestion can still relieve a saturated link.
+        let floor_4k120 = crate::pyrowave::minimum_kbps(3840, 2160, 120);
+        let mut at_floor = Bitrate::new(floor_4k120, 0, 0);
+        at_floor.set_floor_kbps(floor_4k120);
+        assert_eq!(at_floor.min_kbps(), floor_4k120 / 2);
+        assert_eq!(at_floor.sample(&tick(3, 0.0)), None);
+        assert!(at_floor.sample(&tick(4, 10.0)).is_some_and(|kbps| kbps < floor_4k120));
     }
 
     /// An automatic reconnect starts again from the cut, below the same ceiling.

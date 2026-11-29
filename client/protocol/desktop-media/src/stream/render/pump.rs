@@ -279,6 +279,11 @@ impl Streaming {
                     rate.set_mode(u32::from(before.requested.width), u32::from(before.requested.height), before.requested.fps_millihz.div_ceil(1000));
                 }
                 if let Some(rates) = &mut self.rate_change { rates.fps_set(before.fps_millihz); }
+                self.sync_hint_floor(
+                    u32::from(before.requested.width),
+                    u32::from(before.requested.height),
+                    before.requested.fps_millihz.div_ceil(1000),
+                );
                 self.stream_rate_changed(before.fps_millihz.div_ceil(1000).max(1));
             }
             let quality_on = self.quality_mode != QualityMode::Off;
