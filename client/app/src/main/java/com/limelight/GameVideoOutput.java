@@ -63,6 +63,7 @@ final class GameVideoOutput {
     com.limelight.ui.CompositorHeartbeat compositorHeartbeat;
     boolean autoCompositorKeepalive;
     boolean autoCompositorPulse;
+    boolean autoCompositorViewFallback;
     private final Runnable endCompositorPulse = () -> {
         autoCompositorPulse = false;
         updateCompositorHeartbeat();
@@ -326,20 +327,25 @@ final class GameVideoOutput {
             if (!game.decoderRenderer.isCompositorKeepaliveLockedOn()) {
                 autoCompositorKeepalive = false;
                 autoCompositorPulse = false;
+                autoCompositorViewFallback = false;
                 game.bitrateHandler.removeCallbacks(endCompositorPulse);
             }
         }
-        boolean keepalive = game.prefConfig != null
-                && (game.prefConfig.tvDisplayCompatibility || autoCompositorKeepalive || autoCompositorPulse);
+        boolean manualOn = game.prefConfig != null && game.prefConfig.tvDisplayCompatibility;
+        boolean keepalive = manualOn || autoCompositorKeepalive || autoCompositorPulse;
+        boolean preferView = manualOn || autoCompositorViewFallback;
         boolean show = holder != null && keepalive && refresh.refreshHeartbeat == null
                 && game.connected && activeWindow && !game.isDestroyed()
                 && (game.app == null || game.app.getRole() != NvApp.Role.INPUT_ONLY);
-        if (compositorHeartbeat != null && (!show || !compositorHeartbeat.matchesStreamTarget(holder, surfaceView))) {
+        if (compositorHeartbeat != null
+                && (!show || !compositorHeartbeat.matchesStreamTarget(holder, surfaceView, preferView))) {
             compositorHeartbeat.stop();
             compositorHeartbeat = null;
         }
         if (show && compositorHeartbeat == null) {
-            compositorHeartbeat = com.limelight.ui.CompositorHeartbeat.forStream(holder, surfaceView);
+            compositorHeartbeat = preferView
+                    ? com.limelight.ui.CompositorHeartbeat.forManualStream(holder)
+                    : com.limelight.ui.CompositorHeartbeat.forStream(holder, surfaceView);
             compositorHeartbeat.start();
         }
         if (refresh.refreshHeartbeat != null && !refresh.canKeepRefreshHeartbeat()) {
@@ -363,7 +369,14 @@ final class GameVideoOutput {
             game.runOnUiThread(() -> setAutoCompositorKeepalive(active));
             return;
         }
-        if (autoCompositorKeepalive == active) {
+        if (!active) {
+            autoCompositorViewFallback = false;
+        } else if (autoCompositorKeepalive && compositorHeartbeat != null && compositorHeartbeat.usesSurfaceControl()) {
+            // If CompositorWatch triggers lock-on again while SurfaceControl keepalive is already
+            // running, escalate to the 100 ms imperceptible View keepalive (Nightjar #219).
+            autoCompositorViewFallback = true;
+        }
+        if (autoCompositorKeepalive == active && !autoCompositorViewFallback) {
             return;
         }
         autoCompositorKeepalive = active;
@@ -377,6 +390,7 @@ final class GameVideoOutput {
         }
         autoCompositorKeepalive = false;
         autoCompositorPulse = false;
+        autoCompositorViewFallback = false;
         game.bitrateHandler.removeCallbacks(endCompositorPulse);
         updateCompositorHeartbeat();
     }

@@ -41,7 +41,7 @@ import com.limelight.LimeLog;
  * created and removed dynamically so it can sit in an external display's window too.
  */
 public final class CompositorHeartbeat {
-    static final long INTERVAL_MS = 100L;
+    public static final long INTERVAL_MS = 100L;
     public static final long STREAM_INTERVAL_MS = 1000L;
     static final int COLOR_PHASE_ONE = 0xFF000000;
     static final int COLOR_PHASE_TWO = 0xFF010101;
@@ -108,6 +108,16 @@ public final class CompositorHeartbeat {
     public static CompositorHeartbeat forStream(ViewGroup holder, SurfaceView surfaceView, long intervalMs) {
         long resolvedInterval = intervalMs > 0 ? intervalMs : STREAM_INTERVAL_MS;
         return new CompositorHeartbeat(holder, surfaceView, resolveStreamMode(surfaceView), resolvedInterval);
+    }
+
+    /**
+     * Manual "Keep TV video smooth" or escalated compositor keepalive: uses an imperceptible 1x1
+     * physical-pixel {@link View} at {@link #INTERVAL_MS} (100 ms) so Android TV 14+ HWC devices
+     * (such as Google TV Streamer 4K, Nightjar #219) keep HWUI/SurfaceFlinger composition active
+     * without showing a visible dot. Main thread only.
+     */
+    public static CompositorHeartbeat forManualStream(ViewGroup holder) {
+        return new CompositorHeartbeat(holder, null, Mode.VIEW_ALPHA, INTERVAL_MS);
     }
 
     private CompositorHeartbeat(ViewGroup holder, SurfaceView surfaceView, Mode mode, long intervalMs) {
@@ -190,7 +200,21 @@ public final class CompositorHeartbeat {
 
     /** True if this heartbeat already targets the same stream {@link SurfaceView} / mode state. */
     public boolean matchesStreamTarget(ViewGroup targetHolder, SurfaceView surfaceView) {
-        if (stopped || this.holder != targetHolder || this.targetSurfaceView != surfaceView) {
+        return matchesStreamTarget(targetHolder, surfaceView, false);
+    }
+
+    /**
+     * True if this heartbeat already matches the requested stream target and whether the 100 ms
+     * HWUI {@link View} keepalive is required ({@code preferViewKeepalive}).
+     */
+    public boolean matchesStreamTarget(ViewGroup targetHolder, SurfaceView surfaceView, boolean preferViewKeepalive) {
+        if (stopped || this.holder != targetHolder) {
+            return false;
+        }
+        if (preferViewKeepalive) {
+            return mode == Mode.VIEW_ALPHA && intervalMs == INTERVAL_MS;
+        }
+        if (this.targetSurfaceView != surfaceView || (mode == Mode.VIEW_ALPHA && intervalMs == INTERVAL_MS)) {
             return false;
         }
         // Upgrade from fallback View once SurfaceView's SurfaceControl becomes valid after surfaceCreated().

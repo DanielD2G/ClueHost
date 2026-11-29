@@ -633,9 +633,10 @@ public class SettingsStructureTest {
             reset.getOnPreferenceClickListener().onPreferenceClick(reset);
             AlertDialog confirm = (AlertDialog) ShadowDialog.getLatestDialog();
             assertTrue(confirm.isShowing());
-            // Visually isolated outlined soft-danger control.
-            assertEquals(androidx.core.content.ContextCompat.getColor(confirm.getContext(), R.color.nj_color_danger_text),
-                    confirm.getButton(AlertDialog.BUTTON_POSITIVE).getCurrentTextColor());
+            // Visually isolated outlined soft-danger control (theme-aware Day/Night/HC).
+            android.widget.Button positive = confirm.getButton(AlertDialog.BUTTON_POSITIVE);
+            assertEquals(com.google.android.material.color.MaterialColors.getColor(positive, R.attr.nightjarDangerText, 0),
+                    positive.getCurrentTextColor());
             assertEquals(R.drawable.dialog_button_danger, shadowOf(confirm.getButton(AlertDialog.BUTTON_POSITIVE).getBackground())
                     .getCreatedFromResId());
             confirm.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();

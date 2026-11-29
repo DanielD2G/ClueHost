@@ -188,6 +188,30 @@ fn the_simple_layer_writes_and_reads_the_settings_it_stands_for() {
 }
 
 #[test]
+fn changing_one_recommended_row_never_wipes_manual_bitrate_or_mode() {
+    use crate::ui::settings::{simple_apply_row, SimpleRow};
+    let display = Display { width: 2560, height: 1440, refresh_hz: 165.0, refresh_reported: true };
+    let caps = simple_caps(&display, true, true);
+    let mut s = Settings {
+        width: 2560,
+        height: 1440,
+        fps: 165,
+        bitrate_kbps: 150_000,
+        codec: CodecPreference::Hevc,
+        ..Settings::default()
+    };
+    let (choices, _) = simple_state(&s, &display, &caps, true);
+    // Toggling HDR must keep manual bitrate, resolution, FPS, and codec intact (Rubylight #184).
+    simple_apply_row(&mut s, &display, &caps, simple::Choices { hdr: simple::Hdr::Auto, ..choices }, SimpleRow::Hdr);
+    assert!(s.hdr);
+    assert_eq!((s.width, s.height, s.fps, s.bitrate_kbps, s.codec), (2560, 1440, 165, 150_000, CodecPreference::Hevc));
+    // Changing Stream smoothness must also keep manual bitrate, resolution, FPS, codec, and HDR intact.
+    simple_apply_row(&mut s, &display, &caps, simple::Choices { smoothness: simple::Smoothness::Balanced, ..choices }, SimpleRow::Smoothness);
+    assert_eq!(s.frame_pacing, FramePacing::Balanced);
+    assert_eq!((s.width, s.height, s.fps, s.bitrate_kbps, s.codec, s.hdr), (2560, 1440, 165, 150_000, CodecPreference::Hevc, true));
+}
+
+#[test]
 fn a_non_vrr_first_launch_reads_auto_not_custom() {
     let display = Display { width: 1920, height: 1080, refresh_hz: 60.0, refresh_reported: true };
     let caps = simple_caps(&display, false, false);

@@ -154,17 +154,19 @@ public class FramePacingPolicyTest {
 
     @Test public void smoothModesRetainOrdinaryFramesAndRejectUnreliableAges() {
         long now = 1_000_000_000L;
+        long floorNs = 20_000_000L;
         for (int mode : new int[] {FRAME_PACING_CAP_FPS, FRAME_PACING_MAX_SMOOTHNESS}) {
-            long period = FramePacingPolicy.frameIntervalNs(60_000);
-            for (long enqueue : new long[] {0, -1, now + 1, now, now - 16_000_000, now - period}) {
+            long budget60 = Math.max(FramePacingPolicy.frameIntervalNs(60_000), floorNs);
+            for (long enqueue : new long[] {0, -1, now + 1, now, now - 11_000_000, now - budget60}) {
                 assertFalse(FramePacingPolicy.shouldDrainOutput(mode, enqueue, now, 60_000, 0));
             }
-            assertTrue(FramePacingPolicy.shouldDrainOutput(mode, now - period - 1, now, 60_000, 0));
-            // The jitter budget follows the negotiated rate, including fractional frame periods.
+            assertTrue(FramePacingPolicy.shouldDrainOutput(mode, now - budget60 - 1, now, 60_000, 0));
+            // High-refresh streams (120/240 fps) keep the 20 ms floor so normal 9-11 ms hardware
+            // decodes are not dropped as catch_up (Rubylight #176); slower streams use their period.
             for (int milliHz : new int[] {24_000, 59_940, 119_880, 240_000}) {
-                long interval = FramePacingPolicy.frameIntervalNs(milliHz);
-                assertFalse(FramePacingPolicy.shouldDrainOutput(mode, now - interval, now, milliHz, 0));
-                assertTrue(FramePacingPolicy.shouldDrainOutput(mode, now - interval - 1, now, milliHz, 0));
+                long budget = Math.max(FramePacingPolicy.frameIntervalNs(milliHz), floorNs);
+                assertFalse(FramePacingPolicy.shouldDrainOutput(mode, now - budget, now, milliHz, 0));
+                assertTrue(FramePacingPolicy.shouldDrainOutput(mode, now - budget - 1, now, milliHz, 0));
             }
             // Extremely low-rate streams retain the finite ceiling.
             assertTrue(FramePacingPolicy.shouldDrainOutput(mode, now - 250_000_001, now, 1000, 0));

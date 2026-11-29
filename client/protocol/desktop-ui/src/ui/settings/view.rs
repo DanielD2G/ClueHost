@@ -202,6 +202,81 @@ pub(crate) fn simple_current(s: &Settings, display: &Display, _caps: &simple::Ca
     }
 }
 
+/// Which row on the Recommended page the user changed, so a single row never wipes unrelated
+/// advanced choices (such as a manual bitrate, resolution, or frame rate; Rubylight #184).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SimpleRow {
+    Smoothness,
+    Picture,
+    Hdr,
+}
+
+/// Applies one Recommended row's settings without clobbering unrelated advanced overrides.
+pub(crate) fn simple_apply_row(
+    s: &mut Settings,
+    display: &Display,
+    caps: &simple::Capabilities,
+    choices: simple::Choices,
+    row: SimpleRow,
+) {
+    let values = simple::values(choices, caps);
+    match row {
+        SimpleRow::Smoothness => {
+            s.simple_smoothness = choices.smoothness;
+            s.frame_pacing = match values.pacing {
+                simple::Pacing::Latency => FramePacing::Latency,
+                simple::Pacing::Balanced => FramePacing::Balanced,
+                simple::Pacing::Smoothest => FramePacing::Smoothness,
+            };
+            s.drop_late_frames = values.drop_late_frames;
+            s.host_frame_times = values.host_frame_times;
+            if values.vrr {
+                set_vrr_choice(s, VrrChoice::On);
+            } else {
+                s.vrr = false;
+            }
+            if let Some(real_vrr) = values.real_vrr {
+                s.present_at_host_times = real_vrr;
+            }
+            if values.latency_switches {
+                s.unbatched_input = true;
+                s.network_priority = true;
+            }
+        }
+        SimpleRow::Picture => {
+            s.simple_picture = choices.picture;
+            // Set the codec first: PyroWave's own bitrate is not the conventional codec's, and
+            // "Best" would otherwise store hundreds of Mbps before switching to Auto.
+            s.codec = match values.codec {
+                simple::Codec::Auto => CodecPreference::Auto,
+                simple::Codec::H264 => CodecPreference::H264,
+                simple::Codec::Hevc => CodecPreference::Hevc,
+                simple::Codec::Av1 => CodecPreference::Av1,
+            };
+            let (_, _, _, default_kbps) = stream_mode(&Settings { bitrate_kbps: 0, ..s.clone() }, *display);
+            s.bitrate_kbps = match values.bitrate {
+                simple::Bitrate::Default => 0,
+                simple::Bitrate::Factor(milli) => (u64::from(default_kbps) * u64::from(milli) / 1000) as u32,
+            };
+            if values.adaptive_bitrate {
+                s.lower_bitrate = LowerBitrate::WhenFramesLost;
+            } else if s.lower_bitrate == LowerBitrate::WhenFramesLost {
+                s.lower_bitrate = LowerBitrate::Off;
+            }
+            s.adaptive_quality = match values.adaptive_quality {
+                simple::AdaptiveQuality::Off => crate::config::QualityMode::Off,
+                simple::AdaptiveQuality::SavePower => crate::config::QualityMode::Battery,
+            };
+        }
+        SimpleRow::Hdr => {
+            s.simple_hdr = choices.hdr;
+            if values.hdr || choices.hdr == simple::Hdr::Off {
+                s.hdr = values.hdr;
+            }
+        }
+    }
+}
+
 /// Writes a simple profile's values into this computer's settings.
 pub(crate) fn simple_apply(s: &mut Settings, display: &Display, caps: &simple::Capabilities, choices: simple::Choices) {
     let values = simple::values(choices, caps);

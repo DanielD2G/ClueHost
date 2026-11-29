@@ -131,6 +131,11 @@ pub fn recovers_decoder_debt(host_times: bool, pacing: i32) -> bool {
     !schedules_frames(host_times, pacing) && !drop_queued_frames(pacing)
 }
 
+/// Floor on smooth-mode catch-up age so high-refresh streams (120/144/240 fps, where one frame
+/// period is 4-8 ms) do not drop healthy hardware-decoded frames whose normal decode latency is
+/// 6-12 ms (Rubylight #176).
+pub const MIN_SMOOTH_DRAIN_AGE_NS: i64 = 20_000_000;
+
 pub fn should_drain_output(m: i32, enq: i64, now: i64, mhz: i32, drained: i32) -> Option<bool> {
     if drained >= MAX_OUTPUT_DRAIN {
         return Some(false);
@@ -138,7 +143,9 @@ pub fn should_drain_output(m: i32, enq: i64, now: i64, mhz: i32, drained: i32) -
     if drop_queued_frames(m) {
         return Some(true);
     }
-    let max_age = frame_interval_ns(mhz)?.min(vsync::MAX_QUEUED_FRAME_NS as i64);
+    let max_age = frame_interval_ns(mhz)?
+        .max(MIN_SMOOTH_DRAIN_AGE_NS)
+        .min(vsync::MAX_QUEUED_FRAME_NS as i64);
     Some(enq > 0 && now > enq && now - enq > max_age)
 }
 
@@ -568,6 +575,10 @@ mod tests {
         let d = should_drain_output;
         assert_eq!(d(0, 0, 0, 500, 64), Some(false));
         assert_eq!(d(0, 0, 0, 500, 0), Some(true));
+        // Healthy 11 ms decode at 120 fps must not drain in Smoothest (Rubylight #176).
+        assert_eq!(d(3, 1_000_000_000, 1_011_000_000, 120_000, 0), Some(false));
+        assert_eq!(d(3, 1_000_000_000, 1_020_000_000, 120_000, 0), Some(false));
+        assert_eq!(d(3, 1_000_000_000, 1_020_000_001, 120_000, 0), Some(true));
         assert_eq!(d(3, 100, 250_000_101, 1_000, 0), Some(true));
         assert_eq!(has_output_drain_time_remaining(-1, 500), Some(false));
         assert_eq!(has_output_drain_time_remaining(0, 500), None);

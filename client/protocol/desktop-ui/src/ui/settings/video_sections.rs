@@ -53,13 +53,13 @@ pub(super) fn draw_video_sections(
                 }).response;
                 if let Some(value) = picked {
                     choices.smoothness = value;
-                    simple_apply(s, &display, &caps, choices);
+                    simple_apply_row(s, &display, &caps, choices, SimpleRow::Smoothness);
                 }
                 response
             });
         if rows.take_reset() {
             choices.smoothness = simple::Smoothness::Auto;
-            simple_apply(s, &display, &caps, choices);
+            simple_apply_row(s, &display, &caps, choices, SimpleRow::Smoothness);
         }
         // Picture quality
         let (mut choices, custom) = simple_state(s, &display, &caps, vrr_offered);
@@ -79,13 +79,13 @@ pub(super) fn draw_video_sections(
                 }).response;
                 if let Some(value) = picked {
                     choices.picture = value;
-                    simple_apply(s, &display, &caps, choices);
+                    simple_apply_row(s, &display, &caps, choices, SimpleRow::Picture);
                 }
                 response
             });
         if rows.take_reset() {
             choices.picture = simple::Picture::Auto;
-            simple_apply(s, &display, &caps, choices);
+            simple_apply_row(s, &display, &caps, choices, SimpleRow::Picture);
         }
         // The screen the simple layer streams at: this one, read-only.
         rows.action("simple_screen");
@@ -110,13 +110,13 @@ pub(super) fn draw_video_sections(
                 }).response;
                 if let Some(value) = picked {
                     choices.hdr = value;
-                    simple_apply(s, &display, &caps, choices);
+                    simple_apply_row(s, &display, &caps, choices, SimpleRow::Hdr);
                 }
                 response
             });
         if rows.take_reset() {
             choices.hdr = simple::Hdr::Off;
-            simple_apply(s, &display, &caps, choices);
+            simple_apply_row(s, &display, &caps, choices, SimpleRow::Hdr);
         }
         // Console mode: the existing Home start screen, not a second launcher.
         rows.action("simple_console");

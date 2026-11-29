@@ -415,7 +415,12 @@ public class MediaCodecBalancedQueueTest {
         }
 
         @Implementation public void releaseOutputBuffer(int index, boolean render) {
-            assertFalse(render);
+            if (render) {
+                state.codecCallHeldQueueLock |= Thread.holdsLock(state.queue);
+                state.rendered.add(index);
+                state.releaseTimestamps.add(0L);
+                return;
+            }
             state.dropped.add(index);
             state.codecCallHeldQueueLock |= Thread.holdsLock(state.queue);
             state.discardEntered.countDown();

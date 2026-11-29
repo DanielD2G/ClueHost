@@ -254,7 +254,11 @@ public class MediaCodecFramePacingTest {
         }
 
         @Implementation public void releaseOutputBuffer(int index, boolean render) {
-            assertFalse(render);
+            if (render) {
+                result.rendered.add(index);
+                ReflectionHelpers.setField(renderer, "stopping", true);
+                return;
+            }
             result.dropped.add(index);
             if (stopOnDrop) ReflectionHelpers.setField(renderer, "stopping", true);
         }

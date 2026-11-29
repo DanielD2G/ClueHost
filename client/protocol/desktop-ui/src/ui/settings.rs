@@ -128,7 +128,7 @@ mod widgets;
 pub use choices::{pick_display_choice, FullscreenMode, DISPLAY_CHOICES};
 #[cfg(test)]
 pub(crate) use choices::closest_fullscreen_mode;
-pub(crate) use view::{simple_apply, simple_caps, simple_effective_hdr, simple_state};
+pub(crate) use view::{simple_apply, simple_apply_row, simple_caps, simple_effective_hdr, simple_state, SimpleRow};
 pub(super) use choices::{
     apply_preset, codec_name, display_choice, display_choice_name, display_scale_gate,
     display_scale_name, enhancement_name, error_correction_name, fractional_vsync_applies,

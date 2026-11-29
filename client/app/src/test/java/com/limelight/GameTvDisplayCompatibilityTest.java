@@ -117,10 +117,10 @@ public class GameTvDisplayCompatibilityTest {
         assertSame("in the window that holds the video", game.renderView.getParent(), dot.getParent());
         assertEquals(View.VISIBLE, dot.getVisibility());
         int first = color(dot);
-        idle(CompositorHeartbeat.STREAM_INTERVAL_MS);
+        idle(CompositorHeartbeat.INTERVAL_MS);
         int second = color(dot);
         assertNotEquals(first, second);
-        idle(CompositorHeartbeat.STREAM_INTERVAL_MS);
+        idle(CompositorHeartbeat.INTERVAL_MS);
         assertEquals(first, color(dot));
         assertFalse(dot.isFocusable());
         assertFalse(dot.isClickable());

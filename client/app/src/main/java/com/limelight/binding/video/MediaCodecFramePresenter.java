@@ -366,6 +366,10 @@ final class MediaCodecFramePresenter {
         GlesUpscaler current = r.upscaler;
         if (current != null && r.upscalingPolicy.getReason() != UpscalingPolicy.Reason.NONE) {
             r.videoDecoder.releaseOutputBuffer(index, false);
+        } else if (current == null && presentationTimeNs == 0L) {
+            // Passing 0L to releaseOutputBuffer(int, long) stamps an epoch-0 timestamp, which
+            // suppresses OnFrameRenderedListener and pacing on Qualcomm C2 (Rubylight #176).
+            r.videoDecoder.releaseOutputBuffer(index, true);
         } else {
             r.videoDecoder.releaseOutputBuffer(index, current == null ? presentationTimeNs :
                     current.drawsFrameWarp() ? current.releaseFrame(presentationTimeNs, r.vulkanHelper.frameWarpPtsUs(index)) :

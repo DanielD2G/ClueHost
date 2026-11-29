@@ -237,6 +237,35 @@ public class SimpleProfileTest {
     }
 
     @Test
+    public void changingHdrOrSmoothnessKeepsManualBitrateAndMode() {
+        hdrDisplay();
+        prefs.edit()
+                .putString(PreferenceConfiguration.RESOLUTION_PREF_STRING, "2560x1440")
+                .putBoolean(PreferenceConfiguration.RESOLUTION_FOLLOWS_SCREEN_PREF_STRING, false)
+                .putString(PreferenceConfiguration.FPS_PREF_STRING, "165")
+                .putInt(PreferenceConfiguration.BITRATE_PREF_STRING, 150_000)
+                .putBoolean(PreferenceConfiguration.BITRATE_USER_SET_PREF_STRING, true)
+                .putString(PreferenceConfiguration.VIDEO_FORMAT_PREF_STRING, "forceh265")
+                .commit();
+        assertTrue(SimpleProfile.apply(context, SimpleProfile.HDR, "auto"));
+        assertTrue(prefs.getBoolean(PreferenceConfiguration.ENABLE_HDR_PREF_STRING, false));
+        assertEquals(150_000, prefs.getInt(PreferenceConfiguration.BITRATE_PREF_STRING, 0));
+        assertTrue(prefs.getBoolean(PreferenceConfiguration.BITRATE_USER_SET_PREF_STRING, false));
+        assertEquals("2560x1440", prefs.getString(PreferenceConfiguration.RESOLUTION_PREF_STRING, null));
+        assertEquals("165", prefs.getString(PreferenceConfiguration.FPS_PREF_STRING, null));
+        assertEquals("forceh265", prefs.getString(PreferenceConfiguration.VIDEO_FORMAT_PREF_STRING, null));
+
+        assertTrue(SimpleProfile.apply(context, SimpleProfile.SMOOTHNESS, "balanced"));
+        assertEquals("balanced", prefs.getString(PreferenceConfiguration.FRAME_PACING_PREF_STRING, null));
+        assertEquals(150_000, prefs.getInt(PreferenceConfiguration.BITRATE_PREF_STRING, 0));
+        assertTrue(prefs.getBoolean(PreferenceConfiguration.BITRATE_USER_SET_PREF_STRING, false));
+        assertEquals("2560x1440", prefs.getString(PreferenceConfiguration.RESOLUTION_PREF_STRING, null));
+        assertEquals("165", prefs.getString(PreferenceConfiguration.FPS_PREF_STRING, null));
+        assertEquals("forceh265", prefs.getString(PreferenceConfiguration.VIDEO_FORMAT_PREF_STRING, null));
+        assertTrue(prefs.getBoolean(PreferenceConfiguration.ENABLE_HDR_PREF_STRING, false));
+    }
+
+    @Test
     @Config(sdk = 28, application = android.app.Application.class,
             shadows = com.limelight.PcViewLifecycleTest.NoNativeMoonBridge.class,
             instrumentedPackages = "com.limelight.nvstream.jni")
