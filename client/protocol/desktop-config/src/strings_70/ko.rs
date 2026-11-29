@@ -246,4 +246,5 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Only the device hosting this session can change PC speaker output.", "이 세션을 호스팅하는 기기만 PC 스피커 출력을 변경할 수 있습니다."),
     ("Could not play on PC speakers while streaming (device busy or disconnected). Headphones and remote devices continue normally.", "스트리밍 중 PC 스피커로 재생할 수 없습니다(장치가 사용 중이거나 연결 해제됨). 헤드폰과 원격 기기는 정상적으로 계속 재생됩니다."),
     ("Loading party audio…", "파티 오디오 불러오는 중…"),
+    ("Not set", "설정 안 됨"),
 ];

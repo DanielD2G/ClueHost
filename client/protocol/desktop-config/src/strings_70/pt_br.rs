@@ -246,4 +246,5 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Only the device hosting this session can change PC speaker output.", "Somente o dispositivo que está hospedando esta sessão pode alterar a saída nos alto-falantes do PC."),
     ("Could not play on PC speakers while streaming (device busy or disconnected). Headphones and remote devices continue normally.", "Não foi possível reproduzir nos alto-falantes do PC durante a transmissão (dispositivo ocupado ou desconectado). Fones de ouvido e dispositivos remotos continuam normalmente."),
     ("Loading party audio…", "Carregando áudio em grupo…"),
+    ("Not set", "Não definido"),
 ];

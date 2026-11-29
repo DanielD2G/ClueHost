@@ -246,4 +246,5 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Only the device hosting this session can change PC speaker output.", "Chỉ thiết bị đang chủ trì phiên này mới có thể thay đổi đầu ra loa PC."),
     ("Could not play on PC speakers while streaming (device busy or disconnected). Headphones and remote devices continue normally.", "Không thể phát trên loa PC khi đang phát trực tuyến (thiết bị bận hoặc đã ngắt kết nối). Tai nghe và các thiết bị từ xa vẫn tiếp tục bình thường."),
     ("Loading party audio…", "Đang tải âm thanh nhóm…"),
+    ("Not set", "Chưa đặt"),
 ];

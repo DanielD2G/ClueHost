@@ -246,4 +246,5 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Only the device hosting this session can change PC speaker output.", "只有主持目前工作階段的裝置才能變更電腦喇叭輸出。"),
     ("Could not play on PC speakers while streaming (device busy or disconnected). Headphones and remote devices continue normally.", "串流時無法透過電腦喇叭播放（裝置忙碌或已中斷連線）。耳機與遠端裝置將繼續正常播放。"),
     ("Loading party audio…", "正在載入派對音訊…"),
+    ("Not set", "未設定"),
 ];

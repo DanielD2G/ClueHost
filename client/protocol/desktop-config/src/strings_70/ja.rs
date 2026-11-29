@@ -246,4 +246,5 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Only the device hosting this session can change PC speaker output.", "PCスピーカー出力を変更できるのは、このセッションをホストしているデバイスのみです。"),
     ("Could not play on PC speakers while streaming (device busy or disconnected). Headphones and remote devices continue normally.", "ストリーミング中にPCスピーカーで再生できませんでした（デバイスが使用中または未接続）。ヘッドホンとリモートデバイスはそのまま再生されます。"),
     ("Loading party audio…", "パーティーオーディオを読み込み中…"),
+    ("Not set", "未設定"),
 ];
