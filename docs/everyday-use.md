@@ -14,7 +14,7 @@ The console is Rubylight's web page on the PC, at **https://localhost:47990**. *
 | **Games** | The game library: launchers, folders, your own apps, covers, and each game's own settings. |
 | **Devices** | Pairing, and each paired device's permissions and settings. |
 | **Settings** | The few settings most people change: **This PC**, **Picture**, **Sound & controls** and **Games**. |
-| **Advanced → All settings** | Every setting, in six tabs with search. **Show config keys** shows the key each guide names. |
+| **Advanced → All settings** | Every setting, in six tabs with search; non-essential and automatic-by-default groups start folded in place while customized groups stay expanded. **Show config keys** shows the key each guide names. |
 | **Advanced → Sessions** | What streams now and the streams that ended, with why each ended. |
 | **Advanced → Clips** | Instant replays and recordings saved on this PC, with the live replay and recording controls while a device streams ([Stream DVR and clips](configuration.md#stream-dvr-and-clips)). |
 | **Advanced → Troubleshoot** | Restart or quit Rubylight, bring back the saved display layout, a map of the connected displays, and crash reports. |
@@ -28,7 +28,8 @@ Rubylight finds the games your launchers have installed: Steam, Playnite, Epic G
 
 - **Your own apps.** **Games → Add manually** takes a program, a command with preparation and undo steps, a URL or a document.
 - **Covers.** Launchers' own covers are used where they exist. With a SteamGridDB key, Rubylight fetches the rest ([Covers from SteamGridDB](configuration.md#covers-from-steamgriddb)).
-- **A game's own settings.** Open a game to give it its own stream, display, input or encoder settings, a frame limit, a graphics driver profile, or its settings files kept per device ([Settings for one app or device](configuration.md#settings-for-one-app-or-device), [Managed game files](configuration.md#managed-game-files)).
+- **A game's own settings.** Open a game to give it its own stream, display, input or encoder settings (including **Phase lock** and **Play audio on this PC too** under Sound & controls), a frame limit, a graphics driver profile, or its settings files kept per device ([Settings for one app or device](configuration.md#settings-for-one-app-or-device), [Managed game files](configuration.md#managed-game-files)).
+- **Host Hub Sync.** Paired Nightjar devices sync per-game launch profiles, library metadata and ETag-cached cover art directly through the host, with per-device isolation and safe concurrent updates ([Host Hub Sync](native-api.md#host-hub-sync-hubsync)).
 - **Frame generation.** A game that ships DLSS frame generation can get Neural Rendering's frame generation from its page, and lose it again ([Neural Rendering](configuration.md#neural-rendering)).
 - **Playnite.** Games launched through Playnite get the stream's environment and are brought to the front ([Playnite launch focus](configuration.md#playnite-launch-focus)).
 - **A clean start.** With **Launch curtain** on (**Settings → Games**, off by default), Nightjar keeps the game's cover over the stream while the game starts, instead of the desktop, store windows and splash screens, and the PC brings the game to the front when its store's window covers it. A launcher that wants a sign in or an update, or a Windows administrator prompt, shows on the device with **Show PC screen**; the PC never clicks them. Moonlight and other clients see the start as before ([Launch curtain](configuration.md#launch-curtain)).
@@ -52,6 +53,8 @@ Nightjar offers all three in its Control Center. Any Moonlight client reaches th
 
 **Keep a moment.** With **Instant replay** on (**All settings → Picture → Stream DVR and clips**, off by default), the PC keeps the last 30 to 120 seconds of the stream in memory: **Clips** in Nightjar's Control Center or the console's **Clips** page saves them as an MP4 clip, or starts and stops a recording, without encoding again. While it is on, the encoder adds a keyframe every 4 seconds; PyroWave streams and passthrough sound can't be clipped ([Stream DVR and clips](configuration.md#stream-dvr-and-clips)).
 
+**Switch monitors or mirror PC sound mid-stream.** During a desktop or game stream (with keyboard permission, outside the couch menu, background sessions and single-window capture), press `Ctrl+Alt+Shift+F1`–`F12` to switch capture across active monitors without disconnecting. To keep sound playing on your PC's speakers or AV receiver alongside a stream, turn on **Play audio on this PC too** (`play_audio_on_pc`) globally, per device or per game, or toggle host speaker mirroring live from Nightjar's [Couch Party Audio](play-together.md#couch-party-audio) controls; Windows' default speaker is restored cleanly on exit or after a crash.
+
 **Close the app when the last device disconnects** (**Settings → Games**, off by default) closes a game once no device is left in it. Leave it off if you ever come back to a game you left; with it on, leaving the stream closes the game. Each game can follow this default or choose for itself ([Close apps on disconnect](configuration.md#close-apps-on-disconnect)).
 
 ## Devices and permissions
@@ -68,7 +71,7 @@ Each device can also have its own stream preset, display layout, controller type
 
 ## Sleep and wake
 
-- **Wake the PC from a device.** **Settings → This PC → Wake this PC from a device** shows whether devices can wake the PC and each network adapter's wake settings. Nightjar and Moonlight wake it with Wake-on-LAN, which works on your home network; from outside it needs a device at home that sends the wake, such as an always-on computer running Nightjar as an away wake relay ([Wake the PC from away](play-anywhere.md#wake-the-pc-from-away)).
+- **Wake the PC from a device.** **Settings → This PC → Wake this PC from a device** shows whether devices can wake the PC and each network adapter's wake settings. Nightjar and Moonlight wake it with Wake-on-LAN, which works on your home network; from outside it needs a device at home that sends the wake, such as an always-on computer running Nightjar's wake relay (GUI toggle or `nightjar wake-relay`) for Nightjar on desktop or Android ([Wake the PC from away](play-anywhere.md#wake-the-pc-from-away)).
 - **Sleep from a device.** A device with **Sleep PC** puts the PC to sleep while nothing streams. It needs a PC with S1, S2 or S3 sleep; on a PC with only Modern Standby the console says why it is missing ([Sleep PC and sleep after idle](configuration.md#sleep-pc-and-sleep-after-idle)).
 - **Sleep after idle** (off by default) puts the PC to sleep after the minutes you choose without a stream or local use.
 - **Lock Windows when the last device leaves** (off by default) locks the PC ten seconds after the last device leaves, so nobody finds it signed in; the next stream shows the lock screen and you sign in from the device ([Lock Windows when the last device leaves](configuration.md#lock-windows-when-the-last-device-leaves)).

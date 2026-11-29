@@ -49,7 +49,7 @@ The console's **Stream** page plays a game from this PC in the browser tab, with
 
 1. Turn on the WebRTC server (see above) and restart Rubylight.
 2. Open the console from a device on the local network or Tailscale, sign in, open **Stream** and click **Connect**.
-3. Pick a game. Click the picture to play: keys and the mouse go to the PC while it has the focus. Click outside it, or press Ctrl+Alt+Shift+Z, to get them back. **Quit app** ends the stream and the game, **Disconnect** only the stream.
+3. Pick a game. Click the picture to play: keys, the mouse and the scroll wheel go to the PC while the picture has focus, and when capture supports hardware cursor separation the browser draws your mouse pointer locally at your display's refresh rate. Click outside the picture, or press Ctrl+Alt+Shift+Z, to release focus; the mouse stays released until you click the picture again instead of snapping back on hover. **Quit app** ends the stream and the game, **Disconnect** only the stream.
 
 The page signals over the console's own HTTPS port (`wss://`, at `/api/webrtc/signal`), so the WebRTC signalling port is not used, and it signs in with the console session. The browser streams as the device "Console (*your user name*)" on **Devices**; disable it there to stop the console from streaming. Signing out ends the stream within 5 seconds. One tab or browser holds the connection at a time: connecting from another one ends the stream in the first, which says so. The **Picture** panel lists only the codecs this browser receives over WebRTC (`RTCRtpReceiver.getCapabilities`) that the host also offers, with the resolutions and frame rates the host's encoder takes for each. The first time, the page picks a codec the browser decodes in hardware (Media Capabilities), AV1 first, then HEVC, then H.264, at 1080p and 60 fps or the nearest offered; it remembers your choice in the browser. In the project's tests Chromium and Firefox 159 offer AV1 and H.264; HEVC appears only where the browser has an H.265 receiver (see below). The page drops the host's `a=imageattr` line, which is there for Samsung's TVs, before handing the offer to the browser: Firefox refuses it ("Min is not smaller than max").
 
@@ -91,7 +91,7 @@ Paired TVs and browsers are listed on **Devices** with a **WebRTC** badge. Disab
 | Audio | Stereo, 5.1 and 7.1. Surround needs a client that asks for it and decodes it; in practice, a Chromium-based browser. |
 | Gamepad | Gamepads with rumble. |
 | Gamepad as a mouse | Hold Start for 750 ms and release it. The stick moves the pointer, the D-pad scrolls, and A, B, X, LB and RB click. Do it again to turn it off. |
-| Keyboard and mouse | From a client that opens the `input` channel (see below), such as the console's Stream page. The browser client does not. |
+| Keyboard and mouse | From a client that opens the `input` channel (see below), such as the console's Stream page, `/play` and guest links, with zero-latency client-side cursor rendering on virtual displays and Desktop Duplication. The standalone browser client does not open `input`. |
 
 The host reads how much its encoder can do (the throughput limit AMF or NVENC reports per codec) and offers only the frame rates it can encode in real time: a slower AMD GPU may list 4K at 30 and 60 only. A driver that reports no limit gets 60 fps and below. Measured clean on an RX 7900 XT: 90 and 120 fps at 1080p with all three codecs, 1440p120 with HEVC, and 4K120 with HEVC and AV1. Also offered where the encoder reports it can: 720p at 90 and 120, H.264 at 1440p above 60, AV1 at 1440p90 and 1440p120, 90 fps at 1440p and 4K, HDR above 60 fps, GPUs with a lower throughput limit, and drivers that report no limit.
 
@@ -128,14 +128,14 @@ The host sends the offer. It carries one video codec at a fixed payload type, on
 
 | Label | Kind | Use |
 | --- | --- | --- |
-| `control` | ordered, reliable | Host to client: `rumble` and `mouse-mode`. Client to host: `request-keyframe`. |
+| `control` | ordered, reliable | Host to client: JSON `rumble` and `mouse-mode`, plus binary `0x5541` cursor shapes and `0x5542` live cursor positions when requested. Client to host: `request-keyframe` and `cursor-shape-request`. |
 | `gamepad` | unordered, no retransmits | Client to host: gamepad messages. |
 
-The host is ICE-lite. Its only candidate is the address your connection reached plus `webrtc_media_port` (over loopback, on a host bound to all addresses, the PC's network address: [see above](#stream-in-the-console)). It has no STUN or TURN, learns your address from your connectivity checks, and ignores `candidate` messages.
+The host is ICE-lite. Its local candidate is the address your connection reached plus `webrtc_media_port` (over loopback, on a host bound to all addresses, the PC's network address: [see above](#stream-in-the-console)). It uses no STUN or TURN server, accepts client trickle ICE `candidate` messages alongside connectivity checks, and holds a 12-second disconnect grace window (with fast ICE restart retries) so brief Wi-Fi drops or network handovers recover without ending the stream.
 
 The host checks your answer. A changed codec or profile is an error, and the host never falls back to something else.
 
-The video track offers NACK with RTX, so a lost packet is resent instead of costing a keyframe. The host paces its packets at a rate above the stream's bitrate, so a keyframe does not leave as one burst. The HEVC `level-id` and AV1 `level-idx` follow the mode, the rate and the bitrate (up to 5.2 for 4K120).
+The video track offers NACK with RTX, so a lost packet is resent instead of costing a keyframe, and negotiates transport-wide congestion feedback (`transport-cc`) so the host adapts video bitrate smoothly on packet loss, NACKs or pacer backlog. The host paces its packets at a rate above the stream's bitrate and scales its UDP pacing batch ceiling to the stream's frame period so high-refresh streams spread packets evenly across each frame instead of bursting. The HEVC `level-id` and AV1 `level-idx` follow the mode, the rate and the bitrate (up to 5.2 for 4K120).
 
 The host's `control` messages carry a `v`:
 
@@ -230,7 +230,17 @@ Send each message as a text frame of JSON with `"v":1`. Binary frames are droppe
 | Button | `{"v":1,"type":"mouse-button","button":0,"down":true}` | DOM button numbers 0 to 4: left, middle, right, back, forward. |
 | Wheel | `{"v":1,"type":"wheel","dx":0,"dy":120}` | 120 units per notch, with DOM signs: a positive `dy` scrolls down. |
 
-The device's permissions on the Devices page gate keyboard and mouse input as they do for Moonlight. A guest of the console's stream gets the `input` channel only with an invite for keyboard and mouse, and its input is checked against both the invite and the console device's permissions ([Guests in the browser](browser-guests.md#threat-model)). When the channel closes, the stream stops or the session switches, the host releases every key and button it holds for you, so nothing stays pressed. The cursor comes from the captured picture.
+The device's permissions on the Devices page gate keyboard and mouse input as they do for Moonlight. A guest of the console's stream gets the `input` channel only with an invite for keyboard and mouse, and its input is checked against both the invite and the console device's permissions ([Guests in the browser](browser-guests.md#threat-model)). When the channel closes, the stream stops or the session switches, the host releases every key and button it holds for you, so nothing stays pressed. On the built-in WebRTC **Stream**, **Guest** and `/play` pages, pressing `Ctrl+Alt+Shift+Z` or clicking outside the video keeps mouse and wheel input released until you click the video again.
+
+### Client-side cursor
+
+When capture supports hardware cursor separation (Rubylight's virtual display driver `idd-push` / `auto`, or Desktop Duplication) and `client_cursor` is enabled, a WebRTC client can opt into zero-latency client-side cursor rendering by sending a JSON text message on `control`:
+
+```json
+{"type":"cursor-shape-request","enabled":true,"wantPosition":true}
+```
+
+The host then streams binary frames over the `control` channel (with a 1 MiB SCTP send buffer): each frame starts with a 2-byte little-endian message type (`0x5541` for cursor shape with up to 96×96 RGBA pixels and a 32-entry LRU image cache, or `0x5542` for normalized live cursor position and visibility) followed by the same `rubylight_protocol::cursor_shape` payload used over Moonlight ([Control messages](control-messages.md#0x5540-0x5541-and-0x5542-cursor-shape-and-position)). Late-joining guests receive the current cursor shape immediately when they opt in. Clients that do not send `cursor-shape-request`, or streams without hardware cursor separation, keep the OS cursor in the video.
 
 ### Gamepads
 

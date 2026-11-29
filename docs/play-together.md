@@ -23,7 +23,7 @@ A second paired device that joins the running game becomes a **guest** of the de
 2. The friend selects the running game in Nightjar and presses **Join**, or starts the running app in Moonlight.
 3. You let them in from Nightjar or the console's **Home**, and can change what they may do, kick or block them at any time.
 
-Each guest gets an encoder of its own, so every guest adds load on the GPU. Up to four guests can join. [Guests from other devices](multiclient.md) has the details.
+Each guest gets an encoder of its own, so every guest adds load on the GPU. Up to four guests can join, and if the session owner switches monitors live (`Ctrl+Alt+Shift+F1`–`F12`), joined guests follow automatically. [Guests from other devices](multiclient.md) has the details.
 
 ## Invite a friend over the internet
 
@@ -31,7 +31,7 @@ Each guest gets an encoder of its own, so every guest adds load on the GPU. Up t
 
 ## Guests in the browser
 
-While you stream a game in the console's **Stream** page, an invite link lets up to four friends watch in their browsers, view only or with a controller, or with keyboard and mouse if you allow it. They need no app, account or pairing, and connect straight to your PC with no relay in between. The link expires when you choose, and **Kick** and **Revoke** end a guest's or a link's access.
+While you stream a game in the console's **Stream** page, an invite link lets up to four friends watch in their browsers, view only or with a controller, or with keyboard and mouse if you allow it. They need no app, account or pairing, and connect straight to your PC with no relay in between. Tight 2-frame per-guest send queues keep a slow viewer from delaying your stream, 12-second handover grace with trickle ICE rides out brief Wi-Fi drops, late-joining guests get the current client-side cursor immediately, and **Kick** and **Revoke** end a guest's or a link's access.
 
 It needs the WebRTC server on. For friends on the internet, pick **Guests are → On the internet** in the **Invite** dialog: Rubylight asks your router to forward the guest ports, puts your public address in the link and shows what the router did, so there is nothing to type. The friend's browser shows a certificate warning to accept once. [Guests in the browser](browser-guests.md) has the setup and what must be reachable.
 
@@ -44,6 +44,16 @@ Every instance runs the whole game, so co-op needs a PC that can run the game se
 ## Background streaming
 
 A device plays its own instance of a game while someone else keeps using the PC: the PC's displays, focus, keyboard and mouse stay with the person at the PC, the game's sound leaves the PC's speakers, and only the device's controllers reach the game. A Windows notification tells the person at the PC which device started which game. Games with anti-cheat can't run this way. See [Background streams](nucleus-coop.md#background-streams) and [Background streaming](configuration.md#background-streaming).
+
+## Couch Party Audio
+
+When multiple Nightjar devices share a session, **Couch Party Audio** lets each player tune their own mix without changing what anyone else hears:
+
+- **Game and voice balance.** Adjust game volume and party voice volume independently, and choose voice ducking (**Off**, **Subtle −6 dB** or **Clear −12 dB**) so game sound dips when someone speaks.
+- **Per-guest mix.** Mute, scale or stereo-pan each guest individually; your own microphone is always excluded from your mix so you never hear echo. Solo streams at default settings bypass the mixer completely with zero added latency or allocations.
+- **Play audio on this PC too.** The session owner can mirror game audio to the PC's physical speakers or AV receiver live from Nightjar's Party Audio controls, or turn on **Play audio on this PC too** (`play_audio_on_pc`) per game, per device or globally in the console (ignoring global virtual speakers when enabled). A crash-safe recovery journal (`party-audio-recovery.json`) restores Windows' default playback device cleanly when the stream ends or after a crash.
+
+See [Couch Party Audio](native-api.md#couch-party-audio-audioparty) for the control protocol and native API details.
 
 ## Your own devices
 

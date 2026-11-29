@@ -28,6 +28,7 @@ The console, the game library, your devices and the PC's power. Start with the [
 | --- | --- |
 | Find my way around the console | [The console](everyday-use.md#the-console) · [How configuration works](configuration.md#how-configuration-works) |
 | Add games from Steam, Playnite or other launchers, or my own apps | [Games and apps](everyday-use.md#games-and-apps) · [Game library](features.md#game-library) |
+| Sync per-game profiles, library metadata and covers across Nightjar devices | [Games and apps](everyday-use.md#games-and-apps) · [Host Hub Sync](native-api.md#host-hub-sync-hubsync) |
 | Leave a game running, end a stream or close the game | [Start, leave and end a game](everyday-use.md#start-leave-and-end-a-game) · [Session actions](configuration.md#session-actions) |
 | Pause a game and pick it up later, from any device | [Quick Suspend](configuration.md#quick-suspend) |
 | Save the last moments of a stream as a clip, or record it | [Stream DVR and clips](configuration.md#stream-dvr-and-clips) |
@@ -64,6 +65,7 @@ Friends on their own devices or in a browser, split-screen co-op, and playing wh
 | Give every player their own picture in a split-screen game | [Co-op with Nucleus Co-op](nucleus-coop.md) |
 | Play while someone else uses the PC | [Background streams](nucleus-coop.md#background-streams) · [Background streaming](configuration.md#background-streaming) |
 | Stream to a browser or a Samsung TV, or play from a TV browser | [WebRTC server](webrtc.md) · [Play in a TV browser](webrtc.md#play-in-a-tv-browser) |
+| Mix game and party voice volume, duck game sound or mirror sound to PC speakers | [Couch Party Audio](play-together.md#couch-party-audio) · [Couch Party Audio API](native-api.md#couch-party-audio-audioparty) |
 | Move my game to another of my devices, or stream a second screen | [Your own devices](play-together.md#your-own-devices) · [Displays](features.md#displays) |
 
 ## Picture and smoothness
@@ -74,14 +76,16 @@ Codecs, HDR, displays, frame pacing and an unsteady network. Start with the [pic
 | --- | --- |
 | Choose a codec, turn on HDR or use PyroWave | [Choose your stream format](getting-started.md#choose-your-stream-format) · [Capture and video](configuration.md#capture-and-video) |
 | Stream Dolby Vision, HDR10+ or HLG to a TV | [Codecs, full chroma and HDR](configuration.md#codecs-full-chroma-and-hdr) |
+| Keep HDR highlights when streaming an HDR desktop to an SDR device | [Codec, HDR and sharp text](picture-and-smoothness.md#codec-hdr-and-sharp-text) · [Codecs, full chroma and HDR](configuration.md#codecs-full-chroma-and-hdr) |
 | Pick a latency or quality preset | [Stream presets](configuration.md#stream-presets) |
 | Stream only a game's window, or its window while it is in front | [The app's window in place of a display](configuration.md#the-apps-window-in-place-of-a-display) |
 | Give each device its own display, or keep my monitors on | [Displays](picture-and-smoothness.md#displays) · [Displays and RTSS](configuration.md#displays-and-rtss) |
+| Switch active monitors during a stream (`Ctrl+Alt+Shift+F1`–`F12`) | [Displays](picture-and-smoothness.md#displays) · [Keyboard, touch, pen and cursor](configuration.md#keyboard-touch-pen-and-cursor) |
 | Keep a VRR screen on the game's rhythm | [Real VRR](../client/docs/real-vrr.md) |
 | See camera turns sooner with Nightjar | [Frame Warp](frame-warp.md) |
 | Cap a game's frame rate | [Displays and RTSS](configuration.md#displays-and-rtss) · [Settings for one app or device](configuration.md#settings-for-one-app-or-device) |
 | Keep the stream steady on a slow or lossy link | [An unsteady network](picture-and-smoothness.md#an-unsteady-network) · [Link-rate adaptation](configuration.md#lower-bitrate-when-the-link-cannot-carry-it) |
-| Send PCM or Dolby Digital to a receiver, use 7.1.4, or stream only the game's sound | [PCM and Dolby Digital audio](configuration.md#pcm-and-dolby-digital-audio) · [Surround, night mode and headphone surround](configuration.md#surround-night-mode-and-headphone-surround) · [Game-only audio](configuration.md#game-only-audio) |
+| Send PCM or Dolby Digital to a receiver, use 7.1.4, stream game-only sound or play on PC speakers too | [PCM and Dolby Digital audio](configuration.md#pcm-and-dolby-digital-audio) · [Surround, night mode and headphone surround](configuration.md#surround-night-mode-and-headphone-surround) · [Game-only audio](configuration.md#game-only-audio) · [Sound & controls](configuration.md#sound--controls) |
 | Stream from an NVIDIA GPU, or use RTX HDR | [NVENC](nvenc.md) · [RTX HDR and RTX Video enhancement](configuration.md#rtx-hdr-and-rtx-video-enhancement) |
 | Change Radeon or NVIDIA driver settings for a game | [Radeon settings per game](configuration.md#radeon-settings-per-game) · [Radeon settings with restore](configuration.md#radeon-settings-with-restore) |
 
@@ -94,6 +98,7 @@ Controllers, haptics, keyboard, mouse, touch and the microphone. Start with the 
 | Choose the controller games see | [Controller types](controllers.md#controller-types) · [Controllers](configuration.md#controllers) |
 | Get DualSense haptics, speaker and microphone, or Steam Deck trackpads and back grips | [DualSense USB audio and haptics](dualsense-haptics.md) |
 | Use a mouse games read like a real one, or a touchpad's gestures | [Virtual mouse and touchpad](virtual-mouse.md) |
+| Draw the mouse cursor locally at your screen's refresh rate | [Keyboard, mouse, touch and pen](controllers.md#keyboard-mouse-touch-and-pen) · [Keyboard, touch, pen and cursor](configuration.md#keyboard-touch-pen-and-cursor) |
 | Use a controller's motion in an emulator | [Motion server for emulators](configuration.md#motion-server-for-emulators-dsu) |
 | Launch Steam games from a Steam Deck with MoonDeck | [MoonDeck](configuration.md#moondeck) |
 | Talk through the device's microphone | [Microphone](microphone.md) |

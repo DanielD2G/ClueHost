@@ -18,7 +18,7 @@ Controllers, keyboards, mice, touch and pens on the device reach games on the PC
 Change it when a game or a tool needs something else:
 
 - **A game ignores the controller, or the camera drifts.** Some games read the controller's name. Give that game **DualSense with waveform haptics (USB/IP)** or **Xbox Series** in its own settings, not every controller.
-- **Steam Input should see a Steam Controller**, with both trackpads, back grips and motion: choose **Steam Controller**.
+- **Steam Input should see a Steam Controller**, with both trackpads, back grips, 250 Hz gyro polling and motion: choose **Steam Controller**.
 - **reWASD or another tool sees no controller.** These look only for USB controllers. Choose **Xbox 360 (ViGEmBus)** or **DualShock 4 (ViGEmBus)** after installing ViGEmBus yourself. ViGEmBus no longer gets updates, and the Xbox 360 pad has no motion or touchpad, so choose these only for such a tool ([reWASD or another tool doesn't see the virtual controller](troubleshooting.md#rewasd-or-another-tool-doesnt-see-the-virtual-controller)).
 
 A device can have its own type under **Devices**, and a game under **Games** ([Controllers](configuration.md#controllers)).
@@ -43,7 +43,7 @@ Hold L3+R3, press Ctrl+Alt+Backspace or hold the top-left corner of the screen t
 - **Mouse.** With the USB driver installed, the mouse is a virtual USB mouse that games and anti-cheat read like a real one; without it, Rubylight uses Windows' input injection, which some games ignore ([Virtual mouse and touchpad](virtual-mouse.md)).
 - **Touchpad.** A tablet's or laptop's touchpad in Nightjar becomes a Windows precision touchpad, so two-finger scroll and three- and four-finger gestures work.
 - **Touch and pen** reach Windows as touch and pen. **Touch** can turn touches into a mouse or a trackpad instead.
-- **Cursor.** A device that can draw the cursor itself moves it without waiting for the video. It needs Desktop Duplication capture; with other capture the cursor stays in the video.
+- **Cursor.** A device that draws the cursor itself moves the pointer at its display's native refresh rate without waiting for a video round trip. This works on Rubylight's virtual display driver (`idd-push`, including `capture = auto` on virtual displays) with hardware cursor separation as well as Desktop Duplication, sending cursor shapes (`0x5540`/`0x5541`) and live normalized positions (`0x5542`) across Nightjar Desktop (including Captured mouse mode), Nightjar Android and WebRTC browsers. When RTX HDR or RTX Video runs on a virtual display, the cursor separates before enhancement so it stays crisp and bright. With other capture methods or an older virtual display driver, the OS cursor stays in the video.
 
 See [Keyboard, touch, pen and cursor](configuration.md#keyboard-touch-pen-and-cursor).
 

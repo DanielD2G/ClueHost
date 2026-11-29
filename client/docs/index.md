@@ -29,13 +29,16 @@ New to Nightjar? Read the [quick start](quick-start.md): install a host, add the
 | I want to | Read |
 | --- | --- |
 | Find my way around Home, a game's page and the PC's options | [Home and the session menu](console.md) |
-| Use the Control Center during a stream, or leave a game | [The Control Center](controls.md#the-control-center) · [Leaving a game](controls.md#leaving-a-game) |
-| Wake or put the PC to sleep | [Wake a sleeping PC](pairing.md#wake-a-sleeping-pc) · [The PC's power](console.md#the-pcs-power-and-host-updates) |
+| Sync per-game profiles, settings and cover art across devices (Host Hub Sync) | [Features](features.md#library) · [Host feature support](PARITY-MATRIX.md) |
+| Use the 4-tab Control Center during a stream, or leave a game | [The Control Center](controls.md#the-control-center) · [Leaving a game](controls.md#leaving-a-game) |
+| Wake or put the PC to sleep, or install a host update with one tap | [Wake a sleeping PC](pairing.md#wake-a-sleeping-pc) · [The PC's power and host updates](console.md#the-pcs-power-and-host-updates) |
 | Pause the game on the PC, or save a clip of the last moments | [Quick Suspend](console.md#quick-suspend) · [Instant Replay](console.md#instant-replay) |
 | Keep the PC's desktop hidden while a game starts | [The launch curtain](console.md#the-launch-curtain) |
+| Switch captured PC monitors live during a stream (`Ctrl+Alt+Shift+F1`–`F12`) | [Features](features.md#picture) · [Host feature support](PARITY-MATRIX.md) |
 | Start games from Beacon, ES-DE, Daijisho, Pegasus or the TV's home screen | [Launcher integrations](FRONTENDS.md) |
 | Share the clipboard, files, folders or USB devices with the PC | [Clipboard, files, folders and USB devices](sharing.md) |
 | Change how a setting, a profile or one game behaves | [Settings reference](settings.md) |
+| Run Nightjar on macOS (Own Space, VideoToolbox, MetalFX, KosmicKrisp PyroWave) | [Nightjar on macOS](../protocol/desktop/README.md#macos) · [MetalFX on macOS](macos-metalfx.md) |
 | Use Nightjar on a TV, or with a screen reader | [On a TV](console.md#on-a-tv) · [Accessibility on Android](console.md#accessibility-on-android) · [Accessibility on Windows and Linux](console.md#accessibility-on-windows-and-linux) |
 
 ## Play anywhere
@@ -44,7 +47,7 @@ New to Nightjar? Read the [quick start](quick-start.md): install a host, add the
 | --- | --- |
 | Play away from home | [Play away from home](remote-setup.md) |
 | Reach a PC without a VPN | [Without a VPN](remote-setup.md#without-a-vpn) |
-| Wake a sleeping PC from away | [Wake the PC from away](remote-setup.md#wake-the-pc-from-away) · [Run a wake relay](../protocol/desktop/README.md#away-wake-relay) |
+| Wake a sleeping PC from away (Android or desktop, or act as a LAN wake relay) | [Wake the PC from away](remote-setup.md#wake-the-pc-from-away) · [Run a wake relay](../protocol/desktop/README.md#away-wake-relay) |
 | Keep my stream when the network changes | [Recovering a connection](recovery-and-quality.md#recovering-a-connection) |
 
 ## Play together
@@ -52,6 +55,7 @@ New to Nightjar? Read the [quick start](quick-start.md): install a host, add the
 | I want to | Read |
 | --- | --- |
 | Join the game someone else plays on the PC, or let a friend join mine | [Play together](console.md#play-together) |
+| Mix game and voice audio, ducking, per-guest pan or PC speakers (Couch Party Audio) | [Features](features.md#sound) · [Host feature support](PARITY-MATRIX.md) |
 | Take a seat in a split-screen co-op game | [Join co-op](console.md#join-co-op) |
 | Move my game to the device in my hand | [Home](console.md#home) |
 
@@ -60,9 +64,11 @@ New to Nightjar? Read the [quick start](quick-start.md): install a host, add the
 | I want to | Read |
 | --- | --- |
 | Choose a codec, HDR, a refresh rate or an upscaler | [Video and latency](video-and-latency.md) |
+| Load a custom Vulkan GPU driver on Snapdragon Adreno or ARM Mali / MediaTek | [Custom GPU drivers](video-and-latency.md#custom-gpu-drivers) |
+| Keep audio playing on the PC's speakers too for specific games | [Sound](video-and-latency.md#sound) · [Features](features.md#sound) |
 | Keep the picture clear of a camera cutout or curved edges | [Video size](video-and-latency.md#video-size) · [Picture position](video-and-latency.md#picture-position) |
 | Keep a VRR screen on the game's rhythm | [Real VRR](real-vrr.md) |
-| See camera turns on the next refresh with a Rubylight PC | [Frame Warp](video-and-latency.md#frame-warp) |
+| See camera turns on the next refresh with Frame Warp 2 (3D projection) | [Frame Warp](video-and-latency.md#frame-warp) |
 | Let Nightjar pick resolution, frame rate and bitrate | [Recovery and automatic quality](recovery-and-quality.md) |
 | Find out why the stream stuttered | [Stream health](stream-health.md) |
 
@@ -70,9 +76,11 @@ New to Nightjar? Read the [quick start](quick-start.md): install a host, add the
 
 | I want to | Read |
 | --- | --- |
-| Set up a controller, gyro, touch, mouse, keyboard or pen | [Controls](controls.md) · [The controller editor](controls.md#the-controller-editor) |
+| Set up a controller, outer dead zone, gyro, touch, mouse, keyboard or pen | [Controls](controls.md) · [The controller editor](controls.md#the-controller-editor) |
+| Use a zero-latency client-side cursor (Android Local cursor and desktop Captured mode) | [Host cursor shapes](protocol/cursor-shape.md) · [Touch modes](controls.md#touch-modes) |
+| Use a physical Steam Controller (2026) over USB or its wireless puck | [Features](features.md#controls) · [Android and desktop compared](CLIENT-PARITY.md#controls) |
 | Use the menus with a controller or a remote | [Gamepad navigation](gamepad-navigation.md) · [Menu navigation](controls.md#menu-navigation) |
-| Use on-screen controls on a phone or tablet | [On-screen controls](controls.md#on-screen-controls) |
+| Set up on-screen controls, mobile FPS touch zones or custom KBM buttons | [On-screen controls](controls.md#on-screen-controls) · [Per-game controls](controls.md#per-game-controls) |
 | Get DualSense haptics and controller audio over USB | [USB DualSense audio and haptics](dualsense-haptics.md) |
 | Use the microphone | [Microphone](controls.md#microphone) |
 | Play from a Steam Deck in Game Mode | [Steam Deck and Linux handhelds](steam-deck.md) |
