@@ -645,4 +645,6 @@
     <string name="party_audio_owner_only_note">只有主持此工作階段的裝置才能變更 PC 喇叭輸出。</string>
     <string name="party_audio_pc_speakers_unavailable">串流時無法在 PC 喇叭上播放（裝置忙碌中或已中斷連線）。耳機與遠端裝置仍會正常運作。</string>
     <string name="party_audio_bt_a2dp_notice">正在使用裝置內建麥克風，以維持藍牙耳機的立體聲音質。</string>
+    <string name="title_seekbar_stick_outer_deadzone">搖桿外圈死區</string>
+    <string name="summary_seekbar_stick_outer_deadzone">在搖桿推到物理邊緣前即達到滿量程輸出。若搖桿推到底仍無法達到全速可調高此項；這會縮小外圈微調瞄準的空間，無此問題請保持為 0。</string>
 </resources>

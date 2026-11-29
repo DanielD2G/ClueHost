@@ -58,6 +58,7 @@ final class ControllerContextLifecycle {
         context.rightStickXAxis = MotionEvent.AXIS_Z;
         context.rightStickYAxis = MotionEvent.AXIS_RZ;
         context.rightStickDeadzoneRadius = (float) handler.stickDeadzone;
+        context.stickOuterDeadzone = handler.stickOuterDeadzone;
         context.triggerDeadzone = handler.triggerDeadzone;
         context.leftTriggerAxis = MotionEvent.AXIS_BRAKE;
         context.rightTriggerAxis = MotionEvent.AXIS_GAS;

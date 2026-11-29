@@ -645,4 +645,6 @@
     <string name="party_audio_owner_only_note">Solo il dispositivo che ospita questa sessione può cambiare l’uscita degli altoparlanti del PC.</string>
     <string name="party_audio_pc_speakers_unavailable">Impossibile riprodurre sugli altoparlanti del PC durante lo stream (dispositivo occupato o scollegato). Cuffie e dispositivi remoti continuano normalmente.</string>
     <string name="party_audio_bt_a2dp_notice">Microfono integrato in uso per mantenere le cuffie Bluetooth in stereo.</string>
+    <string name="title_seekbar_stick_outer_deadzone">Zona morta esterna dello stick</string>
+    <string name="summary_seekbar_stick_outer_deadzone">Raggiunge la corsa massima dello stick prima del bordo fisico. Aumentala se uno stick non arriva alla velocità massima sul bordo; riduce il margine per la mira fine esterna, quindi lasciala a 0 altrimenti.</string>
 </resources>

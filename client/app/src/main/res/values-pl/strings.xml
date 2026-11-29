@@ -645,4 +645,6 @@
     <string name="party_audio_owner_only_note">Tylko urządzenie hostujące tę sesję może zmienić wyjście głośników PC.</string>
     <string name="party_audio_pc_speakers_unavailable">Nie udało się odtworzyć na głośnikach PC podczas strumieniowania (urządzenie zajęte lub odłączone). Słuchawki i urządzenia zdalne działają normalnie.</string>
     <string name="party_audio_bt_a2dp_notice">Używany jest wbudowany mikrofon, aby utrzymać dźwięk stereo w słuchawkach Bluetooth.</string>
+    <string name="title_seekbar_stick_outer_deadzone">Zewnętrzna martwa strefa drążka</string>
+    <string name="summary_seekbar_stick_outer_deadzone">Osiąga pełne wychylenie drążka przed fizyczną krawędzią. Zwiększ, jeśli drążek nie osiąga pełnej prędkości przy brzegu; zmniejsza to precyzję celowania przy krawędzi, więc w przeciwnym razie zostaw 0.</string>
 </resources>

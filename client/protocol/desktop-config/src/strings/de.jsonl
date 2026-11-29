@@ -2000,3 +2000,5 @@
 ["Ends stream and restarts the PC’s streaming app", "Beendet den Stream und startet die Streaming-App des PCs neu"]
 ["This ends your stream and restarts the PC’s streaming app to install version {}.", "Dadurch wird dein Stream beendet und die Streaming-App des PCs neu gestartet, um Version {} zu installieren."]
 ["Rubylight {} is available. Open the Control Center or the PC card to update.", "Rubylight {} ist verfügbar. Zum Aktualisieren das Kontrollzentrum oder die PC-Karte öffnen."]
+["Stick outer dead zone", "Äußere Stick-Totzone"]
+["Reaches full stick deflection before the physical edge. Raise it if a stick falls short of full speed at the rim; it reduces room for fine outer aim, so leave it at 0 otherwise.", "Erreicht den vollen Stick-Ausschlag noch vor dem physischen Rand. Erhöhen, wenn ein Stick am Rand nicht volle Geschwindigkeit erreicht; da weniger Spielraum für feines Zielen außen bleibt, sonst bei 0 belassen."]

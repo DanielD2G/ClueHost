@@ -66,7 +66,7 @@ pub(super) const SECTION_KEYS: [&[&[&str]]; SECTION_COUNT] = [
         &["capture_system_keys", "system_keys_fullscreen_only"], &["right_alt_as_meta"]],
     // Controller, the controller editor: its main rows, then Controllers, Stream menu and USB.
     &[&["controllers", "multi_controller"], &["deadzone"], &["disable_rumble", "rumble_feel"],
-        &["trigger_deadzone"], &["controller_motion"], &["swap_face_buttons"], &["gamepad_quit_combo"],
+        &["stick_outer_deadzone"], &["trigger_deadzone"], &["controller_motion"], &["swap_face_buttons"], &["gamepad_quit_combo"],
         &["controller_mouse"], &["analog_scrolling"], &["mouse_fixed_step"], &["gamepad_touchpad_as_mouse"], &["background_controllers"],
         &["guide_hold_ms"], &["back_opens_menu", "back_as_guide"], &["stream_menu_buttons"],
         &["controller_audio"], &["usb_forwarding"]],

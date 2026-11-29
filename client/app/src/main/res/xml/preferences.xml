@@ -515,6 +515,14 @@
     </PreferenceCategory>
     <PreferenceCategory android:key="category_gamepad_settings" android:title="@string/category_gamepad_settings">
         <com.limelight.preferences.SeekBarPreference
+            android:key="seekbar_stick_outer_deadzone"
+            android:defaultValue="0"
+            android:max="50"
+            seekbar:min="0"
+            android:dialogMessage="@string/summary_seekbar_stick_outer_deadzone"
+            android:text="@string/suffix_seekbar_deadzone"
+            android:title="@string/title_seekbar_stick_outer_deadzone"/>
+        <com.limelight.preferences.SeekBarPreference
             android:key="seekbar_trigger_deadzone"
             android:defaultValue="2"
             android:max="30"

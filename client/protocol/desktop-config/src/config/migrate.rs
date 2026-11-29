@@ -111,6 +111,7 @@ impl Values for SettingsValues<'_> {
             "quality_min_fps" => Some(self.0.quality_min_fps),
             "mic_gain" => Some(self.0.mic_gain),
             "deadzone" => Some(self.0.deadzone),
+            "stick_outer_deadzone" => Some(self.0.stick_outer_deadzone),
             "trigger_deadzone" => Some(self.0.trigger_deadzone),
             _ => None,
         }
@@ -131,6 +132,7 @@ impl Values for SettingsValues<'_> {
             "quality_min_fps" => s.quality_min_fps = value,
             "mic_gain" => s.mic_gain = value,
             "deadzone" => s.deadzone = value,
+            "stick_outer_deadzone" => s.stick_outer_deadzone = value,
             "trigger_deadzone" => s.trigger_deadzone = value,
             _ => {}
         }
@@ -171,13 +173,14 @@ pub(super) fn normalize_values(values: &mut impl Values) {
             values.set_bool(key, on);
         }
     }
-    let fixes: [(&str, &dyn Fn(u32) -> u32); 7] = [
+    let fixes: [(&str, &dyn Fn(u32) -> u32); 8] = [
         ("native_scale", &crate::stream_types::normalize_native_scale),
         ("network_grace_ms", &nightjar_policy::recovery::network_grace_ms),
         ("quality_min_short_edge", &|v: u32| nearest_floor(&MIN_SHORT_EDGE_CHOICES, v)),
         ("quality_min_fps", &|v: u32| nearest_floor(&MIN_FPS_CHOICES, v)),
         ("mic_gain", &|v: u32| v.clamp(*MIC_GAIN.start(), *MIC_GAIN.end()) / MIC_GAIN_STEP * MIC_GAIN_STEP),
         ("deadzone", &|v: u32| v.min(*DEADZONE.end())),
+        ("stick_outer_deadzone", &|v: u32| v.min(u32::from(crate::gamepad_types::MAX_STICK_OUTER_DEADZONE))),
         ("trigger_deadzone", &|v: u32| v.min(u32::from(crate::gamepad_types::MAX_TRIGGER_DEADZONE))),
     ];
     for (key, fix) in fixes {

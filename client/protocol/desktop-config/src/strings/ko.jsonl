@@ -2000,3 +2000,5 @@
 ["Ends stream and restarts the PC’s streaming app", "스트림을 종료하고 PC의 스트리밍 앱을 다시 시작합니다"]
 ["This ends your stream and restarts the PC’s streaming app to install version {}.", "스트림을 종료하고 PC의 스트리밍 앱을 다시 시작하여 버전 {}을(를) 설치합니다."]
 ["Rubylight {} is available. Open the Control Center or the PC card to update.", "Rubylight {} 버전을 사용할 수 있습니다. 제어 센터 또는 PC 카드에서 업데이트하세요."]
+["Stick outer dead zone", "스틱 외부 데드존"]
+["Reaches full stick deflection before the physical edge. Raise it if a stick falls short of full speed at the rim; it reduces room for fine outer aim, so leave it at 0 otherwise.", "물리적 끝부분에 닿기 전에 스틱 최대 입력에 도달합니다. 끝까지 밀어도 최대 속도가 나오지 않으면 높이세요. 바깥쪽 미세 조준 범위가 줄어드므로 문제가 없다면 0으로 두세요."]

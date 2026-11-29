@@ -54,6 +54,7 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     public int mobileBitrateLimit;
     public FormatOption videoFormat;
     public int deadzonePercentage;
+    public int stickOuterDeadzonePercentage = DEFAULT_STICK_OUTER_DEADZONE;
     public int triggerDeadzonePercentage = DEFAULT_TRIGGER_DEADZONE;
     public int oscOpacity;
     // stretchVideo mirrors videoScaling == STRETCH for the renderers; change both with setVideoScaling.

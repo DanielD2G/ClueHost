@@ -388,6 +388,24 @@ type = "String"
 value = "seekbar_deadzone"
 
 [[android_const]]
+name = "STICK_OUTER_DEADZONE_PREF_STRING"
+vis = "package"
+type = "String"
+value = "seekbar_stick_outer_deadzone"
+
+[[android_const]]
+name = "DEFAULT_STICK_OUTER_DEADZONE"
+vis = "public"
+type = "int"
+value = 0
+
+[[android_const]]
+name = "MAX_STICK_OUTER_DEADZONE"
+vis = "public"
+type = "int"
+value = 50
+
+[[android_const]]
 name = "TRIGGER_DEADZONE_PREF_STRING"
 vis = "package"
 type = "String"
@@ -2148,6 +2166,16 @@ xml_default = "7"
 scope = "global"
 desktop_key = "deadzone"
 advice = "Raise to suppress stick drift; lower for small movements. Games can add their own deadzone on top."
+
+[[android_setting]]
+key = "seekbar_stick_outer_deadzone"
+category = "category_gamepad_settings"
+tier = "more"
+kind = "int"
+xml_default = "0"
+scope = "global"
+desktop_key = "stick_outer_deadzone"
+advice = "Reaches full stick deflection before the physical edge. Raise it if a stick falls short of full speed at the rim; it reduces room for fine outer aim, so leave it at 0 otherwise."
 
 [[android_setting]]
 key = "seekbar_trigger_deadzone"
@@ -3984,6 +4012,14 @@ default_expr = "0"
 scope = "layer"
 override_allowed = true
 android_key = "seekbar_deadzone"
+
+[[desktop_setting]]
+key = "stick_outer_deadzone"
+rust_type = "u32"
+default_expr = "0"
+scope = "layer"
+override_allowed = true
+android_key = "seekbar_stick_outer_deadzone"
 
 [[desktop_setting]]
 key = "trigger_deadzone"

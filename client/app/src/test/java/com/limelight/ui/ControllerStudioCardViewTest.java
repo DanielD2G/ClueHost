@@ -66,6 +66,7 @@ public class ControllerStudioCardViewTest {
 
         prefs.edit()
                 .putInt(ControllerStudioCardView.PREF_STICK_DZ, -10)
+                .putInt(ControllerStudioCardView.PREF_STICK_OUTER_DZ, 20)
                 .putInt(ControllerStudioCardView.PREF_TRIGGER_DZ, 5)
                 .putBoolean(ControllerStudioCardView.PREF_SWAP_FACE, true)
                 .putBoolean(ControllerStudioCardView.PREF_MOTION, false)
@@ -76,12 +77,15 @@ public class ControllerStudioCardViewTest {
         card.syncFromPreferences(prefs);
 
         assertEquals(-10, card.stickDeadzonePercent());
+        assertEquals(20, card.stickOuterDeadzonePercent());
         assertEquals(5, card.triggerDeadzonePercent());
         assertTrue(card.facesSwapped());
         assertEquals(0f, ControllerStudioCardView.stickOutput(0.005f, -10), 1e-4f);
         assertTrue(ControllerStudioCardView.stickOutput(0.10f, -10) > 0.18f);
         assertEquals(0f, ControllerStudioCardView.stickOutput(0.10f, 10), 1e-4f);
         assertEquals(0.25f, ControllerStudioCardView.stickOutput(0.25f, 10), 1e-4f);
+        assertEquals(0.5f, ControllerStudioCardView.stickOutput(0.45f, 10, 20), 1e-4f);
+        assertEquals(1.0f, ControllerStudioCardView.stickOutput(0.80f, 10, 20), 1e-4f);
         String desc = String.valueOf(card.getContentDescription());
         assertTrue("expected German TalkBack summary, got: " + desc,
                 desc.contains("Controller-Studio") && desc.contains("B A Y X") && desc.contains("-10%") && desc.contains("5%"));

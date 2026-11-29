@@ -156,6 +156,7 @@ pub(in crate::ui) fn value_text(key: &str, s: &Settings, display: &Display, styl
         "mouse_mode" => mouse_name(s.mouse_mode).to_owned(),
         "mouse_speed" => format!("{}%", s.mouse_speed),
         "deadzone" => format!("{}%", s.deadzone),
+        "stick_outer_deadzone" => format!("{}%", s.stick_outer_deadzone),
         "trigger_deadzone" => format!("{}%", s.trigger_deadzone),
         "gamepad_quit_combo" => style.quit_combo(s.gamepad_quit_combo),
         "disable_rumble" | "rumble_feel" => vibration_name(vibration_choice(s)).to_owned(),
@@ -238,7 +239,8 @@ pub(in crate::ui) const ANDROID_KEYS: &[(&str, &str)] = &[
     // Controller
     ("controllers", "controllers"), ("controller_buttons", "controller_button_mapping"),
     ("controller_test", "controller_test"), ("swap_face_buttons", "checkbox_flip_face_buttons"),
-    ("gamepad_quit_combo", "list_gamepad_quit_combo"), ("deadzone", "seekbar_deadzone"), ("trigger_deadzone", "seekbar_trigger_deadzone"),
+    ("gamepad_quit_combo", "list_gamepad_quit_combo"), ("deadzone", "seekbar_deadzone"),
+    ("stick_outer_deadzone", "seekbar_stick_outer_deadzone"), ("trigger_deadzone", "seekbar_trigger_deadzone"),
     ("controller_motion", "checkbox_gamepad_motion_sensors"), ("disable_rumble", "list_rumble_feel"), ("rumble_feel", "list_rumble_feel"),
     ("controller_mouse", "checkbox_mouse_emulation"), ("analog_scrolling", "analog_scrolling"),
     ("mouse_fixed_step", "checkbox_mouse_emulation_fixed_step"), ("gamepad_touchpad_as_mouse", "checkbox_gamepad_touchpad_as_mouse"),

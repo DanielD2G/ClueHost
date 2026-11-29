@@ -481,6 +481,7 @@ final class ControllerDeviceClassifier {
 
         context.leftStickDeadzoneRadius = (float) handler.stickDeadzone;
         context.rightStickDeadzoneRadius = (float) handler.stickDeadzone;
+        context.stickOuterDeadzone = handler.stickOuterDeadzone;
         context.triggerDeadzone = handler.triggerDeadzone;
 
         return context;
@@ -678,8 +679,9 @@ final class ControllerDeviceClassifier {
         if (context.rightStickXAxis != -1 && context.rightStickYAxis != -1) {
             context.rightStickDeadzoneRadius = (float) handler.stickDeadzone;
         }
+        context.stickOuterDeadzone = handler.stickOuterDeadzone;
 
-        LimeLog.info("Analog stick deadzone: " + context.leftStickDeadzoneRadius + " " + context.rightStickDeadzoneRadius);
+        LimeLog.info("Analog stick deadzone: " + context.leftStickDeadzoneRadius + " " + context.rightStickDeadzoneRadius + " outer=" + context.stickOuterDeadzone);
         LimeLog.info("Trigger deadzone: " + context.triggerDeadzone);
     }
 }

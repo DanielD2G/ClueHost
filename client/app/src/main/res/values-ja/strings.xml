@@ -645,4 +645,6 @@
     <string name="party_audio_owner_only_note">PCスピーカー出力を変更できるのはこのセッションのホスト端末のみです。</string>
     <string name="party_audio_pc_speakers_unavailable">ストリーミング中にPCスピーカーで再生できませんでした（デバイスが使用中または切断されています）。ヘッドホンとリモート端末は通常どおり再生されます。</string>
     <string name="party_audio_bt_a2dp_notice">Bluetoothヘッドホンのステレオ音質を保つため、端末の内蔵マイクを使用しています。</string>
+    <string name="title_seekbar_stick_outer_deadzone">スティックの外側デッドゾーン</string>
+    <string name="summary_seekbar_stick_outer_deadzone">物理的な端に達する前にスティックの最大入力へ到達します。端まで倒しても最大速度に届かない場合は上げてください。外周での繊細なエイム幅が狭まるため、不要なら 0 のままにします。</string>
 </resources>

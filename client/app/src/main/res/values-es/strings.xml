@@ -645,4 +645,6 @@
     <string name="party_audio_owner_only_note">Solo el dispositivo que aloja esta sesión puede cambiar la salida de altavoces del PC.</string>
     <string name="party_audio_pc_speakers_unavailable">No se pudo reproducir en los altavoces del PC durante la transmisión (dispositivo ocupado o desconectado). Los auriculares y dispositivos remotos siguen con normalidad.</string>
     <string name="party_audio_bt_a2dp_notice">Se usa el micrófono integrado del dispositivo para mantener los auriculares Bluetooth en estéreo.</string>
+    <string name="title_seekbar_stick_outer_deadzone">Zona muerta exterior del stick</string>
+    <string name="summary_seekbar_stick_outer_deadzone">Alcanza el recorrido máximo del stick antes del borde físico. Súbela si un stick no llega a la velocidad máxima en el borde; reduce el margen para apuntar con precisión cerca del límite, así que déjala en 0 en caso contrario.</string>
 </resources>

@@ -645,4 +645,6 @@
     <string name="party_audio_owner_only_note">Seul l’appareil hébergeant cette session peut modifier la sortie des haut-parleurs du PC.</string>
     <string name="party_audio_pc_speakers_unavailable">Impossible de lire sur les haut-parleurs du PC pendant le stream (appareil occupé ou déconnecté). Les casques et appareils distants continuent normalement.</string>
     <string name="party_audio_bt_a2dp_notice">Le micro intégré est utilisé pour conserver la stéréo sur le casque Bluetooth.</string>
+    <string name="title_seekbar_stick_outer_deadzone">Zone morte extérieure du stick</string>
+    <string name="summary_seekbar_stick_outer_deadzone">Atteint l\'inclinaison maximale du stick avant le bord physique. Augmentez-la si un stick n\'atteint pas la vitesse maximale au bord ; cela réduit la marge pour viser finement près du bord, laissez donc à 0 sinon.</string>
 </resources>

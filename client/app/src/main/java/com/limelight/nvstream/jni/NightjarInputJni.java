@@ -18,6 +18,9 @@ public final class NightjarInputJni {
     public static native void applyStickDeadzone(
             float x, float y, float deadzoneRadius, float[] out);
 
+    public static native void applyStickDeadzoneRange(
+            float x, float y, float innerRadius, float outerDeadzone, float[] out);
+
     public static native float applyTriggerDeadzone(float value, float deadzone);
 
     public static native byte maxByMagnitudeByte(byte a, byte b);
@@ -28,14 +31,14 @@ public final class NightjarInputJni {
             float lsX, float lsY, float rsX, float rsY,
             float lt, float rt, float hatX, float hatY,
             boolean hasLeftStick, boolean hasRightStick, boolean hasTriggers, boolean hasHat,
-            float leftDeadzone, float rightDeadzone, float triggerDeadzone,
+            float leftDeadzone, float rightDeadzone, float outerDeadzone, float triggerDeadzone,
             boolean triggersIdleNegative, boolean leftTriggerUsed, boolean rightTriggerUsed,
             boolean hatXUsed, boolean hatYUsed, int currentInputMap,
             int[] out);
 
     public static native void normalizeUsbAxes(
             float lsX, float lsY, float rsX, float rsY, float lt, float rt,
-            float leftDeadzone, float rightDeadzone, float triggerDeadzone,
+            float leftDeadzone, float rightDeadzone, float outerDeadzone, float triggerDeadzone,
             int[] out);
 
     // --- 2. Remapping & Emulated Combos ---

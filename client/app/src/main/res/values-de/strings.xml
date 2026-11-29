@@ -645,4 +645,6 @@
     <string name="party_audio_owner_only_note">Nur das Gerät, das diese Sitzung hostet, kann die PC-Lautsprecherausgabe ändern.</string>
     <string name="party_audio_pc_speakers_unavailable">Wiedergabe über PC-Lautsprecher während des Streams nicht möglich (Gerät belegt oder getrennt). Kopfhörer und verbundene Geräte laufen normal weiter.</string>
     <string name="party_audio_bt_a2dp_notice">Das integrierte Mikrofon wird verwendet, damit Bluetooth-Kopfhörer in Stereo bleiben.</string>
+    <string name="title_seekbar_stick_outer_deadzone">Äußere Stick-Totzone</string>
+    <string name="summary_seekbar_stick_outer_deadzone">Erreicht den vollen Stick-Ausschlag noch vor dem physischen Rand. Erhöhen, wenn ein Stick am Rand nicht volle Geschwindigkeit erreicht; da weniger Spielraum für feines Zielen außen bleibt, sonst bei 0 belassen.</string>
 </resources>

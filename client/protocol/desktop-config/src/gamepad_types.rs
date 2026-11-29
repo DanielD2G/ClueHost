@@ -85,6 +85,8 @@ pub struct Mapping {
     /// Zero disables an axis; otherwise the signed source index plus one.
     pub axes: [i8; 6],
     pub deadzone: u8,
+    /// Percent of outer stick travel saturated to full deflection; 0 (the default) uses full travel.
+    pub stick_outer_deadzone: u8,
     /// Percent of trigger travel ignored; 0 (the default) sends triggers raw.
     pub trigger_deadzone: u8,
     /// One of [`CONNECT_AS`]; mappings saved before it existed load as Automatic.
@@ -123,6 +125,7 @@ impl Default for Mapping {
             buttons: [None; 21],
             axes: [1, 2, 3, 4, 5, 6],
             deadzone: 0,
+            stick_outer_deadzone: 0,
             trigger_deadzone: 0,
             connect_as: CTYPE_UNKNOWN,
             gyro_axes: [1, 2, 3],
@@ -145,6 +148,7 @@ pub struct Report {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DeadZones {
     pub stick: u8,
+    pub stick_outer: u8,
     pub trigger: u8,
 }
 
@@ -155,7 +159,7 @@ pub struct PadSettings {
     pub swap: bool,
     /// "Back button as Guide": the physical Back (Select, View) reaches the PC as Guide.
     pub back_as_guide: bool,
-    /// "Stick dead zone" and "Trigger dead zone", for a mapping that sets none of its own.
+    /// "Stick dead zone", "Stick outer dead zone" and "Trigger dead zone", for a mapping that sets none of its own.
     pub dead_zones: DeadZones,
 }
 
@@ -167,6 +171,7 @@ impl From<&crate::config::Settings> for PadSettings {
             back_as_guide: settings.back_as_guide && !settings.back_opens_menu,
             dead_zones: DeadZones {
                 stick: settings.deadzone.min(u32::from(MAX_STICK_DEADZONE)) as u8,
+                stick_outer: settings.stick_outer_deadzone.min(u32::from(MAX_STICK_OUTER_DEADZONE)) as u8,
                 trigger: settings.trigger_deadzone.min(u32::from(MAX_TRIGGER_DEADZONE)) as u8,
             },
         }
@@ -231,6 +236,7 @@ impl Mapping {
 
     pub fn valid(&self) -> bool {
         self.deadzone <= MAX_STICK_DEADZONE
+            && self.stick_outer_deadzone <= MAX_STICK_OUTER_DEADZONE
             && self.trigger_deadzone <= MAX_TRIGGER_DEADZONE
             && self.buttons.iter().flatten().all(|b| *b == 0 || BUTTON_MAP.contains(b))
             && self.axes.iter().enumerate().all(|(i, source)| {
@@ -283,6 +289,11 @@ impl Mapping {
     pub fn dead_zones(&self, defaults: DeadZones) -> DeadZones {
         DeadZones {
             stick: if self.deadzone != 0 { self.deadzone } else { defaults.stick },
+            stick_outer: if self.stick_outer_deadzone != 0 {
+                self.stick_outer_deadzone
+            } else {
+                defaults.stick_outer
+            },
             trigger: if self.trigger_deadzone != 0 { self.trigger_deadzone } else { defaults.trigger },
         }
     }
@@ -304,8 +315,8 @@ impl Mapping {
             buttons: self.map_buttons(back_as_guide(buttons, settings.back_as_guide), settings.swap),
             lt: trigger(mapped[4]),
             rt: trigger(mapped[5]),
-            ls: deadzone((mapped[0], invert(mapped[1])), zones.stick),
-            rs: deadzone((mapped[2], invert(mapped[3])), zones.stick),
+            ls: deadzone_range((mapped[0], invert(mapped[1])), zones.stick, zones.stick_outer),
+            rs: deadzone_range((mapped[2], invert(mapped[3])), zones.stick, zones.stick_outer),
         }
     }
 }
@@ -325,6 +336,8 @@ pub fn clickpad(buttons: u32, swallowed: &mut u32) -> u32 {
 pub const MAX_TRIGGER_DEADZONE: u8 = 30;
 /// The largest stick dead zone in percent, a mapping's or the settings'.
 pub const MAX_STICK_DEADZONE: u8 = 50;
+/// The largest stick outer dead zone in percent, a mapping's or the settings'.
+pub const MAX_STICK_OUTER_DEADZONE: u8 = 50;
 
 /// A trigger as 0-255: travel inside the dead zone reads as released, the rest scales smoothly to
 /// full, like the stick dead zone.
@@ -338,17 +351,27 @@ pub fn trigger(value: i16, percent: u8) -> u8 {
 }
 
 pub fn deadzone(value: (i16, i16), percent: u8) -> (i16, i16) {
-    if percent == 0 {
+    deadzone_range(value, percent, 0)
+}
+
+/// Applies circular inner and outer stick dead zones (each in percent of full travel) using
+/// [`nightjar_policy::controller::deadzone::rescale_stick_deadzone`].
+pub fn deadzone_range(value: (i16, i16), inner_percent: u8, outer_percent: u8) -> (i16, i16) {
+    if inner_percent == 0 && outer_percent == 0 {
         return value;
     }
-    let (x, y) = (f32::from(value.0), f32::from(value.1));
-    let length = x.hypot(y);
-    let edge = f32::from(percent) * 32767.0 / 100.0;
-    if length <= edge {
-        return (0, 0);
-    }
-    let scale = ((length - edge) / (32767.0 - edge)).min(1.0) * 32767.0 / length;
-    ((x * scale).round() as i16, (y * scale).round() as i16)
+    let nx = f32::from(value.0) / 32767.0;
+    let ny = f32::from(value.1) / 32767.0;
+    let (ox, oy) = nightjar_policy::controller::deadzone::rescale_stick_deadzone(
+        nx,
+        ny,
+        f32::from(inner_percent) / 100.0,
+        f32::from(outer_percent.min(MAX_STICK_OUTER_DEADZONE)) / 100.0,
+    );
+    (
+        (ox * 32767.0).round().clamp(-32767.0, 32767.0) as i16,
+        (oy * 32767.0).round().clamp(-32767.0, 32767.0) as i16,
+    )
 }
 
 /// The physical buttons of a quit combo, as bits of `1 << SDL_GamepadButton`. Face buttons are

@@ -74,28 +74,51 @@ fn mappings_apply_once_preserve_explicit_bindings_and_scale_dead_zones() {
 /// buttons page sets none of its own; a mapping's own value wins, each on its own.
 #[test]
 fn the_settings_dead_zones_fill_in_for_a_mapping_without_its_own() {
-    let settings = crate::config::Settings { deadzone: 20, trigger_deadzone: 10, ..Default::default() };
+    let settings = crate::config::Settings {
+        deadzone: 20,
+        stick_outer_deadzone: 15,
+        trigger_deadzone: 10,
+        ..Default::default()
+    };
     let applied = PadSettings::from(&settings);
-    assert_eq!(applied.dead_zones, DeadZones { stick: 20, trigger: 10 });
+    assert_eq!(applied.dead_zones, DeadZones { stick: 20, stick_outer: 15, trigger: 10 });
     let plain = Mapping::default();
-    assert_eq!(plain.dead_zones(applied.dead_zones), DeadZones { stick: 20, trigger: 10 });
+    assert_eq!(plain.dead_zones(applied.dead_zones), DeadZones { stick: 20, stick_outer: 15, trigger: 10 });
     // Inside the settings' 20 % stick and 10 % trigger dead zones nothing reaches the PC.
     let movement = [3000, -3000, 0, 0, 3000, 3000];
     let report = plain.apply(0, movement, applied);
     assert_eq!((report.ls, report.lt, report.rt), ((0, 0), 0, 0));
+    // Outer dead zone saturates 85% physical deflection to full 32767.
+    let outer_sat = plain.apply(0, [27852, 0, 0, 0, 0, 0], applied);
+    assert_eq!(outer_sat.ls, (32767, 0));
     // Without them the same movement goes through.
     let raw = plain.apply(0, movement, PadSettings::default());
     assert_eq!(raw.ls, (3000, 3000));
     assert!(raw.lt > 0 && raw.rt > 0);
     // A mapping's own value wins over the settings'.
     let own_stick = Mapping { deadzone: 5, ..Mapping::default() };
-    assert_eq!(own_stick.dead_zones(applied.dead_zones), DeadZones { stick: 5, trigger: 10 });
-    assert_eq!(own_stick.apply(0, [3000, 0, 0, 0, 0, 0], applied).ls, deadzone((3000, 0), 5));
+    assert_eq!(own_stick.dead_zones(applied.dead_zones), DeadZones { stick: 5, stick_outer: 15, trigger: 10 });
+    assert_eq!(own_stick.apply(0, [3000, 0, 0, 0, 0, 0], applied).ls, deadzone_range((3000, 0), 5, 15));
+    let own_outer = Mapping { stick_outer_deadzone: 20, ..Mapping::default() };
+    assert_eq!(own_outer.dead_zones(applied.dead_zones), DeadZones { stick: 20, stick_outer: 20, trigger: 10 });
+    assert_eq!(own_outer.apply(0, [26214, 0, 0, 0, 0, 0], applied).ls, (32767, 0));
     let own_trigger = Mapping { trigger_deadzone: 30, ..Mapping::default() };
-    assert_eq!(own_trigger.dead_zones(applied.dead_zones), DeadZones { stick: 20, trigger: 30 });
+    assert_eq!(own_trigger.dead_zones(applied.dead_zones), DeadZones { stick: 20, stick_outer: 15, trigger: 30 });
     // Settings past a mapping's range are held to it, and the defaults change nothing.
-    let wide = PadSettings::from(&crate::config::Settings { deadzone: 90, trigger_deadzone: 90, ..Default::default() });
-    assert_eq!(wide.dead_zones, DeadZones { stick: MAX_STICK_DEADZONE, trigger: MAX_TRIGGER_DEADZONE });
+    let wide = PadSettings::from(&crate::config::Settings {
+        deadzone: 90,
+        stick_outer_deadzone: 90,
+        trigger_deadzone: 90,
+        ..Default::default()
+    });
+    assert_eq!(
+        wide.dead_zones,
+        DeadZones {
+            stick: MAX_STICK_DEADZONE,
+            stick_outer: MAX_STICK_OUTER_DEADZONE,
+            trigger: MAX_TRIGGER_DEADZONE,
+        }
+    );
     assert_eq!(PadSettings::from(&crate::config::Settings::default()), PadSettings::default());
     assert_eq!(PadSettings::from(true), PadSettings { swap: true, ..PadSettings::default() });
 }

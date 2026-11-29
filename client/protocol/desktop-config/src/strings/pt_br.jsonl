@@ -2000,3 +2000,5 @@
 ["Ends stream and restarts the PC’s streaming app", "Encerra a transmissão e reinicia o aplicativo de transmissão do PC"]
 ["This ends your stream and restarts the PC’s streaming app to install version {}.", "Isso encerra sua transmissão e reinicia o aplicativo de transmissão do PC para instalar a versão {}."]
 ["Rubylight {} is available. Open the Control Center or the PC card to update.", "O Rubylight {} está disponível. Abra a Central de controle ou o cartão do PC para atualizar."]
+["Stick outer dead zone", "Zona morta externa do analógico"]
+["Reaches full stick deflection before the physical edge. Raise it if a stick falls short of full speed at the rim; it reduces room for fine outer aim, so leave it at 0 otherwise.", "Atinge a inclinação máxima do analógico antes da borda física. Aumente se um analógico não atingir velocidade máxima na borda; isso reduz a margem para mira fina na borda, então deixe em 0 caso contrário."]

@@ -2000,3 +2000,5 @@
 ["Ends stream and restarts the PC’s streaming app", "Kończy strumień i uruchamia ponownie aplikację do strumieniowania na PC"]
 ["This ends your stream and restarts the PC’s streaming app to install version {}.", "Zakończy to strumień i ponownie uruchomi aplikację do strumieniowania na PC, aby zainstalować wersję {}."]
 ["Rubylight {} is available. Open the Control Center or the PC card to update.", "Dostępna jest wersja Rubylight {}. Otwórz Centrum sterowania lub kartę PC, aby zaktualizować."]
+["Stick outer dead zone", "Zewnętrzna martwa strefa drążka"]
+["Reaches full stick deflection before the physical edge. Raise it if a stick falls short of full speed at the rim; it reduces room for fine outer aim, so leave it at 0 otherwise.", "Osiąga pełne wychylenie drążka przed fizyczną krawędzią. Zwiększ, jeśli drążek nie osiąga pełnej prędkości przy brzegu; zmniejsza to precyzję celowania przy krawędzi, więc w przeciwnym razie zostaw 0."]

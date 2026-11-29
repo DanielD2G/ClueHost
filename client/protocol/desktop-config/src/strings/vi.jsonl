@@ -2000,3 +2000,5 @@
 ["Ends stream and restarts the PC’s streaming app", "Kết thúc luồng và khởi động lại ứng dụng phát trên PC"]
 ["This ends your stream and restarts the PC’s streaming app to install version {}.", "Thao tác này sẽ kết thúc luồng và khởi động lại ứng dụng phát trên PC để cài đặt phiên bản {}."]
 ["Rubylight {} is available. Open the Control Center or the PC card to update.", "Đã có Rubylight {}. Mở Trung tâm điều khiển hoặc thẻ PC để cập nhật."]
+["Stick outer dead zone", "Vùng chết ngoài của cần"]
+["Reaches full stick deflection before the physical edge. Raise it if a stick falls short of full speed at the rim; it reduces room for fine outer aim, so leave it at 0 otherwise.", "Đạt độ nghiêng tối đa của cần trước khi chạm mép vật lý. Tăng lên nếu cần không đạt tốc độ tối đa ở mép; việc này thu hẹp khoảng ngắm tinh gần mép nên hãy để 0 nếu không cần."]

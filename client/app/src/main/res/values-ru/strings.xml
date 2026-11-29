@@ -645,4 +645,6 @@
     <string name="party_audio_owner_only_note">Только устройство, ведущее эту сессию, может менять вывод на динамики ПК.</string>
     <string name="party_audio_pc_speakers_unavailable">Не удалось вывести звук на динамики ПК во время трансляции (устройство занято или отключено). Наушники и удалённые устройства работают как обычно.</string>
     <string name="party_audio_bt_a2dp_notice">Используется встроенный микрофон, чтобы Bluetooth-наушники оставались в стереорежиме.</string>
+    <string name="title_seekbar_stick_outer_deadzone">Внешняя мёртвая зона стика</string>
+    <string name="summary_seekbar_stick_outer_deadzone">Достигает полного отклонения стика раньше физического края. Увеличьте, если стик не набирает полную скорость у края; это уменьшает запас для точного прицеливания по краям, поэтому в остальных случаях оставьте 0.</string>
 </resources>

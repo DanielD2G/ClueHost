@@ -32,7 +32,7 @@ public class ControllerEditorDefaultsTest {
     private static final String ANDROID = "http://schemas.android.com/apk/res/android";
     /** Every stored row the editor shows, with the default 6.4.4's preferences.xml gave it. */
     private static final String[][] DEFAULTS = {
-            {"seekbar_deadzone", "7"}, {"seekbar_trigger_deadzone", "2"}, {"checkbox_gamepad_motion_sensors", "true"},
+            {"seekbar_deadzone", "7"}, {"seekbar_stick_outer_deadzone", "0"}, {"seekbar_trigger_deadzone", "2"}, {"checkbox_gamepad_motion_sensors", "true"},
             {"list_rumble_feel", "standard"},
             {"checkbox_flip_face_buttons", "false"}, {"list_gamepad_quit_combo", "off"},
             {"checkbox_gamepad_motion_fallback", "false"}, {"checkbox_vibrate_fallback", "false"},
@@ -88,6 +88,7 @@ public class ControllerEditorDefaultsTest {
         PreferenceManager.setDefaultValues(app(), R.xml.preferences, true);
         PreferenceConfiguration config = PreferenceConfiguration.readPreferences(app());
         assertEquals(7, config.deadzonePercentage);
+        assertEquals(0, config.stickOuterDeadzonePercentage);
         assertEquals(2, config.triggerDeadzonePercentage);
         assertTrue(config.gamepadMotionSensors);
         assertEquals("standard", config.rumbleFeel);

@@ -283,6 +283,7 @@ public class SettingsKeysTest {
         reads.put("checkbox_multi_controller", new Read(true, false, c -> c.multiController));
         reads.put("checkbox_send_controllers", new Read(true, false, c -> c.sendControllers));
         reads.put("seekbar_deadzone", new Read(7, 12, c -> c.deadzonePercentage));
+        reads.put("seekbar_stick_outer_deadzone", new Read(0, 20, c -> c.stickOuterDeadzonePercentage));
         reads.put("seekbar_trigger_deadzone", new Read(2, 10, c -> c.triggerDeadzonePercentage));
         reads.put("checkbox_flip_face_buttons", new Read(false, true, c -> c.flipFaceButtons));
         reads.put("checkbox_mouse_emulation", new Read(true, false, c -> c.mouseEmulation));

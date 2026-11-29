@@ -184,6 +184,8 @@
     <string name="title_seekbar_deadzone">Stick dead zone</string>
     <string name="summary_seekbar_deadzone">Ignores small stick movements near the center. Raise it if a resting stick drifts; lower it so small movements register. Games can add their own dead zone on top.</string>
     <string name="suffix_seekbar_deadzone">%</string>
+    <string name="title_seekbar_stick_outer_deadzone">Stick outer dead zone</string>
+    <string name="summary_seekbar_stick_outer_deadzone">Reaches full stick deflection before the physical edge. Raise it if a stick falls short of full speed at the rim; it reduces room for fine outer aim, so leave it at 0 otherwise.</string>
     <string name="title_seekbar_trigger_deadzone">Trigger dead zone</string>
     <string name="summary_seekbar_trigger_deadzone" formatted="false">Ignores light trigger presses. Raise it if a resting trigger presses by itself; lower it so light presses register. Games can add their own dead zone on top.</string>
     <string name="title_checkbox_xb1_driver">USB controller driver</string>

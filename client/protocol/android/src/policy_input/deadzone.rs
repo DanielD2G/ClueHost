@@ -4,8 +4,9 @@ use jni::JNIEnv;
 use jni::objects::{JClass, JFloatArray, JIntArray};
 use jni::sys::{JNI_FALSE, jboolean, jbyte, jfloat, jint, jshort};
 use nightjar_policy::controller::deadzone::{
-    AxisSetOutput, apply_stick_deadzone, apply_trigger_deadzone, max_by_magnitude_i16,
-    max_by_magnitude_u8, normalize_axis_set, normalize_usb_axes,
+    AxisSetOutput, apply_stick_deadzone, apply_stick_deadzone_range, apply_trigger_deadzone,
+    max_by_magnitude_i16, max_by_magnitude_u8, normalize_axis_set_with_outer,
+    normalize_usb_axes_with_outer,
 };
 
 use super::{write_floats, write_ints};
@@ -20,6 +21,20 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarInputJni_applySti
     out: JFloatArray,
 ) {
     let (ox, oy) = apply_stick_deadzone(x, y, deadzone_radius);
+    write_floats(&mut env, &out, &[ox, oy]);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarInputJni_applyStickDeadzoneRange(
+    mut env: JNIEnv,
+    _: JClass,
+    x: jfloat,
+    y: jfloat,
+    inner_radius: jfloat,
+    outer_deadzone: jfloat,
+    out: JFloatArray,
+) {
+    let (ox, oy) = apply_stick_deadzone_range(x, y, inner_radius, outer_deadzone);
     write_floats(&mut env, &out, &[ox, oy]);
 }
 
@@ -72,6 +87,7 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarInputJni_normaliz
     has_hat: jboolean,
     left_deadzone: jfloat,
     right_deadzone: jfloat,
+    outer_deadzone: jfloat,
     trigger_deadzone: jfloat,
     triggers_idle_negative: jboolean,
     left_trigger_used: jboolean,
@@ -89,7 +105,7 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarInputJni_normaliz
         hat_y_used: hat_y_used != JNI_FALSE,
         ..Default::default()
     };
-    let res = normalize_axis_set(
+    let res = normalize_axis_set_with_outer(
         ls_x,
         ls_y,
         rs_x,
@@ -104,6 +120,7 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarInputJni_normaliz
         has_hat != JNI_FALSE,
         left_deadzone,
         right_deadzone,
+        outer_deadzone,
         trigger_deadzone,
         triggers_idle_negative != JNI_FALSE,
         initial,
@@ -141,10 +158,11 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarInputJni_normaliz
     rt: jfloat,
     left_deadzone: jfloat,
     right_deadzone: jfloat,
+    outer_deadzone: jfloat,
     trigger_deadzone: jfloat,
     out: JIntArray,
 ) {
-    let ([lx, ly, rx, ry], [lt_u8, rt_u8]) = normalize_usb_axes(
+    let ([lx, ly, rx, ry], [lt_u8, rt_u8]) = normalize_usb_axes_with_outer(
         ls_x,
         ls_y,
         rs_x,
@@ -153,6 +171,7 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarInputJni_normaliz
         rt,
         left_deadzone,
         right_deadzone,
+        outer_deadzone,
         trigger_deadzone,
     );
     write_ints(

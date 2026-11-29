@@ -645,4 +645,6 @@
     <string name="party_audio_owner_only_note">只有发起此会话的设备才能更改 PC 扬声器输出。</string>
     <string name="party_audio_pc_speakers_unavailable">串流时无法在 PC 扬声器上播放（设备正忙或已断开）。耳机和远程设备仍可正常使用。</string>
     <string name="party_audio_bt_a2dp_notice">正在使用设备内置麦克风，以保持蓝牙耳机的立体声音质。</string>
+    <string name="title_seekbar_stick_outer_deadzone">摇杆外圈死区</string>
+    <string name="summary_seekbar_stick_outer_deadzone">在摇杆推到物理边缘前即达到满量程输出。若摇杆推到底仍无法达到全速可调高此项；这会缩小外圈微调瞄准的空间，无此问题请保持为 0。</string>
 </resources>

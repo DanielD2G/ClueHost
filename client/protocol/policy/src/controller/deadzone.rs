@@ -7,6 +7,9 @@ use crate::gamepad_constants::button;
 /// neutral and packet batching keeps working.
 pub const MIN_STICK_DEADZONE: f64 = 0.01;
 
+/// Maximum supported stick outer deadzone fraction (50%), saturating deflections at or beyond 50%.
+pub const MAX_STICK_OUTER_DEADZONE: f64 = 0.5;
+
 /// Minimum trigger deadzone applied to pads whose triggers false-press at rest (ADT-1, ASUS Gamepad).
 pub const QUIRK_TRIGGER_DEADZONE: f32 = 0.30;
 
@@ -39,6 +42,109 @@ pub fn apply_stick_deadzone(x: f32, y: f32, radius: f32) -> (f32, f32) {
     if remapped >= 1.0 || magnitude >= 1.0 {
         return (x, y);
     }
+    let factor = remapped / magnitude;
+    (
+        (f64::from(x) * factor) as f32,
+        (f64::from(y) * factor) as f32,
+    )
+}
+
+/// Applies a circular outer deadzone (saturation threshold) to `(x, y)`.
+///
+/// `outer_deadzone` is clamped to `0.0..=0.5`. At `0.0`, `(x, y)` is returned unchanged;
+/// for positive values, magnitudes in `[0.0, 1.0 - outer_deadzone]` scale linearly to `[0.0, 1.0]`
+/// and any deflection at or beyond `1.0 - outer_deadzone` saturates to unit magnitude while
+/// preserving direction.
+pub fn apply_stick_outer_deadzone(x: f32, y: f32, outer_deadzone: f32) -> (f32, f32) {
+    let outer = f64::from(outer_deadzone).clamp(0.0, MAX_STICK_OUTER_DEADZONE);
+    if outer <= 0.0 {
+        return (x, y);
+    }
+    let magnitude = (f64::from(x).powi(2) + f64::from(y).powi(2)).sqrt();
+    if magnitude == 0.0 {
+        return (0.0, 0.0);
+    }
+    let outer_limit = 1.0 - outer;
+    let remapped = (magnitude / outer_limit).min(1.0);
+    let factor = remapped / magnitude;
+    (
+        (f64::from(x) * factor) as f32,
+        (f64::from(y) * factor) as f32,
+    )
+}
+
+/// Applies Android's stick inner deadzone/anti-deadzone together with an outer deadzone
+/// (`outer_deadzone` in `0.0..=0.5`).
+///
+/// When `outer_deadzone <= 0.0`, this matches [`apply_stick_deadzone`] exactly.
+/// When `outer_deadzone > 0.0`, positive `inner_radius` rescales `[inner_radius, 1.0 - outer]`
+/// smoothly to `[0.0, 1.0]`, and zero/negative anti-deadzone preserves the inner anti-deadzone
+/// floor while saturating smoothly to `1.0` at `1.0 - outer`. Overlapping ranges
+/// (`inner_radius + outer >= 1.0`) step cleanly to unit magnitude outside `inner_radius`.
+pub fn apply_stick_deadzone_range(
+    x: f32,
+    y: f32,
+    inner_radius: f32,
+    outer_deadzone: f32,
+) -> (f32, f32) {
+    let outer = f64::from(outer_deadzone).clamp(0.0, MAX_STICK_OUTER_DEADZONE);
+    if outer <= 0.0 {
+        return apply_stick_deadzone(x, y, inner_radius);
+    }
+    let magnitude = (f64::from(x).powi(2) + f64::from(y).powi(2)).sqrt();
+    let outer_limit = 1.0 - outer;
+    if inner_radius > 0.0 {
+        let inner = f64::from(inner_radius);
+        if magnitude <= inner || magnitude == 0.0 {
+            return (0.0, 0.0);
+        }
+        let remapped = if outer_limit <= inner {
+            1.0
+        } else {
+            ((magnitude - inner) / (outer_limit - inner)).clamp(0.0, 1.0)
+        };
+        let factor = remapped / magnitude;
+        return (
+            (f64::from(x) * factor) as f32,
+            (f64::from(y) * factor) as f32,
+        );
+    }
+    if magnitude <= MIN_STICK_DEADZONE {
+        return (0.0, 0.0);
+    }
+    let anti = (-f64::from(inner_radius)).clamp(0.0, 1.0);
+    let norm = (magnitude / outer_limit).clamp(0.0, 1.0);
+    let remapped = (anti + norm * (1.0 - anti)).clamp(0.0, 1.0);
+    let factor = remapped / magnitude;
+    (
+        (f64::from(x) * factor) as f32,
+        (f64::from(y) * factor) as f32,
+    )
+}
+
+/// Rescales circular stick travel from `[inner_deadzone, 1.0 - outer_deadzone]` to `[0.0, 1.0]`,
+/// used by Desktop gamepad normalization. When both are `<= 0.0`, `(x, y)` is returned unchanged.
+pub fn rescale_stick_deadzone(
+    x: f32,
+    y: f32,
+    inner_deadzone: f32,
+    outer_deadzone: f32,
+) -> (f32, f32) {
+    let inner = f64::from(inner_deadzone).clamp(0.0, 1.0);
+    let outer = f64::from(outer_deadzone).clamp(0.0, MAX_STICK_OUTER_DEADZONE);
+    if inner <= 0.0 && outer <= 0.0 {
+        return (x, y);
+    }
+    let magnitude = (f64::from(x).powi(2) + f64::from(y).powi(2)).sqrt();
+    if magnitude <= inner || magnitude == 0.0 {
+        return (0.0, 0.0);
+    }
+    let outer_limit = 1.0 - outer;
+    let remapped = if outer_limit <= inner {
+        1.0
+    } else {
+        ((magnitude - inner) / (outer_limit - inner)).clamp(0.0, 1.0)
+    };
     let factor = remapped / magnitude;
     (
         (f64::from(x) * factor) as f32,
@@ -106,9 +212,37 @@ pub fn normalize_usb_axes(
     right_deadzone: f32,
     trigger_deadzone: f32,
 ) -> ([i16; 4], [u8; 2]) {
-    let (dlx, dly) = apply_stick_deadzone(ls_x, ls_y, left_deadzone);
+    normalize_usb_axes_with_outer(
+        ls_x,
+        ls_y,
+        rs_x,
+        rs_y,
+        lt,
+        rt,
+        left_deadzone,
+        right_deadzone,
+        0.0,
+        trigger_deadzone,
+    )
+}
+
+/// Normalizes USB controller stick and trigger axes with an outer stick deadzone fraction.
+#[allow(clippy::too_many_arguments)]
+pub fn normalize_usb_axes_with_outer(
+    ls_x: f32,
+    ls_y: f32,
+    rs_x: f32,
+    rs_y: f32,
+    lt: f32,
+    rt: f32,
+    left_deadzone: f32,
+    right_deadzone: f32,
+    outer_deadzone: f32,
+    trigger_deadzone: f32,
+) -> ([i16; 4], [u8; 2]) {
+    let (dlx, dly) = apply_stick_deadzone_range(ls_x, ls_y, left_deadzone, outer_deadzone);
     let (lx, ly) = scale_stick(dlx, dly);
-    let (drx, dry) = apply_stick_deadzone(rs_x, rs_y, right_deadzone);
+    let (drx, dry) = apply_stick_deadzone_range(rs_x, rs_y, right_deadzone, outer_deadzone);
     let (rx, ry) = scale_stick(drx, dry);
     let quantize = |v: f32| ((v.clamp(0.0, 1.0) * 255.0) as i32).clamp(0, 255) as u8;
     let lt = quantize(apply_trigger_deadzone(lt, trigger_deadzone));
@@ -178,16 +312,60 @@ pub fn normalize_axis_set(
     right_deadzone: f32,
     trigger_deadzone: f32,
     triggers_idle_negative: bool,
+    state: AxisSetOutput,
+) -> AxisSetOutput {
+    normalize_axis_set_with_outer(
+        ls_x,
+        ls_y,
+        rs_x,
+        rs_y,
+        lt,
+        rt,
+        hat_x,
+        hat_y,
+        has_left_stick,
+        has_right_stick,
+        has_triggers,
+        has_hat,
+        left_deadzone,
+        right_deadzone,
+        0.0,
+        trigger_deadzone,
+        triggers_idle_negative,
+        state,
+    )
+}
+
+/// Normalizes one Android `MotionEvent` axis set with an outer stick deadzone fraction.
+#[allow(clippy::too_many_arguments)]
+pub fn normalize_axis_set_with_outer(
+    ls_x: f32,
+    ls_y: f32,
+    rs_x: f32,
+    rs_y: f32,
+    lt: f32,
+    rt: f32,
+    hat_x: f32,
+    hat_y: f32,
+    has_left_stick: bool,
+    has_right_stick: bool,
+    has_triggers: bool,
+    has_hat: bool,
+    left_deadzone: f32,
+    right_deadzone: f32,
+    outer_deadzone: f32,
+    trigger_deadzone: f32,
+    triggers_idle_negative: bool,
     mut state: AxisSetOutput,
 ) -> AxisSetOutput {
     if has_left_stick {
-        let (x, y) = apply_stick_deadzone(ls_x, ls_y, left_deadzone);
+        let (x, y) = apply_stick_deadzone_range(ls_x, ls_y, left_deadzone, outer_deadzone);
         let (sx, sy) = scale_stick(x, y);
         state.left_stick_x = sx;
         state.left_stick_y = sy;
     }
     if has_right_stick {
-        let (x, y) = apply_stick_deadzone(rs_x, rs_y, right_deadzone);
+        let (x, y) = apply_stick_deadzone_range(rs_x, rs_y, right_deadzone, outer_deadzone);
         let (sx, sy) = scale_stick(x, y);
         state.right_stick_x = sx;
         state.right_stick_y = sy;
@@ -377,5 +555,131 @@ mod tests {
             normalize_usb_axes(1.05, -1.05, -2.0, 2.0, 1.05, -0.5, 0.0, 0.0, 0.0);
         assert_eq!(sticks, [32766, 32766, -32766, -32766]);
         assert_eq!(triggers, [255, 0]);
+    }
+
+    #[test]
+    fn outer_deadzone_zero_is_identity() {
+        assert_eq!(apply_stick_outer_deadzone(0.0, 0.0, 0.0), (0.0, 0.0));
+        assert_eq!(
+            apply_stick_outer_deadzone(0.005, -0.005, 0.0),
+            (0.005, -0.005)
+        );
+        assert_eq!(apply_stick_outer_deadzone(0.3, -0.7, 0.0), (0.3, -0.7));
+        assert_eq!(apply_stick_outer_deadzone(0.3, -0.7, -0.1), (0.3, -0.7));
+        assert_eq!(
+            apply_stick_deadzone_range(0.3, 0.4, 0.1, 0.0),
+            apply_stick_deadzone(0.3, 0.4, 0.1)
+        );
+        assert_eq!(
+            apply_stick_deadzone_range(0.1, 0.0, -0.2, 0.0),
+            apply_stick_deadzone(0.1, 0.0, -0.2)
+        );
+        assert_eq!(rescale_stick_deadzone(0.25, -0.5, 0.0, 0.0), (0.25, -0.5));
+    }
+
+    #[test]
+    fn outer_deadzone_saturates_at_threshold_and_preserves_diagonals() {
+        // 20% outer deadzone: 0.80 physical reaches 1.00 output, 0.40 reaches 0.50.
+        let full = apply_stick_outer_deadzone(0.8, 0.0, 0.2);
+        assert!((full.0 - 1.0).abs() < 1e-6);
+        assert_eq!(full.1, 0.0);
+
+        let half = apply_stick_outer_deadzone(0.4, 0.0, 0.2);
+        assert!((half.0 - 0.5).abs() < 1e-6);
+        assert_eq!(half.1, 0.0);
+
+        // Beyond 0.80 clamps smoothly to unit magnitude without exceeding 1.0.
+        let over = apply_stick_outer_deadzone(0.95, 0.0, 0.2);
+        assert!((over.0 - 1.0).abs() < 1e-6);
+        assert_eq!(over.1, 0.0);
+
+        // Diagonal (0.48, -0.64) has magnitude 0.80 and 3:-4 ratio; saturates to (0.6, -0.8).
+        let diag = apply_stick_outer_deadzone(0.48, -0.64, 0.2);
+        assert!((diag.0 - 0.6).abs() < 1e-6);
+        assert!((diag.1 + 0.8).abs() < 1e-6);
+        assert!((mag(diag) - 1.0).abs() < 1e-6);
+
+        // Outer deadzone clamps to MAX_STICK_OUTER_DEADZONE (0.50).
+        let clamped_outer = apply_stick_outer_deadzone(0.5, 0.0, 0.9);
+        assert!((clamped_outer.0 - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn combined_inner_and_outer_deadzone_rescales_smoothly_and_guards_overlap() {
+        // Inner 10%, outer 20%: active range [0.10, 0.80] -> [0.0, 1.0].
+        assert_eq!(apply_stick_deadzone_range(0.05, 0.05, 0.1, 0.2), (0.0, 0.0));
+        assert_eq!(apply_stick_deadzone_range(0.1, 0.0, 0.1, 0.2), (0.0, 0.0));
+
+        let mid = apply_stick_deadzone_range(0.45, 0.0, 0.1, 0.2);
+        assert!((mid.0 - 0.5).abs() < 1e-6);
+        assert_eq!(mid.1, 0.0);
+
+        let sat = apply_stick_deadzone_range(0.48, 0.64, 0.1, 0.2);
+        assert!((sat.0 - 0.6).abs() < 1e-6);
+        assert!((sat.1 - 0.8).abs() < 1e-6);
+
+        // Overlapping inner + outer >= 1.0 (0.60 + 0.50 = 1.10): no NaN/Inf, clean step to unit.
+        assert_eq!(apply_stick_deadzone_range(0.6, 0.0, 0.6, 0.5), (0.0, 0.0));
+        let step = apply_stick_deadzone_range(0.42, 0.56, 0.6, 0.5); // mag = 0.70 > 0.60
+        assert!(step.0.is_finite() && step.1.is_finite());
+        assert!((step.0 - 0.6).abs() < 1e-6);
+        assert!((step.1 - 0.8).abs() < 1e-6);
+
+        // Desktop rescale matches combined inner + outer too.
+        assert_eq!(rescale_stick_deadzone(0.1, 0.0, 0.1, 0.2), (0.0, 0.0));
+        assert!((rescale_stick_deadzone(0.45, 0.0, 0.1, 0.2).0 - 0.5).abs() < 1e-6);
+        assert!((rescale_stick_deadzone(0.8, 0.0, 0.1, 0.2).0 - 1.0).abs() < 1e-6);
+        assert!((rescale_stick_deadzone(0.51, 0.0, 0.5, 0.5).0 - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn combined_anti_deadzone_and_outer_deadzone_preserves_both_ends() {
+        // Anti-deadzone -20% + outer 20% (outer_limit = 0.80):
+        // <= 0.01 stays 0; 0.08 (10% of 0.80) -> 0.20 + 0.10 * 0.80 = 0.28; 0.80 -> 1.00.
+        assert_eq!(apply_stick_deadzone_range(0.01, 0.0, -0.2, 0.2), (0.0, 0.0));
+
+        let low = apply_stick_deadzone_range(0.08, 0.0, -0.2, 0.2);
+        assert!((low.0 - 0.28).abs() < 1e-6);
+        assert_eq!(low.1, 0.0);
+
+        let mid = apply_stick_deadzone_range(0.4, 0.0, -0.2, 0.2);
+        assert!((mid.0 - 0.6).abs() < 1e-6);
+
+        let sat = apply_stick_deadzone_range(0.48, -0.64, -0.2, 0.2);
+        assert!((sat.0 - 0.6).abs() < 1e-6);
+        assert!((sat.1 + 0.8).abs() < 1e-6);
+
+        let past = apply_stick_deadzone_range(0.99, 0.0, -0.2, 0.2);
+        assert!((past.0 - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn normalize_axis_set_and_usb_axes_apply_outer_deadzone() {
+        let state = normalize_axis_set_with_outer(
+            0.8,
+            0.0,
+            0.0,
+            -0.8,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            true,
+            true,
+            false,
+            false,
+            0.0,
+            0.0,
+            0.2,
+            0.0,
+            false,
+            AxisSetOutput::default(),
+        );
+        assert_eq!((state.left_stick_x, state.left_stick_y), (32766, 0));
+        assert_eq!((state.right_stick_x, state.right_stick_y), (0, 32766));
+
+        let (sticks, _) =
+            normalize_usb_axes_with_outer(0.8, 0.0, -0.8, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.0);
+        assert_eq!(sticks, [32766, 0, -32766, 0]);
     }
 }

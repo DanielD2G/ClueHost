@@ -2000,3 +2000,5 @@
 ["Ends stream and restarts the PC’s streaming app", "將結束串流並重新啟動電腦上的串流應用程式"]
 ["This ends your stream and restarts the PC’s streaming app to install version {}.", "這將結束目前串流並重新啟動電腦上的串流應用程式以安裝版本 {}。"]
 ["Rubylight {} is available. Open the Control Center or the PC card to update.", "Rubylight {} 已推出。請開啟控制中心或 PC 卡片進行更新。"]
+["Stick outer dead zone", "搖桿外圈死區"]
+["Reaches full stick deflection before the physical edge. Raise it if a stick falls short of full speed at the rim; it reduces room for fine outer aim, so leave it at 0 otherwise.", "在搖桿推到物理邊緣前即達到滿量程輸出。若搖桿推到底仍無法達到全速可調高此項；這會縮小外圈微調瞄準的空間，無此問題請保持為 0。"]

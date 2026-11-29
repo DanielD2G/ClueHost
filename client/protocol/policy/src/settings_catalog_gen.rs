@@ -4,9 +4,9 @@
 use std::ops::RangeInclusive;
 
 /// Total Android settings rows documented in `settings.toml`.
-pub const ANDROID_SETTING_COUNT: usize = 196;
+pub const ANDROID_SETTING_COUNT: usize = 197;
 /// Total Desktop `Settings` fields declared in `settings.toml`.
-pub const DESKTOP_SETTING_COUNT: usize = 149;
+pub const DESKTOP_SETTING_COUNT: usize = 150;
 
 /// Default Hold Guide to open the Control Center duration in milliseconds.
 pub const DEFAULT_GUIDE_MENU_HOLD_MS: u32 = 1000;
@@ -303,6 +303,12 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
         android_key: "seekbar_deadzone",
         desktop_key: "deadzone",
         tier: "main",
+        scope: "global",
+    },
+    SharedSetting {
+        android_key: "seekbar_stick_outer_deadzone",
+        desktop_key: "stick_outer_deadzone",
+        tier: "more",
         scope: "global",
     },
     SharedSetting {

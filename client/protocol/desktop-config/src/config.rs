@@ -177,6 +177,9 @@ pub struct Settings {
     /// "Stick dead zone" in percent of the stick's travel, for every controller whose buttons
     /// page sets none of its own (`gamepad::Mapping::deadzone` 0). 0 by default, as before.
     pub deadzone: u32,
+    /// "Stick outer dead zone" in percent of outer stick travel saturated to full deflection,
+    /// likewise for `gamepad::Mapping::stick_outer_deadzone`. 0 by default.
+    pub stick_outer_deadzone: u32,
     /// "Trigger dead zone" in percent, likewise for `gamepad::Mapping::trigger_deadzone`.
     pub trigger_deadzone: u32,
     pub disable_rumble: bool,

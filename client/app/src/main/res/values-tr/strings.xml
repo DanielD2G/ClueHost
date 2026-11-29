@@ -645,4 +645,6 @@
     <string name="party_audio_owner_only_note">PC hoparlör çıkışını yalnızca bu oturumu başlatan cihaz değiştirebilir.</string>
     <string name="party_audio_pc_speakers_unavailable">Akış sırasında PC hoparlörlerinde çalınamadı (aygıt meşgul veya bağlantısı kesildi). Kulaklıklar ve bağlı cihazlar normal devam eder.</string>
     <string name="party_audio_bt_a2dp_notice">Bluetooth kulaklıkların stereo kalması için cihazın dahili mikrofonu kullanılıyor.</string>
+    <string name="title_seekbar_stick_outer_deadzone">Çubuk dış ölü bölgesi</string>
+    <string name="summary_seekbar_stick_outer_deadzone">Fiziksel kenara ulaşmadan tam çubuk hareketine erişir. Çubuk kenarda tam hıza ulaşamıyorsa artırın; dış kısımda hassas nişan alma aralığını daralttığı için gerekmiyorsa 0 olarak bırakın.</string>
 </resources>

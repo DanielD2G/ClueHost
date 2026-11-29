@@ -92,11 +92,19 @@ impl StudioLayout {
     }
 }
 
-/// Normalized stick response `(0.0..=1.0)` for input deflection `x` (`0.0..=1.0`) and `deadzone_pct`.
-pub(in crate::ui) fn stick_response(x: f32, deadzone_pct: u32) -> f32 {
+/// Normalized stick response `(0.0..=1.0)` for input deflection `x` (`0.0..=1.0`),
+/// inner `deadzone_pct`, and outer saturation `outer_deadzone_pct`.
+pub(in crate::ui) fn stick_response(x: f32, deadzone_pct: u32, outer_deadzone_pct: u32) -> f32 {
     let dz = (deadzone_pct as f32 / 100.0).clamp(0.0, 0.95);
+    let outer_limit = (1.0 - (outer_deadzone_pct as f32 / 100.0).clamp(0.0, 0.5)).clamp(0.5, 1.0);
     let x = x.clamp(0.0, 1.0);
-    if x <= dz { 0.0 } else { ((x - dz) / (1.0 - dz)).clamp(0.0, 1.0) }
+    if x <= dz {
+        0.0
+    } else if outer_limit <= dz {
+        1.0
+    } else {
+        ((x - dz) / (outer_limit - dz)).clamp(0.0, 1.0)
+    }
 }
 
 /// Renders the Visual Controller Studio card at the top of `Controls` / `Controller`.
@@ -343,10 +351,14 @@ fn paint_controller_panel(ui: &mut Ui, rect: Rect, s: &Settings, layout: StudioL
 
     let stick_r = 12.5 * u;
     let dz_frac = (s.deadzone as f32 / 50.0).clamp(0.14, 0.85);
+    let outer_frac = (1.0 - s.stick_outer_deadzone as f32 / 100.0).clamp(0.5, 1.0);
     for center in [l_stick, r_stick] {
         painter.circle(center, stick_r, *SURFACE, quiet_rim);
         if !high_contrast() {
             painter.circle_filled(center, stick_r * dz_frac, MOON.gamma_multiply(0.22));
+        }
+        if s.stick_outer_deadzone > 0 {
+            painter.circle_stroke(center, stick_r * outer_frac, Stroke::new(1.1, *ACCENT_TEXT));
         }
         painter.circle_stroke(center, stick_r * dz_frac, Stroke::new(1.5, *ACCENT_TEXT));
     }
@@ -421,8 +433,22 @@ fn paint_curve_panel(ui: &mut Ui, rect: Rect, s: &Settings, labels: &Labels<'_>)
         spring::FOCUS,
     )
     .clamp(0.0, 0.95);
+    let outer_anim = spring::animate(
+        ui.ctx(),
+        Id::unique("studio-outer-dz"),
+        (s.stick_outer_deadzone as f32 / 100.0).clamp(0.0, 0.5),
+        spring::FOCUS,
+    )
+    .clamp(0.0, 0.5);
 
-    let foot_str = format!("{}: {}%  ·  {}: {}%", labels.stick_deadzone, s.deadzone, labels.trigger_deadzone, s.trigger_deadzone);
+    let foot_str = if s.stick_outer_deadzone > 0 {
+        format!(
+            "{}: {}% / {}%  ·  {}: {}%",
+            labels.stick_deadzone, s.deadzone, s.stick_outer_deadzone, labels.trigger_deadzone, s.trigger_deadzone
+        )
+    } else {
+        format!("{}: {}%  ·  {}: {}%", labels.stick_deadzone, s.deadzone, labels.trigger_deadzone, s.trigger_deadzone)
+    };
     let mut foot_job = egui::text::LayoutJob::simple_singleline(foot_str, regular(text::CAPTION), *ON_SURFACE_VARIANT);
     foot_job.wrap = egui::text::TextWrapping::truncate_at_width(inner.width().max(40.0));
     let foot = painter.layout_job(foot_job);
@@ -446,22 +472,39 @@ fn paint_curve_panel(ui: &mut Ui, rect: Rect, s: &Settings, labels: &Labels<'_>)
     painter.extend(Shape::dashed_line(&[plot.left_bottom(), plot.right_top()], Stroke::new(1.1, ink.reference.gamma_multiply(0.55)), 4.0, 3.0));
 
     let knee_x = egui::lerp(plot.left()..=plot.right(), dz_anim);
+    let outer_limit = (1.0 - outer_anim).max(dz_anim);
+    let outer_x = egui::lerp(plot.left()..=plot.right(), outer_limit);
     if dz_anim > 0.005 && !ink.high {
         painter.rect_filled(Rect::from_min_max(pos2(plot.left(), plot.top()), pos2(knee_x, plot.bottom())), CornerRadius::ZERO, MOON.gamma_multiply(0.10));
+    }
+    if outer_anim > 0.005 && !ink.high {
+        painter.rect_filled(Rect::from_min_max(pos2(outer_x, plot.top()), pos2(plot.right(), plot.bottom())), CornerRadius::ZERO, MOON.gamma_multiply(0.10));
     }
     if dz_anim > 0.005 {
         painter.extend(Shape::dashed_line(&[pos2(knee_x, plot.top()), pos2(knee_x, plot.bottom())], Stroke::new(1.1, *ACCENT_TEXT), 3.0, 3.0));
     }
+    if outer_anim > 0.005 {
+        painter.extend(Shape::dashed_line(&[pos2(outer_x, plot.top()), pos2(outer_x, plot.bottom())], Stroke::new(1.1, *ACCENT_TEXT), 3.0, 3.0));
+    }
     if !ink.high {
-        painter.add(Shape::convex_polygon(vec![pos2(knee_x, plot.bottom()), plot.right_top(), plot.right_bottom()], ink.wash, Stroke::NONE));
+        painter.add(Shape::convex_polygon(
+            vec![pos2(knee_x, plot.bottom()), pos2(outer_x, plot.top()), plot.right_top(), plot.right_bottom()],
+            ink.wash,
+            Stroke::NONE,
+        ));
     }
     let dz_pct = (dz_anim * 100.0).round() as u32;
-    let pts: Vec<_> = [0.0_f32, dz_anim, 0.5_f32.max(dz_anim), 1.0]
+    let outer_pct = (outer_anim * 100.0).round() as u32;
+    let mid_x = (dz_anim + outer_limit) * 0.5;
+    let pts: Vec<_> = [0.0_f32, dz_anim, mid_x, outer_limit, 1.0]
         .into_iter()
-        .map(|x| pos2(egui::lerp(plot.left()..=plot.right(), x), egui::lerp(plot.bottom()..=plot.top(), stick_response(x, dz_pct))))
+        .map(|x| pos2(egui::lerp(plot.left()..=plot.right(), x), egui::lerp(plot.bottom()..=plot.top(), stick_response(x, dz_pct, outer_pct))))
         .collect();
     painter.add(Shape::line(pts, Stroke::new(2.4, ink.get)));
     painter.circle_filled(pos2(knee_x, plot.bottom()), 3.2, ink.get);
+    if outer_anim > 0.005 {
+        painter.circle_filled(pos2(outer_x, plot.top()), 3.2, ink.get);
+    }
 }
 
 #[cfg(test)]
@@ -479,10 +522,15 @@ mod tests {
 
     #[test]
     fn stick_response_holds_zero_in_deadzone_and_ramps_to_one() {
-        assert_eq!(stick_response(0.0, 15), 0.0);
-        assert_eq!(stick_response(0.15, 15), 0.0);
-        assert!((stick_response(0.575, 15) - 0.5).abs() < 1e-4);
-        assert!((stick_response(1.0, 15) - 1.0).abs() < 1e-4);
+        assert_eq!(stick_response(0.0, 15, 0), 0.0);
+        assert_eq!(stick_response(0.15, 15, 0), 0.0);
+        assert!((stick_response(0.575, 15, 0) - 0.5).abs() < 1e-4);
+        assert!((stick_response(1.0, 15, 0) - 1.0).abs() < 1e-4);
+        // Inner 10% + outer 20%: [0.10, 0.80] -> [0.0, 1.0], saturating at 0.80.
+        assert_eq!(stick_response(0.10, 10, 20), 0.0);
+        assert!((stick_response(0.45, 10, 20) - 0.5).abs() < 1e-4);
+        assert!((stick_response(0.80, 10, 20) - 1.0).abs() < 1e-4);
+        assert!((stick_response(1.0, 10, 20) - 1.0).abs() < 1e-4);
     }
 
     #[test]

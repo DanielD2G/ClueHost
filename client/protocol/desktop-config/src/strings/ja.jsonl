@@ -2000,3 +2000,5 @@
 ["Ends stream and restarts the PC’s streaming app", "ストリームを終了してPCのストリーミングアプリを再起動します"]
 ["This ends your stream and restarts the PC’s streaming app to install version {}.", "ストリームを終了し、PCのストリーミングアプリを再起動してバージョン {} をインストールします。"]
 ["Rubylight {} is available. Open the Control Center or the PC card to update.", "Rubylight {} が利用可能です。コントロールセンターまたはPCカードから更新できます。"]
+["Stick outer dead zone", "スティックの外側デッドゾーン"]
+["Reaches full stick deflection before the physical edge. Raise it if a stick falls short of full speed at the rim; it reduces room for fine outer aim, so leave it at 0 otherwise.", "物理的な端に達する前にスティックの最大入力へ到達します。端まで倒しても最大速度に届かない場合は上げてください。外周での繊細なエイム幅が狭まるため、不要なら 0 のままにします。"]

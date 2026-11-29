@@ -313,6 +313,7 @@ final class ControllerGamepadRouter {
                 context.hatXAxis != -1 && context.hatYAxis != -1,
                 context.leftStickDeadzoneRadius,
                 context.rightStickDeadzoneRadius,
+                context.stickOuterDeadzone,
                 context.triggerDeadzone,
                 context.triggersIdleNegative,
                 context.leftTriggerAxisUsed,

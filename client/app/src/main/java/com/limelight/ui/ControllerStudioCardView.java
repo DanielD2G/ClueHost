@@ -26,6 +26,7 @@ import com.limelight.R;
  */
 public final class ControllerStudioCardView extends View {
     static final String PREF_STICK_DZ = "seekbar_deadzone";
+    static final String PREF_STICK_OUTER_DZ = "seekbar_stick_outer_deadzone";
     static final String PREF_TRIGGER_DZ = "seekbar_trigger_deadzone";
     static final String PREF_SWAP_FACE = "checkbox_flip_face_buttons";
     static final String PREF_MOTION = "checkbox_gamepad_motion_sensors";
@@ -47,6 +48,7 @@ public final class ControllerStudioCardView extends View {
     private final RectF pillRect = new RectF();
 
     private int stickDeadzonePercent = 7;
+    private int stickOuterDeadzonePercent = 0;
     private int triggerDeadzonePercent = 2;
     private boolean swapFaceButtons;
     private boolean motionEnabled;
@@ -76,6 +78,7 @@ public final class ControllerStudioCardView extends View {
     public void syncFromPreferences(SharedPreferences prefs) {
         if (prefs == null) return;
         stickDeadzonePercent = clamp(prefs.getInt(PREF_STICK_DZ, 7), -20, 20);
+        stickOuterDeadzonePercent = clamp(prefs.getInt(PREF_STICK_OUTER_DZ, 0), 0, 50);
         triggerDeadzonePercent = clamp(prefs.getInt(PREF_TRIGGER_DZ, 2), 0, 30);
         swapFaceButtons = prefs.getBoolean(PREF_SWAP_FACE, false);
         motionEnabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
@@ -88,6 +91,10 @@ public final class ControllerStudioCardView extends View {
 
     public int stickDeadzonePercent() {
         return stickDeadzonePercent;
+    }
+
+    public int stickOuterDeadzonePercent() {
+        return stickOuterDeadzonePercent;
     }
 
     public int triggerDeadzonePercent() {
@@ -108,16 +115,43 @@ public final class ControllerStudioCardView extends View {
      * zero or negative anti-deadzone drops {@code <= 0.01} to 0 and remaps {@code [0.01, 1]} to {@code [|r|, 1]}.
      */
     static float stickOutput(float input, int deadzonePercent) {
+        return stickOutput(input, deadzonePercent, 0);
+    }
+
+    /**
+     * Piecewise stick magnitude response matching {@code nightjar_policy::controller::deadzone::apply_stick_deadzone_range},
+     * including optional outer deadzone saturation ({@code outerDeadzonePercent} in {@code 0..=50}).
+     */
+    static float stickOutput(float input, int deadzonePercent, int outerDeadzonePercent) {
         float x = Math.max(0f, Math.min(1f, input));
         float r = deadzonePercent / 100f;
+        float outer = Math.max(0f, Math.min(0.5f, outerDeadzonePercent / 100f));
+        if (outer <= 0f) {
+            if (r > 0f) {
+                return x <= r ? 0f : x;
+            }
+            if (x <= 0.01f) {
+                return 0f;
+            }
+            float anti = -r;
+            return Math.min(1f, anti + x * (1f - anti));
+        }
+        float outerLimit = 1f - outer;
         if (r > 0f) {
-            return x <= r ? 0f : x;
+            if (x <= r) {
+                return 0f;
+            }
+            if (outerLimit <= r) {
+                return 1f;
+            }
+            return Math.max(0f, Math.min(1f, (x - r) / (outerLimit - r)));
         }
         if (x <= 0.01f) {
             return 0f;
         }
-        float anti = -r;
-        return Math.min(1f, anti + x * (1f - anti));
+        float anti = Math.max(0f, Math.min(1f, -r));
+        float norm = Math.max(0f, Math.min(1f, x / outerLimit));
+        return Math.max(0f, Math.min(1f, anti + norm * (1f - anti)));
     }
 
     static int resolvePrimaryButtonInk(int candidateOnPrimary, int moonFill) {
@@ -392,6 +426,12 @@ public final class ControllerStudioCardView extends View {
             fillPaint.setColor(ColorUtils.setAlphaComponent(moon, 0x28));
             canvas.drawCircle(cx, cy, dzR, fillPaint);
         }
+        if (stickOuterDeadzonePercent > 0) {
+            float outerR = r * Math.max(0.5f, 1f - stickOuterDeadzonePercent / 100f);
+            dashedPaint.setStrokeWidth((highContrast ? 1.5f : 1.1f) * dp);
+            dashedPaint.setColor(accentInk);
+            canvas.drawCircle(cx, cy, outerR, dashedPaint);
+        }
         strokePaint.setStrokeWidth((highContrast ? 1.75f : 1.25f) * dp);
         strokePaint.setColor(accentInk);
         canvas.drawCircle(cx, cy, dzR, strokePaint);
@@ -491,24 +531,37 @@ public final class ControllerStudioCardView extends View {
         canvas.drawLine(plotLeft, plotBottom, plotRight, plotTop, dashedPaint);
 
         float threshold = stickDeadzonePercent > 0 ? stickDeadzonePercent / 100f : 0.01f;
+        float outerLimit = 1f - Math.max(0f, Math.min(0.5f, stickOuterDeadzonePercent / 100f));
         float kneeX = plotLeft + plotW * threshold;
-        float kneeY = plotBottom - plotH * stickOutput(Math.min(1f, threshold + 0.001f), stickDeadzonePercent);
+        float kneeY = plotBottom - plotH * stickOutput(Math.min(1f, threshold + 0.001f), stickDeadzonePercent, stickOuterDeadzonePercent);
+        float outerX = plotLeft + plotW * Math.max(threshold, outerLimit);
 
         if (!highContrast) {
             pillRect.set(plotLeft, plotTop, kneeX, plotBottom);
             fillPaint.setColor(ColorUtils.setAlphaComponent(muted, 0x18));
             canvas.drawRect(pillRect, fillPaint);
+            if (stickOuterDeadzonePercent > 0) {
+                pillRect.set(outerX, plotTop, plotRight, plotBottom);
+                fillPaint.setColor(ColorUtils.setAlphaComponent(muted, 0x18));
+                canvas.drawRect(pillRect, fillPaint);
+            }
         }
         if (stickDeadzonePercent > 0) {
             dashedPaint.setStrokeWidth(1.1f * dp);
             dashedPaint.setColor(accentInk);
             canvas.drawLine(kneeX, plotTop, kneeX, plotBottom, dashedPaint);
         }
+        if (stickOuterDeadzonePercent > 0) {
+            dashedPaint.setStrokeWidth(1.1f * dp);
+            dashedPaint.setColor(accentInk);
+            canvas.drawLine(outerX, plotTop, outerX, plotBottom, dashedPaint);
+        }
 
         if (!highContrast) {
             curveAreaPath.reset();
             curveAreaPath.moveTo(kneeX, plotBottom);
             curveAreaPath.lineTo(kneeX, kneeY);
+            curveAreaPath.lineTo(outerX, plotTop);
             curveAreaPath.lineTo(plotRight, plotTop);
             curveAreaPath.lineTo(plotRight, plotBottom);
             curveAreaPath.close();
@@ -520,6 +573,7 @@ public final class ControllerStudioCardView extends View {
         curvePath.moveTo(plotLeft, plotBottom);
         curvePath.lineTo(kneeX, plotBottom);
         curvePath.lineTo(kneeX, kneeY);
+        curvePath.lineTo(outerX, plotTop);
         curvePath.lineTo(plotRight, plotTop);
         strokePaint.setStrokeWidth((highContrast ? 2.5f : 2.2f) * dp);
         strokePaint.setColor(accentInk);
@@ -527,6 +581,9 @@ public final class ControllerStudioCardView extends View {
 
         fillPaint.setColor(accentInk);
         canvas.drawCircle(kneeX, kneeY, 3.4f * dp, fillPaint);
+        if (stickOuterDeadzonePercent > 0) {
+            canvas.drawCircle(outerX, plotTop, 3.4f * dp, fillPaint);
+        }
         canvas.restoreToCount(saved);
 
         // Crisp outer hairline around the rounded plot frame.

@@ -198,6 +198,7 @@ Tier: Main rows show when a section opens; More rows fold behind the section's l
 
 | Setting / preference key | Tier | Default | Choices and units | When to change or use |
 | --- | --- | --- | --- | --- |
+| Stick outer dead zone<br>`seekbar_stick_outer_deadzone` | More | 0% | 0%–50%; step 1% | Reaches full stick deflection before the physical edge. Raise it if a stick falls short of full speed at the rim; it reduces room for fine outer aim, so leave it at 0 otherwise. |
 | Trigger dead zone<br>`seekbar_trigger_deadzone` | More | 2% | 0%–30%; step 1% | Raise if a resting trigger presses by itself; lower so light presses register. 0% sends every press. Games can add their own deadzone on top. |
 | Motion controls<br>`checkbox_gamepad_motion_sensors` | More | On; Off on Android 12 (API 31) | On; Off | Enable for controller gyro/accelerometer input on Android 12+. Fresh Android 12 (API 31) installations override this to Off because of an OS sensor bug. |
 | Nintendo button layout<br>`checkbox_flip_face_buttons` | More | Off | On; Off | Enable to swap A/B and X/Y on physical gamepads. |

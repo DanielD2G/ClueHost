@@ -41,6 +41,9 @@ public class SettingsCatalogGen {
     public static final int DEFAULT_OSC_STICK_DEADZONE = 8;
     public static final int MAX_OSC_STICK_DEADZONE = 30;
     static final String DEADZONE_PREF_STRING = "seekbar_deadzone";
+    static final String STICK_OUTER_DEADZONE_PREF_STRING = "seekbar_stick_outer_deadzone";
+    public static final int DEFAULT_STICK_OUTER_DEADZONE = 0;
+    public static final int MAX_STICK_OUTER_DEADZONE = 50;
     static final String TRIGGER_DEADZONE_PREF_STRING = "seekbar_trigger_deadzone";
     public static final int DEFAULT_TRIGGER_DEADZONE = 2;
     public static final int MAX_TRIGGER_DEADZONE = 30;

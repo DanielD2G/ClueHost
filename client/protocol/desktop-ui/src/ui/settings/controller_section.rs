@@ -86,6 +86,9 @@ pub(super) fn draw_controller_section(
     });
     rows.group(en("Controllers"));
     rows.when(s.controllers);
+    setting_row(ui, s, rows, &["stick_outer_deadzone"], "Stick outer dead zone", "Reaches full stick deflection before the physical edge. Raise it if a stick falls short of full speed at the rim; it reduces room for fine outer aim, so leave it at 0 otherwise.", |ui, s| {
+        slider(ui, &mut s.stick_outer_deadzone, 0..=u32::from(crate::gamepad_types::MAX_STICK_OUTER_DEADZONE), 1.0, percent, |rail| rail, |field| field.suffix("%"))
+    });
     setting_row(ui, s, rows, &["trigger_deadzone"], "Trigger dead zone", "Ignores light trigger presses. Raise it if a resting trigger presses by itself; lower it so light presses register. Games can add their own dead zone on top.", |ui, s| {
         slider(ui, &mut s.trigger_deadzone, 0..=u32::from(crate::gamepad_types::MAX_TRIGGER_DEADZONE), 1.0, percent, |rail| rail, |field| field.suffix("%"))
     });

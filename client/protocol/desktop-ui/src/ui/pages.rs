@@ -148,6 +148,9 @@ impl Launcher {
             row(ui, "Stick dead zone", "Ignore small movements near the center, then scale smoothly to full travel.", |ui| {
                 slider(ui, &mut mapping.deadzone, 0..=50, 1.0, percent, |rail| rail, |field| field.suffix("%"))
             });
+            row(ui, "Stick outer dead zone", "Reaches full stick deflection before the physical edge. Raise it if a stick falls short of full speed at the rim; it reduces room for fine outer aim, so leave it at 0 otherwise.", |ui| {
+                slider(ui, &mut mapping.stick_outer_deadzone, 0..=crate::gamepad_types::MAX_STICK_OUTER_DEADZONE, 1.0, percent, |rail| rail, |field| field.suffix("%"))
+            });
             row(ui, "Trigger dead zone", "Ignore light trigger presses, then scale smoothly to full travel. Raise it if a resting trigger presses by itself.", |ui| {
                 slider(ui, &mut mapping.trigger_deadzone, 0..=MAX_TRIGGER_DEADZONE, 1.0, percent, |rail| rail, |field| field.suffix("%"))
             });

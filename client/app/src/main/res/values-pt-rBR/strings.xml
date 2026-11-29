@@ -645,4 +645,6 @@
     <string name="party_audio_owner_only_note">Apenas o dispositivo que hospeda esta sessão pode alterar a saída dos alto-falantes do PC.</string>
     <string name="party_audio_pc_speakers_unavailable">Não foi possível reproduzir nos alto-falantes do PC durante a transmissão (dispositivo ocupado ou desconectado). Fones e dispositivos remotos continuam normalmente.</string>
     <string name="party_audio_bt_a2dp_notice">Usando o microfone integrado do dispositivo para manter os fones Bluetooth em estéreo.</string>
+    <string name="title_seekbar_stick_outer_deadzone">Zona morta externa do analógico</string>
+    <string name="summary_seekbar_stick_outer_deadzone">Atinge a inclinação máxima do analógico antes da borda física. Aumente se um analógico não atingir velocidade máxima na borda; isso reduz a margem para mira fina na borda, então deixe em 0 caso contrário.</string>
 </resources>

@@ -89,6 +89,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     final NvConnection conn;
     final Activity activityContext;
     final double stickDeadzone;
+    final float stickOuterDeadzone;
     final float triggerDeadzone;
     final InputDeviceContext defaultContext = new InputDeviceContext();
     volatile boolean layoutGamepadUsed;
@@ -175,6 +176,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
 
         // Negative values are an anti-deadzone, see applyStickDeadzone()
         this.stickDeadzone = (double) prefConfig.deadzonePercentage / 100.0;
+        this.stickOuterDeadzone = prefConfig.stickOuterDeadzonePercentage / 100f;
         this.triggerDeadzone = prefConfig.triggerDeadzonePercentage / 100f;
 
         lifecycle.initNoDeviceContext(defaultContext, (short) 0);
@@ -479,6 +481,12 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         stickVector.initialize(out[0], out[1]);
     }
 
+    static void applyStickDeadzone(Vector2d stickVector, float deadzoneRadius, float outerDeadzone) {
+        float[] out = new float[2];
+        NightjarInputJni.applyStickDeadzoneRange(stickVector.getX(), stickVector.getY(), deadzoneRadius, outerDeadzone, out);
+        stickVector.initialize(out[0], out[1]);
+    }
+
     /**
      * The buttons of the controller quit combo chosen in Settings, or 0 when it is off (the default:
      * Start+Select+LB+RB opens the stream menu here). The choices are Moonlight V+ PC's
@@ -490,7 +498,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     class GenericControllerContext {
         public int id, vendorId, productId;
         public boolean external, reservedControllerNumber;
-        public float leftStickDeadzoneRadius, rightStickDeadzoneRadius, triggerDeadzone;
+        public float leftStickDeadzoneRadius, rightStickDeadzoneRadius, stickOuterDeadzone, triggerDeadzone;
         public volatile boolean assignedControllerNumber;
         public short controllerNumber;
         public ControllerAxisMap axisMap = new ControllerAxisMap();

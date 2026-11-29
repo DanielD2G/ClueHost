@@ -295,7 +295,7 @@ final class ControllerUsbRouter {
                     NightjarInputJni.normalizeUsbAxes(
                             leftStickX, leftStickY, rightStickX, rightStickY, leftTrigger, rightTrigger,
                             context.leftStickDeadzoneRadius, context.rightStickDeadzoneRadius,
-                            context.triggerDeadzone, context.usbAxesOut);
+                            context.stickOuterDeadzone, context.triggerDeadzone, context.usbAxesOut);
                     context.leftStickX = (short) context.usbAxesOut[0];
                     context.leftStickY = (short) context.usbAxesOut[1];
                     context.rightStickX = (short) context.usbAxesOut[2];

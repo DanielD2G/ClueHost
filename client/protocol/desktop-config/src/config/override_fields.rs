@@ -126,6 +126,7 @@ settings_fields!(
     plain mouse_fixed_step,
     plain gamepad_touchpad_as_mouse,
     plain deadzone,
+    plain stick_outer_deadzone,
     plain trigger_deadzone,
     plain disable_rumble,
     plain rumble_feel,
