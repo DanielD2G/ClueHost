@@ -492,7 +492,7 @@ fn unattended_polkit_check_gates_automatic_kernel_attach_without_prompting() {
     );
 
     // Installed + polkit authorizes non-interactively (`pkcheck` exit 0 without `-u`).
-    system.pkcheck = vec!["/bin/sh".into(), allow];
+    system.pkcheck = vec!["/bin/sh".into(), allow.into()];
     assert!(system.allows_unattended());
     let recorded = std::fs::read_to_string(&log).unwrap();
     assert!(recorded.contains("--action-id io.github.ramazankara.nightjar.usb"));
@@ -502,12 +502,12 @@ fn unattended_polkit_check_gates_automatic_kernel_attach_without_prompting() {
     assert!(device.release(true).unwrap().success());
 
     // Polkit refuses non-interactive authorization -> refuses without spawning helper.
-    system.pkcheck = vec!["/bin/sh".into(), deny];
+    system.pkcheck = vec!["/bin/sh".into(), deny.into()];
     assert!(!system.allows_unattended());
 
     // Uninstalled helper -> refuses without invoking `pkcheck` or installer (`pkexec` prompt).
     let _ = std::fs::remove_file(&log);
-    system.pkcheck = vec!["/bin/sh".into(), fake.script("pkcheck-never", &format!("touch {}\nexit 0\n", log.display()))];
+    system.pkcheck = vec!["/bin/sh".into(), fake.script("pkcheck-never", &format!("touch {}\nexit 0\n", log.display())).into()];
     system.installed[0] = fake.root.join("missing-helper");
     assert!(!system.allows_unattended());
     assert!(!log.exists(), "pkcheck must not run when helper is not installed");

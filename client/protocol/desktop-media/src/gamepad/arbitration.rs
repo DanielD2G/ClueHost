@@ -264,20 +264,18 @@ impl Gamepads {
             self.paused.push((id, identity));
         }
         let mut failed = Vec::new();
-        let mut resumed = false;
         let opening = cfg!(windows) && self.arbitration.any_opening();
 
         if !opening {
             #[cfg(windows)]
-            if self.sdl_suspended {
+            let resumed = if self.sdl_suspended {
                 self.resume_after_usb_open(&forwarded, &mut sink, audio, &mut failed);
+                false
             } else {
-                resumed = self.resume_paused_pads(&plan.resume, &mut failed);
-            }
+                self.resume_paused_pads(&plan.resume, &mut failed)
+            };
             #[cfg(not(windows))]
-            {
-                resumed = self.resume_paused_pads(&plan.resume, &mut failed);
-            }
+            let resumed = self.resume_paused_pads(&plan.resume, &mut failed);
             // Pausing dropped its USB audio (`removed`): it comes back before the arrival goes.
             if resumed && audio { self.auto_audio(); }
         }
