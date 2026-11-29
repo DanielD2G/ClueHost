@@ -358,7 +358,7 @@ fn a_section_opens_from_its_entry_by_mouse_and_by_controller() {
     assert!(focused.is_some_and(|r| r.right() < rows.left()), "Left reaches the search or the list: {focused:?}");
     assert!(focus_to(&mut f, Key::ArrowDown, "Streaming"), "Down walks the list");
     f.press(Key::Enter);
-    assert!(shows(&f, "Recover interrupted streams") && !shows(&f, "Resolution"), "{:?}", f.drawn);
+    assert!(shows(&f, "Performance overlay") && !shows(&f, "Resolution"), "{:?}", f.drawn);
     // Opening a section during a search ends the search.
     f.l.settings_view.query = "bitrate".into();
     f.settle();
@@ -405,24 +405,24 @@ fn a_rows_hint_shows_on_hover_and_focus_only() {
     // Resolution has focus on arrival.
     assert!(shows(&f, size_hint) && !shows(&f, rate_hint), "{:?}", f.drawn);
     let y = |f: &Frames, text: &str| f.placed.iter().find(|(t, ..)| t == text).unwrap_or_else(|| panic!("{text}")).1.top();
-    let below = y(&f, "Video codec");
+    let below = y(&f, "HDR");
     let rate = f.placed.iter().find(|(t, ..)| t == "Frame rate").expect("the row").1;
     f.frame(vec![egui::Event::PointerMoved(rate.center())]);
     f.settle();
     assert!(shows(&f, rate_hint), "{:?}", f.drawn);
-    assert!(y(&f, "Video codec") >= below - 0.5, "the rows below never move up");
+    assert!(y(&f, "HDR") >= below - 0.5, "the rows below never move up");
     // Under the pointer no row changes size, however narrow the room: the hint keeps one line,
     // cut (its whole text is the tooltip), and the rows below stay where they are.
     f.size = vec2(980.0, 4000.0);
     f.settle();
-    let below = y(&f, "Video codec");
+    let below = y(&f, "HDR");
     let rate = f.placed.iter().find(|(t, ..)| t == "Frame rate").expect("the row").1;
     f.frame(vec![egui::Event::PointerMoved(rate.center())]);
     f.settle();
     let hint = f.placed.iter().find(|(t, ..)| t == rate_hint).expect("the hint").1;
     assert!(hint.height() < 24.0, "one line: {hint:?}");
     assert!(hint_elided(&f, rate_hint), "cut under a pointer");
-    assert!((y(&f, "Video codec") - below).abs() < 0.5, "no row moves under the pointer");
+    assert!((y(&f, "HDR") - below).abs() < 0.5, "no row moves under the pointer");
 }
 
 /// Whether the galley of `text` the last frame drew was cut short with "…".
@@ -593,7 +593,7 @@ fn a_pcs_row_box_lines_up_with_where_the_value_comes_from() {
     let id = f.hosts.list[0].id;
     f.l.open_host_settings(id, &f.hosts.list[0]);
     f.settle();
-    for row in ["Resolution", "Automatic bitrate", "Lower bitrate"] {
+    for row in ["Resolution", "Frame rate", "Automatic bitrate"] {
         let top = f.placed.iter().find(|(t, ..)| t == row).expect("the row").1.top();
         let below = |text: &str| f.placed.iter().filter(|(t, r, _)| t == text && r.top() > top).map(|p| p.1)
             .min_by(|a, b| a.top().total_cmp(&b.top())).unwrap_or_else(|| panic!("{text} under {row}"));

@@ -79,7 +79,7 @@ public class AutoBitrateSettingTest {
     }
 
     @Test
-    public void lowerBitrateSitsDirectlyUnderTheBitrateSliderAndIsOffByDefault() {
+    public void lowerBitrateSitsAtTopOfMoreVideoSettingsAndIsOffByDefault() {
         try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
             // The slider shows while Automatic bitrate is off (SettingRules.bitrateShown); after the first start's
             // move to this screen's defaults, which turns it on.
@@ -89,14 +89,9 @@ public class AutoBitrateSettingTest {
             assertNotNull(lower);
             assertEquals(app().getString(R.string.title_lower_bitrate), lower.getTitle().toString());
             assertEquals(app().getString(R.string.lower_bitrate_pc), String.valueOf(((ListPreference) lower).getEntry()));
-            Preference slider = video.findPreference("seekbar_bitrate_kbps");
-            PreferenceGroup group = (PreferenceGroup) video.getPreferenceScreen().getPreference(0);
-            int at = -1;
-            for (int i = 0; i < group.getPreferenceCount(); i++) {
-                if (group.getPreference(i) == slider) at = i;
-            }
-            assertTrue(at >= 0);
-            assertSame(lower, group.getPreference(at + 1));
+            PreferenceGroup more = (PreferenceGroup) video.findPreference("category_basic_settings");
+            assertNotNull(more);
+            assertSame(lower, more.getPreference(0));
             PreferenceConfiguration config = PreferenceConfiguration.readPreferences(app());
             assertFalse(config.autoBitrate);
             assertFalse(config.rateChangeBitrate);

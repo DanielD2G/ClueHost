@@ -145,13 +145,13 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
     SharedSetting {
         android_key: "lower_bitrate",
         desktop_key: "lower_bitrate",
-        tier: "main",
+        tier: "more",
         scope: "global",
     },
     SharedSetting {
         android_key: "video_format",
         desktop_key: "codec",
-        tier: "main",
+        tier: "more",
         scope: "layer",
     },
     SharedSetting {
@@ -278,13 +278,13 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
     SharedSetting {
         android_key: "checkbox_keyboard_follows_text_fields",
         desktop_key: "keyboard_follows_text_fields",
-        tier: "main",
+        tier: "more",
         scope: "global",
     },
     SharedSetting {
         android_key: "checkbox_clipboard_sync",
         desktop_key: "clipboard_sync",
-        tier: "main",
+        tier: "more",
         scope: "global",
     },
     SharedSetting {
@@ -308,13 +308,13 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
     SharedSetting {
         android_key: "seekbar_trigger_deadzone",
         desktop_key: "trigger_deadzone",
-        tier: "main",
+        tier: "more",
         scope: "global",
     },
     SharedSetting {
         android_key: "checkbox_gamepad_motion_sensors",
         desktop_key: "controller_motion",
-        tier: "main",
+        tier: "more",
         scope: "global",
     },
     SharedSetting {
@@ -470,7 +470,7 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
     SharedSetting {
         android_key: "checkbox_auto_reconnect",
         desktop_key: "auto_reconnect",
-        tier: "main",
+        tier: "more",
         scope: "global",
     },
     SharedSetting {
@@ -549,7 +549,7 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
     SharedSetting {
         android_key: "checkbox_quick_resume",
         desktop_key: "quick_resume",
-        tier: "main",
+        tier: "more",
         scope: "global",
     },
     SharedSetting {

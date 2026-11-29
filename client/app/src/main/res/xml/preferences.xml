@@ -85,6 +85,16 @@
             seekbar:presets="@array/bitrate_presets_kbps"
             android:text="@string/suffix_seekbar_bitrate_mbps"
             android:title="@string/title_seekbar_bitrate" />
+        <com.limelight.preferences.MaterialSwitchPreference
+            android:key="checkbox_enable_hdr"
+            android:title="@string/title_enable_hdr"
+            android:dialogMessage="@string/summary_enable_hdr"
+            android:defaultValue="false" />
+    </PreferenceCategory>
+    <PreferenceCategory android:key="category_more_video">
+        <Preference android:key="more_video" android:title="@string/settings_more" android:persistent="false" />
+    </PreferenceCategory>
+    <PreferenceCategory android:key="category_basic_settings">
         <!-- The one adaptive bitrate setting: The PC decides, Lower it sooner or Never: keep my bitrate. The choice
              made here holds for every PC; the stream menu saves a choice for one PC (AutoBitrateChoice). -->
         <com.limelight.preferences.MaterialListPreference
@@ -108,16 +118,6 @@
             android:entryValues="@array/video_format_values"
             android:dialogMessage="@string/summary_video_format"
             android:defaultValue="auto" />
-        <com.limelight.preferences.MaterialSwitchPreference
-            android:key="checkbox_enable_hdr"
-            android:title="@string/title_enable_hdr"
-            android:dialogMessage="@string/summary_enable_hdr"
-            android:defaultValue="false" />
-    </PreferenceCategory>
-    <PreferenceCategory android:key="category_more_video">
-        <Preference android:key="more_video" android:title="@string/settings_more" android:persistent="false" />
-    </PreferenceCategory>
-    <PreferenceCategory android:key="category_basic_settings">
         <com.limelight.preferences.MaterialListPreference
             android:key="list_hdr_format"
             android:title="@string/title_hdr_format"
@@ -290,11 +290,6 @@
     <PreferenceCategory android:key="category_input_main">
         <Preference android:key="touch_mode"
             android:title="@string/stream_touch_mode" android:persistent="false" />
-        <com.limelight.preferences.MaterialSwitchPreference
-            android:key="checkbox_pinch_to_zoom"
-            android:title="@string/title_pinch_to_zoom"
-            android:dialogMessage="@string/summary_pinch_to_zoom"
-            android:defaultValue="false" />
         <!-- Captured or Desktop pointer: the switch checkbox_absolute_mouse_mode, drawn as the two-value choice. -->
         <Preference android:key="checkbox_absolute_mouse_mode" android:title="@string/title_checkbox_absolute_mouse_mode"
             android:dialogMessage="@string/summary_checkbox_absolute_mouse_mode" android:persistent="false" />
@@ -306,22 +301,16 @@
             android:title="@string/title_checkbox_show_onscreen_controls"
             android:dialogMessage="@string/hint_show_onscreen_controls"
             android:defaultValue="false" />
-        <com.limelight.preferences.MaterialSwitchPreference
-            android:key="checkbox_keyboard_follows_text_fields"
-            android:title="@string/title_checkbox_keyboard_follows_text_fields"
-            android:dialogMessage="@string/summary_checkbox_keyboard_follows_text_fields"
-            android:defaultValue="true" />
-        <!-- A Rubylight PC offers it to launches that ask. -->
-        <com.limelight.preferences.MaterialSwitchPreference
-            android:key="checkbox_clipboard_sync"
-            android:title="@string/title_clipboard_sync"
-            android:dialogMessage="@string/summary_clipboard_sync"
-            android:defaultValue="false" />
     </PreferenceCategory>
     <PreferenceCategory android:key="category_more_input">
         <Preference android:key="more_input" android:title="@string/settings_more" android:persistent="false" />
     </PreferenceCategory>
     <PreferenceCategory android:key="category_input_settings" android:title="@string/settings_category_touch_mouse">
+        <com.limelight.preferences.MaterialSwitchPreference
+            android:key="checkbox_pinch_to_zoom"
+            android:title="@string/title_pinch_to_zoom"
+            android:dialogMessage="@string/summary_pinch_to_zoom"
+            android:defaultValue="false" />
         <com.limelight.preferences.SeekBarPreference
             android:key="seekbar_mouse_speed"
             android:title="@string/title_mouse_speed"
@@ -435,6 +424,17 @@
             android:defaultValue="false" />
     </PreferenceCategory>
     <PreferenceCategory android:key="category_keyboard_shortcuts" android:title="@string/settings_category_keyboard">
+        <com.limelight.preferences.MaterialSwitchPreference
+            android:key="checkbox_keyboard_follows_text_fields"
+            android:title="@string/title_checkbox_keyboard_follows_text_fields"
+            android:dialogMessage="@string/summary_checkbox_keyboard_follows_text_fields"
+            android:defaultValue="true" />
+        <!-- A Rubylight PC offers it to launches that ask. -->
+        <com.limelight.preferences.MaterialSwitchPreference
+            android:key="checkbox_clipboard_sync"
+            android:title="@string/title_clipboard_sync"
+            android:dialogMessage="@string/summary_clipboard_sync"
+            android:defaultValue="false" />
         <Preference android:key="stream_hotkeys"
             android:title="@string/stream_hotkeys_title"
             android:summary="@string/stream_hotkeys_summary" />
@@ -502,6 +502,18 @@
             android:dialogMessage="@string/summary_seekbar_deadzone"
             android:text="@string/suffix_seekbar_deadzone"
             android:title="@string/title_seekbar_deadzone"/>
+        <com.limelight.preferences.MaterialListPreference
+            android:key="list_rumble_feel"
+            android:title="@string/title_list_rumble_feel"
+            android:dialogMessage="@string/summary_list_rumble_feel"
+            android:entries="@array/rumble_feel_names"
+            android:entryValues="@array/rumble_feel_values"
+            android:defaultValue="standard" />
+    </PreferenceCategory>
+    <PreferenceCategory android:key="category_more_controller">
+        <Preference android:key="more_controller" android:title="@string/settings_more" android:persistent="false" />
+    </PreferenceCategory>
+    <PreferenceCategory android:key="category_gamepad_settings" android:title="@string/category_gamepad_settings">
         <com.limelight.preferences.SeekBarPreference
             android:key="seekbar_trigger_deadzone"
             android:defaultValue="2"
@@ -515,18 +527,6 @@
             android:title="@string/title_checkbox_gamepad_motion_sensors"
             android:dialogMessage="@string/summary_checkbox_gamepad_motion_sensors"
             android:defaultValue="true" />
-        <com.limelight.preferences.MaterialListPreference
-            android:key="list_rumble_feel"
-            android:title="@string/title_list_rumble_feel"
-            android:dialogMessage="@string/summary_list_rumble_feel"
-            android:entries="@array/rumble_feel_names"
-            android:entryValues="@array/rumble_feel_values"
-            android:defaultValue="standard" />
-    </PreferenceCategory>
-    <PreferenceCategory android:key="category_more_controller">
-        <Preference android:key="more_controller" android:title="@string/settings_more" android:persistent="false" />
-    </PreferenceCategory>
-    <PreferenceCategory android:key="category_gamepad_settings" android:title="@string/category_gamepad_settings">
         <com.limelight.preferences.MaterialSwitchPreference
             android:key="checkbox_flip_face_buttons"
             android:title="@string/title_checkbox_flip_face_buttons"
@@ -830,11 +830,6 @@
             android:entries="@array/overlay_position_names"
             android:entryValues="@array/overlay_position_values"
             android:defaultValue="top_left" />
-        <com.limelight.preferences.MaterialSwitchPreference
-            android:key="checkbox_auto_reconnect"
-            android:title="@string/title_auto_reconnect"
-            android:dialogMessage="@string/summary_auto_reconnect"
-            android:defaultValue="true" />
         <Preference
             android:key="network_tests"
             android:title="@string/network_tests_title"
@@ -844,6 +839,11 @@
         <Preference android:key="more_streaming" android:title="@string/settings_more" android:persistent="false" />
     </PreferenceCategory>
     <PreferenceCategory android:key="category_streaming_connection" android:title="@string/settings_category_connection">
+        <com.limelight.preferences.MaterialSwitchPreference
+            android:key="checkbox_auto_reconnect"
+            android:title="@string/title_auto_reconnect"
+            android:dialogMessage="@string/summary_auto_reconnect"
+            android:defaultValue="true" />
         <!-- Off, Except mobile data or Any network: writes
              checkbox_client_roaming and checkbox_roaming_metered (SwitchPairChoice). -->
         <Preference android:key="checkbox_client_roaming" android:title="@string/title_client_roaming"
@@ -930,13 +930,6 @@
              checkbox_console_home (StartScreenChoice, nightjar-policy's StartScreen). -->
         <Preference android:key="list_open_on_start" android:title="@string/title_open_on_start"
             android:dialogMessage="@string/summary_open_on_start" android:persistent="false" />
-        <com.limelight.preferences.MaterialSwitchPreference
-            android:key="checkbox_quick_resume"
-            android:title="@string/title_quick_resume"
-            android:dialogMessage="@string/summary_quick_resume"
-            android:defaultValue="false" />
-        <Preference android:key="pin_lock" android:title="@string/pin_lock_title"
-            android:summary="@string/pin_lock_summary" android:persistent="false" />
         <Preference android:key="help" android:title="@string/help"
             android:summary="@string/settings_help_summary" />
         <Preference android:key="report_problem" android:title="@string/report_problem"
@@ -948,6 +941,13 @@
         <Preference android:key="more_app" android:title="@string/settings_more" android:persistent="false" />
     </PreferenceCategory>
     <PreferenceCategory android:key="category_ui_settings">
+        <com.limelight.preferences.MaterialSwitchPreference
+            android:key="checkbox_quick_resume"
+            android:title="@string/title_quick_resume"
+            android:dialogMessage="@string/summary_quick_resume"
+            android:defaultValue="false" />
+        <Preference android:key="pin_lock" android:title="@string/pin_lock_title"
+            android:summary="@string/pin_lock_summary" android:persistent="false" />
         <com.limelight.preferences.MaterialSwitchPreference
             android:key="checkbox_check_updates"
             android:title="@string/title_check_updates"
@@ -1038,6 +1038,11 @@
             android:defaultValue="auto" />
         <!-- Shown on arm64 Adreno devices only, like the driver screen itself (GpuDriverStore.isSupported). -->
         <Preference android:key="gpu_driver" android:title="@string/gpu_driver_title" />
+    </PreferenceCategory>
+    <PreferenceCategory android:key="category_more_advanced">
+        <Preference android:key="more_advanced" android:title="@string/settings_more" android:persistent="false" />
+    </PreferenceCategory>
+    <PreferenceCategory android:key="category_advanced_compatibility" android:title="@string/settings_category_compatibility">
         <!-- Opt-in: holding the GPU at full speed costs battery. Shown on Adreno devices only. -->
         <com.limelight.preferences.MaterialSwitchPreference
             android:key="checkbox_gpu_max_clocks"
@@ -1054,11 +1059,6 @@
             android:title="@string/title_vulkan_render"
             android:dialogMessage="@string/summary_vulkan_render"
             android:defaultValue="false" />
-    </PreferenceCategory>
-    <PreferenceCategory android:key="category_more_advanced">
-        <Preference android:key="more_advanced" android:title="@string/settings_more" android:persistent="false" />
-    </PreferenceCategory>
-    <PreferenceCategory android:key="category_advanced_compatibility" android:title="@string/settings_category_compatibility">
         <!-- Lowest latency and Balanced on a fixed refresh (DisplayQueueWatch): hidden with the other pacings and
              Variable refresh rate; where it does nothing, its line says why (SettingRules.displayQueueRecoveryUnused). -->
         <com.limelight.preferences.MaterialSwitchPreference

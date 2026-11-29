@@ -345,7 +345,7 @@ public class SettingsTiersTest {
         try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
             StreamSettings screen = controller.get();
             String line = "The PC decides";
-            StreamSettings.SettingsFragment video = openFolded(screen, "video");
+            StreamSettings.SettingsFragment video = SettingsStructureTest.open(screen, "video");
             android.preference.ListPreference lower =
                     (android.preference.ListPreference) video.findPreference(AutoBitrateChoice.SETTINGS_KEY);
             assertEquals(line, String.valueOf(lower.getEntry()));

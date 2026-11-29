@@ -222,8 +222,9 @@ public class AdvancedOptionsTest {
                 PreferenceScreen other = open(screen, section).getPreferenceScreen();
                 for (String key : ADVANCED_CONTROLS) assertNull(section + ": " + key, other.findPreference(key));
             }
-            // A main row sits in its section's untitled first group, so its result names only the section.
-            assertEquals(screen.getString(R.string.settings_section_advanced),
+            // TextureView sits in Compatibility behind More Advanced settings, so its result names both.
+            assertEquals(screen.getString(R.string.settings_section_advanced) + " · "
+                            + screen.getString(R.string.settings_category_compatibility),
                     resultGroup(search(screen, "compatibility"), "checkbox_texture_view").toString());
         }
     }
@@ -390,8 +391,9 @@ public class AdvancedOptionsTest {
             for (String section : new String[] {"video", "display", "input", "audio", "streaming", "app"}) {
                 assertNull(section, open(screen, section).getPreferenceScreen().findPreference(GPU_BOOST));
             }
-            // A main row of Advanced: its result names only the section.
-            assertEquals(screen.getString(R.string.settings_section_advanced),
+            // Folded under Compatibility behind More Advanced settings: its result names both.
+            assertEquals(screen.getString(R.string.settings_section_advanced) + " · "
+                            + screen.getString(R.string.settings_category_compatibility),
                     resultGroup(search(screen, "Boost GPU"), GPU_BOOST).toString());
         }
     }

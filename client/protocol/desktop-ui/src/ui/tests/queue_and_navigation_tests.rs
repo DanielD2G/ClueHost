@@ -455,9 +455,11 @@ fn settings_main_rows_are_androids_tiers() {
         assert!(preferences.contains(&format!("android:key=\"{control}\"")), "{desktop} matches Android's {android}, which exists");
         assert!(!DESKTOP_MAIN.contains(&desktop), "{desktop}: Android decides its tier");
     }
-    assert!(main_row("lower_bitrate") && main_row("auto_reconnect") && main_row("window_mode") && main_row("connection_test"));
+    assert!(!main_row("lower_bitrate") && !main_row("auto_reconnect") && main_row("hdr") && main_row("window_mode") && main_row("connection_test"));
     assert!(main_row("vrr") && main_row("mouse_mode") && main_row("controllers") && main_row("controller_test") && main_row("open_on_start"));
     assert!(!main_row("ui_zoom") && !main_row("usb_forwarding") && !main_row("swap_face_buttons") && !main_row("pyrowave_pace"));
+    assert!(!main_row("codec") && !main_row("mobile_bitrate") && !main_row("keyboard_follows_text_fields") && !main_row("clipboard_sync")
+        && !main_row("trigger_deadzone") && !main_row("controller_motion") && !main_row("quick_resume") && !main_row("pin_lock"));
 }
 
 /// Every section draws Android's main rows first, then one row that says how many more it holds;
@@ -467,7 +469,7 @@ fn settings_show_a_sections_main_rows_then_a_counted_fold() {
     let mut f = Frames::new(record("PC", true, false), Reach::Online);
     f.size = vec2(1280.0, 12000.0);
     video_settings(&mut f);
-    assert!(shows(&f, "Lower bitrate") && !shows(&f, "Automatic quality"), "{:?}", f.drawn);
+    assert!(shows(&f, "HDR") && !shows(&f, "Lower bitrate") && !shows(&f, "Automatic quality"), "{:?}", f.drawn);
     assert!(!shows(&f, "Recover interrupted streams") && !shows(&f, "Fine-tuning"), "one section at a time, no catch-all group");
     let fold = |f: &Frames| f.drawn.iter().find(|t| (t.starts_with("More ") || t.starts_with("Fewer ")) && *t != "More settings").cloned();
     let id = f.hosts.list[0].id;

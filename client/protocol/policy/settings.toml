@@ -1741,8 +1741,8 @@ advice = "Raise for image quality on a stable link; lower for network loss. The 
 
 [[android_setting]]
 key = "lower_bitrate"
-category = "category_video_main"
-tier = "main"
+category = "category_basic_settings"
+tier = "more"
 kind = "list"
 xml_default = "pc"
 scope = "global"
@@ -1751,8 +1751,8 @@ advice = "The PC decides is the default and is recommended: the PC lowers the bi
 
 [[android_setting]]
 key = "list_mobile_bitrate_kbps"
-category = "category_video_main"
-tier = "main"
+category = "category_basic_settings"
+tier = "more"
 kind = "list"
 xml_default = "0"
 scope = "global"
@@ -1760,8 +1760,8 @@ advice = "Choose a cap for streams that start on mobile data or on Wi-Fi that An
 
 [[android_setting]]
 key = "video_format"
-category = "category_video_main"
-tier = "main"
+category = "category_basic_settings"
+tier = "more"
 kind = "list"
 xml_default = "auto"
 scope = "layer"
@@ -2077,8 +2077,8 @@ advice = "Enable a touchscreen gamepad. The group is hidden on devices without a
 
 [[android_setting]]
 key = "checkbox_keyboard_follows_text_fields"
-category = "category_input_main"
-tier = "main"
+category = "category_keyboard_shortcuts"
+tier = "more"
 kind = "bool"
 xml_default = "true"
 scope = "global"
@@ -2087,8 +2087,8 @@ advice = "Opens the on-screen keyboard when a text field in the stream gets focu
 
 [[android_setting]]
 key = "checkbox_clipboard_sync"
-category = "category_input_main"
-tier = "main"
+category = "category_keyboard_shortcuts"
+tier = "more"
 kind = "bool"
 xml_default = "false"
 scope = "global"
@@ -2151,8 +2151,8 @@ advice = "Raise to suppress stick drift; lower for small movements. Games can ad
 
 [[android_setting]]
 key = "seekbar_trigger_deadzone"
-category = "category_controller_main"
-tier = "main"
+category = "category_gamepad_settings"
+tier = "more"
 kind = "int"
 xml_default = "2"
 scope = "global"
@@ -2161,8 +2161,8 @@ advice = "Raise if a resting trigger presses by itself; lower so light presses r
 
 [[android_setting]]
 key = "checkbox_gamepad_motion_sensors"
-category = "category_controller_main"
-tier = "main"
+category = "category_gamepad_settings"
+tier = "more"
 kind = "bool"
 xml_default = "true"
 scope = "global"
@@ -2453,8 +2453,8 @@ advice = "Off by default. Three- and four-finger taps that the system cancels, a
 
 [[android_setting]]
 key = "checkbox_pinch_to_zoom"
-category = "category_input_main"
-tier = "main"
+category = "category_input_settings"
+tier = "more"
 kind = "bool"
 xml_default = "false"
 scope = "global"
@@ -2884,8 +2884,8 @@ advice = "Choose the corner the performance overlay starts in. It moves to a fre
 
 [[android_setting]]
 key = "checkbox_auto_reconnect"
-category = "category_streaming_main"
-tier = "main"
+category = "category_streaming_connection"
+tier = "more"
 kind = "bool"
 xml_default = "true"
 scope = "global"
@@ -3060,8 +3060,8 @@ advice = "Home by default. Home opens the games to continue, your library across
 
 [[android_setting]]
 key = "checkbox_quick_resume"
-category = "category_app_main"
-tier = "main"
+category = "category_ui_settings"
+tier = "more"
 kind = "bool"
 xml_default = "false"
 scope = "global"
@@ -3070,8 +3070,8 @@ advice = "Enable to go straight back into the running game when you tap its PC, 
 
 [[android_setting]]
 key = "pin_lock"
-category = "category_app_main"
-tier = "main"
+category = "category_ui_settings"
+tier = "more"
 kind = "action"
 scope = "global"
 advice = "Off until a PIN is set. Asks for a PIN to open Nightjar or to start a stream. A forgotten PIN can only be reset by clearing Nightjar's app data in Android's settings, which also removes paired PCs."
@@ -3263,8 +3263,8 @@ advice = "Import and select a compatible Adreno or Mali (MediaTek) Vulkan driver
 
 [[android_setting]]
 key = "checkbox_gpu_max_clocks"
-category = "category_advanced_settings"
-tier = "main"
+category = "category_advanced_compatibility"
+tier = "more"
 kind = "bool"
 xml_default = "false"
 scope = "global"
@@ -3272,8 +3272,8 @@ advice = "Off by default. Optionally request higher Adreno GPU clocks during Pyr
 
 [[android_setting]]
 key = "checkbox_texture_view"
-category = "category_advanced_settings"
-tier = "main"
+category = "category_advanced_compatibility"
+tier = "more"
 kind = "bool"
 xml_default = "false"
 scope = "global"
@@ -3281,8 +3281,8 @@ advice = "Try for black or flickering video or misplaced output. Adds compositio
 
 [[android_setting]]
 key = "checkbox_vulkan_render"
-category = "category_advanced_settings"
-tier = "main"
+category = "category_advanced_compatibility"
+tier = "more"
 kind = "bool"
 xml_default = "false"
 scope = "global"

@@ -398,8 +398,10 @@ fn bitrate_on_mobile_data_is_the_profiles_cap() {
     assert!(!shows(&f, "Bitrate on mobile data"), "not on mobile data, no cap: {:?}", f.drawn);
     f.l.profiles.mobile_limit_kbps = 5_000;
     f.settle();
-    assert_eq!(row_words(&f, "Bitrate on mobile data"), ["5 Mbps"], "a main row with its value");
-    assert!(f.l.settings_view.drawn.contains(&("mobile_bitrate", false)));
+    assert!(!shows(&f, "Bitrate on mobile data"), "folded behind More Video settings: {:?}", f.drawn);
+    open_folds(&mut f);
+    assert_eq!(row_words(&f, "Bitrate on mobile data"), ["5 Mbps"], "a folded row with its value");
+    assert!(f.l.settings_view.drawn.contains(&("mobile_bitrate", true)));
     click_value(&mut f, "Bitrate on mobile data", "5 Mbps");
     let commands = click_last(&mut f, "10 Mbps");
     assert_eq!(f.l.profiles.mobile_limit_kbps, 10_000);
@@ -452,8 +454,8 @@ fn the_controller_rows_open_their_page_and_controllers_is_one_choice() {
 fn the_controller_editor_keeps_every_key_and_default() {
     let at = SETTINGS_SECTIONS.iter().position(|s| *s == "Controller").expect("the section");
     let keys: Vec<&str> = SECTION_KEYS[at].iter().flat_map(|row| row.iter().copied()).collect();
-    assert_eq!(keys, ["controllers", "multi_controller", "deadzone", "trigger_deadzone", "controller_motion", "disable_rumble",
-        "rumble_feel", "swap_face_buttons", "gamepad_quit_combo", "controller_mouse", "analog_scrolling", "mouse_fixed_step",
+    assert_eq!(keys, ["controllers", "multi_controller", "deadzone", "disable_rumble", "rumble_feel",
+        "trigger_deadzone", "controller_motion", "swap_face_buttons", "gamepad_quit_combo", "controller_mouse", "analog_scrolling", "mouse_fixed_step",
         "gamepad_touchpad_as_mouse", "background_controllers", "guide_hold_ms", "back_opens_menu", "back_as_guide",
         "stream_menu_buttons", "controller_audio", "usb_forwarding"]);
     let d = Settings::default();
@@ -566,6 +568,7 @@ fn lower_bitrate_open_screenshot() {
     f.l.go(Screen::Settings);
     f.l.settings_view.rail_more = true;
     f.l.settings_view.section = "Video";
+    f.l.settings_view.more = [true; crate::ui::settings::SECTION_COUNT];
     f.l.settings_view.to_top = true;
     f.settle();
     let at = f.placed.iter().find(|(t, ..)| t == "The PC decides").expect("the row's value").1.center();

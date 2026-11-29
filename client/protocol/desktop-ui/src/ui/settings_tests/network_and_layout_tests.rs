@@ -345,7 +345,7 @@ fn system_keys_only_in_full_screen_is_a_choice_of_send_system_keys() {
 }
 
 /// "Keyboard follows text fields", as on Android: on by default, also for a settings file from
-/// before it, a main row of Controls beside Clipboard sync, and a PC's own page has it too.
+/// before it, folded in Controls › Keyboard beside Clipboard sync, and a PC's own page has it too.
 #[test]
 fn keyboard_follows_text_fields_is_a_controls_setting_on_by_default() {
     assert!(Settings::default().keyboard_follows_text_fields);
@@ -358,10 +358,10 @@ fn keyboard_follows_text_fields_is_a_controls_setting_on_by_default() {
     for screen in [Screen::Settings, Screen::HostSettings(id)] {
         f.l.go(screen);
         f.l.settings_view.section = "Controls";
-        f.settle();
+        open_folds(&mut f);
         let rows = setting_keys(&f);
         let at = rows.iter().position(|key| *key == "keyboard_follows_text_fields").unwrap_or_else(|| panic!("{screen:?}: {rows:?}"));
-        assert_eq!(rows[at + 1], "clipboard_sync", "{screen:?}: a main row, as on Android");
+        assert_eq!(rows[at + 1], "clipboard_sync", "{screen:?}: adjacent under Keyboard, as on Android");
         assert!(shows(&f, "Keyboard follows text fields"), "{:?}", f.drawn);
     }
     assert!(ANDROID_KEYS.contains(&("keyboard_follows_text_fields", "checkbox_keyboard_follows_text_fields")));

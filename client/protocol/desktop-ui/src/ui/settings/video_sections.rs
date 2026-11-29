@@ -272,6 +272,8 @@ pub(super) fn draw_video_sections(
             r
         });
     }
+    rows.preview(Preview::Hdr);
+    setting_row(ui, s, rows, &["hdr"], "HDR", "Brighter highlights and richer color on an HDR screen. Turn it on if this screen shows HDR and HDR is on for the PC’s display.", |ui, s| toggle(ui, &mut s.hdr));
     setting_row(ui, s, rows, &["lower_bitrate"], "Lower bitrate", "Never: keep my bitrate can freeze or break up the picture on a link that cannot carry it, and works only with a PC that accepts bitrate changes; choose it when the picture turns soft on a link that can carry more. By default the PC lowers the bitrate when frames are lost that it cannot repair and raises it again afterwards; Lower it sooner lowers it earlier, with a softer picture as the cost.", |ui, s| {
         let current = s.lower_bitrate;
         Combo::from_id_salt("lower-bitrate").selected_text(tr(lower_bitrate_name(current))).show_ui(ui, |ui| {
@@ -309,8 +311,6 @@ pub(super) fn draw_video_sections(
             })
             .response
     });
-    rows.preview(Preview::Hdr);
-    setting_row(ui, s, rows, &["hdr"], "HDR", "Brighter highlights and richer color on an HDR screen. Turn it on if this screen shows HDR and HDR is on for the PC’s display.", |ui, s| toggle(ui, &mut s.hdr));
     rows.when(s.hdr);
     setting_row(ui, s, rows, &["hdr_format"], "HDR format", "Automatic uses the best HDR format both sides take; the others leave out Dolby Vision, or everything beyond HDR10. Change it if a format looks wrong; with HDR10 only some PCs may still send HDR10+.", |ui, s| {
         Combo::from_id_salt("hdr-format").selected_text(hdr_format_name(s.hdr_format)).show_ui(ui, |ui| {

@@ -212,17 +212,16 @@ public class SettingsStructureTest {
             PreferenceScreen controls = open(screen, "input").getPreferenceScreen();
             // The main rows in an untitled first group, then the More row (open here), then the groups behind it.
             assertEquals(Arrays.asList("category_input_main", "category_more_input"), keys(controls).subList(0, 2));
-            assertEquals(Arrays.asList("touch_mode", "checkbox_pinch_to_zoom", "checkbox_absolute_mouse_mode", "controller_editor",
-                    "checkbox_show_onscreen_controls", "checkbox_keyboard_follows_text_fields", "checkbox_clipboard_sync"),
+            assertEquals(Arrays.asList("touch_mode", "checkbox_absolute_mouse_mode", "controller_editor",
+                    "checkbox_show_onscreen_controls"),
                     keys((PreferenceGroup) controls.getPreference(0)));
             assertEquals(Arrays.asList("category_input_main", "category_more_input", "category_input_settings",
                     "category_keyboard_shortcuts"), Arrays.asList(StreamSettings.SECTIONS.get("input")));
             // The controller editor: every controller setting in one place, its main rows first.
             PreferenceScreen controller = open(screen, StreamSettings.CONTROLLER_SECTION).getPreferenceScreen();
             assertEquals(Arrays.asList("category_controller_main", "category_more_controller"), keys(controller).subList(0, 2));
-            // Motion shows from Android 12, where controllers report it; this test runs an older SDK.
             assertEquals(Arrays.asList(StreamSettings.CONTROLLERS_KEY, "controller_button_mapping", "controller_test",
-                    "seekbar_deadzone", "seekbar_trigger_deadzone", "list_rumble_feel"),
+                    "seekbar_deadzone", "list_rumble_feel"),
                     keys((PreferenceGroup) controller.getPreference(0)));
             assertEquals(Arrays.asList("category_controller_main", "category_more_controller", "category_gamepad_settings",
                     "category_stream_menu", "category_onscreen_controls", "category_usb_controllers"),
@@ -247,9 +246,9 @@ public class SettingsStructureTest {
             assertTrue(keys(video).contains(StreamSettings.SHARP_COLOR_KEY));
             assertNull(open(screen, "display").findPreference("checkbox_yuv444"));
             PreferenceScreen advanced = open(screen, "advanced").getPreferenceScreen();
-            // The decoding switches lead Advanced's main rows; the GPU rows show only on a GPU that has them.
+            // The decoding switches lead Advanced's main rows; the GPU driver row shows only on a GPU that has it.
             assertEquals(Arrays.asList(StreamSettings.LOW_LATENCY_DECODING_KEY,
-                    StreamSettings.LOW_LATENCY_CUSTOMIZE_KEY, "checkbox_texture_view", "checkbox_vulkan_render"),
+                    StreamSettings.LOW_LATENCY_CUSTOMIZE_KEY),
                     keys((PreferenceGroup) advanced.getPreference(0)));
         }
     }

@@ -49,6 +49,14 @@ pub(super) fn draw_controls_sections(
         links.push(("controller-editor-link", button.clone()));
         button
     });
+    rows.group(en("Touch & mouse"));
+    if s.mouse_mode != MouseMode::Capture {
+        unused_with(rows, mouse_name(s.mouse_mode));
+    }
+    setting_row(ui, s, rows, &["mouse_speed"], "Mouse speed", "How fast the mouse moves the PC’s pointer in the Captured mouse mode.", |ui, s| slider(ui, &mut s.mouse_speed, 25..=400, 5.0, percent, |rail| rail, |field| field.suffix("%")));
+    setting_row(ui, s, rows, &["mouse_nav_buttons"], "Mouse back/forward buttons", "Sends the mouse’s Back and Forward buttons to the PC.", |ui, s| toggle(ui, &mut s.mouse_nav_buttons));
+    setting_row(ui, s, rows, &["native_touchpad"], "Touchpad gestures on the PC", "A physical touchpad’s fingers go to the PC, so its own gestures work there: two-finger scroll, three- and four-finger swipes. A PC that can’t take them gets the pointer as before.", |ui, s| toggle(ui, &mut s.native_touchpad));
+    rows.group(en("Keyboard"));
     if !screen_keyboard {
         rows.note(tr("Not used: this computer has no on-screen keyboard").to_owned(), *ON_SURFACE_VARIANT);
     }
@@ -58,14 +66,6 @@ pub(super) fn draw_controls_sections(
     setting_row(ui, s, rows, &["clipboard_sync"], "Clipboard sync", "Copy text on this device and paste it on the PC, or the other way round, while streaming. Everything you copy as text is sent; the PC must offer clipboard sync.", |ui, s| {
         toggle(ui, &mut s.clipboard_sync)
     });
-    rows.group(en("Touch & mouse"));
-    if s.mouse_mode != MouseMode::Capture {
-        unused_with(rows, mouse_name(s.mouse_mode));
-    }
-    setting_row(ui, s, rows, &["mouse_speed"], "Mouse speed", "How fast the mouse moves the PC’s pointer in the Captured mouse mode.", |ui, s| slider(ui, &mut s.mouse_speed, 25..=400, 5.0, percent, |rail| rail, |field| field.suffix("%")));
-    setting_row(ui, s, rows, &["mouse_nav_buttons"], "Mouse back/forward buttons", "Sends the mouse’s Back and Forward buttons to the PC.", |ui, s| toggle(ui, &mut s.mouse_nav_buttons));
-    setting_row(ui, s, rows, &["native_touchpad"], "Touchpad gestures on the PC", "A physical touchpad’s fingers go to the PC, so its own gestures work there: two-finger scroll, three- and four-finger swipes. A PC that can’t take them gets the pointer as before.", |ui, s| toggle(ui, &mut s.native_touchpad));
-    rows.group(en("Keyboard"));
     if !layered {
         rows.action("stream_hotkeys");
         setting_row(ui, s, rows, &[], "Stream hotkeys", "Nightjar’s own key combinations in a stream, such as the one that opens the Control Center. Their keys never reach the PC; change one that a game or app needs.", |ui, _| {
@@ -176,9 +176,6 @@ pub(super) fn draw_controls_sections(
         }).response
     });
     rows.always();
-    setting_row(ui, s, rows, &["auto_reconnect"], "Recover interrupted streams", "Reconnects to the same game after a dropped connection, up to five times a minute; it never starts or replaces a game. Leave it on.", |ui, s| {
-        toggle(ui, &mut s.auto_reconnect)
-    });
     // A PC's own page tests that PC; the main settings test the paired one chosen. Every
     // paired PC has ping, jitter and loss; the speed where it has a test (`network_test`).
     if let Some(pc) = network_test_pc(connection_pcs, *test_pc) {
@@ -197,6 +194,9 @@ pub(super) fn draw_controls_sections(
         });
     }
     rows.group(en("Connection"));
+    setting_row(ui, s, rows, &["auto_reconnect"], "Recover interrupted streams", "Reconnects to the same game after a dropped connection, up to five times a minute; it never starts or replaces a game. Leave it on.", |ui, s| {
+        toggle(ui, &mut s.auto_reconnect)
+    });
     setting_row(ui, s, rows, &["client_roaming", "roaming_metered"], "Keep streaming when the network changes", "The stream moves to the new address when this device switches networks, instead of waiting for the old one; Any network also moves it onto mobile data or another metered network, which uses a lot of data. Leave it on Except mobile data; needs PC support.", |ui, s| {
         let current = Roaming::from_saved(s.client_roaming, s.roaming_metered);
         let mut choice = current;
@@ -309,17 +309,6 @@ pub(super) fn draw_controls_sections(
             }
             response
         });
-        setting_row(ui, s, rows, &["quick_resume"], "Quick resume", "Selecting a PC that runs a game goes straight back into it, skipping the library. While it is on, open the library from the PC’s menu.", |ui, s| {
-            toggle(ui, &mut s.quick_resume)
-        });
-        rows.action("pin_lock");
-        setting_row(ui, s, rows, &[], "PIN lock", "Asks for a PIN to open Nightjar or to start a stream.", |ui, _| {
-            let set = ctx.pin.as_ref().is_some_and(|p| p.store.has_pin());
-            let button = quiet_button(ui, if set { en("Change PIN lock") } else { en("Set up") });
-            if button.clicked()
-                && let Some(pin) = ctx.pin.as_mut() { pin.open_settings(); }
-            button
-        });
         rows.action("help");
         setting_row(ui, s, rows, &[], "Help", "Setup, pairing and common fixes.", |ui, _| {
             let button = quiet_button(ui, "Open help");
@@ -332,13 +321,27 @@ pub(super) fn draw_controls_sections(
             if button.clicked() { commands.push(Command::ReportProblem); }
             button
         });
-        if (crate::platform_hooks::hooks().self_update_checks)() {
+        let self_updates = (crate::platform_hooks::hooks().self_update_checks)();
+        if self_updates {
             rows.action("check_updates_now");
             setting_row(ui, s, rows, &[], "Check for updates now", "Looks for a newer version now.", |ui, _| {
                 let button = quiet_button(ui, "Check now");
                 if button.clicked() { commands.push(Command::CheckUpdatesNow); }
                 button
             });
+        }
+        setting_row(ui, s, rows, &["quick_resume"], "Quick resume", "Selecting a PC that runs a game goes straight back into it, skipping the library. While it is on, open the library from the PC’s menu.", |ui, s| {
+            toggle(ui, &mut s.quick_resume)
+        });
+        rows.action("pin_lock");
+        setting_row(ui, s, rows, &[], "PIN lock", "Asks for a PIN to open Nightjar or to start a stream.", |ui, _| {
+            let set = ctx.pin.as_ref().is_some_and(|p| p.store.has_pin());
+            let button = quiet_button(ui, if set { en("Change PIN lock") } else { en("Set up") });
+            if button.clicked()
+                && let Some(pin) = ctx.pin.as_mut() { pin.open_settings(); }
+            button
+        });
+        if self_updates {
             setting_row(ui, s, rows, &["check_updates"], "Check for updates automatically", "Looks for a newer version when Nightjar opens; nothing installs by itself.", |ui, s| {
                 toggle(ui, &mut s.check_updates)
             });
