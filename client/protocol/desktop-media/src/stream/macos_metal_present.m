@@ -21,6 +21,14 @@ typedef struct {
     bool valid;
 } NJDisplayLatch;
 
+// Avoid `@available(macOS 14.0, *)`: Rust links the final binary without Clang's
+// `libclang_rt.osx.a`, leaving Clang's `___isPlatformVersionAtLeast` symbol undefined
+// when targeting `-mmacosx-version-min=13.0`.
+static bool nj_macos_14_or_newer(void) {
+    NSOperatingSystemVersion version = { 14, 0, 0 };
+    return [[NSProcessInfo processInfo] isOperatingSystemAtLeastVersion:version];
+}
+
 // --- Direct Display Plane (AVSampleBufferDisplayLayer) ---
 
 @interface NJDirectPlane : NSObject
@@ -110,7 +118,9 @@ bool nj_direct_plane_enqueue(void *plane_ptr, void *pixel_buffer, uint64_t pts_u
         }
 
         bool ok = false;
-        if (@available(macOS 14.0, *)) {
+        if (nj_macos_14_or_newer() && [layer respondsToSelector:@selector(sampleBufferRenderer)]) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
             AVSampleBufferVideoRenderer *renderer = layer.sampleBufferRenderer;
             if (renderer.status == AVQueuedSampleBufferRenderingStatusFailed) {
                 [renderer flush];
@@ -119,6 +129,7 @@ bool nj_direct_plane_enqueue(void *plane_ptr, void *pixel_buffer, uint64_t pts_u
                 [renderer enqueueSampleBuffer:sample];
                 ok = renderer.status != AVQueuedSampleBufferRenderingStatusFailed;
             }
+#pragma clang diagnostic pop
         } else {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -147,8 +158,11 @@ void nj_direct_plane_set_visible(void *plane_ptr, bool visible, bool flush) {
             return;
         }
         if (flush) {
-            if (@available(macOS 14.0, *)) {
+            if (nj_macos_14_or_newer() && [layer respondsToSelector:@selector(sampleBufferRenderer)]) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
                 [layer.sampleBufferRenderer flush];
+#pragma clang diagnostic pop
             } else {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -390,7 +404,8 @@ void nj_metal_present_free(void *presenter_ptr) {
 
 // --- CADisplayLink Latch Timing (macOS 14+, phase lock #116) ---
 
-API_AVAILABLE(macos(14.0))
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
 @interface NJDisplayLink : NSObject {
 @public
     os_unfair_lock lock;
@@ -441,8 +456,11 @@ void *nj_display_link_new(void *cocoa_window) {
         if (!cocoa_window) {
             return NULL;
         }
-        if (@available(macOS 14.0, *)) {
+        if (nj_macos_14_or_newer()) {
             NSWindow *window = (__bridge NSWindow *)cocoa_window;
+            if (![window respondsToSelector:@selector(displayLinkWithTarget:selector:)]) {
+                return NULL;
+            }
             NJDisplayLink *holder = [NJDisplayLink new];
             CADisplayLink *link = [window displayLinkWithTarget:holder selector:@selector(onDisplayLink:)];
             if (!link) {
@@ -460,14 +478,11 @@ bool nj_display_link_latest(void *link_ptr, NJDisplayLatch *out) {
     if (!link_ptr || !out) {
         return false;
     }
-    if (@available(macOS 14.0, *)) {
-        NJDisplayLink *holder = (__bridge NJDisplayLink *)link_ptr;
-        os_unfair_lock_lock(&holder->lock);
-        *out = holder->latest;
-        os_unfair_lock_unlock(&holder->lock);
-        return out->valid;
-    }
-    return false;
+    NJDisplayLink *holder = (__bridge NJDisplayLink *)link_ptr;
+    os_unfair_lock_lock(&holder->lock);
+    *out = holder->latest;
+    os_unfair_lock_unlock(&holder->lock);
+    return out->valid;
 }
 
 double nj_display_link_media_time(void) {
@@ -479,13 +494,12 @@ void nj_display_link_free(void *link_ptr) {
         if (!link_ptr) {
             return;
         }
-        if (@available(macOS 14.0, *)) {
-            NJDisplayLink *holder = (__bridge NJDisplayLink *)link_ptr;
-            if (holder.link) {
-                [holder.link invalidate];
-                holder.link = nil;
-            }
+        NJDisplayLink *holder = (__bridge NJDisplayLink *)link_ptr;
+        if (holder.link) {
+            [holder.link invalidate];
+            holder.link = nil;
         }
         (void)CFBridgingRelease(link_ptr);
     }
 }
+#pragma clang diagnostic pop
