@@ -4,6 +4,7 @@ Host-neutral Moonlight-protocol client for Android and desktop, mirrored to Rama
 
 - Start from the [code map](docs/code-map.md) and its narrowest test.
 - Gate host extras by `HostCapabilities`, never by brand; user-facing text says Nightjar.
+- Never add client-side workarounds in Nightjar to compensate for third-party host bugs (such as duplicate `<uniqueid>` on Vibepollo/Sunshine); fix host-side issues on the host when it is Rubylight, and otherwise tell the reporter it is a host-side bug.
 - Android and desktop stay at parity: shared Rust lives under `protocol/`, and a decision both apps make goes in `nightjar-policy` (`protocol/policy/`), which Android reaches through JNI; touch controls are Android-only.
 - Desktop builds for Windows, Linux and macOS: gate Linux-only code with `target_os = "linux"` (`cfg(unix)` includes macOS); a changed shader `.spv` needs `protocol/desktop-media/src/metal/generate.py`.
 - Settings are declared once in `protocol/policy/settings.toml`; `python scripts/generate-settings.py` writes the generated Rust, Java and `docs/settings.md`, which are never edited by hand (`--check` finds stale ones).
