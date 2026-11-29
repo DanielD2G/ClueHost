@@ -68,8 +68,12 @@ final class GameStreamLoops {
         if (!game.connected || game.rateChanges == null || !game.rateChanges.automaticOn() || game.decoderRenderer == null) return;
         long now = SystemClock.uptimeMillis();
         game.rateChanges.setThermalLevel(game.adaptation.adaptationThermalLevel());
+        boolean pyroWave = (game.decoderRenderer.getActiveVideoFormat() & MoonBridge.VIDEO_FORMAT_MASK_PYROWAVE) != 0;
+        float lossPercent = pyroWave
+                ? game.decoderRenderer.getPyroWaveLossPercent()
+                : game.decoderRenderer.getNetworkFrameLossPercent();
         if (!game.hostActionInProgress && game.streamMenu == null && !game.rateChanges.sampleAutomatic(now,
-                game.decoderRenderer.hasRecentVideoFrames(now), game.decoderRenderer.getNetworkFrameLossPercent(),
+                game.decoderRenderer.hasRecentVideoFrames(now), lossPercent,
                 game.decoderRenderer.getQueueDelayMs())) {
             LimeLog.warning("Automatic bitrate: a rate change could not be sent; off for this stream");
             game.messages.alert(R.string.stream_rate_change_auto_not_sent, Toast.LENGTH_LONG);

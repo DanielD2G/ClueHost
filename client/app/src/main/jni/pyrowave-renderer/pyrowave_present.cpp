@@ -235,10 +235,10 @@ void Renderer::stopWorkers() {
     slotReady.notify_all();
     if (completer.joinable()) completer.join();
     if (presenter.joinable()) presenter.join();
-    // A completed frame can still be waiting for the presenter when stop
-    // is requested. Retire it after both workers have relinquished ownership.
+    // Completed frames can still be waiting for the presenter when stop
+    // is requested. Retire them after both workers have relinquished ownership.
     std::lock_guard<std::mutex> lock(slotMutex);
-    if (schedule.ready() >= 0) {
+    while (schedule.ready() >= 0) {
         const int index = schedule.beginPresent();
         pushRelease(slots[index].ptsUs, 0, false);
         schedule.finishPresent();
@@ -370,8 +370,8 @@ bool Renderer::presentSlot(int index) {
     // host cadence.
     if (framePacingMode == 0 || slots[index].hostPresentationTimeUs <= 0) {
         std::lock_guard<std::mutex> lock(slotMutex);
-        const int replaced = schedule.replaceDrawingWithReady();
-        if (replaced >= 0) {
+        int replaced;
+        while ((replaced = schedule.replaceDrawingWithReady()) >= 0) {
             pushRelease(slots[replaced].ptsUs, 0, false);
             presentStats.replaced++;
             index = schedule.drawing();

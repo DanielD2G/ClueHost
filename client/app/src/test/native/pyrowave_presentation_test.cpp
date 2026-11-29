@@ -218,9 +218,16 @@ static void swapchainImageCounts() {
     assert(pyroSwapchainImageCount(3, 8, PYRO_PRESENT_MODE_FIFO) == 3);
     assert(pyroSwapchainImageCount(2, 0, PYRO_PRESENT_MODE_FIFO) == 2);
 
-    // FIFO_LATEST_READY and IMMEDIATE also use minImageCount directly.
-    assert(pyroSwapchainImageCount(3, 8, PYRO_PRESENT_MODE_FIFO_LATEST_READY) == 3);
+    // IMMEDIATE keeps minImageCount directly.
     assert(pyroSwapchainImageCount(2, 8, PYRO_PRESENT_MODE_IMMEDIATE) == 2);
+
+    // FIFO_LATEST_READY needs at least 3 images (scanning out + queued + rendering) so acquire
+    // does not stall on vsync when caps.minImageCount == 2, while staying at 3 when min == 3.
+    assert(pyroSwapchainImageCount(2, 0, PYRO_PRESENT_MODE_FIFO_LATEST_READY) == 3);
+    assert(pyroSwapchainImageCount(2, 8, PYRO_PRESENT_MODE_FIFO_LATEST_READY) == 3);
+    assert(pyroSwapchainImageCount(2, 2, PYRO_PRESENT_MODE_FIFO_LATEST_READY) == 2);
+    assert(pyroSwapchainImageCount(3, 8, PYRO_PRESENT_MODE_FIFO_LATEST_READY) == 3);
+    assert(pyroSwapchainImageCount(4, 0, PYRO_PRESENT_MODE_FIFO_LATEST_READY) == 4);
 
     // MAILBOX adds +1 spare image so a newer frame can replace a queued one without blocking.
     assert(pyroSwapchainImageCount(2, 0, PYRO_PRESENT_MODE_MAILBOX) == 3);

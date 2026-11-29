@@ -57,6 +57,8 @@ public class GameRateChangeTest {
         // Queries the sender cannot send yet, as a control stream that cannot carry them.
         int unsentQueries;
         float frameLossPercent;
+        float pyroWaveLossPercent;
+        int activeVideoFormat;
         Game game;
         PreferenceConfiguration prefs;
 
@@ -160,6 +162,8 @@ public class GameRateChangeTest {
                     false, false, "", null) {
                 @Override public boolean hasRecentVideoFrames(long nowMs) { return true; }
                 @Override public float getNetworkFrameLossPercent() { return frameLossPercent; }
+                @Override public float getPyroWaveLossPercent() { return pyroWaveLossPercent; }
+                @Override public int getActiveVideoFormat() { return activeVideoFormat; }
             };
             ReflectionHelpers.setField(game, "decoderRenderer", renderer);
         }
@@ -526,6 +530,27 @@ public class GameRateChangeTest {
         assertEquals(h.game.getString(R.string.summary_rate_change_bitrate), ShadowToast.getTextOfLatestToast());
         h.runUntilAutomaticAsks();
         assertFalse(h.sent.isEmpty());
+    }
+
+    @Test
+    public void automaticBitrateUsesPyroWaveLossOnlyForPyroWaveStreams() {
+        h.prefs.rateChangeBitrate = true;
+        h.frameLossPercent = 0f;
+        h.pyroWaveLossPercent = 6f;
+
+        // Non-PyroWave streams feed network frame loss, so PyroWave record loss alone does not cut.
+        h.activeVideoFormat = com.limelight.nvstream.jni.MoonBridge.VIDEO_FORMAT_H265;
+        h.startStream(h.recording());
+        Harness.runFor((int) (ClientHintBitrateController.START_DELAY_MS / 1000) + 3);
+        assertTrue("non-PyroWave stream ignores PyroWave record loss", h.sent.isEmpty());
+
+        // PyroWave streams feed PyroWave loss so record loss inside recovered frames triggers cuts.
+        h.activeVideoFormat = com.limelight.nvstream.jni.MoonBridge.VIDEO_FORMAT_PYROWAVE;
+        h.startStream(h.recording());
+        Harness.runFor((int) (ClientHintBitrateController.START_DELAY_MS / 1000) + 3);
+        assertFalse("PyroWave stream cuts on PyroWave record loss", h.sent.isEmpty());
+        assertTrue("bitrate cut below ceiling", h.sent.get(0)[1] < 50_000);
+        assertEquals("only the bitrate", 0, h.sent.get(0)[2]);
     }
 
     @Test

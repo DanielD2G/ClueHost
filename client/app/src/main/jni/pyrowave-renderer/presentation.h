@@ -179,13 +179,16 @@ constexpr int32_t PYRO_PRESENT_MODE_MAILBOX = 1;
 constexpr int32_t PYRO_PRESENT_MODE_FIFO = 2;
 constexpr int32_t PYRO_PRESENT_MODE_FIFO_LATEST_READY = 1000361000;
 
-// Add one spare image only for MAILBOX so a newer frame can replace a queued one without blocking.
-// FIFO, FIFO_LATEST_READY and IMMEDIATE keep minImageCount directly (Android WSI often exposes
-// minImageCount == 3 with FIFO only, where +1 would allocate a 4th queue slot).
+// MAILBOX adds one spare image and FIFO_LATEST_READY ensures at least 3 images (1 scanning out,
+// 1 queued, 1 rendering) so a newer frame can replace a queued one before vsync without blocking
+// vkAcquireNextImageKHR. FIFO and IMMEDIATE keep minImageCount directly (Android WSI often
+// exposes minImageCount == 3 with FIFO only, where +1 would allocate a 4th queue slot).
 inline uint32_t pyroSwapchainImageCount(uint32_t minImageCount, uint32_t maxImageCount, int32_t presentMode) {
     uint32_t count = minImageCount;
     if (presentMode == PYRO_PRESENT_MODE_MAILBOX && minImageCount < UINT32_MAX) {
         count = minImageCount + 1;
+    } else if (presentMode == PYRO_PRESENT_MODE_FIFO_LATEST_READY) {
+        count = std::max(minImageCount, uint32_t(3));
     }
     if (maxImageCount > 0) {
         count = std::min(count, maxImageCount);

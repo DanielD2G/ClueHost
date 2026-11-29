@@ -41,17 +41,22 @@ final class MediaCodecFramePresenter {
         if (r.vulkanRenderer != null) {
             r.vulkanOutputs++;
             r.vulkanHelper.handOutputToVulkan(outIndex, ptsUs);
-        } else if (r.prefs.framePacing != PreferenceConfiguration.FRAME_PACING_BALANCED ||
-                !r.vsyncPacer.balancedPacesOnVsync()) {
-            if (r.prefs.framePacing == PreferenceConfiguration.FRAME_PACING_BALANCED) {
-                r.balancedOnOutput++;
-                dropOutputsQueuedForDisplay();
-            }
-            // A drain that ends on a format change returns it for the check below.
-            outIndex = releaseNewestOutput(outIndex, ptsUs, info, outputDrainStartNs);
         } else {
-            r.balancedOnVsync++;
-            queueOutputForDisplay(outIndex, ptsUs);
+            if (cadenceGuard.consumePendingFlush()) {
+                PacingCadenceGuard.resetAccumulators(r.debt, r.residency, displayQueue);
+            }
+            if (r.prefs.framePacing != PreferenceConfiguration.FRAME_PACING_BALANCED ||
+                    !r.vsyncPacer.balancedPacesOnVsync()) {
+                if (r.prefs.framePacing == PreferenceConfiguration.FRAME_PACING_BALANCED) {
+                    r.balancedOnOutput++;
+                    dropOutputsQueuedForDisplay();
+                }
+                // A drain that ends on a format change returns it for the check below.
+                outIndex = releaseNewestOutput(outIndex, ptsUs, info, outputDrainStartNs);
+            } else {
+                r.balancedOnVsync++;
+                queueOutputForDisplay(outIndex, ptsUs);
+            }
         }
         return outIndex;
     }
@@ -198,22 +203,26 @@ final class MediaCodecFramePresenter {
         if (smooth && outIndex != MediaCodec.INFO_OUTPUT_FORMAT_CHANGED && !r.stopping &&
                 r.codecRecoveryType.get() == MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE) {
             long refreshNs;
+            boolean adaptive;
             synchronized (r.vsyncMonitor) {
                 refreshNs = r.vsyncIntervalNs;
+                adaptive = r.prefs.vrr || r.vsyncPacer.adaptiveInUse();
             }
-            int depth = DecoderQueuePolicy.depth(r.numFramesIn, r.numFramesOut, r.decoderDepthBase);
-            PacingCadenceGuard.Action guardAction = cadenceGuard.evaluateResidency(
-                    r.frameLatencyStats.getInputToOutputNs(lastIndex),
-                    r.vsyncPacer.contentIntervalNs(),
-                    refreshNs,
-                    depth,
-                    true);
-            if (guardAction == PacingCadenceGuard.Action.FLUSH_STALE_CADENCE) {
-                PacingCadenceGuard.resetAccumulators(r.debt, r.residency, displayQueue);
-            } else if (guardAction == PacingCadenceGuard.Action.TRIM_ONE_FRAME && drained == 0 && !r.debt.shouldDrop()) {
-                r.frameLatencyStats.onOutputDropped(lastIndex, "cadence_residency", r.nowNs(), reportsRenderTimes());
-                r.videoDecoder.releaseOutputBuffer(lastIndex, false);
-                return outIndex;
+            if (!adaptive) {
+                int depth = DecoderQueuePolicy.depth(r.numFramesIn, r.numFramesOut, r.decoderDepthBase);
+                PacingCadenceGuard.Action guardAction = cadenceGuard.evaluateResidency(
+                        r.frameLatencyStats.getInputToOutputNs(lastIndex),
+                        r.vsyncPacer.contentIntervalNs(),
+                        refreshNs,
+                        depth,
+                        true);
+                if (guardAction == PacingCadenceGuard.Action.FLUSH_STALE_CADENCE) {
+                    PacingCadenceGuard.resetAccumulators(r.debt, r.residency, displayQueue);
+                } else if (guardAction == PacingCadenceGuard.Action.TRIM_ONE_FRAME && drained == 0 && !r.debt.shouldDrop()) {
+                    r.frameLatencyStats.onOutputDropped(lastIndex, "cadence_residency", r.nowNs(), reportsRenderTimes());
+                    r.videoDecoder.releaseOutputBuffer(lastIndex, false);
+                    return outIndex;
+                }
             }
         }
 
