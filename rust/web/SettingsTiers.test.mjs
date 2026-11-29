@@ -41,11 +41,11 @@ test('every key in the tier lists is a setting, and no key has two tiers', () =>
   assert.equal(tierOf('amd_preanalysis'), 'everyday');
 });
 
-test('no topic tab starts with more than 40 settings outside its folded groups', () => {
+test('no topic tab starts with more than 12 settings outside its folded groups', () => {
   const folded = (group) => FOLDED_GROUPS.has(group.name) || TRAILING_GROUPS.has(group.name);
   for (const tab of topics) {
     const count = keysOf(layoutOf(tab).groups.filter((group) => !folded(group))).length;
-    assert.ok(count <= 40, `${tab} shows ${count}`);
+    assert.ok(count <= 12, `${tab} shows ${count}`);
   }
 });
 

@@ -56,10 +56,14 @@ test('every setting lands in one tab, under a group that tab orders or folds', (
 test('the groups most people leave alone fold in place, open when customized', async () => {
   const { FOLDED_GROUPS } = await server.ssrLoadModule('/src/lib/schema/main.ts');
   assert.deepEqual([...FOLDED_GROUPS].sort(), [
-    'After a stream', 'Battle.net options', 'Bitrate and network', 'Capture', 'EA app options', 'Epic Games options',
-    'Frame limiter', 'Frame pacing', 'GOG options', 'Game folders', 'HDR', 'Hardware metrics', 'Keyboard', 'Lossless Scaling',
-    'Microsoft Store and Xbox options', 'Mouse, pen and touch', 'Playnite', 'Playnite launch focus', 'Remote monitors',
-    'Steam Deck and back grips', 'Steam options', 'Stream DVR and clips', 'Ubisoft Connect options',
+    'After a stream', 'Audio devices', 'Battle.net options', 'Bitrate and network', 'Capture', 'Clipboard',
+    'Codecs', 'Commands around every app', 'Commands from devices', 'Compatibility', 'Controllers', 'Couch menu',
+    'Covers', 'EA app options', 'Encoder', 'Epic Games options', 'File transfer', 'Frame limiter', 'Frame pacing',
+    'GOG options', 'Game folders', 'HDR', 'Hardware metrics', 'Keyboard', 'Library sync', 'Lossless Scaling',
+    'Microsoft Store and Xbox options', 'Mouse, pen and touch', 'Play together', 'Playnite', 'Playnite launch focus',
+    'Privacy', 'RTX HDR', 'RTX Video enhancement', 'Remote monitors', 'Resolution and refresh rate', 'Shared folders',
+    'Sleep and wake', 'Steam Deck and back grips', 'Steam options', 'Stream DVR and clips', 'Streams', 'Tray',
+    'USB devices', 'Ubisoft Connect options', 'Updates', 'Virtual speakers', 'WebRTC',
   ]);
   for (const group of FOLDED_GROUPS) {
     const members = schema.settings.filter((setting) => setting.group === group);
@@ -72,8 +76,7 @@ test('the groups most people leave alone fold in place, open when customized', a
     assert.ok(groupRank([...tabs][0], group) < 1000, group);
   }
   // The launcher groups belong to Games, where each Games tile links its own options.
-  // One shared Library sync group, open, in the Games tab with the five sync options.
-  assert.equal(FOLDED_GROUPS.has('Library sync'), false);
+  // One shared Library sync group in the Games tab with the five sync options.
   assert.deepEqual(
     schema.settings.filter((setting) => setting.group === 'Library sync').map((setting) => setting.key),
     ['library_auto_sync', 'library_autosync_remove_uninstalled', 'library_sync_all_installed', 'library_recent_games', 'library_recent_max_age_days'],
