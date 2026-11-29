@@ -254,8 +254,8 @@ final class MediaCodecSession {
             }
             LimeLog.info("Using codec " + selectedDecoderInfo.getName() + " for hardware decoding " + format.getString(MediaFormat.KEY_MIME));
             r.activeDecoderName = selectedDecoderInfo.getName();
-            r.debt.watchDisplay(PacingCadenceGuard.watchesDisplayQueue(
-                    r.activeDecoderName, r.framePresenter.cadenceGuard.hasValidatedDisplayCallbacks()));
+            r.framePresenter.cadenceGuard.resetDisplayCallbacks();
+            r.debt.watchDisplay(PacingCadenceGuard.watchesDisplayQueue(r.activeDecoderName, false));
             startLowLatencyRepairs(format, r.activeDecoderName);
             configured = true;
             // Only now, with this try complete (a later step failing would clear the limits again):
@@ -558,7 +558,11 @@ final class MediaCodecSession {
         }
         r.streamFrameRateMilliHz = FramePacingPolicy.negotiatedFrameRateMilliHz(
                 r.streamFrameRateMilliHz, redrawRate);
-        r.framePresenter.cadenceGuard.onStreamOrDisplayCadence(r.streamFrameRateMilliHz, r.vsyncIntervalNs);
+        long refreshNs;
+        synchronized (r.vsyncMonitor) {
+            refreshNs = r.vsyncIntervalNs;
+        }
+        r.framePresenter.cadenceGuard.onStreamOrDisplayCadence(r.streamFrameRateMilliHz, refreshNs);
         String drop = NightjarPolicyJni.videoHostTenBitDrop(r.packedTenBitOffered, r.codecSelector.packedHdrDrop,
                 format, r.codecSelector.hostPacked444Modes);
         if (drop != null && !drop.equals(r.codecSelector.packedHdrDrop)) {
@@ -714,6 +718,7 @@ final class MediaCodecSession {
             r.vulkanHelper.closeUpscaler();
         }
         r.telemetry.stopLatencyThread();
+        r.framePresenter.cadenceGuard.resetDisplayCallbacks();
         r.refreshSlots.close(); r.vsyncPacer.holdStamp.close(); r.residency.close(); r.debt.close();
         r.inFlight.close(); r.framePresenter.displayQueue.close(); r.presentScheduler.close(); r.compositorWatch.close();
         if (r.recoveryBackoff != null) r.recoveryBackoff.close();

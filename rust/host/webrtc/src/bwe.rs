@@ -19,6 +19,9 @@ pub const FLOOR_DIVISOR: u32 = 5;
 pub const HEADROOM_PERCENT: u64 = 90;
 /// Cadence for `str0m` TWCC/RTCP statistics snapshots feeding adaptive bitrate control.
 pub const STATS_INTERVAL: Duration = Duration::from_millis(250);
+/// Minimum spacing between mild congestion signals so `PeerStats` and `MediaEgressStats` from the
+/// same stats pass never double-count a single mild loss interval.
+pub const MILD_SIGNAL_MIN_SPACING: Duration = Duration::from_millis(125);
 /// Minimum interval between consecutive congestion step-downs.
 pub const STEP_DOWN_COOLDOWN: Duration = Duration::from_millis(500);
 /// Clean hold time above current target before ramping video bitrate back up.
@@ -53,6 +56,8 @@ pub struct WebRtcBwe {
     recovery_since: Option<Instant>,
     mild_signals_window_start: Option<Instant>,
     mild_signals: u32,
+    last_mild_signal: Option<Instant>,
+    saw_twcc_stats: bool,
     min_rtt: Option<Duration>,
     last_nacks: u64,
 }
@@ -72,6 +77,8 @@ impl WebRtcBwe {
             recovery_since: None,
             mild_signals_window_start: None,
             mild_signals: 0,
+            last_mild_signal: None,
+            saw_twcc_stats: false,
             min_rtt: None,
             last_nacks: 0,
         }
@@ -184,6 +191,13 @@ impl WebRtcBwe {
     pub fn on_congestion_signal(&mut self, now: Instant, severe: bool) -> Option<u32> {
         self.recovery_since = None;
         if !severe {
+            if self
+                .last_mild_signal
+                .is_some_and(|at| now.saturating_duration_since(at) < MILD_SIGNAL_MIN_SPACING)
+            {
+                return None;
+            }
+            self.last_mild_signal = Some(now);
             let expired = self
                 .mild_signals_window_start
                 .is_none_or(|at| now.saturating_duration_since(at) > Duration::from_secs(1));
@@ -216,6 +230,27 @@ impl WebRtcBwe {
         None
     }
 
+    fn maybe_recover(&mut self, now: Instant) -> Option<u32> {
+        if self.target_kbps >= self.max_kbps {
+            return None;
+        }
+        let since = *self.recovery_since.get_or_insert(now);
+        if now.saturating_duration_since(since) < STEP_UP_HOLD {
+            return None;
+        }
+        let step = ((u64::from(self.target_kbps) * STEP_UP_PERCENT) / 100).max(250) as u32;
+        let next = self
+            .target_kbps
+            .saturating_add(step)
+            .clamp(self.min_kbps, self.max_kbps);
+        if next > self.target_kbps {
+            self.target_kbps = next;
+            self.recovery_since = Some(now);
+            return Some(next);
+        }
+        None
+    }
+
     /// Process periodic `str0m` TWCC `PeerStats` (`egress_loss_fraction`, `rtt`) without needing
     /// `str0m`'s internal leaky-bucket pacer.
     pub fn on_twcc_stats(
@@ -226,6 +261,7 @@ impl WebRtcBwe {
     ) -> Option<u32> {
         let loss = egress_loss_fraction.filter(|l| l.is_finite() && *l >= 0.0);
         if let Some(loss) = loss {
+            self.saw_twcc_stats = true;
             if loss >= SEVERE_LOSS_FRACTION {
                 return self.on_congestion_signal(now, true);
             }
@@ -254,25 +290,14 @@ impl WebRtcBwe {
         }
 
         // Clean TWCC feedback: if below ceiling, hold for STEP_UP_HOLD then ramp smoothly back up.
-        if loss.is_some_and(|l| l < CLEAN_LOSS_FRACTION) && self.target_kbps < self.max_kbps {
-            let since = *self.recovery_since.get_or_insert(now);
-            if now.saturating_duration_since(since) >= STEP_UP_HOLD {
-                let step = ((u64::from(self.target_kbps) * STEP_UP_PERCENT) / 100).max(250) as u32;
-                let next = self
-                    .target_kbps
-                    .saturating_add(step)
-                    .clamp(self.min_kbps, self.max_kbps);
-                if next > self.target_kbps {
-                    self.target_kbps = next;
-                    self.recovery_since = Some(now);
-                    return Some(next);
-                }
-            }
+        if loss.is_some_and(|l| l < CLEAN_LOSS_FRACTION) {
+            return self.maybe_recover(now);
         }
         None
     }
 
     /// Process periodic video `MediaEgressStats` (`nacks` counter and RTCP RR `loss` fraction).
+    /// Also drives clean recovery when the remote peer does not send TWCC reports.
     pub fn on_egress_stats(
         &mut self,
         now: Instant,
@@ -287,6 +312,12 @@ impl WebRtcBwe {
         }
         if delta_nacks >= 3 || rr_loss.is_some_and(|l| l >= MILD_LOSS_FRACTION) {
             return self.on_congestion_signal(now, false);
+        }
+        if !self.saw_twcc_stats
+            && delta_nacks == 0
+            && rr_loss.is_none_or(|l| l < CLEAN_LOSS_FRACTION)
+        {
+            return self.maybe_recover(now);
         }
         None
     }
@@ -470,6 +501,37 @@ mod tests {
             bwe.on_egress_stats(start + STATS_INTERVAL, 12, Some(0.0)),
             Some(15_000)
         );
+        // Without TWCC feedback (`egress_loss_fraction = None`), clean MediaEgressStats still
+        // recovers smoothly after STEP_UP_HOLD instead of getting stuck at 15 Mbps.
+        let t_clean = start + STATS_INTERVAL * 2;
+        assert_eq!(bwe.on_twcc_stats(t_clean, None, None), None);
+        assert_eq!(bwe.on_egress_stats(t_clean, 12, Some(0.0)), None);
+        let recovered = bwe
+            .on_egress_stats(t_clean + STEP_UP_HOLD, 12, Some(0.0))
+            .expect("non-TWCC peer must recover after clean hold");
+        assert!(recovered > 15_000 && recovered <= 20_000, "{recovered}");
+    }
+
+    #[test]
+    fn same_tick_peer_and_egress_mild_loss_do_not_double_count() {
+        let start = Instant::now();
+        let mut bwe = WebRtcBwe::new(20_000);
+        // Both PeerStats and MediaEgressStats fire at the same timestamp with mild loss (3%):
+        // must count as ONE mild interval, not an immediate cut.
+        assert_eq!(
+            bwe.on_twcc_stats(start, Some(0.03), Some(Duration::from_millis(4))),
+            None
+        );
+        assert_eq!(bwe.on_egress_stats(start, 4, Some(0.03)), None);
+        assert_eq!(bwe.target_kbps(), 20_000);
+
+        // A second distinct stats interval (250 ms later) with mild loss triggers the cut.
+        let cut = bwe.on_twcc_stats(
+            start + STATS_INTERVAL,
+            Some(0.03),
+            Some(Duration::from_millis(4)),
+        );
+        assert_eq!(cut, Some(17_000));
     }
 
     #[test]

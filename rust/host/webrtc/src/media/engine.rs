@@ -139,6 +139,20 @@ impl Engine {
         start: Instant,
         authenticated: Arc<AtomicBool>,
     ) -> Self {
+        let negotiated_video_kbps = butterpollo_media_policy::rtsp::Negotiated::webrtc(
+            spec.video.width,
+            spec.video.height,
+            spec.video.fps,
+            match spec.video.codec {
+                VideoCodec::H264 => butterpollo_media_policy::rtsp::WebRtcCodec::H264,
+                VideoCodec::Hevc => butterpollo_media_policy::rtsp::WebRtcCodec::Hevc,
+                VideoCodec::Av1 => butterpollo_media_policy::rtsp::WebRtcCodec::Av1,
+            },
+            spec.video.hdr,
+            spec.video.bitrate_kbps,
+            spec.audio.channels,
+        )
+        .bitrate_kbps;
         Self {
             rtc,
             ids,
@@ -157,7 +171,7 @@ impl Engine {
             closed: false,
             disconnected_since: None,
             ice: IceRestartState::default(),
-            bwe: WebRtcBwe::new(spec.video.bitrate_kbps),
+            bwe: WebRtcBwe::new(negotiated_video_kbps),
             emitting_rtp_ts: None,
             emitting_frame_bytes: 0,
             frame_wire_bytes: 0,
@@ -287,7 +301,9 @@ impl Engine {
         match self.ice.poll(now) {
             IceAction::None => {}
             IceAction::TriggerRestart => {
-                tracing::warn!("webrtc: ICE path still down; requesting fast ICE restart");
+                tracing::warn!(
+                    "webrtc: ICE path stayed down past fast-recovery threshold; holding session open within disconnect grace"
+                );
                 self.events.push(TransportEvent::IceRestartNeeded);
             }
             IceAction::GraceExpired => {

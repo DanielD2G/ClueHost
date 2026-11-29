@@ -97,29 +97,83 @@ public class PacingCadenceGuardTest {
         guard.onStreamOrDisplayCadence(60_000, NS_90HZ);
         guard.consumePendingFlush();
 
-        // Transient spikes (< SUSTAINED_RESIDENCY_FRAMES) must not drop frames.
+        // Establish a realistic 8 ms steady baseline on mismatched 90 Hz refresh.
+        long baselineNs = 8_000_000L;
+        assertEquals(PacingCadenceGuard.Action.HOLD,
+                guard.evaluateResidency(baselineNs, NS_60HZ, NS_90HZ, 0, true));
+
+        // Transient excess spikes (< SUSTAINED_RESIDENCY_FRAMES) must not drop frames.
         for (int i = 0; i < PacingCadenceGuard.SUSTAINED_RESIDENCY_FRAMES - 1; i++) {
             assertEquals(PacingCadenceGuard.Action.HOLD,
-                    guard.evaluateResidency(mismatchedBudget + 4_000_000L, NS_60HZ, NS_90HZ, 1, true));
+                    guard.evaluateResidency(baselineNs + mismatchedBudget + 4_000_000L, NS_60HZ, NS_90HZ, 1, true));
         }
         // Reset on one good frame.
         assertEquals(PacingCadenceGuard.Action.HOLD,
-                guard.evaluateResidency(8_000_000L, NS_60HZ, NS_90HZ, 0, true));
+                guard.evaluateResidency(baselineNs, NS_60HZ, NS_90HZ, 0, true));
 
-        // Sustained debt trims exactly one frame on the threshold frame.
+        // framesBehind == 0 must NEVER drop even when excess residency exceeds budget.
+        for (int i = 0; i < PacingCadenceGuard.SUSTAINED_RESIDENCY_FRAMES + 4; i++) {
+            assertEquals(PacingCadenceGuard.Action.HOLD,
+                    guard.evaluateResidency(baselineNs + mismatchedBudget + 10_000_000L, NS_60HZ, NS_90HZ, 0, true));
+        }
+        assertEquals(0, guard.totalTrims());
+
+        // Sustained excess debt with framesBehind >= 1 trims exactly one frame on threshold.
         for (int i = 0; i < PacingCadenceGuard.SUSTAINED_RESIDENCY_FRAMES - 1; i++) {
             assertEquals(PacingCadenceGuard.Action.HOLD,
-                    guard.evaluateResidency(mismatchedBudget + 5_000_000L, NS_60HZ, NS_90HZ, 1, true));
+                    guard.evaluateResidency(baselineNs + mismatchedBudget + 5_000_000L, NS_60HZ, NS_90HZ, 1, true));
         }
         assertEquals(PacingCadenceGuard.Action.TRIM_ONE_FRAME,
-                guard.evaluateResidency(mismatchedBudget + 5_000_000L, NS_60HZ, NS_90HZ, 1, true));
+                guard.evaluateResidency(baselineNs + mismatchedBudget + 5_000_000L, NS_60HZ, NS_90HZ, 1, true));
         assertEquals(1, guard.totalTrims());
+    }
+
+    @Test
+    public void matchedRefreshAndHighSteadyLatencyNeverFalseDropAndIneffectiveTrimReanchors() {
+        // Matched refresh (120 fps on 120 Hz) with high steady decode latency (30 ms = 3.6x frame)
+        // must NEVER drop under PacingCadenceGuard (matched refresh stays owned by Debt).
+        PacingCadenceGuard matched = new PacingCadenceGuard();
+        matched.onStreamOrDisplayCadence(120_000, NS_120HZ);
+        matched.consumePendingFlush();
+        for (int i = 0; i < PacingCadenceGuard.SUSTAINED_RESIDENCY_FRAMES * 3; i++) {
+            assertEquals(PacingCadenceGuard.Action.HOLD,
+                    matched.evaluateResidency(30_000_000L, NS_120HZ, NS_120HZ, 2, true));
+        }
+        assertEquals(0, matched.totalTrims());
+
+        // Mismatched refresh (60 fps on 90 Hz) with steady high 26 ms decode latency never drops
+        // because excess over baseline (26 ms - 26 ms = 0) stays within budget.
+        PacingCadenceGuard steadyHigh = new PacingCadenceGuard();
+        steadyHigh.onStreamOrDisplayCadence(60_000, NS_90HZ);
+        steadyHigh.consumePendingFlush();
+        for (int i = 0; i < PacingCadenceGuard.SUSTAINED_RESIDENCY_FRAMES * 3; i++) {
+            assertEquals(PacingCadenceGuard.Action.HOLD,
+                    steadyHigh.evaluateResidency(26_000_000L, NS_60HZ, NS_90HZ, 1, true));
+        }
+        assertEquals(0, steadyHigh.totalTrims());
+
+        // If residency jumps from 8 ms to a new steady 38 ms floor and one trim does NOT lower it,
+        // the guard re-anchors baseline to 38 ms and stops dropping permanently.
+        PacingCadenceGuard reanchor = new PacingCadenceGuard();
+        reanchor.onStreamOrDisplayCadence(60_000, NS_90HZ);
+        reanchor.consumePendingFlush();
+        assertEquals(PacingCadenceGuard.Action.HOLD,
+                reanchor.evaluateResidency(8_000_000L, NS_60HZ, NS_90HZ, 0, true));
+        int trims = 0;
+        for (int i = 0; i < PacingCadenceGuard.SUSTAINED_RESIDENCY_FRAMES * 4; i++) {
+            if (reanchor.evaluateResidency(38_000_000L, NS_60HZ, NS_90HZ, 1, true)
+                    == PacingCadenceGuard.Action.TRIM_ONE_FRAME) {
+                trims++;
+            }
+        }
+        assertEquals("ineffective trim must re-anchor baseline after 1 trim", 1, trims);
     }
 
     @Test
     public void displayQueueWatchRequiresValidatedCallbacksForNonTegraCodec2() {
         PacingCadenceGuard guard = new PacingCadenceGuard();
         assertFalse(guard.hasValidatedDisplayCallbacks());
+        assertFalse(guard.consumeDisplayWatchUpgrade());
         // Codec2 decoders stay off until live OnFrameRenderedListener callbacks are verified.
         assertFalse(PacingCadenceGuard.watchesDisplayQueue("c2.mtk.hevc.decoder", false));
         assertFalse(PacingCadenceGuard.watchesDisplayQueue("c2.qti.hevc.decoder", false));
@@ -130,8 +184,16 @@ public class PacingCadenceGuardTest {
             guard.onFrameRenderedCallback();
         }
         assertTrue(guard.hasValidatedDisplayCallbacks());
+        assertTrue("reaching threshold arms one-shot renderer-thread upgrade",
+                guard.consumeDisplayWatchUpgrade());
+        assertFalse(guard.consumeDisplayWatchUpgrade());
         assertTrue(PacingCadenceGuard.watchesDisplayQueue("c2.mtk.hevc.decoder", guard.hasValidatedDisplayCallbacks()));
         assertTrue(PacingCadenceGuard.watchesDisplayQueue("c2.qti.hevc.decoder", guard.hasValidatedDisplayCallbacks()));
+
+        // Resetting callbacks on decoder switch clears validation and upgrade flag.
+        guard.resetDisplayCallbacks();
+        assertFalse(guard.hasValidatedDisplayCallbacks());
+        assertFalse(guard.consumeDisplayWatchUpgrade());
     }
 
     @Test

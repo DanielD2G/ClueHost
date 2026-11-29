@@ -304,16 +304,25 @@ impl Bridge {
                 tracing::warn!("WebRTC path down; the session ends if it does not come back")
             }
             TransportEvent::IceRestartNeeded => {
-                tracing::warn!("WebRTC ICE path stayed down; fast ICE restart requested")
+                tracing::warn!(
+                    "WebRTC ICE path stayed down past fast-recovery threshold; holding session open within disconnect grace"
+                )
             }
             TransportEvent::Reconnected => tracing::info!("WebRTC path restored"),
             TransportEvent::BitrateEstimate { target_kbps } => {
                 if let Some(session) = self.session() {
-                    let previous = session.bitrate.swap(target_kbps, Ordering::AcqRel);
-                    if previous != target_kbps {
+                    let ceiling = session.config.bitrate_kbps;
+                    let capped = if ceiling > 0 {
+                        target_kbps.min(ceiling)
+                    } else {
+                        target_kbps
+                    };
+                    let previous = session.bitrate.swap(capped, Ordering::AcqRel);
+                    if previous != capped {
                         tracing::info!(
                             previous_kbps = previous,
-                            target_kbps,
+                            target_kbps = capped,
+                            ceiling_kbps = ceiling,
                             "WebRTC TWCC BWE adjusted target video bitrate"
                         );
                     }

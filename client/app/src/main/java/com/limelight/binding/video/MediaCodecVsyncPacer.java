@@ -146,9 +146,11 @@ final class MediaCodecVsyncPacer {
                 r.streamDisplay.hasArrSupport();
         float physicalRefreshRate = r.streamDisplay.getMode().getRefreshRate();
         r.reconfigure.updateUpscalingFrameRate(physicalRefreshRate);
+        long intervalNs;
         synchronized (r.vsyncMonitor) {
             r.outputHasArrSupport = arrSupported;
-            r.vsyncIntervalNs = (long) (1000000000.0 / physicalRefreshRate);
+            intervalNs = (long) (1000000000.0 / physicalRefreshRate);
+            r.vsyncIntervalNs = intervalNs;
             r.vsyncPresentationDeadlineNs = r.streamDisplay.getPresentationDeadlineNanos();
             reportedPresentationDeadlineNs = r.vsyncPresentationDeadlineNs;
             r.appVsyncOffsetNs = r.streamDisplay.getAppVsyncOffsetNanos();
@@ -157,6 +159,7 @@ final class MediaCodecVsyncPacer {
             r.refreshSlots.reset();
             r.pyroWaveDisplayClock.reset(r.vsyncIntervalNs);
         }
+        r.framePresenter.cadenceGuard.onStreamOrDisplayCadence(r.streamFrameRateMilliHz, intervalNs);
         r.compositorWatch.resetWindow();
     }
 

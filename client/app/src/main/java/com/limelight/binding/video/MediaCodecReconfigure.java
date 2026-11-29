@@ -278,6 +278,11 @@ final class MediaCodecReconfigure {
         r.streamFrameRateMilliHz = fpsMilliHz;
         r.frameLatencyStats.resetDecodeTiming();
         r.refreshRate = (fpsMilliHz + 500) / 1000;
+        long refreshNs;
+        synchronized (r.vsyncMonitor) {
+            refreshNs = r.vsyncIntervalNs;
+        }
+        r.framePresenter.cadenceGuard.onStreamOrDisplayCadence(fpsMilliHz, refreshNs);
         pendingFrameRate.set(true);
     }
 

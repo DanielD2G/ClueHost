@@ -99,8 +99,9 @@ pub(super) async fn prepare(
         rtx: h.config.read().unwrap().webrtc_rtx(),
     };
     let mut rtc = sdp::rtc_config(&spec)?.build(Instant::now());
-    let extra = [signalled_local];
-    for candidate in collect_local_candidates(local, &extra, None) {
+    // `bind_socket` binds a single-family unicast socket on `local`, so advertise only addresses
+    // this socket can actually receive on.
+    for candidate in collect_local_candidates(local, &[], None) {
         rtc.add_local_candidate(candidate);
     }
     let offer = sdp::create_offer(&mut rtc, &spec)?;

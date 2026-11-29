@@ -14,6 +14,10 @@ public final class PacingCadenceGuard {
     public static final int SUSTAINED_RESIDENCY_FRAMES = 8;
     /** Minimum live {@code OnFrameRenderedListener} callbacks required before trusting C2 display-queue depth. */
     public static final int VALIDATED_CALLBACK_MIN = 3;
+    /** Post-trim verification window used to confirm a trim actually lowered residency. */
+    public static final int TRIM_VERIFY_FRAMES = 4;
+    /** Minimum residency drop (fraction of frame interval) expected after an effective trim. */
+    static final long MIN_TRIM_IMPROVEMENT_DIVISOR = 4;
     /** Maximum residency multiplier allowed on a matched refresh in Smoothest before warning/trim. */
     static final long MATCHED_RESIDENCY_NUMERATOR = 2;
     /** Relative cadence change threshold (1.5%) that marks a stream or display cadence shift. */
@@ -32,11 +36,16 @@ public final class PacingCadenceGuard {
 
     private final AtomicBoolean pendingFlush = new AtomicBoolean(false);
     private final AtomicInteger observedRenderCallbacks = new AtomicInteger(0);
+    private final AtomicBoolean displayWatchUpgradePending = new AtomicBoolean(false);
     private int lastStreamMilliHz;
     private long lastDisplayRefreshNs;
     private int consecutiveOverBudget;
     private int totalTrims;
     private long peakResidencyNs;
+    private long baselineResidencyNs;
+    private long preTrimResidencyNs;
+    private long postTrimMinResidencyNs;
+    private int framesSinceLastTrim;
     private boolean lastMismatchedRefresh;
 
     /**
@@ -45,8 +54,7 @@ public final class PacingCadenceGuard {
      */
     public synchronized void onReconnect() {
         pendingFlush.set(true);
-        consecutiveOverBudget = 0;
-        peakResidencyNs = 0;
+        resetResidencyTrackingLocked();
     }
 
     /**
@@ -58,8 +66,7 @@ public final class PacingCadenceGuard {
                 || isSignificantIntervalShift(lastDisplayRefreshNs, displayRefreshNs);
         if (lastStreamMilliHz == 0 || shifted) {
             pendingFlush.set(true);
-            consecutiveOverBudget = 0;
-            peakResidencyNs = 0;
+            resetResidencyTrackingLocked();
         }
         if (streamFrameRateMilliHz > 0) {
             lastStreamMilliHz = streamFrameRateMilliHz;
@@ -79,13 +86,48 @@ public final class PacingCadenceGuard {
     /** Resets transient residency state after a MediaCodec flush, restart, or reset. */
     public synchronized void onFlushOrReset() {
         pendingFlush.set(false);
-        consecutiveOverBudget = 0;
-        peakResidencyNs = 0;
+        resetResidencyTrackingLocked();
     }
 
-    /** Records a live {@code MediaCodec.OnFrameRenderedListener} callback from the display compositor. */
+    private void resetResidencyTrackingLocked() {
+        consecutiveOverBudget = 0;
+        peakResidencyNs = 0;
+        baselineResidencyNs = 0;
+        preTrimResidencyNs = 0;
+        postTrimMinResidencyNs = 0;
+        framesSinceLastTrim = 0;
+    }
+
+    /**
+     * Records a live {@code MediaCodec.OnFrameRenderedListener} callback from the display
+     * compositor. Arms a one-shot renderer-thread upgrade when {@link #VALIDATED_CALLBACK_MIN}
+     * is reached.
+     */
     public void onFrameRenderedCallback() {
-        observedRenderCallbacks.updateAndGet(v -> v < VALIDATED_CALLBACK_MIN ? v + 1 : v);
+        while (true) {
+            int cur = observedRenderCallbacks.get();
+            if (cur >= VALIDATED_CALLBACK_MIN) {
+                return;
+            }
+            int next = cur + 1;
+            if (observedRenderCallbacks.compareAndSet(cur, next)) {
+                if (next == VALIDATED_CALLBACK_MIN) {
+                    displayWatchUpgradePending.set(true);
+                }
+                return;
+            }
+        }
+    }
+
+    /** Resets display-callback validation when switching or tearing down a decoder. */
+    public void resetDisplayCallbacks() {
+        observedRenderCallbacks.set(0);
+        displayWatchUpgradePending.set(false);
+    }
+
+    /** Consumes the one-shot flag signaling the renderer thread to re-evaluate {@code Debt.watchDisplay}. */
+    public boolean consumeDisplayWatchUpgrade() {
+        return displayWatchUpgradePending.getAndSet(false);
     }
 
     /** Whether live render callbacks have been observed on this session so C2 queue timings are trustworthy. */
@@ -146,15 +188,17 @@ public final class PacingCadenceGuard {
     }
 
     /**
-     * Evaluates one decoded frame's residency in Smoothest or Cap-FPS pacing. Requires
+     * Evaluates one decoded frame's excess residency above observed minimum baseline in Smoothest
+     * or Cap-FPS pacing on mismatched refresh rates. Matched refresh rates stay owned by
+     * {@link DecoderQueuePolicy.Debt}. Requires {@code framesBehind >= 1} and
      * {@link #SUSTAINED_RESIDENCY_FRAMES} consecutive over-budget frames before requesting a
-     * single-frame trim, preventing jitter-induced drops while bounding persistent latency growth.
+     * single-frame trim, and re-anchors the baseline if trimming does not shorten residency.
      */
     public synchronized Action evaluateResidency(long inputToOutputNs, long frameIntervalNs,
                                                  long displayRefreshNs, int framesBehind,
                                                  boolean smoothestMode) {
         if (pendingFlush.getAndSet(false)) {
-            consecutiveOverBudget = 0;
+            resetResidencyTrackingLocked();
             return Action.FLUSH_STALE_CADENCE;
         }
         if (!smoothestMode || inputToOutputNs <= 0 || frameIntervalNs <= 0) {
@@ -164,17 +208,47 @@ public final class PacingCadenceGuard {
         if (inputToOutputNs > peakResidencyNs) {
             peakResidencyNs = inputToOutputNs;
         }
+        if (baselineResidencyNs == 0 || inputToOutputNs < baselineResidencyNs) {
+            baselineResidencyNs = inputToOutputNs;
+        }
+        if (preTrimResidencyNs > 0) {
+            postTrimMinResidencyNs = postTrimMinResidencyNs == 0
+                    ? inputToOutputNs
+                    : Math.min(postTrimMinResidencyNs, inputToOutputNs);
+            framesSinceLastTrim++;
+            if (framesSinceLastTrim >= TRIM_VERIFY_FRAMES) {
+                long minDrop = Math.max(1L, frameIntervalNs / MIN_TRIM_IMPROVEMENT_DIVISOR);
+                if (preTrimResidencyNs - postTrimMinResidencyNs < minDrop) {
+                    // Trimming did not shorten residency (e.g. steady decode pipeline floor rose):
+                    // re-anchor baseline to avoid permanent ineffective frame drops.
+                    baselineResidencyNs = Math.max(baselineResidencyNs, postTrimMinResidencyNs);
+                    consecutiveOverBudget = 0;
+                }
+                preTrimResidencyNs = 0;
+                postTrimMinResidencyNs = 0;
+                framesSinceLastTrim = 0;
+            }
+        }
         boolean mismatched = lastStreamMilliHz > 0
                 ? isMismatchedRefresh(lastStreamMilliHz, displayRefreshNs)
                 : isMismatchedRefresh((int) Math.round(1_000_000_000_000.0 / frameIntervalNs), displayRefreshNs);
         lastMismatchedRefresh = mismatched;
-        long budgetNs = residencyBudgetNs(frameIntervalNs, displayRefreshNs, mismatched);
-        boolean overBudget = inputToOutputNs > budgetNs && (framesBehind >= 1 || inputToOutputNs > budgetNs + frameIntervalNs / 2);
-        if (overBudget) {
+        // Leave matched refresh rates exclusively to DecoderQueuePolicy.Debt, and never trim when
+        // no queued frame sits behind this output.
+        if (!mismatched || framesBehind < 1) {
+            consecutiveOverBudget = 0;
+            return Action.HOLD;
+        }
+        long budgetNs = residencyBudgetNs(frameIntervalNs, displayRefreshNs, true);
+        long excessNs = inputToOutputNs - baselineResidencyNs;
+        if (excessNs > budgetNs) {
             consecutiveOverBudget++;
             if (consecutiveOverBudget >= SUSTAINED_RESIDENCY_FRAMES) {
                 consecutiveOverBudget = 0;
                 totalTrims++;
+                preTrimResidencyNs = inputToOutputNs;
+                postTrimMinResidencyNs = 0;
+                framesSinceLastTrim = 0;
                 return Action.TRIM_ONE_FRAME;
             }
         } else {

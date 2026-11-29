@@ -147,8 +147,10 @@ pub fn parse_trickle_candidate(raw: &str) -> TrickleCandidate {
     }
 }
 
-/// Build local host candidates for `bound`, optional dual-stack secondary interface addresses
-/// (IPv4 + IPv6 pairing), and an optional STUN server-reflexive address (`srflx`).
+/// Build local host candidates for `bound`, optional same-family reachable/forwarded addresses
+/// (e.g. a router's forwarded address matching `bound`'s IP family), and an optional STUN
+/// server-reflexive address (`srflx`). Cross-family addresses are always filtered out so a
+/// single-family UDP socket never advertises an unreachable address family.
 pub fn collect_local_candidates(
     bound: SocketAddr,
     extra_ips: &[IpAddr],
@@ -163,7 +165,11 @@ pub fn collect_local_candidates(
     let allow_loopback = bound.ip().is_loopback();
     for ip in extra_ips {
         let ip = ip.to_canonical();
-        if ip.is_unspecified() || ip.is_multicast() || (ip.is_loopback() && !allow_loopback) {
+        if ip.is_ipv4() != bound.is_ipv4()
+            || ip.is_unspecified()
+            || ip.is_multicast()
+            || (ip.is_loopback() && !allow_loopback)
+        {
             continue;
         }
         let addr = SocketAddr::new(ip, bound.port());
@@ -382,18 +388,24 @@ mod tests {
     }
 
     #[test]
-    fn collect_local_candidates_pairs_dual_stack_and_optional_srflx() {
+    fn collect_local_candidates_filters_wrong_family_and_keeps_same_family_and_srflx() {
         let bound: SocketAddr = "192.168.1.10:8001".parse().unwrap();
-        let v6: IpAddr = "2001:db8::10".parse().unwrap();
+        let wrong_family_v6: IpAddr = "2001:db8::10".parse().unwrap();
+        let forwarded_v4: IpAddr = "203.0.113.42".parse().unwrap();
         let srflx: SocketAddr = "198.51.100.7:41234".parse().unwrap();
         let candidates = collect_local_candidates(
             bound,
-            &[v6, bound.ip(), IpAddr::V4(Ipv4Addr::LOCALHOST)],
+            &[
+                wrong_family_v6,
+                forwarded_v4,
+                bound.ip(),
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+            ],
             Some(srflx),
         );
         assert_eq!(candidates.len(), 3);
         assert_eq!(candidates[0].addr(), bound);
-        assert_eq!(candidates[1].addr(), SocketAddr::new(v6, 8001));
+        assert_eq!(candidates[1].addr(), SocketAddr::new(forwarded_v4, 8001));
         assert_eq!(candidates[2].addr(), srflx);
     }
 

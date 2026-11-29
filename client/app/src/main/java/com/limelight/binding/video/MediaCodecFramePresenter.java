@@ -161,6 +161,15 @@ final class MediaCodecFramePresenter {
         boolean shown = true;
         boolean scheduled = FramePacingPolicy.schedulesFrames(r.hostFrameTimes, r.prefs.framePacing);
         boolean smooth = FramePacingPolicy.recoversDecoderDebt(r.hostFrameTimes, r.prefs.framePacing);
+        if (cadenceGuard.consumePendingFlush()) {
+            PacingCadenceGuard.resetAccumulators(r.debt, r.residency, displayQueue);
+        }
+        if (cadenceGuard.consumeDisplayWatchUpgrade()) {
+            String decoderName = r.activeDecoderName;
+            if (decoderName != null) {
+                r.debt.watchDisplay(PacingCadenceGuard.watchesDisplayQueue(decoderName, true));
+            }
+        }
         if (scheduled) noteResidency(lastIndex);
         else if (smooth) noteDebt(lastIndex);
         while (!r.stopping && r.codecRecoveryType.get() == MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE &&
@@ -188,11 +197,15 @@ final class MediaCodecFramePresenter {
 
         if (smooth && outIndex != MediaCodec.INFO_OUTPUT_FORMAT_CHANGED && !r.stopping &&
                 r.codecRecoveryType.get() == MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE) {
+            long refreshNs;
+            synchronized (r.vsyncMonitor) {
+                refreshNs = r.vsyncIntervalNs;
+            }
             int depth = DecoderQueuePolicy.depth(r.numFramesIn, r.numFramesOut, r.decoderDepthBase);
             PacingCadenceGuard.Action guardAction = cadenceGuard.evaluateResidency(
                     r.frameLatencyStats.getInputToOutputNs(lastIndex),
                     r.vsyncPacer.contentIntervalNs(),
-                    r.vsyncIntervalNs,
+                    refreshNs,
                     depth,
                     true);
             if (guardAction == PacingCadenceGuard.Action.FLUSH_STALE_CADENCE) {
