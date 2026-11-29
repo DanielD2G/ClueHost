@@ -223,6 +223,8 @@ struct Bridge {
     /// Whether host bitrate adaptation (`bitrate_adaptation != off`) allows WebRTC BWE to
     /// overwrite `session.bitrate`.
     bitrate_adaptation: AtomicBool,
+    /// Whether this stream may omit the OS pointer from video and send cursor shapes/positions.
+    cursor_shape_offered: AtomicBool,
     events: UnboundedSender<Event>,
     /// The session's input worker, attached before the transport starts so no frame the client
     /// sends early is lost.
@@ -236,6 +238,7 @@ impl Bridge {
             closed: AtomicBool::new(false),
             connected: AtomicBool::new(false),
             bitrate_adaptation: AtomicBool::new(true),
+            cursor_shape_offered: AtomicBool::new(false),
             events,
             input: Mutex::new(None),
         })
@@ -243,6 +246,10 @@ impl Bridge {
 
     fn set_bitrate_adaptation(&self, enabled: bool) {
         self.bitrate_adaptation.store(enabled, Ordering::Release);
+    }
+
+    fn set_cursor_shape_offered(&self, offered: bool) {
+        self.cursor_shape_offered.store(offered, Ordering::Release);
     }
 
     fn attach_input(&self, input: InputHandle) {
@@ -343,6 +350,18 @@ impl Bridge {
                     Ok(ControlMessage::GamepadAnnouncement) => {
                         if let Some(input) = self.input() {
                             input.gamepad(data, false, Instant::now());
+                        }
+                    }
+                    Ok(ControlMessage::CursorShapeRequest {
+                        enabled,
+                        want_position,
+                    }) => {
+                        if let Some(input) = self.input() {
+                            input.cursor_request(
+                                enabled,
+                                want_position,
+                                self.cursor_shape_offered.load(Ordering::Acquire),
+                            );
                         }
                     }
                     _ => {}

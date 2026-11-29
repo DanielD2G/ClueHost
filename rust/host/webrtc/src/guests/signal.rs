@@ -8,7 +8,7 @@ use super::{
 use crate::{
     bwe::{GUEST_VIDEO_QUEUE, GuestIdrShield},
     ice_resilience::{TrickleCandidate, collect_local_candidates, parse_trickle_candidate},
-    input::GuestHandle,
+    input::{GuestHandle, InputHandle},
     media::{
         self, Followers, Hooks, IdrReason, MediaHandle, Pacing, TransportEvent, TransportOptions,
     },
@@ -40,6 +40,7 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 /// the transport, whose threads are joined off the async runtime.
 struct Following {
     followers: Arc<Followers>,
+    input: InputHandle,
     id: u64,
     handle: Option<MediaHandle>,
 }
@@ -47,6 +48,7 @@ struct Following {
 impl Drop for Following {
     fn drop(&mut self) {
         self.followers.remove(self.id);
+        self.input.cursor_unwatch(self.id);
         if let Some(handle) = self.handle.take() {
             match tokio::runtime::Handle::try_current() {
                 Ok(runtime) => drop(runtime.spawn_blocking(move || drop(handle))),
@@ -378,8 +380,10 @@ async fn guest(
     };
     let candidates = handle.candidate_sender();
     owner.followers.add(id, handle.feed());
+    owner.input.cursor_watch(id, handle.control_sender());
     let _following = Following {
         followers: owner.followers.clone(),
+        input: owner.input.clone(),
         id,
         handle: Some(handle),
     };

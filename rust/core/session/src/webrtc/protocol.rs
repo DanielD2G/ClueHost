@@ -419,17 +419,36 @@ pub enum ControlMessage {
     /// A `gamepad-connected` or `gamepad-disconnected` announcement. Clients
     /// following the reference host send these here, not on `gamepad`.
     GamepadAnnouncement,
+    /// Browser opt-in for host cursor shapes (`0x5541`) and optional positions (`0x5542`) over
+    /// binary frames on the `control` DataChannel.
+    CursorShapeRequest {
+        enabled: bool,
+        want_position: bool,
+    },
     Other,
 }
 
 /// Sorts a `control` channel text message.
 pub fn classify_control(text: &str) -> ControlMessage {
-    let kind = serde_json::from_str::<Value>(text)
-        .ok()
-        .and_then(|v| v.get("type").and_then(Value::as_str).map(str::to_owned));
-    match kind.as_deref() {
+    let Ok(value) = serde_json::from_str::<Value>(text) else {
+        return ControlMessage::Other;
+    };
+    match value.get("type").and_then(Value::as_str) {
         Some("request-keyframe") => ControlMessage::KeyframeRequest,
         Some("gamepad-connected" | "gamepad-disconnected") => ControlMessage::GamepadAnnouncement,
+        Some("cursor-shape-request") => {
+            let Some(enabled) = value.get("enabled").and_then(Value::as_bool) else {
+                return ControlMessage::Other;
+            };
+            let want_position = value
+                .get("wantPosition")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            ControlMessage::CursorShapeRequest {
+                enabled,
+                want_position,
+            }
+        }
         _ => ControlMessage::Other,
     }
 }

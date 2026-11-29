@@ -58,6 +58,11 @@ pub mod steam;
 pub mod steamgriddb;
 pub mod stream;
 pub mod stream_focus;
+
+/// Reads a Windows display output's DPI scale in percent (e.g. `100`, `150`, `200`).
+pub fn display_scale(output: &str) -> anyhow::Result<u32> {
+    butterpollo_win_display::display::output_scale(output)
+}
 pub mod stream_notice;
 pub mod telemetry;
 #[cfg(any(test, feature = "test-support"))]

@@ -203,19 +203,24 @@ fn start_live(
     let audio_layout = audio_layout(settings.audio_channels as u8, answered.audio_layout)
         .map_err(Rejected::Answer)?;
     let link = butterpollo_win_io::net::routed_link(peer);
-    let (configured_kbps, paced, loss_permille, bitrate_adaptation) = {
+    let (configured_kbps, paced, loss_permille, bitrate_adaptation, cursor_shape_offered) = {
         let effective = butterpollo_stream::stream::effective_config(h, launch);
         let config = h.config.read().unwrap();
-        let bitrate_adaptation = effective.as_ref().unwrap_or(&config).bitrate_adaptation()
-            != butterpollo_config::config::BitrateAdaptation::Off;
+        let active_cfg = effective.as_ref().unwrap_or(&config);
+        let bitrate_adaptation =
+            active_cfg.bitrate_adaptation() != butterpollo_config::config::BitrateAdaptation::Off;
+        let cursor_shape_offered =
+            butterpollo_stream::extensions::cursor_shape_for_launch(h, active_cfg, launch);
         (
             config.manual_pacing_kbps().unwrap_or(0),
             config.webrtc_pacing(),
             config.webrtc_loss_permille(),
             bitrate_adaptation,
+            cursor_shape_offered,
         )
     };
     bridge.set_bitrate_adaptation(bitrate_adaptation);
+    bridge.set_cursor_shape_offered(cursor_shape_offered);
     let options = TransportOptions {
         pacing: if paced {
             Pacing::Paced {

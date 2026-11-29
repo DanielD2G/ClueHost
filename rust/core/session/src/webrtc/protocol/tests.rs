@@ -486,4 +486,29 @@ fn control_messages_are_sorted_by_type() {
         classify_control(r#"{"note":"gamepad-connected"}"#),
         ControlMessage::Other
     );
+    assert_eq!(
+        classify_control(r#"{"type":"cursor-shape-request","enabled":true,"wantPosition":true}"#),
+        ControlMessage::CursorShapeRequest {
+            enabled: true,
+            want_position: true,
+        }
+    );
+    assert_eq!(
+        classify_control(r#"{"type":"cursor-shape-request","enabled":true}"#),
+        ControlMessage::CursorShapeRequest {
+            enabled: true,
+            want_position: false,
+        }
+    );
+    assert_eq!(
+        classify_control(r#"{"type":"cursor-shape-request","enabled":false,"wantPosition":true}"#),
+        ControlMessage::CursorShapeRequest {
+            enabled: false,
+            want_position: true,
+        }
+    );
+    assert_eq!(
+        classify_control(r#"{"type":"cursor-shape-request"}"#),
+        ControlMessage::Other
+    );
 }

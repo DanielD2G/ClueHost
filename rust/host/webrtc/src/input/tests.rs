@@ -651,3 +651,140 @@ fn quick_suspend_releases_held_keys_and_stops_rumble() {
     assert!(r.core.poll(r.at(30)));
     assert_eq!(r.sent("rumble").len(), 3);
 }
+
+#[test]
+fn cursor_channel_streams_binary_shapes_positions_and_fans_out_to_guests() {
+    use butterpollo_input_policy::client_cursor::{CursorPosition, CursorShape, Pointer};
+
+    let mut r = rig(u32::MAX);
+    let owner_bin = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+    let owner_log = owner_bin.clone();
+    r.core.control_binary = Some(Box::new(move |data| {
+        owner_log.lock().unwrap().push(data);
+        true
+    }));
+
+    // Request is ignored if the host did not offer client cursor.
+    r.core.cursor_request(true, true, false);
+    assert!(!r.core.session.client_cursor.active());
+
+    // Offered request activates ClientCursor and arms the cursor poll deadline.
+    r.core.cursor_request(true, true, true);
+    assert!(r.core.session.client_cursor.active());
+    assert!(r.core.wait(r.at(0)).unwrap() <= CURSOR_POLL);
+
+    let pixels_a: Arc<[u8]> = Arc::from(vec![255u8; 4 * 4 * 4]);
+    let ptr_a = Pointer {
+        width: 4,
+        height: 4,
+        hotspot: [1, 2],
+        logic: false,
+        pixels: &pixels_a,
+    };
+    r.core.session.client_cursor.note_with_position(
+        Some(ptr_a),
+        "",
+        Some([480, 540]),
+        (1920, 1080),
+    );
+    assert!(r.core.poll(r.at(10)));
+
+    let owner_frames = owner_bin.lock().unwrap().clone();
+    assert_eq!(owner_frames.len(), 2, "shape + position");
+    assert_eq!(
+        u16::from_le_bytes([owner_frames[0][0], owner_frames[0][1]]),
+        CURSOR_SHAPE_MESSAGE_TYPE
+    );
+    let shape_a = CursorShape::decode(&owner_frames[0][2..]).unwrap();
+    let id_a = match shape_a {
+        CursorShape::Image { id, image } => {
+            assert_eq!((image.width, image.height), (4, 4));
+            assert_eq!((image.hotspot_x, image.hotspot_y), (1, 2));
+            id
+        }
+        other => panic!("expected Image, got {other:?}"),
+    };
+    assert_eq!(
+        u16::from_le_bytes([owner_frames[1][0], owner_frames[1][1]]),
+        CURSOR_POSITION_MESSAGE_TYPE
+    );
+    let pos_1 = CursorPosition::decode(&owner_frames[1][2..]).unwrap();
+    assert!(pos_1.visible);
+    assert!((i32::from(pos_1.x_norm) - 16_384).abs() <= 40, "{pos_1:?}");
+    assert!((i32::from(pos_1.y_norm) - 32_768).abs() <= 40, "{pos_1:?}");
+
+    // A late-joining view-only guest immediately receives the cached shape image + last position.
+    let guest_bin = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+    let guest_log = guest_bin.clone();
+    r.core.cursor_watch_with(
+        42,
+        Box::new(move |data| {
+            guest_log.lock().unwrap().push(data);
+            true
+        }),
+    );
+    {
+        let frames = guest_bin.lock().unwrap();
+        assert_eq!(frames.len(), 2);
+        assert!(matches!(
+            CursorShape::decode(&frames[0][2..]).unwrap(),
+            CursorShape::Image { id, .. } if id == id_a
+        ));
+        assert_eq!(
+            CursorPosition::decode(&frames[1][2..]).unwrap().x_norm,
+            pos_1.x_norm
+        );
+    }
+
+    // Switch to a second cursor image, then back to the first: owner gets SHOW(id_a),
+    // and a guest that joined while shape B was active gets IMAGE(id_a) instead of an unknown SHOW.
+    let pixels_b: Arc<[u8]> = Arc::from(vec![128u8; 4 * 4 * 4]);
+    let ptr_b = Pointer {
+        width: 4,
+        height: 4,
+        hotspot: [0, 0],
+        logic: false,
+        pixels: &pixels_b,
+    };
+    r.core.session.client_cursor.note(Some(ptr_b), "");
+    assert!(r.core.poll(r.at(40)));
+
+    let guest2_bin = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+    let guest2_log = guest2_bin.clone();
+    r.core.cursor_watch_with(
+        43,
+        Box::new(move |data| {
+            guest2_log.lock().unwrap().push(data);
+            true
+        }),
+    );
+    guest2_bin.lock().unwrap().clear();
+    owner_bin.lock().unwrap().clear();
+
+    r.core.session.client_cursor.note(Some(ptr_a), "");
+    assert!(r.core.poll(r.at(70)));
+
+    assert!(matches!(
+        CursorShape::decode(&owner_bin.lock().unwrap()[0][2..]).unwrap(),
+        CursorShape::Show { id } if id == id_a
+    ));
+    assert!(matches!(
+        CursorShape::decode(&guest2_bin.lock().unwrap()[0][2..]).unwrap(),
+        CursorShape::Image { id, .. } if id == id_a
+    ));
+
+    // Disabling client cursor sends Default reset to watching guests and clears active state.
+    guest2_bin.lock().unwrap().clear();
+    r.core.cursor_request(false, false, true);
+    assert!(!r.core.session.client_cursor.active());
+    assert!(matches!(
+        CursorShape::decode(&guest2_bin.lock().unwrap()[0][2..]).unwrap(),
+        CursorShape::Default
+    ));
+
+    // Re-enable and verify finish() ends client_cursor cleanly.
+    r.core.cursor_request(true, true, true);
+    assert!(r.core.session.client_cursor.active());
+    r.core.finish(r.at(100));
+    assert!(!r.core.session.client_cursor.active());
+}

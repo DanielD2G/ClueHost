@@ -53,6 +53,15 @@ pub(super) enum Message {
     InputClosed,
     Bind(Arc<Session>),
     Control(ControlSender),
+    /// Browser opt-in for host cursor shapes (`0x5541`) and optional positions (`0x5542`).
+    CursorRequest {
+        enabled: bool,
+        want_position: bool,
+        offered: bool,
+    },
+    /// A guest's `control` channel watching binary cursor frames (including view-only guests).
+    CursorWatch(u64, ControlSender),
+    CursorUnwatch(u64),
     /// The transport is gone.
     Closed,
     /// The guests' queue has messages ([`GuestInbox`]).
@@ -335,6 +344,26 @@ impl InputHandle {
     /// The transport closed: release everything and end.
     pub fn closed(&self) {
         let _ = self.0.send(Message::Closed);
+    }
+
+    /// Opts this WebRTC session in or out of binary cursor shapes (`0x5541`) and positions
+    /// (`0x5542`) on the `control` DataChannel.
+    pub fn cursor_request(&self, enabled: bool, want_position: bool, offered: bool) {
+        let _ = self.0.send(Message::CursorRequest {
+            enabled,
+            want_position,
+            offered,
+        });
+    }
+
+    /// Registers a guest's `control` channel to receive binary cursor updates when the owner's
+    /// stream leaves the OS pointer out of the shared video.
+    pub fn cursor_watch(&self, id: u64, sender: ControlSender) {
+        let _ = self.0.send(Message::CursorWatch(id, sender));
+    }
+
+    pub fn cursor_unwatch(&self, id: u64) {
+        let _ = self.0.send(Message::CursorUnwatch(id));
     }
 
     /// A guest of this session's stream, sending through this worker with `permission`. None

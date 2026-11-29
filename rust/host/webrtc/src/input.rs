@@ -23,6 +23,9 @@
 //! reaches the injector, whatever its page sends.
 
 use anyhow::{Context, Result};
+use butterpollo_input_policy::client_cursor::{
+    CURSOR_POSITION_MESSAGE_TYPE, CURSOR_SHAPE_MESSAGE_TYPE, CursorShape, CursorShapeRequest,
+};
 use butterpollo_input_policy::input::{Input, required_permission};
 use butterpollo_session::{
     session::EVENT_PERIOD,
@@ -36,7 +39,7 @@ use butterpollo_stream::{
     stream::{RUMBLE_DATA, RUMBLE_TRIGGER_DATA, feedback_packets},
 };
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     sync::{Arc, atomic::Ordering, mpsc},
     time::{Duration, Instant},
 };
@@ -69,11 +72,32 @@ const SLOW_LOGGED: u32 = 16;
 /// How often the injector is polled for rumble while a controller is plugged in, as the
 /// GameStream control loop does.
 const FEEDBACK_POLL: Duration = Duration::from_millis(8);
+/// How often `client_cursor` is polled for shape/position updates while WebRTC local cursor is on.
+const CURSOR_POLL: Duration = Duration::from_millis(8);
+/// Distinct `ClientCursor` owner id for the WebRTC browser session.
+const WEBRTC_CURSOR_OWNER: usize = 0x5745_4252;
+/// Largest cursor edge requested by WebRTC browsers (matches `rubylight_protocol::cursor_shape::MAX_EDGE`).
+const WEBRTC_CURSOR_MAX_EDGE: u16 = 96;
 /// How often a worker that holds something looks at whether the session is stopping, in case the
 /// transport takes a moment to report it closed.
 const STOP_POLL: Duration = Duration::from_millis(100);
 /// A failed injector is made again no sooner than this.
 const RETRY: Duration = Duration::from_millis(500);
+
+/// Wraps a `rubylight_protocol::cursor_shape` payload with its 2-byte little-endian message type
+/// (`0x5541` shape or `0x5542` position) for binary transmission on the WebRTC `control` channel.
+pub(crate) fn frame_cursor_message(kind: u16, payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(2 + payload.len());
+    out.extend_from_slice(&kind.to_le_bytes());
+    out.extend_from_slice(payload);
+    out
+}
+
+/// A guest's `control` channel watching binary cursor frames while the owner hides the OS cursor.
+struct CursorWatcher {
+    send: Reply,
+    seen_ids: HashSet<u32>,
+}
 
 /// The state of one session's input, driven by [`run`] and by the tests with a clock of their own.
 struct Core {
@@ -83,6 +107,15 @@ struct Core {
     sink: Option<Box<dyn Sink>>,
     make: Make,
     control: Option<Reply>,
+    /// Binary `control` channel sender for host cursor shapes (`0x5541`) and positions (`0x5542`).
+    control_binary: Option<Reply>,
+    /// Guests receiving binary cursor frames so view-only/co-op guests still see the pointer.
+    cursor_watchers: BTreeMap<u64, CursorWatcher>,
+    /// Cached `0x5541` `IMAGE` frames by id so newly joining guests never miss a `SHOW` reference.
+    cursor_images: HashMap<u32, Vec<u8>>,
+    /// Most recent `0x5541` frame (full image/hide/default) and `0x5542` position frame.
+    last_cursor_shape: Option<Vec<u8>>,
+    last_cursor_pos: Option<Vec<u8>>,
     /// Permissions the device lacked and was warned about.
     denied: u32,
     retry_at: Option<Instant>,
@@ -114,6 +147,11 @@ impl Core {
             sink: None,
             make,
             control: None,
+            control_binary: None,
+            cursor_watchers: BTreeMap::new(),
+            cursor_images: HashMap::new(),
+            last_cursor_shape: None,
+            last_cursor_pos: None,
             denied: 0,
             retry_at: None,
             refresh_at: now,
@@ -407,7 +445,135 @@ impl Core {
                 self.feedback();
             }
         }
+        self.poll_cursor(now);
         true
+    }
+
+    fn cursor_request(&mut self, enabled: bool, want_position: bool, offered: bool) {
+        let req = CursorShapeRequest {
+            enabled,
+            max_edge: WEBRTC_CURSOR_MAX_EDGE,
+            want_position,
+        };
+        if let Some(active) =
+            self.session
+                .client_cursor
+                .on_request(&req.encode_bytes(), offered, WEBRTC_CURSOR_OWNER)
+        {
+            tracing::info!(
+                client = %self.session.launch.client.name,
+                enabled = active,
+                want_position,
+                "WebRTC client-drawn cursor"
+            );
+            if !active {
+                self.cursor_images.clear();
+                self.last_cursor_shape = None;
+                self.last_cursor_pos = None;
+                let reset = CursorShape::Default
+                    .encode()
+                    .map(|payload| frame_cursor_message(CURSOR_SHAPE_MESSAGE_TYPE, &payload));
+                for watcher in self.cursor_watchers.values_mut() {
+                    watcher.seen_ids.clear();
+                    if let Some(frame) = &reset {
+                        let _ = (watcher.send)(frame.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    fn cursor_watch(&mut self, id: u64, sender: crate::media::ControlSender) {
+        self.cursor_watch_with(id, Box::new(move |data| sender.send(data, true)));
+    }
+
+    fn cursor_watch_with(&mut self, id: u64, mut send: Reply) {
+        let mut seen_ids = HashSet::new();
+        if self.session.client_cursor.active() {
+            if let Some(frame) = &self.last_cursor_shape {
+                if frame.len() >= 10 && frame[3] == 3 {
+                    let shape_id = u32::from_le_bytes([frame[6], frame[7], frame[8], frame[9]]);
+                    seen_ids.insert(shape_id);
+                }
+                let _ = send(frame.clone());
+            }
+            if let Some(pos) = &self.last_cursor_pos {
+                let _ = send(pos.clone());
+            }
+        }
+        self.cursor_watchers
+            .insert(id, CursorWatcher { send, seen_ids });
+    }
+
+    fn cursor_unwatch(&mut self, id: u64) {
+        self.cursor_watchers.remove(&id);
+    }
+
+    /// Emits queued host cursor shapes (`0x5541`) and positions (`0x5542`) as binary frames on
+    /// the owner's `control` DataChannel and fans them out to connected guest watchers.
+    fn poll_cursor(&mut self, now: Instant) {
+        if !self.session.client_cursor.active() {
+            return;
+        }
+        if self.session.client_cursor.queued()
+            && let Some(payload) =
+                self.session
+                    .client_cursor
+                    .take(WEBRTC_CURSOR_OWNER, now, |output| {
+                        Some(butterpollo_stream::display_scale(output))
+                    })
+        {
+            let frame = frame_cursor_message(CURSOR_SHAPE_MESSAGE_TYPE, &payload);
+            let kind = payload.get(1).copied().unwrap_or(0);
+            let shape_id = if payload.len() >= 8 {
+                u32::from_le_bytes([payload[4], payload[5], payload[6], payload[7]])
+            } else {
+                0
+            };
+            if kind == 3 && shape_id != 0 {
+                if self.cursor_images.len() >= 64 {
+                    self.cursor_images.clear();
+                }
+                self.cursor_images.insert(shape_id, frame.clone());
+                self.last_cursor_shape = Some(frame.clone());
+            } else if kind == 2 && shape_id != 0 {
+                if let Some(img) = self.cursor_images.get(&shape_id) {
+                    self.last_cursor_shape = Some(img.clone());
+                }
+            } else {
+                self.last_cursor_shape = Some(frame.clone());
+            }
+            if let Some(send) = &mut self.control_binary {
+                send(frame.clone());
+            }
+            for watcher in self.cursor_watchers.values_mut() {
+                if kind == 2 && shape_id != 0 && !watcher.seen_ids.contains(&shape_id) {
+                    if let Some(img) = self.cursor_images.get(&shape_id) {
+                        watcher.seen_ids.insert(shape_id);
+                        let _ = (watcher.send)(img.clone());
+                        continue;
+                    }
+                } else if kind == 3 && shape_id != 0 {
+                    watcher.seen_ids.insert(shape_id);
+                }
+                let _ = (watcher.send)(frame.clone());
+            }
+        }
+        if self.session.client_cursor.pos_queued()
+            && let Some(pos) = self
+                .session
+                .client_cursor
+                .take_position(WEBRTC_CURSOR_OWNER)
+        {
+            let frame = frame_cursor_message(CURSOR_POSITION_MESSAGE_TYPE, &pos);
+            self.last_cursor_pos = Some(frame.clone());
+            if let Some(send) = &mut self.control_binary {
+                send(frame.clone());
+            }
+            for watcher in self.cursor_watchers.values_mut() {
+                let _ = (watcher.send)(frame.clone());
+            }
+        }
     }
 
     /// Rumble the controllers' drivers posted, as `rumble` messages.
@@ -445,10 +611,26 @@ impl Core {
             || self.pads.active_mask() != 0
             || !self.channel.held().is_empty()
             || self.guests.values().any(|g| !g.channel.held().is_empty());
+        let cursor_due = if self.session.client_cursor.active() {
+            if self.session.client_cursor.queued() || self.session.client_cursor.pos_queued() {
+                Some(now)
+            } else {
+                Some(
+                    self.session
+                        .client_cursor
+                        .next_due()
+                        .unwrap_or(now + CURSOR_POLL)
+                        .min(now + CURSOR_POLL),
+                )
+            }
+        } else {
+            None
+        };
         let deadlines = [
             self.pads.next_tick(),
             self.sink.as_ref().and_then(|sink| sink.next_due()),
             (self.pads.active_mask() != 0).then_some(self.feedback_at),
+            cursor_due,
             busy.then_some(now + STOP_POLL),
         ];
         deadlines
@@ -492,6 +674,7 @@ impl Core {
 
     /// Release everything and report. Safe to call twice.
     fn finish(&mut self, now: Instant) {
+        self.session.client_cursor.end(WEBRTC_CURSOR_OWNER);
         let actions = self.pads.close();
         self.actions(actions, now);
         let guests: Vec<u64> = self.guests.keys().copied().collect();
@@ -571,7 +754,9 @@ fn run(queues: Queues, make: Make) -> Option<Summary> {
     };
     let mut core = Core::new(session, make, Instant::now());
     if let Some(sender) = control {
+        let binary_sender = sender.clone();
         core.control = Some(Box::new(move |data| sender.send(data, false)));
+        core.control_binary = Some(Box::new(move |data| binary_sender.send(data, true)));
     }
     // A panic must not leave a key or a button down on the desktop: whatever happened, release
     // what the client held and unplug its pads, and say so loudly.
@@ -646,8 +831,17 @@ fn serve(core: &mut Core, queues: &Queues, mut early: VecDeque<Message>) {
             Some(Message::GamepadClosed) => core.unplug(now),
             Some(Message::InputClosed) => core.release_held(now),
             Some(Message::Control(sender)) => {
+                let binary_sender = sender.clone();
                 core.control = Some(Box::new(move |data| sender.send(data, false)));
+                core.control_binary = Some(Box::new(move |data| binary_sender.send(data, true)));
             }
+            Some(Message::CursorRequest {
+                enabled,
+                want_position,
+                offered,
+            }) => core.cursor_request(enabled, want_position, offered),
+            Some(Message::CursorWatch(id, sender)) => core.cursor_watch(id, sender),
+            Some(Message::CursorUnwatch(id)) => core.cursor_unwatch(id),
             Some(Message::Closed) => break,
             // Cleared before the queue is read: a guest's message queued after this wakes the
             // worker again.
