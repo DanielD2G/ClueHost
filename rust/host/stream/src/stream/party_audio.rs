@@ -75,13 +75,13 @@ struct HubInner {
     owner_recall: HashMap<(String, u32), SavedOwnerMix>,
     revision: u64,
     last_vad_broadcast: Option<Instant>,
-    vad_broadcast_dirty: bool,
 }
 
 /// Host-wide coordinator for Couch Party Audio slots, mix controls, and PC speaker mirroring.
 pub struct PartyHub {
     voice_bus: Arc<PartyVoiceBus>,
     mirror_active: AtomicBool,
+    vad_broadcast_dirty: AtomicBool,
     mirror_ring: RwLock<Option<Arc<CouchMirrorRing>>>,
     inner: Mutex<HubInner>,
 }
@@ -97,6 +97,7 @@ impl PartyHub {
         Self {
             voice_bus: Arc::new(PartyVoiceBus::new()),
             mirror_active: AtomicBool::new(false),
+            vad_broadcast_dirty: AtomicBool::new(false),
             mirror_ring: RwLock::new(None),
             inner: Mutex::new(HubInner::default()),
         }
@@ -294,28 +295,32 @@ impl PartyHub {
             .last_vad_broadcast
             .is_some_and(|last| now.saturating_duration_since(last) < VAD_BROADCAST_MIN_INTERVAL)
         {
-            inner.vad_broadcast_dirty = true;
+            self.vad_broadcast_dirty.store(true, Ordering::Release);
             return;
         }
-        inner.vad_broadcast_dirty = false;
+        self.vad_broadcast_dirty.store(false, Ordering::Release);
         inner.last_vad_broadcast = Some(now);
         inner.revision = inner.revision.wrapping_add(1);
         queue_broadcast(&mut inner, &self.voice_bus);
     }
 
     /// Flushes any rate-limited `(mic_active, speaking)` edge transition once the cooldown window
-    /// elapses so a brief speech burst never leaves a speaking LED stuck on.
+    /// elapses so a brief speech burst never leaves a speaking LED stuck on. Fast-paths with a
+    /// single atomic load when clean so steady-state 20 ms sweeps never take `self.inner`.
     pub fn flush_vad_broadcast(&self) {
+        if !self.vad_broadcast_dirty.load(Ordering::Acquire) {
+            return;
+        }
         let now = Instant::now();
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        if !inner.vad_broadcast_dirty
+        if !self.vad_broadcast_dirty.load(Ordering::Relaxed)
             || inner.last_vad_broadcast.is_some_and(|last| {
                 now.saturating_duration_since(last) < VAD_BROADCAST_MIN_INTERVAL
             })
         {
             return;
         }
-        inner.vad_broadcast_dirty = false;
+        self.vad_broadcast_dirty.store(false, Ordering::Release);
         inner.last_vad_broadcast = Some(now);
         inner.revision = inner.revision.wrapping_add(1);
         queue_broadcast(&mut inner, &self.voice_bus);
