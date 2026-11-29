@@ -277,3 +277,49 @@ fn the_snapshot_carries_the_rtt_and_its_30_second_floor() {
     assert_eq!(snapshot["rtt_floor_ms"], 20);
     assert_eq!(snapshot["rtt_ms"], 45);
 }
+
+/// Live Xbox PyroWave log: 600-700 Mbps filled a deep queue (610-987 ms RTT)
+/// from initial `State::Full` before any packet loss cut. A growing deep queue
+/// from `State::Full` must trigger a queue cut before the buffer overflows,
+/// while a sudden flat route-change RTT jump still triggers nothing.
+#[test]
+fn a_growing_deep_queue_at_startup_cuts_from_initial_full_state() {
+    let mut link = Link::constant(500.);
+    link.queue_ms = 900.;
+    link.delay = 0.003;
+    let mut sim = Sim::pyrowave_4k120(link, 700_000, 2.);
+    sim.run(20.);
+    let first = sim
+        .changes
+        .first()
+        .expect("startup deep queue must cut from Full");
+    assert_eq!(first.1.kind, ChangeKind::StepDown);
+    assert_eq!(first.1.reason, "queue", "{:?}", sim.changes);
+    assert!(first.0 < 5., "cut too late at {:.2} s", first.0);
+    let peak_queue = sim
+        .queue_log
+        .iter()
+        .map(|(_, ms)| *ms)
+        .fold(0.0f64, f64::max);
+    assert!(
+        peak_queue < 700.,
+        "queue grew to {peak_queue:.0} ms before draining: {:?}",
+        sim.changes
+    );
+    let settled_queue = sim
+        .queue_log
+        .iter()
+        .filter(|(t, _)| *t >= 15.)
+        .map(|(_, ms)| *ms)
+        .fold(0.0f64, f64::max);
+    assert!(
+        settled_queue < 50.,
+        "queue did not drain ({settled_queue:.0} ms): {:?}",
+        sim.changes
+    );
+    assert_eq!(
+        sim.frame_loss(0., 20.),
+        0.,
+        "startup queue cut should prevent buffer-overflow loss"
+    );
+}

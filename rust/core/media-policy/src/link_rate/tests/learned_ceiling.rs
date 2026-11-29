@@ -275,3 +275,56 @@ fn the_pyrowave_floor_uses_whole_frames_per_second() {
     };
     assert_eq!(pyrowave_recommended_kbps(&exact), recommended - 1300);
 }
+
+/// Live Xbox PyroWave log: the first cut failed at ~599 Mbps and a later
+/// queue-backed `ProbeFailed` hit at ~504 Mbps (>10 % below 599, so
+/// `same_edge` was false). The probe failure at or below the earlier failure
+/// rate must teach the learned ceiling instead of leaving `learned_kbps = 0`,
+/// and once a retry later confirms strictly above `failed_at` the ceiling lifts.
+#[test]
+fn a_lower_probe_failure_after_an_initial_cut_learns_the_ceiling_and_lifts_when_passed() {
+    let mut rig = Rig::with(LinkRate::new(true, &pyrowave(600_000), 0, 20), 600_000);
+    rig.clean(2_000);
+    // Initial cut from 600 Mbps (oversized request).
+    rig.lose_three();
+    rig.clean(500);
+    assert_eq!(rig.cuts(), 1);
+    assert_eq!(
+        rig.lr.learned_bps(),
+        0,
+        "a single cut teaches no ceiling yet"
+    );
+    let after_cut = rig.kbps;
+    assert!(after_cut < 520_000, "after_cut={after_cut}");
+
+    // Probe climbs toward ~504 Mbps (>10 % below 600 Mbps) and hits a standing queue.
+    let mut probe = rig.until_probe();
+    while probe.to_kbps < 480_000 {
+        rig.clean(2_500);
+        probe = rig.until_probe();
+    }
+    assert!(
+        probe.to_kbps * 100 < 600_000 * (100 - EDGE_PERCENT as u32),
+        "probe {} should be >10% below initial 600 Mbps cut",
+        probe.to_kbps
+    );
+    rig.rtt = Duration::from_millis(200);
+    rig.clean(3_000);
+    let failed = rig
+        .last(ChangeKind::ProbeFailed)
+        .expect("queue-backed probe_failed");
+    assert_eq!(failed.reason, "queue");
+    assert!(
+        rig.lr.learned_bps() > 0,
+        "learned_kbps must be set after lower queue-backed probe_failed: {:?}",
+        rig.lr.snapshot(rig.now())
+    );
+    assert!(rig.lr.snapshot(rig.now())["learned_kbps"].as_u64().unwrap() > 0);
+    assert_eq!(rig.lr.retry_wait, RETRY_FIRST);
+
+    // When the link recovers cleanly, retries climb past the failed edge and lift `learned`.
+    rig.rtt = Duration::from_millis(20);
+    rig.clean(60_000);
+    assert_eq!(rig.lr.state(), State::Full, "{:?}", rig.changes);
+    assert_eq!(rig.lr.learned_bps(), 0);
+}

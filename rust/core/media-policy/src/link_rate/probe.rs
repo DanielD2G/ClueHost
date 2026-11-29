@@ -57,10 +57,9 @@ impl LinkRate {
                 // rate that failed, it rises by this step and the next
                 // retry may follow at once; well under it the edge has moved
                 // (a dip that passed), and probes climb at the usual pace.
-                if self
-                    .failed_at
-                    .is_some_and(|failed| step.rate * 100 >= failed * NEAR_BAD_PERCENT)
-                {
+                if self.failed_at.is_some_and(|failed| {
+                    step.rate * 100 >= failed * NEAR_BAD_PERCENT && step.rate <= failed
+                }) {
                     self.learned = Some(step.rate);
                     self.next_retry = Some(now);
                 } else {

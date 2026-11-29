@@ -9,12 +9,51 @@ use butterpollo_session::{
 };
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
     sync::{LazyLock, Mutex, PoisonError},
     time::{Duration, Instant, SystemTime},
 };
+
+/// Re-warn at most this often when the exact same set of Steam libraries/apps stays unreadable.
+const INCOMPLETE_WARN_INTERVAL: Duration = Duration::from_secs(6 * 3600);
+
+type UnreadableKey = (Vec<PathBuf>, BTreeSet<u32>);
+
+#[derive(Default)]
+struct IncompleteWarnState {
+    last: Option<(UnreadableKey, Instant)>,
+}
+
+impl IncompleteWarnState {
+    fn should_warn(
+        &mut self,
+        now: Instant,
+        incomplete: bool,
+        libraries: &[PathBuf],
+        apps: &BTreeSet<u32>,
+    ) -> bool {
+        if !incomplete {
+            self.last = None;
+            return false;
+        }
+        let mut sorted_libs = libraries.to_vec();
+        sorted_libs.sort();
+        sorted_libs.dedup();
+        let key = (sorted_libs, apps.clone());
+        if let Some((prev_key, prev_at)) = &self.last
+            && *prev_key == key
+            && now.saturating_duration_since(*prev_at) < INCOMPLETE_WARN_INTERVAL
+        {
+            return false;
+        }
+        self.last = Some((key, now));
+        true
+    }
+}
+
+static INCOMPLETE_WARN: LazyLock<Mutex<IncompleteWarnState>> = LazyLock::new(Default::default);
 
 /// A file's parse, keyed by path, with the size and time it was read at.
 type StampCache<T> = Mutex<HashMap<PathBuf, ((u64, SystemTime), T)>>;
@@ -82,8 +121,25 @@ fn sync_catalog(h: &Shared, settings: &Settings, discovery: &steam::Discovery) -
         .iter()
         .filter_map(|game| cover(h, game).map(|path| (game.appid, path)))
         .collect();
-    if discovery.incomplete {
+    let warn_incomplete = {
+        let mut state = INCOMPLETE_WARN
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        state.should_warn(
+            Instant::now(),
+            discovery.incomplete,
+            &discovery.unreadable_libraries,
+            &discovery.unreadable_apps,
+        )
+    };
+    if warn_incomplete {
         tracing::warn!(
+            unreadable_libraries = ?discovery.unreadable_libraries,
+            unreadable_apps = ?discovery.unreadable_apps,
+            "some Steam libraries could not be read; keeping synced entries from those libraries"
+        );
+    } else if discovery.incomplete {
+        tracing::debug!(
             unreadable_libraries = ?discovery.unreadable_libraries,
             unreadable_apps = ?discovery.unreadable_apps,
             "some Steam libraries could not be read; keeping synced entries from those libraries"

@@ -38,6 +38,16 @@ fn recovery_keyframes_count_the_ones_past_fec() {
     report(&session, &config, frame(false, true));
     assert_eq!(past_fec(), 1);
     assert_eq!(session.info()["keyframes_past_fec"], 1);
+    // Log coalescing during a recovery storm must never drop keyframes_past_fec accounting.
+    for _ in 0..20 {
+        report(&session, &config, frame(true, true));
+    }
+    assert_eq!(past_fec(), 21);
+    assert_eq!(
+        session.log_recovery_frame(Instant::now()),
+        None,
+        "burst recovery frame INFO logs are coalesced"
+    );
 }
 
 /// Review 2026-11-07: an IPv4 client on a dual-stack socket arrives

@@ -200,6 +200,16 @@ pub const KNEE_PERCENT: u64 = 5;
 /// excursions (20 to 60 ms for 1.5 s) are bursty, so a dip below the margin
 /// starts the wait over.
 pub const QUEUE_MARGIN: Duration = Duration::from_millis(15);
+/// From [`State::Full`] (before any loss cut or probe), a standing queue must
+/// reach this excess over the 30 s RTT floor AND grow by at least
+/// [`QUEUE_GROWTH_MARGIN`] while held for [`QUEUE_HOLD`]. This catches deep
+/// bufferbloat queues at startup (e.g. PyroWave filling a 270-987 ms buffer)
+/// while ignoring sudden flat route-change RTT steps and shallow (<80 ms) queues
+/// where FEC loss evidence cuts directly.
+pub const QUEUE_FULL_MARGIN: Duration = Duration::from_millis(80);
+/// Minimum RTT growth over [`QUEUE_HOLD`] required to treat a queue in
+/// [`State::Full`] as an actively filling buffer rather than a flat route shift.
+pub const QUEUE_GROWTH_MARGIN: Duration = Duration::from_millis(30);
 pub const QUEUE_HOLD: Duration = Duration::from_secs(2);
 /// The floor is the lowest RTT of this long, in one-second buckets, so a
 /// route that got slower for good is the floor after it.

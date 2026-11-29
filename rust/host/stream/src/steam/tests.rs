@@ -298,3 +298,61 @@ fn a_library_folder_that_appears_later_is_listed_with_the_vdf_unchanged() {
     std::fs::create_dir_all(missing.join("steamapps")).unwrap();
     assert_eq!(vdf_libraries(&apps), [missing.join("steamapps")]);
 }
+
+#[test]
+fn incomplete_steam_warning_logs_on_change_and_not_every_five_minutes() {
+    let mut state = IncompleteWarnState::default();
+    let t0 = Instant::now();
+    let lib_a = PathBuf::from(r"D:\SteamLibrary\steamapps");
+    let lib_b = PathBuf::from(r"E:\SteamLibrary\steamapps");
+    let empty_apps = BTreeSet::new();
+
+    // First incomplete scan warns immediately.
+    assert!(state.should_warn(t0, true, std::slice::from_ref(&lib_a), &empty_apps));
+    // Repeated 5-minute syncs with the same unreadable library stay quiet.
+    assert!(!state.should_warn(
+        t0 + Duration::from_secs(300),
+        true,
+        std::slice::from_ref(&lib_a),
+        &empty_apps
+    ));
+    assert!(!state.should_warn(
+        t0 + Duration::from_secs(3600),
+        true,
+        std::slice::from_ref(&lib_a),
+        &empty_apps
+    ));
+    // A changed unreadable set warns immediately regardless of path ordering.
+    assert!(state.should_warn(
+        t0 + Duration::from_secs(3900),
+        true,
+        &[lib_b.clone(), lib_a.clone()],
+        &empty_apps
+    ));
+    assert!(!state.should_warn(
+        t0 + Duration::from_secs(4200),
+        true,
+        &[lib_a.clone(), lib_b.clone()],
+        &empty_apps
+    ));
+    // After the reminder interval, the same unreadable set warns again.
+    assert!(state.should_warn(
+        t0 + Duration::from_secs(3900) + INCOMPLETE_WARN_INTERVAL,
+        true,
+        &[lib_a.clone(), lib_b.clone()],
+        &empty_apps
+    ));
+    // Once readable again, a later failure warns immediately.
+    assert!(!state.should_warn(
+        t0 + Duration::from_secs(3900) + INCOMPLETE_WARN_INTERVAL + Duration::from_secs(300),
+        false,
+        &[],
+        &empty_apps
+    ));
+    assert!(state.should_warn(
+        t0 + Duration::from_secs(3900) + INCOMPLETE_WARN_INTERVAL + Duration::from_secs(600),
+        true,
+        &[lib_a],
+        &empty_apps
+    ));
+}

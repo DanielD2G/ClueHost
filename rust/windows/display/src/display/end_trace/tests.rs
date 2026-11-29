@@ -226,3 +226,33 @@ fn disarmed_hooks_stop_acting() {
     assert!(!committed("positions", false));
     assert!(disarm().is_none());
 }
+
+#[test]
+fn summary_breakdown_and_resized_sample_cap_info_noise() {
+    let before: Vec<_> = (0..30)
+        .map(|i| window(i, "V", rect(0, 0, 800, 600), 120))
+        .collect();
+    let after: Vec<_> = (0..30)
+        .map(|i| {
+            let width = if i < 5 { 1200 } else { 800 };
+            let dpi = if (3..10).contains(&i) { 96 } else { 120 };
+            window(i, "A", rect(0, 0, width, 600), dpi)
+        })
+        .collect();
+    let (changes, total) = changed_windows(&before, &after, WINDOW_LINES);
+    assert_eq!(total, 30);
+    assert_eq!(changes.len(), WINDOW_LINES);
+    assert_eq!(change_breakdown(&before, &after), (5, 7));
+    let sample =
+        describe_resized_sample(&changes, INFO_RESIZED_SAMPLE, |pid| format!("app{pid}.exe"));
+    assert_eq!(sample.split("; ").count(), INFO_RESIZED_SAMPLE);
+    assert!(sample.contains("1200x600"), "{sample}");
+
+    // When no window was resized, the inline resized sample is empty.
+    let moved_only: Vec<_> = (0..5)
+        .map(|i| window(i, "A", rect(0, 0, 800, 600), 120))
+        .collect();
+    let (changes, _) = changed_windows(&before[..5], &moved_only, WINDOW_LINES);
+    assert_eq!(change_breakdown(&before[..5], &moved_only), (0, 0));
+    assert!(describe_resized_sample(&changes, INFO_RESIZED_SAMPLE, |_| "a.exe".into()).is_empty());
+}

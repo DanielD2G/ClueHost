@@ -575,3 +575,72 @@ fn flow(loss: &mut KeyframeLoss, from: u32, start: Instant, end: Instant) -> u32
 
 mod send_loss;
 mod startup;
+
+#[test]
+fn idr_storm_guard_allows_bursts_rate_limits_storms_and_recovers_after_quiet() {
+    let t0 = Instant::now();
+    let mut guard = IdrStormGuard::default();
+
+    // Normal burst up to IDR_BURST_ALLOWANCE is honored with zero suppression.
+    for i in 0..IDR_BURST_ALLOWANCE {
+        let admission = guard.admit(t0 + Duration::from_millis(i as u64 * 10));
+        assert!(admission.honor, "burst #{i}");
+        assert!(!admission.storm, "burst #{i}");
+        assert_eq!(admission.log_summary, None);
+    }
+
+    // 647-request Xbox-like storm over ~6.5 s (every 10 ms): throttled to <= 2/s
+    // and WARN summaries emitted at most once every IDR_STORM_LOG_INTERVAL.
+    let mut honored = 0u64;
+    let mut suppressed = 0u64;
+    let mut summaries = 0u64;
+    for i in IDR_BURST_ALLOWANCE..647 {
+        let now = t0 + Duration::from_millis(i as u64 * 10);
+        let admission = guard.admit(now);
+        assert!(admission.storm, "request #{i}");
+        if admission.honor {
+            honored += 1;
+        } else {
+            suppressed += 1;
+        }
+        if admission.log_summary.is_some() {
+            summaries += 1;
+        }
+    }
+    assert!((10..=15).contains(&honored), "honored={honored}");
+    assert!(suppressed > 600, "suppressed={suppressed}");
+    assert!((1..=3).contains(&summaries), "summaries={summaries}");
+
+    // Once quiet past IDR_STORM_WINDOW, normal single recovery is honored immediately.
+    let after = t0 + Duration::from_millis(647 * 10) + IDR_STORM_WINDOW + Duration::from_millis(50);
+    let recovery = guard.admit(after);
+    assert!(recovery.honor);
+    assert!(!recovery.storm);
+    assert_eq!(recovery.log_summary, None);
+}
+
+#[test]
+fn log_throttle_coalesces_storms_and_resets_after_quiet_window() {
+    let t0 = Instant::now();
+    let mut throttle = LogThrottle::<5, 3>::default();
+
+    // First 3 events emit immediately with 0 suppressed.
+    for i in 0..3u64 {
+        assert_eq!(throttle.check(t0 + Duration::from_millis(i * 100)), Some(0));
+    }
+    // Rapid storm for 4.5 s is suppressed.
+    for i in 0..100u64 {
+        assert_eq!(
+            throttle.check(t0 + Duration::from_millis(300 + i * 40)),
+            None
+        );
+    }
+    // After the 5 s window, emits one summary carrying the suppressed count.
+    assert_eq!(throttle.check(t0 + Duration::from_secs(6)), Some(100));
+    // Ongoing storm immediately after the summary stays throttled (no burst leak).
+    assert_eq!(throttle.check(t0 + Duration::from_millis(6_050)), None);
+    // Quiet for >5 s resets back to full burst allowance.
+    assert_eq!(throttle.check(t0 + Duration::from_secs(12)), Some(1));
+    assert_eq!(throttle.check(t0 + Duration::from_secs(18)), Some(0));
+    assert_eq!(throttle.check(t0 + Duration::from_millis(18_100)), Some(0));
+}

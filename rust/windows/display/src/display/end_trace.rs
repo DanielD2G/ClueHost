@@ -26,8 +26,10 @@ use windows::Win32::{
 };
 use windows::core::{BOOL, PWSTR};
 
-/// At most this many windows get a line of their own.
+/// At most this many windows get a debug line of their own.
 pub(crate) const WINDOW_LINES: usize = 20;
+/// At most this many resized windows are named inline in the INFO summary.
+pub(crate) const INFO_RESIZED_SAMPLE: usize = 3;
 /// EnumWindows stops after this many windows, as the other window scans do.
 const WINDOW_LIMIT: usize = 4096;
 /// `MONITORINFOF_PRIMARY`.
@@ -177,6 +179,43 @@ pub(crate) fn changed_windows(
     (changes, total)
 }
 
+/// Counts of resized and rescaled windows across all changed windows in `before -> after`.
+pub(crate) fn change_breakdown(before: &[WindowState], after: &[WindowState]) -> (usize, usize) {
+    let earlier: HashMap<(u64, u32), &WindowState> =
+        before.iter().map(|w| ((w.handle, w.pid), w)).collect();
+    let (mut resized, mut rescaled) = (0usize, 0usize);
+    for now in after {
+        let Some(then) = earlier.get(&(now.handle, now.pid)) else {
+            continue;
+        };
+        if then.rect.size() != now.rect.size() {
+            resized += 1;
+        }
+        if then.dpi != now.dpi {
+            rescaled += 1;
+        }
+    }
+    (resized, rescaled)
+}
+
+/// Compact inline sample of up to `cap` resized windows for the single INFO summary line.
+pub(crate) fn describe_resized_sample(
+    changes: &[Change],
+    cap: usize,
+    mut name_of: impl FnMut(u32) -> String,
+) -> String {
+    changes
+        .iter()
+        .filter(|c| c.resized())
+        .take(cap)
+        .map(|c| {
+            let process = name_of(c.after.pid);
+            describe_change(c, &process)
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
 /// `app.exe visible \\.\DISPLAY3 -> \\.\DISPLAY1, 0,0 1200x800 -> 0,0 1500x1000, dpi 120 -> 120`
 pub(crate) fn describe_change(change: &Change, process: &str) -> String {
     let (b, a) = (&change.before, &change.after);
@@ -246,7 +285,7 @@ impl Trace {
     /// Log the displays, take the windows as they are and arm the hooks on this thread.
     /// Armed last, so a panic on the way leaves nothing armed.
     pub(crate) fn start() -> Self {
-        log_displays("before", false);
+        log_displays("before", false, false);
         let trace = Self {
             windows: crate::desktop::on_input_desktop(windows),
             outcomes: Vec::new(),
@@ -264,7 +303,7 @@ impl Drop for Trace {
     fn drop(&mut self) {
         let windows_placed = disarm().map_or(0, |a| a.windows_placed);
         // The last commits (scale, HDR) often have no step line after them.
-        log_displays("after", false);
+        log_displays("after", false, false);
         let after = crate::desktop::on_input_desktop(windows);
         log_window_changes(
             "immediate",
@@ -306,7 +345,7 @@ pub(crate) fn settle_later(baseline: Option<Baseline>) {
                 );
                 return;
             }
-            log_displays("settled", false);
+            log_displays("settled", false, false);
             let after = crate::desktop::on_input_desktop(windows);
             log_window_changes("settled", &before, &after, 0, "as the immediate look");
         });
@@ -329,19 +368,26 @@ fn log_window_changes(
     steps: &str,
 ) {
     let (changes, total) = changed_windows(before, after, WINDOW_LINES);
+    let (resized, rescaled) = change_breakdown(before, after);
+    let resized_sample = describe_resized_sample(&changes, INFO_RESIZED_SAMPLE, process_name);
     tracing::info!(
         look,
         changed = total,
+        resized,
+        rescaled,
         listed = changes.len(),
         windows_before = before.len(),
         windows_after = after.len(),
         windows_placed,
         steps,
+        resized_sample = %resized_sample,
         "windows that changed display, DPI or size while the user's layout went back"
     );
-    for change in &changes {
-        let process = process_name(change.after.pid);
-        tracing::info!(look, window = %describe_change(change, &process), "a window changed across the layout's return");
+    if tracing::enabled!(tracing::Level::DEBUG) {
+        for change in &changes {
+            let process = process_name(change.after.pid);
+            tracing::debug!(look, window = %describe_change(change, &process), "a window changed across the layout's return");
+        }
     }
 }
 
@@ -357,7 +403,7 @@ pub(crate) fn committed(what: &str, windows_placed: bool) -> bool {
     let Some(phase) = note_commit(windows_placed) else {
         return false;
     };
-    log_displays(&format!("{phase}: {what}"), windows_placed);
+    log_displays(&format!("{phase}: {what}"), windows_placed, !windows_placed);
     true
 }
 
@@ -371,15 +417,28 @@ fn note_commit(windows_placed: bool) -> Option<&'static str> {
     })
 }
 
-fn log_displays(step: &str, windows_placed: bool) {
+fn log_displays(step: &str, windows_placed: bool, debug_only: bool) {
+    if debug_only && !tracing::enabled!(tracing::Level::DEBUG) {
+        return;
+    }
     let displays = displays();
-    tracing::info!(
-        step,
-        windows_placed,
-        primary = %primary_of(&displays),
-        displays = %describe_displays(&displays),
-        "displays after a step of the stream's end"
-    );
+    if debug_only {
+        tracing::debug!(
+            step,
+            windows_placed,
+            primary = %primary_of(&displays),
+            displays = %describe_displays(&displays),
+            "displays after a step of the stream's end"
+        );
+    } else {
+        tracing::info!(
+            step,
+            windows_placed,
+            primary = %primary_of(&displays),
+            displays = %describe_displays(&displays),
+            "displays after a step of the stream's end"
+        );
+    }
 }
 
 /// The displays Windows shows now, with the monitor names the display configuration has.

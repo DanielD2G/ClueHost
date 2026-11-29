@@ -125,9 +125,9 @@ pub use types::{
     KNEE_QUIET, LATCH_WATCH, LOSS_MIN_PACKETS, LOSS_SHARE_PERCENT, LOSS_WINDOW, LOSS_WINDOWS,
     MAX_CUT_PERCENT, MAX_HOLD, MIN_CUT_PERCENT, MIN_FENCE, NEAR_BAD_PERCENT, NEAR_STEP_DIVISOR,
     PIPELINE_FRAMES, PROBE_EVERY, PROBE_STEP_DIVISOR, QUEUE_CUT_PERCENT, QUEUE_FLOOR_WINDOW,
-    QUEUE_HOLD, QUEUE_MARGIN, QUEUE_RAISED, QUEUE_SETTLE, REPEAT_CUT_FLOOR_BPS, RETRY_FIRST,
-    RETRY_MAX, SEND_LOSS_FRAMES, State, UNKNOWN_SHARE_PERCENT, UNRECOVERABLE_FRAMES,
-    WATCH_EVENT_GAP, WATCH_EVENT_SPAN,
+    QUEUE_FULL_MARGIN, QUEUE_GROWTH_MARGIN, QUEUE_HOLD, QUEUE_MARGIN, QUEUE_RAISED, QUEUE_SETTLE,
+    REPEAT_CUT_FLOOR_BPS, RETRY_FIRST, RETRY_MAX, SEND_LOSS_FRAMES, State, UNKNOWN_SHARE_PERCENT,
+    UNRECOVERABLE_FRAMES, WATCH_EVENT_GAP, WATCH_EVENT_SPAN,
 };
 use types::{
     Confirmed, EVENT_CAP, Events, FLOOR_BUCKETS, Fence, PENDING_CAP, RING, Sent, Step,
@@ -230,6 +230,9 @@ pub struct LinkRate {
     rtt_floor: VecDeque<(Instant, Duration)>,
     /// Since when every RTT sample was over the floor by [`QUEUE_MARGIN`].
     queue_since: Option<Instant>,
+    /// The excess over the floor when `queue_since` began, so `State::Full`
+    /// can tell a growing bufferbloat queue apart from a flat route-change step.
+    queue_start_excess: Option<Duration>,
     /// A probe raised the rate at this time.
     raised_at: Option<Instant>,
     /// A loss cut was made at this time: a queue that stands on after it
@@ -349,6 +352,7 @@ impl LinkRate {
             minimum_rtt: None,
             rtt_floor: VecDeque::with_capacity(FLOOR_BUCKETS),
             queue_since: None,
+            queue_start_excess: None,
             raised_at: None,
             loss_cut_at: None,
             queue_quiet_until: None,

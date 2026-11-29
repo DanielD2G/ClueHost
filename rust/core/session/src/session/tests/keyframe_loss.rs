@@ -496,3 +496,62 @@ fn a_stream_dvr_keyframe_is_no_recovery() {
     pyrowave.request_dvr_keyframe();
     assert!(!pyrowave.dvr.take_keyframe());
 }
+
+/// Live Xbox HEVC log (9f493cbc): a wedged decoder sent 647 IDR requests every
+/// 7-9 ms with 0 packet loss and FEC_STATUS_FEATURE set. The session must
+/// rate-limit honored keyframes instead of encoding 100/s and raise a user
+/// warning pointing at the device's stuck decoder.
+#[test]
+fn client_idr_storm_is_rate_limited_and_raises_decoder_warning() {
+    let s = Session::new(
+        launch("xbox-idr-storm", Role::Stream),
+        Negotiated {
+            codec: 1,
+            moonlight_features: butterpollo_media_policy::rtsp::FEC_STATUS_FEATURE,
+            ..Default::default()
+        },
+    );
+    s.configure_keyframe_loss(true);
+    s.idr.store(false, Ordering::Release);
+    let t0 = Instant::now();
+    s.keyframe_loss_bps_at(FAST, SAFE, 1, true, t0);
+    s.keyframe_loss.lock().unwrap().settle();
+
+    for i in 0..647u64 {
+        let now = t0 + Duration::from_millis(i * 10);
+        s.request_client_keyframe_at(now);
+        if s.idr.swap(false, Ordering::AcqRel) {
+            s.keyframe_loss_bps_at(
+                FAST,
+                SAFE,
+                (i + 2) as u32,
+                true,
+                now + Duration::from_millis(1),
+            );
+        }
+    }
+
+    let honored = s.stats.idr_requests.load(Ordering::Relaxed);
+    assert!(
+        honored <= 25,
+        "expected rate-limited keyframes during 647-request storm, got {honored}"
+    );
+    assert!(
+        honored >= 15,
+        "still sends periodic recovery keyframes: {honored}"
+    );
+    assert!(
+        !s.keyframe_loss_active(),
+        "FEC_STATUS_FEATURE client with 0 loss must not throttle pacing"
+    );
+    let warnings = s.launch.warnings.snapshot();
+    let storm = warnings
+        .iter()
+        .find(|w| w.code == "client_idr_storm")
+        .expect("client_idr_storm warning must be raised");
+    assert!(
+        storm.message.contains("video decoder is stuck"),
+        "{}",
+        storm.message
+    );
+}

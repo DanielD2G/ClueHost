@@ -8,16 +8,30 @@ impl LinkRate {
     /// A cut or a failed step at `failed` landed on `safe`. A first failure
     /// at a new edge changes nothing else: the knee and the hold deal with
     /// it as before, so a dip that passes costs what it did. A failure at
-    /// the same edge as the last one (within [`EDGE_PERCENT`]), or one a
-    /// retry caused (`retry_failed`), makes `safe` the learned ceiling and
-    /// doubles the wait before the next retry, from [`RETRY_FIRST`] up to
-    /// [`RETRY_MAX`]. Once there is a ceiling, every cut lowers it to where
-    /// it landed; only a retry that confirms raises it.
-    pub(super) fn learn(&mut self, safe: u64, failed: u64, now: Instant, retry_failed: bool) {
+    /// the same edge as the last one (within [`EDGE_PERCENT`]), a failed
+    /// probe at or below a prior failure rate (e.g. an initial cut from an
+    /// oversized requested bitrate followed by a probe hitting the path's
+    /// real edge lower down), or one a retry caused (`retry_failed`), makes
+    /// `safe` the learned ceiling and doubles the wait before the next retry,
+    /// from [`RETRY_FIRST`] up to [`RETRY_MAX`]. Once there is a ceiling,
+    /// every cut lowers it to where it landed; only a retry that confirms
+    /// raises it.
+    pub(super) fn learn(
+        &mut self,
+        safe: u64,
+        failed: u64,
+        now: Instant,
+        retry_failed: bool,
+        probe_failed: bool,
+    ) {
         let same_edge = self.failed_at.is_some_and(|at| {
             failed * 100 >= at * (100 - EDGE_PERCENT) && failed * 100 <= at * (100 + EDGE_PERCENT)
         });
-        let repeat = retry_failed || same_edge;
+        let lower_probe_edge = probe_failed
+            && self
+                .failed_at
+                .is_some_and(|at| failed * 100 <= at * (100 + EDGE_PERCENT));
+        let repeat = retry_failed || same_edge || lower_probe_edge;
         self.retry_wait = if repeat {
             (self.retry_wait * 2).clamp(RETRY_FIRST, RETRY_MAX)
         } else {
@@ -84,7 +98,7 @@ impl LinkRate {
             // rolled back by the host's own refused sends says nothing about
             // where that edge is.
             if !host_only {
-                self.learn(back_to, failed, now, retry);
+                self.learn(back_to, failed, now, retry, true);
             }
             self.hold = (self.hold * 2).min(MAX_HOLD);
             self.next_probe = Some(now + self.hold);
@@ -286,7 +300,7 @@ impl LinkRate {
         // The rate the stream now holds, after the floor had its say, is the
         // learned ceiling: loss and queue cuts lower it, nothing else does.
         if !host_only {
-            self.learn(target, from, now, false);
+            self.learn(target, from, now, false, false);
         }
         let knee = self
             .bad
@@ -358,6 +372,7 @@ impl LinkRate {
             .rtt_floor()
             .map_or(Duration::ZERO, |low| self.rtt.saturating_sub(low));
         self.queue_since = None;
+        self.queue_start_excess = None;
         self.queue_quiet_until = Some(now + QUEUE_SETTLE);
         if cur <= floor {
             // Nothing to cut; a delay alone never makes a floor.
@@ -385,7 +400,7 @@ impl LinkRate {
         }
         let target = target.max(floor);
         let (failed, retry) = failing.map_or((cur, false), |(rate, _, retry)| (rate, retry));
-        self.learn(target, failed, now, retry);
+        self.learn(target, failed, now, retry, failing.is_some());
         let knee = self
             .bad
             .is_some_and(|bad| cur * 100 >= bad * KNEE_CUT_PERCENT);

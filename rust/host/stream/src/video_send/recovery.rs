@@ -319,25 +319,47 @@ pub(crate) fn report(session: &Session, config: &Config, frame: RecoveryFrame) {
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
     let pacing_reason = pacing_reason(session, config);
-    tracing::info!(
-        stream_id = %session.launch.id,
-        frame = frame.frame,
-        recovery_kind = if frame.idr { "keyframe" } else { "reference invalidation" },
-        payload_bytes = frame.payload_bytes,
-        cap_bytes = frame.cap_bytes,
-        cap_target_bytes = frame.cap_target_bytes,
-        reencoded = frame.reencoded,
-        fec_limited = frame.fec_limited,
-        pacing_bps = frame.pace_bps,
-        wire_bytes = frame.wire_bytes,
-        ideal_wire_ms = frame.wire_bytes as f64 * 8000. / frame.pace_bps.max(1) as f64,
-        sender_work_ms = frame.elapsed.as_secs_f64() * 1000.,
-        pacing_reason,
-        lost_on_send = frame.lost,
-        idr_requests = session.stats.idr_requests.load(std::sync::atomic::Ordering::Relaxed),
-        send_loss_recoveries = session.stats.send_loss_recoveries.load(std::sync::atomic::Ordering::Relaxed),
-        "video recovery frame"
-    );
+    match session.log_recovery_frame(Instant::now()) {
+        Some(suppressed) => tracing::info!(
+            stream_id = %session.launch.id,
+            frame = frame.frame,
+            recovery_kind = if frame.idr { "keyframe" } else { "reference invalidation" },
+            payload_bytes = frame.payload_bytes,
+            cap_bytes = frame.cap_bytes,
+            cap_target_bytes = frame.cap_target_bytes,
+            reencoded = frame.reencoded,
+            fec_limited = frame.fec_limited,
+            pacing_bps = frame.pace_bps,
+            wire_bytes = frame.wire_bytes,
+            ideal_wire_ms = frame.wire_bytes as f64 * 8000. / frame.pace_bps.max(1) as f64,
+            sender_work_ms = frame.elapsed.as_secs_f64() * 1000.,
+            pacing_reason,
+            lost_on_send = frame.lost,
+            idr_requests = session.stats.idr_requests.load(std::sync::atomic::Ordering::Relaxed),
+            send_loss_recoveries = session.stats.send_loss_recoveries.load(std::sync::atomic::Ordering::Relaxed),
+            suppressed,
+            "video recovery frame"
+        ),
+        None => tracing::debug!(
+            stream_id = %session.launch.id,
+            frame = frame.frame,
+            recovery_kind = if frame.idr { "keyframe" } else { "reference invalidation" },
+            payload_bytes = frame.payload_bytes,
+            cap_bytes = frame.cap_bytes,
+            cap_target_bytes = frame.cap_target_bytes,
+            reencoded = frame.reencoded,
+            fec_limited = frame.fec_limited,
+            pacing_bps = frame.pace_bps,
+            wire_bytes = frame.wire_bytes,
+            ideal_wire_ms = frame.wire_bytes as f64 * 8000. / frame.pace_bps.max(1) as f64,
+            sender_work_ms = frame.elapsed.as_secs_f64() * 1000.,
+            pacing_reason,
+            lost_on_send = frame.lost,
+            idr_requests = session.stats.idr_requests.load(std::sync::atomic::Ordering::Relaxed),
+            send_loss_recoveries = session.stats.send_loss_recoveries.load(std::sync::atomic::Ordering::Relaxed),
+            "video recovery frame"
+        ),
+    }
 }
 
 #[cfg(test)]

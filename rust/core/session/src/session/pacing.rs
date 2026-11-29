@@ -26,10 +26,13 @@ impl<P, A> Session<P, A> {
     /// A keyframe the client needs after losing frames: its request (0x0302),
     /// or an invalidation the encoder cannot repair with a reference frame.
     pub fn request_recovery_keyframe(&self) {
+        self.request_recovery_keyframe_at(Instant::now());
+    }
+    pub(super) fn request_recovery_keyframe_at(&self, now: Instant) {
         let (latched, ignored, path_epoch) = {
             let mut loss = self.keyframe_loss.lock().unwrap();
             let path_epoch = self.path_epoch.load(Ordering::Acquire);
-            let latched = loss.requested(Instant::now());
+            let latched = loss.requested(now);
             if self.config.codec == 3 {
                 // Intra-only: no keyframe will answer it.
                 loss.unanswerable();
@@ -39,12 +42,53 @@ impl<P, A> Session<P, A> {
         self.report_keyframe_loss_for_epoch(latched, ignored, path_epoch);
         self.request_idr();
     }
-    /// The client asked for a keyframe (0x0302): the same, and evidence for
-    /// the bitrate controller when it is the network and not the host or the
-    /// client's decode queue that caused the request.
+    /// The client asked for a keyframe (0x0302 / PLI / FIR): rate-limits
+    /// sustained IDR storms (e.g. a wedged client decoder asking every frame)
+    /// to protect the encoder and log, feeds network evidence to the bitrate
+    /// controller, and schedules a recovery keyframe when admitted.
     pub fn request_client_keyframe(&self) {
+        self.request_client_keyframe_at(Instant::now());
+    }
+    pub(crate) fn request_client_keyframe_at(&self, now: Instant) {
+        let (admission, reports_losses) = {
+            let mut loss = self.keyframe_loss.lock().unwrap();
+            (loss.admit_client_keyframe(now), loss.reports_losses())
+        };
+        if admission.storm
+            && let Some((honored, suppressed)) = admission.log_summary
+        {
+            let network_warning = self
+                .launch
+                .warnings
+                .snapshot()
+                .iter()
+                .any(|w| w.code == LINK_WARNING || w.code == "network_keyframe_loss");
+            let message = if reports_losses && !network_warning {
+                "This device is repeatedly requesting keyframes even though video packets are arriving, which usually means its video decoder is stuck. The host is rate-limiting recovery keyframes to protect the stream; restart the stream or switch codec or decoder settings on the device if the picture stays frozen."
+            } else {
+                "This device is requesting recovery keyframes faster than the stream can recover; the host is limiting recovery keyframes to two per second to keep the stream from flooding the network."
+            };
+            self.launch
+                .warnings
+                .event("client_idr_storm", message, EVENT_PERIOD);
+            tracing::warn!(
+                stream_id = %self.launch.id,
+                honored,
+                suppressed,
+                reports_losses,
+                "client keyframe request storm; rate-limiting recovery keyframes"
+            );
+        }
+        if !admission.honor {
+            return;
+        }
         self.link_request();
-        self.request_recovery_keyframe();
+        self.request_recovery_keyframe_at(now);
+    }
+    /// Rate-limits per-session `video recovery frame` INFO logs during recovery storms.
+    /// Returns `Some(suppressed)` when INFO should be emitted, or `None` to demote to DEBUG.
+    pub fn log_recovery_frame(&self, now: Instant) -> Option<u64> {
+        self.keyframe_loss.lock().unwrap().log_recovery_frame(now)
     }
     /// The host could not send enough of a frame for the client to rebuild
     /// it, so the next frame is a keyframe. Moonlight, waiting for one,
@@ -236,7 +280,27 @@ impl<P, A> Session<P, A> {
             return;
         }
         if let Some(why) = ignored {
-            tracing::info!(stream_id = %self.launch.id, why, "video loss evidence not counted");
+            let emit = self
+                .keyframe_loss
+                .lock()
+                .unwrap()
+                .log_ignored_evidence(Instant::now());
+            match emit {
+                Some(0) => {
+                    tracing::info!(stream_id = %self.launch.id, why, "video loss evidence not counted");
+                }
+                Some(suppressed) => {
+                    tracing::info!(
+                        stream_id = %self.launch.id,
+                        why,
+                        suppressed,
+                        "video loss evidence not counted"
+                    );
+                }
+                None => {
+                    tracing::debug!(stream_id = %self.launch.id, why, "video loss evidence not counted");
+                }
+            }
         }
         if let Some(butterpollo_media_policy::keyframe_loss::Latched {
             reason,

@@ -32,6 +32,7 @@ impl LinkRate {
             self.events.prune(now);
             if let Some(why) = self.triggered(now) {
                 self.queue_since = None;
+                self.queue_start_excess = None;
                 self.on_evidence(now, why, fec, period, current_kbps);
             } else if self.standing_queue(now, busy) {
                 self.queue_cut(now, fec, period, current_kbps);
@@ -86,36 +87,54 @@ impl LinkRate {
         }
         if !(busy && self.ping_fresh(now) && excess.is_some_and(|e| e > QUEUE_MARGIN)) {
             self.queue_since = None;
+            self.queue_start_excess = None;
             return false;
         }
         if self.queue_quiet_until.is_some_and(|until| now < until) {
             return false;
         }
+        let caused = self.queue_excess.is_some()
+            || self.pending.iter().any(Option::is_some)
+            || self
+                .loss_cut_at
+                .is_some_and(|at| now.saturating_duration_since(at) <= QUEUE_RAISED)
+            || self
+                .raised_at
+                .is_some_and(|at| now.saturating_duration_since(at) <= QUEUE_RAISED);
         let since = match self.queue_since {
             Some(since) => since,
             None => {
                 // Only a queue the stream's own rate can have made: one that
                 // starts soon after a probe step or while one is unconfirmed
-                // (behind a deep buffer a small step fills it slowly), or goes
-                // on after a cut. A slower route or a competing flow shows up
-                // as the same rise at any other time.
-                let caused = self.queue_excess.is_some()
-                    || self.pending.iter().any(Option::is_some)
-                    || self
-                        .loss_cut_at
-                        .is_some_and(|at| now.saturating_duration_since(at) <= QUEUE_RAISED)
-                    || self
-                        .raised_at
-                        .is_some_and(|at| now.saturating_duration_since(at) <= QUEUE_RAISED);
-                if !caused {
+                // (behind a deep buffer a small step fills it slowly), goes
+                // on after a cut, or begins growing into a deep buffer while
+                // busy in `State::Full`. A slower route or a flat RTT shift
+                // shows no growth and is ignored.
+                if !caused && self.state != State::Full {
                     return false;
                 }
                 self.queue_since = Some(now);
+                self.queue_start_excess = excess;
                 now
             }
         };
         if now.saturating_duration_since(since) < QUEUE_HOLD {
             return false;
+        }
+        if !caused {
+            // From initial `State::Full` (no prior cut or probe), require both
+            // a deep queue (`QUEUE_FULL_MARGIN`) and measurable growth since
+            // crossing `QUEUE_MARGIN` (`QUEUE_GROWTH_MARGIN`) so a sudden flat
+            // route-change RTT step or shallow queue never triggers a queue cut.
+            let growing_full_queue = self.state == State::Full
+                && excess.is_some_and(|e| e >= QUEUE_FULL_MARGIN)
+                && self
+                    .queue_start_excess
+                    .zip(excess)
+                    .is_some_and(|(start, cur)| cur >= start + QUEUE_GROWTH_MARGIN);
+            if !growing_full_queue {
+                return false;
+            }
         }
         if let (Some(before), Some(excess)) = (self.queue_excess, excess) {
             let slack = (before / 4).max(Duration::from_millis(QUEUE_FLAT_MS));
@@ -124,6 +143,7 @@ impl LinkRate {
                 // ENet round trip is smoothed and lags a queue by seconds.
                 self.queue_excess = Some(excess);
                 self.queue_since = None;
+                self.queue_start_excess = None;
                 return false;
             }
             let flat = excess.abs_diff(before) <= slack;
@@ -138,6 +158,7 @@ impl LinkRate {
                 self.raised_at = None;
                 self.loss_cut_at = None;
                 self.queue_since = None;
+                self.queue_start_excess = None;
                 self.queue_excess = None;
                 self.queue_steps = 0;
                 return false;
