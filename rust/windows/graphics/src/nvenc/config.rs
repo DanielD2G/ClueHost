@@ -51,129 +51,18 @@ impl Session {
         // each slice as it finishes only in synchronous mode, polled without
         // waiting; every other stream keeps completion events.
         self.slice_blocks = tuning.slice_blocks;
-        let readback = tuning.slice_blocks > 0
-            && self.stream.codec < 2
-            && self.optional_cap(_NV_ENC_CAPS_NV_ENC_CAPS_SUPPORT_SUBFRAME_READBACK);
-        // The engine count and weighted-prediction capability decide whether
-        // split can engage, and whether the guard may count a speedup. Both
-        // are needed before the subframe/split decision.
-        let engines = self
-            .cap(_NV_ENC_CAPS_NV_ENC_CAPS_NUM_ENCODER_ENGINES)
-            .unwrap_or(1)
-            .max(1) as u32;
-        let weighted = tuning.weighted_prediction
-            && self.d3d12.is_none()
-            && self.optional_cap(_NV_ENC_CAPS_NV_ENC_CAPS_SUPPORT_WEIGHTED_PREDICTION);
-        let split_capable = butterpollo_media_policy::nvenc::split_capable(
-            self.stream.codec,
-            self.api,
-            engines,
-            weighted,
-        );
-        let mut split = tuning.split;
-        let mut split_reason = if split == SPLIT_DISABLED {
-            "disabled"
-        } else if split == 0 {
-            if tuning.split_driver_decides {
-                "driver_decides"
-            } else {
-                "implicit"
-            }
-        } else {
-            "forced"
-        };
-        if !split_capable && split != SPLIT_DISABLED {
-            split_reason = if self.stream.codec == 0 {
-                "h264"
-            } else if !self.api.modern_depth() {
-                "api"
-            } else if engines <= 1 {
-                "one_engine"
-            } else {
-                "weighted"
-            };
-        } else if split == 0 && !tuning.split_driver_decides && self.stream.slices <= 1 {
-            // `auto` may use both engines when one engine's estimate misses
-            // the frame budget. This is a split decision, independent of
-            // whether the guard lowers the preset.
-            let one_engine = butterpollo_media_policy::nvenc::frame_budget(
-                tuning.preset,
-                (self.stream.width, self.stream.height),
-                f64::from(self.stream.fps_millihz()) / 1000.,
-                |_| false,
-                engines,
-                false,
-            );
-            if one_engine.configured_ms > one_engine.budget_ms {
-                split = 1;
-                split_reason = "budget";
-            }
-        } else if split == 0 && self.stream.slices > 1 {
-            split_reason = "client_slices";
-        }
-        // HEVC split encoding and subframe readback exclude each other. Where
-        // split encoding engages it keeps the frame budget (`frame_budget`),
-        // so it is kept; where it would not, slices leave as they finish.
-        let splits = butterpollo_media_policy::nvenc::SplitContext {
-            codec: self.stream.codec,
-            api: self.api,
-            engines,
-            weighted,
-            subframe: false,
-            slices: self.stream.slices,
-            mode: split,
-            height: self.stream.height,
-        }
-        .excludes_subframe(tuning.preset, tuning.frame_budget_guard);
-        self.subframe = readback && !splits && self.d3d12.is_none();
-        // A D3D12 session reports no subframe readback at all, so the reason
-        // is the conversion, not the driver.
-        if tuning.slice_blocks > 0 && self.stream.codec < 2 && self.d3d12.is_some() {
-            tracing::info!(
-                blocks = tuning.slice_blocks,
-                "video_slice_delivery is on, but NVENC on the D3D12 conversion returns whole frames; frames leave whole. Set gpu_compute_conversion = false to send slices instead"
-            );
-        } else if readback && splits {
-            tracing::info!(
-                blocks = tuning.slice_blocks,
-                "video_slice_delivery is on, but HEVC split encoding uses this GPU's NVENC engines and cannot return slices as they finish; frames leave whole. Set nvenc_split_encode = disabled to send slices instead"
-            );
-        } else if tuning.slice_blocks > 0 && !self.subframe {
-            tracing::warn!(
-                blocks = tuning.slice_blocks,
-                "video_slice_delivery is on, but this NVENC driver cannot return a frame's slices as they finish; frames leave whole. Update the NVIDIA driver"
-            );
-        }
-        self.subframe_slices = if self.subframe {
-            tuning.subframe_slices(self.stream.slices)
-        } else {
-            0
-        };
+        let split_plan = recovery_tuning::resolve_split_and_subframe(self, tuning);
+        let engines = split_plan.engines;
+        let split = split_plan.split;
+        let split_reason = split_plan.split_reason;
+        self.subframe = split_plan.subframe;
+        self.subframe_slices = split_plan.subframe_slices;
         self.slice_offsets = if self.subframe {
             vec![0; (self.stream.width.div_ceil(16) * self.stream.height.div_ceil(16)) as usize]
         } else {
             Vec::new()
         };
-        // HEVC split encoding cannot run in subframe mode.
-        let split = if self.subframe && self.stream.codec == 1 {
-            split_reason = "subframe";
-            SPLIT_DISABLED
-        } else {
-            split
-        };
-        // The guard tries each candidate preset with the split that preset
-        // would get: implicit split only inside its thresholds, a forced mode
-        // at every preset.
-        let split_context = butterpollo_media_policy::nvenc::SplitContext {
-            codec: self.stream.codec,
-            api: self.api,
-            engines,
-            weighted,
-            subframe: self.subframe,
-            slices: self.stream.slices,
-            mode: split,
-            height: self.stream.height,
-        };
+        let split_context = split_plan.split_context;
         // A D3D12 session completes through its output fence.
         let asynchronous = !self.subframe
             && self.d3d12.is_none()
@@ -191,6 +80,8 @@ impl Session {
         } else {
             1
         };
+        self.references.set_capacity(self.retained);
+        self.surfaces_444.configure(&self.stream);
         self.invalidation = self.retained > 1
             && self.functions.nvEncInvalidateRefFrames.is_some()
             && self.optional_cap(_NV_ENC_CAPS_NV_ENC_CAPS_SUPPORT_REF_PIC_INVALIDATION);
@@ -236,7 +127,7 @@ impl Session {
                     self.raw,
                     guid,
                     preset_guid,
-                    NV_ENC_TUNING_INFO_NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY,
+                    rate_control::ULTRA_LOW_LATENCY_TUNING,
                     &mut preset,
                 )
             }
@@ -269,85 +160,8 @@ impl Session {
         }
         *self.config = preset.presetCfg;
         self.config.version = self.api.config();
-        self.config.gopLength = u32::MAX;
-        self.config.frameIntervalP = 1;
-        self.config.frameFieldMode =
-            _NV_ENC_PARAMS_FRAME_FIELD_MODE_NV_ENC_PARAMS_FRAME_FIELD_MODE_FRAME;
-        let custom_vbv = self.optional_cap(_NV_ENC_CAPS_NV_ENC_CAPS_SUPPORT_CUSTOM_VBV_BUF_SIZE);
-        let temporal_aq =
-            tuning.temporal_aq && self.optional_cap(_NV_ENC_CAPS_NV_ENC_CAPS_SUPPORT_TEMPORAL_AQ);
-        if !custom_vbv {
-            tracing::warn!(
-                "NVENC custom VBV unavailable; the driver controls buffering and may increase latency. Update the NVIDIA driver"
-            );
-        }
-        if tuning.temporal_aq && !temporal_aq {
-            tracing::warn!(
-                "NVENC temporal AQ unavailable; encoding without the requested quality feature. Update the NVIDIA driver or disable temporal AQ"
-            );
-        }
-        let vbr_supported = self
-            .cap(_NV_ENC_CAPS_NV_ENC_CAPS_SUPPORTED_RATECONTROL_MODES)
-            .unwrap_or(0)
-            & _NV_ENC_PARAMS_RC_MODE_NV_ENC_PARAMS_RC_VBR as i32
-            != 0;
-        self.rate_control = match tuning.rate_control {
-            RateControl::Vbr { .. } if !vbr_supported => {
-                tracing::warn!(
-                    "NVENC VBR rate control unavailable on this GPU; encoding at a constant bitrate. Update the NVIDIA driver or set nvenc_rate_control to cbr"
-                );
-                RateControl::Cbr
-            }
-            chosen => chosen,
-        };
-        let rate_control = self.rate_control;
-        let rc = &mut self.config.rcParams;
-        rc.version = self.api.structure(1, false);
-        rc.averageBitRate = self.stream.bitrate_kbps * 1000;
-        rc.maxBitRate = rate_control.max_bitrate(rc.averageBitRate);
-        match rate_control {
-            RateControl::Cbr => rc.rateControlMode = _NV_ENC_PARAMS_RC_MODE_NV_ENC_PARAMS_RC_CBR,
-            RateControl::Vbr { target_quality, .. } => {
-                rc.rateControlMode = _NV_ENC_PARAMS_RC_MODE_NV_ENC_PARAMS_RC_VBR;
-                rc.targetQuality = target_quality;
-            }
-        }
-        rc.set_zeroReorderDelay(1);
-        rc.set_enableLookahead(0);
-        rc.lookaheadDepth = 0;
-        rc.lowDelayKeyFrameScale = 1;
-        rc.multiPass = tuning.multipass;
-        rc.set_enableAQ(u32::from(tuning.spatial_aq));
-        rc.set_enableTemporalAQ(u32::from(temporal_aq));
-        if custom_vbv {
-            rc.vbvBufferSize = tuning.vbv(self.stream.bitrate_kbps, self.stream.fps_millihz());
-            rc.vbvInitialDelay = rc.vbvBufferSize;
-            self.vbv_ceiling = rc.vbvBufferSize;
-            self.vbv_increase = tuning.vbv_increase;
-        }
-        if let Some(qp) = tuning.min_qp {
-            rc.set_enableMinQP(1);
-            rc.minQP = NV_ENC_QP {
-                qpInterP: qp,
-                qpInterB: qp,
-                qpIntra: qp,
-            };
-        }
-        let intra_refresh = self.stream.intra_refresh
-            && !self.subframe
-            && self.optional_cap(_NV_ENC_CAPS_NV_ENC_CAPS_SUPPORT_INTRA_REFRESH);
-        let single_slice =
-            intra_refresh && self.optional_cap(_NV_ENC_CAPS_NV_ENC_CAPS_SINGLE_SLICE_INTRA_REFRESH);
-        if self.stream.intra_refresh && self.subframe {
-            // As AMF does with slice delivery.
-            tracing::warn!(
-                "video_slice_delivery is on: intra refresh is off for this stream and a lost frame is recovered with a keyframe"
-            );
-        } else if self.stream.intra_refresh && !intra_refresh {
-            tracing::warn!(
-                "NVENC intra-refresh unavailable; keeping IDR recovery, which can cause larger recovery frames. Reduce bitrate on lossy links or update the NVIDIA driver"
-            );
-        }
+        let applied_rc = rate_control::configure_rate_control(self, tuning, budget);
+        let intra_refresh = recovery_tuning::resolve_intra_refresh(self);
         let ten = self.stream.ten_bit();
         let depth = if ten { 10 } else { 8 };
         let chroma = if self.stream.yuv444 { 3 } else { 1 };
@@ -401,13 +215,7 @@ impl Session {
                     codec.outputBitDepth = depth;
                 }
                 codec.h264VUIParameters = vui(&self.stream);
-                codec.set_enableIntraRefresh(u32::from(intra_refresh));
-                codec.set_singleSliceIntraRefresh(u32::from(single_slice));
-                if intra_refresh {
-                    codec.intraRefreshPeriod = 300;
-                    codec.intraRefreshCnt = 299;
-                    codec.set_outputRecoveryPointSEI(1);
-                }
+                recovery_tuning::apply_h264_intra_refresh(codec, intra_refresh);
             }
             1 => {
                 self.config.profileGUID = if self.stream.yuv444 {
@@ -437,13 +245,7 @@ impl Session {
                     codec.set_reserved3(2);
                 }
                 codec.hevcVUIParameters = vui(&self.stream);
-                codec.set_enableIntraRefresh(u32::from(intra_refresh));
-                codec.set_singleSliceIntraRefresh(u32::from(single_slice));
-                if intra_refresh {
-                    codec.intraRefreshPeriod = 300;
-                    codec.intraRefreshCnt = 299;
-                    codec.set_outputRecoveryPointSEI(1);
-                }
+                recovery_tuning::apply_hevc_intra_refresh(codec, intra_refresh);
                 if self.api >= ApiVersion(13, 0) {
                     codec.set_outputMasteringDisplay(u32::from(metadata));
                     codec.set_outputMaxCll(u32::from(metadata));
@@ -497,7 +299,7 @@ impl Session {
             frameRateDen: 1000,
             enableEncodeAsync: u32::from(asynchronous),
             enablePTD: 1,
-            tuningInfo: NV_ENC_TUNING_INFO_NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY,
+            tuningInfo: rate_control::ULTRA_LOW_LATENCY_TUNING,
             encodeConfig: self.config.as_mut(),
             ..Default::default()
         };
@@ -511,14 +313,12 @@ impl Session {
             // Read only by the D3D12 interface.
             self.initialize.bufferFormat = buffer_format(&self.stream);
         }
-        self.initialize
-            .set_enableWeightedPrediction(u32::from(weighted));
-        if self.stream.codec != 0
-            && self.api.modern_depth()
-            && (!(self.stream.codec == 1 && weighted) || split == SPLIT_DISABLED)
-        {
-            self.initialize.set_splitEncodeMode(split);
-        }
+        recovery_tuning::apply_split_and_subframe(
+            self.api,
+            self.stream.codec,
+            &split_plan,
+            self.initialize.as_mut(),
+        )?;
         if tuning.qp_map {
             self.config.rcParams.qpMapMode = _NV_ENC_QP_MAP_MODE_NV_ENC_QP_MAP_DELTA;
             self.qp_map = true;
@@ -532,10 +332,6 @@ impl Session {
             self.initialize.outputStatsLevel =
                 _NV_ENC_OUTPUT_STATS_LEVEL_NV_ENC_OUTPUT_STATS_BLOCK_LEVEL;
         }
-        self.initialize
-            .set_reportSliceOffsets(u32::from(self.subframe));
-        self.initialize
-            .set_enableSubFrameWrite(u32::from(self.subframe));
         // SAFETY: `validate` checked nvEncInitializeEncoder; `initialize` and the config it points
         // to are boxed in `self`, so both addresses stay valid for the session.
         let status = unsafe {
@@ -562,7 +358,11 @@ impl Session {
             api_major = self.api.0,
             api_minor = self.api.1,
             preset = budget.effective,
-            rate_control = ?self.rate_control,
+            rate_control = ?applied_rc.rate_control,
+            multipass = applied_rc.multipass,
+            temporal_aq = applied_rc.temporal_aq,
+            vbv_ceiling = applied_rc.vbv_ceiling,
+            d3d12_max_in_flight = self.d3d12_max_in_flight(),
             engines,
             configured_split = tuning.split,
             split,

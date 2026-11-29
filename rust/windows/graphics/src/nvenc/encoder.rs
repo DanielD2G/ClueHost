@@ -217,6 +217,7 @@ impl Encoder {
             probing: false,
             repeat: false,
             last_converted: None,
+            rtx_pool: format_444_rtx::RtxPoolTransition::default(),
             output_event: OutputEvent::Off,
         };
         if options.nvenc_output_event() {
@@ -388,6 +389,9 @@ impl Encoder {
         // SAFETY: the D3D11 device is owned by this encoder and outlives the
         // call; GetDeviceRemovedReason only reads its state.
         let removed = unsafe { self.gpu.device.GetDeviceRemovedReason() };
+        let ring = self.session.d3d12_ring_stats();
+        let surf_444 = self.session.surfaces_444.stats();
+        let rtx_pool = self.rtx_pool.stats();
         tracing::warn!(
             in_flight = self.session.pending.len(),
             ready = self.session.ready.len(),
@@ -396,6 +400,9 @@ impl Encoder {
             next_frame = self.session.next,
             asynchronous = self.session.initialize.enableEncodeAsync != 0,
             d3d12 = self.compute.is_some(),
+            d3d12_ring = ?ring,
+            surfaces_444 = ?surf_444,
+            rtx_pool = ?rtx_pool,
             last_submit = ?self.last_submitted.map(|at| at.elapsed().as_millis()),
             d3d11_removed = ?removed,
             "NVENC stall snapshot"
@@ -403,6 +410,14 @@ impl Encoder {
         if let Some(converter) = &self.compute {
             converter.log_stall();
         }
+    }
+    fn handle_d3d12_error<T>(&mut self, result: Result<T>) -> Result<T> {
+        if let Err(ref error) = result
+            && d3d12_async::safe_drain_and_demote(&mut self.session, error, &self.warnings)
+        {
+            self.mark_compute_fallback();
+        }
+        result
     }
     pub fn poll(&mut self) -> Result<Vec<Encoded>> {
         self.finish_poll(true)
@@ -412,7 +427,8 @@ impl Encoder {
             converter.release_completed();
         }
         let mut frames = if collect {
-            self.session.poll()?
+            let polled = self.session.poll();
+            self.handle_d3d12_error(polled)?
         } else {
             self.session.ready.drain(..).collect()
         };
@@ -479,9 +495,30 @@ impl Encoder {
         idr: bool,
         bitrate: u32,
     ) -> Result<Vec<Encoded>> {
+        let result = self.encode_gpu_inner(image, idr, bitrate);
+        self.handle_d3d12_error(result)
+    }
+    fn encode_gpu_inner(
+        &mut self,
+        image: &GpuImage,
+        idr: bool,
+        bitrate: u32,
+    ) -> Result<Vec<Encoded>> {
         let repeat = std::mem::take(&mut self.repeat);
-        if !self.accepts_gpu_device(image) {
+        if self.gpu.device.as_raw() != image.gpu.device.as_raw() {
             bail!("NVENC capture device changed; recreate the encoder");
+        }
+        let shareable = crate::compute::shareable(&image.texture);
+        let pool_action = self.rtx_pool.evaluate(
+            format_444_rtx::PoolSurfaceDesc::from_image(image, shareable),
+            self.compute.is_some(),
+        );
+        if pool_action == format_444_rtx::PoolAction::DrainAndRebuildSession {
+            self.last_converted = None;
+            let _ = self.session.drain();
+            bail!(
+                "NVENC input texture is no longer shareable with D3D12 compute; recreate the encoder"
+            );
         }
         self.session.collect()?;
         match self.session.apply_bitrate(bitrate, true)? {
@@ -497,12 +534,12 @@ impl Encoder {
                 self.warnings.set("encoder_frame_size", &format!("NVENC could not lower its frame size limit to {bytes} bytes ({error:#}); large frames may leave without full FEC. Update the NVIDIA driver."));
             }
         }
-        if self.session.pending.len() >= MAX_PENDING {
-            self.session.drain()?;
-        }
+        self.session.enforce_pending_bound()?;
         let focus_active = self.focus.settings.is_some() || self.focus.fixed.is_some();
+        let format_changed = pool_action == format_444_rtx::PoolAction::DrainAndRebuildConverter;
         let cached_hit = if repeat
             && !focus_active
+            && !format_changed
             && let Some(cached) = &self.last_converted
             && cached.matches(image, self.luminance, self.overlay.as_ref())
             && !self.session.slot_pending(cached.slot)
@@ -531,7 +568,13 @@ impl Encoder {
         }
         self.last_converted = None;
         let source = (image.width, image.height, image.pixel);
-        if let Some(converter) = self.compute.as_deref_mut() {
+        if self.compute.is_some() {
+            if format_changed {
+                // Pixel format or dimensions changed (e.g., SDR <-> FP16 RTX HDR):
+                // drain in-flight slots deterministically before converting the new surface.
+                self.session.drain()?;
+            }
+            let converter = self.compute.as_deref_mut().unwrap();
             let compute = converter.compute().clone();
             let texture = compute.open(&image.texture)?;
             let pointer = image
@@ -594,7 +637,7 @@ impl Encoder {
             }
             return self.finish_poll(self.session.pending.len() > 1);
         }
-        if self.source != Some(source) {
+        if format_changed || self.source != Some(source) {
             self.session.clear_inputs()?;
             self.converter = Some(crate::gpu_color::Converter::new(
                 &self.gpu,
@@ -603,6 +646,9 @@ impl Encoder {
             )?);
             self.source = Some(source);
         }
+        // Order D3D11 conversion behind any shared producer fence (e.g. RTX Video / RTX HDR)
+        // without blocking on the CPU.
+        image.order_d3d11()?;
         let converter = self.converter.as_mut().unwrap();
         converter.set_luminance(self.luminance);
         converter.set_overlay(self.overlay.as_ref());

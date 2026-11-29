@@ -14,6 +14,10 @@ const BUCKETS: usize = 10_000;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub const SUMMARY_FRAMES: usize = 120;
 
+/// Stage labels for desktop decode-to-present p50/p95 histograms across macOS, Linux, and Windows.
+#[allow(dead_code)]
+pub const DESKTOP_PIPELINE_STAGES: [&str; 4] = ["decode", "upload", "render", "present"];
+
 pub struct Stages<const N: usize> {
     names: [&'static str; N],
     /// The frame's totals in nanoseconds. A stage that adds many short spans (the PyroWave push,

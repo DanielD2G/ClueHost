@@ -26,6 +26,9 @@ impl Session {
             );
             bail!("NVENC input cleanup keeps failing: {deferred} inputs are held by the driver");
         }
+        let key = input.key;
+        let pitch = input.pitch;
+        let kind = input.kind;
         let fresh = Slot {
             input,
             metadata: Metadata::new(self.stream.codec),
@@ -71,6 +74,17 @@ impl Session {
             }
             return Err(error);
         }
+        if let Some(d3d12) = self.d3d12.as_mut() {
+            d3d12.ring.record_registered(key);
+        }
+        self.surfaces_444.record_registered(
+            key,
+            self.stream.width,
+            self.stream.height,
+            pitch,
+            kind,
+            buffer_format(&self.stream),
+        )?;
         Ok(index)
     }
     /// Try again to release the slots whose cleanup failed; a slot the driver
@@ -191,6 +205,7 @@ impl Session {
     pub(super) fn texture_slot(&mut self, texture: &ID3D11Texture2D) -> Result<usize> {
         let key = texture.as_raw() as usize;
         if let Some(index) = self.slots.iter().position(|slot| slot.input.key == key) {
+            self.surfaces_444.record_hit(key);
             return Ok(index);
         }
         let input = if let Some(context) = &self.cuda {
@@ -227,6 +242,10 @@ impl Session {
     ) -> Result<usize> {
         let key = resource.as_raw() as usize;
         if let Some(index) = self.slots.iter().position(|slot| slot.input.key == key) {
+            if let Some(d3d12) = self.d3d12.as_mut() {
+                d3d12.ring.record_hit(key);
+            }
+            self.surfaces_444.record_hit(key);
             return Ok(index);
         }
         let (buffer, size) = output()?;
@@ -263,6 +282,10 @@ impl Session {
             cleanup_slot(&self.functions, self.raw, self.api, slot)?;
         }
         self.slots.clear();
+        if let Some(d3d12) = self.d3d12.as_mut() {
+            d3d12.ring.clear();
+        }
+        self.surfaces_444.clear();
         Ok(())
     }
 }

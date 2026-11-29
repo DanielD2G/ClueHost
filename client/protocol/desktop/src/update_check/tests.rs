@@ -128,6 +128,13 @@ fn a_managed_copy_has_no_check_now() {
     assert!(!updates.checking() && updates.answer().is_none());
 }
 
+#[test]
+fn user_agent_names_macos_windows_and_linux_correctly() {
+    assert_eq!(user_agent("7.0.0", "macos"), "Nightjar/7.0.0 (macOS)");
+    assert_eq!(user_agent("7.0.0", "windows"), "Nightjar/7.0.0 (Windows)");
+    assert_eq!(user_agent("7.0.0", "linux"), "Nightjar/7.0.0 (Linux)");
+}
+
 // A local server stands in for GitHub; the real WinHTTP or ureq talks to it.
 
 #[derive(Clone)]

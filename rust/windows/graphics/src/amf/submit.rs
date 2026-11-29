@@ -5,6 +5,74 @@ pub(super) use super::reencode_pool::ReencodePool;
 use super::repeat_cache::{CachedConverted, CachedTexture};
 use super::*;
 
+/// Queue-drain wait duration that triggers a slow-drain diagnostic (~one 120 Hz
+/// frame interval, catching VCN5 high-refresh backpressure stalls early).
+const SLOW_QUEUE_DRAIN: Duration = Duration::from_millis(8);
+
+/// High-refresh (VCN5 / RDNA 4) encoder queue-drain telemetry accumulated
+/// around [`Encoder::wait_capacity`] and `SubmitInput` backpressure loops.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct QueueDrainTelemetry {
+    pub(super) capacity_waits: u64,
+    pub(super) capacity_iterations: u64,
+    pub(super) capacity_wait_us: u64,
+    pub(super) max_capacity_wait_us: u64,
+    pub(super) ownership_waits: u64,
+    pub(super) ownership_wait_us: u64,
+    pub(super) max_ownership_wait_us: u64,
+    pub(super) input_full_retries: u64,
+    pub(super) input_full_waits: u64,
+    pub(super) input_full_wait_us: u64,
+    pub(super) max_input_full_wait_us: u64,
+    pub(super) slow_drains: u64,
+}
+
+impl QueueDrainTelemetry {
+    pub(super) fn record_capacity_wait(&mut self, elapsed: Duration, iterations: u64) -> bool {
+        let us = elapsed.as_micros().min(u128::from(u64::MAX)) as u64;
+        self.capacity_waits += 1;
+        self.capacity_iterations += iterations;
+        self.capacity_wait_us = self.capacity_wait_us.saturating_add(us);
+        self.max_capacity_wait_us = self.max_capacity_wait_us.max(us);
+        let slow = elapsed >= SLOW_QUEUE_DRAIN;
+        if slow {
+            self.slow_drains += 1;
+        }
+        slow
+    }
+
+    pub(super) fn record_ownership_wait(&mut self, elapsed: Duration) {
+        let us = elapsed.as_micros().min(u128::from(u64::MAX)) as u64;
+        self.ownership_waits += 1;
+        self.ownership_wait_us = self.ownership_wait_us.saturating_add(us);
+        self.max_ownership_wait_us = self.max_ownership_wait_us.max(us);
+    }
+
+    pub(super) fn record_input_full_wait(&mut self, elapsed: Duration, retries: u64) -> bool {
+        let us = elapsed.as_micros().min(u128::from(u64::MAX)) as u64;
+        self.input_full_waits += 1;
+        self.input_full_retries = self.input_full_retries.saturating_add(retries);
+        self.input_full_wait_us = self.input_full_wait_us.saturating_add(us);
+        self.max_input_full_wait_us = self.max_input_full_wait_us.max(us);
+        let slow = elapsed >= SLOW_QUEUE_DRAIN;
+        if slow {
+            self.slow_drains += 1;
+        }
+        slow
+    }
+
+    pub(super) fn total_wait_us(&self) -> u64 {
+        self.capacity_wait_us
+            .saturating_add(self.input_full_wait_us)
+    }
+
+    pub(super) fn max_wait_us(&self) -> u64 {
+        self.max_capacity_wait_us
+            .max(self.max_input_full_wait_us)
+            .max(self.max_ownership_wait_us)
+    }
+}
+
 pub(super) fn acknowledge_keyframe(
     idr: bool,
     result: AMF_RESULT,
@@ -276,11 +344,18 @@ impl Encoder {
     fn wait_capacity(&mut self) -> Result<Vec<Encoded>> {
         // Only a full queue waits: a poll blocks for the query timeout while a
         // frame is in flight, which delayed submitting the next frame.
+        if self.in_flight.len() < AMF_SURFACE_LIMIT && self.ownership.retained() < AMF_SURFACE_LIMIT
+        {
+            return Ok(Vec::new());
+        }
         let mut output = Vec::new();
-        let deadline = Instant::now() + Duration::from_millis(100);
+        let started = Instant::now();
+        let deadline = started + Duration::from_millis(100);
+        let mut iterations = 0u64;
         while self.in_flight.len() >= AMF_SURFACE_LIMIT
             || self.ownership.retained() >= AMF_SURFACE_LIMIT
         {
+            iterations += 1;
             let queried = Instant::now();
             output.extend(self.poll_now()?);
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -289,14 +364,32 @@ impl Encoder {
             // complete while AMF still owns every input: QueryOutput then
             // returns immediately, so the release notification is the wait.
             // At the deadline the wait is zero and only reads the count.
+            let waiting_ownership = self.ownership.retained() >= AMF_SURFACE_LIMIT;
+            let ownership_started = waiting_ownership.then(Instant::now);
             let retained = self
                 .ownership
                 .wait_below(AMF_SURFACE_LIMIT, remaining.min(QUERY_TIMEOUT));
+            if let Some(own_start) = ownership_started {
+                self.drain_telemetry
+                    .record_ownership_wait(own_start.elapsed());
+            }
             // A completion at the deadline still frees capacity successfully.
             if self.in_flight.len() < AMF_SURFACE_LIMIT && retained < AMF_SURFACE_LIMIT {
                 break;
             }
             if remaining.is_zero() {
+                let elapsed = started.elapsed();
+                let _ = self
+                    .drain_telemetry
+                    .record_capacity_wait(elapsed, iterations);
+                tracing::warn!(
+                    wait_us = elapsed.as_micros() as u64,
+                    iterations,
+                    in_flight = self.in_flight.len(),
+                    retained,
+                    ownership_waits = self.drain_telemetry.ownership_waits,
+                    "AMF queue-drain capacity wait timed out"
+                );
                 bail!("AMF GPU queue failed to drain");
             }
             if retained < AMF_SURFACE_LIMIT {
@@ -314,6 +407,21 @@ impl Encoder {
                     }
                 }
             }
+        }
+        let elapsed = started.elapsed();
+        if self
+            .drain_telemetry
+            .record_capacity_wait(elapsed, iterations)
+        {
+            tracing::warn!(
+                wait_us = elapsed.as_micros() as u64,
+                iterations,
+                in_flight = self.in_flight.len(),
+                retained = self.ownership.retained(),
+                ownership_waits = self.drain_telemetry.ownership_waits,
+                max_wait_us = self.drain_telemetry.max_wait_us(),
+                "slow AMF queue-drain wait in wait_capacity"
+            );
         }
         Ok(output)
     }
@@ -610,6 +718,8 @@ impl Encoder {
             let (plan, idr) = self.prepare_surface(surface.0, idr)?;
             self.attach_focus(surface.0, idr, plan.after_invalidation, conversion)?;
             let deadline = Instant::now() + Duration::from_millis(100);
+            let mut full_retries = 0u64;
+            let mut full_started: Option<Instant> = None;
             loop {
                 let result = timed("AMF SubmitInput", || {
                     ((*(*self.component).pVtbl).SubmitInput.unwrap())(
@@ -620,10 +730,27 @@ impl Encoder {
                 self.last_submit = Some(result);
                 acknowledge_keyframe(idr, result, &mut self.recover, &mut self.hdr_metadata);
                 if result != AMF_RESULT_AMF_INPUT_FULL {
+                    if let Some(wait_started) = full_started {
+                        let elapsed = wait_started.elapsed();
+                        if self
+                            .drain_telemetry
+                            .record_input_full_wait(elapsed, full_retries)
+                        {
+                            tracing::warn!(
+                                wait_us = elapsed.as_micros() as u64,
+                                retries = full_retries,
+                                in_flight = self.in_flight.len(),
+                                max_wait_us = self.drain_telemetry.max_wait_us(),
+                                "slow AMF SubmitInput backpressure drain"
+                            );
+                        }
+                    }
                     check(result)?;
                     break;
                 }
                 self.input_full += 1;
+                full_retries += 1;
+                let wait_started = *full_started.get_or_insert_with(Instant::now);
                 // This input's references are planned: a re-encode now would
                 // drop the ones it may name.
                 self.preparing = true;
@@ -634,6 +761,16 @@ impl Encoder {
                 let nothing = polled.is_empty();
                 output.extend(polled);
                 if Instant::now() >= deadline {
+                    let elapsed = wait_started.elapsed();
+                    let _ = self
+                        .drain_telemetry
+                        .record_input_full_wait(elapsed, full_retries);
+                    tracing::warn!(
+                        wait_us = elapsed.as_micros() as u64,
+                        retries = full_retries,
+                        in_flight = self.in_flight.len(),
+                        "AMF SubmitInput queue-drain wait timed out"
+                    );
                     bail!("AMF GPU input queue failed to drain");
                 }
                 match &self.output_thread {
@@ -698,5 +835,52 @@ impl Encoder {
             output.extend(self.poll()?);
             Ok(output)
         }
+    }
+}
+
+#[cfg(test)]
+mod queue_drain_tests {
+    use super::*;
+
+    #[test]
+    fn queue_drain_telemetry_tracks_waits_retries_max_us_and_slow_threshold() {
+        let mut t = QueueDrainTelemetry::default();
+        assert_eq!(t.total_wait_us(), 0);
+        assert_eq!(t.max_wait_us(), 0);
+        assert_eq!(t.slow_drains, 0);
+
+        // Short capacity wait (< 8 ms) does not trip slow-drain counter.
+        assert!(!t.record_capacity_wait(Duration::from_micros(1_200), 2));
+        assert_eq!(t.capacity_waits, 1);
+        assert_eq!(t.capacity_iterations, 2);
+        assert_eq!(t.capacity_wait_us, 1_200);
+        assert_eq!(t.max_capacity_wait_us, 1_200);
+        assert_eq!(t.slow_drains, 0);
+
+        // Ownership wait tracks separately and contributes to max_wait_us without double-counting total_wait_us.
+        t.record_ownership_wait(Duration::from_micros(4_500));
+        assert_eq!(t.ownership_waits, 1);
+        assert_eq!(t.ownership_wait_us, 4_500);
+        assert_eq!(t.max_ownership_wait_us, 4_500);
+        assert_eq!(t.total_wait_us(), 1_200);
+        assert_eq!(t.max_wait_us(), 4_500);
+
+        // Slow AMF_INPUT_FULL drain (>= 8 ms) increments retries, total/max, and slow_drains.
+        assert!(t.record_input_full_wait(Duration::from_millis(12), 3));
+        assert_eq!(t.input_full_waits, 1);
+        assert_eq!(t.input_full_retries, 3);
+        assert_eq!(t.input_full_wait_us, 12_000);
+        assert_eq!(t.max_input_full_wait_us, 12_000);
+        assert_eq!(t.total_wait_us(), 13_200);
+        assert_eq!(t.max_wait_us(), 12_000);
+        assert_eq!(t.slow_drains, 1);
+
+        // A second slow capacity wait raises slow_drains and keeps the higher max.
+        assert!(t.record_capacity_wait(Duration::from_millis(9), 4));
+        assert_eq!(t.capacity_waits, 2);
+        assert_eq!(t.capacity_iterations, 6);
+        assert_eq!(t.total_wait_us(), 22_200);
+        assert_eq!(t.max_wait_us(), 12_000);
+        assert_eq!(t.slow_drains, 2);
     }
 }

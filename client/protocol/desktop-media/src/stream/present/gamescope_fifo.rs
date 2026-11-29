@@ -68,9 +68,37 @@ pub struct FifoWatch {
     slow: u32,
     replaced: u32,
     stuck_windows: u32,
+    /// Monotonic `Shared::counters.replaced` value observed at the previous present so frames
+    /// dropped on the decoder thread while `SDL_RenderPresent` was blocked (e.g. `Shared::queue`,
+    /// `evict_oldest`, PyroWave `NoPlanes` under `queue_limit = 1`) are counted alongside pacer
+    /// drops (Nightjar #181).
+    last_total_replaced: Option<u64>,
 }
 
 impl FifoWatch {
+    /// Like [`Self::presented`], but computes replaced pictures from the monotonic
+    /// `Shared::counters.replaced` total (`total_replaced`, which already includes `pacer_replaced`
+    /// from the current frame) so decoder-thread queue evictions while `SDL_RenderPresent` blocks
+    /// are visible to the stuck-FIFO detector (#181).
+    pub fn presented_with_total_replaced(
+        &mut self,
+        now_us: u64,
+        wait_us: u64,
+        refresh_us: u64,
+        pacer_replaced: u32,
+        total_replaced: u64,
+    ) -> Option<FifoStep> {
+        let prev = self
+            .last_total_replaced
+            .unwrap_or_else(|| total_replaced.saturating_sub(u64::from(pacer_replaced)));
+        self.last_total_replaced = Some(total_replaced);
+        let delta = total_replaced
+            .saturating_sub(prev)
+            .max(u64::from(pacer_replaced))
+            .min(u64::from(u32::MAX)) as u32;
+        self.presented(now_us, wait_us, refresh_us, delta)
+    }
+
     /// A picture's present returned at `now_us` after waiting `wait_us`, on a display refreshing
     /// every `refresh_us`, with `replaced` pictures dropped for it. Says what a finished look found.
     pub fn presented(&mut self, now_us: u64, wait_us: u64, refresh_us: u64, replaced: u32) -> Option<FifoStep> {

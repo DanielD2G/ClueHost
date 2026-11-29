@@ -390,6 +390,7 @@ impl Encoder {
                 last_submit: None,
                 last_accepted: None,
                 input_full: 0,
+                drain_telemetry: submit::QueueDrainTelemetry::default(),
                 unit_log: None,
                 slice_blocks: butterpollo_media_policy::encoder_policy::slice_delivery(
                     options, config,

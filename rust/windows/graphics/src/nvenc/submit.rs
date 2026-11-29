@@ -22,8 +22,12 @@ impl Session {
         again: Option<Again>,
         skip_cuda_copy: bool,
     ) -> Result<()> {
+        if again.is_none() && self.d3d12.is_some() {
+            self.ensure_d3d12_overlap()?;
+        }
         let guard = self.guard()?;
         let frame = again.map_or(self.next, |again| again.frame);
+        self.check_d3d12_slot_capacity()?;
         if self.pending.len() >= MAX_PENDING || self.pending.iter().any(|p| p.slot == slot) {
             bail!("NVENC input is still in flight");
         }
@@ -36,9 +40,12 @@ impl Session {
         if let Some(signal) = self.slots[slot].event.as_ref() {
             signal.reset()?;
         }
-        if !skip_cuda_copy
-            && let (Some(input), Some(guard)) =
-                (self.slots[slot].input.cuda.as_mut(), guard.as_ref())
+        if skip_cuda_copy {
+            if self.slots[slot].input.cuda.is_some() {
+                self.surfaces_444.record_cuda_copy_skipped();
+            }
+        } else if let (Some(input), Some(guard)) =
+            (self.slots[slot].input.cuda.as_mut(), guard.as_ref())
         {
             input.copy(guard)?;
         }
@@ -93,20 +100,16 @@ impl Session {
             session.value += 1;
             signal = Some(session.value);
             let resources = self.slots[slot].d3d12.as_mut().unwrap();
-            resources.mapped = output.mappedResource;
-            resources.input = NV_ENC_INPUT_RESOURCE_D3D12 {
-                version: self.api.structure(1, false),
-                pInputBuffer: map.mappedResource,
-                inputFencePoint: fence_point(self.api, fence, value, false),
-                ..Default::default()
-            };
-            resources.output = NV_ENC_OUTPUT_RESOURCE_D3D12 {
-                version: self.api.structure(1, false),
-                pOutputBuffer: output.mappedResource,
-                outputFencePoint: fence_point(self.api, session.fence.raw(), session.value, true),
-                ..Default::default()
-            };
-            input = (&mut resources.input as *mut NV_ENC_INPUT_RESOURCE_D3D12).cast();
+            input = d3d12_async::chain_fence_points(
+                self.api,
+                resources,
+                map.mappedResource,
+                fence,
+                value,
+                output.mappedResource,
+                session.fence.raw(),
+                session.value,
+            );
         }
         let metadata = self.encoded_metadata();
         let idr = self.keyframe(idr);

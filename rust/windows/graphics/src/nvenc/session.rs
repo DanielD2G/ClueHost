@@ -101,10 +101,12 @@ impl Session {
             api_fallbacks: Vec::new(),
             _runtime: runtime,
             cuda,
+            surfaces_444: format_444_rtx::Surface444Pool::default(),
             d3d12: fence.map(|fence| D3d12 {
                 fence,
                 value: 0,
                 submitted: 0,
+                ring: d3d12_async::D3d12AsyncRing::new(tuning.lowest_latency),
             }),
             qp_map: false,
             block_stats: false,

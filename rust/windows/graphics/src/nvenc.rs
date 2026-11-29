@@ -13,12 +13,16 @@
 mod cache;
 mod config;
 mod cuda;
+mod d3d12_async;
 mod drain;
 mod encoder;
 mod focus;
+mod format_444_rtx;
 mod output;
 mod params;
+mod rate_control;
 mod reconfigure;
+mod recovery_tuning;
 mod runtime;
 mod session;
 mod slots;
@@ -26,6 +30,7 @@ mod submit;
 mod teardown;
 
 use cache::{CachedConversion, OutputEvent};
+use d3d12_async::{D3d12, D3d12Input, D3d12Slot};
 use encoder::refuse_native_444;
 #[cfg(test)]
 use encoder::{coded, readback_size};
@@ -117,35 +122,6 @@ struct Input {
     cuda: Option<cuda::Input>,
     /// A D3D12 session's input resource and its READBACK output buffer.
     d3d12: Option<D3d12Input>,
-}
-/// What a D3D12 slot registers: the conversion's texture as its input, the
-/// conversion fence value the driver waits for if registration touches the
-/// resource on the GPU, and a READBACK buffer the driver writes the bitstream
-/// into.
-struct D3d12Input {
-    _resource: Option<ID3D12Resource>,
-    wait: Option<(*mut c_void, u64)>,
-    output: *mut c_void,
-    size: u32,
-    _output: Option<ID3D12Resource>,
-}
-
-/// A D3D12 session's output fence, the next value to assign, and the highest
-/// value accepted by `nvEncEncodePicture`.
-struct D3d12 {
-    fence: Rc<dyn Fence>,
-    value: u64,
-    submitted: u64,
-}
-/// A D3D12 slot's output registration and mapping, and the resource
-/// structures each picture passes in place of buffers. Boxed, so the
-/// driver's pointers to them stay put.
-#[derive(Default)]
-struct D3d12Slot {
-    registered: NV_ENC_REGISTERED_PTR,
-    mapped: NV_ENC_INPUT_PTR,
-    input: NV_ENC_INPUT_RESOURCE_D3D12,
-    output: NV_ENC_OUTPUT_RESOURCE_D3D12,
 }
 /// What a pending frame keeps of its converted input until it is collected,
 /// so the texture is not converted into again and a scene cut can be
@@ -368,6 +344,8 @@ struct Session {
     /// ([`Session::wait_oldest`]) or teardown completion, created on first use.
     drain_event: Option<crate::timing::Signal>,
     cuda: Option<Rc<cuda::Context>>,
+    /// Pooled/pre-registered 4:4:4 AYUV and CUDA planar surface tracker.
+    surfaces_444: format_444_rtx::Surface444Pool,
     /// Declared last so `nvEncodeAPI64.dll` stays loaded until every session
     /// resource has dropped.
     _runtime: Arc<Runtime>,
@@ -411,6 +389,8 @@ pub struct Encoder {
     repeat: bool,
     /// Last converted surface retained for static repeat-frame reuse.
     last_converted: Option<CachedConversion>,
+    /// Pre-encode RTX HDR / RTX Video pool texture transition tracker.
+    rtx_pool: format_444_rtx::RtxPoolTransition,
     /// `nvenc_output_event`: D3D12 output fence event or D3D11/CUDA async slot
     /// completion event. Declared last: it outlives the fence that may set it.
     output_event: OutputEvent,
@@ -424,5 +404,7 @@ struct Ask {
     keep: bool,
 }
 
+#[cfg(test)]
+mod overhaul_tests;
 #[cfg(test)]
 mod tests;

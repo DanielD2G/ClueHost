@@ -267,6 +267,9 @@ pub struct Encoder {
     /// When AMF last accepted an input, for the stream's stage timings.
     last_accepted: Option<Instant>,
     input_full: u64,
+    /// High-refresh (VCN5 / RDNA 4) queue-drain telemetry around `wait_capacity`
+    /// and `SubmitInput` backpressure retries.
+    drain_telemetry: submit::QueueDrainTelemetry,
     /// Every output unit, with when QueryOutput returned it. Set by the
     /// slice/tile delivery probe only.
     unit_log: Option<Vec<OutputUnit>>,
@@ -384,6 +387,12 @@ impl Encoder {
             submit_result = result_name(self.last_submit),
             query_result = result_name(self.last_query),
             input_full = self.input_full,
+            drain_capacity_waits = self.drain_telemetry.capacity_waits,
+            drain_ownership_waits = self.drain_telemetry.ownership_waits,
+            drain_input_full_retries = self.drain_telemetry.input_full_retries,
+            drain_total_wait_us = self.drain_telemetry.total_wait_us(),
+            drain_max_wait_us = self.drain_telemetry.max_wait_us(),
+            drain_slow_count = self.drain_telemetry.slow_drains,
             skipped_queries = self.prediction.skipped,
             in_flight = self.in_flight.len(),
             retained = self.ownership.retained(),
@@ -562,6 +571,12 @@ impl Drop for Encoder {
                     outputs = drained.outputs,
                     complete = drained.complete,
                     drain_ms = started.elapsed().as_millis() as u64,
+                    drain_capacity_waits = self.drain_telemetry.capacity_waits,
+                    drain_ownership_waits = self.drain_telemetry.ownership_waits,
+                    drain_input_full_retries = self.drain_telemetry.input_full_retries,
+                    drain_total_wait_us = self.drain_telemetry.total_wait_us(),
+                    drain_max_wait_us = self.drain_telemetry.max_wait_us(),
+                    drain_slow_count = self.drain_telemetry.slow_drains,
                     "AMF encoder released after draining"
                 );
             }

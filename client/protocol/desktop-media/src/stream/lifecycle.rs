@@ -150,8 +150,16 @@ impl Streaming {
             metalfx: None,
             #[cfg(target_os = "macos")]
             metalfx_blocked: None,
+            #[cfg(target_os = "macos")]
+            macos_display_link: None,
+            #[cfg(target_os = "macos")]
+            macos_display_link_probed: false,
             #[cfg(windows)]
             enhancer: None,
+            #[cfg(windows)]
+            waitable_swapchain: None,
+            #[cfg(windows)]
+            waitable_probed: false,
             upscale_failed: false,
             #[cfg(target_os = "linux")]
             kms_last_flip_us: None,

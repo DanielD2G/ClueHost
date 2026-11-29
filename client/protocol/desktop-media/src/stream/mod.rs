@@ -43,6 +43,10 @@ mod shader;
 mod upscale;
 #[cfg(target_os = "macos")]
 mod metalfx;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub mod macos_vt;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub mod macos_metal_present;
 pub fn metalfx_supported() -> bool {
     #[cfg(target_os = "macos")]
     return metalfx::supported();
@@ -56,6 +60,10 @@ pub mod enhance;
 mod amf_scaler;
 #[cfg(windows)]
 pub(crate) mod direct;
+#[cfg_attr(not(windows), allow(dead_code))]
+pub mod win_directflip;
+#[cfg_attr(not(windows), allow(dead_code))]
+pub mod win_d3d12_decode;
 // The latency benchmark reads the launcher's vblanks with `phase::timing` too.
 pub mod phase;
 mod text_field;
@@ -71,6 +79,14 @@ pub mod drm_vrr;
 pub mod kms_overlay;
 #[cfg(target_os = "linux")]
 pub mod kms_scanout;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub mod kms_atomic_fast;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub mod linux_syncobj;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub mod linux_dmabuf_direct;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub mod v4l2_m2m;
 // The timing CSV names its flags everywhere; the feedback itself is Wayland's.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub mod wl_presentation;
@@ -220,9 +236,19 @@ pub struct Streaming {
     /// Why MetalFX does not draw the current picture (`metalfx::blocker`), for the overlay.
     #[cfg(target_os = "macos")]
     metalfx_blocked: Option<&'static str>,
+    /// macOS 14+ `CADisplayLink` latch reader for phase lock (#116).
+    #[cfg(target_os = "macos")]
+    macos_display_link: Option<macos_metal_present::native::DisplayLinkLatch>,
+    #[cfg(target_os = "macos")]
+    macos_display_link_probed: bool,
     /// AI enhancement (`config::Upscaling::Ai`) for the current picture shape and output size.
     #[cfg(windows)]
     enhancer: Option<enhance::Enhancer>,
+    /// Optional DXGI waitable-latency swapchain handle (`win_directflip`, probed once per swapchain).
+    #[cfg(windows)]
+    waitable_swapchain: Option<win_directflip::native::WaitableSwapChain>,
+    #[cfg(windows)]
+    waitable_probed: bool,
     upscale_failed: bool,
     /// The swapchain as of the last pictures, logged once on a change.
     #[cfg(target_os = "linux")]
@@ -641,6 +667,16 @@ impl Streaming {
             self.phase_first_miss_us = None;
             self.gamescope_fifo.restart();
         }
+        #[cfg(target_os = "macos")]
+        {
+            self.macos_display_link = None;
+            self.macos_display_link_probed = false;
+        }
+        #[cfg(windows)]
+        {
+            self.waitable_swapchain = None;
+            self.waitable_probed = false;
+        }
         // The landing is the display's: the wait's budget measures it afresh on another one.
         self.scan_tally.forget_landing();
         // Fractional V-Sync's turns count on the old display's refreshes: they start over.
@@ -693,7 +729,38 @@ impl Streaming {
             }
             resolved.map(|(timing, _)| timing)
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
+        {
+            let _ = log_phase;
+            if !self.macos_display_link_probed {
+                self.macos_display_link_probed = true;
+                // SAFETY: live renderer on the presenting (main) thread.
+                let cocoa = unsafe {
+                    let window = SDL_GetRenderWindow(renderer);
+                    if window.is_null() {
+                        std::ptr::null_mut()
+                    } else {
+                        SDL_GetPointerProperty(
+                            SDL_GetWindowProperties(window),
+                            SDL_PROP_WINDOW_COCOA_WINDOW_POINTER,
+                            std::ptr::null_mut(),
+                        )
+                    }
+                };
+                // SAFETY: `cocoa` is null or SDL's live `NSWindow` on the main thread.
+                self.macos_display_link =
+                    unsafe { macos_metal_present::native::DisplayLinkLatch::new(cocoa) };
+            }
+            if let Some((latch, now_media)) =
+                self.macos_display_link.as_ref().and_then(|link| link.latest())
+                && let Some(timing) =
+                    macos_metal_present::PromotionPacer::phase_timing(latch, now_media, now_us)
+            {
+                return Some(timing);
+            }
+            phase::timing(renderer, refresh_hz, report_held, &mut self.held_anchor)
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         {
             let _ = (now_us, log_phase);
             phase::timing(renderer, refresh_hz, report_held, &mut self.held_anchor)
@@ -738,3 +805,9 @@ impl Streaming {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod macos_vt_tests;
+#[cfg(test)]
+mod linux_perf_tests;
+#[cfg(test)]
+mod win_perf_tests;

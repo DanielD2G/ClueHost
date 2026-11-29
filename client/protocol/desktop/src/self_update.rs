@@ -195,10 +195,31 @@ pub fn unknown_copy(flatpak: bool) -> CopyKind {
 }
 
 fn detect(exe: &Path) -> CopyKind {
-    if cfg!(windows) { return windows_copy(exe, install_location().as_deref()); }
-    if cfg!(target_os = "macos") { return CopyKind::Portable; }
     let env = |name| std::env::var_os(name).map(PathBuf::from);
-    appimage_copy(env("APPIMAGE").as_deref(), env("APPDIR").as_deref(), exe)
+    detect_for_os(
+        std::env::consts::OS,
+        exe,
+        install_location().as_deref(),
+        env("APPIMAGE").as_deref(),
+        env("APPDIR").as_deref(),
+    )
+}
+
+/// Resolves the update copy kind for an explicit target OS string (`"windows"`, `"macos"`,
+/// `"linux"`). macOS `.app` bundles always resolve to [`CopyKind::Portable`] so update checks
+/// stay enabled and link to the release page rather than falling into Linux's `CopyKind::Managed`.
+pub fn detect_for_os(
+    os: &str,
+    exe: &Path,
+    install_location: Option<&Path>,
+    appimage: Option<&Path>,
+    appdir: Option<&Path>,
+) -> CopyKind {
+    match os {
+        "windows" => windows_copy(exe, install_location),
+        "macos" => CopyKind::Portable,
+        _ => appimage_copy(appimage, appdir, exe),
+    }
 }
 
 /// Installed only when the folder of this program is the one the setup's uninstall entry names,

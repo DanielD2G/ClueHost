@@ -8,30 +8,52 @@ fn main() {
         std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"),
     );
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
-        let metalfx_m = manifest_dir.join("src/stream/metalfx.m");
-        println!("cargo:rerun-if-changed={}", metalfx_m.display());
         let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
         let arch = if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("aarch64") { "arm64" } else { "x86_64" };
-        let status = std::process::Command::new("clang")
-            .args(["-fobjc-arc", "-arch", arch, "-mmacosx-version-min=13.0", "-c"])
-            .arg(&metalfx_m)
-            .arg("-o")
-            .arg(out.join("metalfx.o"))
-            .status()
-            .expect("compile MetalFX bridge");
-        assert!(status.success(), "compile MetalFX bridge");
-        assert!(
-            std::process::Command::new("ar")
-                .arg("crs")
-                .arg(out.join("libnightjar_metalfx.a"))
-                .arg(out.join("metalfx.o"))
+        let objc_sources = [
+            ("metalfx", "src/stream/metalfx.m", false),
+            ("macos_vt", "src/stream/macos_vt.m", true),
+            ("macos_metal_present", "src/stream/macos_metal_present.m", true),
+        ];
+        let mut objects = Vec::with_capacity(objc_sources.len());
+        for (name, rel, strict) in objc_sources {
+            let path = manifest_dir.join(rel);
+            println!("cargo:rerun-if-changed={}", path.display());
+            let obj = out.join(format!("{name}.o"));
+            let mut cmd = std::process::Command::new("clang");
+            cmd.args(["-fobjc-arc", "-arch", arch, "-mmacosx-version-min=13.0", "-c"]);
+            if strict {
+                cmd.args(["-Wall", "-Werror"]);
+            }
+            let status = cmd
+                .arg(&path)
+                .arg("-o")
+                .arg(&obj)
                 .status()
-                .unwrap()
-                .success()
-        );
+                .unwrap_or_else(|e| panic!("compile {rel}: {e}"));
+            assert!(status.success(), "compile {rel}");
+            objects.push(obj);
+        }
+        let mut ar = std::process::Command::new("ar");
+        ar.arg("crs").arg(out.join("libnightjar_metalfx.a"));
+        for obj in &objects {
+            ar.arg(obj);
+        }
+        assert!(ar.status().unwrap().success(), "archive macOS ObjC bridges");
         println!("cargo:rustc-link-search=native={}", out.display());
         println!("cargo:rustc-link-lib=static=nightjar_metalfx");
-        for framework in ["Foundation", "Metal", "MetalFX", "QuartzCore", "CoreVideo", "IOSurface"] {
+        for framework in [
+            "AppKit",
+            "AVFoundation",
+            "CoreMedia",
+            "CoreVideo",
+            "Foundation",
+            "IOSurface",
+            "Metal",
+            "MetalFX",
+            "QuartzCore",
+            "VideoToolbox",
+        ] {
             println!("cargo:rustc-link-lib=framework={framework}");
         }
     }

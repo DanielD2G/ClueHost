@@ -122,6 +122,91 @@ impl DisplayTiming {
     pub fn range_hz(&self) -> (f64, f64) {
         (1.0 / self.maximum_refresh_interval, 1.0 / self.minimum_refresh_interval)
     }
+
+    /// Quantizes `desired_secs` onto the ProMotion update grid anchored at `anchor_secs` when the
+    /// display reports a discrete `display_update_granularity` (e.g. 1/240 s on Apple Silicon
+    /// ProMotion panels). Continuous Adaptive-Sync (`granularity == 0`) keeps `desired_secs` as-is.
+    pub fn snap_present_time(&self, desired_secs: f64, anchor_secs: Option<f64>) -> f64 {
+        if !self.valid() || !desired_secs.is_finite() {
+            return desired_secs;
+        }
+        let step = if self.display_update_granularity > 0.0 {
+            self.display_update_granularity
+        } else if !self.variable_refresh() {
+            self.minimum_refresh_interval
+        } else {
+            return desired_secs;
+        };
+        let Some(anchor) = anchor_secs.filter(|a| a.is_finite()) else {
+            return desired_secs;
+        };
+        let steps = ((desired_secs - anchor) / step).ceil();
+        anchor + steps * step
+    }
+}
+
+/// One `CADisplayLink` vblank latch sample in `CACurrentMediaTime()` seconds, bridged to
+/// `stream::phase::Phase` so macOS feeds vblank phase lock reports (#116).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DisplayLatch {
+    pub timestamp_secs: f64,
+    pub target_timestamp_secs: f64,
+    pub duration_secs: f64,
+}
+
+impl DisplayLatch {
+    /// Whether the latch carries finite, non-zero refresh timing.
+    pub fn valid(&self) -> bool {
+        self.timestamp_secs.is_finite()
+            && self.target_timestamp_secs.is_finite()
+            && self.duration_secs.is_finite()
+            && self.timestamp_secs > 0.0
+            && self.target_timestamp_secs >= self.timestamp_secs
+            && self.duration_secs > 0.001
+            && self.duration_secs <= 0.1
+    }
+
+    /// Converts this `CADisplayLink` latch to `(latch_us, period_ns)` on the session clock
+    /// (`now_session_us`), rejecting stale samples older than 100 ms.
+    pub fn to_phase_timing(
+        self,
+        now_media_secs: f64,
+        now_session_us: u64,
+    ) -> Option<(i64, i64)> {
+        if !self.valid() || !now_media_secs.is_finite() {
+            return None;
+        }
+        let age_secs = now_media_secs - self.timestamp_secs;
+        if !age_secs.is_finite() || age_secs.abs() > 0.1 {
+            return None;
+        }
+        let latch_us = now_session_us as i64 - (age_secs * 1_000_000.0).round() as i64;
+        let period_ns = (self.duration_secs * 1_000_000_000.0).round() as i64;
+        Some((latch_us, period_ns))
+    }
+}
+
+/// Tracks the window's active macOS display timing across screen switches and mode changes.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DisplayTracker {
+    current: Option<DisplayTiming>,
+}
+
+impl DisplayTracker {
+    /// Updates the tracked timing; returns `true` when the display refresh profile changed.
+    pub fn update(&mut self, next: Option<DisplayTiming>) -> bool {
+        let next = next.filter(DisplayTiming::valid);
+        if self.current == next {
+            return false;
+        }
+        self.current = next;
+        true
+    }
+
+    /// The last valid timing observed for the stream window.
+    pub fn current(&self) -> Option<DisplayTiming> {
+        self.current
+    }
 }
 
 /// The timing of the screen SDL's Cocoa window is on. `None` before macOS 12, for a window with no

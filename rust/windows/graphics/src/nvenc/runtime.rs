@@ -65,6 +65,11 @@ pub(super) struct DriverError {
     operation: &'static str,
     detail: String,
 }
+impl DriverError {
+    pub(super) fn status(&self) -> NVENCSTATUS {
+        self.status
+    }
+}
 impl std::fmt::Display for DriverError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(

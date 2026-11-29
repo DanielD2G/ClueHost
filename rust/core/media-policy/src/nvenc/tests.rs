@@ -424,3 +424,117 @@ fn the_focus_delta_map_moves_qp_between_blocks_around_the_mean() {
     assert!(error.contains("3x1"), "{error}");
     assert!(focus_deltas(0, (32, 16), &[1], (2, 1), &mut out).is_err());
 }
+#[test]
+fn d3d12_overlap_is_one_for_lowest_latency_and_two_by_default() {
+    assert_eq!(d3d12_max_in_flight(true), 1);
+    assert_eq!(d3d12_max_in_flight(false), 2);
+    assert!((D3D12_MIN_IN_FLIGHT..=D3D12_MAX_IN_FLIGHT).contains(&d3d12_max_in_flight(true)));
+    assert!((D3D12_MIN_IN_FLIGHT..=D3D12_MAX_IN_FLIGHT).contains(&d3d12_max_in_flight(false)));
+
+    let balanced = tuning("", 1);
+    assert!(!balanced.lowest_latency);
+    assert_eq!(balanced.d3d12_max_in_flight(), 2);
+
+    let lowest = tuning("stream_preset = lowest_latency\n", 1);
+    assert!(lowest.lowest_latency);
+    assert_eq!(lowest.d3d12_max_in_flight(), 1);
+
+    let reference = tuning("stream_preset = reference\n", 1);
+    assert!(!reference.lowest_latency);
+    assert_eq!(reference.d3d12_max_in_flight(), 2);
+}
+#[test]
+fn effective_multipass_downgrades_two_pass_only_when_guard_is_over_at_floor() {
+    let over = frame_budget(4, (3840, 2160), 120., |_| false, 1, true);
+    assert!(over.over_at_floor);
+    assert_eq!(
+        effective_multipass(MULTI_PASS_QUARTER_RES, true, over),
+        MULTI_PASS_DISABLED
+    );
+    assert_eq!(
+        effective_multipass(MULTI_PASS_FULL_RES, true, over),
+        MULTI_PASS_DISABLED
+    );
+    assert_eq!(
+        effective_multipass(MULTI_PASS_DISABLED, true, over),
+        MULTI_PASS_DISABLED
+    );
+    // With the budget guard disabled, keep the user's configured multipass.
+    assert_eq!(
+        effective_multipass(MULTI_PASS_QUARTER_RES, false, over),
+        MULTI_PASS_QUARTER_RES
+    );
+    assert_eq!(
+        effective_multipass(MULTI_PASS_FULL_RES, false, over),
+        MULTI_PASS_FULL_RES
+    );
+    // Within budget, keep quarter-res or full-res two-pass untouched.
+    let fits = frame_budget(4, (1920, 1080), 60., |_| false, 1, true);
+    assert!(!fits.over_at_floor);
+    assert_eq!(
+        effective_multipass(MULTI_PASS_QUARTER_RES, true, fits),
+        MULTI_PASS_QUARTER_RES
+    );
+    assert_eq!(
+        effective_multipass(MULTI_PASS_FULL_RES, true, fits),
+        MULTI_PASS_FULL_RES
+    );
+}
+#[test]
+fn temporal_aq_is_strictly_gated_on_zero_lookahead_zero_b_frames_and_driver_cap() {
+    assert!(temporal_aq_allowed(true, true, 0, 1));
+    assert!(!temporal_aq_allowed(false, true, 0, 1));
+    assert!(!temporal_aq_allowed(true, false, 0, 1));
+    assert!(!temporal_aq_allowed(true, true, 1, 1));
+    assert!(!temporal_aq_allowed(true, true, 0, 2));
+    assert!(!temporal_aq_allowed(true, true, 0, 0));
+}
+#[test]
+fn dpb_tracker_invalidates_only_retained_slots_and_avoids_unnecessary_idr_resets() {
+    let mut refs = References::with_capacity(5);
+    for frame in 1..=10 {
+        refs.completed(frame, frame == 1);
+    }
+    assert_eq!(refs.dpb().valid_frames(), vec![6, 7, 8, 9, 10]);
+
+    // First loss on frame 8 invalidates live retained frames [8, 9, 10], keeping anchors [6, 7].
+    assert_eq!(
+        refs.plan(8, 8, 5, true),
+        Recovery::Invalidate { first: 8, last: 10 }
+    );
+    assert_eq!(refs.retained_in_range(8, 10), vec![8, 9, 10]);
+    refs.applied(8, 10);
+    assert_eq!(refs.dpb().valid_frames(), vec![6, 7]);
+
+    // Subsequent frames 11 and 12 build on surviving anchor 7.
+    refs.completed(11, false);
+    refs.completed(12, false);
+    assert_eq!(refs.dpb().valid_frames(), vec![6, 7, 11, 12]);
+
+    // Overlapping feedback [8, 11]: arithmetic window (12 - 8 + 1 == 5 >= retained)
+    // would force an unnecessary IDR, but DPB tracking sees anchors [6, 7] still live
+    // and trims invalidation strictly to live DPB slots [11, 12].
+    assert_eq!(
+        refs.plan(8, 11, 5, true),
+        Recovery::Invalidate {
+            first: 11,
+            last: 12
+        }
+    );
+    assert_eq!(refs.retained_in_range(11, 12), vec![11, 12]);
+    refs.applied(8, 12);
+    assert_eq!(refs.dpb().valid_frames(), vec![6, 7]);
+
+    // Frame 13 builds on anchor 7; delayed duplicate feedback [8, 11] stays AlreadyApplied.
+    refs.completed(13, false);
+    assert_eq!(refs.plan(8, 11, 5, true), Recovery::AlreadyApplied);
+
+    // Losing frame 6 leaves zero valid anchors strictly older than 6 -> must request IDR.
+    assert_eq!(refs.plan(6, 6, 5, true), Recovery::Idr);
+
+    // A new IDR clears all prior GOP slots cleanly.
+    refs.completed(14, true);
+    assert_eq!(refs.dpb().valid_frames(), vec![14]);
+    assert_eq!(refs.plan(12, 13, 5, true), Recovery::AlreadyApplied);
+    assert_eq!(refs.plan(14, 14, 5, true), Recovery::Idr);
+}

@@ -81,18 +81,31 @@ impl Streaming {
     }
 
     /// Reads a shown picture's present, issued at `issued_us` and back at `returned_us` with
-    /// `replaced` pictures dropped for it, for gamescope's FIFO queue holding the stream back
-    /// (`present::FifoWatch`). Once it does, the stream asks for MAILBOX; if the presents then stop
-    /// waiting it keeps it and tells the player, and if they still wait (gamescope's frame limit
-    /// keeps its FIFO) it goes back to FIFO. Only V-Sync streams under gamescope on the GPU
-    /// renderer are read.
+    /// `replaced` pacer drops and monotonic `total_replaced` (`Shared::counters.replaced`), for
+    /// gamescope's FIFO queue holding the stream back (`present::FifoWatch`, Nightjar #181). Once
+    /// it does, the stream asks for MAILBOX; if the presents then stop waiting it keeps it and
+    /// tells the player, and if they still wait (gamescope's frame limit keeps its FIFO) it goes
+    /// back to FIFO. Only V-Sync streams under gamescope on the GPU renderer are read.
     #[cfg(target_os = "linux")]
-    pub(super) fn watch_gamescope_fifo(&mut self, renderer: *mut SDL_Renderer, issued_us: u64, returned_us: u64, replaced: u32) {
+    pub(super) fn watch_gamescope_fifo(
+        &mut self,
+        renderer: *mut SDL_Renderer,
+        issued_us: u64,
+        returned_us: u64,
+        replaced: u32,
+        total_replaced: u64,
+    ) {
         let gamescope = crate::handheld::gamescope();
         if !gamescope || self.gamescope_fifo.settled()
             || !present::gamescope_fifo_watched(self.pacer.mode, self.pacer.in_order(), gamescope, crate::sdl::renderer_is(renderer, "gpu")) { return; }
         let refresh_us = (1_000_000.0 / self.plan.display.refresh_hz.max(1.0)) as u64;
-        let Some(step) = self.gamescope_fifo.presented(returned_us, returned_us.saturating_sub(issued_us), refresh_us, replaced) else { return };
+        let Some(step) = self.gamescope_fifo.presented_with_total_replaced(
+            returned_us,
+            returned_us.saturating_sub(issued_us),
+            refresh_us,
+            replaced,
+            total_replaced,
+        ) else { return };
         // The watch counts afresh while the device is going away.
         if crate::render_device::event_pending() || self.plan.device.is_removed() { return; }
         match step {

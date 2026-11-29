@@ -134,14 +134,7 @@ impl Updates {
     pub fn start(enabled: bool, wake: crate::hosts::Waker, skip_file: PathBuf) -> Self {
         let copy = self_update::current();
         if !copy.checks() { return Self::default(); }
-        let os = if cfg!(windows) {
-            "Windows"
-        } else if cfg!(target_os = "macos") {
-            "macOS"
-        } else {
-            "Linux"
-        };
-        let agent = format!("Nightjar/{} ({os})", crate::VERSION);
+        let agent = user_agent(crate::VERSION, std::env::consts::OS);
         let net: Arc<dyn Transport> = Arc::new(Native::new(agent));
         let steps = Steps::for_copy(copy, net.clone());
         Self::begin(enabled, copy.clone(), net, steps, crate::VERSION, online, wake).with_skip_file(skip_file)
@@ -453,6 +446,16 @@ fn check(net: &dyn Transport, copy: &CopyKind, current: &str, online: fn() -> bo
         403 | 429 => Err(format!("GitHub rate limit (HTTP {status})")),
         _ => Err(format!("GitHub answered HTTP {status}")),
     }
+}
+
+/// Builds the HTTP User-Agent string for update checks for a given version and `std::env::consts::OS`.
+pub fn user_agent(version: &str, target_os: &str) -> String {
+    let os = match target_os {
+        "windows" => "Windows",
+        "macos" => "macOS",
+        _ => "Linux",
+    };
+    format!("Nightjar/{version} ({os})")
 }
 
 /// Windows says the internet is reachable (not only a local network).

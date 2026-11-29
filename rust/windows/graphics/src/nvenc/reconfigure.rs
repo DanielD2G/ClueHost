@@ -1,13 +1,8 @@
 //! NVENC dynamic reconfiguration (bitrate, VBV frame cap, QP delta map)
 //! and reference frame invalidation.
 
+use super::rate_control::clamp_vbv_bits;
 use super::*;
-
-fn clamp_vbv_bits(bytes: u64, ceiling: u32) -> u32 {
-    bytes
-        .saturating_mul(8)
-        .clamp(MIN_VBV_BITS, u64::from(ceiling.max(MIN_VBV_BITS as u32))) as u32
-}
 
 impl Session {
     /// Turn the delta map on for encoder focus: a reconfigure without a
@@ -22,7 +17,7 @@ impl Session {
         let _guard = self.guard()?;
         let mut config = Box::new(*self.config);
         config.rcParams.qpMapMode = _NV_ENC_QP_MAP_MODE_NV_ENC_QP_MAP_DELTA;
-        self.apply(config, false, "turn on the QP delta map")?;
+        self.apply(config, false, true, "turn on the QP delta map")?;
         self.qp_map = true;
         Ok(())
     }
@@ -259,13 +254,8 @@ impl Session {
         }
         let _guard = self.guard()?;
         let mut config = Box::new(*self.config);
-        config.rcParams.averageBitRate = bitrate;
-        config.rcParams.maxBitRate = self.rate_control.max_bitrate(bitrate);
-        config.rcParams.vbvBufferSize = vbv;
-        if vbv > 0 {
-            config.rcParams.vbvInitialDelay = vbv;
-        }
-        self.apply(config, reset, operation)
+        rate_control::apply_rc_reconfigure(&mut config, self.rate_control, bitrate, vbv);
+        self.apply(config, reset, false, operation)
     }
     /// Hand the driver `config` in place of the session's. `reset` resets
     /// the encoder and forces a keyframe.
@@ -273,6 +263,7 @@ impl Session {
         &mut self,
         mut config: Box<NV_ENC_CONFIG>,
         reset: bool,
+        qp_map_only: bool,
         operation: &'static str,
     ) -> Result<()> {
         let mut reconfigure = NV_ENC_RECONFIGURE_PARAMS {
@@ -283,6 +274,7 @@ impl Session {
         reconfigure.reInitEncodeParams.encodeConfig = config.as_mut();
         reconfigure.set_resetEncoder(u32::from(reset));
         reconfigure.set_forceIDR(u32::from(reset));
+        rate_control::audit_reconfigure(&reconfigure, &config, self.dynamic_bitrate, qp_map_only)?;
         self.check(
             // SAFETY: Callers check that nvEncReconfigureEncoder exists (`bitrate`,
             // `dynamic_bitrate` or `enable_qp_map`), and the boxed `config` is kept as
@@ -298,80 +290,6 @@ impl Session {
         Ok(())
     }
     pub(super) fn invalidate(&mut self, first: u64, last: u64) -> Result<bool> {
-        if !self.invalidation || first == 0 || last < first || last >= self.next {
-            return Ok(false);
-        }
-        if last < self.last_idr
-            || self
-                .references
-                .plan(first, last, self.retained, self.invalidation)
-                == Recovery::AlreadyApplied
-        {
-            return Ok(true);
-        }
-        if first <= self.last_idr
-            && !self
-                .pending
-                .iter()
-                .any(|p| p.frame > last && (p.idr || p.cut_limit.is_some()))
-        {
-            self.rfi_fallbacks += 1;
-            tracing::debug!(
-                first,
-                last,
-                fallbacks = self.rfi_fallbacks,
-                "NVENC RFI span crosses keyframe; falling back to IDR"
-            );
-            return Ok(false);
-        }
-        let started = Instant::now();
-        self.drain()?;
-        let drain_ms = started.elapsed().as_secs_f64() * 1e3;
-        let _guard = self.guard()?;
-        match self
-            .references
-            .plan(first, last, self.retained, self.invalidation)
-        {
-            Recovery::AlreadyApplied => {
-                tracing::debug!(
-                    first,
-                    last,
-                    drain_ms,
-                    "NVENC RFI drain completed; invalidation already covered"
-                );
-                Ok(true)
-            }
-            Recovery::Idr => {
-                self.rfi_fallbacks += 1;
-                tracing::debug!(
-                    first,
-                    last,
-                    drain_ms,
-                    fallbacks = self.rfi_fallbacks,
-                    "NVENC RFI drain finished; falling back to IDR"
-                );
-                Ok(false)
-            }
-            Recovery::Invalidate { first, last } => {
-                for frame in first..=last {
-                    self.check(
-                        // SAFETY: `plan` returns Invalidate only when `self.invalidation`, which
-                        // requires this entry, is set.
-                        unsafe {
-                            (self.functions.nvEncInvalidateRefFrames.unwrap())(self.raw, frame)
-                        },
-                        "invalidate lost reference",
-                    )?;
-                }
-                self.references.applied(first, last);
-                tracing::debug!(
-                    first,
-                    last,
-                    drain_ms,
-                    "NVENC RFI invalidated reference frames"
-                );
-                Ok(true)
-            }
-        }
+        recovery_tuning::invalidate_session(self, first, last)
     }
 }

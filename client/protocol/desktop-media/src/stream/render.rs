@@ -542,6 +542,28 @@ impl Streaming {
             self.texture.warp = warp.draw(None);
         }
         let had_redraw = std::mem::replace(&mut self.needs_redraw, false);
+        #[cfg(windows)]
+        if has_picture && win_directflip::directflip_enabled() {
+            let needs_probe = !self.waitable_probed
+                || self
+                    .waitable_swapchain
+                    .as_ref()
+                    .is_some_and(|ws| !ws.matches(renderer));
+            if needs_probe {
+                self.waitable_probed = true;
+                // SAFETY: `renderer` is the live D3D11 renderer on the presenting thread.
+                self.waitable_swapchain = unsafe { win_directflip::native::WaitableSwapChain::attach(renderer) };
+                let d3d12_ready = win_d3d12_decode::d3d12_decode_enabled()
+                    && win_d3d12_decode::native::probe_d3d12_runtime();
+                eprintln!(
+                    "nightjar: windows presentation: {}",
+                    direct::win_perf_mode_label(d3d12_ready, self.waitable_swapchain.is_some())
+                );
+            }
+            if let Some(ws) = self.waitable_swapchain.as_mut() {
+                ws.wait_default();
+            }
+        }
         let (flipped, by_kms) = match self.kms_flip(window, &mut draw_overlay, has_picture) {
             Some(flipped) => {
                 if scanned_out && let Some(p) = &mut picture {
@@ -606,7 +628,10 @@ impl Streaming {
         self.overlay_redraw_at = None;
         if has_picture && self.skipped.shown() { eprintln!("nightjar: pacing: trying no-wait presents again (hold {:?})", self.skipped.hold()); }
         #[cfg(target_os = "linux")]
-        if has_picture && !by_kms { self.watch_gamescope_fifo(renderer, flipped.issued_us, flipped.returned_us, dropped); }
+        if has_picture && !by_kms {
+            let total_replaced = self.shared.counters.replaced.load(Ordering::Relaxed);
+            self.watch_gamescope_fifo(renderer, flipped.issued_us, flipped.returned_us, dropped, total_replaced);
+        }
         let presented = flipped.returned_us;
         let scan = flipped.scan;
         let watches = cfg!(windows) && has_picture && self.no_wait_present && !self.skipped.waits() && self.pacer.skips_instead_of_waiting(self.plan.display.refresh_hz);

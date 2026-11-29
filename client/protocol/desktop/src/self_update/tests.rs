@@ -35,6 +35,15 @@ fn a_portable_copy_has_no_asset_and_nothing_to_run() {
 }
 
 #[test]
+fn macos_app_bundle_resolves_to_portable_not_managed() {
+    let exe = Path::new("/Applications/Nightjar.app/Contents/MacOS/nightjar");
+    let copy = detect_for_os("macos", exe, None, None, None);
+    assert_eq!(copy, CopyKind::Portable);
+    assert!(copy.checks(), "macOS .app bundles must check for updates");
+    assert_eq!(detect_for_os("linux", exe, None, None, None), CopyKind::Managed);
+}
+
+#[test]
 fn an_appimage_is_its_runtimes_word_and_where_this_program_runs() {
     let dir = folder("appimage");
     let image = dir.join("Nightjar.AppImage");

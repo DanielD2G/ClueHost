@@ -2,6 +2,7 @@
 use crate::rtsp::Negotiated;
 use anyhow::Result;
 use butterpollo_config::config::Config;
+use std::collections::VecDeque;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ApiVersion(pub u8, pub u8);
@@ -365,9 +366,13 @@ pub struct Tuning {
     pub qp_map: bool,
     /// Per-block QP statistics for `encoder_focus_verify` and the probe.
     pub block_stats: bool,
+    /// `stream_preset = lowest_latency`: caps D3D12 async submission overlap to
+    /// one frame in flight (`d3d12_max_in_flight(true) == 1`).
+    pub lowest_latency: bool,
 }
 impl Tuning {
     pub fn new(config: &Config, stream: &Negotiated) -> Result<Self> {
+        let lowest_latency = crate::stream_preset::selected(config).id == "lowest_latency";
         let multipass = match config.get("nvenc_twopass", "quarter_res") {
             "disabled" => 0,
             "quarter_res" => 1,
@@ -453,7 +458,12 @@ impl Tuning {
             slice_blocks: crate::encoder_policy::slice_delivery(config, stream),
             qp_map: false,
             block_stats: config.boolean("encoder_focus_verify", false),
+            lowest_latency,
         })
+    }
+    /// Bounded D3D12 async submission overlap (`1..=2`) for this tuning.
+    pub const fn d3d12_max_in_flight(&self) -> usize {
+        d3d12_max_in_flight(self.lowest_latency)
     }
     /// Slices per frame when NVENC returns them as they finish: at least one
     /// per block, as AMF sets its slice count.
@@ -562,26 +572,230 @@ pub fn frame_budget(
     budget
 }
 
+/// Minimum bounded async submission depth on the D3D12 NVENC ring.
+pub const D3D12_MIN_IN_FLIGHT: usize = 1;
+/// Default bounded async submission depth on the D3D12 NVENC ring.
+pub const D3D12_DEFAULT_IN_FLIGHT: usize = 2;
+/// Maximum bounded async submission depth on the D3D12 NVENC ring.
+pub const D3D12_MAX_IN_FLIGHT: usize = 2;
+
+/// Bounded D3D12 async submission overlap: `1` in Lowest-latency mode so no
+/// second picture queues behind an active encode, `2` by default so GPU
+/// conversion of frame N+1 overlaps encoding of frame N without deep queue
+/// build-up. Always clamped to `1..=2`.
+pub const fn d3d12_max_in_flight(lowest_latency: bool) -> usize {
+    let target = if lowest_latency {
+        D3D12_MIN_IN_FLIGHT
+    } else {
+        D3D12_DEFAULT_IN_FLIGHT
+    };
+    if target < D3D12_MIN_IN_FLIGHT {
+        D3D12_MIN_IN_FLIGHT
+    } else if target > D3D12_MAX_IN_FLIGHT {
+        D3D12_MAX_IN_FLIGHT
+    } else {
+        target
+    }
+}
+
+/// `NV_ENC_MULTI_PASS_DISABLED` (`nvEncodeAPI.h:283`).
+pub const MULTI_PASS_DISABLED: u32 = 0;
+/// `NV_ENC_TWO_PASS_QUARTER_RESOLUTION` (`nvEncodeAPI.h:284`).
+pub const MULTI_PASS_QUARTER_RES: u32 = 1;
+/// `NV_ENC_TWO_PASS_FULL_RESOLUTION` (`nvEncodeAPI.h:285`).
+pub const MULTI_PASS_FULL_RES: u32 = 2;
+
+/// Effective `NV_ENC_RC_PARAMS::multiPass` after checking the frame budget
+/// guard ceiling: when `frame_budget_guard` is active and even P1 is estimated
+/// over budget (`budget.over_at_floor`), downgrade two-pass encoding to single
+/// pass (`NV_ENC_MULTI_PASS_DISABLED`) to reclaim pass latency without
+/// switching encoders.
+pub const fn effective_multipass(configured: u32, frame_budget_guard: bool, budget: Budget) -> u32 {
+    if frame_budget_guard && budget.over_at_floor && configured != MULTI_PASS_DISABLED {
+        MULTI_PASS_DISABLED
+    } else {
+        configured
+    }
+}
+
+/// Whether SDK 13.0 opt-in temporal AQ (`NV_ENC_RC_PARAMS::enableTemporalAQ`,
+/// `nvEncodeAPI.h:1572`) is eligible on a low-latency session: strictly gated
+/// on user opt-in, driver capability (`NV_ENC_CAPS_SUPPORT_TEMPORAL_AQ`,
+/// `nvEncodeAPI.h:1104`), zero lookahead (`enable_lookahead == 0`), and zero
+/// B-frames (`frame_interval_p == 1`).
+pub const fn temporal_aq_allowed(
+    requested: bool,
+    driver_supported: bool,
+    enable_lookahead: u32,
+    frame_interval_p: i32,
+) -> bool {
+    requested && driver_supported && enable_lookahead == 0 && frame_interval_p == 1
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Recovery {
     AlreadyApplied,
     Invalidate { first: u64, last: u64 },
     Idr,
 }
+
+/// One retained reference frame entry tracked inside [`DpbTracker`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DpbSlot {
+    pub frame: u64,
+    pub idr: bool,
+    pub valid: bool,
+}
+
+/// Explicit decoded-picture-buffer (DPB) slot tracker matching the encoder's
+/// retained reference depth (`maxNumRefFrames` / `maxNumRefFramesInDPB`).
+///
+/// Tracks which completed reference timestamps remain live in the DPB and which
+/// were already invalidated via `nvEncInvalidateRefFrames`, so recovery calls
+/// invalidate only live retained DPB frames and avoid unnecessary IDR resets
+/// whenever an older valid anchor still survives in the DPB.
+#[derive(Clone, Debug, Default)]
+pub struct DpbTracker {
+    capacity: u32,
+    slots: VecDeque<DpbSlot>,
+}
+
+impl DpbTracker {
+    pub fn new(capacity: u32) -> Self {
+        Self {
+            capacity,
+            slots: VecDeque::with_capacity(capacity as usize),
+        }
+    }
+
+    pub fn set_capacity(&mut self, capacity: u32) {
+        self.capacity = capacity;
+        self.evict_excess();
+    }
+
+    pub fn capacity(&self) -> u32 {
+        self.capacity
+    }
+
+    pub fn is_tracking(&self) -> bool {
+        self.capacity > 0 && !self.slots.is_empty()
+    }
+
+    /// Record a completed frame in the DPB. An IDR clears prior GOP references;
+    /// inter frames push into the bounded live DPB, evicting the oldest slot
+    /// once live entries exceed `capacity`.
+    pub fn record(&mut self, frame: u64, idr: bool) {
+        if self.capacity == 0 || frame == 0 {
+            return;
+        }
+        if idr {
+            self.slots.clear();
+        } else if self.slots.back().is_some_and(|slot| slot.frame == frame) {
+            return;
+        }
+        self.slots.push_back(DpbSlot {
+            frame,
+            idr,
+            valid: true,
+        });
+        self.evict_excess();
+    }
+
+    /// Mark retained DPB frames in `first..=last` invalid and remove them from
+    /// the live DPB, returning the exact timestamps that were live and needed
+    /// invalidation.
+    pub fn invalidate_range(&mut self, first: u64, last: u64) -> Vec<u64> {
+        let mut removed = Vec::new();
+        self.slots.retain(|slot| {
+            if slot.valid && slot.frame >= first && slot.frame <= last {
+                removed.push(slot.frame);
+                false
+            } else {
+                true
+            }
+        });
+        removed
+    }
+
+    /// Whether at least one valid reference anchor strictly older than `first`
+    /// remains live in the DPB after invalidating `first..=last`.
+    pub fn has_valid_anchor_before(&self, first: u64) -> bool {
+        self.slots
+            .iter()
+            .any(|slot| slot.valid && slot.frame < first)
+    }
+
+    /// Live retained DPB timestamps inside `first..=last`, in ascending order.
+    pub fn retained_in_range(&self, first: u64, last: u64) -> Vec<u64> {
+        self.slots
+            .iter()
+            .filter(|slot| slot.valid && slot.frame >= first && slot.frame <= last)
+            .map(|slot| slot.frame)
+            .collect()
+    }
+
+    /// Number of valid reference frames currently retained in the DPB.
+    pub fn valid_count(&self) -> usize {
+        self.slots.iter().filter(|slot| slot.valid).count()
+    }
+
+    /// Live retained frame timestamps in ascending order.
+    pub fn valid_frames(&self) -> Vec<u64> {
+        self.slots
+            .iter()
+            .filter(|slot| slot.valid)
+            .map(|slot| slot.frame)
+            .collect()
+    }
+
+    fn evict_excess(&mut self) {
+        let limit = self.capacity as usize;
+        while self.slots.len() > limit {
+            self.slots.pop_front();
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct References {
     last: u64,
     last_idr: u64,
     covered: Option<(u64, u64)>,
     confirmation: bool,
+    dpb: DpbTracker,
 }
 impl References {
+    pub fn with_capacity(retained: u32) -> Self {
+        Self {
+            dpb: DpbTracker::new(retained),
+            ..Self::default()
+        }
+    }
+    pub fn set_capacity(&mut self, retained: u32) {
+        self.dpb.set_capacity(retained);
+    }
+    pub fn dpb(&self) -> &DpbTracker {
+        &self.dpb
+    }
     pub fn completed(&mut self, frame: u64, idr: bool) {
         self.last = frame;
         if idr {
             self.last_idr = frame;
             self.covered = None;
             self.confirmation = false;
+        }
+        self.dpb.record(frame, idr);
+    }
+    /// Exact frame timestamps inside `first..=last` to pass to
+    /// `nvEncInvalidateRefFrames`. When DPB tracking is enabled, only live
+    /// retained DPB slots are returned.
+    pub fn retained_in_range(&self, first: u64, last: u64) -> Vec<u64> {
+        if self.dpb.is_tracking() {
+            self.dpb.retained_in_range(first, last)
+        } else if first <= last {
+            (first..=last).collect()
+        } else {
+            Vec::new()
         }
     }
     pub fn plan(&self, first: u64, last: u64, retained: u32, supported: bool) -> Recovery {
@@ -602,6 +816,19 @@ impl References {
         {
             return Recovery::AlreadyApplied;
         }
+        if self.dpb.is_tracking() {
+            if !self.dpb.has_valid_anchor_before(first) {
+                return Recovery::Idr;
+            }
+            let live = self.dpb.retained_in_range(first, self.last);
+            return match (live.first().copied(), live.last().copied()) {
+                (Some(inv_first), Some(inv_last)) => Recovery::Invalidate {
+                    first: inv_first,
+                    last: inv_last,
+                },
+                _ => Recovery::AlreadyApplied,
+            };
+        }
         if self.last.saturating_sub(first).saturating_add(1) >= u64::from(retained) {
             return Recovery::Idr;
         }
@@ -611,8 +838,16 @@ impl References {
         }
     }
     pub fn applied(&mut self, first: u64, last: u64) {
-        self.covered = Some((first, last));
+        self.covered = match self.covered {
+            Some((prev_start, prev_end))
+                if first <= prev_end.saturating_add(1) && last >= prev_start =>
+            {
+                Some((prev_start.min(first), prev_end.max(last)))
+            }
+            _ => Some((first, last)),
+        };
         self.confirmation = true;
+        self.dpb.invalidate_range(first, last);
     }
     pub fn confirmation(&mut self, idr: bool) -> bool {
         let pending = std::mem::take(&mut self.confirmation);
