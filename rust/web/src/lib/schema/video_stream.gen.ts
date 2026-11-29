@@ -311,6 +311,16 @@ export const settings: Setting[] = [
     visibleWhen: gridPacing,
   },
   {
+    key: 'phase_lock',
+    label: 'Phase lock',
+    description: "Times captures to a Rubylight client's display refresh so each frame lands just before the screen latches. Turn it off for host-only pacing.",
+    details: "Uses the client's 0x5530 phase-lock reports when the stream rate matches a whole fraction of the client's refresh. Turn it off globally, per device or per app if a device's refresh is unstable. Clients without reports, VRR streams and 1:1 capped sources under arrival pacing are unaffected.",
+    category: 'video',
+    group: 'Frame pacing',
+    control: { kind: 'toggle' },
+    default: true,
+  },
+  {
     key: 'minimum_fps_target',
     label: 'Still-picture resend rate',
     description: 'How often an unchanged picture is sent again, not a limit on a game’s frame rate. Lower values save bandwidth on a still desktop; leave it at 20 fps unless you need that.',

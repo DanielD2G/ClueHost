@@ -264,7 +264,7 @@ async fn connection(
                         config.client_roaming(),
                         std::sync::atomic::Ordering::Release,
                     );
-                    body = rtsp::describe_with_link_notice(
+                    body = rtsp::describe_with_options(
                         input_capabilities,
                         if encryption_mode == 0 { 5 } else { 7 },
                         if encryption_mode == 2 { 7 } else { 1 },
@@ -274,6 +274,7 @@ async fn connection(
                         mic,
                         config.client_roaming(),
                         offers_link_notice(&config),
+                        config.phase_lock(),
                     )
                     .into_bytes();
                     // AMF recovers lost references unless long-term references

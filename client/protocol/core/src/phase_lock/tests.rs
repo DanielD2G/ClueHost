@@ -778,3 +778,93 @@ fn circular_wrap_keeps_early_jitter_at_240hz_stable() {
     let high = percentile(&mut settled, 95);
     assert!(low > 0 && high < P240 * 3 / 4, "240 Hz early jitter slack out of range: {low}..{high}");
 }
+
+#[test]
+fn pinned_negative_trim_recovers_at_90hz_and_120hz_with_decode_jitter() {
+    // Regression for Rubylight #176: at 120 Hz (~60 frames / 0.5 s report), a trim at the old
+    // -period/100 limit (-83 us/frame -> 8.25 ms, ~121.2 fps) shifted phase by 5 ms > period/2
+    // every window, tripping jumped/spread guards and pinning the lock ~1% fast indefinitely.
+    for (hz, jitter_ns) in [(90_i64, 1_500_000_i64), (120, 1_500_000), (120, 200_000)] {
+        let period = 1_000_000_000 / hz;
+        let window_frames = (hz / 2) as usize;
+        for start_sign in [-1_i64, 1] {
+            let mut rng = Rng(0x517c_c1b7_2722_0a95 ^ (hz as u64) ^ (start_sign as u64));
+            let mut lock = PhaseLock::default();
+            lock.on_report(&Report {
+                frames: window_frames as u16,
+                period_ns: period as u32,
+                lead_ns: 0,
+                spread_ns: 0,
+            });
+            lock.pending_ns = 0;
+            lock.trim_ns = start_sign * (period / 100);
+            let mut window = SlackWindow::default();
+            let mut host_time: i64 = 0;
+            let mut in_flight: Vec<(usize, Report)> = Vec::new();
+            let total_frames = (hz * 20) as usize;
+            let settle_after = (hz * 10) as usize;
+            let mut interval_sum: i64 = 0;
+            let mut interval_count: i64 = 0;
+            for frame in 0..total_frames {
+                let ready = host_time + 10_000_000 + rng.jitter(jitter_ns);
+                let slack = (period / 2 - ready).rem_euclid(period);
+                window.push(slack, period);
+                if window.len() == window_frames {
+                    in_flight.push((frame + 4, window.report_over(10, window_frames as i64 * period).unwrap()));
+                }
+                while let Some(&(due, report)) = in_flight.first() {
+                    if due > frame {
+                        break;
+                    }
+                    in_flight.remove(0);
+                    lock.on_report(&report);
+                }
+                let interval = lock.next_interval_ns(period);
+                if frame >= settle_after {
+                    interval_sum += interval;
+                    interval_count += 1;
+                }
+                host_time += interval;
+            }
+            let mean_interval = interval_sum / interval_count;
+            assert!(
+                lock.trim_ns.abs() < period / 500,
+                "{hz} Hz jitter {jitter_ns} sign {start_sign}: trim stayed wedged at {}",
+                lock.trim_ns
+            );
+            assert!(
+                (mean_interval - period).abs() < 20_000,
+                "{hz} Hz jitter {jitter_ns} sign {start_sign}: mean interval {mean_interval} vs {period}"
+            );
+        }
+    }
+}
+
+#[test]
+fn trim_limit_bounds_per_window_phase_shift_across_refresh_rates() {
+    // Persistent worst-case error must never push trim_ns past a sixth of a refresh per 0.5 s
+    // window, so trim alone can never wrap phase across period/2.
+    for hz in [60_i64, 90, 120, 240, 480] {
+        let period = 1_000_000_000 / hz;
+        let frames = (hz / 2) as u16;
+        let mut lock = PhaseLock::default();
+        for _ in 0..40 {
+            lock.on_report(&Report {
+                frames,
+                period_ns: period as u32,
+                lead_ns: 0,
+                spread_ns: 200_000,
+            });
+            for _ in 0..frames {
+                let _ = lock.next_interval_ns(period);
+            }
+        }
+        assert!(
+            lock.trim_ns.abs() * i64::from(frames) <= period / 6,
+            "{hz} Hz: trim {} * {} exceeds period/6 ({})",
+            lock.trim_ns,
+            frames,
+            period / 6
+        );
+    }
+}

@@ -324,6 +324,7 @@ pub(super) fn advance_pacing(
     static_period: Duration,
     arrival_pacing: bool,
     vrr: bool,
+    phase_lock_enabled: bool,
     fresh: bool,
     recovering: bool,
     pacing: &capture::PacingSnapshot,
@@ -356,7 +357,7 @@ pub(super) fn advance_pacing(
             // wait from the client to the host, so the lock sets
             // the rate cap to the client's refresh instead. VRR
             // displays follow each frame and need no lock.
-            match (!vrr)
+            match (phase_lock_enabled && !vrr)
                 .then(|| {
                     let display_hz = latest.published_refresh_hz().filter(|&hz| hz > 1);
                     phase_interval(
@@ -377,6 +378,9 @@ pub(super) fn advance_pacing(
                 }
                 None => {
                     if std::mem::take(phase_locked) {
+                        if !phase_lock_enabled {
+                            s.phase_sync.lock().unwrap().reset();
+                        }
                         *grid_period = period;
                         pacer.set_period(begin, period);
                     }
@@ -388,7 +392,10 @@ pub(super) fn advance_pacing(
         // Phase lock: the grid follows the client's refresh, at a
         // phase that gets frames there just before its latch.
         // Without reports this is the original fixed-period path.
-        match phase_interval(s, begin, period, None, None, None) {
+        match phase_lock_enabled
+            .then(|| phase_interval(s, begin, period, None, None, None))
+            .flatten()
+        {
             Some(interval) => {
                 cadence.submitted_after(begin, interval);
                 *phase_locked = true;
@@ -397,6 +404,9 @@ pub(super) fn advance_pacing(
             None => {
                 cadence.submitted(begin);
                 if std::mem::take(phase_locked) {
+                    if !phase_lock_enabled {
+                        s.phase_sync.lock().unwrap().reset();
+                    }
                     *grid_period = period;
                 }
             }

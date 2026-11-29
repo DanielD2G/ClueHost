@@ -393,3 +393,35 @@ fn a_client_holding_each_frame_for_several_refreshes_locks_at_the_stream_period(
         assert!(off <= 2_000, "{client} for {stream}: {interval:?}");
     }
 }
+
+#[test]
+fn fps_limit_below_screen_refresh_is_not_overridden_by_phase_lock() {
+    // Regression for Rubylight #176: Balanced with FPS limit requests (screen_hz - 1), e.g.
+    // 89 fps on 90 Hz (1.11% off) or 59 fps on 60 Hz (1.67% off). PhaseSync must leave those
+    // streams at their requested rate while still locking fractional broadcast rates (0.1% off).
+    let now = Instant::now();
+    let lead = PhaseLock::DEFAULT_MARGIN_NS as i32;
+    for (client_hz, stream_fps) in [(60u32, 59u64), (90, 89), (120, 119), (144, 143)] {
+        let mut sync = PhaseSync::default();
+        sync.on_payload(now, &report(1_000_000_000 / client_hz, lead));
+        let nominal = Duration::from_nanos(1_000_000_000 / stream_fps);
+        assert_eq!(
+            sync.interval(now, nominal),
+            None,
+            "{stream_fps} fps on {client_hz} Hz must not lock"
+        );
+    }
+    for (client_ns, stream_ns) in [
+        (16_666_667u32, 16_683_350u64), // 59.94 fps on 60 Hz
+        (8_333_333, 8_341_675),         // 119.88 fps on 120 Hz
+        (8_341_675, 16_666_667),        // 60 fps on 119.88 Hz (2x)
+    ] {
+        let mut sync = PhaseSync::default();
+        sync.on_payload(now, &report(client_ns, lead));
+        assert!(
+            sync.interval(now, Duration::from_nanos(stream_ns))
+                .is_some(),
+            "{stream_ns} ns on {client_ns} ns must still lock"
+        );
+    }
+}

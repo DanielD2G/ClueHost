@@ -65,6 +65,7 @@ export const OVERRIDE_ALLOWED: readonly string[] = [
   'dd_virtual_display_scale',
   'dd_mode_remapping',
   'max_bitrate',
+  'phase_lock',
   'minimum_fps_target',
   'stream_reconfigure',
   'stream_preset',

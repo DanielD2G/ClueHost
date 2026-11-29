@@ -5,8 +5,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub use rubylight_wire::rtsp::{
-    CONTROL_MESSAGES, CONTROL_MESSAGES_WITHOUT_LINK_NOTICE, MAX_MESSAGE, MessageBuffer, Request,
-    complete_length, describe, describe_with_link_notice, response,
+    CONTROL_MESSAGES, CONTROL_MESSAGES_WITHOUT_LINK_NOTICE, CONTROL_MESSAGES_WITHOUT_PHASE_LOCK,
+    CONTROL_MESSAGES_WITHOUT_PHASE_LOCK_AND_LINK_NOTICE, MAX_MESSAGE, MessageBuffer, Request,
+    complete_length, describe, describe_with_link_notice, describe_with_options, response,
 };
 
 /// 2 Gbit/s stays inside them; the negotiation and NVENC's bitrate changes

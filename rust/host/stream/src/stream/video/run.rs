@@ -744,6 +744,7 @@ impl SessionThread<'_> {
                 rates.static_period,
                 arrival_pacing,
                 vrr,
+                config::phase_lock_enabled(&runtime_config),
                 fresh,
                 recovering,
                 &pacing,

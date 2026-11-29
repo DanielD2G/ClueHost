@@ -156,6 +156,15 @@ pub const CONTROL_MESSAGES: &str =
 pub const CONTROL_MESSAGES_WITHOUT_LINK_NOTICE: &str =
     "a=x-rl-control:0x5530,0x5531,0x5532,0x5533,0x5534,0x5535,0x5536,0x5537\r\n";
 
+/// Control messages offered when phase lock (`phase_lock = false`) is disabled: `0x5530` is
+/// omitted so clients do not send phase-lock reports or expect host phase steering.
+pub const CONTROL_MESSAGES_WITHOUT_PHASE_LOCK: &str =
+    "a=x-rl-control:0x5531,0x5532,0x5533,0x5534,0x5535,0x5536,0x5537,0x5538\r\n";
+
+/// Control messages offered when both `phase_lock = false` and `bitrate_adaptation = off`.
+pub const CONTROL_MESSAGES_WITHOUT_PHASE_LOCK_AND_LINK_NOTICE: &str =
+    "a=x-rl-control:0x5531,0x5532,0x5533,0x5534,0x5535,0x5536,0x5537\r\n";
+
 /// The `DESCRIBE` answer. `mic` is set when the host takes a client's
 /// microphone: its encryption is then supported and requested, and the
 /// caller ends the answer with `mic::sdp`, whose `m=` line must come last.
@@ -171,7 +180,7 @@ pub fn describe(
     mic: bool,
     roaming: bool,
 ) -> String {
-    describe_with_link_notice(
+    describe_with_options(
         feature_flags,
         supported,
         requested,
@@ -180,6 +189,7 @@ pub fn describe(
         pyrowave,
         mic,
         roaming,
+        true,
         true,
     )
 }
@@ -197,6 +207,35 @@ pub fn describe_with_link_notice(
     roaming: bool,
     link_notice: bool,
 ) -> String {
+    describe_with_options(
+        feature_flags,
+        supported,
+        requested,
+        hevc,
+        av1,
+        pyrowave,
+        mic,
+        roaming,
+        link_notice,
+        true,
+    )
+}
+
+/// Like [`describe`], gating `0x5538` link notices on `link_notice` and `0x5530` phase-lock
+/// reports on `phase_lock`.
+#[allow(clippy::too_many_arguments)]
+pub fn describe_with_options(
+    feature_flags: u32,
+    supported: u32,
+    requested: u32,
+    hevc: bool,
+    av1: bool,
+    pyrowave: bool,
+    mic: bool,
+    roaming: bool,
+    link_notice: bool,
+    phase_lock: bool,
+) -> String {
     let (supported, requested) = if mic {
         (
             supported | crate::mic::ENCRYPTION,
@@ -210,10 +249,11 @@ pub fn describe_with_link_notice(
     );
     // Rubylight's own control messages (rubylight-protocol); a client sends them
     // only to a host that lists them.
-    s.push_str(if link_notice {
-        CONTROL_MESSAGES
-    } else {
-        CONTROL_MESSAGES_WITHOUT_LINK_NOTICE
+    s.push_str(match (phase_lock, link_notice) {
+        (true, true) => CONTROL_MESSAGES,
+        (true, false) => CONTROL_MESSAGES_WITHOUT_LINK_NOTICE,
+        (false, true) => CONTROL_MESSAGES_WITHOUT_PHASE_LOCK,
+        (false, false) => CONTROL_MESSAGES_WITHOUT_PHASE_LOCK_AND_LINK_NOTICE,
     });
     // Client roaming, wire format v1; clients that don't know it ignore it.
     if roaming {

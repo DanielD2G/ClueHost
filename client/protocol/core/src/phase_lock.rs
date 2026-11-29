@@ -235,6 +235,8 @@ pub struct PhaseLock {
     drift_lead_ns: Option<i64>,
     drift_frames: i64,
     drift_shift_ns: i64,
+    /// Consecutive wrapped or wide-spread reports whose trim update was skipped.
+    skipped_trim: u8,
 }
 
 impl Default for PhaseLock {
@@ -274,6 +276,7 @@ impl PhaseLock {
             drift_lead_ns: None,
             drift_frames: 0,
             drift_shift_ns: 0,
+            skipped_trim: 0,
         }
     }
 
@@ -314,6 +317,15 @@ impl PhaseLock {
         margin_ns.max(spread_ns / 4).min(period_ns / 3)
     }
 
+    /// Largest per-frame clock-rate trim: at most 1% of the refresh and never more than a sixth
+    /// of a refresh across one report window (`frames`), so a pinned trim can neither wrap past
+    /// half a refresh between reports nor spread the window past half a refresh on high-Hz
+    /// displays (90/120/240/480 Hz).
+    fn trim_limit_ns(period_ns: i64, frames: i64) -> i64 {
+        let window = frames.max(1);
+        (period_ns / 100).min(period_ns / (6 * window)).max(1)
+    }
+
     /// Applies one client report.
     pub fn on_report(&mut self, report: &Report) {
         let period = i64::from(report.period_ns);
@@ -344,13 +356,15 @@ impl PhaseLock {
         let jumped = !restart && (error - previous).abs() > period / 2;
         // A window across a move of a picture (below) shows neither place.
         let window = i64::from(report.frames);
+        let frames = window.max(1);
+        let limit = Self::trim_limit_ns(period, frames);
         let across = self.since_move < window + window / 2 && spread > period / 4;
         if spread > period / 2 {
-            // Frames all over the refresh (a busy host): the drift learned before still holds;
-            // measure it afresh from the next narrow window.
+            // Frames all over the refresh (a busy host): the drift learned before still holds for
+            // one bad window; measure it afresh from the next narrow window.
             self.drift_lead_ns = None;
         } else if !across && !(jumped && self.step_ns == 0) {
-            self.measure_drift(lead, period);
+            self.measure_drift(lead, period, limit);
         }
         if self.step_ns > 0 {
             // Frames move only later, a picture at a time. Chased from below, the margin asked
@@ -394,29 +408,36 @@ impl PhaseLock {
             self.pending_ns = (above + drift * due).rem_euclid(period) / step * step;
             return;
         }
-        if jumped {
-            // Leave the trim alone: the window says nothing about the clock rate.
+        if jumped || spread > period / 2 {
+            // One outlier window produces at most two jumped reports (away and back) and leaves a
+            // learned trim alone; three or more in a row unwind a runaway trim toward zero instead
+            // of leaving it wedged past half a refresh per report.
+            self.skipped_trim = self.skipped_trim.saturating_add(1);
+            if self.skipped_trim >= 3 {
+                self.trim_ns = (self.trim_ns / 2).clamp(-limit, limit);
+                self.drift_ns = None;
+            }
             return;
         }
+        self.skipped_trim = 0;
         // The trim integrates the error and follows the measured drift. The error alone could
         // not catch frames that need a large trim: from a trim of 0 at 55 us a frame (a real
         // pair), the phase correction trailed them by more than half a refresh, where their
         // early edge reads late round the refresh, so it pushed them the wrong way and the trim
         // ran off from where they were going; a long busy spell left it there.
-        let frames = i64::from(report.frames.max(1));
         let mut trim = self.trim_ns + error / frames / Self::TRIM_DEN;
         if let Some(drift) = self.drift_ns {
             trim += (drift - trim) / Self::FOLLOW_DEN;
         }
-        self.trim_ns = trim.clamp(-period / 100, period / 100);
+        self.trim_ns = trim.clamp(-limit, limit);
     }
 
     /// Takes a drift sample from the early edge's move since the last narrow window, less the
     /// interval past the period the host gave meanwhile.
-    fn measure_drift(&mut self, lead: i64, period: i64) {
+    fn measure_drift(&mut self, lead: i64, period: i64, limit: i64) {
         if let Some(previous) = self.drift_lead_ns.filter(|_| self.drift_frames > 0) {
             let moved = wrap_half(lead - previous + self.drift_shift_ns, period);
-            let sample = (moved / self.drift_frames).clamp(-period / 100, period / 100);
+            let sample = (moved / self.drift_frames).clamp(-limit, limit);
             self.drift_ns = Some(self.drift_ns.map_or(sample, |drift| drift + (sample - drift) / Self::DRIFT_DEN));
         }
         self.drift_lead_ns = Some(lead);

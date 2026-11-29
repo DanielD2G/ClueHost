@@ -124,6 +124,7 @@ pub const GLOBAL: &[Setting] = console_settings! {
         "max_bitrate", "Maximum bitrate (kbps; 0 has no configured limit)", Number;
         "limit_framerate", "Use the launch frame rate for encoding (off by default: the stream runs at the rate its request asks for)", Bool;
         "minimum_fps_target", "Still-picture resend rate (how often an unchanged desktop is sent again)", Number;
+        "phase_lock", "Phase lock (time captures to client display refresh)", Bool;
         "wgc_pacing_smoothing", "Smooth capture pacing", Bool;
         "stream_reconfigure", "Follow client size and frame rate changes", Bool;
         "frame_warp", "Let devices use Frame Warp", Bool;

@@ -93,6 +93,7 @@ pub const OVERRIDE_ALLOWED: &[&str] = &[
     "dd_virtual_display_scale",
     "dd_mode_remapping",
     "max_bitrate",
+    "phase_lock",
     "minimum_fps_target",
     "stream_reconfigure",
     "stream_preset",
@@ -294,6 +295,9 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
     {
         bail!("dsu_server_port must be between 1024 and 65535");
     }
+    if changed("phase_lock") && parse_boolean(&next.values["phase_lock"]).is_none() {
+        bail!("phase_lock must be true or false");
+    }
     if changed(MAX_STREAM_RESOLUTION) {
         parse_max_stream_resolution(&next.values[MAX_STREAM_RESOLUTION])?;
     }
@@ -466,6 +470,10 @@ impl Config {
     /// The HLG offer on HEVC and AV1 HDR streams (`hdr_hlg`, on by default).
     pub fn hdr_hlg(&self) -> bool {
         self.boolean("hdr_hlg", true)
+    }
+    /// Whether phase lock (0x5530) aligns captures to the client's display refresh (`phase_lock`, on by default).
+    pub fn phase_lock(&self) -> bool {
+        self.boolean("phase_lock", true)
     }
     /// Let devices use Frame Warp (`frame_warp`, on by default).
     pub fn frame_warp(&self) -> bool {

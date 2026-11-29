@@ -14,6 +14,7 @@ fn config_default_snapshot_covers_all_generated_typed_accessors() {
     assert!(c.audio_passthrough());
     assert!(c.bandwidth_probe());
     assert!(c.frame_warp());
+    assert!(c.phase_lock());
     assert!(c.keyboard_follows_focus());
     assert!(!c.text_input_surrounding_text());
     assert!(c.hdr_dolby_vision());
@@ -75,7 +76,7 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
             toml_restarts.insert(key);
         }
     }
-    assert_eq!(toml_keys.len(), 305);
+    assert_eq!(toml_keys.len(), 306);
 
     let generated_overrides: BTreeSet<&str> = super::super::catalog_gen::OVERRIDE_ALLOWED
         .iter()
@@ -86,7 +87,7 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
         super::super::catalog_gen::OVERRIDE_ALLOWED.len()
     );
     assert_eq!(generated_overrides, toml_overrides);
-    assert_eq!(generated_overrides.len(), 150);
+    assert_eq!(generated_overrides.len(), 151);
     for key in &generated_overrides {
         assert!(override_allowed(key), "{key}");
         assert!(!retired_name(key), "{key} is retired yet overridable");
@@ -134,7 +135,7 @@ fn generated_console_catalog_preserves_layers_and_choice_labels() {
     use super::super::console_catalog::{APP, CLIENT, GLOBAL, GRIPS, choice_label};
 
     assert_eq!(GRIPS.len(), 20);
-    assert_eq!(GLOBAL.len(), 196);
+    assert_eq!(GLOBAL.len(), 197);
     assert_eq!(APP.len(), 42);
     assert_eq!(CLIENT.len(), 23);
 

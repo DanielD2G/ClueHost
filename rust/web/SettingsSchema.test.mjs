@@ -1229,5 +1229,16 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 288);
+  assert.equal(parts.length, 289);
+});
+
+test('Phase lock is a visible Picture / Frame pacing toggle that defaults on and is overridable', () => {
+  const setting = shipped.get('phase_lock');
+  assert.ok(setting);
+  assert.equal(setting.default, true);
+  assert.equal(setting.control.kind, 'toggle');
+  assert.deepEqual([setting.category, setting.group], ['video', 'Frame pacing']);
+  assert.equal(ALWAYS_ON.includes('phase_lock'), false);
+  assert.equal(differsFromDefault(setting, {}, {}), false);
+  assert.equal(differsFromDefault(setting, {}, { phase_lock: false }), true);
 });

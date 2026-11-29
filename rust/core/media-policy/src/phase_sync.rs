@@ -169,9 +169,12 @@ impl PhaseSync {
         }
         let client_ns = self.lock.period_ns().filter(|&period| period > 0)?;
         let nominal_ns = i64::try_from(nominal.as_nanos()).unwrap_or(i64::MAX);
-        // Client refreshes per stream frame: 2 for 60 fps on a 120 Hz phone.
+        // Client refreshes per stream frame: 2 for 60 fps on a 120 Hz phone. Keep the match
+        // within 0.5% so fractional broadcast rates (59.94/60, 119.88/120: 0.1%) still lock,
+        // while an explicit 1-fps-below-refresh cap (59 on 60, 89 on 90, 119 on 120) is not
+        // overridden back up to the panel's refresh rate.
         let refreshes = nominal_ns.saturating_add(client_ns / 2) / client_ns;
-        if refreshes < 1 || (refreshes * client_ns - nominal_ns).abs() > nominal_ns / 50 {
+        if refreshes < 1 || (refreshes * client_ns - nominal_ns).abs() > nominal_ns / 200 {
             return None;
         }
         let interval = self.lock.next_interval_ns(nominal_ns) + (refreshes - 1) * client_ns;

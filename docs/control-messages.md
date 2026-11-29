@@ -6,7 +6,7 @@ Besides Moonlight's own control messages, Rubylight takes a few of its own from 
 
 ## Negotiation
 
-From 2.2.0 the host's RTSP `DESCRIBE` answer lists the Rubylight control messages it takes. The first line lists the built-in messages (`0x5538` is omitted when `bitrate_adaptation = off`):
+From 2.2.0 the host's RTSP `DESCRIBE` answer lists the Rubylight control messages it takes. The first line lists the built-in messages (`0x5530` is omitted when `phase_lock = false`, and `0x5538` is omitted when `bitrate_adaptation = off`):
 
 ```
 a=x-rl-control:0x5530,0x5531,0x5532,0x5533,0x5534,0x5535,0x5536,0x5537,0x5538
@@ -32,7 +32,7 @@ Each message travels on the control stream like Moonlight's client-to-host contr
 
 | Id | Name | Crate type | Host behaviour |
 | --- | --- | --- | --- |
-| `0x5530` | Phase lock report | `phase_lock::Report` | Times captures to the client's display latch while reports arrive about every 500 ms; after 3 s without one the host returns to its own pacing. |
+| `0x5530` | Phase lock report | `phase_lock::Report` | Times captures to the client's display latch while reports arrive about every 500 ms and `phase_lock` is enabled; after 3 s without one (or when `phase_lock` is turned off) the host returns to its own pacing. |
 | `0x5531` | Display luminance | `control::DisplayCaps` | Records the client's screen capabilities, and targets Dolby Vision metadata at its peak ([below](#0x5531-display-luminance)). |
 | `0x5532` | Reconfigure | `control::Reconfigure` | Changes the stream's resolution or frame rate without reconnecting ([below](#0x5532-reconfigure)). |
 | `0x5533` | Controller speaker | none (host: `controller_audio::SPEAKER`) | Host to client: the virtual DualSense's speaker PCM ([DualSense haptics](dualsense-haptics.md#controller-speaker-headset-and-microphone)). |

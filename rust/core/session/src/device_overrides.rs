@@ -242,6 +242,7 @@ fn check_known_override(key: &str, raw: &str) -> Result<()> {
         | "mouse"
         | "touch_gestures"
         | "client_cursor"
+        | "phase_lock"
             if config::parse_boolean(raw).is_none() =>
         {
             bail!("{key} must be true or false");
