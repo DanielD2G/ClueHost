@@ -4,7 +4,7 @@
 //! only the monitors that process added.
 //!
 //! From punktfunk's pf-vdisplay `monitor.rs` by Enrico Bühler (unom), MIT OR Apache-2.0,
-//! with the encode session and hardware cursor replaced by the frame ring.
+//! with the encode session replaced by the frame ring and opt-in hardware cursor separation.
 //!
 //! Ownership: [`crate::registry`] holds the only strong `Arc<Monitor>`; the swap-chain worker
 //! holds a `Weak`. Every field a worker, a DDI callback or an IOCTL can race on has its own
@@ -23,10 +23,11 @@ use rubylight_vdisplay_proto::modes::{self, IdError, Mode, flatten};
 use wdk_sys::{NTSTATUS, WDFOBJECT, call_unsafe_wdf_function_binding, iddcx};
 
 use crate::frame_ring::RingHandles;
+use crate::hardware_cursor::{CursorHandles, HardwareCursor};
 use crate::registry::{self, lock};
 use crate::ring_handoff::RingHandoff;
 use crate::swap_chain_processor::SwapChainProcessor;
-use crate::worker::Sendable;
+use crate::worker::{OwnedHandle, Sendable};
 
 type SendMonitor = Sendable<iddcx::IDDCX_MONITOR>;
 
@@ -54,6 +55,8 @@ pub struct Stats {
     pub pushed: AtomicU64,
     /// The current ring's textures are open on the rendering device.
     pub ring_open: AtomicBool,
+    /// Hardware cursor separation is currently armed and active on this monitor.
+    pub hardware_cursor_active: AtomicBool,
 }
 
 pub struct Monitor {
@@ -79,6 +82,11 @@ pub struct Monitor {
     pub ring_gen: AtomicU64,
     /// Tracks active swap-chain workers so ring clears wait until GPU reads drain and drop.
     ring_handoff: RingHandoff,
+    /// Persistent `hNewCursorDataAvailable` event passed to `IddCxMonitorSetupHardwareCursor`,
+    /// kept alive until the monitor drops (after `IddCxMonitorDeparture`).
+    cursor_event: Mutex<Option<Arc<OwnedHandle>>>,
+    /// Opt-in hardware-cursor worker; dropping it joins `rlvd-cursor` (always outside locks).
+    cursor: Mutex<Option<HardwareCursor>>,
     /// Render LUID of the last swap-chain assignment, packed; `0` = none yet.
     render_luid: AtomicI64,
     pub stats: Stats,
@@ -119,6 +127,8 @@ impl Monitor {
             ring: Mutex::new(None),
             ring_gen: AtomicU64::new(0),
             ring_handoff: RingHandoff::new(),
+            cursor_event: Mutex::new(None),
+            cursor: Mutex::new(None),
             render_luid: AtomicI64::new(0),
             stats: Stats::default(),
             gone: AtomicBool::new(false),
@@ -184,6 +194,140 @@ impl Monitor {
     #[must_use]
     pub fn take_swap(&self) -> Option<SwapChainProcessor> {
         take(&self.swap)
+    }
+
+    pub fn has_swap_chain(&self) -> bool {
+        lock(&self.swap)
+            .as_ref()
+            .is_some_and(SwapChainProcessor::is_running)
+    }
+
+    pub fn is_gone(&self) -> bool {
+        self.gone.load(Ordering::SeqCst)
+    }
+
+    fn cursor_event_get_or_create(&self) -> Option<Arc<OwnedHandle>> {
+        let mut slot = lock(&self.cursor_event);
+        if let Some(ev) = slot.as_ref() {
+            return Some(Arc::clone(ev));
+        }
+        let ev = Arc::new(OwnedHandle::event(false)?);
+        *slot = Some(Arc::clone(&ev));
+        Some(ev)
+    }
+
+    fn cursor_event_existing(&self) -> Option<Arc<OwnedHandle>> {
+        lock(&self.cursor_event).as_ref().map(Arc::clone)
+    }
+
+    /// Install an opt-in hardware-cursor attachment and start its worker. Never holds any
+    /// mutex across a thread join, `Drop`, or DDI call. On `Err`, returns the unadopted
+    /// handles so the caller leaves them unclosed for host cleanup.
+    pub fn set_hardware_cursor(
+        self: &Arc<Self>,
+        handles: CursorHandles,
+    ) -> Result<(), (CursorHandles, NTSTATUS)> {
+        if self.is_gone() {
+            return Err((handles, crate::STATUS_NOT_FOUND));
+        }
+        let Some(iddcx_event) = self.cursor_event_get_or_create() else {
+            return Err((handles, crate::STATUS_INSUFFICIENT_RESOURCES));
+        };
+        // Stop any existing worker outside the lock before spawning its replacement.
+        drop(take(&self.cursor));
+        if self.is_gone() {
+            return Err((handles, crate::STATUS_NOT_FOUND));
+        }
+        let cursor = match HardwareCursor::start(Arc::downgrade(self), iddcx_event, handles) {
+            Ok(cursor) => cursor,
+            Err(handles) => return Err((handles, crate::STATUS_INSUFFICIENT_RESOURCES)),
+        };
+        let displaced = {
+            let mut slot = lock(&self.cursor);
+            if self.is_gone() {
+                drop(slot);
+                return Err((cursor.into_handles(), crate::STATUS_NOT_FOUND));
+            }
+            slot.replace(cursor)
+        };
+        if let Some(previous) = displaced {
+            // Another concurrent SET_HARDWARE_CURSOR raced us: join it outside the lock and
+            // trigger a fresh re-arm on whichever cursor now occupies the slot.
+            drop(previous);
+            let slot = lock(&self.cursor);
+            if let Some(current) = slot.as_ref() {
+                current.request_rearm();
+            }
+        }
+        Ok(())
+    }
+
+    /// Disarm hardware cursor separation (optionally scoped to `generation`). Stops the
+    /// worker outside any lock, and when `disarm` is true reverts IddCx to software cursor
+    /// composition (skip during `EvtDeviceD0Exit` power transitions).
+    pub fn clear_hardware_cursor_local(&self, generation: u32, disarm: bool) -> bool {
+        let removed = {
+            let mut slot = lock(&self.cursor);
+            let matches = slot
+                .as_ref()
+                .is_some_and(|c| generation == 0 || c.generation() == generation);
+            if matches { slot.take() } else { None }
+        };
+        let Some(cursor) = removed else {
+            return false;
+        };
+        drop(cursor);
+        if disarm && lock(&self.cursor).is_none() {
+            if let Some(ev) = self.cursor_event_existing() {
+                crate::hardware_cursor::disarm_ddi(self, &ev);
+            } else {
+                self.stats
+                    .hardware_cursor_active
+                    .store(false, Ordering::Release);
+            }
+        } else {
+            self.stats
+                .hardware_cursor_active
+                .store(false, Ordering::Release);
+        }
+        true
+    }
+
+    /// Called from `EvtIddCxAdapterCommitModes`/`*2`: mode commits reset a path to software
+    /// cursor by default, so mark inactive immediately and re-arm if the path is active.
+    pub fn on_path_committed(&self, active: bool) {
+        self.stats
+            .hardware_cursor_active
+            .store(false, Ordering::Release);
+        let slot = lock(&self.cursor);
+        if let Some(cursor) = slot.as_ref() {
+            if active {
+                cursor.request_rearm();
+            } else {
+                cursor.mark_inactive();
+            }
+        }
+    }
+
+    /// Called after a swap chain is assigned so an attached hardware cursor re-arms on the
+    /// active swap chain.
+    pub fn on_swap_chain_assigned(&self) {
+        let slot = lock(&self.cursor);
+        if let Some(cursor) = slot.as_ref() {
+            cursor.request_rearm();
+        }
+    }
+
+    /// Called when the OS unassigns the swap chain so the host knows hardware cursor
+    /// separation is no longer active.
+    pub fn on_swap_chain_unassigned(&self) {
+        self.stats
+            .hardware_cursor_active
+            .store(false, Ordering::Release);
+        let slot = lock(&self.cursor);
+        if let Some(cursor) = slot.as_ref() {
+            cursor.mark_inactive();
+        }
     }
 
     /// Install a frame ring and wake the worker. `Err(ring)` once torn down; otherwise the
@@ -294,6 +438,9 @@ impl Monitor {
                 flags |= control::MONITOR_RING_OPEN;
             }
         }
+        if self.stats.hardware_cursor_active.load(Ordering::Acquire) {
+            flags |= control::MONITOR_HARDWARE_CURSOR;
+        }
         let luid = self.render_luid.load(Ordering::Acquire);
         let size = self.stats.surface_size.load(Ordering::Acquire);
         let head = flatten(&self.modes()).next();
@@ -332,6 +479,10 @@ impl Monitor {
             }
             std::thread::sleep(Duration::from_millis(1));
         }
+        self.stats
+            .hardware_cursor_active
+            .store(false, Ordering::Release);
+        drop(take(&self.cursor));
         drop(take(&self.swap));
         drop(take(&self.ring));
         let took = started.elapsed();
@@ -650,6 +801,9 @@ pub fn cleanup_for_device_removal() {
 /// resources tied to the rendering device are retired. No monitor is orphaned.
 pub fn suspend_capture() {
     for monitor in registry::all() {
+        // Never invoke `IddCxMonitorSetupHardwareCursor` during `EvtDeviceD0Exit`; only stop
+        // the worker and drop host handles, matching `take_swap`/`take_ring`.
+        monitor.clear_hardware_cursor_local(0, false);
         drop(monitor.take_swap());
         drop(monitor.take_ring());
     }
@@ -703,6 +857,19 @@ pub fn clear_frame_ring_generation(owner: u32, session_id: u64, generation: u32)
         crate::STATUS_SUCCESS
     } else {
         crate::STATUS_IO_TIMEOUT
+    }
+}
+
+/// Disarm `owner`'s hardware cursor on `session_id` (scoped to `generation` when non-zero)
+/// and revert the monitor to DWM software cursor composition.
+pub fn clear_hardware_cursor(owner: u32, session_id: u64, generation: u32) -> NTSTATUS {
+    let Some(monitor) = find_session(owner, session_id) else {
+        return crate::STATUS_NOT_FOUND;
+    };
+    if monitor.clear_hardware_cursor_local(generation, true) {
+        crate::STATUS_SUCCESS
+    } else {
+        crate::STATUS_NOT_FOUND
     }
 }
 

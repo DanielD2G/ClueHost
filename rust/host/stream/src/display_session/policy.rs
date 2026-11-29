@@ -60,7 +60,7 @@ fn session_transport(transport: Transport) -> machine::SessionTransport {
     }
 }
 
-pub(super) fn virtual_display_mode<'a>(
+pub(crate) fn virtual_display_mode<'a>(
     config: &'a Config,
     client: &'a butterpollo_session::state::Client,
     app: Option<&'a butterpollo_session::state::App>,

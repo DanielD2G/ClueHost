@@ -341,7 +341,13 @@ impl Policy {
         self
     }
     pub fn with_vrr(mut self, config: &Config, virtual_display: bool, requested: bool) -> Self {
-        if virtual_display && requested && virtual_refresh(config) != VirtualRefresh::Disabled {
+        if virtual_display
+            && requested
+            && !matches!(
+                virtual_refresh(config),
+                VirtualRefresh::Disabled | VirtualRefresh::Hz480
+            )
+        {
             self.display_rate = Rate(1_000_000);
             if matches!(config.get("capture", "auto"), "" | "auto") {
                 self.capture = "wgc".into();

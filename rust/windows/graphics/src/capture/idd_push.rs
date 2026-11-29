@@ -44,9 +44,11 @@ use vdd::Remote;
 pub(super) use vdd::wanted_for;
 pub use vdd::{VddBridge, VddControl, VddOwned};
 
+mod cursor;
 mod fences;
 mod frame_ring;
 mod transport;
+use cursor::CursorChannel;
 use fences::Fences;
 pub(crate) use fences::Lent;
 pub(super) use frame_ring::wanted;
@@ -72,12 +74,21 @@ pub struct Session {
     /// The compute conversion reads ring textures in place (`idd_push_zero_copy`).
     zero_copy: bool,
     frame: Arc<crate::timing::Signal>,
+    /// Opt-in hardware cursor channel (`CAP_HARDWARE_CURSOR`); `None` when the driver lacks
+    /// the capability, neither `client_cursor` nor `frame_warp` is enabled, or attachment
+    /// failed (in which case DWM keeps compositing the OS cursor into the swap chain).
+    cursor: Option<CursorChannel>,
+    /// Last published desktop frame, kept only while `cursor` is attached so cursor-only
+    /// updates on a static desktop re-publish with the new pointer state.
+    last_desktop: Option<Arc<GpuImage>>,
     staging: Option<ID3D11Texture2D>,
     started: bool,
     reshapes: u32,
     opened: Instant,
     next_check: Instant,
     counted: (Instant, Counters),
+    claim_grid: Option<Arc<Mutex<ClaimGrid>>>,
+    last_stream_rate_mhz: u32,
     /// Released after `Drop` cleared the ring.
     _exclusive: Exclusive,
 }
@@ -217,12 +228,16 @@ impl Session {
             wants_handoff,
             zero_copy,
             frame,
+            cursor: None,
+            last_desktop: None,
             staging: None,
             started: false,
             reshapes: 0,
             opened: now,
             next_check: now,
             counted: (now, Counters::default()),
+            claim_grid: None,
+            last_stream_rate_mhz: 0,
             _exclusive: exclusive,
         };
         if let Err(error) = session.deliver() {
@@ -230,6 +245,25 @@ impl Session {
                 return Err(error);
             }
             session.use_keyed_ring(&format!("initialization failed: {error:#}"), true)?;
+        }
+        // Attach hardware cursor only after the frame ring is created and delivered so an
+        // early `Session::new` failure never leaves the driver armed with an orphaned cursor.
+        if cursor::wants_hardware_cursor(session.control.caps(), config) {
+            match CursorChannel::attach(
+                &*session.control,
+                &session.remote,
+                session.monitor.session_id,
+                session.frame.raw(),
+            ) {
+                Ok(channel) => session.cursor = Some(channel),
+                Err(error) => {
+                    tracing::warn!(
+                        output = %name,
+                        error = %format!("{error:#}"),
+                        "Rubylight virtual display hardware cursor unavailable; keeping the OS cursor in video"
+                    );
+                }
+            }
         }
         tracing::info!(
             output = %name,
@@ -242,6 +276,7 @@ impl Session {
                 || session.compute.is_some()
                 || session.lender.is_some(),
             in_place = session.zero_copy,
+            hardware_cursor = session.cursor.is_some(),
             gpu = %session.gpu.display.adapter,
             capture_luid = ?session.adapter,
             render_luid = ?render,
@@ -257,6 +292,18 @@ impl Session {
         self.consumer
             .wanted(self.ring.section.header().latest())
             .is_some()
+            || self.cursor.as_ref().is_some_and(CursorChannel::pending)
+    }
+
+    pub(super) fn carry_pointer(&self) -> Option<crate::cursor::Carried> {
+        self.cursor.as_ref().map(CursorChannel::carry)
+    }
+
+    pub(super) fn resume_pointer(&mut self, carried: crate::cursor::Carried) -> Result<()> {
+        if let Some(channel) = &mut self.cursor {
+            channel.resume(&self.gpu, carried)?;
+        }
+        Ok(())
     }
 
     pub(super) fn next_frame(&mut self) -> Result<Option<Image>> {
@@ -280,28 +327,96 @@ impl Session {
                 return Err(error);
             }
         }
-        let Some((frame, mut image)) = self.take_newest()? else {
-            return Ok(None);
-        };
-        (image.captured, image.wgc_stamp) =
-            qpc_timestamps(frame.presented().min(i64::MAX as u64) as i64);
-        image.published = Instant::now();
-        image.origin = origin;
-        // This exact, immutable host timestamp also appears in the stream's claim
-        // trace, joining driver identity to the selected image without changing
-        // frame ownership or carrying diagnostic metadata through every backend.
-        tracing::trace!(
-            target: "idd_push",
-            seq = frame.seq,
-            frame = frame.frame_number,
-            acquired_qpc = frame.acquired,
-            scanout_qpc = frame.scanout,
-            host_acquired = ?image.acquired,
-            "image"
-        );
-        // The picture leaves the capture wrapped: the stream threads own it
-        // through the same reference, without a clone of it.
-        Ok(Some(std::sync::Arc::new(image)))
+        // Release a uniquely held copy-pool cache slot before acquiring a new desktop frame so
+        // copy-mode rings never backpressure on their own `last_desktop` cache.
+        if !self.zero_copy
+            && !self.pool.has_capacity()
+            && self
+                .last_desktop
+                .as_ref()
+                .is_some_and(|image| Arc::strong_count(image) == 1)
+        {
+            self.last_desktop = None;
+        }
+        let next = self.take_newest()?;
+        if let Some((frame, mut image)) = next {
+            if let Some(channel) = &mut self.cursor {
+                match channel.sync(&self.gpu) {
+                    Ok(sync) => {
+                        image.cursor = sync.cursor;
+                        image.separated_cursor = sync.active;
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            error = %format!("{error:#}"),
+                            "hardware cursor sync failed; keeping pointer unseparated"
+                        );
+                        image.cursor = None;
+                        image.separated_cursor = false;
+                    }
+                }
+            }
+            (image.captured, image.wgc_stamp) =
+                qpc_timestamps(frame.presented().min(i64::MAX as u64) as i64);
+            image.published = Instant::now();
+            image.origin = origin;
+            // This exact, immutable host timestamp also appears in the stream's claim
+            // trace, joining driver identity to the selected image without changing
+            // frame ownership or carrying diagnostic metadata through every backend.
+            tracing::trace!(
+                target: "idd_push",
+                seq = frame.seq,
+                frame = frame.frame_number,
+                acquired_qpc = frame.acquired,
+                scanout_qpc = frame.scanout,
+                host_acquired = ?image.acquired,
+                "image"
+            );
+            let image = std::sync::Arc::new(image);
+            // Only cache frames whose texture has no baked-in DWM software cursor; clear any
+            // previous cache when a non-separated frame arrives so an Inactive -> Active flip
+            // never re-publishes a frame with a frozen software cursor underneath.
+            if cursor::should_cache_last_desktop(self.cursor.is_some(), image.separated_cursor) {
+                self.last_desktop = Some(image.clone());
+            } else {
+                self.last_desktop = None;
+            }
+            return Ok(Some(image));
+        }
+
+        // Static desktop: re-publish the cached desktop when hardware cursor visibility,
+        // position, shape, or active state changes (skipping hidden-to-hidden mouse-look).
+        if let Some(channel) = &mut self.cursor {
+            let was_shown = channel.shown();
+            let sync = match channel.sync(&self.gpu) {
+                Ok(sync) => sync,
+                Err(error) => {
+                    tracing::warn!(
+                        error = %format!("{error:#}"),
+                        "hardware cursor sync failed on static desktop"
+                    );
+                    return Ok(None);
+                }
+            };
+            if sync.changed
+                && let Some(cached) = &self.last_desktop
+            {
+                if sync.active && !was_shown && !channel.shown() {
+                    return Ok(None);
+                }
+                let mut image = (**cached).clone();
+                let stamp = Instant::now();
+                image.cursor = sync.cursor;
+                image.separated_cursor = sync.active;
+                image.captured = stamp;
+                image.wgc_stamp = None;
+                image.acquired = stamp;
+                image.published = stamp;
+                image.origin = origin;
+                return Ok(Some(std::sync::Arc::new(image)));
+            }
+        }
+        Ok(None)
     }
 
     /// Record `meta`'s frame as consumed (taken from the ring at QPC `taken`).
@@ -454,6 +569,7 @@ fn in_place_cached(
     let now = Instant::now();
     GpuImage {
         cursor: None,
+        separated_cursor: false,
         width,
         height,
         pixel,
@@ -568,10 +684,30 @@ impl Session {
             fences.mark_clear_timed_out();
         }
     }
+    /// Disarm hardware cursor separation in the driver before closing the shared section.
+    pub(super) fn clear_cursor(&mut self) {
+        let Some(channel) = self.cursor.take() else {
+            return;
+        };
+        if !self.remote.has_exited()
+            && let Err(error) = self
+                .control
+                .clear_hardware_cursor(self.monitor.session_id, channel.generation)
+        {
+            tracing::debug!(
+                error = %format!("{error:#}"),
+                "Rubylight hardware cursor was already cleared"
+            );
+        }
+        drop(channel);
+    }
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
+        // Drop any cached desktop snapshot before tearing down ring leases/fences (#148).
+        self.last_desktop = None;
+        self.clear_cursor();
         // A direct reader error can close the capture before its next periodic check.
         // Preserve the rejection so that reopening cannot immediately retry this ring.
         if self.ring.fences.as_ref().is_some_and(|fences| {

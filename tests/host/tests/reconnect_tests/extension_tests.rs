@@ -402,3 +402,52 @@ async fn a_default_host_streams_the_pcm_a_client_picks_and_refuses_dolby_without
     h.end(&session, client).await?;
     h.finish().await
 }
+
+/// With a hardware-cursor-capable `rubylight-vdisplay` driver, `0x5540`/`CursorShapeVersion` is
+/// offered for `capture = auto` on a virtual display and for explicit `capture = idd-push`,
+/// and withheld when `virtual_display_mode = disabled`, `capture = wgc`, or `client_cursor = false`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cursor_shape_is_offered_for_vdisplay_hardware_cursor_and_withheld_when_disabled()
+-> Result<()> {
+    let h = Harness::configured(10_000, 1, "virtual_display_mode=per_client\n").await?;
+    let launch = h.launch(0, false).await?;
+    let without_driver = h.rtsp(&launch, 10, "DESCRIBE", "").await?;
+    assert!(!without_driver.contains("0x5540"), "{without_driver}");
+
+    h.h.vdisplay_hardware_cursor
+        .store(true, std::sync::atomic::Ordering::Release);
+    let with_driver = h.rtsp(&launch, 11, "DESCRIBE", "").await?;
+    assert!(with_driver.contains("0x5540"), "{with_driver}");
+    let offered = butterpollo_stream::extensions::offered(
+        &h.h,
+        &Config::parse("capture=idd-push\n").unwrap(),
+    );
+    assert!(offered.cursor_shape);
+    assert!(
+        offered
+            .serverinfo_fields()
+            .iter()
+            .any(|(field, value)| *field == "CursorShapeVersion" && value == "1")
+    );
+    assert!(
+        !butterpollo_stream::extensions::offered(
+            &h.h,
+            &Config::parse("capture=auto\nvirtual_display_mode=disabled\n").unwrap(),
+        )
+        .cursor_shape
+    );
+    assert!(
+        !butterpollo_stream::extensions::offered(&h.h, &Config::parse("capture=wgc\n").unwrap())
+            .cursor_shape
+    );
+    assert!(
+        !butterpollo_stream::extensions::offered(
+            &h.h,
+            &Config::parse("capture=idd-push\nclient_cursor=false\n").unwrap(),
+        )
+        .cursor_shape
+    );
+    let (session, client) = h.play(&launch).await?;
+    h.end(&session, client).await?;
+    h.finish().await
+}

@@ -51,6 +51,7 @@ pub fn stream_offered(h: &Shared, config: &Config, dolby: u8, launch: &Launch) -
         clipboard_sync: clipboard_sync(config, launch),
         launch_curtain_stream: launch_curtain_stream(config, launch),
         party_audio_stream: party_audio_stream(launch),
+        cursor_shape: cursor_shape_for_launch(h, config, launch),
         ..offer(h, config, dolby)
     }
 }
@@ -136,7 +137,7 @@ fn offer(h: &Shared, config: &Config, dolby: u8) -> Offered {
         text_input: text_input(h, config),
         keyboard_layout: keyboard_layout(h, config),
         pen_barrel_roll: pen_barrel_roll(config),
-        cursor_shape: cursor_shape(config),
+        cursor_shape: cursor_shape(h, config, None),
         pipeline_rates: pipeline_rates(h, config),
         // `rlDisplayScale` is read on every virtual display launch.
         display_scale: true,
@@ -247,18 +248,127 @@ fn pen_barrel_roll(config: &Config) -> bool {
 }
 
 /// Input (F): cursor shapes for a client-drawn cursor (0x5540), while `client_cursor` is
-/// on and the stream captures with Desktop Duplication: the one capture that supplies the
-/// pointer apart from the desktop, so the stream can leave it out of the video.
-fn cursor_shape(config: &Config) -> bool {
-    config.client_cursor()
-        && matches!(
-            config
-                .get("capture", "auto")
-                .trim()
-                .to_ascii_lowercase()
-                .as_str(),
-            "ddx" | "dxgi"
-        )
+/// on and the stream uses a capture that can supply the pointer apart from the desktop:
+/// Desktop Duplication (`ddx`/`dxgi`), or Rubylight virtual display driver push
+/// (`idd-push`, or `auto` on a virtual display) when the installed `rubylight-vdisplay`
+/// driver advertises `CAP_HARDWARE_CURSOR`.
+pub fn cursor_shape_for_launch(h: &Shared, config: &Config, launch: &Launch) -> bool {
+    cursor_shape(h, config, Some(launch))
+}
+
+fn cursor_shape(h: &Shared, config: &Config, launch: Option<&Launch>) -> bool {
+    let driver_hw_cursor = h
+        .vdisplay_hardware_cursor
+        .load(std::sync::atomic::Ordering::Acquire);
+    let windows_11 = butterpollo_win_display::display::virtual_display_os();
+    let app = launch.and_then(|l| crate::stream::launch_app(h, l));
+    cursor_shape_with(config, driver_hw_cursor, windows_11, launch, app.as_ref())
+}
+
+fn is_window_target(output: &str) -> bool {
+    !matches!(
+        butterpollo_win_graphics::capture::WindowTarget::parse(output.trim()),
+        Ok(None)
+    )
+}
+
+fn virtual_display_active(
+    config: &Config,
+    windows_11: bool,
+    launch: Option<&Launch>,
+    app: Option<&butterpollo_session::state::App>,
+) -> bool {
+    let configured_output = config.get("output_name", "");
+    if is_window_target(configured_output) {
+        return false;
+    }
+    let background = butterpollo_session::background::enabled(config);
+    if let Some(launch) = launch {
+        if launch.nucleus.is_some() {
+            return false;
+        }
+        let output_override = app
+            .and_then(|a| a.extra.get("display-output"))
+            .and_then(serde_json::Value::as_str)
+            .or_else(|| {
+                launch
+                    .client
+                    .extra
+                    .get("output_name_override")
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|s| !s.is_empty())
+            });
+        if output_override.is_some_and(is_window_target) {
+            return false;
+        }
+        let mode =
+            crate::display_session::virtual_display_mode(config, &launch.client, app, windows_11);
+        let client_display = crate::display_session::client_display(launch);
+        let client_virtual = launch
+            .options
+            .get("virtualDisplay")
+            .map(|value| value != "0");
+        return butterpollo_media_policy::display_policy::VirtualDisplayRequest {
+            client_requested: client_virtual == Some(true)
+                || matches!(
+                    client_display,
+                    Some(butterpollo_media_policy::display_policy::HostDisplay::Virtual(_))
+                ),
+            client_physical: client_display
+                == Some(butterpollo_media_policy::display_policy::HostDisplay::Physical)
+                && !background,
+            client_forced: background
+                || launch
+                    .client
+                    .extra
+                    .get("always_use_virtual_display")
+                    .is_some_and(|v| v == true || v == "true"),
+            app_requested: app.is_some_and(|a| {
+                crate::process::app_bool(a, "virtual-display", false)
+                    || crate::process::app_bool(a, "virtual-screen", false)
+            }),
+            configured: mode != "disabled" || config.boolean("dd_activate_virtual_display", false),
+            output_override,
+            configured_output,
+            headless: false,
+        }
+        .requested();
+    }
+    let mode = if background {
+        "per_client"
+    } else {
+        config.virtual_display_mode(windows_11)
+    };
+    butterpollo_media_policy::display_policy::VirtualDisplayRequest {
+        client_forced: background,
+        configured: mode != "disabled" || config.boolean("dd_activate_virtual_display", false),
+        configured_output,
+        ..Default::default()
+    }
+    .requested()
+}
+
+fn cursor_shape_with(
+    config: &Config,
+    driver_hw_cursor: bool,
+    windows_11: bool,
+    launch: Option<&Launch>,
+    app: Option<&butterpollo_session::state::App>,
+) -> bool {
+    if !config.client_cursor() {
+        return false;
+    }
+    match config
+        .get("capture", "auto")
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "ddx" | "dxgi" => true,
+        "idd-push" | "idd_push" => driver_hw_cursor,
+        "" | "auto" => driver_hw_cursor && virtual_display_active(config, windows_11, launch, app),
+        _ => false,
+    }
 }
 
 /// Video: Frame Warp 2 (0x5543-0x5546 and the meta 0x5549), while `frame_warp`
@@ -382,10 +492,12 @@ mod tests {
         }
     }
 
-    /// The client-drawn cursor is offered only with Desktop Duplication capture, which
-    /// supplies the pointer apart, and while `client_cursor` is on.
+    /// The client-drawn cursor is offered with Desktop Duplication capture, or with
+    /// Rubylight virtual display driver push (`idd-push` / `auto` virtual display) when the
+    /// installed driver advertises `CAP_HARDWARE_CURSOR`, while `client_cursor` is on.
     #[test]
-    fn cursor_shapes_need_desktop_duplication() {
+    fn cursor_shapes_need_desktop_duplication_or_vdisplay_hardware_cursor() {
+        // Without a hardware-cursor virtual display driver: Desktop Duplication only.
         for (text, offered) in [
             ("", false),
             ("capture = auto\n", false),
@@ -396,8 +508,170 @@ mod tests {
             ("capture = ddx\nclient_cursor = false\n", false),
         ] {
             let config = Config::parse(text).unwrap();
-            assert_eq!(cursor_shape(&config), offered, "{text}");
+            assert_eq!(
+                cursor_shape_with(&config, false, true, None, None),
+                offered,
+                "no driver hw cursor: {text}"
+            );
         }
+
+        // With `CAP_HARDWARE_CURSOR` advertised by `rubylight-vdisplay`:
+        for (text, windows_11, offered) in [
+            ("", true, true),
+            ("capture = auto\n", true, true),
+            (
+                "capture = auto\nvirtual_display_mode = disabled\n",
+                true,
+                false,
+            ),
+            (
+                "capture = auto\nvirtual_display_mode = disabled\ndd_activate_virtual_display = true\n",
+                true,
+                true,
+            ),
+            ("capture = auto\n", false, false),
+            (
+                "capture = auto\nvirtual_display_mode = per_client\n",
+                false,
+                true,
+            ),
+            (
+                "capture = auto\nvirtual_display_mode = disabled\noutput_name = sunshine:virtual_display\n",
+                true,
+                true,
+            ),
+            (
+                "capture = auto\noutput_name = window:1234/5678@DISPLAY1\n",
+                true,
+                false,
+            ),
+            ("capture = idd-push\n", false, true),
+            ("capture = idd-push\nclient_cursor = false\n", true, false),
+            ("capture = wgc\n", true, false),
+            ("capture = ddx\n", true, true),
+            ("capture = auto\nclient_cursor = false\n", true, false),
+        ] {
+            let config = Config::parse(text).unwrap();
+            assert_eq!(
+                cursor_shape_with(&config, true, windows_11, None, None),
+                offered,
+                "driver hw cursor (win11={windows_11}): {text}"
+            );
+        }
+    }
+
+    /// Launch, client, and app overrides match `VirtualDisplayRequest::requested` so
+    /// `cursor_shape` is offered only when the stream actually takes a virtual display.
+    #[test]
+    fn cursor_shape_follows_launch_client_and_app_virtual_display_overrides() {
+        use butterpollo_media_policy::display_policy::HostDisplay;
+        use butterpollo_session::session::Role;
+
+        let f = crate::state::test_support::Fixture::new();
+        let disabled = Config::parse("capture = auto\nvirtual_display_mode = disabled\n").unwrap();
+        let enabled = Config::parse("capture = auto\nvirtual_display_mode = per_client\n").unwrap();
+
+        // Client requested virtual display via `virtualDisplay=1` overrides disabled host config.
+        let mut req_vdd = f.launch(f.client(u32::MAX), Role::Stream);
+        req_vdd.options.insert("virtualDisplay".into(), "1".into());
+        assert!(cursor_shape_with(
+            &disabled,
+            true,
+            true,
+            Some(&req_vdd),
+            None
+        ));
+
+        // Client requested physical display via `hostDisplay=physical` disables cursor offer.
+        let mut req_phys = f.launch(f.client(u32::MAX), Role::Stream);
+        req_phys
+            .options
+            .insert(HostDisplay::PARAMETER.into(), "physical".into());
+        assert!(!cursor_shape_with(
+            &enabled,
+            true,
+            true,
+            Some(&req_phys),
+            None
+        ));
+
+        // Per-client `always_use_virtual_display` forces virtual display even when disabled.
+        let mut forced_client = f.client(u32::MAX);
+        forced_client
+            .extra
+            .insert("always_use_virtual_display".into(), serde_json::json!(true));
+        let forced_launch = f.launch(forced_client, Role::Stream);
+        assert!(cursor_shape_with(
+            &disabled,
+            true,
+            true,
+            Some(&forced_launch),
+            None
+        ));
+
+        // Per-client physical `output_name_override` disables virtual display unless forced.
+        let mut phys_override_client = f.client(u32::MAX);
+        phys_override_client.extra.insert(
+            "output_name_override".into(),
+            serde_json::json!(r"\\.\DISPLAY1"),
+        );
+        let phys_override_launch = f.launch(phys_override_client, Role::Stream);
+        assert!(!cursor_shape_with(
+            &enabled,
+            true,
+            true,
+            Some(&phys_override_launch),
+            None
+        ));
+
+        // Per-app `virtual-display` and `virtual-screen` enable virtual display when host is disabled.
+        let plain_launch = f.launch(f.client(u32::MAX), Role::Stream);
+        let app_vdd: butterpollo_session::state::App =
+            serde_json::from_value(serde_json::json!({"name": "Game", "virtual-display": true}))
+                .unwrap();
+        assert!(cursor_shape_with(
+            &disabled,
+            true,
+            true,
+            Some(&plain_launch),
+            Some(&app_vdd)
+        ));
+        let app_vscreen: butterpollo_session::state::App =
+            serde_json::from_value(serde_json::json!({"name": "Game", "virtual-screen": true}))
+                .unwrap();
+        assert!(cursor_shape_with(
+            &disabled,
+            true,
+            true,
+            Some(&plain_launch),
+            Some(&app_vscreen)
+        ));
+
+        // Per-app physical `display-output` disables virtual display unless forced.
+        let app_phys: butterpollo_session::state::App = serde_json::from_value(
+            serde_json::json!({"name": "Game", "display-output": r"\\.\DISPLAY2"}),
+        )
+        .unwrap();
+        assert!(!cursor_shape_with(
+            &enabled,
+            true,
+            true,
+            Some(&plain_launch),
+            Some(&app_phys)
+        ));
+
+        // Per-app `display-output` targeting a window disables cursor offer.
+        let app_win: butterpollo_session::state::App = serde_json::from_value(
+            serde_json::json!({"name": "Game", "display-output": "window:100/200@DISPLAY1"}),
+        )
+        .unwrap();
+        assert!(!cursor_shape_with(
+            &enabled,
+            true,
+            true,
+            Some(&plain_launch),
+            Some(&app_win)
+        ));
     }
 
     /// Frame Warp is offered while its setting is on, with any capture.

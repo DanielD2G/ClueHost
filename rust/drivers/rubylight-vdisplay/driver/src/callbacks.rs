@@ -1,7 +1,7 @@
 //! The IddCx client-config callbacks and the PnP `EvtDeviceD0Entry`.
 //!
 //! From punktfunk's pf-vdisplay `callbacks.rs` by Enrico Bühler (unom), MIT OR Apache-2.0,
-//! without the remote-session (seat) presenter and the hardware-cursor re-declare.
+//! without the remote-session (seat) presenter.
 //!
 //! Every callback is `unsafe extern "C"` to match the `PFN_IDD_CX_*` types. The driver builds
 //! with `panic = "abort"`, so a panic in any of them takes WUDFHost down instead of unwinding
@@ -292,8 +292,8 @@ unsafe fn path_slice<'a, P>(ptr: *const P, count: u32) -> &'a [P] {
     unsafe { core::slice::from_raw_parts(ptr, count as usize) }
 }
 
-/// Commit is a no-op for the driver; the per-path ACTIVE/CHANGED flags are logged so a frame
-/// gap can be lined up with the OS idling the head.
+/// Mode commits reset each path to software cursor by default; notify any attached hardware
+/// cursor worker so active paths re-arm asynchronously without re-entering IddCx here.
 pub unsafe extern "C" fn adapter_commit_modes(
     _adapter: iddcx::IDDCX_ADAPTER,
     p_in: *const iddcx::IDARG_IN_COMMITMODES,
@@ -305,11 +305,14 @@ pub unsafe extern "C" fn adapter_commit_modes(
         .iter()
         .enumerate()
     {
+        let active = path.Flags & 0x2 != 0;
         dbglog!(
-            "[rlvd] commit_modes: path[{i}] active={} changed={}",
-            path.Flags & 0x2 != 0,
+            "[rlvd] commit_modes: path[{i}] active={active} changed={}",
             path.Flags & 0x1 != 0
         );
+        if let Some(m) = crate::registry::find(|m| m.object() == Some(path.MonitorObject)) {
+            m.on_path_committed(active);
+        }
     }
     STATUS_SUCCESS
 }
@@ -326,11 +329,14 @@ pub unsafe extern "C" fn adapter_commit_modes2(
         .iter()
         .enumerate()
     {
+        let active = path.Flags & 0x2 != 0;
         dbglog!(
-            "[rlvd] commit_modes2: path[{i}] active={} changed={}",
-            path.Flags & 0x2 != 0,
+            "[rlvd] commit_modes2: path[{i}] active={active} changed={}",
             path.Flags & 0x1 != 0
         );
+        if let Some(m) = crate::registry::find(|m| m.object() == Some(path.MonitorObject)) {
+            m.on_path_committed(active);
+        }
     }
     STATUS_SUCCESS
 }
@@ -404,7 +410,10 @@ pub unsafe extern "C" fn assign_swap_chain(
             entry.as_ref().map(Arc::downgrade).unwrap_or_default(),
         );
         match &entry {
-            Some(m) => drop(m.set_swap(processor)),
+            Some(m) => {
+                drop(m.set_swap(processor));
+                m.on_swap_chain_assigned();
+            }
             None => drop(processor),
         }
     } else {
@@ -419,7 +428,11 @@ pub unsafe extern "C" fn assign_swap_chain(
 
 /// The monitor went inactive: drop its worker (joins it; the worker deletes the swap chain).
 pub unsafe extern "C" fn unassign_swap_chain(monitor: iddcx::IDDCX_MONITOR) -> NTSTATUS {
-    let had = crate::registry::find(|m| m.object() == Some(monitor)).and_then(|m| m.take_swap());
+    let entry = crate::registry::find(|m| m.object() == Some(monitor));
+    if let Some(m) = &entry {
+        m.on_swap_chain_unassigned();
+    }
+    let had = entry.and_then(|m| m.take_swap());
     let live = had.is_some();
     let started = std::time::Instant::now();
     drop(had);

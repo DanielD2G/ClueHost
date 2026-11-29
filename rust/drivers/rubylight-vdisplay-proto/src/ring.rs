@@ -115,8 +115,8 @@ pub const RING_VERSION: u32 = 1;
 /// every slot record.
 pub const RING_VERSION_FENCE: u32 = 2;
 
-// Header words. Host-written: MAGIC..GENERATION and HOST_CONSUMED. The rest is the driver's,
-// except a fence ring's slot states, which both sides change by compare-and-swap.
+// Header words. Host-written: MAGIC..GENERATION, HOST_CONSUMED and STREAM_RATE_MHZ. The rest is
+// the driver's, except a fence ring's slot states, which both sides change by compare-and-swap.
 pub const W_MAGIC: usize = 0;
 /// `version | slot_count << 32`.
 pub const W_LAYOUT: usize = 1;
@@ -146,6 +146,9 @@ pub const W_SURFACE_SIZE: usize = 12;
 pub const W_SURFACE_FORMAT: usize = 13;
 /// The last sequence the host consumed (diagnostics only; the driver does not read it).
 pub const W_HOST_CONSUMED: usize = 14;
+/// Stream frame rate hint written by the host in millihertz (e.g. `60_000` for 60 fps,
+/// `0` when unknown or from an older host). The driver uses it to pace over-rate bursts.
+pub const W_STREAM_RATE_MHZ: usize = 15;
 /// First slot record; each is [`SLOT_WORDS`] long.
 pub const W_SLOTS: usize = 16;
 pub const SLOT_WORDS: usize = 8;
@@ -452,6 +455,22 @@ impl<'a> Header<'a> {
 
     pub fn set_consumed(&self, seq: u32) {
         self.put(W_HOST_CONSUMED, u64::from(seq));
+    }
+
+    #[must_use]
+    pub fn host_consumed(&self) -> u32 {
+        self.get(W_HOST_CONSUMED) as u32
+    }
+
+    /// Record the active stream's frame rate in millihertz (`0` clears the hint).
+    pub fn set_stream_rate_mhz(&self, rate_mhz: u32) {
+        self.put(W_STREAM_RATE_MHZ, u64::from(rate_mhz));
+    }
+
+    /// The host's stream frame rate hint in millihertz, or `0` if unset.
+    #[must_use]
+    pub fn stream_rate_mhz(&self) -> u32 {
+        self.get(W_STREAM_RATE_MHZ) as u32
     }
 
     // Both sides, fence ring.

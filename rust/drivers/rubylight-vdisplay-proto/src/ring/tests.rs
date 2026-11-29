@@ -126,6 +126,39 @@ fn driver_writes_reach_the_host_view() {
     let _ = host.slot(usize::MAX);
 }
 
+#[test]
+fn host_rate_hint_and_consumed_use_reserved_header_words_without_growing_header() {
+    assert_eq!(W_HOST_CONSUMED, 14);
+    assert_eq!(W_STREAM_RATE_MHZ, 15);
+    assert_eq!(W_SLOTS, 16);
+    assert_eq!(HEADER_WORDS, 80);
+    assert_eq!(HEADER_BYTES, 640);
+
+    let w = words();
+    let host = Header::new(&w).unwrap();
+    let driver = Header::new(&w).unwrap();
+    host.init(Layout {
+        kind: Kind::Fence,
+        slot_count: DEFAULT_SLOTS as u32,
+        width: 3840,
+        height: 2160,
+        format: FORMAT_RGBA16F,
+        generation: 2,
+    });
+    assert_eq!(driver.stream_rate_mhz(), 0);
+    assert_eq!(driver.host_consumed(), 0);
+
+    for rate in [59_940, 60_000, 144_000, 1_000_000, 0] {
+        host.set_stream_rate_mhz(rate);
+        assert_eq!(driver.stream_rate_mhz(), rate);
+    }
+    host.set_stream_rate_mhz(120_000);
+    host.set_consumed(42);
+    assert_eq!(driver.host_consumed(), 42);
+    assert_eq!(driver.stream_rate_mhz(), 120_000);
+    assert_eq!(driver.slot(0), SlotMeta::default());
+}
+
 /// A model of the textures' keyed mutexes: `None` = held, `Some(key)` = released with key.
 struct Mutexes(Vec<Option<u64>>);
 

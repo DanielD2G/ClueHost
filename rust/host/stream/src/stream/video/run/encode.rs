@@ -92,7 +92,10 @@ pub(super) fn encode_frame(
 ) -> Result<EncodeStep> {
     let SessionThread { m, s, .. } = *thread;
     // RTX HDR uses its own SDR white and scale; otherwise follow Windows' SDR brightness for HDR
-    // and an HDR desktop (FP16, or PQ that an SDR stream tone-maps).
+    // and an HDR desktop (FP16, or PQ that an SDR stream tone-maps). Keep whole-frame
+    // `sdrWhiteScale` steady on `image.gpu.sdr_white_nits()` rather than overriding it from a
+    // transient pointer snapshot, since `sdrWhiteScale` also scales SDR-of-FP16 desktops and
+    // the Couch Menu overlay and would flash when the cursor hides or shows.
     let wanted_luminance = enhancer.luminance().or_else(|| {
         (stream.hdr || image.pixel != butterpollo_win_graphics::capture::Pixel::Bgra8)
             .then(|| (image.gpu.sdr_white_nits(), 1.0))
@@ -199,13 +202,13 @@ pub(super) fn encode_frame(
         &mut frame_checks,
     );
     checks.record(frame_checks);
-    // The device draws the pointer: only Desktop Duplication supplies
-    // it apart, so with any other capture it stays in the video and the
-    // device is told to hide its own.
+    // The device draws the pointer: Desktop Duplication and cursor-separated `idd-push`
+    // supply the pointer apart from the desktop; otherwise DWM already composited the OS
+    // pointer into the video, so the pointer stays in the video and the device hides its own.
     let leave_pointer_out = s.client_cursor.active()
         && {
-            let ddx = backend == "ddx";
-            let pointer = image.pointer().filter(|_| ddx).map(|p| {
+            let separated = can_leave_pointer_out(backend, image.cursor_separated());
+            let pointer = image.pointer().filter(|_| separated).map(|p| {
                 butterpollo_input_policy::client_cursor::Pointer {
                     width: p.width,
                     height: p.height,
@@ -219,13 +222,22 @@ pub(super) fn encode_frame(
             {
                 let _ = m.control_wake.send(&[1]);
             }
-            if !ddx && !std::mem::replace(pointer_warned, true) {
-                tracing::warn!(
-                    capture = backend,
-                    "the device-drawn cursor needs Desktop Duplication capture; the pointer stays in the video"
-                );
+            if separated {
+                *pointer_warned = false;
+            } else if !std::mem::replace(pointer_warned, true) {
+                if backend == "idd-push" {
+                    tracing::warn!(
+                        capture = backend,
+                        "the Rubylight virtual display hardware cursor is unavailable or inactive; the OS pointer stays in the video"
+                    );
+                } else {
+                    tracing::warn!(
+                        capture = backend,
+                        "the device-drawn cursor needs Desktop Duplication or Rubylight virtual display hardware cursor capture; the pointer stays in the video"
+                    );
+                }
             }
-            ddx
+            separated
         };
     let pointer_toggled = leave_pointer_out != *pointer_left_out;
     *pointer_left_out = leave_pointer_out;
@@ -343,5 +355,31 @@ pub(super) fn encode_frame(
             *rebuild_encoder = true;
             Ok(EncodeStep::Continue)
         }
+    }
+}
+
+/// Whether `encode_frame` may omit the pointer from the encoded video and hand its shape to
+/// the client-drawn cursor. Only Desktop Duplication and `idd-push` frames whose virtual
+/// display driver actively separated the OS cursor qualify; any other frame already has the
+/// OS cursor composited by DWM.
+fn can_leave_pointer_out(backend: &str, cursor_separated: bool) -> bool {
+    backend == "ddx" || (backend == "idd-push" && cursor_separated)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::can_leave_pointer_out;
+
+    #[test]
+    fn leave_pointer_out_requires_ddx_or_active_idd_push_separation() {
+        assert!(can_leave_pointer_out("ddx", true));
+        assert!(can_leave_pointer_out("ddx", false));
+        assert!(can_leave_pointer_out("idd-push", true));
+        // Critical safety invariant: if `rubylight-vdisplay` lacks `CAP_HARDWARE_CURSOR` or
+        // setup failed/deactivated, `idd-push` keeps the OS cursor in video.
+        assert!(!can_leave_pointer_out("idd-push", false));
+        assert!(!can_leave_pointer_out("wgc", true));
+        assert!(!can_leave_pointer_out("wgc", false));
+        assert!(!can_leave_pointer_out("amd", true));
     }
 }

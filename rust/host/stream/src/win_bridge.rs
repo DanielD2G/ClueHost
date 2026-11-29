@@ -6,7 +6,9 @@ use butterpollo_session::session::Warnings;
 use butterpollo_win_display::{
     display::{
         self, RenderAdapter,
-        rubylight_vdd::{self, MonitorStatus, SetFenceRingRequest, SetFrameRingRequest},
+        rubylight_vdd::{
+            self, MonitorStatus, SetFenceRingRequest, SetFrameRingRequest, SetHardwareCursorRequest,
+        },
     },
     display_recovery::{self, RecoveryHooks},
 };
@@ -119,6 +121,12 @@ impl VddControl for HostVddControl {
     }
     fn clear_frame_ring_generation(&self, session_id: u64, generation: u32) -> Result<()> {
         self.0.clear_frame_ring_generation(session_id, generation)
+    }
+    fn set_hardware_cursor(&self, request: &SetHardwareCursorRequest) -> Result<()> {
+        self.0.set_hardware_cursor(request)
+    }
+    fn clear_hardware_cursor(&self, session_id: u64, generation: u32) -> Result<()> {
+        self.0.clear_hardware_cursor(session_id, generation)
     }
 }
 

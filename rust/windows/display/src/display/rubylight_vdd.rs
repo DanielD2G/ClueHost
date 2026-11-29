@@ -10,7 +10,8 @@ use rubylight_vdisplay_proto::control::{
     RenderAdapterRequest, SessionRequest, UpdateModesRequest,
 };
 pub use rubylight_vdisplay_proto::control::{
-    MonitorStatus, SetFenceRingRequest, SetFrameRingRequest,
+    CAP_HARDWARE_CURSOR, ClearHardwareCursorRequest, MonitorStatus, SetFenceRingRequest,
+    SetFrameRingRequest, SetHardwareCursorRequest,
 };
 use rubylight_vdisplay_proto::modes;
 use std::sync::Mutex;
@@ -211,6 +212,30 @@ impl Control {
             .map(drop)
     }
 
+    /// Whether the installed driver supports opt-in hardware cursor separation
+    /// (`CAP_HARDWARE_CURSOR`).
+    pub fn supports_hardware_cursor(&self) -> bool {
+        self.info.caps & proto::CAP_HARDWARE_CURSOR != 0
+    }
+
+    /// Opt a monitor into hardware cursor separation (`CAP_HARDWARE_CURSOR`). On error the
+    /// driver owns none of the request's handles.
+    pub fn set_hardware_cursor(&self, request: &SetHardwareCursorRequest) -> Result<()> {
+        self.ioctl(proto::IOCTL_SET_HARDWARE_CURSOR, &request.encode(), 0)
+            .map(drop)
+    }
+
+    /// Disarm hardware cursor separation on a monitor (optionally scoped by `generation`,
+    /// where `0` clears any generation).
+    pub fn clear_hardware_cursor(&self, session_id: u64, generation: u32) -> Result<()> {
+        let request = ClearHardwareCursorRequest {
+            session_id,
+            generation,
+        };
+        self.ioctl(proto::IOCTL_CLEAR_HARDWARE_CURSOR, &request.encode(), 0)
+            .map(drop)
+    }
+
     pub fn clear_frame_ring(&self, session_id: u64) -> Result<()> {
         self.ioctl(
             proto::IOCTL_CLEAR_FRAME_RING,
@@ -287,6 +312,11 @@ impl Drop for Control {
             let _ = CloseHandle(self.handle);
         }
     }
+}
+
+/// Whether the installed Rubylight virtual display driver advertises `CAP_HARDWARE_CURSOR`.
+pub fn hardware_cursor_supported() -> bool {
+    Control::open().is_ok_and(|control| control.supports_hardware_cursor())
 }
 
 /// The ADD request for the display `id` (the host's per-client 64-bit display id) at `mode`

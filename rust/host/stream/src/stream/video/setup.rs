@@ -26,6 +26,7 @@ pub(super) struct Captured<'a> {
     pub(super) gpu_adapter: String,
     pub(super) focus_verify: Option<u32>,
     pub(super) focus: crate::stream_focus::Focus,
+    pub(super) enhancer: crate::nvidia_enhance::Enhancer,
     pub(super) capture_wake: Arc<capture::Consumer>,
     pub(super) latest: &'a mut Arc<Source>,
 }
@@ -300,8 +301,14 @@ impl SessionThread<'_> {
         }
         s.source_checked.store(true, Ordering::Release);
         let gpu_adapter = first.gpu.display.adapter.clone();
-        m.configure_encoder(&s, &c, &first, &prepared, &mut encoder)
+        // Apply initial RTX HDR / RTX Video enhancement before creating the encoder so
+        // one-time NGX model/shader init happens during startup rather than stalling
+        // frame 1 in Phase::Picture and rebuilding the brand-new encoder.
+        let mut enhancer = crate::nvidia_enhance::Enhancer::default();
+        let (first_for_encoder, _) = enhancer.apply(&s, &c, 0, first.clone());
+        m.configure_encoder(&s, &c, &first_for_encoder, &prepared, &mut encoder, enhancer.hdr_peak(&c))
             .map_err(|error| error.context(EncoderFailure("the encoder could not be created")))?;
+        drop(first_for_encoder);
         drop(first);
         let focus = crate::stream_focus::Focus::start(
             &c,
@@ -322,7 +329,7 @@ impl SessionThread<'_> {
         let focus_verify = c
             .boolean("encoder_focus_verify", false)
             .then(|| s.config.fps.max(1));
-        Ok(Some(Captured { gpu_adapter, focus_verify, focus, capture_wake, latest }))
+        Ok(Some(Captured { gpu_adapter, focus_verify, focus, enhancer, capture_wake, latest }))
     }
 
     /// Starts the client commands and audio, applies the FEC, bitrate and pacing settings,

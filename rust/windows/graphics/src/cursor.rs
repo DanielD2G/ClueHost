@@ -1,4 +1,4 @@
-//! Desktop Duplication's separately supplied hardware pointer.
+//! Separately supplied hardware pointer (Desktop Duplication and `rubylight-vdisplay`).
 mod cache;
 pub(crate) use cache::ShapeCache;
 
@@ -9,20 +9,37 @@ use windows::Win32::Graphics::{
     Dxgi::{Common::*, *},
 };
 
-struct Shape {
-    width: u32,
-    height: u32,
-    pixels: Vec<u8>,
-    logic: bool,
+/// Raw pixel encoding of a hardware pointer shape from DXGI or `rubylight-vdisplay`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RawShapeKind {
+    /// 32bpp BGRA straight alpha.
+    Alpha,
+    /// 32bpp BGR color with XOR mask byte in channel 3 (0 = opaque replace, non-zero = XOR).
+    MaskedColor,
+    /// 1bpp AND mask followed by 1bpp XOR mask (`height = 2 * cursor_height`).
+    Monochrome,
 }
-fn decode(info: &DXGI_OUTDUPL_POINTER_SHAPE_INFO, bytes: &[u8]) -> Result<Shape> {
-    let mono = info.Type == DXGI_OUTDUPL_POINTER_SHAPE_TYPE_MONOCHROME.0 as u32;
-    let masked = info.Type == DXGI_OUTDUPL_POINTER_SHAPE_TYPE_MASKED_COLOR.0 as u32;
-    if !mono && !masked && info.Type != DXGI_OUTDUPL_POINTER_SHAPE_TYPE_COLOR.0 as u32 {
-        bail!("unsupported desktop pointer shape");
-    }
-    let height = if mono { info.Height / 2 } else { info.Height };
-    let width = info.Width;
+
+/// Raw cursor shape fields `(kind, width, raw_height, pitch, hotspot, bytes)`.
+pub(crate) type RawShape<'a> = (RawShapeKind, u32, u32, u32, [i32; 2], &'a [u8]);
+
+pub(crate) struct Shape {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) pixels: Vec<u8>,
+    pub(crate) logic: bool,
+}
+
+pub(crate) fn decode_raw(
+    kind: RawShapeKind,
+    width: u32,
+    raw_height: u32,
+    pitch: u32,
+    bytes: &[u8],
+) -> Result<Shape> {
+    let mono = kind == RawShapeKind::Monochrome;
+    let masked = kind == RawShapeKind::MaskedColor;
+    let height = if mono { raw_height / 2 } else { raw_height };
     let row = if mono {
         width.div_ceil(8)
     } else {
@@ -32,9 +49,9 @@ fn decode(info: &DXGI_OUTDUPL_POINTER_SHAPE_INFO, bytes: &[u8]) -> Result<Shape>
         || height == 0
         || width > 1024
         || height > 1024
-        || info.Pitch < row
-        || (mono && !info.Height.is_multiple_of(2))
-        || u64::from(info.Pitch) * u64::from(info.Height) > bytes.len() as u64
+        || pitch < row
+        || (mono && !raw_height.is_multiple_of(2))
+        || u64::from(pitch) * u64::from(raw_height) > bytes.len() as u64
     {
         bail!("invalid desktop pointer dimensions or pitch");
     }
@@ -42,10 +59,10 @@ fn decode(info: &DXGI_OUTDUPL_POINTER_SHAPE_INFO, bytes: &[u8]) -> Result<Shape>
     for y in 0..height as usize {
         for x in 0..width as usize {
             if mono {
-                let offset = y * info.Pitch as usize + x / 8;
+                let offset = y * pitch as usize + x / 8;
                 let bit = 0x80 >> (x % 8);
                 let and = bytes[offset] & bit != 0;
-                let xor = bytes[offset + height as usize * info.Pitch as usize] & bit != 0;
+                let xor = bytes[offset + height as usize * pitch as usize] & bit != 0;
                 let value = if xor { 255 } else { 0 };
                 // Logic alpha: 0 transparent, 128 XOR, 255 replacement.
                 pixels.extend([
@@ -55,7 +72,7 @@ fn decode(info: &DXGI_OUTDUPL_POINTER_SHAPE_INFO, bytes: &[u8]) -> Result<Shape>
                     if and { if xor { 128 } else { 0 } } else { 255 },
                 ]);
             } else {
-                let offset = y * info.Pitch as usize + x * 4;
+                let offset = y * pitch as usize + x * 4;
                 let p = &bytes[offset..offset + 4];
                 pixels.extend([
                     p[2],
@@ -77,6 +94,19 @@ fn decode(info: &DXGI_OUTDUPL_POINTER_SHAPE_INFO, bytes: &[u8]) -> Result<Shape>
         logic: mono || masked,
     })
 }
+
+fn decode(info: &DXGI_OUTDUPL_POINTER_SHAPE_INFO, bytes: &[u8]) -> Result<Shape> {
+    let kind = if info.Type == DXGI_OUTDUPL_POINTER_SHAPE_TYPE_MONOCHROME.0 as u32 {
+        RawShapeKind::Monochrome
+    } else if info.Type == DXGI_OUTDUPL_POINTER_SHAPE_TYPE_MASKED_COLOR.0 as u32 {
+        RawShapeKind::MaskedColor
+    } else if info.Type == DXGI_OUTDUPL_POINTER_SHAPE_TYPE_COLOR.0 as u32 {
+        RawShapeKind::Alpha
+    } else {
+        bail!("unsupported desktop pointer shape");
+    };
+    decode_raw(kind, info.Width, info.Height, info.Pitch, bytes)
+}
 #[derive(Clone)]
 pub(crate) struct Cursor {
     pub view: ID3D11ShaderResourceView,
@@ -86,6 +116,9 @@ pub(crate) struct Cursor {
     /// The point that clicks, from the shape's top left.
     pub hotspot: [i32; 2],
     pub logic: bool,
+    /// HDR cursor white level in nits when reported by IddCx (`QueryHardwareCursor3`),
+    /// `None` when unspecified (falls back to the display's SDR white level).
+    pub sdr_white_nits: Option<f32>,
     pub(crate) pixels: std::sync::Arc<[u8]>,
 }
 impl Cursor {
@@ -151,12 +184,14 @@ impl Cursor {
             position: [0; 2],
             hotspot: [0; 2],
             logic,
+            sdr_white_nits: None,
             pixels,
         })
     }
     pub fn blend(&self, image: &mut crate::capture::Image) {
         use crate::capture::Pixel;
         let step = if image.pixel == Pixel::RgbaF16 { 8 } else { 4 };
+        let white_scale = self.sdr_white_nits.unwrap_or(100.0) / 80.0;
         for y in 0..self.height as i32 {
             for x in 0..self.width as i32 {
                 let (at_x, at_y) = (x + self.position[0], y + self.position[1]);
@@ -186,13 +221,17 @@ impl Cursor {
                     let alpha = f32::from(c[3]) / 255.;
                     for channel in 0..3 {
                         if self.logic && c[3] == 128 {
-                            rgb[channel] = crate::color::pointer_linear(
-                                (crate::color::pointer_srgb(rgb[channel]) * 255.).round() as u8
+                            rgb[channel] = crate::color::pointer_linear_scaled(
+                                (crate::color::pointer_srgb_scaled(rgb[channel], white_scale)
+                                    * 255.)
+                                    .round() as u8
                                     ^ c[channel],
+                                white_scale,
                             );
                         } else {
                             rgb[channel] = rgb[channel] * (1. - alpha)
-                                + crate::color::pointer_linear(c[channel]) * alpha;
+                                + crate::color::pointer_linear_scaled(c[channel], white_scale)
+                                    * alpha;
                         }
                     }
                     crate::color::pointer_write(bytes, image.pixel, rgb);
@@ -206,6 +245,7 @@ pub(crate) struct State {
     cursor: Option<Cursor>,
     position: [i32; 2],
     visible: bool,
+    sdr_white_nits: Option<f32>,
     shapes: ShapeCache<Cursor>,
     shape_device: usize,
 }
@@ -230,19 +270,12 @@ struct CarriedShape {
     pixels: std::sync::Arc<[u8]>,
 }
 impl State {
-    fn shape(
-        &mut self,
-        gpu: &Device,
-        info: &DXGI_OUTDUPL_POINTER_SHAPE_INFO,
-        bytes: &[u8],
-    ) -> Result<Cursor> {
+    fn upload_shape(&mut self, gpu: &Device, shape: Shape, hotspot: [i32; 2]) -> Result<Cursor> {
         let device = windows::core::Interface::as_raw(&gpu.device) as usize;
         if self.shape_device != device {
             self.shapes.clear();
             self.shape_device = device;
         }
-        let shape = decode(info, bytes)?;
-        let hotspot = [info.HotSpot.x, info.HotSpot.y];
         if let Some(cursor) = self
             .shapes
             .get(shape.width, shape.height, shape.logic, &shape.pixels)
@@ -265,6 +298,16 @@ impl State {
         );
         Ok(Cursor { hotspot, ..cursor })
     }
+    fn shape(
+        &mut self,
+        gpu: &Device,
+        info: &DXGI_OUTDUPL_POINTER_SHAPE_INFO,
+        bytes: &[u8],
+    ) -> Result<Cursor> {
+        let shape = decode(info, bytes)?;
+        let hotspot = [info.HotSpot.x, info.HotSpot.y];
+        self.upload_shape(gpu, shape, hotspot)
+    }
     pub fn carry(&self) -> Carried {
         Carried {
             shape: self.cursor.as_ref().map(|c| CarriedShape {
@@ -278,7 +321,9 @@ impl State {
             visible: self.visible,
         }
     }
-    /// Start from `carried` until Desktop Duplication reports otherwise.
+    /// Start from `carried` until the capture reports otherwise. Monitor-specific HDR cursor
+    /// white level is intentionally not carried so switching between `idd-push` and `ddx`
+    /// never leaks another display's white level.
     pub fn resume(&mut self, gpu: &Device, carried: Carried) -> Result<()> {
         if self.cursor.is_some() {
             return Ok(());
@@ -286,12 +331,46 @@ impl State {
         if let Some(shape) = carried.shape {
             self.cursor = Some(Cursor {
                 hotspot: shape.hotspot,
+                sdr_white_nits: None,
                 ..Cursor::upload(gpu, shape.width, shape.height, shape.logic, shape.pixels)?
             });
             self.position = carried.position;
             self.visible = carried.visible;
+            self.sdr_white_nits = None;
         }
         Ok(())
+    }
+    /// Update pointer state from a non-DXGI backend (`rubylight-vdisplay` hardware cursor).
+    pub(crate) fn update_raw(
+        &mut self,
+        gpu: &Device,
+        visible: bool,
+        position: Option<[i32; 2]>,
+        shape: Option<RawShape<'_>>,
+        sdr_white_nits: Option<f32>,
+    ) -> Result<()> {
+        if let Some((kind, width, raw_height, pitch, hotspot, bytes)) = shape {
+            let decoded = decode_raw(kind, width, raw_height, pitch, bytes)?;
+            self.cursor = Some(self.upload_shape(gpu, decoded, hotspot)?);
+        }
+        if let Some(pos) = position {
+            self.position = pos;
+        }
+        self.visible = visible;
+        self.sdr_white_nits = sdr_white_nits;
+        Ok(())
+    }
+    /// Hide the pointer without losing cached GPU textures (used when hardware cursor
+    /// separation deactivates so stale cursors cannot be drawn over software-composited frames).
+    pub fn set_hidden(&mut self) {
+        self.visible = false;
+    }
+    /// Clear any virtual-display HDR cursor white level override (used by DXGI updates).
+    pub(crate) fn clear_sdr_white(&mut self) {
+        self.sdr_white_nits = None;
+        if let Some(cursor) = &mut self.cursor {
+            cursor.sdr_white_nits = None;
+        }
     }
     pub fn update(
         &mut self,
@@ -299,6 +378,9 @@ impl State {
         duplicate: &IDXGIOutputDuplication,
         info: &DXGI_OUTDUPL_FRAME_INFO,
     ) -> Result<()> {
+        // Desktop Duplication uses the display's own SDR white level; clear any virtual
+        // display override that may have been set earlier.
+        self.clear_sdr_white();
         if info.PointerShapeBufferSize > 0 {
             if info.PointerShapeBufferSize > 8 * 1024 * 1024 {
                 bail!("desktop pointer buffer is too large");
@@ -340,6 +422,7 @@ impl State {
             .filter(|_| self.visible)
             .map(|cursor| Cursor {
                 position: self.position,
+                sdr_white_nits: self.sdr_white_nits,
                 ..cursor.clone()
             })
     }
@@ -478,5 +561,39 @@ mod tests {
         info.Pitch = 3;
         assert!(decode(&info, &data).is_err());
         Ok(())
+    }
+    #[test]
+    fn decode_raw_matches_dxgi_formats_for_vdisplay_hardware_cursor() -> Result<()> {
+        let data = [1, 2, 3, 255, 0, 0, 0, 0, 4, 5, 6, 0, 0, 0, 0, 0];
+        let alpha = decode_raw(RawShapeKind::Alpha, 1, 2, 8, &data)?;
+        assert!(!alpha.logic);
+        assert_eq!(alpha.pixels, [3, 2, 1, 255, 6, 5, 4, 0]);
+        let masked = decode_raw(RawShapeKind::MaskedColor, 1, 2, 8, &data)?;
+        assert!(masked.logic);
+        assert_eq!(masked.pixels, [3, 2, 1, 128, 6, 5, 4, 255]);
+        let mono = decode_raw(RawShapeKind::Monochrome, 4, 2, 1, &[0b00110000, 0b01010000])?;
+        assert!(mono.logic);
+        assert_eq!(mono.height, 1);
+        assert_eq!(
+            mono.pixels,
+            [
+                0, 0, 0, 255, 255, 255, 255, 255, 0, 0, 0, 0, 255, 255, 255, 128
+            ]
+        );
+        Ok(())
+    }
+    #[test]
+    fn clear_sdr_white_resets_virtual_display_override_and_carry_omits_it() {
+        let mut state = State {
+            position: [12, 34],
+            visible: true,
+            sdr_white_nits: Some(240.0),
+            ..Default::default()
+        };
+        let carried = state.carry();
+        assert_eq!(carried.position, [12, 34]);
+        assert!(carried.visible);
+        state.clear_sdr_white();
+        assert_eq!(state.sdr_white_nits, None);
     }
 }

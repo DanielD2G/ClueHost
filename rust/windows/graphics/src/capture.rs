@@ -176,15 +176,22 @@ impl Capture {
     pub fn pointer(&self) -> Option<Pointer> {
         match self {
             Self::Dxgi(duplication) => Some(Pointer(duplication.cursor.carry())),
+            Self::IddPush(session) => session.carry_pointer().map(Pointer),
             _ => None,
         }
     }
-    /// Draw `pointer` until Desktop Duplication reports the pointer itself,
+    /// Draw `pointer` until Desktop Duplication or `idd-push` reports the pointer itself,
     /// which it does for a shape only when the shape changes.
     pub fn resume_pointer(&mut self, pointer: Pointer) -> Result<()> {
-        if let Self::Dxgi(duplication) = self {
-            let Duplication { gpu, cursor, .. } = &mut **duplication;
-            cursor.resume(gpu, pointer.0)?;
+        match self {
+            Self::Dxgi(duplication) => {
+                let Duplication { gpu, cursor, .. } = &mut **duplication;
+                cursor.resume(gpu, pointer.0)?;
+            }
+            Self::IddPush(session) => {
+                session.resume_pointer(pointer.0)?;
+            }
+            _ => {}
         }
         Ok(())
     }
@@ -221,6 +228,8 @@ impl Capture {
             wgc.grid = enabled.then_some(grid);
         } else if let Self::WgcWorker(worker) = self {
             worker.set_claim_grid(enabled.then_some(grid));
+        } else if let Self::IddPush(session) = self {
+            session.set_claim_grid(grid);
         }
     }
     pub fn publication_deadline(&self) -> Option<Instant> {

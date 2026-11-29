@@ -142,13 +142,15 @@ fn stopping_an_app_ends_its_state_commands_and_runs_undo() {
     let fixture = Fixture::new();
     let trace = fixture.host.directory.join("trace.txt");
     let ready = fixture.host.directory.join("ready.txt");
+    let stale = fixture.host.directory.join("stale.txt");
+    let pause = fixture.host.directory.join("pause.txt");
     let elevated = butterpollo_win_io::process::user_environment().is_err();
     let app: App = serde_json::from_value(json!({
         "name": "State command cancellation",
         "prep-cmd": [{"do": format!("echo prepared>\"{}\"", trace.display()),
             "undo": format!("echo undone>>\"{}\"", trace.display()), "elevated": elevated}],
-        "state-cmd": [{"do": format!("echo state>>\"{}\" & echo ready>\"{}\" & ping -n 120 127.0.0.1 >nul & echo stale>>\"{}\"", trace.display(), ready.display(), trace.display()),
-            "undo": format!("echo queued-pause>>\"{}\"", trace.display()), "elevated": elevated}]
+        "state-cmd": [{"do": format!("echo ready>\"{}\" & ping -n 15 127.0.0.1 >nul & echo stale>\"{}\"", ready.display(), stale.display()),
+            "undo": format!("echo queued-pause>\"{}\"", pause.display()), "elevated": elevated}]
     })).unwrap();
     let mut running = RunningApp::with_environment(&app, BTreeMap::new()).unwrap();
     running.connection_state(true);
@@ -163,15 +165,18 @@ fn stopping_an_app_ends_its_state_commands_and_runs_undo() {
     running.connection_state(false);
     running.connection_state(true);
     running.stop();
-    let log = std::fs::read_to_string(trace).unwrap();
-    // Pause and resume commands start detached as they come (c094b5c1c), so
-    // the pause sent before the stop may already have run, in either order
-    // with the undo; the running state command never gets to finish.
-    let mut lines = log.lines().map(str::trim).collect::<Vec<_>>();
-    let paused = lines.len();
-    lines.retain(|line| *line != "queued-pause");
-    assert!(paused - lines.len() <= 1, "{log}");
-    assert_eq!(lines, ["prepared", "state", "undone"], "{log}");
+    // Pause and resume commands start detached (c094b5c1c), so `state-cmd`
+    // writes to its own files to avoid concurrent-append races with `prep-cmd`
+    // `undo`, while `stop()` shuts down the state-command worker and runs
+    // `prep-cmd` `undo` promptly without waiting on the long-running detached
+    // command.
+    let log = std::fs::read_to_string(&trace).unwrap();
+    let lines = log.lines().map(str::trim).collect::<Vec<_>>();
+    assert_eq!(lines, ["prepared", "undone"], "{log}");
+    assert!(
+        !stale.exists(),
+        "running state command finished before stop"
+    );
     assert!(running.state_events.is_none());
 }
 

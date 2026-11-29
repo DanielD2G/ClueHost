@@ -8,14 +8,16 @@
 //! is scoped to the calling process, and every IOCTL counts as that process's heartbeat.
 
 use rubylight_vdisplay_proto::control::{
-    self, AddReply, AddRequest, CAP_FENCE_RING, CAP_FRAME_RING, CAP_HDR, CAP_SCOPED_CLEAR,
-    CAP_UPDATE_MODES, ClearFrameRingRequest, INFO_MAGIC, InfoReply, RenderAdapterRequest,
-    SessionRequest, SetFenceRingRequest, SetFrameRingRequest, UpdateModesRequest,
+    self, AddReply, AddRequest, CAP_FENCE_RING, CAP_FRAME_RING, CAP_HARDWARE_CURSOR, CAP_HDR,
+    CAP_SCOPED_CLEAR, CAP_UPDATE_MODES, ClearFrameRingRequest, ClearHardwareCursorRequest,
+    INFO_MAGIC, InfoReply, RenderAdapterRequest, SessionRequest, SetFenceRingRequest,
+    SetFrameRingRequest, SetHardwareCursorRequest, UpdateModesRequest,
 };
 use rubylight_vdisplay_proto::{PROTOCOL_VERSION, modes, ring};
 use wdk_sys::{NTSTATUS, WDFREQUEST};
 
 use crate::frame_ring::RingHandles;
+use crate::hardware_cursor::CursorHandles;
 use crate::wdf::Request;
 use crate::{
     STATUS_BUFFER_TOO_SMALL, STATUS_INVALID_PARAMETER, STATUS_NOT_FOUND, STATUS_NOT_SUPPORTED,
@@ -51,7 +53,8 @@ pub unsafe fn dispatch(request: WDFREQUEST, ioctl_code: u32) {
                     | CAP_HDR
                     | CAP_UPDATE_MODES
                     | CAP_SCOPED_CLEAR
-                    | CAP_FENCE_RING,
+                    | CAP_FENCE_RING
+                    | CAP_HARDWARE_CURSOR,
                 driver_version: driver_version(),
             };
             reply_with(request, &reply.encode());
@@ -144,6 +147,27 @@ pub unsafe fn dispatch(request: WDFREQUEST, ioctl_code: u32) {
                 Ok(r) => {
                     crate::monitor::clear_frame_ring_generation(owner, r.session_id, r.generation)
                 }
+                Err(st) => st,
+            };
+            request.complete(st);
+        }
+        control::IOCTL_SET_HARDWARE_CURSOR => {
+            match read(
+                &request,
+                SetHardwareCursorRequest::SIZE,
+                SetHardwareCursorRequest::decode,
+            ) {
+                Ok(r) => set_hardware_cursor(owner, request, &r),
+                Err(st) => request.complete(st),
+            }
+        }
+        control::IOCTL_CLEAR_HARDWARE_CURSOR => {
+            let st = match read(
+                &request,
+                ClearHardwareCursorRequest::SIZE,
+                ClearHardwareCursorRequest::decode,
+            ) {
+                Ok(r) => crate::monitor::clear_hardware_cursor(owner, r.session_id, r.generation),
                 Err(st) => st,
             };
             request.complete(st);
@@ -281,6 +305,39 @@ fn set_ring(owner: u32, request: Request, req: &SetFrameRingRequest, fences: Opt
             // Torn down meanwhile: give the handles back for the host to reap without closing.
             handles.into_unowned();
             request.complete(STATUS_NOT_FOUND);
+        }
+    }
+}
+
+/// `IOCTL_SET_HARDWARE_CURSOR`: adopt the cursor section and event handles and start the
+/// monitor's hardware-cursor worker. Success means the driver owns every handle in the
+/// request; any failure means it owns none.
+fn set_hardware_cursor(owner: u32, request: Request, req: &SetHardwareCursorRequest) {
+    let Some(monitor) = crate::monitor::find_session(owner, req.session_id) else {
+        request.complete(STATUS_NOT_FOUND);
+        return;
+    };
+    let handles = match CursorHandles::adopt(req) {
+        Ok(h) => h,
+        Err(st) => {
+            request.complete(st);
+            return;
+        }
+    };
+    match monitor.set_hardware_cursor(handles) {
+        Ok(()) => {
+            dbglog!(
+                "[rlvd] SET_HARDWARE_CURSOR: target {} gen {} ({}x{})",
+                monitor.target_id(),
+                req.generation,
+                req.max_width,
+                req.max_height
+            );
+            request.complete(STATUS_SUCCESS);
+        }
+        Err((handles, st)) => {
+            handles.into_unowned();
+            request.complete(st);
         }
     }
 }

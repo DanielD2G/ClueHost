@@ -42,6 +42,7 @@ pub(crate) use policy::{
     BROWSER_ON_THIS_PC, REMEMBERED_RESOLUTION, REMEMBERED_SCALE, display_of_new_owner,
     launch_display_layout, legacy_host_layout, legacy_layout_notice,
     migrate_legacy_extended_layouts, record_game_display, take_retained_display,
+    virtual_display_mode,
 };
 pub use policy::{LEARNED_OVER, RESUMES_GAME, SET_BY_USER, client_display};
 #[cfg(test)]

@@ -6,11 +6,16 @@
 //! only ever borrows what its owner outlives. That rule is why a host-delivered handle can
 //! never be closed twice, or handed to a DDI after its owner closed it.
 
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use std::time::Duration;
+
+use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::System::Memory::{MEMORY_MAPPED_VIEW_ADDRESS, UnmapViewOfFile};
 use windows::Win32::System::Threading::{
-    AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW, CreateEventW, GetCurrentThread,
-    SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
+    AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW,
+    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CancelWaitableTimer, CreateEventW,
+    CreateWaitableTimerExW, CreateWaitableTimerW, GetCurrentThread, SetThreadPriority,
+    SetWaitableTimer, THREAD_PRIORITY_TIME_CRITICAL, TIMER_ALL_ACCESS, WaitForMultipleObjects,
+    WaitForSingleObject,
 };
 use windows::core::w;
 
@@ -43,6 +48,24 @@ impl OwnedHandle {
         Some(Self(h))
     }
 
+    /// An unnamed synchronization waitable timer, preferring high resolution so paced waits
+    /// inside `WUDFHost.exe` do not round up to Windows' 15.6 ms default scheduler tick.
+    pub fn high_res_timer() -> Option<Self> {
+        // SAFETY: unnamed synchronization timer with default security; falls back to an
+        // ordinary waitable timer on OS builds without high-resolution timer support.
+        let h = unsafe {
+            CreateWaitableTimerExW(
+                None,
+                None,
+                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                TIMER_ALL_ACCESS.0,
+            )
+            .or_else(|_| CreateWaitableTimerW(None, false, None))
+        }
+        .ok()?;
+        Some(Self(h))
+    }
+
     // unsafe-fn-no-op-ok: the marker is the transfer. A safe fn would let safe code adopt a
     // borrowed handle and close it a second time.
     /// Adopt `h`: from here on this value alone decides when it closes.
@@ -62,6 +85,52 @@ impl OwnedHandle {
     /// driver refused, which the host reaps in this process remotely).
     pub fn into_unowned(self) {
         core::mem::forget(self);
+    }
+}
+
+/// Wait for `duration` using `timer` (when available), returning immediately if `wake`
+/// signals (ring install/clear or worker stop).
+///
+/// # Safety
+/// `wake`, when `Some`, must be a live Win32 synchronization handle that remains open for
+/// the duration of the call.
+pub unsafe fn wait_pace(wake: Option<HANDLE>, timer: Option<&OwnedHandle>, duration: Duration) {
+    if duration.is_zero() {
+        return;
+    }
+    let ticks = -((duration.as_nanos() / 100).clamp(1, i64::MAX as u128) as i64);
+    let wait_ms_cap = (duration.as_millis().min(u128::from(u32::MAX - 100)) as u32) + 50;
+    if let Some(timer) = timer {
+        let timer_raw = timer.as_raw();
+        // SAFETY: `timer` is an owned live waitable timer; `ticks` is a live local.
+        if unsafe { SetWaitableTimer(timer_raw, &ticks, 0, None, None, false) }.is_ok() {
+            match wake {
+                Some(w) => {
+                    // SAFETY: `w` is guaranteed live by the caller; `timer_raw` is owned.
+                    let waited =
+                        unsafe { WaitForMultipleObjects(&[w, timer_raw], false, wait_ms_cap) };
+                    if waited == WAIT_OBJECT_0 {
+                        // Interrupted early by `wake`: cancel the still-armed timer so it
+                        // does not fire later.
+                        // SAFETY: `timer_raw` is an owned live waitable timer.
+                        let _ = unsafe { CancelWaitableTimer(timer_raw) };
+                    }
+                }
+                None => {
+                    // SAFETY: `timer_raw` is an owned live waitable timer.
+                    let _ = unsafe { WaitForSingleObject(timer_raw, wait_ms_cap) };
+                }
+            }
+            return;
+        }
+    }
+    let wait_ms = (duration.as_millis().max(1)).min(u128::from(u32::MAX - 1)) as u32;
+    match wake {
+        Some(w) => {
+            // SAFETY: `w` is guaranteed live by the caller.
+            let _ = unsafe { WaitForSingleObject(w, wait_ms) };
+        }
+        None => std::thread::sleep(duration),
     }
 }
 

@@ -323,6 +323,7 @@ impl Duplication {
                     qpc_timestamps(info.LastPresentTime.max(info.LastMouseUpdateTime)).0;
                 image.acquired = Instant::now();
                 image.cursor = self.cursor.snapshot();
+                image.separated_cursor = true;
                 image.published = Instant::now();
                 image.origin = origin;
                 image.desktop_updated = desktop_updated;
