@@ -1,12 +1,11 @@
 """Merges of files that conflict for no reason: string tables (union) and generated docs (driver)."""
-import contextlib, io, os, pathlib, re, shutil, subprocess, sys, tempfile, unittest
+import contextlib, io, json, os, pathlib, re, shutil, subprocess, sys, tempfile, unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import generated_docs  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-TABLE = 'client/protocol/desktop-config/src/strings/de.rs'
-ENTRY = re.compile(r'\(\s*"((?:[^"\\]|\\.)*)",\s*"((?:[^"\\]|\\.)*)"\s*\),', re.S)
+TABLE = 'client/protocol/desktop-config/src/strings/de.jsonl'
 
 
 class Repo:
@@ -37,8 +36,9 @@ class Repo:
 
 
 def append_entry(text, english, german):
-    head, tail = text.rsplit('];', 1)
-    return head + f'    ("{english}", "{german}"),\n];' + tail
+    if text and not text.endswith('\n'):
+        text += '\n'
+    return text + json.dumps([english, german], ensure_ascii=False) + '\n'
 
 
 class StringTables(unittest.TestCase):
@@ -60,13 +60,17 @@ class StringTables(unittest.TestCase):
         self.repo.commit('b')
 
     def entries(self, text):
-        """The English keys, checking that the table body is nothing but comments and entries
-        (an entry may span lines: its strings can hold line breaks)."""
-        body = text.split('= &[\n', 1)[1].rsplit('\n];', 1)[0]
-        body = re.sub(r'(?m)^\s*//.*$', '', body)
-        keys = [m[1] for m in ENTRY.finditer(body)]
-        rest = ENTRY.sub('', body)
-        self.assertEqual(rest.strip(), '', 'the table holds something that is not an entry')
+        """The English keys, checking that every non-comment line is a JSON [en, tr] pair."""
+        keys = []
+        for idx, line in enumerate(text.splitlines(), 1):
+            stripped = line.strip()
+            if not stripped or stripped.startswith('#'):
+                continue
+            pair = json.loads(stripped)
+            self.assertIsInstance(pair, list, f'line {idx}')
+            self.assertEqual(len(pair), 2, f'line {idx}')
+            self.assertTrue(all(isinstance(x, str) for x in pair), f'line {idx}')
+            keys.append(pair[0])
         return keys
 
     def test_two_branches_appending_merge_and_rebase_cleanly_into_a_valid_table(self):
@@ -82,21 +86,17 @@ class StringTables(unittest.TestCase):
                     self.repo.git('rebase', '-q', 'a')
                 merged = self.repo.read(TABLE)
                 keys = self.entries(merged)
-                self.assertEqual(keys[-2:] if how == 'merge' else keys[-2:], ['Invite a guest', 'Measured frame time'])
+                self.assertEqual(keys[-2:], ['Invite a guest', 'Measured frame time'])
                 self.assertEqual(len(keys), len(self.entries(self.base)) + 2)
                 self.assertEqual(len(keys), len(set(keys)))
-                rustc = shutil.which('rustc') or shutil.which('rustc', path=str(pathlib.Path.home() / '.cargo/bin'))
-                if rustc:
-                    out = subprocess.run([rustc, '--crate-type=lib', '--edition=2021', '--emit=metadata', '-A', 'dead_code',
-                                          '--out-dir', str(self.repo.path / 'out'), str(self.repo.path / TABLE)],
-                                         capture_output=True, text=True)
-                    self.assertEqual(out.returncode, 0, out.stderr)
 
     def test_an_entry_both_change_appears_twice_for_the_table_test_to_reject(self):
         first_key = self.entries(self.base)[0]
-        line = next(l for l in self.base.split('\n') if l.startswith(f'    ("{first_key}"'))
-        self.branches(lambda t: t.replace(line, line[:-3] + ' A"),'),
-                      lambda t: t.replace(line, line[:-3] + ' B"),'))
+        prefix = json.dumps([first_key, ''], ensure_ascii=False).split('",', 1)[0] + '",'
+        line = next(l for l in self.base.split('\n') if l.startswith(prefix))
+        en, tr = json.loads(line)
+        self.branches(lambda t: t.replace(line, json.dumps([en, tr + ' A'], ensure_ascii=False)),
+                      lambda t: t.replace(line, json.dumps([en, tr + ' B'], ensure_ascii=False)))
         self.repo.git('checkout', '-q', 'a')
         self.repo.git('merge', '-q', '--no-edit', 'b')
         keys = self.entries(self.repo.read(TABLE))

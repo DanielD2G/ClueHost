@@ -1,7 +1,7 @@
 //! The launcher's words. English is the source: the literal at the call site is the key, and
-//! [`tr`] returns it unchanged for English. Every other language has a table keyed by the English
-//! literal (`strings/<code>.rs`, frozen, plus `strings_70/<code>.rs` for every text added since
-//! 7.0), worded like the Android app's translations of the same text. A key is in one of the two.
+//! [`tr`] returns it unchanged for English. Every other language has a JSONL table keyed by the
+//! English literal (`strings/<code>.jsonl`, one `["english", "translated"]` entry per line),
+//! worded like the Android app's translations of the same text.
 //!
 //! - `tr("Add PC")` is the text of a button, label or message.
 //! - `trf("Remove {}?", &[&name])` fills `{}` (or `{0}`, `{1}` when a language needs another order).
@@ -10,7 +10,8 @@
 //!
 //! A test reads the UI sources, collects the literals inside these three calls and requires an
 //! entry for each in every table; another one finds UI calls that still take a bare literal.
-//! Nothing here allocates except `trf`, which is for text that is formatted anyway.
+//! Tables are embedded as raw UTF-8 data (`include_str!`) and parsed once on demand per language;
+//! lookups do not allocate except `trf`, which is for text that is formatted anyway.
 
 use std::collections::HashMap;
 use std::fmt::{Display, Write};
@@ -18,22 +19,6 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
 
 use crate::config::Language;
-use crate::strings_70 as s70;
-
-mod de;
-mod es;
-mod fr;
-mod it;
-mod ja;
-mod ko;
-mod pl;
-mod pt_br;
-mod ru;
-mod tr;
-mod uk;
-mod vi;
-mod zh_hans;
-mod zh_hant;
 
 /// A language Nightjar has. The order is [`LANGS`]'s.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -55,28 +40,44 @@ pub enum Lang {
     ZhHant,
 }
 
-/// A language's entries: (English, its text).
-type Table = &'static [(&'static str, &'static str)];
-
-/// Each language: the system language code it answers to, its own name, its frozen table and its
-/// 7.0 table.
-const LANGS: [(Lang, &str, &str, Table, Table); 15] = [
-    (Lang::En, "en", "English", &[], &[]),
-    (Lang::De, "de", "Deutsch", de::TABLE, s70::de::TABLE),
-    (Lang::Es, "es", "Español", es::TABLE, s70::es::TABLE),
-    (Lang::Fr, "fr", "Français", fr::TABLE, s70::fr::TABLE),
-    (Lang::It, "it", "Italiano", it::TABLE, s70::it::TABLE),
-    (Lang::Ja, "ja", "日本語", ja::TABLE, s70::ja::TABLE),
-    (Lang::Ko, "ko", "한국어", ko::TABLE, s70::ko::TABLE),
-    (Lang::Pl, "pl", "Polski", pl::TABLE, s70::pl::TABLE),
-    (Lang::PtBr, "pt", "Português (Brasil)", pt_br::TABLE, s70::pt_br::TABLE),
-    (Lang::Ru, "ru", "Русский", ru::TABLE, s70::ru::TABLE),
-    (Lang::Tr, "tr", "Türkçe", tr::TABLE, s70::tr::TABLE),
-    (Lang::Uk, "uk", "Українська", uk::TABLE, s70::uk::TABLE),
-    (Lang::Vi, "vi", "Tiếng Việt", vi::TABLE, s70::vi::TABLE),
-    (Lang::ZhHans, "zh-hans", "简体中文", zh_hans::TABLE, s70::zh_hans::TABLE),
-    (Lang::ZhHant, "zh-hant", "繁體中文", zh_hant::TABLE, s70::zh_hant::TABLE),
+/// Each language: the system language code it answers to, its own name, and its embedded JSONL
+/// table (`["english", "translated"]` per line).
+const LANGS: [(Lang, &str, &str, &str); 15] = [
+    (Lang::En, "en", "English", ""),
+    (Lang::De, "de", "Deutsch", include_str!("strings/de.jsonl")),
+    (Lang::Es, "es", "Español", include_str!("strings/es.jsonl")),
+    (Lang::Fr, "fr", "Français", include_str!("strings/fr.jsonl")),
+    (Lang::It, "it", "Italiano", include_str!("strings/it.jsonl")),
+    (Lang::Ja, "ja", "日本語", include_str!("strings/ja.jsonl")),
+    (Lang::Ko, "ko", "한국어", include_str!("strings/ko.jsonl")),
+    (Lang::Pl, "pl", "Polski", include_str!("strings/pl.jsonl")),
+    (Lang::PtBr, "pt", "Português (Brasil)", include_str!("strings/pt_br.jsonl")),
+    (Lang::Ru, "ru", "Русский", include_str!("strings/ru.jsonl")),
+    (Lang::Tr, "tr", "Türkçe", include_str!("strings/tr.jsonl")),
+    (Lang::Uk, "uk", "Українська", include_str!("strings/uk.jsonl")),
+    (Lang::Vi, "vi", "Tiếng Việt", include_str!("strings/vi.jsonl")),
+    (Lang::ZhHans, "zh-hans", "简体中文", include_str!("strings/zh_hans.jsonl")),
+    (Lang::ZhHant, "zh-hant", "繁體中文", include_str!("strings/zh_hant.jsonl")),
 ];
+
+fn parse_table(raw: &str) -> Vec<(String, String)> {
+    let mut entries = Vec::new();
+    for (line_no, line) in raw.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let pair: (String, String) = serde_json::from_str(trimmed)
+            .unwrap_or_else(|err| panic!("invalid string table row {}: {err}", line_no + 1));
+        entries.push(pair);
+    }
+    entries
+}
+
+fn entries_slice(lang: Lang) -> &'static [(String, String)] {
+    static ENTRIES: [OnceLock<Vec<(String, String)>>; LANGS.len()] = [const { OnceLock::new() }; LANGS.len()];
+    ENTRIES[lang.index()].get_or_init(|| parse_table(LANGS[lang.index()].3)).as_slice()
+}
 
 impl Lang {
     fn index(self) -> usize {
@@ -126,10 +127,9 @@ impl Lang {
         self.entries().map(|e| e.1)
     }
 
-    /// Its entries: the frozen table's, then the 7.0 table's.
-    fn entries(self) -> impl Iterator<Item = &'static (&'static str, &'static str)> {
-        let l = &LANGS[self.index()];
-        l.3.iter().chain(l.4.iter())
+    /// Its entries: `(english, translated)`.
+    fn entries(self) -> impl Iterator<Item = (&'static str, &'static str)> {
+        entries_slice(self).iter().map(|(en, tr)| (en.as_str(), tr.as_str()))
     }
 }
 
@@ -202,7 +202,7 @@ pub fn chosen(setting: Language) -> Option<Lang> {
 
 fn lookup(lang: Lang) -> &'static HashMap<&'static str, &'static str> {
     static TABLES: [OnceLock<HashMap<&'static str, &'static str>>; LANGS.len()] = [const { OnceLock::new() }; LANGS.len()];
-    TABLES[lang.index()].get_or_init(|| lang.entries().copied().collect())
+    TABLES[lang.index()].get_or_init(|| lang.entries().collect())
 }
 
 /// `text` in `lang`: its entry when there is one, else `text` itself.

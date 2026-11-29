@@ -58,7 +58,7 @@ A feature lands in both apps in one change. What they share goes into `nightjar-
 | Windows only (`desktop-media/src/`) | `stream/direct.rs`, `stream/d3d11.rs` (`stream/d3d11/`), `stream/win_directflip.rs`, `stream/win_d3d12_decode.rs`, `stream/win_perf_tests.rs`, `stream/amf_scaler.rs`, `stream/wasapi.rs`, `stream/microphone.rs` |
 | Linux only (`desktop-media/src/`) | `dmabuf.rs` (`dmabuf/linux.rs`), `vulkan_video.rs` (`vulkan_video/`), `stream/wl_scanout.rs` (`stream/wl_scanout/`), `stream/wl_presentation.rs`, `stream/linux_dmabuf_direct.rs`, `stream/linux_syncobj.rs`, `stream/drm_vrr.rs`, `stream/planes_gpu.rs` (`stream/planes_gpu/`), `kms/` with `stream/kms_scanout.rs` (`stream/kms_scanout/`, DRM/KMS output without a desktop) and `stream/kms_atomic_fast.rs`, `stream/v4l2_m2m.rs`, `stream/linux_perf_tests.rs`, `stream/touchpad/evdev.rs` |
 | macOS only (`desktop-media/src/`) | `metal/`, `mac_display.rs`, `stream/macos_video_check.rs`, `stream/macos_vt.rs` (`stream/macos_vt.m`), `stream/macos_metal_present.rs` (`stream/macos_metal_present.m`), `stream/macos_vt_tests.rs`, `stream/metalfx.rs` with its Objective-C bridge `stream/metalfx.m` (compiled by `desktop-media`'s build script), `stream/pyrowave_sdk/own_vulkan.rs` (PyroWave's GPU decoder on the bundled KosmicKrisp Vulkan driver; `desktop-media/macos-vulkan.sh` builds the driver and loader) |
-| Settings, text (`desktop-config/src/`) | `config.rs` (`config/defaults_gen.rs`, `config/enums.rs`, `config/host.rs`, `config/migrate.rs`, `config/profiles.rs`, `config/store.rs`, `config/art.rs`), `strings.rs`, `strings/`, `strings_70/`, `host_error.rs` (a host error's title, next step and technical detail around a dialog's words) |
+| Settings, text (`desktop-config/src/`) | `config.rs` (`config/defaults_gen.rs`, `config/enums.rs`, `config/host.rs`, `config/migrate.rs`, `config/profiles.rs`, `config/store.rs`, `config/art.rs`), `strings.rs`, `strings/`, `host_error.rs` (a host error's title, next step and technical detail around a dialog's words) |
 | Artwork and game facts | `desktop/src/game_info.rs` (keys, HTTPS, the record and image cache) over `nightjar_policy::game_info`; the HTTPS is `desktop/src/update_net.rs`'s `exchange` |
 
 `cfg(unix)` includes macOS: Linux-only code takes `target_os = "linux"`. A changed shader `.spv` needs its Metal translation from `protocol/desktop-media/src/metal/generate.py`.
@@ -92,7 +92,7 @@ Desktop:
 
 1. Declare the setting in `protocol/policy/settings.toml` and run `python scripts/generate-settings.py` (which updates `protocol/policy/src/settings_catalog_gen.rs`, `protocol/desktop-config/src/config/defaults_gen.rs`, `app/src/main/java/com/limelight/preferences/SettingsCatalogGen.java`, and `docs/settings.md`), then add the field to [`Settings`](../protocol/desktop-config/src/config.rs) with a doc comment and its default. A stored name is never renamed: an old value is read with a serde alias or in [`migrate`](../protocol/desktop-config/src/config/migrate.rs). Per-PC and per-game values are [`Overrides`](../protocol/desktop-config/src/config/profiles.rs).
 2. A row in [`settings_rows`](../protocol/desktop-ui/src/ui/settings.rs), in the section the setting belongs to.
-3. Its words: the English literal inside [`tr`, `trf`, `en`](../protocol/desktop-config/src/strings.rs) is the key, and every language needs an entry for it in `protocol/desktop-config/src/strings/<code>.rs` (frozen, never grows) or, for any text new since 7.0, `protocol/desktop-config/src/strings_70/<code>.rs`; `python tools/i18n.py apply` writes new keys there. A test fails for a missing one.
+3. Its words: the English literal inside [`tr`, `trf`, `en`](../protocol/desktop-config/src/strings.rs) is the key, and every language needs an entry for it in `protocol/desktop-config/src/strings/<code>.jsonl`; `python tools/i18n.py apply` writes new keys there. A test fails for a missing one.
 4. Tests in `protocol/desktop-ui/src/ui/settings_tests.rs`.
 
 Android:
@@ -134,7 +134,7 @@ Add it to [`Feature`](../protocol/policy/src/http/capabilities.rs) with the evid
 The fix history repeats a few shapes. Check a change against them before calling it done.
 
 - **One app only.** A setting, a text or a behaviour that reached Android or desktop and not the other. `with` on the file you changed shows what the other side touched last time.
-- **One language only.** A new text needs an entry in every `protocol/desktop-config/src/strings_70/<code>.rs` (never in the frozen `strings/<code>.rs`) and every translated `strings.xml`.
+- **One language only.** A new text needs an entry in every `protocol/desktop-config/src/strings/<code>.jsonl` and every translated `strings.xml`.
 - **Gated by name or model.** A feature follows what the host announced and what the device's decoder reports at run time, not a host brand, a vendor or an Android version.
 - **Recovery.** A reconnect, a network change or a stopped stream meets state the first launch set. The cases live in `protocol/desktop-media/src/stream/recovery.rs`, `protocol/policy/src/recovery.rs` and [`GameRecoveryTest`](../app/src/test/java/com/limelight/GameRecoveryTest.java).
 - **Linux code compiled for macOS.** `cfg(unix)` is both; the macOS build runs only in CI.

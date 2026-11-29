@@ -2,10 +2,8 @@
 
 Spans all three localization surfaces in Rubylight / Nightjar:
   - Host JSONs:    rust/assets/locale/*.json (22 locales)
-  - Desktop Rust:  client/protocol/desktop-config/src/strings/*.rs (14 frozen tables, merge=union)
-                   + client/protocol/desktop-config/src/strings_70/*.rs (14 tables for 7.0 text);
-                   checks cover the union per language, a key lives in exactly one of the two,
-                   `apply` writes new keys to strings_70/ and updates an existing key in place
+  - Desktop JSONL: client/protocol/desktop-config/src/strings/*.jsonl (14 tables, merge=union;
+                   one ["english", "translated"] JSON array per line)
   - Android XML:   client/app/src/main/res/values*/ (all 42 values* folders: base + TV + qualifiers)
 
 Usage:
@@ -30,9 +28,6 @@ DEFAULT_GLOSSARY = pathlib.Path(__file__).resolve().parent / 'i18n_glossary.json
 HOST_REL = pathlib.PurePosixPath('rust/assets/locale')
 HOST_LOCALE_RS = pathlib.PurePosixPath('rust/host/stream/src/locale.rs')
 DESKTOP_REL = pathlib.PurePosixPath('client/protocol/desktop-config/src/strings')
-DESKTOP_70_REL = pathlib.PurePosixPath('client/protocol/desktop-config/src/strings_70')
-# A language's tables: the base table first, then the 7.0 additions table.
-DESKTOP_TABLE_DIRS = (DESKTOP_REL, DESKTOP_70_REL)
 DESKTOP_TESTS_RS = DESKTOP_REL / 'tests.rs'
 ANDROID_REL = pathlib.PurePosixPath('client/app/src/main/res')
 ANDROID_TESTS_JAVA = pathlib.PurePosixPath('client/app/src/test/java/com/limelight/TranslationResourcesTest.java')
@@ -351,95 +346,28 @@ def parse_rust_literal(text, pos):
     raise ValueError(f'unterminated Rust string literal starting at offset {pos}')
 
 
-def escape_rust_literal(value):
-    """Encode a Python str as a single-line Rust string literal body (without outer quotes)."""
-    out = []
-    for ch in value:
-        if ch == '\\':
-            out.append('\\\\')
-        elif ch == '"':
-            out.append('\\"')
-        elif ch == '\n':
-            out.append('\\n')
-        elif ch == '\r':
-            out.append('\\r')
-        elif ch == '\t':
-            out.append('\\t')
-        else:
-            out.append(ch)
-    return ''.join(out)
+def parse_jsonl_table(text):
+    """Parse a Desktop JSONL string table (`["en", "tr"]` per line, `#` comments allowed).
 
-
-def parse_rust_table(text):
-    """Parse a Desktop Rust string table preserving exact character spans for surgical edits.
-
-    Returns dict with keys: body_start, body_end, entries (list of dicts with
-    en, tr, en_span, tr_span, entry_span).
-    Raises ValueError if the table violates the merge=union structure.
+    Returns dict with keys: lines (list of raw lines without trailing newline) and
+    entries (list of dicts with en, tr, line_index).
     """
-    marker = '= &[\n'
-    idx = text.find(marker)
-    if idx == -1:
-        raise ValueError('missing `= &[\\n` table header')
-    body_start = idx + len(marker)
-    body_end = text.rfind('\n];')
-    if body_end == -1 or body_end < body_start - 1:
-        raise ValueError('missing `\\n];` table footer')
-    body_end = max(body_end, body_start)  # an empty table: `= &[\n];`
-
+    lines = text.split('\n')
+    if lines and lines[-1] == '':
+        lines = lines[:-1]
     entries = []
-    i = body_start
-    while i < body_end:
-        ch = text[i]
-        if ch in ' \t\r\n':
-            i += 1
+    for idx, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped or stripped.startswith('#'):
             continue
-        if text.startswith('//', i):
-            nl = text.find('\n', i, body_end)
-            i = body_end if nl == -1 else nl + 1
-            continue
-        if ch != '(':
-            snippet = text[i:min(body_end, i + 30)].replace('\n', '\\n')
-            raise ValueError(f'unexpected token inside TABLE body at offset {i}: {snippet!r}')
-        entry_start = i
-        i += 1
-        while i < body_end and text[i] in ' \t\r\n':
-            i += 1
-        en_start = i
-        en_val, i = parse_rust_literal(text, i)
-        en_end = i
-        while i < body_end and text[i] in ' \t\r\n':
-            i += 1
-        if i >= body_end or text[i] != ',':
-            raise ValueError(f'expected `,` after key {en_val!r} at offset {i}')
-        i += 1
-        while i < body_end and text[i] in ' \t\r\n':
-            i += 1
-        tr_start = i
-        tr_val, i = parse_rust_literal(text, i)
-        tr_end = i
-        while i < body_end and text[i] in ' \t\r\n':
-            i += 1
-        if i < body_end and text[i] == ',':
-            i += 1
-            while i < body_end and text[i] in ' \t\r\n':
-                i += 1
-        if i >= body_end or text[i] != ')':
-            raise ValueError(f'expected `)` closing entry {en_val!r} at offset {i}')
-        i += 1
-        while i < body_end and text[i] in ' \t\r\n':
-            i += 1
-        if i >= body_end or text[i] != ',':
-            raise ValueError(f'expected trailing `,` after entry {en_val!r} at offset {i}')
-        i += 1
-        entries.append({
-            'en': en_val,
-            'tr': tr_val,
-            'en_span': (en_start, en_end),
-            'tr_span': (tr_start, tr_end),
-            'entry_span': (entry_start, i),
-        })
-    return {'body_start': body_start, 'body_end': body_end, 'entries': entries}
+        try:
+            pair = json.loads(stripped)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f'line {idx + 1}: invalid JSON ({exc.msg})') from exc
+        if not isinstance(pair, list) or len(pair) != 2 or not all(isinstance(x, str) for x in pair):
+            raise ValueError(f'line {idx + 1}: expected a 2-string JSON array ["en", "tr"]')
+        entries.append({'en': pair[0], 'tr': pair[1], 'line_index': idx})
+    return {'lines': lines, 'entries': entries}
 
 
 def desktop_placeholders(template):
@@ -528,33 +456,34 @@ def check_desktop(root):
     tables = {}
     for lang in DESKTOP_LOCALES:
         seen = {}
-        for rel in DESKTOP_TABLE_DIRS:
-            where = f'desktop/{desktop_table_name(rel, lang)}'
-            path = root / rel / f'{lang}.rs'
-            if not path.is_file():
-                issues.append(f'{where}: missing table file')
+        where = f'desktop/{lang}.jsonl'
+        path = desk_dir / f'{lang}.jsonl'
+        if not path.is_file():
+            issues.append(f'{where}: missing table file')
+            tables[lang] = seen
+            continue
+        if not check_lf(path):
+            issues.append(f'{where}: contains CRLF line endings')
+        try:
+            parsed = parse_jsonl_table(path.read_text(encoding='utf-8'))
+        except ValueError as exc:
+            issues.append(f'{where}: {exc}')
+            tables[lang] = seen
+            continue
+        for row in parsed['entries']:
+            en, tr = row['en'], row['tr']
+            if en in seen:
+                issues.append(f'{where}: duplicate key {en!r}')
                 continue
-            if not check_lf(path):
-                issues.append(f'{where}: contains CRLF line endings')
-            try:
-                parsed = parse_rust_table(path.read_text(encoding='utf-8'))
-            except ValueError as exc:
-                issues.append(f'{where}: {exc}')
-                continue
-            for row in parsed['entries']:
-                en, tr = row['en'], row['tr']
-                if en in seen:
-                    issues.append(f'{where}: duplicate key {en!r} (a key lives in one table of a language)')
-                    continue
-                seen[en] = tr
-                issues.extend(validate_desktop_pair(lang, en, tr, same_in_english))
+            seen[en] = tr
+            issues.extend(validate_desktop_pair(lang, en, tr, same_in_english))
         tables[lang] = seen
 
     if tables:
         all_keys = set().union(*tables.values())
         for lang, entries in tables.items():
             for key in sorted(all_keys - set(entries)):
-                issues.append(f'desktop/{lang}.rs: missing key {key!r}')
+                issues.append(f'desktop/{lang}.jsonl: missing key {key!r}')
     else:
         all_keys = set()
 
@@ -575,86 +504,64 @@ def check_desktop(root):
                 xml_key = f'key_cap_{suffix}'
                 if xml_key in by_name and key in entries and by_name[xml_key] != entries[key]:
                     issues.append(
-                        f'desktop/{lang}.rs vs android/values-{and_loc}: '
+                        f'desktop/{lang}.jsonl vs android/values-{and_loc}: '
                         f'{key!r}={entries[key]!r} != {xml_key}={by_name[xml_key]!r}'
                     )
 
     return {'locales': len(tables), 'keys': len(all_keys), 'issues': issues}
 
 
-def desktop_table_name(rel, lang):
-    """`de.rs` for the frozen table, `strings_70/de.rs` for 7.0's (as issues name them)."""
-    return f'{lang}.rs' if rel == DESKTOP_REL else f'{rel.name}/{lang}.rs'
-
-
-def desktop_table_texts(root, lang):
-    """[(path, text)] of a language's existing tables, frozen first."""
-    paths = [root / rel / f'{lang}.rs' for rel in DESKTOP_TABLE_DIRS]
-    return [(p, p.read_text(encoding='utf-8')) for p in paths if p.is_file()]
+def desktop_table_path(root, lang):
+    return root / DESKTOP_REL / f'{lang}.jsonl'
 
 
 def desktop_keys(text):
-    return {row['en'] for row in parse_rust_table(text)['entries']}
+    return {row['en'] for row in parse_jsonl_table(text)['entries']}
+
+
+def _format_jsonl_entry(en, tr):
+    return json.dumps([en, tr], ensure_ascii=False)
 
 
 def apply_desktop_edit(text, updates):
-    """Apply {english: translated} edits to a Desktop Rust table preserving comments & merge=union."""
-    parsed = parse_rust_table(text)
-    by_key = {row['en']: row for row in parsed['entries']}
-    # Replace existing entries in reverse offset order so earlier offsets remain valid
-    replacements = []
-    to_append = []
+    """Apply (english, translated) edits to a Desktop JSONL table preserving comments & merge=union."""
+    parsed = parse_jsonl_table(text)
+    lines = list(parsed['lines'])
+    by_key = {row['en']: row['line_index'] for row in parsed['entries']}
     for en, tr in updates:
+        formatted = _format_jsonl_entry(en, tr)
         if en in by_key:
-            s, e = by_key[en]['tr_span']
-            replacements.append((s, e, f'"{escape_rust_literal(tr)}"'))
+            lines[by_key[en]] = formatted
         else:
-            to_append.append((en, tr))
-    out = text
-    for s, e, rep in sorted(replacements, key=lambda x: x[0], reverse=True):
-        out = out[:s] + rep + out[e:]
-    if to_append:
-        # Re-find footer after replacements
-        footer = out.rfind('\n];')
-        prefix = out[:footer]
-        suffix = out[footer:]
-        added = ''.join(
-            f'\n    ("{escape_rust_literal(en)}", "{escape_rust_literal(tr)}"),'
-            for en, tr in to_append
-        )
-        out = prefix + added + suffix
-    return out
+            by_key[en] = len(lines)
+            lines.append(formatted)
+    return '\n'.join(lines) + ('\n' if lines else '')
 
 
 def rename_desktop_key(text, old_key, new_key):
-    parsed = parse_rust_table(text)
+    parsed = parse_jsonl_table(text)
+    lines = list(parsed['lines'])
     by_key = {row['en']: row for row in parsed['entries']}
     if old_key not in by_key:
         raise KeyError(old_key)
     if new_key in by_key:
         raise ValueError(f'target key already exists: {new_key!r}')
-    s, e = by_key[old_key]['en_span']
-    return text[:s] + f'"{escape_rust_literal(new_key)}"' + text[e:]
+    row = by_key[old_key]
+    lines[row['line_index']] = _format_jsonl_entry(new_key, row['tr'])
+    return '\n'.join(lines) + ('\n' if lines else '')
 
 
 def prune_desktop_keys(text, keys_to_remove):
-    parsed = parse_rust_table(text)
+    parsed = parse_jsonl_table(text)
     remove_set = set(keys_to_remove)
-    spans = []
+    drop_indices = set()
     removed = []
     for row in parsed['entries']:
         if row['en'] in remove_set:
-            s, e = row['entry_span']
-            line_start = text.rfind('\n', 0, s)
-            line_start = 0 if line_start == -1 else line_start + 1
-            line_end = text.find('\n', e)
-            line_end = len(text) if line_end == -1 else line_end + 1
-            spans.append((line_start, line_end))
+            drop_indices.add(row['line_index'])
             removed.append(row['en'])
-    out = text
-    for s, e in sorted(spans, key=lambda x: x[0], reverse=True):
-        out = out[:s] + out[e:]
-    return out, removed
+    kept = [line for idx, line in enumerate(parsed['lines']) if idx not in drop_indices]
+    return ('\n'.join(kept) + ('\n' if kept else '')), removed
 
 
 # ---- Android XML surface ----
@@ -1089,13 +996,15 @@ def build_cross_fill_index(root, glossary, spec):
         desk_by_en = {}
         for lang in DESKTOP_LOCALES:
             canon = DESKTOP_TO_CANON[lang]
-            for _, text in desktop_table_texts(root, lang):
-                try:
-                    parsed = parse_rust_table(text)
-                except ValueError:
-                    continue
-                for row in parsed['entries']:
-                    desk_by_en.setdefault(row['en'], {})[canon] = row['tr']
+            path = desktop_table_path(root, lang)
+            if not path.is_file():
+                continue
+            try:
+                parsed = parse_jsonl_table(path.read_text(encoding='utf-8'))
+            except ValueError:
+                continue
+            for row in parsed['entries']:
+                desk_by_en.setdefault(row['en'], {})[canon] = row['tr']
         for en, tr in desk_by_en.items():
             add_source(en, tr, 'desktop')
 
@@ -1328,24 +1237,14 @@ def cmd_apply(args):
 
         if not errors:
             for lang, updates in per_lang_updates.items():
-                frozen, new = (root / rel / f'{lang}.rs' for rel in DESKTOP_TABLE_DIRS)
-                if not frozen.is_file() or not new.is_file():
-                    errors.append(f'desktop/{lang}: missing table file in strings/ or strings_70/')
+                table_path = desktop_table_path(root, lang)
+                if not table_path.is_file():
+                    errors.append(f'desktop/{lang}.jsonl: missing table file')
                     continue
-                # An existing key is updated where it is; a new key goes to strings_70/ only,
-                # since the frozen tables may never grow.
-                frozen_text = frozen.read_text(encoding='utf-8')
                 try:
-                    in_frozen = desktop_keys(frozen_text)
+                    planned_writes[table_path] = apply_desktop_edit(table_path.read_text(encoding='utf-8'), updates)
                 except ValueError as exc:
-                    errors.append(f'desktop/{lang}.rs: {exc}')
-                    continue
-                old = [u for u in updates if u[0] in in_frozen]
-                added = [u for u in updates if u[0] not in in_frozen]
-                if old:
-                    planned_writes[frozen] = apply_desktop_edit(frozen_text, old)
-                if added:
-                    planned_writes[new] = apply_desktop_edit(new.read_text(encoding='utf-8'), added)
+                    errors.append(f'desktop/{lang}.jsonl: {exc}')
 
     # 3. Android XML entries (base + optional android_tv)
     tight_labels = load_tight_labels(root)
@@ -1516,23 +1415,18 @@ def cmd_rename(args):
 
     elif surface == 'desktop':
         for lang in DESKTOP_LOCALES:
-            tables = desktop_table_texts(root, lang)
-            if not tables:
+            p = desktop_table_path(root, lang)
+            if not p.is_file():
                 continue
+            text = p.read_text(encoding='utf-8')
             try:
-                keyed = [(p, text, desktop_keys(text)) for p, text in tables]
-            except ValueError as exc:
-                print(f'ERROR: desktop/{lang}: {exc}', file=sys.stderr)
-                return 1
-            if any(new_key in keys for _, _, keys in keyed):
-                print(f'ERROR: desktop/{lang}: target key already exists: {new_key!r}', file=sys.stderr)
-                return 1
-            holders = [(p, text) for p, text, keys in keyed if old_key in keys]
-            if not holders:
-                print(f'ERROR: desktop/{lang}: {old_key!r} is in neither table', file=sys.stderr)
-                return 1
-            for p, text in holders:
                 planned[p] = rename_desktop_key(text, old_key, new_key)
+            except KeyError:
+                print(f'ERROR: desktop/{lang}.jsonl: {old_key!r} not found', file=sys.stderr)
+                return 1
+            except ValueError as exc:
+                print(f'ERROR: desktop/{lang}.jsonl: {exc}', file=sys.stderr)
+                return 1
 
     elif surface in ('android', 'android-tv'):
         res_dir = root / ANDROID_REL
@@ -1596,11 +1490,13 @@ def cmd_prune(args):
             print('ERROR: desktop prune requires explicit KEY arguments', file=sys.stderr)
             return 1
         for lang in DESKTOP_LOCALES:
-            for p, text in desktop_table_texts(root, lang):
-                updated, removed = prune_desktop_keys(text, keys)
-                if removed:
-                    planned[p] = updated
-                    removed_total += len(removed)
+            p = desktop_table_path(root, lang)
+            if not p.is_file():
+                continue
+            updated, removed = prune_desktop_keys(p.read_text(encoding='utf-8'), keys)
+            if removed:
+                planned[p] = updated
+                removed_total += len(removed)
 
     elif surface in ('android', 'android-tv'):
         res_dir = root / ANDROID_REL

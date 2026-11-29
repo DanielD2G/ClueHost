@@ -12,6 +12,9 @@ pub fn with_lang<T>(lang: Lang, f: impl FnOnce() -> T) -> T {
 fn english_is_the_literal_and_german_is_looked_up() {
     assert_eq!(translate(Lang::En, "Add PC"), "Add PC");
     assert_eq!(translate(Lang::De, "Add PC"), "PC hinzufügen");
+    assert_eq!(translate(Lang::De, "Frame limiter"), "Bildratenbegrenzer");
+    assert_eq!(translate(Lang::En, "Frame limiter"), "Frame limiter");
+    assert!(Lang::De.texts().any(|t| t == "Bildratenbegrenzer"), "fonts see the full table");
     assert_eq!(translate(Lang::De, "text nobody translated"), "text nobody translated");
     with_lang(Lang::De, || assert_eq!(tr("Cancel"), "Abbrechen"));
     assert_eq!(tr("Cancel"), "Cancel", "another test's language does not leak");
@@ -384,8 +387,7 @@ fn every_table_is_clean() {
     for (lang, ..) in &LANGS[1..] {
         let mut seen = std::collections::HashSet::new();
         for (english, text) in lang.entries() {
-            // Both tables count: a key in strings/ and strings_70/ is a duplicate too.
-            assert!(seen.insert(*english), "{english:?} is in the {lang:?} tables twice");
+            assert!(seen.insert(english), "{english:?} is in the {lang:?} table twice");
             assert!(!english.trim().is_empty() && !text.trim().is_empty(), "{english:?} has an empty side in {lang:?}");
             let (e, t) = (placeholders(english), placeholders(text));
             let sorted = |p: &[(usize, bool)]| {
@@ -403,7 +405,7 @@ fn every_table_is_clean() {
             assert_eq!(english.ends_with('\n'), text.ends_with('\n'), "trailing newline differs in {lang:?} {english:?}");
             assert_eq!(english.matches('\n').count(), text.matches('\n').count(), "line breaks differ in {lang:?} {english:?}");
         }
-        let unused: Vec<&str> = lang.entries().map(|(e, _)| *e).filter(|e| !used.contains(*e)).collect();
+        let unused: Vec<&str> = lang.entries().map(|(e, _)| e).filter(|e| !used.contains(*e)).collect();
         assert!(unused.is_empty(), "{lang:?} entries no source uses (renamed English text?):\n{}", unused.join("\n"));
     }
 }
@@ -445,7 +447,7 @@ fn no_shown_text_says_experimental_in_any_language() {
     // The word in each language, as its Android translation would say it.
     let words = ["experiment", "expérimental", "sperimental", "eksperyment", "эксперимент", "експеримент", "deneysel", "実験", "실험", "实验", "實驗"];
     for (lang, ..) in &LANGS[1..] {
-        let found: Vec<&str> = lang.entries().map(|(_, t)| *t).filter(|t| words.iter().any(|w| t.to_lowercase().contains(w))).collect();
+        let found: Vec<&str> = lang.entries().map(|(_, t)| t).filter(|t| words.iter().any(|w| t.to_lowercase().contains(w))).collect();
         assert!(found.is_empty(), "{lang:?} text says Experimental:\n{}", found.join("\n"));
     }
     let shown = |file: &str, text: &str| marked().iter().any(|m| m.file == file && m.text == text);
