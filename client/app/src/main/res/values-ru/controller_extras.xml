@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Controller and keyboard options -->
-    <string name="title_checkbox_disable_rumble">Отключить вибрацию</string>
-    <string name="summary_checkbox_disable_rumble">Отключает любую вибрацию, которую запрашивает игра: обычную, вибрацию триггеров и тактильную отдачу. Включайте, только если вибрация не нужна совсем.</string>
     <string name="title_checkbox_mouse_emulation_fixed_step">Точная мышь на контроллере</string>
     <string name="summary_checkbox_mouse_emulation_fixed_step">В режиме мыши на контроллере удержание X перемещает указатель фиксированными шагами в пикселях — для мелких целей. Y удваивает шаг, от 1 до 128 пикселей.</string>
     <string name="stream_mouse_step">Шаг мыши: %1$d пкс</string>

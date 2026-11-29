@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Controller and keyboard options -->
-    <string name="title_checkbox_disable_rumble">关闭震动</string>
-    <string name="summary_checkbox_disable_rumble">停止游戏请求的所有震动：手柄震动、扳机震动和触觉反馈。除非你完全不想要震动，否则请保持关闭。</string>
     <string name="title_checkbox_mouse_emulation_fixed_step">精确手柄鼠标</string>
     <string name="summary_checkbox_mouse_emulation_fixed_step">在手柄鼠标模式下，按住 X 时指针以固定的像素步长移动，便于点中小目标。按 Y 可将步长加倍，范围为 1 到 128 像素。</string>
     <string name="stream_mouse_step">鼠标步长：%1$d 像素</string>

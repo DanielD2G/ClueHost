@@ -58,7 +58,6 @@
     <string name="discovery_add">PC 직접 추가</string>
     <string name="discovery_help">페어링 도움말</string>
     <string name="wol_help_title">Wake-on-LAN 설정</string>
-    <string name="summary_wol_help">앱에서 절전 상태의 PC를 절전 해제하는 방법을 알아보세요.</string>
     <string name="wol_help_text">이 기기에서 절전 중인 PC를 깨웁니다. PC에서 Wake-on-LAN을 켜고 유선 네트워크로 연결해야 하며, 이 기기가 PC가 켜져 있을 때 한 번 연결한 적이 있어야 합니다.</string>
     <string name="connection_test_cant_connect">이 PC에 연결할 수 없습니다</string>
     <string name="connection_test_cant_connect_step">PC가 켜져 있고 이 네트워크에 연결되어 있는지 확인한 다음 다시 시도하세요.</string>

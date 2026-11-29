@@ -21,7 +21,6 @@
 
     <!-- Short lines under a row -->
     <string name="settings_needs_host_support">Needs PC support</string>
-    <string name="settings_pc_display_mode_value">Set for each PC in its menu</string>
     <string name="settings_help_summary">Setup, pairing and common fixes.</string>
     <string name="settings_latency_benchmark_summary">Tests this device’s decode and display timing without a PC.</string>
     <string name="settings_low_latency_partial">Partly off</string>

@@ -144,10 +144,7 @@ pub(super) struct AudioQueue {
 }
 
 impl AudioQueue {
-    pub(super) fn new(packet_duration_ms: u32, app_version: [i32; 4]) -> Self {
-        let v = app_version;
-        // GFE before 3.19 breaks invariants the FEC logic needs; pass its audio straight through.
-        let modern = v[0] > 7 || (v[0] == 7 && (v[1] > 1 || (v[1] == 1 && v[2] >= 415)));
+    pub(super) fn new(packet_duration_ms: u32) -> Self {
         Self {
             blocks: VecDeque::new(),
             free_blocks: Vec::new(),
@@ -158,7 +155,7 @@ impl AudioQueue {
             last_oos_seq: 0,
             received_oos_data: false,
             synchronizing: true,
-            incompatible_server: !modern,
+            incompatible_server: false,
             incompatible_streak: 0,
             packet_duration: packet_duration_ms,
             chunked: false,

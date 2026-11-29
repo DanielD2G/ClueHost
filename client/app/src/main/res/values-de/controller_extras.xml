@@ -1,7 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_checkbox_disable_rumble">Vibration ausschalten</string>
-    <string name="summary_checkbox_disable_rumble">Stoppt alles, was ein Spiel vibrieren lässt: Vibration, Trigger-Vibration und Haptik. Lass es aus, außer du willst gar keine Vibration.</string>
     <string name="title_checkbox_mouse_emulation_fixed_step">Präzise Controller-Maus</string>
     <string name="summary_checkbox_mouse_emulation_fixed_step">Im Controller-Mausmodus bewegt sich der Zeiger in festen Pixelschritten, solange X gehalten wird, für kleine Ziele. Y verdoppelt den Schritt, von 1 bis 128 Pixel.</string>
     <string name="stream_mouse_step">Mausschritt: %1$d px</string>

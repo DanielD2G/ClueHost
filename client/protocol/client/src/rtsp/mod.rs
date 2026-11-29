@@ -4,10 +4,9 @@
 //! Port of Nightjar's `android_rtsp.c`, which is moonlight-common-c's `RtspConnection.c`
 //! (874ac954, GPL-3.0, Cameron Gutman and contributors) with Rubylight's PyroWave and control
 //! message negotiation and the microphone negotiation of ClassicOldSong/moonlight-common-c
-//! (784fa1d0, GPL-3.0). [`Handshake`] is the socket-free state machine;
-//! [`perform_handshake`] drives it over TCP, one connection per request, including
-//! Sunshine's encrypted RTSP (`rtspenc://`). RTSP over ENet (GFE before 3.22's 7.1.404) is
-//! not supported.
+//! (784fa1d0, GPL-3.0). [`Handshake`] is the socket-free state machine; [`transact`] drives
+//! each request over TCP, one connection per request, including Sunshine's encrypted RTSP
+//! (`rtspenc://`). GFE before 3.22 (`appversion < 7.1.431`) is not supported.
 
 mod describe;
 pub mod dolby_ss;
@@ -21,7 +20,7 @@ pub use describe::{
 };
 pub use handshake::Handshake;
 pub use message::{parse_response, RtspRequest, RtspResponse};
-pub use transport::{perform_handshake, transact};
+pub use transport::transact;
 
 use crate::sdp::{self, StreamConfig};
 use std::net::IpAddr;
@@ -145,8 +144,6 @@ fn ping_payload(response: &RtspResponse) -> Option<[u8; 16]> {
 pub struct HandshakeParams {
     /// The host's resolved address.
     pub address: IpAddr,
-    /// The scope of a link-local IPv6 address, 0 otherwise.
-    pub ipv6_scope_id: u32,
     /// The serverinfo `appversion`.
     pub app_version: String,
     /// ServerCodecModeSupport, trusted (see `ServerInfo::trusted_codec_mode_support`).
@@ -174,7 +171,6 @@ pub struct RtspOutcome {
     /// overhead, height even.
     pub config: StreamConfig,
     pub app_version: [i32; 4],
-    pub rtsp_client_version: i32,
     pub session_id: String,
     pub negotiated_video_format: u32,
     /// Video decoder capabilities after the 4K GameStream RFI rule; direct submit is

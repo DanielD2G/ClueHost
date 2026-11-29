@@ -6,13 +6,11 @@
     <string name="osc_stick_fixed">Fest</string>
     <string name="title_seekbar_osc_stick_deadzone">Totzone der modernen Sticks</string>
     <string name="summary_seekbar_osc_stick_deadzone">Wie weit sich ein Daumen bewegt, bevor ein Stick reagiert. Erhöhe den Wert, wenn ein ruhender Daumen Kamera oder Figur driften lässt; senke ihn für feineres Zielen.</string>
-    <string name="pad_edit_title">Controller-Layout bearbeiten</string>
     <string name="pad_edit_all">Alle Tasten</string>
     <string name="pad_edit_hidden">%1$s (ausgeblendet)</string>
     <string name="pad_edit_hint">Zum Verschieben ziehen, zum Ändern der Größe zusammenziehen, antippen, um nur diese zu ändern.</string>
     <string name="pad_edit_smaller">Kleiner</string>
     <string name="pad_edit_larger">Größer</string>
-    <string name="pad_edit_size">Größe</string>
     <string name="pad_edit_this_game">Nur für dieses Spiel</string>
     <string name="pad_edit_hide">Ausblenden</string>
     <string name="pad_edit_show">Einblenden</string>

@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_packed_444">フルクロマ</string>
-    <string name="summary_packed_444">Rubylight のフルクロマ設定と、対応する HEVC/AV1 ハードウェアデコーダーが必要です。PC またはこのデバイスが対応していない場合、ストリームはフルクロマなしで開始します。HDR には対応する 10 ビット HDR 表示サーフェスも必要です。</string>
     <string name="title_frame_warp">Frame Warp</string>
     <string name="summary_frame_warp">マウスや右スティックでの視点の回転を、映像をずらして次のリフレッシュで表示します。HUD は動かず、回転中は画面の端が近似表示になります。PC の対応が必要です。Dolby Vision対応の画面では、オンにするとストリームはHDR10になります。</string>
     <string name="frame_warp_overlay_mouse">Frame Warp: 確定 %1$s px/カウント、遅延 %2$s ms、シフト %3$s px（最大 %4$s）</string>
@@ -18,9 +17,6 @@
     <string name="summary_tv_display_compatibility">ほとんどのテレビではオフのままにしてください。表示のペーシングが停滞またはフリーズすると、Nightjar が見えないコンポジターレイヤーを自動的に有効にします。開始直後からカクつき、ちらつき、再起動が起きるテレビではオンにして最初から強制してください。</string>
     <string name="scut_deleted_pc">PC は削除されています</string>
     <string name="scut_not_paired">PC はペアリングされていません</string>
-    <string name="scut_pc_not_found">PC が見つかりません</string>
-    <string name="scut_invalid_uuid">無効な PC です</string>
-    <string name="scut_invalid_app_id">無効なアプリです</string>
     <string name="help_loading_title">ヘルプ</string>
     <string name="help_loading_msg">ヘルプページを読み込んでいます…</string>
     <string name="pcview_menu_header_online">オンライン</string>
@@ -76,7 +72,6 @@
     <string name="conn_hardware_latency">平均ハードウェア デコード時間:</string>
     <string name="conn_starting">開始しています</string>
     <string name="conn_error_title">接続エラー</string>
-    <string name="conn_error_msg">開始できませんでした</string>
     <string name="conn_terminated_title">接続が終了しました</string>
     <string name="conn_terminated_msg">接続が終了しました。</string>
     <string name="error_code_prefix">エラーコード:</string>
@@ -99,7 +94,6 @@
     <string name="resolution_source_fixed_profile">固定、PC プロファイル</string>
     <string name="perf_overlay_decoder">デコーダー: %1$s</string>
     <string name="perf_overlay_incomingfps">受信: %1$.2f FPS</string>
-    <string name="perf_overlay_renderingfps">レンダリング: %1$.2f FPS</string>
     <string name="perf_overlay_netdrops">ネットワークのフレーム損失: %1$.2f%%</string>
     <string name="perf_overlay_decoder_drops">デコーダーの破棄: %1$d フレーム（デコーダーが追いつきませんでした）</string>
     <string name="perf_overlay_netlatency">ネットワーク: %1$d ms（±%2$d ms）</string>
@@ -113,16 +107,10 @@
     <string name="applist_menu_cancel">キャンセル</string>
     <string name="applist_menu_details">詳細を表示</string>
     <string name="applist_menu_scut">ショートカットを作成</string>
-    <string name="applist_menu_tv_channel">チャンネルに追加</string>
     <string name="applist_menu_hide_app">ゲームを非表示</string>
-    <string name="applist_refresh_title">アプリ一覧</string>
-    <string name="applist_refresh_msg">アプリを更新しています…</string>
-    <string name="applist_refresh_error_title">エラー</string>
-    <string name="applist_refresh_error_msg">アプリ一覧を取得できませんでした</string>
     <string name="applist_quit_app">終了しています</string>
     <string name="applist_quit_success">終了しました</string>
     <string name="applist_quit_confirmation">PC 上のゲームを終了しますか？\n実行中のゲームの保存していない進行状況は失われます。</string>
-    <string name="applist_details_id">アプリ ID:</string>
     <string name="title_add_pc">PC を追加</string>
     <string name="msg_add_pc">PC に接続しています…</string>
     <string name="addpc_fail">PC で Apollo、Rubylight、Sunshine、Vibepollo などの Moonlight 互換ストリーミングアプリを起動し、ファイアウォールで許可してください。</string>
@@ -147,7 +135,6 @@
     <string name="title_checkbox_enable_audiofx">システムの音声エフェクトを許可</string>
     <string name="summary_checkbox_enable_audiofx">Android のイコライザやエフェクトで音声を処理できるようにします。音声の遅延が増えることがあります。そうしたエフェクトを使わない限り、オフのままにしてください。</string>
     <string name="category_gamepad_settings">コントローラ</string>
-    <string name="summary_checkbox_multi_controller">オン: 各コントローラが別々のプレイヤーになり、PC はコントローラが接続されている間だけそれを認識します。オフ: すべてのコントローラがプレイヤー 1 として動作し、PC は常に 1 台のコントローラを認識します。</string>
     <string name="title_checkbox_vibrate_fallback">振動をデバイスで再現</string>
     <string name="summary_checkbox_vibrate_fallback">コントローラに振動モーターがないとき、プレイヤー 1 の振動をこのデバイスで再現します。このデバイスを手に持ってプレイする場合はオンにしてください。</string>
     <string name="title_seekbar_vibrate_fallback_strength">デバイスの振動の強さ</string>
@@ -253,7 +240,6 @@
     <string name="title_enable_post_stream_toast">ストリーミング後にデコード時間を表示</string>
     <string name="summary_enable_post_stream_toast">ストリーム終了時に平均デコード時間を表示します。これはこのデバイスのデコード時間だけで、エンドツーエンドの遅延ではありません。</string>
     <string name="toast_controller_type_changed">モーション操作によってコントローラの種類が変わる場合があります。</string>
-    <string name="local_network_rationale">PC を見つけるには、ローカル ネットワークへのアクセスを許可してください。</string>
     <string name="resolution_360p">360p</string>
     <string name="resolution_480p">480p</string>
     <string name="resolution_720p">720p</string>
@@ -334,7 +320,6 @@
     <string name="title_network_priority">ストリームの通信を優先</string>
     <string name="summary_network_priority">このデバイスで、ストリームの通信とスレッドを優先します。オンのままにし、負荷がかかったときのストリームの動作を比較するときにのみオフにしてください。</string>
     <string name="stream_menu">ストリーム</string>
-    <string name="stream_continue">ストリーミングを続ける</string>
     <string name="stream_disconnect">切断</string>
     <string name="stream_clipboard_send">クリップボードを PC に送信</string>
     <string name="stream_clipboard_receive">PC のクリップボードをコピー</string>

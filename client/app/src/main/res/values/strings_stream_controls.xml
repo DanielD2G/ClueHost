@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="stream_touch_mode">Touch mode</string>
-    <string name="stream_keyboard">Keyboard</string>
     <string name="stream_controls_show">Show on-screen controls</string>
     <string name="stream_controls_hide">Hide on-screen controls</string>
     <string name="stream_controls_layout">Edit controller layout</string>

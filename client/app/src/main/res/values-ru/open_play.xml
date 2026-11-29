@@ -15,9 +15,4 @@
     <string name="open_play_no_network">Нет сети, поэтому Nightjar открылся как обычно.</string>
     <string name="open_play_waiting_network">Ожидание сети…</string>
     <string name="open_play_no_answer">%1$s не ответил вовремя.</string>
-    <string-array name="open_on_start_names">
-        <item>Показать мои ПК</item>
-        <item>Продолжить последнюю игру</item>
-        <item>Выбранная игра</item>
-    </string-array>
 </resources>

@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="stream_touch_mode">Modo de toque</string>
-    <string name="stream_keyboard">Teclado</string>
     <string name="stream_controls_show">Mostrar controles na tela</string>
     <string name="stream_controls_hide">Ocultar controles na tela</string>
     <string name="stream_controls_layout">Editar layout do controle</string>

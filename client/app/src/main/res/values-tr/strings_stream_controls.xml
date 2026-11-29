@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="stream_touch_mode">Dokunma modu</string>
-    <string name="stream_keyboard">Klavye</string>
     <string name="stream_controls_show">Ekran kontrollerini göster</string>
     <string name="stream_controls_hide">Ekran kontrollerini gizle</string>
     <string name="stream_controls_layout">Kumanda düzenini düzenle</string>

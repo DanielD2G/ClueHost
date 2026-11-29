@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Controller and keyboard options -->
-    <string name="title_checkbox_disable_rumble">Wyłącz wibracje</string>
-    <string name="summary_checkbox_disable_rumble">Wyłącza wszystkie wibracje, o które prosi gra: wibracje, wibracje spustów i haptykę. Zostaw wyłączone, chyba że nie chcesz żadnych wibracji.</string>
     <string name="title_checkbox_mouse_emulation_fixed_step">Precyzyjna mysz kontrolera</string>
     <string name="summary_checkbox_mouse_emulation_fixed_step">W trybie myszy kontrolera przytrzymanie X przesuwa wskaźnik o stałe kroki w pikselach, do trafiania w małe cele. Y podwaja krok, od 1 do 128 pikseli.</string>
     <string name="stream_mouse_step">Krok myszy: %1$d px</string>

@@ -1,7 +1,6 @@
 /**
  * Persistent host registry adapter backed by Rust {@code HostStore} ({@code hosts.json}) via
- * {@link NightjarHostsJni}, with one-time migration from SQLite {@code computers4.db} and
- * {@code LegacyDatabaseReader}/{@code 2}/{@code 3}.
+ * {@link NightjarHostsJni}, with one-time migration from SQLite {@code computers4.db}.
  */
 package com.limelight.computers;
 
@@ -91,7 +90,6 @@ public class ComputerDatabaseManager {
 
     private static void migrateLegacy(Context app, long handle) {
         List<ComputerDetails> combined = new ArrayList<>();
-        List<String> deleteAfter = new ArrayList<>();
 
         File v4Db = app.getDatabasePath(COMPUTER_DB_NAME);
         if (v4Db != null && v4Db.exists()) {
@@ -103,22 +101,6 @@ public class ComputerDatabaseManager {
             combined.addAll(v4);
         }
 
-        List<ComputerDetails> v1 = LegacyDatabaseReader.migrateAllComputers(app);
-        if (!v1.isEmpty()) {
-            combined.addAll(v1);
-            deleteAfter.add("computers.db");
-        }
-        List<ComputerDetails> v2 = LegacyDatabaseReader2.migrateAllComputers(app);
-        if (!v2.isEmpty()) {
-            combined.addAll(v2);
-            deleteAfter.add("computers2.db");
-        }
-        List<ComputerDetails> v3 = LegacyDatabaseReader3.migrateAllComputers(app);
-        if (!v3.isEmpty()) {
-            combined.addAll(v3);
-            deleteAfter.add("computers3.db");
-        }
-
         Json.Arr arr = Json.arr();
         for (ComputerDetails details : combined) {
             if (details != null && details.uuid != null && !details.uuid.isEmpty()) {
@@ -126,11 +108,6 @@ public class ComputerDatabaseManager {
             }
         }
         NightjarHostsJni.hostStoreImportLegacy(handle, arr.toString());
-        if (NightjarHostsJni.hostStoreHasMigrated(handle)) {
-            for (String db : deleteAfter) {
-                app.deleteDatabase(db);
-            }
-        }
     }
 
     private static List<ComputerDetails> readSqliteV4(String path) {
@@ -204,16 +181,6 @@ public class ComputerDatabaseManager {
         if (details != null && details.uuid != null) {
             NightjarHostsJni.hostStoreDelete(handle, details.uuid);
         }
-    }
-
-    public static JSONObject tupleToJson(ComputerDetails.AddressTuple tuple) throws JSONException {
-        if (tuple == null) {
-            return null;
-        }
-        JSONObject json = new JSONObject();
-        json.put(AddressFields.ADDRESS, tuple.address);
-        json.put(AddressFields.PORT, tuple.port);
-        return json;
     }
 
     public static ComputerDetails.AddressTuple tupleFromJson(JSONObject json, String name) throws JSONException {

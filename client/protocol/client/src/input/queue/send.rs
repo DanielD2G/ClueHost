@@ -210,26 +210,6 @@ impl InputQueue {
         Ok(())
     }
 
-    /// `LiSendControllerEvent`: controller 0 alone.
-    pub fn send_single_controller(
-        &mut self,
-        buttons: u32,
-        left_trigger: u8,
-        right_trigger: u8,
-        left_stick: (i16, i16),
-        right_stick: (i16, i16),
-    ) -> Result<(), InputError> {
-        self.send_controller(
-            0,
-            1,
-            buttons,
-            left_trigger,
-            right_trigger,
-            left_stick,
-            right_stick,
-        )
-    }
-
     /// Tells a host with `ControllerIdentityVersion` which controller `number` is, by its USB
     /// vendor and product. Send it before the arrival: the host chooses the virtual pad then.
     /// Nothing is sent to any other host.

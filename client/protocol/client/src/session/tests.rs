@@ -248,7 +248,6 @@ fn dropping_audio_stream_stops_and_cleans_up_renderer() {
         let next_socket = Arc::new(super::net::NextSocket::default());
         let receiver = AudioReceiver::new(AudioConfig {
             packet_duration_ms: 5,
-            app_version: [7, 1, 431, -1],
             encryption: None,
         });
         let audio_shared = Arc::new(super::audio::AudioShared::default());

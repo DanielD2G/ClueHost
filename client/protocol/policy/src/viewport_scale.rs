@@ -38,9 +38,6 @@ pub struct Viewport {
 
 /// Smallest target where a finger or a pointer meets it, in system dp (`layout.touchMin`).
 pub const TOUCH_MIN_DP: f32 = 48.0;
-/// A TV's optical scale over the 720p reference (`layout.tvScaleFactor`): 48 reference dp are 72
-/// lines of a 1080-line picture.
-pub const TV_SCALE_FACTOR: f32 = 1.5;
 /// The canvas every TV is normalised to, in dp: Android's own for 1080p.
 pub const TV_CANVAS_DP: (f32, f32) = (960.0, 540.0);
 /// A compact TV screen's share of the interface size.

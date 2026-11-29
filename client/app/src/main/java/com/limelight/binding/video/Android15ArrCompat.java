@@ -152,11 +152,6 @@ public final class Android15ArrCompat {
         return OemProfile.GENERIC;
     }
 
-    /** Detects the current device's OEM profile using {@link Build}. */
-    public static OemProfile detectCurrentOemProfile() {
-        return detectOemProfile(Build.MANUFACTURER, Build.BRAND, Build.VERSION.SDK_INT);
-    }
-
     /** Plain-English unlock guidance for OEM / Android 15 60 Hz clamps, exported to Stream Doctor. */
     public static String oemUnlockHint(OemProfile profile) {
         switch (profile) {

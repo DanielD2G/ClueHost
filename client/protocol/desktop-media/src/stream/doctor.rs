@@ -4,7 +4,9 @@
 //! and offers the trial, and the launcher shows the report after a stream that had findings.
 
 use nightjar_core::session::ReceiveBuffer;
-use nightjar_policy::health::{BitrateTrial, Finding, Report, StreamHealth, TrialOffer, TrialRefused};
+use nightjar_policy::health::{BitrateTrial, Finding, Report, StreamHealth, TrialRefused};
+#[cfg(test)]
+use nightjar_policy::health::TrialOffer;
 use nightjar_policy::stats::{LateFrames, RecentP95, Stats};
 
 use crate::strings::{tr, trf};
@@ -173,14 +175,6 @@ pub fn report_text(report: &Report) -> String {
 /// The trial's help, under the report while a trial can be tried or undone.
 pub fn trial_help() -> &'static str {
     tr("A bitrate trial changes only this session. Compare another 30 seconds of similar gameplay, then return here to undo it. Manual or automatic bitrate changes replace the trial.")
-}
-
-pub fn offer_label(offer: TrialOffer) -> Option<&'static str> {
-    match offer {
-        TrialOffer::None => None,
-        TrialOffer::Try => Some(tr("Try a lower bitrate")),
-        TrialOffer::Undo => Some(tr("Undo bitrate trial")),
-    }
 }
 
 /// The report after a stream, when it found something worth a look. With "Hide connection

@@ -5,11 +5,10 @@ use std::time::Duration;
 
 use jni::JNIEnv;
 use jni::objects::{JClass, JString};
-use jni::sys::{JNI_FALSE, jboolean, jbyteArray, jint, jlong, jstring};
+use jni::sys::{JNI_FALSE, jboolean, jint, jlong, jstring};
 use nightjar_core::http::{
     AppRole, DisplayLuminance, Error, HostDisplay, LaunchRequest, LaunchUnanswered,
     asks_to_confirm_replace, asks_to_confirm_terminate, is_role_completed, is_terminate_completed,
-    random_ri_key,
 };
 use nightjar_core::sdp::AudioConfiguration;
 use rubylight_protocol::fec_report::FecChoice;
@@ -105,18 +104,6 @@ fn parse_launch_request(v: &Value) -> Result<LaunchRequest, Error> {
         rtx_video: v["rtx_video"].as_bool(),
         hdr_static_only: v["hdr_static_only"].as_bool().unwrap_or(false),
     })
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarHttpJni_randomRiKey(
-    env: JNIEnv,
-    _: JClass,
-) -> jbyteArray {
-    let key = random_ri_key();
-    match env.byte_array_from_slice(&key) {
-        Ok(arr) => arr.into_raw(),
-        Err(_) => std::ptr::null_mut(),
-    }
 }
 
 #[unsafe(no_mangle)]

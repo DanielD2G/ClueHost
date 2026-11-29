@@ -292,34 +292,6 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_testClientCon
     ) as jint
 }
 
-/// [`nightjar_core::stun::find_external_ipv4`]: this device's WAN IPv4 address as text, or null
-/// when the STUN server did not answer in three seconds.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_findExternalAddressIP4(
-    mut env: JNIEnv,
-    _: JClass,
-    stun_host_name: JString,
-    stun_port: jint,
-) -> jstring {
-    let Some(server) = string(&mut env, &stun_host_name) else {
-        return std::ptr::null_mut();
-    };
-    match nightjar_core::stun::find_external_ipv4(
-        &server,
-        stun_port as u16,
-        nightjar_core::stun::STUN_TIMEOUT,
-    ) {
-        Ok(Some(address)) => env
-            .new_string(address.to_string())
-            .map_or(std::ptr::null_mut(), |text| text.into_raw()),
-        Ok(None) => std::ptr::null_mut(),
-        Err(e) => {
-            platform::warn(&format!("STUN {server}:{stun_port} failed: {e}"));
-            std::ptr::null_mut()
-        }
-    }
-}
-
 /// The address the running session connected to, as text (`HostLossWatch` asks it, never DNS);
 /// null without a session.
 #[unsafe(no_mangle)]

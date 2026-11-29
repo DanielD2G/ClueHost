@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="stream_touch_mode">Tryb dotyku</string>
-    <string name="stream_keyboard">Klawiatura</string>
     <string name="stream_controls_show">Pokaż sterowanie ekranowe</string>
     <string name="stream_controls_hide">Ukryj sterowanie ekranowe</string>
     <string name="stream_controls_layout">Edytuj układ kontrolera</string>

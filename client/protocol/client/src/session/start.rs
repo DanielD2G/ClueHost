@@ -158,14 +158,9 @@ pub(super) fn start(
     listener.stage_complete(Stage::AudioStreamInit);
 
     listener.stage_starting(Stage::RtspHandshake);
-    let scope = match remote {
-        SocketAddr::V6(v6) => v6.scope_id(),
-        SocketAddr::V4(_) => 0,
-    };
     let rtsp_fail = |e: RtspError| fail(Stage::RtspHandshake, rtsp_error_code(&e), e.to_string());
     let mut handshake = Handshake::new(HandshakeParams {
         address: remote.ip(),
-        ipv6_scope_id: scope,
         app_version: host.app_version.clone(),
         server_codec_mode_support: host.server_codec_mode_support,
         rtsp_session_url: host.rtsp_session_url.clone(),
@@ -488,7 +483,6 @@ pub(super) fn start(
         renderer.start();
         let mut receiver = AudioReceiver::new(AudioConfig {
             packet_duration_ms: duration,
-            app_version: outcome.app_version,
             encryption: outcome.audio_encryption_enabled.then_some(AudioEncryption {
                 key: stream.remote_input_aes_key,
                 iv: stream.remote_input_aes_iv,

@@ -28,8 +28,6 @@
     <string name="console_detail_replaces">%1$s est en cours. Lancer ce jeu le fermera.</string>
     <string name="console_profile_values">%1$d × %2$d, %3$d FPS, %4$s Mbps</string>
     <string name="console_profile_main">Paramètres principaux</string>
-    <string name="console_home_setting_title">Ouvrir sur l’accueil</string>
-    <string name="console_home_setting_summary">Démarre sur les jeux à reprendre et votre bibliothèque. Désactivé, l’application démarre sur la liste des PC.</string>
     <!-- tv-redesign-4 -->
     <string name="console_row_recent">Joués récemment</string>
     <string name="console_row_other">Autres applis</string>

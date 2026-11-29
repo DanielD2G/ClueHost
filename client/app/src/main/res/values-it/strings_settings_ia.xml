@@ -14,7 +14,6 @@
     <string name="settings_category_decoder">Decoder</string>
     <string name="settings_category_diagnostics">Diagnostica</string>
     <string name="settings_needs_host_support">Richiede il supporto del PC</string>
-    <string name="settings_pc_display_mode_value">Si imposta per ogni PC nel suo menu</string>
     <string name="settings_help_summary">Configurazione, accoppiamento e soluzioni comuni.</string>
     <string name="settings_latency_benchmark_summary">Testa i tempi di decodifica e visualizzazione di questo dispositivo senza un PC.</string>
     <string name="settings_low_latency_partial">Parzialmente disattivata</string>

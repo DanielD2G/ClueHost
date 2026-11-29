@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_packed_444">全色度</string>
-    <string name="summary_packed_444">需要启用 Rubylight 的全色度选项，并使用兼容的 HEVC/AV1 硬件解码器。如果电脑或此设备不支持，串流将以普通色度开始。HDR 还需要兼容的 10 位 HDR 显示表面。</string>
     <string name="title_frame_warp">Frame Warp</string>
     <string name="summary_frame_warp">通过平移画面，在下一次刷新时就显示鼠标和右摇杆的视角转动；HUD 保持不动，转动时画面边缘为近似填补。需要电脑支持。在 Dolby Vision 屏幕上开启后，视频流为 HDR10。</string>
     <string name="frame_warp_overlay_mouse">Frame Warp：已锁定 %1$s px/计数，延迟 %2$s ms，平移 %3$s px（峰值 %4$s）</string>
@@ -18,9 +17,6 @@
     <string name="summary_tv_display_compatibility">大多数电视上请保持关闭：如果显示节奏停滞或冻结，Nightjar 会自动启用不可见的合成器图层。在开始流式传输后立即出现卡顿、闪烁或重启的电视上，可开启以从头强制启用该图层。</string>
     <string name="scut_deleted_pc">电脑已删除</string>
     <string name="scut_not_paired">电脑未配对</string>
-    <string name="scut_pc_not_found">未找到电脑</string>
-    <string name="scut_invalid_uuid">无效的电脑</string>
-    <string name="scut_invalid_app_id">无效的应用</string>
     <string name="help_loading_title">帮助</string>
     <string name="help_loading_msg">正在加载帮助页面…</string>
     <string name="pcview_menu_header_online">在线</string>
@@ -76,7 +72,6 @@
     <string name="conn_hardware_latency">平均硬件解码时间：</string>
     <string name="conn_starting">正在启动</string>
     <string name="conn_error_title">连接错误</string>
-    <string name="conn_error_msg">启动失败</string>
     <string name="conn_terminated_title">连接已终止</string>
     <string name="conn_terminated_msg">连接已终止。</string>
     <string name="error_code_prefix">错误代码：</string>
@@ -99,7 +94,6 @@
     <string name="resolution_source_fixed_profile">固定，电脑配置</string>
     <string name="perf_overlay_decoder">解码器：%1$s</string>
     <string name="perf_overlay_incomingfps">接收：%1$.2f FPS</string>
-    <string name="perf_overlay_renderingfps">渲染：%1$.2f FPS</string>
     <string name="perf_overlay_netdrops">网络丢帧：%1$.2f%%</string>
     <string name="perf_overlay_decoder_drops">解码器丢帧：%1$d 帧，解码器跟不上</string>
     <string name="perf_overlay_netlatency">网络：%1$d ms（±%2$d ms）</string>
@@ -113,16 +107,10 @@
     <string name="applist_menu_cancel">取消</string>
     <string name="applist_menu_details">查看详情</string>
     <string name="applist_menu_scut">创建快捷方式</string>
-    <string name="applist_menu_tv_channel">添加到频道</string>
     <string name="applist_menu_hide_app">隐藏游戏</string>
-    <string name="applist_refresh_title">应用列表</string>
-    <string name="applist_refresh_msg">正在刷新应用…</string>
-    <string name="applist_refresh_error_title">错误</string>
-    <string name="applist_refresh_error_msg">无法获取应用列表</string>
     <string name="applist_quit_app">正在退出</string>
     <string name="applist_quit_success">已成功退出</string>
     <string name="applist_quit_confirmation">要退出电脑上的游戏吗？\n正在运行的游戏中未保存的进度将会丢失。</string>
-    <string name="applist_details_id">应用 ID：</string>
     <string name="title_add_pc">添加电脑</string>
     <string name="msg_add_pc">正在连接电脑…</string>
     <string name="addpc_fail">请在电脑上启动兼容 Moonlight 的串流应用（例如 Apollo、Rubylight、Sunshine 或 Vibepollo），并允许其通过防火墙。</string>
@@ -147,7 +135,6 @@
     <string name="title_checkbox_enable_audiofx">允许系统音效</string>
     <string name="summary_checkbox_enable_audiofx">让 Android 均衡器和音效处理声音。可能增加音频延迟；除非你使用这类音效，否则请保持关闭。</string>
     <string name="category_gamepad_settings">手柄</string>
-    <string name="summary_checkbox_multi_controller">开启：每个手柄都是独立的玩家，只有在连接了手柄时电脑才会识别到手柄。关闭：所有手柄都作为玩家 1，电脑始终识别到一个手柄。</string>
     <string name="title_checkbox_vibrate_fallback">用设备振动模拟手柄震动</string>
     <string name="summary_checkbox_vibrate_fallback">手柄没有震动马达时，由此设备振动来代替玩家 1 的手柄震动。如果你玩的时候手持此设备，请开启。</string>
     <string name="title_seekbar_vibrate_fallback_strength">设备振动强度</string>
@@ -253,7 +240,6 @@
     <string name="title_enable_post_stream_toast">串流结束后显示解码时间</string>
     <string name="summary_enable_post_stream_toast">串流结束时显示平均解码时间：仅为此设备的解码耗时，不是端到端延迟。</string>
     <string name="toast_controller_type_changed">体感控制可能会改变手柄类型。</string>
-    <string name="local_network_rationale">允许访问本地网络以查找你的电脑。</string>
     <string name="resolution_360p">360p</string>
     <string name="resolution_480p">480p</string>
     <string name="resolution_720p">720p</string>
@@ -334,7 +320,6 @@
     <string name="title_network_priority">优先处理串流流量</string>
     <string name="summary_network_priority">在此设备上优先处理串流的网络流量和线程。请保持开启；仅在对比串流在高负载下的表现时关闭。</string>
     <string name="stream_menu">串流</string>
-    <string name="stream_continue">继续串流</string>
     <string name="stream_disconnect">断开连接</string>
     <string name="stream_clipboard_send">将剪贴板发送到电脑</string>
     <string name="stream_clipboard_receive">复制电脑剪贴板</string>

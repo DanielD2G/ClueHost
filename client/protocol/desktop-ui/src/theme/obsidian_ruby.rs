@@ -80,7 +80,6 @@ pub const DAY_ON_SURFACE: Color32 = rgb(0x111318);
 pub const DAY_ON_SURFACE_VARIANT: Color32 = rgb(0x383E4A);
 pub const DAY_OUTLINE: Color32 = rgb(0x525A6B);
 pub const DAY_OUTLINE_VARIANT: Color32 = rgb(0xAEB5C2);
-pub const DAY_HAIRLINE: Color32 = rgb(0xD8DCE4);
 
 // Rubylight Ruby accent roles (Day)
 pub const DAY_RUBY_FILL: Color32 = rgb(0xC81942);

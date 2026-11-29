@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_packed_444">Crominanza completa</string>
-    <string name="summary_packed_444">Richiede l’opzione di crominanza completa di Rubylight e un decoder hardware HEVC/AV1 compatibile. Se il PC o questo dispositivo non la supporta, lo streaming parte senza. HDR richiede anche una superficie di visualizzazione HDR a 10 bit compatibile.</string>
     <string name="title_frame_warp">Frame Warp</string>
     <string name="summary_frame_warp">Mostra le rotazioni della visuale con mouse e levetta destra già al prossimo aggiornamento, spostando l’immagine; l’HUD resta al suo posto e i bordi sono approssimati mentre ruoti. Richiede il supporto del PC. Su uno schermo Dolby Vision, con questa opzione attiva lo stream è in HDR10.</string>
     <string name="frame_warp_overlay_mouse">Frame Warp: agganciato %1$s px/unità, ritardo %2$s ms, spostamento %3$s px (picco %4$s)</string>
@@ -18,9 +17,6 @@
     <string name="summary_tv_display_compatibility">Lascialo disattivato sulla maggior parte dei televisori: Nightjar attiva automaticamente un livello di composizione invisibile se la cadenza dello schermo si blocca o si congela. Attivalo per forzare quel livello dall\'inizio sui televisori che scattano, lampeggiano o si riavviano subito.</string>
     <string name="scut_deleted_pc">PC eliminato</string>
     <string name="scut_not_paired">PC non accoppiato</string>
-    <string name="scut_pc_not_found">PC non trovato</string>
-    <string name="scut_invalid_uuid">PC non valido</string>
-    <string name="scut_invalid_app_id">App non valida</string>
     <string name="help_loading_title">Aiuto</string>
     <string name="help_loading_msg">Caricamento della pagina di aiuto…</string>
     <string name="pcview_menu_header_online">Online</string>
@@ -76,7 +72,6 @@
     <string name="conn_hardware_latency">Tempo medio di decodifica hardware:</string>
     <string name="conn_starting">Avvio in corso</string>
     <string name="conn_error_title">Errore di connessione</string>
-    <string name="conn_error_msg">Avvio non riuscito</string>
     <string name="conn_terminated_title">Connessione terminata</string>
     <string name="conn_terminated_msg">La connessione è stata terminata.</string>
     <string name="error_code_prefix">Codice di errore:</string>
@@ -99,7 +94,6 @@
     <string name="resolution_source_fixed_profile">fissata, profilo PC</string>
     <string name="perf_overlay_decoder">Decoder: %1$s</string>
     <string name="perf_overlay_incomingfps">Ricevuti: %1$.2f FPS</string>
-    <string name="perf_overlay_renderingfps">Renderizzati: %1$.2f FPS</string>
     <string name="perf_overlay_netdrops">Perdita di frame di rete: %1$.2f%%</string>
     <string name="perf_overlay_decoder_drops">Frame scartati dal decoder: %1$d, il decoder è rimasto indietro</string>
     <string name="perf_overlay_netlatency">Rete: %1$d ms (±%2$d ms)</string>
@@ -113,16 +107,10 @@
     <string name="applist_menu_cancel">Annulla</string>
     <string name="applist_menu_details">Visualizza dettagli</string>
     <string name="applist_menu_scut">Crea scorciatoia</string>
-    <string name="applist_menu_tv_channel">Aggiungi al canale</string>
     <string name="applist_menu_hide_app">Nascondi gioco</string>
-    <string name="applist_refresh_title">Elenco app</string>
-    <string name="applist_refresh_msg">Aggiornamento delle app…</string>
-    <string name="applist_refresh_error_title">Errore</string>
-    <string name="applist_refresh_error_msg">Impossibile ottenere l’elenco delle app</string>
     <string name="applist_quit_app">Chiusura</string>
     <string name="applist_quit_success">Chiusura completata</string>
     <string name="applist_quit_confirmation">Chiudere il gioco sul PC?\nI progressi non salvati del gioco in esecuzione vanno persi.</string>
-    <string name="applist_details_id">ID app:</string>
     <string name="title_add_pc">Aggiungi PC</string>
     <string name="msg_add_pc">Connessione al PC…</string>
     <string name="addpc_fail">Avvia sul PC un’app di streaming compatibile con Moonlight, come Apollo, Rubylight, Sunshine o Vibepollo, e consentila nel firewall.</string>
@@ -147,7 +135,6 @@
     <string name="title_checkbox_enable_audiofx">Consenti effetti audio di sistema</string>
     <string name="summary_checkbox_enable_audiofx">Consente a equalizzatori ed effetti di Android di elaborare l’audio. Può aggiungere ritardo all’audio; lascialo disattivato se non usi un effetto del genere.</string>
     <string name="category_gamepad_settings">Controller</string>
-    <string name="summary_checkbox_multi_controller">Attivo: ogni controller è un giocatore distinto e il PC vede un controller solo mentre ne è collegato uno. Disattivo: ogni controller agisce come giocatore 1 e il PC vede sempre un controller.</string>
     <string name="title_checkbox_vibrate_fallback">Vibrazione del dispositivo</string>
     <string name="summary_checkbox_vibrate_fallback">Questo dispositivo vibra per le vibrazioni del giocatore 1 quando il controller non ha motori di vibrazione. Attivalo se tieni in mano questo dispositivo mentre giochi.</string>
     <string name="title_seekbar_vibrate_fallback_strength">Intensità vibrazione dispositivo</string>
@@ -253,7 +240,6 @@
     <string name="title_enable_post_stream_toast">Mostra tempo di decodifica a fine stream</string>
     <string name="summary_enable_post_stream_toast">Mostra il tempo medio di decodifica al termine di uno stream: solo la decodifica di questo dispositivo, non la latenza end-to-end.</string>
     <string name="toast_controller_type_changed">I controlli di movimento potrebbero cambiare il tipo di controller.</string>
-    <string name="local_network_rationale">Consenti l’accesso alla rete locale per trovare i tuoi PC.</string>
     <string name="resolution_360p">360p</string>
     <string name="resolution_480p">480p</string>
     <string name="resolution_720p">720p</string>
@@ -334,7 +320,6 @@
     <string name="title_network_priority">Dai priorità al traffico dello stream</string>
     <string name="summary_network_priority">Dà priorità al traffico di rete e ai thread dello stream su questo dispositivo. Lascialo attivo; disattivalo solo per confrontare come va lo stream sotto carico.</string>
     <string name="stream_menu">Stream</string>
-    <string name="stream_continue">Continua lo streaming</string>
     <string name="stream_disconnect">Disconnetti</string>
     <string name="stream_clipboard_send">Invia appunti al PC</string>
     <string name="stream_clipboard_receive">Copia appunti del PC</string>

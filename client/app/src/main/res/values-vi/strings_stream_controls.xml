@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="stream_touch_mode">Chế độ cảm ứng</string>
-    <string name="stream_keyboard">Bàn phím</string>
     <string name="stream_controls_show">Hiện điều khiển trên màn hình</string>
     <string name="stream_controls_hide">Ẩn điều khiển trên màn hình</string>
     <string name="stream_controls_layout">Sửa bố cục tay cầm</string>

@@ -27,7 +27,6 @@ public final class PyroWavePace {
         public double senderMs, lossPercent = 100, worstWindowLossPercent = 100, worstFrameLossPercent = 100;
 
         public double missingTailFramePercent() { return frames == 0 ? 100.0 : 100.0 * missingTailFrames / frames; }
-        public double excessiveLossFramePercent() { return frames == 0 ? 100.0 : 100.0 * excessiveLossFrames / frames; }
 
         public static Result fromJson(org.json.JSONObject j) {
             Result r = new Result();

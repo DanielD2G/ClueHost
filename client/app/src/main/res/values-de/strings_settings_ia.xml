@@ -19,7 +19,6 @@
 
     <!-- Short lines under a row -->
     <string name="settings_needs_host_support">Braucht Unterstützung durch den PC</string>
-    <string name="settings_pc_display_mode_value">Für jeden PC in seinem Menü einstellen</string>
     <string name="settings_help_summary">Einrichtung, Koppeln und Hilfe bei häufigen Problemen.</string>
     <string name="settings_latency_benchmark_summary">Testet Dekodier- und Anzeigezeiten dieses Geräts ohne PC.</string>
     <string name="settings_low_latency_partial">Teilweise aus</string>

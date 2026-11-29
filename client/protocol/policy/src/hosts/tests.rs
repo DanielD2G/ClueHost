@@ -45,7 +45,7 @@ fn alias_normalization_respects_codepoints_and_own_name() {
 
 #[test]
 fn notices_packed_modes_and_capability_snapshot_behave_consistently() {
-    assert_eq!(HostNotice::all_count_check(), 20);
+    assert_eq!(HostNotice::all_count_check(), 19);
     let mut notices = HostNoticesState::default();
     assert!(notices.claim("pc", HostNotice::VirtualDisplayUnavailable.as_str()));
     assert!(!notices.claim("pc", HostNotice::VirtualDisplayUnavailable.as_str()));
@@ -103,7 +103,6 @@ impl HostNotice {
             Self::PyroWaveHdrLimit,
             Self::CodecUnavailable,
             Self::PyroWaveFallback,
-            Self::Host4kUnavailable,
             Self::NativeTouchUnavailable,
             Self::Sdr10Unavailable,
             Self::Sdr10NotAccepted,

@@ -76,16 +76,6 @@ impl LibraryCacheStore {
         parse_cached_entry(&text)
     }
 
-    pub fn load_for_hosts(&self, host_ids: &[String]) -> BTreeMap<String, NativeLibrary> {
-        let mut out = BTreeMap::new();
-        for id in host_ids {
-            if let Some(lib) = self.load(id) {
-                out.insert(id.clone(), lib);
-            }
-        }
-        out
-    }
-
     pub fn save(&self, host_id: &str, lib: &NativeLibrary) -> Result<(), String> {
         self.save_entry(host_id, lib, 0, &[])
     }

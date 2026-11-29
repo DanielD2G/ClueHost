@@ -14,7 +14,6 @@
     <string name="settings_category_decoder">解码器</string>
     <string name="settings_category_diagnostics">诊断</string>
     <string name="settings_needs_host_support">需要电脑支持</string>
-    <string name="settings_pc_display_mode_value">在每台电脑的菜单中单独设置</string>
     <string name="settings_help_summary">设置、配对和常见问题解决。</string>
     <string name="settings_latency_benchmark_summary">无需电脑即可测试此设备的解码和显示时序。</string>
     <string name="settings_low_latency_partial">部分关闭</string>

@@ -367,24 +367,6 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_foundat
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_foundationAbrAdd(
-    _: JNIEnv,
-    _: JClass,
-    handle: jlong,
-    completed: jint,
-    drops: jint,
-    decoded: jint,
-) {
-    FOUNDATION_ABR_SLAB.with(handle, |abr| {
-        abr.add(
-            u64::from(non_neg_u32(completed)),
-            u64::from(non_neg_u32(drops)),
-            u64::from(non_neg_u32(decoded)),
-        )
-    });
-}
-
-#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_foundationAbrAddRate(
     _: JNIEnv,
     _: JClass,

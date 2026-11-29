@@ -244,6 +244,4 @@ public final class NightjarSessionJni {
     public static native String launchCurtainTick();
 
     public static native String launchCurtainDismiss();
-
-    public static native void sessionResetForTests();
 }

@@ -5,8 +5,7 @@ use jni::JNIEnv;
 use jni::objects::{JClass, JString};
 use jni::sys::{jint, jintArray, jlong, jstring};
 use nightjar_core::mdns::{
-    CandidateKey, MdnsDiscoveryTracker, ProbeDecision, link_local_ipv6_strings,
-    select_ipv6_strings,
+    CandidateKey, MdnsDiscoveryTracker, ProbeDecision, select_ipv6_strings,
 };
 
 use crate::http::new_jstring;
@@ -86,19 +85,6 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarDiscoveryJni_mdns
         return std::ptr::null_mut();
     }
     arr.into_raw()
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarDiscoveryJni_mdnsLinkLocalIpv6(
-    mut env: JNIEnv,
-    _: JClass,
-    addrs_json: JString,
-) -> jint {
-    let list = jstr(&mut env, &addrs_json)
-        .map(|s| parse_string_array(&s))
-        .unwrap_or_default();
-    let refs: Vec<&str> = list.iter().map(String::as_str).collect();
-    link_local_ipv6_strings(&refs).map_or(-1, |i| i as jint)
 }
 
 #[unsafe(no_mangle)]

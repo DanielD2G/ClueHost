@@ -70,8 +70,6 @@ public final class NightjarHostsJni {
     public static native String metaPinnedGet(long handle, String uuid);
     public static native void metaPinnedSet(long handle, String uuid, String address, int port);
 
-    public static native void metaForget(long handle, String uuid);
-
     // Client pairing identity (`identity.json`)
     public static native String identityLoadOrCreate(
             String dirPath, String legacyUniqueId, String legacyCertPem, byte[] legacyKeyPkcs8);

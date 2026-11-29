@@ -2,9 +2,7 @@
 //! `never_replace` race guards unified between Desktop and Android.
 
 use nightjar_policy::continue_here::{self, ResumeRefusal};
-use nightjar_policy::http::{
-    App, AppControl, AppRole, Feature, HostCapabilities, PERMISSION_LIST, ServerInfo,
-};
+use nightjar_policy::http::{App, AppControl, AppRole, Feature, HostCapabilities, ServerInfo};
 
 use super::{ConnectError, LocalLaunchFailure, http_cause_key};
 use crate::http::{
@@ -56,16 +54,6 @@ impl LaunchTarget {
 
     pub fn is_initialized(&self) -> bool {
         self.app_id > 0 || !self.app_uuid.is_empty()
-    }
-
-    pub fn effective_role(&self) -> AppRole {
-        if self.mic_only {
-            AppRole::InputOnly
-        } else if self.small_stream_input_only {
-            AppRole::Stream
-        } else {
-            self.role
-        }
     }
 }
 
@@ -140,86 +128,6 @@ impl HostClient {
     /// Convenience alias for [`HostClient::cancel`] matching the launch flow vocabulary.
     pub fn quit_app(&self) -> Result<bool, http::Error> {
         self.cancel()
-    }
-}
-
-/// Resolves `target` against `info` and `/applist` (UUID priority, `LAUNCH_BY_UUID`,
-/// name fallback, and `Control::Resume` role resolution).
-pub fn resolve_launch_target(
-    transport: &dyn LaunchTransport,
-    info: &ServerInfo,
-    target: &mut LaunchTarget,
-    join: bool,
-) -> Result<(), ResolveError> {
-    let mut cached_apps: Option<Vec<App>> = None;
-    let mut load_apps = |caps: &HostCapabilities| -> Result<Vec<App>, http::Error> {
-        if let Some(apps) = &cached_apps {
-            return Ok(apps.clone());
-        }
-        let apps = transport.app_list(caps)?;
-        cached_apps = Some(apps.clone());
-        Ok(apps)
-    };
-
-    if !join && !target.app_uuid.is_empty() {
-        if info.current_game != 0
-            && target.matches_running_app(info.current_game, info.current_game_uuid.as_deref())
-        {
-            target.app_id = info.current_game;
-        } else {
-            let found = if info.capabilities.has_permission(PERMISSION_LIST) {
-                load_apps(&info.capabilities)?
-                    .into_iter()
-                    .find(|a| a.uuid.eq_ignore_ascii_case(&target.app_uuid))
-            } else {
-                None
-            };
-            if let Some(app) = found {
-                target.app_id = app.id;
-                target.monitor_resume = app.role(false) == AppRole::RemoteMonitor;
-            } else if info.capabilities.has(Feature::LaunchByUuid) {
-                target.app_id = 0;
-            }
-        }
-    }
-
-    if !target.is_initialized() {
-        let found = load_apps(&info.capabilities)?
-            .into_iter()
-            .find(|a| a.name == target.app_name)
-            .ok_or(ResolveError::AppMissing)?;
-        target.app_id = found.id;
-        target.monitor_resume = found.role(false) == AppRole::RemoteMonitor;
-        target.app_uuid = found.uuid;
-    }
-
-    if target.control == AppControl::Resume {
-        let found = if target.app_uuid.is_empty() {
-            load_apps(&info.capabilities)?
-                .into_iter()
-                .find(|a| a.id == target.app_id)
-        } else {
-            load_apps(&info.capabilities)?
-                .into_iter()
-                .find(|a| a.uuid.eq_ignore_ascii_case(&target.app_uuid))
-        }
-        .ok_or(ResolveError::ResumeMissing)?;
-        target.monitor_resume = found.role(false) == AppRole::RemoteMonitor;
-    }
-
-    Ok(())
-}
-
-#[derive(Debug)]
-pub enum ResolveError {
-    AppMissing,
-    ResumeMissing,
-    Http(http::Error),
-}
-
-impl From<http::Error> for ResolveError {
-    fn from(value: http::Error) -> Self {
-        Self::Http(value)
     }
 }
 

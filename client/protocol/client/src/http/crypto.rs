@@ -1,4 +1,4 @@
-//! Pairing cryptography: AES-128-ECB with zero padding, SHA-1/SHA-256, and RSA or ECDSA
+//! Pairing cryptography: AES-128-ECB with zero padding, SHA-256, and RSA or ECDSA
 //! signatures with SHA-256, as moonlight-android's PairingManager uses them.
 
 use super::Error;
@@ -31,36 +31,10 @@ pub(crate) fn aes_ecb(key: &[u8; 16], data: &[u8], encrypt: bool) -> Vec<u8> {
     out
 }
 
-/// The pairing hash: SHA-256 for GameStream generation 7 and later, SHA-1 before.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PairingHash {
-    Sha1,
-    Sha256,
-}
-
-impl PairingHash {
-    pub fn for_generation(major: i32) -> Self {
-        if major >= 7 { Self::Sha256 } else { Self::Sha1 }
-    }
-
-    pub fn len(self) -> usize {
-        match self {
-            Self::Sha1 => 20,
-            Self::Sha256 => 32,
-        }
-    }
-
-    pub fn hash(self, data: &[u8]) -> Vec<u8> {
-        let algorithm = match self {
-            Self::Sha1 => &ring::digest::SHA1_FOR_LEGACY_USE_ONLY,
-            Self::Sha256 => &ring::digest::SHA256,
-        };
-        ring::digest::digest(algorithm, data).as_ref().to_vec()
-    }
-}
-
 pub(crate) fn sha256(data: &[u8]) -> Vec<u8> {
-    PairingHash::Sha256.hash(data)
+    ring::digest::digest(&ring::digest::SHA256, data)
+        .as_ref()
+        .to_vec()
 }
 
 /// RSA PKCS#1 v1.5 with SHA-256 using a PKCS#8 private key.
@@ -162,10 +136,7 @@ mod tests {
     }
 
     #[test]
-    fn hashes_have_the_pairing_lengths() {
-        assert_eq!(PairingHash::for_generation(7), PairingHash::Sha256);
-        assert_eq!(PairingHash::for_generation(6), PairingHash::Sha1);
-        assert_eq!(PairingHash::Sha1.hash(b"abc").len(), 20);
+    fn sha256_matches_the_known_vector() {
         assert_eq!(
             der::hex_encode(&sha256(b"abc")),
             "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD"

@@ -83,14 +83,6 @@ public interface MoonBridgeConstants {
     // GFE 3.22, a PC that reports no codec, or libnightjar_core.so did not load); StreamEngine says which
     int CLIENT_ERROR_ENGINE_UNAVAILABLE = -109;
 
-    int ML_PORT_INDEX_TCP_47984 = 0;
-    int ML_PORT_INDEX_TCP_47989 = 1;
-    int ML_PORT_INDEX_TCP_48010 = 2;
-    int ML_PORT_INDEX_UDP_47998 = 8;
-    int ML_PORT_INDEX_UDP_47999 = 9;
-    int ML_PORT_INDEX_UDP_48000 = 10;
-    int ML_PORT_INDEX_UDP_48010 = 11;
-
     int ML_PORT_FLAG_ALL = 0xFFFFFFFF;
     int ML_PORT_FLAG_TCP_47984 = 0x0001;
     int ML_PORT_FLAG_TCP_47989 = 0x0002;
@@ -121,7 +113,6 @@ public interface MoonBridgeConstants {
 
     byte LI_PEN_BUTTON_PRIMARY = 0x01;
     byte LI_PEN_BUTTON_SECONDARY = 0x02;
-    byte LI_PEN_BUTTON_TERTIARY = 0x04;
 
     byte LI_TILT_UNKNOWN = (byte)0xFF;
     short LI_ROT_UNKNOWN = (short)0xFFFF;
@@ -136,7 +127,6 @@ public interface MoonBridgeConstants {
     byte LI_MOTION_TYPE_GYRO  = 0x02;
 
     byte LI_BATTERY_STATE_UNKNOWN      = 0x00;
-    byte LI_BATTERY_STATE_NOT_PRESENT  = 0x01;
     byte LI_BATTERY_STATE_DISCHARGING  = 0x02;
     byte LI_BATTERY_STATE_CHARGING     = 0x03;
     byte LI_BATTERY_STATE_NOT_CHARGING = 0x04; // Connected to power but not charging
@@ -204,8 +194,6 @@ public interface MoonBridgeConstants {
 
     /** The host takes no touchpad fingers. */
     int TOUCHPAD_NONE = 0;
-    int TOUCHPAD_INDIVIDUAL = 1;
-    int TOUCHPAD_FRAME = 2;
 
     // Phase lock reports (reportFrameSlack), client to host (protocol/core/src/phase_lock.rs).
     int CONTROL_MESSAGE_PHASE_LOCK = 0x5530;

@@ -15,9 +15,4 @@
     <string name="open_play_no_network">Nessuna rete, quindi Nightjar si è aperto come al solito.</string>
     <string name="open_play_waiting_network">In attesa della rete…</string>
     <string name="open_play_no_answer">%1$s non ha risposto in tempo.</string>
-    <string-array name="open_on_start_names">
-        <item>Mostra i miei PC</item>
-        <item>Riprendi l’ultimo gioco</item>
-        <item>Un gioco scelto</item>
-    </string-array>
 </resources>

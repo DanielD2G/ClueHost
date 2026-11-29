@@ -1,11 +1,11 @@
 //! Encrypted RTSP framing (`rtspenc://`) and TCP request/response transport.
 
-use super::{Handshake, HandshakeParams, RtspError, RtspOutcome};
+use super::RtspError;
 use crate::priority::{self, Qos};
 use ring::aead;
 use socket2::{Domain, Protocol, Socket, Type};
 use std::io::{self, ErrorKind, Read, Write};
-use std::net::{IpAddr, SocketAddr, SocketAddrV6, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -226,24 +226,6 @@ fn connect_interruptible(
     }
     socket.set_nonblocking(false)?;
     Ok(socket.into())
-}
-
-/// Runs the handshake over TCP. `interrupted` aborts it from another thread.
-pub fn perform_handshake(
-    params: HandshakeParams,
-    interrupted: &AtomicBool,
-) -> Result<RtspOutcome, RtspError> {
-    let scope = params.ipv6_scope_id;
-    let mut handshake = Handshake::new(params)?;
-    let address = match handshake.address() {
-        IpAddr::V6(v6) => SocketAddr::V6(SocketAddrV6::new(v6, handshake.rtsp_port(), 0, scope)),
-        v4 => SocketAddr::new(v4, handshake.rtsp_port()),
-    };
-    while let Some(request) = handshake.next_request()? {
-        let response = transact(address, &request, interrupted, false, |_| {})?;
-        handshake.handle_response(&response)?;
-    }
-    handshake.finish()
 }
 
 /// One request on its own connection, read until the host closes it. Connection refusals

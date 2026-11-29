@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="stream_touch_mode">触控模式</string>
-    <string name="stream_keyboard">键盘</string>
     <string name="stream_controls_show">显示屏幕控制按钮</string>
     <string name="stream_controls_hide">隐藏屏幕控制按钮</string>
     <string name="stream_controls_layout">编辑手柄布局</string>

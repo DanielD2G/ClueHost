@@ -52,7 +52,6 @@ fn stream_of(payloads: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
 fn config() -> AudioConfig {
     AudioConfig {
         packet_duration_ms: 5,
-        app_version: [7, 1, 431, -1],
         encryption: None,
     }
 }

@@ -32,7 +32,6 @@ import java.util.function.IntConsumer;
 public class NvHTTP implements AutoCloseable {
     public static final int DEFAULT_HTTP_PORT = 47989;
     public static final int SHORT_CONNECTION_TIMEOUT = 3000;
-    public static final int LONG_CONNECTION_TIMEOUT = 5000;
     public static final int READ_TIMEOUT = 7000;
     public static final int PYROWAVE_BANDWIDTH_PROBE_BYTES = 32 * 1024 * 1024;
     public static final String RATE_CHANGE_LAUNCH_PARAMETER = "rlRateChange";
@@ -68,7 +67,6 @@ public class NvHTTP implements AutoCloseable {
     private X509Certificate serverCert;
     private volatile boolean serverInfoFromAnotherCertificate;
     private HostCapabilities hostCaps = HostCapabilities.UNKNOWN;
-    private final LimelightCryptoProvider cryptoProvider;
     private final SnapshotParser snapshotParser;
     private volatile ParsedSnapshotCache parsedSnapshotCache;
 
@@ -92,7 +90,6 @@ public class NvHTTP implements AutoCloseable {
         if (address == null) throw new IOException("Missing host address");
         this.httpPort = address.port;
         this.serverCert = serverCert;
-        this.cryptoProvider = cryptoProvider;
         this.snapshotParser = snapshotParser == null ? NightjarHttpJni::parseServerInfoXml : snapshotParser;
         byte[] clientCertDer = encodeCert(cryptoProvider == null ? null : cryptoProvider.getClientCertificate());
         byte[] clientKeyPkcs8 = encodeKey(cryptoProvider == null ? null : cryptoProvider.getClientPrivateKey());
@@ -136,10 +133,6 @@ public class NvHTTP implements AutoCloseable {
     }
 
     public boolean serverInfoFromAnotherCertificate() { return serverInfoFromAnotherCertificate; }
-
-    public void setHttpsPort(int httpsPort) {
-        NightjarHttpJni.clientSetHttpsPort(handle, httpsPort);
-    }
 
     public int getHttpsPort() {
         return NightjarHttpJni.clientGetHttpsPort(handle);
@@ -240,62 +233,12 @@ public class NvHTTP implements AutoCloseable {
                 ? PairingManager.PairState.PAIRED : PairingManager.PairState.NOT_PAIRED;
     }
 
-    public long getMaxLumaPixelsH264(String serverInfo) throws XmlPullParserException, IOException {
-        return parseSnapshot(serverInfo).optLong("max_luma_pixels_h264", 0);
-    }
-
-    public long getMaxLumaPixelsHEVC(String serverInfo) throws XmlPullParserException, IOException {
-        return parseSnapshot(serverInfo).optLong("max_luma_pixels_hevc", 0);
-    }
-
     public long getServerCodecModeSupport(String serverInfo) throws XmlPullParserException, IOException {
         return parseSnapshot(serverInfo).optLong("server_codec_mode_support", 0);
     }
 
-    public String getGpuType(String serverInfo) throws XmlPullParserException, IOException {
-        return NvHttpJson.optNullString(parseSnapshot(serverInfo), "gpu_type");
-    }
-
-    public boolean supports4K(String serverInfo) throws XmlPullParserException, IOException {
-        return parseSnapshot(serverInfo).optBoolean("supports_4k", false);
-    }
-
     public int getCurrentGame(String serverInfo) throws IOException, XmlPullParserException {
         return parseSnapshot(serverInfo).optInt("current_game", 0);
-    }
-
-    public int getHttpsPort(String serverInfo) {
-        try { return parseSnapshot(serverInfo).optInt("https_port", 47984); }
-        catch (Exception e) { return 47984; }
-    }
-
-    public int getExternalPort(String serverInfo) {
-        try { return parseSnapshot(serverInfo).optInt("external_port", httpPort); }
-        catch (Exception e) { return httpPort; }
-    }
-
-    public int[] getServerAppVersionQuad(String serverInfo) throws XmlPullParserException, IOException {
-        String ver = getServerVersion(serverInfo);
-        if (ver == null) throw new XmlPullParserException("Missing server version field");
-        String[] parts = ver.split("\\.");
-        if (parts.length != 4) throw new XmlPullParserException("Malformed server version field: " + ver);
-        int[] quad = new int[4];
-        try {
-            for (int i = 0; i < 4; i++) {
-                int n = Integer.parseInt(parts[i]);
-                if (n < (i == 3 ? -1 : 0)) {
-                    throw new XmlPullParserException("Malformed server version field: " + ver);
-                }
-                quad[i] = n;
-            }
-        } catch (NumberFormatException e) {
-            throw new XmlPullParserException("Malformed server version field: " + ver);
-        }
-        return quad;
-    }
-
-    public int getServerMajorVersion(String serverInfo) throws XmlPullParserException, IOException {
-        return getServerAppVersionQuad(serverInfo)[0];
     }
 
     public HardwareMetrics getHardwareMetrics() throws IOException {
@@ -412,11 +355,6 @@ public class NvHTTP implements AutoCloseable {
         }
     }
 
-    public static int probeStartKbps(int configuredKbps, double probeMbps) {
-        long share = Math.round(Math.max(0.0, probeMbps) * 1000.0 * 0.8);
-        return (int) Math.max(Math.min(2000, configuredKbps), Math.min(configuredKbps, share));
-    }
-
     public double probeLinkMbps() throws IOException {
         try {
             return NvHttpJson.unwrapOk(NightjarHttpJni.probeLinkMbps(handle), false).getDouble("ok");
@@ -441,17 +379,6 @@ public class NvHTTP implements AutoCloseable {
         } catch (Json.SyntaxException e) {
             throw new IOException(e.getMessage(), e);
         }
-    }
-
-    public PairingManager getPairingManager() {
-        return new PairingManager(this, cryptoProvider);
-    }
-
-    static String stripLegacyOrderPrefix(String title) {
-        if (title == null) return "";
-        int i = 0;
-        while (i < title.length() && (title.charAt(i) == '\u200B' || title.charAt(i) == '\u200C')) i++;
-        return title.substring(i);
     }
 
     public static LinkedList<NvApp> getAppListByReader(Reader r) throws XmlPullParserException, IOException {

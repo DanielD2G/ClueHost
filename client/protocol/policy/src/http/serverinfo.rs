@@ -198,13 +198,6 @@ impl ServerInfo {
         self.capabilities.family() == Family::GameStream
     }
 
-    /// GFE 3.x and every third-party host allow 4K; GfeVersion is missing on very old GFE.
-    pub fn supports_4k(&self) -> bool {
-        self.gfe_version
-            .as_deref()
-            .is_some_and(|v| !v.starts_with("2."))
-    }
-
     /// The codec support to negotiate with (PyroWave bits only from a PyroWave host).
     pub fn trusted_codec_mode_support(&self) -> u32 {
         self.capabilities

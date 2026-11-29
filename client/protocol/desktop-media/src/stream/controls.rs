@@ -455,11 +455,6 @@ impl Streaming {
         self.facts.role == AppRole::Stream && self.plan.info.capabilities.has(Feature::NativeApi)
     }
 
-    /// Returns a TLS-pinned host HTTP client from the running stream's plan, if paired.
-    pub fn plan_host_client(&self) -> Result<HostClient, String> {
-        host_client_for(&self.plan.identity, &self.plan.record, &self.plan.record.address)
-    }
-
     /// Returns the active shared host HTTP client, if connected.
     pub fn host_client(&self) -> Option<Arc<HostClient>> {
         lock(&self.shared.host_client).clone()

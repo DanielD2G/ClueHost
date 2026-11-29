@@ -22,7 +22,6 @@
     <string name="stream_microphone">マイク</string>
     <string name="stream_cursor_show">マウスカーソルを表示</string>
     <string name="stream_cursor_hide">マウスカーソルを非表示</string>
-    <string name="stream_keyboard_keys_hide">追加のキーボードキーを非表示</string>
     <string name="stream_overlay_page">オーバーレイと診断</string>
     <string name="stream_picture_in_picture">ピクチャー イン ピクチャー</string>
     <string name="stream_quit_game">ゲームを終了</string>

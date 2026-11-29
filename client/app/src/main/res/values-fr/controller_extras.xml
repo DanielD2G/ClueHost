@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Controller and keyboard options -->
-    <string name="title_checkbox_disable_rumble">Désactiver les vibrations</string>
-    <string name="summary_checkbox_disable_rumble">Coupe toutes les vibrations demandées par un jeu : vibrations, vibrations des gâchettes et retour haptique. Laissez-le désactivé sauf si vous ne voulez aucune vibration.</string>
     <string name="title_checkbox_mouse_emulation_fixed_step">Souris précise à la manette</string>
     <string name="summary_checkbox_mouse_emulation_fixed_step">En mode souris de la manette, maintenir X déplace le pointeur par pas fixes de pixels, pour les petites cibles. Y double le pas, de 1 à 128 pixels.</string>
     <string name="stream_mouse_step">Pas de la souris : %1$d px</string>

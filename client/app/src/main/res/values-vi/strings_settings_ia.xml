@@ -14,7 +14,6 @@
     <string name="settings_category_decoder">Trình giải mã</string>
     <string name="settings_category_diagnostics">Chẩn đoán</string>
     <string name="settings_needs_host_support">Cần PC hỗ trợ</string>
-    <string name="settings_pc_display_mode_value">Đặt cho từng PC trong menu của PC đó</string>
     <string name="settings_help_summary">Thiết lập, ghép đôi và cách khắc phục thường gặp.</string>
     <string name="settings_latency_benchmark_summary">Kiểm tra thời gian giải mã và hiển thị của thiết bị này mà không cần PC.</string>
     <string name="settings_low_latency_partial">Tắt một phần</string>

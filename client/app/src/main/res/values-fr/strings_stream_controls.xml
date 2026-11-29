@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="stream_touch_mode">Mode tactile</string>
-    <string name="stream_keyboard">Clavier</string>
     <string name="stream_controls_show">Afficher les commandes à l’écran</string>
     <string name="stream_controls_hide">Masquer les commandes à l’écran</string>
     <string name="stream_controls_layout">Modifier la disposition de la manette</string>

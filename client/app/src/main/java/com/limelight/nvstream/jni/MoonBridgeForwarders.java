@@ -377,11 +377,6 @@ public abstract class MoonBridgeForwarders implements MoonBridgeConstants {
         return PortFlags.stageName(stage);
     }
 
-    /** This device's WAN IPv4 address from a STUN server, or null (also when the Rust library did not load). */
-    public static String findExternalAddressIP4(String stunHostName, int stunPort) {
-        return RustBridge.isAvailable() ? RustBridge.findExternalAddressIP4(stunHostName, stunPort) : null;
-    }
-
     public static int getPendingAudioDuration() {
         return RustBridge.isAvailable() ? RustBridge.getPendingAudioDuration() : 0;
     }
@@ -421,10 +416,6 @@ public abstract class MoonBridgeForwarders implements MoonBridgeConstants {
 
     public static boolean hostLossAvailable() {
         return RustBridge.isAvailable();
-    }
-
-    public static String getLaunchUrlQueryParameters() {
-        return PortFlags.LAUNCH_URL_QUERY_PARAMETERS;
     }
 
     // Bytes of every video and audio datagram received this stream, FEC parity included: the

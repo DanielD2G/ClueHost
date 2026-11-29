@@ -58,7 +58,6 @@
     <string name="discovery_add">Додати ПК вручну</string>
     <string name="discovery_help">Довідка зі сполучення</string>
     <string name="wol_help_title">Налаштування Wake-on-LAN</string>
-    <string name="summary_wol_help">Дізнайтеся, як розбудити сплячий ПК із застосунку.</string>
     <string name="wol_help_text">Пробуджує сплячий ПК із цього пристрою. ПК потрібні увімкнений Wake-on-LAN і дротове підключення до мережі, а цей пристрій має хоча б раз підключитися до нього, поки він не спав.</string>
     <string name="connection_test_cant_connect">Не вдається підключитися до цього ПК</string>
     <string name="connection_test_cant_connect_step">Переконайтеся, що ПК увімкнений і перебуває в цій мережі, потім спробуйте ще раз.</string>

@@ -284,28 +284,6 @@ public class PollSavesOnlyChangesTest {
     }
 
     @Test
-    public void legacyComputersDbSurvivesWhenHostsJsonIsUnreadableDirectory() {
-        Context context = RuntimeEnvironment.getApplication();
-        File v1Db = context.getDatabasePath("computers.db");
-        v1Db.getParentFile().mkdirs();
-        try (SQLiteDatabase db = SQLiteDatabase.openOrCreateDatabase(v1Db, null)) {
-            db.execSQL("CREATE TABLE Computers (ComputerName TEXT, UUID TEXT, LocalAddress TEXT, RemoteAddress TEXT, MacAddress TEXT)");
-            db.execSQL("INSERT INTO Computers (ComputerName, UUID, LocalAddress, RemoteAddress, MacAddress) VALUES (?, ?, ?, ?, ?)",
-                    new Object[] {"LegacyV1", "v1-uuid", "ADDRESS_PREFIX__192.168.1.40", null, "00:11:22:33:44:55"});
-        }
-
-        File hostsDir = new File(context.getFilesDir(), "hosts.json");
-        assertTrue(hostsDir.mkdirs());
-
-        ComputerDatabaseManager mgr = new ComputerDatabaseManager(context);
-        mgr.close();
-
-        assertTrue("computers.db must survive when hosts.json cannot be written", v1Db.exists());
-        assertTrue(hostsDir.isDirectory());
-        assertFalse(new File(context.getFilesDir(), ".hosts_migrated").exists());
-    }
-
-    @Test
     public void corruptComputers4DbDefersMigrationWithoutMarkingDone() throws Exception {
         Context context = RuntimeEnvironment.getApplication();
         File v4Db = context.getDatabasePath("computers4.db");

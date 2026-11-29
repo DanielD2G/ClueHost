@@ -33,7 +33,6 @@ struct Desc {
 pub(super) struct Depacketizer {
     codec: Codec,
     sunshine: bool,
-    frame_type_header: bool,
     header_size: fn(u8) -> u32,
     records: bool,
     /// Give each envelope packet to the sink as it is appended ([`VideoSink::chunk`]).
@@ -109,16 +108,8 @@ fn header_size_for(config: &VideoConfig) -> fn(u8) -> u32 {
         |first| if first == 0x01 { 8 } else { 44 }
     } else if config.at_least(7, 1, 446) {
         |first| if first == 0x01 { 8 } else { 41 }
-    } else if config.at_least(7, 1, 415) {
-        |first| if first == 0x01 { 8 } else { 24 }
-    } else if config.at_least(7, 1, 350) {
-        |_| 8
-    } else if config.at_least(7, 1, 320) {
-        |_| 12
-    } else if config.at_least(5, 0, 0) {
-        |_| 8
     } else {
-        |_| 0
+        |first| if first == 0x01 { 8 } else { 24 }
     }
 }
 
@@ -133,7 +124,6 @@ impl Depacketizer {
         Self {
             codec: config.codec(),
             sunshine: config.sunshine(),
-            frame_type_header: config.at_least(7, 1, 350),
             header_size: header_size_for(config),
             records: config.pyrowave_records,
             early: config.pyrowave_records && config.early_chunks,
@@ -405,7 +395,7 @@ impl Depacketizer {
         // The first packet's prefix SEI after the AUD, which the decoder gets (HDR10+ among it).
         let mut sei = cur.offset..cur.offset;
         if first_packet && cur.length > 0 {
-            if self.frame_type_header && cur.length >= 4 {
+            if cur.length >= 4 {
                 match data[cur.offset + 3] {
                     2 | 4 | 5 => {
                         // Codecs without a parsed bitstream trust the header's IDR marker.
@@ -422,7 +412,7 @@ impl Depacketizer {
                     _ => {}
                 }
             } else if self.waiting_for_ref_inval_frame {
-                // Older hosts: hope for the best.
+                // Truncated header without frame-type byte: fall back to loss signal.
                 self.detected_frame_loss(io, frame_index.wrapping_sub(1));
                 self.waiting_for_ref_inval_frame = false;
                 self.waiting_for_next_successful_frame = false;
@@ -587,9 +577,7 @@ impl Depacketizer {
         if first_packet {
             let length = video.len() - NV_VIDEO_PACKET_SIZE;
             if is_before32(self.next_frame_number, frame_index)
-                || (length > 0
-                    && !(self.frame_type_header && length >= 4)
-                    && self.waiting_for_ref_inval_frame)
+                || (length > 0 && length < 4 && self.waiting_for_ref_inval_frame)
             {
                 return false;
             }

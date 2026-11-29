@@ -188,12 +188,12 @@ pub struct InputQueue {
 }
 
 impl InputQueue {
-    /// Queues GFE's haptics enable packet for hosts that take it (7.1 and later).
+    /// Queues GFE's haptics enable packet.
     pub fn new(caps: &HostCapabilities) -> Self {
         let mut queue = Self {
             sunshine: caps.is_sunshine(),
             feature_flags: caps.feature_flags,
-            batched_scroll: caps.version_at_least(7, 1, 409) && !caps.is_sunshine(),
+            batched_scroll: !caps.is_sunshine(),
             stopped: false,
             unbatched: false,
             motion_interval_override: None,
@@ -222,9 +222,7 @@ impl InputQueue {
             ps_speaker: None,
             speaker_slots: 0,
         };
-        if caps.version_at_least(7, 1, 0) {
-            let _ = queue.offer(Entry::Event(Pending::new(InputEvent::EnableHaptics)));
-        }
+        let _ = queue.offer(Entry::Event(Pending::new(InputEvent::EnableHaptics)));
         queue
     }
 

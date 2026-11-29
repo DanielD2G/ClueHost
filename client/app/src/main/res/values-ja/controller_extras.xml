@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Controller and keyboard options -->
-    <string name="title_checkbox_disable_rumble">振動をオフにする</string>
-    <string name="summary_checkbox_disable_rumble">ゲームが要求する振動（通常の振動、トリガーの振動、ハプティクス）をすべて止めます。振動を一切使いたくない場合以外は、オフのままにしてください。</string>
     <string name="title_checkbox_mouse_emulation_fixed_step">コントローラマウスの精密移動</string>
     <string name="summary_checkbox_mouse_emulation_fixed_step">コントローラのマウスモードで X を押している間、小さな対象を狙いやすいよう、ポインタを一定のピクセル数ずつ動かします。Y を押すと移動量が 2 倍になります（1 から 128 ピクセル）。</string>
     <string name="stream_mouse_step">マウスのステップ: %1$d px</string>

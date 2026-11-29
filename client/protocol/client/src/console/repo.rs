@@ -408,10 +408,6 @@ impl ConsoleRepository {
         self.hidden.set_hidden(keys, hidden)
     }
 
-    pub fn record_launch(&self, entry: Recent) -> Result<(), String> {
-        self.recents.record(entry)
-    }
-
     pub fn forget_host(&self, host_id: &str) {
         if host_id.is_empty() {
             return;

@@ -98,7 +98,6 @@ public final class NightjarPolicyJni {
     // FoundationAbr
     public static native long foundationAbrCreate(int initialKbps, int streamKbps, long nowMs);
     public static native void foundationAbrDestroy(long handle);
-    public static native void foundationAbrAdd(long handle, int completed, int drops, int decoded);
     public static native void foundationAbrAddRate(long handle, double lossPercent, double fps);
     public static native String foundationAbrDue(long handle, long nowMs, double rttMs);
     public static native int foundationAbrAnswered(long handle, boolean hasAction, int newBitrate,

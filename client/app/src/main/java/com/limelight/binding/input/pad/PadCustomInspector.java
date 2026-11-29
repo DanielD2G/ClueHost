@@ -512,22 +512,6 @@ final class PadCustomInspector {
         zone.setBounds(nl, nt, nl + w, nt + h);
     }
 
-    static void resizeZoneCorner(PadTouchZone zone, int corner, float x, float y, float w, float h,
-                                 float startL, float startT, float startR, float startB) {
-        if (w <= 0f || h <= 0f) return;
-        float nx = Math.max(0f, Math.min(1f, x / w));
-        float ny = Math.max(0f, Math.min(1f, y / h));
-        float min = PadTouchZone.MIN_SIZE;
-        boolean right = (corner & PadEditor.RIGHT_CORNER) != 0;
-        boolean bottom = (corner & PadEditor.BOTTOM_CORNER) != 0;
-        float l = startL, t = startT, r = startR, b = startB;
-        if (!right) l = Math.min(nx, r - min);
-        else r = Math.max(nx, l + min);
-        if (!bottom) t = Math.min(ny, b - min);
-        else b = Math.max(ny, t + min);
-        zone.setBounds(l, t, r, b);
-    }
-
     private static float snapZoneEdge(float start, float span) {
         if (Math.abs(start) < SNAP_ZONE_THRESHOLD) return 0f;
         if (Math.abs(start + span - 1f) < SNAP_ZONE_THRESHOLD) return Math.max(0f, 1f - span);

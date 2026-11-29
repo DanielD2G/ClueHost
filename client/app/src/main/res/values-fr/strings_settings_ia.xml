@@ -14,7 +14,6 @@
     <string name="settings_category_decoder">Décodeur</string>
     <string name="settings_category_diagnostics">Diagnostics</string>
     <string name="settings_needs_host_support">Nécessite la prise en charge par le PC</string>
-    <string name="settings_pc_display_mode_value">Défini pour chaque PC dans son menu</string>
     <string name="settings_help_summary">Configuration, association et solutions courantes.</string>
     <string name="settings_latency_benchmark_summary">Teste le timing de décodage et d’affichage de cet appareil sans PC.</string>
     <string name="settings_low_latency_partial">Partiellement désactivé</string>

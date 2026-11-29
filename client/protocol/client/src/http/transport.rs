@@ -620,7 +620,7 @@ pub(super) fn tls_server_name(host: &Host, peer: SocketAddr) -> ServerName<'stat
 
 /// Tries the addresses in turn, each for `timeout` but never past `deadline`; a deadline that
 /// runs out before an address answers fails with `TimedOut`.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 fn connect_each<S>(addresses: &[SocketAddr], timeout: Duration, deadline: Option<std::time::Instant>,
     attempt: impl FnMut(&SocketAddr, Duration) -> std::io::Result<S>) -> Result<S, Error> {
     connect_each_with(addresses, timeout, deadline, &[], attempt)

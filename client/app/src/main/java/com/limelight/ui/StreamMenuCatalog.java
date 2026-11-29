@@ -300,28 +300,6 @@ final class StreamMenuCatalog {
         return list;
     }
 
-    // The More page: its switches first, then the rest in the model's order.
-    static List<Entry> moreEntries(List<Entry> offered) {
-        List<Entry> switches = new ArrayList<>();
-        List<Entry> rest = new ArrayList<>();
-        StreamMenuModel.Layout model;
-        try {
-            model = StreamMenuModel.layout(offers(offered), null);
-        } catch (StreamMenuModel.Refused e) {
-            // Which entries sit behind More is the model's to say: without it, More lists them all.
-            LimeLog.warning("Stream menu: the model failed for More: " + e.getMessage());
-            return offered;
-        }
-        for (String id : model.more) {
-            Entry entry = find(offered, id);
-            if (entry == null) continue;
-            if (entry.section == Section.QUICK) switches.add(entry);
-            else rest.add(entry);
-        }
-        switches.addAll(rest);
-        return switches;
-    }
-
     static String id(Item item) {
         return item.name().toLowerCase(Locale.ROOT);
     }

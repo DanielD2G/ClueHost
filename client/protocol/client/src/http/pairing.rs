@@ -3,7 +3,7 @@
 //! challenge over pinned HTTPS.
 
 use super::Error;
-use super::crypto::{self, PairingHash};
+use super::crypto;
 use super::der;
 use super::identity::ClientIdentity;
 use super::xml;
@@ -68,15 +68,13 @@ fn paired(reply: &str) -> Result<(xml::Element, bool), Error> {
 pub(crate) fn pair(
     transport: &mut impl PairingTransport,
     identity: &ClientIdentity,
-    server_major_version: i32,
     pin: &str,
     passphrase: Option<&str>,
 ) -> Result<PairResult, Error> {
-    let hash = PairingHash::for_generation(server_major_version);
     let salt = crypto::random::<16>();
     let mut salted = salt.to_vec();
     salted.extend_from_slice(pin.as_bytes());
-    let key: [u8; 16] = hash.hash(&salted)[..16].try_into().unwrap();
+    let key: [u8; 16] = crypto::sha256(&salted)[..16].try_into().unwrap();
 
     // Without a passphrase this waits for the user to enter the PIN on the host.
     let mut query = format!(
@@ -109,7 +107,7 @@ pub(crate) fn pair(
             PairStep::ServerCertificate,
         )));
     }
-    let result = finish(transport, identity, hash, &key, &root);
+    let result = finish(transport, identity, &key, &root);
     if !matches!(result, Ok(PairResult::Paired { .. })) {
         // Cleanup must not replace the original result.
         let _ = transport.cancel_pairing();
@@ -120,10 +118,10 @@ pub(crate) fn pair(
 fn finish(
     transport: &mut impl PairingTransport,
     identity: &ClientIdentity,
-    hash: PairingHash,
     key: &[u8; 16],
     certificate_reply: &xml::Element,
 ) -> Result<PairResult, Error> {
+    const HASH_LEN: usize = 32;
     // Another client pairing at the same time gets no certificate.
     let Some(plain) = certificate_reply.find_text("plaincert") else {
         return Ok(PairResult::AlreadyInProgress);
@@ -152,17 +150,17 @@ fn finish(
         )));
     }
     let encrypted = der::hex_decode(&root.required_text("challengeresponse")?)?;
-    if encrypted.len() != (hash.len() + 16 + 15) & !15 {
+    if encrypted.len() != HASH_LEN + 16 {
         return Err(Error::Malformed(
             "Invalid encrypted pairing challenge length".into(),
         ));
     }
     let decrypted = crypto::aes_ecb(key, &encrypted, false);
-    let server_response = &decrypted[..hash.len()];
-    let server_challenge = &decrypted[hash.len()..hash.len() + 16];
+    let server_response = &decrypted[..HASH_LEN];
+    let server_challenge = &decrypted[HASH_LEN..HASH_LEN + 16];
 
     let client_secret = crypto::random::<16>();
-    let proof = hash.hash(
+    let proof = crypto::sha256(
         &[
             server_challenge,
             identity.certificate_signature(),
@@ -190,7 +188,7 @@ fn finish(
     if !crypto::verify(&server, server_secret, server_signature)? {
         return Ok(PairResult::Failed(PairFailure::ServerSignature));
     }
-    let expected = hash.hash(&[&challenge[..], &server.signature, server_secret].concat());
+    let expected = crypto::sha256(&[&challenge[..], &server.signature, server_secret].concat());
     if expected != server_response {
         return Ok(PairResult::PinWrong);
     }
@@ -373,7 +371,7 @@ mod tests {
     fn pairs_and_pins_the_host_certificate() {
         let client = fixture();
         let mut host = host("1234");
-        let result = pair(&mut host, &client, 7, "1234", None).unwrap();
+        let result = pair(&mut host, &client, "1234", None).unwrap();
         assert_eq!(
             result,
             PairResult::Paired {
@@ -397,7 +395,7 @@ mod tests {
     fn a_wrong_pin_is_reported_and_the_pairing_cancelled() {
         let mut host = host("1234");
         assert_eq!(
-            pair(&mut host, &fixture(), 7, "4321", None).unwrap(),
+            pair(&mut host, &fixture(), "4321", None).unwrap(),
             PairResult::PinWrong
         );
         assert_eq!(
@@ -544,7 +542,7 @@ R3XKEKmQeDg1ZT+T17u3nzoavwyJYV0BQTTeGPS4o7Oz8g0=\n\
 
         let mut host = host_with_identity(attacker, "1234");
         host.cert_pem_override = Some(forged_pem);
-        let result = pair(&mut host, &client, 7, "1234", None).unwrap();
+        let result = pair(&mut host, &client, "1234", None).unwrap();
         assert_eq!(result, PairResult::Failed(PairFailure::ServerSignature));
         assert!(host.pinned.is_none(), "forged cert must not be pinned");
         assert!(!host.paired);
@@ -567,7 +565,7 @@ R3XKEKmQeDg1ZT+T17u3nzoavwyJYV0BQTTeGPS4o7Oz8g0=\n\
         let mut host = host_with_identity(real.clone(), "1234");
         host.cert_pem_override = Some(der::pem_encode_certificate(&tampered_der));
         assert_eq!(
-            pair(&mut host, &client, 7, "1234", None).unwrap(),
+            pair(&mut host, &client, "1234", None).unwrap(),
             PairResult::Failed(PairFailure::ServerSignature)
         );
         assert!(host.pinned.is_none());
@@ -596,7 +594,7 @@ R3XKEKmQeDg1ZT+T17u3nzoavwyJYV0BQTTeGPS4o7Oz8g0=\n\
 
         let mut bad_host = host_with_identity(real.clone(), "1234");
         bad_host.cert_pem_override = Some(der::pem_encode_certificate(&bad_exp_der));
-        assert!(pair(&mut bad_host, &client, 7, "1234", None).is_err());
+        assert!(pair(&mut bad_host, &client, "1234", None).is_err());
         assert!(bad_host.pinned.is_none());
         assert_eq!(bad_host.log, ["getservercert", "cancel"]);
 
@@ -658,7 +656,7 @@ R3XKEKmQeDg1ZT+T17u3nzoavwyJYV0BQTTeGPS4o7Oz8g0=\n\
         let mut s_host = host_with_identity(sunshine, "5678");
         s_host.cert_pem_override = Some(der::pem_encode_certificate(&sunshine_der));
         assert!(matches!(
-            pair(&mut s_host, &client, 7, "5678", None).unwrap(),
+            pair(&mut s_host, &client, "5678", None).unwrap(),
             PairResult::Paired { .. }
         ));
 
@@ -678,7 +676,7 @@ R3XKEKmQeDg1ZT+T17u3nzoavwyJYV0BQTTeGPS4o7Oz8g0=\n\
         let mut g_host = host_with_identity(gfe, "9012");
         g_host.cert_pem_override = Some(der::pem_encode_certificate(&gfe_der));
         assert!(matches!(
-            pair(&mut g_host, &client, 7, "9012", None).unwrap(),
+            pair(&mut g_host, &client, "9012", None).unwrap(),
             PairResult::Paired { .. }
         ));
     }

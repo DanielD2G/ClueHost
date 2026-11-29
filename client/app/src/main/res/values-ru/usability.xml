@@ -10,7 +10,6 @@
     <string name="startup_resume_missing">Этот сеанс больше недоступен. Обновите список приложений и выберите сеанс.</string>
     <string name="startup_host_resolution_unsupported">ПК не поддерживает разрешения выше 4K. Выберите 4K или ниже в настройках трансляции.</string>
     <string name="startup_device_resolution_unsupported">Для разрешений выше 4K нужна поддержка HEVC или AV1 на этом устройстве. Выберите меньшее разрешение или другой кодек.</string>
-    <string name="startup_host_update_4k">Обновите GeForce Experience на ПК, чтобы транслировать в 4K. Эта трансляция идёт в 1080p.</string>
     <string name="startup_hdr_unavailable">У ПК и этого устройства нет общего HDR-кодека, поэтому трансляция идёт в SDR.</string>
     <string name="startup_pyrowave_hdr_unavailable">PyroWave HDR недоступен на этом устройстве (%1$s), поэтому HDR идёт через другой кодек.</string>
     <string name="startup_resume_failed">Не удалось возобновить сеанс. Проверьте приложение на ПК и повторите попытку.</string>

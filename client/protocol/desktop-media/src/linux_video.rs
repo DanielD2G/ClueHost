@@ -114,7 +114,6 @@ pub struct VaapiIdentity {
 
 impl VaapiIdentity {
     /// The largest picture the driver decodes in `profile`, when it says.
-    #[cfg_attr(not(test), allow(dead_code))] // Packed 4:4:4's size check reads it next.
     pub fn max_picture(&self, profile: i32) -> Option<(u32, u32)> {
         self.profiles.iter().find(|found| found.profile == profile).and_then(|found| found.max)
     }

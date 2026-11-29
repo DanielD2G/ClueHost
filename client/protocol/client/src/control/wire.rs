@@ -8,7 +8,6 @@ pub mod ptype {
     pub const REQUEST_IDR_FRAME: u16 = 0x0302;
     pub const START_B: u16 = 0x0307;
     pub const INVALIDATE_REF_FRAMES: u16 = 0x0301;
-    pub const LOSS_STATS: u16 = 0x0201;
     pub const PERIODIC_PING: u16 = 0x0200;
     pub const INPUT_DATA: u16 = 0x0206;
     pub const RUMBLE: u16 = 0x010b;

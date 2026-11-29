@@ -23,7 +23,6 @@ public final class NightjarConsoleJni {
     public static native long repoCreate(String baseDir);
     public static native void repoDestroy(long handle);
     public static native void repoClearCache(long handle);
-    public static native void repoResetForTests(long handle, String baseDir);
     public static native String repoImportLegacy(
             long handle,
             String recentsJson,
@@ -50,7 +49,6 @@ public final class NightjarConsoleJni {
             TransportCallback callback);
 
     // Favourites, recents, hidden state & cleanup
-    public static native boolean repoToggleFavourite(long handle, String entryJson);
     public static native boolean repoSetFavourite(long handle, String entryJson, boolean starred);
     public static native boolean repoIsFavourite(
             long handle,
@@ -58,21 +56,9 @@ public final class NightjarConsoleJni {
             String installId,
             int appId);
     public static native boolean repoSetHidden(long handle, String keysJson, boolean hidden);
-    public static native boolean repoHideGame(
-            long handle,
-            String hostsJson,
-            String hostId,
-            int appId,
-            boolean hidden);
     public static native void repoRecordLaunch(long handle, String recentJson);
     public static native String repoRecents(long handle);
     public static native void repoForgetHost(long handle, String hostId);
-    public static native String repoHiddenListings(long handle, String hostsJson);
-    public static native boolean repoIsHidden(
-            long handle,
-            String hostId,
-            String installId,
-            int appId);
     public static native String repoHiddenOf(long handle, String hostId);
     public static native String repoHiddenIds(long handle, String hostId);
     public static native boolean repoHiddenSetApp(
@@ -90,10 +76,8 @@ public final class NightjarConsoleJni {
             String hostId,
             String shownJson,
             String hiddenJson);
-    public static native boolean repoHiddenSnapshotChanged(long handle, boolean recordOnly);
     public static native boolean repoHasAnyLibrary(String baseDir);
     public static native boolean repoHasLibrary(String baseDir, String hostId);
-    public static native boolean repoHasClassicAppList(String appListDir, String hostId);
     public static native String repoFindCachedLibraryCover(
             String baseDir,
             String hostId,

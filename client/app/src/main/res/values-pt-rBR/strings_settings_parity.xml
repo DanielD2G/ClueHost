@@ -37,8 +37,6 @@
     <string name="hint_mouse_speed">A velocidade com que um mouse físico move o ponteiro do PC. Os modos de toque têm suas próprias configurações de velocidade.</string>
     <string name="hint_trackpad_speed">Quanto um deslize move o ponteiro nos modos de toque Trackpad e no touchpad da tela, e quanto gira a câmera no modo Câmera desse touchpad. Mais alto é mais rápido, mas mira com menos precisão; altere se o ponteiro ou a câmera parecer lento ou rápido demais.</string>
     <string name="hint_local_cursor_speed">Velocidade do ponteiro no modo de toque Cursor local. No padrão, o ponteiro se move a mesma distância que seu dedo.</string>
-    <string name="hint_trackpad_acceleration_curve">Quanto mais longe vão os deslizes rápidos.</string>
-    <string name="hint_trackpad_momentum_glide">Quanto o ponteiro desliza.</string>
     <string name="hint_pc_keyboard_size">Quanto da altura da tela o teclado de PC na tela ocupa. Maior dá teclas maiores; menor deixa mais da transmissão visível.</string>
     <string name="hint_pc_keyboard_opacity">O quanto o teclado de PC na tela é transparente. Um valor menor mostra mais da transmissão atrás dele.</string>
     <string name="hint_vibrate_osc">Vibra quando você pressiona os controles na tela, se a resposta ao toque do sistema estiver ativada, e com a vibração de um jogo quando nenhum controle físico a recebe.</string>

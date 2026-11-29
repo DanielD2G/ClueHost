@@ -58,7 +58,6 @@
     <string name="discovery_add">Adicionar um PC manualmente</string>
     <string name="discovery_help">Ajuda com pareamento</string>
     <string name="wol_help_title">Configurar Wake-on-LAN</string>
-    <string name="summary_wol_help">Saiba como despertar um PC em suspensão pelo app.</string>
     <string name="wol_help_text">Desperta um PC em suspensão a partir deste dispositivo. O PC precisa do Wake-on-LAN ativado e de uma conexão de rede cabeada, e este dispositivo precisa ter se conectado a ele uma vez enquanto estava ligado.</string>
     <string name="connection_test_cant_connect">Não é possível conectar a este PC</string>
     <string name="connection_test_cant_connect_step">Verifique se o PC está ligado e nesta rede e tente novamente.</string>

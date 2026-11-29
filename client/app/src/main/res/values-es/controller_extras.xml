@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Controller and keyboard options -->
-    <string name="title_checkbox_disable_rumble">Desactivar la vibración</string>
-    <string name="summary_checkbox_disable_rumble">Detiene toda vibración que pida un juego: la vibración normal, la de los gatillos y la respuesta háptica. Déjalo desactivado salvo que no quieras ninguna vibración.</string>
     <string name="title_checkbox_mouse_emulation_fixed_step">Ratón preciso con el mando</string>
     <string name="summary_checkbox_mouse_emulation_fixed_step">En el modo ratón del mando, mantener pulsado X mueve el puntero en pasos fijos de píxeles, para objetivos pequeños. Y duplica el paso, de 1 a 128 píxeles.</string>
     <string name="stream_mouse_step">Paso del ratón: %1$d px</string>

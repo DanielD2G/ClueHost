@@ -37,8 +37,6 @@
     <string name="hint_mouse_speed">Quanto velocemente un mouse fisico muove il puntatore del PC. Le modalità touch hanno le proprie impostazioni di velocità.</string>
     <string name="hint_trackpad_speed">Di quanto un movimento del dito sposta il puntatore nelle modalità touch Trackpad e sul touchpad su schermo, e di quanto ruota la visuale nella modalità Fotocamera di quel touchpad. Più alto è più veloce ma meno preciso; conviene cambiarlo se puntatore o visuale sono troppo lenti o troppo veloci.</string>
     <string name="hint_local_cursor_speed">Velocità del puntatore nella modalità touch Cursore locale. Con il valore predefinito il puntatore si sposta quanto il dito.</string>
-    <string name="hint_trackpad_acceleration_curve">Quanto più lontano arrivano gli scorrimenti rapidi.</string>
-    <string name="hint_trackpad_momentum_glide">Quanto scivola il puntatore.</string>
     <string name="hint_pc_keyboard_size">Quanta altezza dello schermo occupa la tastiera PC sullo schermo. Più grande dà tasti più grandi; più piccola lascia visibile una parte maggiore dello stream.</string>
     <string name="hint_pc_keyboard_opacity">Quanto è trasparente la tastiera PC sullo schermo. Un valore più basso lascia vedere di più lo stream dietro.</string>
     <string name="hint_vibrate_osc">Vibra quando premi i controlli a schermo, se il feedback tattile del sistema è attivo, e per la vibrazione di un gioco quando nessun controller fisico la riceve.</string>

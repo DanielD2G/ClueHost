@@ -5,7 +5,6 @@ use std::io;
 use std::path::Path;
 
 use nightjar_policy::wol::{MAX_BROADCASTS, MAX_MACS, extract_targets, normal_mac, parse_ipv4_literal};
-use rubylight_native_api::wake::Wake;
 use serde::{Deserialize, Serialize};
 
 use crate::hosts::io::{GuardedJsonFile, dir_lock};
@@ -130,11 +129,6 @@ impl WakeTargetsStore {
             file.manual.insert(uuid.to_owned(), normalized);
         }
         self.write_unlocked(&file)
-    }
-
-    pub fn store_wake(&self, uuid: &str, wake: &Wake) -> io::Result<()> {
-        let (macs, broadcasts) = nightjar_policy::wol::targets(wake);
-        self.store_normalized(uuid, macs, broadcasts)
     }
 
     /// Normalizes and stores raw `(primary, [(mac, broadcasts)])` targets for `uuid`.

@@ -212,8 +212,6 @@ public final class NightjarJni {
 
     public static native int testClientConnectivity(String testServerHostName, int referencePort, int testFlags);
 
-    public static native String findExternalAddressIP4(String stunHostName, int stunPort);
-
     public static native long audioConcealer();
 
     public static native int getPendingVideoFrames();

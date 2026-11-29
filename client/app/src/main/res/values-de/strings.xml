@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_packed_444">Volle Farbauflösung</string>
-    <string name="summary_packed_444">Benötigt Rubylights Option für volle Farbauflösung und einen kompatiblen HEVC/AV1-Hardwaredecoder. Kann der PC oder dieses Gerät das nicht, startet der Stream ohne sie. HDR benötigt zusätzlich eine kompatible 10-Bit-HDR-Anzeigefläche.</string>
     <string name="title_frame_warp">Frame Warp</string>
     <string name="summary_frame_warp">Zeigt Kameradrehungen mit Maus und rechtem Stick schon bei der nächsten Bildwiederholung, indem es das Bild verschiebt; das HUD bleibt an seinem Platz, und die Ränder sind beim Drehen nur angenähert. Braucht Unterstützung durch den PC. Auf einem Dolby-Vision-Bildschirm läuft der Stream damit in HDR10.</string>
     <string name="frame_warp_overlay_mouse">Frame Warp: erfasst %1$s px/Zähler, Verzögerung %2$s ms, Verschiebung %3$s px (Spitze %4$s)</string>
@@ -18,9 +17,6 @@
     <string name="summary_tv_display_compatibility">Auf den meisten Fernsehern ausgeschaltet lassen: Nightjar aktiviert automatisch eine unsichtbare Compositor-Ebene, wenn die Bildausgabe stockt oder einfriert. Einschalten, um diese Ebene auf Fernsehern, die sofort ruckeln, flackern oder neu starten, von Beginn an zu erzwingen.</string>
     <string name="scut_deleted_pc">PC gelöscht</string>
     <string name="scut_not_paired">PC nicht gekoppelt</string>
-    <string name="scut_pc_not_found">PC nicht gefunden</string>
-    <string name="scut_invalid_uuid">Ungültiger PC</string>
-    <string name="scut_invalid_app_id">Ungültige App</string>
     <string name="help_loading_title">Hilfe</string>
     <string name="help_loading_msg">Hilfe wird geladen…</string>
     <string name="pcview_menu_header_online">Online</string>
@@ -76,7 +72,6 @@
     <string name="conn_hardware_latency">Mittlere Hardware-Dekodierzeit:</string>
     <string name="conn_starting">Wird gestartet</string>
     <string name="conn_error_title">Verbindungsfehler</string>
-    <string name="conn_error_msg">Start fehlgeschlagen</string>
     <string name="conn_terminated_title">Verbindung beendet</string>
     <string name="conn_terminated_msg">Die Verbindung wurde beendet.</string>
     <string name="error_code_prefix">Fehlercode:</string>
@@ -99,7 +94,6 @@
     <string name="resolution_source_fixed_profile">fest, PC-Profil</string>
     <string name="perf_overlay_decoder">Decoder: %1$s</string>
     <string name="perf_overlay_incomingfps">Empfangen: %1$.2f FPS</string>
-    <string name="perf_overlay_renderingfps">Gerendert: %1$.2f FPS</string>
     <string name="perf_overlay_netdrops">Bildverlust im Netzwerk: %1$.2f%%</string>
     <string name="perf_overlay_decoder_drops">Decoder-Verluste: %1$d Bilder, der Decoder kam nicht hinterher</string>
     <string name="perf_overlay_netlatency">Netzwerk: %1$d ms (±%2$d ms)</string>
@@ -113,16 +107,10 @@
     <string name="applist_menu_cancel">Abbrechen</string>
     <string name="applist_menu_details">Details anzeigen</string>
     <string name="applist_menu_scut">Verknüpfung erstellen</string>
-    <string name="applist_menu_tv_channel">Zum Kanal hinzufügen</string>
     <string name="applist_menu_hide_app">Spiel ausblenden</string>
-    <string name="applist_refresh_title">Apps</string>
-    <string name="applist_refresh_msg">Apps werden aktualisiert…</string>
-    <string name="applist_refresh_error_title">Fehler</string>
-    <string name="applist_refresh_error_msg">App-Liste konnte nicht geladen werden</string>
     <string name="applist_quit_app">Wird beendet</string>
     <string name="applist_quit_success">App beendet</string>
     <string name="applist_quit_confirmation">Spiel auf dem PC beenden?\nNicht gespeicherter Fortschritt im laufenden Spiel geht verloren.</string>
-    <string name="applist_details_id">App-ID:</string>
     <string name="title_add_pc">PC hinzufügen</string>
     <string name="msg_add_pc">Verbinde mit PC…</string>
     <string name="addpc_fail">Starte eine Moonlight-kompatible Streaming-App wie Apollo, Rubylight, Sunshine oder Vibepollo am PC und erlaube sie in der Firewall.</string>
@@ -147,7 +135,6 @@
     <string name="title_checkbox_enable_audiofx">System-Audioeffekte</string>
     <string name="summary_checkbox_enable_audiofx">Lässt Equalizer und Effekte von Android den Ton bearbeiten. Das kann den Ton verzögern; lass es aus, wenn du keinen solchen Effekt nutzt.</string>
     <string name="category_gamepad_settings">Controller</string>
-    <string name="summary_checkbox_multi_controller">An: Jeder Controller ist ein eigener Spieler, und der PC sieht nur verbundene Controller. Aus: Alle Controller steuern Spieler 1, und der PC sieht immer einen Controller.</string>
     <string name="title_checkbox_vibrate_fallback">Gerät vibrieren lassen</string>
     <string name="summary_checkbox_vibrate_fallback">Dieses Gerät übernimmt die Vibration von Spieler 1, wenn der Controller keine Vibrationsmotoren hat. Schalte es ein, wenn du dieses Gerät beim Spielen in der Hand hältst.</string>
     <string name="title_seekbar_vibrate_fallback_strength">Vibrationsstärke</string>
@@ -253,7 +240,6 @@
     <string name="title_enable_post_stream_toast">Dekodierzeit nach dem Stream anzeigen</string>
     <string name="summary_enable_post_stream_toast">Zeigt die mittlere Dekodierzeit, wenn ein Stream endet: nur das Dekodieren auf diesem Gerät, nicht die Gesamtlatenz.</string>
     <string name="toast_controller_type_changed">Bewegungssteuerung kann den Controllertyp ändern.</string>
-    <string name="local_network_rationale">Erlaube den Netzwerkzugriff, um deine PCs zu finden.</string>
     <string name="resolution_360p">360p</string>
     <string name="resolution_480p">480p</string>
     <string name="resolution_720p">720p</string>
@@ -334,7 +320,6 @@
     <string name="title_network_priority">Stream-Daten bevorzugen</string>
     <string name="summary_network_priority">Gibt Datenverkehr und Threads des Streams auf diesem Gerät Vorrang. Lass es an; schalte es nur aus, um zu vergleichen, wie der Stream unter Last läuft.</string>
     <string name="stream_menu">Stream</string>
-    <string name="stream_continue">Weiterstreamen</string>
     <string name="stream_disconnect">Verbindung trennen</string>
     <string name="stream_clipboard_send">Text an PC senden</string>
     <string name="stream_clipboard_receive">Text vom PC kopieren</string>

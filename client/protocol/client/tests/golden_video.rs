@@ -458,15 +458,11 @@ fn encrypted_video() {
 
 #[test]
 fn older_host_versions() {
-    let versions: [([i32; 4], u8); 8] = [
+    let versions: [([i32; 4], u8); 4] = [
         ([7, 1, 450, 0], 0x01),
         ([7, 1, 446, 0], 0x81),
         ([7, 1, 415, 0], 0x81),
         ([7, 1, 415, 0], 0x01),
-        ([7, 1, 350, 0], 0x01),
-        ([7, 1, 320, 0], 0x01),
-        ([5, 0, 0, 0], 0x01),
-        ([3, 1, 0, 0], 0x01),
     ];
     for (version, header) in versions {
         for format in [H264, HEVC, AV1] {

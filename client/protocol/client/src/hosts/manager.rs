@@ -13,7 +13,6 @@ use nightjar_policy::hosts::{EndpointSlot, HostReachState, PollTupleState, SERVE
 use serde::{Deserialize, Serialize};
 
 use crate::http::{ClientIdentity, ServerInfo};
-use crate::internet;
 use crate::stun::{MOONLIGHT_STUN_PORT, MOONLIGHT_STUN_SERVER, STUN_TIMEOUT, find_external_ipv4};
 
 use super::client_pool::HostClientPool;
@@ -77,8 +76,6 @@ pub(super) struct Inner {
     epoch: Instant,
     pub(super) store: HostStore,
     pub(super) meta: HostMetaStore,
-    #[allow(dead_code)]
-    identity_store: IdentityStore,
     pub(super) pool: Arc<HostClientPool>,
     pub(super) tuples: Mutex<HashMap<String, Arc<Mutex<ManagedTuple>>>>,
     pub(super) removal_lock: Mutex<()>,
@@ -124,11 +121,10 @@ impl HostManager {
     pub fn open(config_dir: &Path, identity: Option<Arc<ClientIdentity>>) -> io::Result<Self> {
         let store = HostStore::open(config_dir);
         let meta = HostMetaStore::open(config_dir);
-        let identity_store = IdentityStore::open(config_dir);
         let resolved_identity = match identity {
             Some(id) => id,
             None => {
-                let loaded = identity_store
+                let loaded = IdentityStore::open(config_dir)
                     .load_or_create(None, None, None)
                     .map_err(io::Error::other)?;
                 Arc::new(
@@ -147,7 +143,6 @@ impl HostManager {
                 epoch: Instant::now(),
                 store,
                 meta,
-                identity_store,
                 pool,
                 tuples: Mutex::new(HashMap::new()),
                 removal_lock: Mutex::new(()),
@@ -196,11 +191,6 @@ impl HostManager {
     /// bound-socket fallback flagged via `needs_vpn_stun`).
     pub fn set_vpn_active(&self, active: bool) {
         self.inner.vpn_active.store(active, Ordering::Release);
-    }
-
-    /// Updates the global internet-play enabled switch (stopping active tunnels when turned off).
-    pub fn set_internet_play_enabled(&self, enabled: bool) {
-        internet::set_enabled(enabled);
     }
 
     /// Joins stopped worker threads and blocks until every in-flight `poll_host` call completes.

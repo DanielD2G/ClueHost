@@ -4,26 +4,8 @@
 use std::collections::BTreeMap;
 
 use crate::controller::controller_type;
-use crate::controller::mapping::{
-    MAPPABLE_TARGETS, flip_face_buttons, key_code_to_controller_flag, keycode,
-};
+use crate::controller::mapping::{MAPPABLE_TARGETS, key_code_to_controller_flag, keycode};
 use crate::gamepad_constants::button;
-
-/// USB button-flag sources remapped by `ControllerButtonMap.FLAG_SOURCES`.
-const FLAG_SOURCES: [i32; 12] = [
-    keycode::BUTTON_A,
-    keycode::BUTTON_B,
-    keycode::BUTTON_X,
-    keycode::BUTTON_Y,
-    keycode::BUTTON_L1,
-    keycode::BUTTON_R1,
-    keycode::BUTTON_THUMBL,
-    keycode::BUTTON_THUMBR,
-    keycode::BUTTON_START,
-    keycode::BUTTON_SELECT,
-    keycode::BUTTON_MODE,
-    keycode::MEDIA_RECORD,
-];
 
 /// Rust codec matching `ControllerButtonMap` `SharedPreferences` serialization.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -41,30 +23,6 @@ impl ButtonMap {
             }
         }
         flags
-    }
-
-    pub fn map_button_flags(&self, flags: u32, flip_face: bool) -> u32 {
-        let mut result = flags;
-        for &src in &FLAG_SOURCES {
-            result &= !key_code_to_controller_flag(src, 0, false);
-        }
-        for &src in &FLAG_SOURCES {
-            if (flags & key_code_to_controller_flag(src, 0, false)) == 0 {
-                continue;
-            }
-            let target = match self.mappings.get(&src).copied() {
-                Some(t) => t,
-                None => {
-                    if flip_face {
-                        flip_face_buttons(src)
-                    } else {
-                        src
-                    }
-                }
-            };
-            result |= key_code_to_controller_flag(target, 0, false);
-        }
-        result
     }
 
     pub fn serialize(&self) -> String {

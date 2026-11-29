@@ -3,12 +3,9 @@
  */
 package com.limelight.nvstream.http;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.util.Arrays;
 
 public final class ClipboardImageException extends IOException {
@@ -59,26 +56,6 @@ public final class ClipboardImageException extends IOException {
             throw new ClipboardImageException(Reason.TOO_LARGE, "PNG dimensions exceed limit");
         }
         return new int[] {(int) width, (int) height};
-    }
-
-    public static long copyPng(InputStream in, OutputStream out) throws IOException {
-        byte[] buffer = new byte[16 * 1024];
-        ByteArrayOutputStream head = new ByteArrayOutputStream(24);
-        long total = 0;
-        int n;
-        while ((n = in.read(buffer)) != -1) {
-            total += n;
-            if (total > MAX_BYTES) {
-                throw new ClipboardImageException(Reason.TOO_LARGE, "Image exceeds 64 MiB limit");
-            }
-            if (head.size() < 24) {
-                int take = Math.min(n, 24 - head.size());
-                head.write(buffer, 0, take);
-            }
-            out.write(buffer, 0, n);
-        }
-        pngSize(head.toByteArray(), total);
-        return total;
     }
 
     public static int[] pngSize(File file) throws IOException {

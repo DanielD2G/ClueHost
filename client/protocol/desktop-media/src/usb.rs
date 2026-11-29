@@ -76,24 +76,12 @@ pub(crate) fn select_backend(platform: Platform, isochronous: bool) -> Backend {
 pub enum Blocked {
     /// Windows has another driver on it (the driver services, as Windows names them).
     NoWinUsb(String),
-    /// Retained for API and localization compatibility; never returned now that every desktop
-    /// platform forwards isochronous endpoints.
-    #[allow(dead_code)]
-    Isochronous,
-    /// Retained for API and localization compatibility; Linux falls back to libusb isochronous
-    /// transfers when `usbip-host` is unavailable.
-    #[cfg(target_os = "linux")]
-    #[allow(dead_code)]
-    Kernel(crate::usb_linux::Missing),
 }
 
 impl Blocked {
     pub fn message(&self) -> String {
         match self {
             Self::NoWinUsb(driver) => trf("No WinUSB driver ({}). Install WinUSB for this device, for example with Zadig, to forward it. Windows can’t use it here while WinUSB has it.", &[driver]),
-            Self::Isochronous => tr("It has isochronous endpoints (audio or video), which Nightjar doesn’t forward on this computer.").to_owned(),
-            #[cfg(target_os = "linux")]
-            Self::Kernel(missing) => missing.message(),
         }
     }
 }

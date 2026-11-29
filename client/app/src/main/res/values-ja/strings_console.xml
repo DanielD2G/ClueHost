@@ -28,8 +28,6 @@
     <string name="console_detail_replaces">%1$s が実行中です。このゲームを開始すると終了します。</string>
     <string name="console_profile_values">%1$d × %2$d, %3$d FPS, %4$s Mbps</string>
     <string name="console_profile_main">メイン設定</string>
-    <string name="console_home_setting_title">ホームで開く</string>
-    <string name="console_home_setting_summary">続きをプレイするゲームとライブラリから始めます。オフにすると PC の一覧から始まります。</string>
     <!-- tv-redesign-4 -->
     <string name="console_row_recent">最近プレイしたゲーム</string>
     <string name="console_row_other">その他のアプリ</string>

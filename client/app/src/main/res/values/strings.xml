@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_packed_444">Full chroma</string>
-    <string name="summary_packed_444">Requires Rubylight’s full chroma option and a compatible hardware HEVC/AV1 decoder. If the PC or this device can’t do it, the stream starts without it. HDR also requires a compatible 10-bit HDR display surface.</string>
     <string name="title_frame_warp">Frame Warp</string>
     <string name="summary_frame_warp">Shows mouse and right-stick camera turns on the next refresh by shifting the picture; the HUD stays in place, and edges are approximate while turning. Needs PC support. A Dolby Vision screen streams HDR10 with it on.</string>
     <string name="frame_warp_overlay_mouse">Frame Warp: locked %1$s px/count, lag %2$s ms, shift %3$s px (peak %4$s)</string>
@@ -18,9 +17,6 @@
     <!-- Shortcut strings -->
     <string name="scut_deleted_pc">PC deleted</string>
     <string name="scut_not_paired">PC not paired</string>
-    <string name="scut_pc_not_found">PC not found</string>
-    <string name="scut_invalid_uuid">Invalid PC</string>
-    <string name="scut_invalid_app_id">Invalid app</string>
     <string name="scut_outdated_title">Shortcut out of date</string>
     <string name="scut_pc_gone">The PC of this shortcut is no longer among your PCs. Add it again from your PCs.</string>
     <string name="scut_pc_unpaired">This device is no longer paired with the PC of this shortcut. Pair it again from your PCs.</string>
@@ -105,7 +101,6 @@
     <string name="conn_stage_audio">Starting audio</string>
     <string name="conn_stage_input">Connecting input</string>
     <string name="conn_error_title">Connection Error</string>
-    <string name="conn_error_msg">Failed to start</string>
     <string name="conn_terminated_title">Connection Terminated</string>
     <string name="conn_terminated_msg">The connection was terminated.</string>
     <string name="error_code_prefix">Error code:</string>
@@ -130,7 +125,6 @@
     <string name="resolution_source_fixed_profile">fixed, PC profile</string>
     <string name="perf_overlay_decoder">Decoder: %1$s</string>
     <string name="perf_overlay_incomingfps">Received: %1$.2f FPS</string>
-    <string name="perf_overlay_renderingfps">Rendered: %1$.2f FPS</string>
     <string name="perf_overlay_netdrops">Network frame loss: %1$.2f%%</string>
     <string name="perf_overlay_decoder_drops">Decoder drops: %1$d frames, the decoder fell behind</string>
     <string name="perf_overlay_netlatency">Network: %1$d ms (±%2$d ms)</string>
@@ -146,18 +140,12 @@
     <string name="applist_menu_cancel">Cancel</string>
     <string name="applist_menu_details">View details</string>
     <string name="applist_menu_scut">Create shortcut</string>
-    <string name="applist_menu_tv_channel">Add to channel</string>
     <string name="applist_menu_hide_app">Hide game</string>
-    <string name="applist_refresh_title">App list</string>
-    <string name="applist_refresh_msg">Refreshing apps…</string>
-    <string name="applist_refresh_error_title">Error</string>
-    <string name="applist_refresh_error_msg">Failed to get app list</string>
     <string name="applist_quit_app">Quitting</string>
     <string name="applist_quit_success">Successfully quit</string>
     <string name="applist_quit_fail_check">Couldn’t quit %1$s. Check that the PC is on and on this network, then try again.</string>
     <string name="applist_quit_other_device">Another device started this game, so it can only be quit from that device or on the PC.</string>
     <string name="applist_quit_confirmation">Quit the game on the PC?\nUnsaved progress in the running game is lost.</string>
-    <string name="applist_details_id">App ID:</string>
 
     <!-- Add computer manually activity -->
     <string name="title_add_pc">Add PC</string>
@@ -188,7 +176,6 @@
     <string name="summary_checkbox_enable_audiofx">Lets Android equalizers and effects process the sound. It can add audio delay; leave it off unless you use such an effect.</string>
 
     <string name="category_gamepad_settings">Controllers</string>
-    <string name="summary_checkbox_multi_controller">On: each controller is its own player, and the PC sees a controller only while one is connected. Off: every controller acts as player 1, and the PC always sees one controller.</string>
     <string name="title_checkbox_vibrate_fallback">Vibrate device for rumble</string>
     <string name="summary_checkbox_vibrate_fallback">This device vibrates for player 1’s rumble when the controller has no rumble motors. Turn on if you hold this device while you play.</string>
     <string name="title_seekbar_vibrate_fallback_strength">Device vibration strength</string>
@@ -306,7 +293,6 @@
     <string name="toast_controller_type_changed">Motion controls may change the controller type.</string>
 
     <!-- Permission justification -->
-    <string name="local_network_rationale">Allow local network access to find your PCs.</string>
 
     <!-- Array strings -->
     <string name="resolution_360p">360p</string>
@@ -440,7 +426,6 @@
     <string name="title_network_priority">Prioritize stream traffic</string>
     <string name="summary_network_priority">Gives the stream’s network traffic and threads priority on this device. Leave it on; turn it off only to compare how the stream runs under load.</string>
     <string name="stream_menu">Stream</string>
-    <string name="stream_continue">Continue streaming</string>
     <string name="stream_disconnect">Disconnect</string>
     <string name="stream_clipboard_send">Send clipboard to PC</string>
     <string name="stream_clipboard_receive">Copy PC clipboard</string>

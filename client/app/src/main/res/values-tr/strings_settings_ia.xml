@@ -14,7 +14,6 @@
     <string name="settings_category_decoder">Kod çözücü</string>
     <string name="settings_category_diagnostics">Tanılama</string>
     <string name="settings_needs_host_support">Bilgisayar desteği gerekir</string>
-    <string name="settings_pc_display_mode_value">Her bilgisayar için kendi menüsünden ayarlanır</string>
     <string name="settings_help_summary">Kurulum, eşleştirme ve yaygın çözümler.</string>
     <string name="settings_latency_benchmark_summary">Bu cihazın kod çözme ve gösterim zamanlamasını bilgisayar olmadan test eder.</string>
     <string name="settings_low_latency_partial">Kısmen kapalı</string>

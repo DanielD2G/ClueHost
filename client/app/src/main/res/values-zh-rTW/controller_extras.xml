@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Controller and keyboard options -->
-    <string name="title_checkbox_disable_rumble">關閉震動</string>
-    <string name="summary_checkbox_disable_rumble">停止遊戲要求的所有震動：控制器震動、扳機震動和觸覺回饋。除非你完全不想要震動，否則請保持關閉。</string>
     <string name="title_checkbox_mouse_emulation_fixed_step">精確控制器滑鼠</string>
     <string name="summary_checkbox_mouse_emulation_fixed_step">在控制器滑鼠模式下，按住 X 時指標以固定的像素步距移動，方便點選小目標。按 Y 可將步距加倍，範圍為 1 到 128 像素。</string>
     <string name="stream_mouse_step">滑鼠步距：%1$d 像素</string>

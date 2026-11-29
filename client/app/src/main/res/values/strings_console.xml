@@ -32,8 +32,6 @@
     <string name="console_detail_replaces">%1$s is running. Playing this game closes it.</string>
     <string name="console_profile_values">%1$d × %2$d, %3$d FPS, %4$s Mbps</string>
     <string name="console_profile_main">Main settings</string>
-    <string name="console_home_setting_title">Open on Home</string>
-    <string name="console_home_setting_summary">Start on the games to continue and your library. Off starts on the list of PCs.</string>
     <!-- tv-redesign-4 -->
     <string name="console_row_recent">Recently played</string>
     <string name="console_row_other">Other apps</string>

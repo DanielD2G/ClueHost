@@ -49,7 +49,6 @@ pub(super) struct RtpQueue {
 
     current_frame: u32,
 
-    multi_fec_capable: bool,
     current_block: u8,
     last_block: u8,
 
@@ -58,7 +57,6 @@ pub(super) struct RtpQueue {
 
     packet_size: usize,
     pub(super) rfi: bool,
-    fec_supported: bool,
     records: bool,
     /// Records go to the depacketizer as their packets arrive instead of when the frame
     /// completes ([`VideoConfig::early_chunks`]).
@@ -102,14 +100,12 @@ impl RtpQueue {
             block_presentation_us: 0,
             reported_lost_frame: false,
             current_frame: 1,
-            multi_fec_capable: config.at_least(7, 1, 431),
             current_block: 0,
             last_block: 0,
             last_oos_frame_pts: 0,
             received_oos_data: false,
             packet_size: config.packet_size,
             rfi: config.rfi,
-            fec_supported: config.app_version[0] >= 5,
             records: config.pyrowave_records,
             early: config.pyrowave_records && config.early_chunks,
             forwarded: 0,
@@ -289,10 +285,6 @@ impl RtpQueue {
 
         if self.received_data_packets == self.buffer_data_packets {
             return 0;
-        }
-
-        if !self.fec_supported {
-            return -1;
         }
 
         let (data, parity) = (
@@ -561,8 +553,8 @@ impl RtpQueue {
 
     /// Whether `add_packet` would reject this unencrypted datagram before reading anything else,
     /// so the caller can drop it without taking a packet buffer. Mirrors the rejections that
-    /// `add_ordinary` makes first, with the same effective block (0 for a legacy host), and
-    /// counts nothing. A PyroWave record stream is never rejected here.
+    /// `add_ordinary` makes first, and counts nothing. A PyroWave record stream is never rejected
+    /// here.
     pub(super) fn rejects_datagram(&self, datagram: &[u8]) -> bool {
         if self.records || datagram.is_empty() {
             return false;
@@ -572,11 +564,7 @@ impl RtpQueue {
             return true;
         }
         let frame = le32(datagram, offset + 4);
-        let block = if self.multi_fec_capable {
-            (datagram[offset + 11] >> 4) & 3
-        } else {
-            0
-        };
+        let block = (datagram[offset + 11] >> 4) & 3;
         if is_before32(frame, self.current_frame)
             || (frame == self.current_frame && block < self.current_block)
         {
@@ -591,18 +579,13 @@ impl RtpQueue {
 
     fn add_ordinary<S: VideoSink>(
         &mut self,
-        mut packet: Packet,
+        packet: Packet,
         depacketizer: &mut Depacketizer,
         io: &mut Io<S>,
     ) -> Result<(), Packet> {
         let offset = packet.data_offset();
         if packet.len < offset + NV_VIDEO_PACKET_SIZE {
             return Err(packet);
-        }
-        // Legacy hosts look like single-block multi-FEC hosts.
-        if !self.multi_fec_capable {
-            packet.buf[offset + 10] = 0x10;
-            packet.buf[offset + 11] = 0;
         }
         let frame = le32(&packet.buf, offset + 4);
         let fec_info = le32(&packet.buf, offset + 12);

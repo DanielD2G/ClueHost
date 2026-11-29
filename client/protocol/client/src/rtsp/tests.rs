@@ -10,13 +10,12 @@ use ring::aead;
 
 const DESCRIBE: &str = "a=x-ss-general.featureFlags:3\r\na=x-ss-general.encryptionSupported:15\r\n\
     a=x-ss-general.encryptionRequested:9\r\na=x-rl-control:0x5530,0x5536\r\nsprop-parameter-sets=AAAAAU\r\n\
-    a=fmtp:97 surround-params=21101\r\na=x-nv-video[0].refPicInvalidation:1\r\n\
+    a=fmtp:97 surround-params=21101\r\na=fmtp:97 surround-params=642014523\r\na=x-nv-video[0].refPicInvalidation:1\r\n\
     m=audio 48012 RTP/AVP 96\r\na=rtpmap:96 opus/48000/1\r\n";
 
 fn params(session_url: Option<&str>) -> HandshakeParams {
     HandshakeParams {
         address: "192.168.1.20".parse().unwrap(),
-        ipv6_scope_id: 0,
         app_version: "7.1.431.-1".into(),
         server_codec_mode_support: SCM_H264 | SCM_HEVC | SCM_HEVC_MAIN10,
         rtsp_session_url: session_url.map(Into::into),
@@ -370,32 +369,24 @@ fn failures_report_the_request() {
 }
 
 #[test]
-fn gamestream_before_3_22_plays_each_stream() {
+fn gamestream_before_3_22_is_rejected_upfront() {
+    for version in ["7.1.430.0", "7.1.415.0", "7.1.400.0", "6.0.0.0", "4.0.0.0", "3.0.0.0"] {
+        let mut p = params(None);
+        p.app_version = version.into();
+        assert!(
+            matches!(Handshake::new(p), Err(RtspError::Unsupported(_))),
+            "{version} must be rejected upfront"
+        );
+    }
+    // Low bitrate fakes Host: 0.0.0.0 on GFE 3.22+.
     let mut p = params(None);
-    p.app_version = "7.1.415.0".into();
+    p.app_version = "7.1.431.0".into();
     p.config.microphone = false;
     p.config.bitrate_kbps = 10000;
     let mut handshake = Handshake::new(p).unwrap();
     let sent = run(&mut handshake, sunshine_host);
-    let firsts: Vec<&str> = sent.iter().map(|r| r.lines().next().unwrap()).collect();
-    assert_eq!(
-        firsts,
-        [
-            "OPTIONS rtsp://0.0.0.0:48010 RTSP/1.0",
-            "DESCRIBE rtsp://0.0.0.0:48010 RTSP/1.0",
-            "SETUP streamid=audio/0/0 RTSP/1.0",
-            "SETUP streamid=video/0/0 RTSP/1.0",
-            "SETUP streamid=control/1/0 RTSP/1.0",
-            "ANNOUNCE streamid=video RTSP/1.0",
-            "PLAY streamid=video RTSP/1.0",
-            "PLAY streamid=audio RTSP/1.0",
-        ]
-    );
+    assert!(sent[0].starts_with("OPTIONS rtsp://0.0.0.0:48010 RTSP/1.0"));
     assert!(sent[0].contains("\r\nHost: 0.0.0.0\r\n"));
-
-    let mut p = params(None);
-    p.app_version = "7.1.400.0".into();
-    assert!(matches!(Handshake::new(p), Err(RtspError::Unsupported(_))));
 }
 
 #[test]

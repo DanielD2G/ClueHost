@@ -22,7 +22,6 @@
     <string name="stream_microphone">마이크</string>
     <string name="stream_cursor_show">마우스 커서 표시</string>
     <string name="stream_cursor_hide">마우스 커서 숨기기</string>
-    <string name="stream_keyboard_keys_hide">추가 키보드 키 숨기기</string>
     <string name="stream_overlay_page">오버레이 및 진단</string>
     <string name="stream_picture_in_picture">PIP 모드</string>
     <string name="stream_quit_game">게임 종료</string>

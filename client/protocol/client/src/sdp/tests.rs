@@ -25,9 +25,7 @@ fn params<'a>(
         config,
         app_version: version,
         address: address.parse().unwrap(),
-        rtsp_port: 48010,
         video_port: 47998,
-        rtsp_client_version: 14,
         negotiated_video_format: format,
         video_capabilities: config.video_capabilities,
         encryption_supported: 0,
@@ -336,132 +334,12 @@ fn gamestream_h264_720p_on_gfe_3_22() {
 }
 
 #[test]
-fn gamestream_hevc_4k_remote_51_on_gfe_before_3_22() {
-    let config = StreamConfig {
-        width: 3840,
-        height: 2160,
-        fps: 60,
-        bitrate_kbps: 50000,
-        packet_size: 1392,
-        location: StreamLocation::Remote,
-        audio: AudioConfiguration::SURROUND_51,
-        ..Default::default()
-    };
-    let p = params(&config, [7, 1, 415, 0], "203.0.113.9", VIDEO_FORMAT_H265);
-    assert_eq!(
-        generate(&p).text,
-        document(
-            14,
-            "IPv4 203.0.113.9",
-            &[
-                "x-nv-video[0].clientViewportWd:3840",
-                "x-nv-video[0].clientViewportHt:2160",
-                "x-nv-video[0].maxFPS:60",
-                "x-nv-video[0].packetSize:1392",
-                "x-nv-video[0].rateControlMode:4",
-                "x-nv-video[0].timeoutLengthMs:7000",
-                "x-nv-video[0].framesWithInvalidRefThreshold:0",
-                "x-nv-video[0].initialBitrateKbps:39500",
-                "x-nv-video[0].initialPeakBitrateKbps:39500",
-                "x-nv-vqos[0].bw.minimumBitrateKbps:39500",
-                "x-nv-vqos[0].bw.maximumBitrateKbps:39500",
-                "x-nv-vqos[0].fec.enable:1",
-                "x-nv-vqos[0].videoQualityScoreUpdateTime:5000",
-                "x-nv-vqos[0].qosTrafficType:0",
-                "x-nv-aqos.qosTrafficType:0",
-                "x-nv-general.useReliableUdp:1",
-                "x-nv-ri.useControlChannel:1",
-                "x-nv-vqos[0].fec.repairPercent:5",
-                "x-nv-vqos[0].drc.enable:0",
-                "x-nv-general.enableRecoveryMode:0",
-                "x-nv-video[0].videoEncoderSlicesPerFrame:1",
-                "x-nv-clientSupportHevc:1",
-                "x-nv-vqos[0].bitStreamFormat:1",
-                "x-nv-video[0].dynamicRangeMode:0",
-                "x-nv-video[0].maxNumReferenceFrames:1",
-                "x-nv-video[0].clientRefreshRateX100:0",
-                "x-nv-audio.surround.numChannels:6",
-                "x-nv-audio.surround.channelMask:63",
-                "x-nv-audio.surround.enable:1",
-                "x-nv-audio.surround.AudioQuality:0",
-                "x-nv-aqos.packetDuration:5",
-                "x-nv-video[0].encoderCscMode:2",
-            ],
-            47998
-        )
-    );
-}
-
-#[test]
-fn gamestream_generation_3_remote() {
-    let config = StreamConfig {
-        width: 1280,
-        height: 720,
-        fps: 30,
-        bitrate_kbps: 5000,
-        packet_size: 1024,
-        location: StreamLocation::Remote,
-        ..Default::default()
-    };
-    let mut p = params(&config, [3, 0, 0, 0], "10.1.1.1", VIDEO_FORMAT_H264);
-    p.rtsp_client_version = 10;
-    assert_eq!(
-        generate(&p).text,
-        document(
-            10,
-            "IPv4 10.1.1.1",
-            &[
-                "x-nv-video[0].clientViewportWd:1280",
-                "x-nv-video[0].clientViewportHt:720",
-                "x-nv-video[0].maxFPS:30",
-                "x-nv-video[0].packetSize:1024",
-                "x-nv-video[0].rateControlMode:4",
-                "x-nv-video[0].timeoutLengthMs:7000",
-                "x-nv-video[0].framesWithInvalidRefThreshold:0",
-                "x-nv-video[0].averageBitrate:4",
-                "x-nv-video[0].peakBitrate:4",
-                "x-nv-vqos[0].bw.minimumBitrate:3500",
-                "x-nv-vqos[0].bw.maximumBitrate:3500",
-                "x-nv-vqos[0].fec.enable:1",
-                "x-nv-vqos[0].videoQualityScoreUpdateTime:5000",
-                "x-nv-vqos[0].qosTrafficType:0",
-                "x-nv-aqos.qosTrafficType:0",
-                "x-nv-general.serverAddress:10.1.1.1",
-                "x-nv-general.featureFlags:BwAA",
-                "x-nv-video[0].transferProtocol:AQAA",
-                "x-nv-video[1].transferProtocol:AQAA",
-                "x-nv-video[2].transferProtocol:AQAA",
-                "x-nv-video[3].transferProtocol:AQAA",
-                "x-nv-video[0].rateControlMode:BAAA",
-                "x-nv-video[1].rateControlMode:BQAA",
-                "x-nv-video[2].rateControlMode:BQAA",
-                "x-nv-video[3].rateControlMode:BQAA",
-                "x-nv-vqos[0].bw.flags:14083",
-                "x-nv-vqos[0].videoQosMaxConsecutiveDrops:0",
-                "x-nv-vqos[1].videoQosMaxConsecutiveDrops:0",
-                "x-nv-vqos[2].videoQosMaxConsecutiveDrops:0",
-                "x-nv-vqos[3].videoQosMaxConsecutiveDrops:0",
-            ],
-            47996
-        )
-    );
-}
-
-#[test]
-fn generation_4_and_low_resolution_gfe_quirks() {
+fn low_resolution_gfe_3_26_drc_quirk() {
     let config = StreamConfig {
         width: 640,
         height: 480,
         ..Default::default()
     };
-    let mut p = params(&config, [4, 0, 0, 0], "10.1.1.1", VIDEO_FORMAT_H264);
-    p.rtsp_client_version = 11;
-    let text = generate(&p).text;
-    assert!(text.contains("a=x-nv-general.serverAddress:rtsp://10.1.1.1:48010 \r\n"));
-    assert!(text.contains("a=x-nv-audio.surround.enable:0 \r\n"));
-    assert!(!text.contains("dynamicRangeMode") && !text.contains("packetDuration"));
-    assert!(text.ends_with("m=video 47998  \r\n"));
-
     let text = generate(&params(
         &config,
         [7, 1, 450, 0],
@@ -473,14 +351,12 @@ fn generation_4_and_low_resolution_gfe_quirks() {
 
     let text = generate(&params(
         &config,
-        [7, 1, 400, 0],
+        [7, 1, 431, 0],
         "10.1.1.1",
-        VIDEO_FORMAT_H265,
+        VIDEO_FORMAT_H264,
     ))
     .text;
-    assert!(text.contains(
-        "a=x-nv-vqos[0].bitStreamFormat:1 \r\na=x-nv-video[0].encoderFeatureSetting:0 \r\n"
-    ));
+    assert!(text.contains("a=x-nv-vqos[0].drc.enable:0 \r\n"));
 }
 
 #[test]

@@ -43,10 +43,8 @@ public final class NightjarHttpJni {
                                            String deviceName);
     public static native void clientDestroy(long handle);
     public static native void clientCancelPendingRequests(long handle);
-    public static native void clientSetHttpsPort(long handle, int port);
     public static native int clientGetHttpsPort(long handle);
     public static native void clientSetServerCertDer(long handle, byte[] certDer);
-    public static native byte[] clientGetServerCertDer(long handle);
     public static native void setSecondScreen(boolean secondScreen);
 
     public static native long transferCancelCreate();
@@ -58,8 +56,6 @@ public final class NightjarHttpJni {
     public static native String getServerInfo(long handle, boolean likelyOnline);
     public static native String probePairedComputer(long handle);
     public static native String parseServerInfoXml(String xml, int httpPort, boolean strict);
-    public static native String pair(long handle, String serverInfoXml, String pin,
-                                     String passphrase, byte[] expectedCertSha256);
     public static native String unpair(long handle);
     public static native String getAppListRaw(long handle);
     public static native String parseAppListXml(String xml, String capsJson);
@@ -67,7 +63,6 @@ public final class NightjarHttpJni {
     public static native String getBoxArtUrl(long handle, int appId) throws IOException;
 
     // Launch, Quit, Role Disconnect, Bitrate
-    public static native byte[] randomRiKey();
     public static native String buildLaunchQuery(String requestJson, String capsJson, boolean launchByUuid);
     public static native String launchApp(long handle, String verb, String requestJson,
                                           String capsJson, boolean nvidia, int readTimeoutMs);

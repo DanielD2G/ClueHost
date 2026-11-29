@@ -58,7 +58,6 @@
     <string name="discovery_add">Bilgisayarı elle ekle</string>
     <string name="discovery_help">Eşleştirme yardımı</string>
     <string name="wol_help_title">Wake-on-LAN’i ayarla</string>
-    <string name="summary_wol_help">Uyku modundaki bir bilgisayarı uygulamadan nasıl uyandıracağınızı öğrenin.</string>
     <string name="wol_help_text">Uyuyan bir bilgisayarı bu cihazdan uyandırır. Bilgisayarda Wake-on-LAN’in açık ve kablolu bir ağ bağlantısının olması gerekir; bu cihaz da bilgisayar uyanıkken ona en az bir kez bağlanmış olmalıdır.</string>
     <string name="connection_test_cant_connect">Bu bilgisayara bağlanılamıyor</string>
     <string name="connection_test_cant_connect_step">Bilgisayarın açık ve bu ağda olduğunu kontrol edin, ardından tekrar deneyin.</string>

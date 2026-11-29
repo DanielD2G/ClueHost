@@ -33,7 +33,6 @@ fn host_dolby_packets_come_out_of_nightjar_as_whole_frames() {
     let seq = |p: &[u8]| (p[1], u16::from_be_bytes([p[2], p[3]]));
     let mut receiver = AudioReceiver::new(AudioConfig {
         packet_duration_ms: 32,
-        app_version: [7, 1, 431, -1],
         encryption: None,
     });
     receiver.assemble_frames();

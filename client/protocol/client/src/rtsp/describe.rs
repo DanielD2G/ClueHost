@@ -6,7 +6,7 @@
 use super::message::strtol;
 use super::RtspError;
 use crate::sdp::*;
-use rubylight_protocol::audio_ext::{self, Layout};
+use rubylight_protocol::audio_ext;
 use rubylight_protocol::{fec_report, hdr, pen};
 
 /// The PyroWave bitstream revision this client decodes; a future revision falls back to the
@@ -44,9 +44,6 @@ pub struct DescribeInfo {
     /// The Dolby codecs offered with `a=x-ss-audio-codec-offer` ([`super::dolby_ss`]); never
     /// from a host that sends `a=x-rl-audio.codecs`, whose own negotiation comes first.
     pub ss_audio_offer: Option<super::dolby_ss::Offer>,
-    /// The 7.1.4 Opus layouts (`a=x-rl-audio.layout714` and `a=x-rl-audio.layout714Hq`).
-    pub layout_714: Option<Layout>,
-    pub layout_714_hq: Option<Layout>,
     /// The host reads pen barrel roll (`a=x-ss-general.penBarrelRoll:1`). Other Sunshine-family
     /// hosts may send the same attribute: send the input only with `Feature::PenBarrelRoll` too.
     pub pen_barrel_roll: bool,
@@ -149,8 +146,8 @@ fn offers_roaming(sdp: &str) -> bool {
 /// line before it.
 fn microphone_offer(sdp: &str) -> Option<u16> {
     let rtpmap = sdp
-        .find("a=rtpmap:96 opus/48000/1")
-        .or_else(|| sdp.find("a=rtpmap:96 opus/48000/2"))?;
+        .find(crate::input::microphone::SDP_RTPMAP)
+        .or_else(|| sdp.find(crate::input::microphone::SDP_RTPMAP_STEREO))?;
     let mut port = 0;
     let mut search = 0;
     while let Some(found) = sdp[search..].find("m=audio ") {
@@ -223,10 +220,6 @@ impl DescribeInfo {
                 .then(|| attribute(sdp, super::dolby_ss::OFFER_ATTRIBUTE))
                 .flatten()
                 .and_then(super::dolby_ss::Offer::parse),
-            layout_714: attribute(sdp, audio_ext::LAYOUT_714_DESCRIBE_ATTRIBUTE)
-                .and_then(Layout::parse),
-            layout_714_hq: attribute(sdp, audio_ext::LAYOUT_714_HQ_DESCRIBE_ATTRIBUTE)
-                .and_then(Layout::parse),
             pen_barrel_roll: attribute(sdp, pen::DESCRIBE_ATTRIBUTE)
                 .and_then(|value| value.parse::<u8>().ok())
                 .is_some_and(|version| version >= 1),
@@ -439,21 +432,8 @@ pub fn parse_opus_configs(sdp: &str, channels: u8) -> Result<OpusConfigs, RtspEr
     }
     let prefix = format!("a=fmtp:97 surround-params={channels}");
     let Some(at) = sdp.find(&prefix) else {
-        // Older GFE may omit the parameters; 5.1 has a known layout.
-        if channels == 6 {
-            return Ok(OpusConfigs {
-                normal: OpusConfig {
-                    sample_rate: 48000,
-                    channel_count: 6,
-                    streams: 4,
-                    coupled_streams: 2,
-                    mapping: [0, 4, 1, 5, 2, 3, 0, 0, 0, 0, 0, 0],
-                },
-                high_quality: None,
-            });
-        }
         if channels == audio_ext::CHANNELS_714 {
-            return layouts_714(sdp);
+            return Ok(layouts_714());
         }
         return Err(RtspError::Malformed(format!(
             "no surround parameters for {channels} channels"
@@ -478,35 +458,20 @@ pub fn parse_opus_configs(sdp: &str, channels: u8) -> Result<OpusConfigs, RtspEr
     })
 }
 
-/// 7.1.4 from a host that sends no `surround-params` for it: a Rubylight 3.0 rc names its
-/// layouts only in `a=x-rl-audio.layout714` and `layout714Hq` (7 streams, 5 coupled). With
-/// neither, Moonlight V+'s fallback: Foundation Sunshine's layout (`audio_ext::LAYOUT_714`).
-fn layouts_714(sdp: &str) -> Result<OpusConfigs, RtspError> {
-    let layout = |name: &str| {
-        attribute(sdp, name)
-            .map(|value| {
-                Layout::parse(value)
-                    .ok_or_else(|| RtspError::Malformed(format!("invalid {name}: {value:.16}")))
-            })
-            .transpose()
-    };
-    let config = |layout: Layout| OpusConfig {
-        sample_rate: 48000,
-        channel_count: layout.channels,
-        streams: layout.streams,
-        coupled_streams: layout.coupled,
-        mapping: layout.mapping,
-    };
-    Ok(match layout(audio_ext::LAYOUT_714_DESCRIBE_ATTRIBUTE)? {
-        Some(normal) => OpusConfigs {
-            normal: config(normal),
-            high_quality: layout(audio_ext::LAYOUT_714_HQ_DESCRIBE_ATTRIBUTE)?.map(config),
+/// 7.1.4 fallback when a host sends no `surround-params` for it: Foundation Sunshine's layout
+/// (`audio_ext::LAYOUT_714`).
+fn layouts_714() -> OpusConfigs {
+    let layout = audio_ext::LAYOUT_714;
+    OpusConfigs {
+        normal: OpusConfig {
+            sample_rate: 48000,
+            channel_count: layout.channels,
+            streams: layout.streams,
+            coupled_streams: layout.coupled,
+            mapping: layout.mapping,
         },
-        None => OpusConfigs {
-            normal: config(audio_ext::LAYOUT_714),
-            high_quality: None,
-        },
-    })
+        high_quality: None,
+    }
 }
 
 #[cfg(test)]

@@ -451,8 +451,6 @@ impl InputHandle {
     }
 }
 
-type WatchGateway = Arc<dyn Fn(IpAddr) -> Option<IpAddr> + Send + Sync>;
-
 impl Session {
     /// Connects and starts streaming; blocks until the stream runs or a stage fails. Every
     /// stage is reported to `listener` as it starts, completes or fails.
@@ -463,32 +461,6 @@ impl Session {
         audio: Box<dyn AudioRenderer>,
         listener: Arc<dyn Listener>,
         interrupt: &Interrupt,
-    ) -> Result<Session, StartError> {
-        Self::start_inner(host, config, video, audio, listener, interrupt, None)
-    }
-
-    /// Variant of [`Session::start`] that arms [`Session::watch_host`] before termination events
-    /// are released, closing the window between handshake finish and `watch_host`.
-    pub fn start_with_watch(
-        host: &HostInfo,
-        config: SessionConfig,
-        video: Box<dyn VideoDecoder>,
-        audio: Box<dyn AudioRenderer>,
-        listener: Arc<dyn Listener>,
-        interrupt: &Interrupt,
-        watch: (u16, WatchGateway),
-    ) -> Result<Session, StartError> {
-        Self::start_inner(host, config, video, audio, listener, interrupt, Some(watch))
-    }
-
-    fn start_inner(
-        host: &HostInfo,
-        config: SessionConfig,
-        video: Box<dyn VideoDecoder>,
-        audio: Box<dyn AudioRenderer>,
-        listener: Arc<dyn Listener>,
-        interrupt: &Interrupt,
-        watch: Option<(u16, WatchGateway)>,
     ) -> Result<Session, StartError> {
         let mut parts = Parts::new(
             listener.clone(),
@@ -505,16 +477,6 @@ impl Session {
             interrupt,
         ) {
             Ok(()) => {
-                if let (Some((port, gateway)), Some(remote), Some(control)) =
-                    (watch, parts.remote, parts.control.clone())
-                {
-                    *parts.shared.host_watch.lock().unwrap_or_else(|p| p.into_inner()) =
-                        Some(HostWatch {
-                            control,
-                            host: SocketAddr::new(remote.ip(), port),
-                            gateway,
-                        });
-                }
                 parts.shared.started();
                 Ok(Session { parts })
             }
@@ -622,11 +584,6 @@ impl Session {
     pub fn send_clock_sync_probe(&self, client_us: u64) -> Result<u32, SendError> {
         self.control()
             .with_session(|s| s.send_clock_sync_probe(client_us))
-    }
-
-    /// Runs `f` on the control session itself, for anything not covered above.
-    pub fn with_control<R>(&self, f: impl FnOnce(&mut crate::control::ControlSession) -> R) -> R {
-        self.control().with_session(f)
     }
 
     /// The host display's HDR state and metadata (`LiGetHdrMetadata`).

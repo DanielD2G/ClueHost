@@ -700,8 +700,4 @@ public class NvConnection {
     public void sendControllerBatteryEvent(byte n, byte state, byte pct) {
         if (canSendControllerInput()) MoonBridge.sendControllerBatteryEvent(n, state, pct);
     }
-
-    public static String findExternalAddressForMdns(String stunHostname, int stunPort) {
-        return MoonBridge.findExternalAddressIP4(stunHostname, stunPort);
-    }
 }

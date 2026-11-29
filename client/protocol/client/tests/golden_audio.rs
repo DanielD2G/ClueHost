@@ -10,7 +10,6 @@ use golden::{run_audio, Step};
 fn config(duration: u32) -> AudioConfig {
     AudioConfig {
         packet_duration_ms: duration,
-        app_version: [7, 1, 431, -1],
         encryption: None,
     }
 }
@@ -154,21 +153,6 @@ fn sequence_wraparound() {
 
 #[test]
 fn incompatible_hosts() {
-    // Old GFE: FEC disabled entirely.
-    let mut session = Session::new(5, 11);
-    session.send(
-        300,
-        40,
-        Impairment {
-            loss: 0.05,
-            reorder_window: 3,
-            duplicate: 0.02,
-        },
-    );
-    let mut cfg = config(5);
-    cfg.app_version = [7, 1, 400, 0];
-    run_audio(&cfg, &session.steps);
-
     // Variable packet sizes: parity covers the longest payload, data packets differ.
     let mut session = Session::new(10, 12);
     session.send(

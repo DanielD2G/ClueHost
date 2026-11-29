@@ -184,12 +184,9 @@ final class RustBridge {
     static boolean sendServerCommand(byte[] payload) { return NightjarJni.sendServerCommand(payload); }
     static int getPendingAudioDuration() { return NightjarJni.getPendingAudioDuration(); }
 
-    // nightjar-core's connectivity test and STUN lookup (protocol/android/src/lib.rs).
+    // nightjar-core's connectivity test (protocol/android/src/lib.rs).
     static int testClientConnectivity(String testServerHostName, int referencePort, int testFlags) {
         return NightjarJni.testClientConnectivity(testServerHostName, referencePort, testFlags);
-    }
-    static String findExternalAddressIP4(String stunHostName, int stunPort) {
-        return NightjarJni.findExternalAddressIP4(stunHostName, stunPort);
     }
     static long audioConcealer() { return NightjarJni.audioConcealer(); }
     static int getPendingVideoFrames() { return NightjarJni.getPendingVideoFrames(); }

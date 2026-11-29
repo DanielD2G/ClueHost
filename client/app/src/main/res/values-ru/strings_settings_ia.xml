@@ -14,7 +14,6 @@
     <string name="settings_category_decoder">Декодер</string>
     <string name="settings_category_diagnostics">Диагностика</string>
     <string name="settings_needs_host_support">Требуется поддержка ПК</string>
-    <string name="settings_pc_display_mode_value">Задаётся для каждого ПК в его меню</string>
     <string name="settings_help_summary">Настройка, сопряжение и решение частых проблем.</string>
     <string name="settings_latency_benchmark_summary">Проверяет время декодирования и вывода на этом устройстве без ПК.</string>
     <string name="settings_low_latency_partial">Частично отключено</string>

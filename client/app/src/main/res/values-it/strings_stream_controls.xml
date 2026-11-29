@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="stream_touch_mode">Modalità touch</string>
-    <string name="stream_keyboard">Tastiera</string>
     <string name="stream_controls_show">Mostra controlli a schermo</string>
     <string name="stream_controls_hide">Nascondi controlli a schermo</string>
     <string name="stream_controls_layout">Modifica layout del controller</string>

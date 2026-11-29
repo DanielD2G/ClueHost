@@ -197,10 +197,6 @@ impl HostCapabilities {
         out
     }
 
-    pub fn is_known(&self) -> bool {
-        self.evidence.is_some()
-    }
-
     pub fn family(&self) -> Family {
         self.evidence
             .as_ref()

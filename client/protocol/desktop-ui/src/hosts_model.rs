@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use nightjar_policy::game_info::cache::Facts;
 use nightjar_policy::game_info::job::Game as FactsGame;
@@ -29,12 +29,6 @@ pub use crate::hosts_types::Waker;
 /// The largest a cover is drawn, in points: the game page's. Every card, Home's hero and a PC's
 /// screen are smaller.
 pub const COVER_POINTS: [f32; 2] = [420.0, 630.0];
-
-/// How long after a failed box-art load before asking the PC again.
-const ART_RETRY_INTERVAL: Duration = Duration::from_secs(30);
-/// Grandfathered `strings/*.rs` key anchor; UI now renders `"{} is running. Playing this game quits it."` from `strings_70`.
-#[doc(hidden)]
-pub const LEGACY_REPLACE_NOTE: &str = en("{} is running. Playing this game closes it.");
 
 /// Notes that the cover `texture` is on screen (or needed off it) in this frame, so it is not one
 /// given up for room.
@@ -678,10 +672,6 @@ pub fn parse_link(text: &str) -> Result<Box<PairingUri>, &'static str> {
 
 pub fn parse_invite(text: &str) -> Result<Box<InviteUri>, &'static str> {
     InviteUri::parse(text.trim()).map(Box::new).ok_or(INVITE_INVALID)
-}
-
-pub fn new_art_retry_at() -> Instant {
-    Instant::now() + ART_RETRY_INTERVAL
 }
 
 #[cfg(test)]

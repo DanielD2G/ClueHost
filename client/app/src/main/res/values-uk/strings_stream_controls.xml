@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="stream_touch_mode">Сенсорний режим</string>
-    <string name="stream_keyboard">Клавіатура</string>
     <string name="stream_controls_show">Показати екранні елементи керування</string>
     <string name="stream_controls_hide">Сховати екранні елементи керування</string>
     <string name="stream_controls_layout">Змінити розкладку контролера</string>

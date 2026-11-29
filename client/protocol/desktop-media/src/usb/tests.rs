@@ -290,7 +290,6 @@ fn refusals_and_failures_say_why() {
 #[test]
 fn blocked_devices_say_why() {
     assert!(Blocked::NoWinUsb("USBSTOR".into()).message().contains("USBSTOR"));
-    assert!(Blocked::Isochronous.message().contains("isochronous"));
 }
 
 #[test]

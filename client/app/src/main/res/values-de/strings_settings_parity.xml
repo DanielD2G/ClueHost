@@ -37,8 +37,6 @@
     <string name="hint_mouse_speed">Wie schnell eine physische Maus den Zeiger des PCs bewegt. Die Touch-Modi haben eigene Tempo-Einstellungen.</string>
     <string name="hint_trackpad_speed">Wie weit ein Wischen den Zeiger in den Touch-Modi „Trackpad“ und auf dem Bildschirm-Touchpad bewegt und wie weit es im Kamera-Modus dieses Touchpads die Kamera dreht. Höher ist schneller, zielt aber ungenauer; ändern, wenn Zeiger oder Kamera zu langsam oder zu schnell wirken.</string>
     <string name="hint_local_cursor_speed">Zeigertempo im Touch-Modus „Lokaler Mauszeiger“. Beim Standardwert bewegt sich der Zeiger so weit wie dein Finger.</string>
-    <string name="hint_trackpad_acceleration_curve">Wie viel weiter schnelle Wischbewegungen reichen.</string>
-    <string name="hint_trackpad_momentum_glide">Wie weit der Zeiger nachgleitet.</string>
     <string name="hint_pc_keyboard_size">Wie viel der Bildschirmhöhe die PC-Tastatur auf dem Bildschirm einnimmt. Größer bedeutet größere Tasten; kleiner lässt mehr vom Stream frei.</string>
     <string name="hint_pc_keyboard_opacity">Wie durchsichtig die PC-Tastatur auf dem Bildschirm ist. Ein niedrigerer Wert zeigt mehr vom Stream dahinter.</string>
     <string name="hint_vibrate_osc">Vibriert, wenn du Bildschirmtasten drückst, sofern das Touch-Feedback des Systems an ist, und bei der Vibration eines Spiels, wenn kein physischer Controller sie übernimmt.</string>

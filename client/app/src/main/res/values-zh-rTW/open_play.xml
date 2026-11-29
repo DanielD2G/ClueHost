@@ -15,9 +15,4 @@
     <string name="open_play_no_network">沒有網路,因此 Nightjar 照常開啟。</string>
     <string name="open_play_waiting_network">正在等待網路…</string>
     <string name="open_play_no_answer">%1$s 未及時回應。</string>
-    <string-array name="open_on_start_names">
-        <item>顯示我的電腦</item>
-        <item>繼續上次的遊戲</item>
-        <item>選定的遊戲</item>
-    </string-array>
 </resources>

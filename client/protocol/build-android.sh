@@ -22,7 +22,7 @@ if [ "${BUILD_ANDROID_SKIP_TESTS:-0}" != "1" ]; then
             nextest_cfg=(--config-file "$here/../../.config/nextest.toml" --profile ci)
         fi
         cargo nextest run "${nextest_cfg[@]}" --manifest-path "$here/Cargo.toml" --workspace --exclude nightjar-desktop --exclude nightjar-desktop-media --locked
-        cargo test --doc --manifest-path "$here/Cargo.toml" --workspace --exclude nightjar-desktop --exclude nightjar-desktop-media --locked --quiet
+        cargo test --doc --manifest-path "$here/Cargo.toml" --workspace --exclude nightjar-desktop --exclude nightjar-desktop-media --exclude nightjar-android --locked --quiet
     else
         cargo test --manifest-path "$here/Cargo.toml" --workspace --exclude nightjar-desktop --exclude nightjar-desktop-media --quiet
     fi

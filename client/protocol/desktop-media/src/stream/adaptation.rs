@@ -472,12 +472,6 @@ impl Streaming {
         });
     }
 
-    /// Copies the doctor's report to this device's clipboard.
-    pub fn copy_health(&mut self) {
-        let text = self.health().0;
-        self.copy_report(&text);
-    }
-
     /// Copies a report (the Stream Doctor card's, `doctor_card::report`) to this device's clipboard.
     pub fn copy_report(&mut self, text: &str) {
         let text = std::ffi::CString::new(text);

@@ -4,7 +4,6 @@
 //! Preserves `nightjar#169` (`SharpColor` request/pick diagnostics and native
 //! 4:4:4 fallback reasons) while unifying format intersection and tie-breaking.
 
-use crate::color;
 use crate::sdp::{
     SCM_AV1_HIGH8_444, SCM_AV1_HIGH10_444, SCM_AV1_MAIN10, SCM_H264_HIGH8_444, SCM_HEVC_MAIN10,
     SCM_HEVC_REXT8_444, SCM_HEVC_REXT10_444, SCM_PYROWAVE, SCM_PYROWAVE_444, SCM_PYROWAVE_MAIN10,
@@ -320,20 +319,6 @@ pub fn negotiate_two_step(
         sharp_pick: sharp_pick_out,
         notices,
     }
-}
-
-/// Convenience wrapper over [`color::av1_given_up`] and [`color::offer`] for Desktop.
-pub fn offered_formats_with_color(
-    mut base: u32,
-    wants: color::Wants,
-    decodable: u32,
-    decoder_reason: &str,
-    host_scm: u32,
-) -> color::Offer {
-    if color::av1_given_up(base, wants, decodable, host_scm) != 0 {
-        base &= !crate::sdp::VIDEO_FORMAT_AV1_MAIN8;
-    }
-    color::offer(base, wants, decodable, decoder_reason, host_scm)
 }
 
 #[cfg(test)]

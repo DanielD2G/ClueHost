@@ -425,18 +425,6 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarHostsJni_metaPinn
     let _ = store.set_pinned(&uuid, slot);
 }
 
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarHostsJni_metaForget(
-    mut env: JNIEnv,
-    _: JClass,
-    handle: jlong,
-    uuid: JString,
-) {
-    if let (Some(store), Some(uuid)) = (META_STORES.get(handle), jstr(&mut env, &uuid)) {
-        let _ = store.forget(&uuid);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -36,10 +36,6 @@ use crate::slab::Slab;
 
 pub(crate) static METRICS_POLLERS: Slab<HardwareMetricsPoller> = Slab::new();
 
-pub(crate) fn clear_metrics_pollers() {
-    METRICS_POLLERS.drain_all();
-}
-
 pub(crate) fn jb(val: bool) -> jboolean {
     if val { JNI_TRUE } else { JNI_FALSE }
 }

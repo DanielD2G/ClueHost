@@ -28,8 +28,6 @@
     <string name="console_detail_replaces">Gra %1$s jest uruchomiona. Uruchomienie tej gry ją zamknie.</string>
     <string name="console_profile_values">%1$d × %2$d, %3$d FPS, %4$s Mbps</string>
     <string name="console_profile_main">Ustawienia główne</string>
-    <string name="console_home_setting_title">Otwieraj na ekranie startowym</string>
-    <string name="console_home_setting_summary">Zaczyna od gier do kontynuowania i biblioteki. Po wyłączeniu zaczyna od listy komputerów.</string>
     <!-- tv-redesign-4 -->
     <string name="console_row_recent">Ostatnio grane</string>
     <string name="console_row_other">Inne aplikacje</string>

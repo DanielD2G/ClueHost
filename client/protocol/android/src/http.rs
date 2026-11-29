@@ -13,7 +13,7 @@ use jni::objects::{JByteArray, JClass, JString};
 use jni::sys::{JNI_FALSE, JNI_TRUE, jboolean, jbyteArray, jint, jlong, jstring};
 use nightjar_core::http::{
     App, AppControl, ClientIdentity, Error, Evidence, HostCapabilities, HostClient, InfoPath,
-    PairFailure, PairResult, ServerInfo, TransferCancel, parse_app_list,
+    ServerInfo, TransferCancel, parse_app_list,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -121,7 +121,6 @@ pub(crate) fn server_info_json(info: &ServerInfo) -> Value {
         "last_failure": info.last_failure,
         "capabilities": crate::capabilities::snapshot(&info.capabilities),
         "nvidia_server": info.nvidia_server(),
-        "supports_4k": info.supports_4k(),
     })
 }
 
@@ -220,18 +219,6 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarHttpJni_clientCan
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarHttpJni_clientSetHttpsPort(
-    _: JNIEnv,
-    _: JClass,
-    handle: jlong,
-    port: jint,
-) {
-    if let (Some(client), Ok(port)) = (CLIENTS.get(handle), u16::try_from(port)) {
-        client.set_https_port(port);
-    }
-}
-
-#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarHttpJni_clientGetHttpsPort(
     _: JNIEnv,
     _: JClass,
@@ -255,21 +242,6 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarHttpJni_clientSet
     };
     let der = native_api::bytes(&mut env, &cert_der).filter(|d| !d.is_empty());
     client.pin_server_certificate_der(der);
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarHttpJni_clientGetServerCertDer(
-    env: JNIEnv,
-    _: JClass,
-    handle: jlong,
-) -> jbyteArray {
-    let Some(der) = CLIENTS.get(handle).and_then(|c| c.server_certificate_der()) else {
-        return std::ptr::null_mut();
-    };
-    match env.byte_array_from_slice(&der) {
-        Ok(arr) => arr.into_raw(),
-        Err(_) => std::ptr::null_mut(),
-    }
 }
 
 #[unsafe(no_mangle)]
@@ -383,53 +355,6 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarHttpJni_parseServ
         Ok(info) => ok_json(server_info_json(&info)),
         Err(e) => error_json(&e),
     };
-    new_jstring(&env, &reply)
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarHttpJni_pair(
-    mut env: JNIEnv,
-    _: JClass,
-    handle: jlong,
-    server_info_xml: JString,
-    pin: JString,
-    passphrase: JString,
-    expected_cert_sha256: JByteArray,
-) -> jstring {
-    let reply = (|| {
-        let Some(client) = CLIENTS.get(handle) else {
-            return invalid_client();
-        };
-        let raw_info = native_api::string(&mut env, &server_info_xml).unwrap_or_default();
-        let info = match ServerInfo::parse(&raw_info, 47989) {
-            Ok(i) => i,
-            Err(e) => return error_json(&e),
-        };
-        let pin = native_api::string(&mut env, &pin).unwrap_or_default();
-        let passphrase = native_api::string(&mut env, &passphrase);
-        let expected_fp = native_api::bytes(&mut env, &expected_cert_sha256).and_then(|b| {
-            let arr: [u8; 32] = b.try_into().ok()?;
-            Some(arr)
-        });
-        let result = client.pair_checked(&info, &pin, passphrase.as_deref(), expected_fp);
-        match result {
-            Ok(PairResult::Paired {
-                server_certificate_pem,
-            }) => ok_json(json!({
-                "state": "PAIRED",
-                "server_certificate_pem": server_certificate_pem,
-                "server_certificate_der": client.server_certificate_der(),
-            })),
-            Ok(PairResult::PinWrong) => ok_json(json!({"state": "PIN_WRONG"})),
-            Ok(PairResult::AlreadyInProgress) => ok_json(json!({"state": "ALREADY_IN_PROGRESS"})),
-            Ok(PairResult::Failed(PairFailure::ServerSignature)) => {
-                ok_json(json!({"state": "SERVER_UNVERIFIED"}))
-            }
-            Ok(PairResult::Failed(PairFailure::Declined(_))) => ok_json(json!({"state": "FAILED"})),
-            Err(Error::CertificateMismatch) => ok_json(json!({"state": "CERT_MISMATCH"})),
-            Err(e) => error_json(&e),
-        }
-    })();
     new_jstring(&env, &reply)
 }
 

@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Controller and keyboard options -->
-    <string name="title_checkbox_disable_rumble">Turn off vibration</string>
-    <string name="summary_checkbox_disable_rumble">Stops every vibration a game asks for: rumble, trigger rumble and haptics. Leave it off unless you want no vibration at all.</string>
     <string name="title_checkbox_mouse_emulation_fixed_step">Precise controller mouse</string>
     <string name="summary_checkbox_mouse_emulation_fixed_step">In controller mouse mode, holding X moves the pointer in fixed pixel steps, for small targets. Each press of Y doubles the step, from 1 to 128 pixels.</string>
     <string name="stream_mouse_step">Mouse step: %1$d px</string>

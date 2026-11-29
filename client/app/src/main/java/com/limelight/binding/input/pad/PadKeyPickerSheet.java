@@ -58,10 +58,6 @@ final class PadKeyPickerSheet {
 
     private PadKeyPickerSheet() {}
 
-    static List<Entry> keyCatalog() {
-        return KEY_CATALOG;
-    }
-
     /** Filters the full {@code VK_*} catalog by name, alias, or hex code {@code 0xNN}. */
     static List<Entry> filterKeyEntries(String rawQuery) {
         String q = rawQuery == null ? "" : rawQuery.trim().toLowerCase(Locale.ROOT);

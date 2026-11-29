@@ -25,9 +25,7 @@ fn sdp_for(
         config,
         app_version: version,
         address: "192.168.1.20".parse().unwrap(),
-        rtsp_port: 48010,
         video_port: 47998,
-        rtsp_client_version: 14,
         negotiated_video_format: format,
         video_capabilities: config.video_capabilities,
         encryption_supported: supported,
@@ -545,18 +543,22 @@ fn handshake_against(key: Option<[u8; 16]>, offer_single_mic_pkcs7: bool) {
         video_capabilities: CAPABILITY_REFERENCE_FRAME_INVALIDATION_AV1,
         ..Default::default()
     };
-    let outcome = rtsp::perform_handshake(
-        HandshakeParams {
-            address: IpAddr::from([127, 0, 0, 1]),
-            ipv6_scope_id: 0,
-            app_version: "7.1.431.-1".into(),
-            server_codec_mode_support: SCM_H264 | SCM_HEVC | SCM_AV1_MAIN8,
-            rtsp_session_url: Some(format!("{scheme}://127.0.0.1:{}", host.port)),
-            config,
-        },
-        &AtomicBool::new(false),
-    )
+    let mut handshake = rtsp::Handshake::new(HandshakeParams {
+        address: IpAddr::from([127, 0, 0, 1]),
+        app_version: "7.1.431.-1".into(),
+        server_codec_mode_support: SCM_H264 | SCM_HEVC | SCM_AV1_MAIN8,
+        rtsp_session_url: Some(format!("{scheme}://127.0.0.1:{}", host.port)),
+        config,
+    })
     .unwrap();
+    let rtsp_address =
+        std::net::SocketAddr::new(IpAddr::from([127, 0, 0, 1]), handshake.rtsp_port());
+    let interrupted = AtomicBool::new(false);
+    while let Some(request) = handshake.next_request().unwrap() {
+        let response = rtsp::transact(rtsp_address, &request, &interrupted, false, |_| {}).unwrap();
+        handshake.handle_response(&response).unwrap();
+    }
+    let outcome = handshake.finish().unwrap();
     assert_eq!(
         *host.requests.lock().unwrap(),
         [

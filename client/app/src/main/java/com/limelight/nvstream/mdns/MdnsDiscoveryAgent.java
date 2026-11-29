@@ -153,14 +153,6 @@ public abstract class MdnsDiscoveryAgent implements AutoCloseable {
         return idx >= 0 && idx < addresses.length ? addresses[idx] : null;
     }
 
-    protected static Inet6Address getLinkLocalAddress(Inet6Address[] addresses) {
-        if (addresses == null || addresses.length == 0) {
-            return null;
-        }
-        int idx = NightjarDiscoveryJni.mdnsLinkLocalIpv6(encodeAddrs(addresses));
-        return idx >= 0 && idx < addresses.length ? addresses[idx] : null;
-    }
-
     protected static Inet6Address getBestIpv6Address(Inet6Address[] addresses) {
         if (addresses == null || addresses.length == 0) {
             return null;

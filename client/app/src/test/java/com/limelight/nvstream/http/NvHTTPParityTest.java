@@ -320,24 +320,12 @@ public class NvHTTPParityTest {
             String xml = "<root status_code=\"" + status + "\"><appversion>7.1.2.3</appversion></root>";
             assertThrows(org.xmlpull.v1.XmlPullParserException.class, () -> http.getServerVersion(xml));
         }
-        for (String value : new String[] {"-1", "65536", "garbage"}) {
-            String xml = "<root status_code=\"200\"><HttpsPort>" + value +
-                    "</HttpsPort><ExternalPort>" + value + "</ExternalPort></root>";
-            assertEquals(47984, http.getHttpsPort(xml));
-            assertEquals(47989, http.getExternalPort(xml));
-        }
         for (String value : new String[] {"-1", "4294967296", "garbage"}) {
             assertEquals(0, http.getServerCodecModeSupport("<root status_code=\"200\"><ServerCodecModeSupport>" +
                     value + "</ServerCodecModeSupport></root>"));
         }
         assertThrows(org.xmlpull.v1.XmlPullParserException.class, () -> http.getCurrentGame(
                 "<root status_code=\"200\"><state>SUNSHINE_SERVER_BUSY</state><currentgame>bad</currentgame></root>"));
-        for (String version : new String[] {"7.1", "7.x.0.0", "7.1.-1.0", "7.1.431.-2"}) {
-            assertThrows(org.xmlpull.v1.XmlPullParserException.class, () -> http.getServerAppVersionQuad(
-                    "<root status_code=\"200\"><appversion>" + version + "</appversion></root>"));
-        }
-        assertArrayEquals(new int[] {7, 1, 431, -1}, http.getServerAppVersionQuad(
-                "<root status_code=\"200\"><appversion>7.1.431.-1</appversion></root>"));
     }
 
     @Test
@@ -583,12 +571,20 @@ public class NvHTTPParityTest {
 
     @Test
     public void oneTimePinPairingAddsOnlyAuthHashAndUsesReadTimeout() throws Exception {
-        try (TestHttpServer server = new TestHttpServer(req -> TestHttpServer.Response.xml(
-                200, "<root status_code=\"200\"><paired>0</paired></root>"))) {
+        String serverInfo = "<root status_code=\"200\"><uniqueid>host-1</uniqueid>"
+                + "<state>SUNSHINE_SERVER_FREE</state><PairStatus>0</PairStatus><appversion>7.1.431.-1</appversion></root>";
+        try (TestHttpServer server = new TestHttpServer(req -> {
+            if ("/serverinfo".equals(req.path)) {
+                return TestHttpServer.Response.xml(200, serverInfo);
+            }
+            return TestHttpServer.Response.xml(200, "<root status_code=\"200\"><paired>0</paired></root>");
+        })) {
             for (String passphrase : new String[] {null, "one-time secret"}) {
                 NvHTTP http = server.newClient("test-device", false, NativeApiFixtures.crypto());
-                assertEquals(PairingManager.PairState.FAILED, http.getPairingManager().pair(
-                        "<root status_code=\"200\"><uniqueid>host-1</uniqueid><state>SUNSHINE_SERVER_FREE</state><PairStatus>0</PairStatus><appversion>7.1.2.3</appversion></root>", "0042", passphrase));
+                String res = com.limelight.nvstream.jni.NightjarHostsJni.hostFlowPair(
+                        http.httpHandle(), 0, passphrase == null ? 0 : 1, "0042",
+                        passphrase == null ? "" : passphrase, "", false, false);
+                assertFalse(new org.json.JSONObject(res).optBoolean("ok"));
                 TestHttpServer.RecordedRequest req = server.requests().get(server.requests().size() - 1);
                 assertEquals("getservercert", req.queryParam("phrase"));
                 if (passphrase == null) {
@@ -600,17 +596,6 @@ public class NvHTTPParityTest {
                 }
             }
         }
-    }
-
-    @Test
-    public void aLinkTestOnlyLowersTheFirstBitrate() {
-        assertEquals(20000, NvHTTP.probeStartKbps(40000, 25));
-        assertEquals(40000, NvHTTP.probeStartKbps(40000, 500));
-        assertEquals(40000, NvHTTP.probeStartKbps(40000, Double.POSITIVE_INFINITY));
-        assertEquals(2000, NvHTTP.probeStartKbps(40000, 1));
-        assertEquals(2000, NvHTTP.probeStartKbps(40000, 0));
-        assertEquals(2000, NvHTTP.probeStartKbps(40000, Double.NaN));
-        assertEquals(1500, NvHTTP.probeStartKbps(1500, 1));
     }
 
     @Test

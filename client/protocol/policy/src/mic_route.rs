@@ -59,10 +59,6 @@ impl MicRoutePolicy {
         self.mic_muted = muted;
     }
 
-    pub fn clear_owners(&mut self) {
-        self.owners.clear();
-    }
-
     /// Updates or removes `owner_id`. When `can_send_controller` is false, `state` is treated
     /// as `None`. Removing a previously `host_muted` owner latches `mic_muted = true` so the
     /// phone fallback stays muted until the user explicitly unmutes.

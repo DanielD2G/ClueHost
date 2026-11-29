@@ -58,7 +58,6 @@
     <string name="discovery_add">Thêm PC thủ công</string>
     <string name="discovery_help">Trợ giúp ghép đôi</string>
     <string name="wol_help_title">Thiết lập Wake-on-LAN</string>
-    <string name="summary_wol_help">Tìm hiểu cách đánh thức PC đang ngủ từ ứng dụng.</string>
     <string name="wol_help_text">Đánh thức PC đang ngủ từ thiết bị này. PC cần bật Wake-on-LAN và có kết nối mạng có dây, và thiết bị này phải từng kết nối với PC một lần khi PC đang thức.</string>
     <string name="connection_test_cant_connect">Không thể kết nối với PC này</string>
     <string name="connection_test_cant_connect_step">Hãy kiểm tra PC đang bật và ở trong mạng này, rồi thử lại.</string>

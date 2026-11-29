@@ -37,8 +37,6 @@ pub struct AudioEncryption {
 pub struct AudioConfig {
     /// Negotiated Opus packet duration (`AudioPacketDuration`), usually 5, 10 or 20 ms.
     pub packet_duration_ms: u32,
-    /// The host's version quad from serverinfo.
-    pub app_version: [i32; 4],
     pub encryption: Option<AudioEncryption>,
 }
 
@@ -89,7 +87,7 @@ enum Frames {
 impl AudioReceiver {
     pub fn new(config: AudioConfig) -> Self {
         Self {
-            queue: AudioQueue::new(config.packet_duration_ms, config.app_version),
+            queue: AudioQueue::new(config.packet_duration_ms),
             decryptor: config.encryption.map(|e| {
                 (
                     aes::Aes128::new(&e.key.into()),

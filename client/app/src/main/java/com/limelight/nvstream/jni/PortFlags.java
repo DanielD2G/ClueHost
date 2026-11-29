@@ -34,9 +34,6 @@ public final class PortFlags {
             | MoonBridge.ML_PORT_FLAG_UDP_47999 | MoonBridge.ML_PORT_FLAG_UDP_48000
             | MoonBridge.ML_PORT_FLAG_UDP_48010;
 
-    /** The query parameters every launch and resume URL carries: the control stream encryption generation. */
-    public static final String LAUNCH_URL_QUERY_PARAMETERS = "&corever=1";
-
     /** The stage's name, or "unknown" for a number outside the stages. */
     public static String stageName(int stage) {
         return stage >= 0 && stage < STAGE_NAMES.length ? STAGE_NAMES[stage] : "unknown";

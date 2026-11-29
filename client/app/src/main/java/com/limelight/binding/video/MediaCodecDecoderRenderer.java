@@ -292,7 +292,6 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     }
 
     private int gatePackedHdr(int formats, int width, int height, int fps) { return codecSelector.gatePackedHdr(formats, width, height, fps); }
-    static String hostTenBitIssue(int deviceModes, int hostModes) { return NightjarPolicyJni.videoHostTenBitIssue(deviceModes, hostModes); }
     static String hostTenBitDrop(boolean tenBitOffered, String dropAtLaunch, int negotiatedFormat, int hostModes) { return NightjarPolicyJni.videoHostTenBitDrop(tenBitOffered, dropAtLaunch, negotiatedFormat, hostModes); }
     @Override public void setHostPacked444Modes(int modes) { codecSelector.hostPacked444Modes = modes; }
     @Override public void setPacked444(boolean packed) { prefs.experimentalPacked444 = packed; }
@@ -303,7 +302,6 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     int probePacked444Modes(int formats, int width, int height, int fps) { return codecSelector.probePacked444Modes(formats, width, height, fps); }
     public void setSdr10Requested(boolean sdr10) { codecSelector.sdr10 = sdr10; }
     public static boolean vulkanPresents(PreferenceConfiguration prefs, boolean frameWarpListed) { return MediaCodecCodecSelector.vulkanPresents(prefs, frameWarpListed); }
-    static boolean frameWarpAsked(PreferenceConfiguration prefs, boolean frameWarpListed) { return NightjarPolicyJni.videoRendererFrameWarpAsked(prefs.frameWarp, frameWarpListed); }
     public static HdrFormatPolicy.DrawnSurface vulkanSurface(PreferenceConfiguration prefs, boolean frameWarpListed) { return MediaCodecCodecSelector.vulkanSurface(prefs, frameWarpListed); }
     @Override public int pickHdrFormat(int hostHdrFormats, int videoFormats, boolean packed444, boolean frameWarpListed) { return codecSelector.pickHdrFormat(hostHdrFormats, videoFormats, packed444, frameWarpListed); }
     @Override public int videoFormatsForHdrFormat(int hdrFormat, int videoFormats) { return codecSelector.videoFormatsForHdrFormat(hdrFormat, videoFormats); }

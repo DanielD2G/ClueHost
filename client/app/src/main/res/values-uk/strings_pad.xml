@@ -6,13 +6,11 @@
     <string name="osc_stick_fixed">Fixed</string>
     <string name="title_seekbar_osc_stick_deadzone">Modern controller stick deadzone</string>
     <string name="summary_seekbar_osc_stick_deadzone">Наскільки має зрушити палець, перш ніж стік відреагує. Збільште, якщо камера чи персонаж пливуть, коли палець просто лежить на стіку; зменште для точнішого прицілювання.</string>
-    <string name="pad_edit_title">Edit controller layout</string>
     <string name="pad_edit_all">All controls</string>
     <string name="pad_edit_hidden">%1$s (hidden)</string>
     <string name="pad_edit_hint">Drag a control to move it, pinch it to resize it, tap it to change only that one.</string>
     <string name="pad_edit_smaller">Smaller</string>
     <string name="pad_edit_larger">Larger</string>
-    <string name="pad_edit_size">Size</string>
     <string name="pad_edit_this_game">Only for this game</string>
     <string name="pad_edit_hide">Hide</string>
     <string name="pad_edit_show">Show</string>

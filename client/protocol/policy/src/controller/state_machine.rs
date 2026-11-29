@@ -23,9 +23,6 @@ pub const MOUSE_EMULATION_REPORT_PERIOD_MS: i32 = 10;
 pub const MOUSE_EMULATION_TIME_COMPENSATION: f32 =
     MOUSE_EMULATION_REPORT_PERIOD_MS as f32 / 50.0;
 
-/// Default controller mouse sensitivity percentage.
-pub const DEFAULT_MOUSE_SENSITIVITY_PERCENT: i32 = 100;
-
 /// Minimum controller mouse sensitivity percentage.
 pub const MIN_MOUSE_SENSITIVITY_PERCENT: i32 = 25;
 

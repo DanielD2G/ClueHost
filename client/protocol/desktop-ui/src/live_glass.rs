@@ -3,8 +3,8 @@
 //!
 //! The chain runs only when a `Boundary` is in the frame, so a playing stream (which has none) pays
 //! nothing, and only when what lies under the chrome changed. The tiers, their landing and the probe
-//! of the chain's runs are `nightjar_policy::glass_probe`'s, shared with Android: lens (the live
-//! chain plus the edge band of `ui/glass_lens.rs`), live, baked and, in high contrast, solid. A
+//! of the chain's runs are `nightjar_policy::glass_probe`'s, shared with Android: lens, live,
+//! baked and, in high contrast, solid. A
 //! chain that does not fit the frame budget steps down a tier, and targets that cannot be made step
 //! down to baked; both say so in the log.
 

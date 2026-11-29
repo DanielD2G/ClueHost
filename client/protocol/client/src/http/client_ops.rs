@@ -150,6 +150,11 @@ impl HostClient {
         fingerprint: Option<[u8; 32]>,
     ) -> Result<PairResult, Error> {
         let major = server_info.major_version()?;
+        if major < 7 {
+            return Err(Error::InvalidArgument(format!(
+                "Unsupported server generation {major} (GeForce Experience 3.x or later required)"
+            )));
+        }
         let previous = {
             let mut state = self.state.lock().unwrap();
             if state.https_port == 0 {
@@ -166,7 +171,7 @@ impl HostClient {
             client: self,
             fingerprint,
         };
-        let result = pairing::pair(&mut transport, identity, major, pin, passphrase);
+        let result = pairing::pair(&mut transport, identity, pin, passphrase);
         if !matches!(result, Ok(PairResult::Paired { .. })) {
             self.pin(previous);
         }

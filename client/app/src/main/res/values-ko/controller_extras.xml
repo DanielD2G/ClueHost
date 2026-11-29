@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Controller and keyboard options -->
-    <string name="title_checkbox_disable_rumble">진동 끄기</string>
-    <string name="summary_checkbox_disable_rumble">게임이 요청하는 모든 진동(일반 진동, 트리거 진동, 햅틱)을 멈춥니다. 진동을 전혀 원하지 않는 경우가 아니면 꺼 두세요.</string>
     <string name="title_checkbox_mouse_emulation_fixed_step">정밀 컨트롤러 마우스</string>
     <string name="summary_checkbox_mouse_emulation_fixed_step">컨트롤러 마우스 모드에서 X를 누르고 있는 동안, 작은 대상을 가리키기 쉽게 포인터를 정해진 픽셀 단위로 움직입니다. Y를 누르면 이동 단위가 두 배가 됩니다(1~128픽셀).</string>
     <string name="stream_mouse_step">마우스 단계: %1$d px</string>

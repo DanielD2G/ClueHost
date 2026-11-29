@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_packed_444">Повна кольоровість</string>
-    <string name="summary_packed_444">Потрібні опція повної кольоровості в Rubylight та сумісний апаратний декодер HEVC/AV1. Якщо ПК або цей пристрій її не підтримує, трансляція запускається без неї. Для HDR також потрібна сумісна 10-бітна поверхня виведення HDR.</string>
     <string name="title_frame_warp">Frame Warp</string>
     <string name="summary_frame_warp">Показує повороти камери мишею та правим стіком уже під час наступного оновлення екрана, зсуваючи зображення; HUD лишається на місці, а краї під час повороту домальовуються приблизно. Потрібна підтримка ПК. На екрані з Dolby Vision потік тоді йде в HDR10.</string>
     <string name="frame_warp_overlay_mouse">Frame Warp: зафіксовано %1$s пікс./відлік, затримка %2$s мс, зсув %3$s пікс. (пік %4$s)</string>
@@ -18,9 +17,6 @@
     <string name="summary_tv_display_compatibility">На більшості ТБ залиште вимкненим: Nightjar автоматично ввімкне невидимий шар композитора, якщо виведення кадрів застопориться або завмре. Увімкніть, щоб примусово активувати цей шар із самого початку на ТБ, які одразу смикаються, блимають чи перезавантажуються.</string>
     <string name="scut_deleted_pc">ПК видалено</string>
     <string name="scut_not_paired">ПК не сполучено</string>
-    <string name="scut_pc_not_found">ПК не знайдено</string>
-    <string name="scut_invalid_uuid">Недійсний ПК</string>
-    <string name="scut_invalid_app_id">Недійсний застосунок</string>
     <string name="help_loading_title">Довідка</string>
     <string name="help_loading_msg">Завантаження сторінки довідки…</string>
     <string name="pcview_menu_header_online">У мережі</string>
@@ -76,7 +72,6 @@
     <string name="conn_hardware_latency">Середній час апаратного декодування:</string>
     <string name="conn_starting">Запуск</string>
     <string name="conn_error_title">Помилка з’єднання</string>
-    <string name="conn_error_msg">Не вдалося запустити</string>
     <string name="conn_terminated_title">З’єднання розірвано</string>
     <string name="conn_terminated_msg">З’єднання було розірвано.</string>
     <string name="error_code_prefix">Код помилки:</string>
@@ -99,7 +94,6 @@
     <string name="resolution_source_fixed_profile">задана, профіль ПК</string>
     <string name="perf_overlay_decoder">Декодер: %1$s</string>
     <string name="perf_overlay_incomingfps">Отримано: %1$.2f FPS</string>
-    <string name="perf_overlay_renderingfps">Відрендерено: %1$.2f FPS</string>
     <string name="perf_overlay_netdrops">Втрати кадрів у мережі: %1$.2f%%</string>
     <string name="perf_overlay_decoder_drops">Скинуто декодером: %1$d кадрів, декодер не встигав</string>
     <string name="perf_overlay_netlatency">Мережа: %1$d мс (±%2$d мс)</string>
@@ -113,16 +107,10 @@
     <string name="applist_menu_cancel">Скасувати</string>
     <string name="applist_menu_details">Переглянути деталі</string>
     <string name="applist_menu_scut">Створити ярлик</string>
-    <string name="applist_menu_tv_channel">Додати на канал</string>
     <string name="applist_menu_hide_app">Сховати гру</string>
-    <string name="applist_refresh_title">Список застосунків</string>
-    <string name="applist_refresh_msg">Оновлення застосунків…</string>
-    <string name="applist_refresh_error_title">Помилка</string>
-    <string name="applist_refresh_error_msg">Не вдалося отримати список застосунків</string>
     <string name="applist_quit_app">Закриття</string>
     <string name="applist_quit_success">Успішно закрито</string>
     <string name="applist_quit_confirmation">Закрити гру на ПК?\nНезбережений прогрес у запущеній грі буде втрачено.</string>
-    <string name="applist_details_id">ID застосунку:</string>
     <string name="title_add_pc">Додати ПК</string>
     <string name="msg_add_pc">Підключення до ПК…</string>
     <string name="addpc_fail">Запустіть на ПК застосунок для трансляції, сумісний із Moonlight, наприклад Apollo, Rubylight, Sunshine або Vibepollo, і дозвольте його в брандмауері.</string>
@@ -147,7 +135,6 @@
     <string name="title_checkbox_enable_audiofx">Дозволити системні аудіоефекти</string>
     <string name="summary_checkbox_enable_audiofx">Дозволяє еквалайзерам і ефектам Android обробляти звук. Може додати затримку звуку; вмикайте, лише якщо користуєтеся таким ефектом.</string>
     <string name="category_gamepad_settings">Контролери</string>
-    <string name="summary_checkbox_multi_controller">Увімкнено: кожен контролер — окремий гравець, і ПК бачить контролер, лише поки його підключено. Вимкнено: усі контролери діють як гравець 1, і ПК завжди бачить один контролер.</string>
     <string name="title_checkbox_vibrate_fallback">Вібрація пристрою замість контролера</string>
     <string name="summary_checkbox_vibrate_fallback">Цей пристрій вібрує замість контролера гравця 1, якщо в контролері немає вібромоторів. Увімкніть, якщо під час гри тримаєте цей пристрій у руках.</string>
     <string name="title_seekbar_vibrate_fallback_strength">Сила вібрації пристрою</string>
@@ -253,7 +240,6 @@
     <string name="title_enable_post_stream_toast">Показувати час декодування після трансляції</string>
     <string name="summary_enable_post_stream_toast">Показує середній час декодування після завершення трансляції: лише декодування на цьому пристрої, а не повну затримку від ПК до екрана.</string>
     <string name="toast_controller_type_changed">Керування рухом може змінити тип контролера.</string>
-    <string name="local_network_rationale">Дозвольте доступ до локальної мережі, щоб знайти ваші ПК.</string>
     <string name="resolution_360p">360p</string>
     <string name="resolution_480p">480p</string>
     <string name="resolution_720p">720p</string>
@@ -334,7 +320,6 @@
     <string name="title_network_priority">Пріоритет трафіку трансляції</string>
     <string name="summary_network_priority">Надає мережевому трафіку й потокам обробки трансляції пріоритет на цьому пристрої. Залиште ввімкненим; вимикайте, лише щоб порівняти, як трансляція працює під навантаженням.</string>
     <string name="stream_menu">Трансляція</string>
-    <string name="stream_continue">Продовжити трансляцію</string>
     <string name="stream_disconnect">Відключитися</string>
     <string name="stream_clipboard_send">Надіслати буфер обміну на ПК</string>
     <string name="stream_clipboard_receive">Копіювати буфер обміну ПК</string>

@@ -402,11 +402,6 @@ impl ControlSession {
         self.transmit.pop_front()
     }
 
-    /// Whether more datagrams wait after the one just taken.
-    pub fn has_transmit(&self) -> bool {
-        !self.transmit.is_empty()
-    }
-
     /// The events since the last call, with stale rumble, LED and HDR updates collapsed.
     pub fn take_events(&mut self) -> Vec<ControlEvent> {
         let mut events = std::mem::take(&mut self.events);

@@ -12,7 +12,6 @@ use nightjar_core::connect::lifecycle::evaluate_termination;
 use nightjar_policy::continue_here;
 use nightjar_policy::http::{AppRole, PERMISSION_LAUNCH, PERMISSION_VIEW, ServerInfo};
 
-use crate::connect::clear_metrics_pollers;
 use crate::hosts::jstr;
 use crate::http::new_jstring;
 use crate::slab::Slab;
@@ -194,15 +193,6 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarSessionJni_moveWa
     handle: jlong,
 ) {
     MOVE_WATCHES.remove(handle);
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarSessionJni_sessionResetForTests(
-    _: JNIEnv,
-    _: JClass,
-) {
-    clear_metrics_pollers();
-    MOVE_WATCHES.drain_all();
 }
 
 #[cfg(test)]

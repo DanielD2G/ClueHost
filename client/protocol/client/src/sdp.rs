@@ -255,9 +255,7 @@ pub struct SdpParams<'a> {
     /// The host's `appversion` quad; a negative last part marks Sunshine and its forks.
     pub app_version: [i32; 4],
     pub address: IpAddr,
-    pub rtsp_port: u16,
     pub video_port: u16,
-    pub rtsp_client_version: i32,
     pub negotiated_video_format: u32,
     /// Video decoder capabilities after the 4K GameStream RFI rule.
     pub video_capabilities: u32,
@@ -493,21 +491,12 @@ pub fn generate(p: &SdpParams<'_>) -> Sdp {
     } else {
         100_000
     });
-    if quad[0] >= 5 {
-        a.add("x-nv-video[0].initialBitrateKbps", adjusted);
-        a.add("x-nv-video[0].initialPeakBitrateKbps", adjusted);
-        a.add("x-nv-vqos[0].bw.minimumBitrateKbps", adjusted);
-        a.add("x-nv-vqos[0].bw.maximumBitrateKbps", adjusted);
-        if sunshine {
-            a.add("x-ml-video.configuredBitrateKbps", c.bitrate_kbps as u32);
-        }
-    } else {
-        if remote {
-            a.add("x-nv-video[0].averageBitrate", "4");
-            a.add("x-nv-video[0].peakBitrate", "4");
-        }
-        a.add("x-nv-vqos[0].bw.minimumBitrate", adjusted);
-        a.add("x-nv-vqos[0].bw.maximumBitrate", adjusted);
+    a.add("x-nv-video[0].initialBitrateKbps", adjusted);
+    a.add("x-nv-video[0].initialPeakBitrateKbps", adjusted);
+    a.add("x-nv-vqos[0].bw.minimumBitrateKbps", adjusted);
+    a.add("x-nv-vqos[0].bw.maximumBitrateKbps", adjusted);
+    if sunshine {
+        a.add("x-ml-video.configuredBitrateKbps", c.bitrate_kbps as u32);
     }
     a.add("x-nv-vqos[0].fec.enable", "1");
     a.add("x-nv-vqos[0].videoQualityScoreUpdateTime", "5000");
@@ -520,176 +509,124 @@ pub fn generate(p: &SdpParams<'_>) -> Sdp {
         a.add("x-nv-aqos.qosTrafficType", "0");
     }
 
-    if quad[0] == 3 {
-        // GFE 2.x takes these as raw big-endian integers, which happen to be ASCII.
-        a.add("x-nv-general.serverAddress", &address);
-        a.add("x-nv-general.featureFlags", "BwAA");
-        for i in 0..4 {
-            a.add(&format!("x-nv-video[{i}].transferProtocol"), "AQAA");
-        }
-        a.add("x-nv-video[0].rateControlMode", "BAAA");
-        for i in 1..4 {
-            a.add(&format!("x-nv-video[{i}].rateControlMode"), "BQAA");
-        }
-        a.add("x-nv-vqos[0].bw.flags", "14083");
-        for i in 0..4 {
-            a.add(&format!("x-nv-vqos[{i}].videoQosMaxConsecutiveDrops"), "0");
-        }
-    } else if quad[0] == 4 {
-        a.add(
-            "x-nv-general.serverAddress",
-            format!("rtsp://{address}:{}", p.rtsp_port),
-        );
-    } else {
-        if at_least(7, 1, 431) {
-            // Remote input encryption is always on.
-            let mut flags = 0x07 | 0x80;
-            if c.encryption_flags & ENCFLG_AUDIO != 0 || enabled & SS_ENC_AUDIO != 0 {
-                flags |= 0x20;
-                audio_encryption = true;
-            }
-            a.add("x-nv-general.featureFlags", flags);
-            // The encrypted control protocol, which also encrypts input.
-            a.add("x-nv-general.useReliableUdp", "13");
-            // At least 2 FEC packets even for tiny frames.
-            a.add("x-nv-vqos[0].fec.minRequiredFecPackets", "2");
-            // BLL-FEC lowers FEC far below the set percentage; GFE then uses the legacy scheme.
-            a.add("x-nv-vqos[0].bllFec.enable", "0");
-        } else {
-            a.add("x-nv-general.useReliableUdp", "1");
-            a.add("x-nv-ri.useControlChannel", "1");
-            if c.width >= 3840 && c.height >= 2160 {
-                a.add("x-nv-vqos[0].fec.repairPercent", "5");
-            } else {
-                a.add("x-nv-vqos[0].fec.repairPercent", "20");
-            }
-        }
-        if at_least(7, 1, 446) && (c.width < 720 || c.height < 540) {
-            // GFE 3.26 crashes at very low resolutions unless DRC has a static table.
-            a.add("x-nv-vqos[0].drc.enable", "1");
-            a.add("x-nv-vqos[0].drc.tableType", "2");
-        } else {
-            a.add("x-nv-vqos[0].drc.enable", "0");
-        }
-        // Recovery mode can change the FEC percentage mid-frame.
-        a.add("x-nv-general.enableRecoveryMode", "0");
+    // Remote input encryption is always on (GFE 3.22+ / Sunshine).
+    let mut flags = 0x07 | 0x80;
+    if c.encryption_flags & ENCFLG_AUDIO != 0 || enabled & SS_ENC_AUDIO != 0 {
+        flags |= 0x20;
+        audio_encryption = true;
     }
-
-    // Every Rubylight host is past generation 4, where the 3.0 extensions go.
-    let hdr_format = if quad[0] >= 4 {
-        announced_hdr_format(p)
+    a.add("x-nv-general.featureFlags", flags);
+    // The encrypted control protocol, which also encrypts input.
+    a.add("x-nv-general.useReliableUdp", "13");
+    // At least 2 FEC packets even for tiny frames.
+    a.add("x-nv-vqos[0].fec.minRequiredFecPackets", "2");
+    // BLL-FEC lowers FEC far below the set percentage; GFE then uses the legacy scheme.
+    a.add("x-nv-vqos[0].bllFec.enable", "0");
+    if at_least(7, 1, 446) && (c.width < 720 || c.height < 540) {
+        // GFE 3.26 crashes at very low resolutions unless DRC has a static table.
+        a.add("x-nv-vqos[0].drc.enable", "1");
+        a.add("x-nv-vqos[0].drc.tableType", "2");
     } else {
-        None
-    };
-    // Only a generation that is sent `encoderCscMode` can ask for full range.
-    let dolby_vision_full_range = quad[0] >= 7
-        && hdr_format == Some(rubylight_protocol::hdr::DV_81)
+        a.add("x-nv-vqos[0].drc.enable", "0");
+    }
+    // Recovery mode can change the FEC percentage mid-frame.
+    a.add("x-nv-general.enableRecoveryMode", "0");
+
+    let hdr_format = announced_hdr_format(p);
+    let dolby_vision_full_range = hdr_format == Some(rubylight_protocol::hdr::DV_81)
         && p.hdr_formats_offered & rubylight_protocol::hdr::DV_81_FULL_RANGE != 0
         && c.color_range == COLOR_RANGE_FULL
         && c.dolby_vision_full_range;
     let channels = c.audio.channel_count as i32;
-    if quad[0] >= 4 {
-        let slices = match (p.video_capabilities >> 24) as u8 {
-            0 => 1,
-            n => n,
-        };
-        a.add("x-nv-video[0].videoEncoderSlicesPerFrame", slices);
-        if format & VIDEO_FORMAT_MASK_PYROWAVE != 0 {
-            a.add("x-nv-vqos[0].bitStreamFormat", "3");
-            if p.pyrowave_records_enabled {
-                a.add("x-ss-video[0].pyrowaveFeatures", "1");
-                // A host that does not know the key ignores it; one that does needs records for it.
-                if c.pyrowave_row_order {
-                    a.add("x-ss-video[0].pyrowaveRowOrder", "1");
-                }
+    let slices = match (p.video_capabilities >> 24) as u8 {
+        0 => 1,
+        n => n,
+    };
+    a.add("x-nv-video[0].videoEncoderSlicesPerFrame", slices);
+    if format & VIDEO_FORMAT_MASK_PYROWAVE != 0 {
+        a.add("x-nv-vqos[0].bitStreamFormat", "3");
+        if p.pyrowave_records_enabled {
+            a.add("x-ss-video[0].pyrowaveFeatures", "1");
+            // A host that does not know the key ignores it; one that does needs records for it.
+            if c.pyrowave_row_order {
+                a.add("x-ss-video[0].pyrowaveRowOrder", "1");
             }
-            // The calibrated pace is a PyroWave frame pace, only when known.
-            if c.pyrowave_pace_mbps > 0 {
-                a.add("x-ss-video[0].pyrowavePaceMbps", c.pyrowave_pace_mbps);
-            }
-        } else if format & VIDEO_FORMAT_MASK_AV1 != 0 {
-            a.add("x-nv-vqos[0].bitStreamFormat", "2");
-        } else if format & VIDEO_FORMAT_MASK_H265 != 0 {
-            a.add("x-nv-clientSupportHevc", "1");
-            a.add("x-nv-vqos[0].bitStreamFormat", "1");
-            if !at_least(7, 1, 408) {
-                // GFE 3.10's split frame encode breaks HEVC.
-                a.add("x-nv-video[0].encoderFeatureSetting", "0");
-            }
-        } else {
-            a.add("x-nv-clientSupportHevc", "0");
-            a.add("x-nv-vqos[0].bitStreamFormat", "0");
         }
-        // This client's own wired-link speed, for every codec so a host can cap its pacing; only
-        // when known (0 on Wi-Fi, cellular or an unreadable port).
-        if c.pyrowave_link_mbps > 0 {
-            a.add("x-ss-video[0].pyrowaveLinkMbps", c.pyrowave_link_mbps);
+        // The calibrated pace is a PyroWave frame pace, only when known.
+        if c.pyrowave_pace_mbps > 0 {
+            a.add("x-ss-video[0].pyrowavePaceMbps", c.pyrowave_pace_mbps);
         }
-        // Only ever 1: a wired or unknown route sends nothing, never a 0.
-        if c.client_wireless {
-            a.add("x-rl-video[0].clientWireless", 1);
-        }
-        // The 3.0 extensions, only when asked for and offered: a host without them never sees
-        // the keys.
-        if let Some(hdr_format) = hdr_format {
-            a.add(rubylight_protocol::hdr::ANNOUNCE_ATTRIBUTE, hdr_format);
-        }
-        if dolby_vision_full_range {
-            a.add(rubylight_protocol::hdr::FULL_RANGE_ANNOUNCE_ATTRIBUTE, 1);
-        }
-        if let Some(codec) = one_offered_bit(p.audio_codec, p.audio_codecs_offered) {
-            a.add(rubylight_protocol::audio_ext::CODEC_ANNOUNCE_ATTRIBUTE, codec);
-        }
-        if let Some(token) = p.audio_codec_accept {
-            a.add("x-ss-audio-codec-accept", token);
-        }
-        if quad[0] >= 7 {
-            a.add(
-                "x-nv-video[0].dynamicRangeMode",
-                u8::from(format & VIDEO_FORMAT_MASK_10BIT != 0),
-            );
-            // A decoder with RFI takes the codec's maximum reference frames; others get one.
-            let references = if decoder_supports_rfi(format, p.video_capabilities) {
-                "0"
-            } else {
-                "1"
-            };
-            a.add("x-nv-video[0].maxNumReferenceFrames", references);
-            a.add(
-                "x-nv-video[0].clientRefreshRateX100",
-                c.client_refresh_rate_x100,
-            );
-        }
-        a.add("x-nv-audio.surround.numChannels", channels);
-        a.add(
-            "x-nv-audio.surround.channelMask",
-            c.audio.channel_mask as i32,
-        );
-        a.add("x-nv-audio.surround.enable", u8::from(channels > 2));
+    } else if format & VIDEO_FORMAT_MASK_AV1 != 0 {
+        a.add("x-nv-vqos[0].bitStreamFormat", "2");
+    } else if format & VIDEO_FORMAT_MASK_H265 != 0 {
+        a.add("x-nv-clientSupportHevc", "1");
+        a.add("x-nv-vqos[0].bitStreamFormat", "1");
+    } else {
+        a.add("x-nv-clientSupportHevc", "0");
+        a.add("x-nv-vqos[0].bitStreamFormat", "0");
     }
+    // This client's own wired-link speed, for every codec so a host can cap its pacing; only
+    // when known (0 on Wi-Fi, cellular or an unreadable port).
+    if c.pyrowave_link_mbps > 0 {
+        a.add("x-ss-video[0].pyrowaveLinkMbps", c.pyrowave_link_mbps);
+    }
+    // Only ever 1: a wired or unknown route sends nothing, never a 0.
+    if c.client_wireless {
+        a.add("x-rl-video[0].clientWireless", 1);
+    }
+    // The 3.0 extensions, only when asked for and offered: a host without them never sees
+    // the keys.
+    if let Some(hdr_format) = hdr_format {
+        a.add(rubylight_protocol::hdr::ANNOUNCE_ATTRIBUTE, hdr_format);
+    }
+    if dolby_vision_full_range {
+        a.add(rubylight_protocol::hdr::FULL_RANGE_ANNOUNCE_ATTRIBUTE, 1);
+    }
+    if let Some(codec) = one_offered_bit(p.audio_codec, p.audio_codecs_offered) {
+        a.add(rubylight_protocol::audio_ext::CODEC_ANNOUNCE_ATTRIBUTE, codec);
+    }
+    if let Some(token) = p.audio_codec_accept {
+        a.add(crate::rtsp::dolby_ss::ACCEPT_ATTRIBUTE, token);
+    }
+    a.add(
+        "x-nv-video[0].dynamicRangeMode",
+        u8::from(format & VIDEO_FORMAT_MASK_10BIT != 0),
+    );
+    // A decoder with RFI takes the codec's maximum reference frames; others get one.
+    let references = if decoder_supports_rfi(format, p.video_capabilities) {
+        "0"
+    } else {
+        "1"
+    };
+    a.add("x-nv-video[0].maxNumReferenceFrames", references);
+    a.add(
+        "x-nv-video[0].clientRefreshRateX100",
+        c.client_refresh_rate_x100,
+    );
+    a.add("x-nv-audio.surround.numChannels", channels);
+    a.add(
+        "x-nv-audio.surround.channelMask",
+        c.audio.channel_mask as i32,
+    );
+    a.add("x-nv-audio.surround.enable", u8::from(channels > 2));
 
     let slow_opus = c.audio_capabilities & CAPABILITY_SLOW_OPUS_DECODER != 0;
-    let (high_quality, duration) = if quad[0] >= 7 {
-        let high_quality = c.bitrate_kbps >= HIGH_AUDIO_BITRATE_THRESHOLD
-            && channels > 2
-            && p.high_quality_surround_supported
-            && !slow_opus;
-        let duration = if high_quality {
-            5
-        } else if slow_opus
-            || (c.audio_capabilities & CAPABILITY_SUPPORTS_ARBITRARY_AUDIO_DURATION != 0
-                && c.bitrate_kbps < LOW_AUDIO_BITRATE_THRESHOLD)
-        {
-            10
-        } else {
-            5
-        };
-        a.add("x-nv-audio.surround.AudioQuality", u8::from(high_quality));
-        a.add("x-nv-aqos.packetDuration", duration);
-        (high_quality, duration)
+    let high_quality = c.bitrate_kbps >= HIGH_AUDIO_BITRATE_THRESHOLD
+        && channels > 2
+        && p.high_quality_surround_supported
+        && !slow_opus;
+    let duration = if high_quality {
+        5
+    } else if slow_opus
+        || (c.audio_capabilities & CAPABILITY_SUPPORTS_ARBITRARY_AUDIO_DURATION != 0
+            && c.bitrate_kbps < LOW_AUDIO_BITRATE_THRESHOLD)
+    {
+        10
     } else {
-        (false, 5)
+        5
     };
+    a.add("x-nv-audio.surround.AudioQuality", u8::from(high_quality));
+    a.add("x-nv-aqos.packetDuration", duration);
     // The host's RPUs describe limited-range video unless full range was asked for above. Host
     // 6.4.1 sends a full-range stream without RPUs, which takes an NVIDIA Shield down
     // (nightjar#193).
@@ -701,18 +638,16 @@ pub fn generate(p: &SdpParams<'_>) -> Sdp {
     } else {
         c.color_range
     };
-    if quad[0] >= 7 {
-        a.add(
-            "x-nv-video[0].encoderCscMode",
-            (c.color_space << 1) | color_range,
-        );
-    }
+    a.add(
+        "x-nv-video[0].encoderCscMode",
+        (c.color_space << 1) | color_range,
+    );
 
     let family = if p.address.is_ipv4() { "IPv4" } else { "IPv6" };
-    let video_port = if quad[0] < 4 { 47996 } else { p.video_port };
+    let video_port = p.video_port;
     let text = format!(
-        "v=0\r\no=android 0 {} IN {family} {address}\r\ns=NVIDIA Streaming Client\r\n{}t=0 0\r\nm=video {video_port}  \r\n",
-        p.rtsp_client_version, a.0
+        "v=0\r\no=android 0 14 IN {family} {address}\r\ns=NVIDIA Streaming Client\r\n{}t=0 0\r\nm=video {video_port}  \r\n",
+        a.0
     );
     Sdp {
         text,

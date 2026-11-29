@@ -2,7 +2,7 @@
 //! network loss/return recovery gating, automatic rejoin, and audio config.
 
 use nightjar_policy::continue_here;
-use nightjar_policy::http::{AppControl, AppRole};
+use nightjar_policy::http::AppRole;
 use nightjar_policy::launch;
 use nightjar_policy::recovery;
 
@@ -10,16 +10,6 @@ use crate::http::{Error as HttpError, asks_to_confirm_replace};
 
 use crate::sdp::AudioConfiguration;
 use crate::session::{NetworkChange, error};
-
-/// UI-level action following a stream termination evaluation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TerminationUiAction {
-    Finish,
-    ShowMovedPrompt,
-    TryAutoRecover,
-    ShowDialog,
-    ShowToastAndFinish,
-}
 
 /// Complete non-UI classification of a stream termination event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,7 +20,6 @@ pub struct TerminationEvaluation {
     pub transient_failure: bool,
     pub skip_port_test: bool,
     pub keep_recovery_media_failure: bool,
-    pub needs_action_dialog: bool,
 }
 
 /// Evaluates `connectionTerminated` flags before running port tests / UI dialogs.
@@ -72,27 +61,7 @@ pub fn evaluate_termination(
         transient_failure,
         skip_port_test,
         keep_recovery_media_failure,
-        needs_action_dialog: false,
     }
-}
-
-/// Finalizes whether the foreground UI should show an action dialog or a toast and finish.
-pub fn termination_needs_action_dialog(
-    effective_code: i32,
-    has_host_failure: bool,
-    has_resume_intent: bool,
-    port_test_blocked: bool,
-    grace_gave_up: bool,
-    recovery_exhausted: bool,
-) -> bool {
-    has_resume_intent
-        || has_host_failure
-        || launch::termination_needs_action(
-            effective_code,
-            port_test_blocked,
-            grace_gave_up,
-            recovery_exhausted,
-        )
 }
 
 /// Whether the lost-network overlay promises an automatic reconnect.
@@ -164,11 +133,6 @@ pub fn audio_configuration(
             AudioConfiguration::SURROUND_71
         }
     }
-}
-
-/// Whether a control tile launch needs to resolve running-game ID on resume.
-pub fn should_rejoin_control_as_running(role: AppRole, control: AppControl) -> bool {
-    role == AppRole::Stream && control != AppControl::None
 }
 
 #[cfg(test)]

@@ -14,7 +14,6 @@
     <string name="settings_category_decoder">디코더</string>
     <string name="settings_category_diagnostics">진단</string>
     <string name="settings_needs_host_support">PC 지원 필요</string>
-    <string name="settings_pc_display_mode_value">각 PC의 메뉴에서 설정</string>
     <string name="settings_help_summary">설정, 페어링 및 일반적인 문제 해결 방법입니다.</string>
     <string name="settings_latency_benchmark_summary">PC 없이 이 기기의 디코딩 및 표시 타이밍을 테스트합니다.</string>
     <string name="settings_low_latency_partial">일부 꺼짐</string>

@@ -4,13 +4,10 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
-import android.graphics.drawable.Drawable;
 import android.preference.PreferenceManager;
 
 import androidx.appcompat.app.AppCompatDelegate;
 
-import com.google.android.material.color.MaterialColors;
-import com.google.android.material.shape.MaterialShapeDrawable;
 import com.limelight.R;
 
 /** App appearance is independent of stream profiles and the system's day/night setting. */
@@ -205,7 +202,7 @@ public final class AppTheme {
 
     /**
      * The night palette whatever the system says; OLED black is a darker variant of it. A TV always has it: its screens
-     * draw on the dark TV canvas (tv_canvas, tv_settings_canvas), where the day palette's dark text could not be read,
+     * draw on the dark TV canvas (tv_canvas), where the day palette's dark text could not be read,
      * and a TV whose system theme is light (a Shield) would otherwise get exactly that. The Light choice says the same
      * on a TV, where the day palette is not safe to draw, as System does there.
      */
@@ -313,16 +310,5 @@ public final class AppTheme {
      */
     static int televisionTheme(Context context) {
         return isOledBlack(context) ? R.style.OledBlackTheme : R.style.DarkTheme;
-    }
-
-    /**
-     * On black, a dialog or sheet has no edge against the screen behind it. Give its surface a thin
-     * outline instead of lifting it to grey.
-     */
-    public static void outlineOnBlack(Context context, Drawable background) {
-        if (!(background instanceof MaterialShapeDrawable) || !isOledBlack(context)) return;
-        float width = context.getResources().getDisplayMetrics().density;
-        ((MaterialShapeDrawable) background).setStroke(width, MaterialColors.getColor(context,
-                com.google.android.material.R.attr.colorOutlineVariant, 0));
     }
 }

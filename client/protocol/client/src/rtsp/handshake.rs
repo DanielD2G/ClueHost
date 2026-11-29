@@ -15,6 +15,7 @@ const DEFAULT_AUDIO_PORT: u16 = 48000;
 const DEFAULT_VIDEO_PORT: u16 = 47998;
 const DEFAULT_CONTROL_PORT: u16 = 47999;
 const DEFAULT_MIC_PORT: u16 = 48001;
+const CONTROL_STREAM_ID: &str = "streamid=control/13/0";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stage {
@@ -26,9 +27,6 @@ enum Stage {
     SetupMic,
     Announce,
     Play,
-    PlayVideo,
-    PlayAudio,
-    PlayMic,
     Done,
 }
 
@@ -43,9 +41,6 @@ impl Stage {
             Stage::SetupMic => "SETUP streamid=mic",
             Stage::Announce => "ANNOUNCE",
             Stage::Play => "PLAY",
-            Stage::PlayVideo => "PLAY streamid=video",
-            Stage::PlayAudio => "PLAY streamid=audio",
-            Stage::PlayMic => "PLAY streamid=mic",
             Stage::Done => "done",
         }
     }
@@ -61,7 +56,6 @@ pub struct Handshake {
     target_url: String,
     sequence: u32,
     cipher: Option<RtspCipher>,
-    control_stream_id: &'static str,
     stage: Stage,
     awaiting: bool,
     server_codec_mode_support: u32,
@@ -81,9 +75,12 @@ impl Handshake {
     pub fn new(params: HandshakeParams) -> Result<Self, RtspError> {
         let mut config = params.config;
         let quad = parse_app_version(&params.app_version);
-        if quad[0] >= 5 && quad[0] <= 7 && quad[2] < 404 {
+        let at_least_3_22 = quad[0] > 7
+            || (quad[0] == 7 && quad[1] > 1)
+            || (quad[0] == 7 && quad[1] == 1 && quad[2] >= 431);
+        if !at_least_3_22 {
             return Err(RtspError::Unsupported(
-                "RTSP over ENet (GeForce Experience before 3.22)".into(),
+                "GeForce Experience before 3.22 is not supported".into(),
             ));
         }
         if params.server_codec_mode_support == 0 {
@@ -124,11 +121,6 @@ impl Handshake {
             // GFE's RFI leaves artifacts at 4K.
             video_capabilities &= !sdp::CAPABILITY_REFERENCE_FRAME_INVALIDATION_AVC;
         }
-        let at_least = |a: i32, b: i32, c: i32| {
-            quad[0] > a
-                || (quad[0] == a && quad[1] > b)
-                || (quad[0] == a && quad[1] == b && quad[2] >= c)
-        };
         let rtsp_port = rtsp_port_from_session_url(params.rtsp_session_url.as_deref());
         let session_url = params.rtsp_session_url.as_deref();
         // GFE gives low-quality stereo only to clients it thinks are remote, so the target is
@@ -149,13 +141,6 @@ impl Handshake {
             (false, _) => ("0.0.0.0".to_owned(), format!("rtsp://0.0.0.0:{rtsp_port}")),
         };
         let encrypted = session_url.is_some_and(|u| u.contains("rtspenc://"));
-        let rtsp_client_version = match quad[0] {
-            3 => 10,
-            4 => 11,
-            5 => 12,
-            6 => 13,
-            _ => 14,
-        };
         let cipher = encrypted.then(|| RtspCipher::new(&config.remote_input_aes_key));
         let mic = if config.microphone {
             MicrophoneState::NotOffered
@@ -169,11 +154,6 @@ impl Handshake {
             target_url,
             sequence: 1,
             cipher,
-            control_stream_id: if at_least(7, 1, 431) {
-                "streamid=control/13/0"
-            } else {
-                "streamid=control/1/0"
-            },
             stage: Stage::Options,
             awaiting: false,
             server_codec_mode_support: params.server_codec_mode_support,
@@ -188,7 +168,6 @@ impl Handshake {
             out: RtspOutcome {
                 config,
                 app_version: quad,
-                rtsp_client_version,
                 session_id: String::new(),
                 negotiated_video_format: 0,
                 video_capabilities,
@@ -230,10 +209,6 @@ impl Handshake {
         self.rtsp_port
     }
 
-    pub fn address(&self) -> IpAddr {
-        self.address
-    }
-
     pub fn encrypted(&self) -> bool {
         self.cipher.is_some()
     }
@@ -252,46 +227,25 @@ impl Handshake {
         self.out.app_version
     }
 
-    fn at_least(&self, a: i32, b: i32, c: i32) -> bool {
-        let q = self.quad();
-        q[0] > a || (q[0] == a && q[1] > b) || (q[0] == a && q[1] == b && q[2] >= c)
-    }
-
     fn request(&mut self, method: &str, target: &str) -> RtspRequest {
         let mut request = RtspRequest::new(method, target);
         request
             .option("CSeq", &self.sequence.to_string())
-            .option(
-                "X-GS-ClientVersion",
-                &self.out.rtsp_client_version.to_string(),
-            )
+            .option("X-GS-ClientVersion", "14")
             .option("Host", &self.url_address);
         self.sequence += 1;
         request
     }
 
-    fn stream_target(&self, stream: &str) -> String {
-        if self.quad()[0] >= 5 {
-            format!("streamid={stream}/0/0")
-        } else {
-            format!("streamid={stream}")
-        }
-    }
-
     fn setup(&mut self, target: &str) -> RtspRequest {
         let session = self.out.session_id.clone();
         let has_session = self.has_session;
-        let transport = if self.quad()[0] >= 6 {
-            "unicast;X-GS-ClientPort=50000-50001"
-        } else {
-            " "
-        };
         let mut request = self.request("SETUP", target);
         if has_session {
             request.option("Session", &session);
         }
         request
-            .option("Transport", transport)
+            .option("Transport", "unicast;X-GS-ClientPort=50000-50001")
             .option("If-Modified-Since", "Thu, 01 Jan 1970 00:00:00 GMT");
         request
     }
@@ -324,31 +278,14 @@ impl Handshake {
                     .option("If-Modified-Since", "Thu, 01 Jan 1970 00:00:00 GMT");
                 request
             }
-            Stage::SetupAudio => {
-                let target = self.stream_target("audio");
-                self.setup(&target)
-            }
-            Stage::SetupVideo => {
-                let target = self.stream_target("video");
-                self.setup(&target)
-            }
-            Stage::SetupControl => {
-                let target = self.control_stream_id;
-                self.setup(target)
-            }
-            Stage::SetupMic => {
-                let target = self.stream_target("mic");
-                self.setup(&target)
-            }
+            Stage::SetupAudio => self.setup("streamid=audio/0/0"),
+            Stage::SetupVideo => self.setup("streamid=video/0/0"),
+            Stage::SetupControl => self.setup(CONTROL_STREAM_ID),
+            Stage::SetupMic => self.setup("streamid=mic/0/0"),
             Stage::Announce => {
-                let target = if self.at_least(7, 1, 431) {
-                    self.control_stream_id
-                } else {
-                    "streamid=video"
-                };
                 let sdp = self.generate_sdp();
                 let session = self.out.session_id.clone();
-                let mut request = self.request("ANNOUNCE", target);
+                let mut request = self.request("ANNOUNCE", CONTROL_STREAM_ID);
                 request
                     .option("Session", &session)
                     .option("Content-type", "application/sdp")
@@ -357,9 +294,6 @@ impl Handshake {
                 request
             }
             Stage::Play => self.play("/"),
-            Stage::PlayVideo => self.play("streamid=video"),
-            Stage::PlayAudio => self.play("streamid=audio"),
-            Stage::PlayMic => self.play("streamid=mic"),
         };
         self.awaiting = true;
         Ok(Some(request))
@@ -397,9 +331,7 @@ impl Handshake {
             config: &self.out.config,
             app_version: self.quad(),
             address: self.address,
-            rtsp_port: self.rtsp_port,
             video_port: self.out.video_port,
-            rtsp_client_version: self.out.rtsp_client_version,
             negotiated_video_format: self.out.negotiated_video_format,
             video_capabilities: self.out.video_capabilities,
             encryption_supported: describe.encryption_supported,
@@ -507,7 +439,6 @@ impl Handshake {
                 .take(1024)
                 .collect(),
         };
-        let quad = self.quad();
         self.stage = match stage {
             Stage::Done => {
                 return Err(RtspError::InvalidConfig(
@@ -556,11 +487,7 @@ impl Handshake {
                 }
                 self.out.video_ping_payload = ping_payload(response);
                 self.out.video_port = transport_port(response).unwrap_or(DEFAULT_VIDEO_PORT);
-                if quad[0] >= 5 {
-                    Stage::SetupControl
-                } else {
-                    self.after_setup()
-                }
+                Stage::SetupControl
             }
             Stage::SetupControl => {
                 if !ok {
@@ -612,39 +539,11 @@ impl Handshake {
                     self.out.audio_codec = super::dolby_ss::confirm(accept, response)?;
                     self.out.audio_unchunked = self.out.audio_codec != 0;
                 }
-                if self.at_least(7, 1, 431) {
-                    Stage::Play
-                } else {
-                    Stage::PlayVideo
-                }
+                Stage::Play
             }
             Stage::Play => {
                 if !ok {
                     return Err(failed());
-                }
-                Stage::Done
-            }
-            Stage::PlayVideo => {
-                if !ok {
-                    return Err(failed());
-                }
-                Stage::PlayAudio
-            }
-            Stage::PlayAudio => {
-                if !ok {
-                    return Err(failed());
-                }
-                if self.out.mic_port != 0 {
-                    Stage::PlayMic
-                } else {
-                    Stage::Done
-                }
-            }
-            Stage::PlayMic => {
-                if !ok {
-                    self.out.mic_port = 0;
-                    self.out.mic_single_pkcs7 = false;
-                    self.out.microphone = MicrophoneState::Unavailable;
                 }
                 Stage::Done
             }
@@ -736,10 +635,6 @@ impl Handshake {
         self.out.opus = parse_opus_configs(text, config.audio.channel_count)?;
         self.describe = Some(info);
         Ok(())
-    }
-
-    pub fn is_done(&self) -> bool {
-        self.stage == Stage::Done
     }
 
     pub fn finish(self) -> Result<RtspOutcome, RtspError> {

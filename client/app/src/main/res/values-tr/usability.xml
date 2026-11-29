@@ -10,7 +10,6 @@
     <string name="startup_resume_missing">Bu oturum artık kullanılamıyor. Uygulama listesini yenileyip bir oturum seçin.</string>
     <string name="startup_host_resolution_unsupported">Bilgisayar 4K üzerindeki çözünürlükleri desteklemiyor. Yayın ayarlarında 4K veya daha düşük bir çözünürlük seçin.</string>
     <string name="startup_device_resolution_unsupported">4K üzerindeki çözünürlükler için bu cihazda HEVC veya AV1 desteği gerekir. Daha düşük bir çözünürlük veya başka bir codec seçin.</string>
-    <string name="startup_host_update_4k">4K yayın için bilgisayardaki GeForce Experience’ı güncelleyin. Bu yayın 1080p.</string>
     <string name="startup_hdr_unavailable">Bilgisayar ve bu cihazın ortak bir HDR codec’i olmadığı için yayın SDR olarak sürüyor.</string>
     <string name="startup_pyrowave_hdr_unavailable">PyroWave HDR bu cihazda kullanılamıyor (%1$s), bu yüzden HDR başka bir codec kullanıyor.</string>
     <string name="startup_resume_failed">Oturum sürdürülemedi. Bilgisayardaki uygulamayı kontrol edip tekrar deneyin.</string>

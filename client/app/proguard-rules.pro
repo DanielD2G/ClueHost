@@ -97,35 +97,5 @@
 }
 
 # The default Android rules retain native method names and descriptor classes.
-# BouncyCastle discovers mappings and JCA services by name. AndroidCryptoProvider
-# uses only RSA keys, SHA256withRSA signatures and X.509 certificates from BC.
--keep,allowoptimization class org.bouncycastle.jcajce.provider.asymmetric.RSA$Mappings {
-    public <init>();
-}
--keep,allowoptimization class org.bouncycastle.jcajce.provider.asymmetric.X509$Mappings {
-    public <init>();
-}
--keep,allowoptimization class org.bouncycastle.jcajce.provider.digest.SHA256$Mappings {
-    public <init>();
-}
--keep,allowoptimization class org.bouncycastle.jcajce.provider.asymmetric.rsa.KeyPairGeneratorSpi {
-    public <init>();
-}
--keep,allowoptimization class org.bouncycastle.jcajce.provider.asymmetric.rsa.KeyFactorySpi {
-    public <init>();
-}
--keep,allowoptimization class org.bouncycastle.jcajce.provider.asymmetric.rsa.DigestSignatureSpi$SHA256 {
-    public <init>();
-}
--keep,allowoptimization class org.bouncycastle.jcajce.provider.asymmetric.x509.CertificateFactory {
-    public <init>();
-}
--keep,allowoptimization class org.bouncycastle.jcajce.provider.digest.SHA256$Digest {
-    public <init>();
-}
-
-# BC's unused LDAP certificate stores reference desktop JNDI APIs.
--dontwarn javax.naming.**
-
 # OkHttp/Okio ship consumer rules. jcodec's H.264 parsing and
 # ShieldControllerExtensions' Binder calls are statically referenced.

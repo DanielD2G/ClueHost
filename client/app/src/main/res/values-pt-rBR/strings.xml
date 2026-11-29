@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_packed_444">Croma completo</string>
-    <string name="summary_packed_444">Requer a opção de croma completo do Rubylight e um decodificador HEVC/AV1 por hardware compatível. Se o PC ou este dispositivo não for compatível, a transmissão começa sem ele. HDR também requer uma superfície de exibição HDR de 10 bits compatível.</string>
     <string name="title_frame_warp">Frame Warp</string>
     <string name="summary_frame_warp">Mostra os giros de câmera do mouse e do analógico direito na próxima atualização da tela, deslocando a imagem; o HUD fica no lugar e as bordas são aproximadas durante o giro. Requer suporte do PC. Em uma tela Dolby Vision, a transmissão fica em HDR10 com esta opção ligada.</string>
     <string name="frame_warp_overlay_mouse">Frame Warp: travado %1$s px/contagem, atraso %2$s ms, deslocamento %3$s px (pico %4$s)</string>
@@ -18,9 +17,6 @@
     <string name="summary_tv_display_compatibility">Deixe desativado na maioria das TVs: o Nightjar ativa automaticamente uma camada invisível do compositor se o ritmo de exibição travar ou congelar. Ative para forçar essa camada desde o início em TVs que engasgam, piscam ou reiniciam imediatamente.</string>
     <string name="scut_deleted_pc">PC excluído</string>
     <string name="scut_not_paired">PC não pareado</string>
-    <string name="scut_pc_not_found">PC não encontrado</string>
-    <string name="scut_invalid_uuid">PC inválido</string>
-    <string name="scut_invalid_app_id">App inválido</string>
     <string name="help_loading_title">Ajuda</string>
     <string name="help_loading_msg">Carregando página de ajuda…</string>
     <string name="pcview_menu_header_online">On-line</string>
@@ -76,7 +72,6 @@
     <string name="conn_hardware_latency">Tempo médio de decodificação por hardware:</string>
     <string name="conn_starting">Iniciando</string>
     <string name="conn_error_title">Erro de conexão</string>
-    <string name="conn_error_msg">Falha ao iniciar</string>
     <string name="conn_terminated_title">Conexão encerrada</string>
     <string name="conn_terminated_msg">A conexão foi encerrada.</string>
     <string name="error_code_prefix">Código de erro:</string>
@@ -99,7 +94,6 @@
     <string name="resolution_source_fixed_profile">fixa, perfil do PC</string>
     <string name="perf_overlay_decoder">Decodificador: %1$s</string>
     <string name="perf_overlay_incomingfps">Recebidos: %1$.2f FPS</string>
-    <string name="perf_overlay_renderingfps">Renderizados: %1$.2f FPS</string>
     <string name="perf_overlay_netdrops">Perda de quadros na rede: %1$.2f%%</string>
     <string name="perf_overlay_decoder_drops">Quadros descartados pelo decodificador: %1$d, o decodificador ficou para trás</string>
     <string name="perf_overlay_netlatency">Rede: %1$d ms (±%2$d ms)</string>
@@ -113,16 +107,10 @@
     <string name="applist_menu_cancel">Cancelar</string>
     <string name="applist_menu_details">Ver detalhes</string>
     <string name="applist_menu_scut">Criar atalho</string>
-    <string name="applist_menu_tv_channel">Adicionar ao canal</string>
     <string name="applist_menu_hide_app">Ocultar jogo</string>
-    <string name="applist_refresh_title">Lista de apps</string>
-    <string name="applist_refresh_msg">Atualizando apps…</string>
-    <string name="applist_refresh_error_title">Erro</string>
-    <string name="applist_refresh_error_msg">Falha ao obter a lista de apps</string>
     <string name="applist_quit_app">Encerrando</string>
     <string name="applist_quit_success">Encerrado com sucesso</string>
     <string name="applist_quit_confirmation">Encerrar o jogo no PC?\nO progresso não salvo no jogo em execução é perdido.</string>
-    <string name="applist_details_id">ID do app:</string>
     <string name="title_add_pc">Adicionar PC</string>
     <string name="msg_add_pc">Conectando ao PC…</string>
     <string name="addpc_fail">Inicie no PC um app de transmissão compatível com Moonlight, como Apollo, Rubylight, Sunshine ou Vibepollo, e libere-o no firewall.</string>
@@ -147,7 +135,6 @@
     <string name="title_checkbox_enable_audiofx">Permitir efeitos de áudio do sistema</string>
     <string name="summary_checkbox_enable_audiofx">Permite que equalizadores e efeitos do Android processem o som. Pode adicionar atraso ao áudio; deixe desativado, a menos que você use um efeito desses.</string>
     <string name="category_gamepad_settings">Controles</string>
-    <string name="summary_checkbox_multi_controller">Ativado: cada controle é um jogador separado, e o PC só vê um controle enquanto houver um conectado. Desativado: todos os controles atuam como jogador 1, e o PC sempre vê um controle.</string>
     <string name="title_checkbox_vibrate_fallback">Vibrar o dispositivo como vibração do controle</string>
     <string name="summary_checkbox_vibrate_fallback">Este dispositivo vibra com a vibração do jogador 1 quando o controle não tem motores de vibração. Ative se você segura este dispositivo enquanto joga.</string>
     <string name="title_seekbar_vibrate_fallback_strength">Intensidade da vibração do dispositivo</string>
@@ -253,7 +240,6 @@
     <string name="title_enable_post_stream_toast">Mostrar tempo de decodificação após a transmissão</string>
     <string name="summary_enable_post_stream_toast">Mostra o tempo médio de decodificação quando uma transmissão termina: só a decodificação deste dispositivo, não a latência de ponta a ponta.</string>
     <string name="toast_controller_type_changed">Os controles de movimento podem mudar o tipo de controle.</string>
-    <string name="local_network_rationale">Permita o acesso à rede local para encontrar seus PCs.</string>
     <string name="resolution_360p">360p</string>
     <string name="resolution_480p">480p</string>
     <string name="resolution_720p">720p</string>
@@ -334,7 +320,6 @@
     <string name="title_network_priority">Priorizar tráfego da transmissão</string>
     <string name="summary_network_priority">Dá prioridade ao tráfego de rede e às threads da transmissão neste dispositivo. Deixe ativado; desative só para comparar como a transmissão roda sob carga.</string>
     <string name="stream_menu">Transmissão</string>
-    <string name="stream_continue">Continuar transmissão</string>
     <string name="stream_disconnect">Desconectar</string>
     <string name="stream_clipboard_send">Enviar área de transferência ao PC</string>
     <string name="stream_clipboard_receive">Copiar área de transferência do PC</string>

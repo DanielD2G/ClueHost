@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Controller and keyboard options -->
-    <string name="title_checkbox_disable_rumble">Desativar a vibração</string>
-    <string name="summary_checkbox_disable_rumble">Interrompe toda vibração que um jogo pede: vibração comum, vibração dos gatilhos e resposta háptica. Deixe desativado, a menos que você não queira vibração nenhuma.</string>
     <string name="title_checkbox_mouse_emulation_fixed_step">Mouse preciso no controle</string>
     <string name="summary_checkbox_mouse_emulation_fixed_step">No modo mouse do controle, segurar X move o ponteiro em passos fixos de pixels, para alvos pequenos. Y dobra o passo, de 1 a 128 pixels.</string>
     <string name="stream_mouse_step">Passo do mouse: %1$d px</string>

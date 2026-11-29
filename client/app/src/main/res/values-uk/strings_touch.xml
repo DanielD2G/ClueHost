@@ -4,7 +4,6 @@
     <string name="title_local_cursor_speed">Швидкість локального курсора</string>
     <string name="title_trackpad_acceleration">Прискорення трекпада</string>
     <string name="summary_trackpad_acceleration">Повільні рухи пальця дають точне наведення, а швидкі свайпи проходять далі. Залиште ввімкненим, якщо не хочете, щоб вказівник рухався за пальцем один до одного; режими «Трекпад» і «Локальний курсор» застосовують його з наступної трансляції.</string>
-    <string name="title_trackpad_acceleration_curve">Сила прискорення</string>
     <string-array name="trackpad_acceleration_curve_names">
         <item>@string/settings_choice_off</item>
         <item>Слабка</item>
@@ -13,7 +12,6 @@
     </string-array>
     <string name="title_trackpad_momentum">Інерція після швидкого жесту</string>
     <string name="summary_trackpad_momentum">Після швидкого жесту вказівник рухається далі, сповільнюючись; дотик до екрана одразу його зупиняє. Сенсорні режими «Трекпад» і «Локальний курсор».</string>
-    <string name="title_trackpad_momentum_glide">Дальність інерції</string>
     <string-array name="trackpad_momentum_glide_names">
         <item>@string/settings_choice_off</item>
         <item>Коротка</item>

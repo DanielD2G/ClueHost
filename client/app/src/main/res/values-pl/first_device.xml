@@ -58,7 +58,6 @@
     <string name="discovery_add">Dodaj komputer ręcznie</string>
     <string name="discovery_help">Pomoc w parowaniu</string>
     <string name="wol_help_title">Skonfiguruj Wake-on-LAN</string>
-    <string name="summary_wol_help">Dowiedz się, jak wybudzić uśpiony komputer z aplikacji.</string>
     <string name="wol_help_text">Wybudza uśpiony komputer z tego urządzenia. Komputer musi mieć włączone Wake-on-LAN i przewodowe połączenie z siecią, a to urządzenie musiało już raz połączyć się z nim, gdy był wybudzony.</string>
     <string name="connection_test_cant_connect">Nie można połączyć się z tym komputerem</string>
     <string name="connection_test_cant_connect_step">Sprawdź, czy komputer jest włączony i w tej sieci, a potem spróbuj ponownie.</string>

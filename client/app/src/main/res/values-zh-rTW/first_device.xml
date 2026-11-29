@@ -58,7 +58,6 @@
     <string name="discovery_add">手動新增電腦</string>
     <string name="discovery_help">配對說明</string>
     <string name="wol_help_title">設定 Wake-on-LAN</string>
-    <string name="summary_wol_help">瞭解如何從應用程式喚醒處於睡眠狀態的電腦。</string>
     <string name="wol_help_text">從這部裝置喚醒睡眠中的電腦。電腦需要開啟 Wake-on-LAN 並使用有線網路連線，且這部裝置必須曾在電腦喚醒時連線過一次。</string>
     <string name="connection_test_cant_connect">無法連線到這台電腦</string>
     <string name="connection_test_cant_connect_step">請確認電腦已開機並連上這個網路，然後重試。</string>

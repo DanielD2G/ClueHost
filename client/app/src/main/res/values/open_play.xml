@@ -15,14 +15,4 @@
     <string name="open_play_no_network">No network, so Nightjar opened as usual.</string>
     <string name="open_play_waiting_network">Waiting for the network…</string>
     <string name="open_play_no_answer">%1$s did not answer in time.</string>
-    <string-array name="open_on_start_names">
-        <item>Show my PCs</item>
-        <item>Continue my last game</item>
-        <item>A chosen game</item>
-    </string-array>
-    <string-array name="open_on_start_values" translatable="false">
-        <item>pcs</item>
-        <item>last</item>
-        <item>chosen</item>
-    </string-array>
 </resources>

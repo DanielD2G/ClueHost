@@ -729,10 +729,6 @@ pub fn reset_display_timing() {}
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn clear_frame_egl_sync() {}
 
-#[cfg(not(target_os = "linux"))]
-#[allow(dead_code)]
-pub(crate) fn note_external_present() {}
-
 #[cfg(test)]
 #[path = "linux_tests.rs"]
 mod tests;

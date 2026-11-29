@@ -97,10 +97,6 @@ public final class WakeTargetsPoll implements AutoCloseable {
         NightjarDiscoveryJni.wakePollShutdown(handle);
     }
 
-    boolean hasPendingAsks() {
-        return NightjarDiscoveryJni.wakePollPendingCount(handle) > 0;
-    }
-
     private void ask(String uuid, ComputerDetails computer, long token) {
         if (!NightjarDiscoveryJni.wakePollIsActive(handle, uuid, token)) {
             return;

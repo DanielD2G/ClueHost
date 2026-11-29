@@ -44,8 +44,4 @@ public class PortFlagsTest {
         assertEquals("TCP 47984UDP 48010",
                 PortFlags.stringify(MoonBridge.ML_PORT_FLAG_TCP_47984 | MoonBridge.ML_PORT_FLAG_UDP_48010, null));
     }
-
-    @Test public void launchUrlCarriesTheCoreVersion() {
-        assertEquals("&corever=1", PortFlags.LAUNCH_URL_QUERY_PARAMETERS);
-    }
 }

@@ -158,11 +158,6 @@ public class MoonBridge extends MoonBridgeForwarders {
         if (renderer != null) renderer.cleanup();
     }
 
-    public static void bridgeArPlaySample(short[] pcmData, int length) {
-        AudioRenderer renderer = audioRenderer;
-        if (renderer != null) renderer.playDecodedAudio(pcmData, length);
-    }
-
     // Direct native-memory stereo AAudio fast path (zero short[] copy, zero getPendingAudioDuration JNI).
     public static int arPlaySampleDirect(long pcmPtr, int length, int pendingMs) {
         AudioRenderer renderer = audioRenderer;

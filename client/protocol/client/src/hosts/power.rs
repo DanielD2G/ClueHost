@@ -4,9 +4,8 @@
 use std::time::{Duration, Instant, SystemTime};
 
 use nightjar_policy::hosts::{
-    PcPowerStepAction, PowerFailureKind, SLEEP_TOKEN_REFRESH_MS, SleepStepAction, TokenStamp,
-    UpdateStepAction, UpdateTargetError, UpdateTracker, classify_sleep_unavailable,
-    update_target as policy_update_target,
+    PcPowerStepAction, SLEEP_TOKEN_REFRESH_MS, TokenStamp, UpdateStepAction, UpdateTargetError,
+    UpdateTracker, classify_sleep_unavailable, update_target as policy_update_target,
 };
 
 use crate::http::{
@@ -46,16 +45,6 @@ impl Handed {
 
     pub fn is_stale(&self) -> bool {
         self.age() >= Duration::from_millis(SLEEP_TOKEN_REFRESH_MS)
-    }
-
-    /// Exports a pure policy [`TokenStamp`] relative to `mono_now_ms` / `wall_now_ms`.
-    pub fn to_stamp(&self, mono_now_ms: u64, wall_now_ms: u64) -> TokenStamp {
-        let mono_elapsed = self.at.elapsed().as_millis() as u64;
-        let wall_elapsed = self.wall.elapsed().unwrap_or_default().as_millis() as u64;
-        TokenStamp {
-            mono_ms: mono_now_ms.saturating_sub(mono_elapsed),
-            wall_ms: wall_now_ms.saturating_sub(wall_elapsed),
-        }
     }
 }
 
@@ -117,16 +106,6 @@ pub enum SleepFailure {
     Transport(Error),
 }
 
-impl SleepFailure {
-    pub fn into_action(self) -> SleepStepAction {
-        match self {
-            Self::Unavailable(r) => SleepStepAction::Unavailable(r),
-            Self::Refused { status, message } => SleepStepAction::Refused { status, message },
-            Self::Transport(err) => SleepStepAction::Failed(classify_http_power_error(&err)),
-        }
-    }
-}
-
 fn classify_power_error(err: PowerError) -> SleepFailure {
     match err {
         PowerError::Refused { reply, .. } => SleepFailure::Refused {
@@ -134,22 +113,6 @@ fn classify_power_error(err: PowerError) -> SleepFailure {
             message: reply.message,
         },
         PowerError::Host(err) => SleepFailure::Transport(err),
-    }
-}
-
-fn classify_http_power_error(err: &Error) -> PowerFailureKind {
-    match err {
-        Error::NotPaired => PowerFailureKind::NotPaired,
-        Error::Api { status, error } => PowerFailureKind::Api {
-            status: *status,
-            message: error.message.clone(),
-        },
-        Error::Status { code, message } => PowerFailureKind::Api {
-            status: *code as u16,
-            message: message.clone(),
-        },
-        Error::Io(_) => PowerFailureKind::NetworkOrTls,
-        other => PowerFailureKind::Other(other.to_string()),
     }
 }
 

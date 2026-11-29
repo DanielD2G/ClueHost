@@ -5,17 +5,15 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nightjar_policy::http::{AppRole, Feature, HostCapabilities, ServerInfo};
+use nightjar_policy::http::{AppRole, HostCapabilities, ServerInfo};
 use nightjar_policy::overlay::{HardwareAnswer, HardwarePoll};
 use nightjar_policy::permissions::{
-    StreamPermissionContext, can_change_bitrate, can_disconnect_remote_session,
-    can_quit_or_control_session, can_read_clipboard, can_run_server_command, can_write_clipboard,
+    StreamPermissionContext, can_quit_or_control_session, can_run_server_command,
     server_command_throttle_allows,
 };
 
 use crate::http::{
-    self, HardwareMetrics, HostApiError, HostClient, HostClientCanceller, ImageClipboardError,
-    native_api::session::{ActionId, Session as NativeSession},
+    self, HardwareMetrics, HostApiError, HostClient, HostClientCanceller,
 };
 
 /// Isolated, cancellable hardware-metrics poller driven by [`HardwarePoll`].
@@ -216,71 +214,6 @@ pub fn serverinfo_confirms_ended_session(
         && info.current_game_uuid.as_deref().is_none_or(str::is_empty)
 }
 
-/// Validates and dispatches a gated host clipboard text write.
-pub fn send_clipboard_text(
-    client: &HostClient,
-    ctx: &StreamPermissionContext,
-    text: &str,
-) -> Result<(), http::Error> {
-    if !can_write_clipboard(ctx) {
-        return Err(http::Error::InvalidArgument(
-            "Host clipboard write permission denied".into(),
-        ));
-    }
-    if ctx.is_monkey {
-        return Ok(());
-    }
-    client.send_clipboard(text)
-}
-
-/// Validates and dispatches a gated host clipboard text read.
-pub fn read_clipboard_text(
-    client: &HostClient,
-    ctx: &StreamPermissionContext,
-) -> Result<String, http::Error> {
-    if !can_read_clipboard(ctx) {
-        return Err(http::Error::InvalidArgument(
-            "Host clipboard read permission denied".into(),
-        ));
-    }
-    client.clipboard()
-}
-
-/// Validates PNG header + permissions before sending a clipboard image.
-pub fn send_clipboard_image_bytes(
-    client: &HostClient,
-    ctx: &StreamPermissionContext,
-    native_image_clipboard: bool,
-    png_bytes: &[u8],
-) -> Result<(), ImageClipboardError> {
-    if !native_image_clipboard {
-        return Err(ImageClipboardError::Forbidden);
-    }
-    if !can_write_clipboard(ctx) {
-        return Err(ImageClipboardError::Forbidden);
-    }
-    let _ = http::png_size(png_bytes)?;
-    if ctx.is_monkey {
-        return Ok(());
-    }
-    client.send_clipboard_image(png_bytes)
-}
-
-/// Validates permissions and changes runtime bitrate via `HostClient`.
-pub fn set_runtime_bitrate(
-    client: &HostClient,
-    ctx: &StreamPermissionContext,
-    supports_runtime_bitrate: bool,
-    kbps: u32,
-) -> Result<u32, http::Error> {
-    if !can_change_bitrate(ctx, supports_runtime_bitrate) {
-        return Err(http::Error::InvalidArgument(
-            "Host does not allow runtime bitrate changes".into(),
-        ));
-    }
-    client.set_bitrate(kbps)
-}
-
 /// Validates permissions and runs `/cancel` via `HostClient`.
 pub fn quit_app(client: &HostClient, ctx: &StreamPermissionContext) -> Result<(), http::Error> {
     if !can_quit_or_control_session(ctx) {
@@ -294,53 +227,6 @@ pub fn quit_app(client: &HostClient, ctx: &StreamPermissionContext) -> Result<()
         ));
     }
     Ok(())
-}
-
-/// Validates permissions and disconnects a remote session role via `/launch`.
-pub fn disconnect_remote_session(
-    client: &HostClient,
-    ctx: &StreamPermissionContext,
-    info: &ServerInfo,
-) -> Result<(), http::Error> {
-    if !can_disconnect_remote_session(ctx) {
-        return Err(http::Error::InvalidArgument(
-            "The host denied permission to end this remote session.".into(),
-        ));
-    }
-    if !info.capabilities.may_have(Feature::RemoteSessionTiles) {
-        return Ok(());
-    }
-    let app_role = match ctx.role {
-        nightjar_policy::launch::Role::Stream => AppRole::Stream,
-        nightjar_policy::launch::Role::RemoteMonitor => AppRole::RemoteMonitor,
-        nightjar_policy::launch::Role::InputOnly => AppRole::InputOnly,
-    };
-    if !client.disconnect_role(app_role)? {
-        return Err(http::Error::Malformed(
-            "The host did not end the remote session.".into(),
-        ));
-    }
-    Ok(())
-}
-
-/// Runs a gated native session action (`Disconnect`, `End`, `CloseGame`).
-pub fn run_native_session_action(
-    client: &HostClient,
-    ctx: &StreamPermissionContext,
-    info: &ServerInfo,
-    action: ActionId,
-) -> Result<NativeSession, http::Error> {
-    if !can_quit_or_control_session(ctx) {
-        return Err(http::Error::InvalidArgument(
-            "The host denied permission to change this session.".into(),
-        ));
-    }
-    if !info.capabilities.has(Feature::NativeApi) {
-        return Err(http::Error::InvalidArgument(
-            "The host has no native session actions.".into(),
-        ));
-    }
-    client.session_action(action)
 }
 
 /// Validates server-command permissions, command name parity, and 1-second throttle.

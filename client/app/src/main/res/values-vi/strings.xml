@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_packed_444">Sắc độ đầy đủ</string>
-    <string name="summary_packed_444">Cần tùy chọn sắc độ đầy đủ của Rubylight và bộ giải mã phần cứng HEVC/AV1 tương thích. Nếu PC hoặc thiết bị này không hỗ trợ, luồng sẽ bắt đầu mà không có tùy chọn này. HDR cũng cần bề mặt hiển thị HDR 10 bit tương thích.</string>
     <string name="title_frame_warp">Frame Warp</string>
     <string name="summary_frame_warp">Dịch chuyển hình ảnh để các cú xoay camera bằng cần analog phải hoặc chuột hiện ngay ở lần làm mới màn hình kế tiếp; HUD giữ nguyên vị trí, còn các mép hình chỉ gần đúng khi đang xoay. Cần PC hỗ trợ. Trên màn hình Dolby Vision, khi bật, luồng ở HDR10.</string>
     <string name="frame_warp_overlay_mouse">Frame Warp: đã khóa %1$s px/đơn vị, độ trễ %2$s ms, dịch %3$s px (đỉnh %4$s)</string>
@@ -18,9 +17,6 @@
     <string name="summary_tv_display_compatibility">Hãy tắt trên hầu hết các TV: Nightjar tự động bật lớp trình kết hợp vô hình nếu nhịp hiển thị bị khựng hoặc đứng hình. Bật tùy chọn này để ép dùng lớp đó ngay từ đầu trên các TV bị giật, nhấp nháy hoặc khởi động lại ngay lập tức.</string>
     <string name="scut_deleted_pc">Đã xóa PC</string>
     <string name="scut_not_paired">Chưa ghép đôi PC</string>
-    <string name="scut_pc_not_found">Không tìm thấy PC</string>
-    <string name="scut_invalid_uuid">PC không hợp lệ</string>
-    <string name="scut_invalid_app_id">Ứng dụng không hợp lệ</string>
     <string name="help_loading_title">Trợ giúp</string>
     <string name="help_loading_msg">Đang tải trang trợ giúp…</string>
     <string name="pcview_menu_header_online">Trực tuyến</string>
@@ -76,7 +72,6 @@
     <string name="conn_hardware_latency">Thời gian giải mã phần cứng trung bình:</string>
     <string name="conn_starting">Đang bắt đầu</string>
     <string name="conn_error_title">Lỗi kết nối</string>
-    <string name="conn_error_msg">Không thể bắt đầu</string>
     <string name="conn_terminated_title">Kết nối bị chấm dứt</string>
     <string name="conn_terminated_msg">Kết nối đã bị chấm dứt.</string>
     <string name="error_code_prefix">Mã lỗi:</string>
@@ -99,7 +94,6 @@
     <string name="resolution_source_fixed_profile">cố định, cấu hình PC</string>
     <string name="perf_overlay_decoder">Trình giải mã: %1$s</string>
     <string name="perf_overlay_incomingfps">Đã nhận: %1$.2f FPS</string>
-    <string name="perf_overlay_renderingfps">Đã kết xuất: %1$.2f FPS</string>
     <string name="perf_overlay_netdrops">Mất khung hình do mạng: %1$.2f%%</string>
     <string name="perf_overlay_decoder_drops">Khung hình bộ giải mã bỏ qua: %1$d, bộ giải mã bị chậm</string>
     <string name="perf_overlay_netlatency">Mạng: %1$d ms (±%2$d ms)</string>
@@ -113,16 +107,10 @@
     <string name="applist_menu_cancel">Hủy</string>
     <string name="applist_menu_details">Xem chi tiết</string>
     <string name="applist_menu_scut">Tạo lối tắt</string>
-    <string name="applist_menu_tv_channel">Thêm vào kênh</string>
     <string name="applist_menu_hide_app">Ẩn trò chơi</string>
-    <string name="applist_refresh_title">Danh sách ứng dụng</string>
-    <string name="applist_refresh_msg">Đang làm mới ứng dụng…</string>
-    <string name="applist_refresh_error_title">Lỗi</string>
-    <string name="applist_refresh_error_msg">Không thể lấy danh sách ứng dụng</string>
     <string name="applist_quit_app">Đang thoát</string>
     <string name="applist_quit_success">Thoát thành công</string>
     <string name="applist_quit_confirmation">Thoát trò chơi trên PC?\nTiến trình chưa lưu trong trò chơi đang chạy sẽ bị mất.</string>
-    <string name="applist_details_id">ID ứng dụng:</string>
     <string name="title_add_pc">Thêm PC</string>
     <string name="msg_add_pc">Đang kết nối với PC…</string>
     <string name="addpc_fail">Hãy khởi động một ứng dụng stream tương thích Moonlight trên PC, chẳng hạn Apollo, Rubylight, Sunshine hoặc Vibepollo, và cho phép ứng dụng đi qua tường lửa.</string>
@@ -147,7 +135,6 @@
     <string name="title_checkbox_enable_audiofx">Cho phép hiệu ứng âm thanh hệ thống</string>
     <string name="summary_checkbox_enable_audiofx">Cho phép bộ cân bằng âm thanh và hiệu ứng của Android xử lý âm thanh. Có thể làm âm thanh bị trễ; nên để tắt trừ khi bạn dùng hiệu ứng như vậy.</string>
     <string name="category_gamepad_settings">Tay cầm điều khiển</string>
-    <string name="summary_checkbox_multi_controller">Bật: mỗi tay cầm là một người chơi riêng và PC chỉ thấy tay cầm khi có tay cầm được kết nối. Tắt: mọi tay cầm đều là người chơi 1 và PC luôn thấy một tay cầm.</string>
     <string name="title_checkbox_vibrate_fallback">Rung thiết bị thay cho rung tay cầm</string>
     <string name="summary_checkbox_vibrate_fallback">Thiết bị này rung thay cho rung của người chơi 1 khi tay cầm không có mô-tơ rung. Bật nếu bạn cầm thiết bị này khi chơi.</string>
     <string name="title_seekbar_vibrate_fallback_strength">Cường độ rung của thiết bị</string>
@@ -253,7 +240,6 @@
     <string name="title_enable_post_stream_toast">Hiện thời gian giải mã sau khi stream</string>
     <string name="summary_enable_post_stream_toast">Hiển thị thời gian giải mã trung bình khi stream kết thúc: chỉ phần giải mã của thiết bị này, không phải độ trễ đầu-cuối.</string>
     <string name="toast_controller_type_changed">Điều khiển chuyển động có thể thay đổi loại tay cầm điều khiển.</string>
-    <string name="local_network_rationale">Cho phép truy cập mạng cục bộ để tìm PC của bạn.</string>
     <string name="resolution_360p">360p</string>
     <string name="resolution_480p">480p</string>
     <string name="resolution_720p">720p</string>
@@ -334,7 +320,6 @@
     <string name="title_network_priority">Ưu tiên lưu lượng stream</string>
     <string name="summary_network_priority">Ưu tiên lưu lượng mạng và các luồng xử lý của stream trên thiết bị này. Nên để bật; chỉ tắt để so sánh stream chạy thế nào khi máy tải nặng.</string>
     <string name="stream_menu">Stream</string>
-    <string name="stream_continue">Tiếp tục stream</string>
     <string name="stream_disconnect">Ngắt kết nối</string>
     <string name="stream_clipboard_send">Gửi bảng nhớ tạm đến PC</string>
     <string name="stream_clipboard_receive">Sao chép bảng nhớ tạm của PC</string>

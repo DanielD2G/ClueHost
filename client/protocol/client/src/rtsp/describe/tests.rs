@@ -31,7 +31,6 @@ fn rubylight_describe() {
     assert!(!info.roaming, "no advertisement, no roaming");
     // A host that offers no 3.0 extension reads as before.
     assert_eq!((info.hdr_formats, info.audio_codecs), (0, 0));
-    assert_eq!((info.layout_714, info.layout_714_hq), (None, None));
     assert!(!info.pen_barrel_roll);
     assert_eq!(info.max_video_packet, 0, "no offer, stock packets");
 }
@@ -60,27 +59,19 @@ fn a_stream_offers_the_largest_packet_its_path_carries() {
 
 #[test]
 fn the_30_extensions_follow_their_attributes() {
-    use rubylight_protocol::audio_ext::{layout_714_lines, LAYOUT_714, LAYOUT_714_HQ};
     let with = |lines: &str| DescribeInfo::parse(&format!("{RUBYLIGHT}{lines}"));
-    let offered = format!(
-        "a=x-rl-video.hdrFormats:15\r\na=x-rl-audio.codecs:15\r\n\
-             {}a=x-ss-general.penBarrelRoll:1\r\n\
-             a=x-rl-control:0x5539,0x553a,0x553b,0x553d,0x553e,0x5540\r\n",
-        layout_714_lines().concat()
-    );
-    let info = with(&offered);
+    let offered = "a=x-rl-video.hdrFormats:15\r\na=x-rl-audio.codecs:15\r\n\
+             a=x-ss-general.penBarrelRoll:1\r\n\
+             a=x-rl-control:0x5539,0x553a,0x553b,0x553d,0x553e,0x5540\r\n";
+    let info = with(offered);
     assert_eq!((info.hdr_formats, info.audio_codecs), (15, 15));
-    assert_eq!(
-        (info.layout_714, info.layout_714_hq),
-        (Some(LAYOUT_714), Some(LAYOUT_714_HQ))
-    );
     assert!(info.pen_barrel_roll);
     // The second x-rl-control line adds to the first.
     assert_eq!(info.control_messages.len(), 14);
     assert!(info.control_messages.contains(&0x553e));
     assert_eq!(
         DescribeInfo::parse(&offered.replace("\r\n", "\n")),
-        DescribeInfo::parse(&offered)
+        DescribeInfo::parse(offered)
     );
     // Unknown bits are dropped; malformed values are no offer.
     assert_eq!(
@@ -105,13 +96,6 @@ fn the_30_extensions_follow_their_attributes() {
     }
     assert_eq!(with("a=x-rl-audio.codecs:6\r\n").audio_codecs, 6);
     assert_eq!(with("a=x-rl-audio.codecs:\r\n").audio_codecs, 0);
-    for line in [
-        "a=x-rl-audio.layout714:12,7,5,0,1,10,11,2,3,4,5,6,7,8",
-        "a=x-rl-audio.layout714:12,7,6,0,1,10,11,2,3,4,5,6,7,8,9",
-        "a=x-rl-audio.layout714:8,5,3,0,1,2,3,4,5,6,7",
-    ] {
-        assert_eq!(with(&format!("{line}\r\n")).layout_714, None, "{line}");
-    }
     for line in [
         "a=x-ss-general.penBarrelRoll:0",
         "a=x-ss-general.penBarrelRoll:",
@@ -258,15 +242,14 @@ fn opus_layouts() {
     let seven = parse_opus_configs(RUBYLIGHT, 8).unwrap();
     assert_eq!((seven.normal.streams, seven.normal.coupled_streams), (5, 3));
     assert_eq!(seven.normal.mapping[..8], [0, 1, 4, 3, 5, 6, 7, 2]);
-    let legacy = parse_opus_configs("", 6).unwrap();
-    assert_eq!(legacy.normal.mapping[..6], [0, 4, 1, 5, 2, 3]);
+    assert!(parse_opus_configs("", 6).is_err());
     assert!(parse_opus_configs("", 8).is_err());
     assert!(parse_opus_configs("a=fmtp:97 surround-params=64201", 6).is_err());
     assert!(parse_opus_configs(RUBYLIGHT, 13).is_err());
 }
 
-/// 7.1.4 as Foundation Sunshine and Rubylight's DESCRIBE send it, in the comma form, a 3.0
-/// rc host's x-rl lines, and V+'s fallback when a host sends none.
+/// 7.1.4 as Foundation Sunshine and Rubylight's DESCRIBE send it, in the comma form, and V+'s
+/// fallback when a host sends none.
 #[test]
 fn seven_one_four_layouts() {
     use rubylight_protocol::audio_ext::{layout_714_lines, LAYOUT_714, LAYOUT_714_HQ};
@@ -310,44 +293,6 @@ fn seven_one_four_layouts() {
     let seven =
         parse_opus_configs("a=fmtp:97 surround-params=8,5,3,0,1,4,5,6,7,2,3\r\n", 8).unwrap();
     assert_eq!(seven.normal.mapping[..8], [0, 1, 4, 3, 5, 6, 7, 2]);
-    // A 3.0 rc host (rc.4, rc.5) sends no surround-params for 7.1.4, only its x-rl lines,
-    // exactly as written here; those win over V+'s fallback.
-    let rc = format!(
-        "{RUBYLIGHT}a=x-rl-audio.codecs:15\r\n\
-             a=x-rl-audio.layout714:12,7,5,0,1,10,11,2,3,4,5,6,7,8,9\r\n\
-             a=x-rl-audio.layout714Hq:12,12,0,0,1,10,11,2,3,4,5,6,7,8,9\r\n"
-    );
-    let rc_mapping = [0, 1, 10, 11, 2, 3, 4, 5, 6, 7, 8, 9];
-    let configs = parse_opus_configs(&rc, 12).unwrap();
-    assert_eq!(
-        (
-            configs.normal.channel_count,
-            configs.normal.streams,
-            configs.normal.coupled_streams,
-            configs.normal.mapping
-        ),
-        (12, 7, 5, rc_mapping)
-    );
-    let hq = configs.high_quality.unwrap();
-    assert_eq!(
-        (hq.streams, hq.coupled_streams, hq.mapping),
-        (12, 0, rc_mapping)
-    );
-    // Without the HQ line there is no HQ layout; surround-params still come first.
-    let configs = parse_opus_configs(&rc.replace("layout714Hq", "other"), 12).unwrap();
-    assert_eq!((configs.normal.streams, configs.high_quality), (7, None));
-    let both = parse_opus_configs(&format!("{rc}{}", layout_714_lines().concat()), 12).unwrap();
-    assert_eq!(
-        (both.normal, both.high_quality),
-        (config(LAYOUT_714), Some(config(LAYOUT_714_HQ)))
-    );
-    // A malformed x-rl line is an error, not V+'s layout.
-    for bad in [
-        "a=x-rl-audio.layout714:12,7,5,0,1,10,11,2,3,4,5,6,7,8\r\n",
-        "a=x-rl-audio.layout714:12,7,5,0,1,10,11,2,3,4,5,6,7,8,9\r\na=x-rl-audio.layout714Hq:12,7\r\n",
-    ] {
-        assert!(parse_opus_configs(bad, 12).is_err(), "{bad}");
-    }
     for bad in [
         "a=fmtp:97 surround-params=12,8,4,0,1,2,3,4,5,6,7,8,9,10\r\n",
         "a=fmtp:97 surround-params=12,8,4,0,1,2,3,4,5,6,7,8,9,10,x\r\n",

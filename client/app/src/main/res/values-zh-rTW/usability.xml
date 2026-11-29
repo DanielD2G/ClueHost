@@ -10,7 +10,6 @@
     <string name="startup_resume_missing">這個工作階段已無法使用。請重新整理應用程式清單並選擇一個工作階段。</string>
     <string name="startup_host_resolution_unsupported">這部電腦不支援高於 4K 的解析度。請在串流設定中選擇 4K 或更低的解析度。</string>
     <string name="startup_device_resolution_unsupported">高於 4K 的解析度需要這部裝置支援 HEVC 或 AV1。請選擇較低的解析度或其他轉碼器。</string>
-    <string name="startup_host_update_4k">請更新電腦上的 GeForce Experience 以串流 4K。這個串流為 1080p。</string>
     <string name="startup_hdr_unavailable">電腦和這部裝置沒有共同支援的 HDR 轉碼器，因此串流會使用 SDR。</string>
     <string name="startup_pyrowave_hdr_unavailable">這部裝置無法使用 PyroWave HDR（%1$s），因此 HDR 會使用其他轉碼器。</string>
     <string name="startup_resume_failed">無法繼續工作階段。請檢查電腦上的應用程式後再試一次。</string>

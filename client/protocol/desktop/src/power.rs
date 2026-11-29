@@ -4,14 +4,13 @@
 
 use std::sync::mpsc::{channel, Receiver};
 
-#[cfg(target_os = "linux")]
-pub use nightjar_desktop_config::power_types::{logind_offer, PowerAction};
-#[cfg(not(target_os = "linux"))]
-#[allow(unused_imports)]
-pub use nightjar_desktop_config::power_types::{logind_offer, PowerAction};
-#[cfg_attr(not(any(windows, test)), allow(unused_imports))]
-pub use nightjar_desktop_config::power_types::windows_offers;
 pub use nightjar_desktop_config::power_types::Offer;
+#[cfg(any(target_os = "linux", test))]
+use nightjar_desktop_config::power_types::logind_offer;
+#[cfg(any(windows, test))]
+use nightjar_desktop_config::power_types::windows_offers;
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+use nightjar_desktop_config::power_types::PowerAction;
 
 /// What this PC offers, asked off the UI thread; `waker` wakes the UI once it is known.
 pub fn probe(waker: crate::hosts::Waker) -> Receiver<Vec<Offer>> {

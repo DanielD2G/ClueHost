@@ -27,8 +27,6 @@ public final class HostNotices {
         CODEC_UNAVAILABLE,
         // PyroWave chosen, and the stream runs another codec (this device or the PC lacks it).
         PYROWAVE_FALLBACK,
-        // GeForce Experience too old for 4K.
-        HOST_4K_UNAVAILABLE,
         // Multi-touch the host does not take, so touch drives the mouse.
         NATIVE_TOUCH_UNAVAILABLE,
         // 10-bit SDR is on but this device cannot offer it.

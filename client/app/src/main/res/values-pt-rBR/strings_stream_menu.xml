@@ -22,7 +22,6 @@
     <string name="stream_microphone">Microfone</string>
     <string name="stream_cursor_show">Mostrar cursor do mouse</string>
     <string name="stream_cursor_hide">Ocultar cursor do mouse</string>
-    <string name="stream_keyboard_keys_hide">Ocultar teclas extras do teclado</string>
     <string name="stream_overlay_page">Sobreposição e diagnósticos</string>
     <string name="stream_picture_in_picture">Picture-in-picture</string>
     <string name="stream_quit_game">Encerrar jogo</string>

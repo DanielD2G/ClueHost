@@ -58,7 +58,6 @@
     <string name="discovery_add">PC manuell hinzufügen</string>
     <string name="discovery_help">Hilfe beim Koppeln</string>
     <string name="wol_help_title">Wake-on-LAN einrichten</string>
-    <string name="summary_wol_help">Wecke deinen PC mit der App aus dem Ruhezustand.</string>
     <string name="wol_help_text">Weckt einen schlafenden PC von diesem Gerät aus. Der PC braucht aktiviertes Wake-on-LAN und eine Netzwerkverbindung per Kabel, und dieses Gerät muss sich einmal mit ihm verbunden haben, während er wach war.</string>
     <string name="connection_test_cant_connect">Keine Verbindung zu diesem PC möglich</string>
     <string name="connection_test_cant_connect_step">Prüfe, ob der PC eingeschaltet und in diesem Netzwerk ist, und versuche es dann erneut.</string>

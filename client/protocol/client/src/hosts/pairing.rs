@@ -114,21 +114,6 @@ pub fn execute_pair(
     pair_outcome_kind(res, from_link, one_time).map_err(Ok)
 }
 
-/// Attempts unpair on `client` and treats `401` / `NotPaired` as already unpaired.
-pub fn execute_unpair(client: &HostClient) -> Result<(), UnpairFailureKind> {
-    match client.unpair() {
-        Ok(()) => Ok(()),
-        Err(err) => {
-            let kind = unpair_error_kind(&err);
-            if kind == UnpairFailureKind::NotPaired {
-                Ok(())
-            } else {
-                Err(kind)
-            }
-        }
-    }
-}
-
 /// Checks current pair status on `client`, executes [`PairSecret`] pairing with full HTTP refusal
 /// and `in_game` classification, and returns the paired host certificate DER bytes.
 pub fn execute_pair_checked(

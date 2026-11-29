@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_packed_444">전체 크로마</string>
-    <string name="summary_packed_444">Rubylight의 전체 크로마 옵션과 호환되는 HEVC/AV1 하드웨어 디코더가 필요합니다. PC 또는 이 기기가 지원하지 않으면 스트림은 전체 크로마 없이 시작합니다. HDR에는 호환되는 10비트 HDR 디스플레이 서피스도 필요합니다.</string>
     <string name="title_frame_warp">Frame Warp</string>
     <string name="summary_frame_warp">마우스나 오른쪽 스틱으로 시점을 돌리면 화면을 옮겨 다음 새로 고침에 바로 보여 줍니다. HUD는 제자리에 있고, 시점을 돌리는 동안 화면 가장자리는 근사치로 표시됩니다. PC 지원이 필요합니다. Dolby Vision 화면에서는 켜면 스트림이 HDR10이 됩니다.</string>
     <string name="frame_warp_overlay_mouse">Frame Warp: 고정 %1$s px/카운트, 지연 %2$s ms, 이동 %3$s px (최대 %4$s)</string>
@@ -18,9 +17,6 @@
     <string name="summary_tv_display_compatibility">대부분의 TV에서는 꺼 두세요. 화면 출력 타이밍이 멈추거나 정지하면 Nightjar가 보이지 않는 컴포지터 레이어를 자동으로 켭니다. 시작 직후부터 끊김, 깜박임 또는 재시작이 발생하는 TV에서는 켜서 처음부터 강제하세요.</string>
     <string name="scut_deleted_pc">PC 삭제됨</string>
     <string name="scut_not_paired">PC와 페어링되지 않음</string>
-    <string name="scut_pc_not_found">PC를 찾을 수 없음</string>
-    <string name="scut_invalid_uuid">잘못된 PC</string>
-    <string name="scut_invalid_app_id">잘못된 앱</string>
     <string name="help_loading_title">도움말</string>
     <string name="help_loading_msg">도움말 페이지 로드 중…</string>
     <string name="pcview_menu_header_online">온라인</string>
@@ -76,7 +72,6 @@
     <string name="conn_hardware_latency">평균 하드웨어 디코딩 시간:</string>
     <string name="conn_starting">시작 중</string>
     <string name="conn_error_title">연결 오류</string>
-    <string name="conn_error_msg">시작하지 못했습니다</string>
     <string name="conn_terminated_title">연결 종료됨</string>
     <string name="conn_terminated_msg">연결이 종료되었습니다.</string>
     <string name="error_code_prefix">오류 코드:</string>
@@ -99,7 +94,6 @@
     <string name="resolution_source_fixed_profile">고정, PC 프로필</string>
     <string name="perf_overlay_decoder">디코더: %1$s</string>
     <string name="perf_overlay_incomingfps">수신: %1$.2f FPS</string>
-    <string name="perf_overlay_renderingfps">렌더링: %1$.2f FPS</string>
     <string name="perf_overlay_netdrops">네트워크 프레임 손실: %1$.2f%%</string>
     <string name="perf_overlay_decoder_drops">디코더 누락: %1$d 프레임, 디코더가 따라가지 못했습니다</string>
     <string name="perf_overlay_netlatency">네트워크: %1$d ms(±%2$d ms)</string>
@@ -113,16 +107,10 @@
     <string name="applist_menu_cancel">취소</string>
     <string name="applist_menu_details">세부정보 보기</string>
     <string name="applist_menu_scut">바로가기 만들기</string>
-    <string name="applist_menu_tv_channel">채널에 추가</string>
     <string name="applist_menu_hide_app">게임 숨기기</string>
-    <string name="applist_refresh_title">앱 목록</string>
-    <string name="applist_refresh_msg">앱 새로고침 중…</string>
-    <string name="applist_refresh_error_title">오류</string>
-    <string name="applist_refresh_error_msg">앱 목록을 가져오지 못했습니다</string>
     <string name="applist_quit_app">종료 중</string>
     <string name="applist_quit_success">종료했습니다</string>
     <string name="applist_quit_confirmation">PC에서 게임을 종료할까요?\n실행 중인 게임의 저장하지 않은 진행 상황이 사라집니다.</string>
-    <string name="applist_details_id">앱 ID:</string>
     <string name="title_add_pc">PC 추가</string>
     <string name="msg_add_pc">PC에 연결 중…</string>
     <string name="addpc_fail">PC에서 Apollo, Rubylight, Sunshine, Vibepollo 등 Moonlight 호환 스트리밍 앱을 실행하고 방화벽에서 허용하세요.</string>
@@ -147,7 +135,6 @@
     <string name="title_checkbox_enable_audiofx">시스템 오디오 효과 허용</string>
     <string name="summary_checkbox_enable_audiofx">Android 이퀄라이저와 효과가 소리를 처리하도록 합니다. 오디오 지연이 늘어날 수 있습니다. 그런 효과를 쓰지 않는다면 꺼 두세요.</string>
     <string name="category_gamepad_settings">컨트롤러</string>
-    <string name="summary_checkbox_multi_controller">켜기: 각 컨트롤러가 별도의 플레이어가 되며, 컨트롤러가 연결되어 있을 때만 PC에서 컨트롤러가 인식됩니다. 끄기: 모든 컨트롤러가 플레이어 1로 작동하며, PC에서는 항상 컨트롤러 하나가 인식됩니다.</string>
     <string name="title_checkbox_vibrate_fallback">기기 진동으로 럼블 대체</string>
     <string name="summary_checkbox_vibrate_fallback">컨트롤러에 진동 모터가 없으면 플레이어 1의 진동에 맞춰 이 기기가 진동합니다. 이 기기를 손에 들고 플레이한다면 켜세요.</string>
     <string name="title_seekbar_vibrate_fallback_strength">기기 진동 세기</string>
@@ -253,7 +240,6 @@
     <string name="title_enable_post_stream_toast">스트리밍 후 디코딩 시간 표시</string>
     <string name="summary_enable_post_stream_toast">스트림이 끝나면 평균 디코딩 시간을 표시합니다. 이 기기의 디코딩 시간일 뿐, 엔드 투 엔드 지연 시간은 아닙니다.</string>
     <string name="toast_controller_type_changed">모션 컨트롤로 인해 컨트롤러 유형이 바뀔 수 있습니다.</string>
-    <string name="local_network_rationale">PC를 찾으려면 로컬 네트워크 접근을 허용하세요.</string>
     <string name="resolution_360p">360p</string>
     <string name="resolution_480p">480p</string>
     <string name="resolution_720p">720p</string>
@@ -334,7 +320,6 @@
     <string name="title_network_priority">스트림 트래픽 우선 처리</string>
     <string name="summary_network_priority">이 기기에서 스트림의 네트워크 트래픽과 스레드에 우선순위를 줍니다. 켜 두고, 부하가 걸렸을 때 스트림 동작을 비교할 때만 끄세요.</string>
     <string name="stream_menu">스트림</string>
-    <string name="stream_continue">스트리밍 계속</string>
     <string name="stream_disconnect">연결 끊기</string>
     <string name="stream_clipboard_send">PC로 클립보드 보내기</string>
     <string name="stream_clipboard_receive">PC 클립보드 복사</string>

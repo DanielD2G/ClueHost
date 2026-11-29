@@ -79,7 +79,7 @@ fn rubylight_reply() {
         ),
         (20, 2)
     );
-    assert!(!info.nvidia_server() && info.supports_4k());
+    assert!(!info.nvidia_server());
 
     let caps = &info.capabilities;
     assert_eq!(caps.family(), Family::Rubylight);
@@ -231,7 +231,7 @@ fn sunshine_and_gamestream_replies() {
             <uniqueid>gfe</uniqueid><PairStatus>1</PairStatus><currentgame>9</currentgame>\
             <state>MJOLNIR_STATE_SERVER_AVAILABLE</state></root>";
     let info = ServerInfo::parse(gfe, 47989).unwrap();
-    assert!(info.nvidia_server() && !info.supports_4k());
+    assert!(info.nvidia_server());
     assert_eq!(
         info.current_game, 0,
         "only a busy host reports a running game"

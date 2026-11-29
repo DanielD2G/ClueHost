@@ -2,30 +2,28 @@
 //! management, including `vm.attach_current_thread()` worker callbacks for fake/demo transports,
 //! legacy `SharedPreferences` import, clean test reset hooks, and pure JSON/policy helpers.
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::path::Path;
+use std::sync::Arc;
 
 use jni::objects::{GlobalRef, JByteArray, JClass, JObject, JString, JValue};
 use jni::sys::{JNI_FALSE, jboolean, jint, jlong, jstring};
 use jni::{JNIEnv, JavaVM};
 use nightjar_core::console::{
-    has_any_library, has_classic_app_list, ConsoleRepository, ConsoleSnapshot, Favourite,
-    HostClientTransport, HostDescriptor, NativeTransport, Recent,
+    has_any_library, ConsoleRepository, ConsoleSnapshot, Favourite, HostClientTransport,
+    HostDescriptor, NativeTransport, Recent,
 };
 use nightjar_core::http::{AddedGame, ClientIdentity, NativeCapabilities, NativeLibrary};
 use nightjar_policy::console::{
-    detail, HiddenTracker, HomeFilterKey, HomeOrder, HomeSort, LibraryFilter, Sort, Source,
+    detail, HomeFilterKey, HomeOrder, HomeSort, LibraryFilter, Sort, Source,
 };
 use nightjar_policy::http::native_api::session::Session;
 use nightjar_policy::http::{guest_ended, parse_added, CoopProblem};
 use serde_json::{json, Value};
 
 use crate::http::{jbool, new_jstring, ok_json};
-use crate::slab::{lock, Slab};
+use crate::slab::Slab;
 
 pub(super) static REPOS: Slab<ConsoleEntry> = Slab::new();
-static TRACKERS: Mutex<BTreeMap<i64, Vec<Favourite>>> = Mutex::new(BTreeMap::new());
 
 pub(super) struct ConsoleEntry {
     pub(super) repo: ConsoleRepository,
@@ -171,17 +169,13 @@ fn build_transport(
 }
 
 pub fn create_repo(base_dir: &str) -> jlong {
-    let path = PathBuf::from(base_dir);
-    let handle = REPOS.insert(ConsoleEntry {
-        repo: ConsoleRepository::new(&path),
-    });
-    lock(&TRACKERS).insert(handle, Vec::new());
-    handle
+    REPOS.insert(ConsoleEntry {
+        repo: ConsoleRepository::new(Path::new(base_dir)),
+    })
 }
 
 pub fn destroy_repo(handle: jlong) {
     REPOS.remove(handle);
-    lock(&TRACKERS).remove(&handle);
 }
 
 #[unsafe(no_mangle)]
@@ -213,24 +207,6 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarConsoleJni_repoCl
 ) {
     if let Some(entry) = REPOS.get(handle) {
         entry.repo.clear_in_memory_cache();
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarConsoleJni_repoResetForTests(
-    mut env: JNIEnv,
-    _: JClass,
-    handle: jlong,
-    base_dir: JString,
-) {
-    if let Some(entry) = REPOS.get(handle) {
-        entry.repo.clear_in_memory_cache();
-    }
-    destroy_repo(handle);
-    if let Some(dir) = jstr(&mut env, &base_dir) {
-        let p = Path::new(&dir);
-        let _ = std::fs::remove_dir_all(p.join("console"));
-        let _ = std::fs::remove_dir_all(p.join("console-library"));
     }
 }
 
@@ -343,22 +319,6 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarConsoleJni_repoAd
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarConsoleJni_repoToggleFavourite(
-    mut env: JNIEnv,
-    _: JClass,
-    handle: jlong,
-    entry_json: JString,
-) -> jboolean {
-    let Some(entry) = REPOS.get(handle) else {
-        return JNI_FALSE;
-    };
-    let Some(fav) = jstr(&mut env, &entry_json).and_then(|s| serde_json::from_str::<Favourite>(&s).ok()) else {
-        return JNI_FALSE;
-    };
-    jbool(entry.repo.set_favourite(fav).unwrap_or(false))
-}
-
-#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarConsoleJni_repoSetHidden(
     mut env: JNIEnv,
     _: JClass,
@@ -373,29 +333,6 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarConsoleJni_repoSe
         return JNI_FALSE;
     };
     jbool(entry.repo.set_hidden(keys, hidden != JNI_FALSE).unwrap_or(false))
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarConsoleJni_repoHideGame(
-    mut env: JNIEnv,
-    _: JClass,
-    handle: jlong,
-    hosts_json: JString,
-    host_id: JString,
-    app_id: jint,
-    hidden: jboolean,
-) -> jboolean {
-    let Some(entry) = REPOS.get(handle) else {
-        return JNI_FALSE;
-    };
-    let hosts: Vec<HostDescriptor> = jstr(&mut env, &hosts_json)
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
-    let Some(hid) = jstr(&mut env, &host_id) else {
-        return JNI_FALSE;
-    };
-    let app_u32 = u32::try_from(app_id).unwrap_or(0);
-    jbool(entry.repo.hide_game(&hosts, &hid, app_u32, hidden != JNI_FALSE).unwrap_or(false))
 }
 
 #[unsafe(no_mangle)]
@@ -430,64 +367,6 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarConsoleJni_repoFo
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarConsoleJni_repoHiddenListings(
-    mut env: JNIEnv,
-    _: JClass,
-    handle: jlong,
-    hosts_json: JString,
-) -> jstring {
-    let Some(entry) = REPOS.get(handle) else {
-        return new_jstring(&env, "[]");
-    };
-    let hosts: Vec<HostDescriptor> = jstr(&mut env, &hosts_json)
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
-    let list = entry.repo.hidden_listings(&hosts);
-    new_jstring(&env, &serde_json::to_string(&list).unwrap_or_else(|_| "[]".into()))
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarConsoleJni_repoIsHidden(
-    mut env: JNIEnv,
-    _: JClass,
-    handle: jlong,
-    host_id: JString,
-    install_id: JString,
-    app_id: jint,
-) -> jboolean {
-    let Some(entry) = REPOS.get(handle) else {
-        return JNI_FALSE;
-    };
-    let hid = jstr(&mut env, &host_id).unwrap_or_default();
-    let iid = jstr(&mut env, &install_id).unwrap_or_default();
-    let app = u32::try_from(app_id).unwrap_or(0);
-    jbool(entry.repo.hidden_store().is_hidden(&hid, &iid, app))
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarConsoleJni_repoHiddenSnapshotChanged(
-    _env: JNIEnv,
-    _: JClass,
-    handle: jlong,
-    record_only: jboolean,
-) -> jboolean {
-    let Some(entry) = REPOS.get(handle) else {
-        return JNI_FALSE;
-    };
-    let current = entry.repo.hidden_store().list();
-    let mut map = lock(&TRACKERS);
-    let prev = map.entry(handle).or_default();
-    if record_only != JNI_FALSE {
-        *prev = current;
-        return JNI_FALSE;
-    }
-    let mut tracker = HiddenTracker::following(prev.clone());
-    let changed = tracker.changed(&current);
-    *prev = current;
-    jbool(changed)
-}
-
-#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarConsoleJni_repoHasAnyLibrary(
     mut env: JNIEnv,
     _: JClass,
@@ -497,22 +376,6 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarConsoleJni_repoHa
         return JNI_FALSE;
     };
     jbool(has_any_library(Path::new(&dir)))
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarConsoleJni_repoHasClassicAppList(
-    mut env: JNIEnv,
-    _: JClass,
-    app_list_dir: JString,
-    host_id: JString,
-) -> jboolean {
-    let Some(dir) = jstr(&mut env, &app_list_dir) else {
-        return JNI_FALSE;
-    };
-    let Some(hid) = jstr(&mut env, &host_id) else {
-        return JNI_FALSE;
-    };
-    jbool(has_classic_app_list(Path::new(&dir), &hid))
 }
 
 #[unsafe(no_mangle)]

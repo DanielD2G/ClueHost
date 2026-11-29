@@ -434,12 +434,6 @@ final class NvConnectionPreflight {
                     && (context.streamConfig.getSupportedVideoFormats() & ~MoonBridge.VIDEO_FORMAT_MASK_H264) == 0) {
                 context.connListener.displayMessage(appContext.getString(R.string.startup_device_resolution_unsupported));
                 return false;
-            } else if (context.streamConfig.getHeight() >= 2160 && !h.supports4K(serverInfo)) {
-                if (HostNotices.claim(appContext, details.uuid, HostNotices.Notice.HOST_4K_UNAVAILABLE)) {
-                    context.connListener.displayTransientMessage(appContext.getString(R.string.startup_host_update_4k));
-                }
-                context.negotiatedWidth = 1920;
-                context.negotiatedHeight = 1080;
             } else {
                 context.negotiatedWidth = context.streamConfig.getWidth();
                 context.negotiatedHeight = context.streamConfig.getHeight();

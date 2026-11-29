@@ -48,7 +48,6 @@ public class StreamConfiguration {
     // This client's cap on the bitrate (the mobile data limit), 0 for none; PyroWave's start stays under it.
     private int bitrateLimitKbps;
     private boolean sops;
-    private boolean enableAdaptiveResolution;
     private boolean playLocalAudio;
     private int maxPacketSize;
     private int resumePacketSize;
@@ -195,11 +194,6 @@ public class StreamConfiguration {
             return this;
         }
         
-        public StreamConfiguration.Builder enableAdaptiveResolution(boolean enable) {
-            config.enableAdaptiveResolution = enable;
-            return this;
-        }
-        
         public StreamConfiguration.Builder enableLocalAudioPlayback(boolean enable) {
             config.playLocalAudio = enable;
             return this;
@@ -218,16 +212,6 @@ public class StreamConfiguration {
         // The PlayStation controllers' slots (psmap); the launch masks them by the gamepad mask.
         public StreamConfiguration.Builder setPlayStationGamepadMask(int playStationGamepadMask) {
             config.playStationGamepadMask = playStationGamepadMask;
-            return this;
-        }
-
-        public StreamConfiguration.Builder setAttachedGamepadMaskByCount(int gamepadCount) {
-            config.attachedGamepadMask = 0;
-            for (int i = 0; i < 4; i++) {
-                if (gamepadCount > i) {
-                    config.attachedGamepadMask |= 1 << i;
-                }
-            }
             return this;
         }
 
@@ -328,7 +312,6 @@ public class StreamConfiguration {
         this.resumePacketSize = -1;
         this.remote = STREAM_CFG_AUTO;
         this.sops = true;
-        this.enableAdaptiveResolution = false;
         this.audioConfiguration = new MoonBridge.AudioConfiguration(2, 0x3);
         this.supportedVideoFormats = MoonBridge.VIDEO_FORMAT_H264;
         this.attachedGamepadMask = 0;
@@ -420,10 +403,6 @@ public class StreamConfiguration {
     
     public boolean getSops() {
         return sops;
-    }
-    
-    public boolean getAdaptiveResolutionEnabled() {
-        return enableAdaptiveResolution;
     }
     
     public boolean getPlayLocalAudio() {
