@@ -8,23 +8,31 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
 
 ## New in 7.0.1
 
-Rubylight 7.0.1 brings zero-latency client-side cursors across Nightjar and browsers, a major 3D rotational upgrade to Frame Warp 2, high-refresh Phase Lock and VRR virtual-display pacing fixes, per-game PC speaker routing, faster gamepad input handling, and cleaner host settings.
+Zero-latency client-side cursors arrive across Nightjar and browsers, Frame Warp 2 moves to full 3D rotational projection with crosshair lock, and high-refresh pacing, VRR idle load, and per-game PC speaker routing all get sharper.
 
-### Highlights
+#### What's new
 
-- **Zero-latency client-side cursor across Nightjar and browsers.** Upgraded Rubylight's virtual display hardware cursor pipeline and added live host cursor position sync (`0x5542`) alongside cursor shapes (`0x5540`/`0x5541`), with letterbox-accurate hotspot mapping and monotonic sequence tracking across reconnects and mode toggles. Nightjar Desktop (even in Captured mouse mode), Nightjar Android, and WebRTC browsers now draw your cursor locally at your screen's native refresh rate instead of waiting on the video round trip.
-- **Hardware cursor separation for RTX HDR & RTX Video, plus smarter encoder focus.** When RTX HDR or RTX Video enhancement runs on a virtual display, Rubylight now separates the hardware cursor before enhancement and composites it cleanly at the right brightness afterward so the pointer is never distorted or dimmed to 80 nits. Static-desktop pointer moves reuse the cached frame and skip redundant neural enhancement passes, and Encoder Focus centers its sharp region directly on the cursor hotspot.
-- **Zero-latency cursor and clean mouse release in browsers (WebRTC).** The browser **Stream**, **Guest**, and `/play` pages now receive host cursor shapes and positions over the WebRTC control DataChannel (with a 1 MiB SCTP send buffer, bounded 32-entry LRU shape cache, and reliable sync for late-joining guests). Pointer and wheel input now send only while the stream picture has focus, so `Ctrl+Alt+Shift+Z` or clicking outside the video releases the mouse cleanly instead of snapping it back on hover.
-- **Frame Warp 2: 3D rotational homography, joint stick+gyro learning, and crosshair lock.** Frame Warp 2 now projects camera turns through an exact 3x3 rotational homography with scanout-lead prediction, per-axis pitch-clamp decay, and HDR-safe linear-light border fades instead of a flat 2D shift. A new joint stick+gyro solver learns both inputs together when you aim with right stick and gyro at once (with locked-lag hysteresis to prevent jitter), merges central still pixels so your crosshair stays locked at center, and keeps hidden game cursors from tripping the menu gate.
+- **Zero-latency client-side cursor across Nightjar and browsers.** Your mouse pointer now draws locally at your screen's native refresh rate in Nightjar Desktop (including Captured mouse mode), Nightjar Android, and WebRTC browsers (`/play`, Stream, and Guest) instead of waiting on a video round trip. When RTX HDR or RTX Video runs on a virtual display, the cursor separates before enhancement so it stays sharp and bright instead of being blurred or dimmed.
+- **Frame Warp 2 upgraded to 3D rotational projection & crosshair lock.** Camera turns now project through a full 3D perspective turn instead of a flat 2D shift, with joint stick+gyro learning when you aim with both together, central reticle protection so your crosshair stays pinned at center, and HDR-safe border fades.
+- **Per-game and per-device "Play audio on this PC too" (nightjar#215).** Keep audio playing on your PC's speakers or AV receiver per game (under Sound & couch menu), per device, or globally without being overridden by virtual speakers.
+- **Phase lock toggle (`phase_lock`, #176).** Turn host Phase Lock on or off under **Picture → Frame pacing**, or override it per device and per game.
 
-### Pacing, audio, input & fixes
+#### Fixes
 
-- **Phase Lock high-refresh fix, FPS-cap protection, and per-device/per-app toggle (#176).** Fixed host Phase Lock pinning its per-frame trim at -1% on 90 Hz and faster displays (which pushed streams ~1% ahead of the panel and caused periodic drops). Tightened the Phase Lock rate-match window to 0.2% (2000 ppm) so broadcast fractional rates (59.94, 119.88, 239.76, 479.52 Hz) still lock while 1-fps-below-refresh caps (such as 59 on 60 Hz, 89 on 90 Hz, or 239 on 240 Hz) are never pulled back up to the panel refresh. Added a **Phase lock** (`phase_lock`) toggle under **Picture → Frame pacing** that can be overridden per device and per app.
-- **Lower idle virtual-display GPU load on VRR streams (#180).** Fixed the virtual display driver's burst pacer resetting its streak whenever `IddCxSwapChainReleaseAndAcquireBuffer2` returned `E_PENDING` between 480 Hz VSyncs on fast GPUs, capping sustained over-rate desktop compositions to 2x stream FPS instead of running at 230–480 fps while active games stay unpaced.
-- **Per-app and per-device "Play audio on this PC too" (`play_audio_on_pc`, nightjar#215).** Keep sound playing on your PC's speakers or AV receiver per app (under Sound & couch menu in the game editor), per device, or globally under Audio settings. Turning it on ignores a global virtual speaker setting cleanly and updates the audio route if you resume the app from a device with a different preference.
-- **Lower gamepad input overhead.** Cut per-report heap allocations in virtual gamepad IOCTLs, reduced worker lock contention, and shortened control-channel ACK delay.
-- **Smarter network congestion handling and quieter logs.** Added startup standing-queue detection (tuned to ignore flat route-change RTT jumps while catching filling buffers before packet loss), learned lower probe ceilings, IDR storm rate-limiting, and log-storm coalescing.
-- **Leaner settings with safe upgrades.** Pruned redundant and measured-worse host switches while keeping existing NVENC minimum-QP values and library auto-sync preferences intact when upgrading from 7.0.0.
+- **High-refresh Phase Lock & FPS caps (#176):** Stopped Phase Lock from running streams ~1% too fast on 90 Hz+ panels (which caused periodic frame drops), and stopped it from pulling 1-fps-below-refresh caps (like 59 on 60 Hz, 89 on 90 Hz, or 239 on 240 Hz) back up to panel refresh while keeping broadcast fractional rates locked.
+- **Lower idle virtual-display GPU load on VRR streams (#180):** Sustained desktop motion on 480/1000 Hz virtual displays now caps cleanly to 2x stream FPS instead of spinning at 230–480 fps while active games remain unpaced.
+- **Browser mouse release:** Pressing `Ctrl+Alt+Shift+Z` or clicking outside the stream picture in WebRTC **Stream**, **Guest**, and `/play` pages now keeps the mouse released instead of snapping back on hover.
+- **Safe upgrades from 7.0.0:** Trimmed redundant host settings while keeping existing NVENC minimum-QP values and library auto-sync choices intact on upgrade.
+
+<details>
+<summary>Under the hood</summary>
+
+- **Cursor pipeline (`0x5542` & WebRTC):** Added live host cursor position sync (`0x5542`) alongside `0x5540`/`0x5541` with letterbox-accurate hotspot mapping, monotonic sequence tracking across reconnects/toggles, Encoder Focus ROI centered on the cursor hotspot, static-desktop repeat-cache reuse (skipping redundant RTX neural passes on cursor-only moves), a 1 MiB WebRTC SCTP send buffer, a bounded 32-entry LRU cursor image cache, and reliable initial cursor sync for late-joining guests.
+- **Frame Warp 2 internals:** Added exact 3x3 rotational homography, scanout-lead prediction, joint stick+gyro RLS with locked-lag hysteresis, per-axis pitch-clamp gating and decay, and pinned-cursor gating so hidden game cursors do not trip the menu check.
+- **Input & congestion tuning:** Cut virtual gamepad IOCTL heap allocations, worker lock contention, and control-channel ACK delay. Added startup standing-queue detection (tuned to ignore flat EWMA route-change RTT jumps), learned lower probe ceilings, IDR storm rate-limiting, and log-storm coalescing.
+- **Audio routing:** `play_audio_on_pc` now ignores global `virtual_sink` when enabled and re-acquires the audio route when resuming an app from a device with a different preference.
+
+</details>
 
 **Tested.** Automated checks passed on this release's code: Rubylight's Windows CI (`rust/build.ps1`: formatting, clippy, host, service, and web console test suites, release build, and Certum signing), local host, interop, tools, and release suites, Svelte `svelte-check` and 669 web console tests, and Nightjar Android/Desktop test suites. NVIDIA NVENC, NVAPI, and RTX HDR/Video hardware-cursor paths were checked against the vendor's headers and fake-driver tests and were not run on physical NVIDIA hardware.
 

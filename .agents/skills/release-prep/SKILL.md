@@ -10,7 +10,11 @@ Use this skill when preparing a release, assembling release notes, checking serv
 ## Release-note & credit rules (`AGENTS.md`, `rust/release/notes.d/README.md`, `client/notes.d/README.md`)
 
 - Put pending notes in topic fragments (`rust/release/notes.d/<topic>.md` for host; `client/notes.d/<topic>.md` for Nightjar) rather than editing `rust/RELEASE_NOTES.md` on feature branches.
-- **Contributor PR credits:** Every merged PR by anyone other than RamazanKara MUST get a fragment ending with `Thanks to **Name** (@login, #N).`
+- **High-signal changelog structure (mandatory at release assembly):** When folding fragments into `rust/RELEASE_NOTES.md` (`## New in <version>`) and Nightjar GitHub release notes, reorganize flat fragments into three tiers so fast releases stay effortless to skim:
+  1. **1–2 sentence summary** of what matters most to someone upgrading.
+  2. **What's new** (≤5–6 notable user-facing changes, grouping related commits/fragments; omit on fix-only patches) and **Fixes** (concise user-symptom-first one-liners, grouped by platform/area if >4). Use `####` subheadings in `rust/RELEASE_NOTES.md` (since `body.md` wraps notes under `### New in <version>`) and `##` in Nightjar's standalone release body.
+  3. **`<details><summary>Under the hood</summary>`** (collapsed by default) for protocol opcodes, driver/shader/RLS internals, congestion/buffer tuning, and migration/perf details. Omit pure internal refactors and test/CI changes.
+- **Contributor PR credits:** Every merged PR by anyone other than RamazanKara MUST get a fragment ending with `Thanks to **Name** (@login, #N).` — always keep contributor credits visible above the fold (never inside `<details>`).
 - **Port credits stay OUT of release notes and UI** (they belong in code comments, `NOTICE`, `rust/THIRD_PARTY.md`, and README credits).
 - State user-facing impact with our own release-build measurements only; never add an "Experimental" label.
 

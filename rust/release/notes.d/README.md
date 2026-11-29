@@ -15,4 +15,4 @@ A merged pull request from a contributor (anyone but RamazanKara) always gets a 
 - **Dual screen.** ... Thanks to **Umberto Marotta** (@umbertomarotta, #75).
 ```
 
-At release time `python rust/release/bump.py X.Y.Z` moves every fragment, in file name order, under `## Unreleased` and from there into `## New in X.Y.Z`, then deletes the fragments. `python rust/release/fragments.py` does the first step alone (to collect them between releases). This README stays.
+At release time `python rust/release/bump.py X.Y.Z` moves every fragment, in file name order, under `## Unreleased` and from there into `## New in X.Y.Z`, then deletes the fragments. `python rust/release/fragments.py` does the first step alone (to collect them between releases). When polishing `## New in X.Y.Z`, group fragments into **What's new**, **Fixes**, and a collapsed `<details><summary>Under the hood</summary>` block so users can skim notable changes quickly while keeping contributor credits visible above the fold. This README stays.
