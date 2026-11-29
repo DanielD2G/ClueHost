@@ -152,10 +152,10 @@ public class SettingsHideTest {
             prefs().edit().putBoolean(SettingRules.SHOW_DEBUG, false).commit();
             settle(screen);
             assertFalse(listed(screen, "debug"));
-            prefs().edit().putBoolean("checkbox_link_probe", true).commit();
+            prefs().edit().putBoolean("checkbox_show_gyro_diagnostics", true).commit();
             settle(screen);
             assertTrue("a changed Debug setting keeps it in sight", listed(screen, "debug"));
-            prefs().edit().putBoolean("checkbox_link_probe", false).commit();
+            prefs().edit().putBoolean("checkbox_show_gyro_diagnostics", false).commit();
             settle(screen);
             assertFalse("back at its default", listed(screen, "debug"));
         }
@@ -165,21 +165,21 @@ public class SettingsHideTest {
     public void searchFindsADebugSettingAndALinkStillOpensDebug() {
         try (ActivityController<StreamSettings> controller = start()) {
             StreamSettings screen = controller.get();
-            StreamSettings.SettingsFragment results = search(screen, "Test the link");
-            assertNotNull("found with the switch off", resultGroup(results, "checkbox_link_probe"));
-            result(results, "checkbox_link_probe").getOnPreferenceClickListener().onPreferenceClick(result(results, "checkbox_link_probe"));
+            StreamSettings.SettingsFragment results = search(screen, "decode time");
+            assertNotNull("found with the switch off", resultGroup(results, "checkbox_enable_post_stream_toast"));
+            result(results, "checkbox_enable_post_stream_toast").getOnPreferenceClickListener().onPreferenceClick(result(results, "checkbox_enable_post_stream_toast"));
             settle(screen);
             StreamSettings.SettingsFragment debug = (StreamSettings.SettingsFragment) shown(screen);
-            assertTrue("the result opens Debug", visible(debug).contains("checkbox_link_probe"));
+            assertTrue("the result opens Debug", visible(debug).contains("checkbox_enable_post_stream_toast"));
             assertTrue("listed while it shows", screen.debugListed());
         }
-        Intent link = StreamSettings.intent(context(), null, "checkbox_link_probe");
+        Intent link = StreamSettings.intent(context(), null, "checkbox_enable_post_stream_toast");
         ActivityController<StreamSettings> built = Robolectric.buildActivity(StreamSettings.class, link);
         built.get().devices = devices;
         built.get().savedPcReader = task -> { };
         try (ActivityController<StreamSettings> controller = built.setup()) {
             settle(controller.get());
-            assertTrue("a link into Debug opens it", visible((StreamSettings.SettingsFragment) shown(controller.get())).contains("checkbox_link_probe"));
+            assertTrue("a link into Debug opens it", visible((StreamSettings.SettingsFragment) shown(controller.get())).contains("checkbox_enable_post_stream_toast"));
         }
     }
 
@@ -391,8 +391,7 @@ public class SettingsHideTest {
                 {"video", "adaptive_quality_min_fps", "adaptive_quality_mode", "motion"},
                 {"display", "upscaling_sharpness", "upscaling_mode", "fsr1"},
                 {"streaming", PreferenceConfiguration.COMPACT_OVERLAY_DEVICE_INFO_PREF_STRING,
-                        PreferenceConfiguration.ENABLE_PERF_OVERLAY_STRING, "bool:true"},
-                {"debug", SettingRules.PYROWAVE_PREACQUIRE, "video_format", "forcepyrowave"}};
+                        PreferenceConfiguration.ENABLE_PERF_OVERLAY_STRING, "bool:true"}};
         assertEquals(rows.length, SettingRules.NOTE_ROWS.size());
         try (ActivityController<StreamSettings> controller = start()) {
             StreamSettings screen = controller.get();

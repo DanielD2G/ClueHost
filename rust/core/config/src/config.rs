@@ -43,19 +43,20 @@ pub use retired::{
     AUTO_UPDATE, BACKGROUND_MODE_KEY, BITRATE_ADAPTATION, DD_DISCONNECT_BEHAVIOR,
     DD_REVERT_ON_DISCONNECT, DEVICE_OVERRIDES_CONFIG, DEVICE_OVERRIDES_SETTING, FOLDED_KEYS,
     HDR_OPTION, HDR_REQUEST, HOST_PACING, LIBRARY_SYNC_OPTIONS, LINK_RATE, MIN_QP, MIN_QP_SWITCH,
-    PACING_RATE, PACKET_PACING, REMOTE_CLIENT_DISCONNECT, REMOTE_STREAM_END, REMOVE_REMOTE_MONITOR,
-    REMOVED_APP_KEYS, REMOVED_KEYS, REMOVED_PREFIXES, RENAMED_APP_SWITCHES, RENAMED_KEYS,
-    RETIRED_SETTINGS, RETIRED_VALUES, Retired, RetiredSetting, UPDATE_CHECK_INTERVAL, UPDATES,
-    WIRELESS_PACING, current_name, fold_bitrate_adaptation, fold_bitrate_adaptation_decided,
+    PACING_RATE, PACKET_PACING, PLAYNITE_FOCUS_ATTEMPTS, PLAYNITE_FOCUS_EXIT_ON_FIRST,
+    REMOTE_CLIENT_DISCONNECT, REMOTE_STREAM_END, REMOVE_REMOTE_MONITOR, REMOVED_APP_KEYS,
+    REMOVED_KEYS, REMOVED_PREFIXES, RENAMED_APP_SWITCHES, RENAMED_KEYS, RETIRED_SETTINGS,
+    RETIRED_VALUES, Retired, RetiredSetting, UPDATE_CHECK_INTERVAL, UPDATES, WIRELESS_PACING,
+    current_name, fold_bitrate_adaptation, fold_bitrate_adaptation_decided,
     fold_disconnect_behavior, fold_library_sync, fold_min_qp, fold_min_qp_values,
-    fold_packet_pacing, fold_packet_pacing_decided, fold_pyrowave_fec, fold_remove_remote_monitor,
-    fold_remove_remote_monitor_decided, fold_updates, folded_bitrate_adaptation,
-    folded_bitrate_adaptation_below, folded_disconnect_behavior, folded_hdr, folded_in_layer,
-    folded_packet_pacing, folded_packet_pacing_below, folded_remove_remote_monitor,
-    folded_remove_remote_monitor_below, folded_updates, holds_retired_settings, migrate_app,
-    migrate_overrides, min_qp_switch_on, removed, replace_retired, replacement,
-    retired_background_mode, retired_encoder, retired_frame_generation,
-    retired_frame_limiter_provider, retired_name, retired_warning,
+    fold_packet_pacing, fold_packet_pacing_decided, fold_playnite_focus, fold_pyrowave_fec,
+    fold_remove_remote_monitor, fold_remove_remote_monitor_decided, fold_updates,
+    folded_bitrate_adaptation, folded_bitrate_adaptation_below, folded_disconnect_behavior,
+    folded_hdr, folded_in_layer, folded_packet_pacing, folded_packet_pacing_below,
+    folded_playnite_focus, folded_remove_remote_monitor, folded_remove_remote_monitor_below,
+    folded_updates, holds_retired_settings, migrate_app, migrate_overrides, min_qp_switch_on,
+    removed, replace_retired, replacement, retired_background_mode, retired_encoder,
+    retired_frame_generation, retired_frame_limiter_provider, retired_name, retired_warning,
 };
 use text::{bracket_depth, decode, strip_comment};
 pub use values::{
@@ -258,6 +259,14 @@ impl Config {
         // them (the old defaults where none is saved), off clears them. An
         // earlier file without the switch had it off.
         fold_min_qp_values(&mut self.values, old_file);
+        // Playnite stop-after-first-confirmation folds into Confirm game focus = 1,
+        // unless focusing was already disabled (0).
+        let exit_on_first = self.values.remove(PLAYNITE_FOCUS_EXIT_ON_FIRST);
+        let attempts = self.values.get(PLAYNITE_FOCUS_ATTEMPTS).cloned();
+        if let Some(folded) = folded_playnite_focus(attempts.as_deref(), exit_on_first.as_deref()) {
+            self.values
+                .insert(PLAYNITE_FOCUS_ATTEMPTS.to_owned(), folded.to_owned());
+        }
     }
     pub fn load(path: &Path) -> Result<Self> {
         Ok(Self::load_retiring(path)?.0)

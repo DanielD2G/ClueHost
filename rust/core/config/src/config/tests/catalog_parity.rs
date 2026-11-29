@@ -33,7 +33,6 @@ fn config_default_snapshot_covers_all_generated_typed_accessors() {
     assert!(!c.amd_output_prediction());
     assert!(c.amd_output_thread());
     assert!(c.nvenc_output_event());
-    assert!(!c.pyrowave_encode_overlap());
     assert_eq!(c.webrtc_loss_permille(), 0);
     assert_eq!(c.webrtc_port(), WEBRTC_PORT);
     assert_eq!(c.webrtc_media_port(), WEBRTC_MEDIA_PORT);
@@ -76,7 +75,7 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
             toml_restarts.insert(key);
         }
     }
-    assert_eq!(toml_keys.len(), 306);
+    assert_eq!(toml_keys.len(), 304);
 
     let generated_overrides: BTreeSet<&str> = super::super::catalog_gen::OVERRIDE_ALLOWED
         .iter()
@@ -87,7 +86,7 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
         super::super::catalog_gen::OVERRIDE_ALLOWED.len()
     );
     assert_eq!(generated_overrides, toml_overrides);
-    assert_eq!(generated_overrides.len(), 151);
+    assert_eq!(generated_overrides.len(), 150);
     for key in &generated_overrides {
         assert!(override_allowed(key), "{key}");
         assert!(!retired_name(key), "{key} is retired yet overridable");
@@ -102,9 +101,9 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
     assert_eq!(SETTINGS_30.len(), 12);
     assert_eq!(RETIRED_VALUES.len(), 2);
     assert_eq!(RENAMED_KEYS.len(), 5);
-    assert_eq!(REMOVED_KEYS.len(), 20);
+    assert_eq!(REMOVED_KEYS.len(), 21);
     assert_eq!(REMOVED_PREFIXES.len(), 2);
-    assert_eq!(FOLDED_KEYS.len(), 11);
+    assert_eq!(FOLDED_KEYS.len(), 12);
     assert_eq!(MIN_QP.len(), 3);
     assert_eq!(REMOVED_APP_KEYS.len(), 1);
     assert_eq!(RENAMED_APP_SWITCHES.len(), 1);
@@ -135,7 +134,7 @@ fn generated_console_catalog_preserves_layers_and_choice_labels() {
     use super::super::console_catalog::{APP, CLIENT, GLOBAL, GRIPS, choice_label};
 
     assert_eq!(GRIPS.len(), 20);
-    assert_eq!(GLOBAL.len(), 197);
+    assert_eq!(GLOBAL.len(), 196);
     assert_eq!(APP.len(), 42);
     assert_eq!(CLIENT.len(), 23);
 

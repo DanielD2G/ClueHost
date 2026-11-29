@@ -87,7 +87,6 @@ export const OVERRIDE_ALLOWED: readonly string[] = [
   'encoder',
   'playnite_focus_attempts',
   'playnite_focus_timeout_secs',
-  'playnite_focus_exit_on_first',
   'frame_limiter_enable',
   'frame_limiter_provider',
   'frame_limiter_fps_limit',

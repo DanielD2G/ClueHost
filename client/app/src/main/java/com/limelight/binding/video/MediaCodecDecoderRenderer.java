@@ -284,7 +284,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
             boolean ready = pyroWaveRenderer.setup(renderTarget, candidate, width, height, fps, displayRefreshRate,
                     topRefreshRate, pyroWavePacing, prefs.fullRange, prefs.stretchVideo,
                     prefs.upscalingMode, prefs.upscalingSharpness, context, prefs.gpuMaxClocks,
-                    prefs.pyroWavePreacquire) && !stopping;
+                    false) && !stopping;
             if (!ready) LimeLog.warning("PyroWave surface not created for format " + Integer.toHexString(candidate));
             return ready;
         });

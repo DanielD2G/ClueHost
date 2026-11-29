@@ -146,9 +146,9 @@ use std::time::{Duration, Instant};
 use nightjar_core::color;
 use nightjar_core::control::{ClientMessage, ControlEvent};
 use nightjar_core::http::foundation::AbrRequest;
-use nightjar_core::http::{App, AppRole, Availability, Feature, HardwareMetrics, HostApiError, HostClient, Error as HttpError, LaunchRequest, ServerInfo};
+use nightjar_core::http::{App, AppRole, Availability, Feature, HardwareMetrics, HostApiError, HostClient, Error as HttpError, LaunchRequest};
 #[cfg(test)]
-use nightjar_core::http::ClientIdentity;
+use nightjar_core::http::{ClientIdentity, ServerInfo};
 use nightjar_core::input::packets::{modifier, mouse_button};
 use nightjar_core::sdp::*;
 use nightjar_core::session::{self, HostInfo, Interrupt, Location, NetworkChange, NetworkHint, RoamingConfig, Session, SessionConfig, Stage};

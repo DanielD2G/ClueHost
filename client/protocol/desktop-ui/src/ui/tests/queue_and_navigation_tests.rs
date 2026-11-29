@@ -456,10 +456,10 @@ fn settings_main_rows_are_androids_tiers() {
         assert!(!DESKTOP_MAIN.contains(&desktop), "{desktop}: Android decides its tier");
     }
     assert!(!main_row("lower_bitrate") && !main_row("auto_reconnect") && main_row("hdr") && main_row("window_mode") && main_row("connection_test"));
-    assert!(main_row("vrr") && main_row("mouse_mode") && main_row("controllers") && main_row("controller_test") && main_row("open_on_start"));
+    assert!(main_row("vrr") && main_row("mouse_mode") && main_row("controllers") && main_row("controller_test") && main_row("trigger_deadzone") && main_row("open_on_start"));
     assert!(!main_row("ui_zoom") && !main_row("usb_forwarding") && !main_row("swap_face_buttons") && !main_row("pyrowave_pace"));
     assert!(!main_row("codec") && !main_row("mobile_bitrate") && !main_row("keyboard_follows_text_fields") && !main_row("clipboard_sync")
-        && !main_row("stick_outer_deadzone") && !main_row("trigger_deadzone") && !main_row("controller_motion") && !main_row("quick_resume") && !main_row("pin_lock"));
+        && !main_row("stick_outer_deadzone") && !main_row("controller_motion") && !main_row("quick_resume") && !main_row("pin_lock"));
 }
 
 /// Every section draws Android's main rows first, then one row that says how many more it holds;

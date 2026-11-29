@@ -41,7 +41,6 @@ pub struct Settings {
     pub exclude_games: Vec<String>,
     pub focus_attempts: i64,
     pub focus_timeout_secs: i64,
-    pub focus_exit_on_first: bool,
     pub fullscreen_entry: bool,
     /// How long a game must stay closed before its stream ends
     /// (`playnite_exit_wait_secs`, at most [`EXIT_WAIT_MAX`]).
@@ -104,7 +103,6 @@ impl Settings {
             exclude_games: list("playnite_exclude_games", false),
             focus_attempts: count("playnite_focus_attempts", 3),
             focus_timeout_secs: count("playnite_focus_timeout_secs", 15),
-            focus_exit_on_first: config.boolean("playnite_focus_exit_on_first", false),
             fullscreen_entry: config.boolean("playnite_fullscreen_entry_enabled", false),
             exit_wait: Duration::from_secs(count(
                 "playnite_exit_wait_secs",
@@ -118,7 +116,7 @@ impl Settings {
 /// Bringing a started game, or the fullscreen menu, to the front, as
 /// Vibepollo's launcher does with the `playnite_focus_*` settings: once a
 /// second for `focus_timeout_secs`, until the window was confirmed in front
-/// `focus_attempts` times (once with `focus_exit_on_first`). Launchers and
+/// `focus_attempts` times. Launchers and
 /// splash screens take the foreground back while a game starts, so a single
 /// success is not always the end of it.
 #[derive(Clone, Debug, PartialEq)]
@@ -135,11 +133,7 @@ impl Focus {
             return None;
         }
         Some(Self {
-            left: if settings.focus_exit_on_first {
-                1
-            } else {
-                settings.focus_attempts
-            },
+            left: settings.focus_attempts,
             deadline: now + Duration::from_secs(settings.focus_timeout_secs as u64),
             next: now,
         })

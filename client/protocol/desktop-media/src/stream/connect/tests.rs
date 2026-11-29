@@ -187,7 +187,6 @@ fn software_decoding_asks_for_a_slice_per_decoding_thread_up_to_4() {
         rfi | capability_slices_per_frame(2)
     );
     assert_eq!(video_capabilities(&software, true, true, true, 0) >> 24, 1);
-    assert!(!crate::config::Settings::default().software_slices);
     assert_eq!(video_capabilities(&software, true, true, false, 16), rfi);
 }
 

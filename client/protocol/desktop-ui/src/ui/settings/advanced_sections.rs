@@ -176,12 +176,6 @@ pub(super) fn draw_advanced_sections(
             })
             .response
     });
-    // A Mac's GPU decoder decodes on the graphics queue of a device of its own.
-    rows.when(s.pyrowave_decoder == crate::config::PyroWaveDecoder::Gpu && !cfg!(target_os = "macos"));
-    setting_row(ui, s, rows, &["pyrowave_async_compute"], "Decode PyroWave on a compute queue", "For comparing. Lets a PyroWave decode overlap the drawing of the previous frame on GPUs that can; it showed no clear gain on a Radeon 780M laptop. Leave it off.", |ui, s| {
-        toggle(ui, &mut s.pyrowave_async_compute)
-    });
-    rows.always();
     rows.group(en("Decoder"));
     rows.when(!s.codec.is_pyrowave());
     setting_row(ui, s, rows, &["decoder"], "Video decoding", "Automatic decodes on the GPU (hardware decoding) and falls back by itself where it must; Software always decodes on the CPU. Leave it on Automatic.", |ui, s| {
@@ -193,10 +187,6 @@ pub(super) fn draw_advanced_sections(
                 }
             })
             .response
-    });
-    rows.when(s.decoder == DecoderPreference::Software);
-    setting_row(ui, s, rows, &["software_slices"], "Slices for software decoding", "For comparing. The PC splits each frame into slices that the CPU decodes in parallel; in our measurements it was worse than off. Leave it off.", |ui, s| {
-        toggle(ui, &mut s.software_slices)
     });
     rows.always();
     // Vulkan video is Linux's.
@@ -231,9 +221,6 @@ pub(super) fn draw_advanced_sections(
         toggle(ui, &mut s.cursor_shapes)
     });
     rows.group(en("Diagnostics"));
-    setting_row(ui, s, rows, &["link_probe"], "Test the link before starting", "A new stream at the automatic bitrate measures the connection first and starts no higher. Leave it off: in our measurements, streams then started lower, with more loss and freezes.", |ui, s| {
-        toggle(ui, &mut s.link_probe)
-    });
     // Where a PC measures it, or a pace was saved; a PC's own page also has it.
     if let Some(pc) = network_test_pc(pace_pcs, *test_pc) {
         let pace = pc.record.pace.as_ref();

@@ -158,6 +158,20 @@ replacement = ""
 reason = "Removed auto-bitrate limit preference"
 
 [[retired]]
+platform = "android"
+key = "checkbox_pyrowave_preacquire"
+replacement = ""
+in_android_retired_set = true
+reason = "PyroWave early screen image comparison toggle measured no faster and was removed"
+
+[[retired]]
+platform = "android"
+key = "checkbox_link_probe"
+replacement = ""
+in_android_retired_set = true
+reason = "Pre-stream automatic link probe measured worse and was removed"
+
+[[retired]]
 platform = "desktop"
 key = "adaptive_bitrate"
 replacement = "lower_bitrate"
@@ -174,6 +188,24 @@ platform = "desktop"
 key = "keep_bitrate"
 replacement = "lower_bitrate"
 reason = "Folded into lower_bitrate choice"
+
+[[retired]]
+platform = "desktop"
+key = "software_slices"
+replacement = ""
+reason = "Software decoding slices comparison toggle measured worse than off and was removed"
+
+[[retired]]
+platform = "desktop"
+key = "pyrowave_async_compute"
+replacement = ""
+reason = "PyroWave async compute queue comparison toggle showed no clear gain and was removed"
+
+[[retired]]
+platform = "desktop"
+key = "link_probe"
+replacement = ""
+reason = "Pre-stream automatic link probe measured worse and was removed"
 
 [[renamed]]
 platform = "android"
@@ -592,7 +624,7 @@ type = "String"
 value = "list_fec_choice"
 
 [[android_const]]
-name = "LINK_PROBE_PREF_STRING"
+name = "RETIRED_LINK_PROBE_PREF_STRING"
 vis = "package"
 type = "String"
 value = "checkbox_link_probe"
@@ -1096,7 +1128,7 @@ type = "String"
 value = "checkbox_covering_decoder_size"
 
 [[android_const]]
-name = "PYROWAVE_PREACQUIRE_PREF_STRING"
+name = "RETIRED_PYROWAVE_PREACQUIRE_PREF_STRING"
 vis = "package"
 type = "String"
 value = "checkbox_pyrowave_preacquire"
@@ -2179,8 +2211,8 @@ advice = "Reaches full stick deflection before the physical edge. Raise it if a 
 
 [[android_setting]]
 key = "seekbar_trigger_deadzone"
-category = "category_gamepad_settings"
-tier = "more"
+category = "category_controller_main"
+tier = "main"
 kind = "int"
 xml_default = "2"
 scope = "global"
@@ -3435,17 +3467,7 @@ category = "category_more_debug"
 tier = "main"
 kind = "action"
 scope = "global"
-advice = "Shows or hides the Debug rows that are not main: the PyroWave and decoder switches and Diagnostics. Settings search and links find them while it is closed."
-
-[[android_setting]]
-key = "checkbox_pyrowave_preacquire"
-category = "category_debug_pyrowave"
-tier = "more"
-kind = "bool"
-xml_default = "false"
-scope = "global"
-always_listed = "the video codec isn't PyroWave"
-advice = "Off by default, under Debug's More rows. PyroWave takes the next screen image before the frame arrives. It measured no faster on our devices; turn it on to compare."
+advice = "Shows or hides the Debug rows that are not main: the decoder switches and Diagnostics. Settings search and links find them while it is closed."
 
 [[android_setting]]
 key = "checkbox_submit_hint"
@@ -3473,16 +3495,6 @@ kind = "bool"
 xml_default = "true"
 scope = "global"
 advice = "On by default, under Debug's More rows. With Prioritize stream traffic on and frames going to the decoder directly, gives the receive thread the decoder's priority. Measured on the Retroid Pocket 6 with all CPUs loaded, the p95 receive-to-release averaged 3.38 ms On against 3.54 ms Off over four legs each (the legs overlapped), with the median unchanged and idle no different; turn it off to compare."
-
-[[android_setting]]
-key = "checkbox_link_probe"
-category = "category_debug_diagnostics"
-tier = "more"
-kind = "bool"
-xml_default = "false"
-scope = "global"
-desktop_key = "link_probe"
-advice = "Off by default. A new stream at the automatic bitrate first times a short download from a Rubylight PC that offers it and starts at no more than 80 % of the result (never below 2 Mbit/s). Resumes, a bitrate you set and PyroWave are not tested. Off because it started streams lower, with more loss and freezes, in our measurement."
 
 [[android_setting]]
 key = "checkbox_show_gyro_diagnostics"
@@ -4316,13 +4328,6 @@ override_allowed = true
 android_key = "checkbox_network_priority"
 
 [[desktop_setting]]
-key = "software_slices"
-rust_type = "bool"
-default_expr = "false"
-scope = "layer"
-override_allowed = true
-
-[[desktop_setting]]
 key = "vulkan_video_first"
 rust_type = "bool"
 default_expr = "false"
@@ -4338,13 +4343,6 @@ override_allowed = true
 
 [[desktop_setting]]
 key = "videotoolbox_rfi"
-rust_type = "bool"
-default_expr = "false"
-scope = "layer"
-override_allowed = true
-
-[[desktop_setting]]
-key = "pyrowave_async_compute"
 rust_type = "bool"
 default_expr = "false"
 scope = "layer"
@@ -4431,14 +4429,6 @@ rust_type = "Option<bool>"
 default_expr = "None"
 scope = "pc_or_game"
 override_allowed = true
-
-[[desktop_setting]]
-key = "link_probe"
-rust_type = "bool"
-default_expr = "false"
-scope = "layer"
-override_allowed = true
-android_key = "checkbox_link_probe"
 
 [[desktop_setting]]
 key = "sops"

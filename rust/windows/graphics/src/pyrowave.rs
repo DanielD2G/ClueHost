@@ -58,9 +58,7 @@ pub struct Encoder {
     /// Frames on the GPU, oldest first, each pinning its capture lease until
     /// Vulkan confirms it complete.
     flights: Flights<GpuImage>,
-    /// Frames in flight at most: two with `pyrowave_encode_overlap`, the next
-    /// one's conversion overlapping the last one's encode; one without, which
-    /// waits for each frame in its encode call.
+    /// Frames in flight at most: always one (waits for each frame in its encode call).
     depth: usize,
     lost: Option<crate::device_loss::DeviceLost>,
     adapter: [u8; 8],
@@ -154,18 +152,7 @@ impl Encoder {
         quarantined_adapters().check(luid.luid)?;
         let critical_fec_percentage = tuning.pyrowave_fec_percentage().clamp(0, 255) as u32;
         let critical_fec = config.pyrowave_records && critical_fec_percentage > 0;
-        let overlap = tuning.pyrowave_encode_overlap();
-        if overlap && api.set_frame_context.is_none() {
-            tracing::warn!(
-                "the PyroWave runtime has no frame contexts; encoding one frame at a time"
-            );
-        }
-        let depth = if overlap && api.set_frame_context.is_some() {
-            MAX_DEPTH
-        } else {
-            1
-        };
-        tracing::info!(frames_in_flight = depth, "PyroWave encode overlap");
+        let depth = 1;
         let compute = if crate::compute::enabled(tuning) {
             match crate::compute::Compute::for_device(&d3d.device).and_then(|compute| {
                 crate::compute::Converter::new_planar(

@@ -142,7 +142,7 @@ public class CrashSafetyResetTest {
         assertEquals(PreferenceConfiguration.FormatOption.AUTO, after.videoFormat);
         assertFalse(after.vulkanRender);
         assertFalse(after.gpuMaxClocks);
-        assertFalse(after.pyroWavePreacquire);
+        assertFalse(prefs.contains("checkbox_pyrowave_preacquire"));
         assertEquals(UpscalingPolicy.Mode.OFF, after.upscalingMode);
         assertFalse(after.frameWarp);
         assertFalse(after.enableYuv444);

@@ -310,7 +310,7 @@ fn the_tests_have_no_row_without_a_pc_that_runs_them() {
         in_section(&mut f, "Streaming");
         assert!(!shows(&f, "Connection test") && shows(&f, "Recover interrupted streams") && shows(&f, "Keep streaming when the network changes"), "{:?}", f.drawn);
         in_section(&mut f, "Debug");
-        assert!(!shows(&f, "PyroWave frame pace") && shows(&f, "Test the link before starting"), "{:?}", f.drawn);
+        assert!(!shows(&f, "PyroWave frame pace") && shows(&f, "Show decode time after streaming"), "{:?}", f.drawn);
         assert!(test_pcs(Screen::Settings, &f.hosts, Host::bandwidth_test).is_empty());
     }
     // A paired PC that never said it has a speed test (stock hosts): the delay test is there.

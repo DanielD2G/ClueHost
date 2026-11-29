@@ -70,6 +70,9 @@ pub(super) fn draw_controller_section(
     setting_row(ui, s, rows, &["deadzone"], "Stick dead zone", "Ignores small stick movements near the center. Raise it if a resting stick drifts; lower it so small movements register. Games can add their own dead zone on top.", |ui, s| {
         slider(ui, &mut s.deadzone, crate::config::DEADZONE, 1.0, percent, |rail| rail, |field| field.suffix("%"))
     });
+    setting_row(ui, s, rows, &["trigger_deadzone"], "Trigger dead zone", "Ignores light trigger presses. Raise it if a resting trigger presses by itself; lower it so light presses register. Games can add their own dead zone on top.", |ui, s| {
+        slider(ui, &mut s.trigger_deadzone, 0..=u32::from(crate::gamepad_types::MAX_TRIGGER_DEADZONE), 1.0, percent, |rail| rail, |field| field.suffix("%"))
+    });
     // Off stops every vibration a game asks for; the others shape it. Stored in the two fields as before.
     setting_row(ui, s, rows, &["disable_rumble", "rumble_feel"], "Vibration", "Strong makes weak vibration strong enough for a small motor to show; Subtle caps strong vibration and softens weak. Either one changes the balance of weak and strong rumble the game chose, so leave it on Standard unless vibration is too faint or too harsh.", |ui, s| {
         let current = vibration_choice(s);
@@ -88,9 +91,6 @@ pub(super) fn draw_controller_section(
     rows.when(s.controllers);
     setting_row(ui, s, rows, &["stick_outer_deadzone"], "Stick outer dead zone", "Reaches full stick deflection before the physical edge. Raise it if a stick falls short of full speed at the rim; it reduces room for fine outer aim, so leave it at 0 otherwise.", |ui, s| {
         slider(ui, &mut s.stick_outer_deadzone, 0..=u32::from(crate::gamepad_types::MAX_STICK_OUTER_DEADZONE), 1.0, percent, |rail| rail, |field| field.suffix("%"))
-    });
-    setting_row(ui, s, rows, &["trigger_deadzone"], "Trigger dead zone", "Ignores light trigger presses. Raise it if a resting trigger presses by itself; lower it so light presses register. Games can add their own dead zone on top.", |ui, s| {
-        slider(ui, &mut s.trigger_deadzone, 0..=u32::from(crate::gamepad_types::MAX_TRIGGER_DEADZONE), 1.0, percent, |rail| rail, |field| field.suffix("%"))
     });
     setting_row(ui, s, rows, &["controller_motion"], "Motion controls", "Sends the controller’s gyro and accelerometer to games, for motion aiming. The PC may then treat it as a PlayStation controller; turn it off if games show the wrong buttons.", |ui, s| toggle(ui, &mut s.controller_motion));
     setting_row(ui, s, rows, &["swap_face_buttons"], "Nintendo button layout", "Swaps A with B and X with Y. Turn on if a Nintendo-style controller’s buttons should send the letters printed on them.", |ui, s| toggle(ui, &mut s.swap_face_buttons));

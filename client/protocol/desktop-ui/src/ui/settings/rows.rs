@@ -203,7 +203,7 @@ pub(in crate::ui) const MAIN_KEYS: [(&str, &[&str]); SECTION_COUNT] = [
     ("video", &["list_resolution", "list_fps", "automatic_bitrate", "seekbar_bitrate_kbps", "checkbox_enable_hdr"]),
     ("display", &["video_scaling", "stream_orientation", "checkbox_vrr", "frame_pacing"]),
     ("input", &["touch_mode", "checkbox_absolute_mouse_mode", "controller_editor", "checkbox_show_onscreen_controls"]),
-    ("controller", &["controllers", "controller_button_mapping", "controller_test", "seekbar_deadzone", "list_rumble_feel"]),
+    ("controller", &["controllers", "controller_button_mapping", "controller_test", "seekbar_deadzone", "seekbar_trigger_deadzone", "list_rumble_feel"]),
     ("audio", &["list_audio_config", "checkbox_host_audio", "checkbox_enable_mic", "checkbox_mic_button"]),
     ("streaming", &["checkbox_enable_perf_overlay", "performance_overlay_position", "network_tests"]),
     ("app", &["theme", "list_languages", "list_open_on_start", "help", "report_problem", "check_updates_now"]),
@@ -275,7 +275,7 @@ pub(in crate::ui) const ANDROID_KEYS: &[(&str, &str)] = &[
     ("error_correction", "list_fec_choice"),
     ("tell_host_wireless", "checkbox_tell_host_wireless"), ("tell_host_link_speed", "checkbox_tell_host_wireless"),
     ("network_priority", "checkbox_network_priority"), ("unbatched_input", "checkbox_unbatched_input"), ("full_range", "checkbox_full_range"),
-    ("link_probe", "checkbox_link_probe"), ("pyrowave_pace", "pace_calibration"),
+    ("pyrowave_pace", "pace_calibration"),
     ("post_stream_decode_time", "checkbox_enable_post_stream_toast"), ("latency_benchmark", "latency_benchmark"),
     ("export_latency_csv", "export_latency_csv"),
 ];

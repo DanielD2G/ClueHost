@@ -23,7 +23,7 @@ hardware_metrics = [
   "gpu_vram_usage_percent",
 ]
 settings_30_order = ["audio_surround_714", "pen_barrel_roll", "touch_mode", "touch_sensitivity", "touch_gestures", "client_cursor", "webhooks", "qr_pairing", "dd_rotation_option", "dd_manual_rotation", "nucleus_path", "nucleus_coop_players"]
-override_order = ["controller", "gamepad", "ds4_back_as_touchpad_click", "motion_as_ds4", "touchpad_as_ds4", "back_button_timeout", "back_grip_r4", "back_grip_l4", "back_grip_r5", "back_grip_l5", "steam_deck_controller", "keyboard", "key_repeat_delay", "key_repeat_frequency", "always_send_scancodes", "key_rightalt_to_key_win", "mouse", "high_resolution_scrolling", "absolute_left_release_delay", "native_pen_touch", "mouse_mode", "native_touchpad", "keybindings", "couch_menu", "couch_menu_open_with", "couch_menu_controller_chord", "couch_menu_hold_ms", "couch_menu_corner_hold_ms", "couch_menu_keyboard_chord", "audio_haptics", "audio_haptics_strength", "audio_haptics_curve", "audio_haptics_gate", "dualsense_haptics_gain", "audio_sink", "audio_capture_mode", "audio_sink_capture_only", "audio_night_mode", "audio_headphone_surround", "virtual_sink", "stream_audio", "play_audio_on_pc", "stream_mic", "adapter_name", "adapter_pnp_id", "dd_configuration_option", "dd_resolution_option", "dd_manual_resolution", "dd_refresh_rate_option", "dd_manual_refresh_rate", "dd_hdr_option", "dd_config_revert_delay", "dd_disconnect_behavior", "dd_hold_layout_while_paused", "dd_paused_virtual_display_timeout_secs", "dd_always_restore_from_golden", "dd_snapshot_exclude_devices", "dd_snapshot_restore_hotkey", "dd_snapshot_restore_hotkey_modifiers", "dd_activate_virtual_display", "dd_virtual_display_scale", "dd_mode_remapping", "max_bitrate", "phase_lock", "minimum_fps_target", "stream_reconfigure", "stream_preset", "fec_percentage", "packet_pacing", "keyframe_loss_pacing", "bitrate_adaptation", "video_max_batch_size_kb", "pyrowave_critical_fec_percentage", "hevc_mode", "av1_mode", "packed_444", "capture", "capture_window", "capture_window_exe", "capture_window_title", "capture_window_closed", "capture_window_frame", "encoder", "playnite_focus_attempts", "playnite_focus_timeout_secs", "playnite_focus_exit_on_first", "frame_limiter_enable", "frame_limiter_provider", "frame_limiter_fps_limit", "virtual_display_refresh", "rtss_frame_limit_type", "amd_usage", "amd_rc", "amd_peak_bitrate_ratio", "amd_vbv_buffer_frames", "amd_max_frame_size", "amd_qvbr_quality_level", "amd_enforce_hrd", "amd_quality", "amd_preanalysis", "amd_vbaq", "amd_coder", "amd_ltr_frames", "amd_smart_access_video", "amd_split_frame", "amd_vpe", "amd_high_motion_quality_boost", "amd_av1_screen_content", "amd_av1_latency_mode", "nvenc_preset", "nvenc_twopass", "nvenc_rate_control", "nvenc_target_quality", "nvenc_peak_bitrate_ratio", "nvenc_spatial_aq", "nvenc_temporal_aq", "nvenc_vbv_increase", "nvenc_split_encode", "nvenc_weighted_prediction", "nvenc_min_qp_h264", "nvenc_min_qp_hevc", "nvenc_min_qp_av1", "nvenc_h264_cavlc", "nvenc_insert_filler_data", "nvenc_frame_budget_guard", "nvenc_realtime_hags", "encoder_focus", "frame_warp", "hdr_peak_brightness", "rtx_hdr", "rtx_hdr_sdr_brightness", "rtx_hdr_contrast", "rtx_hdr_saturation", "rtx_hdr_middle_gray", "rtx_video", "rtx_video_intensity", "hdr_dynamic_metadata", "hdr_sdr_tone_map", "hdr_dolby_vision", "hdr_hlg", "audio_passthrough", "audio_surround_714", "keyboard_follows_focus", "text_input_surrounding_text", "keyboard_layout", "touch_mode", "touch_sensitivity", "touch_gestures", "client_cursor", "dd_rotation_option", "dd_manual_rotation"]
+override_order = ["controller", "gamepad", "ds4_back_as_touchpad_click", "motion_as_ds4", "touchpad_as_ds4", "back_button_timeout", "back_grip_r4", "back_grip_l4", "back_grip_r5", "back_grip_l5", "steam_deck_controller", "keyboard", "key_repeat_delay", "key_repeat_frequency", "always_send_scancodes", "key_rightalt_to_key_win", "mouse", "high_resolution_scrolling", "absolute_left_release_delay", "native_pen_touch", "mouse_mode", "native_touchpad", "keybindings", "couch_menu", "couch_menu_open_with", "couch_menu_controller_chord", "couch_menu_hold_ms", "couch_menu_corner_hold_ms", "couch_menu_keyboard_chord", "audio_haptics", "audio_haptics_strength", "audio_haptics_curve", "audio_haptics_gate", "dualsense_haptics_gain", "audio_sink", "audio_capture_mode", "audio_sink_capture_only", "audio_night_mode", "audio_headphone_surround", "virtual_sink", "stream_audio", "play_audio_on_pc", "stream_mic", "adapter_name", "adapter_pnp_id", "dd_configuration_option", "dd_resolution_option", "dd_manual_resolution", "dd_refresh_rate_option", "dd_manual_refresh_rate", "dd_hdr_option", "dd_config_revert_delay", "dd_disconnect_behavior", "dd_hold_layout_while_paused", "dd_paused_virtual_display_timeout_secs", "dd_always_restore_from_golden", "dd_snapshot_exclude_devices", "dd_snapshot_restore_hotkey", "dd_snapshot_restore_hotkey_modifiers", "dd_activate_virtual_display", "dd_virtual_display_scale", "dd_mode_remapping", "max_bitrate", "phase_lock", "minimum_fps_target", "stream_reconfigure", "stream_preset", "fec_percentage", "packet_pacing", "keyframe_loss_pacing", "bitrate_adaptation", "video_max_batch_size_kb", "pyrowave_critical_fec_percentage", "hevc_mode", "av1_mode", "packed_444", "capture", "capture_window", "capture_window_exe", "capture_window_title", "capture_window_closed", "capture_window_frame", "encoder", "playnite_focus_attempts", "playnite_focus_timeout_secs", "frame_limiter_enable", "frame_limiter_provider", "frame_limiter_fps_limit", "virtual_display_refresh", "rtss_frame_limit_type", "amd_usage", "amd_rc", "amd_peak_bitrate_ratio", "amd_vbv_buffer_frames", "amd_max_frame_size", "amd_qvbr_quality_level", "amd_enforce_hrd", "amd_quality", "amd_preanalysis", "amd_vbaq", "amd_coder", "amd_ltr_frames", "amd_smart_access_video", "amd_split_frame", "amd_vpe", "amd_high_motion_quality_boost", "amd_av1_screen_content", "amd_av1_latency_mode", "nvenc_preset", "nvenc_twopass", "nvenc_rate_control", "nvenc_target_quality", "nvenc_peak_bitrate_ratio", "nvenc_spatial_aq", "nvenc_temporal_aq", "nvenc_vbv_increase", "nvenc_split_encode", "nvenc_weighted_prediction", "nvenc_min_qp_h264", "nvenc_min_qp_hevc", "nvenc_min_qp_av1", "nvenc_h264_cavlc", "nvenc_insert_filler_data", "nvenc_frame_budget_guard", "nvenc_realtime_hags", "encoder_focus", "frame_warp", "hdr_peak_brightness", "rtx_hdr", "rtx_hdr_sdr_brightness", "rtx_hdr_contrast", "rtx_hdr_saturation", "rtx_hdr_middle_gray", "rtx_video", "rtx_video_intensity", "hdr_dynamic_metadata", "hdr_sdr_tone_map", "hdr_dolby_vision", "hdr_hlg", "audio_passthrough", "audio_surround_714", "keyboard_follows_focus", "text_input_surrounding_text", "keyboard_layout", "touch_mode", "touch_sensitivity", "touch_gestures", "client_cursor", "dd_rotation_option", "dd_manual_rotation"]
 restart_order = ["port", "address_family", "bind_address", "enable_discovery", "sunshine_name", "upnp", "stream_mic", "origin_web_ui_allowed", "internet_play", "internet_play_stun_servers", "webrtc_server", "webrtc_port", "webrtc_media_port", "enable_dsu_server", "dsu_server_port", "dsu_server_lan", "system_tray", "hide_tray_controls", "log_path", "hevc_mode", "av1_mode", "pyrowave", "encoder", "adapter_name", "adapter_pnp_id", "output_name", "nvenc_latency_over_power", "file_state", "credentials_file", "file_apps", "vibeshine_file_state", "cert", "pkey"]
 
 [web]
@@ -31,7 +31,7 @@ main_budget = 12
 debug_group = "Debug switches"
 update_keys = ["updates"]
 always_on = ["qr_pairing", "client_roaming", "bandwidth_probe", "audio_passthrough", "audio_surround_714", "idd_push_fence_ring", "wgc_direct_encoder_input", "gpu_compute_conversion", "packed_444", "pyrowave", "hdr_dolby_vision", "hdr_hlg", "wgc_pacing_smoothing", "stream_reconfigure", "frame_warp", "keyframe_loss_pacing", "nvenc_frame_budget_guard", "nvenc_realtime_hags"]
-diagnostics = ["capture_poll_interval_us", "capture_predictive_poll", "wgc_slot_aligned_publish", "video_max_batch_size_kb", "pyrowave_encode_overlap"]
+diagnostics = ["capture_poll_interval_us", "capture_predictive_poll", "wgc_slot_aligned_publish", "video_max_batch_size_kb"]
 games_page_keys = ["steam_enabled", "steam_include_tools", "steam_exclude_games", "library_epic_enabled", "epic_exclude_games", "library_battlenet_enabled", "battlenet_exclude_games", "library_microsoft_enabled", "microsoft_exclude_games", "library_ea_enabled", "ea_exclude_games", "library_ubisoft_enabled", "ubisoft_exclude_games", "library_gog_enabled", "gog_exclude_games"]
 origin_category = { qr_pairing = "network" }
 trailing_groups = [
@@ -457,7 +457,6 @@ keys = [
   "server_cmd",
   "playnite_focus_attempts",
   "playnite_focus_timeout_secs",
-  "playnite_focus_exit_on_first",
 ]
 
 [[docs.sections]]
@@ -548,7 +547,6 @@ keys = [
   "capture_predictive_poll",
   "wgc_slot_aligned_publish",
   "video_max_batch_size_kb",
-  "pyrowave_encode_overlap",
 ]
 
 [retired]
@@ -593,6 +591,7 @@ removed = [
   "compute_queue_realtime",
   "amd_input_queue_size",
   "amd_lowlatency_mode",
+  "pyrowave_encode_overlap",
 ]
 removed_prefixes = ["qsv_", "sw_"]
 folded = [
@@ -607,6 +606,7 @@ folded = [
   "dd_config_revert_on_disconnect",
   "nvenc_enable_min_qp",
   "auto_update",
+  "playnite_focus_exit_on_first",
 ]
 min_qp = [
   { key = "nvenc_min_qp_h264", default = 19 },
@@ -695,7 +695,6 @@ global_order = [
   "wgc_slot_aligned_publish",
   "fec_percentage",
   "pyrowave",
-  "pyrowave_encode_overlap",
   "pyrowave_critical_fec_percentage",
   "video_max_batch_size_kb",
   "packet_pacing",
@@ -3197,25 +3196,6 @@ control = { kind = "toggle" }
 console = { group = "Video and capture", label = "Enable PyroWave for compatible devices", control = "bool" }
 
 [[setting]]
-key = "pyrowave_encode_overlap"
-part = "video_stream"
-type = "bool"
-default = false
-tier = "diagnostic"
-advanced = true
-category = "video"
-group = "Codecs"
-label = "Overlap PyroWave frames"
-description = "For troubleshooting; leave it off. Prepares the next PyroWave frame while the GPU encodes the current one, only worth trying if an encode takes longer than a frame."
-details = "Two frames are on the GPU at once, each with its own copy of the picture. Off encodes one frame at a time. Applies to the next stream. At 4K and 120 fps on an RX 7900 XT the encode never held the next frame up, so the overlap measured no lower latency."
-inactive_hint = "Turn on PyroWave to use this setting."
-control = { kind = "toggle" }
-visible_when = { on = "pyrowave", default = true }
-doc_summary = "For troubleshooting; leave it off. Prepares the next PyroWave frame while the GPU still encodes the current one: two frames are on the GPU at once, each with its own copy of the picture. Off encodes one frame at a time, as earlier versions did; at 4K and 120 fps the overlap measured no lower latency. Applies to the next stream."
-console = { group = "Video and capture", label = "Prepare the next PyroWave frame while the current one encodes", control = "bool" }
-rust_accessor = { kind = "bool", method = "pyrowave_encode_overlap", doc = "Whether PyroWave converts the next picture while the GPU still encodes the last one (`pyrowave_encode_overlap`, off by default)." }
-
-[[setting]]
 key = "rtx_video"
 part = "video_stream"
 type = "bool"
@@ -5418,21 +5398,6 @@ details = "0 leaves focus alone, even when Confirm game focus is above 0. Applie
 inactive_hint = "Turn on Playnite to use its launch focus settings."
 control = { kind = "number", min = 0, step = 1, unit = "s" }
 visible_when = { ref = "playnite" }
-
-[[setting]]
-key = "playnite_focus_exit_on_first"
-part = "library"
-type = "bool"
-default = false
-override_allowed = true
-advanced = true
-category = "library"
-group = "Playnite launch focus"
-label = "Stop after the first focus confirmation"
-description = "Stops focusing the game or Playnite menu once it was confirmed in front. Turn it on if launches keep interrupting your window; a launcher or splash screen may then take focus back."
-inactive_hint = "Confirm game focus or Stop focusing after is 0, so launches are not focused. Turn on Playnite and set both above 0 to use this setting."
-control = { kind = "toggle" }
-visible_when = { all = [{ ref = "playnite" }, { gt = "playnite_focus_attempts", default = 3, value = 0 }, { gt = "playnite_focus_timeout_secs", default = 15, value = 0 }] }
 
 [[setting]]
 key = "library_local_folders"

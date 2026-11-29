@@ -221,7 +221,7 @@ public class SettingsStructureTest {
             PreferenceScreen controller = open(screen, StreamSettings.CONTROLLER_SECTION).getPreferenceScreen();
             assertEquals(Arrays.asList("category_controller_main", "category_more_controller"), keys(controller).subList(0, 2));
             assertEquals(Arrays.asList(StreamSettings.CONTROLLERS_KEY, "controller_button_mapping", "controller_test",
-                    "seekbar_deadzone", "list_rumble_feel"),
+                    "seekbar_deadzone", "seekbar_trigger_deadzone", "list_rumble_feel"),
                     keys((PreferenceGroup) controller.getPreference(0)));
             assertEquals(Arrays.asList("category_controller_main", "category_more_controller", "category_gamepad_settings",
                     "category_stream_menu", "category_onscreen_controls", "category_usb_controllers"),

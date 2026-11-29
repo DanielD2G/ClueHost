@@ -955,13 +955,9 @@ test('a dismissed caution stays dismissed when another listed one is fixed, and 
   assert.deepEqual(dismissCautions(['amd_usage=transcoding'], dismissed), [...pairs, 'amd_usage=transcoding']);
 });
 
-test('PyroWave encode overlap is a Debug switch, off by default, shown with PyroWave', () => {
-  const overlap = settings.get('pyrowave_encode_overlap');
-  assert.deepEqual([overlap.category, overlap.group, overlap.control.kind, overlap.default], ['advanced', 'Debug switches', 'toggle', false]);
-  assert.equal(overlap.visibleWhen({}), true);
-  assert.equal(overlap.visibleWhen({ pyrowave: 'true' }), true);
-  assert.equal(overlap.visibleWhen({ pyrowave: 'false' }), false);
-  assert.match(overlap.details, /one frame at a time/);
+test('retired PyroWave encode overlap and Playnite focus-exit-on-first settings are absent from the schema', () => {
+  assert.equal(settings.has('pyrowave_encode_overlap'), false);
+  assert.equal(settings.has('playnite_focus_exit_on_first'), false);
 });
 
 test('Frame Warp is a live Frame pacing switch, on by default, without an Experimental label', () => {
@@ -1118,8 +1114,6 @@ test('a row that does nothing in the current setup says why', () => {
       { playnite_enabled: true, library_auto_sync: true, library_sync_all_installed: false }],
     ['playnite_sync_plugins', { playnite_enabled: true, library_auto_sync: true },
       { playnite_enabled: true, library_auto_sync: true, library_sync_all_installed: false }],
-    ['playnite_focus_exit_on_first', { playnite_enabled: true, playnite_focus_attempts: 0 }, { playnite_enabled: true }],
-    ['playnite_focus_exit_on_first', { playnite_enabled: true, playnite_focus_timeout_secs: 0 }, { playnite_enabled: true }],
     ['dd_virtual_display_scale', { [VIRTUAL_DISPLAY_OS]: false }, { [VIRTUAL_DISPLAY_OS]: true }],
     ['vulkan_hdr_layer', { [VIRTUAL_DISPLAY_OS]: false }, {}],
     ['virtual_display_hdr_calibration', { [VIRTUAL_DISPLAY_OS]: false }, {}],
@@ -1229,7 +1223,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 289);
+  assert.equal(parts.length, 287);
 });
 
 test('Phase lock is a visible Picture / Frame pacing toggle that defaults on and is overridable', () => {

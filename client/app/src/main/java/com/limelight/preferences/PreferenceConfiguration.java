@@ -101,8 +101,6 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     public HdrFormatChoice hdrFormat = HdrFormatChoice.AUTO;
     /** Whether the bitrate is automatic for the stream's size and rate. */
     public boolean automaticBitrate;
-    /** Link test before the first bitrate (Experimental). */
-    public boolean linkProbe;
     public boolean quickResume;
     public com.limelight.nvstream.AdaptiveQualityController.Mode adaptiveQualityMode =
             com.limelight.nvstream.AdaptiveQualityController.Mode.OFF;
@@ -209,7 +207,7 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     public boolean dropLateFrames, useTextureView, unbatchedInput, networkPriority;
     public boolean displayQueueRecovery;
     public boolean fractionalVsync;
-    public boolean submitHint, coveringDecoderSize, pyroWavePreacquire, codecDirect, receiveDecodePriority;
+    public boolean submitHint, coveringDecoderSize, codecDirect, receiveDecodePriority;
     public boolean clientRoaming, roamingMetered, receiveCoalescing;
     /** Jumbo video packets (Rubylight's MaxVideoPacket and x-rl-max-packet-size). Off by default. */
     public boolean jumboFrames;
@@ -235,11 +233,6 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     public int upscalingSharpness = 50;
     public boolean vulkanRender;
     public boolean debugHdrHlgOnly;
-
-    /** A new stream tests the link before its first bitrate: switched on, and the bitrate is automatic. */
-    public boolean probesFirstBitrate() {
-        return linkProbe && automaticBitrate;
-    }
 
     public static boolean isNativeResolution(int width, int height) {
         return PreferenceResolution.isNativeResolution(width, height);

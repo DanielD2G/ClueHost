@@ -424,7 +424,7 @@ final class GameStreamUiSetup {
                 .setAllowIdleSessionEnd(!game.getIntent().getBooleanExtra(Game.EXTRA_RECOVERY_MEDIA_FAILURE, false))
                 .setNeverReplace(com.limelight.console.OpenPlay.isAutoStart(game.getIntent()))
                 .setBitrate(smallStream ? NightjarPolicyJni.INPUT_ONLY_SMALL_BITRATE_KBPS : game.prefConfig.bitrate)
-                .setProbeFirstBitrate(!smallStream && game.prefConfig.probesFirstBitrate())
+                .setProbeFirstBitrate(false)
                 .setAutomaticBitrate(!smallStream && game.prefConfig.automaticBitrate)
                 .setBitrateLimit(StreamRateChanges.clientLimitKbps(
                         game.prefConfig.layers == null ? null : game.prefConfig.layers.network, game.prefConfig.mobileBitrateLimit))

@@ -115,7 +115,6 @@ pub const OVERRIDE_ALLOWED: &[&str] = &[
     "encoder",
     "playnite_focus_attempts",
     "playnite_focus_timeout_secs",
-    "playnite_focus_exit_on_first",
     "frame_limiter_enable",
     "frame_limiter_provider",
     "frame_limiter_fps_limit",
@@ -450,10 +449,6 @@ impl Config {
     /// Whether Nightjar clients are offered packed full chroma (`packed_444`, on unless turned off).
     pub fn packed_444(&self) -> bool {
         self.boolean("packed_444", true)
-    }
-    /// Whether PyroWave converts the next picture while the GPU still encodes the last one (`pyrowave_encode_overlap`, off by default).
-    pub fn pyrowave_encode_overlap(&self) -> bool {
-        self.boolean("pyrowave_encode_overlap", false)
     }
     /// HDR10+ and HDR Vivid dynamic metadata in HDR streams (`hdr_dynamic_metadata`, on by default).
     pub fn hdr_dynamic_metadata(&self) -> bool {

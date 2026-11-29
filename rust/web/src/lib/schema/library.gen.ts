@@ -401,18 +401,6 @@ export const settings: Setting[] = [
     advanced: true,
   },
   {
-    key: 'playnite_focus_exit_on_first',
-    label: 'Stop after the first focus confirmation',
-    description: 'Stops focusing the game or Playnite menu once it was confirmed in front. Turn it on if launches keep interrupting your window; a launcher or splash screen may then take focus back.',
-    category: 'library',
-    group: 'Playnite launch focus',
-    control: { kind: 'toggle' },
-    default: false,
-    inactiveHint: 'Confirm game focus or Stop focusing after is 0, so launches are not focused. Turn on Playnite and set both above 0 to use this setting.',
-    visibleWhen: (values) => playnite(values) && Number(values.playnite_focus_attempts ?? 3) > 0 && Number(values.playnite_focus_timeout_secs ?? 15) > 0,
-    advanced: true,
-  },
-  {
     key: 'library_local_folders',
     label: 'Game folders',
     description: 'Folders that hold one game per subfolder, such as D:\\Games, for games no launcher lists. Each subfolder joins the library with the program that starts it.',

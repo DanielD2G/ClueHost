@@ -188,16 +188,23 @@ fn early_decode_is_off_unless_the_file_says_otherwise() {
 }
 
 #[test]
-fn pyrowave_async_compute_is_off_unless_the_file_says_otherwise() {
-    assert!(!Settings::default().pyrowave_async_compute);
-    let old: Settings = serde_json::from_str("{}").unwrap();
-    assert!(!old.pyrowave_async_compute, "a settings file from before the setting keeps it off");
-    let on: Settings = serde_json::from_str("{\"pyrowave_async_compute\": true}").unwrap();
-    assert!(on.pyrowave_async_compute);
-    let saved = serde_json::to_value(&on).unwrap();
-    assert_eq!(saved["pyrowave_async_compute"], serde_json::Value::Bool(true), "saved under its key");
-    let back: Settings = serde_json::from_value(saved).unwrap();
-    assert!(back.pyrowave_async_compute);
+fn retired_debug_keys_are_ignored_in_settings_and_dropped_from_overrides() {
+    let parsed: Settings = serde_json::from_str(
+        r#"{"software_slices": true, "pyrowave_async_compute": true, "link_probe": true, "fps": 120}"#,
+    )
+    .unwrap();
+    assert_eq!(parsed.fps, 120);
+    let saved = serde_json::to_value(&parsed).unwrap();
+    assert!(saved.get("software_slices").is_none());
+    assert!(saved.get("pyrowave_async_compute").is_none());
+    assert!(saved.get("link_probe").is_none());
+
+    let overrides: Overrides = serde_json::from_str(
+        r#"{"software_slices": true, "pyrowave_async_compute": true, "link_probe": true, "fps": 90}"#,
+    )
+    .unwrap();
+    assert!(!overrides.has(&["software_slices", "pyrowave_async_compute", "link_probe"]));
+    assert_eq!(overrides.apply(&Settings::default()).fps, 90);
 }
 
 #[test]

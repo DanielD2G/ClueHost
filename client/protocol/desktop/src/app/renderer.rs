@@ -168,12 +168,6 @@ pub(crate) fn any_hdr_asked<'a>(settings: &config::Settings, overrides: impl Int
     settings.hdr || overrides.into_iter().any(|own| own.apply(settings).hdr)
 }
 
-/// Whether any layer (the global settings, a PC, a game or a profile) turns on PyroWave's compute
-/// queue: on Linux the renderer's shared device gets the queue only when it is made.
-pub(crate) fn any_async_compute_asked<'a>(settings: &config::Settings, overrides: impl IntoIterator<Item = &'a config::Overrides>) -> bool {
-    settings.pyrowave_async_compute || overrides.into_iter().any(|own| own.apply(settings).pyrowave_async_compute)
-}
-
 /// What a start says when a session that has ended is still using the graphics card: a renderer
 /// switch cannot be made while its decoder and audio threads run.
 pub(crate) fn teardown_switch_text() -> &'static str {

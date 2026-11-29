@@ -297,9 +297,6 @@ pub struct Settings {
     /// "Prioritize stream traffic": socket and thread priority for the stream, on Linux and
     /// Windows (`priority.rs`). On by default, as on Android.
     pub network_priority: bool,
-    /// Debug: software decoding asks the PC for slices its threads decode in parallel. Off by
-    /// default: it measured worse (`NIGHTJAR_DESKTOP_SLICES` overrides it for test runs).
-    pub software_slices: bool,
     /// Debug, Linux: the GPU renderer tries Vulkan video before VAAPI. Off by default: VAAPI's
     /// mapping into Vulkan is zero-copy too and keeps reference frame invalidation
     /// (`NIGHTJAR_VULKAN_VIDEO_GPU_FIRST` overrides it).
@@ -310,12 +307,6 @@ pub struct Settings {
     /// Debug, macOS: VideoToolbox recovers lost frames with reference frame invalidation. Off by
     /// default, unmeasured on a Mac (`NIGHTJAR_VIDEOTOOLBOX_RFI` overrides it).
     pub videotoolbox_rfi: bool,
-    /// Video: PyroWave's GPU decoder decodes on a separate compute queue where the GPU has one
-    /// (`stream::pyrowave_sdk::queue`); without one it changes nothing. Off by default: the client
-    /// it is ported from reverted it for delaying Wayland presentation, and the ABBA on the 780M
-    /// laptop showed no clear gain (docs/pyrowave-decode.md). On Linux the GPU renderer's
-    /// device gets the queue when it is made, so the setting takes effect there from the next start.
-    pub pyrowave_async_compute: bool,
     /// "Recover interrupted streams". On by default, as on Android.
     pub auto_reconnect: bool,
     /// The once-only switch of `auto_reconnect` to on has run (Android's
@@ -353,10 +344,6 @@ pub struct Settings {
     pub rtx_hdr: Option<bool>,
     /// RTX Video enhancement for this PC's streams (`rlRtxVideo`), as `rtx_hdr`.
     pub rtx_video: Option<bool>,
-    /// Link test before the first bitrate: a new stream at the automatic bitrate
-    /// times `GET /bandwidth-probe` first and starts at no more than 80 % of it. Off by default:
-    /// on the NUC it started streams lower with more loss and freezes (rust/PERFORMANCE.md).
-    pub link_probe: bool,
     /// "Game optimization hint": the launch lets the PC adjust the game's settings for the stream
     /// (`sops`). On by default, as the launch always asked before it was a setting.
     pub sops: bool,

@@ -191,6 +191,7 @@ Tier: Main rows show when a section opens; More rows fold behind the section's l
 | Controller buttons<br>`controller_button_mapping` | Main | No stored default | Action | Open Controller buttons, press a digital button and choose its output or Nothing, and choose what the controller connects as (Automatic, Xbox without motion or touchpad, PlayStation or Nintendo). Mappings default to the original button and Connect as to Automatic; both are saved per controller model and apply next stream. |
 | Controller test<br>`controller_test` | Main | No stored default | Action | Open Controller test to see buttons, sticks, triggers and the D-pad live and to try rumble, lights, motion sensors and the touchpad where the controller has them. Works with a D-pad or controller alone; hold B or Back for one second to leave. Leaving stops rumble and restores the lights. See [controller test](controls.md#controller-test). |
 | Stick dead zone<br>`seekbar_deadzone` | Main | 7% | -20%–20%; step 1% | Raise to suppress stick drift; lower for small movements. Games can add their own deadzone on top. |
+| Trigger dead zone<br>`seekbar_trigger_deadzone` | Main | 2% | 0%–30%; step 1% | Raise if a resting trigger presses by itself; lower so light presses register. 0% sends every press. Games can add their own deadzone on top. |
 | Vibration<br>`list_rumble_feel` | Main | Standard | Off; Subtle; Standard; Strong | Off stops every vibration the host asks for. Strong makes weak vibration strong enough for a small motor to show; Subtle caps strong vibration and softens weak. Either one changes the balance of weak and strong rumble the game chose, so leave it on Standard unless vibration is too faint or too harsh. Checked once at stream start. |
 | More settings<br>`more_controller` | Main | Closed | Action | Shows or hides the Controller rows that are not main, such as the Nintendo layout, controller mouse, menu buttons, on-screen controls and USB controllers. Settings search and links find them while it is closed. |
 
@@ -199,7 +200,6 @@ Tier: Main rows show when a section opens; More rows fold behind the section's l
 | Setting / preference key | Tier | Default | Choices and units | When to change or use |
 | --- | --- | --- | --- | --- |
 | Stick outer dead zone<br>`seekbar_stick_outer_deadzone` | More | 0% | 0%–50%; step 1% | Reaches full stick deflection before the physical edge. Raise it if a stick falls short of full speed at the rim; it reduces room for fine outer aim, so leave it at 0 otherwise. |
-| Trigger dead zone<br>`seekbar_trigger_deadzone` | More | 2% | 0%–30%; step 1% | Raise if a resting trigger presses by itself; lower so light presses register. 0% sends every press. Games can add their own deadzone on top. |
 | Motion controls<br>`checkbox_gamepad_motion_sensors` | More | On; Off on Android 12 (API 31) | On; Off | Enable for controller gyro/accelerometer input on Android 12+. Fresh Android 12 (API 31) installations override this to Off because of an OS sensor bug. |
 | Nintendo button layout<br>`checkbox_flip_face_buttons` | More | Off | On; Off | Enable to swap A/B and X/Y on physical gamepads. |
 | Buttons to leave the stream<br>`list_gamepad_quit_combo` | More | Off | Off; Select+LB+RB+Y; Start+LB+RB+A; Start+LB+RB+B; LB+RB+X+Y; LB+RB+A+B | Off by default: Start+Select+LB+RB opens the Control Center, where Disconnect leaves. Choose a combination to leave the stream straight from the controller, for example on a TV; the stream ends once every button of it is let go, so none stays held on the PC. Pick one a game doesn't use. The Control Center's Controller mouse switch turns the controller mouse on or off whether or not holding Start does. |
@@ -326,13 +326,7 @@ Tier: Main rows show when a section opens; More rows fold behind the section's l
 | Tell the PC about this device’s network<br>`checkbox_tell_host_wireless` | Main | On | On; Off | On by default. Tells a Rubylight PC when this device streams over Wi-Fi and how fast its wired port is, so it paces the stream for them from the start, and never sends faster than the port can take. Other PCs are not told. Stored as `checkbox_tell_host_wireless` and `checkbox_tell_host_link_speed`, written together. |
 | Prioritize stream traffic<br>`checkbox_network_priority` | Main | On | On; Off | Enable to compare scheduling under load. Requests streaming thread priority on this device. |
 | Instant mouse and pen input<br>`checkbox_unbatched_input` | Main | On | On; Off | Enable to bypass display-rate input batching. High-rate input can increase CPU and network load. |
-| More settings<br>`more_debug` | Main | Closed | Action | Shows or hides the Debug rows that are not main: the PyroWave and decoder switches and Diagnostics. Settings search and links find them while it is closed. |
-
-#### PyroWave
-
-| Setting / preference key | Tier | Default | Choices and units | When to change or use |
-| --- | --- | --- | --- | --- |
-| PyroWave early screen image<br>`checkbox_pyrowave_preacquire` | More | Off | On; Off | Off by default, under Debug's More rows. PyroWave takes the next screen image before the frame arrives. It measured no faster on our devices; turn it on to compare. Always in the list, since the Control Center or a PC's, game's or profile's settings can make it act; it says why while the video codec isn't PyroWave in the main settings. |
+| More settings<br>`more_debug` | Main | Closed | Action | Shows or hides the Debug rows that are not main: the decoder switches and Diagnostics. Settings search and links find them while it is closed. |
 
 #### Decoder
 
@@ -346,7 +340,6 @@ Tier: Main rows show when a section opens; More rows fold behind the section's l
 
 | Setting / preference key | Tier | Default | Choices and units | When to change or use |
 | --- | --- | --- | --- | --- |
-| Test the link before starting<br>`checkbox_link_probe` | More | Off | On; Off | Off by default. A new stream at the automatic bitrate first times a short download from a Rubylight PC that offers it and starts at no more than 80 % of the result (never below 2 Mbit/s). Resumes, a bitrate you set and PyroWave are not tested. Off because it started streams lower, with more loss and freezes, in our measurement. |
 | Show motion readings<br>`checkbox_show_gyro_diagnostics` | More | Off | On; Off | Off by default. Shows the motion values each controller sends while streaming, after its gyroscope mapping, with buttons to record them to a CSV file and share it, list the connected controllers and try the Flydigi preset until the stream ends. Covers the top left of the picture. Turn it on only to check a controller's motion. |
 | PyroWave frame pace<br>`pace_calibration` | More | No stored default | Action | Opens a saved PC's PyroWave frame pace on that PC's settings, where it is measured: the fastest pace at which the PC's PyroWave frames arrive whole. Shown while a paired PC can measure it or has one saved; with several it asks which one first. Stores nothing here. |
 | Show decode time after streaming<br>`checkbox_enable_post_stream_toast` | More | Off | On; Off | Enable to see the average decode time after a session ends; it is not end-to-end latency. |

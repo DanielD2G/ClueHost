@@ -289,7 +289,7 @@ final class PreferenceReader {
         config.tellHostWireless = config.tellHostLinkSpeed = prefs.getBoolean(TELL_HOST_WIRELESS_PREF_STRING, true)
                 && prefs.getBoolean(TELL_HOST_LINK_SPEED_PREF_STRING, true);
         config.fecChoice = FecChoice.fromPreference(prefs.getString(FEC_CHOICE_PREF_STRING, FecChoice.HOST.wireValue));
-        config.linkProbe = prefs.getBoolean(LINK_PROBE_PREF_STRING, false);
+        PreferenceMigrations.retireMeasuredWorseDebugPrefs(prefs);
         config.quickResume = prefs.getBoolean(QUICK_RESUME_PREF_STRING, false);
         config.adaptiveQualityMode = com.limelight.nvstream.AdaptiveQualityController.Mode.parse(
                 prefs.getString("adaptive_quality_mode", "off"));
@@ -394,7 +394,6 @@ final class PreferenceReader {
         config.networkPriority = prefs.getBoolean(NETWORK_PRIORITY_PREF_STRING, true);
         config.submitHint = prefs.getBoolean(SUBMIT_HINT_PREF_STRING, true);
         config.coveringDecoderSize = prefs.getBoolean(COVERING_DECODER_SIZE_PREF_STRING, false);
-        config.pyroWavePreacquire = prefs.getBoolean(PYROWAVE_PREACQUIRE_PREF_STRING, false);
         config.receiveDecodePriority = prefs.getBoolean(RECEIVE_DECODE_PRIORITY_PREF_STRING, true);
         config.codecDirect = prefs.getBoolean(CODEC_DIRECT_PREF_STRING,
                 context.getResources().getBoolean(com.limelight.R.bool.default_codec_direct));

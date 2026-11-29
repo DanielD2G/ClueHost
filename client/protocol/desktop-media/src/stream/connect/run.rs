@@ -13,7 +13,7 @@ use super::{
     ConnectError, JumboPreflight, JumboSkip, Location, asks_replace, audio_configuration,
     check_resume, frame_warp_for, hint_env, http_cause, input_only_small_refused_text,
     jumbo_fallback_text, jumbo_preflight, keep_roam_watch, link_hints, location_for_route,
-    location_override, not_paired_text, plays_714, preflight_then_launch, probes_first_bitrate,
+    location_override, not_paired_text, plays_714, preflight_then_launch,
     pyrowave_link_text, pyrowave_start_line, reset_packet_size, resume_packet_size, resume_refused,
     roam_watch, route_line, session_config, start_cause, start_failure_text, tells_host_wireless,
 };
@@ -183,9 +183,8 @@ pub(crate) fn connect(
             pyrowave_start_line(bitrate, width, height, fps, link_mbps)
         );
     }
-    let should_probe = probes_first_bitrate(settings, plan.resume, &plan.info);
     let bitrate =
-        core_preflight::first_bitrate_kbps(bitrate, should_probe, || client.probe_link(&plan.info));
+        core_preflight::first_bitrate_kbps(bitrate, false, || client.probe_link(&plan.info));
     if interrupt.is_interrupted() {
         client.cancel_pending_requests();
         return Err("Cancelled.".into());
@@ -339,7 +338,7 @@ pub(crate) fn connect(
         &plan.base_decodable,
         plan.hardware == Hardware::None,
         super::env_flag("NIGHTJAR_DESKTOP_RFI").unwrap_or(true),
-        super::env_flag("NIGHTJAR_DESKTOP_SLICES").unwrap_or(settings.software_slices),
+        super::env_flag("NIGHTJAR_DESKTOP_SLICES").unwrap_or(false),
         cores,
     );
     let stream = StreamConfig {

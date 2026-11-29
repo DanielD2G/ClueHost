@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 pub use nightjar_policy::display_profile::DisplayMatcher;
 
 use super::labels;
-use super::migrate::{fold_lower_bitrate, fold_tell_host, normalize_values};
+use super::migrate::{drop_retired_keys, fold_lower_bitrate, fold_tell_host, normalize_values};
 use super::Settings;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -19,6 +19,7 @@ impl<'de> Deserialize<'de> for Overrides {
             .map_err(serde::de::Error::custom)?;
         normalize_values(&mut values);
         fold_lower_bitrate(&mut values);
+        drop_retired_keys(&mut values);
         fold_tell_host(&mut values);
         Ok(Self(values))
     }

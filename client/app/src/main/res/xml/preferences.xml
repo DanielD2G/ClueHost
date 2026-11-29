@@ -502,6 +502,14 @@
             android:dialogMessage="@string/summary_seekbar_deadzone"
             android:text="@string/suffix_seekbar_deadzone"
             android:title="@string/title_seekbar_deadzone"/>
+        <com.limelight.preferences.SeekBarPreference
+            android:key="seekbar_trigger_deadzone"
+            android:defaultValue="2"
+            android:max="30"
+            seekbar:min="0"
+            android:dialogMessage="@string/summary_seekbar_trigger_deadzone"
+            android:text="@string/suffix_seekbar_deadzone"
+            android:title="@string/title_seekbar_trigger_deadzone"/>
         <com.limelight.preferences.MaterialListPreference
             android:key="list_rumble_feel"
             android:title="@string/title_list_rumble_feel"
@@ -522,14 +530,6 @@
             android:dialogMessage="@string/summary_seekbar_stick_outer_deadzone"
             android:text="@string/suffix_seekbar_deadzone"
             android:title="@string/title_seekbar_stick_outer_deadzone"/>
-        <com.limelight.preferences.SeekBarPreference
-            android:key="seekbar_trigger_deadzone"
-            android:defaultValue="2"
-            android:max="30"
-            seekbar:min="0"
-            android:dialogMessage="@string/summary_seekbar_trigger_deadzone"
-            android:text="@string/suffix_seekbar_deadzone"
-            android:title="@string/title_seekbar_trigger_deadzone"/>
         <com.limelight.preferences.MaterialSwitchPreference
             android:key="checkbox_gamepad_motion_sensors"
             android:title="@string/title_checkbox_gamepad_motion_sensors"
@@ -1135,13 +1135,6 @@
     <PreferenceCategory android:key="category_more_debug">
         <Preference android:key="more_debug" android:title="@string/settings_more" android:persistent="false" />
     </PreferenceCategory>
-    <PreferenceCategory android:key="category_debug_pyrowave" android:title="@string/settings_category_pyrowave">
-        <com.limelight.preferences.MaterialSwitchPreference
-            android:key="checkbox_pyrowave_preacquire"
-            android:title="@string/title_pyrowave_preacquire"
-            android:dialogMessage="@string/summary_pyrowave_preacquire"
-            android:defaultValue="false" />
-    </PreferenceCategory>
     <PreferenceCategory android:key="category_debug_decoder" android:title="@string/settings_category_decoder">
         <!-- Decoder optimisations, off by default except checkbox_codec_direct and checkbox_receive_decode_priority (client/docs/settings.md); a set debug.nightjar.* property overrides each. -->
         <com.limelight.preferences.MaterialSwitchPreference
@@ -1161,11 +1154,6 @@
             android:defaultValue="true" />
     </PreferenceCategory>
     <PreferenceCategory android:key="category_debug_diagnostics" android:title="@string/settings_category_diagnostics">
-        <com.limelight.preferences.MaterialSwitchPreference
-            android:key="checkbox_link_probe"
-            android:title="@string/title_link_probe"
-            android:dialogMessage="@string/summary_link_probe"
-            android:defaultValue="false" />
         <com.limelight.preferences.MaterialSwitchPreference
             android:key="checkbox_show_gyro_diagnostics"
             android:title="@string/title_show_gyro_diagnostics"

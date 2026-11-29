@@ -46,7 +46,8 @@ final class PreferenceMigrations {
                 .remove(FULL_RANGE_PREF_STRING)
                 .remove(VULKAN_RENDER_PREF_STRING)
                 .remove(GPU_MAX_CLOCKS_PREF_STRING)
-                .remove(PYROWAVE_PREACQUIRE_PREF_STRING)
+                .remove(RETIRED_PYROWAVE_PREACQUIRE_PREF_STRING)
+                .remove(RETIRED_LINK_PROBE_PREF_STRING)
                 .remove(UPSCALING_PREF_STRING)
                 .remove(UPSCALING_SHARPNESS_PREF_STRING)
                 .remove(FRAME_WARP_PREF_STRING)
@@ -182,6 +183,15 @@ final class PreferenceMigrations {
     static void retireChipsetTuning(SharedPreferences prefs) {
         if (prefs.contains(RETIRED_CHIPSET_TUNING_PREF_STRING)) {
             prefs.edit().remove(RETIRED_CHIPSET_TUNING_PREF_STRING).apply();
+        }
+    }
+
+    static void retireMeasuredWorseDebugPrefs(SharedPreferences prefs) {
+        if (prefs.contains(RETIRED_LINK_PROBE_PREF_STRING) || prefs.contains(RETIRED_PYROWAVE_PREACQUIRE_PREF_STRING)) {
+            prefs.edit()
+                    .remove(RETIRED_LINK_PROBE_PREF_STRING)
+                    .remove(RETIRED_PYROWAVE_PREACQUIRE_PREF_STRING)
+                    .apply();
         }
     }
 

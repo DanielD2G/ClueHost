@@ -49,8 +49,6 @@ fn the_section_key_table_is_what_the_page_draws() {
         "fractional_vsync" => true,
         "renderer" | "display_output" | "video_planes" | "high_performance_gpu_power" | "vulkan_video_first" | "vulkan_rfi" => cfg!(target_os = "linux"),
         "videotoolbox_rfi" => cfg!(target_os = "macos"),
-        // A Mac's GPU decoder uses the graphics queue of a device of its own.
-        "pyrowave_async_compute" => !cfg!(target_os = "macos"),
         "graphics_card" => graphics_card_here(),
         // Windows' wait for the scan line, with Variable refresh rate On.
         "vrr_wait" => cfg!(windows) && vrr,
@@ -77,17 +75,16 @@ fn the_section_key_table_is_what_the_page_draws() {
 #[test]
 fn the_developer_rows_and_diagnostics_are_in_debug() {
     // Android's main rows in its order, then PyroWave's, the decoder's, the cursor and Diagnostics.
-    const DEBUG: [&str; 11] = ["error_correction", "tell_host_wireless",
-        "network_priority", "unbatched_input", "pyrowave_decoder", "pyrowave_async_compute", "decoder",
+    const DEBUG: [&str; 10] = ["error_correction", "tell_host_wireless",
+        "network_priority", "unbatched_input", "pyrowave_decoder", "decoder",
         "vulkan_video_first", "vulkan_rfi", "videotoolbox_rfi", "cursor_shapes"];
     assert_eq!(SETTINGS_SECTIONS.last(), Some(&"Debug"));
     // Prioritize stream traffic does something on Linux and Windows, so only they draw it; Vulkan
-    // video is Linux's; the compute queue is the GPU decoder's, macOS's default is the processor.
+    // video is Linux's.
     let wanted = DEBUG.into_iter()
         .filter(|k| *k != "network_priority" || cfg!(any(target_os = "linux", windows)))
         .filter(|k| !matches!(*k, "vulkan_video_first" | "vulkan_rfi") || cfg!(target_os = "linux"))
         .filter(|k| *k != "videotoolbox_rfi" || cfg!(target_os = "macos"))
-        .filter(|k| *k != "pyrowave_async_compute" || (Settings::default().pyrowave_decoder == crate::config::PyroWaveDecoder::Gpu && !cfg!(target_os = "macos")))
         .collect::<Vec<_>>();
     let mut f = settings_with(Settings::default());
     open_folds(&mut f);
@@ -103,7 +100,6 @@ fn the_developer_rows_and_diagnostics_are_in_debug() {
                 "Debug" => {
                     // Diagnostics, last; decode time after streaming belongs to the whole app.
                     let mut wanted = wanted.clone();
-                    wanted.push("link_probe");
                     if screen == Screen::Settings { wanted.push("post_stream_decode_time"); }
                     assert_eq!(drawn, wanted, "{screen:?}: Debug holds exactly these")
                 }
@@ -119,7 +115,7 @@ fn the_developer_rows_and_diagnostics_are_in_debug() {
                 for key in ["display_output", "video_planes", "high_performance_gpu_power"] {
                     assert_eq!(drawn.contains(&key), cfg!(target_os = "linux") && screen == Screen::Settings, "{key}: {drawn:?}");
                 }
-                assert!(drawn.contains(&"sops") && !drawn.contains(&"link_probe"), "{screen:?}: {drawn:?}");
+                assert!(drawn.contains(&"sops") && !drawn.contains(&"cursor_shapes"), "{screen:?}: {drawn:?}");
             }
         }
     }
@@ -454,8 +450,8 @@ fn the_controller_rows_open_their_page_and_controllers_is_one_choice() {
 fn the_controller_editor_keeps_every_key_and_default() {
     let at = SETTINGS_SECTIONS.iter().position(|s| *s == "Controller").expect("the section");
     let keys: Vec<&str> = SECTION_KEYS[at].iter().flat_map(|row| row.iter().copied()).collect();
-    assert_eq!(keys, ["controllers", "multi_controller", "deadzone", "disable_rumble", "rumble_feel",
-        "stick_outer_deadzone", "trigger_deadzone", "controller_motion", "swap_face_buttons", "gamepad_quit_combo", "controller_mouse", "analog_scrolling", "mouse_fixed_step",
+    assert_eq!(keys, ["controllers", "multi_controller", "deadzone", "trigger_deadzone", "disable_rumble", "rumble_feel",
+        "stick_outer_deadzone", "controller_motion", "swap_face_buttons", "gamepad_quit_combo", "controller_mouse", "analog_scrolling", "mouse_fixed_step",
         "gamepad_touchpad_as_mouse", "background_controllers", "guide_hold_ms", "back_opens_menu", "back_as_guide",
         "stream_menu_buttons", "controller_audio", "usb_forwarding"]);
     let d = Settings::default();

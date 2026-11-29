@@ -390,7 +390,6 @@ final class SettingRules {
     static final String COVERING_DECODER_SIZE = "checkbox_covering_decoder_size";
     static final String TV_DISPLAY_COMPATIBILITY = PreferenceConfiguration.TV_DISPLAY_COMPATIBILITY_PREF_STRING;
     static final String IGDB_SECRET = "game_info_igdb_client_secret";
-    static final String PYROWAVE_PREACQUIRE = "checkbox_pyrowave_preacquire";
     static final String OVERLAY_POSITION = "performance_overlay_position";
     static final String VIBRATE_STRENGTH = "seekbar_vibrate_fallback_strength";
     static final String SCREEN2_RESOLUTION = "list_resolution_screen2";
@@ -412,12 +411,12 @@ final class SettingRules {
 
     /**
      * Rows always shown, because the stream menu or a PC's, game's or profile's settings can make them act: Automatic
-     * quality's minimums (the stream menu's choice for a PC or one stream), the sharpness (their upscaler) and PyroWave's
-     * early screen image (their codec). While the main settings leave them nothing to do they say why (whenReason).
+     * quality's minimums (the stream menu's choice for a PC or one stream) and the sharpness (their upscaler). While
+     * the main settings leave them nothing to do they say why (whenReason).
      */
     static final java.util.List<String> NOTE_ROWS = java.util.Arrays.asList(
             ADAPTIVE_QUALITY_MIN_RESOLUTION, ADAPTIVE_QUALITY_MIN_FPS, PreferenceConfiguration.UPSCALING_SHARPNESS_PREF_STRING,
-            PreferenceConfiguration.COMPACT_OVERLAY_DEVICE_INFO_PREF_STRING, PYROWAVE_PREACQUIRE);
+            PreferenceConfiguration.COMPACT_OVERLAY_DEVICE_INFO_PREF_STRING);
 
     /** The IGDB client ID, kept apart from the settings (GameInfo.keyPrefs). */
     private static boolean igdbClientIdSet(Context context) {
@@ -479,8 +478,6 @@ final class SettingRules {
                 return devices.television() || prefs.getBoolean(SHOW_DEBUG, false);
             case IGDB_SECRET:
                 return igdbClientIdSet(context);
-            case PYROWAVE_PREACQUIRE:
-                return pyroWaveChosen(prefs);
             default:
                 return true;
         }
@@ -534,8 +531,6 @@ final class SettingRules {
                 return context.getString(R.string.tag_tv_only);
             case IGDB_SECRET:
                 return context.getString(R.string.tag_unused_without, context.getString(R.string.game_info_igdb_id_title));
-            case PYROWAVE_PREACQUIRE:
-                return context.getString(R.string.tag_unused_without, PYROWAVE);
             default:
                 return null;
         }

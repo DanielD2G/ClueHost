@@ -296,12 +296,12 @@ public class SettingsTiersTest {
 
     @Test
     public void aLinkToAFoldedRowOpensItsSectionUnfolded() {
-        android.content.Intent link = StreamSettings.intent(context(), null, "checkbox_link_probe");
+        android.content.Intent link = StreamSettings.intent(context(), null, "checkbox_enable_post_stream_toast");
         try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class, link).setup()) {
             StreamSettings screen = controller.get();
             settle(screen);
             StreamSettings.SettingsFragment section = (StreamSettings.SettingsFragment) shown(screen);
-            assertTrue(visible(section).contains("checkbox_link_probe"));
+            assertTrue(visible(section).contains("checkbox_enable_post_stream_toast"));
             assertTrue(screen.moreOpen.contains("debug"));
         }
     }
@@ -325,7 +325,7 @@ public class SettingsTiersTest {
             StreamSettings screen = controller.get();
             // One switch tells the PC about the network; checkbox_tell_host_link_speed folded into this row.
             assertEquals("debug", StreamSettings.sectionOfKey(screen, "checkbox_tell_host_wireless"));
-            for (String key : new String[] {"checkbox_link_probe", "checkbox_show_gyro_diagnostics",
+            for (String key : new String[] {"checkbox_show_gyro_diagnostics",
                     "checkbox_enable_post_stream_toast", "latency_benchmark", "export_latency_csv"}) {
                 assertEquals(key, "debug", StreamSettings.sectionOfKey(screen, key));
             }
@@ -334,8 +334,8 @@ public class SettingsTiersTest {
             settle(screen);
             PreferenceGroup diagnostics = (PreferenceGroup) ((StreamSettings.SettingsFragment) shown(screen))
                     .getPreferenceScreen().findPreference("category_debug_diagnostics");
-            assertEquals("checkbox_link_probe", SettingsStructureTest.keys(diagnostics).get(0));
-            assertEquals("Test the link before starting", String.valueOf(diagnostics.findPreference("checkbox_link_probe").getTitle()));
+            assertEquals("checkbox_show_gyro_diagnostics", SettingsStructureTest.keys(diagnostics).get(0));
+            assertNull(diagnostics.findPreference("checkbox_link_probe"));
             assertEquals("USB Switch Pro driver", screen.getString(R.string.title_usb_switch_pro));
         }
     }
@@ -387,7 +387,7 @@ public class SettingsTiersTest {
     public void germanLabelsSayNoExperimentell() {
         Context german = context().createConfigurationContext(configuration("de"));
         assertEquals("Switch Pro per USB", german.getString(R.string.title_usb_switch_pro));
-        for (int id : new int[] {R.string.title_link_probe, R.string.title_client_roaming, R.string.title_usb_forwarding,
+        for (int id : new int[] {R.string.title_client_roaming, R.string.title_usb_forwarding,
                 R.string.files_menu, R.string.settings_category_experimental}) {
             assertFalse(german.getString(id), german.getString(id).contains("xperiment"));
         }

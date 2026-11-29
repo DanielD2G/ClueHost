@@ -134,7 +134,6 @@ pub const GLOBAL: &[Setting] = console_settings! {
         "wgc_slot_aligned_publish", "Align capture publication to frame slots", Bool;
         "fec_percentage", "Forward error correction (%; every codec, PyroWave included)", Number;
         "pyrowave", "Enable PyroWave for compatible devices", Bool;
-        "pyrowave_encode_overlap", "Prepare the next PyroWave frame while the current one encodes", Bool;
         "pyrowave_critical_fec_percentage", "PyroWave protection for required image data (%; only shown while it differs from the error correction percentage)", Number;
         "video_max_batch_size_kb", "Video send batch limit (KiB)", Number;
         "packet_pacing", "Packet pacing (automatic, the default: adaptive pacing for a device that reports a Wi-Fi or cellular route on H.264, HEVC and AV1, route pacing for the rest; always: adaptive pacing for every stream, including PyroWave; off: route pacing only, and Slow down after video loss still applies; or a fixed rate in kbps, which takes over pacing, e.g. 120000 for 120 Mbps; reconnect after saving)", Text;

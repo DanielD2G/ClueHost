@@ -66,6 +66,7 @@ pub const REMOVED_KEYS: &[&str] = &[
     "compute_queue_realtime",
     "amd_input_queue_size",
     "amd_lowlatency_mode",
+    "pyrowave_encode_overlap",
 ];
 
 /// Prefixes of removed Quick Sync and software encoders.
@@ -84,6 +85,7 @@ pub const FOLDED_KEYS: &[&str] = &[
     "dd_config_revert_on_disconnect",
     "nvenc_enable_min_qp",
     "auto_update",
+    "playnite_focus_exit_on_first",
 ];
 
 /// Minimum QP keys and their old defaults when the retired switch was on.

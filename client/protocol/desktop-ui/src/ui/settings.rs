@@ -65,8 +65,8 @@ pub(super) const SECTION_KEYS: [&[&[&str]]; SECTION_COUNT] = [
         &["keyboard_follows_text_fields"], &["clipboard_sync"],
         &["capture_system_keys", "system_keys_fullscreen_only"], &["right_alt_as_meta"]],
     // Controller, the controller editor: its main rows, then Controllers, Stream menu and USB.
-    &[&["controllers", "multi_controller"], &["deadzone"], &["disable_rumble", "rumble_feel"],
-        &["stick_outer_deadzone"], &["trigger_deadzone"], &["controller_motion"], &["swap_face_buttons"], &["gamepad_quit_combo"],
+    &[&["controllers", "multi_controller"], &["deadzone"], &["trigger_deadzone"], &["disable_rumble", "rumble_feel"],
+        &["stick_outer_deadzone"], &["controller_motion"], &["swap_face_buttons"], &["gamepad_quit_combo"],
         &["controller_mouse"], &["analog_scrolling"], &["mouse_fixed_step"], &["gamepad_touchpad_as_mouse"], &["background_controllers"],
         &["guide_hold_ms"], &["back_opens_menu", "back_as_guide"], &["stream_menu_buttons"],
         &["controller_audio"], &["usb_forwarding"]],
@@ -80,9 +80,9 @@ pub(super) const SECTION_KEYS: [&[&[&str]]; SECTION_COUNT] = [
     &[&["graphics_card"], &["renderer"], &["display_output"], &["video_planes"], &["high_performance_gpu_power"], &["sops"], &["decode_queue_frames"]],
     &[&["error_correction"], &["tell_host_wireless", "tell_host_link_speed"],
         &["network_priority"], &["unbatched_input"],
-        &["pyrowave_decoder"], &["pyrowave_async_compute"],
-        &["decoder"], &["software_slices"], &["vulkan_video_first"], &["vulkan_rfi"], &["videotoolbox_rfi"], &["cursor_shapes"],
-        &["link_probe"], &["post_stream_decode_time"]],
+        &["pyrowave_decoder"],
+        &["decoder"], &["vulkan_video_first"], &["vulkan_rfi"], &["videotoolbox_rfi"], &["cursor_shapes"],
+        &["post_stream_decode_time"]],
 ];
 
 /// The Resolution menu after Native: Android's 16:9 sizes with common PC and laptop ones, then

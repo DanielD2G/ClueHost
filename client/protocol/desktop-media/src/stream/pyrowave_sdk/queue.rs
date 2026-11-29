@@ -1,7 +1,5 @@
-//! Which Vulkan queue the SDK decodes PyroWave on: the graphics queue, as always, or with the
-//! setting "Decode PyroWave on a compute queue" (`Settings::pyrowave_async_compute`, off by
-//! default) a separate compute queue where the GPU has one, so a decode can run beside the previous
-//! frame's drawing and present.
+//! Which Vulkan queue the SDK decodes PyroWave on: the graphics queue by default (async compute
+//! queue selection was retired as a setting after showing no clear gain on a Radeon 780M laptop).
 //!
 //! Ported from Nonary's moonlight-qt fork, which decoded on the compute family
 //! (`pyrowave_device_set_queue_type` in pyrowaveplacebo.cpp, commit 5bb5902) and reverted it two
@@ -259,7 +257,7 @@ mod tests {
     }
 
     #[test]
-    fn the_setting_is_off_until_a_stream_turns_it_on() {
-        assert!(!crate::config::Settings::default().pyrowave_async_compute);
+    fn async_compute_defaults_off() {
+        assert!(!async_compute());
     }
 }

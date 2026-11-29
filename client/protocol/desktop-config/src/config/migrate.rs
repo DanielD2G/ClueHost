@@ -84,6 +84,14 @@ pub(super) fn fold_lower_bitrate(values: &mut serde_json::Map<String, serde_json
     }
 }
 
+/// Drops retired desktop keys from an override layer so files from earlier versions load cleanly
+/// without failing override application.
+pub(super) fn drop_retired_keys(values: &mut serde_json::Map<String, serde_json::Value>) {
+    for entry in nightjar_policy::settings_catalog_gen::DESKTOP_RETIRED_KEYS {
+        values.remove(entry.key);
+    }
+}
+
 /// A settings layer's values, main or not, for [`normalize_values`].
 pub(super) trait Values {
     fn bool(&self, key: &str) -> Option<bool>;

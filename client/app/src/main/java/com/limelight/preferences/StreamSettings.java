@@ -106,7 +106,7 @@ public class StreamSettings extends NightjarActivity {
         SECTIONS.put("advanced", new String[] {"category_advanced_settings", "category_more_advanced",
                 "category_advanced_compatibility", "category_game_info"});
         // Settings whose default is right for nearly everyone, kept for troubleshooting.
-        SECTIONS.put("debug", new String[] {"category_debug", "category_more_debug", "category_debug_pyrowave",
+        SECTIONS.put("debug", new String[] {"category_debug", "category_more_debug",
                 "category_debug_decoder", "category_debug_diagnostics"});
     }
     /**

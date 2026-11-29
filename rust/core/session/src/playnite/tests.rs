@@ -403,11 +403,10 @@ fn exclusions_categories_ttl_and_the_fullscreen_entry() {
     assert_eq!(purge(&mut apps), 1);
 }
 
-fn focus_settings(attempts: i64, timeout: i64, exit_on_first: bool) -> Settings {
+fn focus_settings(attempts: i64, timeout: i64) -> Settings {
     let mut settings = Settings::from_config(&Config::default());
     settings.focus_attempts = attempts;
     settings.focus_timeout_secs = timeout;
-    settings.focus_exit_on_first = exit_on_first;
     settings
 }
 #[test]
@@ -417,10 +416,9 @@ fn focus_defaults_match_vibepollo_and_zero_turns_it_off() {
         (settings.focus_attempts, settings.focus_timeout_secs),
         (3, 15)
     );
-    assert!(!settings.focus_exit_on_first);
     let now = Instant::now();
-    assert!(Focus::arm(&focus_settings(0, 15, false), now).is_none());
-    assert!(Focus::arm(&focus_settings(3, 0, true), now).is_none());
+    assert!(Focus::arm(&focus_settings(0, 15), now).is_none());
+    assert!(Focus::arm(&focus_settings(3, 0), now).is_none());
 }
 /// Issue #83: the wait after a game closes is a setting; unset, it stays 15 s.
 #[test]
@@ -438,7 +436,7 @@ fn the_wait_after_a_game_closes_is_fifteen_seconds_unless_set() {
 #[test]
 fn focus_retries_once_a_second_until_confirmed_the_set_number_of_times() {
     let at = Instant::now();
-    let mut focus = Focus::arm(&focus_settings(2, 15, false), at).unwrap();
+    let mut focus = Focus::arm(&focus_settings(2, 15), at).unwrap();
     assert!(focus.due(at));
     focus.checked(at, false);
     assert!(!focus.due(at + Duration::from_millis(500)));
@@ -454,10 +452,10 @@ fn focus_retries_once_a_second_until_confirmed_the_set_number_of_times() {
 #[test]
 fn focus_can_stop_at_the_first_success_and_always_stops_at_the_timeout() {
     let at = Instant::now();
-    let mut first = Focus::arm(&focus_settings(5, 15, true), at).unwrap();
+    let mut first = Focus::arm(&focus_settings(1, 15), at).unwrap();
     first.checked(at, true);
     assert!(first.finished(at));
-    let mut timed = Focus::arm(&focus_settings(5, 3, false), at).unwrap();
+    let mut timed = Focus::arm(&focus_settings(5, 3), at).unwrap();
     timed.checked(at, false);
     assert!(timed.due(at + Duration::from_secs(2)));
     assert!(!timed.due(at + Duration::from_secs(3)));

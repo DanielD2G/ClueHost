@@ -4,8 +4,9 @@ use super::retired;
 use super::{
     BITRATE_ADAPTATION, Config, HDR_OPTION, HDR_REQUEST, LIBRARY_SYNC_OPTIONS, PACKET_PACING,
     REMOVE_REMOTE_MONITOR, RENAMED_KEYS, UPDATES, current_name, fold_bitrate_adaptation,
-    fold_disconnect_behavior, fold_min_qp, fold_packet_pacing, fold_remove_remote_monitor,
-    fold_updates, folded_hdr, folded_in_layer, removed, replacement, unquote,
+    fold_disconnect_behavior, fold_min_qp, fold_packet_pacing, fold_playnite_focus,
+    fold_remove_remote_monitor, fold_updates, folded_hdr, folded_in_layer, removed, replacement,
+    unquote,
 };
 use anyhow::{Result, bail};
 use std::path::Path;
@@ -84,6 +85,7 @@ impl Config {
         // Likewise the two disconnect settings fold into the disconnect behavior.
         fold_disconnect_behavior(&mut object);
         fold_min_qp(&mut object, |key| self.values.contains_key(key), true);
+        fold_playnite_focus(&mut object);
         fold_updates(&mut object, self.get(UPDATES, "tell_me"));
         object.retain(|key, _| !removed(key));
         let object = &object;

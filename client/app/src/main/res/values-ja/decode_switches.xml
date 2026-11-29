@@ -4,8 +4,6 @@
     <string name="summary_submit_hint">比較用です。パフォーマンス ヒントの対象に、デコーダーへデータを渡すスレッドも含めます。これにより TCL TV での遅延が減りました。オンのままにしてください。</string>
     <string name="title_covering_decoder_size">折りたたみに備えたデコーダー</string>
     <string name="summary_covering_decoder_size">折りたたみデバイス向けです。あらかじめ大きいほうの画面に合わせてデコーダーのサイズを確保し、最初の折りたたみや回転でデコーダーを再起動せずに済むようにします。映像が止まる、またはエラーが出る場合はオフに戻してください。</string>
-    <string name="title_pyrowave_preacquire">PyroWave 画面イメージの先行取得</string>
-    <string name="summary_pyrowave_preacquire">比較用です。各 PyroWave フレームの到着前に次の画面イメージを取得します。当方のデバイスでの測定では速くなりませんでした。オフのままにしてください。</string>
     <string name="title_codec_direct">映像データをデコーダーへ直接</string>
     <string name="summary_codec_direct">トラブルシューティング用です。フレームをデコーダーへ直接渡し、コピーを 1 回減らします。オンのままにし、このデバイスで映像が止まる、またはエラーが出る場合にのみオフにしてください。</string>
     <string name="title_receive_decode_priority">受信にデコーダーの優先度</string>

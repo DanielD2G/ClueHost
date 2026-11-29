@@ -94,16 +94,6 @@ pub fn pyrowave_notices_if_stream(format: u32, link: Option<String>, minimum: Op
     }
 }
 
-/// With the link test switched on (`link_probe`, off by default because it measured worse), a new
-/// stream at the automatic bitrate times the link first when the PC offers the test
-/// (`Feature::BandwidthProbe`), and starts no higher than it holds. PyroWave has its own test and
-/// a minimum bitrate; a resume keeps the bitrate of the running session's launch.
-pub(super) fn probes_first_bitrate(settings: &Settings, resume: bool, info: &ServerInfo) -> bool {
-    settings.link_probe && !resume && settings.bitrate_kbps == 0
-        && !matches!(settings.codec, CodecPreference::PyroWave | CodecPreference::PyroWave444)
-        && info.paired && info.capabilities.has(Feature::BandwidthProbe)
-}
-
 pub(super) fn capped_bitrate(bitrate: u32, limit: u32) -> u32 {
     if limit == 0 { bitrate } else { bitrate.min(limit) }
 }

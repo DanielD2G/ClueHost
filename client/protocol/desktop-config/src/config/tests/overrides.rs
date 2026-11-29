@@ -180,12 +180,12 @@ fn the_three_bitrate_switches_fold_into_lower_bitrate_once() {
 }
 
 #[test]
-fn the_link_test_before_the_first_bitrate_is_off_by_default_and_in_old_files() {
-    assert!(!Settings::default().link_probe);
-    let old: Settings = serde_json::from_str(r#"{"fps":60,"bitrate_kbps":0}"#).unwrap();
-    assert!(!old.link_probe);
-    let on: Settings = serde_json::from_str(r#"{"link_probe":true}"#).unwrap();
-    assert!(on.link_probe);
+fn retired_link_probe_in_saved_files_is_ignored_without_error() {
+    let old: Settings = serde_json::from_str(r#"{"fps":60,"bitrate_kbps":0,"link_probe":true}"#).unwrap();
+    assert_eq!(old.fps, 60);
+    let layer: Overrides = serde_json::from_str(r#"{"link_probe":true,"fps":60}"#).unwrap();
+    assert!(!layer.has(&["link_probe"]));
+    assert_eq!(layer.apply(&Settings::default()).fps, 60);
 }
 
 #[test]

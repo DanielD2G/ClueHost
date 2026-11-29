@@ -75,7 +75,7 @@ public class SettingsCatalogGen {
     static final String TELL_HOST_WIRELESS_PREF_STRING = "checkbox_tell_host_wireless";
     static final String TELL_HOST_LINK_SPEED_PREF_STRING = "checkbox_tell_host_link_speed";
     static final String FEC_CHOICE_PREF_STRING = "list_fec_choice";
-    static final String LINK_PROBE_PREF_STRING = "checkbox_link_probe";
+    static final String RETIRED_LINK_PROBE_PREF_STRING = "checkbox_link_probe";
     static final String QUICK_RESUME_PREF_STRING = "checkbox_quick_resume";
     static final String ENABLE_PERF_OVERLAY_STRING = "checkbox_enable_perf_overlay";
     static final String BIND_ALL_USB_STRING = "checkbox_usb_bind_all";
@@ -159,7 +159,7 @@ public class SettingsCatalogGen {
     static final String NETWORK_PRIORITY_PREF_STRING = "checkbox_network_priority";
     static final String SUBMIT_HINT_PREF_STRING = "checkbox_submit_hint";
     static final String COVERING_DECODER_SIZE_PREF_STRING = "checkbox_covering_decoder_size";
-    static final String PYROWAVE_PREACQUIRE_PREF_STRING = "checkbox_pyrowave_preacquire";
+    static final String RETIRED_PYROWAVE_PREACQUIRE_PREF_STRING = "checkbox_pyrowave_preacquire";
     static final String CODEC_DIRECT_PREF_STRING = "checkbox_codec_direct";
     static final String RECEIVE_DECODE_PRIORITY_PREF_STRING = "checkbox_receive_decode_priority";
     static final String CLIENT_ROAMING_PREF_STRING = "checkbox_client_roaming";
@@ -281,5 +281,7 @@ public class SettingsCatalogGen {
             "checkbox_rust_engine",
             "rust_engine_default_on",
             "checkbox_experimental_chipset_tuning",
+            "checkbox_pyrowave_preacquire",
+            "checkbox_link_probe",
     };
 }

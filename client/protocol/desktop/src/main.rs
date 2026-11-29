@@ -413,10 +413,6 @@ fn run(launch: Option<cli::Launch>, started: open_play::Started, link: Option<St
         .flat_map(|host| host.settings.iter().chain(host.app_settings.values()))
         .chain(profiles.entries.iter().map(|profile| &profile.settings)));
     sdl::set_hdr_asked(hdr_asked);
-    // Before the renderer: on Linux its device gets PyroWave's compute queue only with this on.
-    stream::pyrowave_sdk::queue::use_async_compute(any_async_compute_asked(&settings, hosts.iter()
-        .flat_map(|host| host.settings.iter().chain(host.app_settings.values()))
-        .chain(profiles.entries.iter().map(|profile| &profile.settings))));
     let (window, renderer, wake_event, launcher_mode) = startup::open_window_and_renderer(&store, &settings, gpu, vulkan_video)?;
     // usbipd-win's administrator prompts open over this window, never behind a fullscreen stream.
     #[cfg(windows)]

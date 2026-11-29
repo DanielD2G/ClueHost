@@ -512,10 +512,10 @@ fn debug_is_listed_on_request_or_while_a_debug_setting_is_changed() {
     f.settle();
     assert_eq!(rail_entries(&f).last(), Some(&"Debug"), "with the switch, last");
     f.l.settings.show_debug_settings = false;
-    f.l.settings.link_probe = true;
+    f.l.settings.unbatched_input = false;
     f.settle();
     assert!(rail_entries(&f).contains(&"Debug"), "a changed Debug setting keeps it in sight");
-    f.l.settings.link_probe = false;
+    f.l.settings.unbatched_input = true;
     f.settle();
     assert!(!rail_entries(&f).contains(&"Debug"));
     // A search looks everywhere, Debug included.
@@ -538,7 +538,7 @@ fn a_pcs_settings_list_debug_by_the_same_rule() {
     f.l.open_host_settings(id, &f.hosts.list[0]);
     f.settle();
     assert!(!rail_entries(&f).contains(&"Debug"), "{:?}", rail_entries(&f));
-    f.l.edit_overrides = serde_json::from_str(r#"{"link_probe":true}"#).unwrap();
+    f.l.edit_overrides = serde_json::from_str(r#"{"unbatched_input":false}"#).unwrap();
     f.settle();
     assert!(rail_entries(&f).contains(&"Debug"), "the PC sets one: {:?}", rail_entries(&f));
 }

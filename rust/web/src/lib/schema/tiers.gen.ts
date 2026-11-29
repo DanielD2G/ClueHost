@@ -40,7 +40,7 @@ export const MAIN_KEYS: readonly string[] = MAIN_SECTIONS.flatMap((section) => s
 export const MAIN_BUDGET = 12;
 
 export const ALWAYS_ON: readonly string[] = ['qr_pairing', 'client_roaming', 'bandwidth_probe', 'audio_passthrough', 'audio_surround_714', 'idd_push_fence_ring', 'wgc_direct_encoder_input', 'gpu_compute_conversion', 'packed_444', 'pyrowave', 'hdr_dolby_vision', 'hdr_hlg', 'wgc_pacing_smoothing', 'stream_reconfigure', 'frame_warp', 'keyframe_loss_pacing', 'nvenc_frame_budget_guard', 'nvenc_realtime_hags'];
-export const DIAGNOSTICS: readonly string[] = ['capture_poll_interval_us', 'capture_predictive_poll', 'wgc_slot_aligned_publish', 'video_max_batch_size_kb', 'pyrowave_encode_overlap'];
+export const DIAGNOSTICS: readonly string[] = ['capture_poll_interval_us', 'capture_predictive_poll', 'wgc_slot_aligned_publish', 'video_max_batch_size_kb'];
 export const DEBUG_GROUP = 'Debug switches';
 export const ORIGIN_CATEGORY: Readonly<Record<string, Setting['category']>> = { qr_pairing: 'network' };
 

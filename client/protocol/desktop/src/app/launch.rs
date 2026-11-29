@@ -426,8 +426,6 @@ impl App {
             return;
         };
         self.gpu_failure = None;
-        // Before the renderer may be made again for this stream and before its decoder.
-        stream::pyrowave_sdk::queue::use_async_compute(settings.pyrowave_async_compute);
         // Sharper colored text without the GPU renderer starts without it (`full_chroma::decide`), as
         // on a decoder without it; anything else that needs the renderer refuses the stream.
         self.kms_notes.clear();

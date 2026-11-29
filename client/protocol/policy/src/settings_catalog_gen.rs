@@ -4,9 +4,9 @@
 use std::ops::RangeInclusive;
 
 /// Total Android settings rows documented in `settings.toml`.
-pub const ANDROID_SETTING_COUNT: usize = 197;
+pub const ANDROID_SETTING_COUNT: usize = 195;
 /// Total Desktop `Settings` fields declared in `settings.toml`.
-pub const DESKTOP_SETTING_COUNT: usize = 150;
+pub const DESKTOP_SETTING_COUNT: usize = 147;
 
 /// Default Hold Guide to open the Control Center duration in milliseconds.
 pub const DEFAULT_GUIDE_MENU_HOLD_MS: u32 = 1000;
@@ -89,6 +89,8 @@ pub const ANDROID_RETIRED_KEYS: &[RetiredKey] = &[
     RetiredKey { key: "checkbox_pyrowave_front_buffer", replacement: "" },
     RetiredKey { key: "list_auto_bitrate_min_kbps", replacement: "" },
     RetiredKey { key: "list_auto_bitrate_max_kbps", replacement: "" },
+    RetiredKey { key: "checkbox_pyrowave_preacquire", replacement: "" },
+    RetiredKey { key: "checkbox_link_probe", replacement: "" },
 ];
 
 /// Retired Desktop JSON setting keys.
@@ -96,6 +98,9 @@ pub const DESKTOP_RETIRED_KEYS: &[RetiredKey] = &[
     RetiredKey { key: "adaptive_bitrate", replacement: "lower_bitrate" },
     RetiredKey { key: "client_hint_bitrate", replacement: "lower_bitrate" },
     RetiredKey { key: "keep_bitrate", replacement: "lower_bitrate" },
+    RetiredKey { key: "software_slices", replacement: "" },
+    RetiredKey { key: "pyrowave_async_compute", replacement: "" },
+    RetiredKey { key: "link_probe", replacement: "" },
 ];
 
 /// Renamed Android preference keys `(old, new)`.
@@ -314,7 +319,7 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
     SharedSetting {
         android_key: "seekbar_trigger_deadzone",
         desktop_key: "trigger_deadzone",
-        tier: "more",
+        tier: "main",
         scope: "global",
     },
     SharedSetting {
@@ -628,12 +633,6 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
         android_key: "checkbox_unbatched_input",
         desktop_key: "unbatched_input",
         tier: "main",
-        scope: "global",
-    },
-    SharedSetting {
-        android_key: "checkbox_link_probe",
-        desktop_key: "link_probe",
-        tier: "more",
         scope: "global",
     },
     SharedSetting {

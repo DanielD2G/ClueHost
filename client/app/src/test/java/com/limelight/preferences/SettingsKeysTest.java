@@ -121,7 +121,8 @@ public class SettingsKeysTest {
             "checkbox_always_dark", "checkbox_oled_black",
             "list_osc_style",
             "checkbox_rust_engine", "rust_engine_default_on",
-            "checkbox_experimental_chipset_tuning"));
+            "checkbox_experimental_chipset_tuning",
+            "checkbox_pyrowave_preacquire", "checkbox_link_probe"));
 
     static SharedPreferences prefs() {
         return PreferenceManager.getDefaultSharedPreferences(RuntimeEnvironment.getApplication());
@@ -370,7 +371,6 @@ public class SettingsKeysTest {
         reads.put("checkbox_tell_host_link_speed", new Read(true, false, c -> c.tellHostLinkSpeed));
         reads.put("list_hdr_format", new Read("auto", "hdr10", c -> c.hdrFormat));
         reads.put("list_fec_choice", new Read("host", "20", c -> c.fecChoice));
-        reads.put("checkbox_link_probe", new Read(false, true, c -> c.linkProbe));
         reads.put("checkbox_disable_warnings", new Read(false, true, c -> c.disableWarnings));
         reads.put("list_languages", new Read("default", "de", c -> c.language));
         reads.put("checkbox_small_icon_mode", new Read(false, true, c -> c.smallIconMode));
@@ -392,7 +392,6 @@ public class SettingsKeysTest {
         reads.put("checkbox_network_priority", new Read(true, false, c -> c.networkPriority));
         reads.put("checkbox_submit_hint", new Read(false, true, c -> c.submitHint));
         reads.put("checkbox_covering_decoder_size", new Read(false, true, c -> c.coveringDecoderSize));
-        reads.put("checkbox_pyrowave_preacquire", new Read(false, true, c -> c.pyroWavePreacquire));
         reads.put("checkbox_codec_direct", new Read(false, true, c -> c.codecDirect));
         reads.put("checkbox_receive_decode_priority", new Read(false, true, c -> c.receiveDecodePriority));
         reads.put("checkbox_client_roaming", new Read(true, false, c -> c.clientRoaming));

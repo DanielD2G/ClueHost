@@ -23,18 +23,6 @@ fn hdr_enabled_at_startup_still_prepares_hdr10_for_the_first_stream() {
     }
 }
 
-/// A PC, game or profile that turns the compute queue on asks for it before the renderer, as HDR does.
-#[test]
-fn any_layer_turning_on_the_compute_queue_asks_for_it() {
-    let settings = crate::config::Settings::default();
-    let none: Vec<crate::config::Overrides> = vec![crate::config::Overrides::default()];
-    assert!(!super::any_async_compute_asked(&settings, &none));
-    let own: crate::config::Overrides = serde_json::from_str("{\"pyrowave_async_compute\": true}").unwrap();
-    assert!(super::any_async_compute_asked(&settings, &[own]));
-    let global = crate::config::Settings { pyrowave_async_compute: true, ..Default::default() };
-    assert!(super::any_async_compute_asked(&global, &none));
-}
-
 /// A launcher at rest presents nothing, but what the window itself lost has to come back.
 #[test]
 fn the_window_changing_asks_for_a_frame_and_a_worker_or_the_pointer_does_not() {
