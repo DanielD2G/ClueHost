@@ -116,3 +116,38 @@ fn wait_for_output_uses_watchdog_bound_and_wakes_immediately_on_event() -> Resul
     );
     Ok(())
 }
+
+#[test]
+fn phase_source_keeps_display_matched_streams_standing_aside_unless_tearing() {
+    let p120 = Duration::from_nanos(8_333_333);
+    let jitter = Some(Duration::from_nanos(7_400_000));
+    // 120 Hz display at 120 fps: both unknown startup and brief compositor jitter keep at_rate.
+    assert_eq!(
+        effective_phase_source(p120, None, None, Some(120)),
+        (Some(p120), Some(p120))
+    );
+    assert_eq!(
+        effective_phase_source(p120, jitter, jitter, Some(120)),
+        (Some(p120), Some(p120))
+    );
+    // Sustained tearing (>25% faster than stream) still exposes surplus intervals.
+    let tearing = Some(Duration::from_nanos(6_000_000));
+    assert_eq!(
+        effective_phase_source(p120, tearing, tearing, Some(120)),
+        (tearing, tearing)
+    );
+    // Faster displays (144/240 Hz) or higher-rate-than-stream (60 fps on 120 Hz) pass through.
+    assert_eq!(
+        effective_phase_source(p120, jitter, jitter, Some(240)),
+        (jitter, jitter)
+    );
+    assert_eq!(
+        effective_phase_source(
+            Duration::from_nanos(16_666_667),
+            Some(p120),
+            Some(p120),
+            Some(120)
+        ),
+        (Some(p120), Some(p120))
+    );
+}

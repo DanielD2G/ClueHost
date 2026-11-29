@@ -358,12 +358,16 @@ pub(super) fn advance_pacing(
             // displays follow each frame and need no lock.
             match (!vrr)
                 .then(|| {
+                    let display_hz =
+                        butterpollo_win_graphics::capture::published_refresh_hz(&latest.output())
+                            .filter(|&hz| hz > 1);
                     phase_interval(
                         s,
                         begin,
                         period,
                         pacing.picture_interval,
                         pacing.picture_mean,
+                        display_hz,
                     )
                 })
                 .flatten()
@@ -386,7 +390,7 @@ pub(super) fn advance_pacing(
         // Phase lock: the grid follows the client's refresh, at a
         // phase that gets frames there just before its latch.
         // Without reports this is the original fixed-period path.
-        match phase_interval(s, begin, period, None, None) {
+        match phase_interval(s, begin, period, None, None, None) {
             Some(interval) => {
                 cadence.submitted_after(begin, interval);
                 *phase_locked = true;

@@ -66,6 +66,7 @@ pub struct Session {
     /// their leases gave back since the last poll.
     returns: Option<Arc<Mutex<crate::compute::Returns>>>,
     freed: Arc<Mutex<Vec<usize>>>,
+    future_stamps: super::wgc::FutureStampFilter,
 }
 impl Session {
     /// Captures display `name`, or `window` (an HWND) with `name`'s GPU.
@@ -264,6 +265,7 @@ impl Session {
             frame,
             returns: returns.map(|returns| Arc::new(Mutex::new(returns))),
             freed: Arc::default(),
+            future_stamps: super::wgc::FutureStampFilter::default(),
         })
     }
     pub(super) fn frame_signal(&self) -> &crate::timing::Signal {
@@ -322,6 +324,7 @@ impl Session {
                     self.slots.publish(slot, sequence)?;
                     self.last_reply = now;
                     let (captured, stamp) = qpc_timestamps(qpc);
+                    let captured = self.future_stamps.adjust(now, captured, stamp);
                     self.pending
                         .push_back((slot, sequence, captured, stamp, focus));
                 }

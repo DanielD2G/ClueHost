@@ -522,6 +522,42 @@ fn wgc_startup_failure_uses_the_same_fallback_as_recovery() {
 }
 
 #[test]
+fn future_wgc_stamps_recover_clean_cadence_without_passing_now() {
+    let base = Instant::now() + Duration::from_secs(10);
+    let mut filter = wgc::FutureStampFilter::default();
+    let mut adjusted = Vec::new();
+    let period = Duration::from_nanos(8_333_333);
+    let offsets_us: [i64; 6] = [-1500, 1800, -900, 1400, -1700, 1200];
+    for frame in 0..80u32 {
+        let vblank = base + period * frame;
+        let offset = offsets_us[frame as usize % offsets_us.len()];
+        let now = if offset >= 0 {
+            vblank + Duration::from_micros(offset as u64)
+        } else {
+            vblank - Duration::from_micros((-offset) as u64)
+        };
+        let stamp = vblank + Duration::from_micros(5300);
+        let captured = filter.adjust(now, now, Some(stamp));
+        assert!(captured <= now, "frame {frame} timestamp exceeded now");
+        adjusted.push(captured);
+    }
+    for pair in adjusted[35..].windows(2) {
+        let delta = pair[1].duration_since(pair[0]);
+        assert!(
+            delta >= Duration::from_micros(8000) && delta <= Duration::from_micros(8600),
+            "settled WGC interval drifted: {delta:?}"
+        );
+    }
+    // Past stamps remain untouched.
+    let past_now = *adjusted.last().unwrap() + period * 2;
+    let past_stamp = past_now - Duration::from_millis(2);
+    assert_eq!(
+        filter.adjust(past_now, past_stamp, Some(past_stamp)),
+        past_stamp
+    );
+}
+
+#[test]
 fn working_wgc_and_explicit_ddx_do_not_open_another_backend() {
     let w = RecordedWarnings::default();
     for kind in ["wgc", "ddx", "dxgi"] {

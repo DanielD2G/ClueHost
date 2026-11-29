@@ -1,0 +1,4 @@
+# HDR capture recovery and desktop pacing
+
+- **Cleaner physical-display HDR across exclusive-fullscreen transitions.** Desktop Duplication now refreshes live display colour state before choosing HDR capture formats, accepts 10-bit PQ (`R10G10B10A2_UNORM`) alongside FP16 when active, ignores uninitialized initial empty frames, and automatically returns to Windows Graphics Capture once an exclusive-fullscreen application leaves the display.
+- **Smoother desktop and browser arrival pacing.** Windows Graphics Capture recovers smooth scanout intervals from future DWM timestamps, Desktop Duplication pointer-only updates no longer fragment active picture cadence or trigger spurious phase locks, 1:1 display streams keep phase lock standing aside through brief compositor jitter, and arrival prediction caps waits short of `late` send gaps when a 240 Hz display skips occasional refreshes.

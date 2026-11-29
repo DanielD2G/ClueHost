@@ -52,6 +52,25 @@ fn duplication_reopen_for_hdr(
         && output::in_hdr(current) == Some(true)
 }
 
+/// Whether DXGI `AcquireNextFrame` returned without a desktop surface to copy or cache:
+/// - before the first desktop frame arrives (`!has_cached_desktop && accumulated_frames == 0`),
+///   an event with `LastPresentTime == 0` can leave the surface uninitialized/black;
+/// - after a desktop is cached, a hidden pointer-only update (`!prev_cursor_shown && !cursor_shown`)
+///   changes nothing visible on screen.
+fn duplication_skips_frame(
+    last_present_time: i64,
+    accumulated_frames: u32,
+    has_cached_desktop: bool,
+    prev_cursor_shown: bool,
+    cursor_shown: bool,
+) -> bool {
+    if last_present_time != 0 {
+        return false;
+    }
+    (!has_cached_desktop && accumulated_frames == 0)
+        || (has_cached_desktop && !prev_cursor_shown && !cursor_shown)
+}
+
 /// Desktop Duplication hands a turned display's frames over as the display
 /// scans them out, sideways or upside down for the stream, so it refuses one
 /// rather than stream it so. Windows Graphics Capture captures it upright.
@@ -86,6 +105,11 @@ impl Duplication {
         if hdr && let Some(reason) = missing(build, Feature::OutputDesc1) {
             tracing::warn!("{reason} An HDR stream will be captured as SDR.");
         }
+        if hdr {
+            // Refresh before choosing formats so exclusive-fullscreen or HDR mode
+            // switches do not open BGRA8 from a one-second-stale SDR colour cache.
+            gpu.refresh_color();
+        }
         let pre_open_desc = gpu.color_description()?;
         let pre_open_color_space = pre_open_desc.map(|desc| desc.color_space);
         let pre_open_in_hdr = output::in_hdr(pre_open_desc);
@@ -94,7 +118,11 @@ impl Duplication {
         // access in a loop whenever Windows composes the output in FP16, as it
         // does for advanced color or after another virtual display arrives.
         let formats: &[DXGI_FORMAT] = if native_hdr {
-            &[DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_B8G8R8A8_UNORM]
+            &[
+                DXGI_FORMAT_R16G16B16A16_FLOAT,
+                DXGI_FORMAT_R10G10B10A2_UNORM,
+                DXGI_FORMAT_B8G8R8A8_UNORM,
+            ]
         } else {
             &[DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT]
         };
@@ -177,7 +205,13 @@ impl Duplication {
             hdr,
             supports_fp16,
             surface_format: desc.ModeDesc.Format,
-            color_space: pre_open_color_space,
+            color_space: if reopen_now {
+                pre_open_color_space
+            } else {
+                current_desc
+                    .map(|desc| desc.color_space)
+                    .or(pre_open_color_space)
+            },
             color_check: if reopen_now {
                 Instant::now()
             } else {
@@ -255,15 +289,15 @@ impl Duplication {
         let fresh = desktop_updated || self.last_desktop.is_none();
         let result: Result<_> = (|| {
             self.cursor.update(&self.gpu, &self.duplicate, &info)?;
-            // A pointer-only update while the pointer stays hidden (mouse-look
-            // in a game) changes nothing on screen. Publishing the picture
-            // again spent the pacing slot of the game's next frame. The frame
-            // is released at the next acquisition.
-            if info.LastPresentTime == 0
-                && self.last_desktop.is_some()
-                && !shown
-                && !self.cursor.shown()
-            {
+            // Skip uninitialized initial/empty acquisitions before the first desktop
+            // present as well as hidden-pointer-only updates on a cached desktop.
+            if duplication_skips_frame(
+                info.LastPresentTime,
+                info.AccumulatedFrames,
+                self.last_desktop.is_some(),
+                shown,
+                self.cursor.shown(),
+            ) {
                 return Ok(None);
             }
             let texture: ID3D11Texture2D = resource.context("empty captured texture")?.cast()?;
@@ -280,6 +314,7 @@ impl Duplication {
                 image.cursor = self.cursor.snapshot();
                 image.published = Instant::now();
                 image.origin = origin;
+                image.desktop_updated = desktop_updated;
             }
             Ok(image)
         })();
@@ -446,5 +481,20 @@ mod tests {
             Some(DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020),
             sdr_desc,
         ));
+    }
+
+    #[test]
+    fn duplication_skips_uninitialized_initial_frames_and_hidden_cursor_updates() {
+        // Initial cursor-only/empty acquire before any desktop present has no valid pixels.
+        assert!(duplication_skips_frame(0, 0, false, false, false));
+        assert!(duplication_skips_frame(0, 0, false, true, true));
+        // An initial acquire reporting accumulated frames or a present time captures normally.
+        assert!(!duplication_skips_frame(0, 1, false, false, false));
+        assert!(!duplication_skips_frame(1234, 0, false, false, false));
+        // Once cached, only hidden-pointer-only updates are skipped.
+        assert!(duplication_skips_frame(0, 0, true, false, false));
+        assert!(!duplication_skips_frame(0, 0, true, false, true));
+        assert!(!duplication_skips_frame(0, 0, true, true, false));
+        assert!(!duplication_skips_frame(0, 0, true, true, true));
     }
 }

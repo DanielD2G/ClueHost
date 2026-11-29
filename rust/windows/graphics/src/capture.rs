@@ -74,7 +74,8 @@ pub use duplication::Duplication;
 use duplication::duplication_upright;
 pub use env::CaptureEnv;
 pub use luid_resolve::{missing_gpu_text, render_gpu};
-pub(crate) use output::{current_refresh_hz, published_refresh_hz};
+pub(crate) use output::current_refresh_hz;
+pub use output::published_refresh_hz;
 pub(crate) use pool::GpuPool;
 #[cfg(test)]
 use pool::{GPU_SNAPSHOT_CAPACITY, snapshot_capacity};

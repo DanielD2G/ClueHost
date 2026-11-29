@@ -86,6 +86,9 @@ pub struct GpuImage {
     /// enhancement reuses the picture it made from the same content. 0 when
     /// the capture does not repeat.
     pub origin: u64,
+    /// Whether this picture reflects an updated desktop surface (always `true`
+    /// except for Desktop Duplication pointer-only updates with `LastPresentTime == 0`).
+    pub desktop_updated: bool,
 }
 /// A shown pointer Desktop Duplication supplied beside a picture.
 pub struct PointerShape<'a> {
@@ -139,6 +142,7 @@ impl GpuImage {
             focus: None,
             repeat: false,
             origin: 0,
+            desktop_updated: true,
         }
     }
     /// Take `source`'s timing, pointer, focus and content identity for a
@@ -152,6 +156,7 @@ impl GpuImage {
         self.focus = source.focus;
         self.repeat = source.repeat;
         self.origin = source.origin;
+        self.desktop_updated = source.desktop_updated;
     }
     /// Leave the pointer out of this picture, for a device that draws it itself. Only a
     /// pointer the capture supplies apart can be left out.

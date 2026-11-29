@@ -391,10 +391,12 @@ impl Media {
                 // When to ask again whether a frozen display's picture is one
                 // Windows Graphics Capture cannot see; see the `Ok(None)` arm.
                 let mut stall_check = Instant::now();
-                // One attempt per capture worker, and whether it moved the stream
-                // to Desktop Duplication for good: from then on it reopens there.
+                let mut exit_probe = Instant::now();
+                // One attempt per capture worker while exclusive fullscreen stays
+                // in front; clears once the display exits exclusive fullscreen.
                 let mut duplication_tried = false;
                 let mut switched_to_duplication = false;
+                let mut fullscreen_exited_since: Option<Instant> = None;
                 // Constant-rate capture (`capture = wgcc`): one picture per
                 // stream slot, the last one again when nothing new was
                 // composed for it. `origin` names the content of a fresh
@@ -419,6 +421,50 @@ impl Media {
                             switched_to_duplication,
                         );
                         user_desktop = available;
+                        let now = Instant::now();
+                        let exit_duplication_to_wgc = if switched_to_duplication
+                            && capture.backend() == "ddx"
+                            && !matches!(kind.as_str(), "ddx" | "dxgi")
+                            && fullscreen_probe_due(now, &mut exit_probe)
+                        {
+                            let exclusive =
+                                butterpollo_win_graphics::foreground::exclusive_fullscreen();
+                            let in_front = if exclusive {
+                                butterpollo_win_graphics::foreground::in_front(&target.0)
+                            } else {
+                                butterpollo_media_policy::capture_policy::InFront::Nothing
+                            };
+                            if !exclusive
+                                || in_front
+                                    != butterpollo_media_policy::capture_policy::InFront::Covering
+                            {
+                                let since = *fullscreen_exited_since.get_or_insert(now);
+                                butterpollo_media_policy::capture_policy::return_to_wgc_from_duplication(
+                                    switched_to_duplication,
+                                    capture.backend(),
+                                    &kind,
+                                    exclusive,
+                                    in_front,
+                                    now.saturating_duration_since(since),
+                                    false,
+                                )
+                            } else {
+                                fullscreen_exited_since = None;
+                                false
+                            }
+                        } else {
+                            false
+                        };
+                        if exit_duplication_to_wgc {
+                            tracing::info!(
+                                output = %target.0,
+                                "exclusive-fullscreen app left the display; returning capture to Windows Graphics Capture"
+                            );
+                            switched_to_duplication = false;
+                            duplication_tried = false;
+                            fullscreen_exited_since = None;
+                            capture_warnings.clear("capture_backend");
+                        }
                         // Back from the primary display once the stream's returns.
                         let returned = on_primary
                             && butterpollo_win_graphics::capture::display_present(&next.0);
@@ -429,6 +475,7 @@ impl Media {
                         // backend reopens on a new device below, releasing the encoder.
                         let in_place = !restart
                             && !return_to_wgc
+                            && !exit_duplication_to_wgc
                             && !returned
                             && next != target
                             && worker_targets.display_target() == opened_display;
@@ -457,7 +504,12 @@ impl Media {
                                 Err(error) => tracing::info!(error = %format!("{error:#}"), to = %next.0, "the capture could not switch target on its device; reopening it"),
                             }
                         }
-                        if restart || next != target || return_to_wgc || returned {
+                        if restart
+                            || next != target
+                            || return_to_wgc
+                            || exit_duplication_to_wgc
+                            || returned
+                        {
                             let previous_output = target.0.clone();
                             let lost = std::mem::replace(&mut capture, Capture::Closed);
                             progress.mark(crate::stall_watch::Phase::Reopen);
@@ -475,6 +527,7 @@ impl Media {
                             if target.0 != previous_output {
                                 switched_to_duplication = false;
                                 duplication_tried = false;
+                                fullscreen_exited_since = None;
                             } else if switched_to_duplication && capture.backend() == "ddx" {
                                 capture_warnings.set("capture_backend", DUPLICATION_WARNING);
                             }
@@ -511,12 +564,13 @@ impl Media {
                         Ok(Some(image)) => {
                             last_frame = Instant::now();
                             capture_warnings.clear("capture_recovery");
-                            let (captured, focus) = (image.captured, image.focus);
+                            let (captured, focus, desktop_updated) =
+                                (image.captured, image.focus, image.desktop_updated);
                             if let Some(rate) = &mut constant {
                                 origin = publication;
                                 rate.published(image.published);
                             }
-                            worker.publish_focus(image, captured, focus)?;
+                            worker.publish_capture(image, captured, focus, desktop_updated)?;
                         }
                         Ok(None) => {
                             // Windows Graphics Capture reads the compositor's output. An
@@ -575,8 +629,10 @@ impl Media {
                                     if target.0 != previous_output {
                                         switched_to_duplication = false;
                                         duplication_tried = false;
+                                        fullscreen_exited_since = None;
                                     } else if capture.backend() == "ddx" {
                                         switched_to_duplication = true;
+                                        fullscreen_exited_since = None;
                                         capture_warnings.set("capture_backend", DUPLICATION_WARNING);
                                     }
                                     opened_display = worker_targets.display_target();
@@ -693,6 +749,30 @@ impl Media {
                             } else {
                                 capture_warnings.set("capture_recovery", format!("Capture interrupted ({e:#}); reopening capture, with a frozen picture until frames resume. If this repeats, keep the display mode stable and check the WGC helper and graphics driver."));
                             }
+                            if switched_to_duplication {
+                                let exclusive =
+                                    butterpollo_win_graphics::foreground::exclusive_fullscreen();
+                                let in_front =
+                                    butterpollo_win_graphics::foreground::in_front(&target.0);
+                                if butterpollo_media_policy::capture_policy::return_to_wgc_from_duplication(
+                                    switched_to_duplication,
+                                    capture.backend(),
+                                    &kind,
+                                    exclusive,
+                                    in_front,
+                                    Duration::ZERO,
+                                    true,
+                                ) {
+                                    tracing::info!(
+                                        output = %target.0,
+                                        "exclusive-fullscreen app is no longer covering the display during recovery; returning capture to Windows Graphics Capture"
+                                    );
+                                    switched_to_duplication = false;
+                                    duplication_tried = false;
+                                    fullscreen_exited_since = None;
+                                    capture_warnings.clear("capture_backend");
+                                }
+                            }
                             let previous_output = target.0.clone();
                             let lost = std::mem::replace(&mut capture, Capture::Closed);
                             progress.mark(crate::stall_watch::Phase::Reopen);
@@ -709,6 +789,7 @@ impl Media {
                             if target.0 != previous_output {
                                 switched_to_duplication = false;
                                 duplication_tried = false;
+                                fullscreen_exited_since = None;
                             } else if switched_to_duplication && capture.backend() == "ddx" {
                                 capture_warnings.set("capture_backend", DUPLICATION_WARNING);
                             }

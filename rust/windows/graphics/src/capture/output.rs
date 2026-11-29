@@ -556,7 +556,7 @@ where
 
 /// The refresh rate the display watcher last published for the output named
 /// `name`; `None` when no device watches it.
-pub(crate) fn published_refresh_hz(name: &str) -> Option<u32> {
+pub fn published_refresh_hz(name: &str) -> Option<u32> {
     let watched = REFRESH
         .lock()
         .unwrap()

@@ -552,6 +552,38 @@ impl EncoderRecovery {
 /// keyframe anyway, in case the client's decoder could not follow it.
 const RFI_CONFIRM_KEYFRAME: Duration = Duration::from_secs(1);
 
+/// Normalizes the observed source cadence for [`butterpollo_media_policy::phase_sync::PhaseSync`]
+/// when arrival pacing captures a display whose refresh rate is at or below the stream rate
+/// (for instance, a 120 Hz display streamed at 120 fps). Brief callback or compositor jitter on
+/// a 1:1 display does not mean the display can deliver surplus frames, so unless captures show
+/// sustained >25% tearing excess, keep phase lock standing aside instead of steering `±250 µs`.
+fn effective_phase_source(
+    period: Duration,
+    picture: Option<Duration>,
+    mean: Option<Duration>,
+    display_hz: Option<u32>,
+) -> (Option<Duration>, Option<Duration>) {
+    let Some(hz) = display_hz.filter(|&hz| hz > 1) else {
+        return (picture, mean);
+    };
+    let display_ns = 1_000_000_000u64 / u64::from(hz);
+    let period_ns = period.as_nanos().min(u128::from(u64::MAX)) as u64;
+    if display_ns.saturating_mul(64) < period_ns.saturating_mul(63) {
+        return (picture, mean);
+    }
+    let tearing_surplus = match (picture, mean) {
+        (Some(p), Some(m)) => {
+            !p.is_zero() && m.as_nanos().saturating_mul(5) < u128::from(period_ns).saturating_mul(4)
+        }
+        _ => false,
+    };
+    if tearing_surplus {
+        (picture, mean)
+    } else {
+        (Some(period), Some(period))
+    }
+}
+
 /// The interval to the frame after one captured at `at` while the client sends phase
 /// lock reports: its refresh with the phase correction. `None` otherwise, and then the
 /// caller keeps its original pacing. `picture` and `mean` are the source's median and mean
@@ -563,9 +595,11 @@ fn phase_interval(
     period: Duration,
     picture: Option<Duration>,
     mean: Option<Duration>,
+    display_hz: Option<u32>,
 ) -> Option<Duration> {
+    let (source_picture, source_mean) = effective_phase_source(period, picture, mean, display_hz);
     let mut sync = s.phase_sync.lock().unwrap();
-    sync.set_source(picture, mean, period);
+    sync.set_source(source_picture, source_mean, period);
     let interval = sync.interval(at, period);
     match sync.aside_changed() {
         Some(true) => tracing::info!(

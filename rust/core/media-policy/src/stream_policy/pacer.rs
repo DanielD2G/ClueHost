@@ -369,10 +369,21 @@ impl Pacer {
                     && (self.extends || presented.duration_since(*start) < interval / 2)
             })
             .unwrap_or(presented);
+        // A late picture interval that is both at least 1.5x the median and
+        // nearly a whole stream period (e.g. an 8.33 ms skipped refresh on a
+        // 240 Hz display at 120 fps, or 16.67 ms on 120 Hz at 60 fps) is a
+        // skipped display refresh rather than a split median or render jitter:
+        // waiting partway into an empty refresh cannot catch the skipped frame
+        // and only stretches the held frame into a `late` gap.
         let late = since
-            + self.late_picture.map_or(interval, |late| {
-                late.clamp(interval, interval + self.period / 4)
-            });
+            + self
+                .late_picture
+                .filter(|late| {
+                    !(*late >= interval + interval / 2 && *late >= self.period.mul_f64(0.875))
+                })
+                .map_or(interval, |late| {
+                    late.clamp(interval, interval + self.period / 4)
+                });
         (since, late)
     }
     /// How long after its present a capture reaches the claim: the longest

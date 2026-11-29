@@ -19,6 +19,39 @@ pub fn notification_wait_interval(idle: Duration, pending: bool, poll: Duration)
 /// own.
 pub const FULLSCREEN_STALL: Duration = Duration::from_secs(2);
 
+/// How long an automatic stream stays on Desktop Duplication after an exclusive-fullscreen
+/// app stops covering the display before returning to the configured capture backend.
+pub const FULLSCREEN_EXIT: Duration = Duration::from_secs(2);
+
+/// Whether a display stream moved to Desktop Duplication by the exclusive-fullscreen
+/// fallback (`switched_to_duplication`) should return to `kind` (`"wgc"`).
+///
+/// On steady polling (`reopen_after_error == false`), wait [`FULLSCREEN_EXIT`] after Windows
+/// reports that exclusive fullscreen ended or no longer covers the display so brief mode
+/// transitions inside a fullscreen game do not flicker between backends. On capture
+/// interruption recovery (`reopen_after_error == true`), return immediately once exclusive
+/// fullscreen is neither active nor covering the display.
+pub fn return_to_wgc_from_duplication(
+    switched_to_duplication: bool,
+    capture_backend: &str,
+    kind: &str,
+    exclusive_fullscreen: bool,
+    in_front: InFront,
+    exit_idle: Duration,
+    reopen_after_error: bool,
+) -> bool {
+    if !switched_to_duplication || matches!(kind, "ddx" | "dxgi") {
+        return false;
+    }
+    if reopen_after_error {
+        !exclusive_fullscreen && in_front != InFront::Covering
+    } else {
+        capture_backend == "ddx"
+            && (!exclusive_fullscreen || in_front != InFront::Covering)
+            && exit_idle >= FULLSCREEN_EXIT
+    }
+}
+
 /// What sits in front of the streamed display, for [`duplication_for_fullscreen`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InFront {
@@ -259,6 +292,29 @@ impl Freshness {
     }
     pub fn observe(&mut self, captured: u64, delay: u64) {
         self.observe_focus(captured, delay, None);
+    }
+    /// Observe a capture with both its focus-window classification and whether
+    /// the captured desktop surface actually updated (`desktop_updated`).
+    /// Pointer-only Desktop Duplication acquisitions (`desktop_updated == false`)
+    /// during active display motion still publish immediately to keep cursor
+    /// motion smooth, without splitting the active picture's interval history.
+    pub fn observe_capture(
+        &mut self,
+        captured: u64,
+        delay: u64,
+        focus: Option<bool>,
+        desktop_updated: bool,
+    ) {
+        if !desktop_updated
+            && self
+                .picture
+                .is_some_and(|start| captured > start && captured - start < Self::FOCUS_ANIMATING)
+        {
+            self.extends = false;
+            self.new_source_picture = false;
+            return;
+        }
+        self.observe_focus(captured, delay, focus);
     }
     /// Observe a capture and whether it changed the focus window (the
     /// foreground window): `None` when the capture cannot tell. A 60 Hz game

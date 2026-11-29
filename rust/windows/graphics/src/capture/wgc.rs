@@ -82,6 +82,67 @@ pub struct Wgc {
     /// Whether the compositions since the last published picture changed
     /// the foreground window (the frame pool's closures borrow `self`).
     focus: std::sync::Mutex<focus::Focus>,
+    future_stamps: FutureStampFilter,
+}
+
+/// Smooths future WGC `SystemRelativeTime` timestamps back into monotonic past
+/// `captured` instants (`<= now`) by tracking a bounded sliding window of the
+/// DWM scanout-to-callback lead. Past timestamps pass through unchanged.
+#[derive(Default)]
+pub(super) struct FutureStampFilter {
+    last_stamp: Option<Instant>,
+    last_captured: Option<Instant>,
+    bucket_max: Duration,
+    previous_max: Duration,
+    samples: u8,
+}
+
+impl FutureStampFilter {
+    const MAX_LEAD: Duration = Duration::from_millis(50);
+    const MAX_GAP: Duration = Duration::from_millis(100);
+
+    pub(super) fn adjust(
+        &mut self,
+        now: Instant,
+        captured: Instant,
+        stamp: Option<Instant>,
+    ) -> Instant {
+        let Some(stamp) = stamp.filter(|&s| s > now) else {
+            *self = Self::default();
+            self.last_captured = Some(captured);
+            return captured;
+        };
+        let lead = stamp.duration_since(now);
+        let reset = lead > Self::MAX_LEAD
+            || self
+                .last_stamp
+                .is_some_and(|prev| stamp < prev || stamp.duration_since(prev) > Self::MAX_GAP);
+        if reset {
+            self.bucket_max = lead;
+            self.previous_max = lead;
+            self.samples = 1;
+        } else {
+            self.bucket_max = self.bucket_max.max(lead);
+            self.samples += 1;
+            if self.samples >= 32 {
+                self.previous_max = self.bucket_max;
+                self.bucket_max = lead;
+                self.samples = 1;
+            }
+        }
+        let bias = self.bucket_max.max(self.previous_max);
+        let mut candidate = stamp.checked_sub(bias).unwrap_or(now).min(now);
+        if self.last_stamp.is_some_and(|prev| stamp > prev)
+            && let Some(prev_captured) = self.last_captured
+            && candidate <= prev_captured
+            && now > prev_captured
+        {
+            candidate = now.min(prev_captured + Duration::from_nanos(1));
+        }
+        self.last_stamp = Some(stamp);
+        self.last_captured = Some(candidate);
+        candidate
+    }
 }
 /// Handles kept as numbers so the capture can move threads.
 #[derive(Clone, Copy, Debug)]
@@ -398,6 +459,7 @@ impl Wgc {
                     }
                     Source::Window(_) => None,
                 })),
+                future_stamps: FutureStampFilter::default(),
             };
             // Own the pool/session before starting so failure closes them
             // just like normal capture teardown.
@@ -509,6 +571,7 @@ impl Wgc {
                 })
             });
             let (presented, stamp) = wgc_presentation(&frame);
+            let presented = self.future_stamps.adjust(now, presented, stamp);
             self.held = Some((frame, deadline.unwrap_or(now), presented, stamp));
         }
         if self

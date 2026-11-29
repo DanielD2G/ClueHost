@@ -634,3 +634,40 @@ fn a_second_composition_of_each_game_frame_does_not_age_vrr_claims() {
         }
     }
 }
+
+#[test]
+fn dropped_240hz_refreshes_bound_prediction_before_late_send_gap() {
+    // Reproduces Run C (#176): a 120 fps stream reading a 240 Hz display that drops ~6% of
+    // refreshes (inflating late_picture to 8.33 ms = 2x the 4.17 ms refresh). Treating that
+    // skipped refresh as jitter stretched `noticed` to `presented + 6.25 + 1 = 11.42 ms`
+    // (past 1.25 * period = 10.42 ms into `late` send gaps). Ignoring >=1.5x skipped-refresh
+    // outliers keeps the deadline at `next + PREDICTED_NOTICE` (`9.33 ms`).
+    let start = Instant::now();
+    let period = Duration::from_secs_f64(PERIOD / 1000.);
+    let interval = Duration::from_secs_f64(1. / 240.);
+    let mut pacer = Pacer::new(start, period);
+    pacer.claimed(start);
+    let presented = start + interval;
+    let detected = presented + Duration::from_micros(50);
+    // Two skipped 240 Hz refreshes push late_picture to 2 * interval.
+    pacer.observe_picture(Some(presented), Some(interval * 2));
+    let Pace::WaitUntil(deadline) = pacer.decide(detected, presented, Some(interval)) else {
+        panic!("expected prediction wait before next slot");
+    };
+    assert!(
+        deadline <= start + period + Pacer::PREDICTED_NOTICE + Duration::from_micros(1),
+        "skipped refresh inflated prediction wait: {:?} > {:?}",
+        deadline - start,
+        period + Pacer::PREDICTED_NOTICE
+    );
+
+    // Zero added latency for a capped 120 Hz game on 120 fps stream.
+    let game = source(PERIOD, 2., |_| 0.);
+    let game_claims = simulate(PERIOD, &game, |_| 0.05);
+    assert_eq!(game_claims.len(), game.len());
+    assert!(
+        game_claims
+            .iter()
+            .all(|(claim, p)| (claim - p - 0.05).abs() < 1e-6)
+    );
+}

@@ -468,6 +468,7 @@ fn in_place_cached(
         focus: None,
         repeat: false,
         origin: 0,
+        desktop_updated: true,
     }
 }
 

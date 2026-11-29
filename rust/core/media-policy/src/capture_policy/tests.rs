@@ -617,3 +617,89 @@ fn publication_preserves_static_updates_and_a_waiting_encode_slot() {
     assert_eq!(history.observe(32_000_000), 8_000_000);
     assert_eq!(history.observe(432_000_000), 8_000_000);
 }
+
+#[test]
+fn automatic_stream_returns_to_wgc_when_exclusive_fullscreen_exits() {
+    let wait = FULLSCREEN_EXIT;
+    // Still exclusive and covering: stay on Desktop Duplication.
+    assert!(!return_to_wgc_from_duplication(
+        true,
+        "ddx",
+        "wgc",
+        true,
+        InFront::Covering,
+        wait + Duration::from_secs(1),
+        false,
+    ));
+    // Exited before FULLSCREEN_EXIT debounce: wait before switching back.
+    assert!(!return_to_wgc_from_duplication(
+        true,
+        "ddx",
+        "wgc",
+        false,
+        InFront::Nothing,
+        wait - Duration::from_millis(1),
+        false,
+    ));
+    // Exited past FULLSCREEN_EXIT (or switched to borderless): return to WGC.
+    assert!(return_to_wgc_from_duplication(
+        true,
+        "ddx",
+        "wgc",
+        false,
+        InFront::Covering,
+        wait,
+        false,
+    ));
+    // On capture error recovery: return immediately when neither active nor covering.
+    assert!(return_to_wgc_from_duplication(
+        true,
+        "ddx",
+        "wgc",
+        false,
+        InFront::Nothing,
+        Duration::ZERO,
+        true,
+    ));
+    assert!(!return_to_wgc_from_duplication(
+        true,
+        "ddx",
+        "wgc",
+        true,
+        InFront::Covering,
+        Duration::ZERO,
+        true,
+    ));
+    // Explicit Desktop Duplication streams never switch to WGC.
+    assert!(!return_to_wgc_from_duplication(
+        true,
+        "ddx",
+        "ddx",
+        false,
+        InFront::Nothing,
+        wait,
+        true,
+    ));
+}
+
+#[test]
+fn pointer_only_updates_on_animating_desktop_do_not_split_pictures() {
+    let mut cadence = Freshness::default();
+    let frame_ns = 8_333_333u64;
+    for frame in 0..20u64 {
+        let ts = 1_000_000_000 + frame * frame_ns;
+        cadence.observe_capture(ts, 100_000, None, true);
+        assert!(cadence.new_source_picture());
+        // Interleave cursor-only updates 3 ms after the frame while animating.
+        cadence.observe_capture(ts + 3_000_000, 100_000, None, false);
+        assert!(!cadence.new_source_picture());
+        assert!(!cadence.extends_picture());
+    }
+    assert_eq!(cadence.picture_interval(), Some(frame_ns));
+    assert_eq!(cadence.picture_mean_interval(), Some(frame_ns));
+
+    // Once the desktop has been static past FOCUS_ANIMATING, cursor updates still count.
+    let idle_cursor = 1_000_000_000 + 20 * frame_ns + 80_000_000;
+    cadence.observe_capture(idle_cursor, 100_000, None, false);
+    assert!(cadence.new_source_picture());
+}

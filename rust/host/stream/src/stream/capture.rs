@@ -310,7 +310,21 @@ impl<T> Latest<T> {
         captured: Instant,
         focus: Option<bool>,
     ) -> Result<()> {
-        self.publish(image, captured, focus, false).map(|_| ())
+        self.publish(image, captured, focus, false, true)
+            .map(|_| ())
+    }
+    /// Like [`Self::publish_focus`], also telling cadence tracking whether
+    /// the captured desktop pixels updated (`desktop_updated == false` for DDX
+    /// pointer-only updates).
+    pub(super) fn publish_capture(
+        &self,
+        image: Arc<T>,
+        captured: Instant,
+        focus: Option<bool>,
+        desktop_updated: bool,
+    ) -> Result<()> {
+        self.publish(image, captured, focus, false, desktop_updated)
+            .map(|_| ())
     }
     /// Publish the newest picture again because nothing was composed for the
     /// stream's slot (`capture = wgcc`). Pacing sees a picture of its own at
@@ -318,7 +332,7 @@ impl<T> Latest<T> {
     /// game presented nothing. Whether it was published: a capture restart
     /// refuses it, and the caller then leaves the slot for the next try.
     pub(super) fn publish_repeat(&self, image: Arc<T>, captured: Instant) -> Result<bool> {
-        self.publish(image, captured, None, true)
+        self.publish(image, captured, None, true, true)
     }
     fn publish(
         &self,
@@ -326,6 +340,7 @@ impl<T> Latest<T> {
         captured: Instant,
         focus: Option<bool>,
         repeat: bool,
+        desktop_updated: bool,
     ) -> Result<bool> {
         let now = Instant::now();
         let nanos =
@@ -343,7 +358,9 @@ impl<T> Latest<T> {
         if repeat {
             state.cadence.observe_repeat(captured_ns, delay_ns);
         } else {
-            state.cadence.observe_focus(captured_ns, delay_ns, focus);
+            state
+                .cadence
+                .observe_capture(captured_ns, delay_ns, focus, desktop_updated);
         }
         self.captures.fetch_add(1, Ordering::Relaxed);
         if state.cadence.new_source_picture() {
