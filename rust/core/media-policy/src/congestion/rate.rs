@@ -31,6 +31,7 @@ impl Congestion {
             self.loss_bps = self.max_bps as f64;
             self.state = RateState::Hold;
             self.recovering = None;
+            self.loss_fence_us = None;
             return Decision::default();
         }
         let before = self.target_bps();
@@ -126,6 +127,10 @@ impl Congestion {
                 // The delay-based rate starts its climb from here too.
                 self.delay_bps = self.delay_bps.min(cut);
                 self.last_loss_cut = Some(now_us);
+                self.loss_fence_us = Some(now_us.saturating_add(rtt_us));
+                self.losses.clear();
+                self.losses_packets_sum = 0;
+                self.losses_lost_sum = 0;
                 self.counters.loss_cuts += 1;
                 self.note(ChangeKind::Loss, before, self.target_bps(), 0, loss);
             }

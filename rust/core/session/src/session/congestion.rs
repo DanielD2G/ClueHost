@@ -60,6 +60,7 @@ impl<P, A> Session<P, A> {
             }
             controller.client_takeover();
             self.adaptive_bitrate_on.store(false, Ordering::Release);
+            self.client_bitrate_owned.store(true, Ordering::Release);
             self.adaptive_video_pacing_bps.store(0, Ordering::Release);
             link.takeover();
             self.link_sent.set_live(false);
@@ -81,6 +82,28 @@ impl<P, A> Session<P, A> {
         self.launch.warnings.clear(LINK_WARNING);
         self.link_notices.note_full(kbps);
         true
+    }
+    /// Whether a client has taken ownership of the stream's video bitrate.
+    pub fn client_owns_bitrate(&self) -> bool {
+        self.client_bitrate_owned.load(Ordering::Acquire)
+    }
+    /// Applies a WebRTC BWE target bitrate (kbps) unless a client owns the bitrate.
+    /// Takes the bitrate locks so a concurrent client takeover never loses to a stale BWE write.
+    /// Returns `Some((previous_kbps, applied_kbps))` when the bitrate changed.
+    pub fn apply_webrtc_bwe_bitrate(&self, target_kbps: u32) -> Option<(u32, u32)> {
+        let _controller = self.adaptive_bitrate.lock().unwrap();
+        let _link = self.link_rate.lock().unwrap();
+        if self.client_bitrate_owned.load(Ordering::Acquire) {
+            return None;
+        }
+        let ceiling = self.config.bitrate_kbps;
+        let capped = if ceiling > 0 {
+            target_kbps.min(ceiling)
+        } else {
+            target_kbps
+        };
+        let previous = self.bitrate.swap(capped, Ordering::AcqRel);
+        (previous != capped).then_some((previous, capped))
     }
     pub fn adaptive_pacing_bps(&self, configured_bps: u64) -> u64 {
         let limit = self.adaptive_video_pacing_bps.load(Ordering::Acquire);
@@ -131,7 +154,7 @@ impl<P, A> Session<P, A> {
     pub fn record_transport_feedback(&self, payload: &[u8]) -> bool {
         self.record_transport_feedback_at(payload, Instant::now())
     }
-    fn record_transport_feedback_at(&self, payload: &[u8], now: Instant) -> bool {
+    pub(super) fn record_transport_feedback_at(&self, payload: &[u8], now: Instant) -> bool {
         let mut congestion = self.congestion.lock().unwrap();
         if !congestion.active() {
             return false;
@@ -186,22 +209,71 @@ impl<P, A> Session<P, A> {
         self.store_limited(current, applied, link.restore.or(congestion.limited_from()));
         let change = congestion.take_change();
         let shadow = congestion.shadow();
+        let link_state = link.rate.state();
+        let link_limited = link.limited
+            || congestion.link_wanted.is_some()
+            || matches!(
+                link_state,
+                butterpollo_media_policy::link_rate::State::Limited
+                    | butterpollo_media_policy::link_rate::State::Floor
+            );
+        let congestion_limited = !shadow && congestion.wanted().is_some();
+        let ceiling_kbps = congestion.ceiling_kbps().max(applied);
+        let notice = if shadow {
+            None
+        } else {
+            use butterpollo_media_policy::congestion::ChangeKind;
+            use butterpollo_media_policy::link_notice::{LinkNotice, LinkReason, LinkState};
+            let limited_state = if link_state == butterpollo_media_policy::link_rate::State::Floor {
+                LinkState::Floor
+            } else {
+                LinkState::Limited
+            };
+            match change.map(|c| c.kind) {
+                Some(ChangeKind::Restored | ChangeKind::Stale) => {
+                    if !link_limited && !congestion_limited {
+                        congestion.set_noticed_kbps(None);
+                        Some(None)
+                    } else {
+                        let kbps = applied.max(1);
+                        congestion.set_noticed_kbps(Some(kbps));
+                        Some(Some(LinkNotice {
+                            state: limited_state,
+                            reason: LinkReason::Network,
+                            ceiling_kbps,
+                            current_kbps: kbps,
+                        }))
+                    }
+                }
+                Some(ChangeKind::Overuse | ChangeKind::Loss) => {
+                    let kbps = applied.max(1);
+                    congestion.set_noticed_kbps(Some(kbps));
+                    Some(Some(LinkNotice {
+                        state: limited_state,
+                        reason: LinkReason::Network,
+                        ceiling_kbps,
+                        current_kbps: kbps,
+                    }))
+                }
+                None if congestion_limited && congestion.notice_step_due(applied.max(1)) => {
+                    let kbps = applied.max(1);
+                    congestion.set_noticed_kbps(Some(kbps));
+                    Some(Some(LinkNotice {
+                        state: limited_state,
+                        reason: LinkReason::Network,
+                        ceiling_kbps,
+                        current_kbps: kbps,
+                    }))
+                }
+                None => None,
+            }
+        };
         drop(congestion);
         drop(link);
-        if let Some(change) = change.filter(|_| !shadow) {
-            use butterpollo_media_policy::congestion::ChangeKind;
-            match change.kind {
-                ChangeKind::Restored | ChangeKind::Stale => self.link_notices.note_full(applied),
-                ChangeKind::Overuse | ChangeKind::Loss => {
-                    self.link_notices
-                        .note(butterpollo_media_policy::link_notice::LinkNotice {
-                            state: butterpollo_media_policy::link_notice::LinkState::Limited,
-                            reason: butterpollo_media_policy::link_notice::LinkReason::Network,
-                            ceiling_kbps: self.config.bitrate_kbps.max(applied),
-                            current_kbps: applied.max(1),
-                        })
-                }
-            }
+        match notice {
+            Some(None) => self.link_notices.note_full(applied),
+            Some(Some(notice)) => self.link_notices.note(notice),
+            None => {}
         }
         (change, (applied != current).then_some((current, applied)))
     }

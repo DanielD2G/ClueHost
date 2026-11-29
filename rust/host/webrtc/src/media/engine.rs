@@ -388,6 +388,7 @@ impl Engine {
                         if self.ice.on_reconnected() =>
                     {
                         self.disconnected_since = None;
+                        self.bwe.on_ice_reconnected();
                         tracing::info!("webrtc: the ICE path is back");
                         self.events.push(TransportEvent::Reconnected);
                         // Whatever was written meanwhile went nowhere: start again from a
@@ -413,7 +414,10 @@ impl Engine {
                 }
             }
             Event::MediaEgressStats(stats) if stats.mid == self.ids.video_mid => {
-                if let Some(target_kbps) = self.bwe.on_egress_stats(now, stats.nacks, stats.loss) {
+                if let Some(target_kbps) =
+                    self.bwe
+                        .on_egress_stats(now, stats.nacks, stats.packets, stats.loss)
+                {
                     self.events
                         .push(TransportEvent::BitrateEstimate { target_kbps });
                 }

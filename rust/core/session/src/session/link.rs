@@ -270,17 +270,48 @@ impl<P, A> Session<P, A> {
             }
         };
         let full = link.restore.or(congestion.limited_from());
-        drop(congestion);
-        self.store_limited(current, applied, full);
+        let congestion_limited =
+            congestion.active() && !congestion.shadow() && congestion.wanted().is_some();
+        let congestion_ceiling = congestion.ceiling_kbps();
         // Say it once the lock is released: logging and the warning list must
         // not run under it.
         let report = link
             .rate
             .take_change()
             .map(|change| note_link_change(&mut link, now, change));
+        let notice = report.as_ref().map(|report| {
+            use butterpollo_media_policy::link_notice::{LinkNotice, LinkReason, LinkState};
+            use butterpollo_media_policy::link_rate::ChangeKind;
+            if report.change.kind == ChangeKind::Full && congestion_limited {
+                let kbps = applied.max(1);
+                congestion.set_noticed_kbps(Some(kbps));
+                LinkNotice {
+                    state: LinkState::Limited,
+                    reason: LinkReason::Network,
+                    ceiling_kbps: congestion_ceiling.max(kbps),
+                    current_kbps: kbps,
+                }
+            } else {
+                let mut notice = link_notice(report);
+                if report.change.kind == ChangeKind::Full {
+                    congestion.set_noticed_kbps(None);
+                } else {
+                    if congestion_limited {
+                        notice.current_kbps = applied.max(1);
+                        notice.ceiling_kbps = notice.ceiling_kbps.max(notice.current_kbps);
+                    }
+                    congestion.set_noticed_kbps(Some(notice.current_kbps));
+                }
+                notice
+            }
+        });
+        drop(congestion);
+        self.store_limited(current, applied, full);
         drop(link);
         if let Some(report) = report {
-            self.link_notices.note(link_notice(&report));
+            if let Some(notice) = notice {
+                self.link_notices.note(notice);
+            }
             self.announce_link_change(report);
         }
         (applied != current).then_some((current, applied))

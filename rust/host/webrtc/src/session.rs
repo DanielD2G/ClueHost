@@ -224,6 +224,9 @@ struct Bridge {
     closed: AtomicBool,
     /// The transport connected, which may be before the session was bound.
     connected: AtomicBool,
+    /// Whether host bitrate adaptation (`bitrate_adaptation != off`) allows WebRTC BWE to
+    /// overwrite `session.bitrate`.
+    bitrate_adaptation: AtomicBool,
     events: UnboundedSender<Event>,
     /// The session's input worker, attached before the transport starts so no frame the client
     /// sends early is lost.
@@ -236,9 +239,14 @@ impl Bridge {
             session: Mutex::new(None),
             closed: AtomicBool::new(false),
             connected: AtomicBool::new(false),
+            bitrate_adaptation: AtomicBool::new(true),
             events,
             input: Mutex::new(None),
         })
+    }
+
+    fn set_bitrate_adaptation(&self, enabled: bool) {
+        self.bitrate_adaptation.store(enabled, Ordering::Release);
     }
 
     fn attach_input(&self, input: InputHandle) {
@@ -310,22 +318,18 @@ impl Bridge {
             }
             TransportEvent::Reconnected => tracing::info!("WebRTC path restored"),
             TransportEvent::BitrateEstimate { target_kbps } => {
-                if let Some(session) = self.session() {
-                    let ceiling = session.config.bitrate_kbps;
-                    let capped = if ceiling > 0 {
-                        target_kbps.min(ceiling)
-                    } else {
-                        target_kbps
-                    };
-                    let previous = session.bitrate.swap(capped, Ordering::AcqRel);
-                    if previous != capped {
-                        tracing::info!(
-                            previous_kbps = previous,
-                            target_kbps = capped,
-                            ceiling_kbps = ceiling,
-                            "WebRTC TWCC BWE adjusted target video bitrate"
-                        );
-                    }
+                if !self.bitrate_adaptation.load(Ordering::Acquire) {
+                    return;
+                }
+                if let Some(session) = self.session()
+                    && let Some((previous, capped)) = session.apply_webrtc_bwe_bitrate(target_kbps)
+                {
+                    tracing::info!(
+                        previous_kbps = previous,
+                        target_kbps = capped,
+                        ceiling_kbps = session.config.bitrate_kbps,
+                        "WebRTC TWCC BWE adjusted target video bitrate"
+                    );
                 }
             }
             TransportEvent::Control {

@@ -246,6 +246,35 @@ fn a_transport_that_connected_before_the_session_gets_its_keyframe_when_bound() 
 }
 
 #[test]
+fn bwe_respects_bitrate_adaptation_off_and_client_bitrate_ownership() {
+    let f = Fixture::new();
+    let session = session(&f);
+    let initial = session.bitrate.load(Ordering::Acquire);
+    assert!(initial > 8_000, "unexpected initial bitrate {initial}");
+
+    let (bridge, _events) = bridge();
+    bridge.bind(&session);
+
+    // When `bitrate_adaptation = off`, BWE must not overwrite `session.bitrate`.
+    bridge.set_bitrate_adaptation(false);
+    bridge.event(TransportEvent::BitrateEstimate { target_kbps: 8_000 });
+    assert_eq!(session.bitrate.load(Ordering::Acquire), initial);
+
+    // When enabled, BWE adjusts the bitrate up to the session ceiling.
+    bridge.set_bitrate_adaptation(true);
+    bridge.event(TransportEvent::BitrateEstimate {
+        target_kbps: 12_000,
+    });
+    assert_eq!(session.bitrate.load(Ordering::Acquire), 12_000);
+
+    // Once a client takes bitrate ownership, BWE stands back permanently for the stream.
+    session.set_client_bitrate(15_000);
+    assert!(session.client_owns_bitrate());
+    bridge.event(TransportEvent::BitrateEstimate { target_kbps: 6_000 });
+    assert_eq!(session.bitrate.load(Ordering::Acquire), 15_000);
+}
+
+#[test]
 fn commands_inbox_is_bounded_without_blocking() {
     let (commands, mut rx) = Commands::test_channel(COMMAND_CAP);
     for _ in 0..COMMAND_CAP {

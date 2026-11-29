@@ -772,3 +772,109 @@ fn the_controller_follows_the_frame_period_only_above_120_fps() {
     cc.set_frame_period(at(120_000));
     assert_eq!(cc.group_burst_us(), BURST_US);
 }
+
+#[test]
+fn single_loss_burst_triggers_at_most_one_cut_with_post_cut_fence() {
+    let max = 30_000_000;
+    let mut cc = Congestion::new(2_000_000, max);
+    let rtt = Duration::from_millis(10);
+    let rtt_us = rtt.as_micros() as u64;
+    let make_batch = |start_us: u64, count: usize, lost: bool| -> Vec<PacketResult> {
+        (0..count)
+            .map(|i| {
+                let sent_us = start_us + i as u64 * 400;
+                PacketResult {
+                    sent_us,
+                    arrival_us: (!lost).then_some(CLIENT_OFFSET + sent_us + 2_000),
+                    wire_bytes: PACKET,
+                }
+            })
+            .collect()
+    };
+
+    // 1.0 s (full LOSS_WINDOW_US) of clean traffic before the burst.
+    let mut now = 0u64;
+    for _ in 0..20 {
+        let batch = make_batch(now, 100, false);
+        now += 50_000;
+        cc.on_feedback(
+            now,
+            Feedback {
+                packets: &batch,
+                stride: 1,
+                late: 0,
+                skipped: 0,
+            },
+            220,
+        );
+        cc.tick(now, rtt, 20);
+    }
+    assert_eq!(cc.counters().loss_cuts, 0);
+
+    // One 150 ms burst of heavy loss (3 x 50 ms reports, 100% lost during the burst).
+    let mut fenced_checked = false;
+    for _ in 0..3 {
+        let batch = make_batch(now, 100, true);
+        now += 50_000;
+        cc.on_feedback(
+            now,
+            Feedback {
+                packets: &batch,
+                stride: 1,
+                late: 0,
+                skipped: 0,
+            },
+            220,
+        );
+        cc.tick(now, rtt, 20);
+        if !fenced_checked && cc.counters().loss_cuts == 1 {
+            // Immediately after the cut, a late in-flight report arriving before
+            // `last_loss_cut + rtt` must be ignored by the post-cut fence.
+            let late_lost = make_batch(now.saturating_sub(20_000), 120, true);
+            cc.on_feedback(
+                now + rtt_us / 2,
+                Feedback {
+                    packets: &late_lost,
+                    stride: 1,
+                    late: 0,
+                    skipped: 0,
+                },
+                220,
+            );
+            assert_eq!(cc.loss(), None, "fenced samples must not enter loss window");
+            fenced_checked = true;
+        }
+    }
+    assert!(fenced_checked);
+    assert_eq!(cc.counters().loss_cuts, 1, "burst must trigger one cut");
+    let cut_target = cc.target_bps();
+    assert!(cut_target < max);
+
+    // 1.5 s of clean traffic after the burst: no compounding 2nd/3rd cut, and rate recovers.
+    for _ in 0..30 {
+        let batch = make_batch(now + rtt_us, 100, false);
+        now += 50_000;
+        cc.on_feedback(
+            now + rtt_us,
+            Feedback {
+                packets: &batch,
+                stride: 1,
+                late: 0,
+                skipped: 0,
+            },
+            220,
+        );
+        cc.tick(now + rtt_us, rtt, 20);
+    }
+    assert_eq!(
+        cc.counters().loss_cuts,
+        1,
+        "one 150 ms burst must not compound into 2-3 cuts"
+    );
+    assert!(
+        cc.target_bps() > cut_target,
+        "rate should recover after burst ends: {} vs {}",
+        cc.target_bps(),
+        cut_target
+    );
+}

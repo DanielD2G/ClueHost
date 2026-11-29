@@ -260,6 +260,9 @@ pub struct Congestion {
     last_tick: Option<u64>,
     last_decrease: Option<u64>,
     last_loss_cut: Option<u64>,
+    /// Post-cut fence (`last_loss_cut + rtt`): loss samples timestamped before this are ignored
+    /// so packets already in flight before a cut do not trigger compounding cuts.
+    loss_fence_us: Option<u64>,
     /// Smoothed received rate at overuse: the link's last capacity.
     capacity_bps: Option<f64>,
     /// Bottleneck rate samples: (host µs, bps), and their smoothed value.
@@ -302,6 +305,7 @@ impl Congestion {
             last_tick: None,
             last_decrease: None,
             last_loss_cut: None,
+            loss_fence_us: None,
             capacity_bps: None,
             bottleneck: VecDeque::new(),
             bottleneck_bps: None,
@@ -357,6 +361,9 @@ impl Congestion {
         let skipped = u64::from(feedback.skipped);
         let mut packets = skipped;
         let mut lost = skipped;
+        let admit_loss = self.loss_fence_us.is_none_or(|fence| now_us >= fence);
+        let mut loss_packets = if admit_loss { skipped } else { 0 };
+        let mut loss_lost = if admit_loss { skipped } else { 0 };
         let mut received_bytes = 0;
         let mut sent_bytes = 0;
         let mut last_send = 0;
@@ -371,10 +378,18 @@ impl Congestion {
         self.last_feedback = Some(now_us);
         for p in feedback.packets {
             packets += stride;
+            let count_for_loss =
+                admit_loss && self.loss_fence_us.is_none_or(|fence| p.sent_us >= fence);
+            if count_for_loss {
+                loss_packets += stride;
+            }
             sent_bytes += u64::from(p.wire_bytes) * stride;
             last_send = last_send.max(p.sent_us);
             let Some(arrival) = p.arrival_us else {
                 lost += stride;
+                if count_for_loss {
+                    loss_lost += stride;
+                }
                 continue;
             };
             received_bytes += u64::from(p.wire_bytes) * stride;
@@ -395,9 +410,11 @@ impl Congestion {
         }
         self.counters.packets += packets;
         self.counters.lost += lost;
-        self.losses.push_back((now_us, packets, lost));
-        self.losses_packets_sum += packets;
-        self.losses_lost_sum += lost;
+        if loss_packets > 0 {
+            self.losses.push_back((now_us, loss_packets, loss_lost));
+            self.losses_packets_sum += loss_packets;
+            self.losses_lost_sum += loss_lost;
+        }
         while self
             .losses
             .front()

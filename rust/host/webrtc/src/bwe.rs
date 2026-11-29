@@ -8,6 +8,7 @@
 //! lagging guest never disrupts the owner's encoder with 2 s keyframe storms.
 
 use crate::guests::keyframe_backoff::KeyframeBackoff;
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 use str0m::bwe::BweKind;
 
@@ -40,6 +41,16 @@ pub const CLEAN_LOSS_FRACTION: f32 = 0.01;
 pub const RTT_INFLATION_DELTA: Duration = Duration::from_millis(25);
 /// Absolute RTT floor below which LAN jitter is never treated as queuing delay.
 pub const RTT_INFLATION_FLOOR: Duration = Duration::from_millis(30);
+/// Sliding window over which baseline minimum RTT is tracked so route/roam RTT shifts recover.
+pub const RTT_BASELINE_WINDOW: Duration = Duration::from_secs(30);
+/// Minimum NACK count in one stats interval before NACKs count as a mild congestion signal.
+pub const MIN_MILD_NACKS: u64 = 3;
+/// Minimum NACK count in one stats interval before NACKs count as a severe congestion signal.
+pub const MIN_SEVERE_NACKS: u64 = 8;
+/// Consecutive stats intervals above the severe NACK threshold required before cutting.
+pub const SEVERE_NACK_INTERVALS: u32 = 2;
+/// Maximum spacing between consecutive elevated-NACK intervals.
+pub const SEVERE_NACK_WINDOW: Duration = Duration::from_secs(1);
 /// Bounded video queue depth for `/guest` follower transports so slow guests drop early rather
 /// than hoarding stale frames.
 pub const GUEST_VIDEO_QUEUE: usize = 2;
@@ -58,8 +69,13 @@ pub struct WebRtcBwe {
     mild_signals: u32,
     last_mild_signal: Option<Instant>,
     saw_twcc_stats: bool,
-    min_rtt: Option<Duration>,
+    /// Monotonic non-decreasing `(timestamp, rtt)` deque tracking minimum RTT over
+    /// [`RTT_BASELINE_WINDOW`].
+    rtt_window: VecDeque<(Instant, Duration)>,
     last_nacks: u64,
+    last_packets: u64,
+    severe_nack_streak: u32,
+    last_severe_nack: Option<Instant>,
 }
 
 impl WebRtcBwe {
@@ -79,9 +95,27 @@ impl WebRtcBwe {
             mild_signals: 0,
             last_mild_signal: None,
             saw_twcc_stats: false,
-            min_rtt: None,
+            rtt_window: VecDeque::new(),
             last_nacks: 0,
+            last_packets: 0,
+            severe_nack_streak: 0,
+            last_severe_nack: None,
         }
+    }
+
+    /// Reset path-specific RTT baseline and burst history when ICE reconnects onto a new path.
+    pub fn on_ice_reconnected(&mut self) {
+        self.rtt_window.clear();
+        self.mild_signals = 0;
+        self.mild_signals_window_start = None;
+        self.last_mild_signal = None;
+        self.severe_nack_streak = 0;
+        self.last_severe_nack = None;
+        self.recovery_since = None;
+    }
+
+    pub fn min_rtt(&self) -> Option<Duration> {
+        self.rtt_window.front().map(|(_, rtt)| *rtt)
     }
 
     /// Update the requested ceiling (e.g. after a mode/bitrate change), clamping the live target.
@@ -272,18 +306,22 @@ impl WebRtcBwe {
 
         let mut rtt_inflated = false;
         if let Some(sample) = rtt {
-            if let Some(base) = self.min_rtt {
-                let inflated = sample >= RTT_INFLATION_FLOOR
+            while self
+                .rtt_window
+                .front()
+                .is_some_and(|(at, _)| now.saturating_duration_since(*at) >= RTT_BASELINE_WINDOW)
+            {
+                self.rtt_window.pop_front();
+            }
+            if let Some(base) = self.rtt_window.front().map(|(_, r)| *r) {
+                rtt_inflated = sample >= RTT_INFLATION_FLOOR
                     && sample >= base + RTT_INFLATION_DELTA
                     && sample.as_micros().saturating_mul(2) >= base.as_micros().saturating_mul(3);
-                if inflated {
-                    rtt_inflated = true;
-                } else if sample < base {
-                    self.min_rtt = Some(sample);
-                }
-            } else {
-                self.min_rtt = Some(sample);
             }
+            while self.rtt_window.back().is_some_and(|(_, r)| *r >= sample) {
+                self.rtt_window.pop_back();
+            }
+            self.rtt_window.push_back((now, sample));
         }
         if rtt_inflated {
             return self.on_congestion_signal(now, false);
@@ -296,27 +334,96 @@ impl WebRtcBwe {
         None
     }
 
-    /// Process periodic video `MediaEgressStats` (`nacks` counter and RTCP RR `loss` fraction).
-    /// Also drives clean recovery when the remote peer does not send TWCC reports.
+    fn apply_proportional_cut(&mut self, now: Instant, cut_fraction: f64) -> Option<u32> {
+        self.recovery_since = None;
+        if self
+            .last_step_down
+            .is_some_and(|at| now.saturating_duration_since(at) < STEP_DOWN_COOLDOWN)
+        {
+            return None;
+        }
+        let keep = (1.0 - cut_fraction.clamp(0.05, 0.25)).clamp(0.75, 0.95);
+        let next = ((f64::from(self.target_kbps) * keep).round() as u32)
+            .clamp(self.min_kbps, self.max_kbps);
+        if next < self.target_kbps {
+            self.target_kbps = next;
+            self.last_step_down = Some(now);
+            return Some(next);
+        }
+        None
+    }
+
+    /// Process periodic video `MediaEgressStats` (`nacks` and `packets` counters plus RTCP RR
+    /// `loss` fraction). Also drives clean recovery when the remote peer does not send TWCC
+    /// reports.
     pub fn on_egress_stats(
         &mut self,
         now: Instant,
         nacks_total: u64,
+        packets_total: u64,
         rr_loss: Option<f32>,
     ) -> Option<u32> {
         let delta_nacks = nacks_total.saturating_sub(self.last_nacks);
         self.last_nacks = nacks_total;
+        let delta_packets = packets_total.saturating_sub(self.last_packets);
+        self.last_packets = packets_total;
+
         let rr_loss = rr_loss.filter(|l| l.is_finite() && *l >= 0.0);
-        if delta_nacks >= 8 || rr_loss.is_some_and(|l| l >= SEVERE_LOSS_FRACTION) {
+        if rr_loss.is_some_and(|l| l >= SEVERE_LOSS_FRACTION) {
+            self.severe_nack_streak = 0;
+            self.last_severe_nack = None;
             return self.on_congestion_signal(now, true);
         }
-        if delta_nacks >= 3 || rr_loss.is_some_and(|l| l >= MILD_LOSS_FRACTION) {
+
+        let severe_nack_threshold = ((delta_packets as f64) * f64::from(SEVERE_LOSS_FRACTION))
+            .ceil()
+            .max(MIN_SEVERE_NACKS as f64) as u64;
+        let mild_nack_threshold = ((delta_packets as f64) * f64::from(MILD_LOSS_FRACTION))
+            .ceil()
+            .max(MIN_MILD_NACKS as f64) as u64;
+
+        if delta_nacks >= severe_nack_threshold {
+            let duplicate_tick = self
+                .last_severe_nack
+                .is_some_and(|at| now.saturating_duration_since(at) < MILD_SIGNAL_MIN_SPACING);
+            if duplicate_tick {
+                return None;
+            }
+            let consecutive = self
+                .last_severe_nack
+                .is_some_and(|at| now.saturating_duration_since(at) <= SEVERE_NACK_WINDOW);
+            self.last_severe_nack = Some(now);
+            self.severe_nack_streak = if consecutive {
+                self.severe_nack_streak.saturating_add(1)
+            } else {
+                1
+            };
+            if self.severe_nack_streak >= SEVERE_NACK_INTERVALS {
+                self.severe_nack_streak = 0;
+                self.last_severe_nack = None;
+                self.mild_signals = 0;
+                self.mild_signals_window_start = None;
+                let cut_fraction = if delta_packets > 0 {
+                    (delta_nacks as f64 / delta_packets as f64).clamp(0.10, 0.25)
+                } else {
+                    0.20
+                };
+                return self.apply_proportional_cut(now, cut_fraction);
+            }
             return self.on_congestion_signal(now, false);
         }
-        if !self.saw_twcc_stats
-            && delta_nacks == 0
-            && rr_loss.is_none_or(|l| l < CLEAN_LOSS_FRACTION)
-        {
+
+        self.severe_nack_streak = 0;
+        self.last_severe_nack = None;
+
+        if delta_nacks >= mild_nack_threshold || rr_loss.is_some_and(|l| l >= MILD_LOSS_FRACTION) {
+            return self.on_congestion_signal(now, false);
+        }
+
+        let nacks_clean = delta_nacks == 0
+            || (delta_packets > 0
+                && (delta_nacks as f32 / delta_packets as f32) < CLEAN_LOSS_FRACTION);
+        if !self.saw_twcc_stats && nacks_clean && rr_loss.is_none_or(|l| l < CLEAN_LOSS_FRACTION) {
             return self.maybe_recover(now);
         }
         None
@@ -494,20 +601,25 @@ mod tests {
     fn egress_stats_react_to_nack_storms_and_rr_loss() {
         let start = Instant::now();
         let mut bwe = WebRtcBwe::new(20_000);
-        // Baseline 2 NACKs -> ignored.
-        assert_eq!(bwe.on_egress_stats(start, 2, Some(0.0)), None);
-        // Sudden burst of +10 NACKs -> severe cut (25%).
+        // Baseline 2 NACKs out of 200 packets -> ignored.
+        assert_eq!(bwe.on_egress_stats(start, 2, 200, Some(0.0)), None);
+        // First interval of heavy NACKs (+50 / 200 = 25%) does not harsh-cut immediately.
         assert_eq!(
-            bwe.on_egress_stats(start + STATS_INTERVAL, 12, Some(0.0)),
+            bwe.on_egress_stats(start + STATS_INTERVAL, 52, 400, Some(0.0)),
+            None
+        );
+        // Second consecutive severe interval cuts proportionally (25% -> 15_000).
+        assert_eq!(
+            bwe.on_egress_stats(start + STATS_INTERVAL * 2, 102, 600, Some(0.0)),
             Some(15_000)
         );
         // Without TWCC feedback (`egress_loss_fraction = None`), clean MediaEgressStats still
         // recovers smoothly after STEP_UP_HOLD instead of getting stuck at 15 Mbps.
-        let t_clean = start + STATS_INTERVAL * 2;
+        let t_clean = start + STATS_INTERVAL * 3;
         assert_eq!(bwe.on_twcc_stats(t_clean, None, None), None);
-        assert_eq!(bwe.on_egress_stats(t_clean, 12, Some(0.0)), None);
+        assert_eq!(bwe.on_egress_stats(t_clean, 102, 800, Some(0.0)), None);
         let recovered = bwe
-            .on_egress_stats(t_clean + STEP_UP_HOLD, 12, Some(0.0))
+            .on_egress_stats(t_clean + STEP_UP_HOLD, 102, 1_000, Some(0.0))
             .expect("non-TWCC peer must recover after clean hold");
         assert!(recovered > 15_000 && recovered <= 20_000, "{recovered}");
     }
@@ -522,7 +634,7 @@ mod tests {
             bwe.on_twcc_stats(start, Some(0.03), Some(Duration::from_millis(4))),
             None
         );
-        assert_eq!(bwe.on_egress_stats(start, 4, Some(0.03)), None);
+        assert_eq!(bwe.on_egress_stats(start, 4, 200, Some(0.03)), None);
         assert_eq!(bwe.target_kbps(), 20_000);
 
         // A second distinct stats interval (250 ms later) with mild loss triggers the cut.
@@ -532,6 +644,123 @@ mod tests {
             Some(Duration::from_millis(4)),
         );
         assert_eq!(cut, Some(17_000));
+    }
+
+    #[test]
+    fn rtt_shift_recovers_after_sliding_window_instead_of_floor_lock() {
+        let start = Instant::now();
+        let mut bwe = WebRtcBwe::new(20_000);
+        // Establish low LAN RTT baseline (2 ms).
+        assert_eq!(
+            bwe.on_twcc_stats(start, Some(0.0), Some(Duration::from_millis(2))),
+            None
+        );
+        assert_eq!(bwe.min_rtt(), Some(Duration::from_millis(2)));
+
+        // Route shifts to a clean 55 ms cellular/VPN path with 0% loss.
+        let mut now = start;
+        for _ in 0..120 {
+            now += STATS_INTERVAL;
+            bwe.on_twcc_stats(now, Some(0.0), Some(Duration::from_millis(55)));
+        }
+        // After RTT_BASELINE_WINDOW (30 s), the old 2 ms sample has expired and 55 ms is the new
+        // baseline, so clean ticks stop treating 55 ms as inflation and recover to full bitrate.
+        assert_eq!(bwe.min_rtt(), Some(Duration::from_millis(55)));
+        for _ in 0..200 {
+            now += STATS_INTERVAL;
+            bwe.on_twcc_stats(now, Some(0.0), Some(Duration::from_millis(55)));
+        }
+        assert_eq!(
+            bwe.target_kbps(),
+            20_000,
+            "clean RTT shift must recover back to ceiling instead of sticking at floor"
+        );
+    }
+
+    #[test]
+    fn ice_reconnect_resets_min_rtt_so_roam_recovers_immediately() {
+        let start = Instant::now();
+        let mut bwe = WebRtcBwe::new(20_000);
+        assert_eq!(
+            bwe.on_twcc_stats(start, Some(0.0), Some(Duration::from_millis(2))),
+            None
+        );
+        // Trigger a cut before reconnect.
+        let cut = bwe.on_twcc_stats(
+            start + STATS_INTERVAL,
+            Some(0.08),
+            Some(Duration::from_millis(10)),
+        );
+        assert_eq!(cut, Some(15_000));
+
+        // ICE reconnects onto a 60 ms cellular path: baseline resets immediately.
+        bwe.on_ice_reconnected();
+        assert_eq!(bwe.min_rtt(), None);
+        let t1 = start + Duration::from_secs(1);
+        assert_eq!(
+            bwe.on_twcc_stats(t1, Some(0.0), Some(Duration::from_millis(60))),
+            None
+        );
+        assert_eq!(bwe.min_rtt(), Some(Duration::from_millis(60)));
+        // No cuts on the new 60 ms baseline; recovery begins after STEP_UP_HOLD.
+        assert_eq!(
+            bwe.on_twcc_stats(
+                t1 + STATS_INTERVAL,
+                Some(0.0),
+                Some(Duration::from_millis(60))
+            ),
+            None
+        );
+        assert_eq!(bwe.target_kbps(), 15_000);
+        let recovered = bwe
+            .on_twcc_stats(
+                t1 + STEP_UP_HOLD,
+                Some(0.0),
+                Some(Duration::from_millis(60)),
+            )
+            .expect("must recover on new ICE path without waiting 30 s");
+        assert!(recovered > 15_000, "{recovered}");
+    }
+
+    #[test]
+    fn single_nack_burst_on_high_bitrate_stream_does_not_harsh_cut() {
+        let start = Instant::now();
+        let mut bwe = WebRtcBwe::new(40_000);
+        // 40 Mbps 4K60 sends ~1000 packets per 250 ms stats interval.
+        assert_eq!(bwe.on_egress_stats(start, 0, 1_000, Some(0.0)), None);
+        // Single 250 ms burst of 8 NACKs (<1% of 1000 packets): completely ignored.
+        assert_eq!(
+            bwe.on_egress_stats(start + STATS_INTERVAL, 8, 2_000, Some(0.0)),
+            None
+        );
+        assert_eq!(bwe.target_kbps(), 40_000);
+
+        // Even a single 250 ms burst above the packet-scaled 5% threshold (60 NACKs / 1000 pkts)
+        // does not harsh-cut 25% on one interval.
+        assert_eq!(
+            bwe.on_egress_stats(start + STATS_INTERVAL * 2, 68, 3_000, Some(0.0)),
+            None
+        );
+        assert_eq!(bwe.target_kbps(), 40_000);
+
+        // Clean next interval resets the streak without cutting.
+        assert_eq!(
+            bwe.on_egress_stats(start + STATS_INTERVAL * 3, 68, 4_000, Some(0.0)),
+            None
+        );
+        assert_eq!(bwe.target_kbps(), 40_000);
+
+        // Two consecutive intervals of 6% NACKs (60 / 1000 each) trigger a smooth proportional
+        // 10% cut (36_000), not a harsh 25% slam (30_000).
+        let t_sustained = start + Duration::from_secs(2);
+        assert_eq!(
+            bwe.on_egress_stats(t_sustained, 128, 5_000, Some(0.0)),
+            None
+        );
+        let cut = bwe
+            .on_egress_stats(t_sustained + STATS_INTERVAL, 188, 6_000, Some(0.0))
+            .expect("sustained severe NACKs cut smoothly");
+        assert_eq!(cut, 36_000);
     }
 
     #[test]

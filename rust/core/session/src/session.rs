@@ -135,6 +135,9 @@ pub struct Session<P = (), A = ()> {
         std::sync::Mutex<butterpollo_media_policy::adaptive_bitrate::AdaptiveBitrate>,
     /// Whether `adaptive_bitrate` is configured; control pings skip its lock otherwise.
     adaptive_bitrate_on: AtomicBool,
+    /// Set once a client takes bitrate ownership (`take_client_bitrate_if`); host bitrate
+    /// controllers (including WebRTC BWE) stand back for the rest of the stream.
+    client_bitrate_owned: AtomicBool,
     /// Lowers the encoder bitrate when the link cannot carry the stream; see
     /// [`butterpollo_media_policy::link_rate`]. Off for a client that sets the bitrate.
     pub link_rate: std::sync::Mutex<butterpollo_media_policy::link_control::LinkControl>,
@@ -314,6 +317,7 @@ impl<P, A> Session<P, A> {
             bitrate: AtomicU32::new(bitrate),
             adaptive_bitrate: Default::default(),
             adaptive_bitrate_on: AtomicBool::new(false),
+            client_bitrate_owned: AtomicBool::new(false),
             link_rate: Default::default(),
             link_sent: butterpollo_media_policy::link_control::SentLog::new(started),
             congestion: Default::default(),

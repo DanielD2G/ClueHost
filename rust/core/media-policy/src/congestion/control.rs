@@ -173,6 +173,8 @@ pub struct Control {
     pub(super) wanted: Option<u32>,
     /// The bitrate from before either limit.
     restore: Option<u32>,
+    /// The limited bitrate (kbps) last emitted to `LinkNotices`, for AIMD ramp-up steps.
+    last_noticed_kbps: Option<u32>,
     /// The client set the bitrate: off for the rest of the stream, also when it is rebuilt.
     taken: bool,
 }
@@ -273,6 +275,26 @@ impl Control {
         self.wanted = None;
         self.link_wanted = None;
         self.restore = None;
+        self.last_noticed_kbps = None;
+    }
+
+    /// The effective encoder ceiling (kbps) this controller caps at.
+    pub fn ceiling_kbps(&self) -> u32 {
+        self.ceiling_kbps
+    }
+
+    /// Record the limited bitrate (kbps) last reported to `LinkNotices`, or `None` when full.
+    pub fn set_noticed_kbps(&mut self, kbps: Option<u32>) {
+        self.last_noticed_kbps = kbps;
+    }
+
+    /// Whether `applied_kbps` moved significantly enough (>= 5%) from the last noticed limited
+    /// bitrate during AIMD recovery to emit an updated `Limited` notice.
+    pub fn notice_step_due(&self, applied_kbps: u32) -> bool {
+        match self.last_noticed_kbps {
+            None => true,
+            Some(last) => u64::from(applied_kbps.abs_diff(last)) * 20 >= u64::from(last.max(1)),
+        }
     }
 
     /// The bitrate from before either limit, taken for a rebuilt stream.

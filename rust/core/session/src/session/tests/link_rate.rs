@@ -725,3 +725,182 @@ fn arrival_feedback_turns_the_ledger_on_and_a_client_bitrate_turns_it_off() {
     s.rebuild_congestion(&s.config, true, 0, false);
     assert!(!s.congestion_active());
 }
+
+#[test]
+fn congestion_notices_stay_synced_with_link_rate_ramp_up_and_effective_ceiling() {
+    use butterpollo_media_policy::congestion::{STALE_US, TransportFeedback};
+    use butterpollo_media_policy::link_notice::{INTERVAL, LinkReason, LinkState};
+
+    let feed_report =
+        |s: &Session, seq: u32, base: u16, at: Instant, arrival_us: u32, lost: bool| {
+            let packets: Vec<Vec<u8>> = (0..120u16)
+                .map(|i| {
+                    let mut p = vec![0u8; 1_200];
+                    p[2..4].copy_from_slice(&base.wrapping_add(i).to_be_bytes());
+                    p
+                })
+                .collect();
+            s.transport_sent.record(&packets, 28, at);
+            let report = TransportFeedback {
+                base,
+                stride: 1,
+                seq,
+                base_arrival_us: arrival_us,
+                entries: (0..120u16)
+                    .map(|i| {
+                        if lost {
+                            rubylight_protocol::transport_feedback::NOT_RECEIVED
+                        } else {
+                            i * 10
+                        }
+                    })
+                    .collect(),
+                ..Default::default()
+            }
+            .encode()
+            .unwrap();
+            assert!(s.record_transport_feedback_at(&report, at));
+        };
+
+    // Part 1: Congestion restoring/going stale while LinkRate is still Limited must NOT emit
+    // `Full`, and must report Congestion's effective ceiling (15_000), not stale `config` (20_000).
+    let (s, end) = link_session(60, true);
+    s.configure_link_rate(true, 15_000);
+    s.configure_congestion(true, 15_000, false);
+    ask_for_notices(&s);
+    for frame in 1..=60u32 {
+        let at = end - Duration::from_millis(17 * u64::from(60 - frame));
+        s.record_link_sent_at(frame, 18, 25_000, at);
+    }
+    lose_frames(&s, 50..=54);
+    let t0 = end + Duration::from_millis(200);
+    let (_, link_cut) = s
+        .tick_link_rate(t0, Duration::from_millis(10))
+        .expect("LinkRate limits the stream");
+    let first_notice = notice_at(&s, t0).expect("LinkRate limited notice");
+    assert_eq!(first_notice.state, LinkState::Limited);
+    assert_eq!(first_notice.ceiling_kbps, 15_000);
+    assert_eq!(first_notice.current_kbps, link_cut);
+
+    // Seed congestion ledger and trigger a deeper Congestion loss cut.
+    let seed_report = TransportFeedback {
+        base: 0,
+        stride: 1,
+        seq: 1,
+        base_arrival_us: 1_000,
+        entries: vec![0],
+        ..Default::default()
+    }
+    .encode()
+    .unwrap();
+    assert!(s.record_transport_feedback_at(&seed_report, t0));
+    feed_report(&s, 2, 100, t0 + Duration::from_millis(50), 50_000, true);
+    let (change, _) = s.tick_congestion(t0 + Duration::from_millis(60), Duration::from_millis(10));
+    assert_eq!(
+        change.expect("congestion loss cut").kind,
+        butterpollo_media_policy::congestion::ChangeKind::Loss
+    );
+    let cut_notice = notice_at(&s, t0 + INTERVAL).expect("congestion cut notice");
+    assert_eq!(cut_notice.state, LinkState::Limited);
+    assert_eq!(cut_notice.reason, LinkReason::Network);
+    assert_eq!(cut_notice.ceiling_kbps, 15_000);
+
+    // Congestion goes stale while LinkRate is STILL Limited -> must stay Limited, never Full.
+    let stale_at = t0 + Duration::from_millis(60) + Duration::from_micros(STALE_US + 50_000);
+    let (stale_change, _) = s.tick_congestion(stale_at, Duration::from_millis(10));
+    assert_eq!(
+        stale_change.expect("congestion stale").kind,
+        butterpollo_media_policy::congestion::ChangeKind::Stale
+    );
+    let after_stale = notice_at(&s, stale_at + INTERVAL);
+    if let Some(notice) = after_stale {
+        assert_eq!(
+            notice.state,
+            LinkState::Limited,
+            "Congestion Stale must not clear LinkRate's Limited notice: {notice:?}"
+        );
+        assert_eq!(notice.ceiling_kbps, 15_000);
+        assert_eq!(notice.current_kbps, link_cut);
+    }
+
+    // Part 2: When LinkRate is Full and Congestion ramps up via AIMD, updated Limited notices
+    // are emitted along the ramp using Congestion's effective ceiling, followed by Full at top.
+    let s2 = Session::new(
+        launch("congestion-ramp-notices", Role::Stream),
+        Negotiated {
+            bitrate_kbps: 20_000,
+            configured_bitrate_kbps: 20_000,
+            ..Default::default()
+        },
+    );
+    s2.configure_link_rate(true, 15_000);
+    s2.configure_congestion(true, 15_000, false);
+    ask_for_notices(&s2);
+    let mut t = Instant::now() + Duration::from_millis(50);
+    let seed = TransportFeedback {
+        base: 0,
+        stride: 1,
+        seq: 1,
+        base_arrival_us: 1_000,
+        entries: vec![0],
+        ..Default::default()
+    }
+    .encode()
+    .unwrap();
+    assert!(s2.record_transport_feedback_at(&seed, t));
+    // Trigger a steep loss cut (100% lost -> ~50% cut from 15_000 -> ~7_500).
+    t += Duration::from_millis(50);
+    feed_report(&s2, 2, 100, t, 50_000, true);
+    let (loss_change, _) = s2.tick_congestion(t, Duration::from_millis(10));
+    assert_eq!(
+        loss_change.expect("loss cut").kind,
+        butterpollo_media_policy::congestion::ChangeKind::Loss
+    );
+    let initial_cut = notice_at(&s2, t).expect("initial limited notice");
+    assert_eq!(initial_cut.state, LinkState::Limited);
+    assert_eq!(initial_cut.ceiling_kbps, 15_000);
+    assert!(initial_cut.current_kbps < 10_000, "{initial_cut:?}");
+
+    // Feed clean reports past the RTT fence (at 50 ms cadence, ~23 Mbps acked so recovery is not
+    // app-limited) so AIMD ramps up significantly before restoring to Full.
+    let mut base = 300u16;
+    let mut arrival = 100_000u32;
+    let mut saw_ramp_notice = false;
+    let mut saw_full = false;
+    for seq in 3u32..303 {
+        t += Duration::from_millis(50);
+        arrival = arrival.wrapping_add(50_000);
+        feed_report(&s2, seq, base, t, arrival, false);
+        base = base.wrapping_add(120);
+        s2.tick_congestion(t, Duration::from_millis(10));
+        if let Some(notice) = notice_at(&s2, t) {
+            match notice.state {
+                LinkState::Limited => {
+                    assert_eq!(notice.ceiling_kbps, 15_000);
+                    if notice.current_kbps > initial_cut.current_kbps {
+                        saw_ramp_notice = true;
+                    }
+                }
+                LinkState::Full => {
+                    saw_full = true;
+                    break;
+                }
+                LinkState::Floor => panic!("unexpected floor notice: {notice:?}"),
+            }
+        }
+    }
+    if !saw_full
+        && let Some(notice) = notice_at(&s2, t + INTERVAL)
+        && notice.state == LinkState::Full
+    {
+        saw_full = true;
+    }
+    assert!(
+        saw_ramp_notice,
+        "AIMD ramp-up must emit updated Limited notices before reaching Full"
+    );
+    assert!(
+        saw_full,
+        "once both LinkRate and Congestion are Full, Full notice must be emitted"
+    );
+}
