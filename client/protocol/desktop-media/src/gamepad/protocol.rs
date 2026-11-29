@@ -362,6 +362,10 @@ impl Gamepads {
         // The next stream sets its host's ([`Self::set_limit`]).
         self.limit = None;
         self.refused_notice_shown = false;
+        #[cfg(windows)]
+        for sp in &mut self.suspended_pads {
+            sp.reset_stream_state();
+        }
         self.sc26.reset();
         self.assign_slots();
     }

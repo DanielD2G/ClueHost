@@ -158,17 +158,152 @@ fn windows_opening_claim_suspends_and_restores_sdl_gamepad_subsystem() {
 
         let registry = Registry::new();
         let mut pads = Gamepads { arbitration: registry.clone(), ..Default::default() };
+        let mut queue = InputQueue::new(&HostCapabilities {
+            app_version: [7, 1, 431, -1],
+            feature_flags: 0x03 | nightjar_core::control::negotiation::feature::CONTROLLER_TOUCH_EVENTS,
+            ..Default::default()
+        });
+        // Attach a bystander virtual pad with active touchpad contact and motion rates;
+        // verify suspend releases touchpad contacts and captures motion_rates, `reset()` clears
+        // suspended stream state, and dead paused IDs do not leak after resume.
+        let bystander = virtual_pad(XBOX);
+        pads.added(bystander).unwrap();
+        pads.announce_all(&mut queue);
+        pads.pads[0].motion_rates[0].set(125);
+        pads.pads[0].motion_rates[1].set(250);
+        pads.pads[0].touchpad_contacts.push((0, 7));
+        let before_suspend_packets = queue.len();
+
         let claim = registry.claim_opening(registry.owner(), Forwarded::new(0x28de, 0x1304, "1-2.2"));
-        assert!(pads.arbitrate(None, false).is_empty());
+        assert!(pads.arbitrate(Some(&mut queue), false).is_empty());
         assert_eq!(SDL_WasInit(SDL_INIT_GAMEPAD).0, 0, "SDL HIDAPI/DirectInput released for usbipd-win");
+        assert!(queue.len() > before_suspend_packets, "touchpad contact cancelled before closing bystander");
+        assert_eq!(pads.suspended_pads.len(), 1);
+        assert_eq!(pads.suspended_pads[0].motion_rates, [125, 250]);
+
+        // Stream end while suspended clears announced & motion_rates inside `suspended_pads`.
+        pads.reset();
+        assert!(!pads.suspended_pads[0].announced);
+        assert_eq!(pads.suspended_pads[0].motion_rates, [0, 0]);
 
         claim.finish_opening();
-        assert!(pads.arbitrate(None, false).is_empty());
+        assert!(pads.arbitrate(Some(&mut queue), false).is_empty());
         assert_ne!(SDL_WasInit(SDL_INIT_GAMEPAD).0, 0, "SDL gamepad subsystem restored after open");
+        assert_eq!(pads.paused_count(), 0, "no stale pre-suspend SDL_JoystickIDs leaked");
 
         claim.release();
         assert!(pads.arbitrate(None, false).is_empty());
         pads.close_all();
         SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
     }
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_resume_preserves_seen_for_fallback_busid_none_and_distinguishes_newcomers() {
+    use super::{SuspendedPad, resolve_resume_identities};
+    use crate::usb_arbitration::PadIdentity;
+
+    let prior_paused = [PadIdentity {
+        vid: DUALSENSE.0,
+        pid: DUALSENSE.1,
+        busid: None,
+        seen: 0,
+    }];
+    let suspended = [SuspendedPad {
+        key: "usb:045e:0b12".into(),
+        usb_id: XBOX,
+        index: 1,
+        sent_as: 1,
+        announced: true,
+        refused: false,
+        bt_audio_failed: false,
+        motion_rates: [125, 250],
+        seen: 0,
+    }];
+    let forwarded = [Forwarded { since: 1, ..Forwarded::new(DUALSENSE.0, DUALSENSE.1, "1-2") }];
+
+    // Pre-suspend paused pad re-enumerated with a fresh SDL_JoystickID keeps `seen = 0`, so
+    // `busid == None` fallback still pauses it rather than reopening a duplicate.
+    let resumed_same = resolve_resume_identities(
+        &[(SDL_JoystickID(99), DUALSENSE.0, DUALSENSE.1, None), (SDL_JoystickID(100), XBOX.0, XBOX.1, None)],
+        &prior_paused,
+        &suspended,
+        2,
+    );
+    let ids: Vec<PadIdentity> = resumed_same.iter().map(|(_, id)| id.clone()).collect();
+    assert_eq!(ids[0].seen, 0);
+    assert_eq!(ids[1].seen, 0);
+    assert_eq!(crate::usb_arbitration::paused(&ids, &forwarded), vec![true, false]);
+
+    // A brand-new controller of the same model arriving during open (no prior paused entry) gets
+    // `seen = generation` (`2 >= 1`), so fallback arbitration never guesses it.
+    let newcomer = resolve_resume_identities(
+        &[(SDL_JoystickID(101), DUALSENSE.0, DUALSENSE.1, None)],
+        &[],
+        &[],
+        2,
+    );
+    assert_eq!(newcomer[0].1.seen, 2);
+    assert_eq!(crate::usb_arbitration::paused(&[newcomer[0].1.clone()], &forwarded), vec![false]);
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_resume_restores_bystander_slots_without_collision_or_silent_rebind() {
+    use super::{RestoredPadSlot, SuspendedPad, assign_restored_slots};
+
+    let make_suspended = |key: &str, index: u8, rates: [u16; 2]| SuspendedPad {
+        key: key.into(),
+        usb_id: XBOX,
+        index,
+        sent_as: index,
+        announced: true,
+        refused: false,
+        bt_audio_failed: false,
+        motion_rates: rates,
+        seen: 0,
+    };
+
+    // Case 1: Newcomer enumerates before bystander — bystander keeps slot 0 & motion rates,
+    // newcomer takes free slot 1 with `announced = false`.
+    let mut suspended = vec![make_suspended("usb:045e:0b12", 0, [125, 250])];
+    let slots = assign_restored_slots(
+        &["usb:054c:0ce6", "usb:045e:0b12"],
+        &mut suspended,
+        &[],
+        false,
+    );
+    assert_eq!(
+        slots,
+        vec![
+            RestoredPadSlot { index: 1, announced: false, bt_audio_failed: false, motion_rates: [0, 0] },
+            RestoredPadSlot { index: 0, announced: true, bt_audio_failed: false, motion_rates: [125, 250] },
+        ]
+    );
+    assert!(suspended.is_empty());
+
+    // Case 2: SC26 took slot 0 during suspend — in multi-controller mode bystander moves to slot 1
+    // with `announced = false` (so `announce_new` notifies the host instead of silently dropping it).
+    let mut suspended = vec![
+        make_suspended("usb:045e:0b12", 0, [125, 250]),
+        make_suspended("usb:9999:0001", 2, [0, 0]),
+    ];
+    let slots = assign_restored_slots(&["usb:045e:0b12"], &mut suspended, &[0], false);
+    assert_eq!(
+        slots,
+        vec![RestoredPadSlot { index: 1, announced: false, bt_audio_failed: false, motion_rates: [0, 0] }]
+    );
+    // Truly unplugged bystander remains in `suspended` for removal reporting.
+    assert_eq!(suspended.len(), 1);
+    assert_eq!(suspended[0].index, 2);
+
+    // Case 3: Same slot conflict in `one_player` mode keeps `announced = true` and motion rates
+    // because every controller maps to host slot 0.
+    let mut suspended = vec![make_suspended("usb:045e:0b12", 0, [125, 250])];
+    let slots = assign_restored_slots(&["usb:045e:0b12"], &mut suspended, &[0], true);
+    assert_eq!(
+        slots,
+        vec![RestoredPadSlot { index: 1, announced: true, bt_audio_failed: false, motion_rates: [125, 250] }]
+    );
 }

@@ -12,11 +12,148 @@ use crate::usb_arbitration::{self, PadIdentity};
 #[cfg(windows)]
 pub(super) struct SuspendedPad {
     key: String,
+    usb_id: (u16, u16),
     index: u8,
     sent_as: u8,
     announced: bool,
     refused: bool,
     bt_audio_failed: bool,
+    motion_rates: [u16; 2],
+    seen: u64,
+}
+
+#[cfg(windows)]
+impl SuspendedPad {
+    pub(super) fn reset_stream_state(&mut self) {
+        self.announced = false;
+        self.refused = false;
+        self.bt_audio_failed = false;
+        self.motion_rates = [0, 0];
+    }
+}
+
+/// Resolves `PadIdentity` for each newly enumerated Windows gamepad after `SDL_InitSubSystem`,
+/// preserving pre-suspend `seen` generations from `prior_paused` and `suspended` so `busid == None`
+/// fallback arbitration still recognizes controllers that existed before the claim (`#213`).
+#[cfg(windows)]
+fn resolve_resume_identities(
+    enumerated: &[(SDL_JoystickID, u16, u16, Option<String>)],
+    prior_paused: &[PadIdentity],
+    suspended: &[SuspendedPad],
+    generation: u64,
+) -> Vec<(SDL_JoystickID, PadIdentity)> {
+    let mut unused_paused: Vec<PadIdentity> = prior_paused.to_vec();
+    let mut unused_suspended: Vec<(u16, u16, u64)> =
+        suspended.iter().map(|sp| (sp.usb_id.0, sp.usb_id.1, sp.seen)).collect();
+    enumerated
+        .iter()
+        .map(|(id, vid, pid, busid)| {
+            let seen = if let Some(pos) = unused_paused.iter().position(|p| {
+                (p.vid, p.pid) == (*vid, *pid)
+                    && match (busid, &p.busid) {
+                        (Some(a), Some(b)) => a == b,
+                        (None, None) => true,
+                        _ => false,
+                    }
+            }) {
+                unused_paused.remove(pos).seen
+            } else if let Some(pos) = unused_suspended.iter().position(|(v, p, _)| (*v, *p) == (*vid, *pid)) {
+                unused_suspended.remove(pos).2
+            } else {
+                generation
+            };
+            (*id, PadIdentity { vid: *vid, pid: *pid, busid: busid.clone(), seen })
+        })
+        .collect()
+}
+
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RestoredPadSlot {
+    index: u8,
+    announced: bool,
+    bt_audio_failed: bool,
+    motion_rates: [u16; 2],
+}
+
+/// Two-pass slot restoration after Windows `SDL_InitSubSystem(SDL_INIT_GAMEPAD)`:
+/// matches every returning bystander to its original host slot before placing moved bystanders
+/// and newcomers, so a newcomer enumerating first cannot steal a bystander's slot and a slot
+/// taken by another driver (e.g. SC26) clears `announced` in multi-controller mode (`#213`).
+#[cfg(windows)]
+fn assign_restored_slots(
+    keys: &[&str],
+    suspended: &mut Vec<SuspendedPad>,
+    sc26_used: &[u8],
+    one_player: bool,
+) -> Vec<RestoredPadSlot> {
+    let mut claimed = [false; crate::gamepad_types::MAX_PADS];
+    for &idx in sc26_used {
+        if let Some(slot) = claimed.get_mut(usize::from(idx)) {
+            *slot = true;
+        }
+    }
+    let matched: Vec<Option<SuspendedPad>> = keys
+        .iter()
+        .map(|key| {
+            suspended
+                .iter()
+                .position(|sp| sp.key == *key)
+                .map(|pos| suspended.remove(pos))
+        })
+        .collect();
+    let mut placed: Vec<Option<RestoredPadSlot>> = vec![None; keys.len()];
+    let mut pending_meta: Vec<(bool, bool, [u16; 2])> = Vec::with_capacity(keys.len());
+    for (slot_out, maybe_sp) in placed.iter_mut().zip(&matched) {
+        let Some(sp) = maybe_sp else {
+            pending_meta.push((false, false, [0, 0]));
+            continue;
+        };
+        let slot_idx = usize::from(sp.index);
+        if claimed.get(slot_idx).is_some_and(|taken| !*taken) {
+            claimed[slot_idx] = true;
+            *slot_out = Some(RestoredPadSlot {
+                index: sp.index,
+                announced: sp.announced,
+                bt_audio_failed: sp.bt_audio_failed,
+                motion_rates: if sp.announced { sp.motion_rates } else { [0, 0] },
+            });
+            pending_meta.push((false, false, [0, 0]));
+        } else {
+            // Original slot was taken (e.g., by an SC26 pad); keep `announced = false` unless
+            // `one_player` maps every controller to slot 0, so `announce_new` notifies the host.
+            let announced = sp.announced && one_player;
+            pending_meta.push((
+                announced,
+                sp.bt_audio_failed,
+                if announced { sp.motion_rates } else { [0, 0] },
+            ));
+        }
+    }
+    let mut results = Vec::with_capacity(keys.len());
+    for (slot_out, (announced, bt_audio_failed, motion_rates)) in
+        placed.into_iter().zip(pending_meta)
+    {
+        if let Some(restored) = slot_out {
+            results.push(restored);
+        } else {
+            let index = claimed
+                .iter()
+                .position(|taken| !*taken)
+                .map(|free| {
+                    claimed[free] = true;
+                    free as u8
+                })
+                .unwrap_or(0);
+            results.push(RestoredPadSlot {
+                index,
+                announced,
+                bt_audio_failed,
+                motion_rates,
+            });
+        }
+    }
+    results
 }
 
 enum QueueSink<'a> {
@@ -179,7 +316,7 @@ impl Gamepads {
         }
         #[cfg(windows)]
         if opening && !self.sdl_suspended {
-            self.suspend_for_usb_open();
+            self.suspend_for_usb_open(&mut sink);
         }
         self.arbitration.applied(generation);
         failed
@@ -203,12 +340,17 @@ impl Gamepads {
     /// to fail with `ST_DEV_BUSY` (`#213`). Tearing down `SDL_INIT_GAMEPAD` while `opening`
     /// releases every handle cleanly without sending spurious disconnects for bystander pads.
     #[cfg(windows)]
-    fn suspend_for_usb_open(&mut self) {
+    fn suspend_for_usb_open(&mut self, sink: &mut QueueSink<'_>) {
         // SAFETY: SDL subsystem state check on the main thread.
         if unsafe { SDL_WasInit(SDL_INIT_GAMEPAD).0 == 0 } {
             return;
         }
         for mut pad in self.pads.drain(..) {
+            sink.with(|q| {
+                pad.mouse.release(q);
+                pad.touchpad.release(q);
+                pad.cancel_touchpad_contacts(q);
+            });
             if let Some(audio) = &pad.audio {
                 audio.reset(pad.handle);
             }
@@ -216,15 +358,24 @@ impl Gamepads {
             pad.bt_audio = None;
             pad.deck_imu = None;
             let bt_audio_failed = self.bt_audio_failed.contains(&pad.id);
+            let seen = self
+                .opened_at
+                .iter()
+                .find(|(opened, _)| *opened == pad.id)
+                .map_or(u64::MAX, |(_, at)| *at);
+            let motion_rates = [pad.motion_rates[0].get(), pad.motion_rates[1].get()];
             // SAFETY: `pad.handle` is an open gamepad owned by `Pad`.
             unsafe { SDL_CloseGamepad(pad.handle) };
             self.suspended_pads.push(SuspendedPad {
                 key: pad.key,
+                usb_id: pad.usb_id,
                 index: pad.index,
                 sent_as: pad.sent_as,
                 announced: pad.announced,
                 refused: pad.refused,
                 bt_audio_failed,
+                motion_rates,
+                seen,
             });
         }
         self.bt_audio_failed.clear();
@@ -250,10 +401,9 @@ impl Gamepads {
         failed: &mut Vec<NotOpened>,
     ) {
         self.sdl_suspended = false;
-        let paused_ids: Vec<PadIdentity> = self.paused.iter().map(|(_, id)| id.clone()).collect();
-        let still_paused = usb_arbitration::paused(&paused_ids, forwarded);
-        let mut iter = still_paused.into_iter();
-        self.paused.retain(|_| iter.next().unwrap_or(false));
+        // `SDL_QuitSubSystem` invalidated every prior `SDL_JoystickID`; keep only their
+        // `(vid, pid, busid, seen)` metadata to feed fallback arbitration for freshly issued IDs.
+        let prior_paused: Vec<PadIdentity> = self.paused.drain(..).map(|(_, id)| id).collect();
 
         // SAFETY: re-initializing `SDL_INIT_GAMEPAD` on the main thread after `open` / `open_usbipd`
         // has finished lets SDL re-enumerate only local non-forwarded gamepads.
@@ -274,8 +424,32 @@ impl Gamepads {
             }
         };
 
-        for id in ids {
-            if self.forwarded_here(id) {
+        let enumerated: Vec<(SDL_JoystickID, u16, u16, Option<String>)> = ids
+            .into_iter()
+            .filter_map(|id| {
+                // SAFETY: read-only SDL query by live joystick instance id.
+                let (vid, pid) = unsafe { (SDL_GetGamepadVendorForID(id), SDL_GetGamepadProductForID(id)) };
+                if nightjar_policy::sc26_hid::is_sc26(vid, pid) {
+                    return None;
+                }
+                let raw = pad_identity(id, 0);
+                Some((id, raw.vid, raw.pid, raw.busid))
+            })
+            .collect();
+        let resolved = resolve_resume_identities(
+            &enumerated,
+            &prior_paused,
+            &self.suspended_pads,
+            self.arbitration.generation(),
+        );
+        let identities: Vec<PadIdentity> = resolved.iter().map(|(_, id)| id.clone()).collect();
+        let pause_flags = usb_arbitration::paused(&identities, forwarded);
+
+        let mut added_seen: Vec<(SDL_JoystickID, u64)> = Vec::new();
+        for ((id, identity), should_pause) in resolved.into_iter().zip(pause_flags) {
+            if should_pause {
+                eprintln!("nightjar: controller {}: forwarded over USB to the PC; not read here until that stops", id.0);
+                self.paused.push((id, identity));
                 continue;
             }
             let before = self.pads.len();
@@ -284,24 +458,73 @@ impl Gamepads {
                 continue;
             }
             if self.pads.len() > before {
-                let new_key = self.pads[before].key.clone();
-                if let Some(pos) = self.suspended_pads.iter().position(|sp| sp.key == new_key) {
-                    let sp = self.suspended_pads.remove(pos);
-                    let index_taken = self.pads[..before].iter().any(|p| p.index == sp.index);
-                    let pad = &mut self.pads[before];
-                    pad.announced = sp.announced;
-                    if !index_taken {
-                        pad.index = sp.index;
+                added_seen.push((id, identity.seen));
+            }
+        }
+        for (id, seen) in added_seen {
+            self.opened_at.retain(|(opened, _)| *opened != id);
+            self.opened_at.push((id, seen));
+        }
+
+        let sc26_used: Vec<u8> = self.sc26.used_indices().collect();
+        let keys: Vec<&str> = self.pads.iter().map(|p| p.key.as_str()).collect();
+        let restored = assign_restored_slots(
+            &keys,
+            &mut self.suspended_pads,
+            &sc26_used,
+            self.one_player,
+        );
+        let mut restore_motion: Vec<(SDL_JoystickID, [u16; 2])> = Vec::new();
+        for (pad, slot) in self.pads.iter_mut().zip(restored) {
+            pad.index = slot.index;
+            pad.announced = slot.announced;
+            if slot.bt_audio_failed && !self.bt_audio_failed.contains(&pad.id) {
+                self.bt_audio_failed.push(pad.id);
+            }
+            if slot.motion_rates != [0, 0] {
+                restore_motion.push((pad.id, slot.motion_rates));
+            }
+        }
+        self.assign_slots();
+
+        // Re-enable SDL gyro/accel sensors on restored bystander pads whose host never re-sends
+        // `set_motion` because `announced` stayed true.
+        if self.motion {
+            for (id, rates) in restore_motion {
+                let Some(pad) = self.pads.iter().find(|p| p.id == id) else { continue };
+                if pad.refused || !pad.exposes_motion() {
+                    continue;
+                }
+                for (slot, sensor, rate) in [
+                    (0usize, SDL_SENSOR_ACCEL, rates[0]),
+                    (1usize, SDL_SENSOR_GYRO, rates[1]),
+                ] {
+                    if rate == 0 {
+                        continue;
                     }
-                    if sp.bt_audio_failed && !self.bt_audio_failed.contains(&id) {
-                        self.bt_audio_failed.push(id);
+                    // SAFETY: `pad.handle` is an open gamepad owned by `Pad`.
+                    unsafe {
+                        if SDL_GamepadHasSensor(pad.handle, sensor) {
+                            if SDL_SetGamepadSensorEnabled(pad.handle, sensor, true) {
+                                pad.motion_rates[slot].set(rate);
+                            } else {
+                                eprintln!(
+                                    "nightjar: gamepad {} ({}) sensor re-enable ({rate} Hz) failed: {}",
+                                    pad.sent_as,
+                                    pad.name,
+                                    crate::sdl::error()
+                                );
+                            }
+                        }
                     }
                 }
             }
         }
-        self.assign_slots();
+
+        let active = self.active_mask();
         for sp in std::mem::take(&mut self.suspended_pads) {
-            if sp.announced && !sp.refused {
+            let slot_bit = 1u16.checked_shl(u32::from(sp.sent_as)).unwrap_or(0);
+            if sp.announced && !sp.refused && (active & slot_bit) == 0 {
                 sink.with(|q| self.send_removed(sp.sent_as, q));
             }
         }
