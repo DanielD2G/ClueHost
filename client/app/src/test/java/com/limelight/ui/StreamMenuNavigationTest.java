@@ -54,6 +54,10 @@ public class StreamMenuNavigationTest {
             menu.show();
             assertEquals("Open World", menu.sheet().heading().toString());
             assertEquals("1440p · 144 FPS · HEVC HDR", menu.sheet().subtitle().getText().toString());
+            // When live connection RTT is present, the telemetry header shows latency alongside FPS and codec/HDR.
+            state.connection = new com.limelight.console.ConnectionInfo("Gaming PC", 0x0200, 2560, 1440, 144, 40000, null, 4);
+            assertArrayEquals(new String[] {"Open World", "1440p · 144 FPS · 4 ms · HEVC HDR"}, menu.header(state));
+            state.connection = null;
             // A page a level down shows its own title and no mode.
             menu.reveal(OVERLAY_PAGE).performClick();
             assertEquals(View.GONE, menu.sheet().subtitle().getVisibility());
@@ -176,7 +180,7 @@ public class StreamMenuNavigationTest {
             assertNotNull(menu.reveal(KEYBOARD_KEYS));
             assertEquals(ControlCenterModel.QUICK, menu.module());
             assertEquals("Open the PC’s menu", menu.reveal(HOST_MENU).getText().toString());
-            assertEquals(ControlCenterModel.PC, menu.module());
+            assertEquals(ControlCenterModel.CONTROLS_PC, menu.module());
             menu.row(HOST_MENU).performClick();
             assertEquals(Arrays.asList(HOST_MENU), chosen);
             assertEquals(StreamMenu.Page.MAIN, menu.page());
@@ -362,8 +366,8 @@ public class StreamMenuNavigationTest {
             assertNotNull("the page that opens has something to choose", first);
             assertTrue("and the focus starts on it", first.isFocusedByDefault());
             assertNotSame(menu.row(DISCONNECT), first);
-            assertNotNull("Reconnect is on Power", menu.reveal(RECONNECT));
-            assertEquals(ControlCenterModel.POWER, menu.module());
+            assertNotNull("Reconnect is on Controls & PC", menu.reveal(RECONNECT));
+            assertEquals(ControlCenterModel.CONTROLS_PC, menu.module());
             // Back opened the menu; Back again only closes it.
             menu.sheet().onBackPressed();
             assertFalse(menu.sheet().isShowing());

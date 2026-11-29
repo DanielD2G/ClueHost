@@ -422,9 +422,24 @@ final class StreamMenuCatalog {
                 LimeLog.warning("Stream menu: the mode line failed: " + e.getMessage());
             }
             String host = o.host.name == null ? "" : o.host.name.trim();
+            if (mode != null && o.connection != null && o.connection.rttMs >= 0) {
+                mode = withLatency(mode, o.connection.rttMs);
+            }
             return new String[] {app, mode != null ? mode : host};
         }
         return new String[] {activity.getString(title(o.role)), subtitle(o)};
+    }
+
+    // Inserts live round-trip latency after FPS in the compact telemetry header (e.g. "1440p · 144 FPS · 4 ms · HEVC HDR").
+    static String withLatency(String mode, int rttMs) {
+        if (mode == null || rttMs < 0) return mode;
+        String latency = rttMs + " ms";
+        int fps = mode.indexOf("FPS");
+        if (fps >= 0) {
+            int after = fps + 3;
+            return mode.substring(0, after) + " · " + latency + mode.substring(after);
+        }
+        return mode + " · " + latency;
     }
 
     private static String subtitle(Options o) {

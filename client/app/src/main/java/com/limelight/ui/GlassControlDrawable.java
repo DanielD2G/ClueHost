@@ -78,8 +78,11 @@ final class GlassControlDrawable extends Drawable {
         int controlRim = MaterialColors.getColor(glass, R.attr.glassControlRim, 0);
         switch (kind) {
             case DANGER:
-                fillColor = ResourcesCompat.getColor(res, R.color.nj_color_danger_fill, null);
-                rimTop = rimMid = rimBottom = 0x26FFFFFF;
+                fillColor = highContrast ? ResourcesCompat.getColor(res, R.color.nj_color_danger_fill, null)
+                        : ResourcesCompat.getColor(res, R.color.nj_color_danger_soft_fill, null);
+                int dangerRim = highContrast ? controlRim
+                        : ResourcesCompat.getColor(res, R.color.nj_color_danger_border, null);
+                rimTop = rimMid = rimBottom = dangerRim;
                 break;
             case ROW:
                 fillColor = 0;
@@ -111,7 +114,7 @@ final class GlassControlDrawable extends Drawable {
         checkedFill = kind == Kind.KEY ? ColorUtils.compositeColors(selected, fillColor) : selected;
         checkedRimTop = MaterialColors.getColor(glass, R.attr.glassSelectedRim, 0);
         rim.setStyle(Paint.Style.STROKE);
-        rim.setStrokeWidth(Math.max(1f, res.getDisplayMetrics().density));
+        rim.setStrokeWidth(Math.max(1f, res.getDisplayMetrics().density * (kind == Kind.DANGER ? 1.5f : 1f)));
         ring.setStyle(Paint.Style.STROKE);
         ring.setStrokeWidth(ringWidth);
         ring.setColor(MaterialColors.getColor(glass, kind == Kind.DANGER ? R.attr.glassRingOnMoon : R.attr.glassRing, 0));

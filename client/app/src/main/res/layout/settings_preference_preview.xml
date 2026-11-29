@@ -11,11 +11,11 @@
     android:paddingStart="@dimen/settings_row_inset"
     android:paddingEnd="@dimen/settings_row_inset"
     android:paddingTop="@dimen/settings_row_padding"
-    android:paddingBottom="@dimen/space_m">
+    android:paddingBottom="@dimen/space_s">
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:minHeight="32dp"
+        android:minHeight="28dp"
         android:gravity="center_vertical">
         <TextView
             android:id="@android:id/title"

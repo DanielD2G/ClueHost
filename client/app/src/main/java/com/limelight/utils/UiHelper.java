@@ -284,6 +284,8 @@ public class UiHelper {
             safe.setFocusedByDefault(true);
             if (confirm.isFocused()) safe.requestFocus();
         }
-        confirm.setTextColor(androidx.core.content.ContextCompat.getColor(dialog.getContext(), R.color.nj_color_on_danger_fill));
+        int ink = com.limelight.ui.AppTheme.isHighContrast(dialog.getContext())
+                ? R.color.nj_color_on_danger_fill : R.color.nj_color_danger_text;
+        confirm.setTextColor(androidx.core.content.ContextCompat.getColor(dialog.getContext(), ink));
     }
 }

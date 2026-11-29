@@ -420,10 +420,10 @@ public class GameStreamMenuTest {
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
     }
 
-    /** The one way out that ends the game is the panel's red capsule, in the ink that reads on its fill. */
+    /** The one way out that ends the game wears the Obsidian Ruby outlined soft-danger capsule ink. */
     static final class MaterialButtonColors {
         static void assertRedCapsule(com.google.android.material.button.MaterialButton button) {
-            int ink = androidx.core.content.ContextCompat.getColor(button.getContext(), R.color.nj_color_on_danger_fill);
+            int ink = androidx.core.content.ContextCompat.getColor(button.getContext(), R.color.nj_color_danger_text);
             assertEquals(ink, button.getCurrentTextColor());
         }
     }

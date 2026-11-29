@@ -45,7 +45,10 @@ final class PadPainterControls {
         armFill(canvas, state.press[1], cx - arm / 2, t + h - reachY - r, cx + arm / 2, t + h, r);
         armFill(canvas, state.press[2], l, cy - arm / 2, l + reachX + r, cy + arm / 2, r);
         armFill(canvas, state.press[3], l + w - reachX - r, cy - arm / 2, l + w, cy + arm / 2, r);
-        canvas.drawCircle(cx, cy, arm * .2f, skin.line(PadSkin70.alpha(skin.rim, .4f), p.density));
+        // Sculpted recessed D-pad pivot dish with subtle rim and tactile center dot.
+        canvas.drawCircle(cx, cy, arm * .27f, skin.fill(PadSkin70.SOCKET_WELL));
+        canvas.drawCircle(cx, cy, arm * .27f, skin.line(PadSkin70.alpha(skin.rim, .45f), 1.2f * p.density));
+        canvas.drawCircle(cx, cy, Math.max(1.5f * p.density, arm * .07f), skin.fill(PadSkin70.alpha(skin.rim, .32f)));
         skin.shapeRim(canvas, path, 0);
         // A held arm's own stretch of the rim lights with it.
         float out = skin.rimWidth;
@@ -124,7 +127,10 @@ final class PadPainterControls {
             float cx = left + PadInput.FACE_CENTERS[i][0] * width, cy = top + PadInput.FACE_CENTERS[i][1] * height;
             float level = state.press[i];
             skin.disc(canvas, cx, cy, r, r, level);
-            faceGlyph(canvas, p.faceButtonAt(i), cx, cy, r - skin.sink(level));
+            float innerR = r - skin.sink(level);
+            canvas.drawCircle(cx, cy, innerR * .78f, skin.line(
+                    PadSkin70.blend(PadSkin70.alpha(skin.rim, .22f), PadSkin70.alpha(skin.pressedRim, .55f), level), p.density));
+            faceGlyph(canvas, p.faceButtonAt(i), cx, cy, innerR);
         }
     }
 
@@ -135,7 +141,10 @@ final class PadPainterControls {
         float cx = left + width / 2, cy = top + height / 2;
         float rx = width / 2 - edge, ry = height / 2 - edge;
         skin.disc(canvas, cx, cy, rx, ry, level);
-        faceGlyph(canvas, control.memberIndex(), cx, cy, Math.min(rx, ry) - skin.sink(level));
+        float innerR = Math.min(rx, ry) - skin.sink(level);
+        canvas.drawCircle(cx, cy, innerR * .78f, skin.line(
+                PadSkin70.blend(PadSkin70.alpha(skin.rim, .22f), PadSkin70.alpha(skin.pressedRim, .55f), level), p.density));
+        faceGlyph(canvas, control.memberIndex(), cx, cy, innerR);
     }
 
     /**

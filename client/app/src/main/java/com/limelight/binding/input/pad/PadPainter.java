@@ -246,9 +246,10 @@ final class PadPainter {
     }
 
     /**
-     * A stick's base: a matte disc whose rim is the ring the cap travels to at full tilt, with ticks at the four
-     * directions; while pushed, an amber arc on the rim points where and grows with the push, and a click lights the
-     * rim. The WASD stick shows its four keys instead of the ticks, a held one lit amber.
+     * A stick's base: a sculpted double-ring dark metallic socket whose outer rim is the ring the cap travels to at
+     * full tilt, with a recessed dark well, concentric travel guide ring and 4 crisp compass ticks; while pushed, a
+     * Rubylight Ruby arc on the rim points where and grows with the push, and a click lights the rim. The WASD stick
+     * shows its four keys instead of the ticks, a held one lit ruby.
      */
     void drawStickBase(Canvas canvas, PadLayout.Control control, float left, float top, float width, float height,
                        State state) {
@@ -258,19 +259,27 @@ final class PadPainter {
         float cx = left + width / 2, cy = top + height / 2;
         boolean wasd = control == PadLayout.Control.WASD;
         float rim = skin.rimWidth, ring = base - rim / 2;
+        float click = wasd ? 0 : state.press[0];
         skin.disc(canvas, cx, cy, base, base, skin.fill,
-                PadSkin70.blend(skin.rim, skin.pressedRim, wasd ? 0 : state.press[0]), 0);
+                PadSkin70.blend(skin.rim, skin.pressedRim, click), 0);
+        // Sculpted recessed inner socket well & double-ring metallic bezel matching tactile console hardware.
+        float wellRadius = base * .86f;
+        canvas.drawCircle(cx, cy, wellRadius, skin.fill(PadSkin70.SOCKET_WELL));
+        canvas.drawCircle(cx, cy, wellRadius, skin.line(
+                PadSkin70.blend(PadSkin70.alpha(skin.rim, .42f), skin.pressedRim, click * .6f), 1.2f * density));
         if (wasd) {
-            float reach = base * .68f, key = base * .21f;
+            float reach = base * .66f, key = base * .21f;
             wasdKey(canvas, "W", cx, cy - reach, key, state.press[0]);
             wasdKey(canvas, "S", cx, cy + reach, key, state.press[1]);
             wasdKey(canvas, "A", cx - reach, cy, key, state.press[2]);
             wasdKey(canvas, "D", cx + reach, cy, key, state.press[3]);
         } else {
-            Paint tick = skin.line(PadSkin70.alpha(skin.label, .55f), 1.5f * density);
+            // Concentric mid travel track ring + 4 crisp compass ticks inside the double-ring bezel.
+            canvas.drawCircle(cx, cy, base * .62f, skin.line(PadSkin70.alpha(skin.rim, .22f), density));
+            Paint tick = skin.line(PadSkin70.alpha(skin.label, .65f), 1.65f * density);
             for (int i = 0; i < 4; i++) {
                 int dx = i == 0 ? 1 : i == 2 ? -1 : 0, dy = i == 1 ? 1 : i == 3 ? -1 : 0;
-                canvas.drawLine(cx + dx * base * .80f, cy + dy * base * .80f, cx + dx * base * .89f, cy + dy * base * .89f, tick);
+                canvas.drawLine(cx + dx * base * .73f, cy + dy * base * .73f, cx + dx * base * .85f, cy + dy * base * .85f, tick);
             }
         }
         float magnitude = (float) Math.min(1, Math.hypot(state.stickX, state.stickY));
@@ -280,6 +289,9 @@ final class PadPainter {
             rect.set(cx - ring, cy - ring, cx + ring, cy + ring);
             canvas.drawArc(rect, angle - sweep / 2, sweep, false,
                     skin.line(skin.pressedRim, rim + (1 + 2 * magnitude) * density));
+            rect.set(cx - wellRadius, cy - wellRadius, cx + wellRadius, cy + wellRadius);
+            canvas.drawArc(rect, angle - sweep * .42f, sweep * .84f, false,
+                    skin.line(PadSkin70.alpha(skin.pressedRim, .55f * magnitude), 1.5f * density));
         }
     }
 
@@ -322,15 +334,23 @@ final class PadPainter {
         float kx = knobAt[0], ky = knobAt[1];
         boolean wasd = control == PadLayout.Control.WASD;
         float click = wasd ? 0 : state.press[0];
-        int body = PadSkin70.blend(PadSkin70.alpha(skin.fill, CAP_DENSITY), skin.pressedFill,
-                Math.max(click, state.stickActive ? CAP_HELD : 0));
+        float active = Math.max(click, state.stickActive ? CAP_HELD : 0);
+        int body = PadSkin70.blend(PadSkin70.alpha(skin.fill, CAP_DENSITY), skin.pressedFill, active);
         int rim = state.stickActive ? skin.pressedRim : PadSkin70.blend(skin.rim, skin.pressedRim, click);
-        skin.disc(canvas, kx, ky, knob, knob, body, rim, skin.sink(click));
+        float sunk = skin.sink(click);
+        skin.disc(canvas, kx, ky, knob, knob, body, rim, sunk);
+        float capR = knob - sunk;
         if (!wasd && (state.flags & PadInput.buttonFlag(control)) != 0) {
-            skin.text(canvas, control == PadLayout.Control.LEFT_STICK ? "L3" : "R3", kx, ky, knob * .7f);
+            skin.text(canvas, control == PadLayout.Control.LEFT_STICK ? "L3" : "R3", kx, ky, capR * .7f);
         } else {
-            // A ring in the cap, like a thumb grip.
-            canvas.drawCircle(kx, ky, knob * .55f, skin.line(PadSkin70.alpha(skin.rim, .45f), density));
+            // Sculpted concave thumbstick dish: recessed dark core + double concentric grip rings + center tactile dot.
+            canvas.drawCircle(kx, ky, capR * .70f, skin.fill(PadSkin70.SOCKET_WELL));
+            int gripRim = state.stickActive || click > 0
+                    ? PadSkin70.blend(PadSkin70.alpha(skin.rim, .55f), skin.pressedRim, Math.max(click, .65f))
+                    : PadSkin70.alpha(skin.rim, .55f);
+            canvas.drawCircle(kx, ky, capR * .70f, skin.line(gripRim, 1.35f * density));
+            canvas.drawCircle(kx, ky, capR * .44f, skin.line(PadSkin70.alpha(skin.rim, .30f), density));
+            canvas.drawCircle(kx, ky, Math.max(2f * density, capR * .09f), skin.fill(gripRim));
         }
     }
 

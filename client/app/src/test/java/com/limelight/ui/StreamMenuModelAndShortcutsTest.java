@@ -130,14 +130,13 @@ public class StreamMenuModelAndShortcutsTest {
             press(menu, KeyEvent.KEYCODE_BUTTON_Y);
             assertEquals(Arrays.asList(OVERLAY), chosen);
             chosen.clear();
-            // LB is off: Shortcuts stays reachable by its card but the button does nothing.
-            assertNull(((TileGrid.Tile) menu.reveal(SHORTCUTS)).hotkey());
-            press(menu, KeyEvent.KEYCODE_BUTTON_L1);
-            assertTrue(chosen.isEmpty());
-            // RB on Default keeps its own tile, so Overlay carries the first button that names it and still runs.
+            // LB/RB switch the 4-pill top tab bar directly without firing tile hotkeys.
             press(menu, KeyEvent.KEYCODE_BUTTON_R1);
-            assertEquals(Arrays.asList(OVERLAY), chosen);
-            chosen.clear();
+            assertEquals(ControlCenterModel.PICTURE, menu.module());
+            assertTrue(chosen.isEmpty());
+            press(menu, KeyEvent.KEYCODE_BUTTON_L1);
+            assertEquals(ControlCenterModel.QUICK, menu.module());
+            assertTrue(chosen.isEmpty());
             // X is a way out under the grid: it shows the button, and from the button Disconnect asks first.
             assertEquals("X", ((TileGrid.Tile) menu.row(DISCONNECT)).hotkey());
             press(menu, KeyEvent.KEYCODE_BUTTON_X);
@@ -181,14 +180,14 @@ public class StreamMenuModelAndShortcutsTest {
                     assertTrue("the cards scroll", inScroll(view));
                 }
             }
-            // The buttons on the model's cards, wherever they are.
+            // Y and X remain card hotkeys; LB and RB are reserved for the 4-pill top tab bar.
             assertEquals("Y", ((TileGrid.Tile) menu.reveal(KEYBOARD)).hotkey());
             assertFalse("An action carries no state", menu.row(KEYBOARD).isCheckable());
             assertEquals("X", ((TileGrid.Tile) menu.reveal(CONTROLLER_MOUSE)).hotkey());
             assertTrue("A switch carries its state", menu.row(CONTROLLER_MOUSE).isCheckable());
-            assertEquals("RB", ((TileGrid.Tile) menu.reveal(OVERLAY)).hotkey());
+            assertNull(((TileGrid.Tile) menu.reveal(OVERLAY)).hotkey());
             assertNull(((TileGrid.Tile) menu.reveal(PC_KEYBOARD)).hotkey());
-            assertEquals("LB", ((TileGrid.Tile) menu.reveal(SHORTCUTS)).hotkey());
+            assertNull(((TileGrid.Tile) menu.reveal(SHORTCUTS)).hotkey());
             // The user's shortcuts with their keys, then Add, stay on Quick.
             assertEquals(ControlCenterModel.QUICK, menu.module());
             List<android.view.View> own = cards(menu, StreamMenuModel.Cell.Kind.SHORTCUT);
@@ -209,16 +208,18 @@ public class StreamMenuModelAndShortcutsTest {
             assertTrue(footer instanceof ActionSheet.FooterBar);
             assertFalse("the ways out do not", inScroll(footer));
 
-            // RB flips the overlay in place, on the page that has it, and the menu stays.
-            press(menu, KeyEvent.KEYCODE_BUTTON_R1);
+            // Clicking the Overlay card flips it in place and the menu stays open.
+            menu.reveal(OVERLAY).performClick();
             assertEquals(Arrays.asList(OVERLAY), chosen);
             assertTrue(menu.row(OVERLAY).isChecked());
             assertTrue(menu.sheet().isShowing());
+            // Return to Quick via LB/RB tab stepping.
+            menu.select(ControlCenterModel.QUICK);
             // A shortcut card sends its keys.
             cards(menu, StreamMenuModel.Cell.Kind.SHORTCUT).get(0).performClick();
             assertArrayEquals(KeyboardShortcuts.parseChord("WIN+SHIFT+S"), saved.sent.get(0));
-            // LB opens the shortcuts, where the buttons do nothing; B returns; Y runs the keyboard.
-            press(menu, KeyEvent.KEYCODE_BUTTON_L1);
+            // Shortcuts subpage opens from its card, where Y does nothing; B returns; Y runs the keyboard.
+            menu.reveal(SHORTCUTS).performClick();
             assertEquals(StreamMenu.Page.SHORTCUTS, menu.page());
             press(menu, KeyEvent.KEYCODE_BUTTON_Y);
             assertEquals(StreamMenu.Page.SHORTCUTS, menu.page());
@@ -277,7 +278,7 @@ public class StreamMenuModelAndShortcutsTest {
                 assertEquals(activity.getString(R.string.stream_tile_return), menu.sheet().primary().getText().toString());
 
                 com.google.android.material.button.MaterialButton end = menu.reveal(END_HOST_SESSION);
-                assertEquals(ControlCenterModel.POWER, menu.module());
+                assertEquals(ControlCenterModel.CONTROLS_PC, menu.module());
                 assertEquals(StreamMenu.Page.MAIN, menu.page());
                 assertNotSame("a row of the page, not a way out", footer, end.getParent());
                 assertTrue("it scrolls with its page", inScroll(end));

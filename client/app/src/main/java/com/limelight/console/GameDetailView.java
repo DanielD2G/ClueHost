@@ -89,6 +89,7 @@ final class GameDetailView {
         note = activity.findViewById(R.id.detail_note);
         play = activity.findViewById(R.id.detail_play);
         end = activity.findViewById(R.id.detail_end);
+        if (end instanceof com.limelight.ui.GlassButton) ((com.limelight.ui.GlassButton) end).setDanger();
         favourite = activity.findViewById(R.id.detail_favourite);
         profileRow = activity.findViewById(R.id.detail_profile);
         profileValues = activity.findViewById(R.id.detail_profile_values);

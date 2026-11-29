@@ -1,4 +1,4 @@
-# Nightjar design: Obsidian Cinema (7.0)
+# Nightjar design: Obsidian Ruby (7.0)
 
 The spec for Nightjar 7.0's interface on phone, handheld, TV and desktop. Numbers live in [tokens.json](tokens.json), the single source (flat dotted keys). `python scripts/gen_design_tokens.py` from `client/` emits Android XML, Rust constants and CSS; `python scripts/test_gen_design_tokens.py` fails if they are stale. Decisions both apps make (which tier, which glyph, how big, what the Control Center holds) live in `nightjar-policy` and are named where they apply. This file says how to build the rest.
 
@@ -19,27 +19,28 @@ python check-contrast.py             # measures the worst pixel in the shots
 
 ## Principles
 
-1. **The game's art is the only colour on the page.** Surfaces are obsidian: near-black, neutral, lit from above by one thin rim. No sky, no moon, no ornament behind the content. A page without art is a dark stage with one soft light from the top (`sky.*`).
-2. **Amber means "this one".** Cinema amber (`color.moon`) is the Play capsule, focus, and selection, and nothing else. The Play capsule is solid, never glass. Selection is a dark amber container (`tint.selected.fill`, text `color.onSelected`), focus is an amber ring.
-3. **Art goes edge to edge, chrome floats over it.** Glass is for chrome only: docks, capsules, sheet, dialog, Control Center. One blurred layer per surface; groups, controls and selections inside glass are flat tints (`tint.*`) and never blur.
+1. **The game's art is the only colour on the page.** Surfaces are smoked obsidian (`#090A0D` canvas, `#111319` panel, `#181B24` card) with razor-thin 1 px hairline borders, zero heavy lens refraction (`lensWidth: 0`), and minimal sheen. A page without art is a dark stage with one soft light from the top (`sky.*`).
+2. **Rubylight Ruby marks primary action and selection.** Solid Rubylight Ruby (`color.moon` `#CE1E49` → `#AB153B`, white ink `#FFFFFF`; `#C81942` light) is the Play / Return capsule and active indicators; ruby text on dark uses `#FF7596` (`color.moonInk`), selection uses ruby soft tint `#2F141E` with hairline `#5C2236`. Focus is a crisp pure-white luminous ring (`#F5F7FA` dark / `#111318` day / 4 dp `#FFFFFF` HC) for 3 m legibility.
+3. **Art goes edge to edge, chrome floats over it.** Zero stream-time blur (`surface.hud.blur: 0`, `surface.controlCenter.blur: 0`, `glass.menu.window.blur: 0`, zero extra compositor window when closed). Groups, controls and selections inside panels are flat tints (`tint.*`) and never blur.
 4. **Text reads over the worst cover in every tier.** A white cover at night, a black cover by day. 4.5:1 is a property of the recipe, not of the art; `check-tokens.mjs` proves it.
 5. **A stream costs nothing extra.** While a game plays with the Control Center closed there is no blur, no extra window, no added surface. Hard rule, not a setting.
 6. **Simple first.** No instruction sentences, no toggle for what is always right, one hover and focus language. The word "Experimental" appears nowhere.
 
-Token names keep the words of the system they grew from (`color.moon` is the amber accent, `sky.*` the stage light, `color.night` the canvas): both apps read them by name.
+Token names keep the words of the system they grew from (`color.moon` is the Rubylight Ruby accent, `sky.*` the stage light, `color.night` the canvas): both apps read them by name.
 
 ## Palette
 
 | | Night (default) | Day | OLED | High contrast |
 |---|---|---|---|---|
 | Canvas | `color.canvas` #090A0D, TV `color.canvasTv` #050608 | `day.color.canvas` #F5F7FA | #000000 | #000000 |
-| Docks | `glass.chrome.*` #101218 at 72–85%, panels #181B24 at 92% | white at 80–92% with one `hairline` | night's | opaque black, 2 dp `hc.color.rim` |
+| Panels | `#111319` panel, `#181B24` card, 1 px hairline | white at 85–95% with one `hairline` | night's | opaque black, 2 dp `hc.color.rim` |
 | Text | `color.label` #F5F7FA, `color.labelSecondary` #C7CDD9 | #111318, #3A404D | night's | white |
-| Accent | `color.moon` #F5B041, ink on it `color.onMoon` #1A1000 | fill unchanged; as ink `day.color.moonInk` #8A5000 | night's | `hc.color.moon` #FFC857 |
-| Focus | ring `focus.ringColor` #FFB94D, halo | ring #995800 on a white gap, halo | night's | 4 dp ring, no halo |
+| Accent | `color.moon` #CE1E49 / #AB153B (`#FFFFFF` ink), text `color.moonInk` #FF7596, soft `#2F141E` / `#5C2236` | `day.color.moonInk` #C81942 | night's | `hc.color.moon` #FF85A3 |
+| Focus | crisp white `focus.ringColor` #F5F7FA, soft halo | ink #111318 on a white gap, halo | night's | 4 dp `#FFFFFF` ring, no halo |
+| Danger | outlined soft-danger `#331416` fill / `#66282B` border / `#FF8080` text | `#FCE7E8` fill / `#E09A9D` border / `#AD1C20` text | night's | `color.dangerFill` |
 | Ambient | luminance held to `ambient.textZoneMaxLuma` (0.08) | lifted to `day.ambient.textZoneMinLuma` (0.56) | night's | none |
 
-Status colours (`color.ok`, `color.warn`, `color.error`) are words plus an icon, never a filled shape, so warn never reads as the amber action. Quit game is the one red control (`color.dangerFill`).
+Status colours (`color.ok`, `color.warn`, `color.error`) are words plus an icon, never a filled shape. Quit game / Delete / Unpair use visually isolated outlined soft-danger styling.
 
 ## Glass recipe
 
@@ -256,4 +257,4 @@ These files have Latin-1 only (`input_glyphs::figtree_covers`): en, de, es, fr, 
 - Desktop has no live saturation and no superellipse corners.
 - Cross-window blur has no colour filter, and devices or battery saver can refuse it.
 - Day has only been judged on screenshots so far, not on a real phone in daylight or a real TV panel.
-- Both the shipping apps (Android and Desktop) and `prototype/` support all four 7.0 Obsidian Cinema looks (`night`, `day`, `oled`, and `hc`) with the calm overhead stage light (`#090A0D` Night, `#F5F7FA` Day, `#000000` OLED/HC, `#F5B041` warm amber) and zero 6.x starry skies or moon-orbit rings.
+- Both the shipping apps (Android and Desktop) and `prototype/` support all four 7.0 Obsidian Ruby looks (`night`, `day`, `oled`, and `hc`) with smoked obsidian surfaces (`#090A0D` Night, `#F5F7FA` Day, `#000000` OLED/HC), Rubylight Ruby (`#CE1E49` / `#AB153B` / `#FF7596`) accent, crisp white luminous focus rings (`#F5F7FA` / `#111318` / `#FFFFFF`), and zero 6.x starry skies or moon-orbit rings.

@@ -55,73 +55,66 @@ public class ControlCenterNavigationTest {
     }
 
     @Test
-    public void theTriggersStepThroughTheModulesThatHaveSomethingAndStopAtBothEnds() throws Exception {
+    public void bumpersAndTriggersStepThroughTheFourTabsAndStopAtBothEnds() throws Exception {
         StreamMenu.gamepadForTest = true;
         try (var controller = Robolectric.buildActivity(Activity.class).setup().visible()) {
             Activity activity = controller.get();
             List<StreamMenu.Item> chosen = new ArrayList<>();
             StreamMenu menu = open(activity, everything(NvApp.Role.STREAM), chosen, null);
             ControlCenterDock dock = menu.sheet();
-            List<String> modules = menu.modules();
-            assertEquals(Arrays.asList(ControlCenterModel.QUICK, ControlCenterModel.PICTURE, ControlCenterModel.AUDIO,
-                    ControlCenterModel.PC, ControlCenterModel.CONTROLLER, ControlCenterModel.GUESTS, ControlCenterModel.POWER), modules);
-            assertEquals("the rail is the model's", menu.dock().modules(), modules);
+            List<String> tabs = menu.modules();
+            assertEquals(Arrays.asList(ControlCenterModel.QUICK, ControlCenterModel.PICTURE,
+                    ControlCenterModel.AUDIO, ControlCenterModel.CONTROLS_PC), tabs);
+            assertEquals("the tab bar is the model's 4 drawer tabs", menu.dock().tabs(), tabs);
             assertEquals(ControlCenterModel.QUICK, menu.module());
-            // The rail says what the triggers do, and where there is nothing further.
+            // The top tab bar shows LB / RB hints, dimmed at the ends.
             assertEquals(View.VISIBLE, dock.hint(false).getVisibility());
             assertEquals(View.VISIBLE, dock.hint(true).getVisibility());
-            assertEquals("LT", dock.hint(false).getText().toString());
-            assertEquals("RT", dock.hint(true).getText().toString());
+            assertEquals("LB", dock.hint(false).getText().toString());
+            assertEquals("RB", dock.hint(true).getText().toString());
             assertTrue("nothing before Quick", dock.hint(false).getAlpha() < 1f);
             assertEquals(1f, dock.hint(true).getAlpha(), 0f);
 
-            press(menu, KeyEvent.KEYCODE_BUTTON_L2);
+            // LB / RB switch tabs cleanly across all 4 tabs and clamp at both ends.
+            press(menu, KeyEvent.KEYCODE_BUTTON_L1);
             assertEquals("it stops at the first", ControlCenterModel.QUICK, menu.module());
-            for (int at = 1; at < modules.size(); at++) {
-                press(menu, KeyEvent.KEYCODE_BUTTON_R2);
-                assertEquals(modules.get(at), menu.module());
-                assertEquals("as the policy steps", menu.dock().step(modules.get(at - 1), true), menu.module());
-                assertTrue(dock.railEntry(modules.get(at)).isSelected());
-                assertFalse(dock.railEntry(modules.get(at - 1)).isSelected());
-                assertFalse(modules.get(at) + " has something to choose", menu.entries().isEmpty());
+            for (int at = 1; at < tabs.size(); at++) {
+                press(menu, KeyEvent.KEYCODE_BUTTON_R1);
+                assertEquals(tabs.get(at), menu.module());
+                assertEquals("as the policy steps", menu.dock().stepTab(tabs.get(at - 1), true), menu.module());
+                assertTrue(dock.railEntry(tabs.get(at)).isSelected());
+                assertFalse(dock.railEntry(tabs.get(at - 1)).isSelected());
+                assertFalse(tabs.get(at) + " has something to choose", menu.entries().isEmpty());
             }
-            assertEquals("Clips has nothing yet, so Audio leads to the PC", ControlCenterModel.PC,
-                    menu.dock().step(ControlCenterModel.AUDIO, true));
-            press(menu, KeyEvent.KEYCODE_BUTTON_R2);
-            assertEquals("it stops at the last", ControlCenterModel.POWER, menu.module());
-            assertTrue("nothing after Power", dock.hint(true).getAlpha() < 1f);
+            press(menu, KeyEvent.KEYCODE_BUTTON_R1);
+            assertEquals("it stops at the last", ControlCenterModel.CONTROLS_PC, menu.module());
+            assertTrue("nothing after Controls & PC", dock.hint(true).getAlpha() < 1f);
             assertEquals(1f, dock.hint(false).getAlpha(), 0f);
 
-            // A held trigger is one step: its repeats step nothing.
+            // Triggers also step cleanly and a held trigger steps once (repeats step nothing).
             dock.dispatchGenericMotionEvent(triggers(0f, 0f));
             long now = SystemClock.uptimeMillis();
             dock.dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BUTTON_L2, 0));
             dock.dispatchKeyEvent(new KeyEvent(now, now + 400, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BUTTON_L2, 1));
             dock.dispatchKeyEvent(new KeyEvent(now, now + 450, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BUTTON_L2, 2));
-            assertEquals(ControlCenterModel.GUESTS, menu.module());
-            // A pad that says the same pull as an axis too still takes one step.
+            assertEquals(ControlCenterModel.AUDIO, menu.module());
             dock.dispatchGenericMotionEvent(triggers(1f, 0f));
-            assertEquals(ControlCenterModel.GUESTS, menu.module());
+            assertEquals(ControlCenterModel.AUDIO, menu.module());
             dock.dispatchKeyEvent(new KeyEvent(now, now + 500, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BUTTON_L2, 0));
             dock.dispatchGenericMotionEvent(triggers(0f, 0f));
-            // The axis alone, as most pads say it.
             dock.dispatchGenericMotionEvent(triggers(1f, 0f));
-            assertEquals(ControlCenterModel.CONTROLLER, menu.module());
+            assertEquals(ControlCenterModel.PICTURE, menu.module());
             dock.dispatchGenericMotionEvent(triggers(1f, 0f));
-            assertEquals("held, it steps once", ControlCenterModel.CONTROLLER, menu.module());
+            assertEquals("held, it steps once", ControlCenterModel.PICTURE, menu.module());
             dock.dispatchGenericMotionEvent(triggers(0f, 0f));
             dock.dispatchGenericMotionEvent(triggers(0f, 1f));
-            assertEquals(ControlCenterModel.GUESTS, menu.module());
+            assertEquals(ControlCenterModel.AUDIO, menu.module());
             dock.dispatchGenericMotionEvent(triggers(0f, 0f));
             assertTrue("a step chooses nothing", chosen.isEmpty());
 
-            // Y, X, LB and RB stay the user's own: Y runs its card on whichever module it is, which then shows.
+            // Y stays the user's card hotkey and jumps to its tab.
             press(menu, KeyEvent.KEYCODE_BUTTON_Y);
             assertEquals(Arrays.asList(KEYBOARD), chosen);
-            assertEquals(ControlCenterModel.QUICK, menu.module());
-            chosen.clear();
-            press(menu, KeyEvent.KEYCODE_BUTTON_R1);
-            assertEquals("RB is no step", Arrays.asList(OVERLAY), chosen);
             assertEquals(ControlCenterModel.QUICK, menu.module());
 
             // Guide: the release of the hold that opened it closes nothing; a press of its own does.
@@ -178,23 +171,21 @@ public class ControlCenterNavigationTest {
         StreamMenu.gamepadForTest = true;
         try (var controller = Robolectric.buildActivity(Activity.class).setup().visible()) {
             Activity activity = controller.get();
-            // Nobody to play with and nothing recorded: Guests and Clips have nothing.
+            // Without mic or host audio, Audio tab is omitted and Picture steps straight to Controls & PC.
             StreamMenu menu = open(activity, options("rubylight-serverinfo.xml", NvApp.Role.STREAM), new ArrayList<>(), null);
-            List<String> modules = menu.modules();
-            assertFalse(modules.contains(ControlCenterModel.GUESTS));
-            assertFalse(modules.contains(ControlCenterModel.CLIPS));
-            assertNull(menu.sheet().railEntry(ControlCenterModel.GUESTS));
-            assertEquals(modules.size(), ((ViewGroup) menu.sheet().railEntry(modules.get(0)).getParent()).getChildCount());
-            menu.select(ControlCenterModel.GUESTS);
-            assertEquals("a module the rail does not show cannot be chosen", ControlCenterModel.QUICK, menu.module());
-            for (int at = 1; at < modules.size(); at++) {
-                press(menu, KeyEvent.KEYCODE_BUTTON_R2);
-                assertEquals(modules.get(at), menu.module());
-                assertFalse(modules.get(at) + " has something", menu.entries().isEmpty());
+            List<String> tabs = menu.modules();
+            assertEquals(Arrays.asList(ControlCenterModel.QUICK, ControlCenterModel.PICTURE, ControlCenterModel.CONTROLS_PC), tabs);
+            assertFalse(tabs.contains(ControlCenterModel.AUDIO));
+            assertNull(menu.sheet().railEntry(ControlCenterModel.AUDIO));
+            assertEquals(tabs.size(), ((ViewGroup) menu.sheet().railEntry(tabs.get(0)).getParent()).getChildCount());
+            menu.select(ControlCenterModel.AUDIO);
+            assertEquals("a tab not shown cannot be chosen", ControlCenterModel.QUICK, menu.module());
+            for (int at = 1; at < tabs.size(); at++) {
+                press(menu, KeyEvent.KEYCODE_BUTTON_R1);
+                assertEquals(tabs.get(at), menu.module());
+                assertFalse(tabs.get(at) + " has something", menu.entries().isEmpty());
             }
-            assertEquals("past Guests, from the controller to the ways to end", modules.indexOf(ControlCenterModel.CONTROLLER) + 1,
-                    modules.indexOf(ControlCenterModel.POWER));
-            assertEquals(ControlCenterModel.POWER, menu.module());
+            assertEquals(ControlCenterModel.CONTROLS_PC, menu.module());
             menu.sheet().dismiss();
 
             // A viewer who cannot type has nothing on Quick: the rail starts at the first module that has something.
@@ -233,24 +224,24 @@ public class ControlCenterNavigationTest {
             View card = dock.getCurrentFocus();
             assertSame(menu.grid().getChildAt(0), card);
             MaterialButton entry = dock.railEntry(modules.get(0));
-            assertSame("Left from the first column is the rail", entry, card.focusSearch(View.FOCUS_LEFT));
+            assertSame("Up from the top row reaches the active top tab pill", entry, card.focusSearch(View.FOCUS_UP));
             assertTrue(entry.requestFocus());
             assertTrue(dock.railFocused());
 
-            // Along the rail the arrows step, and the focus stays on the rail, on the module that shows.
-            press(menu, KeyEvent.KEYCODE_DPAD_UP);
+            // Along the horizontal top tab bar, Left/Right step tabs while keeping focus on the active tab pill.
+            press(menu, KeyEvent.KEYCODE_DPAD_LEFT);
             assertEquals("it stops at the first", modules.get(0), menu.module());
-            press(menu, KeyEvent.KEYCODE_DPAD_DOWN);
+            press(menu, KeyEvent.KEYCODE_DPAD_RIGHT);
             assertEquals(modules.get(1), menu.module());
             assertSame(dock.railEntry(modules.get(1)), dock.getCurrentFocus());
-            assertFalse("only the lit module is a stop for the D-pad", dock.railEntry(modules.get(0)).isFocusable());
-            press(menu, KeyEvent.KEYCODE_DPAD_DOWN);
+            assertFalse("only the active tab pill is a stop for the D-pad", dock.railEntry(modules.get(0)).isFocusable());
+            press(menu, KeyEvent.KEYCODE_DPAD_RIGHT);
             assertEquals(modules.get(2), menu.module());
-            press(menu, KeyEvent.KEYCODE_DPAD_UP);
+            press(menu, KeyEvent.KEYCODE_DPAD_LEFT);
             assertEquals(modules.get(1), menu.module());
             assertTrue(dock.railFocused());
-            // The arrow toward the page enters it, on its first card or row; so does OK.
-            press(menu, KeyEvent.KEYCODE_DPAD_RIGHT);
+            // Down or OK enters the tab's page on its first card or row.
+            press(menu, KeyEvent.KEYCODE_DPAD_DOWN);
             assertFalse(dock.railFocused());
             assertNotNull(dock.page().firstAction());
             assertSame(dock.page().firstAction(), dock.getCurrentFocus());
@@ -287,17 +278,17 @@ public class ControlCenterNavigationTest {
             byKeys(menu.sheet().panel());
             layOut(activity, menu);
             MaterialButton left = menu.reveal(HOST_STATUS);
-            assertEquals(ControlCenterModel.PC, menu.module());
+            assertEquals(ControlCenterModel.CONTROLS_PC, menu.module());
             assertNotSame("not the row a page starts on anyway", menu.sheet().page().firstAction(), left);
             assertTrue(left.requestFocus());
             menu.sheet().dismiss();
             settle();
-            assertEquals(ControlCenterModel.PC, session.module);
+            assertEquals(ControlCenterModel.CONTROLS_PC, session.module);
             assertEquals(HOST_STATUS, session.focused);
 
             StreamMenu again = open(activity, state, chosen, session);
-            assertEquals(ControlCenterModel.PC, again.module());
-            assertTrue(again.sheet().railEntry(ControlCenterModel.PC).isSelected());
+            assertEquals(ControlCenterModel.CONTROLS_PC, again.module());
+            assertTrue(again.sheet().railEntry(ControlCenterModel.CONTROLS_PC).isSelected());
             again.sheet().onWindowFocusChanged(true);
             assertSame("the focus is back where it was", again.row(HOST_STATUS), again.sheet().getCurrentFocus());
             // Left on a way out, it never opens there: OK right after opening must not disconnect.
@@ -305,11 +296,11 @@ public class ControlCenterNavigationTest {
             assertTrue(again.row(DISCONNECT).requestFocus());
             again.sheet().onBackPressed();
             settle();
-            assertEquals(ControlCenterModel.PC, session.module);
+            assertEquals(ControlCenterModel.CONTROLS_PC, session.module);
             assertNull(session.focused);
             StreamMenu third = open(activity, state, chosen, session);
             third.sheet().onWindowFocusChanged(true);
-            assertEquals(ControlCenterModel.PC, third.module());
+            assertEquals(ControlCenterModel.CONTROLS_PC, third.module());
             assertNotNull(third.sheet().page().firstAction());
             assertSame(third.sheet().page().firstAction(), third.sheet().getCurrentFocus());
             third.sheet().dismiss();

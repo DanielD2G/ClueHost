@@ -55,11 +55,10 @@ final class SettingsPreviews {
         long changed;
     }
 
-    /** The picture a setting carries, or SettingsPreviewCard.NONE. */
+    /** Compact visual chips only where they genuinely clarify the setting: Pacing, Video Fit, and HDR. */
     static int kindOf(String key) {
         if (FRAME_PACING.equals(key)) return SettingsPreviewCard.PACING;
         if (HDR.equals(key)) return SettingsPreviewCard.TONE;
-        if (UPSCALING.equals(key)) return SettingsPreviewCard.EDGE;
         if (VideoScaling.PREF.equals(key)) return SettingsPreviewCard.SCALING;
         return SettingsPreviewCard.NONE;
     }
@@ -83,7 +82,7 @@ final class SettingsPreviews {
         for (int i = 0; i < count; i++) {
             String value = values == null ? null : values[i].toString();
             states[i] = kind == SettingsPreviewCard.PACING ? PreviewPacing.choice(value)
-                    : kind == SettingsPreviewCard.EDGE ? PreviewEdge.softness(value, sharpness(prefs)) : i;
+                    : UPSCALING.equals(key) ? PreviewEdge.softness(value, sharpness(prefs)) : i;
         }
         return states;
     }

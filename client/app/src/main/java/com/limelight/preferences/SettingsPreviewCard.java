@@ -30,8 +30,8 @@ import com.limelight.ui.Springs;
  */
 public class SettingsPreviewCard extends LinearLayout {
     static final int NONE = -1, PACING = 0, TONE = 1, EDGE = 2, SCALING = 3;
-    /** The picture's height over a caption; without one the picture takes the card. */
-    private static final float PICTURE_DP = 72f, PAD_DP = 12f, GAP_DP = 8f;
+    /** Compact visual chip picture height over caption; sleeker density without losing diagram clarity. */
+    private static final float PICTURE_DP = 46f, PAD_DP = 10f, GAP_DP = 6f, CHIP_MIN_HEIGHT_DP = 84f;
     // Material's disabled content opacity, as in color/text_on_surface.xml
     private static final float DISABLED_ALPHA = 0.38f;
 
@@ -58,7 +58,7 @@ public class SettingsPreviewCard extends LinearLayout {
         pad = Math.round(PAD_DP * dp);
         gap = Math.round(GAP_DP * dp);
         setPadding(pad, pad + Math.round(PICTURE_DP * dp) + gap, pad, pad);
-        setMinimumHeight(getResources().getDimensionPixelSize(R.dimen.nj_size_preview_card));
+        setMinimumHeight(Math.round(CHIP_MIN_HEIGHT_DP * dp));
         radius = getResources().getDimension(R.dimen.nj_radius_control);
         rim = Math.max(1f, dp);
         TypedValue value = new TypedValue();
@@ -67,7 +67,7 @@ public class SettingsPreviewCard extends LinearLayout {
         applyLook();
     }
 
-    /** The card's colours for its look, and for the amber container while it is the chosen one. */
+    /** The card's colours for its look, and for the Obsidian Ruby selected container while it is the chosen one. */
     private void applyLook() {
         Context context = getContext();
         AppTheme.Look look = AppTheme.look(context);
@@ -76,12 +76,12 @@ public class SettingsPreviewCard extends LinearLayout {
         int onChosen = MaterialColors.getColor(context, R.attr.glassOnSelected, label);
         inks.linesOnly = look == AppTheme.Look.HIGH_CONTRAST;
         if (chosen) {
-            // On the amber container the picture is drawn in its own ink: amber on amber would not read.
+            // On the ruby selected container the picture draws in its own crisp ink.
             inks.accent = onChosen;
             inks.neutral = inks.linesOnly ? onChosen : secondary;
         } else {
             inks.accent = ResourcesCompat.getColor(getResources(), look == AppTheme.Look.DAY ? R.color.nj_day_color_moon_ink
-                    : inks.linesOnly ? R.color.nj_hc_color_moon : R.color.nj_color_moon, null);
+                    : inks.linesOnly ? R.color.nj_hc_color_moon : R.color.nj_color_on_selected, null);
             inks.neutral = inks.linesOnly ? label : secondary;
         }
         fillColor = MaterialColors.getColor(context, chosen ? R.attr.glassSelectedFill : R.attr.glassControlFill, 0x14FFFFFF);

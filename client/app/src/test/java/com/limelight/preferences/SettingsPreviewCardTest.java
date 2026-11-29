@@ -75,11 +75,11 @@ public class SettingsPreviewCardTest {
     }
 
     @Test
-    public void onlyTheFourSettingsCarryAPicture() {
+    public void onlyTheThreeClarifyingSettingsCarryACompactVisualChip() {
         assertEquals(SettingsPreviewCard.PACING, SettingsPreviews.kindOf("frame_pacing"));
         assertEquals(SettingsPreviewCard.TONE, SettingsPreviews.kindOf("checkbox_enable_hdr"));
-        assertEquals(SettingsPreviewCard.EDGE, SettingsPreviews.kindOf("upscaling_mode"));
         assertEquals(SettingsPreviewCard.SCALING, SettingsPreviews.kindOf(VideoScaling.PREF));
+        assertFalse(SettingsPreviews.has("upscaling_mode"));
         assertFalse(SettingsPreviews.has("upscaling_sharpness"));
         assertFalse(SettingsPreviews.has("search_result_frame_pacing"));
         assertFalse(SettingsPreviews.has(null));

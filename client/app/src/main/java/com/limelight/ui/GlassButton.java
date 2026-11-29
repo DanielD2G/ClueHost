@@ -78,6 +78,25 @@ public class GlassButton extends MaterialButton {
         ((GradientDrawable) getBackground()).setColor(MaterialColors.getColor(getContext(), R.attr.glassControlOverArt, 0));
     }
 
+    /** Visually isolated outlined soft-danger treatment for destructive actions such as Quit game. */
+    public void setDanger() {
+        android.content.res.Resources res = getResources();
+        AppTheme.Look look = AppTheme.look(getContext());
+        boolean day = look == AppTheme.Look.DAY;
+        boolean hc = look == AppTheme.Look.HIGH_CONTRAST;
+        int fill = hc ? 0xFF2B0D10 : ResourcesCompat.getColor(res,
+                day ? R.color.nj_day_color_danger_soft_fill : R.color.nj_color_danger_soft_fill, null);
+        int border = hc ? ResourcesCompat.getColor(res, R.color.nj_hc_color_error, null) : ResourcesCompat.getColor(res,
+                day ? R.color.nj_day_color_danger_border : R.color.nj_color_danger_border, null);
+        int text = hc ? ResourcesCompat.getColor(res, R.color.nj_hc_color_error, null) : ResourcesCompat.getColor(res,
+                day ? R.color.nj_day_color_danger_text : R.color.nj_color_danger_text, null);
+        GradientDrawable shape = (GradientDrawable) getBackground();
+        shape.setColor(fill);
+        shape.setStroke(Math.max(1, Math.round(res.getDisplayMetrics().density * (hc ? 2f : 1.5f))), border);
+        setTextColor(text);
+        setIconTint(android.content.res.ColorStateList.valueOf(text));
+    }
+
     @Override
     protected void onFocusChanged(boolean gainFocus, int direction, android.graphics.Rect previously) {
         super.onFocusChanged(gainFocus, direction, previously);

@@ -31,21 +31,22 @@ import com.limelight.R;
 final class ControlCenterCards {
     private ControlCenterCards() { }
 
-    /** A module's icon on the rail. */
+    /** A module or tab's icon. */
     static int icon(String module) {
         switch (module) {
             case ControlCenterModel.PICTURE: return R.drawable.ic_monitor;
             case ControlCenterModel.AUDIO: return R.drawable.ic_speaker;
             case ControlCenterModel.CLIPS: return R.drawable.ic_video;
             case ControlCenterModel.PC: return R.drawable.ic_computer;
-            case ControlCenterModel.CONTROLLER: return R.drawable.ic_gamepad;
+            case ControlCenterModel.CONTROLLER:
+            case ControlCenterModel.CONTROLS_PC: return R.drawable.ic_gamepad;
             case ControlCenterModel.GUESTS: return R.drawable.ic_guests;
             case ControlCenterModel.POWER: return R.drawable.ic_power;
             default: return R.drawable.ic_glass_grid;
         }
     }
 
-    /** A module's name: the {@code control_center_<key>} string, or 0 for a module this client does not know. */
+    /** A module or drawer tab's name: the {@code control_center_<key>} string, or 0 if unknown. */
     static int label(String module) {
         switch (module) {
             case ControlCenterModel.QUICK: return R.string.control_center_quick;
@@ -56,6 +57,7 @@ final class ControlCenterCards {
             case ControlCenterModel.CONTROLLER: return R.string.control_center_controller;
             case ControlCenterModel.GUESTS: return R.string.control_center_guests;
             case ControlCenterModel.POWER: return R.string.control_center_power;
+            case ControlCenterModel.CONTROLS_PC: return R.string.control_center_controls_pc;
             default: return 0;
         }
     }
@@ -211,14 +213,14 @@ final class ControlCenterCards {
         }
     }
 
-    /** The label ink: the label's own colour at rest, amber for the icon of a switch that is on. */
-    private static ColorStateList ink(Context context, boolean amberWhenOn) {
+    /** The label ink: crisp white at rest, Rubylight Ruby text-on-dark (#FF7596) for active icons/tabs. */
+    private static ColorStateList ink(Context context, boolean rubyWhenOn) {
         int label = ContextCompat.getColor(context, R.color.nj_surface_control_center_label);
-        int moon = ContextCompat.getColor(context,
-                AppTheme.isHighContrast(context) ? R.color.nj_hc_color_moon : R.color.nj_color_moon);
+        int ruby = ContextCompat.getColor(context,
+                AppTheme.isHighContrast(context) ? R.color.nj_hc_color_moon : R.color.nj_color_moon_ink);
         return new ColorStateList(new int[][] {new int[] {android.R.attr.state_checked},
                 new int[] {android.R.attr.state_selected}, new int[] {}},
-                new int[] {amberWhenOn ? moon : label, amberWhenOn ? moon : label, label});
+                new int[] {rubyWhenOn ? ruby : label, rubyWhenOn ? ruby : label, label});
     }
 
     /** The cards of a page, two to a row. */
@@ -236,8 +238,8 @@ final class ControlCenterCards {
     }
 
     /**
-     * A card: its icon at top-start, optional controller cap at top-end, and full-width short name + state below,
-     * matching desktop Nightjar's Control Center cards so single words never split mid-word on compact docks.
+     * A spacious 2-column horizontal pill card: leading icon, stacked title + live state subtitle,
+     * and trailing chevron (for action/drill-down cards) or controller hotkey cap.
      */
     static TileGrid.Tile card(Context context, int icon, CharSequence label, CharSequence state, Boolean on, String hotkey,
                               boolean capsShown) {
@@ -253,8 +255,8 @@ final class ControlCenterCards {
         card.setAllCaps(false);
         card.setTextAppearance(context, tv ? R.style.TextAppearance_Nightjar_Label : R.style.TextAppearance_Nightjar_Tile);
         if (!tv) {
-            card.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12.5f);
-            androidx.core.widget.TextViewCompat.setLineHeight(card, Math.round(16 * res.getDisplayMetrics().scaledDensity));
+            card.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f);
+            androidx.core.widget.TextViewCompat.setLineHeight(card, Math.round(17 * res.getDisplayMetrics().scaledDensity));
         }
         card.setTextColor(ContextCompat.getColor(context, R.color.nj_surface_control_center_label));
         card.setSingleLine(false);
@@ -263,7 +265,7 @@ final class ControlCenterCards {
         //noinspection WrongConstant
         card.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_SIMPLE);
         card.setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE);
-        card.setGravity(Gravity.START | Gravity.BOTTOM);
+        card.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         card.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
         int height = cardHeight(context, windowHeightDp);
         card.setMinHeight(height);
@@ -276,10 +278,13 @@ final class ControlCenterCards {
         card.setHotkey(hotkey);
         card.setHotkeyAtEnd(true, side);
         card.setCapShown(capsShown);
-        card.setTopStartHeader(icon, res.getDimensionPixelSize(R.dimen.control_center_card_icon),
-                ink(context, true), side, Math.round(9 * density), Math.round(4 * density), Math.round(8 * density));
-        fitCard(card, windowHeightDp);
-        card.setBackground(new Tint(context, Tint.Kind.CARD, res.getDimension(R.dimen.nj_radius_control)));
+        boolean low = isLowWindow(context, windowHeightDp);
+        int iconSize = low ? Math.round(18 * density) : res.getDimensionPixelSize(R.dimen.control_center_card_icon);
+        int vertPad = Math.round((low ? 8 : 11) * density);
+        int iconGap = Math.round(10 * density);
+        // Show subtle chevron on non-toggle action/drill-down cards matching ref-menu.png.
+        card.setPillCard(icon, iconSize, ink(context, true), on == null, side, vertPad, iconGap);
+        card.setBackground(new Tint(context, Tint.Kind.CARD, Math.round(20 * density)));
         card.setOn(on);
         if (tv) card.setStateListAnimator(Motion.controlFocus(context));
         write(card, label, state);
@@ -293,11 +298,10 @@ final class ControlCenterCards {
         int height = cardHeight(context, windowHeightDp);
         int side = res.getDimensionPixelSize(R.dimen.control_center_card_pad);
         boolean low = isLowWindow(context, windowHeightDp);
-        int iconSize = low ? Math.round(16 * density) : res.getDimensionPixelSize(R.dimen.control_center_card_icon);
-        int topPad = Math.round((low ? 5 : 9) * density);
-        int iconGap = Math.round((low ? 2 : 4) * density);
-        int bottomPad = Math.round((low ? 5 : 8) * density);
-        card.fitHeader(height, iconSize, side, topPad, iconGap, bottomPad);
+        int iconSize = low ? Math.round(18 * density) : res.getDimensionPixelSize(R.dimen.control_center_card_icon);
+        int vertPad = Math.round((low ? 8 : 11) * density);
+        int iconGap = Math.round(10 * density);
+        card.fitHeader(height, iconSize, side, vertPad, iconGap, vertPad);
     }
 
     static boolean isLowWindow(Context context, int windowHeightDp) {
@@ -439,6 +443,13 @@ final class ControlCenterCards {
         hint.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         hint.setFocusable(false);
         return hint;
+    }
+
+    /** What a pad calls its shoulder bumpers: left first (L1/R1 Sony, L/R Nintendo, LB/RB default). */
+    static String[] bumperCaps(int padVendor) {
+        if (padVendor == InputSource.SONY) return new String[] {"L1", "R1"};
+        if (padVendor == InputSource.NINTENDO) return new String[] {"L", "R"};
+        return new String[] {"LB", "RB"};
     }
 
     /** What a pad calls its triggers: left first. A PlayStation pad says L2 and R2, a Nintendo one ZL and ZR. */

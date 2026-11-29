@@ -39,8 +39,8 @@ import java.util.function.Supplier;
 final class HomeHeroStage {
     /** The tag a hero's views hang their game on, on the list's item. */
     static final int GAME = R.id.hero_title;
-    /** A phone held upright: the hero's words end this far down the window. */
-    static final float WORDS_FOOT = 1f / 3f;
+    /** A phone held upright: compact 7.0 hero ends its words near the top quarter, preserving the living ambient wash above. */
+    static final float WORDS_FOOT = 0.24f;
     /**
      * What a phone keeps under its hero for the first shelf, in dp: its heading and the upper half of its covers. The list's
      * bottom padding ends at the tab bar's top, so none of this may reach into it.

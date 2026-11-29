@@ -317,7 +317,7 @@ public final class StreamMenu {
         shortcutsPage = new StreamMenuShortcutsPage(activity, view, shortcuts, this::back,
                 () -> render(Page.SHORTCUTS, options.get(), null, false),
                 () -> render(Page.EDITOR, options.get(), null, false));
-        if (session != null && session.module != null) module = session.module;
+        if (session != null && session.module != null) module = ControlCenterModel.tabOfModule(session.module);
         render(Page.MAIN, current, null, false);
         if (session != null && session.focused != null) dock.setStartFocus(rows.get(session.focused));
     }
@@ -361,12 +361,12 @@ public final class StreamMenu {
     }
 
     /**
-     * The card or row for an item wherever the Control Center has it: the module that holds it shows, as after choosing
-     * it on the rail. Null for an item this stream leaves out, or one on a page a level down that is not open.
+     * The card or row for an item wherever the Control Center has it: switches to its drawer tab.
+     * Null for an item this stream leaves out, or one on a subpage that is not open.
      */
     public MaterialButton reveal(Item item) {
         if (rows.get(item) != null) return rows.get(item);
-        String holder = model == null ? null : model.moduleOf(StreamMenuCatalog.id(item));
+        String holder = model == null ? null : model.tabOf(StreamMenuCatalog.id(item));
         if (holder == null || !modules.contains(holder)) return null;
         if (page != Page.MAIN || !holder.equals(module)) {
             module = holder;
@@ -421,14 +421,13 @@ public final class StreamMenu {
         if (onRail) dock.focusRail();
     }
 
-    /** A trigger, a rail arrow or a swipe: the next module (forward) or the one before, as the model steps; it stops at both ends. */
+    /** Steps across the shown 4-tab drawer tabs (LB/RB, triggers, tab arrows, swipe), clamping at both ends. */
     public void step(boolean forward) {
         if (model == null) return;
         try {
-            String next = model.step(module, forward);
-            // The model steps along its own pages: one this client shows nothing for is passed over.
-            for (int guard = ControlCenterModel.MODULES.size(); !modules.contains(next) && guard > 0; guard--) {
-                String further = model.step(next, forward);
+            String next = model.stepTab(module, forward);
+            for (int guard = ControlCenterModel.TABS.size(); !modules.contains(next) && guard > 0; guard--) {
+                String further = model.stepTab(next, forward);
                 if (further.equals(next)) return;
                 next = further;
             }
@@ -467,8 +466,8 @@ public final class StreamMenu {
         }
         modules = new ArrayList<>();
         if (model != null) {
-            for (ControlCenterModel.Page shown : model.pages) {
-                if (StreamMenuModulePage.shows(shown, offered, o)) modules.add(shown.module);
+            for (String tab : model.tabs()) {
+                if (StreamMenuModulePage.shows(model.tabPage(tab), offered, o)) modules.add(tab);
             }
         }
         if (modules.isEmpty()) modules.add(ControlCenterModel.QUICK);
@@ -478,10 +477,10 @@ public final class StreamMenu {
         dock.setHeading(target == Page.EDITOR ? activity.getString(shortcutsPage.editorHeading())
                 : header != null ? header[0] : activity.getString(StreamMenuCatalog.heading(target, o)));
         dock.setSubtitle(header == null ? null : header[1]);
-        // The game's cover heads a module's page only; a page below says where it is, its back button in the cover's place.
+        // The game's cover heads a tab's page only; a subpage says where it is, its back button in the cover's place.
         dock.setCover(target == Page.MAIN && o.role == NvApp.Role.STREAM ? o.cover : null);
         dock.setBackHandler(target == Page.MAIN ? null : this::back);
-        ControlCenterModel.Page shown = model == null ? null : model.page(module);
+        ControlCenterModel.Page shown = model == null ? null : model.tabPage(module);
         if (target == Page.MAIN && shown != null) modulePage.render(shown, o, offered, labels, saved, caps);
         else if (target == Page.MAIN) renderWithoutModel(offered, refused);
         else if (target == Page.SHORTCUTS) failure = shortcutsPage.renderShortcuts();
@@ -621,9 +620,13 @@ public final class StreamMenu {
         try {
             ControlCenterModel.Place place = model.hotkey(key);
             if (place != null) {
-                // The card's module shows first: what a button ran is never out of sight.
-                select(place.module);
-                android.view.View card = place.module.equals(module) ? modulePage.cell(place.card) : null;
+                String tab = ControlCenterModel.tabOfModule(place.module);
+                String tileId = model.buttons.get(key);
+                // The card's tab shows first: what a button ran is never out of sight.
+                select(tab);
+                android.view.View card = tab.equals(module)
+                        ? (tileId != null ? modulePage.cellById(tileId) : modulePage.cell(place.card))
+                        : null;
                 if (card == null) return false;
                 card.performClick();
                 return true;

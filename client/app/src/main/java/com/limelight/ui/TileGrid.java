@@ -112,10 +112,12 @@ public final class TileGrid extends ViewGroup {
         private int besideEnd = -1, cornerEnd, besideTop;
         private boolean inCorner;
         private boolean isSwitch;
-        // Desktop-parity Control Center card header: icon at top-start, cap at top-end, full-width label below.
+        // Control Center pill card chrome: leading icon, optional trailing chevron or hotkey cap.
         private android.graphics.drawable.Drawable topStartIcon;
+        private android.graphics.drawable.Drawable trailingChevron;
         private android.content.res.ColorStateList topStartTint;
-        private int topStartSize, topStartPad;
+        private int topStartSize, topStartPad, sidePadPx, iconGapPx, chevronSizePx;
+        private boolean horizontalPill;
 
         public Tile(Context context) {
             this(context, com.google.android.material.R.attr.materialButtonOutlinedStyle);
@@ -164,9 +166,11 @@ public final class TileGrid extends ViewGroup {
             requestLayout();
         }
 
-        /** Places {@code iconRes} in the top-start corner above a full-width label, matching desktop Control Center cards. */
+        /** Places {@code iconRes} in the top-start corner above a full-width label. */
         void setTopStartHeader(int iconRes, int iconSize, android.content.res.ColorStateList tint, int sidePad, int topPad,
                                int iconGap, int bottomPad) {
+            horizontalPill = false;
+            trailingChevron = null;
             super.setIcon(null);
             android.graphics.drawable.Drawable raw = androidx.appcompat.content.res.AppCompatResources.getDrawable(getContext(), iconRes);
             topStartIcon = raw == null ? null : raw.mutate();
@@ -180,16 +184,70 @@ public final class TileGrid extends ViewGroup {
             invalidate();
         }
 
+        /** Horizontal pill card layout: leading icon, stacked title + subtitle, optional right chevron or hotkey cap. */
+        void setPillCard(int iconRes, int iconSize, android.content.res.ColorStateList tint, boolean showChevron,
+                         int sidePad, int vertPad, int iconGap) {
+            horizontalPill = true;
+            super.setIcon(null);
+            android.graphics.drawable.Drawable raw = androidx.appcompat.content.res.AppCompatResources.getDrawable(getContext(), iconRes);
+            topStartIcon = raw == null ? null : raw.mutate();
+            topStartTint = tint;
+            topStartSize = iconSize;
+            sidePadPx = sidePad;
+            iconGapPx = iconGap;
+            topStartPad = vertPad;
+            chevronSizePx = showChevron ? Math.round(16 * dp) : 0;
+            if (showChevron) {
+                android.graphics.drawable.Drawable chev = androidx.appcompat.content.res.AppCompatResources.getDrawable(getContext(), R.drawable.ic_glass_right);
+                trailingChevron = chev == null ? null : chev.mutate();
+            } else {
+                trailingChevron = null;
+            }
+            applyPillPadding(sidePad, vertPad);
+            requestLayout();
+            invalidate();
+        }
+
+        private void applyPillPadding(int sidePad, int vertPad) {
+            int start = sidePad + topStartSize + iconGapPx;
+            int trailing = 0;
+            if (hotkey != null && capShown) {
+                trailing = Math.round(capReach()) + Math.round(4 * dp);
+                inCorner = false;
+            } else if (trailingChevron != null && chevronSizePx > 0) {
+                trailing = chevronSizePx + Math.round(6 * dp);
+                inCorner = false;
+            }
+            setPaddingRelative(start, vertPad, sidePad + trailing, vertPad);
+        }
+
         void fitHeader(int height, int iconSize, int sidePad, int topPad, int iconGap, int bottomPad) {
             setMinHeight(height);
             setMinimumHeight(height);
             topStartSize = iconSize;
             topStartPad = topPad;
-            inCorner = hotkey != null && capShown;
-            int textTop = Math.max(topPad + iconSize + iconGap, inCorner ? capFoot() + Math.round(2 * dp) : 0);
-            setPaddingRelative(sidePad, textTop, sidePad, bottomPad);
+            sidePadPx = sidePad;
+            iconGapPx = iconGap;
+            if (horizontalPill) {
+                applyPillPadding(sidePad, topPad);
+            } else {
+                inCorner = hotkey != null && capShown;
+                int textTop = Math.max(topPad + iconSize + iconGap, inCorner ? capFoot() + Math.round(2 * dp) : 0);
+                setPaddingRelative(sidePad, textTop, sidePad, bottomPad);
+            }
             requestLayout();
             invalidate();
+        }
+
+        @Override
+        public void setIconResource(int iconResourceId) {
+            if (topStartIcon != null) {
+                android.graphics.drawable.Drawable raw = androidx.appcompat.content.res.AppCompatResources.getDrawable(getContext(), iconResourceId);
+                topStartIcon = raw == null ? null : raw.mutate();
+                invalidate();
+                return;
+            }
+            super.setIconResource(iconResourceId);
         }
 
         boolean hasTopStartHeader() {
@@ -271,7 +329,9 @@ public final class TileGrid extends ViewGroup {
         protected void onMeasure(int widthSpec, int heightSpec) {
             if (MeasureSpec.getMode(widthSpec) != MeasureSpec.UNSPECIFIED) {
                 int size = MeasureSpec.getSize(widthSpec);
-                if (topStartIcon != null) {
+                if (horizontalPill) {
+                    inCorner = false;
+                } else if (topStartIcon != null) {
                     inCorner = hotkey != null && capShown;
                 } else if (besideEnd >= 0 && hotkey != null && capShown) {
                     int end = getPaddingEnd();
@@ -293,9 +353,9 @@ public final class TileGrid extends ViewGroup {
             super.onDraw(canvas);
             boolean rtl = getLayoutDirection() == LAYOUT_DIRECTION_RTL;
             if (topStartIcon != null && topStartSize > 0) {
-                int side = getPaddingStart();
+                int side = horizontalPill ? sidePadPx : getPaddingStart();
                 int ix = rtl ? getWidth() - side - topStartSize : side;
-                int iy = topStartPad;
+                int iy = horizontalPill ? (getHeight() - topStartSize) / 2 : topStartPad;
                 if (topStartTint != null) {
                     topStartIcon.setTint(topStartTint.getColorForState(getDrawableState(), getCurrentTextColor()));
                 }
@@ -310,9 +370,10 @@ public final class TileGrid extends ViewGroup {
                 float text = paint.measureText(hotkey);
                 float w = capWidth(text), h = capText * 1.45f;
                 boolean beside = hotkeyAtEnd && !inCorner;
-                float inset = topStartIcon != null ? getPaddingEnd() : (inCorner ? cornerInset : capInset());
+                float inset = horizontalPill ? sidePadPx : (topStartIcon != null ? getPaddingEnd() : (inCorner ? cornerInset : capInset()));
                 float left = rtl != hotkeyAtEnd ? getWidth() - inset - w : inset;
-                float top = topStartIcon != null ? Math.max(2 * dp, topStartPad + (topStartSize - h) / 2f)
+                float top = horizontalPill ? (getHeight() - h) / 2f
+                        : topStartIcon != null ? Math.max(2 * dp, topStartPad + (topStartSize - h) / 2f)
                         : (beside ? (getHeight() - h) / 2 : cornerInset - dp);
                 box.set(left, top, left + w, top + h);
                 paint.setStyle(Paint.Style.STROKE);
@@ -323,6 +384,12 @@ public final class TileGrid extends ViewGroup {
                 Paint.FontMetrics metrics = paint.getFontMetrics();
                 canvas.drawText(hotkey, box.centerX() - text / 2, box.centerY() - (metrics.ascent + metrics.descent) / 2, paint);
                 paint.setFakeBoldText(false);
+            } else if (horizontalPill && trailingChevron != null && chevronSizePx > 0) {
+                int cx = rtl ? sidePadPx : getWidth() - sidePadPx - chevronSizePx;
+                int cy = (getHeight() - chevronSizePx) / 2;
+                trailingChevron.setTint((quiet & 0x00FFFFFF) | 0xA6000000);
+                trailingChevron.setBounds(cx, cy, cx + chevronSizePx, cy + chevronSizePx);
+                trailingChevron.draw(canvas);
             }
         }
     }

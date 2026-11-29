@@ -27,19 +27,19 @@ final class HomeHero {
     static final String SHELF = "shelf:hero";
     /** How many games a hero holds when it borrows them from the library. */
     private static final int FROM_LIBRARY = 5;
-    /** The middle cover's share of the width where the window is high enough for it (the design's 290 of 412). */
-    private static final float COVER_OF_WIDTH = 290f / 412f;
+    /** The middle cover's share of the width: compact 7.0 Obsidian Ruby hero (~26% shorter) so shelves sit above the fold. */
+    private static final float COVER_OF_WIDTH = 216f / 412f;
     /**
-     * What a phone's hero takes of the window's height besides its cover, in dp, as it is laid out: the top row over it (64),
-     * its name and line (82), Play under the cover with the gaps around it (80) and the tab bar (74).
+     * What a phone's hero takes of the window's height besides its cover, in dp, as it is laid out: the top row over it,
+     * its name and line, Play under the cover with the gaps around it and the tab bar.
      */
-    static final int AROUND_COVER_DP = 300;
+    static final int AROUND_COVER_DP = 280;
     /** What still shows of the first shelf under the hero: its heading, and the upper half of its covers. */
     static final int SHELF_HEADING_DP = 56;
     static final int SHELF_HALF_DP = 132;
     /** The cover is not lower than a shelf's own while any of the shelf's covers shows, and never lower than this share of the window. */
-    static final int COVER_USUAL_DP = 264;
-    private static final float COVER_OF_HEIGHT_LEAST = .36f;
+    static final int COVER_USUAL_DP = 228;
+    private static final float COVER_OF_HEIGHT_LEAST = .28f;
     /** A neighbour against the middle cover, how far its centre is, and where it scales from so its top sits 30 lower. */
     static final float NEIGHBOUR_SCALE = 232f / 290f;
     private static final float PITCH_OF_COVER = 258f / 290f;

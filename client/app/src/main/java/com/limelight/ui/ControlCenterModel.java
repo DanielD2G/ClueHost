@@ -29,6 +29,43 @@ public final class ControlCenterModel {
     public static final List<String> MODULES = Collections.unmodifiableList(java.util.Arrays.asList(
             QUICK, PICTURE, AUDIO, CLIPS, PC, CONTROLLER, GUESTS, POWER));
 
+    /** Focused 4-tab top-level drawer keys matching {@code control_center::DrawerTab}. */
+    public static final String CONTROLS_PC = "controls_pc";
+    public static final List<String> TABS = Collections.unmodifiableList(java.util.Arrays.asList(
+            QUICK, PICTURE, AUDIO, CONTROLS_PC));
+
+    /** Maps any 8-module key (or an existing tab key) onto its focused 4-tab drawer tab key. */
+    public static String tabOfModule(String module) {
+        if (module == null) return QUICK;
+        switch (module) {
+            case QUICK:
+            case CLIPS:
+                return QUICK;
+            case PICTURE:
+                return PICTURE;
+            case AUDIO:
+                return AUDIO;
+            case CONTROLS_PC:
+            case CONTROLLER:
+            case PC:
+            case GUESTS:
+            case POWER:
+                return CONTROLS_PC;
+            default:
+                return QUICK;
+        }
+    }
+
+    /** Constituent 8-module keys folded into {@code tab}, in presentation order. */
+    public static List<String> modulesOfTab(String tab) {
+        if (PICTURE.equals(tab)) return Collections.singletonList(PICTURE);
+        if (AUDIO.equals(tab)) return Collections.singletonList(AUDIO);
+        if (CONTROLS_PC.equals(tab)) {
+            return Collections.unmodifiableList(java.util.Arrays.asList(CONTROLLER, PC, GUESTS, POWER));
+        }
+        return Collections.unmodifiableList(java.util.Arrays.asList(QUICK, CLIPS));
+    }
+
     /** {@link #placement}'s answers. */
     public static final String SHEET = "sheet", DOCK = "dock";
     /** {@link #surface}'s answers; null while closed. */
@@ -82,9 +119,13 @@ public final class ControlCenterModel {
             this.request = request;
         }
 
-        /** The page of a module, or null for one the rail does not show. */
+        /** The page of a module or merged 4-tab drawer tab, or null when nothing is shown for it. */
         public Page page(String module) {
             for (Page page : pages) if (page.module.equals(module)) return page;
+            if (CONTROLS_PC.equals(module)) {
+                Page merged = tabPage(module);
+                return merged.cards.isEmpty() && merged.rows.isEmpty() ? null : merged;
+            }
             return null;
         }
 
@@ -99,6 +140,61 @@ public final class ControlCenterModel {
         public String moduleOf(String id) {
             for (Page page : pages) if (page.holds(id)) return page.module;
             return null;
+        }
+
+        /** Focused 4-tab drawer tabs that have at least one non-empty constituent page, in tab order. */
+        public List<String> tabs() {
+            List<String> shown = new ArrayList<>();
+            for (String tab : TABS) {
+                for (String module : modulesOfTab(tab)) {
+                    Page page = page(module);
+                    if (page != null && (!page.cards.isEmpty() || !page.rows.isEmpty())) {
+                        shown.add(tab);
+                        break;
+                    }
+                }
+            }
+            if (shown.isEmpty()) shown.add(QUICK);
+            return shown;
+        }
+
+        /** The focused 4-tab drawer tab holding tile {@code id}, or null for footer actions. */
+        public String tabOf(String id) {
+            String module = moduleOf(id);
+            return module == null ? null : tabOfModule(module);
+        }
+
+        /** Merged page of all constituent modules folded into {@code tab}, in tab order. */
+        public Page tabPage(String tab) {
+            List<StreamMenuModel.Cell> cards = new ArrayList<>();
+            List<String> rows = new ArrayList<>();
+            for (String module : modulesOfTab(tab)) {
+                Page page = page(module);
+                if (page == null) continue;
+                cards.addAll(page.cards);
+                rows.addAll(page.rows);
+            }
+            return new Page(tab, cards, rows);
+        }
+
+        /**
+         * Steps along the focused 4-tab drawer from {@code from}, stopping at both ends. Uses the Rust
+         * policy ({@code step_tab}) with a local mirror fallback if an older library lacks the op.
+         */
+        public String stepTab(String from, boolean forward) throws StreamMenuModel.Refused {
+            String tab = tabOfModule(from);
+            try {
+                JSONObject ask = new JSONObject(request.toString()).put("op", "step_tab").put("from", tab).put("forward", forward);
+                return (String) ControlCenterModel.ask(ask);
+            } catch (StreamMenuModel.Refused e) {
+                List<String> shown = tabs();
+                int at = shown.indexOf(tab);
+                if (at < 0) return shown.get(0);
+                int to = forward ? Math.min(at + 1, shown.size() - 1) : Math.max(0, at - 1);
+                return shown.get(to);
+            } catch (JSONException | ClassCastException e) {
+                throw new StreamMenuModel.Refused("invalid", "unreadable tab step: " + e.getMessage());
+            }
         }
 
         /**

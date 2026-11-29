@@ -139,9 +139,9 @@ public class ControlCenterTest {
         return at;
     }
 
-    /** The rail itself: what holds the trigger caps and the list of modules. */
-    private static View rail(ControlCenterDock dock, String module) {
-        return (View) dock.railEntry(module).getParent().getParent().getParent();
+    /** The 4-pill top tab bar container. */
+    private static View rail(ControlCenterDock dock, String tab) {
+        return dock.tabBar();
     }
 
     private static int danger(ViewGroup exits) {
@@ -195,7 +195,7 @@ public class ControlCenterTest {
                     MaterialButton view = menu.reveal(entry.item);
                     assertNotNull(what, view);
                     assertTrue(what + " can be chosen", view.isClickable() && view.isFocusable() && view.isEnabled());
-                    if (!under) assertEquals(what, dock.moduleOf(id), menu.module());
+                    if (!under) assertEquals(what, dock.tabOf(id), menu.module());
                     view.performClick();
                     if (entry.opensPage()) {
                         assertTrue(what, chosen.isEmpty());
@@ -263,20 +263,21 @@ public class ControlCenterTest {
             assertTrue("the top of the picture stays in sight", panel.getTop() >= 56 * density);
             assertTrue("as tall whatever its page holds", panel.getHeight() <= Math.round(frame.getHeight() * 0.72f));
 
-            List<String> modules = menu.modules();
-            assertTrue(modules.toString(), modules.size() >= 5);
-            MaterialButton first = dock.railEntry(modules.get(0)), second = dock.railEntry(modules.get(1));
-            assertEquals("the rail runs across", first.getTop(), second.getTop());
+            List<String> tabs = menu.modules();
+            assertEquals(Arrays.asList(ControlCenterModel.QUICK, ControlCenterModel.PICTURE,
+                    ControlCenterModel.AUDIO, ControlCenterModel.CONTROLS_PC), tabs);
+            MaterialButton first = dock.railEntry(tabs.get(0)), second = dock.railEntry(tabs.get(1));
+            assertEquals("the 4-pill tab bar runs across the top", first.getTop(), second.getTop());
             assertTrue(second.getLeft() >= first.getRight());
-            View rail = rail(dock, modules.get(0)), page = dock.page().scroll();
-            assertEquals("the rail is as wide as the sheet", panel.getWidth(), rail.getWidth());
-            assertTrue("over the page", inWindow(rail)[1] + rail.getHeight() <= inWindow(page)[1]);
+            View bar = rail(dock, tabs.get(0)), page = dock.page().scroll();
+            assertTrue("the tab bar spans the sheet inside edge margins", bar.getWidth() > panel.getWidth() * 3 / 4);
+            assertTrue("over the page", inWindow(bar)[1] + bar.getHeight() <= inWindow(page)[1]);
             assertTrue("the page has room", page.getHeight() > touch * 3);
-            for (String module : modules) {
-                MaterialButton entry = dock.railEntry(module);
-                assertTrue(module + " is a finger wide", entry.getWidth() >= touch && entry.getHeight() >= touch);
-                assertEquals(activity.getString(ControlCenterCards.label(module)), String.valueOf(entry.getContentDescription()));
-                assertEquals(module, module.equals(menu.module()), entry.isSelected());
+            for (String tab : tabs) {
+                MaterialButton entry = dock.railEntry(tab);
+                assertTrue(tab + " is a finger wide", entry.getWidth() >= touch && entry.getHeight() >= touch);
+                assertEquals(activity.getString(ControlCenterCards.label(tab)), String.valueOf(entry.getContentDescription()));
+                assertEquals(tab, tab.equals(menu.module()), entry.isSelected());
             }
             // Under the page, in sight: Return to stream as wide as the sheet's footer, then the ways out.
             MaterialButton back = dock.primary();
@@ -315,23 +316,22 @@ public class ControlCenterTest {
             assertEquals(safe, panel.getTop());
             assertEquals(frame.getHeight() - safe, panel.getBottom());
 
-            List<String> modules = menu.modules();
-            MaterialButton first = dock.railEntry(modules.get(0)), second = dock.railEntry(modules.get(1));
-            assertEquals("the rail runs down", first.getLeft(), second.getLeft());
-            assertTrue(second.getTop() >= first.getBottom());
-            View rail = rail(dock, modules.get(0)), page = dock.page().scroll();
-            assertEquals(res.getDimensionPixelSize(R.dimen.nj_size_control_center_rail_tv), rail.getWidth());
-            assertEquals("at the dock's start side", inWindow(panel)[0], inWindow(rail)[0]);
-            assertTrue("the page beside it", inWindow(page)[0] >= inWindow(rail)[0] + rail.getWidth());
+            List<String> tabs = menu.modules();
+            assertEquals(Arrays.asList(ControlCenterModel.QUICK, ControlCenterModel.PICTURE,
+                    ControlCenterModel.AUDIO, ControlCenterModel.CONTROLS_PC), tabs);
+            MaterialButton first = dock.railEntry(tabs.get(0)), second = dock.railEntry(tabs.get(1));
+            assertEquals("the 4-pill tab bar runs across the top on TV dock too", first.getTop(), second.getTop());
+            assertTrue(second.getLeft() >= first.getRight());
+            View bar = rail(dock, tabs.get(0)), page = dock.page().scroll();
+            assertTrue("the top tab bar sits above the page", inWindow(bar)[1] + bar.getHeight() <= inWindow(page)[1]);
             assertEquals(2, menu.grid().columns());
-            for (String module : modules) {
-                android.text.Layout name = dock.railEntry(module).getLayout();
-                assertEquals(module + "'s name whole on the rail", 0, name.getEllipsisCount(name.getLineCount() - 1));
+            for (String tab : tabs) {
+                android.text.Layout name = dock.railEntry(tab).getLayout();
+                assertEquals(tab + "'s name whole on the top tab bar", 0, name.getEllipsisCount(name.getLineCount() - 1));
             }
             for (int i = 0; i < menu.grid().getChildCount(); i++) {
                 if (!(menu.grid().getChildAt(i) instanceof TileGrid.Tile)) continue;
                 TileGrid.Tile card = (TileGrid.Tile) menu.grid().getChildAt(i);
-                // A card hyphenates only a word wider than the room its cap leaves.
                 assertEquals(card.getText() + " beside its cap, no word broken", android.text.Layout.HYPHENATION_FREQUENCY_NONE,
                         card.getHyphenationFrequency());
             }
@@ -375,35 +375,23 @@ public class ControlCenterTest {
         }
     }
 
-    /** A handheld's cards are narrow: a name whose word does not fit beside its cap takes the cap up into the corner. */
+    /** Removing the side rail gives handheld pill cards full width so single words stay whole. */
     @Test
-    public void aNarrowCardsNameStaysWholeAndTheRailKeepsInsideTheDocksCorners() throws Exception {
-        // With a controller there, so the cards draw their caps.
+    public void aNarrowCardsNameStaysWholeAndTheTopTabBarSitsAboveTheCards() throws Exception {
         StreamMenu.gamepadForTest = true;
         try (var controller = Robolectric.buildActivity(Activity.class).setup().visible()) {
             Activity activity = controller.get();
             StreamMenu menu = open(activity, everything(NvApp.Role.STREAM), new ArrayList<>(), null);
             layOut(activity, menu);
-            boolean moved = false;
             for (int i = 0; i < menu.grid().getChildCount(); i++) {
                 if (!(menu.grid().getChildAt(i) instanceof TileGrid.Tile)) continue;
                 TileGrid.Tile card = (TileGrid.Tile) menu.grid().getChildAt(i);
                 assertEquals(card.getText() + ": no word broken", android.text.Layout.HYPHENATION_FREQUENCY_NONE,
                         card.getHyphenationFrequency());
-                moved |= card.capInCorner();
-                if (card.capInCorner()) {
-                    assertEquals("its name has the room the cap left", card.getPaddingStart(), card.getPaddingEnd());
-                    assertTrue(card.getText() + " starts under the cap, not beside it",
-                            card.getTotalPaddingTop() + card.getLayout().getLineTop(0) >= card.capFoot());
-                }
             }
-            assertTrue("Keyboard's cap went up into the corner", moved);
-            View rail = rail(menu.sheet(), menu.modules().get(0));
-            float[] corners = ((android.graphics.drawable.GradientDrawable) rail.getBackground()).getCornerRadii();
-            float r = activity.getResources().getDimension(R.dimen.nj_radius_panel);
-            assertEquals("the start corners are the dock's", r, corners[0], 0.01f);
-            assertEquals(r, corners[7], 0.01f);
-            assertEquals("the page side is square", 0f, corners[2], 0.01f);
+            View bar = rail(menu.sheet(), menu.modules().get(0));
+            assertTrue("top tab bar is above the grid",
+                    inWindow(bar)[1] + bar.getHeight() <= inWindow(menu.sheet().page().scroll())[1]);
             menu.sheet().dismiss();
         }
     }

@@ -216,7 +216,8 @@ final class ActionSheetRows {
                                           boolean destructive, String hotkey, int spacing, boolean capsShown, boolean television) {
         android.content.res.Resources res = context.getResources();
         TileGrid.Tile button = new TileGrid.Tile(context, androidx.appcompat.R.attr.borderlessButtonStyle);
-        int ink = destructive ? androidx.core.content.ContextCompat.getColor(context, R.color.nj_color_on_danger_fill)
+        int ink = destructive ? androidx.core.content.ContextCompat.getColor(context,
+                AppTheme.isHighContrast(context) ? R.color.nj_color_on_danger_fill : R.color.nj_color_danger_text)
                 : MaterialColors.getColor(context, com.google.android.material.R.attr.colorOnSurface, 0);
         button.setText(label);
         button.setAllCaps(false);

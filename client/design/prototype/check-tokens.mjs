@@ -87,6 +87,10 @@ line('moon label', [contrast(hex(t['color.onMoon']), hex(t['play.fillTop'])), co
 line('day moon ink on canvas', [contrast(hex(t['day.color.moonInk']), hex(t['day.color.canvas']))]);
 line('day status ok, error on canvas', [contrast(hex(t['day.color.ok']), hex(t['day.color.canvas'])), contrast(hex(t['day.color.error']), hex(t['day.color.canvas']))]);
 line('danger fill', [contrast(hex(t['color.onDangerFill']), hex(t['color.dangerFill'])), contrast(hex(t['day.color.onDangerFill']), hex(t['day.color.dangerFill']))]);
+line('danger soft outlined', [contrast(hex(t['color.dangerText']), hex(t['color.dangerSoftFill'])), contrast(hex(t['day.color.dangerText']), hex(t['day.color.dangerSoftFill']))]);
+line('ruby text on dark surfaces', [contrast(hex(t['color.moonInk']), hex(t['color.night'])), contrast(hex(t['color.moonInk']), hex(t['color.surface'])), contrast(hex(t['color.moonInk']), hex(t['color.surfaceHigh'])), contrast(hex(t['color.moonInk']), hex(t['color.surfaceHighest']))]);
+line('zero stream-time blur', [t['surface.hud.blur'] === 0 && t['surface.controlCenter.blur'] === 0 && t['glass.menu.window.blur'] === 0 ? 10 : 0], 1);
+line('zero lens refraction', [t['glass.chrome.lens.lensWidth'] === 0 && t['glass.panel.lens.lensWidth'] === 0 && t['day.glass.chrome.lens.lensWidth'] === 0 && t['day.glass.panel.lens.lensWidth'] === 0 ? 10 : 0], 1);
 
 // Focus: a ring has to stand off its gap, 3:1 for non-text.
 line('focus ring on gap, night', [contrast(hex(t['focus.ringColor']), over(hex(t['focus.gapColor']), BLACK))], 3);

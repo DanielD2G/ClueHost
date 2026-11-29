@@ -46,7 +46,7 @@ public class ScanPulseView extends View {
         AppTheme.Look look = AppTheme.look(context);
         highContrast = look == AppTheme.Look.HIGH_CONTRAST;
         ink = ResourcesCompat.getColor(getResources(), highContrast ? R.color.nj_hc_color_rim
-                : look == AppTheme.Look.DAY ? R.color.nj_day_sky_ring : R.color.nj_sky_ring, null) | 0xFF000000;
+                : look == AppTheme.Look.DAY ? R.color.nj_day_color_moon_ink : R.color.nj_color_on_selected, null) | 0xFF000000;
         ring.setStyle(Paint.Style.STROKE);
         ring.setStrokeWidth(density * (highContrast ? 2f : 1.5f));
         ring.setColor(ink);

@@ -95,8 +95,8 @@ public class StreamMenuTvFocusTest {
             assertEquals("the header says the stream's mode, as desktop Nightjar's", "1440p · 144 FPS · HEVC HDR",
                     menu.sheet().subtitle().getText().toString());
             assertSame("Right is the next card", menu.grid().getChildAt(1), focused.focusSearch(View.FOCUS_RIGHT));
-            assertSame("Left from the first column is the rail, on the module that shows",
-                    menu.sheet().railEntry(ControlCenterModel.QUICK), focused.focusSearch(View.FOCUS_LEFT));
+            assertSame("Up from the first row reaches the active top tab pill",
+                    menu.sheet().railEntry(ControlCenterModel.QUICK), focused.focusSearch(View.FOCUS_UP));
 
             View next = focused;
             boolean passedReturn = false;
@@ -147,11 +147,9 @@ public class StreamMenuTvFocusTest {
             View page = menu.sheet().page().scroll(), third = menu.grid().getChildAt(2);
             assertTrue("two rows of cards are in sight: " + (topIn(third, page) + third.getHeight()) / density + " of "
                     + page.getHeight() / density + "dp", topIn(third, page) + third.getHeight() <= page.getHeight());
-            // Six modules on a dock 336 dp tall: the rail shows them all, each still a touch target, before it would scroll.
-            View lastModule = menu.sheet().railEntry(menu.modules().get(menu.modules().size() - 1));
-            assertTrue("the rail shows every module: " + lastModule.getBottom() / density + "dp",
-                    lastModule.getBottom() <= ((View) lastModule.getParent().getParent()).getHeight());
-            assertTrue("a module is a touch target", lastModule.getHeight() >= 48 * density);
+            // Top 4-pill tab bar fits inside the dock width, each tab pill a full touch target.
+            View lastTab = menu.sheet().railEntry(menu.modules().get(menu.modules().size() - 1));
+            assertTrue("a tab pill is a touch target", lastTab.getHeight() >= 48 * density);
             assertTrue("Return to stream is in sight", menu.sheet().primary().isShown()
                     && menu.sheet().primary().getHeight() >= 48 * density);
             assertEquals("Keyboard", ((android.widget.TextView) tile).getText().toString());

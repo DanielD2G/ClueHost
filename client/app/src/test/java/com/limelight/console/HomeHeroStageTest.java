@@ -285,10 +285,10 @@ public class HomeHeroStageTest {
 
     @Test
     public void thePhonesRoomEndsTheWordsAtTheWindowsThirdWhileTheHeroStillFits() {
-        assertEquals("a third of 900 is 300: from 100, over words of 80", 120, HomeHeroStage.room(900, 100, 80, 470, 760));
-        assertEquals("no more than leaves the carousel and Play in the list", 30, HomeHeroStage.room(640, 100, 80, 340, 450));
+        assertEquals("24% of 900 is 216: from 100, over words of 80", 36, HomeHeroStage.room(900, 100, 80, 470, 760));
+        assertEquals("no more than leaves the carousel and Play in the list", 30, HomeHeroStage.room(1000, 100, 80, 340, 450));
         assertEquals("none in a window that is already full", 0, HomeHeroStage.room(640, 100, 80, 400, 450));
-        assertEquals("none where the words already reach the third", 0, HomeHeroStage.room(600, 150, 80, 100, 500));
+        assertEquals("none where the words already reach the foot", 0, HomeHeroStage.room(600, 150, 80, 100, 500));
     }
 
     @Test

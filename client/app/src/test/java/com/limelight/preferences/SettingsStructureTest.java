@@ -633,8 +633,8 @@ public class SettingsStructureTest {
             reset.getOnPreferenceClickListener().onPreferenceClick(reset);
             AlertDialog confirm = (AlertDialog) ShadowDialog.getLatestDialog();
             assertTrue(confirm.isShowing());
-            // The one red control: light text on the danger capsule.
-            assertEquals(androidx.core.content.ContextCompat.getColor(confirm.getContext(), R.color.nj_color_on_danger_fill),
+            // Visually isolated outlined soft-danger control.
+            assertEquals(androidx.core.content.ContextCompat.getColor(confirm.getContext(), R.color.nj_color_danger_text),
                     confirm.getButton(AlertDialog.BUTTON_POSITIVE).getCurrentTextColor());
             assertEquals(R.drawable.dialog_button_danger, shadowOf(confirm.getButton(AlertDialog.BUTTON_POSITIVE).getBackground())
                     .getCreatedFromResId());

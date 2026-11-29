@@ -183,9 +183,9 @@ public class StreamMenuGlassTest {
             StreamMenu menu = new StreamMenu(activity, () -> state, chosen::add, null, null);
             menu.show();
             int rows = 0;
-            for (String module : menu.modules()) {
-                menu.select(module);
-                List<StreamMenuModel.Cell> cards = menu.dock().page(module).cards;
+            for (String tab : menu.modules()) {
+                menu.select(tab);
+                List<StreamMenuModel.Cell> cards = menu.dock().tabPage(tab).cards;
                 for (int at = 0; at < cards.size(); at++) {
                     View view = menu.cell(at);
                     assertNotNull("every card of the model has its view: " + cards.get(at).id, view);
@@ -224,11 +224,14 @@ public class StreamMenuGlassTest {
                     return kbps;
                 };
             });
-            assertNull("the slider stands on Picture, with the bitrate", menu.bitrateSlider());
+            assertNotNull("the live Bitrate slider sits directly on Quick", menu.bitrateSlider());
+            assertEquals(ControlCenterModel.QUICK, menu.module());
+            StepSlider quickSlider = menu.bitrateSlider();
             assertNotNull(menu.reveal(BITRATE));
             assertEquals(ControlCenterModel.PICTURE, menu.module());
             StepSlider slider = menu.bitrateSlider();
             assertNotNull(slider);
+            assertNotSame(quickSlider, slider);
             assertTrue("nothing goes out before the slider moves", sent.isEmpty());
             int at = slider.getPosition();
             long now = android.os.SystemClock.uptimeMillis();
