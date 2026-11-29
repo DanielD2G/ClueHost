@@ -107,28 +107,40 @@ impl FutureStampFilter {
         captured: Instant,
         stamp: Option<Instant>,
     ) -> Instant {
-        let Some(stamp) = stamp.filter(|&s| s > now) else {
+        let Some(stamp) = stamp else {
             *self = Self::default();
             self.last_captured = Some(captured);
             return captured;
         };
-        let lead = stamp.duration_since(now);
-        let reset = lead > Self::MAX_LEAD
-            || self
-                .last_stamp
-                .is_some_and(|prev| stamp < prev || stamp.duration_since(prev) > Self::MAX_GAP);
-        if reset {
+        let contiguous = self
+            .last_stamp
+            .is_some_and(|prev| stamp >= prev && stamp.duration_since(prev) <= Self::MAX_GAP);
+        let lead = if stamp > now {
+            let lead = stamp.duration_since(now);
+            if lead > Self::MAX_LEAD {
+                *self = Self::default();
+                self.last_captured = Some(captured);
+                return captured;
+            }
+            lead
+        } else if contiguous && now.duration_since(stamp) <= Self::MAX_GAP {
+            Duration::ZERO
+        } else {
+            *self = Self::default();
+            self.last_captured = Some(captured);
+            return captured;
+        };
+        if !contiguous {
             self.bucket_max = lead;
             self.previous_max = lead;
+            self.samples = 1;
+        } else if self.samples >= 32 {
+            self.previous_max = self.bucket_max;
+            self.bucket_max = lead;
             self.samples = 1;
         } else {
             self.bucket_max = self.bucket_max.max(lead);
             self.samples += 1;
-            if self.samples >= 32 {
-                self.previous_max = self.bucket_max;
-                self.bucket_max = lead;
-                self.samples = 1;
-            }
         }
         let bias = self.bucket_max.max(self.previous_max);
         let mut candidate = stamp.checked_sub(bias).unwrap_or(now).min(now);
@@ -138,6 +150,11 @@ impl FutureStampFilter {
             && now > prev_captured
         {
             candidate = now.min(prev_captured + Duration::from_nanos(1));
+        }
+        if bias.is_zero() && lead.is_zero() {
+            *self = Self::default();
+            self.last_captured = Some(candidate);
+            return candidate;
         }
         self.last_stamp = Some(stamp);
         self.last_captured = Some(candidate);
@@ -171,7 +188,7 @@ pub(crate) fn qpc_frequency() -> i64 {
     })
 }
 static QPC_FREQUENCY: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
-pub(super) fn qpc_timestamps(ticks: i64) -> (Instant, Option<Instant>) {
+pub(super) fn qpc_timestamps_sampled(ticks: i64) -> (Instant, Instant, Option<Instant>) {
     let now = Instant::now();
     let mut current = 0;
     if ticks <= 0
@@ -179,9 +196,14 @@ pub(super) fn qpc_timestamps(ticks: i64) -> (Instant, Option<Instant>) {
         || unsafe { windows::Win32::System::Performance::QueryPerformanceCounter(&mut current) }
             .is_err()
     {
-        return (now, None);
+        return (now, now, None);
     }
-    qpc_timestamps_at(ticks, current, qpc_frequency(), now)
+    let (captured, stamp) = qpc_timestamps_at(ticks, current, qpc_frequency(), now);
+    (now, captured, stamp)
+}
+pub(super) fn qpc_timestamps(ticks: i64) -> (Instant, Option<Instant>) {
+    let (_, captured, stamp) = qpc_timestamps_sampled(ticks);
+    (captured, stamp)
 }
 pub(super) fn qpc_timestamps_at(
     ticks: i64,
@@ -209,9 +231,9 @@ pub(super) fn qpc_timestamps_at(
 pub(super) fn wgc_qpc(ticks: i64, frequency: i64) -> i64 {
     (i128::from(ticks) * i128::from(frequency) / 10_000_000).clamp(0, i128::from(i64::MAX)) as i64
 }
-fn wgc_presentation(frame: &Direct3D11CaptureFrame) -> (Instant, Option<Instant>) {
+fn wgc_presentation(frame: &Direct3D11CaptureFrame) -> (Instant, Instant, Option<Instant>) {
     let ticks = frame.SystemRelativeTime().map(|t| t.Duration).unwrap_or(0);
-    qpc_timestamps(wgc_qpc(ticks, qpc_frequency()))
+    qpc_timestamps_sampled(wgc_qpc(ticks, qpc_frequency()))
 }
 fn pin_capture_runtime() -> Result<()> {
     use std::sync::OnceLock;
@@ -570,8 +592,8 @@ impl Wgc {
                     }
                 })
             });
-            let (presented, stamp) = wgc_presentation(&frame);
-            let presented = self.future_stamps.adjust(now, presented, stamp);
+            let (sampled_now, presented, stamp) = wgc_presentation(&frame);
+            let presented = self.future_stamps.adjust(sampled_now, presented, stamp);
             self.held = Some((frame, deadline.unwrap_or(now), presented, stamp));
         }
         if self

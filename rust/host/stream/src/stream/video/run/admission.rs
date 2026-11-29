@@ -358,9 +358,7 @@ pub(super) fn advance_pacing(
             // displays follow each frame and need no lock.
             match (!vrr)
                 .then(|| {
-                    let display_hz =
-                        butterpollo_win_graphics::capture::published_refresh_hz(&latest.output())
-                            .filter(|&hz| hz > 1);
+                    let display_hz = latest.published_refresh_hz().filter(|&hz| hz > 1);
                     phase_interval(
                         s,
                         begin,

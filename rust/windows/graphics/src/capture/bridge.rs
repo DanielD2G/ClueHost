@@ -323,8 +323,8 @@ impl Session {
                 }) => {
                     self.slots.publish(slot, sequence)?;
                     self.last_reply = now;
-                    let (captured, stamp) = qpc_timestamps(qpc);
-                    let captured = self.future_stamps.adjust(now, captured, stamp);
+                    let (sampled_now, captured, stamp) = qpc_timestamps_sampled(qpc);
+                    let captured = self.future_stamps.adjust(sampled_now, captured, stamp);
                     self.pending
                         .push_back((slot, sequence, captured, stamp, focus));
                 }

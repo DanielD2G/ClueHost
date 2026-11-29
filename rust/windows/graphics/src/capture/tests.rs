@@ -548,12 +548,107 @@ fn future_wgc_stamps_recover_clean_cadence_without_passing_now() {
             "settled WGC interval drifted: {delta:?}"
         );
     }
-    // Past stamps remain untouched.
-    let past_now = *adjusted.last().unwrap() + period * 2;
-    let past_stamp = past_now - Duration::from_millis(2);
+    // Past stamps paired with the QPC-sampled `now` remain untouched even when
+    // an earlier loop timestamp precedes the stamp.
+    let mut past_filter = wgc::FutureStampFilter::default();
+    let stale_now = base;
+    let sampled_now = stale_now + Duration::from_millis(2);
+    let (past_captured, past_stamp) =
+        qpc_timestamps_at(100_000_000 - 5_000, 100_000_000, 10_000_000, sampled_now);
+    assert!(past_stamp.unwrap() > stale_now);
     assert_eq!(
-        filter.adjust(past_now, past_stamp, Some(past_stamp)),
-        past_stamp
+        past_filter.adjust(sampled_now, past_captured, past_stamp),
+        past_captured
+    );
+    assert_eq!(past_captured, sampled_now - Duration::from_micros(500));
+
+    // After a pause past MAX_GAP, a previously active filter resets to pass-through.
+    let resumed_now = *adjusted.last().unwrap() + Duration::from_millis(200);
+    let resumed_stamp = resumed_now - Duration::from_millis(2);
+    assert_eq!(
+        filter.adjust(resumed_now, resumed_stamp, Some(resumed_stamp)),
+        resumed_stamp
+    );
+}
+
+#[test]
+fn future_wgc_stamps_oscillating_across_now_stay_smooth_and_decay_cleanly() {
+    let base = Instant::now() + Duration::from_secs(10);
+    let mut filter = wgc::FutureStampFilter::default();
+    let period = Duration::from_nanos(8_333_333);
+    // Callback arrival jitters around scanout so `stamp - now` oscillates from -0.5 ms to +1.5 ms.
+    let offsets_us: [i64; 6] = [1000, -1000, 1000, -500, 900, -1000];
+    let mut adjusted = Vec::new();
+    for frame in 0..100u32 {
+        let vblank = base + period * frame;
+        let offset = offsets_us[frame as usize % offsets_us.len()];
+        let now = if offset >= 0 {
+            vblank + Duration::from_micros(offset as u64)
+        } else {
+            vblank - Duration::from_micros((-offset) as u64)
+        };
+        let stamp = vblank + Duration::from_micros(500);
+        let raw_captured = stamp.min(now);
+        let captured = filter.adjust(now, raw_captured, Some(stamp));
+        assert!(captured <= now, "frame {frame} timestamp exceeded now");
+        if let Some(&prev) = adjusted.last() {
+            assert!(
+                captured > prev,
+                "frame {frame} timestamp was not monotonic: {captured:?} <= {prev:?}"
+            );
+        }
+        adjusted.push(captured);
+    }
+    // Once engaged on the first future sample (frame 1), contiguous `stamp <= now`
+    // frames keep the same bias instead of jumping by +bias and breaking cadence.
+    for (idx, pair) in adjusted[1..].windows(2).enumerate() {
+        let delta = pair[1].duration_since(pair[0]);
+        assert!(
+            delta >= Duration::from_micros(8000) && delta <= Duration::from_micros(8600),
+            "oscillating interval {idx} drifted: {delta:?}"
+        );
+    }
+    // Sustained past stamps let the sliding window decay bias smoothly back to 0.
+    let mut prev = *adjusted.last().unwrap();
+    for frame in 100..180u32 {
+        let vblank = base + period * frame;
+        let now = vblank + Duration::from_millis(2);
+        let stamp = vblank + Duration::from_micros(500);
+        let captured = filter.adjust(now, stamp, Some(stamp));
+        assert!(captured <= now, "decay frame {frame} exceeded now");
+        assert!(captured > prev, "decay frame {frame} was not monotonic");
+        if frame >= 170 {
+            assert_eq!(captured, stamp, "bias did not decay to pass-through");
+        }
+        prev = captured;
+    }
+    // An implausible future spike (> MAX_LEAD) falls back to `captured` without poisoning bias.
+    let engage_now = base + period * 180;
+    assert_eq!(
+        filter.adjust(
+            engage_now,
+            engage_now,
+            Some(engage_now + Duration::from_micros(1500))
+        ),
+        engage_now
+    );
+    let spike_now = base + period * 181;
+    let spike_stamp = spike_now + Duration::from_millis(200);
+    assert_eq!(
+        filter.adjust(spike_now, spike_now, Some(spike_stamp)),
+        spike_now
+    );
+    let recover_now = base + period * 182;
+    let recover_stamp = recover_now + Duration::from_micros(1500);
+    assert_eq!(
+        filter.adjust(recover_now, recover_now, Some(recover_stamp)),
+        recover_now
+    );
+    let follow_now = base + period * 183;
+    let follow_stamp = follow_now + Duration::from_micros(1000);
+    assert_eq!(
+        filter.adjust(follow_now, follow_now, Some(follow_stamp)),
+        follow_now - Duration::from_micros(500)
     );
 }
 

@@ -69,6 +69,11 @@ impl Source {
     pub(super) fn output(&self) -> String {
         self.active_output.read().unwrap().clone()
     }
+
+    pub(super) fn published_refresh_hz(&self) -> Option<u32> {
+        let output = self.active_output.read().unwrap();
+        butterpollo_win_graphics::capture::published_refresh_hz(output.as_str())
+    }
 }
 
 impl std::ops::Deref for Source {

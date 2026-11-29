@@ -30,15 +30,21 @@ fn duplication_needs_color_refresh(
     factory_current: bool,
 ) -> bool {
     !factory_current
-        || (format == DXGI_FORMAT_R16G16B16A16_FLOAT && pre_open_in_hdr != Some(true))
+        || (matches!(
+            format,
+            DXGI_FORMAT_R16G16B16A16_FLOAT | DXGI_FORMAT_R10G10B10A2_UNORM
+        ) && pre_open_in_hdr != Some(true))
         || (format == DXGI_FORMAT_B8G8R8A8_UNORM && pre_open_in_hdr == Some(true))
 }
 
-/// Whether an open Desktop Duplication session must reopen to switch from
-/// 8-bit BGRA8 to FP16 because the output entered HDR10 without throwing
-/// `DXGI_ERROR_ACCESS_LOST`. An FP16 duplication never needs reopening for a
-/// colour-space update, and a legacy `DuplicateOutput` or unchanged colour
-/// space never loops.
+/// Whether an open Desktop Duplication session must reopen after an output
+/// colour-space transition without `DXGI_ERROR_ACCESS_LOST`:
+/// - 8-bit `BGRA8` entering HDR10 reopens to capture FP16/10-bit HDR;
+/// - 10-bit `R10G10B10A2_UNORM` (`Pixel::Rgba10Pq`) leaving HDR reopens so
+///   gamma-2.2 SDR is not encoded as ST.2084 PQ HDR10.
+///
+/// An FP16 duplication adapts in the colour shader without reopening, and
+/// legacy `DuplicateOutput` or an unchanged colour space never loops.
 fn duplication_reopen_for_hdr(
     hdr: bool,
     supports_fp16: bool,
@@ -46,10 +52,12 @@ fn duplication_reopen_for_hdr(
     previous: Option<DXGI_COLOR_SPACE_TYPE>,
     current: Option<output::Description>,
 ) -> bool {
-    hdr && supports_fp16
-        && surface_format == DXGI_FORMAT_B8G8R8A8_UNORM
-        && output::mode_changed(previous, current)
-        && output::in_hdr(current) == Some(true)
+    if !hdr || !supports_fp16 || !output::mode_changed(previous, current) {
+        return false;
+    }
+    (surface_format == DXGI_FORMAT_B8G8R8A8_UNORM && output::in_hdr(current) == Some(true))
+        || (surface_format == DXGI_FORMAT_R10G10B10A2_UNORM
+            && output::in_hdr(current) == Some(false))
 }
 
 /// Whether DXGI `AcquireNextFrame` returned without a desktop surface to copy or cache:
@@ -232,6 +240,9 @@ impl Duplication {
             self.color_space,
             current,
         ) {
+            if self.surface_format == DXGI_FORMAT_R10G10B10A2_UNORM {
+                bail!("capture output color space left HDR");
+            }
             bail!("capture output color space changed to HDR");
         }
         Ok(())
@@ -392,6 +403,11 @@ mod tests {
             true
         ));
         assert!(!duplication_needs_color_refresh(
+            DXGI_FORMAT_R10G10B10A2_UNORM,
+            Some(true),
+            true
+        ));
+        assert!(!duplication_needs_color_refresh(
             DXGI_FORMAT_B8G8R8A8_UNORM,
             None,
             true
@@ -404,6 +420,16 @@ mod tests {
         ));
         assert!(duplication_needs_color_refresh(
             DXGI_FORMAT_R16G16B16A16_FLOAT,
+            None,
+            true
+        ));
+        assert!(duplication_needs_color_refresh(
+            DXGI_FORMAT_R10G10B10A2_UNORM,
+            Some(false),
+            true
+        ));
+        assert!(duplication_needs_color_refresh(
+            DXGI_FORMAT_R10G10B10A2_UNORM,
             None,
             true
         ));
@@ -444,13 +470,20 @@ mod tests {
             None,
             hdr_desc,
         ));
-        // Already FP16 never needs reopening (avoids freeze when HDR settles on an FP16 surface).
+        // Already FP16 never needs reopening (avoids freeze when HDR settles or exits on FP16).
         assert!(!duplication_reopen_for_hdr(
             true,
             true,
             DXGI_FORMAT_R16G16B16A16_FLOAT,
             Some(DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709),
             hdr_desc,
+        ));
+        assert!(!duplication_reopen_for_hdr(
+            true,
+            true,
+            DXGI_FORMAT_R16G16B16A16_FLOAT,
+            Some(DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020),
+            sdr_desc,
         ));
         // Unchanged HDR colour space, legacy DuplicateOutput, SDR streams, and SDR transitions never loop.
         assert!(!duplication_reopen_for_hdr(
@@ -478,6 +511,69 @@ mod tests {
             true,
             true,
             DXGI_FORMAT_B8G8R8A8_UNORM,
+            Some(DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020),
+            sdr_desc,
+        ));
+    }
+
+    #[test]
+    fn duplication_reopens_when_rgba10_pq_capture_leaves_hdr() {
+        let hdr_desc = Some(output::Description {
+            color_space: DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020,
+            metadata: butterpollo_media_policy::hdr::Metadata::default(),
+        });
+        let sdr_desc = Some(output::Description {
+            color_space: DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709,
+            metadata: butterpollo_media_policy::hdr::Metadata::default(),
+        });
+        // R10G10B10A2_UNORM (Rgba10Pq) opened in HDR or unknown space reopens once the output leaves HDR.
+        assert!(duplication_reopen_for_hdr(
+            true,
+            true,
+            DXGI_FORMAT_R10G10B10A2_UNORM,
+            Some(DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020),
+            sdr_desc,
+        ));
+        assert!(duplication_reopen_for_hdr(
+            true,
+            true,
+            DXGI_FORMAT_R10G10B10A2_UNORM,
+            None,
+            sdr_desc,
+        ));
+        // Staying in HDR, unchanged SDR, entering HDR, legacy DuplicateOutput, or SDR streams never loop.
+        assert!(!duplication_reopen_for_hdr(
+            true,
+            true,
+            DXGI_FORMAT_R10G10B10A2_UNORM,
+            Some(DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020),
+            hdr_desc,
+        ));
+        assert!(!duplication_reopen_for_hdr(
+            true,
+            true,
+            DXGI_FORMAT_R10G10B10A2_UNORM,
+            Some(DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709),
+            sdr_desc,
+        ));
+        assert!(!duplication_reopen_for_hdr(
+            true,
+            true,
+            DXGI_FORMAT_R10G10B10A2_UNORM,
+            Some(DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709),
+            hdr_desc,
+        ));
+        assert!(!duplication_reopen_for_hdr(
+            true,
+            false,
+            DXGI_FORMAT_R10G10B10A2_UNORM,
+            Some(DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020),
+            sdr_desc,
+        ));
+        assert!(!duplication_reopen_for_hdr(
+            false,
+            true,
+            DXGI_FORMAT_R10G10B10A2_UNORM,
             Some(DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020),
             sdr_desc,
         ));
