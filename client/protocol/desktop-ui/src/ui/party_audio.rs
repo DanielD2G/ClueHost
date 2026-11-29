@@ -12,7 +12,9 @@ use rubylight_native_api::party_audio::{DuckingLevel, HostOutputMode, PartyAudio
 use crate::glyphs::Icon;
 use crate::menu_style;
 use crate::strings::tr;
-use crate::theme::{ERROR, MOON, ON_SURFACE, ON_SURFACE_VARIANT, regular, semibold, space, text};
+use crate::theme::{
+    ACCENT_TEXT, ERROR, ON_SURFACE, ON_SURFACE_VARIANT, regular, semibold, space, text,
+};
 
 /// Action emitted by one frame of [`show`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -209,7 +211,7 @@ fn show_slot(ui: &mut Ui, slot: &SlotMix, can_edit: bool, actions: &mut Vec<Acti
         let led_color = if slot.speaking {
             Color32::from_rgb(76, 217, 100)
         } else if slot.mic_active {
-            *MOON
+            *ACCENT_TEXT
         } else {
             ON_SURFACE_VARIANT.gamma_multiply(0.45)
         };

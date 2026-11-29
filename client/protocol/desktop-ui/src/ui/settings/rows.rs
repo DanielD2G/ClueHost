@@ -539,9 +539,9 @@ impl Rows<'_> {
         let Some(fold) = self.fold.take() else { return };
         let name = tr(self.section);
         let words = if fold.open { trf("Fewer {} settings", &[&name]) } else { trf("More {} settings ({})", &[&name, &self.folded]) };
-        let galley = fold.painter.layout_no_wrap(words.clone(), semibold(text::BODY), *MOON);
+        let galley = fold.painter.layout_no_wrap(words.clone(), semibold(text::BODY), *ACCENT_TEXT);
         let at = Pos2::new(fold.rect.left() + 18.0, fold.rect.center().y - galley.size().y / 2.0);
-        fold.painter.set(fold.words, egui::Shape::galley(at, galley, *MOON));
+        fold.painter.set(fold.words, egui::Shape::galley(at, galley, *ACCENT_TEXT));
         fold.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &words));
         fold.painter.ctx().accesskit_node_builder(fold.response.id, |node| node.set_expanded(fold.open));
     }

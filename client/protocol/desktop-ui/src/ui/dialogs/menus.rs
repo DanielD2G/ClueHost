@@ -565,7 +565,7 @@ fn pc_row(ui: &mut Ui, host: &Host, current: bool) -> Response {
     ui.painter().galley(Pos2::new(x, below), lower, *ON_SURFACE_VARIANT);
     if current {
         let mark = Rect::from_center_size(Pos2::new(rect.right() - 14.0 - 10.0, rect.center().y), Vec2::splat(20.0));
-        icons::paint(ui.painter(), Icon::Check, mark, *MOON);
+        icons::paint(ui.painter(), Icon::Check, mark, *ACCENT_TEXT);
     }
     focus_ring(ui, rect, &response, 14);
     response

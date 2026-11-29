@@ -24,10 +24,12 @@
   --ink-2: var(--nj-day-color-label-secondary);
   --muted: #525968;
   --accent: var(--nj-day-color-moon-ink);
-  --hover: #6e3f00;
-  --on-accent: #ffffff;
-  --accent-soft: #f5b04124;
-  --accent-rim: #c47d0e59;
+  --accent-hover: var(--nj-day-color-on-selected);
+  --accent-fill: var(--nj-color-moon);
+  --accent-fill-hover: var(--nj-color-moon-lo);
+  --on-accent: var(--nj-color-on-moon);
+  --accent-soft: #C8194218;
+  --accent-rim: #C819424D;
   --line: #d4dbe6;
   --line-strong: #adb7c7;
   --focus: var(--nj-day-focus-ring-color);
@@ -37,7 +39,7 @@
   --poster: #090a0d;
   --edge: inset 0 1px 0 #ffffffcc;
   --shadow: 0 22px 54px -20px #0f172a2e;
-  --glow: radial-gradient(64% 68% at 50% 42%, #f5b0412e 0%, transparent 72%);
+  --glow: radial-gradient(64% 68% at 50% 42%, #C8194224 0%, transparent 72%);
   font-family: "Figtree", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   font-synthesis: none;
   scroll-behavior: smooth;
@@ -51,11 +53,13 @@
     --text: var(--nj-color-label);
     --ink-2: var(--nj-color-label-secondary);
     --muted: #9ba3b5;
-    --accent: var(--nj-color-moon);
-    --hover: var(--nj-color-moon-hi);
+    --accent: var(--nj-color-moon-ink);
+    --accent-hover: #FF9BB3;
+    --accent-fill: var(--nj-color-moon);
+    --accent-fill-hover: var(--nj-color-moon-hi);
     --on-accent: var(--nj-color-on-moon);
-    --accent-soft: #f5b0411f;
-    --accent-rim: #f5b04159;
+    --accent-soft: #CE1E4924;
+    --accent-rim: #CE1E4966;
     --line: #232836;
     --line-strong: #384056;
     --focus: var(--nj-focus-ring-color);
@@ -65,7 +69,7 @@
     --poster: #090a0d;
     --edge: inset 0 1px 0 #ffffff12;
     --shadow: 0 28px 64px -22px #000000cc;
-    --glow: radial-gradient(64% 68% at 50% 44%, #f5b04129 0%, #38bdf80f 46%, transparent 74%);
+    --glow: radial-gradient(64% 68% at 50% 44%, #CE1E4929 0%, #38bdf80f 46%, transparent 74%);
   }
 }
 
@@ -78,8 +82,12 @@
     --ink-2: var(--nj-hc-color-label-secondary);
     --muted: var(--nj-hc-color-label-secondary);
     --accent: var(--nj-hc-color-moon);
-    --hover: var(--nj-hc-color-moon);
+    --accent-hover: var(--nj-hc-color-moon);
+    --accent-fill: var(--nj-hc-color-moon);
+    --accent-fill-hover: var(--nj-hc-color-moon);
     --on-accent: var(--nj-hc-color-on-moon);
+    --accent-soft: #000000;
+    --accent-rim: var(--nj-hc-color-rim);
     --line: var(--nj-hc-color-rim);
     --line-strong: var(--nj-hc-color-rim);
     --focus: var(--nj-hc-focus-ring-color);
@@ -105,7 +113,7 @@ a {
   text-underline-offset: 0.22em;
   text-decoration-thickness: 1px;
 }
-a:hover { color: var(--hover); text-decoration-thickness: 2px; }
+a:hover { color: var(--accent-hover); text-decoration-thickness: 2px; }
 :focus-visible {
   outline: 2.5px solid var(--focus);
   outline-offset: 3px;
@@ -113,7 +121,7 @@ a:hover { color: var(--hover); text-decoration-thickness: 2px; }
 }
 main:focus { outline: none; }
 section[id] { scroll-margin-top: 32px; }
-::selection { background: var(--accent); color: var(--on-accent); }
+::selection { background: var(--accent-fill); color: var(--on-accent); }
 
 .wrap { width: min(1200px, calc(100% - 64px)); margin-inline: auto; }
 
@@ -225,18 +233,18 @@ p { color: var(--ink-2); }
   min-height: 52px;
   padding: 12px 26px;
   border-radius: var(--nj-radius-capsule);
-  background: var(--accent);
+  background: var(--accent-fill);
   color: var(--on-accent);
   font-size: 16px;
   line-height: 1.4;
   font-weight: 600;
   text-decoration: none;
   text-align: center;
-  box-shadow: var(--edge), 0 10px 28px -8px #f5b04155;
+  box-shadow: var(--edge), 0 10px 28px -8px var(--nj-play-glow);
   transition: background 140ms ease, transform 140ms ease;
 }
 .button svg, .text-link svg { flex-shrink: 0; }
-.button:hover { background: var(--hover); color: var(--on-accent); text-decoration: none; }
+.button:hover { background: var(--accent-fill-hover); color: var(--on-accent); text-decoration: none; }
 .text-link {
   display: inline-flex;
   align-items: center;

@@ -441,14 +441,14 @@ fn separator(ui: &mut Ui) {
 fn card_title(ui: &mut Ui, icon: Icon, title: &str) {
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
-        glyphs::icon(ui.painter(), rect, icon, *MOON);
+        glyphs::icon(ui.painter(), rect, icon, *ACCENT_TEXT);
         ui.add_space(space::XS);
         ui.label(RichText::new(title).font(semibold(text::BODY)).color(ON_SURFACE));
     });
     ui.add_space(space::XS);
 }
 
-/// The number of a getting-started step in an amber-tinted disc.
+/// The number of a getting-started step in a ruby-tinted disc.
 fn step_badge(ui: &mut Ui, n: usize) {
     let (rect, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
     ui.painter().circle_filled(rect.center(), 14.0, *MOON_CONTAINER);

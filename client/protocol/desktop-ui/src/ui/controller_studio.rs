@@ -8,8 +8,8 @@ use crate::glyphs::Style;
 use crate::pads_view::{PadBrand, PadsView};
 use crate::strings::tr;
 use crate::theme::{
-    high_contrast, look, radius, regular, semibold, shade, space, text, Look, MOON, ON_MOON,
-    ON_SURFACE, ON_SURFACE_VARIANT, OUTLINE, OUTLINE_VARIANT, SURFACE, SURFACE_HIGH,
+    high_contrast, look, radius, regular, semibold, shade, space, text, Look, ACCENT_TEXT, MOON,
+    ON_MOON, ON_SURFACE, ON_SURFACE_VARIANT, OUTLINE, OUTLINE_VARIANT, SURFACE, SURFACE_HIGH,
 };
 use crate::ui::settings_previews::Ink;
 use crate::ui::{glass, spring};
@@ -218,7 +218,7 @@ fn paint_header(
         let limit_x = if stacked { inner.right() } else { pills_left - 8.0 };
         if sx + 9.0 + scope.size().x <= limit_x {
             ui.painter()
-                .circle_filled(pos2(sx + 3.0, title_pos.y + title.size().y / 2.0), 2.5, *MOON);
+                .circle_filled(pos2(sx + 3.0, title_pos.y + title.size().y / 2.0), 2.5, *ACCENT_TEXT);
             ui.painter().galley(
                 pos2(sx + 9.0, title_pos.y + (title.size().y - scope.size().y) / 2.0),
                 scope,
@@ -244,7 +244,7 @@ fn paint_header(
         let round = CornerRadius::same(12);
         let (fill, stroke, ink) = if selected {
             let f = if high_contrast() { Color32::TRANSPARENT } else { MOON.gamma_multiply(0.18) };
-            (f, Stroke::new(1.3, *MOON), *MOON)
+            (f, Stroke::new(1.3, *ACCENT_TEXT), *ACCENT_TEXT)
         } else {
             let f = if resp.hovered() || resp.has_focus() { *SURFACE_HIGH } else { *SURFACE };
             (f, Stroke::new(1.0, *OUTLINE_VARIANT), *ON_SURFACE_VARIANT)
@@ -303,10 +303,10 @@ fn paint_controller_panel(ui: &mut Ui, rect: Rect, s: &Settings, layout: StudioL
         let deck = Rect::from_center_size(p(0.0, 2.0), vec2(204.0 * u, 84.0 * u));
         painter.rect(deck, CornerRadius::same((18.0 * u) as u8), body_fill, rim, StrokeKind::Inside);
         let screen = Rect::from_center_size(p(0.0, 2.0), vec2(90.0 * u, 56.0 * u));
-        painter.rect(screen, CornerRadius::same(4), shade::TINT_TRACK_FILL.get(), Stroke::new(1.2, *MOON), StrokeKind::Inside);
+        painter.rect(screen, CornerRadius::same(4), shade::TINT_TRACK_FILL.get(), Stroke::new(1.2, *ACCENT_TEXT), StrokeKind::Inside);
         for side in [-1.0_f32, 1.0] {
             let pad = Rect::from_center_size(p(side * 64.0, 18.0), vec2(20.0 * u, 20.0 * u));
-            painter.rect(pad, CornerRadius::same(3), *SURFACE, Stroke::new(1.1, *MOON), StrokeKind::Inside);
+            painter.rect(pad, CornerRadius::same(3), *SURFACE, Stroke::new(1.1, *ACCENT_TEXT), StrokeKind::Inside);
         }
     } else {
         painter.add(Shape::convex_polygon(vec![p(-68.0, -32.0), p(68.0, -32.0), p(76.0, 18.0), p(-76.0, 18.0)], body_fill, Stroke::NONE));
@@ -325,12 +325,12 @@ fn paint_controller_panel(ui: &mut Ui, rect: Rect, s: &Settings, layout: StudioL
 
     if layout == StudioLayout::PlayStation {
         let tp = Rect::from_center_size(p(0.0, -15.0), vec2(54.0 * u, 24.0 * u));
-        let tp_stroke = if s.gamepad_touchpad_as_mouse { Stroke::new(1.6, *MOON) } else { quiet_rim };
+        let tp_stroke = if s.gamepad_touchpad_as_mouse { Stroke::new(1.6, *ACCENT_TEXT) } else { quiet_rim };
         let tp_fill = if s.gamepad_touchpad_as_mouse && !high_contrast() { MOON.gamma_multiply(0.16) } else { *SURFACE };
         painter.rect(tp, CornerRadius::same(4), tp_fill, tp_stroke, StrokeKind::Inside);
-        painter.circle_stroke(p(0.0, 6.0), 4.5 * u, Stroke::new(1.3, *MOON));
+        painter.circle_stroke(p(0.0, 6.0), 4.5 * u, Stroke::new(1.3, *ACCENT_TEXT));
     } else if layout != StudioLayout::SteamDeck {
-        painter.circle_stroke(p(0.0, -14.0), 6.0 * u, Stroke::new(1.5, *MOON));
+        painter.circle_stroke(p(0.0, -14.0), 6.0 * u, Stroke::new(1.5, *ACCENT_TEXT));
         painter.circle_filled(p(-18.0, -12.0), 2.3 * u, *OUTLINE);
         painter.circle_filled(p(18.0, -12.0), 2.3 * u, *OUTLINE);
     }
@@ -348,7 +348,7 @@ fn paint_controller_panel(ui: &mut Ui, rect: Rect, s: &Settings, layout: StudioL
         if !high_contrast() {
             painter.circle_filled(center, stick_r * dz_frac, MOON.gamma_multiply(0.22));
         }
-        painter.circle_stroke(center, stick_r * dz_frac, Stroke::new(1.5, *MOON));
+        painter.circle_stroke(center, stick_r * dz_frac, Stroke::new(1.5, *ACCENT_TEXT));
     }
 
     let (arm, thick) = (7.5 * u, 4.6 * u);
@@ -365,9 +365,9 @@ fn paint_controller_panel(ui: &mut Ui, rect: Rect, s: &Settings, layout: StudioL
         let bc = cluster + off;
         let accent = idx == 0 || highlight_all;
         let fill = if idx == 0 && !high_contrast() { *MOON } else { *SURFACE };
-        let stroke = if accent { Stroke::new(1.4, *MOON) } else { Stroke::new(1.1, *OUTLINE) };
+        let stroke = if accent { Stroke::new(1.4, *ACCENT_TEXT) } else { Stroke::new(1.1, *OUTLINE) };
         painter.circle(bc, btn_r, fill, stroke);
-        let ink = if idx == 0 && !high_contrast() { *ON_MOON } else if accent { *MOON } else { *ON_SURFACE };
+        let ink = if idx == 0 && !high_contrast() { *ON_MOON } else if accent { *ACCENT_TEXT } else { *ON_SURFACE };
         painter.text(bc, Align2::CENTER_CENTER, glyph, semibold((9.5 * u).clamp(8.0, 11.5)), ink);
     }
 
@@ -385,7 +385,7 @@ fn paint_controller_panel(ui: &mut Ui, rect: Rect, s: &Settings, layout: StudioL
             break;
         }
         let pill = Rect::from_min_size(pos2(x, foot_y), vec2(w, 16.0));
-        painter.circle_filled(pos2(pill.left() + 6.0, pill.center().y), 2.6, if active { *MOON } else { *OUTLINE_VARIANT });
+        painter.circle_filled(pos2(pill.left() + 6.0, pill.center().y), 2.6, if active { *ACCENT_TEXT } else { *OUTLINE_VARIANT });
         let ink = if active { *ON_SURFACE } else { *ON_SURFACE_VARIANT };
         painter.galley(pos2(pill.left() + 12.0, pill.center().y - g.size().y / 2.0), g, ink);
         x += w + 8.0;
@@ -437,7 +437,7 @@ fn paint_curve_panel(ui: &mut Ui, rect: Rect, s: &Settings, labels: &Labels<'_>)
         painter.rect_filled(Rect::from_min_max(pos2(plot.left(), plot.top()), pos2(knee_x, plot.bottom())), CornerRadius::ZERO, MOON.gamma_multiply(0.10));
     }
     if dz_anim > 0.005 {
-        painter.extend(Shape::dashed_line(&[pos2(knee_x, plot.top()), pos2(knee_x, plot.bottom())], Stroke::new(1.1, *MOON), 3.0, 3.0));
+        painter.extend(Shape::dashed_line(&[pos2(knee_x, plot.top()), pos2(knee_x, plot.bottom())], Stroke::new(1.1, *ACCENT_TEXT), 3.0, 3.0));
     }
     if !ink.high {
         painter.add(Shape::convex_polygon(vec![pos2(knee_x, plot.bottom()), plot.right_top(), plot.right_bottom()], ink.wash, Stroke::NONE));

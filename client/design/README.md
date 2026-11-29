@@ -78,7 +78,7 @@ Baked once per cover, never per frame. Reference: `prototype/ambient.py`. Squash
 Home opens on the game to continue, as a stage (`HeroStageView` on Android, `ui/hero_stage.rs` on desktop):
 
 - The focused game's ambient fills the screen behind everything and fades to the canvas (`tint.fade`) under the shelves. It follows focus once focus rests, cross-fading over `motion.ambient.ms`.
-- The cover stands at the left at its own 2:3 shape, lit: rim, top sheen, a deep shadow. Beside it the title (`type.hero`), one line of facts (PC, last played, running), then the amber Play or Resume capsule and at most one quiet second action. Never more than one amber control on a screen.
+- The cover stands at the left at its own 2:3 shape, lit: rim, top sheen, a deep shadow. Beside it the title (`type.hero`), one line of facts (PC, last played, running), then the ruby Play or Resume capsule and at most one quiet second action. Never more than one ruby control on a screen.
 - Continue is a short rail beside or under the hero; shelves follow. The stage is at most `layout.stageMaxWidth` wide and centred, so an ultrawide monitor gets margins instead of a stretched hero.
 - With no art the stage shows the no-art tile's gradient where the ambient would be. With no games at all it is the dark stage and one line.
 - On a phone the middle cover takes 290 of 412 dp where the window is high enough, and otherwise as much as leaves the top row, the name, Play, the first shelf's heading and the upper half of its covers above the tab bar (`HomeHero.coverWidth`). The design's 412 × 915 dp phone gets 285: its top row and name lay out 16 dp taller than the mockup's.
@@ -102,7 +102,7 @@ Every tile the stream menu had sits in exactly one module, so nothing is lost; a
 
 - **Where it sits** (`control_center::placement`): a sheet from the bottom with the rail across its top on an upright phone; a dock at the right edge with the rail down its left side on everything wide (a phone on its side, a handheld, a TV, a desktop window). Width `size.controlCenterWidth`, `size.controlCenterWidthCompact` on a handheld, `size.controlCenterWidthTv` on a TV; rail `size.controlCenterRail`, `size.controlCenterRailTv` on a TV, whose 10-foot type needs the room for Controller and Keyboard whole; cards `size.controlCenterCard` tall. A card's controller cap stands at its end; where the name's longest word would not fit beside it (a handheld's narrow cards) the cap goes up into the top end corner and the name starts under it.
 - **Moving through it.** D-pad or stick inside a page, left onto the rail. The triggers step through the modules from anywhere. Y, X, LB and RB stay the user's own menu buttons (Settings → Controls), shown as caps on their cards. B, Esc and Back close it and give the stream its input back.
-- **A card** is a tile: icon, short name, state. A switch that is on wears the amber container (`surface.controlCenter.card.fillOn`). **A row** says more in the client's own words and leads one level down.
+- **A card** is a tile: icon, short name, state. A switch that is on wears the ruby container (`surface.controlCenter.card.fillOn`). **A row** says more in the client's own words and leads one level down.
 - **What it is drawn on** (`control_center::surface`): closed, nothing. Open, the game blurred behind it only where the interface's own tier blurs and the system allows it at that moment: one `MenuBlurWindow` sized to the dock on Android API 31+ (`glass.menu.window.*`: cross-window blur has no colour filter), one pass over the video texture on desktop. Battery saver, severe heat, or the system switching blur off while it is open drops it to the baked panel (`surface.controlCenter.baked.fill`) at once, for that moment only; the stored tier never changes because of it. High contrast is black with the rim.
 - **Night over video, always.** The Control Center and everything that stays up over a game are night in every theme: a stream is usually dark and a white panel over it would glare. There is no `day.glass.menu`.
 - **Closing removes, never hides.** The window and the blur targets are gone on the frame after closing, and that frame costs what the frame before opening did.
@@ -122,7 +122,7 @@ A setting's help opens from a small pill that names the real button: the `(i)` c
 ## First run and pairing
 
 - **First run**: no PCs. The dark stage, and in its middle a **scan pulse**: three thin rings (`sky.ring`) leaving a point, slowly, while discovery runs; still under reduced motion. "Searching for PCs…" (`searching_pc`) and one quiet action, Add PC. No paragraph.
-- **A found PC** rises in as a hardware card: the PC glyph, its name, its ping, and Pair as the one amber action. The pulse fades when the first card lands.
+- **A found PC** rises in as a hardware card: the PC glyph, its name, its ping, and Pair as the one ruby action. The pulse fades when the first card lands.
 - **Pairing** is one sheet (phone) or centred panel: the PIN in four large tabular digits, the PC's name, and one line saying where to type it. On a phone a second tab scans the PC's QR code inside a viewfinder with lit corners. Success is the PC card settling into the list with a green dot; failure is the app's real message and Try again.
 
 ## Form factors and scale
@@ -153,8 +153,8 @@ All have default, hover, focus, pressed and disabled, on `solid` too. Touch targ
 - **Play button**: solid `play.*` gradient, lit rim, soft glow, dark text. One per screen. Says Play, or Resume when running.
 - **Sheet**: `panel`, `radius.sheet`, grabber, drag between detents, flick to close. Scroll hands over to drag at the top edge.
 - **Grouped row**: `tint.group` (`tint.groupOnArt` on art), `size.rowHeight`, leading icon optional, value and chevron trailing. Long German labels wrap to two lines, values never truncate first.
-- **Switch, slider, segmented, chips**: tints only. Amber for on and filled, white thumb. The slider shows its value at all times and steps with D-pad left and right.
-- **Dialog**: `panel`, centred, one primary action in amber; destructive uses `color.dangerFill`. On a TV at night the page behind goes to `dialog.tvBackdropBrightness`.
+- **Switch, slider, segmented, chips**: tints only. Ruby for on and filled, white thumb. The slider shows its value at all times and steps with D-pad left and right.
+- **Dialog**: `panel`, centred, one primary action in ruby; destructive uses `color.dangerFill`. On a TV at night the page behind goes to `dialog.tvBackdropBrightness`.
 - **Toast**: `chip`, top on phone and above the shelves on TV, one line.
 - **Stats overlay**: `surface.hud`, tabular numbers (`type.numbers`), label colour only. Never blurred.
 - **PIN pad**: `panel` sheet on phone, dialog elsewhere. Four digit slots, a 3×4 grid of `tint.control` capsules. The remote's digits and D-pad both work.
@@ -175,13 +175,13 @@ What an app with no cover art shows, on Android (`Canvas`) and in egui (a gradie
 
 The on-screen controller and its editor (Android only).
 
-- **Skin** (`PadSkin70`, `pad.skin.*`): every control is a dark glass disc with a light rim and a white glyph, readable over any game without a blur. Pressed, it fills amber. The user's opacity runs from 100% down to 0%, where the controls are invisible and still work.
-- **Editing** (`PadSnapGrid`, `pad.studio.*`): a dragged control snaps to an 8 dp grid and to guides through the centres and edges of the others and of the screen; a guide shows as one amber line while it holds. Mirror places the same control on the other side. Each snap is one light tick (`SnapGrid`).
+- **Skin** (`PadSkin70`, `pad.skin.*`): every control is a dark glass disc with a light rim and a white glyph, readable over any game without a blur. Pressed, it fills ruby. The user's opacity runs from 100% down to 0%, where the controls are invisible and still work.
+- **Editing** (`PadSnapGrid`, `pad.studio.*`): a dragged control snaps to an 8 dp grid and to guides through the centres and edges of the others and of the screen; a guide shows as one ruby line while it holds. Mirror places the same control on the other side. Each snap is one light tick (`SnapGrid`).
 - **Inspector** (`PadStudioInspector`): a small dock that can be dragged out of the way, on the baked panel with no blur. For the selected control: size, shape, opacity, Split or Join, Hide; for the layout: add a control, a starting layout (Standard, Compact, Shooter, Racing, Touchpad first), Undo, Reset, and whether it applies to this game or all.
 
 ## Focus and hover
 
-One language. **Focus**: `focus.ringColor` ring, dark gap, halo, small lift (`focus.scaleCover`, 1.10 on TV), neighbours recede on TV (`focus.neighbourDim`). On the amber Play button the ring is white (`focus.ringColorOnMoon`). **Hover** is the same step quieter: rim brightens, fill lifts, no ring. It has to read from across a room on a `baked` TV.
+One language. **Focus**: `focus.ringColor` ring, dark gap, halo, small lift (`focus.scaleCover`, 1.10 on TV), neighbours recede on TV (`focus.neighbourDim`). On the ruby Play button the ring is white (`focus.ringColorOnMoon`). **Hover** is the same step quieter: rim brightens, fill lifts, no ring. It has to read from across a room on a `baked` TV.
 
 ### Button hints
 
@@ -212,11 +212,11 @@ With the Nintendo layout setting on, Go and Back trade places. A remote has no Y
   | Running | The game's art | Green dot, game name | Resume, More |
   | Online | Hash gradient plus disc (the tile's recipe, on the PC name) | Green dot, "Online, 12 ms" | Open, or tap the row |
   | Offline | Dark (`color.offline`) | Grey dot, "Offline" | Wake (`pcview_menu_send_wol`), when the PC has a saved MAC; its covers stay visible |
-  | Unpaired | Hash gradient with a lock | Lock, "Not paired" | Pair (`pcview_menu_pair_pc`), in amber text, no second amber fill |
+  | Unpaired | Hash gradient with a lock | Lock, "Not paired" | Pair (`pcview_menu_pair_pc`), in ruby text, no second ruby fill |
 
 - **App grid**: 3 columns on phone, up to 8 on TV and desktop. Fixed slots, covers and no-art tiles side by side. A PC with no apps shows one line and a Refresh action.
 - **Connecting and launching**: one screen. The cover (or tile) sits in the middle of its ambient with one thin ring turning around it and one word: "Connecting" (`conn_establishing_title`), then "Starting" (`conn_starting`). The word changes when the protocol stage does; there is no fake progress bar. The ring stops on the first decoded frame, with nothing held back for it. Cancel, or Back, stops it.
-- **Error**: loud, in words with an icon, in the place the action happened. Never a silent fallback. A failed connection is a sheet over the page it came from: "Connection Error" (`conn_error_title`), the app's real message unshortened, an amber Try again, and Test the network as the second action.
+- **Error**: loud, in words with an icon, in the place the action happened. Never a silent fallback. A failed connection is a sheet over the page it came from: "Connection Error" (`conn_error_title`), the app's real message unshortened, a ruby Try again, and Test the network as the second action.
 
 ## Motion
 
