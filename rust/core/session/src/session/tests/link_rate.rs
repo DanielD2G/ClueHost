@@ -1,92 +1,7 @@
-//! Tests for host ABR, link-rate control, link notices, warnings, and congestion control.
+//! Tests for link-rate control, link notices, warnings, and congestion control.
 use super::super::link::{LinkReport, link_notice, mbps, note_link_change};
 use super::*;
 
-#[test]
-fn host_bitrate_requires_valid_video_feedback_and_yields_to_the_client() {
-    let s = Session::new(
-        launch("host-abr", Role::Stream),
-        Negotiated {
-            bitrate_kbps: 20_000,
-            configured_bitrate_kbps: 30_000,
-            ..Default::default()
-        },
-    );
-    s.configure_adaptive_bitrate(true, 0);
-    let start = Instant::now();
-    s.tick_adaptive_bitrate(start, Duration::from_millis(8));
-    s.record_fec_status(&fec_report(1, 7, 1)); // no frame has been sent
-    assert!(!s.adaptive_bitrate.lock().unwrap().active());
-    s.stats.video_frame.store(10, Ordering::Release);
-    s.record_fec_status(&fec_report(1, 7, 1));
-    s.tick_adaptive_bitrate(start + Duration::from_secs(1), Duration::from_millis(8));
-    assert!(s.bitrate.load(Ordering::Acquire) < 20_000);
-    assert!(s.adaptive_pacing_bps(u64::MAX) < 30_000_000);
-    let after_loss = s.info()["adaptive_bitrate"]["wire_budget_kbps"].clone();
-    s.record_fec_status(&fec_report(1, 7, 1)); // same block is ignored
-    s.tick_adaptive_bitrate(start + Duration::from_secs(2), Duration::from_millis(8));
-    assert_eq!(s.info()["adaptive_bitrate"]["wire_budget_kbps"], after_loss);
-    s.set_client_bitrate(17_000);
-    s.record_fec_status(&fec_report(2, 7, 1));
-    s.tick_adaptive_bitrate(start + Duration::from_secs(4), Duration::from_millis(200));
-    assert_eq!(s.bitrate.load(Ordering::Acquire), 17_000);
-    assert_eq!(s.adaptive_pacing_bps(800_000_000), 800_000_000);
-    assert_eq!(s.info()["adaptive_bitrate"]["owner"], "client");
-}
-
-#[test]
-fn control_pings_skip_adaptive_bitrate_lock_when_unconfigured_or_client_owned() {
-    let s = Session::new(
-        launch("abr-ping-fast-path", Role::Stream),
-        Negotiated {
-            bitrate_kbps: 20_000,
-            configured_bitrate_kbps: 30_000,
-            ..Default::default()
-        },
-    );
-    let mut ping = [0u8; 8];
-    ping[..4].copy_from_slice(&4u32.to_le_bytes());
-
-    let assert_lock_free_ping = |session: &Arc<Session>| {
-        assert!(!session.adaptive_bitrate_enabled());
-        let (locked_tx, locked_rx) = std::sync::mpsc::channel();
-        let (release_tx, release_rx) = std::sync::mpsc::channel();
-        let held = session.clone();
-        let holder = std::thread::spawn(move || {
-            let _guard = held.adaptive_bitrate.lock().unwrap();
-            locked_tx.send(()).unwrap();
-            release_rx.recv().unwrap();
-        });
-        locked_rx.recv().unwrap();
-        // Would block forever if record_control_ping locked `self.adaptive_bitrate`.
-        session.record_control_ping(Instant::now(), &ping);
-        release_tx.send(()).unwrap();
-        holder.join().unwrap();
-    };
-
-    // Unconfigured by default and after explicit `false`.
-    assert_lock_free_ping(&s);
-    s.configure_adaptive_bitrate(false, 0);
-    assert_lock_free_ping(&s);
-
-    // Enabling turns on the flag and records pings; client takeover turns it back off.
-    s.configure_adaptive_bitrate(true, 0);
-    assert!(s.adaptive_bitrate_enabled());
-    let now = Instant::now();
-    s.record_control_ping(now, &ping);
-    s.stats.video_frame.store(10, Ordering::Release);
-    s.record_fec_status(&fec_report(1, 10, 2));
-    s.tick_adaptive_bitrate(now, Duration::from_millis(8));
-    pacing_traffic(&s, 60);
-    s.tick_adaptive_bitrate(now + Duration::from_secs(1), Duration::from_millis(8));
-    assert_eq!(
-        s.adaptive_bitrate.lock().unwrap().minimum_rtt(),
-        Some(Duration::from_millis(8))
-    );
-
-    s.set_client_bitrate(18_000);
-    assert_lock_free_ping(&s);
-}
 #[test]
 fn a_burst_of_lost_frames_lowers_the_bitrate_and_says_so() {
     let (s, end) = link_session(60, true);
@@ -710,7 +625,8 @@ fn arrival_feedback_turns_the_ledger_on_and_a_client_bitrate_turns_it_off() {
     assert!(s.record_transport_feedback(&report));
     assert!(s.transport_sent.live());
     assert!(!s.record_transport_feedback(&[0; 3]));
-    s.record_transport_sent(&[vec![0u8; 100]], 28);
+    s.transport_sent
+        .record(&[vec![0u8; 100]], 28, Instant::now());
     assert_eq!(s.congestion_snapshot()["reports"], 1);
     // No limit before it learned anything: the bitrate stays.
     let (change, applied) = s.tick_congestion(Instant::now(), Duration::from_millis(10));

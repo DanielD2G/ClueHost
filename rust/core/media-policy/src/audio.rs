@@ -162,14 +162,6 @@ impl Resampler {
         );
         self.cap()
     }
-    /// Queues one frame the caller has already clamped to [-1, 1] (a capture's
-    /// converted samples, or an identity mix of them): the same cap, without
-    /// clamping every sample a second time.
-    pub fn push_clamped(&mut self, frame: &[f32]) -> usize {
-        debug_assert_eq!(frame.len(), self.channels);
-        self.queue.extend(frame.iter().copied());
-        self.cap()
-    }
     /// Queues `frames` frames of silence, capping the queue once at the end.
     pub fn push_silence(&mut self, frames: usize) -> usize {
         if frames == 0 {

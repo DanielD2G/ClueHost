@@ -280,7 +280,6 @@ fn wireless_hotspot_route_outage_skips_adaptive_pacing_bitrate_and_fec() {
     let config = Config::default();
     assert!(!configure(&session, &config));
     assert!(session.automatic_pacing_enabled());
-    session.configure_adaptive_bitrate(true, 0);
     assert_eq!(session.configure_fec(true, 20), 20);
 
     let start = Instant::now();
@@ -288,8 +287,7 @@ fn wireless_hotspot_route_outage_skips_adaptive_pacing_bitrate_and_fec() {
         session.video_pacing_bps(800_000_000, 50_000_000),
         80_000_000
     );
-    session.tick_automatic_pacing(start, Duration::from_millis(2));
-    session.tick_adaptive_bitrate(start, Duration::from_millis(2));
+    session.tick_automatic_pacing_step(start, Duration::from_millis(2));
 
     // Clean link decays adaptive FEC below ceiling before the hotspot outage hits.
     session.stats.frames.store(60, Ordering::Relaxed);
@@ -298,11 +296,6 @@ fn wireless_hotspot_route_outage_skips_adaptive_pacing_bitrate_and_fec() {
     session.stats.video_frame.store(61, Ordering::Release);
     session.record_fec_status(&test_fec_report(10, 10, 0));
     session.tick_fec(start + Duration::from_secs(60));
-    assert_eq!(
-        session.tick_adaptive_bitrate(start + Duration::from_secs(60), Duration::from_millis(2)),
-        None
-    );
-    assert!(session.adaptive_bitrate.lock().unwrap().active());
     let decayed = session.fec_percent();
     assert!(decayed < 20, "decayed={decayed}");
     let before_bps = session.video_pacing_bps(800_000_000, 50_000_000);
@@ -332,11 +325,12 @@ fn wireless_hotspot_route_outage_skips_adaptive_pacing_bitrate_and_fec() {
     }
 
     // Delayed 0x5502 Unrecoverable reports for route-abandoned frames 30..=31 must not cut
-    // AdaptivePacing, trigger AdaptiveBitrate, or reset AdaptiveFec back to its ceiling.
+    // AdaptivePacing or reset AdaptiveFec back to its ceiling.
     session.record_fec_status(&test_fec_report(30, 3, 1));
     session.record_fec_status(&test_fec_report(31, 3, 1));
     assert_eq!(
-        session.tick_automatic_pacing(start + Duration::from_secs(61), Duration::from_millis(2)),
+        session
+            .tick_automatic_pacing_step(start + Duration::from_secs(61), Duration::from_millis(2)),
         None
     );
     assert_eq!(
@@ -351,11 +345,6 @@ fn wireless_hotspot_route_outage_skips_adaptive_pacing_bitrate_and_fec() {
         session.video_pacing_bps(800_000_000, 50_000_000),
         before_bps
     );
-    assert_eq!(
-        session.tick_adaptive_bitrate(start + Duration::from_secs(61), Duration::from_millis(2)),
-        None
-    );
-    assert!(session.adaptive_bitrate.lock().unwrap().active());
     assert_eq!(session.bitrate.load(Ordering::Acquire), 40_000);
     assert_eq!(session.fec_percent(), decayed);
 }

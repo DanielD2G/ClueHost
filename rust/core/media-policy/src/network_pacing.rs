@@ -155,23 +155,6 @@ pub struct ClientPath {
 /// ceilings, even when the requested stream cannot fit. A wired host alone
 /// says nothing about the client's path: unmeasured and wireless paths start
 /// 25% above wire demand instead of bursting at the host NIC's line rate.
-pub fn pyrowave_rate_bps(
-    configured_kbps: i64,
-    stream_kbps: u32,
-    link_bps: u64,
-    demand_bps: u64,
-    client: ClientPath,
-) -> u64 {
-    pyrowave_route_rate_bps(
-        configured_kbps,
-        stream_kbps,
-        link_bps,
-        false,
-        demand_bps,
-        client,
-    )
-}
-
 pub fn pyrowave_route_rate_bps(
     configured_kbps: i64,
     stream_kbps: u32,

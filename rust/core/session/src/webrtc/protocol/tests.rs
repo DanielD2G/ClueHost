@@ -290,8 +290,6 @@ fn doc_session_status_and_host_session_status() {
         "idle",
         "starting",
         "starting-webrtc",
-        "connecting-sunshine",
-        "starting-moonlight",
         "streaming",
         "stopping",
         "error",
@@ -464,17 +462,6 @@ fn malformed_messages_get_the_matching_code() {
     assert_eq!(parse_err(&text.to_string()), ErrorCode::InvalidMessage);
     let text = json!({"version": 2, "type": "authenticate", "clientId": "", "proof": "ab"});
     assert_eq!(parse_err(&text.to_string()), ErrorCode::InvalidMessage);
-}
-
-#[test]
-fn keyframe_request_is_recognised_only_by_type() {
-    assert!(is_keyframe_request(r#"{"type":"request-keyframe"}"#));
-    assert!(is_keyframe_request(
-        r#"{"v":1,"type":"request-keyframe","x":2}"#
-    ));
-    assert!(!is_keyframe_request(r#"{"type":"rumble"}"#));
-    assert!(!is_keyframe_request(r#"{"note":"request-keyframe"}"#));
-    assert!(!is_keyframe_request("request-keyframe"));
 }
 
 #[test]

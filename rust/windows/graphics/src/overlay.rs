@@ -103,10 +103,6 @@ impl Overlay {
 
 /// What the passes should write for a panel, on the CPU, for the tests.
 #[cfg(test)]
-#[allow(
-    dead_code,
-    reason = "the overlay pass tests use it once the pass lands"
-)]
 pub(crate) mod reference {
     use super::Overlay;
 

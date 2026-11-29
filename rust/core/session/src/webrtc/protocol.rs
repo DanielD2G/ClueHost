@@ -412,13 +412,6 @@ pub fn is_discovery_request(datagram: &str) -> bool {
     require_version(&value).is_ok() && value.get("type").and_then(Value::as_str) == Some("discover")
 }
 
-/// Is this DataChannel text a `request-keyframe`?
-pub fn is_keyframe_request(text: &str) -> bool {
-    serde_json::from_str::<Value>(text)
-        .ok()
-        .is_some_and(|v| v.get("type").and_then(Value::as_str) == Some("request-keyframe"))
-}
-
 /// What the host does with a text message on the `control` DataChannel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ControlMessage {
@@ -457,8 +450,6 @@ pub enum SessionState {
     Idle,
     Starting,
     StartingWebrtc,
-    ConnectingSunshine,
-    StartingMoonlight,
     Streaming,
     Stopping,
     Error,

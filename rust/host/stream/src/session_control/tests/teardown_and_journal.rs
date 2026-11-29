@@ -240,7 +240,6 @@ fn a_teardown_shows_stopping_and_settles_when_it_ends() {
     assert_eq!(host.end_session(None), Ok(Outcome::Unchanged));
     assert_eq!(host.close_game(setup.uuid()), Ok(Outcome::Unchanged));
     assert_eq!(host.disconnect_session(None), Ok(Outcome::Unchanged));
-    assert_eq!(host.resume_session(setup.uuid()), Err(Refusal::Busy));
     // A second teardown joins the first and does not end it early.
     drop(host.session_teardown(Scope::Game));
     assert_eq!(setup.state(), State::Stopping);
@@ -326,12 +325,7 @@ fn the_actions_the_view_allows_are_the_actions_the_host_accepts() {
     use butterpollo_session::native::session_view;
     use rubylight_native_api::session::ActionId;
     for scenario in ["idle", "game", "streaming", "suspended"] {
-        for action in [
-            ActionId::Resume,
-            ActionId::Disconnect,
-            ActionId::End,
-            ActionId::CloseGame,
-        ] {
+        for action in [ActionId::Disconnect, ActionId::End, ActionId::CloseGame] {
             let setup = Setup::new("");
             match scenario {
                 "game" => setup.run_game(),
@@ -354,15 +348,11 @@ fn the_actions_the_view_allows_are_the_actions_the_host_accepts() {
                 .unwrap()
                 .allowed;
             let result = match action {
-                ActionId::Resume => host.resume_session(setup.uuid()),
                 ActionId::Disconnect => host.disconnect_session(None),
                 ActionId::End => host.end_session(None),
                 _ => host.close_game(setup.uuid()),
             };
-            // Resume on a suspended session is allowed but has nothing to do
-            // here: the client's own /resume launch reattaches it.
-            let ran = result == Ok(Outcome::Done)
-                || (action == ActionId::Resume && result == Ok(Outcome::Unchanged));
+            let ran = result == Ok(Outcome::Done);
             assert_eq!(allowed, ran, "{scenario} {action:?}: {result:?}");
         }
     }

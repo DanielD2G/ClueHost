@@ -133,29 +133,9 @@ fn a_new_path_forgets_the_old_paths_pacing_estimate_and_keyframe_loss() {
         session.automatic_pacing.lock().unwrap().snapshot()["ceiling_kbps"].clone()
     };
     assert_ne!(ceiling(&session), 0);
-    session.configure_adaptive_bitrate(true, 0);
-    {
-        let mut bitrate = session.adaptive_bitrate.lock().unwrap();
-        bitrate.on_block(butterpollo_media_policy::adaptive_fec::Block::Clean);
-        let start = Instant::now();
-        for i in 0..2 {
-            let now = start + Duration::from_secs(i);
-            bitrate.on_ping(now, &[4, 0, 0, 0, 0, 0, 0, 0]);
-            bitrate.tick(
-                now,
-                Default::default(),
-                Duration::from_millis(2),
-                20,
-                Duration::from_millis(16),
-                20_000,
-            );
-        }
-        assert_eq!(bitrate.minimum_rtt(), Some(Duration::from_millis(2)));
-    }
     session.new_network_path();
     assert!(!session.keyframe_loss_active());
     assert_eq!(ceiling(&session), 0);
-    assert_eq!(session.adaptive_bitrate.lock().unwrap().minimum_rtt(), None);
     assert!(session.automatic_pacing_enabled());
     // The guard still watches the new path.
     lose(&session);
@@ -210,21 +190,15 @@ fn a_roam_drops_the_clients_hints_about_the_old_path() {
             ..Default::default()
         },
     );
-    let ceiling = |session: &Session| {
-        session.configure_adaptive_bitrate(true, 0);
-        session.adaptive_bitrate.lock().unwrap().snapshot()["wire_ceiling_kbps"].clone()
-    };
     assert_eq!(
         (session.client_link_mbps(), session.client_pace_mbps()),
         (100, 150)
     );
-    assert_eq!(ceiling(&session), 95_000);
     session.roamed("10.0.0.7".parse().unwrap(), Instant::now());
     assert_eq!(
         (session.client_link_mbps(), session.client_pace_mbps()),
         (0, 0)
     );
-    assert_eq!(ceiling(&session), 250_000);
 }
 #[test]
 fn the_console_gets_pipeline_rates_once_a_window_is_complete() {

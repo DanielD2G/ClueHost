@@ -295,14 +295,13 @@ impl PendingPins {
 pub enum ConnectionState {
     Unauthenticated,
     Authenticated { client_id: String },
-    Streaming { client_id: String },
 }
 
 impl ConnectionState {
     fn client_id(&self) -> Option<&str> {
         match self {
             Self::Unauthenticated => None,
-            Self::Authenticated { client_id } | Self::Streaming { client_id } => Some(client_id),
+            Self::Authenticated { client_id } => Some(client_id),
         }
     }
 }
@@ -389,7 +388,7 @@ impl ConnectionTable {
             if same_client {
                 dropped.push(Dropped {
                     id: *other,
-                    was_streaming: matches!(state, ConnectionState::Streaming { .. }),
+                    was_streaming: false,
                 });
             }
             !same_client
@@ -405,9 +404,8 @@ impl ConnectionTable {
 
     /// The connection proved itself as `client_id`. Any other connection of
     /// the same client is replaced, and its stream, if any, stops. A
-    /// connection that is already authenticated or streaming is refused with
-    /// `already-authenticated` and left as it is, so a second `authenticate`
-    /// can't end a running stream's state.
+    /// connection that is already authenticated is refused with
+    /// `already-authenticated` and left as it is.
     pub fn authenticate(&mut self, id: u64, client_id: &str) -> Result<Vec<Dropped>, ErrorCode> {
         match self.state(id) {
             None => return Ok(Vec::new()),
@@ -420,7 +418,7 @@ impl ConnectionTable {
             if same_client {
                 dropped.push(Dropped {
                     id: *other,
-                    was_streaming: matches!(state, ConnectionState::Streaming { .. }),
+                    was_streaming: false,
                 });
             }
             !same_client
@@ -433,96 +431,9 @@ impl ConnectionTable {
         Ok(dropped)
     }
 
-    /// A stream started or ended on an authenticated connection.
-    pub fn set_streaming(&mut self, id: u64, streaming: bool) {
-        if let Some((_, state)) = self.entries.iter_mut().find(|(i, _)| *i == id) {
-            *state = match (state.client_id(), streaming) {
-                (Some(client_id), true) => ConnectionState::Streaming {
-                    client_id: client_id.to_string(),
-                },
-                (Some(client_id), false) => ConnectionState::Authenticated {
-                    client_id: client_id.to_string(),
-                },
-                (None, _) => ConnectionState::Unauthenticated,
-            };
-        }
-    }
-
     /// The connection closed on its own.
     pub fn close(&mut self, id: u64) {
         self.entries.retain(|(i, _)| *i != id);
-    }
-
-    /// Every connection of a client (it was disabled or unpaired).
-    pub fn drop_client(&mut self, client_id: &str) -> Vec<Dropped> {
-        let mut dropped = Vec::new();
-        self.entries.retain(|(id, state)| {
-            let hit = state.client_id() == Some(client_id);
-            if hit {
-                dropped.push(Dropped {
-                    id: *id,
-                    was_streaming: matches!(state, ConnectionState::Streaming { .. }),
-                });
-            }
-            !hit
-        });
-        dropped
-    }
-}
-
-/// The paired WebRTC clients, oldest first. At most [`MAX_PAIRED`] are kept.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct PairedRoster {
-    /// `(client_id, order)` where a smaller order is older.
-    entries: Vec<(String, u64)>,
-}
-
-impl PairedRoster {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Load the stored clients as `(client_id, paired_at)`; the oldest `paired_at`
-    /// is dropped first. Over the limit, the surplus is returned.
-    pub fn from_entries<I: IntoIterator<Item = (String, u64)>>(entries: I) -> (Self, Vec<String>) {
-        let mut roster = Self {
-            entries: entries.into_iter().collect(),
-        };
-        roster.entries.sort_by_key(|(_, at)| *at);
-        let surplus = roster.trim();
-        (roster, surplus)
-    }
-
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    pub fn contains(&self, client_id: &str) -> bool {
-        self.entries.iter().any(|(id, _)| id == client_id)
-    }
-
-    /// A client paired at `paired_at` (any increasing number). Returns the
-    /// clients dropped because the roster was full: their credentials must go.
-    pub fn insert(&mut self, client_id: &str, paired_at: u64) -> Vec<String> {
-        self.entries.retain(|(id, _)| id != client_id);
-        self.entries.push((client_id.to_string(), paired_at));
-        self.entries.sort_by_key(|(_, at)| *at);
-        self.trim()
-    }
-
-    pub fn remove(&mut self, client_id: &str) -> bool {
-        let before = self.entries.len();
-        self.entries.retain(|(id, _)| id != client_id);
-        self.entries.len() != before
-    }
-
-    fn trim(&mut self) -> Vec<String> {
-        let surplus = self.entries.len().saturating_sub(MAX_PAIRED);
-        self.entries.drain(..surplus).map(|(id, _)| id).collect()
     }
 }
 

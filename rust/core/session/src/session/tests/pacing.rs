@@ -17,9 +17,6 @@ fn pyrowave_loss_controls_adapt_without_forcing_extra_frames() {
         );
         s.idr.store(false, Ordering::Release);
         s.configure_keyframe_loss(true);
-        s.configure_adaptive_bitrate(true, 0);
-        let start = Instant::now();
-        s.tick_adaptive_bitrate(start, Duration::from_millis(5));
         s.keyframe_loss_bps(1_000_000_000, 250_000_000, 1, true);
         s.stats.video_frame.store(2, Ordering::Release);
         s.record_fec_status(&fec_report(1, 7, 1));
@@ -27,16 +24,10 @@ fn pyrowave_loss_controls_adapt_without_forcing_extra_frames() {
             s.keyframe_loss_bps(1_000_000_000, 250_000_000, 2, true),
             250_000_000
         );
-        let (_, target) = s
-            .tick_adaptive_bitrate(start + Duration::from_secs(1), Duration::from_millis(5))
-            .unwrap();
-        assert!(target < 150_000);
-        assert!(s.adaptive_pacing_bps(u64::MAX) <= 150_000_000);
         assert!(!s.idr.load(Ordering::Acquire));
         assert!(s.invalidation.lock().unwrap().is_none());
         s.set_client_bitrate(180_000);
         s.record_fec_status(&fec_report(2, 7, 1));
-        s.tick_adaptive_bitrate(start + Duration::from_secs(3), Duration::from_millis(5));
         assert_eq!(s.bitrate.load(Ordering::Acquire), 180_000);
     }
 }
@@ -54,12 +45,13 @@ fn pyrowave_packet_adaptation_responds_to_distinct_lost_frames() {
     s.configure_automatic_pacing(true);
     let start = Instant::now();
     assert_eq!(s.video_pacing_bps(150_000_000, 50_000_000), 80_000_000);
-    s.tick_automatic_pacing(start, Duration::from_millis(2));
+    s.tick_automatic_pacing_step(start, Duration::from_millis(2));
     pacing_traffic(&s, 60);
     s.record_fec_status(&fec_report(59, 7, 1));
     s.record_fec_status(&fec_report(60, 7, 1));
     assert_eq!(
-        s.tick_automatic_pacing(start + Duration::from_secs(1), Duration::from_millis(2)),
+        s.tick_automatic_pacing_step(start + Duration::from_secs(1), Duration::from_millis(2))
+            .map(|step| (step.old_bps, step.new_bps)),
         Some((80_000_000, 62_500_000))
     );
     assert_eq!(s.bitrate.load(Ordering::Acquire), 40_000);
@@ -92,13 +84,13 @@ fn a_wireless_client_stream_starts_at_the_controllers_seed_and_climbs_toward_the
         // Clean feedback lets the rate climb above twice the bitrate, in
         // steps of at most 12.5%, and never past the route ceiling.
         let start = Instant::now();
-        s.tick_automatic_pacing(start, Duration::from_millis(2));
+        s.tick_automatic_pacing_step(start, Duration::from_millis(2));
         let mut rate = expected;
         for step in 1..=40u64 {
             let now = start + Duration::from_millis(500 * step);
             pacing_traffic(&s, 30 * step);
             s.record_control_ping(now, &[4, 0, 0, 0, 0, 0, 0, 0]);
-            s.tick_automatic_pacing(now, Duration::from_millis(2));
+            s.tick_automatic_pacing_step(now, Duration::from_millis(2));
             let next = s.video_pacing_bps(800_000_000, 75_000_000);
             assert!(next >= rate && next <= rate + rate / 8, "{rate} -> {next}");
             assert!(next <= 800_000_000);
@@ -119,12 +111,12 @@ fn a_wireless_client_stream_starts_at_the_controllers_seed_and_climbs_toward_the
         );
         known.configure_automatic_pacing(config.adaptive_packet_pacing(1, true));
         known.video_pacing_bps(800_000_000, 75_000_000);
-        known.tick_automatic_pacing(start, Duration::from_millis(2));
+        known.tick_automatic_pacing_step(start, Duration::from_millis(2));
         for step in 1..=40u64 {
             let now = start + Duration::from_millis(500 * step);
             pacing_traffic(&known, 30 * step);
             known.record_control_ping(now, &[4, 0, 0, 0, 0, 0, 0, 0]);
-            known.tick_automatic_pacing(now, Duration::from_millis(2));
+            known.tick_automatic_pacing_step(now, Duration::from_millis(2));
         }
         assert_eq!(known.video_pacing_bps(800_000_000, 75_000_000), 800_000_000);
     }
@@ -166,7 +158,7 @@ fn automatic_pacing_uses_validated_new_losses_without_changing_stream_quality() 
     let mode = s.stream_mode();
     let start = Instant::now();
     assert_eq!(s.video_pacing_bps(800_000_000, 50_000_000), 80_000_000);
-    s.tick_automatic_pacing(start, Duration::from_millis(2));
+    s.tick_automatic_pacing_step(start, Duration::from_millis(2));
     s.record_fec_status(&fec_report(1, 7, 1)); // No sent frames yet.
     s.record_fec_status(&fec_report(2, 7, 1));
     pacing_traffic(&s, 30);
@@ -177,7 +169,7 @@ fn automatic_pacing_uses_validated_new_losses_without_changing_stream_quality() 
     s.record_fec_status(&fec_report(29, 7, 1));
     s.record_fec_status(&fec_report(29, 7, 1)); // Duplicate block.
     assert_eq!(
-        s.tick_automatic_pacing(start + Duration::from_millis(500), Duration::from_millis(2)),
+        s.tick_automatic_pacing_step(start + Duration::from_millis(500), Duration::from_millis(2)),
         None
     );
     // The invalid reports did not reserve these frame/block identities.
@@ -185,7 +177,8 @@ fn automatic_pacing_uses_validated_new_losses_without_changing_stream_quality() 
     s.record_fec_status(&fec_report(30, 7, 1));
     s.record_fec_status(&fec_report(31, 7, 1));
     assert_eq!(
-        s.tick_automatic_pacing(start + Duration::from_secs(1), Duration::from_millis(2)),
+        s.tick_automatic_pacing_step(start + Duration::from_secs(1), Duration::from_millis(2))
+            .map(|step| (step.old_bps, step.new_bps)),
         Some((80_000_000, 62_500_000))
     );
     pacing_traffic(&s, 90);
@@ -193,7 +186,7 @@ fn automatic_pacing_uses_validated_new_losses_without_changing_stream_quality() 
     s.record_fec_status(&fec_report(58, 7, 1));
     s.record_fec_status(&fec_report(60, 7, 1));
     assert_eq!(
-        s.tick_automatic_pacing(
+        s.tick_automatic_pacing_step(
             start + Duration::from_millis(1500),
             Duration::from_millis(2)
         ),
@@ -203,7 +196,7 @@ fn automatic_pacing_uses_validated_new_losses_without_changing_stream_quality() 
     s.record_fec_status(&fec_report(119, 7, 1));
     s.record_fec_status(&fec_report(120, 7, 1));
     assert_eq!(
-        s.tick_automatic_pacing(start + Duration::from_secs(2), Duration::from_millis(2)),
+        s.tick_automatic_pacing_step(start + Duration::from_secs(2), Duration::from_millis(2)),
         None // Already at the live wire-demand floor.
     );
     assert_eq!(s.video_pacing_bps(800_000_000, 50_000_000), 62_500_000);
@@ -231,7 +224,6 @@ fn automatic_pacing_respects_client_bitrate_changes_and_updated_fec_wire_demand(
         },
     );
     s.configure_automatic_pacing(true);
-    s.configure_adaptive_bitrate(true, 0);
     s.configure_fec(false, 20);
     s.set_client_bitrate(40_000);
     s.idr.store(false, Ordering::Relaxed);
@@ -253,19 +245,18 @@ fn automatic_pacing_respects_client_bitrate_changes_and_updated_fec_wire_demand(
         false,
     );
     s.video_pacing_bps(800_000_000, needed);
-    s.tick_automatic_pacing(start, Duration::from_millis(2));
+    s.tick_automatic_pacing_step(start, Duration::from_millis(2));
     for interval in 1..=4 {
         let frame = interval * 30;
         pacing_traffic(&s, frame);
         s.record_fec_status(&fec_report(frame as u32 - 1, 7, 1));
         s.record_fec_status(&fec_report(frame as u32, 7, 1));
         let now = start + Duration::from_millis(interval * 500);
-        let change = s.tick_automatic_pacing(now, Duration::from_millis(2));
+        let change = s.tick_automatic_pacing_step(now, Duration::from_millis(2));
         // Startup is already close to wire demand, so the first cut
         // reaches the floor; repeated loss must not push below it.
         assert_eq!(change.is_some(), interval == 1);
         assert_eq!(s.video_pacing_bps(800_000_000, needed), needed + needed / 4);
-        assert_eq!(s.tick_adaptive_bitrate(now, Duration::from_millis(2)), None);
         assert_eq!(s.bitrate.load(Ordering::Acquire), 40_000);
     }
     let previous = s.video_pacing_bps(800_000_000, needed);
@@ -288,15 +279,11 @@ fn automatic_pacing_respects_client_bitrate_changes_and_updated_fec_wire_demand(
     s.record_fec_status(&fec_report(150, 7, 1));
     let now = start + Duration::from_millis(2500);
     assert_eq!(
-        s.tick_automatic_pacing(now, Duration::from_millis(200)),
-        None
-    );
-    assert_eq!(
-        s.tick_adaptive_bitrate(now, Duration::from_millis(200)),
+        s.tick_automatic_pacing_step(now, Duration::from_millis(200)),
         None
     );
     assert_eq!(s.bitrate.load(Ordering::Acquire), 80_000);
-    assert_eq!(s.info()["adaptive_bitrate"]["owner"], "client");
+    assert_eq!(s.info()["link_rate"]["reason"], "client_controlled");
     assert_eq!(s.stream_mode(), mode);
     assert!(!s.idr.load(Ordering::Relaxed));
 }
@@ -313,12 +300,12 @@ fn disabled_automatic_pacing_preserves_the_base_rate() {
         s.configure_automatic_pacing(enabled);
         assert_eq!(s.video_pacing_bps(950_000_000, 50_000_000), 950_000_000);
         let start = Instant::now();
-        s.tick_automatic_pacing(start, Duration::from_millis(2));
+        s.tick_automatic_pacing_step(start, Duration::from_millis(2));
         pacing_traffic(&s, 30);
         s.record_fec_status(&fec_report(29, 7, 1));
         s.record_fec_status(&fec_report(30, 7, 1));
         assert_eq!(
-            s.tick_automatic_pacing(start + Duration::from_secs(1), Duration::from_millis(2)),
+            s.tick_automatic_pacing_step(start + Duration::from_secs(1), Duration::from_millis(2)),
             None
         );
         assert_eq!(s.video_pacing_bps(950_000_000, 50_000_000), 950_000_000);
@@ -339,13 +326,13 @@ fn automatic_pacing_guards_first_frame_and_each_reconnect() {
     first.configure_automatic_pacing(true);
     assert_eq!(first.stats.frames.load(Ordering::Relaxed), 0);
     assert_eq!(first.video_pacing_bps(800_000_000, 50_000_000), 80_000_000);
-    first.tick_automatic_pacing(start, Duration::from_millis(2));
+    first.tick_automatic_pacing_step(start, Duration::from_millis(2));
     let ping = [4, 0, 0, 0, 0, 0, 0, 0];
     for interval in 1..=30 {
         let now = start + Duration::from_millis(interval * 500);
         pacing_traffic(&first, interval * 30);
         first.record_control_ping(now, &ping);
-        first.tick_automatic_pacing(now, Duration::from_millis(2));
+        first.tick_automatic_pacing_step(now, Duration::from_millis(2));
         first.video_pacing_bps(800_000_000, 50_000_000);
     }
     assert_eq!(first.video_pacing_bps(800_000_000, 50_000_000), 800_000_000);
@@ -413,12 +400,12 @@ fn wired_sustained_loss_hands_over_to_adaptive_pacing_and_probes_up() {
     // Delayed pre-handoff reports (<= 50) are fenced and cannot trigger a cut.
     s.record_fec_status(&fec_report(47, 7, 1));
     let start = Instant::now();
-    s.tick_automatic_pacing(start, Duration::from_millis(2));
+    s.tick_automatic_pacing_step(start, Duration::from_millis(2));
     for step in 1..=20u64 {
         let now = start + Duration::from_millis(500 * step);
         pacing_traffic(&s, 50 + 30 * step);
         s.record_control_ping(now, &[4, 0, 0, 0, 0, 0, 0, 0]);
-        s.tick_automatic_pacing(now, Duration::from_millis(2));
+        s.tick_automatic_pacing_step(now, Duration::from_millis(2));
     }
     let climbed = s.video_pacing_bps(FAST, 50_000_000);
     assert!(climbed > 80_000_000, "never climbed: {climbed}");
@@ -672,13 +659,13 @@ fn post_loss_caps_by_failed_rate_cuts_on_single_keyframe_and_skips_probes_at_low
 
     // 2) Single unrecoverable keyframe after handoff cuts pacing on the next tick.
     let start = Instant::now();
-    s.tick_automatic_pacing(start, Duration::from_millis(2));
+    s.tick_automatic_pacing_step(start, Duration::from_millis(2));
     let mut now = start;
     for step in 1..=6u64 {
         now = start + Duration::from_millis(500 * step);
         pacing_traffic(&s, 6 + 30 * step);
         s.record_control_ping(now, &[4, 0, 0, 0, 0, 0, 0, 0]);
-        s.tick_automatic_pacing(now, Duration::from_millis(2));
+        s.tick_automatic_pacing_step(now, Duration::from_millis(2));
     }
     let elevated = s.video_pacing_bps(FAST, 50_000_000);
     assert!(elevated > 80_000_000);
@@ -689,9 +676,9 @@ fn post_loss_caps_by_failed_rate_cuts_on_single_keyframe_and_skips_probes_at_low
     let next = now + Duration::from_millis(500);
     pacing_traffic(&s, kf + 30);
     let cut = s
-        .tick_automatic_pacing(next, Duration::from_millis(2))
+        .tick_automatic_pacing_step(next, Duration::from_millis(2))
         .expect("single post-handoff keyframe loss triggers cut");
-    assert!(cut.1 < cut.0, "{cut:?}");
+    assert!(cut.new_bps < cut.old_bps, "{cut:?}");
 
     // 3) Low FEC (< 10%) holds the safe rate without probing after handoff.
     let low = Session::new(
@@ -710,13 +697,13 @@ fn post_loss_caps_by_failed_rate_cuts_on_single_keyframe_and_skips_probes_at_low
     assert!(low.automatic_pacing_enabled());
     assert_eq!(low.video_pacing_bps(FAST, 40_000_000), 80_000_000);
     let start = Instant::now();
-    low.tick_automatic_pacing(start, Duration::from_millis(2));
+    low.tick_automatic_pacing_step(start, Duration::from_millis(2));
     for step in 1..=10u64 {
         let now = start + Duration::from_millis(500 * step);
         pacing_traffic(&low, 30 * step);
         low.record_control_ping(now, &[4, 0, 0, 0, 0, 0, 0, 0]);
         assert_eq!(
-            low.tick_automatic_pacing(now, Duration::from_millis(2)),
+            low.tick_automatic_pacing_step(now, Duration::from_millis(2)),
             None
         );
     }

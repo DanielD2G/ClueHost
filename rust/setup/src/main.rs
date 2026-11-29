@@ -172,7 +172,7 @@ A quiet setup refuses to install while Rubylight is streaming; --end-streams end
 --wake-on-lan turns on the wake settings of the wired network adapters, so a client can wake this PC from sleep. It is optional, off by default, and its choice is kept for updates. --no-wake-on-lan leaves the adapters as they are.\n\n\
 By default setup uninstalls Vibepollo, Apollo and Sunshine and imports their settings. --side-by-side keeps them instead: Rubylight installs alongside with its own service (RubylightService), its own ports and new settings, and clients add this PC with the port setup reports. Updates, repairs and uninstalling keep to that. Without another host on this PC it installs the same way, so another host can follow. An installed Rubylight that runs as ApolloService is refused: uninstall it first. Setup does not turn a side-by-side installation into a replacing one; uninstall it and delete its settings first.\n\n\
 Rubylight needs an AMD Radeon GPU with its AMF video encoder or an NVIDIA GPU with its NVENC video encoder; setup explains and stops on any other PC. Intel graphics stay on Rubylight 2.6.x.\n\n\
-Exit codes: 0 done, 3010 done but Windows must restart, 1223 cancelled, 1 failed, 2 removed, but the Windows settings for the removed child-session feature were not restored.";
+Exit codes: 0 done, 3010 done but Windows must restart, 1223 cancelled, 1 failed.";
 
 fn main() {
     // Before any window, so every dialog renders sharp on every monitor.
@@ -626,17 +626,13 @@ fn run_uninstall(args: &Arguments) -> i32 {
             if !args.quiet {
                 ui::finished(
                     TITLE,
-                    if removed.unrestored {
-                        "Rubylight was removed, but the Windows settings were not restored"
-                    } else {
-                        "Rubylight was removed"
-                    },
+                    "Rubylight was removed",
                     &removed.notes.join("\n\n"),
-                    !removed.unrestored,
+                    true,
                     None,
                 );
             }
-            removed.exit_code()
+            0
         }
         Err(error) => failed(args.quiet, "Rubylight could not be removed", &error),
     }

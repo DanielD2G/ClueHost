@@ -276,11 +276,10 @@ fn nine_unauthenticated_connections_drop_the_oldest() {
 }
 
 #[test]
-fn unauthenticated_connections_never_displace_a_stream() {
+fn unauthenticated_connections_never_displace_an_authenticated_one() {
     let mut table = ConnectionTable::default();
     table.open(1);
     table.authenticate(1, "tv").unwrap();
-    table.set_streaming(1, true);
     table.open(2);
     table.authenticate(2, "other").unwrap();
     // Fill and overflow with strangers, many times over.
@@ -291,7 +290,7 @@ fn unauthenticated_connections_never_displace_a_stream() {
     assert!(dropped.iter().all(|d| d.id >= 100 && !d.was_streaming));
     assert_eq!(
         table.state(1),
-        Some(&ConnectionState::Streaming {
+        Some(&ConnectionState::Authenticated {
             client_id: "tv".into()
         })
     );
@@ -326,13 +325,12 @@ fn a_connection_authenticated_from_the_start_takes_no_waiting_slot_and_replaces_
         table.state(9),
         Some(ConnectionState::Authenticated { .. })
     ));
-    table.set_streaming(9, true);
-    // A second tab of the same console replaces the first, stream and all.
+    // A second tab of the same console replaces the first.
     assert_eq!(
         table.open_authenticated(10, "console"),
         vec![Dropped {
             id: 9,
-            was_streaming: true
+            was_streaming: false
         }]
     );
     assert!(table.state(9).is_none());
@@ -344,14 +342,13 @@ fn a_reconnecting_client_replaces_its_old_connection() {
     let mut table = ConnectionTable::default();
     table.open(1);
     table.authenticate(1, "tv").unwrap();
-    table.set_streaming(1, true);
     table.open(2);
     let dropped = table.authenticate(2, "tv").unwrap();
     assert_eq!(
         dropped,
         vec![Dropped {
             id: 1,
-            was_streaming: true
+            was_streaming: false
         }]
     );
     assert!(table.state(1).is_none());
@@ -362,22 +359,14 @@ fn a_reconnecting_client_replaces_its_old_connection() {
 }
 
 #[test]
-fn disabling_or_unpairing_drops_every_connection_of_the_client() {
+fn closing_removes_only_that_connection() {
     let mut table = ConnectionTable::default();
     for id in 1..=3 {
         table.open(id);
     }
     table.authenticate(1, "tv").unwrap();
-    table.set_streaming(1, true);
     table.authenticate(2, "phone").unwrap();
-    assert_eq!(
-        table.drop_client("tv"),
-        vec![Dropped {
-            id: 1,
-            was_streaming: true
-        }]
-    );
-    assert!(table.drop_client("tv").is_empty());
+    table.close(1);
     assert_eq!(table.len(), 2);
     table.close(2);
     table.close(3);
@@ -389,9 +378,6 @@ fn authenticating_twice_leaves_the_connection_as_it_was() {
     let mut table = ConnectionTable::default();
     table.open(1);
     table.authenticate(1, "tv").unwrap();
-    table.set_streaming(1, true);
-    // A second authenticate, as the same or another client, is refused
-    // and the stream state survives.
     for client in ["tv", "other"] {
         assert_eq!(
             table.authenticate(1, client),
@@ -399,74 +385,10 @@ fn authenticating_twice_leaves_the_connection_as_it_was() {
         );
         assert_eq!(
             table.state(1),
-            Some(&ConnectionState::Streaming {
+            Some(&ConnectionState::Authenticated {
                 client_id: "tv".into()
             })
         );
     }
-    table.set_streaming(1, false);
-    assert_eq!(
-        table.authenticate(1, "other"),
-        Err(ErrorCode::AlreadyAuthenticated)
-    );
-    assert_eq!(
-        table.state(1),
-        Some(&ConnectionState::Authenticated {
-            client_id: "tv".into()
-        })
-    );
-}
-
-#[test]
-fn streaming_flag_only_applies_after_authentication() {
-    let mut table = ConnectionTable::default();
-    table.open(1);
-    table.set_streaming(1, true);
-    assert_eq!(table.state(1), Some(&ConnectionState::Unauthenticated));
-    table.authenticate(1, "tv").unwrap();
-    table.set_streaming(1, true);
-    table.set_streaming(1, false);
-    assert_eq!(
-        table.state(1),
-        Some(&ConnectionState::Authenticated {
-            client_id: "tv".into()
-        })
-    );
     assert!(table.authenticate(99, "x").unwrap().is_empty());
-}
-
-#[test]
-fn the_roster_keeps_32_and_drops_the_oldest() {
-    let mut roster = PairedRoster::new();
-    for n in 0..MAX_PAIRED as u64 {
-        assert!(roster.insert(&format!("client-{n}"), n).is_empty());
-    }
-    assert_eq!(roster.len(), 32);
-    assert_eq!(roster.insert("newest", 100), vec!["client-0".to_string()]);
-    assert_eq!(roster.insert("newer", 101), vec!["client-1".to_string()]);
-    assert_eq!(roster.len(), 32);
-    assert!(!roster.contains("client-0"));
-    assert!(roster.contains("newest"));
-}
-
-#[test]
-fn re_pairing_a_client_makes_it_newest_without_a_duplicate() {
-    let mut roster = PairedRoster::new();
-    for n in 0..MAX_PAIRED as u64 {
-        roster.insert(&format!("client-{n}"), n);
-    }
-    assert!(roster.insert("client-0", 500).is_empty());
-    assert_eq!(roster.len(), 32);
-    // client-1 is the oldest now.
-    assert_eq!(roster.insert("fresh", 501), vec!["client-1".to_string()]);
-    assert!(roster.remove("client-0"));
-    assert!(!roster.remove("client-0"));
-}
-
-#[test]
-fn a_stored_roster_over_the_limit_is_trimmed_oldest_first() {
-    let entries = (0..35u64).rev().map(|n| (format!("c{n}"), n));
-    let (roster, surplus) = PairedRoster::from_entries(entries);
-    assert_eq!(roster.len(), 32);
-    assert_eq!(surplus, vec!["c0", "c1", "c2"]);
 }

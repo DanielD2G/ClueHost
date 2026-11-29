@@ -426,19 +426,40 @@ fn large_frames_need_the_sender_even_when_average_traffic_fits_inline() {
 fn pyrowave_demand_cannot_override_an_explicit_cap_or_link_limit() {
     let demand = 512_000 * 60 * 8;
     assert_eq!(
-        pyrowave_rate_bps(30_000, 30_000, 100_000_000, demand, ClientPath::default()),
+        pyrowave_route_rate_bps(
+            30_000,
+            30_000,
+            100_000_000,
+            false,
+            demand,
+            ClientPath::default()
+        ),
         30_000_000
     );
     assert_eq!(
-        pyrowave_rate_bps(100_000, 100_000, 100_000_000, demand, ClientPath::default()),
+        pyrowave_route_rate_bps(
+            100_000,
+            100_000,
+            100_000_000,
+            false,
+            demand,
+            ClientPath::default()
+        ),
         95_000_000
     );
     assert_eq!(
-        pyrowave_rate_bps(0, 30_000, 1_000_000_000, demand, ClientPath::default()),
+        pyrowave_route_rate_bps(
+            0,
+            30_000,
+            1_000_000_000,
+            false,
+            demand,
+            ClientPath::default()
+        ),
         demand * 5 / 4
     );
     assert_eq!(
-        pyrowave_rate_bps(0, 30_000, 0, demand, ClientPath::default()),
+        pyrowave_route_rate_bps(0, 30_000, 0, false, demand, ClientPath::default()),
         demand * 5 / 4
     );
 }
@@ -454,16 +475,16 @@ fn pyrowave_paces_a_slower_client_port_at_its_own_rate() {
     // Issue #31: a 2.5 GbE client on a 10 GbE host, and a 1 GbE client on
     // a 2.5 GbE host, as the client reports its link.
     assert_eq!(
-        pyrowave_rate_bps(0, 270_000, 10 * G, demand, link(5 * G / 2)),
+        pyrowave_route_rate_bps(0, 270_000, 10 * G, false, demand, link(5 * G / 2)),
         2_375_000_000
     );
     assert_eq!(
-        pyrowave_rate_bps(0, 270_000, 5 * G / 2, demand, link(G)),
+        pyrowave_route_rate_bps(0, 270_000, 5 * G / 2, false, demand, link(G)),
         950_000_000
     );
     // A client as fast as the host keeps the link rate: no added send time.
     assert_eq!(
-        pyrowave_rate_bps(0, 270_000, 10 * G, demand, link(10 * G)),
+        pyrowave_route_rate_bps(0, 270_000, 10 * G, false, demand, link(10 * G)),
         9_500_000_000
     );
     // Calibration remains a hard ceiling, even below the stream's demand.
@@ -472,29 +493,29 @@ fn pyrowave_paces_a_slower_client_port_at_its_own_rate() {
         link_bps: 10 * G,
     };
     assert_eq!(
-        pyrowave_rate_bps(0, 270_000, 10 * G, demand, pace(2 * G)),
+        pyrowave_route_rate_bps(0, 270_000, 10 * G, false, demand, pace(2 * G)),
         2 * G
     );
     assert_eq!(
-        pyrowave_rate_bps(0, 270_000, 10 * G, demand, pace(100_000_000)),
+        pyrowave_route_rate_bps(0, 270_000, 10 * G, false, demand, pace(100_000_000)),
         100_000_000
     );
     assert_eq!(
-        pyrowave_rate_bps(0, 270_000, G, demand, pace(2 * G)),
+        pyrowave_route_rate_bps(0, 270_000, G, false, demand, pace(2 * G)),
         950_000_000
     );
     // An overloaded stream must not overrun a slower client link.
     assert_eq!(
-        pyrowave_rate_bps(0, 270_000, 10 * G, demand, link(100_000_000)),
+        pyrowave_route_rate_bps(0, 270_000, 10 * G, false, demand, link(100_000_000)),
         95_000_000
     );
     // Explicit caps and client evidence also apply without a host speed.
     assert_eq!(
-        pyrowave_rate_bps(100_000, 100_000, 10 * G, demand, link(G)),
+        pyrowave_route_rate_bps(100_000, 100_000, 10 * G, false, demand, link(G)),
         100_000_000
     );
     assert_eq!(
-        pyrowave_rate_bps(0, 270_000, 0, demand, link(G)),
+        pyrowave_route_rate_bps(0, 270_000, 0, false, demand, link(G)),
         950_000_000
     );
 }

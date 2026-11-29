@@ -269,7 +269,6 @@ fn bwe_respects_bitrate_adaptation_off_and_client_bitrate_ownership() {
 
     // Once a client takes bitrate ownership, BWE stands back permanently for the stream.
     session.set_client_bitrate(15_000);
-    assert!(session.client_owns_bitrate());
     bridge.event(TransportEvent::BitrateEstimate { target_kbps: 6_000 });
     assert_eq!(session.bitrate.load(Ordering::Acquire), 15_000);
 }

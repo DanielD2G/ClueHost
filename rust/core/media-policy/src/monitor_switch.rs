@@ -47,14 +47,6 @@ pub fn override_for_selection(selected: &str, prepared_display: &str) -> Option<
     }
 }
 
-/// Returns true while `current_override` matches one of the currently active
-/// display names (case-insensitively).
-pub fn override_still_active<S: AsRef<str>>(current_override: &str, active: &[S]) -> bool {
-    active
-        .iter()
-        .any(|name| name.as_ref().eq_ignore_ascii_case(current_override))
-}
-
 fn sort_key(name: &str) -> (u8, u32, String, &str) {
     if let Some(num) = parse_windows_display_number(name) {
         (0, num, name.to_ascii_lowercase(), name)
@@ -135,7 +127,7 @@ mod tests {
     }
 
     #[test]
-    fn override_helpers_clear_on_prepared_display_and_check_presence() {
+    fn override_helpers_clear_on_prepared_display() {
         assert_eq!(
             override_for_selection(r"\\.\DISPLAY2", r"\\.\DISPLAY1"),
             Some(r"\\.\DISPLAY2".to_owned())
@@ -144,9 +136,5 @@ mod tests {
             override_for_selection(r"\\.\display1", r"\\.\DISPLAY1"),
             None
         );
-
-        let active = [r"\\.\DISPLAY1", r"\\.\DISPLAY3"];
-        assert!(override_still_active(r"\\.\display3", &active));
-        assert!(!override_still_active(r"\\.\DISPLAY2", &active));
     }
 }

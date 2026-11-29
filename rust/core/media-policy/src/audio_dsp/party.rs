@@ -206,16 +206,6 @@ impl PartyVoiceBus {
     pub fn slots(&self) -> &[PartyVoiceSlot; MAX_SLOTS] {
         &self.slots
     }
-
-    pub fn find_by_id(&self, slot_id: u32) -> Option<(usize, &PartyVoiceSlot)> {
-        if slot_id == 0 {
-            return None;
-        }
-        self.slots
-            .iter()
-            .enumerate()
-            .find(|(_, s)| s.occupied() && s.slot_id() == slot_id)
-    }
 }
 
 /// Per-slot listener overrides inside one stream's [`PartyControls`].

@@ -99,9 +99,6 @@ fn launch_fec_share(stream: &Negotiated) -> u32 {
         u32::from(stream.launch_fec.min(80))
     }
 }
-/// The latched split while host bitrate adaptation budgets FEC itself: the
-/// encoder gets the bitrate as it is.
-const FEC_SPLIT_NONE: u32 = u32::MAX;
 fn fec_split_kbps(budget: u32, fec: u32) -> u32 {
     if budget == 0 {
         return 0;
@@ -130,11 +127,6 @@ pub struct Session<P = (), A = ()> {
     pub invalidation: std::sync::Mutex<Option<(u64, u64)>>,
     pub recovery_wake: std::sync::Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     pub bitrate: AtomicU32,
-    /// All bitrate writers take this lock, including client ownership handoff.
-    pub adaptive_bitrate:
-        std::sync::Mutex<butterpollo_media_policy::adaptive_bitrate::AdaptiveBitrate>,
-    /// Whether `adaptive_bitrate` is configured; control pings skip its lock otherwise.
-    adaptive_bitrate_on: AtomicBool,
     /// Set once a client takes bitrate ownership (`take_client_bitrate_if`); host bitrate
     /// controllers (including WebRTC BWE) stand back for the rest of the stream.
     client_bitrate_owned: AtomicBool,
@@ -157,7 +149,6 @@ pub struct Session<P = (), A = ()> {
     /// Latest pre-latch fast pacing rate (bps, strictly above `safe`) seen on
     /// this path, 0 before any fast frame, on non-fast routes, or after a roam.
     last_fast_bps: AtomicU64,
-    pub adaptive_video_pacing_bps: AtomicU64,
     pub automatic_pacing:
         std::sync::Mutex<butterpollo_media_policy::adaptive_pacing::AdaptivePacing>,
     /// Whether `automatic_pacing` is enabled, set with it at stream start or on loss handoff.
@@ -284,12 +275,6 @@ struct Roam {
     new_path: bool,
 }
 impl<P, A> Session<P, A> {
-    /// Request an encoder focus mode, such as from the couch menu; the
-    /// encoder resolves it on its next frame.
-    pub fn set_encoder_focus(&self, requested: butterpollo_media_policy::encoder_focus::Requested) {
-        self.encoder_focus
-            .store(requested.wire(), std::sync::atomic::Ordering::Relaxed);
-    }
     pub fn new(launch: Launch<P, A>, config: Negotiated) -> Arc<Self> {
         let launch_peer = launch.peer.to_canonical();
         let bitrate = config.bitrate_kbps;
@@ -315,8 +300,6 @@ impl<P, A> Session<P, A> {
             invalidation: Default::default(),
             recovery_wake: Default::default(),
             bitrate: AtomicU32::new(bitrate),
-            adaptive_bitrate: Default::default(),
-            adaptive_bitrate_on: AtomicBool::new(false),
             client_bitrate_owned: AtomicBool::new(false),
             link_rate: Default::default(),
             link_sent: butterpollo_media_policy::link_control::SentLog::new(started),
@@ -325,7 +308,6 @@ impl<P, A> Session<P, A> {
             congestion_pacing_bps: AtomicU64::new(0),
             pace_was_fast: AtomicBool::new(false),
             last_fast_bps: AtomicU64::new(0),
-            adaptive_video_pacing_bps: AtomicU64::new(0),
             automatic_pacing: Default::default(),
             automatic_pacing_on: AtomicBool::new(false),
             automatic_pacing_seeded: AtomicBool::new(false),
@@ -426,9 +408,8 @@ impl<P, A> Session<P, A> {
         std::mem::take(&mut self.roam.lock().unwrap().new_path)
     }
     /// The client's video now takes the path it roamed to: what pacing learned about
-    /// the old path no longer holds. The automatic pacing estimate starts over, host
-    /// bitrate adaptation forgets the old path's RTT baseline, and the keyframe-loss
-    /// guard starts over without the old path's latch.
+    /// the old path no longer holds. The automatic pacing estimate starts over and
+    /// the keyframe-loss guard starts over without the old path's latch.
     pub fn new_network_path(&self) {
         // Advance `path_epoch` while holding `keyframe_loss` and reset it first,
         // then reset `automatic_pacing` and clear the warning under the pacing
@@ -455,7 +436,6 @@ impl<P, A> Session<P, A> {
             self.last_fast_bps.store(0, Ordering::Release);
             self.launch.warnings.clear("network_keyframe_loss");
         }
-        self.adaptive_bitrate.lock().unwrap().new_path();
     }
     /// Since when a stream without its client's media ping has waited for one: the
     /// stream's `start`, or the last roam, which drops the old path's media addresses.
@@ -554,7 +534,7 @@ impl<P, A> Session<P, A> {
         }
         if fence {
             self.fec_split
-                .store(self.fec_split_share(), Ordering::Release);
+                .store(self.fec_percent() as u32, Ordering::Release);
         }
         // A client's bitrate writes both (`take_client_bitrate`). Read again when the share
         // moved meanwhile: a frame never pairs one bitrate with the other's share.
@@ -566,9 +546,6 @@ impl<P, A> Session<P, A> {
             }
         };
         let share = self.fec_split.load(Ordering::Acquire);
-        if share == FEC_SPLIT_NONE {
-            return bitrate;
-        }
         let full = match self.fec_split_full.load(Ordering::Acquire) {
             0 => bitrate,
             full => full,
@@ -591,15 +568,6 @@ impl<P, A> Session<P, A> {
             self.fec_split_full.store(full, Ordering::Release);
         }
     }
-    /// The FEC share the encoder's budget leaves room for now, or
-    /// [`FEC_SPLIT_NONE`].
-    fn fec_split_share(&self) -> u32 {
-        if self.adaptive_bitrate.lock().unwrap().active() {
-            FEC_SPLIT_NONE
-        } else {
-            self.fec_percent() as u32
-        }
-    }
     /// Moves the split after an accepted statistical FEC report instead of
     /// waiting for the next fence: at the first report, which replaces the
     /// fallback share the stream started with, whenever the share rises (so
@@ -610,14 +578,9 @@ impl<P, A> Session<P, A> {
         if !self.fec_split_on.load(Ordering::Acquire) {
             return;
         }
-        let share = self.fec_split_share();
+        let share = self.fec_percent() as u32;
         let latched = self.fec_split.load(Ordering::Acquire);
-        if first
-            || share == FEC_SPLIT_NONE
-            || latched == FEC_SPLIT_NONE
-            || share > latched
-            || latched - share > FEC_SPLIT_HYSTERESIS
-        {
+        if first || share > latched || latched - share > FEC_SPLIT_HYSTERESIS {
             self.fec_split.store(share, Ordering::Release);
         }
     }

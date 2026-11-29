@@ -40,7 +40,6 @@ const FEATURE_RUMBLE: u8 = 0x20;
 
 const CMD_FLASH: u8 = 0x02;
 const CMD_USB: u8 = 0x03;
-const CMD_PLAYER_LED: u8 = 0x09;
 const CMD_FEATURE: u8 = 0x0C;
 const FLASH_BLOCK: usize = 0x40;
 /// The bulk endpoints' packet size; replies longer than one transfer are
@@ -336,7 +335,6 @@ pub struct Switch2Pro {
     motion_clock: Option<(Instant, u32)>,
     bulk: VecDeque<Vec<u8>>,
     rumble: Option<(u16, u16)>,
-    player_leds: Option<u8>,
 }
 impl Switch2Pro {
     /// `serial` is what Windows and Steam tell two controllers apart by; at
@@ -356,16 +354,11 @@ impl Switch2Pro {
             motion_clock: None,
             bulk: VecDeque::new(),
             rumble: None,
-            player_leds: None,
         }
     }
     /// The motor speeds (low frequency, high frequency) the host last set, once.
     pub fn take_rumble(&mut self) -> Option<(u16, u16)> {
         self.rumble.take()
-    }
-    /// The player lights the host last set, once.
-    pub fn take_player_leds(&mut self) -> Option<u8> {
-        self.player_leds.take()
     }
     /// Whether a new state should be reported at once rather than at the next
     /// 4 ms report: not while SDL calibrates its motion timestamps against
@@ -481,9 +474,6 @@ impl Switch2Pro {
                     self.motion_clock = None;
                 }
                 reply.extend_from_slice(&[0, 0, 0, 0]);
-            }
-            (CMD_PLAYER_LED, 0x07) if out.len() >= 9 => {
-                self.player_leds = Some(arg);
             }
             _ => {}
         }

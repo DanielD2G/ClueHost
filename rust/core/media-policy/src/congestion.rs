@@ -606,10 +606,6 @@ impl Congestion {
         self.trend.usage
     }
 
-    pub fn rate_state(&self) -> RateState {
-        self.state
-    }
-
     /// The scaled trend and the threshold it meets.
     pub fn trend(&self) -> (f64, f64) {
         (self.trend.modified, self.trend.threshold)

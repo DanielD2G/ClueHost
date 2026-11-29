@@ -326,7 +326,6 @@ pub(super) fn snapshot_publication_deadline(
 impl GpuPool {
     /// A pool whose textures carry `SHARED_NTHANDLE | SHARED` even without a
     /// D3D12 copy handoff, so downstream encoders keep D3D12 compute conversion.
-    #[allow(dead_code)]
     pub(crate) fn shared() -> Self {
         Self {
             shared: true,
@@ -335,7 +334,6 @@ impl GpuPool {
     }
     /// [`Self::shared`] with `D3D11_BIND_RENDER_TARGET` so a GPU pass can
     /// render directly into a pooled texture without an extra copy.
-    #[allow(dead_code)]
     pub(crate) fn shared_rtv() -> Self {
         Self {
             shared: true,

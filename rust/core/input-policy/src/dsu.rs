@@ -19,8 +19,6 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
-/// Foundation Sunshine's `dsu_server_port` default (cemuhook's port).
-pub const DEFAULT_PORT: u16 = butterpollo_config::config::DSU_DEFAULT_PORT;
 /// The protocol version both sides send; a newer client's packets are dropped.
 pub const PROTOCOL_VERSION: u16 = 1001;
 /// Controller slots a DSU server reports.

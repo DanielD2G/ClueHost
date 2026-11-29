@@ -526,13 +526,6 @@ impl Guests {
         }
     }
 
-    /// The guest streaming as launch `launch`, if one does.
-    pub fn of_launch(&self, launch: &str) -> Option<&Guest> {
-        self.guests
-            .iter()
-            .find(|g| g.launch.as_deref() == Some(launch))
-    }
-
     pub fn get(&self, id: u32) -> Option<&Guest> {
         self.guests.iter().find(|g| g.id == id)
     }
@@ -570,17 +563,6 @@ impl Guests {
             return Ok(None);
         }
         Err(NoSuchGuest)
-    }
-
-    /// Lets a revoked device ask again.
-    pub fn forgive(&mut self, device: &str) -> bool {
-        let before = self.revoked.len();
-        self.revoked.retain(|d| d != device);
-        let changed = self.revoked.len() != before;
-        if changed {
-            self.changed();
-        }
-        changed
     }
 
     /// The devices refused for this game.

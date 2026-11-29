@@ -88,41 +88,6 @@ pub use rubylight_wire::packet::{
     ControlCipher, ControlCiphers, LegacyInput, ReplayWindow, control_header, decrypt_control,
     encrypted_control,
 };
-pub fn concat_and_insert(header: usize, slice: usize, a: &[u8], b: &[u8]) -> Result<Vec<u8>> {
-    if slice == 0 {
-        return Ok(vec![]);
-    }
-    let total = a
-        .len()
-        .checked_add(b.len())
-        .context("packet payload overflow")?;
-    if total == 0 {
-        return Ok(vec![]);
-    }
-    let count = total.div_ceil(slice);
-    let len = header
-        .checked_mul(count)
-        .and_then(|h| h.checked_add(total))
-        .context("packet buffer overflow")?;
-    let mut out = Vec::new();
-    out.try_reserve_exact(len)?;
-    out.resize(len, 0);
-    let mut source = 0;
-    for i in 0..count {
-        let n = slice.min(total - source);
-        let dst = i * (header + slice) + header;
-        let an = n.min(a.len().saturating_sub(source));
-        if an > 0 {
-            out[dst..dst + an].copy_from_slice(&a[source..source + an]);
-        }
-        if an < n {
-            let start = (source + an).saturating_sub(a.len());
-            out[dst + an..dst + n].copy_from_slice(&b[start..start + n - an]);
-        }
-        source += n;
-    }
-    Ok(out)
-}
 #[derive(Clone)]
 pub struct VideoPacketizer {
     /// Moonlight uses a 24-bit stream index alongside the 16-bit RTP sequence.

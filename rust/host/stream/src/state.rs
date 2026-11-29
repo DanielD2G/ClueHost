@@ -320,17 +320,6 @@ impl Host {
             .send_modify(|n| *n = n.wrapping_add(1));
     }
 
-    pub fn subscribe_webrtc_clients(&self) -> tokio::sync::watch::Receiver<u64> {
-        self.webrtc_clients_epoch.subscribe()
-    }
-
-    pub fn set_webrtc_service(&self, service: Arc<dyn crate::webrtc_bridge::WebRtcWebService>) {
-        *self
-            .webrtc_service
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(service);
-    }
-
     pub fn webrtc_service(&self) -> Option<Arc<dyn crate::webrtc_bridge::WebRtcWebService>> {
         self.webrtc_service
             .lock()

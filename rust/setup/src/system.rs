@@ -9,8 +9,8 @@ mod services;
 pub(crate) use pending_renames::{prune_pending_rename_words, rename_aside_for_delete};
 pub use pending_renames::{prune_pending_renames, remove_file_later};
 pub use registry::{
-    Value, delete_key, delete_value, machine_dword, registry_dword, registry_string,
-    registry_string_view, subkeys, values, write_key,
+    Value, delete_key, delete_value, registry_dword, registry_string, registry_string_view,
+    subkeys, values, write_key,
 };
 #[cfg(test)]
 pub(crate) use security::INHERIT_OPERATIONS;
@@ -33,11 +33,7 @@ use std::{
     time::{Duration, Instant},
 };
 use windows::{
-    Win32::{
-        Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND},
-        System::Threading::*,
-        UI::Shell::*,
-    },
+    Win32::{Foundation::CloseHandle, System::Threading::*, UI::Shell::*},
     core::{HSTRING, PCWSTR},
 };
 
@@ -601,38 +597,6 @@ pub fn firewall_remove(rule: &str) {
         ],
         Duration::from_secs(60),
     );
-}
-/// Whether a firewall rule named `rule` is there, read through Windows
-/// Firewall's own API: netsh says "no rule" in the PC's language and with the
-/// exit code of its other errors.
-pub fn firewall_rule_present(rule: &str) -> Result<bool> {
-    use windows::{
-        Win32::{
-            NetworkManagement::WindowsFirewall::{INetFwPolicy2, NetFwPolicy2},
-            System::Com::*,
-        },
-        core::BSTR,
-    };
-    // SAFETY: COM is initialised on this thread before the policy is used and released after it is dropped.
-    unsafe {
-        let initialized = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
-        let result = (|| -> Result<bool> {
-            let policy: INetFwPolicy2 = CoCreateInstance(&NetFwPolicy2, None, CLSCTX_INPROC_SERVER)
-                .context("opening Windows Firewall")?;
-            // A missing rule is ERROR_FILE_NOT_FOUND; anything else is not knowing.
-            match policy.Rules()?.Item(&BSTR::from(rule)) {
-                Ok(_) => Ok(true),
-                Err(error) if error.code() == ERROR_FILE_NOT_FOUND.to_hresult() => Ok(false),
-                Err(error) => {
-                    Err(error).with_context(|| format!("reading the firewall rule {rule}"))
-                }
-            }
-        })();
-        if initialized {
-            CoUninitialize();
-        }
-        result
-    }
 }
 
 pub fn shortcut(link: &Path, target: &Path, description: &str) -> Result<()> {

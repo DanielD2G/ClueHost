@@ -32,8 +32,6 @@ pub mod items {
     /// `stream_settings::write`.
     pub const ENCODER_FOCUS: &str = "encoder_focus";
     pub const SLEEP_AFTER_IDLE_MINUTES: &str = "sleep_after_idle_minutes";
-    /// The choices of `sleep_after_idle_minutes`, as `Value::Choice` values.
-    pub const SLEEP_CHOICES: [&str; 5] = ["off", "15", "30", "60", "120"];
     pub const ALL: [&str; 4] = [
         AUDIO_NIGHT_MODE,
         AUDIO_HEADPHONE_SURROUND,

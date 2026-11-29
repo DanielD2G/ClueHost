@@ -50,12 +50,10 @@ pub(crate) use handle::{
 };
 use handle::{final_name, mark_of_the_web, rename_open, unmark};
 use impersonation::downloads;
-pub(crate) use impersonation::{
-    Impersonation, known_folder, no_signed_in_user, os_error, user_token,
-};
-pub use impersonation::{as_session_user, as_user, roaming_app_data};
+pub(crate) use impersonation::{Impersonation, known_folder, os_error, user_token};
+pub use impersonation::{as_session_user, as_user, console_local_app_data, roaming_app_data};
 #[cfg(test)]
-use impersonation::{as_token, standard_user};
+use impersonation::{as_token, no_signed_in_user, standard_user};
 
 /// The subfolder of the user's Downloads folder transfers use by default.
 pub const DEFAULT_SUBFOLDER: &str = "Rubylight";

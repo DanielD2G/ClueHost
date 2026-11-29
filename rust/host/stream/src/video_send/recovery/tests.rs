@@ -644,7 +644,7 @@ fn wired_auto_configures_loss_handoff_and_reports_adaptive_loss_reason() {
         80_000_000
     );
     let start = Instant::now();
-    session.tick_automatic_pacing(start, Duration::from_millis(2));
+    session.tick_automatic_pacing_step(start, Duration::from_millis(2));
     for step in 1..=20u64 {
         let now = start + Duration::from_millis(500 * step);
         let frames = 30 * step;
@@ -659,7 +659,7 @@ fn wired_auto_configures_loss_handoff_and_reports_adaptive_loss_reason() {
             .video_frame
             .store(frames + 1, Ordering::Release);
         session.record_control_ping(now, &[4, 0, 0, 0, 0, 0, 0, 0]);
-        session.tick_automatic_pacing(now, Duration::from_millis(2));
+        session.tick_automatic_pacing_step(now, Duration::from_millis(2));
     }
     assert!(pace(&session, &config, &packetizer, period, peer, route).bps > 80_000_000);
     report(

@@ -46,29 +46,6 @@ fn forged_legacy_input_cannot_change_the_next_iv() {
 }
 
 #[test]
-fn packet_insert_crosses_sources_at_every_boundary() {
-    for h in 0..10 {
-        for s in 0..16 {
-            for a in 0..25 {
-                for b in 0..25 {
-                    let aa = vec![1; a];
-                    let bb = vec![2; b];
-                    let joined = [aa.clone(), bb.clone()].concat();
-                    let expected: Vec<u8> = if s == 0 {
-                        vec![]
-                    } else {
-                        joined
-                            .chunks(s)
-                            .flat_map(|p| [vec![0; h], p.to_vec()].concat())
-                            .collect()
-                    };
-                    assert_eq!(concat_and_insert(h, s, &aa, &bb).unwrap(), expected);
-                }
-            }
-        }
-    }
-}
-#[test]
 fn video_headers_follow_moonlight_layout() {
     let mut p = VideoPacketizer {
         sequence: 65535,

@@ -93,9 +93,6 @@ pub fn max_frame_bytes(packet_size: usize, critical_fec: bool) -> usize {
 pub const WIRE_OVERHEAD: usize = 134;
 /// Parity shards a critical block always gets, at any percentage above zero.
 pub const MIN_PARITY_SHARDS: usize = 2;
-/// Kbps a PyroWave stream's total keeps for audio and control: eight
-/// high-quality channels with their parity, as Vibeshine's calibration assumes.
-pub const AUDIO_CONTROL_KBPS: f64 = 3572.;
 /// The parity of the largest critical block `packets` data packets can need.
 fn max_critical_parity(critical_fec_percentage: u32, packets: usize, minimum: usize) -> usize {
     if critical_fec_percentage == 0 {

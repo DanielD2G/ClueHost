@@ -49,7 +49,6 @@ fn a_new_machine_is_idle_and_has_nothing_to_do() {
     assert_eq!(m.plan_disconnect(), Err(Refusal::NoSession));
     assert_eq!(m.plan_end(), Err(Refusal::NoSession));
     assert_eq!(m.plan_close(false), Err(Refusal::NoSession));
-    assert_eq!(m.plan_resume("me"), Err(Refusal::NoSession));
 }
 
 #[test]
@@ -220,11 +219,8 @@ fn a_suspended_session_reports_when_its_grace_period_ends() {
 #[test]
 fn reconnecting_resumes_a_suspended_session_and_supersedes_a_streaming_one() {
     for mut m in [suspended_machine(), streaming_machine()] {
-        assert_eq!(m.plan_resume("me"), Ok(Plan::Run));
-        assert_eq!(m.plan_resume("other"), Err(Refusal::NotOwner));
         m.begin("me", Some(game(5)), 40);
         assert_eq!(m.state(), State::Preparing);
-        assert_eq!(m.plan_resume("me"), Err(Refusal::Busy));
         m.app_starting(41);
         m.launched(true, &facts(&[], &["me"]), 42);
         assert!(m.observe(&facts(&["me"], &["me"]), 43));
@@ -296,7 +292,6 @@ fn end_and_close_are_busy_while_a_launch_runs() {
     for _ in 0..2 {
         assert_eq!(m.plan_end(), Err(Refusal::Busy));
         assert_eq!(m.plan_close(true), Err(Refusal::Busy));
-        assert_eq!(m.plan_resume("me"), Err(Refusal::Busy));
         m.app_starting(2);
         assert_eq!(m.state(), State::Launching);
     }
@@ -371,7 +366,6 @@ fn the_snapshot_feeds_session_view_without_breaking_its_owner_rule() {
         // The machine's refusals agree with the action rules of the view.
         let allowed = |id: ActionId| view.actions.iter().find(|a| a.id == id).unwrap().allowed;
         assert_eq!(allowed(ActionId::End), m.plan_end().is_ok());
-        assert_eq!(allowed(ActionId::Resume), m.plan_resume("me").is_ok());
         assert_eq!(
             allowed(ActionId::Disconnect),
             m.plan_disconnect() == Ok(Plan::Run)

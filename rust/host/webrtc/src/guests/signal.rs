@@ -70,8 +70,6 @@ enum In {
     },
     Candidate {
         candidate: String,
-        #[serde(default)]
-        mid: String,
     },
     Leave,
 }
@@ -333,7 +331,7 @@ async fn guest(
             Some(why) = leave.recv() => return End::Left(why),
             answer = tokio::time::timeout_at(answer_deadline, receive(socket)) => match answer {
                 Ok(Some(Ok(In::Answer { sdp }))) => break sdp,
-                Ok(Some(Ok(In::Candidate { candidate, mid: _ }))) => {
+                Ok(Some(Ok(In::Candidate { candidate }))) => {
                     if early_candidates.len() < 32 {
                         early_candidates.push(candidate);
                     }
@@ -417,7 +415,7 @@ async fn guest(
                 return End::Refused("timeout", format!("The stream did not connect. The host's UDP port {} must reach this device.", prepared_port(h, seat)));
             }
             message = receive(socket) => match message {
-                Some(Ok(In::Candidate { candidate, mid: _ })) => {
+                Some(Ok(In::Candidate { candidate })) => {
                     candidates.send(candidate);
                 }
                 Some(Ok(In::Leave)) | None => return End::Gone,
@@ -512,7 +510,7 @@ async fn prepare(
     {
         extra_ips.push(public);
     }
-    for candidate in collect_local_candidates(bound, &extra_ips, None) {
+    for candidate in collect_local_candidates(bound, &extra_ips) {
         rtc.add_local_candidate(candidate);
     }
     let offer = sdp::create_offer(&mut rtc, spec)?;

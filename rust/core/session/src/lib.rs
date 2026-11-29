@@ -11,7 +11,6 @@ pub mod auto_lock;
 pub mod background;
 pub mod browse;
 pub mod catalog;
-pub mod child_session;
 pub mod client_warnings;
 pub mod clipboard_image;
 pub mod config_ext;

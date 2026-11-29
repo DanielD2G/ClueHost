@@ -285,12 +285,6 @@ fn a_client_fec_share_comes_off_the_bitrate_its_user_set_once() {
     early.set_client_encoder_bitrate(12_000);
     early.configure_fec_choice(FecChoice::Fixed(20), false, 20, 80);
     assert_eq!(early.encoder_bitrate(true), 10_000);
-    // While host bitrate adaptation budgets FEC itself, the encoder gets the bitrate as it
-    // is; the share is latched again when it stops.
-    s.fec_split.store(FEC_SPLIT_NONE, Ordering::Release);
-    assert_eq!(s.encoder_bitrate(false), cut);
-    s.follow_fec_report(false);
-    assert_eq!(s.encoder_bitrate(false), 11_156);
     // A launch without the user's bitrate took no share off: the split is as it was.
     let stock = Session::new(launch("stock-fec", Role::Stream), Negotiated::default());
     stock.configure_fec_choice(FecChoice::Fixed(50), false, 20, 80);

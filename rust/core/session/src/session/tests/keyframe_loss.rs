@@ -132,7 +132,7 @@ fn a_lost_keyframe_paces_the_rest_of_the_stream_like_wifi() {
     assert_eq!(s.info()["warnings"][0]["code"], "network_keyframe_loss");
     // The stream's first keyframe alone: held for now, not remembered.
     assert!(s.keyframe_loss_ever_latched());
-    assert!(s.keyframe_loss_observed_at().is_some());
+    assert!(s.keyframe_loss.lock().unwrap().observed_at().is_some());
     assert!(s.keyframe_loss_sustained_at().is_none());
 
     // Without reports: the client asks again for the keyframe it was sent.
@@ -275,13 +275,13 @@ fn the_hosts_own_keyframe_and_the_clients_reaction_to_it_do_not_slow_the_stream(
         s.record_fec_status(&fec_report(frame, 7, 1));
     }
     assert!(!s.keyframe_loss_active());
-    assert!(s.keyframe_loss_observed_at().is_none());
+    assert!(s.keyframe_loss.lock().unwrap().observed_at().is_none());
     assert_eq!(s.keyframe_loss_rate_bps(FAST, SAFE), FAST);
     assert!(s.info()["warnings"].as_array().unwrap().is_empty());
     // The keyframe itself arriving incomplete is still network loss.
     s.record_fec_status(&fec_report(41, 7, 1));
     assert!(s.keyframe_loss_active());
-    assert!(s.keyframe_loss_observed_at().is_some());
+    assert!(s.keyframe_loss.lock().unwrap().observed_at().is_some());
 }
 #[test]
 fn the_start_of_a_stream_does_not_slow_it_but_a_lost_first_keyframe_does() {
@@ -306,7 +306,7 @@ fn the_start_of_a_stream_does_not_slow_it_but_a_lost_first_keyframe_does() {
     };
     let s = start("startup");
     assert!(!s.keyframe_loss_active());
-    assert!(s.keyframe_loss_observed_at().is_none());
+    assert!(s.keyframe_loss.lock().unwrap().observed_at().is_none());
     assert_eq!(s.keyframe_loss_rate_bps(FAST, SAFE), FAST);
     assert!(s.info()["warnings"].as_array().unwrap().is_empty());
     // Frames reported after the second keyframe, inside the window, are

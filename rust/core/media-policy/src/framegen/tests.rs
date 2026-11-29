@@ -353,7 +353,6 @@ fn rtss_reflex_follows_the_streams_gpu() {
     assert!(!p.automatic_sync);
     assert_eq!(p.for_gpu(true).sync_limiter, 0);
     for spelling in ["nvidia-reflex", "nvidia reflex", "Reflex"] {
-        assert!(is_reflex(spelling));
         let c = Config::parse(&format!("rtss_frame_limit_type={spelling}")).unwrap();
         let p = Policy::resolve(&c, Rate(60_000), false, "none", false, false).unwrap();
         assert_eq!(p.sync_limiter, SYNC_REFLEX);

@@ -98,22 +98,6 @@ impl HdrStatsReadout {
             max_pq,
         })
     }
-    /// Validate `words` and compute [`FrameStats`] directly from the borrowed
-    /// slice without allocating a histogram `Vec`.
-    #[allow(dead_code)]
-    pub(crate) fn parse_frame_stats(
-        conversion: u64,
-        samples: u64,
-        words: &[u32],
-    ) -> Result<(u64, f32, f32, Option<FrameStats>)> {
-        let (min_pq, max_pq, bins) = validate_words(samples, words)?;
-        Ok((
-            conversion,
-            min_pq,
-            max_pq,
-            FrameStats::from_histogram(bins, min_pq, max_pq),
-        ))
-    }
     /// The statistics the metadata writers take.
     pub fn frame_stats(&self) -> Option<FrameStats> {
         FrameStats::from_histogram(&self.histogram, self.min_pq, self.max_pq)

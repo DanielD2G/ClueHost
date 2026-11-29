@@ -1,7 +1,6 @@
 <script lang="ts">
   import Button from '../components/Button.svelte';
   import PageHeader from '../components/PageHeader.svelte';
-  import ChildSessionBanner from '../components/maintenance/ChildSessionBanner.svelte';
   import CoopHelpPanel from '../components/maintenance/CoopHelpPanel.svelte';
   import BackupPanel from '../components/maintenance/BackupPanel.svelte';
   import CrashPanel from '../components/maintenance/CrashPanel.svelte';
@@ -18,7 +17,6 @@
   <PageHeader title="Troubleshoot" subtitle="Restart, displays, co-op, crash reports and settings backup.">
     {#snippet actions()}<Button href="/logs" icon="logs">View logs</Button>{/snippet}
   </PageHeader>
-  <ChildSessionBanner />
   <Section title="Rubylight" anchor="host" quiet>
     <HostPanel />
   </Section>

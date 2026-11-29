@@ -2,10 +2,10 @@
 use crate::service_tasks;
 use anyhow::{Context, Result};
 use butterpollo_stream::{
-    child_session, dsu, game_files, game_settings, host_warnings, internet_play, invites, library,
-    logging, multiclient, network, nvhttp, nvidia_component, radeon_session, remote_display,
-    rtsp_server, runtime, session_end, state, steamgriddb, stream, tls,
-    webrtc_bridge::WebRtcWebService, win_bridge,
+    dsu, game_files, game_settings, host_warnings, internet_play, invites, library, logging,
+    multiclient, network, nvhttp, nvidia_component, radeon_session, remote_display, rtsp_server,
+    runtime, session_end, state, steamgriddb, stream, tls, webrtc_bridge::WebRtcWebService,
+    win_bridge,
 };
 use butterpollo_web::{native_api, web};
 use butterpollo_webrtc::WebRtcRuntime;
@@ -467,7 +467,6 @@ async fn run_logged(
         web_port = ports.web,
         "Butterpollo Rust host started"
     );
-    child_session::retire_at_startup(h.directory.clone());
     h.power.log_availability();
     // A block rule, left when Windows' "allow access" prompt was dismissed,
     // overrides the installer's allow rule: say so rather than leave users to

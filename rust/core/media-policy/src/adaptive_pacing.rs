@@ -152,15 +152,6 @@ impl AdaptivePacing {
         Self::new_after_loss_with(after_frame, failed_bps, PostLossConfig::DEFAULT)
     }
 
-    /// Create an unknown-route soft-start envelope for `PacketPacing::Auto` when
-    /// `clientWireless` is absent; delegates to [`crate::pacing_high_hz::UnknownRouteSoftStart`].
-    pub fn unknown_route_soft_start(
-        &self,
-        unknown_route: bool,
-    ) -> crate::pacing_high_hz::UnknownRouteSoftStart {
-        crate::pacing_high_hz::UnknownRouteSoftStart::new(unknown_route && !self.enabled)
-    }
-
     /// Start post-loss adaptive pacing with an explicit [`PostLossConfig`].
     pub(self) fn new_after_loss_with(
         after_frame: Option<u32>,

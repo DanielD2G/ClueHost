@@ -107,27 +107,6 @@ fn rtx_and_nack_come_back_only_when_asked() {
     assert!(sdp.contains("transport-cc") && !sdp.contains("goog-remb"));
 }
 
-#[test]
-fn ice_restart_offer_rotates_credentials_and_preserves_video_section() {
-    let s = spec(VideoCodec::H264, false);
-    let (mut host, initial) = host_offer(&s, HOST.parse().unwrap());
-    let initial_sdp = initial.sdp.clone();
-    let mut peer = client(&s, CLIENT.parse().unwrap());
-    let ans = answer(&mut peer, &initial_sdp);
-    let (ids, _) = accept_answer(&mut host, initial, &ans, &s).unwrap();
-
-    let restarted = create_ice_restart_offer(&mut host, ids, &s).unwrap();
-    let ufrag = |sdp: &str| {
-        sdp.lines()
-            .find(|l| l.starts_with("a=ice-ufrag:"))
-            .unwrap()
-            .to_owned()
-    };
-    assert_ne!(ufrag(&initial_sdp), ufrag(&restarted.sdp));
-    assert!(restarted.sdp.contains("m=video "));
-    assert!(restarted.sdp.contains("transport-cc"));
-}
-
 fn fmtp(sdp: &str) -> String {
     video_section_of(sdp)
         .iter()
@@ -299,6 +278,7 @@ fn h264_level_comes_from_the_mode_and_rate() {
 
 #[test]
 fn colour_space_extension_is_offered_for_hdr_only() {
+    const COLOR_SPACE_URI: &str = "http://www.webrtc.org/experiments/rtp-hdrext/color-space";
     let hdr = offer_for(&spec(VideoCodec::Hevc, true));
     assert!(
         video_section_of(&hdr)

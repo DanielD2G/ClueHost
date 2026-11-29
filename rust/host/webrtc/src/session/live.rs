@@ -101,7 +101,7 @@ pub(super) async fn prepare(
     let mut rtc = sdp::rtc_config(&spec)?.build(Instant::now());
     // `bind_socket` binds a single-family unicast socket on `local`, so advertise only addresses
     // this socket can actually receive on.
-    for candidate in collect_local_candidates(local, &[], None) {
+    for candidate in collect_local_candidates(local, &[]) {
         rtc.add_local_candidate(candidate);
     }
     let offer = sdp::create_offer(&mut rtc, &spec)?;

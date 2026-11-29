@@ -25,7 +25,6 @@ pub const TRANSPORT_CC_EXT_ID: u8 = 5;
 pub const PLAYOUT_DELAY_EXT_ID: u8 = 6;
 pub const COLOR_SPACE_EXT_ID: u8 = 9;
 pub const PLAYOUT_DELAY_URI: &str = "http://www.webrtc.org/experiments/rtp-hdrext/playout-delay";
-pub const COLOR_SPACE_URI: &str = "http://www.webrtc.org/experiments/rtp-hdrext/color-space";
 pub const CONTROL_LABEL: &str = "control";
 pub const GAMEPAD_LABEL: &str = "gamepad";
 pub const INPUT_LABEL: &str = "input";
@@ -313,18 +312,6 @@ pub fn create_offer(rtc: &mut Rtc, spec: &OfferSpec) -> Result<Offer> {
         control,
         gamepad,
     };
-    Ok(Offer { sdp, pending, ids })
-}
-
-/// Generate a re-offer carrying fresh ICE credentials (`ice_restart`) while keeping the existing
-/// local candidates and media sections intact.
-pub fn create_ice_restart_offer(rtc: &mut Rtc, ids: SessionIds, spec: &OfferSpec) -> Result<Offer> {
-    let mut api = rtc.sdp_api();
-    api.ice_restart(true);
-    let (offer, pending) = api
-        .apply()
-        .ok_or_else(|| anyhow!("the ICE restart offer has no changes"))?;
-    let sdp = edit_offer(&offer.to_sdp_string(), spec)?;
     Ok(Offer { sdp, pending, ids })
 }
 

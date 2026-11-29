@@ -25,9 +25,6 @@ const VERSION: u8 = 1;
 /// it for a device that is away. Proven together with the native `wake.relay` feature.
 pub const AWAY_WAKE_RELAY_SERVERINFO_FIELD: &str = "AwayWakeRelayVersion";
 
-/// `GET` and `POST /actions/clipboard?type=` value for an image clipboard (PNG).
-pub const CLIPBOARD_TYPE_PNG: &str = "png";
-
 /// The `ServerCodecModeSupport` bit of HEVC Main10, which Dolby Vision
 /// profile 8 needs.
 const HEVC_MAIN10: u32 = 0x200;

@@ -152,15 +152,6 @@ default values and L1 limits of the dolby_vision crate 3.4.0 of dovi_tool
 (https://github.com/quietvoid/dovi_tool, tag libdovi-3.4.0), Copyright (c) 2026
 quietvoid, MIT. The MIT terms are included in rust/THIRD_PARTY.md.
 
-Annex
-
-Restoring the Windows settings that the removed background child-session
-feature changed (rust/core/session/src/child_session.rs, rust/windows/io/src/child_session.rs,
-rust/host/stream/src/child_session.rs) is ported from Annex
-(https://github.com/mattxslv/annex), Copyright (c) 2026 mattxslv, MIT licensed,
-with ocr1n's launcher rework (mattxslv/annex#2). The MIT license text is in
-third-party/licenses/annex-LICENSE.txt.
-
 Nucleus Co-op
 
 Background streaming and co-op (rust/core/session/src/nucleus/, rust/windows/io/src/nucleus/)

@@ -70,14 +70,12 @@ fn a_file_is_checked_and_read_through_one_handle_in_a_folder_that_stays() {
     let path = folder.join("record.json");
     std::fs::write(&path, "first").unwrap();
     let held = open_unfollowed(&folder, true).unwrap();
-    assert_eq!(
-        open_file_owner(&held).unwrap(),
-        file_owner(&folder).unwrap()
-    );
+    let folder_owner = open_file_owner(&held).unwrap();
+    assert!(folder_owner.starts_with("S-1-"), "{folder_owner}");
     // The folder checked is the one the file is opened in.
     assert!(std::fs::rename(&folder, root.join("moved")).is_err());
     let mut file = open_unfollowed(&path, false).unwrap();
-    assert_eq!(open_file_owner(&file).unwrap(), file_owner(&path).unwrap());
+    assert_eq!(open_file_owner(&file).unwrap(), folder_owner);
     // Not written while open; a newer record can still take the name, and what was
     // checked is what is read.
     assert!(std::fs::OpenOptions::new().write(true).open(&path).is_err());

@@ -72,7 +72,6 @@ fn a_join_waits_for_the_owner_and_streams_once_let_in() {
     assert!(!guests.streaming());
     assert!(guests.joined(id, "launch-a"));
     assert!(guests.streaming());
-    assert_eq!(guests.of_launch("launch-a").map(|g| g.id), Some(id));
 }
 
 #[test]
@@ -172,19 +171,6 @@ fn kick_ends_the_place_and_revoke_refuses_the_device_for_the_game() {
         Admission::Refused(Refusal::Revoked)
     );
     assert_eq!(guests.revoked(), ["phone".to_owned()]);
-    assert!(guests.forgive("phone"));
-    assert!(!guests.forgive("phone"));
-    assert!(matches!(
-        guests.admit(
-            "phone",
-            "phone",
-            JoinPolicy::Ask,
-            Permission::View,
-            NOW,
-            start
-        ),
-        Admission::Waiting { .. }
-    ));
     // Revoking a waiting request turns it down and refuses its device.
     let waiting = ask(&mut guests, "tablet", start);
     assert_eq!(guests.revoke(waiting), Ok(None));

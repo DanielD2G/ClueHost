@@ -88,10 +88,6 @@ pub use butterpollo_config::config::retired_frame_limiter_provider as retired_pr
 /// edge sync, and NVIDIA Reflex, which only an NVIDIA GPU runs.
 pub const SYNC_FRONT_EDGE: u32 = 1;
 pub const SYNC_REFLEX: u32 = 3;
-/// An `rtss_frame_limit_type` naming RTSS's NVIDIA Reflex mode.
-pub fn is_reflex(value: &str) -> bool {
-    matches!(normalize(value).as_str(), "nvidiareflex" | "reflex")
-}
 /// An app's frame generation naming the NVIDIA driver's Smooth Motion.
 pub use butterpollo_config::config::retired_frame_generation as retired_generation;
 /// The configured frame limiting Moonlight extensions report in serverinfo:

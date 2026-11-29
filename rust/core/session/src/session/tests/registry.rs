@@ -48,7 +48,7 @@ fn starting_rechecks_launch_expiry_after_rtsp_authorization() {
     let mut sessions = Sessions::default();
     let fresh = launch("expired-before-play", Role::Stream);
     sessions.pending.insert(fresh.id.clone(), fresh.clone());
-    let authorized = sessions.pending_for_peer(fresh.peer).unwrap();
+    let authorized = sessions.rtsp_for_peer(fresh.peer).pop().unwrap();
     // The RTSP connection can wait for input after taking its authorized
     // snapshot. PLAY must check the current launch, even before housekeeping.
     sessions.pending.get_mut(&fresh.id).unwrap().created = Instant::now() - Duration::from_secs(31);
@@ -73,7 +73,6 @@ fn a_launch_takes_rtsp_only_once_prepared_and_starts_one_session() {
     // Its client connects only after the reply: nothing may claim or
     // start it while the display and app are still being prepared.
     assert!(sessions.rtsp_for_peer(early.peer).is_empty());
-    assert!(sessions.pending_for_peer(early.peer).is_err());
     let refused = sessions.claim("early").unwrap_err().to_string();
     assert!(refused.contains("still being prepared"), "{refused}");
     assert!(
@@ -277,8 +276,9 @@ fn expired_launches_restore_resources_after_unlocking_sessions() {
         locked.pending.insert(expired.id.clone(), expired);
         let live = launch("live", Role::InputOnly);
         locked.queue(live.clone()).unwrap();
-        assert_eq!(locked.pending_for_peer(live.peer).unwrap().id, "live");
-        assert_eq!(locked.rtsp_for_peer(live.peer).len(), 1);
+        let rtsp = locked.rtsp_for_peer(live.peer);
+        assert_eq!(rtsp.len(), 1);
+        assert_eq!(rtsp[0].id, "live");
         let expired = locked.expire();
         assert_eq!(expired.len(), 1);
         assert_eq!(expired[0].id, "expired");

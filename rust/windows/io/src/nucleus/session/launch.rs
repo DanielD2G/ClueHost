@@ -229,7 +229,7 @@ pub fn open(folder: &Path) -> Result<Opened> {
 /// the folder Nucleus passes: one in the signed-in user's own AppData\Local.
 /// `extra` (a Steam game's app id) is added to it.
 pub(super) fn environment(extra: &BTreeMap<String, String>) -> Result<BTreeMap<String, String>> {
-    let local = crate::child_session::console_local_app_data()?
+    let local = crate::user_folder::console_local_app_data()?
         .context("The co-op helper needs a Windows account signed in at this PC's screen")?;
     Ok(webview_environment(&local, extra))
 }

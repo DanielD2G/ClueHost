@@ -25,7 +25,6 @@ import type {
   WebSession,
 } from './api/types-core';
 import type {
-  ChildSessionStatus,
   ConsoleRecovery,
   CoopInstall,
   CoopSessions,
@@ -430,11 +429,6 @@ export const api = {
     deleteGolden: () => json<Ok>('DELETE', '/api/display/golden'),
     disconnectVirtual: () => post<Ok>('/api/display/terminate_virtual', {}, ACTION_TIMEOUT_MS),
     resetPersistence: () => post<Ok>('/api/reset-display-device-persistence', {}, ACTION_TIMEOUT_MS),
-  },
-  childSession: {
-    status: () => get<ChildSessionStatus>('/api/child-session'),
-    /** Runs the host's start-up restore again; the answer is the new status. */
-    restore: () => post<ChildSessionStatus>('/api/child-session/restore', {}, ACTION_TIMEOUT_MS),
   },
   guests: {
     status: () => get<GuestsStatus>('/api/guests'),

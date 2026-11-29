@@ -1,9 +1,7 @@
 //! Command-line parsing and subcommand dispatch for the Rubylight host binary.
 use crate::service_tasks;
 use anyhow::{Context, Result};
-use butterpollo_stream::{
-    child_session, neural, nvidia_enhance, playnite, state, wake, win_bridge,
-};
+use butterpollo_stream::{neural, nvidia_enhance, playnite, state, wake, win_bridge};
 use clap::Parser;
 use std::{
     net::IpAddr,
@@ -29,16 +27,10 @@ pub struct Args {
     pub diagnostics: bool,
     #[arg(long)]
     pub capture_smoke: bool,
-    #[arg(long)]
-    pub encoder_smoke: Option<String>,
-    #[arg(long)]
-    pub encoder_output: Option<PathBuf>,
     #[arg(long, default_value = "wgc")]
     pub capture: String,
     #[arg(long)]
     pub hdr: bool,
-    #[arg(long, default_value = "h264")]
-    pub codec: String,
     #[arg(long)]
     pub virtual_display_smoke: bool,
     #[arg(long)]
@@ -105,11 +97,6 @@ pub struct Args {
     /// With --apply-wake-settings: also turn off Fast Startup.
     #[arg(long, hide = true, requires = "apply_wake_settings")]
     pub fast_startup_off: bool,
-    /// Put back the Windows settings the removed child-session setup changed,
-    /// from the PC's record, and delete the password it saved (the
-    /// uninstaller runs it). Needs administrator rights.
-    #[arg(long, hide = true)]
-    pub child_session_restore: bool,
     /// The Windows service's tasks (service_tasks.rs): put back what a
     /// Nucleus Co-op session left at the console, check the virtual display
     /// driver.
@@ -142,9 +129,6 @@ pub fn run() -> Result<()> {
     }
     if args.apply_wake_settings {
         std::process::exit(wake::apply_settings_exit_code(args.fast_startup_off));
-    }
-    if args.child_session_restore {
-        std::process::exit(child_session::restore_exit_code());
     }
     if let (true, Some(profile)) = (args.restore_nucleus_at_console, &args.config_dir) {
         std::process::exit(service_tasks::restore_nucleus_exit_code(profile));
@@ -244,7 +228,7 @@ pub fn run() -> Result<()> {
         println!("Virtual display lease removed");
         return Ok(());
     }
-    if args.capture_smoke || args.encoder_smoke.is_some() {
+    if args.capture_smoke {
         return smoke(&args);
     }
     let assets = args.assets.clone().unwrap_or_else(|| {
@@ -301,89 +285,25 @@ fn reset_credentials(
 fn smoke(args: &Args) -> Result<()> {
     let _com = butterpollo_win_graphics::capture::ComGuard::new()?;
     let _priority = butterpollo_win_graphics::capture::Priority::new();
-    let image = if args.capture_smoke {
-        let mut capture =
-            butterpollo_win_graphics::capture::Capture::new_format("", &args.capture, args.hdr)?;
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            if let Some(image) = capture.next_frame()? {
-                break image;
-            }
-            if Instant::now() > deadline {
-                anyhow::bail!("capture did not deliver a frame");
-            }
-            std::thread::sleep(Duration::from_millis(1));
+    let mut capture =
+        butterpollo_win_graphics::capture::Capture::new_format("", &args.capture, args.hdr)?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let image = loop {
+        if let Some(image) = capture.next_frame()? {
+            break image;
         }
-    } else {
-        butterpollo_win_graphics::capture::Image {
-            width: 128,
-            height: 128,
-            stride: 512,
-            bytes: vec![128; 128 * 128 * 4],
-            captured: Instant::now(),
-            pixel: butterpollo_win_graphics::capture::Pixel::Bgra8,
+        if Instant::now() > deadline {
+            anyhow::bail!("capture did not deliver a frame");
         }
+        std::thread::sleep(Duration::from_millis(1));
     };
-    let mut output = serde_json::json!({"capture":args.capture,"width":image.width,"height":image.height,"bytes":image.bytes.len()});
-    if let Some(name) = &args.encoder_smoke {
-        let cfg = butterpollo_media_policy::rtsp::Negotiated {
-            width: if args.codec == "h264" { 128 } else { 256 },
-            height: if args.codec == "h264" { 128 } else { 256 },
-            hdr: args.hdr,
-            codec: match args.codec.as_str() {
-                "hevc" | "h265" => 1,
-                "av1" => 2,
-                "pyrowave" => 3,
-                _ => 0,
-            },
-            ..Default::default()
-        };
-        let mut encoder = butterpollo_win_graphics::encoder::Encoder::new(&cfg, "")?;
-        let mut packets = 0;
-        let mut bytes = 0;
-        for i in 0..31 {
-            // The last pass collects what is still in flight.
-            let frames = if i < 30 {
-                encoder.encode(&image, i == 0, cfg.bitrate_kbps)?
-            } else {
-                encoder.finish()?
-            };
-            for frame in frames {
-                if packets == 0
-                    && let Some(path) = &args.encoder_output
-                {
-                    std::fs::write(path, frame.payload()?.to_vec())?;
-                }
-                packets += 1;
-                bytes += frame.wire_len();
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        if packets == 0 {
-            anyhow::bail!("encoder delivered no packets");
-        }
-        output["encoder"] = serde_json::json!(name);
-        output["encoded_frames"] = serde_json::json!(packets);
-        output["encoded_bytes"] = serde_json::json!(bytes);
-    }
+    let output = serde_json::json!({"capture":args.capture,"width":image.width,"height":image.height,"bytes":image.bytes.len()});
     println!("{}", serde_json::to_string_pretty(&output)?);
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use clap::Parser;
-
-    #[test]
-    fn the_uninstallers_restore_flag_is_the_hosts() {
-        let args = crate::cli::Args::try_parse_from([
-            "butterpollo.exe",
-            butterpollo_session::child_session::RESTORE_FLAG,
-        ])
-        .unwrap();
-        assert!(args.child_session_restore);
-    }
-
     #[test]
     fn cli_creds_reset_revokes_both_browser_sessions_and_api_tokens() {
         let fixture = butterpollo_stream::state::test_support::Fixture::new();

@@ -59,7 +59,7 @@ fn fresh_loss_persists_and_an_inherited_latch_does_not_renew_it() {
         s.keyframe_loss_rate_bps(800_000_000, 60_000_000),
         60_000_000
     );
-    assert!(s.keyframe_loss_observed_at().is_none());
+    assert!(s.keyframe_loss.lock().unwrap().observed_at().is_none());
     drop(guard);
     let saved = read(&PairedState::load(&f.host.paired_path).unwrap(), now());
     assert_eq!(saved[0].observed_at, initial[0].observed_at);
@@ -108,7 +108,7 @@ fn a_rough_start_is_not_remembered_but_sustained_loss_is() {
     let guard = f.host.configure_keyframe_loss(&s, true);
     rough_start(&s);
     assert!(s.keyframe_loss_active());
-    assert!(s.keyframe_loss_observed_at().is_some());
+    assert!(s.keyframe_loss.lock().unwrap().observed_at().is_some());
     assert!(s.keyframe_loss_sustained_at().is_none());
     drop(guard);
     assert!(f.host.keyframe_loss_routes().is_empty());
@@ -312,7 +312,7 @@ fn a_host_side_keyframe_and_the_clients_requests_are_not_remembered_for_a_day() 
     s.keyframe_loss_bps(800_000_000, 60_000_000, 42, true);
     s.request_recovery_keyframe();
     assert!(!s.keyframe_loss_active());
-    assert!(s.keyframe_loss_observed_at().is_none());
+    assert!(s.keyframe_loss.lock().unwrap().observed_at().is_none());
     drop(guard);
     assert!(f.host.keyframe_loss_routes().is_empty());
     let next = session(&f, &c, "192.0.2.1", 0);
@@ -669,7 +669,7 @@ fn wired_fec_status_client_remembers_sustained_loss_and_probes_up_from_frame_one
         80_000_000
     );
     let start = Instant::now();
-    remembered.tick_automatic_pacing(start, Duration::from_millis(2));
+    remembered.tick_automatic_pacing_step(start, Duration::from_millis(2));
     for step in 1..=20u64 {
         let now = start + Duration::from_millis(500 * step);
         let frames = 30 * step;
@@ -687,7 +687,7 @@ fn wired_fec_status_client_remembers_sustained_loss_and_probes_up_from_frame_one
             .video_frame
             .store(frames + 1, Ordering::Release);
         remembered.record_control_ping(now, &[4, 0, 0, 0, 0, 0, 0, 0]);
-        remembered.tick_automatic_pacing(now, Duration::from_millis(2));
+        remembered.tick_automatic_pacing_step(now, Duration::from_millis(2));
     }
     assert!(
         crate::video_send::recovery::pace(&remembered, &config, &packetizer, period, peer, route)

@@ -55,7 +55,6 @@ impl<P, A> Session<P, A> {
                     pacing.on_block_kind(frame, last_sent.unwrap(), period, block, keyframe);
                 }
                 drop(pacing);
-                self.adaptive_bitrate.lock().unwrap().on_block(block);
                 let mut fec = self.adaptive_fec.lock().unwrap();
                 if fec.enabled() {
                     fec.on_block(Instant::now(), block);

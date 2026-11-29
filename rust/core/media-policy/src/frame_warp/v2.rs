@@ -130,11 +130,6 @@ impl V2State {
         ]
     }
 
-    /// The fast lens's field of view, degrees, once decided.
-    pub fn fast_degrees(&self) -> Option<f64> {
-        self.lens.degrees()
-    }
-
     fn gyro_rls(&self) -> &Rls {
         &self.gyro_fit[usize::from(self.yaw.yaw_z())]
     }

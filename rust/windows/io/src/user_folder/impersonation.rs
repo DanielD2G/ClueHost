@@ -16,7 +16,8 @@ use windows::{
         Security::{ImpersonateLoggedOnUser, RevertToSelf},
         System::{Com::CoTaskMemFree, RemoteDesktop::WTSQueryUserToken},
         UI::Shell::{
-            FOLDERID_Downloads, FOLDERID_RoamingAppData, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
+            FOLDERID_Downloads, FOLDERID_LocalAppData, FOLDERID_RoamingAppData, KF_FLAG_DEFAULT,
+            SHGetKnownFolderPath,
         },
     },
     core::{GUID, HRESULT},
@@ -147,6 +148,31 @@ pub(super) fn downloads(token: Option<&OwnedHandle>) -> Result<PathBuf, UserFold
 pub fn roaming_app_data() -> Result<PathBuf, UserFolderError> {
     let token = user_token()?;
     known_folder(&FOLDERID_RoamingAppData, token.as_ref())
+}
+
+/// The real `AppData\Local` (`FOLDERID_LocalAppData`, wherever it was
+/// redirected) of the account signed in at this PC's screen when this
+/// process is SYSTEM, else of this process's own account. None when nobody is
+/// signed in at the screen.
+pub fn console_local_app_data() -> anyhow::Result<Option<PathBuf>> {
+    use anyhow::Context;
+    let token = if crate::process::is_system() {
+        let mut token = HANDLE::default();
+        // SAFETY: `token` is a writable handle slot.
+        match unsafe { WTSQueryUserToken(crate::process::console_session(), &mut token) } {
+            // SAFETY: WTS returned an open token that only this OwnedHandle closes.
+            Ok(()) => Some(unsafe { OwnedHandle::from_raw_handle(token.0) }),
+            Err(error) if no_signed_in_user(error.code()) => return Ok(None),
+            Err(error) => {
+                return Err(error).context("reading the account signed in at this PC's screen");
+            }
+        }
+    } else {
+        None
+    };
+    known_folder(&FOLDERID_LocalAppData, token.as_ref())
+        .map(Some)
+        .map_err(|error| anyhow::anyhow!("reading AppData\\Local: {error}"))
 }
 
 /// The known folder `id` of the user `token` names, or of the host's user.

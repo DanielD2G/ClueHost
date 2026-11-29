@@ -41,7 +41,7 @@ test('Troubleshoot holds the recovery Help had, in the order of the page map, un
   // The host anchor links may point at stays, on the section so it adds no extra gap.
   assert.match(page, /<Section title="Rubylight" anchor="host" quiet>/);
   assert.doesNotMatch(page, /<div id="host"><\/div>/);
-  inOrder(page, ['<ChildSessionBanner', '<HostPanel', '<DisplaysPanel', '<WindowsSessionPanel', '<CoopHelpPanel', '<CrashPanel', '<BackupPanel']);
+  inOrder(page, ['<HostPanel', '<DisplaysPanel', '<WindowsSessionPanel', '<CoopHelpPanel', '<CrashPanel', '<BackupPanel']);
   assert.match(page, /<Section title="Settings backup" anchor="backup" quiet>/);
   assert.doesNotMatch(page, /<LogAnalysisPanel|moved/);
   const nav = await source('lib/navigation.ts');

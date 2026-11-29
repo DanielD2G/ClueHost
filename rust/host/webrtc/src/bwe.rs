@@ -114,16 +114,9 @@ impl WebRtcBwe {
         self.recovery_since = None;
     }
 
+    #[cfg(test)]
     pub fn min_rtt(&self) -> Option<Duration> {
         self.rtt_window.front().map(|(_, rtt)| *rtt)
-    }
-
-    /// Update the requested ceiling (e.g. after a mode/bitrate change), clamping the live target.
-    pub fn set_max_kbps(&mut self, max_kbps: u32) {
-        let max_kbps = max_kbps.max(MIN_BITRATE_KBPS);
-        self.max_kbps = max_kbps;
-        self.min_kbps = floor_for(max_kbps);
-        self.target_kbps = self.target_kbps.clamp(self.min_kbps, self.max_kbps);
     }
 
     pub fn min_kbps(&self) -> u32 {

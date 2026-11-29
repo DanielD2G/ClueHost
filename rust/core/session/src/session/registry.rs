@@ -114,17 +114,6 @@ impl<P, A> Sessions<P, A> {
         self.wake();
         Ok(canceled)
     }
-    pub fn pending_for_peer(&self, peer: IpAddr) -> Result<Launch<P, A>> {
-        let mut found = self
-            .pending
-            .values()
-            .filter(|p| p.peer == peer && p.claimable().is_ok());
-        let p = found.next().cloned();
-        if found.next().is_some() {
-            bail!("ambiguous pending session identity");
-        }
-        p.ok_or_else(|| anyhow::anyhow!("no authorized launch for RTSP peer"))
-    }
     /// Authentication and negotiation snapshots only. `start` consumes the
     /// stored pending launch, including its platform preparation, at PLAY.
     pub fn rtsp_for_peer(&self, peer: IpAddr) -> Vec<Launch<P, A>> {

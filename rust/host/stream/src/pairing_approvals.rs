@@ -5,10 +5,7 @@
 use crate::state::Host;
 use butterpollo_session::{
     nucleus::coop,
-    state::{
-        Client, LATER_DEVICE_PERMISSION, LAUNCH_APPS, PAIRING_APPROVE_KEY, PLAY_DEVICE_PERMISSION,
-        PairedState,
-    },
+    state::{LAUNCH_APPS, PAIRING_APPROVE_KEY, PairedState},
 };
 use serde_json::Value;
 use std::{
@@ -279,21 +276,5 @@ pub fn not_saved(h: &Host, id: &str) {
     tracing::warn!(approver = %approval.approver_name, client = %approval.device, address = %approval.address, "Pairing approval: the device could not be saved");
     if let Some(outcome) = approval.outcome.take() {
         let _ = outcome.send(Outcome::NotSaved);
-    }
-}
-
-/// Permissions handed on when approving a pairing request: `None` for WebRTC, `Some(play)` for Moonlight.
-pub fn approval_permission(client: &Client, is_webrtc: bool) -> Result<Option<u32>, &'static str> {
-    if is_webrtc {
-        if !client.allows(LATER_DEVICE_PERMISSION) {
-            return Err(LIST_AND_VIEW);
-        }
-        Ok(None)
-    } else {
-        let play = PLAY_DEVICE_PERMISSION & client.perm;
-        if play == 0 {
-            return Err(LIST_AND_VIEW);
-        }
-        Ok(Some(play))
     }
 }

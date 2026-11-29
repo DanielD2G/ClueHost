@@ -273,11 +273,6 @@ export interface LimiterStatus {
   process_running: boolean;
   message: string;
 }
-/** `GET /api/child-session`: whether Windows settings the removed child-session feature's setup changed are still changed, and why the last restore failed. */
-export interface ChildSessionStatus {
-  pending: boolean;
-  problem: string | null;
-}
 export type CoopPhase = 'starting' | 'running' | 'ended';
 /** How a Nucleus Co-op session ended; `detail` says what stopped for `crashed` and `failed`. */
 export interface CoopEnd {

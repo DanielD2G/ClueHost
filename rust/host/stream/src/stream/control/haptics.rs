@@ -81,7 +81,6 @@ pub(super) fn send_pad_feedback(
         _ => PadSends::default(),
     };
     stop_messages.append(&mut sends.messages);
-    s.reserve_controller_pcm(p.controller_pcm.streams(Instant::now()));
     for (kind, payload) in sends.waveforms {
         p.send_waveform(host, peer_id, s, kind, &payload);
     }
@@ -200,7 +199,7 @@ pub(in crate::stream) fn pad_reports(
 
 /// Ask the client for an arrived pad's accelerometer (kind 1) and gyroscope
 /// (kind 2) at 200 Hz, when it has them.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(in crate::stream) fn motion_requests(id: u8, capabilities: u16) -> Vec<(u16, Vec<u8>)> {
     motion_requests_at_rate(id, capabilities, 200)
 }

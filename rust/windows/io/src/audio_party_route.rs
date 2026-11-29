@@ -424,10 +424,6 @@ impl CouchMirror {
         &self.ring
     }
 
-    pub fn is_faulted(&self) -> bool {
-        self.faulted.load(Ordering::Acquire)
-    }
-
     pub fn fault_reason(&self) -> Option<String> {
         self.fault_reason.lock().unwrap().clone()
     }

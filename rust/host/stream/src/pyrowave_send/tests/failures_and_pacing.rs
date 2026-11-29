@@ -389,10 +389,11 @@ fn budget_sized_1080p_frame() -> (Vec<Vec<Vec<u8>>>, u64, Duration) {
     let (packets, _, blocks) = packetizer.pyrowave_blocks(&framed, 0, 0, fec).unwrap();
     let blocks = blocks.collect::<Result<Vec<_>>>().unwrap();
     let demand = demand_bps(packets, packet_size, true, false, fps_millihz);
-    let bps = butterpollo_media_policy::network_pacing::pyrowave_rate_bps(
+    let bps = butterpollo_media_policy::network_pacing::pyrowave_route_rate_bps(
         0,
         kbps,
         0,
+        false,
         demand,
         Default::default(),
     );

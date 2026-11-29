@@ -2,7 +2,6 @@
 mod apps;
 mod auth;
 mod backup;
-mod child_session;
 mod clients;
 mod coop;
 #[cfg(any(test, feature = "test-support"))]
@@ -327,10 +326,6 @@ pub(crate) async fn api(
     body: Bytes,
 ) -> Response {
     let path = uri.path();
-    // What is left of the removed child sessions takes no body.
-    if path == "/api/child-session" || path.starts_with("/api/child-session/") {
-        return child_session::handle(&h, &method, path).await;
-    }
     // Settings backup: `inspect` takes the archive itself as the body.
     if path.starts_with("/api/backup/") {
         return backup::handle(&h, &method, path, &body).await;

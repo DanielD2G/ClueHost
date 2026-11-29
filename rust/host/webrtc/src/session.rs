@@ -48,10 +48,6 @@ const LAUNCH: u32 = 1 << 26;
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long an answered session may take to connect before it is ended.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
-/// How much longer than [`CONNECT_TIMEOUT`] a connected session may wait for the worker to vouch
-/// for an HDR source before it is ended: a worker stuck before its first frame must not leave the
-/// client in "starting" for good.
-const HELD_EXTRA: Duration = Duration::from_secs(10);
 /// How long a new session waits for the media port of the one before it.
 const BIND_WAIT: Duration = Duration::from_secs(3);
 /// How often the actor looks for a session that ended.

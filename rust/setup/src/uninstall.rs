@@ -1,9 +1,7 @@
 //! Removing Rubylight. Settings and drivers stay unless asked otherwise,
 //! except Rubylight's own display driver.
-mod child_session;
 mod files;
 
-use child_session::{child_session_record, delete_child_session_passwords, restore_child_session};
 use files::{profile_note, remove_leftover_folders, remove_package_with, remove_profile};
 pub(crate) use files::{remove_earlier_folder, remove_layers, remove_stale_layers};
 
@@ -28,22 +26,10 @@ pub struct Options {
     pub factory_reset: bool,
     pub remove_drivers: bool,
 }
-/// The uninstaller's exit code when Rubylight was removed but the Windows
-/// settings child-session setup changed were not restored.
-pub const UNRESTORED_EXIT: i32 = 2;
 /// A removal that went through.
 pub struct Removed {
     /// Problems the user must see.
     pub notes: Vec<String>,
-    /// The Windows settings child-session setup changed were not restored.
-    pub unrestored: bool,
-}
-impl Removed {
-    /// 0, or [`UNRESTORED_EXIT`] so a quiet uninstall's caller can tell the
-    /// settings were not put back.
-    pub fn exit_code(&self) -> i32 {
-        if self.unrestored { UNRESTORED_EXIT } else { 0 }
-    }
 }
 /// The installation to remove: the registered one, else the folder this
 /// program runs from when it holds a Rubylight package. Never a guess:
@@ -121,28 +107,7 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
     crate::install::untrust_console();
     remove_layers(&install);
     remove_earlier_folder(&install);
-    // Settings for the removed child-session feature: its setup, in
-    // development builds, turned on Remote Desktop, child sessions and
-    // firewall rules, and the host that recorded them puts them back while
-    // it is still installed. When they are not restored (the restore failed,
-    // or could not run: the host missing, not starting, timing out or
-    // crashing), this uninstaller turns Remote Desktop off itself and reads
-    // it back, and the record stays, even through a factory reset: Rubylight
-    // installed again restores the rest at its start. So it does when the
-    // record is gone but setup's block rule is still there. The uninstaller
-    // then exits with UNRESTORED_EXIT. The password those builds saved goes
-    // here too, record or not: a restore can have removed the record and
-    // left the file, and the host may be missing.
     let mut notes = Vec::new();
-    let unrestored = restore_child_session(&install, progress);
-    if let Some(problem) = &unrestored {
-        line(format!("warning: {problem}"));
-        notes.push(problem.clone());
-    }
-    for problem in delete_child_session_passwords() {
-        line(format!("warning: {problem}"));
-        notes.push(problem);
-    }
 
     let powershell = format!(
         "{}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
@@ -263,27 +228,11 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
     remove_leftover_folders(&install, &touched);
     if options.factory_reset {
         progress.set("Deleting settings and paired devices…");
-        let records: Vec<PathBuf> = [child_session_record(&profile())]
-            .into_iter()
-            .filter(|record| unrestored.is_some() && record.is_file())
-            .collect();
         let root = profile().parent().unwrap_or(&profile()).to_path_buf();
-        let left = remove_profile(&root, &records);
+        let left = remove_profile(&root, &[]);
         if let Some(note) = profile_note(&root, &left) {
             line(format!("warning: {note}"));
             notes.push(note);
-        }
-        if !records.is_empty() {
-            let kept = format!(
-                "The factory reset kept {} so the Windows settings can still be restored: install Rubylight again, which restores them at its start (or choose Restore again under Maintenance in the console).",
-                records
-                    .iter()
-                    .map(|record| record.display().to_string())
-                    .collect::<Vec<_>>()
-                    .join(" and ")
-            );
-            line(format!("warning: {kept}"));
-            notes.push(kept);
         }
     }
     // This program may run from the folder being removed: delete it once it
@@ -304,10 +253,7 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
     } else {
         let _ = std::fs::remove_dir(&install);
     }
-    Ok(Removed {
-        notes,
-        unrestored: unrestored.is_some(),
-    })
+    Ok(Removed { notes })
 }
 
 /// The note for a driver removal that failed: it exited with an error,
@@ -339,8 +285,6 @@ fn removal_note(name: &str, left: &str, result: Result<(i32, String)>) -> Option
     ))
 }
 
-#[cfg(test)]
-use child_session::*;
 #[cfg(test)]
 use files::*;
 

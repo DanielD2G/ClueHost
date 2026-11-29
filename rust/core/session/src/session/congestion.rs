@@ -1,18 +1,7 @@
-//! Host adaptive bitrate, client bitrate takeover, and packet-level congestion control.
+//! Client bitrate takeover and packet-level congestion control.
 use super::*;
 
 impl<P, A> Session<P, A> {
-    /// Configures host bitrate adaptation; again after a roam, to forget the old path
-    /// and the client's hints about it.
-    pub fn configure_adaptive_bitrate(&self, enabled: bool, maximum_kbps: u32) {
-        let mut stream = self.config.clone();
-        stream.pyrowave_client_link_mbps = self.client_link_mbps();
-        stream.pyrowave_client_pace_mbps = self.client_pace_mbps();
-        let mut controller = self.adaptive_bitrate.lock().unwrap();
-        controller.configure(enabled, &stream, maximum_kbps, self.fec_percent());
-        self.adaptive_bitrate_on
-            .store(controller.configured(), Ordering::Release);
-    }
     /// A bitrate the client set in the terms of its launch (0x553C,
     /// `stream_policy::runtime_encoder_kbps`): the host's controllers stand
     /// back for the stream.
@@ -49,7 +38,6 @@ impl<P, A> Session<P, A> {
         self.take_client_bitrate_if(None, kbps, launch_share);
     }
     fn take_client_bitrate_if(&self, expected: Option<u32>, kbps: u32, launch_share: u32) -> bool {
-        let mut controller = self.adaptive_bitrate.lock().unwrap();
         {
             // The link controller's own writes take this lock too, so none
             // lands after the client's value.
@@ -58,10 +46,7 @@ impl<P, A> Session<P, A> {
             if expected.is_some_and(|expected| self.bitrate.load(Ordering::Acquire) != expected) {
                 return false;
             }
-            controller.client_takeover();
-            self.adaptive_bitrate_on.store(false, Ordering::Release);
             self.client_bitrate_owned.store(true, Ordering::Release);
-            self.adaptive_video_pacing_bps.store(0, Ordering::Release);
             link.takeover();
             self.link_sent.set_live(false);
             congestion.takeover();
@@ -78,20 +63,14 @@ impl<P, A> Session<P, A> {
             self.bitrate.store(kbps, Ordering::Release);
             self.fec_split_launch.store(launch_share, Ordering::Release);
         }
-        self.launch.warnings.clear("host_bitrate_budget");
         self.launch.warnings.clear(LINK_WARNING);
         self.link_notices.note_full(kbps);
         true
-    }
-    /// Whether a client has taken ownership of the stream's video bitrate.
-    pub fn client_owns_bitrate(&self) -> bool {
-        self.client_bitrate_owned.load(Ordering::Acquire)
     }
     /// Applies a WebRTC BWE target bitrate (kbps) unless a client owns the bitrate.
     /// Takes the bitrate locks so a concurrent client takeover never loses to a stale BWE write.
     /// Returns `Some((previous_kbps, applied_kbps))` when the bitrate changed.
     pub fn apply_webrtc_bwe_bitrate(&self, target_kbps: u32) -> Option<(u32, u32)> {
-        let _controller = self.adaptive_bitrate.lock().unwrap();
         let _link = self.link_rate.lock().unwrap();
         if self.client_bitrate_owned.load(Ordering::Acquire) {
             return None;
@@ -106,16 +85,10 @@ impl<P, A> Session<P, A> {
         (previous != capped).then_some((previous, capped))
     }
     pub fn adaptive_pacing_bps(&self, configured_bps: u64) -> u64 {
-        let limit = self.adaptive_video_pacing_bps.load(Ordering::Acquire);
-        let paced = if limit == 0 {
-            configured_bps
-        } else {
-            configured_bps.min(limit)
-        };
         // The bottleneck's rate, when congestion control found one.
         match self.congestion_pacing_bps.load(Ordering::Acquire) {
-            0 => paced,
-            congestion => paced.min(congestion),
+            0 => configured_bps,
+            congestion => configured_bps.min(congestion),
         }
     }
     /// Starts packet-level congestion control for the stream: `enabled` is
@@ -167,14 +140,6 @@ impl<P, A> Session<P, A> {
             self.transport_sent.micros(now),
             payload,
         )
-    }
-    /// Video packets just handed to the socket: one store each into the ledger, nothing
-    /// while it is off. `overhead` is the IP and UDP framing per packet.
-    pub fn record_transport_sent<T: AsRef<[u8]>>(&self, packets: &[T], overhead: usize) {
-        if self.transport_sent.live() {
-            self.transport_sent
-                .record(packets, overhead, Instant::now());
-        }
     }
     pub fn congestion_snapshot(&self) -> serde_json::Value {
         let congestion = self.congestion.lock().unwrap();
@@ -276,40 +241,5 @@ impl<P, A> Session<P, A> {
             None => {}
         }
         (change, (applied != current).then_some((current, applied)))
-    }
-    pub fn reserve_controller_pcm(&self, streams: usize) {
-        let mut controller = self.adaptive_bitrate.lock().unwrap();
-        controller.reserve_controller_pcm(streams, self.fec_percent(), self.stream_mode().period());
-        self.adaptive_video_pacing_bps
-            .store(controller.video_pacing_bps(), Ordering::Release);
-    }
-    pub fn tick_adaptive_bitrate(&self, now: Instant, rtt: Duration) -> Option<(u32, u32)> {
-        let mut controller = self.adaptive_bitrate.lock().unwrap();
-        let previous = self.bitrate.load(Ordering::Acquire);
-        let target = controller.tick(
-            now,
-            butterpollo_media_policy::adaptive_bitrate::Traffic {
-                frames: self.stats.frames.load(Ordering::Relaxed),
-                bytes: self.stats.bytes.load(Ordering::Relaxed),
-                send_losses: self.stats.send_loss_recoveries.load(Ordering::Relaxed),
-            },
-            rtt,
-            self.fec_percent(),
-            self.stream_mode().period(),
-            previous,
-        );
-        self.adaptive_video_pacing_bps
-            .store(controller.video_pacing_bps(), Ordering::Release);
-        if controller.budget_unusable() {
-            self.launch.warnings.set("host_bitrate_budget", "Host bitrate adaptation cannot fit the negotiated audio and minimum video packets inside this network budget, so it is inactive. Use stereo audio, reduce FPS or raise the configured bitrate.");
-        } else {
-            self.launch.warnings.clear("host_bitrate_budget");
-        }
-        let target = target?;
-        if target == previous {
-            return None;
-        }
-        self.bitrate.store(target, Ordering::Release);
-        Some((previous, target))
     }
 }

@@ -160,11 +160,11 @@ fn only_wireless_starting_rates_follow_bitrate_without_capping_pyrowave_demand()
     for kbps in [200_000, 800_000, 2_000_000] {
         let demand = u64::from(kbps) * 1400;
         assert_eq!(
-            pyrowave_rate_bps(0, kbps, 0, demand, ClientPath::default()),
+            pyrowave_route_rate_bps(0, kbps, 0, false, demand, ClientPath::default()),
             demand * 5 / 4
         );
         assert_eq!(
-            pyrowave_rate_bps(0, kbps, 1_000_000_000, demand, ClientPath::default()),
+            pyrowave_route_rate_bps(0, kbps, 1_000_000_000, false, demand, ClientPath::default()),
             (demand * 5 / 4).min(950_000_000)
         );
     }
@@ -352,7 +352,7 @@ fn pyrowave_pacing_leaves_headroom_for_a_budget_sized_frame() {
         let wire = packets * (pyrowave::aligned_payload(packet_size) + 32 + 32 + overhead(false));
         // As the PyroWave sender computes its demand.
         let demand = (packets * (packet_size + 16 + 32 + overhead(false))) as u64 * 60 * 8;
-        let bps = pyrowave_rate_bps(0, kbps, 0, demand, ClientPath::default());
+        let bps = pyrowave_route_rate_bps(0, kbps, 0, false, demand, ClientPath::default());
         let paced = bps as f64 * period.as_secs_f64() / 8.;
         // An unhinted client is held to 1 GbE's 95% ceiling, so an 800 Mbps
         // stream is paced at 950 Mbps rather than bursting above 1 GbE.

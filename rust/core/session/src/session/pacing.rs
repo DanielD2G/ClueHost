@@ -366,9 +366,6 @@ impl<P, A> Session<P, A> {
     pub fn keyframe_loss_reason(&self) -> Option<&'static str> {
         self.keyframe_loss.lock().unwrap().reason()
     }
-    pub fn keyframe_loss_observed_at(&self) -> Option<Instant> {
-        self.keyframe_loss.lock().unwrap().observed_at()
-    }
     /// When loss last proved sustained: the only loss the next session
     /// inherits. A provisional (start-up) latch has none.
     pub fn keyframe_loss_sustained_at(&self) -> Option<Instant> {
@@ -430,25 +427,12 @@ impl<P, A> Session<P, A> {
         }
         bps
     }
-    /// Whether legacy `AdaptiveBitrate` is configured; skips its mutex on control pings when off.
-    pub fn adaptive_bitrate_enabled(&self) -> bool {
-        self.adaptive_bitrate_on.load(Ordering::Acquire)
-    }
-
     pub fn record_control_ping(&self, now: Instant, payload: &[u8]) {
-        if self.adaptive_bitrate_enabled() {
-            self.adaptive_bitrate.lock().unwrap().on_ping(now, payload);
-        }
         if self.link_sent.live() {
             self.link_rate.lock().unwrap().rate.on_ping(now, payload);
         }
         self.automatic_pacing.lock().unwrap().on_ping(now, payload);
     }
-    pub fn tick_automatic_pacing(&self, now: Instant, rtt: Duration) -> Option<(u64, u64)> {
-        self.tick_automatic_pacing_step(now, rtt)
-            .map(|step| (step.old_bps, step.new_bps))
-    }
-
     pub fn tick_automatic_pacing_step(
         &self,
         now: Instant,

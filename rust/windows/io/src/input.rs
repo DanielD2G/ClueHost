@@ -490,10 +490,6 @@ impl Injector {
     pub fn gamepad_reports(&self) -> impl Iterator<Item = PadReport> + '_ {
         self.gamepads.iter().flat_map(|gamepads| gamepads.reports())
     }
-    /// Whether the controllers have their thread: a controller session's, or the injector's own.
-    pub fn has_gamepads(&self) -> bool {
-        self.gamepads.is_some()
-    }
     /// Wake the control socket wait when the driver posts feedback. The socket
     /// must be connected and nonblocking before accepting controller input.
     pub fn set_feedback_waker(&mut self, waker: std::sync::Arc<std::net::UdpSocket>) {

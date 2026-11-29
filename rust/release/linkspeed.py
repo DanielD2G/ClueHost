@@ -281,7 +281,7 @@ class Sampler(threading.Thread):
                 if sessions and self.first_live is None and sessions[0].get('frames_sent', 0) > 0:
                     self.first_live = started * 1000
                 for s in sessions:
-                    keep = {k: s.get(k) for k in ('encoder_bitrate_kbps', 'adaptive_bitrate', 'packet_pacing', 'fec_percent', 'frames_sent',
+                    keep = {k: s.get(k) for k in ('encoder_bitrate_kbps', 'packet_pacing', 'fec_percent', 'frames_sent',
                                                   'frames_replaced', 'packets_sent', 'bytes_sent', 'idr_requests', 'reference_invalidations',
                                                   'send_loss_recoveries', 'slice_delivery_overflows', 'link_rate', 'state', 'uptime_seconds',
                                                   'width', 'height', 'fps', 'video_format')}
@@ -502,7 +502,7 @@ def analyse(out):
             dt = steady_samples[-1]['uptime_seconds'] - steady_samples[0]['uptime_seconds']
             result['host_sent_mbps'] = round((steady_samples[-1]['bytes_sent'] - steady_samples[0]['bytes_sent']) * 8 / dt / 1e6, 2) if dt > 0 else None
         result['host'] = {k: last.get(k) for k in ('idr_requests', 'reference_invalidations', 'send_loss_recoveries', 'frames_sent',
-                                                   'frames_replaced', 'fec_percent', 'adaptive_bitrate')}
+                                                   'frames_replaced', 'fec_percent')}
         result['encoder_kbps_seen'] = sorted({s['encoder_bitrate_kbps'] for s in samples if s.get('encoder_bitrate_kbps') is not None})
         pace = [json.dumps(s.get('packet_pacing'), sort_keys=True) for s in samples]
         result['pacing_snapshots'] = [json.loads(p) for p in dict.fromkeys(pace)][:6]

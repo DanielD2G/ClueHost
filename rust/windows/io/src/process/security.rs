@@ -120,32 +120,6 @@ fn owner_of(
         sid
     }
 }
-/// The owner (a SID) of a file or folder.
-pub fn file_owner(path: &Path) -> Result<String> {
-    use windows::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
-    let name = wide(path.as_os_str())?;
-    let mut owner = PSID::default();
-    let mut descriptor = PSECURITY_DESCRIPTOR::default();
-    // SAFETY: `name` is NUL-terminated and outlives the call; `owner` points into `descriptor`,
-    // read before it is freed once with LocalFree.
-    unsafe {
-        GetNamedSecurityInfoW(
-            PCWSTR(name.as_ptr()),
-            SE_FILE_OBJECT,
-            OWNER_SECURITY_INFORMATION,
-            Some(&mut owner),
-            None,
-            None,
-            None,
-            &mut descriptor,
-        )
-        .ok()
-        .with_context(|| format!("reading the owner of {}", path.display()))?;
-        let sid = sid_text(owner);
-        let _ = LocalFree(Some(HLOCAL(descriptor.0)));
-        sid
-    }
-}
 /// # Safety
 /// `sid` points at a valid SID.
 unsafe fn sid_text(sid: PSID) -> Result<String> {

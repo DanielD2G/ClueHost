@@ -95,7 +95,6 @@ fn a_host_with_no_stream_or_game_is_idle_and_every_action_says_so() {
     assert_eq!(host.disconnect_session(None), Err(Refusal::NoSession));
     assert_eq!(host.end_session(None), Err(Refusal::NoSession));
     assert_eq!(host.close_game(setup.uuid()), Err(Refusal::NoSession));
-    assert_eq!(host.resume_session(setup.uuid()), Err(Refusal::NoSession));
     assert_eq!(setup.state(), State::Idle);
     assert_eq!(setup.journal(), None);
 }
@@ -271,7 +270,6 @@ fn end_session_and_close_game_are_busy_while_a_launch_prepares_or_starts() {
         assert_eq!(setup.state(), expected);
         assert_eq!(host.end_session(None), Err(Refusal::Busy));
         assert_eq!(host.close_game(setup.uuid()), Err(Refusal::Busy));
-        assert_eq!(host.resume_session(setup.uuid()), Err(Refusal::Busy));
         // A disconnect has no stream to drop yet, which is not an error.
         assert_eq!(host.disconnect_session(None), Ok(Outcome::Unchanged));
         // Nothing changed, and the game still runs.
@@ -373,10 +371,6 @@ fn a_disconnect_or_resume_cannot_cancel_the_launch_of_the_same_device() {
         .pending
         .insert(id.clone(), pending);
     assert_eq!(setup.host().disconnect_session(None), Err(Refusal::Busy));
-    assert_eq!(
-        setup.host().resume_session(setup.uuid()),
-        Err(Refusal::Busy)
-    );
     assert!(
         setup
             .host()
@@ -524,26 +518,6 @@ fn a_failed_launch_of_a_suspended_session_leaves_it_suspended() {
     drop(launch);
     assert_eq!(setup.state(), State::Suspended);
     assert_eq!(setup.displays(), 1);
-}
-
-#[test]
-fn resume_by_the_owner_reattaches_a_suspended_session_and_supersedes_a_live_one() {
-    let setup = Setup::new("");
-    let host = setup.host();
-    let _session = setup.suspended();
-    // The client's own /resume launch reattaches it: nothing to do now.
-    assert_eq!(host.resume_session(setup.uuid()), Ok(Outcome::Unchanged));
-    assert_eq!(setup.state(), State::Suspended);
-    assert_eq!(host.resume_session("other"), Err(Refusal::NotOwner));
-    // The same device resumes while its stream still runs: superseded.
-    let setup = Setup::new("");
-    let session = setup.streaming();
-    assert_eq!(setup.host().resume_session("other"), Err(Refusal::NotOwner));
-    assert!(!session.stopping());
-    assert_eq!(setup.host().resume_session(setup.uuid()), Ok(Outcome::Done));
-    assert!(session.stopping());
-    assert_eq!(setup.state(), State::Suspended);
-    assert!(setup.game_running());
 }
 
 #[test]

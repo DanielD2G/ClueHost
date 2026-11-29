@@ -358,14 +358,6 @@ fn battery_reports_follow_the_client() {
 }
 
 #[test]
-fn player_lights_are_kept_for_the_host() {
-    let mut pad = Switch2Pro::new("X");
-    let reply = exchange(&mut pad, &command(0x09, 0x07, &[0x01, 0, 0, 0, 0, 0, 0, 0]));
-    assert_eq!(reply.len(), 8);
-    assert_eq!(pad.take_player_leds(), Some(1));
-}
-
-#[test]
 fn bulk_reply_queue_is_bounded_when_unread() {
     let mut pad = Switch2Pro::new("X");
     for seq in 0..200u8 {

@@ -264,16 +264,6 @@ impl Machine {
             _ => Ok(Plan::Run),
         }
     }
-    /// What a resume by `device` does: only the owner reattaches a suspended
-    /// session, or supersedes its own stream.
-    pub fn plan_resume(&self, device: &str) -> Result<Plan, Refusal> {
-        match self.state {
-            State::Idle => Err(Refusal::NoSession),
-            State::Preparing | State::Launching | State::Stopping => Err(Refusal::Busy),
-            _ if self.owner.as_deref() != Some(device) => Err(Refusal::NotOwner),
-            _ => Ok(Plan::Run),
-        }
-    }
 
     /// Teardown starts. `owner` names the game's owner when no session does
     /// (Close game on a game End session left running), so a stopping session

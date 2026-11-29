@@ -114,7 +114,7 @@ fn pnputil(windows: &mut impl Windows, args: &[&str], restart: &mut bool) -> Res
 }
 
 /// The driver store's names of libvirtualdisplay's packages.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 fn packages(infs: &[(String, String)]) -> Vec<String> {
     packages_for(infs, CATALOG)
 }
@@ -128,7 +128,7 @@ fn packages_for(infs: &[(String, String)], catalog: &str) -> Vec<String> {
 }
 
 /// Whether a line of `text` reads `CatalogFile = SunshineVirtualDisplayDriver.cat`.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 fn names_catalog(text: &str) -> bool {
     names_catalog_for(text, CATALOG)
 }
