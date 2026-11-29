@@ -226,7 +226,8 @@ final class ActionSheetRows {
             button.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13.5f);
         }
         button.setTextColor(ink);
-        button.setSingleLine(true);
+        button.setSingleLine(false);
+        button.setMaxLines(2);
         button.setEllipsize(android.text.TextUtils.TruncateAt.END);
         button.setIconResource(icon);
         button.setIconTint(android.content.res.ColorStateList.valueOf(ink));
@@ -242,7 +243,7 @@ final class ActionSheetRows {
         button.setInsetBottom(0);
         // The cap sits at the end, so the end padding makes room for it.
         boolean cap = hotkey != null && capsShown;
-        button.setPaddingRelative(spacing * 3 / 2, 0, cap ? spacing * 5 : spacing * 3 / 2, 0);
+        button.setPaddingRelative(spacing * 3 / 2, spacing / 2, cap ? spacing * 5 : spacing * 3 / 2, spacing / 2);
         button.setHotkey(hotkey);
         button.setHotkeyAtEnd(true);
         button.setCapShown(capsShown);

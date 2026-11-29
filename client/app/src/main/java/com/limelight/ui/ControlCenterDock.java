@@ -190,10 +190,14 @@ public final class ControlCenterDock extends Dialog implements ControlCenterFram
         float r = res.getDimension(sheet ? R.dimen.nj_radius_sheet : R.dimen.nj_radius_panel);
         float[] radii = sheet ? new float[] {r, r, r, r, 0, 0, 0, 0} : new float[] {r, r, r, r, r, r, r, r};
         glass.setRadii(radii);
-        // On low-height handheld windows (< 440dp), tighten outer chrome padding so 2 full card rows stay above the footer.
-        header.header.setPaddingRelative(edge, low ? Math.round(6 * density) : edge, edge, low ? Math.round(2 * density) : spacing);
-        tabs.setCompactChrome(low, edge, spacing);
-        footer.setPadding(edge, low ? Math.round(4 * density) : spacing, edge, low ? Math.round(6 * density) : edge);
+        // On low-height handheld windows (< 480dp) and 1080p TVs (444dp inside overscan), tighten outer chrome so 2+ card rows stay visible above the footer.
+        int headerTop = low ? Math.round(6 * density) : television ? Math.round(12 * density) : edge;
+        int headerBottom = low ? Math.round(2 * density) : television ? Math.round(4 * density) : spacing;
+        header.header.setPaddingRelative(edge, headerTop, edge, headerBottom);
+        tabs.setCompactChrome(low || television, edge, spacing);
+        int footerTop = low ? Math.round(4 * density) : television ? Math.round(6 * density) : spacing;
+        int footerBottom = low ? Math.round(6 * density) : television ? Math.round(12 * density) : edge;
+        footer.setPadding(edge, footerTop, edge, footerBottom);
         if (sheet) ActionSheetRows.addGrabber(panel, context, spacing);
         panel.addView(column, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
         markExits();
@@ -338,6 +342,7 @@ public final class ControlCenterDock extends Dialog implements ControlCenterFram
                 LinearLayout.LayoutParams.WRAP_CONTENT);
         boolean low = ControlCenterCards.isLowWindow(context, windowHeightDp);
         under.topMargin = low ? Math.round(4 * context.getResources().getDisplayMetrics().density)
+                : television ? Math.round(6 * context.getResources().getDisplayMetrics().density)
                 : context.getResources().getDimensionPixelSize(R.dimen.control_center_gap);
         footer.addView(exits, under);
         if (had) primary.requestFocus();

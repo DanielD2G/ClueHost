@@ -196,9 +196,7 @@ final class ControlCenterTabs {
             pill.setText(text);
             pill.setAllCaps(false);
             pill.setTextAppearance(context, television ? R.style.TextAppearance_Nightjar_Label : R.style.TextAppearance_Nightjar_Tile);
-            if (!television) {
-                pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-            }
+            pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, television ? 14f : 12.5f);
             pill.setTextColor(colors);
             pill.setSingleLine(true);
             pill.setMaxLines(1);
@@ -210,7 +208,7 @@ final class ControlCenterTabs {
             pill.setMinimumWidth(0);
             pill.setInsetTop(0);
             pill.setInsetBottom(0);
-            int sidePad = Math.round((television ? 10 : 8) * density);
+            int sidePad = Math.round(8 * density);
             pill.setPaddingRelative(sidePad, 0, sidePad, 0);
             pill.setBackground(new ControlCenterCards.Tint(context, ControlCenterCards.Tint.Kind.RAIL, pillRadius));
             pill.setContentDescription(text);

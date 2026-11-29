@@ -7,6 +7,8 @@
     <dimen name="control_center_card_icon">20dp</dimen>
     <!-- A card in a window too low for full-height rows under the header and top tab bar: handheld / landscape phone. -->
     <dimen name="control_center_card_low">50dp</dimen>
+    <!-- Compact card height on TV so two rows fit cleanly inside a 1080p TV's overscan safe area above the footer. -->
+    <dimen name="control_center_card_tv">58dp</dimen>
     <dimen name="control_center_card_pad">12dp</dimen>
     <!-- A module on the rail: its icon over its name. -->
     <dimen name="control_center_rail_icon_gap">2dp</dimen>

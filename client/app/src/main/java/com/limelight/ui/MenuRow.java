@@ -43,7 +43,8 @@ public final class MenuRow extends MaterialButton {
         }
         setTextColor(MaterialColors.getColor(context, com.google.android.material.R.attr.colorOnSurface, 0));
         setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        setSingleLine(true);
+        setSingleLine(false);
+        setMaxLines(2);
         setEllipsize(TextUtils.TruncateAt.END);
         setInsetTop(0);
         setInsetBottom(0);
@@ -52,7 +53,7 @@ public final class MenuRow extends MaterialButton {
         setMinimumHeight(height);
         gap = Math.round(res.getDisplayMetrics().density * 8);
         chevronSize = Math.round(res.getDisplayMetrics().density * 18);
-        setPaddingRelative(gap * 2, 0, gap * 2 + chevronSize, 0);
+        setPaddingRelative(gap * 2, gap / 2, gap * 2 + chevronSize, gap / 2);
         setBackground(new GlassControlDrawable(context, GlassControlDrawable.Kind.ROW, res.getDimension(R.dimen.nj_radius_control)));
         chevron = AppCompatResources.getDrawable(context, R.drawable.settings_chevron);
         valuePaint.setTextSize(tv ? res.getDimension(R.dimen.stream_menu_row_value)
@@ -146,7 +147,15 @@ public final class MenuRow extends MaterialButton {
             cap += gap;
         }
         if (value == null || value.length() == 0) return;
-        float label = getPaint().measureText(getText().toString());
+        float label = 0f;
+        android.text.Layout layout = getLayout();
+        if (layout != null && layout.getLineCount() > 0) {
+            for (int i = 0; i < layout.getLineCount(); i++) {
+                label = Math.max(label, layout.getLineWidth(i));
+            }
+        } else {
+            label = getPaint().measureText(getText().toString());
+        }
         float room = getWidth() - 2f * inset - chevronSize - gap - cap - gap * 2 - label - gap * 2;
         if (room <= 0) return;
         CharSequence fitted = TextUtils.ellipsize(value, valuePaint, room, TextUtils.TruncateAt.END);

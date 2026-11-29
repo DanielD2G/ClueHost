@@ -254,13 +254,16 @@ final class ControlCenterCards {
         TileGrid.Tile card = new TileGrid.Tile(context);
         card.setAllCaps(false);
         card.setTextAppearance(context, tv ? R.style.TextAppearance_Nightjar_Label : R.style.TextAppearance_Nightjar_Tile);
-        if (!tv) {
+        if (tv) {
+            card.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14.5f);
+            androidx.core.widget.TextViewCompat.setLineHeight(card, Math.round(19 * res.getDisplayMetrics().scaledDensity));
+        } else {
             card.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f);
             androidx.core.widget.TextViewCompat.setLineHeight(card, Math.round(17 * res.getDisplayMetrics().scaledDensity));
         }
         card.setTextColor(ContextCompat.getColor(context, R.color.nj_surface_control_center_label));
         card.setSingleLine(false);
-        card.setMaxLines(3);
+        card.setMaxLines(4);
         card.setEllipsize(android.text.TextUtils.TruncateAt.END);
         //noinspection WrongConstant
         card.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_SIMPLE);
@@ -280,8 +283,8 @@ final class ControlCenterCards {
         card.setCapShown(capsShown);
         boolean low = isLowWindow(context, windowHeightDp);
         int iconSize = low ? Math.round(18 * density) : res.getDimensionPixelSize(R.dimen.control_center_card_icon);
-        int vertPad = Math.round((low ? 8 : 11) * density);
-        int iconGap = Math.round(10 * density);
+        int vertPad = Math.round((low || tv ? 8 : 11) * density);
+        int iconGap = Math.round((tv ? 8 : 10) * density);
         // Show subtle chevron on non-toggle action/drill-down cards matching ref-menu.png.
         card.setPillCard(icon, iconSize, ink(context, true), on == null, side, vertPad, iconGap);
         card.setBackground(new Tint(context, Tint.Kind.CARD, Math.round(20 * density)));
@@ -295,12 +298,13 @@ final class ControlCenterCards {
         Context context = card.getContext();
         Resources res = context.getResources();
         float density = res.getDisplayMetrics().density;
+        boolean tv = television(context);
         int height = cardHeight(context, windowHeightDp);
         int side = res.getDimensionPixelSize(R.dimen.control_center_card_pad);
         boolean low = isLowWindow(context, windowHeightDp);
         int iconSize = low ? Math.round(18 * density) : res.getDimensionPixelSize(R.dimen.control_center_card_icon);
-        int vertPad = Math.round((low ? 8 : 11) * density);
-        int iconGap = Math.round(10 * density);
+        int vertPad = Math.round((low || tv ? 8 : 11) * density);
+        int iconGap = Math.round((tv ? 8 : 10) * density);
         card.fitHeader(height, iconSize, side, vertPad, iconGap, vertPad);
     }
 
@@ -309,8 +313,8 @@ final class ControlCenterCards {
     }
 
     /**
-     * A card's least height: the design's, or the low one where the window is too low to show two rows of those between
-     * the header and the ways out, as a handheld's and a phone's on its side are. A TV has the height.
+     * A card's least height: the design's, the TV's compact height (so two rows fit inside a 1080p TV's overscan
+     * safe area), or the low one where a non-TV window is too low for two full rows.
      */
     static int cardHeight(Context context) {
         return cardHeight(context, context.getResources().getConfiguration().screenHeightDp);
@@ -318,6 +322,9 @@ final class ControlCenterCards {
 
     static int cardHeight(Context context, int windowHeightDp) {
         Resources res = context.getResources();
+        if (television(context)) {
+            return res.getDimensionPixelSize(R.dimen.control_center_card_tv);
+        }
         return res.getDimensionPixelSize(isLowWindow(context, windowHeightDp)
                 ? R.dimen.control_center_card_low : R.dimen.nj_size_control_center_card);
     }
@@ -571,7 +578,8 @@ final class ControlCenterCards {
             button.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13.5f);
         }
         button.setTextColor(ink);
-        button.setSingleLine(true);
+        button.setSingleLine(false);
+        button.setMaxLines(2);
         button.setEllipsize(android.text.TextUtils.TruncateAt.END);
         button.setIconResource(R.drawable.ic_glass_play);
         button.setIconTint(ColorStateList.valueOf(ink));

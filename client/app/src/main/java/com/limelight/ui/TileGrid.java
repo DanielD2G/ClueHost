@@ -210,15 +210,15 @@ public final class TileGrid extends ViewGroup {
 
         private void applyPillPadding(int sidePad, int vertPad) {
             int start = sidePad + topStartSize + iconGapPx;
-            int trailing = 0;
+            int end = sidePad;
             if (hotkey != null && capShown) {
-                trailing = Math.round(capReach()) + Math.round(4 * dp);
+                end = Math.round(capReach()) + Math.round(6 * dp);
                 inCorner = false;
             } else if (trailingChevron != null && chevronSizePx > 0) {
-                trailing = chevronSizePx + Math.round(6 * dp);
+                end = sidePad + chevronSizePx + Math.round(6 * dp);
                 inCorner = false;
             }
-            setPaddingRelative(start, vertPad, sidePad + trailing, vertPad);
+            setPaddingRelative(start, vertPad, end, vertPad);
         }
 
         void fitHeader(int height, int iconSize, int sidePad, int topPad, int iconGap, int bottomPad) {

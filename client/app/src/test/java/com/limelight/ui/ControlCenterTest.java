@@ -671,4 +671,62 @@ public class ControlCenterTest {
             dock.dismiss();
         }
     }
+
+    // nightjar#225: TV Control Center options must not truncate across any tab, and two card rows stay visible above the footer.
+    @Test @Config(qualifiers = TELEVISION)
+    public void tvControlCenterFitsAllTabOptionsWithoutEllipsisAndShowsTwoCardRowsAboveFooter() throws Exception {
+        StreamMenu.gamepadForTest = true;
+        try (var controller = Robolectric.buildActivity(Activity.class).setup().visible()) {
+            Activity activity = controller.get();
+            StreamMenu.Options state = everything(NvApp.Role.STREAM);
+            state.rateChange = true;
+            state.overlayShown = true;
+            state.quickSuspendOffered = state.quickSuspendPaused = true;
+            StreamMenu menu = open(activity, state, new ArrayList<>(), null);
+            layOut(activity, menu);
+            ControlCenterDock dock = menu.sheet();
+            float scaled = activity.getResources().getDisplayMetrics().scaledDensity;
+
+            // Two full rows of cards fit in Quick's scroll viewport above Return to stream.
+            View scroll = dock.page().scroll();
+            assertTrue("Quick has at least two rows of cards", menu.grid().getChildCount() >= 3);
+            View thirdCard = menu.grid().getChildAt(2);
+            int thirdBottom = inWindow(thirdCard)[1] + thirdCard.getHeight();
+            int scrollBottom = inWindow(scroll)[1] + scroll.getHeight();
+            assertTrue("second row of TV cards fits above footer (" + thirdBottom + " <= " + scrollBottom + ")",
+                    thirdBottom <= scrollBottom);
+
+            // Across all 4 tabs, every card, row, tab pill, primary button, and exit button has zero ellipsis and >= 14sp text.
+            for (String module : menu.modules()) {
+                menu.select(module);
+                layOut(activity, menu);
+                MaterialButton tab = dock.railEntry(module);
+                assertNoEllipsisAndTvMinSize("tab " + module, tab, scaled);
+                TileGrid grid = menu.grid();
+                if (grid != null && grid.getVisibility() == View.VISIBLE) {
+                    for (int i = 0; i < grid.getChildCount(); i++) {
+                        if (grid.getChildAt(i) instanceof TextView) {
+                            assertNoEllipsisAndTvMinSize(module + " card " + i, (TextView) grid.getChildAt(i), scaled);
+                        }
+                    }
+                }
+            }
+            assertNoEllipsisAndTvMinSize("primary", dock.primary(), scaled);
+            for (int i = 0; i < dock.exits().getChildCount(); i++) {
+                assertNoEllipsisAndTvMinSize("exit " + i, (TextView) dock.exits().getChildAt(i), scaled);
+            }
+            dock.dismiss();
+        }
+    }
+
+    private static void assertNoEllipsisAndTvMinSize(String what, TextView view, float scaledDensity) {
+        android.text.Layout layout = view.getLayout();
+        assertNotNull(what + " laid out", layout);
+        for (int line = 0; line < layout.getLineCount(); line++) {
+            assertEquals(what + " (\"" + view.getText() + "\") truncated on line " + line,
+                    0, layout.getEllipsisCount(line));
+        }
+        assertTrue(what + " text >= 14sp on TV (got " + (view.getTextSize() / scaledDensity) + "sp)",
+                view.getTextSize() / scaledDensity >= TvAudit.MIN_TEXT_SP - 0.05f);
+    }
 }
