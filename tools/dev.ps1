@@ -6,6 +6,7 @@
 # it pushes nothing.
 #   tools\dev.ps1 check -DryRun           # the plan only
 #   tools\dev.ps1 check -Fast             # fast static + check-only loop
+#   tools\dev.ps1 check -Local            # fast inner loop (pinned incremental target + local nextest profile)
 #   tools\dev.ps1 check -Base HEAD        # only uncommitted changes
 #   tools\dev.ps1 ci wip/my-topic         # watch the runs its last push started
 #   tools\dev.ps1 ci wip/my-topic -Dispatch host,android   # start them on the branch

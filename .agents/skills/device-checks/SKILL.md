@@ -35,7 +35,7 @@ Use this skill when a check needs real hardware; prove what you can with unit, f
 ## Android handheld, TV, phone (adb)
 
 1. Connect: `adb devices`; over Wi-Fi `adb connect <ip>:<port>`, first time `adb pair <ip>:<pairing-port>` with the code the user reads from the device. Pass `-s <serial>` when more than one is attached.
-2. Build: `python tools/build_lock.py --lane gradle --label nightjar-apk -- cmd /c client\gradlew.bat -p client --no-daemon --max-workers=2 assembleNonRootDebug`
+2. Build (single-ABI fast profile for arm64 devices; omit `-PabiFilters`/`-PrustProfile` for universal/release checks): `python tools/build_lock.py --lane gradle --label nightjar-apk -- cmd /c client\gradlew.bat -p client --no-daemon --max-workers=2 -PabiFilters=arm64-v8a -PrustProfile=android-dev assembleNonRootDebug`
 3. Install: `adb -s <serial> install -r client/app/build/outputs/apk/nonRoot/debug/app-nonRoot-debug.apk` (package `com.butterpollo.client.debug`; build with `-PdebugIdSuffix=.<tag>` for a side-by-side copy).
 4. Evidence: `adb -s <serial> logcat -v threadtime` to a file; `adb -s <serial> exec-out screencap -p` for screenshots.
 5. Scripted cases: `-Batch retroid` (see also `tools/hw/host_gone.py`). Gradle unit tests run on the PC and prove nothing about a device.

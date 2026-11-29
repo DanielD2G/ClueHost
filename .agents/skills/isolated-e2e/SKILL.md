@@ -35,9 +35,9 @@ Machine settings (`$BUTTERPOLLO_TEST_PYTHON`, fixtures in `C:\src\butterpollo-re
   - `python rust/tests/web_api.py`
 - **Shaped slow-link test (`bottleneck.py`):**
   ```powershell
-  python tools/dev.py cargo -- build --release -p butterpollo-probes --bin udp_shaper
+  python tools/dev.py cargo -- build --profile fixture -p butterpollo-probes --bin udp_shaper
   New-Item -ItemType Directory -Force <work-dir> | Out-Null
-  Copy-Item <target>\release\udp_shaper.exe <work-dir>
+  Copy-Item <target>\fixture\udp_shaper.exe <work-dir>
   python rust/release/bottleneck.py --package <pkg-dir> --work <work-dir> `
       --client C:\src\butterpollo-release\fixtures\moonlight-client.exe `
       --shaper <work-dir>\udp_shaper.exe `

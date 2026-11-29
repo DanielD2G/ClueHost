@@ -42,10 +42,12 @@ Use this skill when preparing a release, assembling release notes, checking serv
    python tools/arch_check.py
    python tools/code_map.py check
    python tools/generated_docs.py --check
+   python tools/dev.py test-suite tools
+   python tools/dev.py test-suite rust/release
    git diff --check
    pwsh rust/build.ps1
    ```
-   Also verify `cargo fmt -- --check` (without `--all`) and `python -m unittest discover -s tools -p "test_*.py"`.
+   Also verify `cargo fmt -- --check` (without `--all`).
 4. **Pre-release hardware validation (MANDATORY before tagging):**
    Validate the exact green `main` release candidate on real hardware **before** pushing `v<version>` (exit code 3 = AMD encoder hang — stop and investigate, never retry; fix any failure on `main` and re-validate before tagging):
    ```powershell

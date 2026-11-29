@@ -36,9 +36,7 @@ Use this skill whenever writing or reviewing changes touching NVENC, CUDA intero
 
 ```powershell
 $env:TEMP="D:\t"; $env:TMP="D:\t"
-python tools/dev.py cargo -- test -p butterpollo-media-policy --locked nvenc
-python tools/dev.py cargo -- test -p butterpollo-win-graphics --locked nvenc
-python tools/dev.py cargo -- test -p butterpollo-win-graphics --locked nvidia_
-python tools/dev.py cargo -- clippy -p butterpollo-media-policy -p butterpollo-win-graphics --all-targets -- -D warnings
+python tools/dev.py cargo --incremental -- nextest run -p butterpollo-media-policy -p butterpollo-win-graphics --locked -E 'test(nvenc) | test(nvidia_)'
+python tools/dev.py cargo --incremental -- clippy -p butterpollo-media-policy -p butterpollo-win-graphics --all-targets -- -D warnings
 python tools/arch_check.py
 ```

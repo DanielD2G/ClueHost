@@ -44,10 +44,12 @@ Use this skill when adding a paired-client HTTPS endpoint under `/api/native/v1`
 
 ```powershell
 $env:TEMP="D:\t"; $env:TMP="D:\t"
-python tools/dev.py cargo -- test --manifest-path client/protocol/Cargo.toml -p rubylight-native-api -p nightjar-policy -p nightjar-core --locked
-python tools/dev.py cargo -- test -p butterpollo-session -p butterpollo-web --locked
-python tools/dev.py cargo -- test -p butterpollo-host-tests --test nvhttp_parity --locked
+# Fast inner loop (pinned incremental target):
+python tools/dev.py cargo --client --incremental -- nextest run -p rubylight-native-api -p nightjar-policy -p nightjar-core --locked
+python tools/dev.py cargo --incremental -- nextest run -p butterpollo-session -p butterpollo-web --locked
+python tools/dev.py cargo --incremental -- nextest run -p butterpollo-host-tests --test nvhttp_parity --locked
 python tools/arch_check.py
 python tools/code_map.py check
+tools\dev.ps1 check -Local
 git diff --check
 ```

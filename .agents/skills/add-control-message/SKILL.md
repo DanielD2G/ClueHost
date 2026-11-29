@@ -45,9 +45,12 @@ Use this skill when adding a client<->host control-stream message on ENet (or We
 
 ```powershell
 $env:TEMP="D:\t"; $env:TMP="D:\t"
-python tools/dev.py cargo -- test --manifest-path client/protocol/Cargo.toml -p rubylight-protocol -p nightjar-core --locked
-python tools/dev.py cargo -- test -p butterpollo-host-tests --test reconnect_tests --locked
-python tools/dev.py cargo -- test -p rubylight-interop --locked
+# Fast inner loop (pinned incremental target, direct crate tests + dependant compile checks):
+tools\dev.ps1 check -Local
+python tools/dev.py cargo --client --incremental -- nextest run -p rubylight-protocol -p nightjar-core --locked
+python tools/dev.py cargo --incremental -- nextest run -p butterpollo-host-tests --test reconnect_tests --locked
+python tools/dev.py cargo --incremental -- nextest run -p rubylight-interop --locked
+# Pre-push full affected suite:
 python tools/arch_check.py
 python tools/code_map.py check
 tools\dev.ps1 check
