@@ -66,7 +66,8 @@ pub(in crate::input) fn interface_present(guid: GUID) -> bool {
 }
 
 pub(in crate::input) fn request(size: u32, id: Option<u32>) -> Vec<u8> {
-    let mut b = size.to_le_bytes().to_vec();
+    let mut b = Vec::with_capacity(size as usize);
+    b.extend_from_slice(&size.to_le_bytes());
     b.extend_from_slice(&2u16.to_le_bytes());
     b.extend_from_slice(&0u16.to_le_bytes());
     if let Some(id) = id {

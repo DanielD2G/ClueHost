@@ -128,6 +128,55 @@ pub(super) fn vhf_battery_state(state: u8) -> u8 {
     }) as u8
 }
 
+/// Builds the 12-byte VHF IOCTL header with a slot id on the stack.
+fn header_with_slot(size: u32, slot: u32) -> [u8; 12] {
+    let mut b = [0u8; 12];
+    b[0..4].copy_from_slice(&size.to_le_bytes());
+    b[4..6].copy_from_slice(&2u16.to_le_bytes());
+    b[8..12].copy_from_slice(&slot.to_le_bytes());
+    b
+}
+
+fn plug_packet(slot: u32, profile: u16) -> [u8; 16] {
+    let mut b = [0u8; 16];
+    b[0..12].copy_from_slice(&header_with_slot(16, slot));
+    b[12..14].copy_from_slice(&profile.to_le_bytes());
+    b
+}
+
+fn submit_packet(slot: u32, buttons: u32, left: u8, right: u8, sticks: &[i16; 4]) -> [u8; 28] {
+    let mut b = [0u8; 28];
+    b[0..12].copy_from_slice(&header_with_slot(28, slot));
+    b[12..16].copy_from_slice(&buttons.to_le_bytes());
+    for (i, stick) in sticks.iter().enumerate() {
+        let offset = 16 + i * 2;
+        b[offset..offset + 2].copy_from_slice(&stick.to_le_bytes());
+    }
+    b[24] = left;
+    b[25] = right;
+    b
+}
+
+fn motion_packet(slot: u32, kind: u8, xyz: &[f32; 3]) -> [u8; 28] {
+    let mut b = [0u8; 28];
+    b[0..12].copy_from_slice(&header_with_slot(28, slot));
+    b[12] = kind;
+    for (i, f) in xyz.iter().enumerate() {
+        let offset = 16 + i * 4;
+        let scaled = (*f as f64 * 1000.).clamp(i32::MIN as f64, i32::MAX as f64) as i32;
+        b[offset..offset + 4].copy_from_slice(&scaled.to_le_bytes());
+    }
+    b
+}
+
+fn battery_packet(slot: u32, state: u8, percent: u8) -> [u8; 16] {
+    let mut b = [0u8; 16];
+    b[0..12].copy_from_slice(&header_with_slot(16, slot));
+    b[12] = percent;
+    b[13] = vhf_battery_state(state);
+    b
+}
+
 pub(super) enum Backend {
     /// The VHF gamepad driver, which the installer brings: Xbox One, Xbox
     /// Series, DualShock 4, DualSense, Switch Pro and Steam Controller pads in
@@ -206,16 +255,15 @@ impl Backend {
             Self::Fake(_) => "fake",
         }
     }
-    fn ioctl(
+    fn ioctl_into(
         &mut self,
         function: u32,
         data: &[u8],
-        output: usize,
-    ) -> windows::core::Result<Vec<u8>> {
+        out: &mut [u8],
+    ) -> windows::core::Result<usize> {
         // SAFETY: self owns a synchronous device handle; both initialized buffers and
         // the byte-count output live through DeviceIoControl, with lengths within their allocations.
         unsafe {
-            let mut result = vec![0; output];
             let mut n = 0;
             DeviceIoControl(
                 match self {
@@ -232,18 +280,34 @@ impl Backend {
                 (0x22 << 16) | (3 << 14) | (function << 2),
                 Some(data.as_ptr().cast()),
                 data.len() as u32,
-                (output != 0).then_some(result.as_mut_ptr().cast()),
-                output as u32,
+                (!out.is_empty()).then_some(out.as_mut_ptr().cast()),
+                out.len() as u32,
                 Some(&mut n),
                 None,
             )?;
-            result.truncate(n as usize);
-            Ok(result)
+            Ok(n as usize)
         }
+    }
+    fn ioctl(
+        &mut self,
+        function: u32,
+        data: &[u8],
+        output: usize,
+    ) -> windows::core::Result<Vec<u8>> {
+        let mut result = vec![0; output];
+        let n = self.ioctl_into(function, data, &mut result)?;
+        result.truncate(n);
+        Ok(result)
     }
     /// A request to the VHF driver, its refusal of the handle marked.
     fn call(&mut self, function: u32, data: &[u8], output: usize) -> Result<Vec<u8>> {
         self.ioctl(function, data, output).map_err(driver_error)
+    }
+    /// A write-only request to the VHF driver with no output allocation.
+    fn call_empty(&mut self, function: u32, data: &[u8]) -> Result<()> {
+        self.ioctl_into(function, data, &mut [])
+            .map(|_| ())
+            .map_err(driver_error)
     }
     pub(super) fn plug(&mut self, slot: u32, profile: u16) -> Result<()> {
         #[cfg(test)]
@@ -253,10 +317,8 @@ impl Backend {
         if let Self::Vigem(client) = self {
             return client.plug(slot, profile);
         }
-        let mut b = request(16, Some(slot));
-        b.extend_from_slice(&profile.to_le_bytes());
-        b.extend_from_slice(&0u16.to_le_bytes());
-        self.ioctl(0x801, &b, 0).map_err(plug_error)?;
+        let b = plug_packet(slot, profile);
+        self.ioctl_into(0x801, &b, &mut []).map_err(plug_error)?;
         Ok(())
     }
     pub(super) fn unplug(&mut self, slot: u32) -> Result<()> {
@@ -267,8 +329,7 @@ impl Backend {
         if let Self::Vigem(client) = self {
             return client.unplug(slot);
         }
-        self.call(0x802, &request(12, Some(slot)), 0)?;
-        Ok(())
+        self.call_empty(0x802, &header_with_slot(12, slot))
     }
     pub(super) fn submit(
         &mut self,
@@ -285,14 +346,8 @@ impl Backend {
         if let Self::Vigem(client) = self {
             return client.submit(slot, buttons, left, right, sticks);
         }
-        let mut b = request(28, Some(slot));
-        b.extend_from_slice(&buttons.to_le_bytes());
-        for stick in sticks {
-            b.extend_from_slice(&stick.to_le_bytes());
-        }
-        b.extend_from_slice(&[left, right, 0, 0]);
-        self.call(0x803, &b, 0)?;
-        Ok(())
+        let b = submit_packet(slot, buttons, left, right, sticks);
+        self.call_empty(0x803, &b)
     }
     pub(super) fn motion(&mut self, slot: u32, kind: u8, xyz: &[f32; 3]) -> Result<()> {
         #[cfg(test)]
@@ -302,15 +357,8 @@ impl Backend {
         if let Self::Vigem(client) = self {
             return client.motion(slot, kind, xyz);
         }
-        let mut b = request(28, Some(slot));
-        b.extend_from_slice(&[kind, 0, 0, 0]);
-        for f in xyz {
-            b.extend_from_slice(
-                &((*f as f64 * 1000.).clamp(i32::MIN as f64, i32::MAX as f64) as i32).to_le_bytes(),
-            );
-        }
-        self.call(0x806, &b, 0)?;
-        Ok(())
+        let b = motion_packet(slot, kind, xyz);
+        self.call_empty(0x806, &b)
     }
     pub(super) fn touch(&mut self, update: &GamepadTouchRequest) -> Result<()> {
         #[cfg(test)]
@@ -320,8 +368,7 @@ impl Backend {
         if let Self::Vigem(client) = self {
             return client.touch(update.global, update.slot, update.event, update.position);
         }
-        self.call(0x805, &update.packet, 0)?;
-        Ok(())
+        self.call_empty(0x805, &update.packet)
     }
     pub(super) fn battery(&mut self, slot: u32, state: u8, percent: u8) -> Result<()> {
         #[cfg(test)]
@@ -331,10 +378,8 @@ impl Backend {
         if let Self::Vigem(client) = self {
             return client.battery(slot, state, percent);
         }
-        let mut b = request(16, Some(slot));
-        b.extend_from_slice(&[percent, vhf_battery_state(state), 0, 0]);
-        self.call(0x807, &b, 0)?;
-        Ok(())
+        let b = battery_packet(slot, state, percent);
+        self.call_empty(0x807, &b)
     }
     /// The real Steam Controller's firmware attributes for a Steam Controller
     /// slot. A driver that predates the request fails it with
@@ -350,8 +395,7 @@ impl Backend {
             driver.steam_attributes.push((slot, *attributes));
             return Ok(());
         }
-        self.call(ATTRIBUTES_IOCTL, &attributes_request(slot, attributes), 0)?;
-        Ok(())
+        self.call_empty(ATTRIBUTES_IOCTL, &attributes_request(slot, attributes))
     }
     pub(super) fn feedback(&mut self, slot: u32) -> Result<Option<(u16, Vec<u8>)>> {
         #[cfg(test)]
@@ -361,7 +405,9 @@ impl Backend {
         if let Self::Vigem(client) = self {
             return client.feedback(slot);
         }
-        decode_feedback(self.ioctl(0x804, &request(12, Some(slot)), 48))
+        let req = header_with_slot(12, slot);
+        let mut out = [0u8; 48];
+        decode_feedback_slice(self.ioctl_into(0x804, &req, &mut out).map(|n| &out[..n]))
     }
 }
 
@@ -408,7 +454,7 @@ impl Backend {
     }
 }
 
-fn decode_feedback(result: windows::core::Result<Vec<u8>>) -> Result<Option<(u16, Vec<u8>)>> {
+fn decode_feedback_slice(result: windows::core::Result<&[u8]>) -> Result<Option<(u16, Vec<u8>)>> {
     let b = match result {
         // libvirtualgamepad's poll_feedback consumes one pending event, or
         // returns STATUS_NO_MORE_ENTRIES. An empty queue is normal at 125 Hz.
@@ -423,6 +469,14 @@ fn decode_feedback(result: windows::core::Result<Vec<u8>>) -> Result<Option<(u16
         }
     }
     Ok(None)
+}
+
+#[cfg(test)]
+fn decode_feedback(result: windows::core::Result<Vec<u8>>) -> Result<Option<(u16, Vec<u8>)>> {
+    match result {
+        Ok(b) => decode_feedback_slice(Ok(&b)),
+        Err(error) => decode_feedback_slice(Err(error)),
+    }
 }
 
 impl Drop for Backend {

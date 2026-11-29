@@ -87,6 +87,14 @@ struct PendingIo(OVERLAPPED, #[allow(dead_code)] Vec<u8>);
 // on the associated event finishes.
 unsafe impl Send for PendingIo {}
 
+impl PendingIo {
+    /// Pre-allocated for both 20-byte XUSB and 71-byte DS4 reports so steady-state submits
+    /// reuse one heap-pinned `OVERLAPPED` + buffer without allocating per report.
+    fn new() -> Box<Self> {
+        Box::new(Self(OVERLAPPED::default(), Vec::with_capacity(72)))
+    }
+}
+
 /// Hands an in-flight timed-out overlapped IO buffer and replaced event handle
 /// to a reaper thread; if spawning fails (or replacing the event fails), retries
 /// `cancel_and_wait` synchronously and leaks any still-in-flight `pending`/`stale`
@@ -127,29 +135,30 @@ fn abandon_io_with<P: Send + 'static>(
 
 fn control(bus: HANDLE, code: u32, data: Vec<u8>) -> Result<()> {
     let mut ev = event()?;
-    control_with(bus, &mut ev, code, data, CONTROL_TIMEOUT_MS)
+    let mut pending = Box::new(PendingIo(OVERLAPPED::default(), Vec::new()));
+    control_reused(bus, &mut ev, &mut pending, code, &data, CONTROL_TIMEOUT_MS)
 }
-/// One request on `event`, which the request resets as it starts; the
-/// client reuses one for every report instead of creating one each time.
-fn control_with(
+/// One request on `event` using a reusable heap-pinned [`PendingIo`]; the client reuses both
+/// for every report instead of creating an event or allocating an IO buffer each time.
+fn control_reused(
     bus: HANDLE,
     event: &mut OwnedHandle,
+    pending: &mut Box<PendingIo>,
     code: u32,
-    data: Vec<u8>,
+    data: &[u8],
     timeout_ms: u32,
 ) -> Result<()> {
-    let mut pending = Box::new(PendingIo(
-        OVERLAPPED {
-            hEvent: handle(event),
-            ..Default::default()
-        },
-        data,
-    ));
+    pending.0 = OVERLAPPED {
+        hEvent: handle(event),
+        ..Default::default()
+    };
+    pending.1.clear();
+    pending.1.extend_from_slice(data);
     let mut transferred = 0;
     // SAFETY: `pending` lives on the heap for the entire IRP; if cancellation does not finish
-    // within `CANCEL_WAIT_MS`, ownership of both `pending` and the replaced event handle moves to
-    // a detached waiter thread (or is leaked after a retry if spawn fails) rather than blocking
-    // the caller or freeing in-flight kernel buffers.
+    // within `CANCEL_WAIT_MS`, `std::mem::replace` moves the exact heap-pinned `Box<PendingIo>`
+    // and replaced event handle to a detached waiter thread (or leaks them after a retry if spawn
+    // fails) while installing a fresh buffer for subsequent calls.
     unsafe {
         let started = DeviceIoControl(
             bus,
@@ -174,8 +183,9 @@ fn control_with(
                 }
                 bail!("ViGEmBus request {code:#x} timed out");
             }
+            let abandoned = std::mem::replace(pending, PendingIo::new());
             abandon_io_with(
-                pending,
+                abandoned,
                 event,
                 |pending, stale| {
                     let _ = CancelIoEx(bus, Some(&pending.0));
@@ -464,15 +474,21 @@ thread_local! {
 }
 
 impl Target {
-    /// Sends a DualShock 4's report as it is at `now`, on `event`.
-    fn send_ds4(&mut self, event: &mut OwnedHandle, now: Instant) -> Result<()> {
+    /// Sends a DualShock 4's report as it is at `now`, on `event` and `pending`.
+    fn send_ds4(
+        &mut self,
+        event: &mut OwnedHandle,
+        pending: &mut Box<PendingIo>,
+        now: Instant,
+    ) -> Result<()> {
         let ds4 = self.ds4.as_mut().context("not a ViGEmBus DualShock 4")?;
         let data = ds4.packet(self.serial, now);
-        report_result(control_with(
+        report_result(control_reused(
             self.bus,
             event,
+            pending,
             DS4_SUBMIT,
-            data.to_vec(),
+            &data,
             REPORT_TIMEOUT_MS,
         ))
     }
@@ -500,6 +516,8 @@ pub(super) struct Client {
     targets: BTreeMap<u32, Target>,
     /// The event every report waits on, one per client rather than per report.
     submitted: OwnedHandle,
+    /// Heap-pinned overlapped IO buffer reused across report submissions.
+    submit_io: Box<PendingIo>,
     bus: OwnedHandle,
 }
 impl Client {
@@ -507,6 +525,7 @@ impl Client {
         Ok(Self {
             targets: BTreeMap::new(),
             submitted: event()?,
+            submit_io: PendingIo::new(),
             bus: open_bus()?,
         })
     }
@@ -516,19 +535,20 @@ impl Client {
         Ok(Self {
             targets: BTreeMap::new(),
             submitted: event()?,
+            submit_io: PendingIo::new(),
             bus: event()?,
         })
     }
     fn target(&mut self, slot: u32) -> Result<&mut Target> {
-        self.parts(slot).map(|(target, _)| target)
+        self.parts(slot).map(|(target, _, _)| target)
     }
-    /// A slot's target with the event its reports wait on.
-    fn parts(&mut self, slot: u32) -> Result<(&mut Target, &mut OwnedHandle)> {
+    /// A slot's target with the event and reusable IO buffer its reports wait on.
+    fn parts(&mut self, slot: u32) -> Result<(&mut Target, &mut OwnedHandle, &mut Box<PendingIo>)> {
         let target = self
             .targets
             .get_mut(&slot)
             .with_context(|| format!("no ViGEmBus pad in slot {slot}"))?;
-        Ok((target, &mut self.submitted))
+        Ok((target, &mut self.submitted, &mut self.submit_io))
     }
     pub(super) fn plug(&mut self, slot: u32, profile: u16) -> Result<()> {
         // One pad per slot: try to take the old target out before the new one
@@ -598,7 +618,7 @@ impl Client {
                 let now = Instant::now();
                 target.ds4 = Some(Ds4::new(now));
                 // At rest from the start, held flat rather than in free fall.
-                target.send_ds4(&mut self.submitted, now)?;
+                target.send_ds4(&mut self.submitted, &mut self.submit_io, now)?;
             }
             self.targets.insert(slot, target);
             return Ok(());
@@ -618,23 +638,24 @@ impl Client {
         right: u8,
         sticks: &[i16; 4],
     ) -> Result<()> {
-        let (target, submitted) = self.parts(slot)?;
+        let (target, submitted, submit_io) = self.parts(slot)?;
         if let Some(ds4) = &mut target.ds4 {
             ds4.report.state(buttons, left, right, sticks);
-            return target.send_ds4(submitted, Instant::now());
+            return target.send_ds4(submitted, submit_io, Instant::now());
         }
         let data = submit_packet(target.serial, buttons, left, right, sticks);
-        report_result(control_with(
+        report_result(control_reused(
             target.bus,
             submitted,
+            submit_io,
             XUSB_SUBMIT,
-            data.to_vec(),
+            &data,
             REPORT_TIMEOUT_MS,
         ))
     }
     /// Moonlight motion for a DualShock 4; an Xbox 360 pad has no sensors.
     pub(super) fn motion(&mut self, slot: u32, kind: u8, xyz: &[f32; 3]) -> Result<()> {
-        let (target, submitted) = self.parts(slot)?;
+        let (target, submitted, submit_io) = self.parts(slot)?;
         let Some(ds4) = &mut target.ds4 else {
             return Ok(());
         };
@@ -643,7 +664,7 @@ impl Client {
         if kind == 2 {
             ds4.gyro = now;
         }
-        target.send_ds4(submitted, now)
+        target.send_ds4(submitted, submit_io, now)
     }
     /// A touch on a DualShock 4's touchpad. One that doesn't reach the pad
     /// leaves the report as it was, as the gamepads' contact map does.
@@ -654,13 +675,13 @@ impl Client {
         event: u8,
         position: [f32; 2],
     ) -> Result<()> {
-        let (target, submitted) = self.parts(slot)?;
+        let (target, submitted, submit_io) = self.parts(slot)?;
         let Some(ds4) = &mut target.ds4 else {
             return Ok(());
         };
         let previous = ds4.report.clone();
         ds4.report.touch(contact, event, position);
-        let sent = target.send_ds4(submitted, Instant::now());
+        let sent = target.send_ds4(submitted, submit_io, Instant::now());
         if sent.is_err()
             && let Some(ds4) = &mut target.ds4
         {
@@ -669,12 +690,12 @@ impl Client {
         sent
     }
     pub(super) fn battery(&mut self, slot: u32, state: u8, percent: u8) -> Result<()> {
-        let (target, submitted) = self.parts(slot)?;
+        let (target, submitted, submit_io) = self.parts(slot)?;
         let Some(ds4) = &mut target.ds4 else {
             return Ok(());
         };
         ds4.report.battery(state, percent);
-        target.send_ds4(submitted, Instant::now())
+        target.send_ds4(submitted, submit_io, Instant::now())
     }
     /// Sends each DualShock 4's report again once it is [`DS4_KEEPALIVE`]
     /// old. Every pad is tried; the last failure is returned.
@@ -686,7 +707,7 @@ impl Client {
                 .ds4
                 .as_ref()
                 .is_some_and(|ds4| now.saturating_duration_since(ds4.sent) >= DS4_KEEPALIVE)
-                && let Err(error) = target.send_ds4(&mut self.submitted, now)
+                && let Err(error) = target.send_ds4(&mut self.submitted, &mut self.submit_io, now)
             {
                 result = Err(error);
             }

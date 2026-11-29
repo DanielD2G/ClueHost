@@ -148,6 +148,42 @@ fn pending_feedback_preserves_the_driver_kind_and_strengths() {
     assert_eq!(decode_feedback(Ok(vec![0; 48])).unwrap(), None);
 }
 
+#[test]
+fn stack_built_vhf_packets_match_wire_layout() {
+    assert_eq!(header_with_slot(12, 7).as_slice(), request(12, Some(7)));
+
+    let mut expected_plug = request(16, Some(3));
+    expected_plug.extend_from_slice(&6u16.to_le_bytes());
+    expected_plug.extend_from_slice(&0u16.to_le_bytes());
+    assert_eq!(plug_packet(3, 6).as_slice(), expected_plug);
+
+    let sticks = [i16::MIN, i16::MAX, -1234, 5678];
+    let mut expected_submit = request(28, Some(2));
+    expected_submit.extend_from_slice(&0x1234_5678u32.to_le_bytes());
+    for stick in &sticks {
+        expected_submit.extend_from_slice(&stick.to_le_bytes());
+    }
+    expected_submit.extend_from_slice(&[0xaa, 0x55, 0, 0]);
+    assert_eq!(
+        submit_packet(2, 0x1234_5678, 0xaa, 0x55, &sticks).as_slice(),
+        expected_submit
+    );
+
+    let xyz = [1.5f32, -9.80665, 1e12];
+    let mut expected_motion = request(28, Some(4));
+    expected_motion.extend_from_slice(&[2, 0, 0, 0]);
+    for f in &xyz {
+        expected_motion.extend_from_slice(
+            &((*f as f64 * 1000.).clamp(i32::MIN as f64, i32::MAX as f64) as i32).to_le_bytes(),
+        );
+    }
+    assert_eq!(motion_packet(4, 2, &xyz).as_slice(), expected_motion);
+
+    let mut expected_battery = request(16, Some(5));
+    expected_battery.extend_from_slice(&[85, vhf_battery_state(4), 0, 0]);
+    assert_eq!(battery_packet(5, 4, 85).as_slice(), expected_battery);
+}
+
 static HARDWARE: Mutex<()> = Mutex::new(());
 const SLOT: u32 = 15;
 

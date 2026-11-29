@@ -173,9 +173,16 @@ impl Media {
             for commit in host.socket_mut().roaming.take_commits() {
                 follow_roam(&h, self, &mut host, &peers, &socket, commit);
             }
-            let poll_feedback = Instant::now() >= feedback_at;
+            // Release held ENet ACKs right after input injection when no peer still waits
+            // on lazy injector creation inside `poll_peer`, so ACKs do not sit behind QoS,
+            // clipboard, extension, or feedback work.
+            if !peers.values().any(|p| !p.inputs.is_empty()) {
+                host.socket_mut().release()?;
+            }
+            let now = Instant::now();
+            let poll_feedback = now >= feedback_at;
             if poll_feedback {
-                feedback_at = Instant::now() + Duration::from_millis(8);
+                feedback_at = now + Duration::from_millis(8);
             }
             let mut remove = vec![];
             for (peer_id, p) in &mut peers {
@@ -216,7 +223,8 @@ impl Media {
             // and the acks went out, so the analysis delays neither.
             send_audio_haptics(&h, &mut host, &mut peers);
             expire_controllers(&h, &mut controller_cleanup);
-            if loop_config.refresh_housekeeping(&h) {
+            let sweep_due = unattended_sweep.due(Instant::now(), peers_came || peers_went);
+            if sweep_due && loop_config.refresh_housekeeping(&h) {
                 host.socket_mut()
                     .roaming
                     .set_enabled(loop_config.client_roaming);
@@ -231,7 +239,6 @@ impl Media {
                     .roaming
                     .retain_peers(&socket, |peer| live.contains(&peer));
             }
-            let sweep_due = unattended_sweep.due(Instant::now(), peers_came || peers_went);
             if (peers_went || sweep_due)
                 && (!self.roam_seqs.is_empty() || !self.control_seqs.is_empty())
             {

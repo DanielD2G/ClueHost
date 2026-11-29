@@ -106,6 +106,9 @@ pub(super) fn run<P: Pads>(
     // sleeps until an event comes.
     let mut polling = false;
     let mut known_controllers = 0u16;
+    let mut synced_warnings_version = 0u64;
+    let mut last_haptics_retained = u16::MAX;
+    let mut last_audio_retained = u16::MAX;
     let mut events = VecDeque::new();
     let mut handles = Vec::new();
     let mut stats = Stats::default();
@@ -116,6 +119,16 @@ pub(super) fn run<P: Pads>(
     let mut setup = Vec::new();
     let mut losses = Losses::default();
     let stopping = || shared.stop.load(Ordering::Acquire);
+    let sync_warnings = |pads_now: &mut P, synced: &mut u64| {
+        if shared.warnings_version.load(Ordering::Acquire) != *synced {
+            let current_warnings = {
+                let guard = shared.warnings.lock().unwrap();
+                *synced = shared.warnings_version.load(Ordering::Acquire);
+                guard.clone()
+            };
+            pads_now.warnings(current_warnings);
+        }
+    };
     let sync_audio_ready = |audio_ready: u16| -> bool {
         let previous = shared.audio_ready.swap(audio_ready, Ordering::AcqRel);
         let newly_ready = audio_ready & !previous;
@@ -135,7 +148,9 @@ pub(super) fn run<P: Pads>(
                 }
                 if queue.release || queue.policy.is_some() || !queue.events.is_empty() {
                     queued = queue.oldest.take();
-                    break queue.take_into(&mut events);
+                    let taken = queue.take_into(&mut events);
+                    shared.release_pending.store(false, Ordering::Release);
+                    break taken;
                 }
                 if pads.as_ref().is_some_and(|pads| {
                     pads.attach_ready() || ((polling || pads.plugged()) && pads.feedback_ready())
@@ -170,8 +185,7 @@ pub(super) fn run<P: Pads>(
         if let Some(policy) = pending_policy
             && let Some(pads_now) = &mut pads
         {
-            let current_warnings = shared.warnings.lock().unwrap().clone();
-            pads_now.warnings(current_warnings);
+            sync_warnings(pads_now, &mut synced_warnings_version);
             if let Err(error) = pads_now.set_policy(policy)
                 && !pads_now.lost()
             {
@@ -199,9 +213,14 @@ pub(super) fn run<P: Pads>(
             // Released or parked at session end: no rumble outlives it.
             steam.retain(0);
             send_steam(&mut steam);
+            last_haptics_retained = u16::MAX;
+            last_audio_retained = u16::MAX;
         }
         if forget_lost(shared, &mut pads, &mut losses, &mut retry, &poll) {
             (known_controllers, polling) = (0, false);
+            synced_warnings_version = 0;
+            last_haptics_retained = u16::MAX;
+            last_audio_retained = u16::MAX;
             steam.retain(0);
             send_steam(&mut steam);
         }
@@ -235,6 +254,9 @@ pub(super) fn run<P: Pads>(
             opened.set_wake(Arc::clone(&attach_wake));
             // The controllers arrive again without waiting for input.
             pads = Some(opened);
+            synced_warnings_version = 0;
+            last_haptics_retained = u16::MAX;
+            last_audio_retained = u16::MAX;
             for kept in std::mem::take(&mut setup).into_iter().rev() {
                 events.push_front(kept);
             }
@@ -244,7 +266,7 @@ pub(super) fn run<P: Pads>(
             if stopping() {
                 return;
             }
-            if shared.queue.lock().unwrap().release {
+            if shared.release_pending.load(Ordering::Acquire) {
                 break;
             }
             if pads.is_none() {
@@ -261,6 +283,9 @@ pub(super) fn run<P: Pads>(
                 };
                 opened.set_wake(Arc::clone(&attach_wake));
                 pads = Some(opened);
+                synced_warnings_version = 0;
+                last_haptics_retained = u16::MAX;
+                last_audio_retained = u16::MAX;
                 if !setup.is_empty() {
                     // The controllers arrive again first, on pads opened after
                     // the driver refused the last ones' handle or after it
@@ -278,8 +303,7 @@ pub(super) fn run<P: Pads>(
                 }
             }
             let Some(pads_now) = &mut pads else { continue };
-            let current_warnings = shared.warnings.lock().unwrap().clone();
-            pads_now.warnings(current_warnings);
+            sync_warnings(pads_now, &mut synced_warnings_version);
             match &event {
                 Event::Arrival { id, .. } if *id < 16 => {
                     shared
@@ -289,11 +313,14 @@ pub(super) fn run<P: Pads>(
                         .retain_controllers(!(1 << *id));
                     steam.retain(!(1 << *id));
                     send_steam(&mut steam);
+                    last_haptics_retained = u16::MAX;
+                    last_audio_retained = u16::MAX;
                 }
-                Event::Controller { active, .. } => {
+                Event::Controller { active, .. } if *active != last_haptics_retained => {
                     shared.haptics.lock().unwrap().retain_controllers(*active);
                     steam.retain(*active);
                     send_steam(&mut steam);
+                    last_haptics_retained = *active;
                 }
                 _ => {}
             }
@@ -310,6 +337,9 @@ pub(super) fn run<P: Pads>(
                 // driver opened again, which the log says.
                 if forget_lost(shared, &mut pads, &mut losses, &mut retry, &poll) {
                     (known_controllers, polling) = (0, false);
+                    synced_warnings_version = 0;
+                    last_haptics_retained = u16::MAX;
+                    last_audio_retained = u16::MAX;
                     steam.retain(0);
                     send_steam(&mut steam);
                 }
@@ -331,7 +361,7 @@ pub(super) fn run<P: Pads>(
             match applied {
                 Err(error) => shared.warnings.lock().unwrap().event("input_gamepad_injection", format!("Controller input failed ({error:#}); some controls may not work. Check the selected gamepad profile and virtual driver."), butterpollo_session::session::EVENT_PERIOD),
                 Ok(()) => {
-                    if losses.recovered(Instant::now()) {
+                    if losses.warned && losses.recovered(Instant::now()) {
                         shared.warnings.lock().unwrap().clear(DRIVER_LOST);
                     }
                     match &event {
@@ -343,16 +373,22 @@ pub(super) fn run<P: Pads>(
                             shared.wake.notify_all();
                         }
                         Event::Controller { id, active, .. } => {
-                            let mut audio = shared.audio_input.lock().unwrap();
-                            audio.retain_controllers(*active);
-                            if *id < 16 && active & (1 << *id) != 0 {
-                                if known_controllers & (1 << *id) == 0 {
+                            let bit = if *id < 16 { 1u16 << *id } else { 0 };
+                            let arrived =
+                                bit != 0 && (*active & bit) != 0 && (known_controllers & bit) == 0;
+                            let removed = (known_controllers & !*active) != 0;
+                            if arrived || removed || *active != last_audio_retained {
+                                let mut audio = shared.audio_input.lock().unwrap();
+                                if *active != last_audio_retained {
+                                    audio.retain_controllers(*active);
+                                    last_audio_retained = *active;
+                                }
+                                if arrived {
                                     audio.arrived(*id);
                                 }
-                                known_controllers |= 1 << *id;
+                                known_controllers = (known_controllers | (bit & *active)) & *active;
+                                shared.ready.fetch_and(*active, Ordering::Release);
                             }
-                            known_controllers &= *active;
-                            shared.ready.fetch_and(*active, Ordering::Release);
                         }
                         _ => {}
                     }
@@ -411,27 +447,31 @@ pub(super) fn run<P: Pads>(
                 .store(pads.steam_pads(), Ordering::Release);
             let feedback = pads.feedback();
             let drained = pads.feedback_drained();
+            // Anchor the next poll deadline after `refresh()` and `feedback()` finish so a
+            // stalled driver call (e.g. WUDFHost under CPU load) cannot leave `poll_at`
+            // already expired and trigger back-to-back blocking polls with no cooldown.
+            let polled_at = Instant::now();
             if !feedback.is_empty() || drained > 0 {
-                fast_until = Some(now + FAST_SPAN);
+                fast_until = Some(polled_at + FAST_SPAN);
             }
-            poll_at = poll.next(now, fast_until);
+            poll_at = poll.next(polled_at, fast_until);
             for (id, kind, data) in feedback {
                 report(PadReport::Feedback { id, kind, data });
             }
-            stats.poll(drained, now);
-            if let Some(window) = stats.take_due(now) {
+            stats.poll(drained, polled_at);
+            if let Some(window) = stats.take_due(polled_at) {
                 window.log();
             }
             let steam_haptics = pads.steam_haptics();
             if shared.haptics_on.load(Ordering::Acquire) && !shared.parked.load(Ordering::Acquire) {
                 for haptic in &steam_haptics {
-                    steam.apply(haptic, now);
+                    steam.apply(haptic, polled_at);
                 }
             } else {
                 steam.retain(0);
             }
             send_steam(&mut steam);
-            let audio_input = shared.audio_input.lock().unwrap().take(Instant::now());
+            let audio_input = shared.audio_input.lock().unwrap().take(polled_at);
             for input in audio_input {
                 if !shared.parked.load(Ordering::Acquire) {
                     pads.audio(input.id, input.kind, &input.payload);
@@ -442,7 +482,7 @@ pub(super) fn run<P: Pads>(
             if !speaker.is_empty() && !shared.parked.load(Ordering::Acquire) {
                 let mut queue = shared.speaker.lock().unwrap();
                 for frame in speaker {
-                    queue.push(frame, now);
+                    queue.push(frame, polled_at);
                 }
                 wake_feedback = true;
             }
@@ -450,7 +490,7 @@ pub(super) fn run<P: Pads>(
             if !pcm.is_empty() && !shared.parked.load(Ordering::Acquire) {
                 let mut queue = shared.haptics.lock().unwrap();
                 for frame in pcm {
-                    queue.push(frame, now);
+                    queue.push(frame, polled_at);
                 }
                 wake_feedback = true;
             }
@@ -466,6 +506,9 @@ pub(super) fn run<P: Pads>(
         // A feedback poll the driver refused: no more polls on that handle.
         if forget_lost(shared, &mut pads, &mut losses, &mut retry, &poll) {
             (known_controllers, polling) = (0, false);
+            synced_warnings_version = 0;
+            last_haptics_retained = u16::MAX;
+            last_audio_retained = u16::MAX;
             steam.retain(0);
             send_steam(&mut steam);
         }

@@ -187,6 +187,21 @@ fn a_report_built_on_the_stack_matches_the_xusb_submit_packet() {
 }
 
 #[test]
+fn pending_io_preallocates_for_xusb_and_ds4_reports_without_reallocation() {
+    let mut pending = PendingIo::new();
+    let ptr = pending.1.as_ptr();
+    let cap = pending.1.capacity();
+    assert!(cap >= 71, "capacity {cap} must cover 71-byte DS4 reports");
+    for len in [20usize, 71, 20, 71] {
+        pending.1.clear();
+        pending.1.extend_from_slice(&vec![0x5a; len]);
+        assert_eq!(pending.1.len(), len);
+        assert_eq!(pending.1.as_ptr(), ptr);
+        assert_eq!(pending.1.capacity(), cap);
+    }
+}
+
+#[test]
 fn a_notification_that_will_not_re_arm_keeps_the_report_that_arrived() -> Result<()> {
     // A request that completed with a rumble, on a bus no new request starts on.
     let bus = INVALID_HANDLE_VALUE;

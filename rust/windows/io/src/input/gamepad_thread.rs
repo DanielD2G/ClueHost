@@ -12,7 +12,7 @@ use std::{
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     sync::{
         Arc, Condvar, Mutex, MutexGuard,
-        atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering},
         mpsc,
     },
     thread::JoinHandle,
@@ -275,7 +275,13 @@ impl Pads for Gamepads {
 
 struct Shared {
     warnings: Mutex<Arc<butterpollo_session::session::Warnings>>,
+    /// Monotonic counter incremented under `warnings` on `set_warnings` so the
+    /// worker only locks and clones `warnings` when it actually changed.
+    warnings_version: AtomicU64,
     queue: Mutex<Queue>,
+    /// Mirrors `queue.release` under `queue` so the worker can check for a pending
+    /// release between events without contending on the queue mutex.
+    release_pending: AtomicBool,
     /// Signalled with `wake` for the gamepad thread, which waits on it and
     /// the drivers' feedback events together; `wake` stays for
     /// [`GamepadThread::wait_ready`].
@@ -411,7 +417,9 @@ impl GamepadThread {
         };
         let shared = Arc::new(Shared {
             warnings: Mutex::new(warnings),
+            warnings_version: AtomicU64::new(1),
             queue: Mutex::default(),
+            release_pending: AtomicBool::new(false),
             wake_event,
             feedback_waker: Mutex::default(),
             haptics: Mutex::default(),
@@ -458,7 +466,9 @@ impl GamepadThread {
     }
     /// Queue an event for the pads; never waits for the driver.
     pub fn set_warnings(&self, warnings: Arc<butterpollo_session::session::Warnings>) {
-        *self.shared.warnings.lock().unwrap() = warnings;
+        let mut guard = self.shared.warnings.lock().unwrap();
+        *guard = warnings;
+        self.shared.warnings_version.fetch_add(1, Ordering::Release);
     }
     /// Updates a retained thread's policy without tearing down its virtual pads.
     pub fn set_policy(&self, policy: butterpollo_input_policy::input_policy::Policy) {
@@ -541,6 +551,7 @@ impl GamepadThread {
         queue.events.clear();
         queue.oldest = None;
         queue.release = true;
+        self.shared.release_pending.store(true, Ordering::Release);
         self.shared.haptics.lock().unwrap().retain_controllers(0);
         self.shared.speaker.lock().unwrap().retain_controllers(0);
         self.shared.audio_input.lock().unwrap().release_pcm();

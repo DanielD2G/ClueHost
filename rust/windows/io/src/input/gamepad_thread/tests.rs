@@ -576,3 +576,139 @@ fn set_policy_does_not_block_while_driver_open_stalls() {
     gate.open();
     pads.stop_within(Duration::from_secs(5)).unwrap();
 }
+
+#[test]
+fn slow_feedback_poll_anchors_next_deadline_after_completion() {
+    struct SlowFeedback {
+        plugged: bool,
+        poll_starts: Arc<Mutex<Vec<Instant>>>,
+        stall: Duration,
+    }
+    impl Pads for SlowFeedback {
+        fn apply(&mut self, _: &Event) -> Result<()> {
+            self.plugged = true;
+            Ok(())
+        }
+        fn refresh(&mut self) -> Result<()> {
+            Ok(())
+        }
+        fn feedback(&mut self) -> Vec<(u16, u16, Vec<u8>)> {
+            let mut starts = self.poll_starts.lock().unwrap();
+            let first = starts.is_empty();
+            starts.push(Instant::now());
+            drop(starts);
+            if first {
+                std::thread::sleep(self.stall);
+            }
+            Vec::new()
+        }
+        fn motion_supported(&self, _: u16) -> bool {
+            false
+        }
+        fn plugged(&self) -> bool {
+            self.plugged
+        }
+        fn release_all(&mut self) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    let poll_starts = Arc::new(Mutex::new(Vec::new()));
+    let stall = Duration::from_millis(60);
+    let every = Duration::from_millis(40);
+    let pads = GamepadThread::spawn_polled(
+        {
+            let poll_starts = Arc::clone(&poll_starts);
+            move || {
+                Ok(SlowFeedback {
+                    plugged: false,
+                    poll_starts: Arc::clone(&poll_starts),
+                    stall,
+                })
+            }
+        },
+        Default::default(),
+        Polling {
+            every,
+            fast: false,
+            backoff: BACKOFF,
+            reopen: REOPEN,
+        },
+    )
+    .unwrap();
+    pads.send(state(0, 1, 0, 0));
+    Gate::default().wait_until(|| poll_starts.lock().unwrap().len() >= 2);
+    let starts = poll_starts.lock().unwrap().clone();
+    pads.stop_within(Duration::from_secs(5)).unwrap();
+    // Poll 2 must wait a full `every` interval after Poll 1 completed (`stall` + `every`),
+    // rather than firing back-to-back right after `stall`.
+    let gap = starts[1].saturating_duration_since(starts[0]);
+    assert!(
+        gap >= stall + Duration::from_millis(25),
+        "second feedback poll fired back-to-back after slow poll (gap={gap:?}, stall={stall:?}, every={every:?})"
+    );
+}
+
+#[test]
+fn warnings_updates_propagate_to_open_pads_when_version_advances() {
+    struct WarningSpy {
+        synced: Arc<Mutex<Vec<usize>>>,
+        plugged: bool,
+    }
+    impl Pads for WarningSpy {
+        fn warnings(&mut self, warnings: Arc<butterpollo_session::session::Warnings>) {
+            self.synced
+                .lock()
+                .unwrap()
+                .push(Arc::as_ptr(&warnings) as usize);
+        }
+        fn apply(&mut self, _: &Event) -> Result<()> {
+            self.plugged = true;
+            Ok(())
+        }
+        fn refresh(&mut self) -> Result<()> {
+            Ok(())
+        }
+        fn feedback(&mut self) -> Vec<(u16, u16, Vec<u8>)> {
+            Vec::new()
+        }
+        fn motion_supported(&self, _: u16) -> bool {
+            false
+        }
+        fn plugged(&self) -> bool {
+            self.plugged
+        }
+        fn release_all(&mut self) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    let initial = Arc::new(butterpollo_session::session::Warnings::default());
+    let updated = Arc::new(butterpollo_session::session::Warnings::default());
+    let synced = Arc::new(Mutex::new(Vec::new()));
+    let pads = GamepadThread::spawn_reported(
+        {
+            let synced = Arc::clone(&synced);
+            move || {
+                Ok(WarningSpy {
+                    synced: Arc::clone(&synced),
+                    plugged: false,
+                })
+            }
+        },
+        Arc::clone(&initial),
+    )
+    .unwrap();
+    pads.send(state(0, 1, 0, 1));
+    pads.send(state(0, 1, 0, 2));
+    Gate::default().wait_until(|| !synced.lock().unwrap().is_empty());
+    // Steady-state events with unchanged warnings do not repeatedly resync.
+    pads.send(state(0, 1, 1, 3));
+    pads.set_warnings(Arc::clone(&updated));
+    pads.send(state(0, 1, 0, 4));
+    let expected = Arc::as_ptr(&updated) as usize;
+    Gate::default().wait_until(|| synced.lock().unwrap().last() == Some(&expected));
+    let seen = synced.lock().unwrap().clone();
+    pads.stop_within(Duration::from_secs(5)).unwrap();
+    assert_eq!(seen, vec![Arc::as_ptr(&initial) as usize, expected]);
+}

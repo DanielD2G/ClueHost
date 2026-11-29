@@ -28,13 +28,21 @@ pub(super) fn sync_stream_output(
     latest: &Source,
     output: &mut String,
 ) {
-    if s.launch.guest().is_some() {
+    let live = if s.launch.guest().is_some() {
         let live = latest.output();
-        *s.output.write().unwrap() = live.clone();
-        *output = live;
+        if *output != live {
+            *output = live.clone();
+        }
+        live
     } else {
-        *s.output.write().unwrap() = prepared.output();
-        *output = prepared.display_target().0;
+        let display_target = prepared.display_target().0;
+        if *output != display_target {
+            *output = display_target;
+        }
+        prepared.output()
+    };
+    if s.output.read().unwrap().as_str() != live {
+        *s.output.write().unwrap() = live;
     }
 }
 
