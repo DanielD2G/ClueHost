@@ -276,7 +276,10 @@ impl SwapChainProcessor {
             };
 
             if (hr as u32) == E_PENDING {
-                pacer.on_idle();
+                // Do not call `pacer.on_idle()` here: on a 480/1000 Hz virtual display, a fast
+                // GPU finishes copying a frame well before the next VSync and hits `E_PENDING`
+                // between every consecutive burst frame. `BurstPacer::on_frame` already resets
+                // its streak whenever the real gap between acquisitions is `>= min_interval`.
                 // A final desktop update may have arrived while all ring slots were busy.
                 // Retry only the owned retained copy, after giving a newer acquisition
                 // priority. No IddCx surface remains in use here.

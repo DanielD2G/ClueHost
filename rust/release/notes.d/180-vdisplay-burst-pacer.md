@@ -1,0 +1,1 @@
+- **Lower idle virtual-display GPU usage on VRR streams.** Fixed the virtual display driver's burst pacer resetting its burst streak whenever `IddCxSwapChainReleaseAndAcquireBuffer2` returned `E_PENDING` between 480 Hz VSyncs on fast GPUs, so sustained over-rate desktop compositions now cap to 2x stream FPS instead of running at 230–480 fps while active games stay unpaced (#180).

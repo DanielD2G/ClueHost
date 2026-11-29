@@ -40,6 +40,11 @@ impl RetainedSnapshotPolicy {
 /// burst pacing engages (lets paired DWM compositions `<2 ms` apart pass unpaced).
 pub const BURST_GRACE: u32 = 2;
 
+/// Maximum wake-up slack after a paced wait for the next acquisition to still count as part
+/// of the same sustained burst (covers timer jitter plus one 480 Hz VSync period without
+/// keeping burst pacing latched across a slower 60–90 fps game or an idle pause).
+pub const PACE_CONTINUE_SLACK: Duration = Duration::from_millis(3);
+
 /// Minimum acquisition interval enforced during sustained over-rate bursts. Active games at
 /// `<= 2x stream_fps` never trip this threshold and see zero added latency.
 pub fn burst_min_interval(ring_open: bool, stream_rate_mhz: u32) -> Duration {
@@ -72,11 +77,12 @@ impl BurstPacer {
         min_interval: Duration,
     ) -> Duration {
         let previous = self.last_acquire.replace(acquire_at);
+        let continue_window = PACE_CONTINUE_SLACK.min(min_interval);
         let fast = previous
             .is_some_and(|prev| acquire_at.saturating_duration_since(prev) < min_interval)
-            || self
-                .paced_until
-                .is_some_and(|target| acquire_at.saturating_duration_since(target) < min_interval);
+            || self.paced_until.is_some_and(|target| {
+                acquire_at.saturating_duration_since(target) < continue_window
+            });
         if fast {
             self.fast_streak = self.fast_streak.saturating_add(1);
         } else {
@@ -538,5 +544,41 @@ mod tests {
             pacer.on_frame(acq6, acq6 + Duration::from_micros(300), min_interval),
             Duration::ZERO
         );
+    }
+
+    #[test]
+    fn burst_pacer_caps_480hz_bursts_without_epending_reset_and_exits_for_90fps_games() {
+        let mut pacer = BurstPacer::default();
+        let min_interval = burst_min_interval(true, 60_000); // 8 ms (125 Hz cap)
+        let t0 = Instant::now();
+
+        // 480 Hz VRR VSyncs arrive 2.08 ms apart while GPU copy takes 0.3 ms (so the swap-chain
+        // loop hits E_PENDING between every frame and does NOT call on_idle).
+        let acq1 = t0;
+        assert_eq!(
+            pacer.on_frame(acq1, acq1 + Duration::from_micros(300), min_interval),
+            Duration::ZERO
+        );
+        let acq2 = t0 + Duration::from_micros(2_083);
+        assert_eq!(
+            pacer.on_frame(acq2, acq2 + Duration::from_micros(300), min_interval),
+            Duration::ZERO
+        );
+        let acq3 = t0 + Duration::from_micros(4_166);
+        let fin3 = acq3 + Duration::from_micros(300);
+        let wait3 = pacer.on_frame(acq3, fin3, min_interval);
+        assert_eq!(wait3, Duration::from_micros(7_700));
+
+        // Next 480 Hz VSync arrives ~2.08 ms after the paced wait completes: still in burst.
+        let acq4 = fin3 + wait3 + Duration::from_micros(2_083);
+        let fin4 = acq4 + Duration::from_micros(300);
+        let wait4 = pacer.on_frame(acq4, fin4, min_interval);
+        assert_eq!(wait4, Duration::from_micros(7_700));
+
+        // Burst ends and a 90 fps game (11.1 ms frame spacing) takes over without on_idle():
+        // arrival is 3.1 ms past paced_until (>= PACE_CONTINUE_SLACK), so pacing exits cleanly.
+        let acq5 = acq4 + Duration::from_micros(11_111);
+        let fin5 = acq5 + Duration::from_micros(300);
+        assert_eq!(pacer.on_frame(acq5, fin5, min_interval), Duration::ZERO);
     }
 }
