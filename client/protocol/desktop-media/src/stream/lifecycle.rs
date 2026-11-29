@@ -389,6 +389,7 @@ impl Streaming {
         unsafe { SDL_ShowCursor() };
         pads.reset();
         self.skipped_picture = None;
+        phase::reset_display_timing();
         self.taken_frames.clear();
         self.taken_slices.clear();
         clear_shared_pictures(&self.shared);

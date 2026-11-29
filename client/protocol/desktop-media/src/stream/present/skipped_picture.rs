@@ -10,12 +10,27 @@ pub(in crate::stream::present) const REFUSED_IN_A_ROW: u32 = 4;
 pub(in crate::stream::present) const REFUSED_OF_64_WIDENS: u32 = 8;
 /// How much longer the hold gets each time.
 pub(in crate::stream::present) const HOLD_STEP_US: u64 = 500;
-/// Pictures between looks at a hold that grew. A bad spell on the network passes, and half a minute
-/// apart the cost on a display that needs the longer hold is small.
-pub(in crate::stream::present) const PICTURES_SHORTEN: u32 = 4096;
-/// Refused presents among those that let it get a step shorter: late pictures now and then (0.5 to
-/// 1.6%) must not keep it long for good, where too short a hold refuses far more.
-const REFUSED_SHORTEN: u32 = 64;
+/// Pictures to wait after widening before another burst can widen the hold again (~1.4 s at 90 fps,
+/// ~1.1 s at 120 fps), so a single short network burst cannot ratchet the hold up multiple steps.
+pub(in crate::stream::present) const WIDEN_COOLDOWN: u32 = 128;
+/// Pictures between looks at a hold that grew (~11 s at 90 fps, ~8.5 s at 120 fps). A bad spell on
+/// the network passes, and the hold steps back down promptly once refusals stop.
+pub(in crate::stream::present) const PICTURES_SHORTEN: u32 = 1024;
+/// Refused presents among those that let it get a step shorter (1.56%, matching 64/4096): late
+/// pictures now and then (0.5 to 1.6%) must not keep it long for good, where too short a hold
+/// refuses far more.
+const REFUSED_SHORTEN: u32 = 16;
+
+/// What a shown picture changed in [`SkippedPicture`]'s pacing state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShownOutcome {
+    /// Hold and waiting state did not change.
+    Unchanged,
+    /// A clean window ended waiting mode so no-wait presents can try again.
+    ResumedNoWait,
+    /// A clean window shortened a hold that had grown back toward its base.
+    Shortened(std::time::Duration),
+}
 
 /// Refreshes that showed a picture again, among `MISSED_OF` pictures, before each picture waits its
 /// turn (`SkippedPicture::missed`): 1.5%, two windows in a row. Once settled, a window at 120 Hz
@@ -56,12 +71,28 @@ pub struct SkippedPicture {
     /// Refusals kept coming even once the hold passed a whole refresh: wait for each picture's
     /// turn (`SDL_RenderPresent`) until a clean window lets no-wait presents try again.
     waiting: bool,
+    /// Pictures left before another refusal burst may widen the hold again.
+    widen_cooldown: u32,
 }
 
 impl SkippedPicture {
     pub fn new(hold: std::time::Duration) -> Self {
         let hold_us = hold.as_micros() as u64;
-        Self { due_us: None, in_a_row: 0, hold_us, base_us: hold_us, recent: 0, pictures: 0, refused: 0, missed_of: 0, missed: 0, missed_often: false, settling: MISSED_OF, waiting: false }
+        Self {
+            due_us: None,
+            in_a_row: 0,
+            hold_us,
+            base_us: hold_us,
+            recent: 0,
+            pictures: 0,
+            refused: 0,
+            missed_of: 0,
+            missed: 0,
+            missed_often: false,
+            settling: MISSED_OF,
+            waiting: false,
+            widen_cooldown: 0,
+        }
     }
 
     /// Another display or stream rate: what the hold grew to says nothing about its deadline.
@@ -75,6 +106,7 @@ impl SkippedPicture {
         self.missed_often = false;
         self.settling = MISSED_OF;
         self.waiting = false;
+        self.widen_cooldown = 0;
     }
 
     /// A refresh showed the last picture again although this one was on its way: it came too late
@@ -89,11 +121,16 @@ impl SkippedPicture {
         if self.missed < MISSED_WAIT || !self.missed_often || self.hold_us > refresh_us { return None; }
         self.missed = 0;
         self.hold_us = refresh_us + HOLD_STEP_US;
+        self.pictures = 0;
+        self.refused = 0;
+        self.widen_cooldown = WIDEN_COOLDOWN;
         Some(self.hold())
     }
 
     /// One more picture toward the next look at the hold.
-    pub(in crate::stream::present) fn count(&mut self, refused: bool) {
+    pub(in crate::stream::present) fn count(&mut self, refused: bool) -> ShownOutcome {
+        let cooling = self.widen_cooldown > 0;
+        self.widen_cooldown = self.widen_cooldown.saturating_sub(1);
         self.settling = self.settling.saturating_sub(1);
         self.missed_of += 1;
         if self.missed_of >= MISSED_OF {
@@ -101,19 +138,29 @@ impl SkippedPicture {
             self.missed_often = self.missed >= MISSED_WAIT;
             self.missed = 0;
         }
-        self.pictures += 1;
-        self.refused += u32::from(refused);
-        if self.pictures >= PICTURES_SHORTEN {
+        self.pictures = self.pictures.saturating_add(1);
+        // Refusals in the tail of the burst that just widened the hold do not poison recovery.
+        if refused && !cooling {
+            self.refused = self.refused.saturating_add(1);
+        }
+        let mut outcome = ShownOutcome::Unchanged;
+        if !refused && self.pictures >= PICTURES_SHORTEN {
             if self.refused <= REFUSED_SHORTEN {
                 if self.waiting {
                     self.waiting = false;
+                    outcome = ShownOutcome::ResumedNoWait;
                 } else {
-                    self.hold_us = self.hold_us.saturating_sub(HOLD_STEP_US).max(self.base_us);
+                    let next = self.hold_us.saturating_sub(HOLD_STEP_US).max(self.base_us);
+                    if next < self.hold_us {
+                        self.hold_us = next;
+                        outcome = ShownOutcome::Shortened(self.hold());
+                    }
                 }
             }
             self.pictures = 0;
             self.refused = 0;
         }
+        outcome
     }
 
     pub fn hold(&self) -> std::time::Duration {
@@ -128,31 +175,35 @@ impl SkippedPicture {
     pub fn skipped(&mut self, now_us: u64, frame_us: u64, refresh_us: u64) -> Option<std::time::Duration> {
         self.due_us = Some(now_us + frame_us + frame_us / 2);
         self.in_a_row += 1;
+        let cooling = self.widen_cooldown > 0;
         self.count(true);
+        if cooling {
+            self.recent = 0;
+            return None;
+        }
         self.recent = self.recent << 1 | 1;
         if self.recent.count_ones() < REFUSED_OF_64_WIDENS || !a_picture_a_refresh(frame_us, refresh_us) {
             return None;
         }
         self.recent = 0;
+        self.pictures = 0;
+        self.refused = 0;
+        self.widen_cooldown = WIDEN_COOLDOWN;
         if self.hold_us > refresh_us {
             self.waiting = true;
-            self.pictures = 0;
-            self.refused = 0;
             return None;
         }
         self.hold_us += HOLD_STEP_US;
         Some(self.hold())
     }
 
-    /// A picture was presented: nothing is left to draw. Returns whether a clean window ended
-    /// waiting mode so no-wait presents can try again.
-    pub fn shown(&mut self) -> bool {
-        let was_waiting = self.waiting;
+    /// A picture was presented: nothing is left to draw. Reports whether a clean window ended
+    /// waiting mode or shortened a hold that had grown.
+    pub fn shown(&mut self) -> ShownOutcome {
         self.due_us = None;
         self.in_a_row = 0;
         self.recent <<= 1;
-        self.count(false);
-        was_waiting && !self.waiting
+        self.count(false)
     }
 
     /// Whether presents have fallen back to waiting for each picture's turn because no-wait

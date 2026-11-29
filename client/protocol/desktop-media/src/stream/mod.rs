@@ -663,6 +663,7 @@ impl Streaming {
         crate::sdl::forget_swapchain_answers();
         self.phase.reset();
         phase::reset_display_timing();
+        self.skipped.restart();
         #[cfg(target_os = "linux")]
         {
             self.kms_last_flip_us = None;

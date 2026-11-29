@@ -127,12 +127,42 @@ fn a_hold_that_grew_comes_back_once_the_pictures_stop_being_refused() {
     while skipped.skipped(0, 8_333, 8_333).is_none() {}
     assert_eq!(skipped.hold_us, 5_500);
     let left = PICTURES_SHORTEN - skipped.pictures;
-    for _ in 0..left - 1 { skipped.shown(); }
+    for _ in 0..left - 1 { assert_eq!(skipped.shown(), ShownOutcome::Unchanged); }
     assert_eq!(skipped.hold_us, 5_500);
-    skipped.shown();
+    assert_eq!(skipped.shown(), ShownOutcome::Shortened(REFUSED_HOLD), "a step shorter");
     assert_eq!(skipped.hold(), REFUSED_HOLD, "a step shorter");
-    for _ in 0..PICTURES_SHORTEN { skipped.shown(); }
+    for _ in 0..PICTURES_SHORTEN { assert_eq!(skipped.shown(), ShownOutcome::Unchanged); }
     assert_eq!(skipped.hold(), REFUSED_HOLD, "never below where it started");
+}
+
+/// Regression for Nightjar #226: a single short burst of refusals must not ratchet the hold up
+/// multiple steps in under a second, and prior refusals must not poison the shorten window once
+/// the burst passes.
+#[test]
+fn brief_burst_widens_at_most_once_and_recovers_in_one_clean_window() {
+    // 90 fps on 89.89 Hz Steam Deck OLED.
+    let (frame, refresh) = (11_111, 11_125);
+    let mut skipped = SkippedPicture::new(REFUSED_HOLD);
+    // Simulate a burst that refuses 40 of 80 pictures (~0.9 s at 90 fps).
+    let mut widens = 0;
+    for _ in 0..40 {
+        if skipped.skipped(0, frame, refresh).is_some() {
+            widens += 1;
+        }
+        skipped.shown();
+    }
+    assert_eq!(widens, 1, "cooldown stops a single <1 s burst from stacking multiple widen steps");
+    assert_eq!(skipped.hold_us, 5_500);
+    // Even if many refusals happened before the widen, widening reset the shorten window, so one
+    // clean PICTURES_SHORTEN window (~11 s at 90 fps) brings the hold right back down to base.
+    let mut shortened_to = None;
+    for _ in 0..PICTURES_SHORTEN {
+        if let ShownOutcome::Shortened(hold) = skipped.shown() {
+            shortened_to = Some(hold);
+        }
+    }
+    assert_eq!(shortened_to, Some(REFUSED_HOLD));
+    assert_eq!(skipped.hold(), REFUSED_HOLD);
 }
 
 /// A late picture is refused now and then for good, or the hold would only ever grow.

@@ -626,7 +626,17 @@ impl Streaming {
         }
         // A redraw for the menu or the overlay leaves a kept picture to be shown and counted.
         self.overlay_redraw_at = None;
-        if has_picture && self.skipped.shown() { eprintln!("nightjar: pacing: trying no-wait presents again (hold {:?})", self.skipped.hold()); }
+        if has_picture && !flipped.present_failed {
+            match self.skipped.shown() {
+                present::ShownOutcome::Unchanged => {}
+                present::ShownOutcome::ResumedNoWait => {
+                    eprintln!("nightjar: pacing: trying no-wait presents again (hold {:?})", self.skipped.hold());
+                }
+                present::ShownOutcome::Shortened(hold) => {
+                    eprintln!("nightjar: pacing: presents stopped waiting, each now tries for {hold:?}");
+                }
+            }
+        }
         #[cfg(target_os = "linux")]
         if has_picture && !by_kms {
             let total_replaced = self.shared.counters.replaced.load(Ordering::Relaxed);
