@@ -1987,3 +1987,4 @@
 ["Could not play on PC speakers while streaming (device busy or disconnected). Headphones and remote devices continue normally.", "스트리밍 중 PC 스피커로 재생할 수 없습니다(장치가 사용 중이거나 연결 해제됨). 헤드폰과 원격 기기는 정상적으로 계속 재생됩니다."]
 ["Loading party audio…", "파티 오디오 불러오는 중…"]
 ["Not set", "설정 안 됨"]
+["Sharing this device with usbipd-win needs administrator rights, so it isn’t attached automatically. Share it with usbipd bind, or press Forward with usbipd-win.", "usbipd-win으로 이 기기를 공유하려면 관리자 권한이 필요하므로 자동으로 연결되지 않습니다. usbipd bind로 공유하거나 usbipd-win으로 전달을 누르세요."]

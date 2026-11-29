@@ -1987,3 +1987,4 @@
 ["Could not play on PC speakers while streaming (device busy or disconnected). Headphones and remote devices continue normally.", "Yayın sırasında PC hoparlörlerinden çalınamadı (aygıt meşgul veya bağlı değil). Kulaklıklar ve uzak cihazlar normal şekilde devam eder."]
 ["Loading party audio…", "Parti sesi yükleniyor…"]
 ["Not set", "Ayarlanmadı"]
+["Sharing this device with usbipd-win needs administrator rights, so it isn’t attached automatically. Share it with usbipd bind, or press Forward with usbipd-win.", "Bu cihazı usbipd-win ile paylaşmak yönetici hakları gerektirir, bu yüzden otomatik olarak bağlanmıyor. usbipd bind ile paylaşın veya usbipd-win ile yönlendir’e basın."]

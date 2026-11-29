@@ -1987,3 +1987,4 @@
 ["Could not play on PC speakers while streaming (device busy or disconnected). Headphones and remote devices continue normally.", "Impossibile riprodurre sugli altoparlanti del PC durante lo streaming (dispositivo occupato o scollegato). Cuffie e dispositivi remoti continuano normalmente."]
 ["Loading party audio…", "Caricamento audio di gruppo…"]
 ["Not set", "Non impostato"]
+["Sharing this device with usbipd-win needs administrator rights, so it isn’t attached automatically. Share it with usbipd bind, or press Forward with usbipd-win.", "Condividere questo dispositivo con usbipd-win richiede i diritti di amministratore, quindi non viene collegato automaticamente. Condividilo con usbipd bind oppure premi Inoltra con usbipd-win."]

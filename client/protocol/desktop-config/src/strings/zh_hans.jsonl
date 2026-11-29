@@ -1987,3 +1987,4 @@
 ["Could not play on PC speakers while streaming (device busy or disconnected). Headphones and remote devices continue normally.", "串流时无法通过电脑扬声器播放（设备正忙或已断开连接）。耳机和远程设备将继续正常播放。"]
 ["Loading party audio…", "正在加载派对音频…"]
 ["Not set", "未设置"]
+["Sharing this device with usbipd-win needs administrator rights, so it isn’t attached automatically. Share it with usbipd bind, or press Forward with usbipd-win.", "通过 usbipd-win 共享此设备需要管理员权限，因此不会自动连接。请先用 usbipd bind 共享，或按“通过 usbipd-win 转发”。"]

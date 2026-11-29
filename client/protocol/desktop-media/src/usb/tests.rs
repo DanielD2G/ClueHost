@@ -35,17 +35,17 @@ fn automatic_devices_attach_once_per_plug_in_on_any_port_and_retry_failures() {
     let local = [puck.clone(), receiver, tablet];
     let t0 = Instant::now();
     // Only the listed one that can be forwarded; not the unlisted tablet or the blocked receiver.
-    assert_eq!(auto_due(&local, &auto, &[], |_| false, &mut tried, t0), vec![puck.clone()]);
+    assert_eq!(auto_due(&local, &auto, &[], |_| false, &mut tried, t0), vec![(puck.clone(), Route::Direct)]);
     // Not again while it stays plugged in and attach succeeded / was user-detached.
     assert!(auto_due(&local, &auto, &[], |_| false, &mut tried, t0 + Duration::from_secs(30)).is_empty());
     // Failed automatic attach retries after cooldown while staying plugged in.
     tried.insert("1-2".into(), Some(t0 + Duration::from_secs(10)));
     assert!(auto_due(&local, &auto, &[], |_| false, &mut tried, t0 + Duration::from_secs(5)).is_empty());
-    assert_eq!(auto_due(&local, &auto, &[], |_| false, &mut tried, t0 + Duration::from_secs(10)), vec![puck]);
+    assert_eq!(auto_due(&local, &auto, &[], |_| false, &mut tried, t0 + Duration::from_secs(10)), vec![(puck, Route::Direct)]);
     // Unplugged, then plugged into another port: attached again immediately.
     assert!(auto_due(&[], &auto, &[], |_| false, &mut tried, t0).is_empty());
     let moved = plugged("2-1", 0x28de, 0x1304, None);
-    assert_eq!(auto_due(std::slice::from_ref(&moved), &auto, &[], |_| false, &mut tried, t0), std::slice::from_ref(&moved));
+    assert_eq!(auto_due(std::slice::from_ref(&moved), &auto, &[], |_| false, &mut tried, t0), vec![(moved.clone(), Route::Direct)]);
     // One the user attached already is left alone.
     let mut fresh = HashMap::new();
     assert!(auto_due(&[moved], &auto, &[], |busid| busid == "2-1", &mut fresh, t0).is_empty());
@@ -78,11 +78,11 @@ fn a_cancelled_password_prompt_stops_the_automatic_attach_until_the_user_acts() 
     let puck = plugged("1-2", 0x28de, 0x1304, None);
     let mut tried = HashMap::new();
     let local = [deck.clone(), puck.clone()];
-    assert_eq!(auto_due(&local, &auto, &hushed, |_| false, &mut tried, Instant::now()), vec![puck], "other devices still attach");
+    assert_eq!(auto_due(&local, &auto, &hushed, |_| false, &mut tried, Instant::now()), vec![(puck, Route::Direct)], "other devices still attach");
     assert!(auto_due(&[plugged("4-2", 0x28de, 0x1205, None)], &auto, &hushed, |_| false, &mut HashMap::new(), Instant::now()).is_empty());
     // A user action (Attach, or Automatic ticked again) takes it off the list.
     quiet.lock().unwrap().retain(|k| *k != auto_key(deck.vid, deck.pid));
-    assert_eq!(auto_due(std::slice::from_ref(&deck), &auto, &quiet.lock().unwrap(), |_| false, &mut HashMap::new(), Instant::now()), vec![deck]);
+    assert_eq!(auto_due(std::slice::from_ref(&deck), &auto, &quiet.lock().unwrap(), |_| false, &mut HashMap::new(), Instant::now()), vec![(deck, Route::Direct)]);
 }
 
 /// The native answer with these features and the usb permission.
@@ -724,4 +724,70 @@ fn the_automatic_attach_uses_kernel_server_when_polkit_allows_without_password()
     });
     assert!(err.is_err());
     assert_eq!(*quiet.lock().unwrap(), vec![auto_key(0x054c, 0x0ce6)]);
+}
+
+/// Windows devices already shared in `usbipd-win` (`usbipd bind`) show the Automatic toggle,
+/// trigger an on-demand `usbipd state` probe when listed in `usb_auto`, and route through
+/// `Route::Usbipd` without an administrator prompt (`#213`).
+#[test]
+fn windows_usbipd_shared_devices_offer_automatic_and_route_without_prompting() {
+    use std::time::{Duration, Instant};
+    use crate::usb_windows::StateDevice;
+    use super::auto::{auto_due, hushed_on_password_failure, needs_usbipd_probe};
+
+    let state_dev = |bus_id: Option<&str>, guid: Option<&str>| StateDevice {
+        bus_id: bus_id.map(str::to_owned),
+        instance_id: r"USB\VID_28DE&PID_1304\1".into(),
+        persisted_guid: guid.map(str::to_owned),
+        ..Default::default()
+    };
+    assert_eq!(usbipd_offer_for(None), UsbipdOffer::None);
+    assert_eq!(usbipd_offer_for(Some(&state_dev(None, Some("2f1e6a64-9b3c-4f0e-8d7a-0123456789ab")))), UsbipdOffer::None);
+    assert_eq!(usbipd_offer_for(Some(&state_dev(Some("2-3"), None))), UsbipdOffer::Ready);
+    assert_eq!(
+        usbipd_offer_for(Some(&state_dev(Some("2-3"), Some("2f1e6a64-9b3c-4f0e-8d7a-0123456789ab")))),
+        UsbipdOffer::Shared
+    );
+
+    let puck_with = |offer| Local { usbipd: offer, ..plugged("1-2.2", 0x28de, 0x1304, Some(Blocked::NoWinUsb("HidUsb".into()))) };
+    let shared_puck = puck_with(UsbipdOffer::Shared);
+    let ready_puck = puck_with(UsbipdOffer::Ready);
+    let unlisted_puck = puck_with(UsbipdOffer::None);
+
+    // UI Automatic visibility: shared usbipd-win devices offer it; unshared only when already on usb_auto.
+    assert!(shared_puck.can_auto(false));
+    assert!(!ready_puck.can_auto(false));
+    assert!(ready_puck.can_auto(true), "an existing usb_auto entry stays untickable");
+    assert!(!unlisted_puck.can_auto(false));
+    assert!(shared_puck.usbipd.available() && ready_puck.usbipd.available() && !unlisted_puck.usbipd.available());
+    assert!(blocked_message(&shared_puck).is_some_and(|m| m.contains("usbipd-win")));
+
+    // On-demand probe gate only fires for blocked devices on usb_auto that are neither hushed, busy, nor cooling down.
+    let auto = vec![auto_key(0x28de, 0x1304)];
+    let t0 = Instant::now();
+    let mut tried = HashMap::new();
+    assert!(!needs_usbipd_probe(std::slice::from_ref(&unlisted_puck), &[], &[], |_| false, &tried, t0));
+    assert!(needs_usbipd_probe(std::slice::from_ref(&unlisted_puck), &auto, &[], |_| false, &tried, t0));
+    assert!(!needs_usbipd_probe(std::slice::from_ref(&unlisted_puck), &auto, &auto, |_| false, &tried, t0), "hushed skips probe");
+    assert!(!needs_usbipd_probe(std::slice::from_ref(&unlisted_puck), &auto, &[], |b| b == "1-2.2", &tried, t0), "busy skips probe");
+
+    // Unlisted blocked device backs off in `tried` so the auto loop doesn't re-probe every 2s.
+    assert!(auto_due(std::slice::from_ref(&unlisted_puck), &auto, &[], |_| false, &mut tried, t0).is_empty());
+    assert!(!needs_usbipd_probe(std::slice::from_ref(&unlisted_puck), &auto, &[], |_| false, &tried, t0 + Duration::from_secs(2)));
+    assert!(needs_usbipd_probe(std::slice::from_ref(&unlisted_puck), &auto, &[], |_| false, &tried, t0 + Duration::from_secs(10)));
+
+    // Shared device routes through usbipd-win and is not re-probed while plugged in.
+    let mut tried = HashMap::new();
+    assert_eq!(
+        auto_due(std::slice::from_ref(&shared_puck), &auto, &[], |_| false, &mut tried, t0),
+        vec![(shared_puck.clone(), Route::Usbipd)]
+    );
+    assert!(!needs_usbipd_probe(std::slice::from_ref(&shared_puck), &auto, &[], |_| false, &tried, t0 + Duration::from_secs(30)));
+
+    // Unshared usbipd-win device is hushed cleanly when refused unattended.
+    let quiet = Mutex::new(Vec::new());
+    let err = hushed_on_password_failure::<()>(&quiet, &ready_puck, || Err(usbipd_unattended_refusal())).unwrap_err();
+    assert!(err.contains("usbipd bind"), "{err}");
+    assert_eq!(*quiet.lock().unwrap(), vec![auto_key(0x28de, 0x1304)]);
+    assert!(auto_due(std::slice::from_ref(&ready_puck), &auto, &quiet.lock().unwrap(), |_| false, &mut HashMap::new(), t0).is_empty());
 }

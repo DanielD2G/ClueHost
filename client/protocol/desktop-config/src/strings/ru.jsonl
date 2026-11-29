@@ -1987,3 +1987,4 @@
 ["Could not play on PC speakers while streaming (device busy or disconnected). Headphones and remote devices continue normally.", "Не удалось вывести звук на динамики ПК во время трансляции (устройство занято или отключено). Наушники и удалённые устройства работают как обычно."]
 ["Loading party audio…", "Загрузка аудио группы…"]
 ["Not set", "Не задано"]
+["Sharing this device with usbipd-win needs administrator rights, so it isn’t attached automatically. Share it with usbipd bind, or press Forward with usbipd-win.", "Для общего доступа к этому устройству через usbipd-win нужны права администратора, поэтому оно не подключается автоматически. Откройте к нему доступ командой usbipd bind или нажмите «Перенаправить через usbipd-win»."]

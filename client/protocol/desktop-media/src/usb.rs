@@ -6,10 +6,10 @@
 //! ([`usb_linux`](crate::usb_linux)) when available and fall back to libusb's asynchronous
 //! isochronous transfers ([`iso`]) otherwise; macOS serves all devices through libusb ([`iso`]).
 //! A Linux device libusb may not open goes to the kernel's USB/IP server instead when the user
-//! attaches it by hand (its password prompt never comes up by itself); a Windows
-//! device another driver holds goes through usbipd-win when the user asks for it
-//! (`usb_windows`). A controller being forwarded pauses as a gamepad
-//! ([`usb_arbitration`](crate::usb_arbitration)).
+//! attaches it by hand (or automatically when polkit authorizes it without a password prompt); a
+//! Windows device another driver holds goes through usbipd-win when the user asks for it, or
+//! automatically when it is already shared in usbipd-win (`usb_windows`). A controller being
+//! forwarded pauses as a gamepad ([`usb_arbitration`](crate::usb_arbitration)).
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -32,7 +32,7 @@ mod winusb;
 pub use auto::auto_key;
 #[cfg(target_os = "linux")]
 pub(crate) use auto::note_password_failed;
-#[cfg(all(target_os = "linux", test))]
+#[cfg(test)]
 pub(crate) use auto::password_failures;
 
 const CLASS_HUB: u8 = 9;
@@ -94,8 +94,23 @@ pub enum UsbipdOffer {
     None,
     /// usbipd-win isn't installed; it would forward the device with Windows' driver left on.
     NotInstalled,
-    /// usbipd-win lists it: the user may forward it through usbipd-win.
+    /// usbipd-win lists it, not yet shared: forwarding needs Windows' administrator prompt.
     Ready,
+    /// usbipd-win lists it and it is already shared (`usbipd bind`): forwarding needs no
+    /// administrator prompt, so automatic attach can forward it too.
+    Shared,
+}
+
+impl UsbipdOffer {
+    /// Whether the user can forward this device through usbipd-win.
+    pub fn available(self) -> bool {
+        matches!(self, Self::Ready | Self::Shared)
+    }
+
+    /// Whether usbipd-win already shares this device (no administrator prompt needed).
+    pub fn is_shared(self) -> bool {
+        self == Self::Shared
+    }
 }
 
 /// A device plugged in here, as the picker shows it.
@@ -112,12 +127,21 @@ pub struct Local {
     pub usbipd: UsbipdOffer,
 }
 
+impl Local {
+    /// Whether the stream controls should show the Automatic toggle for this device: direct
+    /// devices, devices already shared in usbipd-win (no administrator prompt needed), or any
+    /// device already on the automatic list so the user can untick it.
+    pub fn can_auto(&self, already_auto: bool) -> bool {
+        self.blocked.is_none() || self.usbipd.is_shared() || already_auto
+    }
+}
+
 /// Why `local` can't be forwarded as it is, with what usbipd-win would change about that.
 pub fn blocked_message(local: &Local) -> Option<String> {
     let blocked = local.blocked.as_ref()?.message();
     Some(match (&local.usbipd, local.blocked.as_ref()?) {
         (UsbipdOffer::NotInstalled, _) => format!("{blocked} {}", tr("Or install usbipd-win, then press Refresh, to forward it while Windows keeps its own driver.")),
-        (UsbipdOffer::Ready, Blocked::NoWinUsb(driver)) => trf("Another driver has this device ({}). Forward it with usbipd-win, which leaves that driver on it, or install WinUSB for it.", &[driver]),
+        (UsbipdOffer::Ready | UsbipdOffer::Shared, Blocked::NoWinUsb(driver)) => trf("Another driver has this device ({}). Forward it with usbipd-win, which leaves that driver on it, or install WinUSB for it.", &[driver]),
         _ => blocked,
     })
 }
@@ -159,6 +183,16 @@ pub fn list() -> Result<Vec<Local>, String> {
     Ok(local)
 }
 
+/// Classifies what usbipd-win can do for a Windows device based on its `usbipd state` entry.
+#[cfg(any(windows, test))]
+fn usbipd_offer_for(device: Option<&crate::usb_windows::StateDevice>) -> UsbipdOffer {
+    match device.filter(|d| d.busid().is_some()) {
+        Some(d) if d.shared() => UsbipdOffer::Shared,
+        Some(_) => UsbipdOffer::Ready,
+        None => UsbipdOffer::None,
+    }
+}
+
 /// Marks the devices another driver has that usbipd-win could forward. Runs `usbipd state` only
 /// when there is such a device and usbipd-win is installed.
 #[cfg(windows)]
@@ -177,8 +211,9 @@ fn offer_usbipd(local: &mut [Local]) {
     for device in local.iter_mut().filter(|l| blocked(l)) {
         // Only a device Nightjar can tell from every other: one Windows node at its port.
         let ids = crate::usb_winusb::instance_ids(&nodes, device.vid, device.pid, &ports_of(&device.busid));
-        let listed = matches!(ids.as_slice(), [id] if crate::usb_windows::find(&state, id).is_some_and(|d| d.busid().is_some()));
-        if listed { device.usbipd = UsbipdOffer::Ready; }
+        if let [id] = ids.as_slice() {
+            device.usbipd = usbipd_offer_for(crate::usb_windows::find(&state, id));
+        }
     }
 }
 
@@ -283,10 +318,19 @@ pub fn open(local: &Local, by_hand: bool) -> Result<Arc<dyn UsbDevice>, String> 
     open_or_kernel(opened, needs_password, kernel)
 }
 
-/// Opens `local` through usbipd-win, which the user asked for: Windows keeps its own driver on
-/// it, and usbipd-win lends it while it is attached ([`crate::usb_windows`]).
+/// Records that automatic forwarding through usbipd-win cannot run because the device is not
+/// shared yet (sharing requires Windows' administrator prompt) and returns the explanation.
+pub(crate) fn usbipd_unattended_refusal() -> String {
+    auto::note_password_failed();
+    tr("Sharing this device with usbipd-win needs administrator rights, so it isn’t attached automatically. Share it with usbipd bind, or press Forward with usbipd-win.").to_owned()
+}
+
+/// Opens `local` through usbipd-win: Windows keeps its own driver on it, and usbipd-win lends it
+/// while it is attached ([`crate::usb_windows`]). When `by_hand` is false (automatic attach),
+/// only a device already shared in usbipd-win is opened; never asks Windows for administrator
+/// rights unattended.
 #[cfg(windows)]
-fn open_usbipd(local: &Local) -> Result<Arc<dyn UsbDevice>, String> {
+fn open_usbipd(local: &Local, by_hand: bool) -> Result<Arc<dyn UsbDevice>, String> {
     let cli = crate::usb_windows::Cli::find().ok_or_else(|| tr("usbipd-win isn’t installed. Install it, then press Refresh.").to_owned())?;
     let journal = crate::usb_windows::Journal::real()?;
     let nodes = crate::usb_winusb::nodes()?;
@@ -296,11 +340,11 @@ fn open_usbipd(local: &Local) -> Result<Arc<dyn UsbDevice>, String> {
         _ => return Err(tr("Two identical devices are on the same port number of different USB controllers, so Nightjar can’t tell them apart for usbipd-win. Plug one into another port, then press Refresh.").to_owned()),
     };
     let picked = crate::usb_windows::Picked { busid: local.busid.clone(), vid: local.vid, pid: local.pid, instance_id, class: device_class(local) };
-    crate::usb_windows::open_with(Arc::new(cli), journal, crate::usb_windows::LOOPBACK, &picked).map(|device| device as Arc<dyn UsbDevice>)
+    crate::usb_windows::open_with_for(Arc::new(cli), journal, crate::usb_windows::LOOPBACK, &picked, by_hand).map(|device| device as Arc<dyn UsbDevice>)
 }
 
 #[cfg(not(windows))]
-fn open_usbipd(_: &Local) -> Result<Arc<dyn UsbDevice>, String> {
+fn open_usbipd(_: &Local, _: bool) -> Result<Arc<dyn UsbDevice>, String> {
     Err(trf("The device could not be opened: {}", &[&"usbipd-win"]))
 }
 
@@ -490,7 +534,14 @@ impl Panel {
     fn apply_listed(&mut self) {
         if let Some(result) = self.listed.lock().unwrap_or_else(PoisonError::into_inner).take() {
             match result {
-                Ok(local) => self.local = Some(local),
+                Ok(local) => {
+                    for device in &local {
+                        if device.usbipd.is_shared() {
+                            self.unhush(device);
+                        }
+                    }
+                    self.local = Some(local);
+                }
                 Err(e) => {
                     eprintln!("nightjar: USB: {e}");
                     self.local.get_or_insert_with(Vec::new);
@@ -569,6 +620,7 @@ impl Panel {
     /// Forwards `local` through usbipd-win, as the user asked (Windows has another driver on it).
     pub fn attach_usbipd_busid(&mut self, busid: &str) {
         if let Some(device) = self.local().iter().find(|d| d.busid == busid).cloned() {
+            self.unhush(&device);
             self.start_attach(&device, Route::Usbipd);
         }
     }
@@ -670,6 +722,13 @@ const ARBITRATION_WAIT: Duration = Duration::from_millis(1000);
 /// Opens `local` and asks the PC to attach it; what failed, for the user. A controller among
 /// them is paused here from now until the attachment ends ([`crate::usb_arbitration`]).
 fn attach_now(forwarder: &Forwarder, owner: u64, route: Route, by_hand: bool, local: &Local) -> Result<u32, String> {
+    // An unshared usbipd-win device needs Windows' administrator prompt, so automatic attach
+    // refuses it before claiming controller arbitration (avoiding a needless gamepad drop).
+    if route == Route::Usbipd && !by_hand && !local.usbipd.is_shared() {
+        let why = usbipd_unattended_refusal();
+        eprintln!("nightjar: USB {}: attaching {} failed: {why}", local.busid, local.name);
+        return Err(why);
+    }
     use crate::usb_arbitration::{Arbitrated, Forwarded, Registry};
     let device = Forwarded::new(local.vid, local.pid, &local.busid);
     let claim = if cfg!(windows) {
@@ -682,7 +741,7 @@ fn attach_now(forwarder: &Forwarder, owner: u64, route: Route, by_hand: bool, lo
     }
     let opened = match route {
         Route::Direct => open(local, by_hand),
-        Route::Usbipd => open_usbipd(local),
+        Route::Usbipd => open_usbipd(local, by_hand),
     };
     claim.finish_opening();
     let attached = opened.and_then(|device| forwarder.attach(Arbitrated::wrap(device, claim), &local.name).map_err(|e| attach_error(&e)));

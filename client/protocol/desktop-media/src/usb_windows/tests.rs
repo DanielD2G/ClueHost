@@ -437,3 +437,38 @@ fn a_failed_import_undoes_nightjars_share_and_a_users_share_stays() {
 
     assert!(open_with(Arc::new(Fake::default()), journal, LOOPBACK, &picked()).unwrap_err().contains("doesn’t list"));
 }
+
+#[test]
+fn unattended_open_imports_already_shared_device_and_refuses_unshared_without_prompt() {
+    let scratch = Scratch::new("unattended");
+    let journal = scratch.journal();
+
+    // Already shared by the user (`usbipd bind`): automatic attach imports with no UAC bind/unbind.
+    let fake = Arc::new(Fake::with(vec![listed(DUALSENSE, Some("1-3"), Some(OTHER_GUID))]));
+    let (addr, server) = usbip_server(Answer::Device(0x054c, 0x0ce6, "1-3"));
+    let device = open_with_for(fake.clone(), journal.clone(), addr, &picked(), false).unwrap();
+    device.release(true);
+    drop(device);
+    assert_eq!(fake.calls(), Vec::<String>::new(), "no bind or unbind on already-shared device");
+    assert_eq!(journal.entries().unwrap(), vec![]);
+    assert_eq!(fake.state().unwrap()[0].persisted_guid.as_deref(), Some(OTHER_GUID));
+    server.join().unwrap();
+
+    // Not shared yet: automatic attach refuses without calling `usbipd bind`, without touching the
+    // journal, and marks a password/elevation failure so the automatic loop hushes it.
+    let fake = Arc::new(Fake::with(vec![listed(DUALSENSE, Some("1-3"), None)]));
+    let before = crate::usb::password_failures();
+    let err = open_with_for(fake.clone(), journal.clone(), LOOPBACK, &picked(), false).unwrap_err();
+    assert!(err.contains("usbipd bind"), "{err}");
+    assert_eq!(crate::usb::password_failures(), before + 1);
+    assert_eq!(fake.calls(), Vec::<String>::new(), "unattended open must never invoke elevated bind");
+    assert_eq!(journal.entries().unwrap(), vec![]);
+
+    // Attached to another computer: refuses without hushing as an elevation failure.
+    let mut attached = listed(DUALSENSE, Some("1-3"), Some(OTHER_GUID));
+    attached.client_ip_address = Some(serde_json::json!("172.29.0.2"));
+    let before_attached = crate::usb::password_failures();
+    let err = share_for(&*fake, &journal, &attached, false).unwrap_err();
+    assert!(err.contains("Another computer"), "{err}");
+    assert_eq!(crate::usb::password_failures(), before_attached);
+}

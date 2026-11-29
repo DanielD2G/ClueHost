@@ -3,7 +3,9 @@
 //! keeps its own driver on it, and usbipd-win lends the device only while it is attached.
 //!
 //! The user asks for it per device in the stream controls ("Forward with usbipd-win"); nothing
-//! shares a device by itself. Sharing (`usbipd bind`) needs administrator rights, one Windows
+//! shares a device by itself. A device the user already shared (`usbipd bind`) also offers
+//! Automatic forwarding and attaches/detaches without an administrator prompt. Sharing
+//! (`usbipd bind`) needs administrator rights, one Windows
 //! prompt, and leaves the device's driver alone: usbipd-win takes the device only while a client
 //! has imported it and gives it back when that connection closes. Nightjar imports it on
 //! loopback ([`LOOPBACK`], never another address), checks that usbipd-win answered with the
@@ -292,9 +294,19 @@ fn attached_elsewhere(device: &StateDevice) -> bool {
 /// it is journaled, then bound (Windows asks for administrator rights), and the share's GUID is
 /// journaled as soon as usbipd-win lists it, while the prompt may still be up.
 pub fn share(usbipd: &dyn Usbipd, journal: &Journal, device: &StateDevice) -> Result<Share, String> {
+    share_for(usbipd, journal, device, true)
+}
+
+/// Shares `device` for an attachment (`by_hand = true`). When `by_hand` is false (automatic
+/// attach), only a device already shared in usbipd-win is used; never asks Windows for
+/// administrator rights unattended.
+pub fn share_for(usbipd: &dyn Usbipd, journal: &Journal, device: &StateDevice, by_hand: bool) -> Result<Share, String> {
     let busid = device.busid().ok_or_else(not_listed)?;
     if device.attached() { return Err(tr("Another computer has this device attached through usbipd-win.").to_owned()); }
     if device.shared() { return Ok(Share::Theirs); }
+    if !by_hand {
+        return Err(crate::usb::usbipd_unattended_refusal());
+    }
     let instance_id = device.instance_id.clone();
     let entry = |guid: Option<String>| Entry { instance_id: instance_id.clone(), busid: busid.to_owned(), guid, asked: false };
     journal.record(entry(None))?;
@@ -513,12 +525,22 @@ pub struct Picked {
 /// Shares `picked` through `usbipd` when the user hadn't, and imports it from `addr`. A share
 /// Nightjar made is undone at once when the import fails.
 pub fn open_with(usbipd: Arc<dyn Usbipd>, journal: Journal, addr: SocketAddr, picked: &Picked) -> Result<Arc<Shared>, String> {
+    open_with_for(usbipd, journal, addr, picked, true)
+}
+
+/// Shares `picked` through `usbipd` (only when `by_hand` is true and it isn't shared already)
+/// and imports it from `addr`. When `by_hand` is false (automatic attach), an unshared device is
+/// refused without prompting for administrator rights or touching the journal.
+pub fn open_with_for(usbipd: Arc<dyn Usbipd>, journal: Journal, addr: SocketAddr, picked: &Picked, by_hand: bool) -> Result<Arc<Shared>, String> {
     let state = usbipd.state()?;
     let device = find(&state, &picked.instance_id).ok_or_else(not_listed)?;
     let theirs = device.busid().ok_or_else(not_listed)?.to_owned();
+    if !by_hand && !device.shared() && !device.attached() {
+        return Err(crate::usb::usbipd_unattended_refusal());
+    }
     // Nothing is shared for an import that can't happen: usbipd-win's service must answer.
     reachable(addr)?;
-    let share = share(&*usbipd, &journal, device)?;
+    let share = share_for(&*usbipd, &journal, device, by_hand)?;
     let undo = |share: &Share| {
         if let Share::Ours { instance_id, guid } = share
             && let Err(e) = unshare(&*usbipd, &journal, instance_id, guid) {

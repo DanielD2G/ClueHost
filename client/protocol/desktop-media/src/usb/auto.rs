@@ -36,9 +36,9 @@ pub(crate) fn note_password_failed() {
     PASSWORD_FAILED.with(|failed| failed.set(failed.get() + 1));
 }
 
-/// How many opens on this thread needed the password and did not get through, for the tests of
-/// Linux's USB/IP server.
-#[cfg(all(test, target_os = "linux"))]
+/// How many opens on this thread needed the password or administrator rights and did not get
+/// through, for tests of unattended USB forwarding.
+#[cfg(test)]
 pub(crate) fn password_failures() -> u64 {
     PASSWORD_FAILED.with(Cell::get)
 }
@@ -58,10 +58,46 @@ pub(super) fn hushed_on_password_failure<T>(quiet: &Mutex<Vec<String>>, local: &
     result
 }
 
-/// The devices of `local` to attach automatically now: on the list and not on `quiet`,
-/// forwardable, not attached or being opened, and either unseen since plug-in (`tried` has no
-/// entry) or past their failed retry cooldown (`Some(retry_at) <= now`). `tried` forgets
-/// unplugged devices.
+/// How the automatic attach opens `device`, or `None` when it cannot be forwarded automatically.
+pub(super) fn auto_route(device: &Local) -> Option<Route> {
+    if device.blocked.is_none() {
+        Some(Route::Direct)
+    } else if device.usbipd.available() {
+        Some(Route::Usbipd)
+    } else {
+        None
+    }
+}
+
+/// Whether `local` has any Windows non-WinUSB device on `auto` (not hushed, busy, or cooling
+/// down) that needs `offer_usbipd` (`usbipd state`) before deciding whether it can attach
+/// automatically.
+#[cfg(any(windows, test))]
+pub(super) fn needs_usbipd_probe(
+    local: &[Local],
+    auto: &[String],
+    quiet: &[String],
+    busy: impl Fn(&str) -> bool,
+    tried: &HashMap<String, Option<Instant>>,
+    now: Instant,
+) -> bool {
+    local.iter().any(|device| {
+        if !matches!(device.blocked, Some(super::Blocked::NoWinUsb(_))) { return false; }
+        let key = auto_key(device.vid, device.pid);
+        if !auto.contains(&key) || quiet.contains(&key) || busy(&device.busid) { return false; }
+        match tried.get(&device.busid) {
+            Some(None) => false,
+            Some(Some(retry_at)) if now < *retry_at => false,
+            _ => true,
+        }
+    })
+}
+
+/// The devices of `local` to attach automatically now, with their route: on the list and not on
+/// `quiet`, forwardable (directly or through usbipd-win), not attached or being opened, and either
+/// unseen since plug-in (`tried` has no entry) or past their failed retry cooldown
+/// (`Some(retry_at) <= now`). `tried` forgets unplugged devices and backs off blocked devices
+/// usbipd-win does not offer so Windows does not re-probe `usbipd state` on every poll tick.
 pub(super) fn auto_due(
     local: &[Local],
     auto: &[String],
@@ -69,20 +105,24 @@ pub(super) fn auto_due(
     busy: impl Fn(&str) -> bool,
     tried: &mut HashMap<String, Option<Instant>>,
     now: Instant,
-) -> Vec<Local> {
+) -> Vec<(Local, Route)> {
     tried.retain(|busid, _| local.iter().any(|l| l.busid == *busid));
     let mut due = Vec::new();
     for device in local {
         let key = auto_key(device.vid, device.pid);
-        if device.blocked.is_some() || !auto.contains(&key) || quiet.contains(&key) { continue; }
+        if !auto.contains(&key) || quiet.contains(&key) { continue; }
         if busy(&device.busid) { continue; }
         match tried.get(&device.busid) {
             Some(None) => continue,
             Some(Some(retry_at)) if now < *retry_at => continue,
             _ => {}
         }
+        let Some(route) = auto_route(device) else {
+            tried.insert(device.busid.clone(), Some(now + AUTO_RETRY_COOLDOWN));
+            continue;
+        };
         tried.insert(device.busid.clone(), None);
-        due.push(device.clone());
+        due.push((device.clone(), route));
     }
     due
 }
@@ -140,18 +180,23 @@ impl Panel {
                 }
                 if let Some(ctx) = context.as_ref() {
                     match list_with(ctx) {
-                        Ok(local) => {
+                        #[allow(unused_mut)]
+                        Ok(mut local) => {
                             let busy = |busid: &str| {
                                 opening.lock().unwrap_or_else(PoisonError::into_inner).busids.iter().any(|b| b == busid)
                                     || forwarder.list().iter().any(|a| a.is_active() && a.busid == busid)
                             };
                             let now = Instant::now();
-                            for device in auto_due(&local, &wanted, &hushed, busy, &mut tried, now) {
+                            #[cfg(windows)]
+                            if needs_usbipd_probe(&local, &wanted, &hushed, &busy, &tried, now) {
+                                super::offer_usbipd(&mut local);
+                            }
+                            for (device, route) in auto_due(&local, &wanted, &hushed, busy, &mut tried, now) {
                                 if !opening.lock().unwrap_or_else(PoisonError::into_inner).try_start(&device.busid) {
                                     continue;
                                 }
                                 eprintln!("nightjar: USB {}: attaching {} automatically", device.busid, device.name);
-                                if !attach_tracked(&forwarder, owner, (Route::Direct, false), &opening, &quiet, &device) {
+                                if !attach_tracked(&forwarder, owner, (route, false), &opening, &quiet, &device) {
                                     tried.insert(device.busid, Some(Instant::now() + AUTO_RETRY_COOLDOWN));
                                 }
                             }

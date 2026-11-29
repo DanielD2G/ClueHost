@@ -1987,3 +1987,4 @@
 ["Could not play on PC speakers while streaming (device busy or disconnected). Headphones and remote devices continue normally.", "Không thể phát trên loa PC khi đang phát trực tuyến (thiết bị bận hoặc đã ngắt kết nối). Tai nghe và các thiết bị từ xa vẫn tiếp tục bình thường."]
 ["Loading party audio…", "Đang tải âm thanh nhóm…"]
 ["Not set", "Chưa đặt"]
+["Sharing this device with usbipd-win needs administrator rights, so it isn’t attached automatically. Share it with usbipd bind, or press Forward with usbipd-win.", "Chia sẻ thiết bị này bằng usbipd-win cần quyền quản trị, nên nó không được gắn tự động. Hãy chia sẻ bằng usbipd bind hoặc nhấn Chuyển tiếp bằng usbipd-win."]
