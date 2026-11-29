@@ -451,10 +451,18 @@ impl CompositorWatch {
 
                 if now_ns.saturating_sub(started_ns) >= STAGE2_PROBE_NS {
                     self.stage2_failures = self.stage2_failures.saturating_add(1);
+                    // Retry immediately after the first failed Stage 2 probe so GameVideoOutput can
+                    // escalate from 1000 ms SurfaceControl to the 100 ms opaque 1 dp View keepalive
+                    // without waiting 5 minutes (Nightjar #219).
+                    let cooldown_until_ns = if self.stage2_failures < STAGE2_MAX_FAILURES {
+                        now_ns
+                    } else {
+                        now_ns.saturating_add(STAGE2_COOLDOWN_NS)
+                    };
                     self.state = State::Watching {
                         dead_cb_streak: 0,
                         judder_streak: 0,
-                        cooldown_until_ns: now_ns.saturating_add(STAGE2_COOLDOWN_NS),
+                        cooldown_until_ns,
                     };
                     self.push_event(format!(
                         "CompositorWatch: keepalive did not clear judder within 8s (attempt {}/{STAGE2_MAX_FAILURES}); stopping",
@@ -481,7 +489,7 @@ impl CompositorWatch {
                 break;
             }
         }
-        if self.recent_pulses_ns.len() < PULSE_ESCALATE_COUNT {
+        if self.stage2_failures == 0 && self.recent_pulses_ns.len() < PULSE_ESCALATE_COUNT {
             self.recent_pulses_ns.push_back(now_ns);
             self.state = State::Stage1Settling {
                 pulse_ns: now_ns,

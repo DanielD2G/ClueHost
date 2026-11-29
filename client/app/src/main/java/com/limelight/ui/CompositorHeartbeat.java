@@ -43,8 +43,8 @@ import com.limelight.LimeLog;
 public final class CompositorHeartbeat {
     public static final long INTERVAL_MS = 100L;
     public static final long STREAM_INTERVAL_MS = 1000L;
-    static final int COLOR_PHASE_ONE = 0xFF000000;
-    static final int COLOR_PHASE_TWO = 0xFF010101;
+    public static final int COLOR_PHASE_ONE = 0xFF000000;
+    public static final int COLOR_PHASE_TWO = 0xFF010101;
     // Near-zero premultiplied-safe alpha so fallback View ticks are imperceptible on both black and white.
     static final int FALLBACK_ALPHA_ONE = 0x02010101;
     static final int FALLBACK_ALPHA_TWO = 0x03010101;
@@ -111,13 +111,16 @@ public final class CompositorHeartbeat {
     }
 
     /**
-     * Manual "Keep TV video smooth" or escalated compositor keepalive: uses an imperceptible 1x1
-     * physical-pixel {@link View} at {@link #INTERVAL_MS} (100 ms) so Android TV 14+ HWC devices
-     * (such as Google TV Streamer 4K, Nightjar #219) keep HWUI/SurfaceFlinger composition active
-     * without showing a visible dot. Main thread only.
+     * Manual "Keep TV video smooth" or escalated compositor keepalive: uses the proven 1 dp
+     * opaque top-left {@link View} alternating {@link #COLOR_PHASE_ONE} ({@code #FF000000}) and
+     * {@link #COLOR_PHASE_TWO} ({@code #FF010101}) every {@link #INTERVAL_MS} (100 ms) so
+     * Android TV 14+ HWC devices (such as Google TV Streamer 4K, Nightjar #219) keep
+     * HWUI/SurfaceFlinger composition active. Near-zero-alpha {@code VIEW_ALPHA} premultiplies to
+     * RGB {@code (0,0,0)} on a single 1x1 pixel and did not prevent late-onset stutter on Google
+     * TV Streamer 4K. Main thread only.
      */
     public static CompositorHeartbeat forManualStream(ViewGroup holder) {
-        return new CompositorHeartbeat(holder, null, Mode.VIEW_ALPHA, INTERVAL_MS);
+        return new CompositorHeartbeat(holder, null, Mode.VIEW_BLACK, INTERVAL_MS);
     }
 
     private CompositorHeartbeat(ViewGroup holder, SurfaceView surfaceView, Mode mode, long intervalMs) {
@@ -205,16 +208,16 @@ public final class CompositorHeartbeat {
 
     /**
      * True if this heartbeat already matches the requested stream target and whether the 100 ms
-     * HWUI {@link View} keepalive is required ({@code preferViewKeepalive}).
+     * opaque 1 dp HWUI {@link View} keepalive is required ({@code preferViewKeepalive}).
      */
     public boolean matchesStreamTarget(ViewGroup targetHolder, SurfaceView surfaceView, boolean preferViewKeepalive) {
         if (stopped || this.holder != targetHolder) {
             return false;
         }
         if (preferViewKeepalive) {
-            return mode == Mode.VIEW_ALPHA && intervalMs == INTERVAL_MS;
+            return mode == Mode.VIEW_BLACK && intervalMs == INTERVAL_MS;
         }
-        if (this.targetSurfaceView != surfaceView || (mode == Mode.VIEW_ALPHA && intervalMs == INTERVAL_MS)) {
+        if (this.targetSurfaceView != surfaceView || (mode == Mode.VIEW_BLACK && intervalMs == INTERVAL_MS)) {
             return false;
         }
         // Upgrade from fallback View once SurfaceView's SurfaceControl becomes valid after surfaceCreated().
@@ -257,6 +260,8 @@ public final class CompositorHeartbeat {
                     : 1;
             holder.addView(dot, new FrameLayout.LayoutParams(size, size, Gravity.TOP | Gravity.LEFT));
         }
+        LimeLog.info("Compositor keepalive started: " + mode.name().toLowerCase(java.util.Locale.ROOT)
+                + " (" + intervalMs + " ms)");
         viewHeartbeat.run();
     }
 

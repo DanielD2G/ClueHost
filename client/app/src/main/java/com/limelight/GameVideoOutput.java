@@ -349,8 +349,7 @@ final class GameVideoOutput {
                     : com.limelight.ui.CompositorHeartbeat.forStream(holder, surfaceView);
             compositorHeartbeat.start();
         }
-        if (show && autoCompositorKeepalive && !preferView
-                && compositorHeartbeat != null && compositorHeartbeat.usesSurfaceControl()) {
+        if (show && autoCompositorKeepalive && !preferView && compositorHeartbeat != null) {
             surfaceControlKeepaliveTried = true;
         }
         if (refresh.refreshHeartbeat != null && !refresh.canKeepRefreshHeartbeat()) {
@@ -374,11 +373,11 @@ final class GameVideoOutput {
             game.runOnUiThread(() -> setAutoCompositorKeepalive(active));
             return;
         }
-        if (compositorHeartbeat != null && compositorHeartbeat.usesSurfaceControl()) {
+        if (autoCompositorKeepalive && compositorHeartbeat != null && !autoCompositorViewFallback) {
             surfaceControlKeepaliveTried = true;
         }
-        // If SurfaceControl keepalive already ran and CompositorWatch stopped and retries,
-        // escalate to the 100 ms imperceptible View keepalive (Nightjar #219).
+        // If the 1000 ms stream keepalive already ran and CompositorWatch stopped and retries,
+        // escalate to the 100 ms opaque 1 dp View keepalive (VIEW_BLACK, Nightjar #219).
         boolean nextFallback = active && surfaceControlKeepaliveTried;
         if (autoCompositorKeepalive == active && autoCompositorViewFallback == nextFallback) {
             return;

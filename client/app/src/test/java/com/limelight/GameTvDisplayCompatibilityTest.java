@@ -117,9 +117,12 @@ public class GameTvDisplayCompatibilityTest {
         assertSame("in the window that holds the video", game.renderView.getParent(), dot.getParent());
         assertEquals(View.VISIBLE, dot.getVisibility());
         int first = color(dot);
+        assertEquals("manual Keep TV video smooth must use opaque VIEW_BLACK phase 1",
+                CompositorHeartbeat.COLOR_PHASE_ONE, first);
         idle(CompositorHeartbeat.INTERVAL_MS);
         int second = color(dot);
-        assertNotEquals(first, second);
+        assertEquals("manual Keep TV video smooth must alternate to opaque VIEW_BLACK phase 2",
+                CompositorHeartbeat.COLOR_PHASE_TWO, second);
         idle(CompositorHeartbeat.INTERVAL_MS);
         assertEquals(first, color(dot));
         assertFalse(dot.isFocusable());
@@ -281,7 +284,7 @@ public class GameTvDisplayCompatibilityTest {
 
     @Test
     @SuppressWarnings({"unchecked", "rawtypes"})
-    public void stopThenSecondKeepOnEscalatesFromSurfaceControlTo100MsViewAlpha() throws Exception {
+    public void stopThenSecondKeepOnEscalatesFromSurfaceControlTo100MsViewBlack() throws Exception {
         Game game = connecting(false);
         game.streamView.initializeSurface(false);
         game.surfaceCreated = true;
@@ -308,7 +311,7 @@ public class GameTvDisplayCompatibilityTest {
         assertTrue("surfaceControlKeepaliveTried must survive setAutoCompositorKeepalive(false)",
                 game.videoOutput.surfaceControlKeepaliveTried);
 
-        // Second KeepOn retry must escalate to the 100 ms imperceptible VIEW_ALPHA keepalive.
+        // Second KeepOn retry must escalate to the 100 ms opaque 1 dp VIEW_BLACK keepalive.
         game.videoOutput.setAutoCompositorKeepalive(true);
         shadowOf(Looper.getMainLooper()).idle();
         CompositorHeartbeat second = game.videoOutput.compositorHeartbeat;
@@ -318,13 +321,15 @@ public class GameTvDisplayCompatibilityTest {
         assertFalse("escalated keepalive must use View fallback instead of SurfaceControl",
                 second.usesSurfaceControl());
         ViewGroup holder = (ViewGroup) game.renderView.getParent();
-        assertTrue("escalated keepalive must be 100 ms VIEW_ALPHA",
+        assertTrue("escalated keepalive must be 100 ms VIEW_BLACK",
                 second.matchesStreamTarget(holder, game.renderView.getSurfaceView(), true));
         View escalatedDot = dot(game);
-        assertNotNull("escalated View keepalive attaches imperceptible dot", escalatedDot);
-        int phaseOne = color(escalatedDot);
+        assertNotNull("escalated View keepalive attaches opaque dot", escalatedDot);
+        assertEquals("escalated View keepalive must use opaque VIEW_BLACK phase 1",
+                CompositorHeartbeat.COLOR_PHASE_ONE, color(escalatedDot));
         idle(CompositorHeartbeat.INTERVAL_MS);
-        assertNotEquals("escalated View keepalive ticks every 100 ms", phaseOne, color(escalatedDot));
+        assertEquals("escalated View keepalive ticks every 100 ms to VIEW_BLACK phase 2",
+                CompositorHeartbeat.COLOR_PHASE_TWO, color(escalatedDot));
 
         // Full session clear resets escalation state for the next stream.
         game.videoOutput.clearAutoCompositorKeepalive();

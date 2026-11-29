@@ -156,4 +156,32 @@ public class CompositorHeartbeatTest {
         shadowOf(Looper.getMainLooper()).idle();
         assertNull(dot.getParent());
     }
+
+    @Test
+    public void manualStreamUsesOpaqueOneDpViewBlackAt100Ms() {
+        FrameLayout window = new FrameLayout(RuntimeEnvironment.getApplication());
+        window.getResources().getDisplayMetrics().density = 2.0f;
+        CompositorHeartbeat heartbeat = CompositorHeartbeat.forManualStream(window);
+        assertFalse(heartbeat.usesSurfaceControl());
+        assertTrue(heartbeat.matchesStreamTarget(window, null, true));
+        assertFalse(heartbeat.matchesStreamTarget(window, null, false));
+        View dot = heartbeat.dot();
+        assertNotNull(dot);
+
+        heartbeat.start();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(2, dot.getLayoutParams().width);
+        assertEquals(2, dot.getLayoutParams().height);
+        assertEquals(CompositorHeartbeat.COLOR_PHASE_ONE, color(dot));
+
+        idle(CompositorHeartbeat.INTERVAL_MS);
+        assertEquals(CompositorHeartbeat.COLOR_PHASE_TWO, color(dot));
+        idle(CompositorHeartbeat.INTERVAL_MS);
+        assertEquals(CompositorHeartbeat.COLOR_PHASE_ONE, color(dot));
+
+        heartbeat.stop();
+        assertFalse(heartbeat.matchesStreamTarget(window, null, true));
+        shadowOf(Looper.getMainLooper()).idle();
+        assertNull(dot.getParent());
+    }
 }

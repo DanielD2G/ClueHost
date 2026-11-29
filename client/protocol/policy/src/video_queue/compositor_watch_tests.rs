@@ -494,3 +494,107 @@ fn sentinel_render_timestamps_do_not_count_as_delivered_callbacks() {
     assert_eq!(w.poll(now + SEC_NS, false, false), CompositorAction::None);
     assert!(!w.is_locked_on());
 }
+
+#[test]
+fn trigger2_retries_immediately_without_pulse_for_escalated_keepalive_and_locks() {
+    let mut w = CompositorWatch::new();
+    let mut now = SEC_NS;
+    w.poll(now, false, false);
+    for _ in 0..3 {
+        feed_second(&mut w, now, 60, |_| FRAME_60_NS, |_| Some(FRAME_60_NS));
+        now += SEC_NS;
+        w.poll(now, false, false);
+    }
+
+    // 4 s of judder -> Stage 1 Pulse
+    for i in 0..4 {
+        feed_second(
+            &mut w,
+            now,
+            60,
+            |_| FRAME_60_NS,
+            |f| Some(if f % 2 == 0 { 100_000 } else { FRAME_60_NS * 2 }),
+        );
+        now += SEC_NS;
+        let act = w.poll(now, false, false);
+        assert_eq!(
+            act,
+            if i == 3 {
+                CompositorAction::Pulse
+            } else {
+                CompositorAction::None
+            }
+        );
+    }
+
+    // 2 s settle + 3 s continued judder -> Stage 2 Attempt 1 (KeepOn)
+    let mut attempt1_started = false;
+    for _ in 0..6 {
+        feed_second(
+            &mut w,
+            now,
+            60,
+            |_| FRAME_60_NS,
+            |f| Some(if f % 2 == 0 { 100_000 } else { FRAME_60_NS * 2 }),
+        );
+        now += SEC_NS;
+        if w.poll(now, false, false) == CompositorAction::KeepOn {
+            attempt1_started = true;
+            break;
+        }
+    }
+    assert!(attempt1_started);
+
+    // Attempt 1 (SurfaceControl) fails to clear judder within 8 s -> Stop
+    let mut stopped = false;
+    for _ in 0..8 {
+        feed_second(
+            &mut w,
+            now,
+            60,
+            |_| FRAME_60_NS,
+            |f| Some(if f % 2 == 0 { 100_000 } else { FRAME_60_NS * 2 }),
+        );
+        now += SEC_NS;
+        if w.poll(now, false, false) == CompositorAction::Stop {
+            stopped = true;
+            break;
+        }
+    }
+    assert!(stopped, "Attempt 1 must emit Stop after 8 s");
+    assert!(!w.is_locked_on());
+
+    // Continued judder retries immediately (no 5 min cooldown, no redundant Pulse) -> KeepOn (Attempt 2)
+    for i in 0..4 {
+        feed_second(
+            &mut w,
+            now,
+            60,
+            |_| FRAME_60_NS,
+            |f| Some(if f % 2 == 0 { 100_000 } else { FRAME_60_NS * 2 }),
+        );
+        now += SEC_NS;
+        let act = w.poll(now, false, false);
+        assert_ne!(
+            act,
+            CompositorAction::Pulse,
+            "Attempt 2 must skip redundant Stage 1 Pulse"
+        );
+        assert_eq!(
+            act,
+            if i == 3 {
+                CompositorAction::KeepOn
+            } else {
+                CompositorAction::None
+            }
+        );
+    }
+
+    // Escalated opaque View keepalive clears judder for 3 s -> LockedOn
+    for _ in 0..3 {
+        feed_second(&mut w, now, 60, |_| FRAME_60_NS, |_| Some(FRAME_60_NS));
+        now += SEC_NS;
+        assert_eq!(w.poll(now, false, false), CompositorAction::None);
+    }
+    assert!(w.is_locked_on());
+}
