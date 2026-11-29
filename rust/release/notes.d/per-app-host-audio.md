@@ -1,1 +1,0 @@
-- **Per-app and per-device "Play audio on this PC too" (`play_audio_on_pc`)**: You can now keep sound playing on this PC's speakers or AV receiver per app (under Sound & couch menu in the game editor), per device, or globally under Audio settings instead of switching to virtual speakers.
