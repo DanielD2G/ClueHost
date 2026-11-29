@@ -42,6 +42,7 @@ impl Fake {
         System {
             sysfs: self.sysfs(),
             helper: vec!["/bin/sh".into(), helper.into()],
+            pkcheck: vec!["/bin/false".into()],
             installed: [installed.clone(), installed.clone(), installed],
         }
     }
@@ -468,4 +469,49 @@ fn the_packaged_policy_and_rule_are_the_ones_the_helper_installs() {
     assert!(SCRIPT.contains(&format!("POLICY_FILE={POLICY}")) && SCRIPT.contains(&format!("UDEV_RULE_FILE={RULE}")));
     let syntax = Command::new("/bin/sh").arg("-n").arg("-c").arg(SCRIPT).status().unwrap();
     assert!(syntax.success());
+}
+
+#[test]
+fn proc_stat_start_time_handles_spaces_and_parens_in_comm() {
+    let stat = "1234 (nightjar (usb)) S 1 1234 1234 0 -1 4194304 10 0 0 0 5 1 0 0 20 0 4 0 9876543 1000";
+    assert_eq!(parse_proc_stat_start_time(stat), Some("9876543"));
+}
+
+#[test]
+fn unattended_polkit_check_gates_automatic_kernel_attach_without_prompting() {
+    let fake = Fake::new("unattended-polkit");
+    let mut system = fake.system(&fake_helper(&fake));
+    let log = fake.root.join("pkcheck-args");
+    let allow = fake.script(
+        "pkcheck-allow",
+        &format!("printf '%s\\n' \"$*\" > {}\nexit 0\n", log.display()),
+    );
+    let deny = fake.script(
+        "pkcheck-deny",
+        &format!("printf '%s\\n' \"$*\" > {}\nexit 1\n", log.display()),
+    );
+
+    // Installed + polkit authorizes non-interactively (`pkcheck` exit 0 without `-u`).
+    system.pkcheck = vec!["/bin/sh".into(), allow];
+    assert!(system.allows_unattended());
+    let recorded = std::fs::read_to_string(&log).unwrap();
+    assert!(recorded.contains("--action-id io.github.ramazankara.nightjar.usb"));
+    assert!(recorded.contains("--process "));
+    assert!(!recorded.contains("--allow-user-interaction"));
+    let device = system.open_for("1-2", 0x046d, 0x0825, false).unwrap();
+    assert!(device.release(true).unwrap().success());
+
+    // Polkit refuses non-interactive authorization -> refuses without spawning helper.
+    system.pkcheck = vec!["/bin/sh".into(), deny];
+    assert!(!system.allows_unattended());
+
+    // Uninstalled helper -> refuses without invoking `pkcheck` or installer (`pkexec` prompt).
+    let _ = std::fs::remove_file(&log);
+    system.pkcheck = vec!["/bin/sh".into(), fake.script("pkcheck-never", &format!("touch {}\nexit 0\n", log.display()))];
+    system.installed[0] = fake.root.join("missing-helper");
+    assert!(!system.allows_unattended());
+    assert!(!log.exists(), "pkcheck must not run when helper is not installed");
+    let failures = crate::usb::password_failures();
+    assert!(system.open_for("1-2", 0x046d, 0x0825, false).is_err());
+    assert_eq!(crate::usb::password_failures(), failures + 1);
 }

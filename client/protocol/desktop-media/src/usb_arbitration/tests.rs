@@ -159,3 +159,34 @@ fn the_busid_is_the_step_before_the_first_interface() {
     assert_eq!(busid_in_sysfs_path("/sys/devices/platform/i8042/serio0/input/input3/event3"), None);
     assert_eq!(busid_in_sysfs_path("/sys/devices/pci0000:00/0000:00:14.0/usb1/1-2"), None, "no interface below");
 }
+
+#[test]
+fn opening_claims_stay_marked_until_finish_opening_or_drop() {
+    let registry = Registry::new();
+    let start = registry.generation();
+    let claim = registry.claim_opening(1, device("1-2.2", 0x28de, 0x1304));
+    assert!(registry.any_opening());
+    assert_eq!(registry.generation(), start + 1);
+    claim.finish_opening();
+    assert!(!registry.any_opening());
+    assert_eq!(registry.generation(), start + 2);
+    claim.finish_opening();
+    assert_eq!(registry.generation(), start + 2, "idempotent once finished");
+    drop(claim);
+    assert!(!registry.any_opening());
+
+    let dropped = registry.claim_opening(1, device("1-2.3", 0x054c, 0x0ce6));
+    assert!(registry.any_opening());
+    drop(dropped);
+    assert!(!registry.any_opening());
+}
+
+#[test]
+fn windows_device_path_extracts_pnp_instance_id() {
+    let puck_col = r"\\?\HID#VID_28DE&PID_1304&MI_02&Col03#8&1234abcd&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}";
+    assert_eq!(
+        windows_instance_id_from_device_path(puck_col).as_deref(),
+        Some(r"HID\VID_28DE&PID_1304&MI_02&Col03\8&1234abcd&0&0000")
+    );
+    assert_eq!(windows_instance_id_from_device_path("/dev/hidraw3"), None);
+}

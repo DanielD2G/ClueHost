@@ -241,11 +241,13 @@ pub fn open(local: &Local, by_hand: bool) -> Result<Arc<dyn UsbDevice>, String> 
     if let Some(blocked) = &local.blocked { return Err(blocked.message()); }
     #[cfg(target_os = "linux")]
     if local.kernel {
-        if !by_hand {
+        let system = crate::usb_linux::System::real();
+        let needs_password = unattended_requires_password(by_hand, || system.allows_unattended());
+        if needs_password {
             eprintln!("nightjar: USB {}: Linux's USB/IP server needs the password, which only an attach by hand asks for", local.busid);
         }
-        return kernel_by_hand(!by_hand, || {
-            crate::usb_linux::System::real().open(&local.busid, local.vid, local.pid).map(|device| device as Arc<dyn UsbDevice>)
+        return kernel_by_hand(needs_password, || {
+            system.open_for(&local.busid, local.vid, local.pid, by_hand).map(|device| device as Arc<dyn UsbDevice>)
         });
     }
     let context = rusb::Context::new().map_err(|e| trf("USB devices could not be listed: {}", &[&e]))?;
@@ -269,20 +271,28 @@ pub fn open(local: &Local, by_hand: bool) -> Result<Arc<dyn UsbDevice>, String> 
     }
     let opened = libusb::open_device(&device, &local.busid, local.vid, local.pid);
     #[cfg(target_os = "linux")]
-    let kernel = || {
+    let (needs_password, kernel) = {
         let system = crate::usb_linux::System::real();
-        if let Some(missing) = system.missing() {
-            eprintln!("nightjar: USB {}: libusb may not open it and Linux's USB/IP server can't take over: {missing:?}", local.busid);
-            return None;
-        }
-        eprintln!("nightjar: USB {}: libusb may not open it; handing it to Linux's USB/IP server", local.busid);
-        Some(system.open(&local.busid, local.vid, local.pid).map(|device| device as Arc<dyn UsbDevice>))
+        let needs_password = matches!(opened, Err(rusb::Error::Access))
+            && unattended_requires_password(by_hand, || system.allows_unattended());
+        let kernel = move || {
+            if let Some(missing) = system.missing() {
+                eprintln!("nightjar: USB {}: libusb may not open it and Linux's USB/IP server can't take over: {missing:?}", local.busid);
+                return None;
+            }
+            eprintln!("nightjar: USB {}: libusb may not open it; handing it to Linux's USB/IP server", local.busid);
+            Some(system.open_for(&local.busid, local.vid, local.pid, by_hand).map(|device| device as Arc<dyn UsbDevice>))
+        };
+        (needs_password, kernel)
     };
     #[cfg(not(target_os = "linux"))]
-    let kernel = || None;
-    // Only Linux's fallback asks for a password, which an automatic attach never brings up.
-    let unattended = cfg!(target_os = "linux") && !by_hand;
-    open_or_kernel(opened, unattended, kernel)
+    let (needs_password, kernel) = {
+        let _ = by_hand;
+        (false, || None)
+    };
+    // Only Linux's fallback asks for a password unless polkit authorizes the helper without
+    // interaction, so an automatic attach never brings up a prompt.
+    open_or_kernel(opened, needs_password, kernel)
 }
 
 /// Opens `local` through usbipd-win, which the user asked for: Windows keeps its own driver on
@@ -353,11 +363,20 @@ fn open_or_kernel<T>(opened: Result<T, rusb::Error>, unattended: bool, kernel: i
     }
 }
 
+/// Returns whether Linux's kernel helper requires a password prompt for this open: true when
+/// started automatically (`!by_hand`) and polkit will not authorize the helper non-interactively
+/// (`!allows_unattended()`).
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn unattended_requires_password(by_hand: bool, allows_unattended: impl FnOnce() -> bool) -> bool {
+    !by_hand && !allows_unattended()
+}
+
 /// Linux's USB/IP server for a device that goes there first (`Local::kernel`: a webcam or an
-/// audio device). It asks for the password (polkit's `auth_admin`, every time), so an
-/// `unattended` attach (the automatic one) never starts `kernel`: it says to press Attach and
-/// counts as a password that did not go through, which leaves the device to an attach by hand
-/// ([`auto`]). A webcam on the automatic list never prompts on a plug-in by itself.
+/// audio device). It asks for the password (polkit's `auth_admin`), so an `unattended` attach
+/// (the automatic one when polkit would prompt) never starts `kernel`: it says to press Attach
+/// and counts as a password that did not go through, leaving the device to an attach by hand
+/// ([`auto`]). When a local polkit rule authorizes the helper without a prompt, `unattended` is
+/// false and the helper runs.
 #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
 fn kernel_by_hand<T>(unattended: bool, kernel: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     if unattended {
@@ -658,13 +677,18 @@ impl Drop for Panel {
 }
 
 /// How long opening a device waits for the gamepads to let go of it, should it be one.
-const ARBITRATION_WAIT: Duration = Duration::from_millis(500);
+const ARBITRATION_WAIT: Duration = Duration::from_millis(1000);
 
 /// Opens `local` and asks the PC to attach it; what failed, for the user. A controller among
 /// them is paused here from now until the attachment ends ([`crate::usb_arbitration`]).
 fn attach_now(forwarder: &Forwarder, owner: u64, route: Route, by_hand: bool, local: &Local) -> Result<u32, String> {
     use crate::usb_arbitration::{Arbitrated, Forwarded, Registry};
-    let claim = Registry::global().claim(owner, Forwarded::new(local.vid, local.pid, &local.busid));
+    let device = Forwarded::new(local.vid, local.pid, &local.busid);
+    let claim = if cfg!(windows) {
+        Registry::global().claim_opening(owner, device)
+    } else {
+        Registry::global().claim(owner, device)
+    };
     if !claim.wait_applied(ARBITRATION_WAIT) {
         eprintln!("nightjar: USB {}: the controllers did not let go in time; opening it anyway", local.busid);
     }
@@ -672,6 +696,7 @@ fn attach_now(forwarder: &Forwarder, owner: u64, route: Route, by_hand: bool, lo
         Route::Direct => open(local, by_hand),
         Route::Usbipd => open_usbipd(local),
     };
+    claim.finish_opening();
     let attached = opened.and_then(|device| forwarder.attach(Arbitrated::wrap(device, claim), &local.name).map_err(|e| attach_error(&e)));
     match &attached {
         Ok(request_id) => eprintln!("nightjar: USB {}: asked the PC to attach {} ({:04x}:{:04x}), request {request_id}", local.busid, local.name, local.vid, local.pid),

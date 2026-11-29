@@ -1,7 +1,7 @@
 //! Unit tests for Steam Deck hidraw IMU report decoding, sysfs matching, rate gating, and lifecycle.
 
 use super::*;
-use crate::gamepad_types::CTYPE_XBOX;
+use crate::gamepad_types::{CTYPE_NINTENDO, CTYPE_PS, CTYPE_UNKNOWN, CTYPE_XBOX};
 use nightjar_core::control::HostCapabilities;
 use nightjar_core::input::InputQueue;
 
@@ -122,12 +122,21 @@ fn uevent_interface_and_candidate_matching() {
         "steam virtual gamepad",
         false
     ));
+    assert!(is_deck_imu_candidate(
+        (0, 0),
+        "Steam Deck Controller",
+        false
+    ));
     assert!(!is_deck_imu_candidate(
         (0x28de, 0x11ff),
         "Steam Virtual Gamepad",
         true
     ));
     assert!(!is_deck_imu_candidate((0x054c, 0x0ce6), "DualSense", false));
+    assert!(!wants_steam_deck_motion(CTYPE_UNKNOWN));
+    assert!(!wants_steam_deck_motion(CTYPE_XBOX));
+    assert!(wants_steam_deck_motion(CTYPE_PS));
+    assert!(wants_steam_deck_motion(CTYPE_NINTENDO));
 }
 
 #[test]
@@ -182,6 +191,7 @@ fn shared_prepare_motion_applies_mapping_gates_and_xbox_suppression() {
     shared.gyro_rate_hz.store(250, Ordering::Release);
     {
         let mut mapping = shared.mapping.lock().unwrap();
+        mapping.connect_as = CTYPE_PS;
         mapping.gyro_axes = [-2, 3, 1];
         mapping.gyro_pitch = 50;
         mapping.gyro_yaw = 200;
@@ -217,27 +227,40 @@ fn shared_prepare_motion_applies_mapping_gates_and_xbox_suppression() {
         .unwrap();
     assert!(second.1.is_none() && second.2.is_some());
 
-    // Xbox pin suppresses all motion.
-    shared.mapping.lock().unwrap().connect_as = CTYPE_XBOX;
+    // Automatic (`CTYPE_UNKNOWN`) and explicit Xbox suppress Deck IMU motion (#221);
+    // explicit PlayStation/Nintendo allow it.
+    shared.mapping.lock().unwrap().connect_as = CTYPE_UNKNOWN;
     assert!(
         shared
             .prepare_motion(&pkt, 20_000, &mut ag, &mut gg)
             .is_none()
     );
-    shared.mapping.lock().unwrap().connect_as = 0;
+    shared.mapping.lock().unwrap().connect_as = CTYPE_XBOX;
+    assert!(
+        shared
+            .prepare_motion(&pkt, 30_000, &mut ag, &mut gg)
+            .is_none()
+    );
+    shared.mapping.lock().unwrap().connect_as = CTYPE_NINTENDO;
+    assert!(
+        shared
+            .prepare_motion(&pkt, 40_000, &mut ag, &mut gg)
+            .is_some()
+    );
+    shared.mapping.lock().unwrap().connect_as = CTYPE_PS;
 
     // Paused / menu / unfocused (`sending = false`) and `refused = true` suppress all motion.
     shared.sending.store(false, Ordering::Release);
     assert!(
         shared
-            .prepare_motion(&pkt, 30_000, &mut ag, &mut gg)
+            .prepare_motion(&pkt, 50_000, &mut ag, &mut gg)
             .is_none()
     );
     shared.sending.store(true, Ordering::Release);
     shared.refused.store(true, Ordering::Release);
     assert!(
         shared
-            .prepare_motion(&pkt, 40_000, &mut ag, &mut gg)
+            .prepare_motion(&pkt, 60_000, &mut ag, &mut gg)
             .is_none()
     );
 }

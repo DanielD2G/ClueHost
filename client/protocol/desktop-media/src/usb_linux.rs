@@ -36,6 +36,8 @@ const VERSION_MARKER: &str = "# nightjar-usb-helper-version: 2";
 const HELPER: &str = "/usr/lib/nightjar/nightjar-usb-helper";
 const POLICY: &str = "/usr/share/polkit-1/actions/io.github.ramazankara.nightjar.usb.policy";
 const RULE: &str = "/usr/lib/udev/rules.d/90-nightjar-usb.rules";
+/// Polkit action checked before automatic USB forwarding skips the kernel helper (`#218`).
+const ACTION_ID: &str = "io.github.ramazankara.nightjar.usb";
 /// Where the helper looks for usbip (its own PATH).
 const SYSTEM_PATH: [&str; 4] = ["/usr/sbin", "/usr/bin", "/sbin", "/bin"];
 
@@ -66,6 +68,8 @@ pub struct System {
     sysfs: PathBuf,
     /// What runs the installed helper: pkexec and its path.
     helper: Vec<OsString>,
+    /// What queries polkit without interaction: pkcheck.
+    pkcheck: Vec<OsString>,
     /// The installed helper, policy and rule, which say whether it needs installing.
     installed: [PathBuf; 3],
 }
@@ -75,6 +79,7 @@ impl System {
         Self {
             sysfs: PathBuf::from("/sys/bus/usb/devices"),
             helper: vec!["pkexec".into(), HELPER.into()],
+            pkcheck: vec!["pkcheck".into()],
             installed: [HELPER.into(), POLICY.into(), RULE.into()],
         }
     }
@@ -156,6 +161,25 @@ impl System {
         std::fs::read_to_string(helper).is_ok_and(|s| s.contains(VERSION_MARKER)) && policy.is_file() && rule.is_file()
     }
 
+    /// Returns whether the installed helper can run via polkit without interactive authentication,
+    /// so automatic USB forwarding may proceed without showing a password prompt (`#218`).
+    pub fn allows_unattended(&self) -> bool {
+        if Path::new("/.flatpak-info").exists() || !self.is_installed() {
+            return false;
+        }
+        let Some((program, base_args)) = self.pkcheck.split_first() else {
+            return false;
+        };
+        let mut command = Command::new(program);
+        crate::amd_decode::for_child(&mut command)
+            .args(base_args)
+            .arg("--action-id")
+            .arg(ACTION_ID)
+            .arg("--process")
+            .arg(process_target());
+        run(command).is_ok_and(|out| out.code == Some(0))
+    }
+
     /// Installs the helper, its policy and its udev rule: one password prompt.
     fn install(&self) -> Result<(), String> {
         use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
@@ -183,6 +207,12 @@ impl System {
     /// Binds `busid`, which must still be the device the user picked, to usbip-host and holds
     /// it until the returned device closes or drops. Blocks while the password is asked for.
     pub fn open(&self, busid: &str, vid: u16, pid: u16) -> Result<Arc<Kernel>, String> {
+        self.open_for(busid, vid, pid, true)
+    }
+
+    /// Like [`Self::open`], distinguishing user-initiated attaches (`by_hand = true`) from
+    /// automatic ones (`by_hand = false`) so unattended runs never install or open TTY prompts.
+    pub fn open_for(&self, busid: &str, vid: u16, pid: u16, by_hand: bool) -> Result<Arc<Kernel>, String> {
         let unplugged = || tr("The device was unplugged.").to_owned();
         let described = self.describe(busid).ok_or_else(unplugged)?;
         if (described.vendor, described.product) != (vid, pid) { return Err(unplugged()); }
@@ -191,12 +221,21 @@ impl System {
         // well; checking here spares the password prompt.
         if self.exported(busid) { return Err(busy()); }
         if self.bound(busid) { eprintln!("nightjar: USB {busid}: usbip-host has it already but doesn't export it (left bound by another program or a helper that was killed); exporting it and giving it back to its driver afterwards"); }
-        if !self.is_installed() { self.install()?; }
+        if !self.is_installed() {
+            if !by_hand {
+                password_failed();
+                return Err(tr("Forwarding this device needs your password, so it isn’t attached automatically. Press Attach to forward it.").to_owned());
+            }
+            self.install()?;
+        }
         let failed = |e: std::io::Error| trf("The device could not be opened: {}", &[&e]);
         let (theirs, ours) = loopback_pair().map_err(failed)?;
         let connection = Arc::new(TcpTunnel::new(ours).map_err(failed)?);
         let (program, args) = self.helper.split_first().expect("the helper command names a program");
         let mut command = Command::new(program);
+        if !by_hand && program == "pkexec" {
+            command.arg("--disable-internal-agent");
+        }
         crate::amd_decode::for_child(&mut command).args(args).arg("hold").arg(busid).arg(&identity);
         // The helper hands its end to usbip-host; Command closes this process's copy.
         command.stdin(Stdio::from(std::os::fd::OwnedFd::from(theirs))).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -254,6 +293,23 @@ fn failure(code: Option<i32>, stderr: &str) -> String {
             trf("Linux’s USB/IP tools failed: {}", &[&detail])
         }
     }
+}
+
+fn parse_proc_stat_start_time(stat: &str) -> Option<&str> {
+    let (_, after_comm) = stat.rsplit_once(") ")?;
+    after_comm.split_ascii_whitespace().nth(19)
+}
+
+fn process_target() -> String {
+    let pid = std::process::id();
+    if let Ok(stat) = std::fs::read_to_string("/proc/self/stat")
+        && let Some(start_time) = parse_proc_stat_start_time(&stat)
+    {
+        // SAFETY: POSIX `getuid()` has no preconditions and always succeeds.
+        let uid = unsafe { libc::getuid() };
+        return format!("{pid},{start_time},{uid}");
+    }
+    pid.to_string()
 }
 
 fn busy() -> String {

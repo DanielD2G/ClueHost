@@ -288,8 +288,7 @@ impl Gamepads {
             .iter_mut()
             .filter(|pad| u16::from(pad.sent_as) == index)
         {
-            // A pad pinned as Xbox told the host it has no motion sensors.
-            let on = rate_hz != 0 && !pad.mapping.drops_motion_and_touchpad();
+            let on = rate_hz != 0 && pad.exposes_motion();
             let wanted_rate = if on { rate_hz } else { 0 };
             if let Some(deck_imu) = &mut pad.deck_imu {
                 deck_imu.set_rate(kind, wanted_rate, input);
@@ -298,6 +297,10 @@ impl Gamepads {
             }
             // SAFETY: an open gamepad.
             unsafe {
+                if !SDL_GamepadHasSensor(pad.handle, sensor) {
+                    pad.motion_rates[slot].set(0);
+                    continue;
+                }
                 let already = SDL_GamepadSensorEnabled(pad.handle, sensor);
                 if !should_apply_motion_rate(pad.motion_rates[slot].get(), wanted_rate, already, on)
                 {
@@ -366,6 +369,11 @@ impl Gamepads {
     pub fn close_all(&mut self) {
         self.forget_opened();
         self.sc26.close_all();
+        #[cfg(windows)]
+        {
+            self.suspended_pads.clear();
+            self.sdl_suspended = false;
+        }
         for pad in self.pads.drain(..) {
             if let Some(audio) = &pad.audio {
                 audio.reset(pad.handle);
@@ -484,11 +492,13 @@ pub(super) fn describe(pad: &Pad) -> (u8, u32, u16) {
         if touchpads > 1 {
             caps |= capability::DUAL_TOUCHPAD;
         }
-        if SDL_GamepadHasSensor(pad.handle, SDL_SENSOR_ACCEL) || pad.has_deck_imu() {
-            caps |= capability::ACCEL;
-        }
-        if SDL_GamepadHasSensor(pad.handle, SDL_SENSOR_GYRO) || pad.has_deck_imu() {
-            caps |= capability::GYRO;
+        if pad.exposes_motion() {
+            if SDL_GamepadHasSensor(pad.handle, SDL_SENSOR_ACCEL) || pad.has_deck_imu() {
+                caps |= capability::ACCEL;
+            }
+            if SDL_GamepadHasSensor(pad.handle, SDL_SENSOR_GYRO) || pad.has_deck_imu() {
+                caps |= capability::GYRO;
+            }
         }
         let mut percent = -1;
         let state = SDL_GetGamepadPowerInfo(pad.handle, &mut percent);
@@ -631,11 +641,29 @@ mod tests {
             pads.pads[0].deck_imu = Some(DeckImu::new(PathBuf::from("test-deck-hidraw")));
             pads.refresh_deck_imu();
 
-            let (_, _, caps) = describe(&pads.pads[0]);
-            assert_ne!(caps & capability::ACCEL, 0);
-            assert_ne!(caps & capability::GYRO, 0);
-
+            // Under Automatic (`CTYPE_UNKNOWN`), Steam Deck stays Xbox with no IMU sensors so
+            // XInput-only games receive input out of the box (#221).
             let motion_caps = capability::ACCEL | capability::GYRO;
+            assert!(!pads.pads[0].has_deck_imu());
+            let (kind, _, caps) = describe(&pads.pads[0]);
+            assert_eq!(caps & motion_caps, 0);
+            let default_launch = pads.launch_controllers(&Settings::default());
+            let parsed_default_caps: u16 =
+                default_launch.split(':').nth(2).unwrap().parse().unwrap();
+            assert_eq!(parsed_default_caps & motion_caps, 0);
+            assert_ne!(kind, CTYPE_PS);
+
+            // Pinning to PlayStation (or Nintendo) attaches the hidraw IMU and advertises motion
+            // when `controller_motion` is enabled.
+            let key = pads.pads[0].key.clone();
+            pads.apply_pad_mapping(
+                &key,
+                &Mapping { connect_as: CTYPE_PS, ..Mapping::default() },
+            );
+            pads.pads[0].deck_imu = Some(DeckImu::new(PathBuf::from("test-deck-hidraw")));
+            pads.refresh_deck_imu();
+            assert_eq!(describe(&pads.pads[0]).2 & motion_caps, motion_caps);
+
             let with_motion = pads.launch_controllers(&Settings::default());
             let parsed_caps: u16 = with_motion.split(':').nth(2).unwrap().parse().unwrap();
             assert_eq!(parsed_caps & motion_caps, motion_caps);
@@ -646,13 +674,6 @@ mod tests {
             });
             let parsed_no_motion: u16 = no_motion.split(':').nth(2).unwrap().parse().unwrap();
             assert_eq!(parsed_no_motion & motion_caps, 0);
-
-            let key = pads.pads[0].key.clone();
-            pads.apply_pad_mapping(
-                &key,
-                &Mapping { connect_as: CTYPE_PS, ..Mapping::default() },
-            );
-            assert_eq!(describe(&pads.pads[0]).2 & motion_caps, motion_caps);
 
             pads.set_motion(0, motion_type::ACCEL, 125, None);
             pads.set_motion(0, motion_type::GYRO, 250, None);
@@ -667,6 +688,13 @@ mod tests {
             pads.set_motion(0, motion_type::GYRO, 250, None);
             assert_eq!(pads.pads[0].motion_rates[1].get(), 0);
 
+            pads.apply_pad_mapping(
+                &key,
+                &Mapping { connect_as: CTYPE_PS, ..Mapping::default() },
+            );
+            pads.pads[0].deck_imu = Some(DeckImu::new(PathBuf::from("test-deck-hidraw")));
+            pads.refresh_deck_imu();
+            pads.set_motion(0, motion_type::GYRO, 250, None);
             pads.reset();
             assert!(pads.pads[0].has_deck_imu(), "device path kept across stream reset");
             assert_eq!(pads.pads[0].motion_rates[0].get(), 0);

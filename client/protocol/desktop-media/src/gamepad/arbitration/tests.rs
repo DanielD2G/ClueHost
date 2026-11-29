@@ -146,3 +146,29 @@ fn poll_sc26_never_locks_or_wakes_input_queue_when_empty_or_idle() {
         "default path with no SC26 attached must never lock InputQueue or wake the control thread"
     );
 }
+
+#[cfg(windows)]
+#[test]
+fn windows_opening_claim_suspends_and_restores_sdl_gamepad_subsystem() {
+    let _sdl = crate::sdl::TEST_LOCK.lock().unwrap();
+    // SAFETY: SDL calls serialized under `TEST_LOCK` on the test thread.
+    unsafe {
+        assert!(SDL_Init(SDL_INIT_GAMEPAD | SDL_INIT_EVENTS), "{}", crate::sdl::error());
+        assert_ne!(SDL_WasInit(SDL_INIT_GAMEPAD).0, 0);
+
+        let registry = Registry::new();
+        let mut pads = Gamepads { arbitration: registry.clone(), ..Default::default() };
+        let claim = registry.claim_opening(registry.owner(), Forwarded::new(0x28de, 0x1304, "1-2.2"));
+        assert!(pads.arbitrate(None, false).is_empty());
+        assert_eq!(SDL_WasInit(SDL_INIT_GAMEPAD).0, 0, "SDL HIDAPI/DirectInput released for usbipd-win");
+
+        claim.finish_opening();
+        assert!(pads.arbitrate(None, false).is_empty());
+        assert_ne!(SDL_WasInit(SDL_INIT_GAMEPAD).0, 0, "SDL gamepad subsystem restored after open");
+
+        claim.release();
+        assert!(pads.arbitrate(None, false).is_empty());
+        pads.close_all();
+        SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+    }
+}

@@ -15,7 +15,7 @@ use nightjar_core::input::packets::motion_type;
 use nightjar_core::session::InputHandle;
 use sdl3_sys::everything::*;
 
-use crate::gamepad_types::Mapping;
+use crate::gamepad_types::{CTYPE_NINTENDO, CTYPE_PS, Mapping};
 
 use super::{Gamepads, Pad};
 
@@ -54,11 +54,22 @@ pub(super) fn parse_deck_state_report(report: &[u8]) -> Option<DeckImuSample> {
     })
 }
 
+pub(super) fn is_steam_deck_pad(usb_id: (u16, u16), name: &str) -> bool {
+    usb_id == (VALVE_VENDOR_ID, STEAM_VIRTUAL_GAMEPAD_PRODUCT_ID)
+        || usb_id == (VALVE_VENDOR_ID, STEAM_DECK_PRODUCT_ID)
+        || name.eq_ignore_ascii_case("Steam Virtual Gamepad")
+        || name.eq_ignore_ascii_case("Steam Deck Controller")
+}
+
+/// Steam Deck built-in controls use an Xbox layout, so `Automatic` (`CTYPE_UNKNOWN`) keeps the
+/// Xbox profile instead of advertising IMU sensors that make Rubylight switch to DualSense
+/// (#221). Motion engages when explicitly pinned to PlayStation or Nintendo.
+pub(super) fn wants_steam_deck_motion(connect_as: u8) -> bool {
+    matches!(connect_as, CTYPE_PS | CTYPE_NINTENDO)
+}
+
 pub(super) fn is_deck_imu_candidate(usb_id: (u16, u16), name: &str, has_sdl_sensors: bool) -> bool {
-    !has_sdl_sensors
-        && (usb_id == (VALVE_VENDOR_ID, STEAM_VIRTUAL_GAMEPAD_PRODUCT_ID)
-            || usb_id == (VALVE_VENDOR_ID, STEAM_DECK_PRODUCT_ID)
-            || name.eq_ignore_ascii_case("Steam Virtual Gamepad"))
+    !has_sdl_sensors && is_steam_deck_pad(usb_id, name)
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -162,7 +173,7 @@ impl DeckImuShared {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .clone();
-        if mapping.drops_motion_and_touchpad() {
+        if !wants_steam_deck_motion(mapping.connect_as) {
             return None;
         }
         let accel = accel_gate
@@ -275,16 +286,25 @@ impl Gamepads {
         if native {
             for pad in &mut self.pads {
                 if pad.deck_imu.take().is_some() {
+                    pad.motion_rates[0].set(0);
+                    pad.motion_rates[1].set(0);
                     pad.announced = false;
                 }
             }
             return;
         }
+        for pad in &mut self.pads {
+            if !wants_steam_deck_motion(pad.mapping.connect_as) && pad.deck_imu.take().is_some() {
+                pad.motion_rates[0].set(0);
+                pad.motion_rates[1].set(0);
+                pad.announced = false;
+            }
+        }
         if !self.pads.iter().any(|p| p.deck_imu.is_some())
-            && let Some(idx) = self
-                .pads
-                .iter()
-                .position(|p| is_deck_imu_candidate(p.usb_id, &p.name, pad_has_sdl_sensors(p)))
+            && let Some(idx) = self.pads.iter().position(|p| {
+                wants_steam_deck_motion(p.mapping.connect_as)
+                    && is_deck_imu_candidate(p.usb_id, &p.name, pad_has_sdl_sensors(p))
+            })
             && let Some(path) = find_steam_deck_hidraw()
         {
             eprintln!(

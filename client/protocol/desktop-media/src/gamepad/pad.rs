@@ -162,6 +162,18 @@ impl Pad {
         self.deck_imu.is_some()
     }
 
+    /// Whether this controller exposes gyro/accelerometer motion to the host. Steam Deck's
+    /// built-in controller keeps its Xbox layout under `Automatic` (`#221`) and only exposes IMU
+    /// sensors when pinned to PlayStation or Nintendo in Controller Studio.
+    pub(super) fn exposes_motion(&self) -> bool {
+        if super::steam_deck_imu::is_steam_deck_pad(self.usb_id, &self.name) || self.has_deck_imu()
+        {
+            super::steam_deck_imu::wants_steam_deck_motion(self.mapping.connect_as)
+        } else {
+            !self.mapping.drops_motion_and_touchpad()
+        }
+    }
+
     pub(super) fn cancel_touchpad_contacts(&mut self, queue: &mut nightjar_core::input::InputQueue) {
         for (touchpad, finger) in self.touchpad_contacts.drain(..) {
             if !self.refused && !self.mapping.drops_motion_and_touchpad() {

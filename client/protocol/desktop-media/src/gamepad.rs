@@ -103,6 +103,13 @@ pub struct Gamepads {
     bt_audio_failed: Vec<SDL_JoystickID>,
     /// Direct `SDL_hid_*` driver for physical Steam Controller (2026) (`28de:1302`/`1304`).
     sc26: crate::steam_controller_2026::Sc26Manager,
+    /// Windows only: `SDL_INIT_GAMEPAD` temporarily shut down while a USB forwarding open/import
+    /// runs so SDL HIDAPI/DirectInput handles cannot block `usbipd-win` (`#213`), alongside
+    /// bystander pads to restore silently once opening finishes.
+    #[cfg(windows)]
+    sdl_suspended: bool,
+    #[cfg(windows)]
+    suspended_pads: Vec<arbitration::SuspendedPad>,
 }
 
 /// The physical buttons of a quit combo, as bits of `1 << SDL_GamepadButton`. Face buttons are
@@ -671,7 +678,7 @@ impl Gamepads {
                 SDL_EVENT_GAMEPAD_SENSOR_UPDATE if motion => {
                     let s = event.gsensor;
                     let pad = self.find(s.which)?;
-                    if pad.refused || pad.mapping.drops_motion_and_touchpad() {
+                    if pad.refused || !pad.exposes_motion() {
                         return None;
                     }
                     let [x, y, z] = s.data;

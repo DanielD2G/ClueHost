@@ -47,8 +47,8 @@ pub struct PadIdentity {
 
 #[derive(Default)]
 struct Inner {
-    /// (claim id, owner, device).
-    claims: Mutex<Vec<(u64, u64, Forwarded)>>,
+    /// (claim id, owner, opening, device).
+    claims: Mutex<Vec<(u64, u64, bool, Forwarded)>>,
     next: AtomicU64,
     /// Bumped by every claim and release.
     generation: AtomicU64,
@@ -87,7 +87,7 @@ impl Registry {
         GLOBAL.get_or_init(Registry::new).clone()
     }
 
-    fn claims(&self) -> std::sync::MutexGuard<'_, Vec<(u64, u64, Forwarded)>> {
+    fn claims(&self) -> std::sync::MutexGuard<'_, Vec<(u64, u64, bool, Forwarded)>> {
         self.0.claims.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -101,14 +101,26 @@ impl Registry {
     }
 
     /// Marks `device` as forwarded by `owner` until the returned claim is released or dropped.
-    pub fn claim(&self, owner: u64, mut device: Forwarded) -> Claim {
+    pub fn claim(&self, owner: u64, device: Forwarded) -> Claim {
+        self.claim_with(owner, device, false)
+    }
+
+    /// Marks `device` as opening for USB forwarding (`opening = true`): on Windows, gamepads
+    /// temporarily release SDL's gamepad subsystem while the device is being opened/imported so
+    /// SDL HIDAPI/DirectInput handles cannot keep `usbipd-win` from taking it (`#213`). Call
+    /// [`Claim::finish_opening`] once opening/importing completes.
+    pub fn claim_opening(&self, owner: u64, device: Forwarded) -> Claim {
+        self.claim_with(owner, device, true)
+    }
+
+    fn claim_with(&self, owner: u64, mut device: Forwarded, opening: bool) -> Claim {
         let id = self.0.next.fetch_add(1, Ordering::Relaxed) + 1;
         eprintln!("nightjar: USB {}: forwarded; a controller it is pauses here", device.busid);
         let generation = {
             let mut claims = self.claims();
             let generation = self.bump();
             device.since = generation;
-            claims.push((id, owner, device));
+            claims.push((id, owner, opening, device));
             generation
         };
         Claim { registry: self.clone(), id, generation, released: AtomicBool::new(false) }
@@ -118,7 +130,7 @@ impl Registry {
         let removed = {
             let mut claims = self.claims();
             let before = claims.len();
-            claims.retain(|(claim, _, _)| *claim != id);
+            claims.retain(|(claim, _, _, _)| *claim != id);
             claims.len() != before
         };
         if removed { self.bump(); }
@@ -130,7 +142,7 @@ impl Registry {
         let removed = {
             let mut claims = self.claims();
             let before = claims.len();
-            claims.retain(|(_, by, _)| *by != owner);
+            claims.retain(|(_, by, _, _)| *by != owner);
             claims.len() != before
         };
         if removed {
@@ -139,14 +151,19 @@ impl Registry {
         }
     }
 
-    /// Changes with every claim and release: one atomic load.
+    /// Changes with every claim, opening transition, and release: one atomic load.
     pub fn generation(&self) -> u64 {
         self.0.generation.load(Ordering::Acquire)
     }
 
+    /// Whether any claim is still in its initial open/import phase.
+    pub fn any_opening(&self) -> bool {
+        self.claims().iter().any(|(_, _, opening, _)| *opening)
+    }
+
     /// The devices forwarded now.
     pub fn forwarded(&self) -> Vec<Forwarded> {
-        self.claims().iter().map(|(_, _, device)| device.clone()).collect()
+        self.claims().iter().map(|(_, _, _, device)| device.clone()).collect()
     }
 
     /// The gamepads look at this registry: claims wait for them ([`Claim::wait_applied`]).
@@ -176,6 +193,24 @@ impl std::fmt::Debug for Claim {
 }
 
 impl Claim {
+    /// Marks the open/import phase complete so gamepads can resume non-forwarded controllers.
+    pub fn finish_opening(&self) {
+        let cleared = {
+            let mut claims = self.registry.claims();
+            if let Some(entry) = claims.iter_mut().find(|(id, _, _, _)| *id == self.id)
+                && entry.2
+            {
+                entry.2 = false;
+                true
+            } else {
+                false
+            }
+        };
+        if cleared {
+            self.registry.bump();
+        }
+    }
+
     pub fn release(&self) {
         if !self.released.swap(true, Ordering::AcqRel) {
             self.registry.release(self.id);
@@ -309,8 +344,89 @@ pub fn busid_of_path(path: &str) -> Option<String> {
     busid_in_sysfs_path(real.to_str()?)
 }
 
+/// Extracts a Windows PnP device instance id (`HID\VID_...&PID_...\...`) from a device interface
+/// path (`\\?\HID#VID_...&PID_...#...#{guid}`).
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(crate) fn windows_instance_id_from_device_path(path: &str) -> Option<String> {
+    let body = path.strip_prefix(r"\\?\").or_else(|| path.strip_prefix(r"\\.\"))?;
+    let without_guid = body.rsplit_once("#{").map_or(body, |(head, _)| head);
+    let id = without_guid.replace('#', "\\");
+    (id.matches('\\').count() >= 2).then_some(id)
+}
+
+/// Walks the Windows PnP tree from a HID/gamepad device interface path to its parent USB node
+/// without opening any device handles, returning Nightjar's `busid` when unique for `(vid, pid, ports)`.
+#[cfg(windows)]
+pub fn busid_of_path(path: &str) -> Option<String> {
+    use windows::core::PCWSTR;
+    use windows::Win32::Devices::DeviceAndDriverInstallation::*;
+    use windows::Win32::Devices::Properties::{DEVPKEY_Device_LocationPaths, DEVPROPTYPE};
+
+    fn wide_strings(buffer: &[u8]) -> Vec<String> {
+        let units: Vec<u16> = buffer.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
+        units.split(|&u| u == 0).filter(|s| !s.is_empty()).map(String::from_utf16_lossy).collect()
+    }
+
+    let instance_id = windows_instance_id_from_device_path(path)?;
+    let wide_id: Vec<u16> = instance_id.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: `wide_id` is NUL-terminated UTF-16 and CfgMgr32 reads only PnP metadata.
+    let (vid, pid, ports) = unsafe {
+        let mut devinst = 0u32;
+        if CM_Locate_DevNodeW(&mut devinst, PCWSTR(wide_id.as_ptr()), CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS {
+            return None;
+        }
+        let mut found = None;
+        for _ in 0..8 {
+            let mut id_buf = [0u16; 512];
+            if CM_Get_Device_IDW(devinst, &mut id_buf, 0) == CR_SUCCESS {
+                let id = String::from_utf16_lossy(&id_buf[..id_buf.iter().position(|&u| u == 0).unwrap_or(id_buf.len())]);
+                if let Some((vid, pid, None)) = crate::usb_winusb::parse_instance_id(&id) {
+                    let mut prop_type = DEVPROPTYPE::default();
+                    let mut buf = vec![0u8; 4096];
+                    let mut size = buf.len() as u32;
+                    if CM_Get_DevNode_PropertyW(
+                        devinst,
+                        &DEVPKEY_Device_LocationPaths,
+                        &mut prop_type,
+                        Some(buf.as_mut_ptr()),
+                        &mut size,
+                        0,
+                    ) == CR_SUCCESS
+                    {
+                        let len = (size as usize).min(buf.len());
+                        let paths = wide_strings(&buf[..len]);
+                        if let Some(ports) = crate::usb_winusb::location(&paths, false) {
+                            found = Some((vid, pid, ports));
+                            break;
+                        }
+                    }
+                }
+            }
+            let mut parent = 0u32;
+            if CM_Get_Parent(&mut parent, devinst, 0) != CR_SUCCESS || parent == devinst {
+                break;
+            }
+            devinst = parent;
+        }
+        found?
+    };
+
+    use rusb::UsbContext;
+    let context = rusb::Context::new().ok()?;
+    let devices = context.devices().ok()?;
+    let mut matches = devices.iter().filter(|d| {
+        d.device_descriptor().is_ok_and(|desc| (desc.vendor_id(), desc.product_id()) == (vid, pid))
+            && d.port_numbers().is_ok_and(|p| p == ports)
+    });
+    let first = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    Some(crate::usb::busid(first.bus_number(), &ports))
+}
+
 /// Other desktops don't tell which port a gamepad is on: [`paused`] goes by vendor and product.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 pub fn busid_of_path(_path: &str) -> Option<String> {
     None
 }

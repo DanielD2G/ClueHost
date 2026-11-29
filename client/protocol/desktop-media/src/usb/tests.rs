@@ -696,3 +696,33 @@ fn the_automatic_attach_never_takes_a_device_to_the_kernel_server_behind_the_pas
     assert_eq!(hushed_on_password_failure(&calm, &webcam, || kernel_by_hand(false, || Ok("kernel"))), Ok("kernel"));
     assert!(calm.lock().unwrap().is_empty());
 }
+
+/// When a local polkit rule lets Linux's USB/IP helper run without a password (`#218`),
+/// automatic attach uses the kernel helper without hushing the device.
+#[test]
+fn the_automatic_attach_uses_kernel_server_when_polkit_allows_without_password() {
+    use super::auto::hushed_on_password_failure;
+
+    let dualsense = plugged("3-2", 0x054c, 0x0ce6, None);
+    let quiet = Mutex::new(Vec::new());
+    let needs_pw = unattended_requires_password(false, || true);
+    assert!(!needs_pw);
+    assert_eq!(
+        hushed_on_password_failure(&quiet, &dualsense, || kernel_by_hand(needs_pw, || Ok("kernel"))),
+        Ok("kernel")
+    );
+    assert_eq!(
+        hushed_on_password_failure(&quiet, &dualsense, || open_or_kernel(Err(rusb::Error::Access), needs_pw, || Some(Ok("kernel")))),
+        Ok("kernel")
+    );
+    assert!(quiet.lock().unwrap().is_empty());
+
+    // When polkit requires authentication, unattended_requires_password remains true and hushes.
+    let prompt_needed = unattended_requires_password(false, || false);
+    assert!(prompt_needed);
+    let err = hushed_on_password_failure(&quiet, &dualsense, || {
+        kernel_by_hand::<&str>(prompt_needed, || panic!("must not prompt"))
+    });
+    assert!(err.is_err());
+    assert_eq!(*quiet.lock().unwrap(), vec![auto_key(0x054c, 0x0ce6)]);
+}
