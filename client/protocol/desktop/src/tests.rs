@@ -798,3 +798,32 @@ fn desktop_host_store_roundtrips_android_slots_and_unknown_extra_fields() {
     assert_eq!(after_desktop.shared.internet_play.as_deref(), Some("secret"));
     std::fs::remove_dir_all(dir).ok();
 }
+
+#[test]
+fn startup_hooks_propagate_internet_play_setting_to_core() {
+    crate::startup::register_hooks();
+    let (store, dir) = temp_store("internet-play-hook");
+
+    let mut settings = store.settings();
+    assert!(settings.internet_play, "Play over the internet defaults to on");
+    assert!(
+        nightjar_core::internet::enabled(),
+        "loading settings must propagate Play over the internet to nightjar_core"
+    );
+
+    settings.internet_play = false;
+    store.save_settings(&settings).unwrap();
+    assert!(
+        !nightjar_core::internet::enabled(),
+        "turning Play over the internet off must update nightjar_core"
+    );
+
+    settings.internet_play = true;
+    store.save_settings(&settings).unwrap();
+    assert!(
+        nightjar_core::internet::enabled(),
+        "turning Play over the internet back on must update nightjar_core"
+    );
+
+    std::fs::remove_dir_all(dir).ok();
+}

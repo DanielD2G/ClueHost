@@ -273,6 +273,7 @@ pub(crate) fn local_day(secs: u64) -> i64 {
 
 /// Registers crate-level callback hooks before SDL and the UI initialize.
 pub(crate) fn register_hooks() {
+    nightjar_desktop_config::register_internet_hook(nightjar_core::internet::set_enabled);
     font_loader::register();
     conn_test::register();
     pin_clock::register();
