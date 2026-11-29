@@ -236,6 +236,7 @@ fn arm(h: &HostShared, s: &Arc<Session>, c: &Config) -> Option<Arc<Shared>> {
             tracing::info!(
                 capacity_secs,
                 max_ram_mb = c.dvr_max_ram_mb(),
+                cursor_free = s.client_cursor.active(),
                 dir = %shared.clips_dir.display(),
                 "stream dvr armed"
             );

@@ -474,7 +474,8 @@ pub(super) fn idd_hardware_cursor(config: &Config) -> bool {
     let focus_uses_cursor = butterpollo_media_policy::encoder_focus::Requested::parse(
         config.get("encoder_focus", "off"),
     ) == Ok(butterpollo_media_policy::encoder_focus::Requested::Centre);
-    config.client_cursor() || config.frame_warp() || focus_uses_cursor
+    let rtx_enhancer = config.boolean("rtx_video", false) || config.boolean("rtx_hdr", false);
+    config.client_cursor() || config.frame_warp() || focus_uses_cursor || rtx_enhancer
 }
 
 pub(super) fn capture_poll_interval_us(config: &Config) -> u64 {
@@ -493,6 +494,10 @@ pub(super) fn minimum_fps_target(config: &Config) -> &str {
 
 pub(super) fn wgc_pacing_smoothing(config: &Config) -> bool {
     config.boolean("wgc_pacing_smoothing", true)
+}
+
+pub(super) fn phase_lock_enabled(config: &Config) -> bool {
+    config.phase_lock()
 }
 
 pub(super) fn frame_pacing_predictive(config: &Config) -> bool {

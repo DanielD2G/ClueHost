@@ -182,15 +182,61 @@ pub(super) fn attach_warnings(
     *current = reported.clone();
 }
 
-/// The visible cursor's centre in `target` pixels, for `centre` focus.
+/// The visible cursor's hotspot in `target` pixels, for `centre` focus. Centering on the
+/// hotspot (clamped inside the cursor bitmap) keeps the 128 px ROI ring locked on what the
+/// user is actually pointing at, rather than biased down-right for top-left arrow sprites.
 pub fn focus_cursor(image: &GpuImage, (width, height): (u32, u32)) -> Option<(i32, i32)> {
     let cursor = image.cursor.as_ref()?;
-    let scale = |position: i32, size: u32, source: u32, target: u32| {
-        ((i64::from(position) + i64::from(size / 2)) * i64::from(target) / i64::from(source.max(1)))
-            as i32
-    };
-    Some((
-        scale(cursor.position[0], cursor.width, image.width, width),
-        scale(cursor.position[1], cursor.height, image.height, height),
+    Some(scale_cursor_hotspot(
+        cursor.position,
+        cursor.hotspot,
+        (cursor.width, cursor.height),
+        (image.width, image.height),
+        (width, height),
     ))
+}
+
+fn scale_cursor_hotspot(
+    position: [i32; 2],
+    hotspot: [i32; 2],
+    size: (u32, u32),
+    source: (u32, u32),
+    target: (u32, u32),
+) -> (i32, i32) {
+    let scale = |pos: i32, hot: i32, extent: u32, src: u32, dst: u32| {
+        let offset = if extent > 0 {
+            hot.clamp(0, extent.saturating_sub(1) as i32)
+        } else {
+            0
+        };
+        ((i64::from(pos) + i64::from(offset)) * i64::from(dst) / i64::from(src.max(1))) as i32
+    };
+    (
+        scale(position[0], hotspot[0], size.0, source.0, target.0),
+        scale(position[1], hotspot[1], size.1, source.1, target.1),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scale_cursor_hotspot;
+
+    #[test]
+    fn focus_cursor_scales_clamped_hotspot_into_target_pixels() {
+        // Top-left arrow (hotspot 0,0) on a 3840x2160 desktop scaled to 1920x1080.
+        assert_eq!(
+            scale_cursor_hotspot([1000, 500], [0, 0], (64, 64), (3840, 2160), (1920, 1080)),
+            (500, 250)
+        );
+        // Centered crosshair cursor (hotspot 16,16) at 1:1.
+        assert_eq!(
+            scale_cursor_hotspot([400, 300], [16, 16], (32, 32), (1920, 1080), (1920, 1080)),
+            (416, 316)
+        );
+        // Out-of-bounds hotspot clamps inside the bitmap.
+        assert_eq!(
+            scale_cursor_hotspot([100, 200], [99, -5], (32, 32), (1920, 1080), (1920, 1080)),
+            (131, 200)
+        );
+    }
 }

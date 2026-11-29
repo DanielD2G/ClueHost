@@ -412,7 +412,12 @@ impl Session {
                 image.wgc_stamp = None;
                 image.acquired = stamp;
                 image.published = stamp;
-                image.origin = origin;
+                // Keep the cached desktop frame's non-zero origin so repeat caches (AMF and
+                // PyroWave) recognize that the desktop pixels did not change when client_cursor
+                // leaves the pointer out of the video.
+                if image.origin == 0 {
+                    image.origin = origin;
+                }
                 image.desktop_updated = false;
                 return Ok(Some(std::sync::Arc::new(image)));
             }

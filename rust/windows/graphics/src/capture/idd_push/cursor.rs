@@ -45,8 +45,8 @@ pub(super) fn next_generation() -> u32 {
 
 /// Whether `idd-push` should opt into hardware cursor separation for `config` on a driver
 /// advertising `caps`. Arms whenever any cursor-aware consumer (`client_cursor`, `frame_warp`,
-/// or `encoder_focus = centre`) is enabled; otherwise DWM keeps compositing the OS cursor into
-/// the swap chain untouched.
+/// `encoder_focus = centre`, `rtx_video`, or `rtx_hdr`) is enabled; otherwise DWM keeps
+/// compositing the OS cursor into the swap chain untouched.
 pub(super) fn wants_hardware_cursor(
     caps: u32,
     config: &butterpollo_config::config::Config,
@@ -54,8 +54,9 @@ pub(super) fn wants_hardware_cursor(
     let focus_uses_cursor = butterpollo_media_policy::encoder_focus::Requested::parse(
         config.get("encoder_focus", "off"),
     ) == Ok(butterpollo_media_policy::encoder_focus::Requested::Centre);
+    let rtx_enhancer = config.boolean("rtx_video", false) || config.boolean("rtx_hdr", false);
     (caps & CAP_HARDWARE_CURSOR != 0)
-        && (config.client_cursor() || config.frame_warp() || focus_uses_cursor)
+        && (config.client_cursor() || config.frame_warp() || focus_uses_cursor || rtx_enhancer)
 }
 
 /// Whether `idd-push` may cache a desktop snapshot for cursor-only static-desktop updates.
@@ -424,6 +425,14 @@ mod tests {
             CAP_HARDWARE_CURSOR,
             &focus_static_only
         ));
+
+        let rtx_video_only =
+            Config::parse("client_cursor = false\nframe_warp = false\nrtx_video = true\n").unwrap();
+        assert!(wants_hardware_cursor(CAP_HARDWARE_CURSOR, &rtx_video_only));
+
+        let rtx_hdr_only =
+            Config::parse("client_cursor = false\nframe_warp = false\nrtx_hdr = true\n").unwrap();
+        assert!(wants_hardware_cursor(CAP_HARDWARE_CURSOR, &rtx_hdr_only));
 
         let both_off = Config::parse("client_cursor = false\nframe_warp = false\n").unwrap();
         assert!(!wants_hardware_cursor(CAP_HARDWARE_CURSOR, &both_off));
