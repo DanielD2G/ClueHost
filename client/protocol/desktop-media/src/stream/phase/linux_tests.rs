@@ -149,3 +149,26 @@ fn egl_swap_tracker_verifies_sbc_before_waiting_and_handles_stuck_drivers() {
     }
     assert_eq!(stuck.should_wait(0), None);
 }
+
+/// Switching from Balanced (no-wait EGL) to Smoothness (direct V-Sync `SDL_RenderPresent`, which
+/// calls `note_external_present`) and back must never leave stale `submitted_sbc` debt that stalls
+/// future Balanced presents (Nightjar #175).
+#[test]
+fn egl_swap_tracker_resyncs_cleanly_across_direct_smoothness_presents() {
+    let mut tracker = EglSwapTracker::default();
+    tracker.bind(0x4000);
+    assert_eq!(tracker.should_wait(10), Some(false));
+    tracker.note_presented(10);
+    assert_eq!(tracker.should_wait(11), Some(false));
+    tracker.note_presented(11);
+    assert_eq!(tracker.should_wait(11), Some(true));
+    // Direct V-Sync presents in Smoothness clear pending watermark via `note_external_present`.
+    tracker.note_external_present();
+    // Even if `completed_sbc` has not advanced yet, no phantom wait carries over.
+    assert_eq!(tracker.should_wait(11), Some(false));
+    // And after many Smoothness presents advance SBC, Balanced resumes cleanly.
+    assert_eq!(tracker.should_wait(500), Some(false));
+    tracker.note_presented(500);
+    assert_eq!(tracker.should_wait(500), Some(true));
+    assert_eq!(tracker.should_wait(501), Some(false));
+}

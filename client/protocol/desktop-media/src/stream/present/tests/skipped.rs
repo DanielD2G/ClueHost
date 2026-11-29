@@ -474,11 +474,39 @@ fn refused_skipped_picture_keeps_uploaded_flag_across_overdue_retry() {
     assert!(retry.unwrap().uploaded, "retried skipped_picture stays marked uploaded so upload_take is skipped");
 }
 
+/// Nightjar #175: in-order V-Sync modes (`Smoothness`, `CapFps`, and `Balanced` without
+/// `drop_late_frames`) must present directly via V-Sync `SDL_RenderPresent` rather than
+/// pre-waiting on `EGL_CHROMIUM_sync_control` `sbc` completion (which serialized pipelined
+/// Xwayland/gamescope swaps and stacked 2-refresh timeouts onto `SDL_RenderPresent`, pushing
+/// Steam Deck OLED 89.89 Hz Smoothness display p95 to ~51 ms and ~35 replaced/min).
+/// Balanced/Latency with `drop_late_frames` still use no-wait presents (`present_without_waiting`).
 #[test]
-fn egl_in_order_wait_cap_tracks_two_refreshes_with_safe_bounds() {
-    use std::time::Duration;
-    assert_eq!(super::super::pacer::no_wait::egl_in_order_wait_cap(90.0), Duration::from_micros(22_222));
-    assert_eq!(super::super::pacer::no_wait::egl_in_order_wait_cap(240.0), Duration::from_millis(20));
-    assert_eq!(super::super::pacer::no_wait::egl_in_order_wait_cap(15.0), Duration::from_millis(100));
-    assert_eq!(super::super::pacer::no_wait::egl_in_order_wait_cap(0.0), Duration::from_millis(40));
+fn smoothness_and_in_order_vsync_never_use_no_wait_or_egl_sbc_serialization() {
+    let deck_hz = 89.89f32;
+    let deck_interval = 11_125i64;
+    for (pacing, drop_late) in [
+        (FramePacing::Smoothness, true),
+        (FramePacing::Smoothness, false),
+        (FramePacing::CapFps, true),
+        (FramePacing::Balanced, false),
+    ] {
+        let pacer = Pacer::new(PacingMode::Vsync, deck_interval)
+            .with_frame_pacing(pacing, 90)
+            .with_drop_late_frames(drop_late);
+        assert!(pacer.keeps_every_picture(), "{pacing:?} drop_late={drop_late}");
+        assert!(
+            !pacer.skips_instead_of_waiting(deck_hz),
+            "{pacing:?} drop_late={drop_late} must present directly via V-Sync without no-wait/SBC pre-wait"
+        );
+    }
+    for pacing in [FramePacing::Balanced, FramePacing::Latency] {
+        let pacer = Pacer::new(PacingMode::Vsync, deck_interval)
+            .with_frame_pacing(pacing, 90)
+            .with_drop_late_frames(true);
+        assert!(!pacer.keeps_every_picture(), "{pacing:?}");
+        assert!(
+            pacer.skips_instead_of_waiting(deck_hz),
+            "{pacing:?} keeps no-wait presentation on 1:1 90 fps / 89.89 Hz"
+        );
+    }
 }

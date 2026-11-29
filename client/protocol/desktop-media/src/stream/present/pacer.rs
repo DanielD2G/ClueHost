@@ -223,7 +223,7 @@ pub fn skips_instead_of_waiting(mode: PacingMode, frame_pacing: FramePacing, fra
 
 #[path = "no_wait.rs"]
 pub(super) mod no_wait;
-pub use no_wait::{present_after_egl_swap, present_without_waiting, NoWait};
+pub use no_wait::{present_without_waiting, NoWait};
 
 /// Presents with sync interval 1 when `latched` (the scan wait would cost the next picture its
 /// turn, `scan_sync::ScanWait::Latch`), else with tearing. Returns whether the present succeeded.

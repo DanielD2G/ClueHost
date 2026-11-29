@@ -280,21 +280,12 @@ impl Streaming {
         if probe && self.frame_warp.is_none() { self.hold_for_turn(renderer); }
         let issued_us = session::now_us();
         let blank = self.blank_present(renderer, probe);
-        let egl_in_order = cfg!(target_os = "linux")
-            && probe
-            && !skips
-            && blank.is_none()
-            && self.vrr.sync != present::VrrSync::Blank
-            && self.pacer.mode == PacingMode::Vsync
-            && self.pacer.keeps_every_picture()
-            && self.vrr.held(self.pacer.mode) <= 1;
         // SAFETY: a live renderer.
         let mut latched = false;
-        let (refused, present_failed, egl_paced) = unsafe {
+        let (refused, present_failed) = unsafe {
             let done = if skips { present::present_without_waiting(renderer, self.skipped.hold(), self.plan.display.refresh_hz) } else { present::NoWait::Failed };
             if skips { self.no_wait_present = !matches!(done, present::NoWait::Failed); }
-            let egl_done = if egl_in_order { present::present_after_egl_swap(renderer, self.plan.display.refresh_hz) } else { None };
-            let failed = if let Some(ok) = blank { !ok } else if let Some(ok) = egl_done { !ok } else {
+            let failed = if let Some(ok) = blank { !ok } else {
                 match done {
                     present::NoWait::Shown | present::NoWait::Refused => false,
                     present::NoWait::PresentFailed => true,
@@ -306,12 +297,10 @@ impl Streaming {
                     }
                 }
             };
-            (done == present::NoWait::Refused, failed, egl_done.is_some())
+            (done == present::NoWait::Refused, failed)
         };
         let device_lost = crate::render_device::after_present_lost(present_failed, &self.plan.device);
-        if device_lost { self.note_render_device_lost(crate::render_device::lost_reason().into()); } else if !refused && !present_failed { self.texture.mark_d3d11_flushed(); #[cfg(target_os = "linux")] if !egl_paced && !present_failed && (!skips || !self.no_wait_present) { phase::note_external_present(); } }
-        #[cfg(not(target_os = "linux"))]
-        let _ = egl_paced;
+        if device_lost { self.note_render_device_lost(crate::render_device::lost_reason().into()); } else if !refused && !present_failed { self.texture.mark_d3d11_flushed(); #[cfg(target_os = "linux")] if !skips || !self.no_wait_present { phase::note_external_present(); } }
         self.flip_guard.last_flip_us = Some(issued_us);
         self.flip_guard.last_flip_latched = latched;
         if latched { self.scan_tally.latched += 1; }
