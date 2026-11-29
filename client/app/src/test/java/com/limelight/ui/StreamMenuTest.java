@@ -446,6 +446,7 @@ public class StreamMenuTest {
             withControl.nightModeOffered = withControl.headphoneSurroundOffered = true;
             withControl.hostAudio = NativeApiFixtures.audio(NativeApiFixtures.audioJson(true, false));
             withControl.quickSuspendOffered = true;
+            withControl.partyAudioOffered = true;
             withControl.dvr = new StreamMenuDvrSection(null, (id, op, secs) -> true, text -> { }, () -> 0);
             reachable.addAll(items(StreamMenu.mainPage(withControl)));
             reachable.addAll(items(StreamMenu.nativePage(withControl)));
@@ -613,6 +614,34 @@ public class StreamMenuTest {
                     androidx.core.view.ViewCompat.getStateDescription(autoBitrate));
             android.app.Dialog shown = org.robolectric.shadows.ShadowDialog.getLatestDialog();
             if (shown != null) shown.dismiss();
+        }
+    }
+
+    /** Party Audio sits on the Audio tab of the 4-tab Control Center strictly behind its capability gate. */
+    @Test
+    public void partyMixAppearsOnAudioTabOnlyWhenGatedAndOffered() {
+        try (var controller = org.robolectric.Robolectric.buildActivity(StreamGlassTest.Stream.class).setup().visible()) {
+            android.app.Activity activity = controller.get();
+            activity.setTheme(com.limelight.R.style.StreamTheme);
+            List<StreamMenu.Item> chosen = new ArrayList<>();
+            StreamMenu.Options gatedOff = options("rubylight-serverinfo.xml", NvApp.Role.STREAM);
+            gatedOff.partyAudioOffered = true;
+            StreamMenu closed = new StreamMenu(activity, () -> gatedOff, chosen::add);
+            closed.show();
+            assertNull("gate closed hides party_mix", closed.reveal(PARTY_MIX));
+            closed.sheet().dismiss();
+
+            StreamMenu.Options gatedOn = options("rubylight-serverinfo.xml", NvApp.Role.STREAM);
+            gatedOn.partyAudioOffered = true;
+            gatedOn.gates = java.util.Collections.singleton("party_audio");
+            StreamMenu open = new StreamMenu(activity, () -> gatedOn, chosen::add);
+            open.show();
+            com.google.android.material.button.MaterialButton party = open.reveal(PARTY_MIX);
+            assertNotNull("party_mix card shown when offered and gated", party);
+            assertEquals("party_mix lives on the Audio tab", ControlCenterModel.AUDIO, open.module());
+            party.performClick();
+            assertEquals(java.util.Collections.singletonList(PARTY_MIX), chosen);
+            open.sheet().dismiss();
         }
     }
 }

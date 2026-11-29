@@ -91,7 +91,11 @@ impl Demo {
     }
 
     fn dock(&self) -> Dock {
-        let gates = Gates { stream_dvr: self.available.dvr.is_some(), ..Gates::default() };
+        let gates = Gates {
+            stream_dvr: self.available.dvr.is_some(),
+            party_audio: self.available.party_audio,
+            ..Gates::default()
+        };
         let mut buttons = nightjar_policy::stream_menu::Buttons::default();
         buttons.insert(nightjar_policy::stream_menu::Hotkey::Lb, nightjar_policy::stream_menu::NO_TILE.into());
         buttons.insert(nightjar_policy::stream_menu::Hotkey::Rb, nightjar_policy::stream_menu::NO_TILE.into());
@@ -326,6 +330,20 @@ fn the_four_pill_top_tab_bar_groups_available_modules_cleanly() {
         .filter(|tab| ctx.read_response(tab_id(*tab)).is_some())
         .collect();
     assert_eq!(shown, [DrawerTab::Quick, DrawerTab::Picture, DrawerTab::ControlsPc]);
+}
+
+#[test]
+fn party_mix_card_reaches_audio_tab_only_behind_its_gate() {
+    let ctx = context();
+    let mut demo = Demo::new();
+    assert_eq!(demo.dock().tab_of("party_mix"), None, "off by default");
+
+    demo.available.party_audio = true;
+    assert_eq!(demo.dock().tab_of("party_mix"), Some(nightjar_policy::control_center::DrawerTab::Audio));
+    demo.state.select_tab(&ctx, DrawerTab::Audio);
+    let shapes = demo.settle(&ctx);
+    let all = texts(&shapes);
+    assert!(all.iter().any(|(text, _)| text == "Party audio"), "Audio tab draws Party audio card: {all:?}");
 }
 
 #[test]
