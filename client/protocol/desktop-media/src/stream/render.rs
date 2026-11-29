@@ -224,6 +224,7 @@ impl Streaming {
                 eprintln!("nightjar: packed full-chroma presentation failed");
                 self.exit = Some(Exit::Ended(Some(tr(PACKED_UNSHOWN).to_owned())));
             }
+            self.cursor.draw_overlay(renderer, &dst);
         }
         draw_overlay(self, renderer);
         // The display probe reads the scan line around the present (nothing with the beam race off,

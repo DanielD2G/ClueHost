@@ -11,16 +11,125 @@ use sdl3_sys::everything::*;
 /// `REMOTE_CURSOR_HIDE_DEBOUNCE_MS` (https://github.com/qiin2333/moonlight-qt, GPL-3.0).
 pub const HIDE_DELAY: Duration = Duration::from_millis(150);
 
+/// One cached cursor image for overlay sprite rendering in Captured mouse (relative) mode,
+/// where SDL hides the OS cursor during `SDL_SetWindowRelativeMouseMode(true)`.
+struct OverlaySprite {
+    width: u32,
+    height: u32,
+    hotspot: (f32, f32),
+    rgba: Vec<u8>,
+    texture: *mut SDL_Texture,
+}
+
+impl OverlaySprite {
+    fn new(width: u32, height: u32, hotspot: (f32, f32), rgba: Vec<u8>) -> Self {
+        Self {
+            width,
+            height,
+            hotspot,
+            rgba,
+            texture: std::ptr::null_mut(),
+        }
+    }
+
+    fn destroy(&mut self) {
+        if !self.texture.is_null() {
+            // SAFETY: texture was created by SDL_CreateTexture on the stream's renderer.
+            unsafe { SDL_DestroyTexture(self.texture) };
+            self.texture = std::ptr::null_mut();
+        }
+    }
+
+    /// Ensures the RGBA bitmap is uploaded to `renderer` and returns the texture, or null.
+    unsafe fn ensure_texture(&mut self, renderer: *mut SDL_Renderer) -> *mut SDL_Texture {
+        if !self.texture.is_null() || self.width == 0 || self.height == 0 {
+            return self.texture;
+        }
+        let tex = unsafe {
+            SDL_CreateTexture(
+                renderer,
+                SDL_PIXELFORMAT_RGBA32,
+                SDL_TEXTUREACCESS_STATIC,
+                self.width as i32,
+                self.height as i32,
+            )
+        };
+        if tex.is_null() {
+            return std::ptr::null_mut();
+        }
+        unsafe {
+            SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+            if !SDL_UpdateTexture(
+                tex,
+                std::ptr::null(),
+                self.rgba.as_ptr().cast(),
+                (self.width * 4) as i32,
+            ) {
+                SDL_DestroyTexture(tex);
+                return std::ptr::null_mut();
+            }
+        }
+        self.texture = tex;
+        tex
+    }
+}
+
+/// Crisp built-in 12x18 white arrow with black outline, used in overlay mode when the host
+/// asks for `Default` or before the first `Image` arrives.
+fn default_arrow_sprite() -> OverlaySprite {
+    const ROWS: [&str; 18] = [
+        "B...........",
+        "BB..........",
+        "BWB.........",
+        "BWWB........",
+        "BWWWB.......",
+        "BWWWWB......",
+        "BWWWWWB.....",
+        "BWWWWWWB....",
+        "BWWWWWWWB...",
+        "BWWWWWWWWB..",
+        "BWWWWWWWWWB.",
+        "BWWWWBBBBBBB",
+        "BWWBWWB.....",
+        "BWB.BWWB....",
+        "BB..BWWB....",
+        "B....BWWB...",
+        ".....BWWB...",
+        "......BB....",
+    ];
+    let (w, h) = (12u32, ROWS.len() as u32);
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    for row in ROWS {
+        for ch in row.bytes() {
+            match ch {
+                b'B' => rgba.extend_from_slice(&[0, 0, 0, 255]),
+                b'W' => rgba.extend_from_slice(&[255, 255, 255, 255]),
+                _ => rgba.extend_from_slice(&[0, 0, 0, 0]),
+            }
+        }
+    }
+    OverlaySprite::new(w, h, (0.0, 0.0), rgba)
+}
+
 #[derive(Default)]
 pub struct Cursor {
     cache: VecDeque<(u32, *mut SDL_Cursor)>,
+    overlay_cache: VecDeque<(u32, OverlaySprite)>,
+    default_sprite: Option<OverlaySprite>,
+    /// Active cached shape id in overlay mode (`None` draws the built-in default arrow).
+    overlay_current: Option<u32>,
     /// Cursor ids whose image creation failed, so later `Show { id }` falls back quietly to default.
     failed: HashSet<u32>,
     pub enabled: bool,
+    /// Render the host cursor as a lightweight SDL overlay sprite (Captured mouse / relative mode)
+    /// rather than modifying the OS cursor.
+    pub overlay_mode: bool,
     /// Whether this cursor session opted into host cursor position sync (`0x5542`).
     pub want_position: bool,
     /// Latest authoritative host cursor position (`0x5542`), when `want_position` is active.
     pub host_position: Option<CursorPosition>,
+    /// Whether the host hid the cursor in overlay mode (after `HIDE_DELAY`).
+    overlay_hidden: bool,
     /// When a hide from the PC takes effect, unless a show comes first.
     hide_at: Option<Instant>,
 }
@@ -35,12 +144,17 @@ fn hide_due(pending: Option<Instant>, visible: bool, now: Instant) -> Option<Ins
 }
 
 impl Cursor {
-    pub fn apply(&mut self, shape: CursorShape) -> Result<(), String> {
+    /// Applies a host cursor shape (`0x5541`). Returns `Ok(true)` when overlay rendering needs a
+    /// redraw (only in `overlay_mode`).
+    pub fn apply(&mut self, shape: CursorShape) -> Result<bool, String> {
         if !self.enabled {
-            return Ok(());
+            return Ok(false);
         }
         if !matches!(shape, CursorShape::Hide) {
             self.hide_at = None;
+        }
+        if self.overlay_mode {
+            return self.apply_overlay(shape);
         }
         unsafe {
             match shape {
@@ -51,7 +165,7 @@ impl Cursor {
                 CursorShape::Show { id } => {
                     if self.failed.contains(&id) {
                         self.default_cursor();
-                        return Ok(());
+                        return Ok(false);
                     }
                     let Some(index) = self.cache.iter().position(|(key, _)| *key == id) else {
                         self.default_cursor();
@@ -116,10 +230,72 @@ impl Cursor {
                 }
             }
         }
-        Ok(())
+        Ok(false)
+    }
+
+    fn apply_overlay(&mut self, shape: CursorShape) -> Result<bool, String> {
+        match shape {
+            CursorShape::Hide => {
+                self.hide_at = hide_due(self.hide_at, !self.overlay_hidden, Instant::now());
+                Ok(false)
+            }
+            CursorShape::Default => {
+                self.overlay_hidden = false;
+                self.overlay_current = None;
+                Ok(true)
+            }
+            CursorShape::Show { id } => {
+                self.overlay_hidden = false;
+                if self.failed.contains(&id) {
+                    self.overlay_current = None;
+                    return Ok(true);
+                }
+                let Some(index) = self.overlay_cache.iter().position(|(key, _)| *key == id) else {
+                    self.overlay_current = None;
+                    return Err("The PC referenced an unknown cursor.".into());
+                };
+                let entry = self.overlay_cache.remove(index).unwrap();
+                self.overlay_cache.push_back(entry);
+                self.overlay_current = Some(id);
+                Ok(true)
+            }
+            CursorShape::Image {
+                id,
+                width,
+                height,
+                hotspot_x,
+                hotspot_y,
+                scale_percent,
+                rgba,
+            } => {
+                self.overlay_hidden = false;
+                let width = u32::from(width);
+                let height = u32::from(height);
+                let (w, h, x, y) = geometry(width, height, hotspot_x, hotspot_y, scale_percent);
+                let source = RgbaImage::from_raw(width, height, rgba)
+                    .expect("validated cursor image");
+                let pixels = scale(source, w, h).into_raw();
+                if let Some(index) = self.overlay_cache.iter().position(|(key, _)| *key == id) {
+                    let (_, mut old) = self.overlay_cache.remove(index).unwrap();
+                    old.destroy();
+                }
+                self.failed.remove(&id);
+                self.overlay_cache
+                    .push_back((id, OverlaySprite::new(w, h, (x as f32, y as f32), pixels)));
+                if self.overlay_cache.len() > 32 {
+                    let (_, mut old) = self.overlay_cache.pop_front().unwrap();
+                    old.destroy();
+                }
+                self.overlay_current = Some(id);
+                Ok(true)
+            }
+        }
     }
 
     pub fn default_cursor(&self) {
+        if self.overlay_mode {
+            return;
+        }
         unsafe {
             SDL_SetCursor(SDL_GetDefaultCursor());
             SDL_ShowCursor();
@@ -131,25 +307,35 @@ impl Cursor {
         self.hide_at.map(|at| at.saturating_duration_since(now))
     }
 
-    /// Hides the cursor once a hide from the PC has waited out [`HIDE_DELAY`].
-    pub fn tick(&mut self, now: Instant) {
+    /// Hides the cursor once a hide from the PC has waited out [`HIDE_DELAY`]. Returns `true`
+    /// when overlay mode hid its sprite and needs a redraw.
+    pub fn tick(&mut self, now: Instant) -> bool {
         if self.hide_at.is_some_and(|at| at <= now) {
             self.hide_at = None;
+            if self.overlay_mode {
+                self.overlay_hidden = true;
+                return true;
+            }
             unsafe { SDL_HideCursor() };
         }
+        false
     }
 
     /// Records an authoritative host cursor position (`0x5542`) while position sync is active.
-    pub fn apply_position(&mut self, pos: CursorPosition) {
+    /// Returns `true` when overlay rendering needs a redraw.
+    pub fn apply_position(&mut self, pos: CursorPosition) -> bool {
         if !self.enabled || !self.want_position {
-            return;
+            return false;
         }
+        let visual_changed = self.host_position.is_none_or(|prev| {
+            prev.visible != pos.visible || prev.x_norm != pos.x_norm || prev.y_norm != pos.y_norm
+        });
         self.host_position = Some(pos);
+        self.overlay_mode && visual_changed
     }
 
     /// Maps the synced host cursor position onto the video destination rectangle `(x, y, w, h)`
     /// when visible.
-    #[cfg(test)]
     pub fn synced_window_point(&self, dest: (f32, f32, f32, f32)) -> Option<(f32, f32)> {
         let pos = self.host_position.filter(|p| p.visible)?;
         let (x, y, w, h) = dest;
@@ -162,12 +348,70 @@ impl Cursor {
         ))
     }
 
+    /// Draws the synced host cursor sprite onto `renderer` inside `dst` when Captured mouse
+    /// (relative) mode is active and the host cursor is visible (e.g. an in-game pause/inventory
+    /// menu while SDL hides the OS cursor).
+    pub fn draw_overlay(&mut self, renderer: *mut SDL_Renderer, dst: &SDL_FRect) {
+        if !self.enabled || !self.overlay_mode || self.overlay_hidden || renderer.is_null() {
+            return;
+        }
+        let Some((wx, wy)) = self.synced_window_point((dst.x, dst.y, dst.w, dst.h)) else {
+            return;
+        };
+        let dpi = unsafe {
+            let window = SDL_GetRenderWindow(renderer);
+            if window.is_null() {
+                1.0
+            } else {
+                SDL_GetWindowDisplayScale(window).clamp(1.0, 4.0)
+            }
+        };
+        let sprite = match self.overlay_current {
+            Some(id) => self
+                .overlay_cache
+                .iter_mut()
+                .find(|(key, _)| *key == id)
+                .map(|(_, s)| s),
+            None => None,
+        };
+        let sprite = match sprite {
+            Some(s) => s,
+            None => self.default_sprite.get_or_insert_with(default_arrow_sprite),
+        };
+        // SAFETY: `renderer` is live on the main rendering thread.
+        unsafe {
+            let tex = sprite.ensure_texture(renderer);
+            if tex.is_null() {
+                return;
+            }
+            let rect = SDL_FRect {
+                x: wx - sprite.hotspot.0 * dpi,
+                y: wy - sprite.hotspot.1 * dpi,
+                w: sprite.width as f32 * dpi,
+                h: sprite.height as f32 * dpi,
+            };
+            SDL_RenderTexture(renderer, tex, std::ptr::null(), &rect);
+        }
+    }
+
     pub fn clear(&mut self) {
         self.hide_at = None;
-        self.default_cursor();
+        let was_overlay = self.overlay_mode;
+        self.overlay_mode = false;
+        if !was_overlay {
+            self.default_cursor();
+        }
         for (_, cursor) in self.cache.drain(..) {
             unsafe { SDL_DestroyCursor(cursor) };
         }
+        for (_, mut sprite) in self.overlay_cache.drain(..) {
+            sprite.destroy();
+        }
+        if let Some(mut sprite) = self.default_sprite.take() {
+            sprite.destroy();
+        }
+        self.overlay_current = None;
+        self.overlay_hidden = false;
         self.failed.clear();
         self.enabled = false;
         self.want_position = false;
@@ -308,5 +552,55 @@ mod tests {
         cursor.clear();
         assert!(!cursor.want_position);
         assert_eq!(cursor.host_position, None);
+    }
+
+    #[test]
+    fn overlay_mode_caches_sprites_debounces_hide_and_signals_redraws() {
+        let mut cursor = Cursor::default();
+        cursor.enabled = true;
+        cursor.overlay_mode = true;
+        cursor.want_position = true;
+        let rgba = [255u8, 0, 0, 255].repeat(4 * 4);
+        assert!(cursor
+            .apply(CursorShape::Image {
+                id: 7,
+                width: 4,
+                height: 4,
+                hotspot_x: 1,
+                hotspot_y: 2,
+                scale_percent: 200,
+                rgba,
+            })
+            .unwrap());
+        assert_eq!(cursor.overlay_current, Some(7));
+        assert_eq!(cursor.overlay_cache.len(), 1);
+        assert_eq!(cursor.overlay_cache[0].1.width, 2);
+        assert_eq!(cursor.overlay_cache[0].1.height, 2);
+        assert!(!cursor.overlay_hidden);
+
+        let pos = CursorPosition {
+            visible: true,
+            x_norm: 16384,
+            y_norm: 32768,
+            seq: 1,
+        };
+        assert!(cursor.apply_position(pos));
+        // Duplicate position does not force a redraw.
+        assert!(!cursor.apply_position(CursorPosition { seq: 2, ..pos }));
+
+        // Hide debounces via hide_at, then hides on tick and signals a redraw.
+        assert!(!cursor.apply(CursorShape::Hide).unwrap());
+        assert!(!cursor.overlay_hidden);
+        assert!(cursor.hide_at.is_some());
+        let due = cursor.hide_at.unwrap();
+        assert!(cursor.tick(due));
+        assert!(cursor.overlay_hidden);
+
+        // Show cached id brings it back immediately.
+        assert!(cursor.apply(CursorShape::Show { id: 7 }).unwrap());
+        assert!(!cursor.overlay_hidden);
+        cursor.clear();
+        assert!(!cursor.overlay_mode);
+        assert!(cursor.overlay_cache.is_empty());
     }
 }

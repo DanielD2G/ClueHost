@@ -175,7 +175,9 @@ impl Streaming {
         // The keyboard hook keeps the shell's keys only while this loop runs.
         system_keys::alive();
         let now_instant = Instant::now();
-        self.cursor.tick(now_instant);
+        if self.cursor.tick(now_instant) {
+            self.needs_redraw = true;
+        }
         self.release_shortcut_when_due(now_instant);
         if take_due_overlay_redraw(self.overlay_visible, now_instant, &mut self.overlay_redraw_at) {
             self.needs_redraw = true;

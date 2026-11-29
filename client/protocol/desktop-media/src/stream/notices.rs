@@ -335,12 +335,16 @@ impl Streaming {
                 self.texture.set_hdr_mode(enabled, metadata);
                 self.needs_redraw = true;
             }
-            ControlEvent::CursorShape(shape) => {
-                if let Err(error) = self.cursor.apply(shape) {
-                    self.cursor_error(error);
+            ControlEvent::CursorShape(shape) => match self.cursor.apply(shape) {
+                Ok(true) => self.needs_redraw = true,
+                Ok(false) => {}
+                Err(error) => self.cursor_error(error),
+            },
+            ControlEvent::CursorPosition(pos) => {
+                if self.cursor.apply_position(pos) {
+                    self.needs_redraw = true;
                 }
             }
-            ControlEvent::CursorPosition(pos) => self.cursor.apply_position(pos),
             ControlEvent::CursorShapeRejected(reason) if self.cursor.enabled => {
                 self.cursor.default_cursor();
                 self.cursor_error(reason.to_owned());

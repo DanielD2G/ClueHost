@@ -290,13 +290,17 @@ impl Streaming {
         } else {
             true
         };
-        let cursor_shapes = cursor_shapes_asked(on, self.absolute, self.settings.cursor_shapes, self.facts.cursor_shapes, sdl_cursor_shows);
+        let mode = cursor_mode_asked(on, self.absolute, self.settings.cursor_shapes, self.facts.cursor_shapes, self.facts.cursor_position, sdl_cursor_shows);
+        let cursor_shapes = mode != CursorMode::Off;
+        let overlay_mode = mode == CursorMode::OverlaySprite;
         let want_position = cursor_shapes && self.facts.cursor_position;
-        if (cursor_shapes != self.cursor.enabled || want_position != self.cursor.want_position)
+        if (cursor_shapes != self.cursor.enabled || overlay_mode != self.cursor.overlay_mode || want_position != self.cursor.want_position)
             && self.session.send(ClientMessage::CursorShapeRequest { enabled: cursor_shapes, want_position }).is_ok() {
             self.cursor.clear();
             self.cursor.enabled = cursor_shapes;
+            self.cursor.overlay_mode = overlay_mode;
             self.cursor.want_position = want_position;
+            self.needs_redraw = true;
         }
         // SAFETY: a live window.
         unsafe {
@@ -659,26 +663,52 @@ fn release_held_inputs(
     }
 }
 
-/// Whether to ask the host for cursor shapes (Local cursor), so it leaves its cursor out of the
-/// video and Nightjar shows it with SDL's cursor: with input captured in Desktop pointer mode,
-/// the setting on and a host that sends them. Not when SDL's cursor can't reach the display
-/// (`kms::sdl_cursor_hidden`): the host keeps the cursor in the video, so the pointer still shows.
-fn cursor_shapes_asked(captured: bool, absolute: bool, setting: bool, host: bool, sdl_cursor_shows: bool) -> bool {
-    captured && absolute && setting && host && sdl_cursor_shows
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CursorMode {
+    Off,
+    /// Desktop pointer (absolute) mode: SDL draws the OS cursor.
+    OsCursor,
+    /// Captured mouse (relative) mode: SDL hides the OS cursor for aiming, and Nightjar draws
+    /// the host cursor (`0x5541`) at its synced position (`0x5542`) as an overlay sprite.
+    OverlaySprite,
+}
+
+/// How to ask the host for cursor shapes (Local cursor): OS cursor in Desktop pointer mode (when
+/// SDL's cursor can reach the display), or an overlay sprite in Captured mouse mode when the host
+/// also streams cursor positions (`0x5542`). Otherwise the host keeps the cursor in the video.
+fn cursor_mode_asked(
+    captured: bool,
+    absolute: bool,
+    setting: bool,
+    host_shapes: bool,
+    host_position: bool,
+    sdl_cursor_shows: bool,
+) -> CursorMode {
+    if !captured || !setting || !host_shapes {
+        return CursorMode::Off;
+    }
+    if absolute {
+        if sdl_cursor_shows { CursorMode::OsCursor } else { CursorMode::Off }
+    } else if host_position {
+        CursorMode::OverlaySprite
+    } else {
+        CursorMode::Off
+    }
 }
 
 #[cfg(test)]
 mod cursor_shapes_tests {
-    use super::cursor_shapes_asked;
+    use super::{cursor_mode_asked, CursorMode};
 
     #[test]
     fn the_host_keeps_its_cursor_when_sdl_cannot_show_one() {
-        assert!(cursor_shapes_asked(true, true, true, true, true), "Local cursor in Desktop pointer mode");
-        assert!(!cursor_shapes_asked(true, true, true, true, false), "straight to the display on the GPU renderer");
-        assert!(!cursor_shapes_asked(true, false, true, true, true), "Captured mouse mode");
-        assert!(!cursor_shapes_asked(true, true, false, true, true), "Local cursor off");
-        assert!(!cursor_shapes_asked(true, true, true, false, true), "a host without cursor shapes");
-        assert!(!cursor_shapes_asked(false, true, true, true, true), "input not captured");
+        assert_eq!(cursor_mode_asked(true, true, true, true, true, true), CursorMode::OsCursor, "Local cursor in Desktop pointer mode");
+        assert_eq!(cursor_mode_asked(true, true, true, true, true, false), CursorMode::Off, "straight to the display on the GPU renderer");
+        assert_eq!(cursor_mode_asked(true, false, true, true, true, true), CursorMode::OverlaySprite, "Captured mouse mode with 0x5542 position sync");
+        assert_eq!(cursor_mode_asked(true, false, true, true, false, true), CursorMode::Off, "Captured mouse mode on older host without 0x5542");
+        assert_eq!(cursor_mode_asked(true, true, false, true, true, true), CursorMode::Off, "Local cursor off");
+        assert_eq!(cursor_mode_asked(true, true, true, false, true, true), CursorMode::Off, "a host without cursor shapes");
+        assert_eq!(cursor_mode_asked(false, true, true, true, true, true), CursorMode::Off, "input not captured");
     }
 }
 
