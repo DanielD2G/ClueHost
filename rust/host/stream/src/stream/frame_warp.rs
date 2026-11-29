@@ -114,8 +114,16 @@ impl VideoFrameWarp {
         if !fresh {
             return;
         }
-        // A pointer on screen is a menu or a pause, not the camera turning.
-        s.frame_warp.on_cursor(image.pointer().is_some());
+        // A pointer appearing or moving on screen is a menu or a pause, not the camera turning;
+        // position lets Frame Warp distinguish a pinned/parked cursor during camera orbit from an
+        // actively moving menu cursor.
+        s.frame_warp
+            .on_cursor_pos(image.pointer().map(|p| p.position), image.captured);
+        // Cursor-only updates over a static desktop reuse the unchanged desktop texture: update
+        // cursor gating above without re-running GPU thumbnail or HUD passes over identical pixels.
+        if !image.desktop_updated {
+            return;
+        }
         if self
             .passes
             .as_ref()

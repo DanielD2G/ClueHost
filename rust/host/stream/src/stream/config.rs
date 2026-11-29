@@ -470,6 +470,13 @@ pub(super) fn wgc_helper_streaming_scope(config: &Config) -> bool {
     config.boolean("wgc_helper_streaming_scope", false)
 }
 
+pub(super) fn idd_hardware_cursor(config: &Config) -> bool {
+    let focus_uses_cursor = butterpollo_media_policy::encoder_focus::Requested::parse(
+        config.get("encoder_focus", "off"),
+    ) == Ok(butterpollo_media_policy::encoder_focus::Requested::Centre);
+    config.client_cursor() || config.frame_warp() || focus_uses_cursor
+}
+
 pub(super) fn capture_poll_interval_us(config: &Config) -> u64 {
     config
         .integer("capture_poll_interval_us", 500)

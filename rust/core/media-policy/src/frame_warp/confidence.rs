@@ -25,6 +25,9 @@ use super::motion::Thumbnail;
 pub const CUT_HOLD_US: u64 = 200_000;
 /// How long a residual spike holds it at 0 at least.
 pub const SPIKE_HOLD_US: u64 = 150_000;
+/// How long a visible cursor must stay completely stationary before confirmed camera turns
+/// treat it as pinned (e.g. MMO right-click orbit or parked borderless cursor).
+pub const CURSOR_PINNED_AFTER_US: u64 = 500_000;
 /// Decaying this long is a menu or a cutscene that stays: the model counts as unlocked.
 pub const UNLOCK_AFTER_US: u64 = 600_000;
 /// Chunks in a row whose move the model missed that make a spike.
@@ -154,6 +157,10 @@ pub enum State {
 pub struct Confidence {
     state: State,
     cursor: bool,
+    cursor_pos: Option<[i32; 2]>,
+    cursor_still_since_us: Option<u64>,
+    cursor_pinned: bool,
+    cursor_confirms: u32,
     cut_until_us: Option<u64>,
     spike_until_us: Option<u64>,
     spikes: u32,
@@ -172,6 +179,10 @@ impl Confidence {
                 State::ColdAcquiring
             },
             cursor: false,
+            cursor_pos: None,
+            cursor_still_since_us: None,
+            cursor_pinned: false,
+            cursor_confirms: 0,
             cut_until_us: None,
             spike_until_us: None,
             spikes: 0,
@@ -190,13 +201,43 @@ impl Confidence {
         self.value
     }
 
-    /// The host's pointer shows (`true`) or not.
+    /// The host's pointer shows (`true`) or not (without position tracking).
     pub fn on_cursor(&mut self, visible: bool) {
         self.cursor = visible;
+        self.cursor_pos = None;
+        self.cursor_still_since_us = None;
+        self.cursor_pinned = false;
+        self.cursor_confirms = 0;
     }
 
+    /// The host's pointer position (`Some([x, y])` when visible, `None` when hidden) at `at_us`.
+    /// Appearance or any movement immediately gates Frame Warp; a cursor that stays stationary
+    /// for [`CURSOR_PINNED_AFTER_US`] while camera turns confirm the model is treated as pinned
+    /// until it moves again.
+    pub fn on_cursor_pos(&mut self, pos: Option<[i32; 2]>, at_us: u64) {
+        match pos {
+            None => {
+                self.cursor = false;
+                self.cursor_pos = None;
+                self.cursor_still_since_us = None;
+                self.cursor_pinned = false;
+                self.cursor_confirms = 0;
+            }
+            Some(p) => {
+                self.cursor = true;
+                if self.cursor_pos != Some(p) {
+                    self.cursor_pos = Some(p);
+                    self.cursor_still_since_us = Some(at_us);
+                    self.cursor_pinned = false;
+                    self.cursor_confirms = 0;
+                }
+            }
+        }
+    }
+
+    /// Whether a visible, non-pinned OS pointer is currently pausing Frame Warp.
     pub fn cursor(&self) -> bool {
-        self.cursor
+        self.cursor && !self.cursor_pinned
     }
 
     /// The thumbnail captured at `at_us` cut to another scene.
@@ -219,9 +260,11 @@ impl Confidence {
         let share = 1.0 - residual / total.max(1e-9);
         if share < MISSED {
             self.confirms = 0;
+            self.cursor_confirms = 0;
             self.spikes += 1;
             if self.spikes >= SPIKES {
                 self.spike_until_us = Some(at_us + SPIKE_HOLD_US);
+                self.cursor_pinned = false;
             }
         } else {
             self.spikes = 0;
@@ -230,13 +273,24 @@ impl Confidence {
                 if self.confirms >= CONFIRM {
                     self.spike_until_us = None;
                 }
+                if self.cursor
+                    && !self.cursor_pinned
+                    && self
+                        .cursor_still_since_us
+                        .is_some_and(|since| at_us.saturating_sub(since) >= CURSOR_PINNED_AFTER_US)
+                {
+                    self.cursor_confirms += 1;
+                    if self.cursor_confirms >= CONFIRM {
+                        self.cursor_pinned = true;
+                    }
+                }
             }
         }
     }
 
     /// Whether a signal holds the confidence down at `now_us`.
     fn gated(&self, now_us: u64) -> bool {
-        self.cursor
+        self.cursor()
             || self.cut_until_us.is_some_and(|until| now_us < until)
             || self.spike_until_us.is_some_and(|until| now_us < until)
     }
@@ -291,7 +345,7 @@ impl Confidence {
         if self.cut_until_us.is_some_and(|until| now_us < until) {
             flags |= meta_flags::SCENE_CUT;
         }
-        if self.cursor {
+        if self.cursor() {
             flags |= meta_flags::CURSOR_VISIBLE_PAUSE;
         }
         flags

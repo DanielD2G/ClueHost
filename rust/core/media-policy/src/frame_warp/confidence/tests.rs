@@ -139,3 +139,42 @@ fn the_huds_steadiness_follows_how_its_masks_agree() {
     assert_eq!(hud.value(), 0.0);
     assert!(!hud.known());
 }
+
+#[test]
+fn pinned_stationary_cursor_resumes_after_confirmed_camera_turns_and_re_gates_on_move() {
+    let mut c = Confidence::new(false);
+    assert_eq!(c.update(true, false, 0.9, 100_000), 1.0);
+
+    // Cursor appears at (960, 540): immediately gates warping.
+    c.on_cursor_pos(Some([960, 540]), 200_000);
+    assert_eq!(c.update(true, false, 0.9, 200_000), 0.0);
+    assert!(c.cursor());
+
+    // Still stationary before CURSOR_PINNED_AFTER_US: even confirmed turns stay gated.
+    c.on_check([10.0, 0.0], [10.0, 0.0], 400_000);
+    c.on_check([10.0, 0.0], [10.0, 0.0], 450_000);
+    assert!(c.cursor());
+    assert_eq!(c.update(true, false, 0.9, 450_000), 0.0);
+
+    // Past CURSOR_PINNED_AFTER_US with no camera motion (idle pause menu): still gated.
+    let after_pin = 200_000 + CURSOR_PINNED_AFTER_US + 50_000;
+    assert_eq!(c.update(true, false, 0.9, after_pin), 0.0);
+    assert!(c.cursor());
+
+    // Two confirmed camera turns while cursor stays at exact same pixel: treated as pinned.
+    c.on_check([10.0, 0.0], [10.0, 0.0], after_pin + 50_000);
+    assert!(c.cursor());
+    c.on_check([10.0, 0.0], [10.0, 0.0], after_pin + 100_000);
+    assert!(!c.cursor());
+    assert_eq!(c.update(true, false, 0.9, after_pin + 100_000), 1.0);
+
+    // Moving the cursor by 1 px immediately re-gates warping.
+    c.on_cursor_pos(Some([961, 540]), after_pin + 120_000);
+    assert!(c.cursor());
+    assert_eq!(c.update(true, false, 0.9, after_pin + 120_000), 0.0);
+
+    // Hiding the cursor clears the gate immediately.
+    c.on_cursor_pos(None, after_pin + 150_000);
+    assert!(!c.cursor());
+    assert_eq!(c.update(true, false, 0.9, after_pin + 150_000), 1.0);
+}

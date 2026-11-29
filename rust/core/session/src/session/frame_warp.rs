@@ -70,6 +70,8 @@ enum Event {
     },
     /// The host's pointer showed or went.
     Cursor(bool),
+    /// The host's pointer position (`None` when hidden) at `at_us`.
+    CursorPos(Option<[i32; 2]>, u64),
 }
 
 #[derive(Default)]
@@ -131,8 +133,8 @@ pub struct FrameWarpState {
     prior_claimed: AtomicBool,
     /// The pad whose gyro turns the camera, as the last request said ([`v2::NO_PAD`]).
     gyro_pad: AtomicU8,
-    /// Whether the host's pointer showed when last told ([`v2::CURSOR_UNKNOWN`]).
-    cursor: AtomicU8,
+    /// Packed cursor visibility + position when last told ([`v2::CURSOR_UNKNOWN`]).
+    cursor: AtomicU64,
     /// A request that is not version 2 was ignored (logged once a stream).
     ignored: AtomicBool,
     wake: Mutex<Option<Wake>>,
@@ -173,7 +175,7 @@ impl FrameWarpState {
             last_capture_us: AtomicU64::new(NONE),
             prior_claimed: AtomicBool::new(false),
             gyro_pad: AtomicU8::new(v2::NO_PAD),
-            cursor: AtomicU8::new(v2::CURSOR_UNKNOWN),
+            cursor: AtomicU64::new(v2::CURSOR_UNKNOWN),
             ignored: AtomicBool::new(false),
             wake: Mutex::new(None),
             woken: AtomicBool::new(false),
@@ -556,6 +558,7 @@ fn apply_event(host: &mut FrameWarpHost, event: Event) {
             at_us,
         } => host.on_motion(number, kind, xyz, at_us),
         Event::Cursor(visible) => host.on_cursor(visible),
+        Event::CursorPos(pos, at_us) => host.on_cursor_pos(pos, at_us),
     }
 }
 

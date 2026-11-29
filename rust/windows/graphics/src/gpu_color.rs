@@ -248,7 +248,20 @@ fn hdr_constant(config: &butterpollo_media_policy::rtsp::Negotiated) -> u32 {
         u32::from(config.hdr)
     }
 }
-/// The pointer's part of `cbuffer Config`: position, size and blend mode.
+/// Packs pointer blend mode (`1` alpha, `2` logic) in the low 16 bits and optional per-cursor
+/// HDR SDR-white level in nits (`80..=1000`, `0` = fall back to whole-frame `sdrWhiteScale`)
+/// in the upper 16 bits.
+fn pack_pointer_mode(logic: bool, sdr_white_nits: Option<f32>) -> u32 {
+    let mode = if logic { 2u32 } else { 1u32 };
+    let white_nits = sdr_white_nits
+        .filter(|n| n.is_finite() && *n > 0.0)
+        .map_or(0u32, |n| (n.round().clamp(80.0, 1000.0) as u32) & 0xFFFF);
+    mode | (white_nits << 16)
+}
+
+/// The pointer's part of `cbuffer Config`: position, size, blend mode, and optional
+/// per-cursor HDR SDR-white level (packed in nits into the upper 16 bits of `pointerMode`;
+/// 0 falls back to whole-frame `sdrWhiteScale`).
 fn pointer_constants(pointer: Option<&crate::cursor::Cursor>) -> [u32; 8] {
     pointer.map_or([0; 8], |c| {
         [
@@ -256,7 +269,7 @@ fn pointer_constants(pointer: Option<&crate::cursor::Cursor>) -> [u32; 8] {
             c.position[1] as u32,
             c.width,
             c.height,
-            if c.logic { 2 } else { 1 },
+            pack_pointer_mode(c.logic, c.sdr_white_nits),
             0,
             0,
             0,
@@ -715,6 +728,23 @@ impl Converter {
 mod hdr_stats;
 mod hlg_scene;
 mod menu;
+
+#[cfg(test)]
+mod pointer_mode_tests {
+    use super::pack_pointer_mode;
+
+    #[test]
+    fn pack_pointer_mode_encodes_mode_and_clamped_hdr_white_nits() {
+        assert_eq!(pack_pointer_mode(false, None), 1);
+        assert_eq!(pack_pointer_mode(true, None), 2);
+        assert_eq!(pack_pointer_mode(false, Some(240.0)), 1 | (240 << 16));
+        assert_eq!(pack_pointer_mode(true, Some(300.4)), 2 | (300 << 16));
+        assert_eq!(pack_pointer_mode(false, Some(40.0)), 1 | (80 << 16));
+        assert_eq!(pack_pointer_mode(false, Some(2500.0)), 1 | (1000 << 16));
+        assert_eq!(pack_pointer_mode(false, Some(0.0)), 1);
+        assert_eq!(pack_pointer_mode(false, Some(f32::NAN)), 1);
+    }
+}
 mod planar;
 mod view_cache;
 pub(crate) use hdr_stats::HdrStats;

@@ -82,7 +82,7 @@ impl CaptureKey {
             wgc_helper_scheduling: !matches!(kind, "ddx" | "dxgi")
                 && config::wgc_helper_streaming_scope(config),
             idd_fence_ring: config.idd_push_fence_ring(),
-            idd_hardware_cursor: config.client_cursor() || config.frame_warp(),
+            idd_hardware_cursor: config::idd_hardware_cursor(config),
             background: butterpollo_session::background::enabled(config),
             constant_rate,
             switch_scope: None,

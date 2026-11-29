@@ -413,6 +413,7 @@ impl Session {
                 image.acquired = stamp;
                 image.published = stamp;
                 image.origin = origin;
+                image.desktop_updated = false;
                 return Ok(Some(std::sync::Arc::new(image)));
             }
         }

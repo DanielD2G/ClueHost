@@ -153,10 +153,15 @@ float3 method_b(float3 rgb) {
     // Inverse BT.1886, black 0, white 100 nits.
     return pow(max(sdr, 0), 1.0 / 2.4);
 }
+float pointer_white_scale() {
+    uint nits = pointerMode >> 16;
+    return nits != 0 ? (float(nits) / 80.0) : sdrWhiteScale;
+}
 float3 pointer_srgb(float3 rgb) {
-    if (pixel == 1) return saturate(gamma(rgb / sdrWhiteScale));
+    float scale = pointer_white_scale();
+    if (pixel == 1) return saturate(gamma(rgb / scale));
     if (pixel == 2) {
-        float3 r = depq(rgb) * 125.0 / sdrWhiteScale;
+        float3 r = depq(rgb) * 125.0 / scale;
         return saturate(gamma(float3(dot(r, float3(1.660491,-0.587641,-0.072850)),
                                      dot(r, float3(-0.124550,1.132900,-0.008349)),
                                      dot(r, float3(-0.018151,-0.100579,1.118730)))));
@@ -164,21 +169,23 @@ float3 pointer_srgb(float3 rgb) {
     return rgb;
 }
 float3 pointer_source(float3 rgb) {
-    if (pixel == 1) return srgb_linear(rgb) * sdrWhiteScale;
-    if (pixel == 2) return pq(gamut2020(srgb_linear(rgb)) * sdrWhiteScale / 125.0);
+    float scale = pointer_white_scale();
+    if (pixel == 1) return srgb_linear(rgb) * scale;
+    if (pixel == 2) return pq(gamut2020(srgb_linear(rgb)) * scale / 125.0);
     return rgb;
 }
 float3 load(int2 p) {
     p = clamp(p, int2(0, 0), int2(sourceSize) - 1);
     float3 rgb = source.Load(int3(p, 0)).rgb;
     int2 at = p - pointerPosition;
-    if (pointerMode != 0 && all(at >= 0) && all(at < int2(pointerSize))) {
+    uint pMode = pointerMode & 0xFFFF;
+    if (pMode != 0 && all(at >= 0) && all(at < int2(pointerSize))) {
         float4 c = pointer.Load(int3(at, 0));
-        if (pointerMode == 2 && c.a > 0.25 && c.a < 0.75) {
+        if (pMode == 2 && c.a > 0.25 && c.a < 0.75) {
             uint3 bits = uint3(round(saturate(pointer_srgb(rgb)) * 255)) ^ uint3(round(c.rgb * 255));
             rgb = pointer_source(float3(bits) / 255);
         } else if (pixel == 2) {
-            rgb = pq(lerp(depq(rgb), gamut2020(srgb_linear(c.rgb)) * sdrWhiteScale / 125.0, c.a));
+            rgb = pq(lerp(depq(rgb), gamut2020(srgb_linear(c.rgb)) * pointer_white_scale() / 125.0, c.a));
         } else {
             rgb = lerp(rgb, pointer_source(c.rgb), c.a);
         }

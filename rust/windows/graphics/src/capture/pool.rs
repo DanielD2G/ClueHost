@@ -99,6 +99,8 @@ pub struct GpuImage {
 pub struct PointerShape<'a> {
     pub width: u32,
     pub height: u32,
+    /// Top-left position of the pointer on the captured desktop, in pixels.
+    pub position: [i32; 2],
     /// The point that clicks, from the shape's top left.
     pub hotspot: [i32; 2],
     /// Logic alpha (0 transparent, 128 inverts the screen by the pixel's color, 255
@@ -122,6 +124,7 @@ impl GpuImage {
         self.cursor.as_ref().map(|cursor| PointerShape {
             width: cursor.width,
             height: cursor.height,
+            position: cursor.position,
             hotspot: cursor.hotspot,
             logic: cursor.logic,
             sdr_white_nits: cursor.sdr_white_nits,

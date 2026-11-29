@@ -14,10 +14,23 @@ use super::{Event, FrameWarpState};
 
 /// No pad's gyro turns the camera.
 pub(super) const NO_PAD: u8 = u8::MAX;
-/// The pointer's visibility as last queued: not since the last request, hidden, shown.
-pub(super) const CURSOR_UNKNOWN: u8 = 0;
-const CURSOR_HIDDEN: u8 = 1;
-const CURSOR_SHOWN: u8 = 2;
+/// Packed cursor state as last queued: unknown, hidden, shown without position, or shown with
+/// position (bit 63 set, x in bits 32..63, y in bits 1..32).
+pub(super) const CURSOR_UNKNOWN: u64 = 0;
+const CURSOR_HIDDEN: u64 = 1;
+const CURSOR_SHOWN: u64 = 2;
+const CURSOR_POS_TAG: u64 = 1 << 63;
+
+fn pack_cursor_pos(pos: Option<[i32; 2]>) -> u64 {
+    match pos {
+        None => CURSOR_HIDDEN,
+        Some([x, y]) => {
+            let px = u64::from((x as u32) & 0x7FFF_FFFF) << 32;
+            let py = u64::from((y as u32) & 0x7FFF_FFFF) << 1;
+            CURSOR_POS_TAG | px | py
+        }
+    }
+}
 
 impl FrameWarpState {
     /// A request's gyro pad, for the control thread's filter; none once Frame Warp stops. The
@@ -55,6 +68,18 @@ impl FrameWarpState {
         let state = if visible { CURSOR_SHOWN } else { CURSOR_HIDDEN };
         if self.cursor.swap(state, Ordering::AcqRel) != state {
             self.push(Event::Cursor(visible));
+        }
+    }
+
+    /// The host's pointer position (`Some([x, y])` when visible, `None` when hidden) at `at`.
+    /// Queues only when visibility or position changes so stationary cursors take zero locks.
+    pub fn on_cursor_pos(&self, pos: Option<[i32; 2]>, at: Instant) {
+        if !self.enabled() {
+            return;
+        }
+        let packed = pack_cursor_pos(pos);
+        if self.cursor.swap(packed, Ordering::AcqRel) != packed {
+            self.push(Event::CursorPos(pos, self.us(at)));
         }
     }
 

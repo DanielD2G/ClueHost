@@ -519,6 +519,13 @@ impl FrameWarpHost {
         }
     }
 
+    /// The host's pointer position (`Some([x, y])` when visible, `None` when hidden) at `at_us`.
+    pub fn on_cursor_pos(&mut self, pos: Option<[i32; 2]>, at_us: u64) {
+        if let Some(v2) = self.v2.as_mut() {
+            v2.confidence.on_cursor_pos(pos, at_us);
+        }
+    }
+
     /// The next meta to send (unreliable).
     pub fn take_meta(&mut self) -> Option<[u8; META_BYTES]> {
         self.v2.as_mut()?.metas.pop_front()

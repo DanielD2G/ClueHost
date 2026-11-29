@@ -249,9 +249,17 @@ pub(super) fn encode_frame(
         };
     let pointer_toggled = leave_pointer_out != *pointer_left_out;
     *pointer_left_out = leave_pointer_out;
-    // A repeat with a new panel, or with the pointer put in or left out,
-    // is a new picture.
-    active.set_repeat((!fresh || raw_image.repeat) && !menu.dirty && !pointer_toggled);
+    // A repeat with a new panel, or with the pointer put in or left out, is a new picture;
+    // conversely, a cursor-only static-desktop capture (`!desktop_updated`) whose pointer is
+    // left out of the video is identical to the previous encoded picture.
+    active.set_repeat(is_repeat_picture(
+        fresh,
+        raw_image.repeat,
+        raw_image.desktop_updated,
+        leave_pointer_out,
+        pointer_toggled,
+        menu.dirty,
+    ));
     menu.dirty = false;
     // A map that failed on a frame turned focus off in
     // the encoder; keep it off for the stream, loudly.
@@ -374,9 +382,23 @@ fn can_leave_pointer_out(backend: &str, cursor_separated: bool) -> bool {
     backend == "ddx" || (backend == "idd-push" && cursor_separated)
 }
 
+/// Whether the picture going to the encoder carries the same pixels as the previous frame so
+/// the encoder's repeat cache can skip GPU colour conversion.
+const fn is_repeat_picture(
+    fresh: bool,
+    image_repeat: bool,
+    desktop_updated: bool,
+    leave_pointer_out: bool,
+    pointer_toggled: bool,
+    menu_dirty: bool,
+) -> bool {
+    let unchanged_cursor_only = !desktop_updated && leave_pointer_out;
+    (!fresh || image_repeat || unchanged_cursor_only) && !menu_dirty && !pointer_toggled
+}
+
 #[cfg(test)]
 mod tests {
-    use super::can_leave_pointer_out;
+    use super::{can_leave_pointer_out, is_repeat_picture};
 
     #[test]
     fn leave_pointer_out_requires_ddx_or_active_idd_push_separation() {
@@ -389,5 +411,18 @@ mod tests {
         assert!(!can_leave_pointer_out("wgc", true));
         assert!(!can_leave_pointer_out("wgc", false));
         assert!(!can_leave_pointer_out("amd", true));
+    }
+
+    #[test]
+    fn static_desktop_cursor_update_is_repeat_only_when_pointer_is_left_out() {
+        // Cursor-only update with client-drawn cursor active: video pixels did not change.
+        assert!(is_repeat_picture(true, false, false, true, false, false));
+        // Cursor-only update with host-drawn cursor: cursor moved in video, must re-convert.
+        assert!(!is_repeat_picture(true, false, false, false, false, false));
+        // Real desktop update: must re-convert even when pointer is left out.
+        assert!(!is_repeat_picture(true, false, true, true, false, false));
+        // Toggling client cursor or updating Couch Menu always forces a fresh picture.
+        assert!(!is_repeat_picture(true, false, false, true, true, false));
+        assert!(!is_repeat_picture(true, false, false, true, false, true));
     }
 }

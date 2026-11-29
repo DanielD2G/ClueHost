@@ -44,13 +44,18 @@ pub(super) fn next_generation() -> u32 {
 }
 
 /// Whether `idd-push` should opt into hardware cursor separation for `config` on a driver
-/// advertising `caps`. When both `client_cursor` and `frame_warp` are off, DWM keeps
-/// compositing the OS cursor into the swap chain untouched.
+/// advertising `caps`. Arms whenever any cursor-aware consumer (`client_cursor`, `frame_warp`,
+/// or `encoder_focus = centre`) is enabled; otherwise DWM keeps compositing the OS cursor into
+/// the swap chain untouched.
 pub(super) fn wants_hardware_cursor(
     caps: u32,
     config: &butterpollo_config::config::Config,
 ) -> bool {
-    (caps & CAP_HARDWARE_CURSOR != 0) && (config.client_cursor() || config.frame_warp())
+    let focus_uses_cursor = butterpollo_media_policy::encoder_focus::Requested::parse(
+        config.get("encoder_focus", "off"),
+    ) == Ok(butterpollo_media_policy::encoder_focus::Requested::Centre);
+    (caps & CAP_HARDWARE_CURSOR != 0)
+        && (config.client_cursor() || config.frame_warp() || focus_uses_cursor)
 }
 
 /// Whether `idd-push` may cache a desktop snapshot for cursor-only static-desktop updates.
@@ -403,6 +408,22 @@ mod tests {
 
         let frame_warp_only = Config::parse("client_cursor = false\nframe_warp = true\n").unwrap();
         assert!(wants_hardware_cursor(CAP_HARDWARE_CURSOR, &frame_warp_only));
+
+        let focus_centre_only =
+            Config::parse("client_cursor = false\nframe_warp = false\nencoder_focus = centre\n")
+                .unwrap();
+        assert!(wants_hardware_cursor(
+            CAP_HARDWARE_CURSOR,
+            &focus_centre_only
+        ));
+
+        let focus_static_only =
+            Config::parse("client_cursor = false\nframe_warp = false\nencoder_focus = static\n")
+                .unwrap();
+        assert!(!wants_hardware_cursor(
+            CAP_HARDWARE_CURSOR,
+            &focus_static_only
+        ));
 
         let both_off = Config::parse("client_cursor = false\nframe_warp = false\n").unwrap();
         assert!(!wants_hardware_cursor(CAP_HARDWARE_CURSOR, &both_off));
