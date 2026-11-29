@@ -53,7 +53,7 @@ public final class ActionSheet extends BottomSheetDialog {
     // fits a 1080p TV whole instead of cutting its last part off at the panel's foot.
     private boolean compact;
     private PanelFrame frame;
-    private MaterialButton firstAction;
+    private android.view.View firstAction;
     private Runnable backHandler;
     private Runnable onClosed;
     private java.util.function.IntPredicate keyHandler;
@@ -354,13 +354,13 @@ public final class ActionSheet extends BottomSheetDialog {
     }
 
     /** Makes another row the one D-pad focus starts on, such as one that doesn't end the stream. */
-    public void setFirstAction(MaterialButton button) {
-        if (button == null || button == firstAction) return;
+    public void setFirstAction(android.view.View view) {
+        if (view == firstAction) return;
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
             if (firstAction != null) firstAction.setFocusedByDefault(false);
-            button.setFocusedByDefault(true);
+            if (view != null) view.setFocusedByDefault(true);
         }
-        firstAction = button;
+        firstAction = view;
     }
 
     /** A row of equal toggle buttons above the actions, for settings changed without leaving the sheet. */

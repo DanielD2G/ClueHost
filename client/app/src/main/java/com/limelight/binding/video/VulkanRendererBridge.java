@@ -91,7 +91,7 @@ public class VulkanRendererBridge {
     private static Boolean supported;
     private static boolean hdrColorSpaces;
     private static String unsupportedReason;
-    private static boolean probedWithAppContext;
+    private static boolean probedWithoutAppContext;
     private static volatile Context appContext;
 
     // handle and decoderSurface are used under the gate's lock once the renderer is running
@@ -115,19 +115,21 @@ public class VulkanRendererBridge {
         if (context == null) return;
         Context app = context.getApplicationContext();
         appContext = app != null ? app : context;
-        if (supported != null && !probedWithAppContext) {
+        if (supported != null && probedWithoutAppContext) {
             supported = null;
             hdrColorSpaces = false;
             unsupportedReason = null;
+            probedWithoutAppContext = false;
         }
     }
 
     static synchronized void setAppContextForTest(Context context) {
         appContext = context;
-        if (context != null && supported != null && !probedWithAppContext) {
+        if (context != null && supported != null && probedWithoutAppContext) {
             supported = null;
             hdrColorSpaces = false;
             unsupportedReason = null;
+            probedWithoutAppContext = false;
         }
     }
 
@@ -135,7 +137,7 @@ public class VulkanRendererBridge {
         supported = null;
         hdrColorSpaces = false;
         unsupportedReason = null;
-        probedWithAppContext = false;
+        probedWithoutAppContext = false;
     }
 
     /**
@@ -149,7 +151,7 @@ public class VulkanRendererBridge {
             boolean hdr = false;
             String reason = null;
             Context ctx = appContext;
-            probedWithAppContext = ctx != null;
+            probedWithoutAppContext = ctx == null;
             try {
                 nativeOps.loadLibrary();
                 GpuDriverStore.Driver custom = (ctx != null && GpuDriverStore.isSupported())

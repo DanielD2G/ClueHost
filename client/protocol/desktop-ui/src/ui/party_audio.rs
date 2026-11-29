@@ -3,7 +3,7 @@
 //! Renders as crisp solid/tinted cards with zero backdrop blur during active video decode/present.
 //! Supports mouse drag and keyboard / gamepad D-pad 5% stepping on all sliders.
 
-use egui::{Color32, CornerRadius, Key, RichText, Sense, Ui, vec2};
+use egui::{CornerRadius, Key, RichText, Sense, Ui, vec2};
 use nightjar_policy::party_audio::{enablement, pan_short_label, slot_controls_editable};
 use rubylight_native_api::party_audio::{DuckingLevel, HostOutputMode, PartyAudioState, SlotMix};
 
@@ -203,11 +203,11 @@ pub fn show(
 }
 
 fn show_slot(ui: &mut Ui, slot: &SlotMix, can_edit: bool, actions: &mut Vec<Action>) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         // Speaking LED indicator (solid circle, zero blur).
         let (rect, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
         let led_color = if slot.speaking {
-            Color32::from_rgb(76, 217, 100)
+            *crate::theme::OK
         } else if slot.mic_active {
             *ACCENT_TEXT
         } else {
@@ -230,7 +230,7 @@ fn show_slot(ui: &mut Ui, slot: &SlotMix, can_edit: bool, actions: &mut Vec<Acti
             ui.label(
                 RichText::new(tr("Speaking"))
                     .font(regular(text::LABEL))
-                    .color(Color32::from_rgb(76, 217, 100)),
+                    .color(*crate::theme::OK),
             );
         } else if !slot.mic_active {
             ui.label(
@@ -325,6 +325,7 @@ fn percent_slider(
         );
     });
     ui.add_enabled_ui(enabled, |ui| {
+        ui.spacing_mut().slider_width = ui.available_width().max(100.0);
         let slider = egui::Slider::new(value, range)
             .show_value(false)
             .step_by(5.0);
@@ -363,6 +364,7 @@ fn pan_slider(
         );
     });
     ui.add_enabled_ui(enabled, |ui| {
+        ui.spacing_mut().slider_width = ui.available_width().max(100.0);
         let slider = egui::Slider::new(pan, -100..=100)
             .show_value(false)
             .step_by(5.0);

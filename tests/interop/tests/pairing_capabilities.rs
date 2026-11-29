@@ -374,7 +374,8 @@ fn expected(feature: Feature) -> Availability {
         // Dolby Vision 8.1 and 8.4 and HLG on the fixture's HEVC Main10 encoder
         // (hdr_dolby_vision and hdr_hlg are on).
         | Feature::DolbyVision
-        | Feature::Hlg => Supported,
+        | Feature::Hlg
+        | Feature::PartyAudio => Supported,
         // `rlSecondScreen` is read on every launch.
         Feature::SecondScreen => Supported,
         // `frame_warp` is on by default.

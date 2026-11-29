@@ -397,9 +397,9 @@ final class ActionSheetRows {
         if (!tv) text.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13.5f);
         text.setTextColor(MaterialColors.getColor(context, com.google.android.material.R.attr.colorOnSurface, 0));
         text.setGravity(Gravity.END);
-        row.addView(name, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT));
-        LinearLayout.LayoutParams valueParams = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+        row.addView(name, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        LinearLayout.LayoutParams valueParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         valueParams.setMarginStart(spacing * 2);
         row.addView(text, valueParams);
         row.setContentDescription(label + ": " + value);

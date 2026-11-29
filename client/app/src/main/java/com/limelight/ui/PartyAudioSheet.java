@@ -272,8 +272,10 @@ public final class PartyAudioSheet {
 
     private void rebuild() {
         String focusedKey = findFocusedKey();
+        boolean hadNoControls = bindings == null;
         root.removeAllViews();
         bindings = null;
+        sheet.setFirstAction(null);
 
         if (state == null) {
             if (classicBtA2dpGuardActive) {
@@ -302,7 +304,19 @@ public final class PartyAudioSheet {
         next.errorNote = sheet.addNote(root, "", true);
         bindings = next;
         updateInPlace();
-        restoreFocus(focusedKey);
+        View firstControl = null;
+        for (View candidate : next.focusables.values()) {
+            if (candidate != null && candidate.isFocusable() && candidate.isEnabled()) {
+                firstControl = candidate;
+                break;
+            }
+        }
+        sheet.setFirstAction(firstControl);
+        if (focusedKey != null) {
+            restoreFocus(focusedKey);
+        } else if (hadNoControls && firstControl != null && sheet.isShowing() && !root.isInTouchMode()) {
+            firstControl.requestFocus();
+        }
     }
 
     private void updateInPlace() {

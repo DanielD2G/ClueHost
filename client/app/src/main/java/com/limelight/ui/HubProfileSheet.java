@@ -65,6 +65,14 @@ public final class HubProfileSheet {
 
         addOverrideSection(activity, sheet, group, state.snapshot, appId);
         addProfilesSection(activity, sheet, group, computer.uuid, state.snapshot, onProfileApplied);
+        for (int i = 0; i < group.getChildCount(); i++) {
+            android.view.View child = group.getChildAt(i);
+            if (child instanceof com.google.android.material.button.MaterialButton
+                    && child.isFocusable() && child.isEnabled()) {
+                sheet.setFirstAction(child);
+                break;
+            }
+        }
         return sheet;
     }
 

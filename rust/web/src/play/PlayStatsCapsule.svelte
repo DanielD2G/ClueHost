@@ -55,6 +55,11 @@
     line-height: var(--leading-tight);
     pointer-events: none;
   }
+  @media (max-width: 600px) {
+    .capsule {
+      top: max(var(--space-6), calc(env(safe-area-inset-top) + var(--space-5)));
+    }
+  }
   .capsule > div {
     display: grid;
     gap: 0.15em;
