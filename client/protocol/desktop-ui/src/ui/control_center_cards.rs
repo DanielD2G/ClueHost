@@ -105,7 +105,7 @@ pub struct Card<'a> {
 /// trailing hotkey cap or subtle chevron.
 pub fn card(ui: &mut Ui, id: Id, width: f32, card: &Card<'_>) -> Response {
     let (rect, _) = ui.allocate_exact_size(vec2(width, CARD_H), Sense::hover());
-    let response = ui.interact(rect, id, Sense::click());
+    let mut response = ui.interact(rect, id, Sense::click());
     let on = card.on == Some(true);
     surface(ui, rect, on, &response);
     let (ink, quiet) = inks();
@@ -136,11 +136,20 @@ pub fn card(ui: &mut Ui, id: Id, width: f32, card: &Card<'_>) -> Response {
     let text_left = icon_rect.right() + ICON_GAP;
     let text_w = (rect.right() - PAD_X - trail_w - text_left).max(40.0);
     let label = line(ui, card.label, semibold(text::LABEL), ink, text_w);
+    let mut elided = false;
     match card.state {
         Some(state) => {
             let state_ink = if on { accent } else { quiet };
             let state_g = line(ui, state, regular(text::CAPTION), state_ink, text_w);
-            let total_h = label.size().y + 2.0 + state_g.size().y;
+            let label = if label.elided {
+                let wrapped = lines(ui, card.label, semibold(text::LABEL), ink, text_w, 2);
+                if wrapped.size().y + 1.0 + state_g.size().y <= CARD_H - 8.0 { wrapped } else { label }
+            } else {
+                label
+            };
+            elided = label.elided || state_g.elided;
+            let gap = if label.rows.len() > 1 { 1.0 } else { 2.0 };
+            let total_h = label.size().y + gap + state_g.size().y;
             let top = rect.center().y - total_h / 2.0;
             ui.painter().galley(pos2(text_left, top), label, ink);
             ui.painter().galley(pos2(text_left, top + total_h - state_g.size().y), state_g, state_ink);
@@ -148,11 +157,19 @@ pub fn card(ui: &mut Ui, id: Id, width: f32, card: &Card<'_>) -> Response {
         None => {
             if label.elided {
                 let wrapped = lines(ui, card.label, semibold(text::LABEL), ink, text_w, 2);
+                elided = wrapped.elided;
                 ui.painter().galley(pos2(text_left, rect.center().y - wrapped.size().y / 2.0), wrapped, ink);
             } else {
                 ui.painter().galley(pos2(text_left, rect.center().y - label.size().y / 2.0), label, ink);
             }
         }
+    }
+    if elided {
+        let tip = match card.state {
+            Some(state) => format!("{} — {state}", card.label),
+            None => card.label.to_owned(),
+        };
+        response = response.on_hover_text(tip);
     }
     let (enabled, name, switch) = (ui.is_enabled(), card.label.to_owned(), card.on);
     response.widget_info(|| match switch {
@@ -188,7 +205,9 @@ pub fn grid(ui: &mut Ui, count: usize, mut draw: impl FnMut(&mut Ui, usize, f32)
 fn framed<R>(ui: &mut Ui, margin: Margin, radius: u8, add: impl FnOnce(&mut Ui) -> R) -> (R, Rect) {
     let place = ui.painter().add(Shape::Noop);
     let inner = egui::Frame::new().inner_margin(margin).show(ui, |ui| {
-        ui.set_width(ui.available_width());
+        let w = ui.available_width().max(80.0);
+        ui.set_width(w);
+        ui.set_max_width(w);
         add(ui)
     });
     let rect = inner.response.rect;
@@ -207,16 +226,19 @@ pub fn wide<R>(ui: &mut Ui, icon: Icon, label: &str, value: Option<&str>, add: i
     let (inner, _) = framed(ui, Margin::symmetric(PAD_X as i8, PAD_Y as i8), RADIUS, |ui| {
         ui.set_min_height(CARD_H - 2.0 * PAD_Y);
         let (ink, quiet) = inks();
-        ui.horizontal(|ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(ICON, ICON), Sense::hover());
-            glyphs::icon(ui.painter(), rect, icon, quiet);
-            ui.label(RichText::new(label).font(semibold(text::LABEL)).color(ink));
-            if let Some(value) = value {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new(value).font(semibold(text::CAPTION)).color(ruby_ink()));
-                });
-            }
-        });
+        let width = ui.available_width();
+        let room = (width - ICON - ICON_GAP).max(40.0);
+        let value_g = value.map(|value| line(ui, value, semibold(text::CAPTION), ruby_ink(), (room * 0.45).max(32.0)));
+        let value_w = value_g.as_ref().map_or(0.0, |g| g.size().x + GAP);
+        let label_g = line(ui, label, semibold(text::LABEL), ink, (room - value_w).max(40.0));
+        let row_h = ICON.max(label_g.size().y).max(value_g.as_ref().map_or(0.0, |g| g.size().y));
+        let (rect, _) = ui.allocate_exact_size(vec2(width, row_h), Sense::hover());
+        let middle = rect.center().y;
+        glyphs::icon(ui.painter(), Rect::from_center_size(pos2(rect.left() + ICON / 2.0, middle), vec2(ICON, ICON)), icon, quiet);
+        ui.painter().galley(pos2(rect.left() + ICON + ICON_GAP, middle - label_g.size().y / 2.0), label_g, ink);
+        if let Some(g) = value_g {
+            ui.painter().galley(pos2(rect.right() - g.size().x, middle - g.size().y / 2.0), g, ruby_ink());
+        }
         ui.add_space(4.0);
         // A slider's track takes what its label and value leave of the card (theme::slider).
         add(ui)
@@ -256,7 +278,7 @@ pub fn status_row(ui: &mut Ui, icon: Icon, label: &str, value: &str) -> Rect {
 pub fn notice_row(ui: &mut Ui, text_: &str) -> Rect {
     let margin = Margin { left: 20, right: 12, top: 10, bottom: 10 };
     let (_, rect) = framed(ui, margin, 12, |ui| {
-        ui.label(RichText::new(text_).font(regular(text::CAPTION)).color(inks().1));
+        ui.add(egui::Label::new(RichText::new(text_).font(regular(text::CAPTION)).color(inks().1)).wrap());
     });
     let bar = Rect::from_min_max(pos2(rect.left() + 9.0, rect.top() + 10.0), pos2(rect.left() + 12.0, rect.bottom() - 10.0));
     ui.painter().rect_filled(bar, 2, if crate::theme::high_contrast() { ruby_ink() } else { ruby_fill() });

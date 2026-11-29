@@ -49,6 +49,14 @@ struct Demo {
     notice: Option<&'static str>,
     kbps: u32,
     night_mode: bool,
+    headphone_surround: bool,
+    adaptive_bitrate: bool,
+    keep_bitrate: bool,
+    picture_switches: bool,
+    audio_surround_row: bool,
+    usb_panel: Option<crate::stream_overlay_widgets::UsbPanelView>,
+    controller_settings_note: bool,
+    lang: Option<crate::strings::Lang>,
     chosen: Option<Chosen>,
     leave: Option<Leave>,
     shown: Shown,
@@ -82,6 +90,14 @@ impl Demo {
             notice: None,
             kbps: 40_000,
             night_mode: true,
+            headphone_surround: false,
+            adaptive_bitrate: false,
+            keep_bitrate: true,
+            picture_switches: false,
+            audio_surround_row: false,
+            usb_panel: None,
+            controller_settings_note: false,
+            lang: None,
             chosen: None,
             leave: None,
             shown: Shown::default(),
@@ -103,6 +119,14 @@ impl Demo {
     }
 
     fn frame(&mut self, ctx: &Context, events: Vec<egui::Event>) -> Vec<egui::epaint::ClippedShape> {
+        if let Some(lang) = self.lang {
+            theme::fonts_for(ctx, lang);
+            return crate::strings::with_lang(lang, || self.frame_inner(ctx, events));
+        }
+        self.frame_inner(ctx, events)
+    }
+
+    fn frame_inner(&mut self, ctx: &Context, events: Vec<egui::Event>) -> Vec<egui::epaint::ClippedShape> {
         let mut input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, self.size)),
             events,
@@ -131,7 +155,20 @@ impl Demo {
                 input: self.input,
                 sub_page: self.sub_page.is_some(),
             };
-            let (saved, kbps, night_mode, notice, sub_page) = (&self.saved, &mut self.kbps, &mut self.night_mode, self.notice, self.sub_page);
+            let (saved, kbps, night_mode, headphone_surround, adaptive_bitrate, keep_bitrate, picture_switches, audio_surround_row, usb_panel, controller_settings_note, notice, sub_page) = (
+                &self.saved,
+                &mut self.kbps,
+                &mut self.night_mode,
+                &mut self.headphone_surround,
+                &mut self.adaptive_bitrate,
+                &mut self.keep_bitrate,
+                self.picture_switches,
+                self.audio_surround_row,
+                self.usb_panel.as_ref(),
+                self.controller_settings_note,
+                self.notice,
+                self.sub_page,
+            );
             let (mut chosen, mut leave) = (None, None);
             self.shown = show(
                 &ctx,
@@ -168,6 +205,13 @@ impl Demo {
                         });
                         ui.add_space(cards::GAP);
                     }
+                    if tab == DrawerTab::Picture && picture_switches {
+                        menu_style::group(ui, |ui| {
+                            menu_style::switch(ui, glyphs::Icon::Gauge, tr("Lower bitrate when the network is busy"), adaptive_bitrate);
+                            menu_style::switch(ui, glyphs::Icon::Gauge, tr("Keep my bitrate"), keep_bitrate);
+                        });
+                        ui.add_space(cards::GAP);
+                    }
                     if tab == DrawerTab::Picture {
                         cards::status_row(ui, glyphs::Icon::Pulse, "Video encoder load", "62%");
                     }
@@ -184,34 +228,51 @@ impl Demo {
                         for id in rows {
                             match id {
                                 "night_mode" => {
-                                    menu_style::switch(ui, glyphs::Icon::Speaker, "Night mode", night_mode);
+                                    menu_style::switch(ui, glyphs::Icon::Speaker, tr("Night mode"), night_mode);
+                                    if audio_surround_row {
+                                        menu_style::switch(ui, glyphs::Icon::Speaker, tr("Headphone surround"), headphone_surround);
+                                    }
                                 }
                                 "image_clipboard_send" => {
-                                    menu_style::action(ui, glyphs::Icon::Image, "Send image to PC", None);
+                                    menu_style::action(ui, glyphs::Icon::Image, tr("Send image to PC"), None);
                                 }
                                 "image_clipboard_receive" => {
-                                    menu_style::action(ui, glyphs::Icon::Image, "Copy PC image here", None);
+                                    menu_style::action(ui, glyphs::Icon::Image, tr("Copy PC image here"), None);
                                 }
                                 "help" => {
-                                    menu_style::action(ui, glyphs::Icon::Help, HELP, None);
+                                    menu_style::action(ui, glyphs::Icon::Help, tr(HELP), None);
                                 }
                                 "usb_devices" => {
-                                    menu_style::action(ui, glyphs::Icon::Usb, "USB devices", None);
+                                    if let Some(panel) = usb_panel {
+                                        let id = ui.make_persistent_id("usb");
+                                        egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true)
+                                            .store(ui.ctx());
+                                        menu_style::fold(ui, "usb", glyphs::Icon::Usb, tr("USB devices"), |ui| {
+                                            crate::stream_overlay_widgets::usb_show(ui, panel);
+                                        });
+                                    } else {
+                                        menu_style::action(ui, glyphs::Icon::Usb, tr("USB devices"), None);
+                                    }
                                 }
                                 "controller_settings" => {
-                                    menu_style::action(ui, glyphs::Icon::Controller, "Controller settings", None);
+                                    if controller_settings_note {
+                                        menu_style::note(ui, tr("Opening controller settings leaves the stream; the game keeps running on the PC."));
+                                        menu_style::action(ui, glyphs::Icon::Controller, tr("Leave and open controller settings"), None);
+                                    } else {
+                                        menu_style::action(ui, glyphs::Icon::Controller, tr("Controller settings"), None);
+                                    }
                                 }
                                 "session" => {
-                                    menu_style::action(ui, glyphs::Icon::More, "Session & graphics", None);
+                                    menu_style::action(ui, glyphs::Icon::More, tr("Session and graphics"), None);
                                 }
                                 "guests" => {
-                                    menu_style::action(ui, glyphs::Icon::More, "Guests", None);
+                                    menu_style::action(ui, glyphs::Icon::More, tr("Guests"), None);
                                 }
                                 "reconnect" => {
-                                    menu_style::action(ui, glyphs::Icon::More, "Reconnect", None);
+                                    menu_style::action(ui, glyphs::Icon::More, tr("Reconnect"), None);
                                 }
                                 "end_host_session" => {
-                                    menu_style::action(ui, glyphs::Icon::Power, "End session", None);
+                                    menu_style::action(ui, glyphs::Icon::Power, tr("End session"), None);
                                 }
                                 id => {
                                     menu_style::action(ui, glyphs::Icon::More, id, None);
@@ -591,6 +652,117 @@ fn the_labels_keep_their_contrast_over_a_white_frame() {
     }
 }
 
+#[test]
+fn tab_widths_never_starve_the_final_tab_when_labels_exceed_available_width() {
+    let exact = tab_widths(&[60.0, 60.0, 60.0, 120.0], 360.0);
+    assert!((exact.iter().sum::<f32>() - 360.0).abs() < 0.01);
+    assert_eq!(exact, vec![75.0, 75.0, 75.0, 135.0]);
+
+    for (measured, avail) in [
+        (&[40.0, 40.0, 40.0, 200.0][..], 280.0),
+        (&[30.0, 30.0, 30.0, 200.0][..], 160.0),
+        (&[30.0, 30.0, 30.0, 200.0][..], 120.0),
+    ] {
+        let got = tab_widths(measured, avail);
+        assert_eq!(got.len(), measured.len());
+        let sum: f32 = got.iter().sum();
+        assert!((sum - avail).abs() < 0.05, "sum {sum} != {avail} for {got:?}");
+        let floor = (avail / measured.len() as f32).min(36.0);
+        assert!(got.iter().all(|&w| w >= floor - 0.01), "pill below floor {floor}: {got:?}");
+        assert!(got[3] >= got[0], "longest final tab kept proportional share: {got:?}");
+    }
+}
+
+fn sample_usb_panel() -> crate::stream_overlay_widgets::UsbPanelView {
+    use crate::stream_overlay_widgets::{UsbDeviceView, UsbPanelView};
+    UsbPanelView {
+        devices: vec![
+            UsbDeviceView {
+                busid: "3-2".into(),
+                vid: 0x054c,
+                pid: 0x0ce6,
+                name: "Sony Interactive Entertainment DualSense Wireless Controller".into(),
+                blocked_message: Some(
+                    "Reenviar este dispositivo necesita tu contraseña del sistema, pero no hay ningún indicador gráfico de contraseña disponible aquí."
+                        .into(),
+                ),
+                usbipd: false,
+                can_auto: true,
+                auto_on: false,
+                opening: false,
+                active: None,
+            },
+            UsbDeviceView {
+                busid: "1-4".into(),
+                vid: 0x046d,
+                pid: 0xc52b,
+                name: "Logitech, Inc. Unifying Receiver".into(),
+                blocked_message: None,
+                usbipd: false,
+                can_auto: true,
+                auto_on: true,
+                opening: false,
+                active: None,
+            },
+        ],
+        ..Default::default()
+    }
+}
+
+/// Issue #217 regression: in Spanish, German, and Japanese across both standard (408 px) and
+/// compact (352 px) docks, all 4 tabs, long switches (Picture / Audio), open USB devices fold,
+/// and controller settings note stay strictly within the panel bounds without clipping or overlap.
+#[test]
+fn spanish_german_and_japanese_control_center_tabs_and_rows_stay_inside_panel() {
+    use crate::strings::Lang;
+    for lang in [Lang::Es, Lang::De, Lang::Ja] {
+        for size in [vec2(1280.0, 800.0), vec2(720.0, 480.0)] {
+            let g = geometry(Rect::from_min_size(egui::Pos2::ZERO, size));
+            for tab in [DrawerTab::Picture, DrawerTab::Audio, DrawerTab::ControlsPc] {
+                let ctx = context();
+                let mut demo = Demo::new();
+                demo.size = size;
+                demo.lang = Some(lang);
+                demo.state.tab = tab;
+                demo.picture_switches = true;
+                demo.audio_surround_row = true;
+                demo.night_mode = false;
+                demo.usb_panel = Some(sample_usb_panel());
+                demo.controller_settings_note = true;
+                let shapes = demo.settle(&ctx);
+
+                // All 4 tab pills stay inside `g.content`, strictly ordered and non-overlapping.
+                let mut prev_right = g.content.left();
+                for pill_tab in DrawerTab::ALL {
+                    let pill = ctx.read_response(tab_id(pill_tab)).expect("tab pill").rect;
+                    assert!(pill.left() >= prev_right - 0.5, "{lang:?} {size:?}: tab {pill_tab:?} overlaps previous: {pill:?}");
+                    assert!(pill.right() <= g.content.right() + 0.5, "{lang:?} {size:?}: tab {pill_tab:?} overflows bar: {pill:?} in {:?}", g.content);
+                    prev_right = pill.right();
+                }
+
+                // Every drawn text bounding rect stays inside the drawer panel horizontally.
+                fn walk_texts(shape: &egui::Shape, out: &mut Vec<(String, Rect)>) {
+                    match shape {
+                        egui::Shape::Vec(list) => list.iter().for_each(|s| walk_texts(s, out)),
+                        egui::Shape::Text(t) => out.push((t.galley.text().to_owned(), t.visual_bounding_rect())),
+                        _ => {}
+                    }
+                }
+                let mut drawn = Vec::new();
+                shapes.iter().for_each(|c| walk_texts(&c.shape, &mut drawn));
+                assert!(!drawn.is_empty(), "{lang:?} {size:?} {tab:?}: expected text shapes");
+                for (text, bounds) in &drawn {
+                    assert!(
+                        bounds.left() >= g.panel.left() - 1.0 && bounds.right() <= g.panel.right() + 1.0,
+                        "{lang:?} {size:?} {tab:?}: text {text:?} overflowed panel {:?}: {bounds:?}",
+                        g.panel
+                    );
+                }
+            }
+        }
+    }
+}
+
 fn shoot(dir: &std::path::Path, name: &str, size: (f32, f32, f32), look: Look, bright: bool, set: impl FnOnce(&mut Demo)) {
     theme::own_look(look);
     let ctx = Context::default();
@@ -656,5 +828,26 @@ fn control_center_screenshots() {
     }
     if wanted("cc-sub-page") {
         shoot(&dir, "cc-sub-page", deck, Look::Night, true, |demo| demo.sub_page = Some("Shortcuts"));
+    }
+    let i18n_cases = [
+        ("cc-es-controls-usb", deck, crate::strings::Lang::Es, DrawerTab::ControlsPc),
+        ("cc-es-audio", deck, crate::strings::Lang::Es, DrawerTab::Audio),
+        ("cc-es-picture", deck, crate::strings::Lang::Es, DrawerTab::Picture),
+        ("cc-de-compact-picture", (720.0, 480.0, 1.0), crate::strings::Lang::De, DrawerTab::Picture),
+    ];
+    for (name, size, lang, tab) in i18n_cases {
+        if wanted(name) {
+            shoot(&dir, name, size, Look::Night, false, |demo| {
+                demo.lang = Some(lang);
+                demo.state.tab = tab;
+                demo.night_mode = false;
+                demo.headphone_surround = false;
+                demo.adaptive_bitrate = false;
+                demo.picture_switches = true;
+                demo.audio_surround_row = true;
+                demo.usb_panel = Some(sample_usb_panel());
+                demo.controller_settings_note = true;
+            });
+        }
     }
 }

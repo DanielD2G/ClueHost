@@ -225,8 +225,8 @@ pub fn show_guests(
     // Opened for a join request, nothing has the focus yet: Let in takes it, as on Android.
     let mut focus_first = ui.ctx().memory(|m| m.focused().is_none());
     for request in &read.waiting {
-        ui.label(trf("{} wants to join your game", &[&request.name]));
-        ui.horizontal(|ui| {
+        ui.add(egui::Label::new(trf("{} wants to join your game", &[&request.name])).wrap());
+        ui.horizontal_wrapped(|ui| {
             let let_in = ui.button(tr("Let in"));
             if std::mem::take(&mut focus_first) {
                 let_in.request_focus();
@@ -240,11 +240,11 @@ pub fn show_guests(
         });
     }
     if read.guests.is_empty() && read.waiting.is_empty() {
-        ui.weak(tr("Nobody has joined your game"));
+        ui.add(egui::Label::new(egui::RichText::new(tr("Nobody has joined your game")).weak()).wrap());
     }
     for guest in &read.guests {
         ui.separator();
-        ui.label(guest_line(read, guest));
+        ui.add(egui::Label::new(guest_line(read, guest)).wrap());
         ui.horizontal_wrapped(|ui| {
             for permission in [GUEST_VIEW, GUEST_CONTROLLER, GUEST_KEYBOARD_MOUSE] {
                 if permission != guest.permission && ui.button(permission_label(permission)).clicked() {
@@ -280,10 +280,10 @@ pub fn show_guests(
                 }
             }
             GuestsInviteView::Making => {
-                ui.weak(tr("Making an invite…"));
+                ui.add(egui::Label::new(egui::RichText::new(tr("Making an invite…")).weak()).wrap());
             }
             GuestsInviteView::Made(made) => {
-                ui.label(tr("Send this invite to one person. It pairs their Nightjar as a guest once, and works for a day."));
+                ui.add(egui::Label::new(tr("Send this invite to one person. It pairs their Nightjar as a guest once, and works for a day.")).wrap());
                 let message = trf(
                     "Join my game with Nightjar: open this link in Nightjar, or copy it and paste it under Add PC.\n{}",
                     &[&made.link],
@@ -378,11 +378,12 @@ pub fn usb_show(ui: &mut egui::Ui, view: &UsbPanelView) -> Vec<UsbUiAction> {
         actions.push(UsbUiAction::Refresh);
     }
     if view.devices.is_empty() {
-        ui.weak(tr("No USB devices are plugged in here."));
+        ui.add(egui::Label::new(egui::RichText::new(tr("No USB devices are plugged in here.")).weak()).wrap());
     }
     for device in &view.devices {
-        ui.horizontal(|ui| {
-            ui.label(format!("{} ({:04x}:{:04x}, {})", device.name, device.vid, device.pid, device.busid));
+        ui.add_space(6.0);
+        ui.add(egui::Label::new(format!("{} ({:04x}:{:04x}, {})", device.name, device.vid, device.pid, device.busid)).wrap());
+        ui.horizontal_wrapped(|ui| {
             if device.can_auto {
                 let mut on = device.auto_on;
                 if ui
@@ -394,19 +395,19 @@ pub fn usb_show(ui: &mut egui::Ui, view: &UsbPanelView) -> Vec<UsbUiAction> {
                 }
             }
             if device.opening {
-                ui.weak(tr("Waiting for your password"));
+                ui.add(egui::Label::new(egui::RichText::new(tr("Waiting for your password")).weak()).wrap());
                 return;
             }
             match (&device.active, device.blocked_message.is_some()) {
                 (Some((request_id, phase_label)), _) => {
-                    ui.weak(phase_label);
+                    ui.add(egui::Label::new(egui::RichText::new(phase_label).weak()).wrap());
                     if ui.button(tr("Detach")).clicked() {
                         actions.push(UsbUiAction::Detach(*request_id));
                     }
                 }
                 (None, true) if device.usbipd => {
                     if ui
-                        .button(tr("Forward with usbipd-win"))
+                        .add(egui::Button::new(tr("Forward with usbipd-win")).wrap())
                         .on_hover_text(tr("Windows keeps its own driver on the device: usbipd-win lends it to the PC while it is attached. Windows asks for administrator rights to share it, and again to stop."))
                         .clicked()
                     {
@@ -424,17 +425,38 @@ pub fn usb_show(ui: &mut egui::Ui, view: &UsbPanelView) -> Vec<UsbUiAction> {
             }
         });
         if let Some(blocked) = &device.blocked_message {
-            ui.colored_label(crate::theme::ERROR, blocked);
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(blocked)
+                        .font(crate::theme::regular(crate::theme::text::CAPTION))
+                        .color(crate::theme::ERROR),
+                )
+                .wrap(),
+            );
         }
     }
     if usb_leftover_notice(ui, view.usbipd_left, view.usbipd_giving_back) {
         actions.push(UsbUiAction::GiveBackUsbipd);
     }
     for failed in &view.failed_attachments {
-        ui.colored_label(crate::theme::ERROR, format!("{}: {}", failed.name, failed.phase_label));
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(format!("{}: {}", failed.name, failed.phase_label))
+                    .font(crate::theme::regular(crate::theme::text::CAPTION))
+                    .color(crate::theme::ERROR),
+            )
+            .wrap(),
+        );
     }
     if let Some(error) = &view.error {
-        ui.colored_label(crate::theme::ERROR, error);
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(error)
+                    .font(crate::theme::regular(crate::theme::text::CAPTION))
+                    .color(crate::theme::ERROR),
+            )
+            .wrap(),
+        );
     }
     actions
 }
@@ -579,5 +601,120 @@ mod tests {
             expires: None,
         };
         assert_eq!(guest_line(&list, &guest), "Phone · Controller, keyboard and mouse · has the keyboard · away");
+    }
+
+    /// Long USB device names, controls, and Spanish/German/Japanese errors wrap cleanly inside a
+    /// narrow Control Center fold without expanding the enclosing group or pushing buttons off-screen
+    /// (issue #217).
+    #[test]
+    fn usb_devices_wrap_inside_narrow_fold_without_horizontal_overflow() {
+        use crate::strings::{with_lang, Lang};
+        crate::theme::own_palette();
+        let panel = UsbPanelView {
+            devices: vec![
+                UsbDeviceView {
+                    busid: "3-2".into(),
+                    vid: 0x054c,
+                    pid: 0x0ce6,
+                    name: "Sony Interactive Entertainment DualSense Wireless Controller".into(),
+                    blocked_message: Some(
+                        "Reenviar este dispositivo necesita tu contraseña del sistema, pero no hay ningún indicador gráfico de contraseña disponible aquí."
+                            .into(),
+                    ),
+                    usbipd: false,
+                    can_auto: true,
+                    auto_on: false,
+                    opening: false,
+                    active: None,
+                },
+                UsbDeviceView {
+                    busid: "1-4".into(),
+                    vid: 0x045e,
+                    pid: 0x02ea,
+                    name: "Microsoft Corp. Xbox One S Controller".into(),
+                    blocked_message: Some("Another driver holds this device.".into()),
+                    usbipd: true,
+                    can_auto: true,
+                    auto_on: true,
+                    opening: false,
+                    active: None,
+                },
+                UsbDeviceView {
+                    busid: "2-1".into(),
+                    vid: 0x046d,
+                    pid: 0xc52b,
+                    name: "Logitech, Inc. Unifying Receiver".into(),
+                    blocked_message: None,
+                    usbipd: false,
+                    can_auto: true,
+                    auto_on: false,
+                    opening: false,
+                    active: Some((7, "Attached".into())),
+                },
+            ],
+            ..Default::default()
+        };
+        let drawer_w = 312.0f32;
+        for lang in [Lang::Es, Lang::De, Lang::Ja] {
+            with_lang(lang, || {
+                let ctx = egui::Context::default();
+                crate::theme::apply(&ctx);
+                let mut group_rect = egui::Rect::NOTHING;
+                let mut shapes = Vec::new();
+                for _ in 0..3 {
+                    let input = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(360.0, 900.0))),
+                        ..Default::default()
+                    };
+                    let mut output = ctx.run_ui(input, |ui| {
+                        egui::Area::new(egui::Id::unique(("usb-wrap", lang)))
+                            .fixed_pos(egui::Pos2::new(8.0, 8.0))
+                            .show(ui.ctx(), |ui| {
+                                ui.set_width(drawer_w);
+                                ui.set_max_width(drawer_w);
+                                group_rect = ui
+                                    .scope(|ui| {
+                                        crate::menu_style::group(ui, |ui| {
+                                            egui::Frame::new()
+                                                .inner_margin(egui::Margin { left: 42, right: 12, top: 4, bottom: 8 })
+                                                .show(ui, |ui| {
+                                                    let w = ui.available_width().max(40.0);
+                                                    ui.set_width(w);
+                                                    ui.set_max_width(w);
+                                                    usb_show(ui, &panel);
+                                                });
+                                            crate::menu_style::note(
+                                                ui,
+                                                tr("Opening controller settings leaves the stream; the game keeps running on the PC."),
+                                            );
+                                        });
+                                    })
+                                    .response
+                                    .rect;
+                            });
+                    });
+                    output.textures_delta.clear();
+                    shapes = output.shapes;
+                }
+                assert!(
+                    group_rect.width() <= drawer_w + 1.0,
+                    "{lang:?}: USB list expanded group past {drawer_w}: {group_rect:?}"
+                );
+                let mut text_count = 0usize;
+                for clipped in &shapes {
+                    if let egui::Shape::Text(text) = &clipped.shape {
+                        text_count += 1;
+                        let bounds = text.visual_bounding_rect();
+                        assert!(
+                            bounds.right() <= group_rect.right() + 1.0,
+                            "{lang:?}: {:?} overflowed group right ({}): {bounds:?}",
+                            text.galley.text(),
+                            group_rect.right()
+                        );
+                    }
+                }
+                assert!(text_count >= 8, "{lang:?}: expected USB devices, controls and note to render ({text_count})");
+            });
+        }
     }
 }

@@ -28,6 +28,10 @@ pub(crate) fn toggle(ui: &mut Ui, on: &mut bool) -> Response {
     glass::solid(&mut shapes, ui.ctx(), rect, round, track);
     if high_contrast() {
         glass::rim(&mut shapes, ui.ctx(), rect, round, 1.5, &|_| design_tokens::HC_COLOR_RIM);
+    } else if !*on {
+        // Off-state track border keeps the pill silhouette distinct over Smoked Obsidian dark panels.
+        let rim = crate::theme::OUTLINE.gamma_multiply(if enabled { 0.72 } else { 0.36 });
+        glass::rim(&mut shapes, ui.ctx(), rect, round, 1.25, &|_| rim);
     }
     let thumb = round - 3.0;
     let knob_x = egui::lerp(rect.left() + round..=rect.right() - round, t);

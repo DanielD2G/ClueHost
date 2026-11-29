@@ -733,11 +733,11 @@ pub fn editor(ui: &mut Ui, draft: &mut Draft, saved: &mut Shortcuts, focus_first
     }
     if let Some(error) = &draft.error {
         ui.add_space(space::S);
-        ui.label(RichText::new(error).font(regular(text::LABEL)).color(*ERROR));
+        ui.add(egui::Label::new(RichText::new(error).font(regular(text::LABEL)).color(*ERROR)).wrap());
     }
     ui.add_space(space::M);
     let mut edited = Edited::Stay;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if ui.add_enabled_ui(!draft.keys.is_empty(), |ui| menu_style::button(ui, tr("Save"))).inner.clicked() && draft.save(saved) {
             edited = Edited::Changed;
         }

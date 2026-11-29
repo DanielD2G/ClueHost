@@ -337,6 +337,54 @@ fn header(ui: &mut Ui, rect: Rect, frame: &Frame<'_>) -> f32 {
     bottom
 }
 
+/// Distributes `avail` across tab pills proportionally to `measured` without letting a minimum
+/// width floor starve the final pill when `measured` exceeds `avail`.
+fn tab_widths(measured: &[f32], avail: f32) -> Vec<f32> {
+    if measured.is_empty() {
+        return Vec::new();
+    }
+    let sum: f32 = measured.iter().sum();
+    if sum <= avail {
+        let extra = (avail - sum) / measured.len() as f32;
+        return measured.iter().map(|w| w + extra).collect();
+    }
+    let floor = (avail / measured.len() as f32).min(36.0);
+    let mut locked = vec![false; measured.len()];
+    let mut widths = vec![0.0; measured.len()];
+    loop {
+        let locked_count = locked.iter().filter(|&&l| l).count();
+        let remaining_avail = (avail - floor * locked_count as f32).max(0.0);
+        let remaining_sum: f32 = measured.iter().zip(&locked).filter(|(_, l)| !**l).map(|(w, _)| *w).sum();
+        if remaining_sum <= 0.0 {
+            for (i, is_locked) in locked.iter().enumerate() {
+                if !*is_locked {
+                    widths[i] = floor;
+                }
+            }
+            break;
+        }
+        let scale = remaining_avail / remaining_sum;
+        let mut newly_locked = false;
+        for (i, (&w, is_locked)) in measured.iter().zip(locked.iter_mut()).enumerate() {
+            if *is_locked {
+                continue;
+            }
+            let scaled = w * scale;
+            if scaled < floor {
+                widths[i] = floor;
+                *is_locked = true;
+                newly_locked = true;
+            } else {
+                widths[i] = scaled;
+            }
+        }
+        if !newly_locked {
+            break;
+        }
+    }
+    widths
+}
+
 /// 4-pill top tab bar (`Quick` | `Picture` | `Audio` | `Controls & PC`) directly under the header.
 fn tab_bar(ui: &mut Ui, state: &mut State, tabs: &[DrawerTab], frame: &Frame<'_>, bar: Rect) {
     let ctx = ui.ctx().clone();
@@ -373,7 +421,8 @@ fn tab_bar(ui: &mut Ui, state: &mut State, tabs: &[DrawerTab], frame: &Frame<'_>
         return;
     }
 
-    // Proportional widths based on measured labels + equal slack so "Controls & PC" / German fits cleanly.
+    // Proportional widths based on measured labels + equal slack so "Controls & PC" / Spanish /
+    // German fits cleanly without starving the final pill when labels exceed `avail`.
     let inner = bar.shrink(TAB_BAR_PAD);
     let total_gaps = TAB_GAP * tabs.len().saturating_sub(1) as f32;
     let avail = (inner.width() - total_gaps).max(40.0);
@@ -381,19 +430,12 @@ fn tab_bar(ui: &mut Ui, state: &mut State, tabs: &[DrawerTab], frame: &Frame<'_>
         .iter()
         .map(|tab| ui.painter().layout_no_wrap(tab.label().to_owned(), semibold(text::CAPTION), ink).size().x + 16.0)
         .collect();
-    let sum: f32 = measured.iter().sum();
-    let widths: Vec<f32> = if sum <= avail {
-        let extra = (avail - sum) / tabs.len() as f32;
-        measured.iter().map(|w| w + extra).collect()
-    } else {
-        let scale = avail / sum.max(1.0);
-        measured.iter().map(|w| (w * scale).max(36.0)).collect()
-    };
+    let widths = tab_widths(&measured, avail);
 
     let mut x = inner.left();
     for (i, &tab) in tabs.iter().enumerate() {
         let w = if i + 1 == tabs.len() {
-            (inner.right() - x).max(24.0)
+            (inner.right() - x).max(16.0)
         } else {
             widths[i]
         };
@@ -403,7 +445,7 @@ fn tab_bar(ui: &mut Ui, state: &mut State, tabs: &[DrawerTab], frame: &Frame<'_>
         let selected = tab == state.tab;
         let label = tab.label();
         let sense = if frame.sub_page { Sense::hover() } else { Sense::click() };
-        let response = ui.interact(pill, tab_id(tab), sense);
+        let mut response = ui.interact(pill, tab_id(tab), sense);
         if response.clicked() && !selected {
             state.tab = tab;
             state.focus = None;
@@ -430,7 +472,11 @@ fn tab_bar(ui: &mut Ui, state: &mut State, tabs: &[DrawerTab], frame: &Frame<'_>
             quiet.gamma_multiply(dim)
         };
         let galley = line(ui, label, semibold(text::CAPTION), label_ink, (pill.width() - 8.0).max(16.0));
+        let elided = galley.elided;
         ui.painter().galley(pill.center() - galley.size() / 2.0, galley, label_ink);
+        if elided {
+            response = response.on_hover_text(label);
+        }
         let (enabled, said) = (!frame.sub_page, label.to_owned());
         response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, enabled, selected, &said));
     }
@@ -523,7 +569,9 @@ pub fn show(
                         .auto_shrink(false)
                         .show(ui, |ui| {
                             egui::Frame::new().inner_margin(egui::Margin::same(ring as i8)).show(ui, |ui| {
-                                ui.set_width(ui.available_width());
+                                let w = ui.available_width().max(80.0);
+                                ui.set_width(w);
+                                ui.set_max_width(w);
                                 page(ui, active_tab);
                             });
                         });

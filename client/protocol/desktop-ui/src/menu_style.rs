@@ -133,9 +133,11 @@ pub fn head(ui: &mut Ui, title: &str, line: &str) -> bool {
 /// A group's caption: what the rows under it are about.
 pub fn caption(ui: &mut Ui, label: &str) {
     ui.add_space(space::M);
-    ui.horizontal(|ui| {
-        ui.add_space(PAD);
-        ui.label(RichText::new(label).font(semibold(text::LABEL)).color(ON_SURFACE));
+    Frame::new().inner_margin(Margin { left: PAD as i8, right: PAD as i8, top: 0, bottom: 0 }).show(ui, |ui| {
+        let w = ui.available_width().max(40.0);
+        ui.set_width(w);
+        ui.set_max_width(w);
+        ui.add(egui::Label::new(RichText::new(label).font(semibold(text::LABEL)).color(ON_SURFACE)).wrap());
     });
     ui.add_space(space::XS);
 }
@@ -144,7 +146,9 @@ pub fn caption(ui: &mut Ui, label: &str) {
 pub fn group<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     let place = ui.painter().add(Shape::Noop);
     let shown = Frame::new().inner_margin(Margin::same(4)).show(ui, |ui| {
-        ui.set_width(ui.available_width());
+        let w = ui.available_width().max(80.0);
+        ui.set_width(w);
+        ui.set_max_width(w);
         add(ui)
     });
     let mut shapes = Vec::new();
@@ -197,7 +201,7 @@ fn action_row(ui: &mut Ui, glyph: Icon, label: &str, trail: Trail<'_>, ink: Colo
         (None, Trail::Chevron(_)) => ICON + space::S,
         _ => 0.0,
     };
-    let galley = ui.painter().layout(label.to_owned(), regular(text::BODY), dim(ink), (width - LABEL_X - PAD - trail_w).max(80.0));
+    let galley = ui.painter().layout(label.to_owned(), regular(text::BODY), dim(ink), (width - LABEL_X - PAD - trail_w).max(40.0));
     let height = (galley.size().y + 2.0 * 10.0).max(ROW);
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     let painter = ui.painter();
@@ -313,45 +317,80 @@ pub fn fold<R>(ui: &mut Ui, id: &str, glyph: Icon, label: &str, add: impl FnOnce
     }
     state
         .show_body_unindented(ui, |ui| {
-            Frame::new().inner_margin(Margin { left: LABEL_X as i8, right: PAD as i8, top: 4, bottom: 8 }).show(ui, add).inner
+            Frame::new().inner_margin(Margin { left: LABEL_X as i8, right: PAD as i8, top: 4, bottom: 8 }).show(ui, |ui| {
+                let w = ui.available_width().max(40.0);
+                ui.set_width(w);
+                ui.set_max_width(w);
+                add(ui)
+            }).inner
         })
         .map(|r| r.inner)
 }
 
-/// A row: its icon and label left, its control (a list, a slider) right.
+/// A row: its icon and label left, its control (a list, a slider) right. Long labels wrap cleanly
+/// inside the space left of `control`, and the row grows to fit.
 pub fn row<R>(ui: &mut Ui, glyph: Icon, label: &str, control: impl FnOnce(&mut Ui) -> R) -> R {
+    let width = ui.available_width();
     let enabled = ui.is_enabled();
     let dim = |c: Color32| if enabled { c } else { c.gamma_multiply(0.4) };
-    ui.horizontal(|ui| {
-        ui.set_min_height(ROW + 4.0);
+    ui.allocate_ui_with_layout(vec2(width, ROW + 4.0), Layout::right_to_left(Align::Center), |ui| {
+        ui.set_min_width(width);
+        ui.set_max_width(width);
         ui.add_space(PAD);
-        let (icon_rect, _) = ui.allocate_exact_size(vec2(ICON, ICON), Sense::hover());
+        let before = ui.cursor().right();
+        let out = control(ui);
+        let had_control = (before - ui.cursor().right()).abs() > 0.5;
+        if had_control {
+            let extra_gap = (space::M - ui.spacing().item_spacing.x).max(0.0);
+            if extra_gap > 0.0 {
+                ui.add_space(extra_gap);
+            }
+        }
+        let left_w = ui.available_width().max(LABEL_X + 40.0);
+        let label_w = (left_w - LABEL_X).max(40.0);
+        let galley = ui.painter().layout(label.to_owned(), regular(text::BODY), dim(*ON_SURFACE), label_w);
+        let height = (galley.size().y + 20.0).max(ROW + 4.0);
+        let (rect, _) = ui.allocate_exact_size(vec2(left_w, height), Sense::hover());
+        let icon_rect = Rect::from_center_size(Pos2::new(rect.left() + PAD + ICON / 2.0, rect.center().y), vec2(ICON, ICON));
         icon(ui.painter(), icon_rect, glyph, dim(*ON_SURFACE_VARIANT));
-        ui.add_space(PAD - ui.spacing().item_spacing.x);
-        ui.label(RichText::new(label).font(regular(text::BODY)).color(dim(*ON_SURFACE)));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.add_space(PAD);
-            control(ui)
-        })
-        .inner
+        ui.painter().galley(Pos2::new(rect.left() + LABEL_X, rect.center().y - galley.size().y / 2.0), galley, dim(*ON_SURFACE));
+        out
     })
     .inner
 }
 
 /// A switch row, as the launcher's settings have them; the response says when it changed.
+/// Reserves the switch width on the right so long translated labels wrap cleanly without overlapping
+/// the toggle, and keeps the icon and toggle vertically centered as the row grows.
 pub fn switch(ui: &mut Ui, glyph: Icon, label: &str, on: &mut bool) -> Response {
-    row(ui, glyph, label, |ui| {
+    let width = ui.available_width();
+    let enabled = ui.is_enabled();
+    let dim = |c: Color32| if enabled { c } else { c.gamma_multiply(0.4) };
+    let control_w = t::SIZE_SWITCH_W;
+    let label_w = (width - LABEL_X - PAD - control_w - space::M).max(40.0);
+    let galley = ui.painter().layout(label.to_owned(), regular(text::BODY), dim(*ON_SURFACE), label_w);
+    let height = (galley.size().y + 20.0).max(ROW + 4.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let icon_rect = Rect::from_center_size(Pos2::new(rect.left() + PAD + ICON / 2.0, rect.center().y), vec2(ICON, ICON));
+    icon(ui.painter(), icon_rect, glyph, dim(*ON_SURFACE_VARIANT));
+    ui.painter().galley(Pos2::new(rect.left() + LABEL_X, rect.center().y - galley.size().y / 2.0), galley, dim(*ON_SURFACE));
+    let switch_rect = Rect::from_center_size(
+        Pos2::new(rect.right() - PAD - control_w / 2.0, rect.center().y),
+        vec2(control_w, t::SIZE_SWITCH_H),
+    );
+    ui.scope_builder(egui::UiBuilder::new().max_rect(switch_rect), |ui| {
         let response = toggle(ui, on);
         name_for_readers(ui, &response, label, "");
         response
     })
+    .inner
 }
 
 /// The menu's one main action, across its width in amber (Return to stream), with its key right.
 /// Disabled (Resume while End or Close game runs), it loses its amber for a tinted capsule's look
 /// and takes no hover.
 pub fn primary(ui: &mut Ui, label: &str, keys: Option<&str>) -> Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::click());
+    let (rect, mut response) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::click());
     let enabled = ui.is_enabled();
     let r = rect.height() / 2.0;
     let mut shapes = Vec::new();
@@ -366,15 +405,23 @@ pub fn primary(ui: &mut Ui, label: &str, keys: Option<&str>) -> Response {
     let painter = ui.painter();
     let left = Rect::from_center_size(Pos2::new(rect.left() + PAD + 4.0 + ICON / 2.0, rect.center().y), vec2(ICON, ICON));
     icon(painter, left, Icon::Play, ink);
-    let galley = painter.layout_no_wrap(label.to_owned(), semibold(text::BODY), ink);
+    let keys_galley = keys.map(|k| painter.layout_no_wrap(k.to_owned(), semibold(text::CAPTION), ink));
+    let cap_w = keys_galley.as_ref().map_or(0.0, |g| g.size().x + 14.0 + space::S);
+    let label_w = (rect.width() - (4.0 + LABEL_X) - PAD - cap_w).max(40.0);
+    let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), semibold(text::BODY), ink);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(label_w);
+    let galley = painter.layout_job(job);
+    let elided = galley.elided;
     painter.galley(Pos2::new(rect.left() + 4.0 + LABEL_X, rect.center().y - galley.size().y / 2.0), galley, ink);
-    if let Some(keys) = keys {
-        let g = painter.layout_no_wrap(keys.to_owned(), semibold(text::CAPTION), ink);
+    if let Some(g) = keys_galley {
         let cap = Rect::from_min_size(Pos2::new(rect.right() - PAD - g.size().x - 14.0, rect.center().y - 12.0), vec2(g.size().x + 14.0, 24.0));
         painter.rect_stroke(cap, CornerRadius::same(radius::SMALL), Stroke::new(1.0, ink.gamma_multiply(0.5)), StrokeKind::Inside);
         painter.galley(cap.center() - g.size() / 2.0, g, ink);
     }
     ring(ui, rect, &response, r as u8);
+    if elided {
+        response = response.on_hover_text(label);
+    }
     let spoken = keys.map(|k| format!("{label}, {k}")).unwrap_or_else(|| label.to_owned());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &spoken));
     response
@@ -497,25 +544,31 @@ pub fn divider(ui: &mut Ui) {
     ui.add_space(space::S);
 }
 
+/// A quiet line under a row, indented to match row labels and wrapped cleanly inside the group.
+fn quiet_line(ui: &mut Ui, text_: &str, color: Color32) {
+    Frame::new()
+        .inner_margin(Margin { left: LABEL_X as i8, right: PAD as i8, top: 2, bottom: 4 })
+        .show(ui, |ui| {
+            let w = ui.available_width().max(40.0);
+            ui.set_width(w);
+            ui.set_max_width(w);
+            ui.add(egui::Label::new(RichText::new(text_).font(regular(text::CAPTION)).color(color)).wrap());
+        });
+}
+
 /// A quiet line under a row: a hint or why something is off, lined up with the labels.
 pub fn note(ui: &mut Ui, text_: &str) {
-    ui.horizontal_wrapped(|ui| {
-        ui.add_space(LABEL_X);
-        ui.label(RichText::new(text_).font(regular(text::CAPTION)).color(ON_SURFACE_VARIANT));
-    });
+    quiet_line(ui, text_, *ON_SURFACE_VARIANT);
 }
 
 /// Why something is off, in the error colour, lined up with the labels.
 pub fn problem(ui: &mut Ui, text_: &str) {
-    ui.horizontal_wrapped(|ui| {
-        ui.add_space(LABEL_X);
-        ui.label(RichText::new(text_).font(regular(text::CAPTION)).color(*ERROR));
-    });
+    quiet_line(ui, text_, *ERROR);
 }
 
 /// Body text inside a fold.
 pub fn text_block(ui: &mut Ui, text_: &str) {
-    ui.label(RichText::new(text_).font(regular(text::LABEL)).color(ON_SURFACE));
+    ui.add(egui::Label::new(RichText::new(text_).font(regular(text::LABEL)).color(ON_SURFACE)).wrap());
 }
 
 /// One shortcut on the sheet: what it does left, its keys or buttons right, one focus stop a

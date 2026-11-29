@@ -55,6 +55,192 @@ fn the_menu_lays_out_across_its_width_and_its_switch_turns() {
     assert!(on && changed, "a click turns the switch on");
 }
 
+/// Long translated switch labels (issue #217: Spanish Picture/Audio rows, German, CJK) wrap cleanly
+/// inside the space left of the toggle instead of colliding with or clipping under the switch.
+#[test]
+fn long_switch_labels_wrap_without_overlapping_the_toggle() {
+    crate::theme::own_palette();
+    let ctx = egui::Context::default();
+    crate::theme::apply(&ctx);
+    let labels = [
+        "Bajar la tasa de bits cuando la red está ocupada",
+        "Sonido envolvente para auriculares",
+        "Bitrate senken, wenn das Netzwerk ausgelastet ist",
+        "Kopfhörer-Surround",
+    ];
+    for width in [360.0f32, 304.0] {
+        let mut toggles = [false; 4];
+        let mut rects = [Rect::NOTHING; 4];
+        let mut group_rect = Rect::NOTHING;
+        let mut shapes = Vec::new();
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width + 40.0, 600.0))),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                egui::Area::new(egui::Id::unique(("switch-wrap", width as u32)))
+                    .fixed_pos(Pos2::new(10.0, 10.0))
+                    .show(ui.ctx(), |ui| {
+                        ui.set_width(width);
+                        ui.set_max_width(width);
+                        group_rect = ui
+                            .scope(|ui| {
+                                group(ui, |ui| {
+                                    for (i, label) in labels.iter().enumerate() {
+                                        rects[i] = switch(ui, Icon::Speaker, label, &mut toggles[i]).rect;
+                                    }
+                                });
+                            })
+                            .response
+                            .rect;
+                    });
+            });
+            output.textures_delta.clear();
+            shapes = output.shapes;
+        }
+        assert!(group_rect.width() <= width + 1.0, "group stayed within {width}: {group_rect:?}");
+        for (i, label) in labels.iter().enumerate() {
+            let knob = rects[i];
+            assert!(knob.right() <= group_rect.right(), "switch {i} stays inside group: {knob:?} in {group_rect:?}");
+            let drawn = shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == *label => Some((t.visual_bounding_rect(), t.galley.rows.len(), t.galley.elided)),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("label {label:?} was not drawn at width {width}"));
+            assert!(
+                drawn.0.right() <= knob.left() - 4.0,
+                "label {label:?} overlaps toggle at width {width}: text {:?}, toggle {:?}",
+                drawn.0,
+                knob
+            );
+            assert!(!drawn.2, "label {label:?} wrapped instead of truncating at width {width}");
+            if i < 3 {
+                assert!(drawn.1 >= 2, "long label {label:?} wrapped onto multiple lines at width {width}");
+            }
+        }
+    }
+}
+
+/// An off switch in dark mode paints a visible rim around its track pill so it stays distinct on
+/// Smoked Obsidian panels (issue #217), instead of blending into the dark background.
+#[test]
+fn off_switch_track_draws_a_visible_rim_in_dark_mode() {
+    crate::theme::own_palette();
+    let ctx = egui::Context::default();
+    crate::theme::apply(&ctx);
+    let mut on = false;
+    let mut off_rect = Rect::NOTHING;
+    let mut shapes = Vec::new();
+    for _ in 0..3 {
+        let output = run(&ctx, Vec::new(), |ui| {
+            off_rect = switch(ui, Icon::Speaker, "Night mode", &mut on).rect;
+        });
+        shapes = output.shapes;
+    }
+    let expected_rim = crate::theme::OUTLINE.gamma_multiply(0.72);
+    let has_rim = shapes.iter().any(|s| match &s.shape {
+        egui::Shape::Mesh(m) if off_rect.expand(1.5).contains_rect(m.calc_bounds()) => {
+            m.vertices.iter().any(|v| v.color.a() > 0 && same_colour(v.color, expected_rim))
+        }
+        _ => false,
+    });
+    assert!(has_rim, "off switch paints a visible track rim around {off_rect:?}");
+}
+
+/// The primary Return-to-stream capsule truncates its label before the trailing shortcut badge
+/// instead of painting Spanish/German labels underneath "Start + Select".
+#[test]
+fn primary_button_label_never_overlaps_shortcut_cap() {
+    crate::theme::own_palette();
+    let ctx = egui::Context::default();
+    crate::theme::apply(&ctx);
+    let label = "Volver a la transmisión";
+    let keys = "Start + Select";
+    let mut shapes = Vec::new();
+    for _ in 0..3 {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(320.0, 200.0))),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            egui::Area::new(egui::Id::unique("primary-narrow"))
+                .fixed_pos(Pos2::new(4.0, 4.0))
+                .show(ui.ctx(), |ui| {
+                    ui.set_width(304.0);
+                    primary(ui, label, Some(keys));
+                });
+        });
+        output.textures_delta.clear();
+        shapes = output.shapes;
+    }
+    let rect_of = |needle: &str| {
+        shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == needle => Some(t.visual_bounding_rect()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{needle:?} not drawn"))
+    };
+    let label_rect = rect_of(label);
+    let keys_rect = rect_of(keys);
+    assert!(label_rect.right() < keys_rect.left() - 6.0, "label {label_rect:?} collides with badge {keys_rect:?}");
+}
+
+/// `note` and `problem` stay indented at `LABEL_X` and wrap cleanly inside narrow groups.
+#[test]
+fn note_and_problem_wrap_inside_group_without_expanding_width() {
+    crate::theme::own_palette();
+    let ctx = egui::Context::default();
+    crate::theme::apply(&ctx);
+    let hint = "Abrir los ajustes del mando sale de la transmisión; el juego sigue ejecutándose en el PC.";
+    let err = "Reenviar este dispositivo necesita tu contraseña del sistema, pero no hay ningún indicador gráfico de contraseña disponible aquí.";
+    let width = 304.0f32;
+    let mut group_rect = Rect::NOTHING;
+    let mut shapes = Vec::new();
+    for _ in 0..3 {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 400.0))),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            egui::Area::new(egui::Id::unique("note-wrap"))
+                .fixed_pos(Pos2::new(10.0, 10.0))
+                .show(ui.ctx(), |ui| {
+                    ui.set_width(width);
+                    ui.set_max_width(width);
+                    group_rect = ui
+                        .scope(|ui| {
+                            group(ui, |ui| {
+                                note(ui, hint);
+                                problem(ui, err);
+                            });
+                        })
+                        .response
+                        .rect;
+                });
+        });
+        output.textures_delta.clear();
+        shapes = output.shapes;
+    }
+    assert!(group_rect.width() <= width + 1.0, "group stayed within {width}: {group_rect:?}");
+    for needle in [hint, err] {
+        let (bounds, rows) = shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == needle => Some((t.visual_bounding_rect(), t.galley.rows.len())),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{needle:?} was not drawn"));
+        assert!(rows >= 2, "{needle:?} should wrap across multiple lines");
+        assert!(bounds.left() >= group_rect.left() + LABEL_X - 2.0, "{needle:?} lost indent: {bounds:?} in {group_rect:?}");
+        assert!(bounds.right() <= group_rect.right(), "{needle:?} overflowed group: {bounds:?} in {group_rect:?}");
+    }
+}
+
 /// Hover lightens a row one step and focus rings it in amber, inside: nothing moves.
 #[test]
 fn a_row_lightens_on_hover_and_focus_does_not_move_it() {
