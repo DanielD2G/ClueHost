@@ -12,7 +12,7 @@ use std::{
     fs::OpenOptions,
     io::Write,
     path::PathBuf,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::atomic::{AtomicU64, AtomicUsize, Ordering},
     time::UNIX_EPOCH,
 };
 
@@ -108,23 +108,39 @@ fn compile_entries<F>(
 ) where
     F: Fn(&str, &str) -> Vec<u8> + Sync,
 {
-    // One thread per entry, so the step takes as long as the slowest shader
-    // rather than the sum. Each entry still compiles alone, byte for byte as
-    // before; a failed entry's panic fails the scope and the build.
+    // Bound worker threads to available CPU parallelism so 41 simultaneous /O3
+    // D3DCompile invocations do not thrash 4-core CI runners on a cold cache.
+    // Each entry still compiles independently, byte for byte as before.
+    let workers = entries
+        .len()
+        .min(
+            std::thread::available_parallelism()
+                .map(usize::from)
+                .unwrap_or(4),
+        )
+        .max(1);
+    let next = AtomicUsize::new(0);
     std::thread::scope(|scope| {
-        for &(entry, target) in entries {
+        for _ in 0..workers {
             let compile_fn = &compile_fn;
+            let next = &next;
             scope.spawn(move || {
-                compile_entry_cached(
-                    out,
-                    cache_dir,
-                    source,
-                    entry,
-                    target,
-                    compile_flags,
-                    compiler,
-                    || compile_fn(entry, target),
-                );
+                loop {
+                    let idx = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&(entry, target)) = entries.get(idx) else {
+                        break;
+                    };
+                    compile_entry_cached(
+                        out,
+                        cache_dir,
+                        source,
+                        entry,
+                        target,
+                        compile_flags,
+                        compiler,
+                        || compile_fn(entry, target),
+                    );
+                }
             });
         }
     });

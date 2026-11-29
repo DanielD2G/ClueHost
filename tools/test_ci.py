@@ -27,6 +27,7 @@ class Filters(unittest.TestCase):
         self.assertEqual(ci.expected('wip/x', ['client/protocol/core/src/lib.rs']), ['host', 'android', 'macos', 'tools'])
         self.assertEqual(ci.expected('wip/x', ['client/protocol/desktop-ui/src/lib.rs']), ['android', 'macos', 'tools'])
         self.assertEqual(ci.expected('wip/x', ['client/protocol/android/src/lib.rs']), ['android', 'macos', 'tools'])
+        self.assertEqual(ci.expected('wip/x', ['client/protocol/build-android.sh']), ['android', 'macos', 'tools'])
         self.assertEqual(ci.expected('wip/x', ['client/app/src/main/java/A.java']), ['android', 'tools'])
         self.assertEqual(ci.expected('wip/x', ['tools/dev.py']), ['tools'])
         self.assertEqual(ci.expected('feature/x', ['rust/core/session/src/lib.rs']), [])
@@ -45,6 +46,10 @@ class Filters(unittest.TestCase):
             self.assertIn('-fuse-ld=lld', job['env']['CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS'], job_name)
             rc_step = next(s for s in job['steps'] if str(s.get('uses', '')).startswith('Swatinem/rust-cache@'))
             self.assertIn("hashFiles('Cargo.toml')", rc_step['with']['key'], job_name)
+            sh_restore = next(s for s in job['steps'] if s.get('id') == 'shader-cache')
+            self.assertIn('shader-cache', sh_restore['with']['path'], job_name)
+            if job_name == 'windows':
+                self.assertIn("SIGNPATH_ENABLED != 'true'", sh_restore['if'])
         for wf_path in ('.github/workflows/nightjar-macos.yml', 'client/.github/workflows/macos.yml',
                         'client/.github/workflows/release.yml'):
             text = (ci.ROOT / wf_path).read_text(encoding='utf-8')
