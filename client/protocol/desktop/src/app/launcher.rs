@@ -189,6 +189,8 @@ impl App {
         }
         #[cfg(target_os = "linux")]
         self.apply_renderer_choice();
+        #[cfg(target_os = "linux")]
+        self.leave_hdr_after_stream();
         #[cfg(windows)]
         self.apply_graphics_card();
         // Wait for input or a worker; animate the spinner while something runs.

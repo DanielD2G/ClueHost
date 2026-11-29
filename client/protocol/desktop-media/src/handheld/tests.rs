@@ -365,3 +365,84 @@ fn an_hdr_stream_without_hdr_output_plays_sdr_with_a_note_only_under_gamescope()
     assert_eq!(hdr_stream(false, false, true), HdrStream::Sdr);
     assert_eq!(hdr_stream(false, true, false), HdrStream::Sdr);
 }
+
+#[test]
+fn automatic_goes_back_to_video_planes_after_a_gpu_stream() {
+    // Straight to the display at Automatic, after a stream that needed the GPU renderer.
+    assert!(back_to_planes(true, true, true, false), "a stream planes can show goes back to OpenGL");
+    assert!(!back_to_planes(true, true, true, true), "not while the device is still in use");
+    assert!(!back_to_planes(true, true, false, false), "a stream that needs the GPU renderer stays on it");
+    assert!(!back_to_planes(true, false, true, false), "already on OpenGL");
+    // GPU chosen by hand, planes off, or not straight to the display: the renderer is kept.
+    assert!(!back_to_planes(false, true, true, false));
+}
+
+#[test]
+fn mesa_version_reads_driver_info() {
+    assert_eq!(mesa_version("Mesa 26.3.1 - kisak-mesa PPA"), Some((26, 3, 1)));
+    assert_eq!(mesa_version("Intel open-source Mesa driver Mesa 25.2.8-0ubuntu0.24.04.5"), Some((25, 2, 8)));
+    assert_eq!(mesa_version("Mesa 26.0.0-devel (git-1a2b3c)"), Some((26, 0, 0)));
+    assert_eq!(mesa_version("Mesa 26.1"), Some((26, 1, 0)));
+    assert_eq!(mesa_version("580.95.05"), None, "NVIDIA's driverInfo");
+    assert_eq!(mesa_version("Mesa"), None);
+}
+
+#[test]
+fn kms_gpu_hdr_waits_for_a_fixed_mesa() {
+    use std::ffi::OsStr;
+    assert!(kms_gpu_hdr("Mesa 25.2.8", None).unwrap_err().contains("offers no HDR"), "before 25.3");
+    let crash = kms_gpu_hdr("Mesa 26.3.1 - kisak-mesa PPA", None).unwrap_err();
+    assert!(crash.contains("can crash") && crash.contains(KMS_GPU_HDR_ENVIRONMENT), "{crash}");
+    assert!(kms_gpu_hdr("580.95.05", None).unwrap_err().contains("not Mesa"));
+    assert_eq!(kms_gpu_hdr("Mesa 26.3.1", Some(OsStr::new("1"))), Ok(()), "a Mesa with the fix, by hand");
+    assert_eq!(kms_gpu_hdr("580.95.05", Some(OsStr::new("1"))), Ok(()));
+    assert!(kms_gpu_hdr("Mesa 99.0.0", Some(OsStr::new("0"))).is_err(), "0 turns it off");
+    if let Some(fixed) = KMS_HDR_FIXED_MESA {
+        let (major, minor, patch) = fixed;
+        assert_eq!(kms_gpu_hdr(&format!("Mesa {major}.{minor}.{patch}"), None), Ok(()));
+    }
+}
+
+#[test]
+fn kms_hdr_off_does_not_switch_the_renderer_again() {
+    assert!(!pq_unused(false, Some(Err(SdrReason::KmsHdrOff)), true, false));
+}
+
+#[test]
+fn kms_hdr_renderer_goes_back_to_sdr_after_the_stream() {
+    // Straight to the display, the HDR swapchain made for the stream is what keeps the TV in HDR.
+    assert!(sdr_after_hdr_stream(true, true, true, false));
+    // Not while a stream or a start still uses the device: asked again later.
+    assert!(!sdr_after_hdr_stream(true, true, true, true));
+    // Not under a compositor, which decides the display's mode: the renderer waits for the next HDR stream.
+    assert!(!sdr_after_hdr_stream(false, true, true, false));
+    // Not when the KMS guard kept the stream's renderer at SDR, nor for a renderer not made for HDR.
+    assert!(!sdr_after_hdr_stream(true, true, false, false));
+    assert!(!sdr_after_hdr_stream(true, false, true, false));
+}
+
+#[test]
+fn kms_keeps_hdr_output_for_hdr_streams_only() {
+    let scrgb = Offered { scrgb: true, hdr10: true };
+    let launcher = plan(false, false, true, true, false, scrgb);
+    assert_eq!(launcher.decision, Ok(Output::Scrgb), "a desktop's launcher with HDR asked");
+    let launcher = kms_hdr_stream_only(launcher, false);
+    assert_eq!(launcher, Plan { decision: Err(SdrReason::KmsWithoutHdrStream), set_window_hdr: false, rebuild: false });
+    let stream = plan(false, false, true, true, true, scrgb);
+    assert_eq!(kms_hdr_stream_only(stream, true), stream, "an HDR stream keeps PQ");
+    let fallback = plan(false, false, true, true, false, scrgb);
+    assert_eq!(kms_hdr_stream_only(fallback, true), fallback, "an HDR stream after PQ failed keeps scRGB");
+    let sdr = plan(false, false, true, false, false, Offered { scrgb: false, hdr10: true });
+    assert_eq!(kms_hdr_stream_only(sdr, false), sdr, "an SDR plan keeps its reason");
+    assert!(pq_unused(false, Some(Err(SdrReason::KmsWithoutHdrStream)), true, false), "an HDR stream still makes the renderer again for PQ");
+}
+
+#[test]
+fn kmsdrm_vulkan_window_patch_reconfigures_kmsdrm_window_and_clears_cursor() {
+    let patch = include_str!("../../../vendor/sdl3-src/patches/window-vulkan-kmsdrm.patch");
+    assert!(patch.contains("+++ b/src/render/gpu/SDL_render_gpu.c"));
+    assert!(patch.contains("SDL_strcmp(video_driver, \"kmsdrm\") == 0"));
+    assert!(patch.contains("SDL_ReconfigureWindow(window, vulkan_flags)"));
+    assert!(patch.contains("+++ b/src/video/kmsdrm/SDL_kmsdrmmouse.c"));
+    assert!(patch.contains("KMSDRM_drmModeSetCursor(viddata->drm_fd, dispdata->crtc.crtc->crtc_id, 0, 0, 0)"));
+}

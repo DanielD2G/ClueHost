@@ -315,18 +315,40 @@ pub(super) fn hdr_asked() -> bool {
     HDR_ASKED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// [`any_display_hdr`], and straight to the display (KMS), where SDL reports no display's HDR,
+/// whether `window`'s connector takes HDR metadata and BT.2020 and its display's EDID says PQ, as
+/// for HDR on video planes (`kms_scanout::display_hdr`). Mesa's KHR_display (25.3 and later) sets
+/// the connector's Colorspace and HDR metadata from the GPU renderer's HDR10 swapchain.
+pub fn display_hdr_for(window: *mut SDL_Window) -> bool {
+    if any_display_hdr() {
+        return true;
+    }
+    #[cfg(target_os = "linux")]
+    if !window.is_null() && crate::kms::active() {
+        return crate::stream::kms_scanout::display_hdr(window).is_ok();
+    }
+    let _ = window;
+    false
+}
+
+/// The window `renderer` draws to, or null.
+fn render_window(renderer: *mut SDL_Renderer) -> *mut SDL_Window {
+    // SAFETY: The renderer is live.
+    unsafe { SDL_GetRenderWindow(renderer) }
+}
+
 /// How long a stream's start waits for the compositor's HDR report on a window.
 pub const WINDOW_HDR_REPORT_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// Whether the window's HDR report can still come (`handheld::hdr_report_can_come`): a start then
 /// waits for it over the next frames, up to [`WINDOW_HDR_REPORT_WAIT`], while the event loop runs.
 pub fn window_hdr_may_come(renderer: *mut SDL_Renderer) -> bool {
-    crate::handheld::hdr_report_can_come(swapchain_takes_hdr(renderer), any_display_hdr())
+    crate::handheld::hdr_report_can_come(swapchain_takes_hdr(renderer), display_hdr_for(render_window(renderer)))
 }
 
 /// What an HDR stream refused here can do about it.
 pub fn hdr_refusal(renderer: *mut SDL_Renderer) -> crate::handheld::HdrRefusal {
-    crate::handheld::hdr_refusal(swapchain_takes_hdr(renderer), any_display_hdr())
+    crate::handheld::hdr_refusal(swapchain_takes_hdr(renderer), display_hdr_for(render_window(renderer)))
 }
 
 /// What the log adds to a window's HDR report (`handheld::describe_levels`): the compositor's SDR

@@ -191,6 +191,14 @@ pub fn active() -> bool {
     BACKEND.get() == Some(&Backend::Kms)
 }
 
+/// Whether SDL's cursor can't reach the display: straight to the display on the GPU renderer,
+/// the Vulkan driver holds DRM master, so SDL cannot set the display's cursor plane. The
+/// launcher then draws its pointer itself, and a stream asks the host to keep its cursor in the
+/// video rather than send cursor shapes.
+pub fn sdl_cursor_hidden(renderer_name: &str) -> bool {
+    active() && renderer_name == "gpu"
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

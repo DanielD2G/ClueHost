@@ -576,6 +576,10 @@ impl Gui {
         if let Some(a11y) = &mut self.a11y {
             a11y.begin_pass(&self.ctx, &mut self.events, self.readable);
         }
+        let pointer = software_pointer(renderer);
+        if pointer {
+            self.sync_pointer(&scale);
+        }
         let mut input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(
                 Pos2::ZERO,
@@ -603,9 +607,37 @@ impl Gui {
         }
         self.prepare_glass();
         self.ran = Instant::now();
-        let output = self.ctx.run_ui(input, ui);
+        let mut ui = ui;
+        let output = self.ctx.run_ui(input, |root| {
+            ui(root);
+            if pointer {
+                paint_pointer(root.ctx());
+            }
+        });
         self.note_repaint(&output);
         output
+    }
+
+    /// Moves egui's pointer to where SDL has the mouse now, for the pointer the GUI draws
+    /// (`software_pointer`): during a stream the mouse's motion goes to the PC, not to `handle`,
+    /// so a menu opened over the stream would otherwise draw the arrow where egui last saw it.
+    /// Without a mouse there is nothing to follow, and no arrow appears where none moved.
+    fn sync_pointer(&mut self, scale: &Scale) {
+        let (mut x, mut y) = (0.0f32, 0.0f32);
+        // SAFETY: SDL's mouse state, on the main thread.
+        unsafe {
+            if !SDL_HasMouse() {
+                return;
+            }
+            SDL_GetMouseState(&mut x, &mut y);
+        }
+        let zoom = self.ctx.zoom_factor();
+        let p = scale.point(x, y);
+        let live = Pos2::new(p.x / zoom, p.y / zoom);
+        let seen = self.ctx.input(|input| input.pointer.latest_pos());
+        if seen.is_none_or(|seen| seen.distance(live) > 0.5) {
+            self.events.push(Event::PointerMoved(live));
+        }
     }
 
     fn note_repaint(&mut self, output: &egui::FullOutput) {
@@ -767,3 +799,39 @@ mod tests;
 
 #[cfg(test)]
 mod overlay_rerun_tests;
+
+/// Whether the GUI draws the pointer itself: straight to the display (KMS) on the GPU renderer
+/// the Vulkan driver holds DRM master, so SDL cannot put its cursor on the display's cursor plane,
+/// and the pointer SDL would show is drawn here instead, as an arrow. SDL shows its cursor while
+/// `SDL_CursorVisible` and the window is not in relative mouse mode, which hides it without
+/// changing that flag (a stream's Captured mouse mode).
+fn software_pointer(renderer: *mut SDL_Renderer) -> bool {
+    if !crate::kms::active() || !crate::kms::sdl_cursor_hidden(&crate::sdl::renderer_name(renderer)) {
+        return false;
+    }
+    // SAFETY: SDL's mouse state, on the main thread; a live renderer and its window.
+    unsafe {
+        let window = SDL_GetRenderWindow(renderer);
+        SDL_CursorVisible() && (window.is_null() || !SDL_GetWindowRelativeMouseMode(window))
+    }
+}
+
+/// An arrow at egui's pointer, over everything else, in points: white with a black outline.
+fn paint_pointer(ctx: &egui::Context) {
+    let Some(at) = ctx.input(|input| input.pointer.latest_pos()) else { return };
+    if ctx.input(|input| input.pointer.is_moving()) {
+        ctx.request_repaint();
+    }
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Debug, egui::Id::unique("nightjar-kms-pointer")));
+    let p = |x: f32, y: f32| at + Vec2::new(x, y);
+    let white = egui::Color32::WHITE;
+    let black = egui::Stroke::new(1.2, egui::Color32::BLACK);
+    // The arrow is concave, so it is filled as convex pieces that stay inside its outline:
+    // three triangles fanned from the tip, then the tail.
+    let outline = [p(0.0, 0.0), p(0.0, 17.0), p(4.0, 12.5), p(7.5, 20.0), p(10.0, 19.0), p(6.5, 11.5), p(12.0, 12.0)];
+    let [tip, left, notch_left, tail_left, tail_right, notch_right, right] = outline;
+    for piece in [vec![tip, left, notch_left], vec![tip, notch_left, notch_right], vec![tip, notch_right, right], vec![notch_left, tail_left, tail_right, notch_right]] {
+        painter.add(egui::Shape::convex_polygon(piece, white, egui::Stroke::NONE));
+    }
+    painter.add(egui::Shape::closed_line(outline.to_vec(), black));
+}

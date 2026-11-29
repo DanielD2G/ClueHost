@@ -195,6 +195,10 @@ struct App {
     /// When a Renderer change that found a decoder still dropping asks again.
     #[cfg(target_os = "linux")]
     renderer_choice_retry: Option<Instant>,
+    /// When the SDR renderer after an HDR stream (`leave_hdr_after_stream`) that found the device
+    /// still in use asks again.
+    #[cfg(target_os = "linux")]
+    hdr_leave_retry: Option<Instant>,
     /// The stream start that waits for the PIN screen.
     pin_pending: Option<PinPending>,
     /// Selecting a game waits for the PC to say who plays it.
@@ -682,6 +686,8 @@ fn run(launch: Option<cli::Launch>, started: open_play::Started, link: Option<St
         renderer_choice_blocked: None,
         #[cfg(target_os = "linux")]
         renderer_choice_retry: None,
+        #[cfg(target_os = "linux")]
+        hdr_leave_retry: None,
         pin_pending: None,
         select_read: false,
         move_watch: Default::default(),

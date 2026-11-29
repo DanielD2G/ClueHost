@@ -206,6 +206,7 @@ impl App {
         #[cfg(target_os = "linux")]
         stream::wl_scanout::set_brightness(stream::wl_scanout::Brightness::of_setting(settings.hdr_desktop_brightness));
         self.apply_renderer_choice();
+        self.back_to_planes(settings);
         let gpu = sdl::renderer_name(self.renderer) == "gpu";
         let state = self.renderer_state.clone();
         // A GPU renderer that failed this run: the checks that refuse the stream say why.
@@ -228,7 +229,7 @@ impl App {
             (!gpu && !state.vulkan_video && vulkan_video && state.choice == config::Renderer::Auto && gpu_for_vulkan_video(vulkan_video, vulkan_choice))
                 .then_some("Vulkan video")
         });
-        let display_hdr = settings.hdr && handheld::hdr_display(handheld::gamescope(), sdl::any_display_hdr());
+        let display_hdr = settings.hdr && handheld::hdr_display(handheld::gamescope(), sdl::display_hdr_for(self.window));
         // A stream that still stops on the old device: wait for it before a switch this stream
         // needs, and refuse the start when it does not end in time instead of skipping the switch
         // silently. A switch the stream does not need waits for nothing.
@@ -246,6 +247,34 @@ impl App {
         if let Err(error) = self.rebuild_renderer(true, settings.hdr, display_hdr, vulkan_video, switch.reason()) {
             // A busy device refuses this stream only; the next one asks again.
             self.gpu_failure = Some(self.renderer_state.rebuild_refused(&error));
+        }
+    }
+
+    /// Straight to the display at Automatic, a stream that video planes can show goes back from
+    /// the GPU renderer an earlier stream needed to OpenGL, the renderer the launcher starts on
+    /// there (`handheld::back_to_planes`). A stream that would ask for the GPU renderer again on
+    /// OpenGL (Vulkan video, as `switch_for_stream` asks) stays on it, and so does a stream while
+    /// the device is still in use, as before.
+    #[cfg(target_os = "linux")]
+    fn back_to_planes(&mut self, settings: &config::Settings) {
+        let kms_auto_planes = kms::active() && kms::renderer_for(self.renderer_state.choice, settings.video_planes) == Some(false);
+        if !kms_auto_planes || sdl::renderer_name(self.renderer) != "gpu" {
+            return;
+        }
+        let busy = self.streaming.is_some() || self.attempts.is_busy() || self.probe.is_some() || !self.ending_probes.is_empty()
+            || self.pending_replace.is_some() || self.teardowns_busy();
+        let needs_vulkan_video = || {
+            let vulkan_choice = vulkan_video::Choice::from_environment();
+            let vulkan_video = vulkan_video_possible(settings.decoder != DecoderPreference::Software, vulkan_choice, vaapi_map_switched_on());
+            gpu_for_vulkan_video(vulkan_video, vulkan_choice)
+        };
+        let on_planes = stream::kms_scanout::planned(settings, "opengl").is_ok() && !needs_vulkan_video();
+        if !handheld::back_to_planes(kms_auto_planes, true, on_planes, busy) {
+            return;
+        }
+        // OpenGL has no Vulkan video: a later stream that needs it asks for the GPU renderer again.
+        if let Err(error) = self.rebuild_renderer(false, false, false, false, "video planes") {
+            eprintln!("nightjar: kms: staying on the GPU renderer for this stream: {}", error.text());
         }
     }
 
@@ -311,6 +340,36 @@ impl App {
         self.graphics_card = choice;
         if gpu_adapters::choose_now(choice, any_yuv444_asked(&self.store, &self.launcher.settings), self.store.dir()) {
             self.running = false;
+        }
+    }
+
+    /// Back in the launcher straight to the display (KMS), the GPU renderer made for an HDR stream
+    /// is made again for SDR (`handheld::sdr_after_hdr_stream`), so the display leaves HDR as it
+    /// does after a stream on OpenGL's video planes. At Automatic with video planes it goes back to
+    /// OpenGL, the renderer the launcher starts on there, as `back_to_planes` would before the next
+    /// stream. The next HDR stream switches again (`switch_for_stream`). A device still in use asks
+    /// again after a pause.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn leave_hdr_after_stream(&mut self) {
+        // A renderer the KMS guard kept at SDR (`handheld::kms_gpu_hdr`) has no HDR to leave.
+        let hdr_swapchain = self.renderer_state.made_for_hdr && kms::active() && sdl::swapchain_takes_hdr(self.renderer);
+        if !hdr_swapchain || self.hdr_leave_retry.is_some_and(|at| Instant::now() < at) {
+            return;
+        }
+        let busy = self.streaming.is_some() || self.pending_replace.is_some() || self.attempts.is_connecting() || self.attempts.is_busy()
+            || self.probe.is_some() || !self.ending_probes.is_empty() || self.teardowns_busy();
+        if !handheld::sdr_after_hdr_stream(true, true, hdr_swapchain, busy) {
+            self.hdr_leave_retry = Some(Instant::now() + Duration::from_secs(1));
+            return;
+        }
+        self.hdr_leave_retry = None;
+        let gpu = kms::renderer_for(self.renderer_state.choice, self.launcher.settings.video_planes) != Some(false);
+        let vulkan_video = gpu && self.renderer_state.vulkan_video;
+        match self.rebuild_renderer(gpu, false, false, vulkan_video, "the launcher in SDR") {
+            Ok(()) => {}
+            Err(Rebuild::Busy(_)) => self.hdr_leave_retry = Some(Instant::now() + Duration::from_secs(1)),
+            // A renderer of the old kind was made in its place, not for HDR: nothing to ask again.
+            Err(error @ Rebuild::Failed(_)) => eprintln!("nightjar: the SDR renderer after an HDR stream could not be made: {}", error.text()),
         }
     }
 

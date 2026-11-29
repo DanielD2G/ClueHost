@@ -283,7 +283,14 @@ impl Streaming {
         self.focused = unsafe { SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS != 0 };
         let on = on && self.takes_input();
         self.captured = on;
-        let cursor_shapes = on && self.absolute && self.settings.cursor_shapes && self.facts.cursor_shapes;
+        let sdl_cursor_shows = if crate::kms::active() {
+            // SAFETY: a live window; its renderer, if any, lives as long.
+            let renderer = unsafe { SDL_GetRenderer(window) };
+            renderer.is_null() || !crate::kms::sdl_cursor_hidden(&crate::sdl::renderer_name(renderer))
+        } else {
+            true
+        };
+        let cursor_shapes = cursor_shapes_asked(on, self.absolute, self.settings.cursor_shapes, self.facts.cursor_shapes, sdl_cursor_shows);
         if cursor_shapes != self.cursor.enabled
             && self.session.send(ClientMessage::CursorShapeRequest { enabled: cursor_shapes }).is_ok() {
             self.cursor.clear();
@@ -652,6 +659,29 @@ fn release_held_inputs(
     }
     for button in mouse_down.drain() {
         let _ = q.send_mouse_button(button, false);
+    }
+}
+
+/// Whether to ask the host for cursor shapes (Local cursor), so it leaves its cursor out of the
+/// video and Nightjar shows it with SDL's cursor: with input captured in Desktop pointer mode,
+/// the setting on and a host that sends them. Not when SDL's cursor can't reach the display
+/// (`kms::sdl_cursor_hidden`): the host keeps the cursor in the video, so the pointer still shows.
+fn cursor_shapes_asked(captured: bool, absolute: bool, setting: bool, host: bool, sdl_cursor_shows: bool) -> bool {
+    captured && absolute && setting && host && sdl_cursor_shows
+}
+
+#[cfg(test)]
+mod cursor_shapes_tests {
+    use super::cursor_shapes_asked;
+
+    #[test]
+    fn the_host_keeps_its_cursor_when_sdl_cannot_show_one() {
+        assert!(cursor_shapes_asked(true, true, true, true, true), "Local cursor in Desktop pointer mode");
+        assert!(!cursor_shapes_asked(true, true, true, true, false), "straight to the display on the GPU renderer");
+        assert!(!cursor_shapes_asked(true, false, true, true, true), "Captured mouse mode");
+        assert!(!cursor_shapes_asked(true, true, false, true, true), "Local cursor off");
+        assert!(!cursor_shapes_asked(true, true, true, false, true), "a host without cursor shapes");
+        assert!(!cursor_shapes_asked(false, true, true, true, true), "input not captured");
     }
 }
 

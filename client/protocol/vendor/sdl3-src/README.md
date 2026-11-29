@@ -82,6 +82,14 @@ either (libsdl-org/SDL issue 10876; pull request 14157 adds no Vulkan path).
   `VK_SUBOPTIMAL_KHR` (Mesa's answer to dmabuf feedback asking for other modifiers, such as a
   scanout tranche), which SDL 3.4.20 ignores: at most every 2 s, and while
   `SDL.window.gpu.vulkan.suboptimal_recreates`, which the app resets, is under 10.
+- `patches/window-vulkan-kmsdrm.patch` (GPU renderer on KMSDRM only) makes the window a Vulkan
+  window before the renderer creates its device. SDL's KMSDRM makes every window without
+  `SDL_WINDOW_VULKAN` an OpenGL one whose GBM device keeps SDL's DRM fd master, and the driver's
+  `VK_KHR_display` then lists no displays ("Vulkan can't find any displays"), since its own fd of
+  the card is master only when no other fd is as it opens it. Making the window Vulkan frees GBM
+  and drops master first, as the OpenGL renderers make a window OpenGL. Destroying the OpenGL
+  window's cursor also takes the cursor off the CRTC (`SDL_kmsdrmmouse.c`): the kernel kept showing
+  it, and with the driver holding master SDL could no longer hide it.
 - `build.rs` copies the submodule into the build directory and applies the patches there; a hunk
   that does not match fails the build, and so does a patch that would change nothing (no
   `+++ b/` file, a file without hunks). Its tests: see the top of `build.rs`.

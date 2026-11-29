@@ -174,6 +174,12 @@ pub enum SdrReason {
     /// Only HDR10 is offered on a desktop and the renderer is not made for an HDR stream: PQ output
     /// is for HDR streams.
     PqWithoutHdrStream,
+    /// Straight to the display (KMS), HDR on the GPU renderer is off for this Vulkan driver
+    /// ([`kms_gpu_hdr`]); the Automatic or OpenGL renderer shows HDR on video planes.
+    KmsHdrOff,
+    /// Straight to the display (KMS), the renderer is not made for an HDR stream: the display
+    /// leaves SDR for HDR streams only ([`kms_hdr_stream_only`]).
+    KmsWithoutHdrStream,
 }
 
 impl SdrReason {
@@ -185,6 +191,8 @@ impl SdrReason {
             Self::PqFailed => "HDR10 is offered but the PQ renderer could not be made",
             Self::SwapchainRefused => "scRGB is offered but the swapchain did not take it",
             Self::PqWithoutHdrStream => "only HDR10 is offered, and PQ output is used for HDR streams only",
+            Self::KmsHdrOff => "HDR straight to the display is off for this Vulkan driver; the Automatic or OpenGL renderer shows HDR on video planes",
+            Self::KmsWithoutHdrStream => "straight to the display, HDR output is used for HDR streams only, as on video planes",
         }
     }
 }
@@ -249,7 +257,73 @@ pub fn fallback(failed: Output, offered: Offered) -> Option<Output> {
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[cfg(any(not(target_os = "macos"), test, feature = "test-support"))]
 pub fn pq_unused(scrgb_first: bool, decision: Option<Result<Output, SdrReason>>, hdr10_offered: bool, pq_failed: bool) -> bool {
-    !scrgb_first && hdr10_offered && !pq_failed && decision != Some(Ok(Output::Pq))
+    // A renderer made again would be refused HDR for the same driver ([`kms_gpu_hdr`]).
+    !scrgb_first && hdr10_offered && !pq_failed && decision != Some(Ok(Output::Pq)) && decision != Some(Err(SdrReason::KmsHdrOff))
+}
+
+/// `1` turns HDR on the GPU renderer straight to the display (KMS) on whatever the driver, `0`
+/// off ([`kms_gpu_hdr`]).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub const KMS_GPU_HDR_ENVIRONMENT: &str = "NIGHTJAR_KMS_GPU_HDR";
+
+/// The first Mesa whose `VK_KHR_display` no longer frees an HDR swapchain with a page flip still
+/// to come ([`kms_gpu_hdr`]): mesa#17046. None while no released Mesa has the fix.
+pub const KMS_HDR_FIXED_MESA: Option<(u32, u32, u32)> = None;
+
+/// The first Mesa whose `VK_KHR_display` offers HDR10 (its connector's Colorspace and HDR metadata).
+pub const KMS_HDR_FIRST_MESA: (u32, u32, u32) = (25, 3, 0);
+
+/// The Mesa version in a Vulkan driver's driverInfo ("Mesa 26.3.1 - kisak-mesa PPA",
+/// "Mesa 26.0.0-devel (git-1a2b3c)"): None for other drivers.
+pub fn mesa_version(driver_info: &str) -> Option<(u32, u32, u32)> {
+    // The "Mesa " a version follows: the driver's name can say Mesa too ("Intel open-source Mesa
+    // driver Mesa 25.2.8").
+    let rest = driver_info.match_indices("Mesa ").map(|(at, _)| &driver_info[at + 5..]).find(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))?;
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+    let mut parts = digits.split('.').map(|part| part.parse::<u32>().ok());
+    Some((parts.next()??, parts.next()??, parts.next().flatten().unwrap_or(0)))
+}
+
+/// Whether the GPU renderer may present HDR straight to the display (KMS, `VK_KHR_display`), by
+/// its Vulkan driver's driverInfo (`driver_info`) and [`KMS_GPU_HDR_ENVIRONMENT`] (`env`); Err
+/// says why not, for the log. Mesa offers it from 25.3, but up to a Mesa with the fix
+/// ([`KMS_HDR_FIXED_MESA`]) destroying a swapchain that had HDR metadata leaves a page flip
+/// event for its freed image, which crashes the process at the next swapchain's flip
+/// (`wsi_display_page_flip_handler2`; docs/kms-gpu-hdr.md). Nightjar replaces its renderer
+/// between the launcher and an HDR stream, so it stays off there; HDR streams straight to the
+/// display play on video planes with the OpenGL renderer. Other drivers are untested.
+pub fn kms_gpu_hdr(driver_info: &str, env: Option<&OsStr>) -> Result<(), String> {
+    match env.and_then(OsStr::to_str) {
+        Some("1") => return Ok(()),
+        Some("0") => return Err(format!("{KMS_GPU_HDR_ENVIRONMENT} is 0")),
+        _ => {}
+    }
+    let Some(version) = mesa_version(driver_info) else {
+        return Err(format!("the Vulkan driver ({driver_info}) is not Mesa, and only Mesa's is known; {KMS_GPU_HDR_ENVIRONMENT}=1 tries it"));
+    };
+    let (major, minor, patch) = version;
+    if version < KMS_HDR_FIRST_MESA {
+        return Err(format!("Mesa {major}.{minor}.{patch} offers no HDR straight to the display (Mesa 25.3 and later do)"));
+    }
+    if KMS_HDR_FIXED_MESA.is_some_and(|fixed| version >= fixed) {
+        return Ok(());
+    }
+    Err(format!(
+        "Mesa {major}.{minor}.{patch} can crash when an HDR swapchain straight to the display is replaced (docs/kms-gpu-hdr.md); {KMS_GPU_HDR_ENVIRONMENT}=1 turns it on with a Mesa that has the fix"
+    ))
+}
+
+/// Straight to the display (KMS) the GPU renderer's swapchain is what puts the display in HDR, so
+/// only a renderer made for an HDR stream (`hdr_stream`) keeps `plan`'s HDR output, as on video
+/// planes: the launcher and SDR streams stay SDR, whatever the swapchain offers and whether HDR
+/// was asked for before.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg(any(not(target_os = "macos"), test, feature = "test-support"))]
+pub fn kms_hdr_stream_only(plan: Plan, hdr_stream: bool) -> Plan {
+    match plan.decision {
+        Ok(_) if !hdr_stream => Plan { decision: Err(SdrReason::KmsWithoutHdrStream), set_window_hdr: false, rebuild: false },
+        _ => plan,
+    }
 }
 
 /// Set to 0, gamescope's HDR streams present as scRGB where it is offered, as before they took
@@ -496,6 +570,28 @@ pub fn renderer_switch(choice: Renderer, now: RendererNow, need: Option<&'static
         return need.filter(|&why| why != "HDR" || display_hdr).map(RendererSwitch::ToGpu);
     }
     (hdr && display_hdr && (!now.hdr_swapchain || now.pq_unused) && !now.made_for_hdr).then_some(RendererSwitch::ForHdr)
+}
+
+/// Whether a stream goes back from the GPU renderer to OpenGL for video planes. Straight to the
+/// display at Automatic (`kms_auto_planes`, from `kms::renderer_for`), the launcher draws on
+/// OpenGL so that streams go on video planes, which show HDR and 10-bit pictures; a stream that
+/// needed the GPU renderer (shader upscaling, PyroWave, 4:4:4) left it on GPU. A later stream
+/// that planes can show (`stream_on_planes`, as on OpenGL) goes back to OpenGL, once nothing
+/// uses the device (`busy`), rather than play without planes until Nightjar restarts.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn back_to_planes(kms_auto_planes: bool, gpu: bool, stream_on_planes: bool, busy: bool) -> bool {
+    kms_auto_planes && gpu && stream_on_planes && !busy
+}
+
+/// Whether the launcher makes the renderer again for SDR after an HDR stream. Straight to the
+/// display (`kms`) the GPU renderer's HDR swapchain is what keeps the display in HDR, so once
+/// nothing uses its device (`busy`) the renderer made for that stream (`made_for_hdr`) and
+/// presenting HDR (`hdr_swapchain`) goes, as the video planes go back to SDR after a stream on
+/// OpenGL. Elsewhere the compositor decides the display's mode, and the renderer stays for the
+/// next HDR stream.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn sdr_after_hdr_stream(kms: bool, made_for_hdr: bool, hdr_swapchain: bool, busy: bool) -> bool {
+    kms && made_for_hdr && hdr_swapchain && !busy
 }
 
 /// Whether HDR can reach a display, for the renderer switch: gamescope presents HDR whatever the
