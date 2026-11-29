@@ -1747,6 +1747,8 @@ class CheckStreams(unittest.TestCase):
         environment = dict(os.environ, FAKE_PYTHON=sys.executable, FAKE_TOOLS=str(self.tools),
                            FAKE_LOCKS=str(self.locks), FAKE_LOG=str(self.root / 'quiet.log'), FAKE_CODES=codes,
                            CHECK_STREAMS=str(ROOT / 'rust/release/check_streams.ps1'), **env)
+        for key in ('RUBYLIGHT_TARGET_POOL', 'RUBYLIGHT_GRADLE_LANE', 'RUBYLIGHT_LOCK_DIRECTORY'):
+            environment.pop(key, None)
         run = subprocess.run(['pwsh', '-NoProfile', '-File', str(self.root / 'driver.ps1'), '-Locks', str(self.locks),
                               '-Run', str(self.run), *switches], capture_output=True, text=True, env=environment, timeout=120)
         runs = self.run / 'runs.jsonl'

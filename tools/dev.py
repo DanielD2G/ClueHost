@@ -77,9 +77,15 @@ class Check:
     kind: str
     items: list = dataclasses.field(default_factory=list)
     skip: str = ''
+    check_only: list = dataclasses.field(default_factory=list)
 
     def describe(self):
-        return self.skip or (', '.join(self.items) if self.items else 'all')
+        if self.skip:
+            return self.skip
+        base = ', '.join(self.items) if self.items else 'all'
+        if self.check_only:
+            return f'{base} (+{len(self.check_only)} check-only)'
+        return base
 
 
 def posix(path):
@@ -166,7 +172,7 @@ def gradle_tests(root, sources):
     return sorted(filters), uncovered
 
 
-def plan(paths, root=ROOT, fast=False):
+def plan(paths, root=ROOT, fast=False, local=False):
     """The checks for a list of repository-relative paths, and the paths no check covers."""
     paths = sorted({posix(p) for p in paths})
     host, host_default = workspace(root, '.')
@@ -242,12 +248,28 @@ def plan(paths, root=ROOT, fast=False):
         crates = sorted(host[d][0] for d in dependants(host, host_dirs) if d in host)
         if interop_in_host and interop_hit:
             crates = sorted(set(crates) | {host['tests/interop'][0]})
-        checks.append(Check('host', 'host', crates))
+        if local and not fast:
+            direct = sorted(host[d][0] for d in host_dirs if d in host)
+            if direct and len(direct) < len(crates):
+                extra = [c for c in crates if c not in direct]
+                checks.append(Check('host', 'host', direct, check_only=extra))
+            else:
+                checks.append(Check('host', 'host', crates))
+        else:
+            checks.append(Check('host', 'host', crates))
     if client_dirs or client_all:
         # A lock file change checks the default members; a crate changed with it still gets its own check.
         dirs = dependants(client, client_dirs) | (set(client_default) if client_all else set())
         crates = sorted(client[d][0] for d in dirs)
-        checks.append(Check('client-protocol', 'client', crates))
+        if local and not fast and client_dirs and not client_all:
+            direct = sorted(client[d][0] for d in client_dirs if d in client)
+            if direct and len(direct) < len(crates):
+                extra = [c for c in crates if c not in direct]
+                checks.append(Check('client-protocol', 'client', direct, check_only=extra))
+            else:
+                checks.append(Check('client-protocol', 'client', crates))
+        else:
+            checks.append(Check('client-protocol', 'client', crates))
     if interop_hit and not interop_in_host:
         if (interop / 'Cargo.toml').is_file():
             checks.append(Check('interop', 'interop', ['tests/interop']))
@@ -451,6 +473,26 @@ def by_affinity(slots, root=ROOT):
     return sorted(slots, key=key)
 
 
+def use_incremental(args=None, env=None):
+    """Whether to use a checkout-pinned CARGO_INCREMENTAL=1 target slot instead of sccache."""
+    env = os.environ if env is None else env
+    raw = env.get('RUBYLIGHT_INCREMENTAL', '').strip()
+    if raw == '0':
+        return False
+    if raw == '1':
+        return True
+    return bool(getattr(args, 'incremental', False) or getattr(args, 'local', False))
+
+
+def incremental_slot_name(root, kind):
+    """Stable pool slot name pinned to one checkout so other worktrees never wipe its fingerprints."""
+    resolved = path_key(pathlib.Path(root).resolve())
+    slug = re.sub(r'[^A-Za-z0-9_-]+', '-', worktree_name(root)).strip('-') or 'checkout'
+    digest = hashlib.sha256(resolved.encode('utf-8')).hexdigest()[:8]
+    bucket = 'client' if kind in ('client', 'interop') else 'host'
+    return f'incr-{slug[:24]}-{digest}-{bucket}'
+
+
 def stage_groups(check, root, args):
     """The lanes a check takes, as (name, candidates) for StageLease."""
     lock_dir, pool = args.lock_directory, args.pool
@@ -460,6 +502,11 @@ def stage_groups(check, root, args):
             # Two checks never build one folder at once: claiming and building are not atomic.
             folder = str(args.target_dir) + ('-client' if check.kind in ('client', 'interop') else '')
             return [cargo, ('target dir', lambda: [build_lock.HandleSlot(f'{folder}.lock')])]
+        if use_incremental(args):
+            pool_dir = pathlib.Path(pool) if pool else build_lock.pool_directory(lock_dir)
+            slot_name = incremental_slot_name(root, check.kind)
+            label = 'host target' if check.kind in ('host', 'service') else 'client target'
+            return [cargo, (label, lambda: [build_lock.HandleSlot(pool_dir / f'{slot_name}.lock')])]
         if check.kind in ('host', 'service'):
             return [cargo, ('host target', lambda: by_affinity(build_lock.host_slots(lock_dir, pool), root))]
         return [cargo, ('client target', lambda: by_affinity(build_lock.client_slots(lock_dir, pool), root))]
@@ -626,8 +673,11 @@ def _ensure_sccache_server(wrapper, env):
         pass
 
 
-def apply_sccache(env, start_server=False):
-    """Enable sccache automatically when available on PATH, unless disabled or already wrapped."""
+def apply_sccache(env, start_server=False, incremental=False):
+    """Enable sccache automatically when available on PATH, unless incremental or disabled."""
+    if incremental or env.get('RUBYLIGHT_INCREMENTAL', '').strip() == '1':
+        env['CARGO_INCREMENTAL'] = '1'
+        return env
     if env.get('RUBYLIGHT_NO_SCCACHE', '').strip() == '1':
         return env
     if env.get('RUSTC_WRAPPER') or env.get('CARGO_BUILD_RUSTC_WRAPPER'):
@@ -667,7 +717,7 @@ def _pyrowave_dir(env):
     return base / 'ButterpolloRust' / 'sdk' / 'pyrowave-a32b05e0'
 
 
-def host_env(target, lock_directory=None, fast=False, set_target_dir_env=False):
+def host_env(target, lock_directory=None, fast=False, set_target_dir_env=False, incremental=False):
     env = _strip_target_dir_env(tool_env(fast=fast, lock_directory=lock_directory))
     sys_exe_dir = _python_dir(env)
     cargo_bin = _cargo_bin_dir(env)
@@ -698,10 +748,10 @@ def host_env(target, lock_directory=None, fast=False, set_target_dir_env=False):
     env.setdefault('CARGO_PROFILE_DEV_DEBUG', '0')
     if lock_directory is not None or not env.get('RUBYLIGHT_LOCK_DIRECTORY'):
         env['RUBYLIGHT_LOCK_DIRECTORY'] = str(build_lock.lock_directory(lock_directory))
-    return apply_sccache(apply_gnu_lld(env), start_server=True)
+    return apply_sccache(apply_gnu_lld(env), start_server=True, incremental=incremental)
 
 
-def client_env(target, fast=False, lock_directory=None, set_target_dir_env=False):
+def client_env(target, fast=False, lock_directory=None, set_target_dir_env=False, incremental=False):
     env = _strip_target_dir_env(tool_env(fast=fast, lock_directory=lock_directory))
     sys_exe_dir = _python_dir(env)
     cargo_bin = _cargo_bin_dir(env)
@@ -715,11 +765,12 @@ def client_env(target, fast=False, lock_directory=None, set_target_dir_env=False
     env.setdefault('NEXTEST_TEST_THREADS', threads)
     env.setdefault('RUST_TEST_THREADS', threads)
     env.setdefault('CARGO_PROFILE_DEV_DEBUG', '0')
-    return apply_sccache(apply_gnu_lld(env), start_server=True)
+    return apply_sccache(apply_gnu_lld(env), start_server=True, incremental=incremental)
 
 
-def interop_env(target, fast=False, lock_directory=None, set_target_dir_env=False):
-    env = client_env(target, fast=fast, lock_directory=lock_directory, set_target_dir_env=set_target_dir_env)
+def interop_env(target, fast=False, lock_directory=None, set_target_dir_env=False, incremental=False):
+    env = client_env(target, fast=fast, lock_directory=lock_directory,
+                     set_target_dir_env=set_target_dir_env, incremental=incremental)
     if os.name == 'nt':
         msys = _msys_ucrt_dir(env)
         pyrowave = _pyrowave_dir(env)
@@ -988,9 +1039,13 @@ def has_nextest(env=None):
         return False
 
 
-def nextest_args(root):
+def nextest_args(root, profile=None):
     cfg = root / NEXTEST_CONFIG
-    return ['--config-file', str(cfg)] if cfg.is_file() else []
+    args = ['--config-file', str(cfg)] if cfg.is_file() else []
+    selected = profile or os.environ.get('RUBYLIGHT_NEXTEST_PROFILE', '').strip()
+    if selected and cfg.is_file():
+        args += ['--profile', selected]
+    return args
 
 
 def doctest_crates(root, manifest_dir, crates):
@@ -1054,29 +1109,35 @@ def end_user_idle(root, env, mark):
         pass
 
 
-def client_commands(root, crates, use_nextest=False, jobs=None, target=None):
+def client_commands(root, crates, use_nextest=False, jobs=None, target=None, local=False, check_only=()):
     """cargo nextest/test and clippy for the changed client crates."""
     j = str(jobs if jobs is not None else build_lock.cargo_jobs())
     args = [a for crate in crates for a in ('-p', crate)]
     td = ['--target-dir', str(target)] if target is not None else []
+    profile = 'local' if local else None
     if use_nextest:
-        commands = [['cargo', 'nextest', 'run', *nextest_args(root), '--build-jobs', j, '--locked', *td, *args]]
-        doc_crates = doctest_crates(root, CLIENT_WORKSPACE, crates)
-        if doc_crates:
-            doc_args = [a for crate in doc_crates for a in ('-p', crate)]
-            commands.append(['cargo', 'test', '--doc', '-j', j, '--locked', *td, *doc_args])
+        commands = [['cargo', 'nextest', 'run', *nextest_args(root, profile=profile), '--build-jobs', j, '--locked', *td, *args]]
+        if not local:
+            doc_crates = doctest_crates(root, CLIENT_WORKSPACE, crates)
+            if doc_crates:
+                doc_args = [a for crate in doc_crates for a in ('-p', crate)]
+                commands.append(['cargo', 'test', '--doc', '-j', j, '--locked', *td, *doc_args])
     else:
         commands = [['cargo', 'test', '-j', j, '--locked', *td, *args]]
     commands.append(['cargo', 'clippy', '-j', j, '--all-targets', '--locked', *td,
                      '--message-format=json', *args, '--', '-D', 'warnings'])
+    if check_only:
+        dep_args = [a for crate in check_only for a in ('-p', crate)]
+        commands.append(['cargo', 'check', '-j', j, '--tests', '--locked', *td,
+                         '--message-format=json', *dep_args])
     return commands
 
 
 _DISCOVER_SCRIPT = (
-    'import json, sys, unittest\n'
+    'import collections, json, sys, unittest\n'
     'start, patterns = sys.argv[1], sys.argv[2:]\n'
     'loader = unittest.TestLoader()\n'
-    'seen, ordered = set(), []\n'
+    'by_class, order = collections.defaultdict(list), []\n'
     'def walk(suite):\n'
     '    for item in suite:\n'
     '        if isinstance(item, unittest.TestSuite):\n'
@@ -1085,13 +1146,21 @@ _DISCOVER_SCRIPT = (
     '            cls = item.__class__\n'
     '            if cls.__module__ == "unittest.loader":\n'
     '                raise RuntimeError(item.id())\n'
-    '            tid = f"{cls.__module__}.{cls.__qualname__}"\n'
-    '            if tid not in seen:\n'
-    '                seen.add(tid)\n'
-    '                ordered.append(tid)\n'
+    '            cid = f"{cls.__module__}.{cls.__qualname__}"\n'
+    '            if cid not in by_class:\n'
+    '                order.append(cid)\n'
+    '            by_class[cid].append(item.id())\n'
     'for pat in patterns:\n'
     '    walk(loader.discover(start, pattern=pat))\n'
-    'print(json.dumps(ordered))\n'
+    'units = []\n'
+    'for cid in order:\n'
+    '    methods = by_class[cid]\n'
+    '    if len(methods) <= 6:\n'
+    '        units.append(cid)\n'
+    '    else:\n'
+    '        for i in range(0, len(methods), 5):\n'
+    '            units.append(methods[i:i + 5])\n'
+    'print(json.dumps(units))\n'
 )
 
 
@@ -1127,7 +1196,8 @@ def run_unittest_parallel(root, start_dir, patterns, log, env):
     log_lock = threading.Lock()
 
     def run_target(target):
-        cmd = [py, '-m', 'unittest', target]
+        names = [target] if isinstance(target, str) else list(target)
+        cmd = [py, '-m', 'unittest', *names]
         proc = subprocess.Popen(cmd, cwd=root, env=child_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, encoding='utf-8', errors='replace')
         build_lock.lower_handle_priority(getattr(proc, '_handle', None))
@@ -1180,11 +1250,14 @@ def web_dependencies(web, log, refresh=False, env=None):
     return True
 
 
-def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock_directory=None):
+def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock_directory=None,
+            local=False, incremental=False):
     if not log.exists():
         log.write_text('', encoding='utf-8')
+    incr = incremental or local
+    profile = 'local' if local else None
     if check.kind == 'host':
-        env = host_env(target, lock_directory=lock_directory, fast=fast)
+        env = host_env(target, lock_directory=lock_directory, fast=fast, incremental=incr)
         jobs = str(build_lock.cargo_jobs(lock_directory))
         p_args = [a for c in check.items for a in ('-p', c)]
         if fast:
@@ -1197,9 +1270,15 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
                       '--target-dir', str(target), '--message-format=json', '--', '-D', 'warnings']
         if run(clippy_cmd, log, root, env, json_messages=True) != 0:
             return False
+        if check.check_only:
+            dep_args = [a for c in check.check_only for a in ('-p', c)]
+            dep_cmd = ['cargo', 'check', *dep_args, '--tests', '--locked', '-j', jobs,
+                       '--target-dir', str(target), '--message-format=json']
+            if run(dep_cmd, log, root, env, json_messages=True) != 0:
+                return False
         use_nextest = has_nextest(env)
         if use_nextest:
-            pre_cmd = ['cargo', 'nextest', 'run', *nextest_args(root), *p_args, '--locked',
+            pre_cmd = ['cargo', 'nextest', 'run', *nextest_args(root, profile=profile), *p_args, '--locked',
                        '--build-jobs', jobs, '--target-dir', str(target), '--no-run']
         else:
             pre_cmd = ['cargo', 'test', *p_args, '--locked', '-j', jobs, '--target-dir', str(target), '--no-run']
@@ -1208,12 +1287,12 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
         mark = start_user_idle(root, env)
         try:
             if use_nextest:
-                test_cmd = ['cargo', 'nextest', 'run', *nextest_args(root), *p_args, '--locked',
+                test_cmd = ['cargo', 'nextest', 'run', *nextest_args(root, profile=profile), *p_args, '--locked',
                             '--build-jobs', jobs, '--target-dir', str(target)]
             else:
                 test_cmd = ['cargo', 'test', *p_args, '--locked', '-j', jobs, '--target-dir', str(target)]
             ok = run(test_cmd, log, root, env) == 0
-            if ok and use_nextest:
+            if ok and use_nextest and not local:
                 doc_crates = doctest_crates(root, '.', check.items)
                 if doc_crates:
                     doc_args = [a for c in doc_crates for a in ('-p', c)]
@@ -1223,14 +1302,15 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
         finally:
             end_user_idle(root, env, mark)
     if check.kind == 'client':
-        env = client_env(target, fast=fast, lock_directory=lock_directory)
+        env = client_env(target, fast=fast, lock_directory=lock_directory, incremental=incr)
         jobs = str(build_lock.cargo_jobs(lock_directory))
         if fast:
             args = [a for crate in check.items for a in ('-p', crate)]
             cmd = ['cargo', 'check', '-j', jobs, '--tests', '--locked', '--target-dir', str(target),
                    '--message-format=json', *args]
             return run(cmd, log, root / CLIENT_WORKSPACE, env, json_messages=True) == 0
-        for command in client_commands(root, check.items, use_nextest=has_nextest(env), jobs=int(jobs), target=target):
+        for command in client_commands(root, check.items, use_nextest=has_nextest(env), jobs=int(jobs),
+                                       target=target, local=local, check_only=check.check_only):
             if run(command, log, root / CLIENT_WORKSPACE, env,
                    json_messages='--message-format=json' in command) != 0:
                 return False
@@ -1260,14 +1340,14 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
         return all(run(command, log, root, env, json_messages='--message-format=json' in command) == 0
                    for command in commands)
     if check.kind == 'interop':
-        env = interop_env(target, fast=fast, lock_directory=lock_directory)
+        env = interop_env(target, fast=fast, lock_directory=lock_directory, incremental=incr)
         td = ['--target-dir', str(target)]
         jobs = str(build_lock.cargo_jobs(lock_directory))
         manifest = ['--manifest-path', str(root / 'tests/interop/Cargo.toml')]
         if fast:
             cmd = ['cargo', 'check', '-j', jobs, '--tests', '--locked', *td, '--message-format=json', *manifest]
             return run(cmd, log, root, env, json_messages=True) == 0
-        test_cmd = (['cargo', 'nextest', 'run', *nextest_args(root), '--build-jobs', jobs, '--locked', *td, *manifest]
+        test_cmd = (['cargo', 'nextest', 'run', *nextest_args(root, profile=profile), '--build-jobs', jobs, '--locked', *td, *manifest]
                     if has_nextest(env) else ['cargo', 'test', '-j', jobs, '--locked', *td, *manifest])
         return run(test_cmd, log, root, env) == 0
     if check.kind == 'gradle':
@@ -1470,6 +1550,10 @@ def main(argv=None):
     parser.add_argument('--dry-run', action='store_true', help='print the plan only')
     parser.add_argument('--fast', action='store_true',
                         help='run static checks, cargo check --tests, and svelte-check only')
+    parser.add_argument('--local', action='store_true',
+                        help='fast inner-loop check: pinned CARGO_INCREMENTAL=1 target, nextest local profile, test edited crates + check dependants')
+    parser.add_argument('--incremental', action='store_true',
+                        help='use a checkout-pinned CARGO_INCREMENTAL=1 target slot instead of shared sccache slots')
     parser.add_argument('--log-dir', type=pathlib.Path)
     parser.add_argument('--target-dir', type=pathlib.Path)
     parser.add_argument('--paths', nargs='*', help='plan for these paths instead of the changed files')
@@ -1495,7 +1579,7 @@ def main(argv=None):
         print(f'{len(paths)} changed files against {args.base} (merge base {merge_base[:9]})')
     else:
         paths = args.paths
-    checks, unchecked = plan(paths, root, fast=args.fast)
+    checks, unchecked = plan(paths, root, fast=args.fast, local=args.local)
     where = str(args.target_dir) if args.target_dir else f'a warm slot of {args.pool or build_lock.pool_directory(args.lock_directory)}'
     run_id = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-' + uuid.uuid4().hex[:8]
     base_log_root = (build_lock.lock_directory(args.lock_directory) / 'unified' / 'dev-check') if args.lock_directory else (
@@ -1551,10 +1635,12 @@ def main(argv=None):
                         with log.open('a', encoding='utf-8') as out:
                             out.write(f'== target {target}\n')
                     ok = execute(check, root, log, target, args.fresh_dependencies,
-                                 fast=args.fast, lock_directory=args.lock_directory)
+                                 fast=args.fast, lock_directory=args.lock_directory,
+                                 local=args.local, incremental=use_incremental(args))
             else:
                 ok = execute(check, root, log, None, args.fresh_dependencies,
-                             fast=args.fast, lock_directory=args.lock_directory)
+                             fast=args.fast, lock_directory=args.lock_directory,
+                             local=args.local, incremental=use_incremental(args))
         except (OSError, RuntimeError) as error:
             with log.open('a', encoding='utf-8') as out:
                 out.write(str(error) + '\n')

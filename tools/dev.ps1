@@ -18,6 +18,8 @@ param(
     [string[]] $Paths,
     [switch] $DryRun,
     [switch] $Fast,
+    [switch] $Local,
+    [switch] $Incremental,
     [switch] $KeepGoing,
     [switch] $FreshDependencies,
     [string] $LockDirectory,
@@ -71,6 +73,8 @@ if ($Paths) {
 }
 if ($DryRun) { $py += '--dry-run' }
 if ($Fast) { $py += '--fast' }
+if ($Local) { $py += '--local' }
+if ($Incremental) { $py += '--incremental' }
 if ($KeepGoing) { $py += '--keep-going' }
 if ($FreshDependencies) { $py += '--fresh-dependencies' }
 if ($LockDirectory) { $py += @('--lock-directory', $LockDirectory) }

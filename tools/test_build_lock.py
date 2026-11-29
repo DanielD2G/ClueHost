@@ -378,6 +378,21 @@ class Lanes(unittest.TestCase):
         self.assertEqual(build_lock.pool_directory(self.root), self.root.resolve() / 'target-pool')
         self.assertEqual(build_lock.gradle_lane(self.root), self.root.resolve() / 'gradle-lane')
         self.assertEqual(build_lock.pool_directory(build_lock.DEFAULT_DIRECTORY), build_lock.DEFAULT_POOL)
+        # Machine-wide RUBYLIGHT_TARGET_POOL / RUBYLIGHT_GRADLE_LANE must not leak into private
+        # test lock directories (which would make --drain wait on live workstation builds).
+        machine_pool = self.root / 'machine-pool'
+        machine_gradle = self.root / 'machine-gradle'
+        with mock.patch.dict(os.environ, {
+            build_lock.POOL_ENV: str(machine_pool),
+            build_lock.GRADLE_ENV: str(machine_gradle),
+        }):
+            self.assertEqual(build_lock.pool_directory(self.root), self.root.resolve() / 'target-pool')
+            self.assertEqual(build_lock.gradle_lane(self.root), self.root.resolve() / 'gradle-lane')
+            self.assertEqual(build_lock.pool_directory(build_lock.DEFAULT_DIRECTORY), machine_pool.resolve())
+            self.assertEqual(build_lock.gradle_lane(build_lock.DEFAULT_DIRECTORY), machine_gradle.resolve())
+            with mock.patch.dict(os.environ, {'RUBYLIGHT_LOCK_DIRECTORY': str(self.root)}):
+                self.assertEqual(build_lock.pool_directory(), self.root.resolve() / 'target-pool')
+                self.assertEqual(build_lock.gradle_lane(), self.root.resolve() / 'gradle-lane')
 
     def test_rl_quick_slots_and_python_slots_exclude_each_other(self):
         pool = self.root / 'pool'

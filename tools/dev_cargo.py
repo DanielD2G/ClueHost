@@ -85,6 +85,8 @@ def main(argv, root=None):
     parser = argparse.ArgumentParser(prog='dev.py cargo', description=__doc__.split('\n')[0])
     parser.add_argument('--client', action='store_true', help="Nightjar's workspace and a client slot")
     parser.add_argument('--fast', action='store_true', help='allow untranslated Nightjar strings, as check --fast')
+    parser.add_argument('--incremental', action='store_true',
+                        help='use a checkout-pinned CARGO_INCREMENTAL=1 target slot instead of shared sccache slots')
     parser.add_argument('--label', help='name shown to those waiting for the lanes')
     parser.add_argument('--target-dir', type=pathlib.Path, help='use this folder instead of a pool slot')
     parser.add_argument('--lock-directory', type=pathlib.Path, help='shared machine lock directory')
@@ -123,15 +125,16 @@ def main(argv, root=None):
             effective_target = pathlib.Path(target) / 'service' if service else pathlib.Path(target)
             cargo_args, uses_target_dir_flag = inject_target_dir(cargo_args, effective_target)
             set_target_dir_env = not uses_target_dir_flag
+            incr = dev.use_incremental(args)
             if service:
                 env = dev.service_env(target, fast=args.fast, lock_directory=args.lock_directory,
                                       set_target_dir_env=set_target_dir_env)
             elif client:
                 env = dev.client_env(target, fast=args.fast, lock_directory=args.lock_directory,
-                                     set_target_dir_env=set_target_dir_env)
+                                     set_target_dir_env=set_target_dir_env, incremental=incr)
             else:
                 env = dev.host_env(target, lock_directory=args.lock_directory, fast=args.fast,
-                                   set_target_dir_env=set_target_dir_env)
+                                   set_target_dir_env=set_target_dir_env, incremental=incr)
             say(f'dev cargo: target {effective_target}', flush=True)
             # Windows looks the program up on this process's PATH, not env's.
             program = shutil.which('cargo', path=env.get('PATH'))

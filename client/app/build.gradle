@@ -466,11 +466,18 @@ def rustAbis = project.hasProperty('abiFilters') ?
 def rustProfile = project.findProperty('rustProfile')?.toString()?.trim() ?: 'release'
 def protocolRoot = rootProject.file('protocol')
 def toolchainFile = rootProject.file('../rust-toolchain.toml')
+// nightjar-android only depends on these crates (plus workspace Cargo.toml/Cargo.lock metadata);
+// excluding desktop*, cli, ffi, and vendor/sdl3-src keeps Desktop Rust edits from invalidating
+// Android JNI and host unit-test builds.
+def androidRustSources = fileTree(protocolRoot) {
+    include 'Cargo.toml', 'Cargo.lock', '.cargo/config.toml', '*/Cargo.toml', 'vendor/rusty_enet/Cargo.toml'
+    include 'android/**/*.rs', 'client/**/*.rs', 'core/**/*.rs', 'native-api/**/*.rs',
+            'policy/**/*.rs', 'traverse/**/*.rs', 'vendor/rusty_enet/**/*.rs',
+            'vendor/rusty_enet/**/*.c', 'vendor/rusty_enet/**/*.h'
+    exclude '**/target/**'
+}
 def buildRustEngine = tasks.register('buildRustEngine', CargoAndroidBuild) {
-    sources.from(fileTree(protocolRoot) {
-        include '**/*.rs', '**/Cargo.toml', 'Cargo.lock', '.cargo/config.toml'
-        exclude '**/target/**'
-    })
+    sources.from(androidRustSources)
     sources.from(fileTree('src/main/jni/moonlight-core/opus') { include '*/libopus.a' })
     if (toolchainFile.exists()) {
         sources.from(toolchainFile)
@@ -597,10 +604,7 @@ abstract class CargoHostBuild extends DefaultTask {
 }
 
 def buildHostNightjarCore = tasks.register('buildHostNightjarCore', CargoHostBuild) {
-    sources.from(fileTree(protocolRoot) {
-        include '**/*.rs', '**/Cargo.toml', 'Cargo.lock', '.cargo/config.toml'
-        exclude '**/target/**'
-    })
+    sources.from(androidRustSources)
     if (toolchainFile.exists()) {
         sources.from(toolchainFile)
     }

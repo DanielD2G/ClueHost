@@ -88,8 +88,14 @@ def machine_wide(directory):
     return lock_directory(directory) == DEFAULT_DIRECTORY.resolve()
 
 
+def _private_lock_requested(directory):
+    return (directory is not None or bool(os.environ.get('RUBYLIGHT_LOCK_DIRECTORY'))) and not machine_wide(directory)
+
+
 def pool_directory(directory=None):
     """The warm target pool: the machine's for the machine's locks, else one beside private locks."""
+    if _private_lock_requested(directory):
+        return lock_directory(directory) / 'target-pool'
     if os.environ.get(POOL_ENV):
         return pathlib.Path(os.environ[POOL_ENV]).resolve()
     if machine_wide(directory) and (directory is not None or DEFAULT_POOL.is_dir()):
@@ -98,6 +104,8 @@ def pool_directory(directory=None):
 
 
 def gradle_lane(directory=None):
+    if _private_lock_requested(directory):
+        return lock_directory(directory) / 'gradle-lane'
     if os.environ.get(GRADLE_ENV):
         return pathlib.Path(os.environ[GRADLE_ENV]).resolve()
     if machine_wide(directory) and DEFAULT_GRADLE_LANE.parent.is_dir():

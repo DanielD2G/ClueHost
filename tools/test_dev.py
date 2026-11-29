@@ -1184,6 +1184,36 @@ class HandRunCargo(unittest.TestCase):
         with self.assertRaises(ValueError):  # anything else propagates, after the release
             self.cargo('--', 'build', error=ValueError())
 
+    def test_incremental_mode_pins_checkout_slot_and_disables_sccache(self):
+        with mock.patch.object(dev.shutil, 'which', return_value=r'C:\bin\sccache.exe'):
+            env = dev.apply_sccache({'PATH': r'C:\bin'}, incremental=True)
+            self.assertNotIn('RUSTC_WRAPPER', env)
+            self.assertEqual(env['CARGO_INCREMENTAL'], '1')
+        args = dev.argparse.Namespace(lock_directory=None, pool=pathlib.Path(r'V:\pool'), target_dir=None,
+                                      incremental=True, local=False)
+        groups = dict(dev.stage_groups(dev.Check('host', 'host'), ROOT, args))
+        slot = groups['host target']()[0].path
+        self.assertEqual(slot.parent, pathlib.Path(r'V:\pool'))
+        self.assertTrue(slot.name.startswith('incr-') and slot.name.endswith('-host.lock'), slot.name)
+
+    def test_local_mode_scopes_tests_to_edited_crates_and_checks_dependants(self):
+        planned, _ = dev.plan(['rust/windows/display/src/lib.rs'], ROOT, local=True)
+        host = next(c for c in planned if c.name == 'host')
+        self.assertEqual(host.items, ['butterpollo-win-display'])
+        self.assertIn('butterpollo', host.check_only)
+        self.assertIn('butterpollo-stream', host.check_only)
+        cmds = dev.client_commands(ROOT, ['nightjar-policy'], use_nextest=True, jobs=4, local=True,
+                                   check_only=['nightjar-core'])
+        self.assertEqual(cmds[0][:3], ['cargo', 'nextest', 'run'])
+        self.assertIn('--profile', cmds[0])
+        self.assertEqual(cmds[0][cmds[0].index('--profile') + 1], 'local')
+        self.assertFalse(any(c[:3] == ['cargo', 'test', '--doc'] for c in cmds))
+        self.assertEqual(cmds[-1][:2], ['cargo', 'check'])
+        self.assertIn('nightjar-core', cmds[-1])
+        cfg = dev.tomllib.loads((ROOT / dev.NEXTEST_CONFIG).read_text(encoding='utf-8'))
+        self.assertIn('local', cfg['profile'])
+        self.assertIn('default-filter', cfg['profile']['local'])
+
 
 if __name__ == '__main__':
     unittest.main()
