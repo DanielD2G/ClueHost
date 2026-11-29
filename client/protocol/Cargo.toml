@@ -56,3 +56,45 @@ debug = false
 opt-level = 3
 [profile.dev.package.rsa]
 opt-level = 3
+
+# Pure-CPU UI rendering, font shaping, image codecs, and AEC3 DSP dependencies:
+# unoptimized, desktop UI and font_loader unit tests take 20-60 s each. Compiled once
+# per target/sccache and reused across workspace edits.
+[profile.dev.package.egui]
+opt-level = 2
+[profile.dev.package.epaint]
+opt-level = 2
+[profile.dev.package.vello_cpu]
+opt-level = 2
+[profile.dev.package.vello_common]
+opt-level = 2
+[profile.dev.package.harfrust]
+opt-level = 2
+[profile.dev.package.skrifa]
+opt-level = 2
+[profile.dev.package.read-fonts]
+opt-level = 2
+[profile.dev.package.font-types]
+opt-level = 2
+[profile.dev.package.image]
+opt-level = 2
+[profile.dev.package.png]
+opt-level = 2
+[profile.dev.package.zune-jpeg]
+opt-level = 2
+[profile.dev.package.flate2]
+opt-level = 2
+[profile.dev.package.fdeflate]
+opt-level = 2
+[profile.dev.package.miniz_oxide]
+opt-level = 2
+[profile.dev.package.sonora]
+opt-level = 2
+[profile.dev.package.sonora-aec3]
+opt-level = 2
+[profile.dev.package.sonora-fft]
+opt-level = 2
+[profile.dev.package.sonora-ns]
+opt-level = 2
+[profile.dev.package.sonora-simd]
+opt-level = 2

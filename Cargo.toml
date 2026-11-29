@@ -51,6 +51,23 @@ opt-level = 3
 [profile.dev.package.rsa]
 opt-level = 3
 
+# Pure-CPU crypto and compression dependencies used heavily in host tests;
+# compiled once per target/sccache and reused across edits.
+[profile.dev.package.aes]
+opt-level = 2
+[profile.dev.package.aes-gcm]
+opt-level = 2
+[profile.dev.package.sha2]
+opt-level = 2
+[profile.dev.package.flate2]
+opt-level = 2
+[profile.dev.package.fdeflate]
+opt-level = 2
+[profile.dev.package.miniz_oxide]
+opt-level = 2
+[profile.dev.package.png]
+opt-level = 2
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

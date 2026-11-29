@@ -115,7 +115,12 @@ The service is a separate workspace: `rust/build.ps1` runs the same three comman
 ### Faster local builds
 
 Use `tools\dev.ps1 check -DryRun` to preview the checks selected for this
-worktree's changes, then `tools\dev.ps1 check` to run them. Changes are
+worktree's changes, `tools\dev.ps1 check -Local` for fast inner-loop checks
+(checkout-pinned `CARGO_INCREMENTAL=1` target slot, `nextest --profile local`,
+tests on directly edited crates, `cargo check --tests` on transitive dependants),
+and `tools\dev.ps1 check` for the full pre-push check. Hand-run Cargo commands
+can pass `--incremental` (`python tools/dev.py cargo --incremental -- ...`) to
+use the same pinned incremental slot instead of shared `sccache` slots. Changes are
 compared against the merge base with `-Base` (default `origin/main`), plus
 uncommitted files; `-Base HEAD` checks only uncommitted changes. Each build
 stage takes its own lane (below), so stages of different worktrees run side by
