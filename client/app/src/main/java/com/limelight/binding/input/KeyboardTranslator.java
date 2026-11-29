@@ -13,6 +13,7 @@ import com.limelight.nvstream.input.KeyboardPacket;
 import java.util.Arrays;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.IntUnaryOperator;
 
 /**
  * Class to translate a Android key code into the codes GFE is expecting
@@ -61,23 +62,26 @@ public class KeyboardTranslator implements InputManager.InputDeviceListener {
     public static final int VK_QUOTE = 222;
     public static final int VK_PAUSE = 19;
 
-    private static class KeyboardMapping {
+    static class KeyboardMapping {
         private final InputDevice device;
         private final int[] deviceKeyCodeToQwertyKeyCode;
 
         @TargetApi(33)
         public KeyboardMapping(InputDevice device) {
-            int maxKeyCode = KeyEvent.getMaxKeyCode();
+            this(device, KeyEvent.getMaxKeyCode(), device::getKeyCodeForKeyLocation);
+        }
 
+        KeyboardMapping(InputDevice device, int maxKeyCode, IntUnaryOperator keyCodeForLocation) {
             this.device = device;
-            this.deviceKeyCodeToQwertyKeyCode = new int[maxKeyCode + 1];
+            this.deviceKeyCodeToQwertyKeyCode = new int[Math.max(0, maxKeyCode) + 1];
 
             // Any unmatched keycodes are treated as unknown
             Arrays.fill(deviceKeyCodeToQwertyKeyCode, KeyEvent.KEYCODE_UNKNOWN);
 
             for (int i = 0; i <= maxKeyCode; i++) {
-                int deviceKeyCode = device.getKeyCodeForKeyLocation(i);
-                if (deviceKeyCode != KeyEvent.KEYCODE_UNKNOWN) {
+                int deviceKeyCode = keyCodeForLocation.applyAsInt(i);
+                if (deviceKeyCode > KeyEvent.KEYCODE_UNKNOWN
+                        && deviceKeyCode < deviceKeyCodeToQwertyKeyCode.length) {
                     deviceKeyCodeToQwertyKeyCode[deviceKeyCode] = i;
                 }
             }
@@ -89,7 +93,7 @@ public class KeyboardTranslator implements InputManager.InputDeviceListener {
         }
 
         public int getQwertyKeyCodeForDeviceKeyCode(int deviceKeyCode) {
-            if (deviceKeyCode > KeyEvent.getMaxKeyCode()) {
+            if (deviceKeyCode < 0 || deviceKeyCode >= deviceKeyCodeToQwertyKeyCode.length) {
                 return KeyEvent.KEYCODE_UNKNOWN;
             }
 
