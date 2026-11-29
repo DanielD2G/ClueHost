@@ -33,6 +33,7 @@ use super::history::InputHistory;
 use super::lens::Turn;
 use super::lens_fast::LensFast;
 use super::rls::{Kind, Rls, RlsFit};
+use super::rls_joint::JointStickGyro;
 use super::{FrameWarpHost, Motion};
 
 mod prior;
@@ -74,6 +75,8 @@ pub struct V2State {
     stick: Rls,
     /// The gyro's fits with the yaw from the packets' y and z axes.
     gyro_fit: [Rls; 2],
+    /// Joint stick + gyro fits (yaw from y and z) for simultaneous right-stick + gyro play.
+    joint_sg: [JointStickGyro; 2],
     lens: LensFast,
     confidence: Confidence,
     hud: HudStability,
@@ -100,6 +103,7 @@ impl V2State {
             mouse: Rls::new(Kind::Mouse),
             stick: Rls::new(Kind::Stick),
             gyro_fit: [Rls::new(Kind::Gyro), Rls::new(Kind::Gyro)],
+            joint_sg: [JointStickGyro::new(), JointStickGyro::new()],
             lens: LensFast::default(),
             confidence: Confidence::new(false),
             hud: HudStability::default(),
@@ -125,7 +129,7 @@ impl V2State {
     pub fn locked_fits(&self) -> [Option<RlsFit>; 3] {
         [
             self.mouse.locked_fit(),
-            self.stick.locked_fit(),
+            self.stick_locked_fit(),
             self.gyro_locked_fit(),
         ]
     }
@@ -134,8 +138,24 @@ impl V2State {
         &self.gyro_fit[usize::from(self.yaw.yaw_z())]
     }
 
+    fn joint_rls(&self) -> &JointStickGyro {
+        &self.joint_sg[usize::from(self.yaw.yaw_z())]
+    }
+
+    fn stick_locked_fit(&self) -> Option<RlsFit> {
+        self.stick.locked_fit().or_else(|| {
+            self.gyro
+                .pad()
+                .and_then(|_| self.joint_rls().stick_locked_fit())
+        })
+    }
+
     fn gyro_locked_fit(&self) -> Option<RlsFit> {
-        self.gyro.pad().and_then(|_| self.gyro_rls().locked_fit())
+        self.gyro.pad().and_then(|_| {
+            self.gyro_rls()
+                .locked_fit()
+                .or_else(|| self.joint_rls().gyro_locked_fit())
+        })
     }
 
     /// Starts the fits that have not locked from a saved prior (thumbnail pixels per unit).
@@ -170,7 +190,7 @@ impl V2State {
     }
 
     fn any_locked(&self) -> bool {
-        self.mouse.locked() || self.stick.locked() || self.gyro_locked_fit().is_some()
+        self.mouse.locked() || self.stick_locked_fit().is_some() || self.gyro_locked_fit().is_some()
     }
 
     fn any_warm(&self) -> bool {
@@ -188,13 +208,16 @@ impl V2State {
     /// The best explained share of any fast fit, for the confidence while none is locked.
     fn best_fit(&self) -> f64 {
         [
-            self.mouse.fit(),
-            self.stick.fit(),
-            self.gyro.pad().and_then(|_| self.gyro_rls().fit()),
+            self.mouse.fit().map(|f| f.fit),
+            self.stick.fit().map(|f| f.fit),
+            self.gyro
+                .pad()
+                .and_then(|_| self.gyro_rls().fit())
+                .map(|f| f.fit),
+            self.gyro.pad().map(|_| self.joint_rls().best_fit()),
         ]
         .into_iter()
         .flatten()
-        .map(|f| f.fit)
         .fold(0.0, f64::max)
     }
 
@@ -216,6 +239,7 @@ impl V2State {
         self.mouse = carry(&self.mouse);
         self.stick = carry(&self.stick);
         self.gyro_fit = [carry(&self.gyro_fit[0]), carry(&self.gyro_fit[1])];
+        self.joint_sg = [JointStickGyro::new(), JointStickGyro::new()];
         self.lens.clear();
         self.chunk = None;
         self.scale = scale;
@@ -274,7 +298,10 @@ impl V2State {
             Some(history.stick_integral(a, b, deadzone, exponent))
         });
         if gyro_on {
-            for (yaw_z, fit) in [false, true].into_iter().zip(self.gyro_fit.iter_mut()) {
+            for (yaw_z, (fit, joint)) in [false, true]
+                .into_iter()
+                .zip(self.gyro_fit.iter_mut().zip(self.joint_sg.iter_mut()))
+            {
                 fit.update(m, |_, lag| {
                     let (a, b) = span(lag);
                     if history.mouse_between(a, b) != (0, 0) || history.stick_active(a, b) {
@@ -282,8 +309,27 @@ impl V2State {
                     }
                     Some(gyro.angle(a, b, yaw_z))
                 });
+                joint.update(m, |(deadzone, exponent), lag| {
+                    let (a, b) = span(lag);
+                    if history.mouse_between(a, b) != (0, 0) {
+                        return None;
+                    }
+                    let u_s = history.stick_integral(a, b, deadzone, exponent);
+                    let u_g = gyro.angle(a, b, yaw_z);
+                    let any_s = u_s[0] != 0.0 || u_s[1] != 0.0;
+                    let any_g = gyro.active(a, b);
+                    (any_s || any_g).then_some((u_s, u_g))
+                });
             }
-            let fits = [&self.gyro_fit[0], &self.gyro_fit[1]].map(|f| f.fit().map(|f| f.fit));
+            let fits = [0usize, 1].map(|i| {
+                let solo = self.gyro_fit[i].fit().map(|f| f.fit);
+                let joint = (self.joint_sg[i].gyro_locked_fit().is_some())
+                    .then(|| self.joint_sg[i].best_fit());
+                match (solo, joint) {
+                    (Some(a), Some(b)) => Some(a.max(b)),
+                    (a, b) => a.or(b),
+                }
+            });
             self.yaw.observe(fits);
         }
         // The camera's rate: the content moves against it.
@@ -366,7 +412,7 @@ impl V2State {
             fits.push(fit.fit);
         }
         if !model.stick_locked
-            && let Some(fit) = self.stick.locked_fit()
+            && let Some(fit) = self.stick_locked_fit()
         {
             model.stick_locked = true;
             model.stick_gain = picture(fit.gain);
@@ -426,7 +472,7 @@ impl V2State {
         let gain = self
             .gyro
             .pad()
-            .and_then(|_| self.gyro_rls().fit())
+            .and_then(|_| self.gyro_locked_fit().or_else(|| self.gyro_rls().fit()))
             .map_or([0.0; 2], |f| {
                 let picture = |g: f64, scale: f64| {
                     let v = g * scale;

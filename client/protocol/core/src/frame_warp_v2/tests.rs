@@ -118,7 +118,11 @@ fn meta_golden_bytes_round_trip() {
 #[test]
 fn reading_tags_tell_neighbouring_readings_apart() {
     let a = reading_tag([0.0012, -0.0031, 0.0007]);
-    assert_eq!(a, reading_tag([0.0012, -0.0031, 0.0007]), "the same reading, the same tag");
+    assert_eq!(
+        a,
+        reading_tag([0.0012, -0.0031, 0.0007]),
+        "the same reading, the same tag"
+    );
     // A resting pad's noise: readings one step apart in any axis get different tags.
     let mut tags: alloc::vec::Vec<u16> = (0..64)
         .map(|i| reading_tag([0.0012 + i as f32 * 1e-4, -0.0031, 0.0007]))
@@ -135,9 +139,17 @@ fn reading_tags_tell_neighbouring_readings_apart() {
 fn meta_ignores_what_a_later_version_adds() {
     let mut wire = meta().encode().unwrap().to_vec();
     wire[0] = 3;
-    wire[1] |= 0x80;
     wire.extend_from_slice(&[1, 2, 3]);
     assert_eq!(FrameWarpV2Meta::decode(&wire), Some(meta()));
+    // Bit 7 (PITCH_CLAMPED) round-trips cleanly.
+    let clamped = FrameWarpV2Meta {
+        flags: meta().flags | meta_flags::PITCH_CLAMPED,
+        ..meta()
+    };
+    assert_eq!(
+        FrameWarpV2Meta::decode(&clamped.encode().unwrap()),
+        Some(clamped)
+    );
 }
 
 #[test]

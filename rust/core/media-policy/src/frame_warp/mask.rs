@@ -198,6 +198,52 @@ pub fn hud_pixels(mask: &Mask, (width, height): (usize, usize)) -> Vec<bool> {
     out
 }
 
+/// Merges CPU-tracked persistent still pixels inside the central reticle zone (`44%..56%` on
+/// both axes) into `mask` so crisp 1-2 px crosshairs that fall below the GPU cell texture floor
+/// still stay anchored while the camera turns.
+pub fn merge_center_reticle(mask: &mut Mask, still_size: (usize, usize), still: &[bool]) {
+    let (tw, th) = still_size;
+    let (mw, mh) = (usize::from(mask.width), usize::from(mask.height));
+    if tw == 0 || th == 0 || mw == 0 || mh == 0 || still.len() != tw * th {
+        return;
+    }
+    let x0 = (tw * 44) / 100;
+    let x1 = ((tw * 56) / 100).max(x0 + 1).min(tw);
+    let y0 = (th * 44) / 100;
+    let y1 = ((th * 56) / 100).max(y0 + 1).min(th);
+    for y in y0..y1 {
+        let my = ((y * mh) / th).min(mh - 1) as u16;
+        let row = y * tw;
+        for x in x0..x1 {
+            if still[row + x] {
+                let mx = ((x * mw) / tw).min(mw - 1) as u16;
+                mask.set(mx, my, true);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod reticle_tests {
+    use super::*;
+
+    #[test]
+    fn center_reticle_merges_only_central_still_pixels() {
+        let (tw, th) = (100, 100);
+        let mut still = vec![false; tw * th];
+        // A 1-pixel crosshair dot at centre (50, 50) and an outer stray pixel at (10, 10).
+        still[50 * tw + 50] = true;
+        still[10 * tw + 10] = true;
+        let mut mask = Mask::new(0, 50, 50);
+        merge_center_reticle(&mut mask, (tw, th), &still);
+        assert!(mask.get(25, 25), "central reticle pixel must be masked");
+        assert!(
+            !mask.get(5, 5),
+            "outer still pixel must not grow the HUD mask"
+        );
+    }
+}
+
 /// HUD pieces up to twice this share of the picture's height apart are joined into one region
 /// (16 pixels each way at 1080p). A translucent HUD, grey text on a panel or a ring of icons,
 /// changes with the scene behind it, so the GPU finds it only where it is nearly opaque, in

@@ -140,6 +140,11 @@ impl Still {
         (self.marked > 0).then_some(&self.mask[..])
     }
 
+    /// Thumbnail dimensions `(width, height)` tracked by this mask.
+    pub fn size(&self) -> (usize, usize) {
+        self.size
+    }
+
     /// Forgets what stood still.
     pub fn clear(&mut self) {
         *self = Self::default();

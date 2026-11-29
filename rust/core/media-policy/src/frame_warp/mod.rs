@@ -26,6 +26,7 @@ pub mod lens_fast;
 mod mask;
 pub mod motion;
 pub mod rls;
+pub mod rls_joint;
 pub mod v2;
 
 #[cfg(test)]
@@ -37,7 +38,7 @@ use confidence::{Scene, scene_change};
 pub use history::InputHistory;
 pub use lens::Lens;
 use mask::MaskTracker;
-pub use mask::{Placement, hud_pixels, shape};
+pub use mask::{Placement, hud_pixels, merge_center_reticle, shape};
 pub use motion::{
     Motion, Scratch, Still, THUMBNAIL_WIDTH, Thumbnail, estimate, estimate_around, estimate_with,
 };
@@ -617,6 +618,13 @@ impl Measurer {
             self.both = None;
             self.hud_resets = resets.hud;
         }
+    }
+
+    /// Per-thumbnail-pixel static mask learned from recent camera motion (`Still::mask`),
+    /// together with its thumbnail dimensions, for merging thin central reticles into HUD masks.
+    pub fn still_mask(&self) -> Option<((usize, usize), &[bool])> {
+        let mask = self.still.mask()?;
+        Some((self.still.size(), mask))
     }
 }
 

@@ -27,7 +27,7 @@ use std::time::Instant;
 
 use butterpollo_media_policy::frame_warp::{
     FrameWarpHost, Learned, META_BYTES, MODEL_BYTES, Mask, Measurer, RequestV2, Status, Thumbnail,
-    hud_pixels, shape,
+    hud_pixels, merge_center_reticle, shape,
 };
 
 mod v2;
@@ -332,7 +332,10 @@ impl FrameWarpState {
     /// The worker's: the GPU's HUD bits, shaped ([`shape`]), laid over the picture
     /// ([`butterpollo_media_policy::frame_warp::Placement::place`]) and over the thumbnail outside the lock.
     pub fn on_hud(&self, measurer: &mut Measurer, mask: Mask, now_us: u64) -> Learned {
-        let shaped = shape(&mask);
+        let mut shaped = shape(&mask);
+        if let Some((still_size, still)) = measurer.still_mask() {
+            merge_center_reticle(&mut shaped, still_size, still);
+        }
         let placement = self.with(|host| host.placement());
         let placed = placement.place(&shaped);
         let (size, resets, learned) = self.with(|host| {

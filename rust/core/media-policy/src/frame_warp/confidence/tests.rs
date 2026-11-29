@@ -178,3 +178,26 @@ fn pinned_stationary_cursor_resumes_after_confirmed_camera_turns_and_re_gates_on
     assert!(!c.cursor());
     assert_eq!(c.update(true, false, 0.9, after_pin + 150_000), 1.0);
 }
+
+#[test]
+fn pitch_stop_sets_pitch_clamped_without_killing_horizontal_yaw_confidence() {
+    let mut c = Confidence::new(false);
+    assert_eq!(c.update(true, false, 0.9, 100_000), 1.0);
+
+    // Yaw follows accurately (10 vs 10) while pitch hits +/-89 deg stop (0 vs 8).
+    c.on_check([10.0, 0.0], [10.0, 8.0], 200_000);
+    assert!(!c.pitch_clamped(200_000));
+    c.on_check([10.0, 0.0], [10.0, 8.0], 250_000);
+    assert!(c.pitch_clamped(250_000));
+    assert_eq!(
+        c.flags(250_000) & meta_flags::PITCH_CLAMPED,
+        meta_flags::PITCH_CLAMPED
+    );
+    // Global confidence stays 1.0 so horizontal yaw keeps warping cleanly!
+    assert_eq!(c.update(true, false, 0.9, 250_000), 1.0);
+
+    // As soon as vertical pitch resumes moving with input, PITCH_CLAMPED clears immediately.
+    c.on_check([8.0, -6.0], [8.0, -6.0], 300_000);
+    assert!(!c.pitch_clamped(300_000));
+    assert_eq!(c.flags(300_000) & meta_flags::PITCH_CLAMPED, 0);
+}

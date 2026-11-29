@@ -165,6 +165,8 @@ pub struct Confidence {
     spike_until_us: Option<u64>,
     spikes: u32,
     confirms: u32,
+    pitch_misses: u32,
+    pitch_clamped_until_us: Option<u64>,
     decaying_since_us: Option<u64>,
     value: f32,
 }
@@ -187,6 +189,8 @@ impl Confidence {
             spike_until_us: None,
             spikes: 0,
             confirms: 0,
+            pitch_misses: 0,
+            pitch_clamped_until_us: None,
             decaying_since_us: None,
             value: 0.0,
         }
@@ -252,6 +256,42 @@ impl Confidence {
         if size < CHECK_MIN {
             return;
         }
+        // Per-axis vertical pitch-stop detection: if the player pushes vertical pitch while
+        // the camera is clamped at +/-89 deg, suppress vertical warp independently without
+        // dropping horizontal yaw warp when yaw still tracks the scene.
+        let axis_share = |m: f64, p: f64| {
+            let r = (m - p).powi(2);
+            let t = 0.5 * (m * m + p * p);
+            1.0 - r / t.max(1e-9)
+        };
+        let pitch_stalled = predicted[1].abs() >= CHECK_MIN
+            && (measured[1].abs() < predicted[1].abs() * 0.25
+                || (measured[1] * predicted[1] < 0.0
+                    && measured[1].abs() < predicted[1].abs() * 0.35));
+        if pitch_stalled {
+            self.pitch_misses += 1;
+            if self.pitch_misses >= SPIKES {
+                self.pitch_clamped_until_us = Some(at_us + SPIKE_HOLD_US);
+            }
+        } else if predicted[1].abs() >= CHECK_MIN
+            && axis_share(measured[1], predicted[1]) >= CONFIRMED
+        {
+            self.pitch_misses = 0;
+            self.pitch_clamped_until_us = None;
+        }
+
+        let yaw_ok =
+            predicted[0].abs() >= CHECK_MIN && axis_share(measured[0], predicted[0]) >= CONFIRMED;
+        if pitch_stalled && yaw_ok {
+            // Yaw still matches cleanly; let PITCH_CLAMPED gate Y without tripping a global spike.
+            self.spikes = 0;
+            self.confirms += 1;
+            if self.confirms >= CONFIRM {
+                self.spike_until_us = None;
+            }
+            return;
+        }
+
         let residual: f64 = (0..2).map(|a| (measured[a] - predicted[a]).powi(2)).sum();
         let total: f64 = (0..2)
             .map(|a| measured[a] * measured[a] + predicted[a] * predicted[a])
@@ -286,6 +326,12 @@ impl Confidence {
                 }
             }
         }
+    }
+
+    /// Whether vertical pitch is currently clamped at `now_us`.
+    pub fn pitch_clamped(&self, now_us: u64) -> bool {
+        self.pitch_clamped_until_us
+            .is_some_and(|until| now_us < until)
     }
 
     /// Whether a signal holds the confidence down at `now_us`.
@@ -347,6 +393,9 @@ impl Confidence {
         }
         if self.cursor() {
             flags |= meta_flags::CURSOR_VISIBLE_PAUSE;
+        }
+        if self.pitch_clamped(now_us) {
+            flags |= meta_flags::PITCH_CLAMPED;
         }
         flags
     }
