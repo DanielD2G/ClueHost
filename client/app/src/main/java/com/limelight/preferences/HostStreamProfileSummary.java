@@ -186,6 +186,12 @@ final class HostStreamProfileSummary {
         fragment.findPreference("reset").setSummary(own.isEmpty() ?
                 activity.getString(pc ? R.string.host_profile_status_global : R.string.layers_status_empty) :
                 activity.getString(pc ? R.string.host_profile_status_custom : R.string.layers_status_custom));
+        Preference hostAudio = fragment.findPreference("host_audio");
+        if (hostAudio != null) {
+            hostAudio.setSummary(summary(activity, HostStreamProfile.Field.PLAY_HOST_AUDIO,
+                    own.playHostAudio != null, onOff(activity, config.playHostAudio))
+                    + "\n" + activity.getString(R.string.hint_host_audio));
+        }
         Preference display = fragment.findPreference("host_display");
         HostDisplayChoice displayChoice = pc && activity.caps.mayHave(HostCapabilities.Feature.HOST_DISPLAY_MODES) ?
                 HostDisplayChoice.load(activity, activity.hostUuid) : HostDisplayChoice.HOST_DEFAULT;
@@ -249,6 +255,7 @@ final class HostStreamProfileSummary {
             case "hdr": return HostStreamProfile.Field.HDR;
             case "virtual": return HostStreamProfile.Field.VIRTUAL_DISPLAY;
             case "yuv444": return HostStreamProfile.Field.YUV444;
+            case "host_audio": return HostStreamProfile.Field.PLAY_HOST_AUDIO;
             default: return HostStreamProfile.Field.FULL_RANGE;
         }
     }
@@ -288,6 +295,7 @@ final class HostStreamProfileSummary {
             case "hdr": return config.enableHdr;
             case "virtual": return config.virtualDisplay;
             case "yuv444": return config.enableYuv444;
+            case "host_audio": return config.playHostAudio;
             default: return config.fullRange;
         }
     }
@@ -298,6 +306,7 @@ final class HostStreamProfileSummary {
             case "hdr": return own.hdr;
             case "virtual": return own.virtualDisplay;
             case "yuv444": return own.yuv444;
+            case "host_audio": return own.playHostAudio;
             default: return own.fullRange;
         }
     }
@@ -308,6 +317,7 @@ final class HostStreamProfileSummary {
             case "hdr": own.hdr = value; break;
             case "virtual": own.virtualDisplay = value; break;
             case "yuv444": own.yuv444 = value; break;
+            case "host_audio": own.playHostAudio = value; break;
             default: own.fullRange = value; break;
         }
     }

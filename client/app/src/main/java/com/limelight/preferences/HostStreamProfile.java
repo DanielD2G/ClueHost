@@ -48,11 +48,13 @@ public final class HostStreamProfile {
     public Boolean rtxHdr, rtxVideo;
     /** The "HDR format" row; null follows the layers below. */
     public HdrFormatChoice hdrFormat;
+    /** Play audio on the PC too; null follows the layers below. */
+    public Boolean playHostAudio;
 
     /** The values a set can hold; each one falls through on its own. */
     public enum Field {
         RESOLUTION, REFRESH, BITRATE, CODEC, UPSCALING, SHARPNESS, HDR, VRR, YUV444, FULL_RANGE, PACING,
-        VIRTUAL_DISPLAY, RENDER_SCALE, DISPLAY_SCALE, RTX_HDR, RTX_VIDEO, HDR_FORMAT
+        VIRTUAL_DISPLAY, RENDER_SCALE, DISPLAY_SCALE, RTX_HDR, RTX_VIDEO, HDR_FORMAT, PLAY_HOST_AUDIO
     }
 
     static final String[] PACING_VALUES = {"latency", "balanced", "cap-fps", "smoothness"};
@@ -123,7 +125,8 @@ public final class HostStreamProfile {
         return nativeResolution == null && refreshRateX100 == null && bitrate == null && renderScale == null &&
                 displayScale == null && codec == null && virtualDisplay == null && hdr == null && fullRange == null &&
                 yuv444 == null && vrr == null && realVrr == null && upscalingMode == null && upscalingSharpness == null && pacing == null &&
-                hostFrameTimes == null && dropLateFrames == null && rtxHdr == null && rtxVideo == null && hdrFormat == null;
+                hostFrameTimes == null && dropLateFrames == null && rtxHdr == null && rtxVideo == null && hdrFormat == null &&
+                playHostAudio == null;
     }
 
     public boolean has(Field field) {
@@ -144,6 +147,7 @@ public final class HostStreamProfile {
             case RTX_HDR: return rtxHdr != null;
             case RTX_VIDEO: return rtxVideo != null;
             case HDR_FORMAT: return hdrFormat != null;
+            case PLAY_HOST_AUDIO: return playHostAudio != null;
             default: return renderScale != null;
         }
     }
@@ -178,6 +182,7 @@ public final class HostStreamProfile {
             case RTX_HDR: rtxHdr = from.rtxHdr; break;
             case RTX_VIDEO: rtxVideo = from.rtxVideo; break;
             case HDR_FORMAT: hdrFormat = from.hdrFormat; break;
+            case PLAY_HOST_AUDIO: playHostAudio = from.playHostAudio; break;
             default: renderScale = from.renderScale; break;
         }
     }
@@ -238,6 +243,7 @@ public final class HostStreamProfile {
         if (dropLateFrames != null) config.dropLateFrames = dropLateFrames;
         if (rtxHdr != null) config.rtxHdr = rtxHdr;
         if (rtxVideo != null) config.rtxVideo = rtxVideo;
+        if (playHostAudio != null) config.playHostAudio = playHostAudio;
         if (config.enableHdr || config.videoFormat == PreferenceConfiguration.FormatOption.FORCE_PYROWAVE) {
             config.useTextureView = false;
         }
@@ -269,6 +275,7 @@ public final class HostStreamProfile {
         if (vrr != null && vrr == global.vrr && (realVrr == null || realVrr == global.realVrr)) vrr = realVrr = null;
         if (upscalingMode == global.upscalingMode) upscalingMode = null;
         if (upscalingSharpness != null && upscalingSharpness == global.upscalingSharpness) upscalingSharpness = null;
+        if (playHostAudio != null && playHostAudio == global.playHostAudio) playHostAudio = null;
         return this;
     }
 
@@ -296,6 +303,7 @@ public final class HostStreamProfile {
         if (dropLateFrames != null) out.append(";newest=").append(dropLateFrames);
         if (rtxHdr != null) out.append(";rtx_hdr=").append(rtxHdr);
         if (rtxVideo != null) out.append(";rtx_video=").append(rtxVideo);
+        if (playHostAudio != null) out.append(";host_audio=").append(playHostAudio);
         return out.toString();
     }
 
@@ -421,6 +429,9 @@ public final class HostStreamProfile {
                 break;
             case "rtx_video":
                 profile.rtxVideo = parseBoolean(field);
+                break;
+            case "host_audio":
+                profile.playHostAudio = parseBoolean(field);
                 break;
             default:
                 // A value a newer build added; this build leaves it to the global settings.

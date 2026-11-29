@@ -131,6 +131,12 @@ public final class HubProfileSheet {
             applied = true;
         }
 
+        Object hostAudioRaw = stream.raw("play_audio_on_host");
+        if (hostAudioRaw instanceof Boolean) {
+            target.playHostAudio = (Boolean) hostAudioRaw;
+            applied = true;
+        }
+
         return applied;
     }
 

@@ -182,4 +182,42 @@ public class HostStreamSettingsTest {
             controller.pause().stop().destroy();
         }
     }
+
+    @Test
+    public void gameSettingsOfferPlayAudioOnPcAndSavePerGameOverride() {
+        Intent intent = HostStreamSettings.intentForGame(app, "mirror-pc", "Living Room", "mirror-uuid", 42, "Desktop (Mirror)");
+        ActivityController<HostStreamSettings> controller = Robolectric.buildActivity(HostStreamSettings.class, intent).setup();
+        try {
+            HostStreamSettings screen = controller.get();
+            HostStreamSettings.SettingsFragment fragment = (HostStreamSettings.SettingsFragment)
+                    screen.getFragmentManager().findFragmentById(R.id.host_profile_settings);
+            Preference hostAudio = fragment.findPreference("host_audio");
+            assertNotNull("per-game stream settings must offer Play audio on the PC too", hostAudio);
+
+            String expectedDefault = app.getString(R.string.layers_value_from,
+                    app.getString(R.string.host_profile_off), app.getString(R.string.layers_from_main));
+            assertTrue(summary(hostAudio), summary(hostAudio).startsWith(expectedDefault + "\n"));
+
+            click(hostAudio);
+            AlertDialog dialog = (AlertDialog) ShadowDialog.getLatestDialog();
+            assertEquals(app.getString(R.string.layers_not_set_value, app.getString(R.string.host_profile_off)),
+                    dialog.getListView().getAdapter().getItem(0).toString());
+            dialog.getListView().performItemClick(null, 1, 1);
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertTrue(summary(hostAudio), summary(hostAudio).startsWith(app.getString(R.string.host_profile_on) + "\n"));
+
+            screen.findViewById(R.id.host_profile_save).performClick();
+            HostStreamProfile saved = AppStreamSettings.load(app, "mirror-pc", "mirror-uuid", 42);
+            assertEquals(Boolean.TRUE, saved.playHostAudio);
+
+            PreferenceConfiguration resolved = PreferenceConfiguration.readPreferences(
+                    app, "mirror-pc", HostCapabilities.UNKNOWN, "mirror-uuid", 42, StreamLayers.Network.OTHER);
+            assertTrue("resolved per-game config enables playHostAudio", resolved.playHostAudio);
+            PreferenceConfiguration otherGame = PreferenceConfiguration.readPreferences(
+                    app, "mirror-pc", HostCapabilities.UNKNOWN, "other-uuid", 99, StreamLayers.Network.OTHER);
+            assertEquals("other games keep global default", false, otherGame.playHostAudio);
+        } finally {
+            controller.pause().stop().destroy();
+        }
+    }
 }

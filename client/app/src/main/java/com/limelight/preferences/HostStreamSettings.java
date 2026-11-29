@@ -667,6 +667,9 @@ public class HostStreamSettings extends NightjarActivity {
                     row(display, "dpi", R.string.title_virtual_display_dpi, this::showDisplayScale);
                 }
             }
+            PreferenceCategory audio = category(screen, R.string.settings_section_audio);
+            row(audio, "host_audio", R.string.title_checkbox_host_audio,
+                    () -> showSwitch("host_audio", R.string.title_checkbox_host_audio));
             if (pc) {
                 connection = category(screen, R.string.pc_settings_connection);
                 host = category(screen, R.string.pc_settings_host);
