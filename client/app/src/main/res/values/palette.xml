@@ -13,6 +13,11 @@
     <!-- Night (default) -->
     <color name="night_primary">@color/nj_color_moon_ink</color>
     <color name="night_on_primary">#2B000D</color>
+    <color name="night_filled_cta">@color/nj_color_moon</color>
+    <color name="night_on_filled_cta">@color/nj_color_on_moon</color>
+    <color name="night_danger_soft_fill">@color/nj_color_danger_soft_fill</color>
+    <color name="night_danger_border">@color/nj_color_danger_border</color>
+    <color name="night_danger_text">@color/nj_color_danger_text</color>
     <color name="night_primary_container">@color/nj_color_ruby_soft</color>
     <color name="night_on_primary_container">#FFD6E0</color>
     <color name="night_inverse_primary">@color/nj_day_color_moon_ink</color>
@@ -55,6 +60,11 @@
     <!-- Day -->
     <color name="day_primary">@color/nj_day_color_moon_ink</color>
     <color name="day_on_primary">#FFFFFF</color>
+    <color name="day_filled_cta">@color/nj_day_color_moon_ink</color>
+    <color name="day_on_filled_cta">@color/nj_color_on_moon</color>
+    <color name="day_danger_soft_fill">@color/nj_day_color_danger_soft_fill</color>
+    <color name="day_danger_border">@color/nj_day_color_danger_border</color>
+    <color name="day_danger_text">@color/nj_day_color_danger_text</color>
     <color name="day_primary_container">#FCE7EC</color>
     <color name="day_on_primary_container">#7A0C27</color>
     <color name="day_inverse_primary">@color/nj_color_moon_ink</color>

@@ -116,6 +116,11 @@
         <item name="nightjarCardFocusRingWidth">3dp</item>
         <item name="nightjarCardStrokeWidth">1dp</item>
         <item name="nightjarButtonRestStroke">@android:color/transparent</item>
+        <item name="nightjarFilledCtaFill">@color/filled_cta</item>
+        <item name="nightjarFilledCtaText">@color/on_filled_cta</item>
+        <item name="nightjarDangerFill">@color/danger_soft_fill</item>
+        <item name="nightjarDangerBorder">@color/danger_border</item>
+        <item name="nightjarDangerText">@color/danger_text</item>
         <item name="nightjarCardFocusAnimator">@animator/tv_card_focus</item>
         <item name="nightjarControlFocusAnimator">@animator/tv_control_focus</item>
         <item name="nightjarPinKeyStyle">@style/NightjarPinKey</item>
@@ -256,6 +261,11 @@
         <item name="nightjarCardFocusRingWidth">3dp</item>
         <item name="nightjarCardStrokeWidth">1dp</item>
         <item name="nightjarButtonRestStroke">@android:color/transparent</item>
+        <item name="nightjarFilledCtaFill">@color/night_filled_cta</item>
+        <item name="nightjarFilledCtaText">@color/night_on_filled_cta</item>
+        <item name="nightjarDangerFill">@color/night_danger_soft_fill</item>
+        <item name="nightjarDangerBorder">@color/night_danger_border</item>
+        <item name="nightjarDangerText">@color/night_danger_text</item>
         <item name="nightjarCardFocusAnimator">@animator/tv_card_focus</item>
         <item name="nightjarControlFocusAnimator">@animator/tv_control_focus</item>
         <item name="nightjarPinKeyStyle">@style/NightjarPinKey</item>
@@ -371,6 +381,11 @@
         <item name="nightjarCardFocusRingWidth">4dp</item>
         <item name="nightjarCardStrokeWidth">2dp</item>
         <item name="nightjarButtonRestStroke">?attr/colorOnSurface</item>
+        <item name="nightjarFilledCtaFill">@color/nj_hc_color_moon</item>
+        <item name="nightjarFilledCtaText">@color/nj_hc_color_on_moon</item>
+        <item name="nightjarDangerFill">@color/nj_hc_color_night</item>
+        <item name="nightjarDangerBorder">@color/nj_hc_color_error</item>
+        <item name="nightjarDangerText">@color/nj_hc_color_error</item>
         <item name="nightjarCardFocusAnimator">@animator/tv_card_focus_hc</item>
         <item name="nightjarControlFocusAnimator">@animator/tv_control_focus_hc</item>
         <item name="nightjarPosterRing">@drawable/tv_poster_ring_hc</item>
@@ -450,9 +465,9 @@
     -->
     <style name="Widget.Nightjar.Button" parent="Widget.Material3.Button">
         <item name="android:minHeight">@dimen/touch_target</item>
-        <item name="backgroundTint">@color/nj_color_moon</item>
-        <item name="android:textColor">@color/nj_color_on_moon</item>
-        <item name="iconTint">@color/nj_color_on_moon</item>
+        <item name="backgroundTint">?attr/nightjarFilledCtaFill</item>
+        <item name="android:textColor">?attr/nightjarFilledCtaText</item>
+        <item name="iconTint">?attr/nightjarFilledCtaText</item>
         <item name="strokeWidth">?attr/nightjarFocusRingWidth</item>
         <item name="strokeColor">@color/button_focus_ring_filled</item>
     </style>
@@ -471,20 +486,20 @@
 
     <style name="Widget.Nightjar.Button.Destructive" parent="Widget.Material3.Button.OutlinedButton">
         <item name="android:minHeight">@dimen/touch_target</item>
-        <item name="backgroundTint">@color/nj_color_danger_soft_fill</item>
-        <item name="android:textColor">@color/nj_color_danger_text</item>
-        <item name="iconTint">@color/nj_color_danger_text</item>
+        <item name="backgroundTint">?attr/nightjarDangerFill</item>
+        <item name="android:textColor">?attr/nightjarDangerText</item>
+        <item name="iconTint">?attr/nightjarDangerText</item>
         <item name="rippleColor">@color/error_ripple</item>
-        <item name="strokeWidth">1.5dp</item>
-        <item name="strokeColor">@color/nj_color_danger_border</item>
+        <item name="strokeWidth">?attr/nightjarFocusRingWidth</item>
+        <item name="strokeColor">@color/button_danger_stroke</item>
     </style>
 
     <!-- The Add PC button is the home screen's main action, so it matches the filled Rubylight Ruby button. -->
     <style name="Widget.Nightjar.ExtendedFab" parent="Widget.Material3.ExtendedFloatingActionButton.Icon.Primary">
-        <item name="backgroundTint">@color/nj_color_moon</item>
-        <item name="android:textColor">@color/nj_color_on_moon</item>
-        <item name="iconTint">@color/nj_color_on_moon</item>
-        <item name="rippleColor">@color/nj_color_on_moon</item>
+        <item name="backgroundTint">?attr/nightjarFilledCtaFill</item>
+        <item name="android:textColor">?attr/nightjarFilledCtaText</item>
+        <item name="iconTint">?attr/nightjarFilledCtaText</item>
+        <item name="rippleColor">?attr/nightjarFilledCtaText</item>
     </style>
 
     <!-- Preset chips: the selected one uses the amber container, unselected ones stay outlined. -->

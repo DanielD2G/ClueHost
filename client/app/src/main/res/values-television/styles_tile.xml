@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- On TV, Add PC is an amber pill under the PC tiles, as the console's other primary actions are. -->
+    <!-- On TV, Add PC is a Rubylight Ruby pill under the PC tiles (lifting to HC AAA under High Contrast). -->
     <style name="Widget.Nightjar.ExtendedFab" parent="Widget.Material3.ExtendedFloatingActionButton.Icon.Primary">
-        <item name="backgroundTint">?attr/colorPrimary</item>
-        <item name="android:textColor">?attr/colorOnPrimary</item>
-        <item name="iconTint">?attr/colorOnPrimary</item>
+        <item name="backgroundTint">?attr/nightjarFilledCtaFill</item>
+        <item name="android:textColor">?attr/nightjarFilledCtaText</item>
+        <item name="iconTint">?attr/nightjarFilledCtaText</item>
         <item name="rippleColor">@color/tv_pill_ripple</item>
         <item name="shapeAppearanceOverlay">@style/ShapeAppearance.Nightjar.TvPill</item>
         <!-- Focus is an amber ring outside the pill, as on a PC tile (TV run: the focused pill only darkened and read
