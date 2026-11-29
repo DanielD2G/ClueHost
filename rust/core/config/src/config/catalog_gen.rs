@@ -71,6 +71,7 @@ pub const OVERRIDE_ALLOWED: &[&str] = &[
     "audio_headphone_surround",
     "virtual_sink",
     "stream_audio",
+    "play_audio_on_pc",
     "stream_mic",
     "adapter_name",
     "adapter_pnp_id",
@@ -275,6 +276,9 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
             .is_some_and(|n| (1024..=65535).contains(&n))
     {
         bail!("webrtc_media_port must be between 1024 and 65535");
+    }
+    if changed("play_audio_on_pc") && parse_boolean(&next.values["play_audio_on_pc"]).is_none() {
+        bail!("play_audio_on_pc must be true or false");
     }
     if changed("audio_night_mode") && parse_boolean(&next.values["audio_night_mode"]).is_none() {
         bail!("audio_night_mode must be true or false");

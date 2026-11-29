@@ -42,6 +42,7 @@ pub const APP: &[Setting] = console_settings! {
         "gen1-framegen-fix", "Legacy frame generation capture fix (only while Frame generation is Use default)", Bool;
     ]
     "App sound and couch menu" => [
+        "play-audio-on-pc", "Play audio on this PC too (empty uses the host's)", Bool;
         "audio-night-mode", "Night mode (empty uses the host's)", Bool;
         "audio-headphone-surround", "Headphone surround (empty uses the host's)", Bool;
         "couch-menu", "Couch menu (empty uses the host's)", Bool;
@@ -69,6 +70,7 @@ pub const CLIENT: &[Setting] = console_settings! {
     ]
     "Sound" => [
         "stream_audio", "Stream audio (empty uses the host's)", Bool;
+        "play_audio_on_pc", "Play audio on this PC too (empty uses the host's)", Bool;
         "audio_passthrough", "PCM and Dolby Digital audio (empty uses the host's)", Bool;
         "audio_sink", "Audio device (empty uses the host's)", Text;
         "audio_night_mode", "Night mode (evens out loud and quiet sound)", Bool;

@@ -67,7 +67,7 @@ export const CASCADE_GROUPS: readonly CascadeGroup[] = [
       'frame_limiter_fps_limit',
     ],
   },
-  { id: 'sound', title: 'Sound', keys: ['audio_capture_mode', 'virtual_sink', 'stream_mic', 'audio_surround_714'] },
+  { id: 'sound', title: 'Sound', keys: ['play_audio_on_pc', 'audio_capture_mode', 'virtual_sink', 'stream_mic', 'audio_surround_714'] },
   { id: 'input', title: 'Input', keys: ['mouse_mode', 'controller'] },
 ];
 

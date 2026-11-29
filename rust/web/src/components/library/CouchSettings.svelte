@@ -12,6 +12,21 @@
 
 <div class="form-grid">
   <Field
+    label="Play audio on this PC too"
+    id="{uid}-host-audio"
+    hint="Keeps sound playing on this PC's speakers or AV receiver for this app instead of switching to virtual speakers, in place of Settings."
+  >
+    <select
+      id="{uid}-host-audio"
+      class="select"
+      bind:value={() => draft.tristate('play-audio-on-pc'), (value) => draft.setTristate('play-audio-on-pc', value)}
+    >
+      <option value="">Use the host setting</option>
+      <option value="on">On</option>
+      <option value="off">Off</option>
+    </select>
+  </Field>
+  <Field
     label="Night mode"
     id="{uid}-night"
     hint="Evens out loud and quiet passages for this app, in place of Night mode in Settings."

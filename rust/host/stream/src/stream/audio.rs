@@ -438,12 +438,13 @@ impl Media {
                 audio_check = Instant::now();
             }
             if !muted && !game_audio && Instant::now() >= audio_check {
+                let host_audio = super::plays_host_audio(&config, &s.launch);
                 audio_check = Instant::now() + Duration::from_secs(1);
                 if route.is_none() {
                     match butterpollo_win_io::audio_route::Route::acquire(
                         &config,
                         &h.directory,
-                        s.launch.host_audio,
+                        host_audio,
                         capture_channels,
                     ) {
                         Ok(value) => {
@@ -467,7 +468,7 @@ impl Media {
                 }
                 if let Some(route) = &route {
                     s.launch.warnings.clear("audio_route");
-                    if let Some(message) = route.warning(s.launch.host_audio) {
+                    if let Some(message) = route.warning(host_audio) {
                         s.launch.warnings.set("audio_virtual_sink", message);
                     } else {
                         s.launch.warnings.clear("audio_virtual_sink");

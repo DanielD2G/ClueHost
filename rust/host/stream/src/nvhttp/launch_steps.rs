@@ -587,9 +587,11 @@ pub(super) fn prepare_launch_app(
         return fixture.prepare_app(h, app, launch);
     }
     let mut background = false;
+    let mut effective_host_audio = launch.host_audio;
     if launch.role != Role::InputOnly {
         let config = crate::stream::effective_config(h, launch)?;
         background = butterpollo_session::background::enabled(&config);
+        effective_host_audio = crate::stream::plays_host_audio(&config, launch);
         if config.boolean("stream_audio", true)
             && config.get("audio_capture_mode", "system") == "system"
             && !(launch.role == Role::RemoteMonitor
@@ -602,7 +604,7 @@ pub(super) fn prepare_launch_app(
             match butterpollo_win_io::audio_route::Route::acquire(
                 &config,
                 &h.directory,
-                launch.host_audio,
+                effective_host_audio,
                 channels,
             ) {
                 Ok(route) => {
@@ -627,6 +629,8 @@ pub(super) fn prepare_launch_app(
         process_args.remove(crate::process::BACKGROUND_ARG);
         if background {
             process_args.insert(crate::process::BACKGROUND_ARG.into(), "1".into());
+        } else if effective_host_audio {
+            process_args.insert("localAudioPlayMode".into(), "1".into());
         }
         // The frame limiter's rate, which the stream's display set up, for the managed game
         // files' double limiter warning.

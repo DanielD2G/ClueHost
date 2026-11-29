@@ -50,6 +50,7 @@ test('a device sets sound overrides (stream audio, passthrough, sink, night mode
   const before = toDraft(client({ config_overrides: { max_bitrate: 20000 } }));
   assert.deepEqual(before.audio, {
     stream_audio: '',
+    play_audio_on_pc: '',
     audio_passthrough: '',
     audio_night_mode: '',
     audio_headphone_surround: '',
@@ -139,7 +140,7 @@ test('the device editor has Sound and Couch menu groups that open on a saved val
     const body = extra => render(DeviceEditor, { props: { client: client(extra), sleepUnavailable: null } }).body;
     const section = (html, name) => new RegExp(`<details class="override[^>]*><summary[^>]*>${name}<`).exec(html)[0];
     for (const label of [
-      'Stream audio', 'PCM and Dolby Digital audio', 'Audio device', 'HDMI AVR · default',
+      'Stream audio', 'Play audio on this PC too', 'PCM and Dolby Digital audio', 'Audio device', 'HDMI AVR · default',
       'Night mode', 'Headphone surround', 'Open the couch menu with', 'Controller chord hold', 'Corner hold', 'Keyboard chord',
     ]) {
       assert.match(body({}), new RegExp(label), label);
@@ -149,6 +150,7 @@ test('the device editor has Sound and Couch menu groups that open on a saved val
     assert.doesNotMatch(section(body({ config_overrides: { couch_menu: false } }), 'Sound'), /\sopen/);
     assert.match(section(body({ config_overrides: { audio_night_mode: true } }), 'Sound'), /\sopen/);
     assert.match(section(body({ config_overrides: { stream_audio: false } }), 'Sound'), /\sopen/);
+    assert.match(section(body({ config_overrides: { play_audio_on_pc: true } }), 'Sound'), /\sopen/);
     assert.match(section(body({ config_overrides: { audio_sink: '{sink-avr}' } }), 'Sound'), /\sopen/);
     assert.match(section(body({ config_overrides: { couch_menu_hold_ms: 'soon' } }), 'Couch menu'), /\sopen/);
     const editorSource = await readFile(new URL('./src/components/devices/DeviceEditor.svelte', import.meta.url), 'utf8');
@@ -176,10 +178,11 @@ test('an app sets night mode, headphone surround and the couch menu for itself',
   const app = extra => ({ name: 'Game', cmd: 'game.exe', 'working-dir': '', 'prep-cmd': [], uuid: 'a', ...extra });
   const draft = new AppDraft(app({}));
   const html = render(CouchSettings, { props: { draft } }).body;
-  for (const label of ['Night mode', 'Headphone surround', 'Couch menu', 'Open the couch menu with', 'Controller chord',
+  for (const label of ['Play audio on this PC too', 'Night mode', 'Headphone surround', 'Couch menu', 'Open the couch menu with', 'Controller chord',
     'Controller chord hold', 'Corner hold', 'Keyboard chord']) {
     assert.match(html, new RegExp(label), label);
   }
+  draft.setTristate('play-audio-on-pc', 'on');
   draft.setTristate('audio-night-mode', 'on');
   draft.setTristate('couch-menu', 'off');
   draft.setText('couch-menu-open-with', 'keyboard');
@@ -189,10 +192,12 @@ test('an app sets night mode, headphone surround and the couch menu for itself',
   draft.setNumber('couch-menu-hold-ms', 1200);
   assert.equal(draft.invalid, false);
   assert.deepEqual(
-    Object.fromEntries(Object.entries(draft.record()).filter(([key]) => key.startsWith('couch-') || key.startsWith('audio-'))),
-    { 'audio-night-mode': true, 'couch-menu': false, 'couch-menu-open-with': 'keyboard',
+    Object.fromEntries(Object.entries(draft.record()).filter(([key]) => key.startsWith('couch-') || key.startsWith('audio-') || key === 'play-audio-on-pc')),
+    { 'play-audio-on-pc': true, 'audio-night-mode': true, 'couch-menu': false, 'couch-menu-open-with': 'keyboard',
       'couch-menu-keyboard-chord': 'ctrl+alt+end', 'couch-menu-hold-ms': 1200 },
   );
+  draft.setTristate('play-audio-on-pc', '');
+  assert.ok(!('play-audio-on-pc' in draft.record()));
   draft.setTristate('audio-night-mode', '');
   assert.ok(!('audio-night-mode' in draft.record()));
 });

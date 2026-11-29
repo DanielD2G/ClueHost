@@ -78,6 +78,15 @@ pub fn launched_through_steam(h: &Shared, launch: &Launch) -> bool {
             .is_some_and(|app| butterpollo_session::steam::launched_through_steam(&app))
 }
 
+/// Whether sound keeps playing on this PC during `launch`: true when either the client asked for
+/// host audio (`localAudioPlayMode=1`) or the effective stream config sets `play_audio_on_pc = true`
+/// (globally, per device, or per app), except for background Nucleus Co-op streams which always
+/// stay off the PC's speakers.
+pub fn plays_host_audio(config: &Config, launch: &Launch) -> bool {
+    launch.background != Some(true)
+        && (launch.host_audio || config.boolean("play_audio_on_pc", false))
+}
+
 /// The stream's settings: host, then device, then app, then the app's block for the device.
 pub fn effective_config(h: &Shared, launch: &Launch) -> Result<Config> {
     let mut config = h.config.read().unwrap().clone();
@@ -93,8 +102,9 @@ pub fn effective_config(h: &Shared, launch: &Launch) -> Result<Config> {
             // pen/touch injection is used for this app (`native_pen_touch`).
             ("absolute-left-release-delay", "absolute_left_release_delay"),
             ("native-pen-touch", "native_pen_touch"),
-            // Night mode, headphone surround and the couch menu for this app
-            // (the console's Sound and couch menu panel).
+            // Host audio, night mode, headphone surround and the couch menu for
+            // this app (the console's Sound and couch menu panel).
+            ("play-audio-on-pc", "play_audio_on_pc"),
             ("audio-night-mode", "audio_night_mode"),
             ("audio-headphone-surround", "audio_headphone_surround"),
             ("couch-menu", "couch_menu"),
@@ -623,5 +633,42 @@ mod tests {
         assert!(!eff.boolean("stream_audio", true));
         assert!(eff.audio_passthrough());
         assert_eq!(eff.get("audio_sink", ""), "HDMI AVR");
+    }
+
+    #[test]
+    fn play_audio_on_pc_overrides_per_app_and_device_and_respects_background() {
+        let f = crate::state::test_support::Fixture::new();
+        let client = f.client(u32::MAX);
+        let mut launch = f.launch(client.clone(), Role::Stream);
+        let base = effective_config(&f.host, &launch).unwrap();
+        assert!(!plays_host_audio(&base, &launch));
+
+        // Per-app override (`play-audio-on-pc`) enables host audio for that app without changing
+        // global config or requiring client localAudioPlayMode.
+        f.host.apps.write().unwrap()[0]
+            .extra
+            .insert("play-audio-on-pc".into(), serde_json::json!(true));
+        let app_cfg = effective_config(&f.host, &launch).unwrap();
+        assert!(app_cfg.boolean("play_audio_on_pc", false));
+        assert!(plays_host_audio(&app_cfg, &launch));
+
+        // Background streams keep sound off the PC even when play_audio_on_pc is enabled.
+        launch.background = Some(true);
+        assert!(!plays_host_audio(&app_cfg, &launch));
+
+        // Client-requested host_audio still works when play_audio_on_pc is false.
+        launch.background = None;
+        launch.host_audio = true;
+        assert!(plays_host_audio(&base, &launch));
+
+        // App-level false overrides a host-level true.
+        *f.host.config.write().unwrap() = Config::parse("play_audio_on_pc = true\n").unwrap();
+        f.host.apps.write().unwrap()[0]
+            .extra
+            .insert("play-audio-on-pc".into(), serde_json::json!(false));
+        launch.host_audio = false;
+        let app_off = effective_config(&f.host, &launch).unwrap();
+        assert!(!app_off.boolean("play_audio_on_pc", true));
+        assert!(!plays_host_audio(&app_off, &launch));
     }
 }

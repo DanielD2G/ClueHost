@@ -1301,6 +1301,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Setting | Key | Default | What it does |
 | --- | --- | --- | --- |
 | **Sound: Stream audio** | `stream_audio` | `true` | Send this PC's sound to the device. Turn it off when a stream is only used as an extra monitor and should stay silent. |
+| Sound: Play audio on this PC too | `play_audio_on_pc` | `false` | Keep sound playing on this PC's speakers or AV receiver instead of switching to virtual speakers. Leave it off globally and turn it on per app or device. |
 | Sound: Audio to stream | `audio_capture_mode` | `system` (System audio (selected playback device)) | System audio suits almost everyone. Game only streams the launched game alone, without browsers and notifications, but in stereo only and silent when the game cannot be verified. |
 | Audio devices: Audio device | `audio_sink` | empty | The audio output captured when the streaming device keeps sound playing on this PC, or when no virtual speakers exist. Leave it empty to use the Windows default output. |
 | Audio devices: Virtual speakers | `virtual_sink` | empty | The audio output made the Windows default during a stream, so sound goes to the device instead of the PC's speakers. Leave it empty to use Steam Streaming Speakers when installed. |

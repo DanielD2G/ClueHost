@@ -13,6 +13,18 @@ export const settings: Setting[] = [
     default: true,
   },
   {
+    key: 'play_audio_on_pc',
+    label: 'Play audio on this PC too',
+    description: "Keep sound playing on this PC's speakers or AV receiver instead of switching to virtual speakers. Leave it off globally and turn it on per app or device.",
+    details: 'A streaming device can still ask to play audio on this PC when this is off. Background streams stay off this PC regardless.',
+    category: 'audio',
+    group: 'Sound',
+    control: { kind: 'toggle' },
+    default: false,
+    inactiveHint: 'Turn on Stream audio to use this setting.',
+    visibleWhen: streamsAudio,
+  },
+  {
     key: 'audio_capture_mode',
     label: 'Audio to stream',
     description: 'System audio suits almost everyone. Game only streams the launched game alone, without browsers and notifications, but in stereo only and silent when the game cannot be verified.',

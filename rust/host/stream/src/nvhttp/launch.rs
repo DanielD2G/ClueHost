@@ -403,7 +403,10 @@ fn launch_back_half(
     match game {
         Some(game) => {
             let config = crate::stream::effective_config(h, &launch)?;
-            let on_pc = crate::stream::plays_on_pc(&config, launch.host_audio);
+            let on_pc = crate::stream::plays_on_pc(
+                &config,
+                crate::stream::plays_host_audio(&config, &launch),
+            );
             let instances = crate::stream::instance_routes(h, &config, on_pc);
             let size = launch_size(args, &config)?;
             let seat = h.nucleus.admit(crate::nucleus::Admission {

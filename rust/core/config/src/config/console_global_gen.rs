@@ -62,6 +62,7 @@ pub const GLOBAL: &[Setting] = console_settings! {
     "Audio" => [
         "virtual_sink", "Virtual audio device", Text;
         "stream_audio", "Stream audio", Bool;
+        "play_audio_on_pc", "Play audio on this PC too (keep PC speakers active while streaming)", Bool;
         "audio_passthrough", "PCM, Dolby Digital and Dolby Digital Plus audio", Bool;
         "audio_night_mode", "Night mode (evens out loud and quiet sound)", Bool;
         "audio_headphone_surround", "Headphone surround (surround sound rendered for headphones on a stereo device)", Bool;

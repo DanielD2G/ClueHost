@@ -355,6 +355,17 @@
         </select>
       </Field>
       <Field
+        label="Play audio on this PC too"
+        id="{uid}-play-audio-on-pc"
+        hint="Keep sound playing on this PC's speakers or AV receiver while streaming to this device instead of switching to virtual speakers, in place of Settings."
+      >
+        <select id="{uid}-play-audio-on-pc" class="select" bind:value={draft.audio.play_audio_on_pc}>
+          <option value="">Use the host setting</option>
+          <option value="on">On</option>
+          <option value="off">Off</option>
+        </select>
+      </Field>
+      <Field
         label="PCM and Dolby Digital audio"
         id="{uid}-passthrough"
         hint="Offer uncompressed PCM, Dolby Digital and Dolby Digital Plus to this device, in place of Settings. Other devices keep Opus."

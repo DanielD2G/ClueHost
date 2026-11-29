@@ -134,7 +134,7 @@ export interface Draft {
   release_delay: string;
   /** That delay exactly as stored, sent back while the field is untouched. */
   stored_release_delay?: unknown;
-  /** The device's sound overrides (`stream_audio`, `audio_passthrough`, `audio_night_mode`, `audio_headphone_surround`) as the selects show them; empty follows the host. */
+  /** The device's sound overrides (`stream_audio`, `play_audio_on_pc`, `audio_passthrough`, `audio_night_mode`, `audio_headphone_surround`) as the selects show them; empty follows the host. */
   audio: Record<AudioOverride, '' | 'on' | 'off'>;
   /** Those overrides exactly as stored, sent back while their choice is untouched. */
   stored_audio: Partial<Record<AudioOverride, unknown>>;
@@ -230,6 +230,7 @@ export const DISPLAY_OVERRIDE_OPTIONS = Object.fromEntries(
 /** The boolean sound options a device sets for itself, in its config overrides. */
 export const AUDIO_OVERRIDES = [
   'stream_audio',
+  'play_audio_on_pc',
   'audio_passthrough',
   'audio_night_mode',
   'audio_headphone_surround',

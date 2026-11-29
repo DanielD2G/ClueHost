@@ -58,6 +58,7 @@ export type TristateKey =
   | 'terminate-on-pause'
   | 'lossless-scaling-legacy-auto-detect'
   | 'rtx-video'
+  | 'play-audio-on-pc'
   | 'audio-night-mode'
   | 'audio-headphone-surround'
   | 'couch-menu';

@@ -43,6 +43,7 @@ export const OVERRIDE_ALLOWED: readonly string[] = [
   'audio_headphone_surround',
   'virtual_sink',
   'stream_audio',
+  'play_audio_on_pc',
   'stream_mic',
   'adapter_name',
   'adapter_pnp_id',

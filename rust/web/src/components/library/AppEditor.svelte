@@ -113,7 +113,7 @@
         (draft.flag('gen1-framegen-fix') ? 1 : 0) +
         extraOverrides,
       couch:
-        (['audio-night-mode', 'audio-headphone-surround', 'couch-menu'] as const).filter((key) => draft.tristate(key) !== '').length +
+        (['play-audio-on-pc', 'audio-night-mode', 'audio-headphone-surround', 'couch-menu'] as const).filter((key) => draft.tristate(key) !== '').length +
         (['couch-menu-open-with', 'couch-menu-controller-chord', 'couch-menu-keyboard-chord'] as const)
           .filter((key) => draft.text(key).trim() !== '').length +
         (['couch-menu-hold-ms', 'couch-menu-corner-hold-ms'] as const).filter((key) => draft.number(key) !== undefined).length,

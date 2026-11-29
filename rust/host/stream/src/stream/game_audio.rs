@@ -63,7 +63,7 @@ impl GameAudio {
                             ),
                         }
                         .map_err(|error| format!("{error:#}"));
-                        if !s.launch.host_audio {
+                        if !super::plays_host_audio(&config, &s.launch) {
                             routes.update(&h, &s, &config, selected.as_ref().ok());
                         }
                         *target.lock().unwrap() = selected;
