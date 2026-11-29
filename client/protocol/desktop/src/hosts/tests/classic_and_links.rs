@@ -283,6 +283,10 @@ fn a_pc_reads_as_away_before_its_punched_path_is_tried() {
     // Once it reads as away, or while a punched path is up (it answers at once), the punch is tried.
     assert!(punches_now(true, || panic!("not asked")));
     assert!(punches_now(false, || true));
+    // A punched invite's loopback address or an in-flight tunnel punches immediately before Offline.
+    assert!(super::super::poll::should_punch_for_tunnel("127.78.1.2", || panic!("not asked")));
+    assert!(super::super::poll::should_punch_for_tunnel("192.0.2.1", || true));
+    assert!(!super::super::poll::should_punch_for_tunnel("192.0.2.1", || false));
     // A failed poll marks the PC Offline, which the next poll punches from.
     let mut hosts = Hosts::without_discovery(vec![paired_record("uid")], Arc::new(|| {}));
     let id = hosts.list[0].id;

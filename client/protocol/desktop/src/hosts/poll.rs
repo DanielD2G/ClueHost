@@ -459,8 +459,11 @@ impl Hosts {
                 }
             }
             // Every direct path failed: a punched one, where the PC gave this device its key, once
-            // the PC reads as away (`punches_now`).
-            let punch = punches_now(away, || nightjar_core::internet::connected(&record.unique_id).is_some());
+            // the PC reads as away (`punches_now`), or while its stored address is a tunnel or a
+            // tunnel is already active/punching (for example right after redeeming a punched invite).
+            let punch = punches_now(away, || {
+                should_punch_for_tunnel(&record.address, || nightjar_core::internet::active(&record.unique_id))
+            });
             if let Some(reply) = internet_reply(&record).filter(|_| record.pinned_address.is_none() && punch) {
                 let asked = |address: String| tried.contains(&address);
                 let tried = nightjar_core::internet::Tried {
@@ -548,6 +551,12 @@ pub(super) fn punches_now(away: bool, tunnel_up: impl FnOnce() -> bool) -> bool 
     } else {
         nightjar_policy::hosts::punches_now(false, false, tunnel_up())
     }
+}
+
+/// Whether the host's active address or in-flight tunnel requires punching immediately even before
+/// the host has transitioned to `Reach::Offline`.
+pub(super) fn should_punch_for_tunnel(address: &str, tunnel_active: impl FnOnce() -> bool) -> bool {
+    nightjar_policy::hosts::is_tunnel_address(address) || tunnel_active()
 }
 
 /// The addresses a poll tries in turn.

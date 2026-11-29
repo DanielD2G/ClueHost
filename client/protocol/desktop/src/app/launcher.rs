@@ -401,7 +401,12 @@ impl App {
                     match (result, id) {
                         (Ok(redeemed), Some(id)) => {
                             self.save_hosts();
-                            self.hosts.load_apps(id);
+                            // A punched invite swaps the invite tunnel for the device's own tunnel;
+                            // wait for `apply_invite`'s poll to bring it online so `follow_native`
+                            // / `follow_classic` loads apps instead of failing into `Apps::Failed`.
+                            if redeemed.path != nightjar_core::internet::InternetPath::Punched {
+                                self.hosts.load_apps(id);
+                            }
                             self.launcher.open(Screen::Apps(id));
                             self.launcher.notify(
                                 tr("Invite accepted"),
