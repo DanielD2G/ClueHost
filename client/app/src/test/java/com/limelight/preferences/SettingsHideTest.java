@@ -48,18 +48,17 @@ import static org.robolectric.Shadows.shadowOf;
         shadows = com.limelight.PcViewLifecycleTest.NoNativeMoonBridge.class,
         instrumentedPackages = "com.limelight.nvstream.jni")
 public class SettingsHideTest {
-    /** A touch-screen handheld with nothing attached, that does not fold, on a chip Chipset tuning leaves alone. */
+    /** A touch-screen handheld with nothing attached, that does not fold. */
     static final SettingDevices NOTHING_ATTACHED = new Devices();
 
     /** Device facts a test switches. */
     static final class Devices implements SettingDevices {
-        boolean touchpad, mouse, keyboard, folds, tunedChip, television, touchscreen = true;
+        boolean touchpad, mouse, keyboard, folds, television, touchscreen = true;
         @Override public boolean touchscreen() { return touchscreen; }
         @Override public boolean touchpad() { return touchpad; }
         @Override public boolean mouse() { return mouse; }
         @Override public boolean keyboard() { return keyboard; }
         @Override public boolean folds() { return folds; }
-        @Override public boolean tunedChip() { return tunedChip; }
         @Override public boolean television() { return television; }
     }
 
@@ -255,8 +254,6 @@ public class SettingsHideTest {
             new Row("list_resolution_screen2", "streaming", NOTHING, on("checkbox_dual_screen"), set("list_resolution_screen2", "1280x720")),
             new Row("checkbox_covering_decoder_size", "streaming", NOTHING, set(com.limelight.ui.StreamOrientation.PREF, "rotate"),
                     on("checkbox_covering_decoder_size")),
-            new Row("checkbox_experimental_chipset_tuning", "advanced", true, NOTHING, (e, d) -> d.tunedChip = true,
-                    on("checkbox_experimental_chipset_tuning")),
             new Row("checkbox_tv_display_compatibility", "advanced", true, NOTHING, (e, d) -> d.television = true,
                     on("checkbox_tv_display_compatibility")),
             new Row("game_info_igdb_client_secret", "advanced", NOTHING,
@@ -266,7 +263,7 @@ public class SettingsHideTest {
     private void reset(BiConsumer<SharedPreferences.Editor, Devices> state) {
         prefs().edit().clear().commit();
         gameInfoKeys().edit().clear().commit();
-        devices.touchpad = devices.mouse = devices.keyboard = devices.folds = devices.tunedChip = devices.television = false;
+        devices.touchpad = devices.mouse = devices.keyboard = devices.folds = devices.television = false;
         devices.touchscreen = true;
         SharedPreferences.Editor editor = prefs().edit();
         state.accept(editor, devices);
@@ -510,17 +507,6 @@ public class SettingsHideTest {
             }
         }
         return null;
-    }
-
-    @Test
-    public void chipsetTuningIsLeftOutOnlyOnAChipKnownNotToBeTuned() {
-        assertTrue(SettingDevices.tunedChip("Mediatek", "mt6893"));
-        assertTrue(SettingDevices.tunedChip("Samsung", "s5e9925"));
-        assertTrue("Tensor may name its decoders c2.exynos", SettingDevices.tunedChip("Google", "gs201"));
-        assertFalse(SettingDevices.tunedChip("QTI", "qcom"));
-        assertTrue("before Android 12, by its hardware name", SettingDevices.tunedChip(null, "exynos2100"));
-        assertFalse(SettingDevices.tunedChip(null, "qcom"));
-        assertTrue("an unknown chip may be one", SettingDevices.tunedChip(null, "something"));
     }
 
     @Test

@@ -14,8 +14,6 @@
     <string name="frame_warp_reason_full_chroma">увімкнено повну кольоровість</string>
     <string name="frame_warp_reason_renderer">не вдалося запустити виведення через GPU</string>
     <string name="frame_warp_replaces_upscaling">Frame Warp виводить зображення без масштабування.</string>
-    <string name="title_experimental_chipset_tuning">Налаштування чипсета</string>
-    <string name="summary_experimental_chipset_tuning">На деяких пристроях може порушити декодування. Дає декодерам MediaTek Dimensity і Samsung Exynos додаткові налаштування низької затримки, що мають зменшити затримку декодування; інші чипсети не зачіпаються. Залиште вимкненим, якщо декодер не відстає.</string>
     <string name="title_tv_display_compatibility">Плавне відео на ТБ</string>
     <string name="summary_tv_display_compatibility">На більшості ТБ залиште вимкненим: Nightjar автоматично ввімкне невидимий шар композитора, якщо виведення кадрів застопориться або завмре. Увімкніть, щоб примусово активувати цей шар із самого початку на ТБ, які одразу смикаються, блимають чи перезавантажуються.</string>
     <string name="scut_deleted_pc">ПК видалено</string>

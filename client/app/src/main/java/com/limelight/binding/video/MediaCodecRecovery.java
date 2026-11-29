@@ -87,11 +87,11 @@ final class MediaCodecRecovery {
                 // Frames inside the codec are gone; the scheduler counts from here.
                 r.decoderDepthBase = r.numFramesIn - r.numFramesOut;
                 r.submitWork.reset();
-                r.debt.reset();
+                r.framePresenter.cadenceGuard.onFlushOrReset();
+                PacingCadenceGuard.resetAccumulators(r.debt, r.residency, r.framePresenter.displayQueue);
                 if (r.hostFrameTimes) {
                     r.hostFrameClock.reset();
                     r.presentScheduler.reset();
-                    r.residency.reset();
                     r.inFlight.reset();
                 }
 

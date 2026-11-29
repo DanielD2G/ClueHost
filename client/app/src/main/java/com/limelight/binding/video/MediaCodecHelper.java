@@ -163,21 +163,8 @@ public class MediaCodecHelper {
                                                       boolean lowLatency, boolean vendorLowLatency, boolean performanceHints,
                                                       boolean disableHevcLowLatency) {
         return setDecoderLowLatencyOptions(videoFormat, decoderInfo, tryNumber, lowLatency, vendorLowLatency,
-                performanceHints, disableHevcLowLatency, false);
-    }
-
-    /**
-     * Experimental chipset tuning (opt-in, off by default): Codec2 MediaTek decoders also get
-     * "vdec-lowlatency", which MediaTek's ACodec only reads for OMX today, and Exynos decoders get
-     * the attainable operating rate next to real-time priority, like Tensor. Both leave after the
-     * first try so a decoder that rejects them falls back to the default ladder.
-     */
-    public static boolean setDecoderLowLatencyOptions(MediaFormat videoFormat, MediaCodecInfo decoderInfo, int tryNumber,
-                                                      boolean lowLatency, boolean vendorLowLatency, boolean performanceHints,
-                                                      boolean disableHevcLowLatency, boolean chipsetTuning) {
-        return setDecoderLowLatencyOptions(videoFormat, decoderInfo, tryNumber, lowLatency, vendorLowLatency,
                 performanceHints, disableHevcLowLatency ? PreferenceConfiguration.HEVC_LOW_LATENCY_OFF :
-                        PreferenceConfiguration.HEVC_LOW_LATENCY_AUTO, chipsetTuning);
+                        PreferenceConfiguration.HEVC_LOW_LATENCY_AUTO);
     }
 
     static boolean omitsHevcLowLatencyFlags(String mimeType, String decoderName, int hevcLowLatencyMode) {
@@ -216,17 +203,17 @@ public class MediaCodecHelper {
 
     public static boolean setDecoderLowLatencyOptions(MediaFormat videoFormat, MediaCodecInfo decoderInfo, int tryNumber,
                                                       boolean lowLatency, boolean vendorLowLatency, boolean performanceHints,
-                                                      int hevcLowLatencyMode, boolean chipsetTuning) {
+                                                      int hevcLowLatencyMode) {
         return setDecoderLowLatencyOptions(videoFormat, decoderInfo, tryNumber, lowLatency, vendorLowLatency,
-                performanceHints, hevcLowLatencyMode, chipsetTuning, true);
+                performanceHints, hevcLowLatencyMode, true);
     }
 
     /** As above; without logOverrides the Amlogic HEVC warnings stay out, for a format that is only compared. */
     static boolean setDecoderLowLatencyOptions(MediaFormat videoFormat, MediaCodecInfo decoderInfo, int tryNumber,
                                                boolean lowLatency, boolean vendorLowLatency, boolean performanceHints,
-                                               int hevcLowLatencyMode, boolean chipsetTuning, boolean logOverrides) {
+                                               int hevcLowLatencyMode, boolean logOverrides) {
         return MediaCodecLowLatencyOptions.setDecoderLowLatencyOptions(videoFormat, decoderInfo, tryNumber,
-                lowLatency, vendorLowLatency, performanceHints, hevcLowLatencyMode, chipsetTuning, logOverrides);
+                lowLatency, vendorLowLatency, performanceHints, hevcLowLatencyMode, logOverrides);
     }
 
     static int googleOperatingRate(MediaFormat format, MediaCodecInfo decoderInfo) {
@@ -248,9 +235,9 @@ public class MediaCodecHelper {
 
     static List<String> vendorAddedKeys(List<String> configured, MediaFormat keyless, MediaCodecInfo decoderInfo,
                                         int tryNumber, boolean lowLatency, boolean performanceHints,
-                                        int hevcLowLatencyMode, boolean chipsetTuning, List<String> vendorParams) {
+                                        int hevcLowLatencyMode, List<String> vendorParams) {
         return MediaCodecLowLatencyOptions.vendorAddedKeys(configured, keyless, decoderInfo, tryNumber,
-                lowLatency, performanceHints, hevcLowLatencyMode, chipsetTuning, vendorParams);
+                lowLatency, performanceHints, hevcLowLatencyMode, vendorParams);
     }
 
     static List<String> droppedTuningKeys(List<String> firstTry, List<String> configured) {

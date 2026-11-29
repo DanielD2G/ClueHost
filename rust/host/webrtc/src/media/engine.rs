@@ -1,9 +1,13 @@
 //! Sans-IO str0m [`Engine`], RTP timestamping, DataChannel lifecycle and AV1 OBU stripping.
 
 use super::{DISCONNECT_TIMEOUT, Datagram, IdrReason, Outgoing, TransportEvent, VideoFrame};
-use crate::sdp::{
-    AUDIO_PT, CONTROL_LABEL, GAMEPAD_LABEL, INPUT_LABEL, OfferSpec, SessionIds, VIDEO_PT,
-    VideoCodec,
+use crate::{
+    bwe::WebRtcBwe,
+    ice_resilience::{IceAction, IceRestartState, TrickleCandidate, parse_trickle_candidate},
+    sdp::{
+        AUDIO_PT, CONTROL_LABEL, GAMEPAD_LABEL, INPUT_LABEL, OfferSpec, SessionIds, VIDEO_PT,
+        VideoCodec,
+    },
 };
 use anyhow::{Context, Result, anyhow, bail};
 use butterpollo_media_policy::network_pacing;
@@ -105,8 +109,10 @@ pub struct Engine {
     idr: Vec<IdrReason>,
     pub(super) connected: bool,
     closed: bool,
-    /// Since when the ICE path has been down, while it is.
+    /// Since when the ICE path has been down, while it is (mirrored from `ice`).
     pub(super) disconnected_since: Option<Instant>,
+    ice: IceRestartState,
+    bwe: WebRtcBwe,
     /// RTP timestamp and accumulated wire bytes of the video frame currently being emitted in `poll`.
     emitting_rtp_ts: Option<u32>,
     emitting_frame_bytes: usize,
@@ -150,6 +156,8 @@ impl Engine {
             connected: false,
             closed: false,
             disconnected_since: None,
+            ice: IceRestartState::default(),
+            bwe: WebRtcBwe::new(spec.video.bitrate_kbps),
             emitting_rtp_ts: None,
             emitting_frame_bytes: 0,
             frame_wire_bytes: 0,
@@ -202,6 +210,31 @@ impl Engine {
         std::mem::take(&mut self.idr)
     }
 
+    /// Add a client trickle ICE candidate to `str0m`. Invalid or end-of-candidates markers are
+    /// ignored without failing the session.
+    pub fn add_remote_candidate(&mut self, raw: &str) -> bool {
+        match parse_trickle_candidate(raw) {
+            TrickleCandidate::Candidate(candidate) => {
+                self.rtc.add_remote_candidate(candidate);
+                true
+            }
+            TrickleCandidate::EndOfCandidates => false,
+            TrickleCandidate::Invalid(reason) => {
+                tracing::debug!(reason, "webrtc: ignoring invalid trickle candidate");
+                false
+            }
+        }
+    }
+
+    /// Inform the TWCC BWE controller of a severe pacer backlog drop so bitrate dampens instead
+    /// of looping fixed-rate backlog drops and IDRs.
+    pub fn note_pacer_backlog(&mut self, now: Instant) {
+        if let Some(target_kbps) = self.bwe.on_congestion_signal(now, true) {
+            self.events
+                .push(TransportEvent::BitrateEstimate { target_kbps });
+        }
+    }
+
     /// A datagram that arrived on the socket. The port is public, so anyone can send to it:
     /// str0m is only asked to handle what it says is for this session (`Rtc::accepts`), and
     /// whatever it still refuses is dropped, counted and logged, never fatal.
@@ -251,19 +284,26 @@ impl Engine {
             .handle_input(Input::Timeout(now))
             .map_err(|e| anyhow!("webrtc transport failed: {e}"))?;
         let wake = self.poll(now)?;
-        let Some(since) = self.disconnected_since else {
-            return Ok(wake);
-        };
-        let deadline = since + DISCONNECT_TIMEOUT;
-        if now < deadline {
-            return Ok(wake.min(deadline));
+        match self.ice.poll(now) {
+            IceAction::None => {}
+            IceAction::TriggerRestart => {
+                tracing::warn!("webrtc: ICE path still down; requesting fast ICE restart");
+                self.events.push(TransportEvent::IceRestartNeeded);
+            }
+            IceAction::GraceExpired => {
+                if !self.closed {
+                    tracing::warn!(
+                        "webrtc: the connection did not come back within {:?}, closing",
+                        DISCONNECT_TIMEOUT
+                    );
+                    self.closed = true;
+                }
+            }
         }
-        if !self.closed {
-            tracing::warn!(
-                "webrtc: the connection did not come back within {:?}, closing",
-                DISCONNECT_TIMEOUT
-            );
-            self.closed = true;
+        if !self.closed
+            && let Some(deadline) = self.ice.next_deadline()
+        {
+            return Ok(wake.min(deadline));
         }
         Ok(wake)
     }
@@ -322,15 +362,16 @@ impl Engine {
                     // it, Disconnected is an outage and Checking is ICE searching for a new pair
                     // (a handover): the path is down until a pair is back.
                     IceConnectionState::Disconnected | IceConnectionState::Checking => {
-                        if self.connected && self.disconnected_since.is_none() {
+                        if self.connected && self.ice.on_disconnected(now) {
                             tracing::warn!("webrtc: the ICE path is down");
-                            self.disconnected_since = Some(now);
+                            self.disconnected_since = self.ice.disconnected_since();
                             self.events.push(TransportEvent::Disconnected);
                         }
                     }
                     IceConnectionState::Connected | IceConnectionState::Completed
-                        if self.disconnected_since.take().is_some() =>
+                        if self.ice.on_reconnected() =>
                     {
+                        self.disconnected_since = None;
                         tracing::info!("webrtc: the ICE path is back");
                         self.events.push(TransportEvent::Reconnected);
                         // Whatever was written meanwhile went nowhere: start again from a
@@ -338,6 +379,27 @@ impl Engine {
                         self.idr.push(IdrReason::Reconnected);
                     }
                     _ => {}
+                }
+            }
+            Event::EgressBitrateEstimate(kind) => {
+                if let Some(target_kbps) = self.bwe.on_bwe(now, kind) {
+                    self.events
+                        .push(TransportEvent::BitrateEstimate { target_kbps });
+                }
+            }
+            Event::PeerStats(stats) => {
+                if let Some(target_kbps) =
+                    self.bwe
+                        .on_twcc_stats(now, stats.egress_loss_fraction, stats.rtt)
+                {
+                    self.events
+                        .push(TransportEvent::BitrateEstimate { target_kbps });
+                }
+            }
+            Event::MediaEgressStats(stats) if stats.mid == self.ids.video_mid => {
+                if let Some(target_kbps) = self.bwe.on_egress_stats(now, stats.nacks, stats.loss) {
+                    self.events
+                        .push(TransportEvent::BitrateEstimate { target_kbps });
                 }
             }
             Event::KeyframeRequest(request) => {

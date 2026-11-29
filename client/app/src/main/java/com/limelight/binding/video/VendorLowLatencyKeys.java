@@ -222,14 +222,36 @@ final class VendorLowLatencyKeys {
     }
 
     /**
+     * Whether this MediaTek configure target is AV1, including Dolby Vision Profile 10 decoders
+     * ({@code c2.mtk.dvav1*}) whose MIME type is {@code video/dolby-vision} rather than
+     * {@code video/av01}.
+     */
+    static boolean isMediaTekAv1(String mimeType, String decoderName) {
+        if ("video/av01".equals(mimeType)) {
+            return true;
+        }
+        if (decoderName == null) {
+            return false;
+        }
+        String lower = decoderName.toLowerCase(Locale.ROOT);
+        return (lower.startsWith("c2.mtk.") || lower.startsWith("omx.mtk."))
+                && (lower.contains("av1") || lower.contains("dvav1"));
+    }
+
+    /**
      * The whole MediaTek preset for a configure try, set by name whether or not the decoder lists
-     * it: the shorter queues on try 0, the full preset after that. AV1 gets only the switches
-     * (MEDIATEK_AV1) on every try: a MediaTek AV1 decoder on a Fire TV showed rainbow colours for
-     * whole streams with the shorter queues and again with the full preset, without reporting a
-     * single error and with no loss on the PC's side, so no fallback try ran (issue 56).
+     * it: the shorter queues on try 0, the full preset after that. AV1 (and AV1 Dolby Vision) gets
+     * only the switches (MEDIATEK_AV1) on every try: a MediaTek AV1 decoder on a Fire TV showed
+     * rainbow colours for whole streams with the shorter queues and again with the full preset,
+     * without reporting a single error and with no loss on the PC's side, so no fallback try ran
+     * (issue 56).
      */
     static Map<String, Integer> mediaTekKeys(int tryNumber, String mimeType) {
-        if ("video/av01".equals(mimeType)) {
+        return mediaTekKeys(tryNumber, mimeType, null);
+    }
+
+    static Map<String, Integer> mediaTekKeys(int tryNumber, String mimeType, String decoderName) {
+        if (isMediaTekAv1(mimeType, decoderName)) {
             return MEDIATEK_AV1;
         }
         return tryNumber == 0 ? MEDIATEK_SHORT : MEDIATEK;

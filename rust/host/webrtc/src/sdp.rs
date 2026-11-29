@@ -21,6 +21,7 @@ pub const VIDEO_PT: u8 = 96;
 pub const VIDEO_RTX_PT: u8 = 97;
 pub const AUDIO_PT: u8 = 111;
 pub const MID_EXT_ID: u8 = 4;
+pub const TRANSPORT_CC_EXT_ID: u8 = 5;
 pub const PLAYOUT_DELAY_EXT_ID: u8 = 6;
 pub const COLOR_SPACE_EXT_ID: u8 = 9;
 pub const PLAYOUT_DELAY_URI: &str = "http://www.webrtc.org/experiments/rtp-hdrext/playout-delay";
@@ -211,10 +212,18 @@ fn video_codec_and_format(mode: &VideoMode) -> Result<(Codec, FormatParams)> {
 }
 
 /// The Rtc configuration both for the host and, with `set_ice_lite(false)`, for a test client: one
-/// video codec and Opus at fixed payload types, RTX when the spec asks for it, and no transport-cc or REMB.
+/// video codec and Opus at fixed payload types, RTX when the spec asks for it, TWCC header/feedback
+/// negotiation + periodic stats for adaptive bitrate control (`bwe`), and no REMB.
+///
+/// We intentionally leave str0m's built-in `enable_bwe` off so str0m keeps its `NullPacer` and
+/// releases packets immediately to Rubylight's own `SendQueue` pacer (avoiding double-pacing,
+/// 40 ms leaky-bucket keyframe stalls, and SSRC-0 probe padding packets on `VIDEO_PT`). str0m still
+/// records every outgoing TWCC sequence number and processes incoming RTCP TWCC reports into
+/// `PeerStats` (`egress_loss_fraction`, `rtt`) alongside `MediaEgressStats` (`nacks`, `loss`).
 pub fn rtc_config(spec: &OfferSpec) -> Result<RtcConfig> {
     let mut exts = ExtensionMap::empty();
     exts.set(MID_EXT_ID, Extension::RtpMid);
+    exts.set(TRANSPORT_CC_EXT_ID, Extension::TransportSequenceNumber);
     exts.set(PLAYOUT_DELAY_EXT_ID, Extension::PlayoutDelay);
     if spec.video.hdr {
         // Offered as the protocol requires, never sent.
@@ -224,6 +233,7 @@ pub fn rtc_config(spec: &OfferSpec) -> Result<RtcConfig> {
         .set_ice_lite(true)
         .clear_codecs()
         .set_extension_map(exts)
+        .set_stats_interval(Some(crate::bwe::STATS_INTERVAL))
         // A 4K keyframe is a few thousand packets; the default keeps 1000.
         .set_send_buffer_video(4096);
     let (codec, format) = video_codec_and_format(&spec.video)?;
@@ -251,9 +261,10 @@ pub fn rtc_config(spec: &OfferSpec) -> Result<RtcConfig> {
         },
     );
     for params in codecs.iter_mut() {
-        params.set_fb_transport_cc(false);
+        let is_video = params.spec().codec.is_video();
+        params.set_fb_transport_cc(is_video);
         params.set_fb_remb(false);
-        if params.spec().codec.is_video() {
+        if is_video {
             params.set_fb_pli(true);
             params.set_fb_fir(true);
             params.set_fb_nack(spec.rtx);
@@ -302,6 +313,18 @@ pub fn create_offer(rtc: &mut Rtc, spec: &OfferSpec) -> Result<Offer> {
         control,
         gamepad,
     };
+    Ok(Offer { sdp, pending, ids })
+}
+
+/// Generate a re-offer carrying fresh ICE credentials (`ice_restart`) while keeping the existing
+/// local candidates and media sections intact.
+pub fn create_ice_restart_offer(rtc: &mut Rtc, ids: SessionIds, spec: &OfferSpec) -> Result<Offer> {
+    let mut api = rtc.sdp_api();
+    api.ice_restart(true);
+    let (offer, pending) = api
+        .apply()
+        .ok_or_else(|| anyhow!("the ICE restart offer has no changes"))?;
+    let sdp = edit_offer(&offer.to_sdp_string(), spec)?;
     Ok(Offer { sdp, pending, ids })
 }
 

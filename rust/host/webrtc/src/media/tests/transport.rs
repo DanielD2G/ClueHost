@@ -231,7 +231,11 @@ fn a_path_back_after_five_seconds_resumes_with_one_keyframe() {
     assert!(!link.host.is_disconnected() && !link.host.is_closed());
     assert_eq!(
         link.host_events,
-        [TransportEvent::Disconnected, TransportEvent::Reconnected]
+        [
+            TransportEvent::Disconnected,
+            TransportEvent::IceRestartNeeded,
+            TransportEvent::Reconnected,
+        ]
     );
     assert_eq!(link.idr, [IdrReason::Reconnected]);
 }
@@ -554,4 +558,46 @@ fn worker_drain_commands_caps_each_pass_and_keeps_wake_armed() {
 
     drop(handle);
     assert!(!drain_commands(&rx, &shared, |_| {}));
+}
+
+#[test]
+fn twcc_feedback_adapts_bitrate_on_loss_and_accepts_trickle_candidates() {
+    let s = spec(VideoCodec::H264, false);
+    let initial_kbps = s.video.bitrate_kbps;
+    let mut link = Link::connected(s);
+    link.host_events.clear();
+
+    assert!(
+        link.host
+            .add_remote_candidate("candidate:1 1 udp 2122260223 192.168.1.25 51234 typ host")
+    );
+    assert!(!link.host.add_remote_candidate(""));
+    assert!(!link.host.add_remote_candidate("garbage"));
+
+    // Send video over 600 ms while dropping one packet per frame so real RTCP TWCC reports
+    // reach the host and `PeerStats.egress_loss_fraction` drives a smooth bitrate step-down.
+    for i in 0..35u64 {
+        let key = i == 0;
+        link.drop_rtp = Some(link.rtp_seen);
+        link.video(h264_frame(key, 3_000), i * 16, key);
+        link.run(Duration::from_millis(16));
+    }
+    link.run(Duration::from_millis(150));
+
+    assert!(
+        link.wire_ext_ids.contains(&crate::sdp::TRANSPORT_CC_EXT_ID),
+        "TWCC header extension missing from wire packets: {:?}",
+        link.wire_ext_ids
+    );
+    let stepped_down = link.host_events.iter().find_map(|ev| match ev {
+        TransportEvent::BitrateEstimate { target_kbps } if *target_kbps < initial_kbps => {
+            Some(*target_kbps)
+        }
+        _ => None,
+    });
+    assert!(
+        stepped_down.is_some(),
+        "expected TWCC loss feedback to emit a lower BitrateEstimate (< {initial_kbps}), events={:?}",
+        link.host_events
+    );
 }

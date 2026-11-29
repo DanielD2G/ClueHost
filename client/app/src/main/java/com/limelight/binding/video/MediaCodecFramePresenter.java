@@ -21,6 +21,8 @@ final class MediaCodecFramePresenter {
 
     // Lowest latency and Balanced: a buffer too many in the display's queue (nightjar#7).
     final DisplayQueueWatch displayQueue = new DisplayQueueWatch();
+    // Reconnect zero-debt flush, Smoothest mismatched-refresh residency guard, and C2 queue guard.
+    final PacingCadenceGuard cadenceGuard = new PacingCadenceGuard();
     // Why the catch-up loop wants to drop the output it holds; see wantsCatchUp.
     private String catchUpReason;
     private final FrameLatencyStats.OutputTimes debtTimes = new FrameLatencyStats.OutputTimes();
@@ -182,6 +184,24 @@ final class MediaCodecFramePresenter {
             drained++;
             if (scheduled) noteResidency(lastIndex);
             else if (smooth) noteDebt(lastIndex);
+        }
+
+        if (smooth && outIndex != MediaCodec.INFO_OUTPUT_FORMAT_CHANGED && !r.stopping &&
+                r.codecRecoveryType.get() == MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE) {
+            int depth = DecoderQueuePolicy.depth(r.numFramesIn, r.numFramesOut, r.decoderDepthBase);
+            PacingCadenceGuard.Action guardAction = cadenceGuard.evaluateResidency(
+                    r.frameLatencyStats.getInputToOutputNs(lastIndex),
+                    r.vsyncPacer.contentIntervalNs(),
+                    r.vsyncIntervalNs,
+                    depth,
+                    true);
+            if (guardAction == PacingCadenceGuard.Action.FLUSH_STALE_CADENCE) {
+                PacingCadenceGuard.resetAccumulators(r.debt, r.residency, displayQueue);
+            } else if (guardAction == PacingCadenceGuard.Action.TRIM_ONE_FRAME && drained == 0 && !r.debt.shouldDrop()) {
+                r.frameLatencyStats.onOutputDropped(lastIndex, "cadence_residency", r.nowNs(), reportsRenderTimes());
+                r.videoDecoder.releaseOutputBuffer(lastIndex, false);
+                return outIndex;
+            }
         }
 
         if (smooth && drained == 0 && outIndex != MediaCodec.INFO_OUTPUT_FORMAT_CHANGED && !r.stopping &&

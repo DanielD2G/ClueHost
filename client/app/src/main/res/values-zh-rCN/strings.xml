@@ -14,8 +14,6 @@
     <string name="frame_warp_reason_full_chroma">已开启全色度</string>
     <string name="frame_warp_reason_renderer">GPU 渲染路径未能启动</string>
     <string name="frame_warp_replaces_upscaling">Frame Warp 绘制画面时不进行放大。</string>
-    <string name="title_experimental_chipset_tuning">芯片组调优</string>
-    <string name="summary_experimental_chipset_tuning">在某些设备上可能导致无法解码。为 MediaTek 天玑和三星 Exynos 解码器添加额外的低延迟设置，旨在降低解码延迟；其他芯片组不受影响。除非解码器跟不上，否则请保持关闭。</string>
     <string name="title_tv_display_compatibility">保持电视画面流畅</string>
     <string name="summary_tv_display_compatibility">大多数电视上请保持关闭：如果显示节奏停滞或冻结，Nightjar 会自动启用不可见的合成器图层。在开始流式传输后立即出现卡顿、闪烁或重启的电视上，可开启以从头强制启用该图层。</string>
     <string name="scut_deleted_pc">电脑已删除</string>

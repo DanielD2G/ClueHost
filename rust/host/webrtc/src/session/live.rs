@@ -3,8 +3,9 @@
 use super::{BIND_WAIT, Bridge};
 use crate::{
     guests::{self, OwnerGuard},
+    ice_resilience::{TrickleCandidate, collect_local_candidates, parse_trickle_candidate},
     input,
-    media::{self, MediaHandle, Pacing, TransportOptions},
+    media::{self, CandidateSender, MediaHandle, Pacing, TransportOptions},
     sdp::{self, AudioMode, OfferSpec, VideoCodec, VideoMode},
 };
 use anyhow::{Context, Result, anyhow, bail};
@@ -98,7 +99,10 @@ pub(super) async fn prepare(
         rtx: h.config.read().unwrap().webrtc_rtx(),
     };
     let mut rtc = sdp::rtc_config(&spec)?.build(Instant::now());
-    rtc.add_local_candidate(str0m::Candidate::host(local, "udp").context("the host candidate")?);
+    let extra = [signalled_local];
+    for candidate in collect_local_candidates(local, &extra, None) {
+        rtc.add_local_candidate(candidate);
+    }
     let offer = sdp::create_offer(&mut rtc, &spec)?;
     Ok(Prepared {
         socket: Some(socket),
@@ -128,8 +132,9 @@ pub(super) fn go_live(
     settings: StreamSettings,
     mut prepared: Prepared,
     answer: &str,
+    early_candidates: &[String],
     bridge: &Arc<Bridge>,
-) -> Result<(Arc<Session>, Option<OwnerGuard>), Rejected> {
+) -> Result<(Arc<Session>, Option<OwnerGuard>, CandidateSender), Rejected> {
     let started = start_live(
         h,
         media,
@@ -138,6 +143,7 @@ pub(super) fn go_live(
         &settings,
         &mut prepared,
         answer,
+        early_candidates,
         bridge,
     );
     if started.is_err() {
@@ -169,8 +175,9 @@ fn start_live(
     settings: &StreamSettings,
     prepared: &mut Prepared,
     answer: &str,
+    early_candidates: &[String],
     bridge: &Arc<Bridge>,
-) -> Result<(Arc<Session>, Option<OwnerGuard>), Rejected> {
+) -> Result<(Arc<Session>, Option<OwnerGuard>, CandidateSender), Rejected> {
     let (Some(socket), Some(mut rtc), Some(offer)) = (
         prepared.socket.take(),
         prepared.rtc.take(),
@@ -180,6 +187,11 @@ fn start_live(
     };
     let (ids, answered) =
         sdp::accept_answer(&mut rtc, offer, answer, &prepared.spec).map_err(Rejected::Answer)?;
+    for raw in early_candidates {
+        if let TrickleCandidate::Candidate(candidate) = parse_trickle_candidate(raw) {
+            rtc.add_remote_candidate(candidate);
+        }
+    }
     tracing::info!(
         codec = ?prepared.spec.video.codec,
         level = ?answered.video_level,
@@ -229,6 +241,7 @@ fn start_live(
     )
     .map_err(Rejected::Host)?;
     input.control(handle.control_sender());
+    let candidates = handle.candidate_sender();
     let followers = handle.followers();
     h.webrtc_links.put(
         launch.id.clone(),
@@ -264,5 +277,5 @@ fn start_live(
             },
         )
     });
-    Ok((session, owner))
+    Ok((session, owner, candidates))
 }

@@ -64,7 +64,7 @@ final class PreferenceMigrations {
                 .remove(FRACTIONAL_VSYNC_PREF_STRING)
                 .remove(DROP_LATE_FRAMES_PREF_STRING)
                 .remove(REDUCE_REFRESH_RATE_PREF_STRING)
-                .remove(CHIPSET_TUNING_PREF_STRING)
+                .remove(RETIRED_CHIPSET_TUNING_PREF_STRING)
                 .remove(HEVC_LOW_LATENCY_MODE_PREF_STRING)
                 .remove(DISABLE_HEVC_LOW_LATENCY_PREF_STRING)
                 .remove(COVERING_DECODER_SIZE_PREF_STRING)
@@ -176,6 +176,12 @@ final class PreferenceMigrations {
     static void retireEngineChoice(SharedPreferences prefs) {
         if (prefs.contains(RETIRED_RUST_ENGINE_PREF_STRING) || prefs.contains(RETIRED_RUST_ENGINE_DEFAULT_ON_PREF_STRING)) {
             prefs.edit().remove(RETIRED_RUST_ENGINE_PREF_STRING).remove(RETIRED_RUST_ENGINE_DEFAULT_ON_PREF_STRING).apply();
+        }
+    }
+
+    static void retireChipsetTuning(SharedPreferences prefs) {
+        if (prefs.contains(RETIRED_CHIPSET_TUNING_PREF_STRING)) {
+            prefs.edit().remove(RETIRED_CHIPSET_TUNING_PREF_STRING).apply();
         }
     }
 

@@ -558,10 +558,33 @@ impl Connection {
                     ),
                 }
             }
-            // The host is ICE-lite: it never needs the client's candidates, which it learns from
-            // the checks it receives.
-            ClientMessage::Candidate { .. } => {
-                tracing::debug!(id = self.id, kind, "WebRTC client candidate ignored");
+            // Forward client trickle ICE candidates to the session actor for dual-stack/roaming
+            // path discovery; late or unassociated candidates are ignored quietly.
+            ClientMessage::Candidate {
+                session_id,
+                candidate,
+                mid,
+            } => {
+                if let Some(session) = &self.session {
+                    if !session.send(Command::Candidate {
+                        session_id,
+                        candidate,
+                        mid,
+                    }) {
+                        tracing::debug!(
+                            id = self.id,
+                            kind,
+                            session_id,
+                            "WebRTC client candidate dropped: session inbox full or closed"
+                        );
+                    }
+                } else {
+                    tracing::debug!(
+                        id = self.id,
+                        kind,
+                        "WebRTC client candidate without a session ignored"
+                    );
+                }
             }
             ClientMessage::ClientLog { lines } => {
                 let name = self.client.as_ref().map_or("", |c| c.name.as_str());

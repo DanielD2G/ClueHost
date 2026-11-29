@@ -145,7 +145,7 @@ public class DecoderTuningKeysTest {
             assertEquals(name, Short.MAX_VALUE, hinted.getInteger(MediaFormat.KEY_OPERATING_RATE));
             // The real-time priority next to the top rate is what crashes decoders after start().
             assertFalse(name, hinted.containsKey(MediaFormat.KEY_PRIORITY));
-            assertEquals(name, name.startsWith("OMX"), format.containsKey("vdec-lowlatency"));
+            assertTrue(name, format.containsKey("vdec-lowlatency"));
             assertAbsent(name, format, QTI_KEYS);
             assertAbsent(name, format, TEGRA_KEYS);
             assertAbsent(name, format, "vendor.mtk.vdec.ultra-low-latency");
@@ -178,31 +178,28 @@ public class DecoderTuningKeysTest {
         candidates.add(MediaFormat.KEY_OPERATING_RATE);
         candidates.add("vdec-lowlatency");
         for (String name : new String[] {"c2.mtk.hevc.decoder", "OMX.MTK.VIDEO.DECODER.HEVC"}) {
-            for (boolean chipset : new boolean[] {false, true}) {
-                String label = name + (chipset ? " chipset" : "");
-                for (int attempt = 0; attempt < 2; attempt++) {
-                    MediaFormat format = chipset ? tuneChipset(name, attempt, true) : tune(name, attempt, true);
-                    for (int i = 0; i < queues.length; i++) {
-                        assertEquals(label + " try " + attempt + " " + queues[i], expected[attempt][i], format.getInteger(queues[i]));
-                    }
-                    assertEquals(label + " try " + attempt, attempt == 0, format.containsKey(MediaFormat.KEY_LOW_LATENCY));
+            for (int attempt = 0; attempt < 2; attempt++) {
+                MediaFormat format = tune(name, attempt, true);
+                for (int i = 0; i < queues.length; i++) {
+                    assertEquals(name + " try " + attempt + " " + queues[i], expected[attempt][i], format.getInteger(queues[i]));
                 }
-                // Every try sends the keys of the try before or fewer, and a value changes only
-                // toward the full preset: a fallback is never stricter.
-                MediaFormat previous = chipset ? tuneChipset(name, 0, true) : tune(name, 0, true);
-                for (int attempt = 1; attempt <= 5; attempt++) {
-                    MediaFormat format = chipset ? tuneChipset(name, attempt, true) : tune(name, attempt, true);
-                    for (String key : candidates) {
-                        if (!format.containsKey(key)) continue;
-                        String what = label + " try " + attempt + " " + key;
-                        assertTrue(what + " added", previous.containsKey(key));
-                        int value = format.getInteger(key);
-                        assertTrue(what + " = " + value + " after " + previous.getInteger(key),
-                                value == previous.getInteger(key) ||
-                                        Integer.valueOf(value).equals(VendorLowLatencyKeys.MEDIATEK.get(key)));
-                    }
-                    previous = format;
+                assertEquals(name + " try " + attempt, attempt == 0, format.containsKey(MediaFormat.KEY_LOW_LATENCY));
+            }
+            // Every try sends the keys of the try before or fewer, and a value changes only
+            // toward the full preset: a fallback is never stricter.
+            MediaFormat previous = tune(name, 0, true);
+            for (int attempt = 1; attempt <= 5; attempt++) {
+                MediaFormat format = tune(name, attempt, true);
+                for (String key : candidates) {
+                    if (!format.containsKey(key)) continue;
+                    String what = name + " try " + attempt + " " + key;
+                    assertTrue(what + " added", previous.containsKey(key));
+                    int value = format.getInteger(key);
+                    assertTrue(what + " = " + value + " after " + previous.getInteger(key),
+                            value == previous.getInteger(key) ||
+                                    Integer.valueOf(value).equals(VendorLowLatencyKeys.MEDIATEK.get(key)));
                 }
+                previous = format;
             }
         }
     }
@@ -630,37 +627,32 @@ public class DecoderTuningKeysTest {
     }
 
     @Test
-    public void chipsetTuningIsOptInAndLimitedToItsDecodersAndTheFirstTry() {
-        // Off (the default): Codec2 MediaTek gets no vdec-lowlatency, Exynos only priority 0.
-        assertFalse(tune("c2.mtk.hevc.decoder", 0, true).containsKey("vdec-lowlatency"));
-        MediaFormat exynosDefault = tune("c2.exynos.hevc.decoder", 0, true);
-        assertFalse(exynosDefault.containsKey(MediaFormat.KEY_OPERATING_RATE));
-        assertEquals(0, exynosDefault.getInteger(MediaFormat.KEY_PRIORITY));
-
-        assertEquals(1, tuneChipset("c2.mtk.hevc.decoder", 0, true).getInteger("vdec-lowlatency"));
-        assertFalse(tuneChipset("c2.mtk.hevc.decoder", 1, true).containsKey("vdec-lowlatency"));
-        MediaFormat exynos = tuneChipset("c2.exynos.hevc.decoder", 0, true);
+    public void chipsetTuningIsAutomaticOnTryZeroAndLimitedToItsDecoders() {
+        // Automatic try-0 probing under vendorLowLatency (guarded by VendorKeyHangs auto-quarantine).
+        assertEquals(1, tune("c2.mtk.hevc.decoder", 0, true).getInteger("vdec-lowlatency"));
+        assertFalse(tune("c2.mtk.hevc.decoder", 1, true).containsKey("vdec-lowlatency"));
+        MediaFormat exynos = tune("c2.exynos.hevc.decoder", 0, true);
         assertEquals(120, exynos.getInteger(MediaFormat.KEY_OPERATING_RATE));
         assertEquals(0, exynos.getInteger(MediaFormat.KEY_PRIORITY));
         // Later tries fall back to the default ladder.
-        MediaFormat exynosRetry = tuneChipset("c2.exynos.hevc.decoder", 1, true);
+        MediaFormat exynosRetry = tune("c2.exynos.hevc.decoder", 1, true);
         assertFalse(exynosRetry.containsKey(MediaFormat.KEY_OPERATING_RATE));
         assertEquals(0, exynosRetry.getInteger(MediaFormat.KEY_PRIORITY));
         // The Exynos rate needs the performance hints, like Tensor's.
-        assertFalse(tuneChipset("c2.exynos.hevc.decoder", 0, false).containsKey(MediaFormat.KEY_OPERATING_RATE));
+        assertFalse(tune("c2.exynos.hevc.decoder", 0, false).containsKey(MediaFormat.KEY_OPERATING_RATE));
 
         for (String name : new String[] {"c2.qti.hevc.decoder", "c2.google.hevc.decoder", "c2.android.hevc.decoder",
                 "c2.acme.hevc.decoder"}) {
-            assertFalse(name, tuneChipset(name, 0, true).containsKey("vdec-lowlatency"));
+            assertFalse(name, tune(name, 0, true).containsKey("vdec-lowlatency"));
         }
-        assertFalse(tuneChipset("c2.qti.hevc.decoder", 0, true).containsKey(MediaFormat.KEY_PRIORITY));
+        assertFalse(tune("c2.qti.hevc.decoder", 0, true).containsKey(MediaFormat.KEY_PRIORITY));
 
         // The vendor switch and the HEVC override still win.
         MediaFormat vendorOff = MediaFormat.createVideoFormat(HEVC, 1920, 1080);
-        MediaCodecHelper.setDecoderLowLatencyOptions(vendorOff, decoder("c2.mtk.hevc.decoder"), 0, true, false, true, false, true);
+        MediaCodecHelper.setDecoderLowLatencyOptions(vendorOff, decoder("c2.mtk.hevc.decoder"), 0, true, false, true, false);
         assertFalse(vendorOff.containsKey("vdec-lowlatency"));
         MediaFormat hevcOff = MediaFormat.createVideoFormat(HEVC, 1920, 1080);
-        MediaCodecHelper.setDecoderLowLatencyOptions(hevcOff, decoder("c2.exynos.hevc.decoder"), 0, true, true, true, true, true);
+        MediaCodecHelper.setDecoderLowLatencyOptions(hevcOff, decoder("c2.exynos.hevc.decoder"), 0, true, true, true, true);
         assertFalse(hevcOff.containsKey(MediaFormat.KEY_OPERATING_RATE));
     }
 
@@ -716,12 +708,6 @@ public class DecoderTuningKeysTest {
     private static MediaFormat tune(String name, int attempt, boolean performanceHints) {
         MediaFormat format = MediaFormat.createVideoFormat(HEVC, 1920, 1080);
         MediaCodecHelper.setDecoderLowLatencyOptions(format, decoder(name), attempt, true, true, performanceHints, false);
-        return format;
-    }
-
-    private static MediaFormat tuneChipset(String name, int attempt, boolean performanceHints) {
-        MediaFormat format = MediaFormat.createVideoFormat(HEVC, 1920, 1080);
-        MediaCodecHelper.setDecoderLowLatencyOptions(format, decoder(name), attempt, true, true, performanceHints, false, true);
         return format;
     }
 

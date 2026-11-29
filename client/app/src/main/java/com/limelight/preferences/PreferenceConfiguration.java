@@ -130,7 +130,6 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     public boolean experimentalPacked444;
     /** Shifts each picture by the camera turn the host has not drawn yet (docs/frame-warp.md). */
     public boolean frameWarp;
-    public boolean experimentalChipsetTuning;
     /** A tiny dot over the video changes colour every 100 ms (GameVideoOutput.updateCompositorHeartbeat). */
     public boolean tvDisplayCompatibility;
     public boolean bindAllUsb;

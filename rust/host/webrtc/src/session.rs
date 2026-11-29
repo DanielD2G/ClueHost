@@ -303,7 +303,22 @@ impl Bridge {
             TransportEvent::Disconnected => {
                 tracing::warn!("WebRTC path down; the session ends if it does not come back")
             }
+            TransportEvent::IceRestartNeeded => {
+                tracing::warn!("WebRTC ICE path stayed down; fast ICE restart requested")
+            }
             TransportEvent::Reconnected => tracing::info!("WebRTC path restored"),
+            TransportEvent::BitrateEstimate { target_kbps } => {
+                if let Some(session) = self.session() {
+                    let previous = session.bitrate.swap(target_kbps, Ordering::AcqRel);
+                    if previous != target_kbps {
+                        tracing::info!(
+                            previous_kbps = previous,
+                            target_kbps,
+                            "WebRTC TWCC BWE adjusted target video bitrate"
+                        );
+                    }
+                }
+            }
             TransportEvent::Control {
                 data,
                 binary: false,
@@ -362,7 +377,15 @@ pub enum Command {
     Switch(Request),
     Stop,
     StopHost,
-    Answer { session_id: u64, sdp: String },
+    Answer {
+        session_id: u64,
+        sdp: String,
+    },
+    Candidate {
+        session_id: u64,
+        candidate: String,
+        mid: String,
+    },
 }
 
 pub(crate) const COMMAND_CAP: usize = 64;

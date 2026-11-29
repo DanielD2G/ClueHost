@@ -188,6 +188,7 @@ pub(super) enum Command {
         data: Vec<u8>,
         binary: bool,
     },
+    RemoteCandidate(String),
     Stop,
 }
 
@@ -329,6 +330,26 @@ impl ControlSender {
             return false;
         }
         if let Some(shared) = shared {
+            shared.notify();
+        }
+        true
+    }
+}
+
+/// Non-owning handle for forwarding trickle ICE candidates into a running [`MediaHandle`].
+#[derive(Clone)]
+pub struct CandidateSender {
+    tx: Sender<Command>,
+    shared: Weak<Shared>,
+}
+
+impl CandidateSender {
+    /// Never blocks. False when the transport is gone.
+    pub fn send(&self, candidate: String) -> bool {
+        if self.tx.send(Command::RemoteCandidate(candidate)).is_err() {
+            return false;
+        }
+        if let Some(shared) = self.shared.upgrade() {
             shared.notify();
         }
         true
@@ -550,6 +571,19 @@ impl MediaHandle {
     /// does not own the handle.
     pub fn control_sender(&self) -> ControlSender {
         ControlSender {
+            tx: self.tx.clone(),
+            shared: Arc::downgrade(&self.shared),
+        }
+    }
+
+    /// Forward a client trickle ICE candidate into the running transport.
+    pub fn add_remote_candidate(&self, candidate: String) -> bool {
+        self.queue(Command::RemoteCandidate(candidate))
+    }
+
+    /// Non-owning trickle candidate sender for the session actor.
+    pub fn candidate_sender(&self) -> CandidateSender {
+        CandidateSender {
             tx: self.tx.clone(),
             shared: Arc::downgrade(&self.shared),
         }

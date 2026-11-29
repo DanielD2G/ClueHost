@@ -4,7 +4,7 @@ use super::{
     ANSWER_TIMEOUT, Bridge, CONNECT_TIMEOUT, Command, Event, LAUNCH, Request, WATCH,
     live::{Rejected, cancel_launch, go_live, prepare},
 };
-use crate::{guests::OwnerGuard, server};
+use crate::{guests::OwnerGuard, media::CandidateSender, server};
 use anyhow::anyhow;
 use butterpollo_session::webrtc::{
     capabilities::{Codec, HostCapabilities, StreamSettings},
@@ -32,6 +32,7 @@ pub(super) struct Live {
     _bridge: Arc<Bridge>,
     /// A console stream's guests watch it while it is live (docs/browser-guests.md).
     _owner: Option<OwnerGuard>,
+    candidates: CandidateSender,
     connected: bool,
     /// The transport connected before the worker vouched for an HDR source: "streaming" waits.
     streaming_held: bool,
@@ -56,7 +57,10 @@ enum Flow {
 
 /// What came of waiting for the answer.
 enum Waited {
-    Answer(String),
+    Answer {
+        sdp: String,
+        candidates: Vec<String>,
+    },
     Interrupted(Command),
     TimedOut,
     /// A newer launch replaced this one, which has no stream to wait for any more.
@@ -167,6 +171,23 @@ impl Actor {
                 }
                 Command::Answer { session_id, .. } => {
                     tracing::debug!(session_id, "WebRTC answer without an offer ignored");
+                    Flow::Done
+                }
+                Command::Candidate {
+                    session_id,
+                    candidate,
+                    mid: _,
+                } => {
+                    if let Some(live) = &self.live
+                        && live.id == session_id
+                    {
+                        live.candidates.send(candidate);
+                    } else {
+                        tracing::debug!(
+                            session_id,
+                            "WebRTC trickle candidate for inactive session ignored"
+                        );
+                    }
                     Flow::Done
                 }
             };
@@ -501,6 +522,7 @@ impl Actor {
 
     async fn wait_for_answer(&mut self, session_id: u64, launch: &str) -> Waited {
         let deadline = tokio::time::Instant::now() + ANSWER_TIMEOUT;
+        let mut early_candidates = Vec::new();
         loop {
             let step = (tokio::time::Instant::now() + WATCH).min(deadline);
             match tokio::time::timeout_at(step, self.inbox.recv()).await {
@@ -515,10 +537,28 @@ impl Actor {
                     session_id: id,
                     sdp,
                 })) if id == session_id => {
-                    return Waited::Answer(sdp);
+                    return Waited::Answer {
+                        sdp,
+                        candidates: early_candidates,
+                    };
                 }
                 Ok(Some(Command::Answer { session_id: id, .. })) => {
                     tracing::debug!(session_id = id, "WebRTC answer for another session ignored");
+                }
+                Ok(Some(Command::Candidate {
+                    session_id: id,
+                    candidate,
+                    mid: _,
+                })) if id == session_id => {
+                    if early_candidates.len() < 32 {
+                        early_candidates.push(candidate);
+                    }
+                }
+                Ok(Some(Command::Candidate { session_id: id, .. })) => {
+                    tracing::debug!(
+                        session_id = id,
+                        "WebRTC candidate for another session ignored"
+                    );
                 }
                 Ok(Some(Command::Start(_))) => self.say(ServerMessage::error(
                     "start-session",
@@ -607,8 +647,8 @@ impl Actor {
         self.say(ServerMessage::offer(session_id, prepared.offer_sdp()));
         // Every way out but an answer frees the media socket first: releasing the launch can
         // take a while, and the next start needs the port.
-        let answer = match self.wait_for_answer(session_id, &launch.id).await {
-            Waited::Answer(answer) => answer,
+        let (answer, early_candidates) = match self.wait_for_answer(session_id, &launch.id).await {
+            Waited::Answer { sdp, candidates } => (sdp, candidates),
             Waited::Interrupted(command) => {
                 drop(prepared);
                 self.cancel(launch).await;
@@ -656,6 +696,7 @@ impl Actor {
                 settings,
                 prepared,
                 &answer,
+                &early_candidates,
                 &live_bridge,
             )
         })
@@ -666,7 +707,7 @@ impl Actor {
             )))
         });
         match started {
-            Ok((session, owner)) => {
+            Ok((session, owner, candidates)) => {
                 self.live = Some(Live {
                     id: session_id,
                     session,
@@ -674,6 +715,7 @@ impl Actor {
                     events: receiver,
                     _bridge: bridge,
                     _owner: owner,
+                    candidates,
                     connected: false,
                     streaming_held: false,
                     since: Instant::now(),

@@ -134,6 +134,13 @@ reason = "Marker for retired streaming engine default migration"
 
 [[retired]]
 platform = "android"
+key = "checkbox_experimental_chipset_tuning"
+replacement = "checkbox_vendor_low_latency"
+in_android_retired_set = true
+reason = "Graduated into automatic try-0 vendor low-latency probing guarded by VendorKeyHangs auto-quarantine"
+
+[[retired]]
+platform = "android"
 key = "checkbox_pyrowave_front_buffer"
 replacement = ""
 reason = "Front-buffer rendering removed"
@@ -861,7 +868,7 @@ type = "String"
 value = "checkbox_frame_warp"
 
 [[android_const]]
-name = "CHIPSET_TUNING_PREF_STRING"
+name = "RETIRED_CHIPSET_TUNING_PREF_STRING"
 vis = "package"
 type = "String"
 value = "checkbox_experimental_chipset_tuning"
@@ -3308,16 +3315,6 @@ xml_default = "true"
 scope = "global"
 desktop_key = "sops"
 advice = "Leave on. Tells the PC whether it may optimize a game's settings for this stream. Rubylight only passes the choice on to commands you run on the PC, as SUNSHINE_CLIENT_ENABLE_SOPS; other hosts may change the game's settings themselves."
-
-[[android_setting]]
-key = "checkbox_experimental_chipset_tuning"
-category = "category_advanced_compatibility"
-tier = "more"
-kind = "bool"
-xml_default = "false"
-scope = "global"
-shown_only = "unless the chip is known to be neither MediaTek nor Exynos (Qualcomm Snapdragon, NVIDIA Tegra)"
-advice = "Off by default. Sends `vdec-lowlatency` to MediaTek Dimensity (`c2.mtk`) decoders and, with decoder performance hints on, asks Samsung Exynos decoders for the operating rate they declare next to the realtime priority hint. Needs vendor low-latency options on and HEVC low-latency flags not disabled. Only the first configure try carries them, so a decoder that rejects them falls back to the normal options. If video stops or stutters, turn it off."
 
 [[android_setting]]
 key = "checkbox_tv_display_compatibility"

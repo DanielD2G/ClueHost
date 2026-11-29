@@ -3,9 +3,11 @@
 //! pipeline over the str0m media transport.
 #![allow(dead_code)]
 
+pub mod bwe;
 pub mod clients;
 pub mod discovery;
 pub mod guests;
+pub mod ice_resilience;
 pub mod input;
 pub mod media;
 pub mod sdp;

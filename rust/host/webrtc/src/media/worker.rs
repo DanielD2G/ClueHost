@@ -143,7 +143,9 @@ pub(super) fn media_loop(
             for out in engine.drain_outgoing() {
                 queue.push(out);
             }
-            enforce_backlog(&mut queue, &shared);
+            if enforce_backlog(&mut queue, &shared) {
+                engine.note_pacer_backlog(Instant::now());
+            }
             dispatch(&mut engine, &shared);
             if engine.is_closed() {
                 return Ok(());
@@ -196,10 +198,10 @@ pub(super) fn sync_pacing_bitrate(queue: &mut SendQueue, shared: &Shared) {
 }
 
 /// The pacer fell further behind than it can ever catch up: what it holds is stale, so drop it
-/// and start over from a keyframe instead of delivering late.
-pub(super) fn enforce_backlog(queue: &mut SendQueue, shared: &Shared) {
+/// and start over from a keyframe instead of delivering late. Returns `true` when packets dropped.
+pub(super) fn enforce_backlog(queue: &mut SendQueue, shared: &Shared) -> bool {
     if !queue.backlog_exceeded() {
-        return;
+        return false;
     }
     let dropped = queue.drop_paced() as u64;
     let total = shared
@@ -212,6 +214,7 @@ pub(super) fn enforce_backlog(queue: &mut SendQueue, shared: &Shared) {
     );
     shared.need_keyframe.store(true, Ordering::Release);
     shared.request_idr(IdrReason::PacerBacklog);
+    true
 }
 
 pub(super) fn handle_command(engine: &mut Engine, shared: &Shared, command: Command) {
@@ -275,6 +278,9 @@ pub(super) fn handle_command(engine: &mut Engine, shared: &Shared, command: Comm
         Command::Gamepad { data, binary } => {
             let sent = engine.send_gamepad(&data, binary);
             note_channel_send(shared, "gamepad", sent);
+        }
+        Command::RemoteCandidate(candidate) => {
+            engine.add_remote_candidate(&candidate);
         }
         Command::Stop => {}
     }

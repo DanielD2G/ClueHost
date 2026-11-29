@@ -153,7 +153,7 @@ public class CrashSafetyResetTest {
         assertFalse(after.vrr);
         assertFalse(after.gridHostFrameTimes);
         assertFalse(after.arrFixedTiming);
-        assertFalse(after.experimentalChipsetTuning);
+        assertFalse(prefs.contains("checkbox_experimental_chipset_tuning"));
         assertEquals(PreferenceConfiguration.HEVC_LOW_LATENCY_AUTO, after.hevcLowLatencyMode);
         assertFalse(after.coveringDecoderSize);
         assertFalse("codec low-latency override must be disabled after crash reset", after.codecLowLatency);

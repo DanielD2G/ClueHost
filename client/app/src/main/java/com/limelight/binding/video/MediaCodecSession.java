@@ -254,7 +254,8 @@ final class MediaCodecSession {
             }
             LimeLog.info("Using codec " + selectedDecoderInfo.getName() + " for hardware decoding " + format.getString(MediaFormat.KEY_MIME));
             r.activeDecoderName = selectedDecoderInfo.getName();
-            r.debt.watchDisplay(DecoderQueuePolicy.watchesDisplayQueue(r.activeDecoderName));
+            r.debt.watchDisplay(PacingCadenceGuard.watchesDisplayQueue(
+                    r.activeDecoderName, r.framePresenter.cadenceGuard.hasValidatedDisplayCallbacks()));
             startLowLatencyRepairs(format, r.activeDecoderName);
             configured = true;
             // Only now, with this try complete (a later step failing would clear the limits again):
@@ -289,14 +290,13 @@ final class MediaCodecSession {
     static boolean lowLatencyOptions(MediaFormat format, MediaCodecInfo decoder, int tryNumber,
                                      PreferenceConfiguration prefs, boolean vendorLowLatency) {
         return MediaCodecHelper.setDecoderLowLatencyOptions(format, decoder, tryNumber, prefs.codecLowLatency,
-                vendorLowLatency, prefs.codecPerformance, prefs.hevcLowLatency(), prefs.experimentalChipsetTuning);
+                vendorLowLatency, prefs.codecPerformance, prefs.hevcLowLatency());
     }
 
     private List<String> vendorAddedKeys(List<String> triedKeys, String mimeType, MediaCodecInfo decoder, int tryNumber,
                                          List<String> vendorParams) {
         return MediaCodecHelper.vendorAddedKeys(triedKeys, createBaseMediaFormat(mimeType), decoder, tryNumber,
-                r.prefs.codecLowLatency, r.prefs.codecPerformance, r.prefs.hevcLowLatency(),
-                r.prefs.experimentalChipsetTuning, vendorParams);
+                r.prefs.codecLowLatency, r.prefs.codecPerformance, r.prefs.hevcLowLatency(), vendorParams);
     }
 
     boolean dropsVendorKeysAfterHang(String decoderName, String mimeType) {
@@ -535,6 +535,7 @@ final class MediaCodecSession {
                     // Callbacks may be batched; their timestamp, not delivery time, measures rendering.
                     r.frameLatencyStats.onFrameRendered(presentationTimeUs, renderTimeNanos, System.nanoTime());
                     r.inFlight.onRendered(presentationTimeUs);
+                    r.framePresenter.cadenceGuard.onFrameRenderedCallback();
                 }
             }, r.latencyHandler);
             frameRenderedListenerSet = true;
@@ -557,6 +558,7 @@ final class MediaCodecSession {
         }
         r.streamFrameRateMilliHz = FramePacingPolicy.negotiatedFrameRateMilliHz(
                 r.streamFrameRateMilliHz, redrawRate);
+        r.framePresenter.cadenceGuard.onStreamOrDisplayCadence(r.streamFrameRateMilliHz, r.vsyncIntervalNs);
         String drop = NightjarPolicyJni.videoHostTenBitDrop(r.packedTenBitOffered, r.codecSelector.packedHdrDrop,
                 format, r.codecSelector.hostPacked444Modes);
         if (drop != null && !drop.equals(r.codecSelector.packedHdrDrop)) {

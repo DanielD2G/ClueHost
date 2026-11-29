@@ -21,15 +21,15 @@ import org.robolectric.util.ReflectionHelpers;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeSet;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 /**
- * Chipset tuning reaches the decoder setup again: the renderer's configure tries hand the setting to
- * setDecoderLowLatencyOptions (MediaCodecDecoderRenderer.lowLatencyOptions), on as true and off as false.
+ * Automatic try-0 chipset tuning (retired opt-in toggle) reaches MediaTek Codec2 AVC/HEVC and
+ * Samsung Exynos decoders through MediaCodecDecoderRenderer.lowLatencyOptions under
+ * vendorLowLatency, stays off for MediaTek AV1 / AV1 Dolby Vision, and clears the retired key.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34, application = Application.class,
@@ -41,56 +41,57 @@ public class ChipsetTuningWiringTest {
         ReflectionHelpers.setStaticField(MediaCodecHelper.class, "initialized", true);
     }
 
-    private static MediaCodecInfo decoder(String name) {
+    private static MediaCodecInfo decoder(String name, String mime) {
         // No vendor parameters listed, so no codec is opened to ask for them.
         Map<String, List<String>> parameters = ReflectionHelpers.getStaticField(MediaCodecHelper.class, "vendorParameterCache");
         parameters.put(name, new ArrayList<>());
-        MediaFormat capabilities = MediaFormat.createVideoFormat("video/hevc", 3840, 2160);
+        MediaFormat capabilities = MediaFormat.createVideoFormat(mime, 3840, 2160);
         return MediaCodecInfoBuilder.newBuilder().setName(name).setIsHardwareAccelerated(true).setCapabilities(
                 CodecCapabilitiesBuilder.newBuilder().setMediaFormat(capabilities)
                         .setProfileLevels(new CodecProfileLevel[0])
                         .setColorFormats(new int[] {CodecCapabilities.COLOR_FormatYUV420Flexible}).build()).build();
     }
 
-    /** The first configure try's format for this decoder, from settings with Chipset tuning on or off. */
-    private static MediaFormat firstTry(String decoderName, boolean chipsetTuning) {
+    /** The configure try's format for this decoder under vendorLowLatency on or off. */
+    private static MediaFormat configureTry(String decoderName, String mime, int tryNumber, boolean vendorLowLatency) {
         PreferenceConfiguration prefs = new PreferenceConfiguration();
         prefs.codecLowLatency = true;
-        prefs.vendorLowLatency = true;
+        prefs.vendorLowLatency = vendorLowLatency;
         prefs.codecPerformance = true;
-        prefs.experimentalChipsetTuning = chipsetTuning;
-        MediaFormat format = MediaFormat.createVideoFormat("video/hevc", 1920, 1080);
+        MediaFormat format = MediaFormat.createVideoFormat(mime, 1920, 1080);
         format.setInteger(MediaFormat.KEY_FRAME_RATE, 60);
-        MediaCodecDecoderRenderer.lowLatencyOptions(format, decoder(decoderName), 0, prefs, true);
+        MediaCodecDecoderRenderer.lowLatencyOptions(format, decoder(decoderName, mime), tryNumber, prefs, vendorLowLatency);
         return format;
     }
 
-    private static TreeSet<String> keys(MediaFormat format) {
-        return new TreeSet<>(format.getKeys());
+    @Test
+    public void automaticTryZeroReachesMediaTekHevcAndExynosWithoutTouchingMediaTekAv1() {
+        // Codec2 MediaTek HEVC gets vdec-lowlatency automatically on try 0 when vendorLowLatency is on.
+        assertEquals(1, configureTry("c2.mtk.hevc.decoder", "video/hevc", 0, true).getInteger("vdec-lowlatency"));
+        assertFalse(configureTry("c2.mtk.hevc.decoder", "video/hevc", 1, true).containsKey("vdec-lowlatency"));
+        assertFalse(configureTry("c2.mtk.hevc.decoder", "video/hevc", 0, false).containsKey("vdec-lowlatency"));
+
+        // MediaTek AV1 and AV1 Dolby Vision never receive vdec-lowlatency or queue/preload keys.
+        assertFalse(configureTry("c2.mtk.av1.decoder", "video/av01", 0, true).containsKey("vdec-lowlatency"));
+        assertFalse(configureTry("c2.mtk.dvav1.10.decoder", HdrFormatPolicy.MIME_DOLBY_VISION, 0, true)
+                .containsKey("vdec-lowlatency"));
+
+        // Exynos gets an attainable operating rate automatically on try 0, falling back on try 1.
+        assertTrue(configureTry("c2.exynos.hevc.decoder", "video/hevc", 0, true)
+                .containsKey(MediaFormat.KEY_OPERATING_RATE));
+        assertFalse(configureTry("c2.exynos.hevc.decoder", "video/hevc", 1, true)
+                .containsKey(MediaFormat.KEY_OPERATING_RATE));
+        assertFalse(configureTry("c2.exynos.hevc.decoder", "video/hevc", 0, false)
+                .containsKey(MediaFormat.KEY_OPERATING_RATE));
     }
 
     @Test
-    public void onReachesTheDecoderOptionsAsTrueAndOffAsFalse() {
-        // A Codec2 MediaTek decoder gets vdec-lowlatency only with it on.
-        assertEquals(1, firstTry("c2.mtk.hevc.decoder", true).getInteger("vdec-lowlatency"));
-        assertFalse(firstTry("c2.mtk.hevc.decoder", false).containsKey("vdec-lowlatency"));
-        // An Exynos decoder gets the operating rate it declares only with it on; off, the priority hint alone.
-        assertTrue(firstTry("c2.exynos.hevc.decoder", true).containsKey(MediaFormat.KEY_OPERATING_RATE));
-        assertFalse(firstTry("c2.exynos.hevc.decoder", false).containsKey(MediaFormat.KEY_OPERATING_RATE));
-        // Other chipsets get the same options either way.
-        assertEquals(keys(firstTry("c2.qti.hevc.decoder", false)), keys(firstTry("c2.qti.hevc.decoder", true)));
-    }
-
-    @Test
-    public void itIsOffByDefaultAndReadFromItsOriginalKey() {
+    public void retiredChipsetTuningPreferenceKeyIsClearedOnRead() {
         android.content.SharedPreferences prefs =
                 android.preference.PreferenceManager.getDefaultSharedPreferences(RuntimeEnvironment.getApplication());
-        prefs.edit().clear().commit();
-        assertFalse(PreferenceConfiguration.readPreferences(RuntimeEnvironment.getApplication()).experimentalChipsetTuning);
-        // A value users stored before keeps working and is not cleared.
-        prefs.edit().putBoolean("checkbox_experimental_chipset_tuning", true).commit();
-        assertTrue(PreferenceConfiguration.readPreferences(RuntimeEnvironment.getApplication()).experimentalChipsetTuning);
-        assertTrue(prefs.getBoolean("checkbox_experimental_chipset_tuning", false));
+        prefs.edit().clear().putBoolean("checkbox_experimental_chipset_tuning", true).commit();
+        PreferenceConfiguration.readPreferences(RuntimeEnvironment.getApplication());
+        assertFalse("retired key must be removed on read", prefs.contains("checkbox_experimental_chipset_tuning"));
         prefs.edit().clear().commit();
     }
 }

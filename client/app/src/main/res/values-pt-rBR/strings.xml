@@ -14,8 +14,6 @@
     <string name="frame_warp_reason_full_chroma">o croma completo está ligado</string>
     <string name="frame_warp_reason_renderer">o caminho de GPU não iniciou</string>
     <string name="frame_warp_replaces_upscaling">Frame Warp desenha a imagem sem upscaling.</string>
-    <string name="title_experimental_chipset_tuning">Ajuste do chipset</string>
-    <string name="summary_experimental_chipset_tuning">Pode impedir a decodificação em alguns dispositivos. Dá aos decodificadores MediaTek Dimensity e Samsung Exynos ajustes extras de baixa latência feitos para reduzir o atraso de decodificação; outros chipsets não são afetados. Deixe desligado, a menos que o decodificador fique para trás.</string>
     <string name="title_tv_display_compatibility">Manter o vídeo da TV fluido</string>
     <string name="summary_tv_display_compatibility">Deixe desativado na maioria das TVs: o Nightjar ativa automaticamente uma camada invisível do compositor se o ritmo de exibição travar ou congelar. Ative para forçar essa camada desde o início em TVs que engasgam, piscam ou reiniciam imediatamente.</string>
     <string name="scut_deleted_pc">PC excluído</string>

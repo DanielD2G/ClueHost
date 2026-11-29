@@ -63,8 +63,14 @@ fn offer_has_exactly_one_imageattr_and_the_playout_delay_extension() {
         1
     );
     assert!(
-        !sdp.contains("transport-cc") && !sdp.contains("goog-remb"),
+        sdp.contains("transport-cc") && !sdp.contains("goog-remb"),
         "{sdp}"
+    );
+    assert!(
+        video
+            .iter()
+            .any(|l| l.starts_with("a=extmap:5 ") && l.contains("transport-wide-cc")),
+        "{video:?}"
     );
     assert!(!sdp.contains("a=rtcp-fb:96 nack\r\n"), "{sdp}");
     assert!(
@@ -98,7 +104,28 @@ fn rtx_and_nack_come_back_only_when_asked() {
     assert!(sdp.contains("a=rtpmap:97 rtx/90000"), "{sdp}");
     assert!(sdp.contains("a=rtcp-fb:96 nack\r\n"), "{sdp}");
     assert!(sdp.contains("a=ssrc-group:FID"), "{sdp}");
-    assert!(!sdp.contains("transport-cc") && !sdp.contains("goog-remb"));
+    assert!(sdp.contains("transport-cc") && !sdp.contains("goog-remb"));
+}
+
+#[test]
+fn ice_restart_offer_rotates_credentials_and_preserves_video_section() {
+    let s = spec(VideoCodec::H264, false);
+    let (mut host, initial) = host_offer(&s, HOST.parse().unwrap());
+    let initial_sdp = initial.sdp.clone();
+    let mut peer = client(&s, CLIENT.parse().unwrap());
+    let ans = answer(&mut peer, &initial_sdp);
+    let (ids, _) = accept_answer(&mut host, initial, &ans, &s).unwrap();
+
+    let restarted = create_ice_restart_offer(&mut host, ids, &s).unwrap();
+    let ufrag = |sdp: &str| {
+        sdp.lines()
+            .find(|l| l.starts_with("a=ice-ufrag:"))
+            .unwrap()
+            .to_owned()
+    };
+    assert_ne!(ufrag(&initial_sdp), ufrag(&restarted.sdp));
+    assert!(restarted.sdp.contains("m=video "));
+    assert!(restarted.sdp.contains("transport-cc"));
 }
 
 fn fmtp(sdp: &str) -> String {

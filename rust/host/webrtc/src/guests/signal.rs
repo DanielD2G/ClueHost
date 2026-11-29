@@ -4,9 +4,10 @@ use super::{
     ANSWER_TIMEOUT, Admission, BIND_WAIT, CONNECT_TIMEOUT, Guests, JOIN_TIMEOUT, Leave,
     MAX_MESSAGE, Owner, PROTOCOL,
     guards::{Seat, SocketSlot},
-    keyframe_backoff::KeyframeBackoff,
 };
 use crate::{
+    bwe::{GUEST_VIDEO_QUEUE, GuestIdrShield},
+    ice_resilience::{TrickleCandidate, collect_local_candidates, parse_trickle_candidate},
     input::GuestHandle,
     media::{
         self, Followers, Hooks, IdrReason, MediaHandle, Pacing, TransportEvent, TransportOptions,
@@ -67,6 +68,11 @@ enum In {
     Answer {
         sdp: String,
     },
+    Candidate {
+        candidate: String,
+        #[serde(default)]
+        mid: String,
+    },
     Leave,
 }
 
@@ -95,7 +101,7 @@ struct Bridge {
     session: Weak<Session>,
     link: UnboundedSender<Link>,
     /// This guest's own wait between keyframes, within the guests' shared allowance.
-    backoff: Mutex<KeyframeBackoff>,
+    backoff: Mutex<GuestIdrShield>,
 }
 
 impl Bridge {
@@ -146,7 +152,9 @@ impl Bridge {
                 }
             }
             TransportEvent::Disconnected
+            | TransportEvent::IceRestartNeeded
             | TransportEvent::Reconnected
+            | TransportEvent::BitrateEstimate { .. }
             | TransportEvent::ChannelOpen(_)
             | TransportEvent::ChannelRejected(_)
             | TransportEvent::Control { .. } => {}
@@ -317,15 +325,24 @@ async fn guest(
     if !send(socket, offer).await {
         return End::Gone;
     }
-    let answer = tokio::select! {
-        biased;
-        Some(why) = leave.recv() => return End::Left(why),
-        answer = tokio::time::timeout(ANSWER_TIMEOUT, receive(socket)) => match answer {
-            Ok(Some(Ok(In::Answer { sdp }))) => sdp,
-            Ok(Some(Ok(In::Leave))) | Ok(None) => return End::Gone,
-            Ok(Some(_)) => return refused("invalid-message", "Answer the offer."),
-            Err(_) => return refused("timeout", "The page did not answer the offer in time."),
-        },
+    let mut early_candidates = Vec::new();
+    let answer_deadline = tokio::time::Instant::now() + ANSWER_TIMEOUT;
+    let answer = loop {
+        tokio::select! {
+            biased;
+            Some(why) = leave.recv() => return End::Left(why),
+            answer = tokio::time::timeout_at(answer_deadline, receive(socket)) => match answer {
+                Ok(Some(Ok(In::Answer { sdp }))) => break sdp,
+                Ok(Some(Ok(In::Candidate { candidate, mid: _ }))) => {
+                    if early_candidates.len() < 32 {
+                        early_candidates.push(candidate);
+                    }
+                }
+                Ok(Some(Ok(In::Leave))) | Ok(None) => return End::Gone,
+                Ok(Some(_)) => return refused("invalid-message", "Answer the offer."),
+                Err(_) => return refused("timeout", "The page did not answer the offer in time."),
+            },
+        }
     };
 
     let (link, mut linked) = unbounded_channel();
@@ -339,7 +356,16 @@ async fn guest(
     let started = {
         let (h, owner, bridge) = (h.clone(), owner.clone(), bridge.clone());
         tokio::task::spawn_blocking(move || {
-            start(&h, prepared, &answer, &owner, permission, peer, &bridge)
+            start(
+                &h,
+                prepared,
+                &answer,
+                &early_candidates,
+                &owner,
+                permission,
+                peer,
+                &bridge,
+            )
         })
         .await
         .unwrap_or_else(|error| {
@@ -352,6 +378,7 @@ async fn guest(
         Ok(handle) => handle,
         Err(end) => return end,
     };
+    let candidates = handle.candidate_sender();
     owner.followers.add(id, handle.feed());
     let _following = Following {
         followers: owner.followers.clone(),
@@ -390,6 +417,9 @@ async fn guest(
                 return End::Refused("timeout", format!("The stream did not connect. The host's UDP port {} must reach this device.", prepared_port(h, seat)));
             }
             message = receive(socket) => match message {
+                Some(Ok(In::Candidate { candidate, mid: _ })) => {
+                    candidates.send(candidate);
+                }
                 Some(Ok(In::Leave)) | None => return End::Gone,
                 Some(_) => {}
             },
@@ -476,16 +506,14 @@ async fn prepare(
     let bound = socket.local_addr().context("reading the media address")?;
     tracing::info!(media = %bound, advertised = ?advertised, "guest offer's host candidate");
     let mut rtc = sdp::rtc_config(spec)?.build(Instant::now());
-    rtc.add_local_candidate(str0m::Candidate::host(bound, "udp").context("the host candidate")?);
+    let mut extra_ips = Vec::new();
     if let Some(host) = advertised
         && let Some(public) = advertised_address(host, bound.ip()).await
     {
-        // Through a port forward the guest reaches the router's address; the router hands its
-        // checks to this socket, which answers them as from its own.
-        rtc.add_local_candidate(
-            str0m::Candidate::host((public, port).into(), "udp")
-                .context("the advertised candidate")?,
-        );
+        extra_ips.push(public);
+    }
+    for candidate in collect_local_candidates(bound, &extra_ips, None) {
+        rtc.add_local_candidate(candidate);
     }
     let offer = sdp::create_offer(&mut rtc, spec)?;
     Ok(Prepared {
@@ -497,10 +525,12 @@ async fn prepare(
 }
 
 /// Accept the guest's answer and start its transport. Blocking: it routes and starts threads.
+#[allow(clippy::too_many_arguments)]
 fn start(
     h: &Shared,
     prepared: Prepared,
     answer: &str,
+    early_candidates: &[String],
     owner: &Owner,
     permission: Permission,
     peer: SocketAddr,
@@ -520,6 +550,11 @@ fn start(
                 "This browser cannot play the host's stream.".into(),
             )
         })?;
+    for raw in early_candidates {
+        if let TrickleCandidate::Candidate(candidate) = parse_trickle_candidate(raw) {
+            rtc.add_remote_candidate(candidate);
+        }
+    }
     if answered.audio_layout != owner.audio_layout {
         return Err(End::Refused(
             "unsupported",
@@ -545,6 +580,7 @@ fn start(
         } else {
             Pacing::Off
         },
+        video_queue: GUEST_VIDEO_QUEUE,
         loss_permille,
         ..TransportOptions::default()
     };

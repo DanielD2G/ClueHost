@@ -121,7 +121,7 @@ public class SettingsCatalogGen {
     static final String RETIRED_RUST_ENGINE_DEFAULT_ON_PREF_STRING = "rust_engine_default_on";
     static final String PACKED_444_PREF_STRING = "experimental_packed_444";
     static final String FRAME_WARP_PREF_STRING = "checkbox_frame_warp";
-    static final String CHIPSET_TUNING_PREF_STRING = "checkbox_experimental_chipset_tuning";
+    static final String RETIRED_CHIPSET_TUNING_PREF_STRING = "checkbox_experimental_chipset_tuning";
     static final String TV_DISPLAY_COMPATIBILITY_PREF_STRING = "checkbox_tv_display_compatibility";
     static final String FRAME_PACING_PREF_STRING = "frame_pacing";
     static final String ABSOLUTE_MOUSE_MODE_PREF_STRING = "checkbox_absolute_mouse_mode";
@@ -277,5 +277,6 @@ public class SettingsCatalogGen {
             "list_osc_style",
             "checkbox_rust_engine",
             "rust_engine_default_on",
+            "checkbox_experimental_chipset_tuning",
     };
 }

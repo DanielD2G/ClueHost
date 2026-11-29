@@ -1,5 +1,6 @@
 package com.limelight;
 
+import com.limelight.binding.video.Android15ArrCompat;
 import com.limelight.binding.video.DisplayFrameRatePolicy;
 import com.limelight.binding.video.DisplayModeChoice;
 import com.limelight.binding.video.DisplayRefreshDiagnostics;
@@ -582,6 +583,20 @@ final class GameVideoRefresh {
         applySurfaceFrameRate(game.videoSurface, vote, Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS);
         LimeLog.info("Content frame rate vote: " + vote + " Hz (game at " + contentHz + " Hz)");
         logDisplayRefreshPolicy(output.getVideoDisplay());
+    }
+
+    /** Structured display-pacing and OEM 60 Hz clamp diagnostic for Stream Doctor 2.0 (#116, #168, #197). */
+    Android15ArrCompat.DisplayPacingSignal displayPacingSignal() {
+        Display display = output.getVideoDisplay();
+        float activeHz = display == null ? 0f : display.getRefreshRate();
+        float votedHz = game.appSurfaceFrameRateVote != null ? game.appSurfaceFrameRateVote : game.desiredRefreshRate;
+        int exactRate = game.decoderRenderer == null ? 0 : game.decoderRenderer.getStreamFrameRateMilliHz();
+        float streamHz = exactRate > 0 ? exactRate / 1000f : game.prefConfig.fps;
+        RefreshSwitchDiagnosis.Result settled = refreshSwitchMonitor == null ? null : refreshSwitchMonitor.lastSettled();
+        return Android15ArrCompat.buildSignal(
+                Build.VERSION.SDK_INT, Build.MANUFACTURER, Build.BRAND,
+                game.useArr, output.arrHalfRate.flagged(),
+                votedHz, activeHz, streamHz, refreshRecoveryStage, settled);
     }
 
     // With VRR a content vote that equals the vote in force (the panel maximum the stream started

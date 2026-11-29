@@ -22,7 +22,7 @@ mod pacing;
 mod worker;
 
 pub use engine::{Engine, strip_av1_temporal_delimiters};
-pub use handle::{AudioSender, ControlSender, Feed, Followers, MediaHandle};
+pub use handle::{AudioSender, CandidateSender, ControlSender, Feed, Followers, MediaHandle};
 pub use pacing::{Batch, SendQueue};
 
 #[cfg(test)]
@@ -51,10 +51,8 @@ pub const DEFAULT_AUDIO_QUEUE: usize = 64;
 pub const DEFAULT_DATAGRAM_QUEUE: usize = 2048;
 /// How often a stalled encoder (waiting for a keyframe) is asked again.
 const IDR_REQUEST_INTERVAL: Duration = Duration::from_millis(250);
-/// An ICE path that stays down this long ends the session. A shorter outage is a network
-/// handover or a Wi-Fi drop of a few seconds, and the session resumes with a keyframe when the
-/// path comes back. A browser waits longer before it gives up on its connection.
-pub const DISCONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// An ICE path that stays down this long ends the session (12 s grace, [`crate::ice_resilience::DISCONNECT_GRACE`]).
+pub const DISCONNECT_TIMEOUT: Duration = crate::ice_resilience::DISCONNECT_GRACE;
 /// How far behind schedule a late wake may send back to back to catch up; a longer stall earns
 /// no more than this, so the pacer never releases a burst.
 const CATCH_UP_CREDIT: Duration = Duration::from_millis(4);
@@ -134,6 +132,12 @@ pub enum TransportEvent {
     Disconnected,
     /// The ICE path came back; a keyframe has been requested.
     Reconnected,
+    /// The ICE path stayed down past the fast restart delay inside the 12 s grace window.
+    IceRestartNeeded,
+    /// TWCC BWE or congestion feedback selected a new bounded video bitrate target (kbps).
+    BitrateEstimate {
+        target_kbps: u32,
+    },
     /// A channel the host expects is open.
     ChannelOpen(String),
     /// A channel that was open is gone (the client closed it, or the connection ended).

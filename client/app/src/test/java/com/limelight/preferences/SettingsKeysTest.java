@@ -120,7 +120,8 @@ public class SettingsKeysTest {
             "checkbox_disable_rumble", "checkbox_trackpad_acceleration_v2", "checkbox_trackpad_momentum",
             "checkbox_always_dark", "checkbox_oled_black",
             "list_osc_style",
-            "checkbox_rust_engine", "rust_engine_default_on"));
+            "checkbox_rust_engine", "rust_engine_default_on",
+            "checkbox_experimental_chipset_tuning"));
 
     static SharedPreferences prefs() {
         return PreferenceManager.getDefaultSharedPreferences(RuntimeEnvironment.getApplication());
@@ -402,7 +403,6 @@ public class SettingsKeysTest {
         reads.put("checkbox_enable_post_stream_toast", new Read(false, true, c -> c.enableLatencyToast));
         reads.put("experimental_packed_444", new Read(false, true, c -> c.experimentalPacked444));
         reads.put("checkbox_frame_warp", new Read(false, true, c -> c.frameWarp));
-        reads.put("checkbox_experimental_chipset_tuning", new Read(false, true, c -> c.experimentalChipsetTuning));
         reads.put("checkbox_tv_display_compatibility", new Read(false, true, c -> c.tvDisplayCompatibility));
         return reads;
     }

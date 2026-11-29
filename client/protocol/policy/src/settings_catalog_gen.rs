@@ -4,7 +4,7 @@
 use std::ops::RangeInclusive;
 
 /// Total Android settings rows documented in `settings.toml`.
-pub const ANDROID_SETTING_COUNT: usize = 197;
+pub const ANDROID_SETTING_COUNT: usize = 196;
 /// Total Desktop `Settings` fields declared in `settings.toml`.
 pub const DESKTOP_SETTING_COUNT: usize = 149;
 
@@ -85,6 +85,7 @@ pub const ANDROID_RETIRED_KEYS: &[RetiredKey] = &[
     RetiredKey { key: "list_osc_style", replacement: "" },
     RetiredKey { key: "checkbox_rust_engine", replacement: "" },
     RetiredKey { key: "rust_engine_default_on", replacement: "" },
+    RetiredKey { key: "checkbox_experimental_chipset_tuning", replacement: "checkbox_vendor_low_latency" },
     RetiredKey { key: "checkbox_pyrowave_front_buffer", replacement: "" },
     RetiredKey { key: "list_auto_bitrate_min_kbps", replacement: "" },
     RetiredKey { key: "list_auto_bitrate_max_kbps", replacement: "" },

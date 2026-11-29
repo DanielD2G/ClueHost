@@ -139,7 +139,16 @@ final class GameStreamDoctor implements StreamDoctorController.Host {
         f.classicUndoKbps = game.healthOriginalBitrate > 0 && game.currentBitrate == game.healthTrialBitrate && f.bitrateManual
                 ? game.healthOriginalBitrate : 0;
         f.resize = canResize(f.pyrowave);
-        f.technical = Game.healthText(game, f.report, hostActions.wifiText(f.report.stallPeriodMs)).toString();
+        StringBuilder technical = new StringBuilder(
+                Game.healthText(game, f.report, hostActions.wifiText(f.report.stallPeriodMs)).toString());
+        if (game.videoOutput != null && game.videoOutput.refresh != null) {
+            com.limelight.binding.video.Android15ArrCompat.DisplayPacingSignal signal =
+                    game.videoOutput.refresh.displayPacingSignal();
+            if (signal != null && signal.hasWarning()) {
+                technical.append('\n').append(signal.technicalSummary());
+            }
+        }
+        f.technical = technical.toString();
         return f;
     }
 

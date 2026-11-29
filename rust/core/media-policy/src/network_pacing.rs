@@ -113,11 +113,7 @@ pub const WIRELESS_UNKNOWN_LINK_MULTIPLIER: u64 = 4;
 /// encoder bitrate (or the 1.25x wire-demand headroom if higher), clamped below
 /// the route's `base_bps`.
 pub fn wireless_unknown_link_ceiling_bps(base_bps: u64, stream_kbps: u32, needed_bps: u64) -> u64 {
-    let headroom = u64::from(stream_kbps)
-        .saturating_mul(1000 * WIRELESS_UNKNOWN_LINK_MULTIPLIER)
-        .max(needed_bps.saturating_add(needed_bps / 4))
-        .max(1_000_000);
-    base_bps.min(headroom).max(1)
+    crate::pacing_high_hz::soft_start_ceiling_bps(base_bps, stream_kbps, needed_bps)
 }
 
 /// A client that says its link is slower than the stream still has to get the

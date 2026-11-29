@@ -136,7 +136,7 @@ final class MediaCodecLowLatencyOptions {
     /** Without logOverrides the Amlogic HEVC warnings stay out, for a format that is only compared. */
     static boolean setDecoderLowLatencyOptions(MediaFormat videoFormat, MediaCodecInfo decoderInfo, int tryNumber,
                                                boolean lowLatency, boolean vendorLowLatency, boolean performanceHints,
-                                               int hevcLowLatencyMode, boolean chipsetTuning, boolean logOverrides) {
+                                               int hevcLowLatencyMode, boolean logOverrides) {
         // Options here should be tried in the order of most to least risky. The decoder will use
         // the first MediaFormat that doesn't fail in configure().
 
@@ -188,16 +188,19 @@ final class MediaCodecLowLatencyOptions {
             // count as another optional tuning attempt, so configure failures still terminate.
             setNewOption |= !requiredVdec || tryNumber == 0;
         }
-        else if (chipsetTuning && useVendorOptions && tryNumber < 1 &&
-                decoderInfo.getName().toLowerCase(Locale.ROOT).startsWith("c2.mtk")) {
-            // Experimental: we have no Dimensity device to run this on.
+        else if (useVendorOptions && tryNumber < 1 &&
+                decoderInfo.getName().toLowerCase(Locale.ROOT).startsWith("c2.mtk") &&
+                !VendorLowLatencyKeys.isMediaTekAv1(mime, decoderInfo.getName())) {
+            // Try 0 automatic MediaTek Codec2 AVC/HEVC probe (retired opt-in toggle); protected by
+            // configure fallback on try >= 1 and VendorKeyHangs per-(decoder, mime, build) quarantine.
+            // Excluded on MediaTek AV1 / AV1 Dolby Vision where only MEDIATEK_AV1 switches apply.
             videoFormat.setInteger("vdec-lowlatency", 1);
             setNewOption = true;
         }
 
         // Without low-latency flags, fall back to an untuned format after the first rejected hint.
         if (performanceHints && tryNumber < (disableLowLatency ? 1 : 3)) {
-            // Experimental: Artemis asks Tegra decoders for the top operating rate, and the derflacco fork
+            // Artemis asks Tegra decoders for the top operating rate, and the derflacco fork
             // (moonlight-noir, GPL-3.0) MediaTek decoders too. They get the rate only, like Snapdragon:
             // the real-time priority next to a rate the decoder cannot meet is the pair that crashes
             // decoders after start(), outside the fallback ladder, so it is not sent to them (the fork
@@ -208,10 +211,11 @@ final class MediaCodecLowLatencyOptions {
                 videoFormat.setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE);
                 setNewOption = true;
             }
-            else if (chipsetTuning && useVendorOptions && tryNumber < 1 &&
+            else if (useVendorOptions && tryNumber < 1 &&
                     MediaCodecHelper.isDecoderInList(MediaCodecCapabilities.exynosDecoderPrefixes, decoderInfo.getName())) {
-                // Experimental: a rate the decoder declares it can meet, so real-time priority
-                // does not come with an unattainable rate. We have no Exynos device to run this on.
+                // Automatic try 0 probe for Exynos (retired opt-in toggle): uses an attainable rate
+                // from the decoder's own capabilities alongside real-time priority, falling back to
+                // priority-only on try >= 1 and auto-quarantined by VendorKeyHangs on hang.
                 videoFormat.setInteger(MediaFormat.KEY_OPERATING_RATE, googleOperatingRate(videoFormat, decoderInfo));
                 videoFormat.setInteger(MediaFormat.KEY_PRIORITY, 0);
                 setNewOption = true;
@@ -251,7 +255,7 @@ final class MediaCodecLowLatencyOptions {
         // Experimental: we have no MediaTek device to run the preset on.
         if (useVendorOptions && tryNumber < 2 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
                 MediaCodecHelper.isDecoderInList(MediaCodecCapabilities.mediaTekDecoderPrefixes, decoderInfo.getName())) {
-            for (Map.Entry<String, Integer> key : VendorLowLatencyKeys.mediaTekKeys(tryNumber, mime).entrySet()) {
+            for (Map.Entry<String, Integer> key : VendorLowLatencyKeys.mediaTekKeys(tryNumber, mime, decoderInfo.getName()).entrySet()) {
                 videoFormat.setInteger(key.getKey(), key.getValue());
             }
             setNewOption = true;
@@ -515,9 +519,9 @@ final class MediaCodecLowLatencyOptions {
      */
     static List<String> vendorAddedKeys(List<String> configured, MediaFormat keyless, MediaCodecInfo decoderInfo,
                                         int tryNumber, boolean lowLatency, boolean performanceHints,
-                                        int hevcLowLatencyMode, boolean chipsetTuning, List<String> vendorParams) {
+                                        int hevcLowLatencyMode, List<String> vendorParams) {
         setDecoderLowLatencyOptions(keyless, decoderInfo, tryNumber, lowLatency, false, performanceHints,
-                hevcLowLatencyMode, chipsetTuning, false);
+                hevcLowLatencyMode, false);
         List<String> added = new ArrayList<>(configured);
         added.removeAll(requestedTuningKeys(keyless, vendorParams));
         return added;
