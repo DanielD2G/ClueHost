@@ -215,6 +215,7 @@ The second line appears only when the host offers something, and stock clients i
 | `0x553E` | Keyboard layout | `keyboard_layout::KeyboardLayout` | client to host | while `keyboard` is on and `keyboard_layout = client` (the default) | `KeyboardLayoutVersion` |
 | `0x5540` | Cursor shape request | `cursor_shape::CursorShapeRequest` | client to host | while `client_cursor` is on (the default) and capture is `ddx`/`dxgi`, or `idd-push` (`auto` virtual display) with a hardware-cursor-capable `rubylight-vdisplay` driver | `CursorShapeVersion` |
 | `0x5541` | Cursor shape | `cursor_shape::CursorShape` | host to client | with `0x5540` | `CursorShapeVersion` |
+| `0x5542` | Cursor position | `cursor_shape::CursorPosition` | host to client | with `0x5540` | `CursorShapeVersion` |
 | `0x5543` | Frame Warp request | `frame_warp_v2::RequestV2` | client to host | while `frame_warp` is on (the default) | `FrameWarpProtocol` |
 | `0x5544` | Frame Warp model | `frame_warp::Model` | host to client | with `0x5543` | `FrameWarpProtocol` |
 | `0x5545` | Frame Warp tags | `frame_warp::Tags` | host to client | with `0x5543` | `FrameWarpProtocol` |
@@ -225,7 +226,7 @@ The second line appears only when the host offers something, and stock clients i
 | `0x554B` | Quick Suspend | `quick_suspend::ClientRequest`, `quick_suspend::HostState` | both | while `quick_suspend` is `manual` (not the default) | `QuickSuspendVersion` |
 | `0x5548` | Launch curtain | `launch_curtain::CurtainState` | host to client | on a stream whose launch sent `rlLaunchCurtain=1`, while `launch_curtain` is on (not the default) | `LaunchCurtainVersion` |
 
-`0x5508` (clipboard sync, above) goes on the same second line. `0x5542` is reserved. `0x5506`-`0x5510` belong to other clients and hosts: Rubylight takes `0x5508` with Moonlight V+'s frame unchanged and defines nothing else there. Nightjar sends `0x5510` (FEC summary, Moonlight V+'s format) only to a host whose `DESCRIBE` has `x-ss-video[0].fecControlVersion`, which Rubylight does not send.
+`0x5508` (clipboard sync, above) goes on the same second line. `0x5506`-`0x5510` belong to other clients and hosts: Rubylight takes `0x5508` with Moonlight V+'s frame unchanged and defines nothing else there. Nightjar sends `0x5510` (FEC summary, Moonlight V+'s format) only to a host whose `DESCRIBE` has `x-ss-video[0].fecControlVersion`, which Rubylight does not send.
 
 The layouts below are little-endian; byte 0 is the version, `1`.
 
@@ -319,9 +320,9 @@ The client sends it when the stream starts and whenever the layout changes; the 
 
 With `always_send_scancodes` on (the default), a key the client did not normalize gets the scan code it has on that layout, so it lands where it is on the device's keyboard; keys the layout file does not name (AltGr, the numpad, the keys between the main block and the numpad) keep the host's mapping, which is the same on every layout. Normalized keys keep the US table. A new layout takes over only once no key is held, so every release sends its press's scan code. The host reads the scan code table from the layout's file (`Layout File` under `HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts`) and loads no layout into Windows: the user's input switcher shows nothing new during a stream. A layout this PC does not know leaves keys to the host's layout and raises a stream warning.
 
-### 0x5540 and 0x5541 cursor shape
+### 0x5540, 0x5541 and 0x5542 cursor shape and position
 
-As Nightjar's [cursor shape protocol](../client/docs/protocol/cursor-shape.md), version 1: a 4-byte request, and shapes with an 8-byte header, then for an image 12 more bytes and width × height × 4 bytes of RGBA, at most 96 pixels a side, with 32 cached ids on each side. There is no position message: the client keeps sending absolute mouse positions.
+As Nightjar's [cursor shape protocol](../client/docs/protocol/cursor-shape.md): a 4-byte v1 request (or 5-byte v2 request with `flags` bit 0 set to opt into position sync), shapes (`0x5541`) with an 8-byte header (and for an image 12 more bytes plus width × height × 4 bytes of RGBA, at most 96 pixels a side, with 32 cached ids on each side), and optional unreliable 12-byte normalized cursor positions (`0x5542`: `0 version = 1`, `1 flags` bit 0 = visible, `2 x_norm u16`, `4 y_norm u16`, `6 reserved u16`, `8 seq u32`) sent whenever the host cursor moves or toggles visibility while the client opted in. Clients that send a v1 request never receive `0x5542`.
 
 ### 0x5543 to 0x5546 Frame Warp
 

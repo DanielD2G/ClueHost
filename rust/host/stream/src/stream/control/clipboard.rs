@@ -227,4 +227,27 @@ pub(super) fn send_clipboard_and_focus_updates(
             }
         }
     }
+    // Host cursor position sync (0x5542): unreliable, latest wins, sent only when the client
+    // opted in with a v2 CursorShapeRequest.
+    if s.client_cursor.pos_queued()
+        && let Some(pos) = s.client_cursor.take_position(p.cursor_owner)
+    {
+        match p.encrypt(
+            s,
+            butterpollo_input_policy::client_cursor::CURSOR_POSITION_MESSAGE_TYPE,
+            &pos,
+        ) {
+            Ok(message) => {
+                if let Err(e) = host.peer_mut(peer_id).send(
+                    0,
+                    &Packet::new(message, PacketKind::Unreliable { sequenced: false }),
+                ) {
+                    tracing::debug!(error = %e, "cursor position not sent");
+                }
+            }
+            Err(e) => {
+                tracing::warn!(error = %format!("{e:#}"), "cursor position not encrypted");
+            }
+        }
+    }
 }

@@ -160,8 +160,11 @@ fn host_messages_become_events() {
     feed(&mut s, 0x5537, &reply.encode());
     // Not requested yet: dropped.
     feed(&mut s, 0x5541, &[1, 0, 0, 0, 0, 0, 0, 0]);
-    s.send(ClientMessage::CursorShapeRequest { enabled: true })
-        .unwrap();
+    s.send(ClientMessage::CursorShapeRequest {
+        enabled: true,
+        want_position: false,
+    })
+    .unwrap();
     feed(&mut s, 0x5541, &[1, 0, 0, 0, 0, 0, 0, 0]);
     let pcm = crate::control::haptics::encode(0, 9, &[1; 8]).unwrap();
     feed(&mut s, 0x5601, &pcm);

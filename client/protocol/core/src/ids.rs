@@ -80,6 +80,10 @@ pub const CONTROL_IDS: &[(u16, &str)] = &[
     ),
     (cursor_shape::CURSOR_SHAPE_MESSAGE_TYPE, "cursor shape"),
     (
+        cursor_shape::CURSOR_POSITION_MESSAGE_TYPE,
+        "cursor position",
+    ),
+    (
         frame_warp::FRAME_WARP_REQUEST_MESSAGE_TYPE,
         "frame warp request",
     ),
@@ -118,10 +122,7 @@ pub const CONTROL_IDS: &[(u16, &str)] = &[
 ];
 
 /// Control message types held back for a message that may be needed later.
-pub const RESERVED_CONTROL_IDS: &[(u16, &str)] = &[
-    (0x5542, "cursor position"),
-    (0x554F, "Rubylight 7.0.x headroom"),
-];
+pub const RESERVED_CONTROL_IDS: &[(u16, &str)] = &[(0x554F, "Rubylight 7.0.x headroom")];
 
 /// Control message types other clients use; Rubylight defines nothing here.
 pub const OTHER_CLIENTS_CONTROL_IDS: RangeInclusive<u16> = 0x5506..=0x5510;
@@ -247,7 +248,7 @@ mod tests {
                 .iter()
                 .map(|(id, _)| *id)
                 .collect::<Vec<_>>(),
-            [0x5542, 0x554F]
+            [0x554F]
         );
         let new: Vec<u16> = CONTROL_IDS
             .iter()
@@ -257,8 +258,8 @@ mod tests {
         assert_eq!(
             new,
             [
-                0x5539, 0x553A, 0x553B, 0x553C, 0x553D, 0x553E, 0x5540, 0x5541, 0x5543, 0x5544,
-                0x5545, 0x5546
+                0x5539, 0x553A, 0x553B, 0x553C, 0x553D, 0x553E, 0x5540, 0x5541, 0x5542, 0x5543,
+                0x5544, 0x5545, 0x5546
             ]
         );
     }

@@ -403,6 +403,15 @@ impl Listener for Events {
             ControlEvent::CursorShape(shape) => {
                 self.bytes_callback(m.cursor_shape, None, &cursor_shape_message(&shape));
             }
+            ControlEvent::CursorPosition(pos) => b.post(
+                m.cursor_position,
+                &[
+                    jni::objects::JValue::Bool(u8::from(pos.visible)).as_jni(),
+                    bridge::int(i32::from(pos.x_norm)),
+                    bridge::int(i32::from(pos.y_norm)),
+                    bridge::int(pos.seq as i32),
+                ],
+            ),
             ControlEvent::CursorShapeRejected(reason) => {
                 platform::warn(&format!("Dropping a cursor shape message: {reason}"));
             }

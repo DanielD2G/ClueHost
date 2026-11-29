@@ -606,7 +606,10 @@ fn rubylight_messages_need_announcement() {
         Err(SendError::Unsupported)
     );
     assert_eq!(
-        bare.send(ClientMessage::CursorShapeRequest { enabled: true }),
+        bare.send(ClientMessage::CursorShapeRequest {
+            enabled: true,
+            want_position: false,
+        }),
         Err(SendError::Unsupported)
     );
     assert!(!bare.cursor_shapes_requested());
@@ -679,4 +682,93 @@ fn frame_warp_goes_only_to_a_host_that_announced_the_meta() {
     assert_eq!(sent[0].2, 0x5543);
     assert_eq!(sent[0].3.len(), 12);
     assert_eq!(RequestV2::decode(&sent[0].3), Some(request));
+}
+
+#[test]
+fn cursor_position_needs_0x5542_and_drops_stale_sequences() {
+    use rubylight_protocol::cursor_shape::CursorPosition;
+    let t0 = Instant::now();
+    let mut host_seq = 0;
+    let mut feed = |s: &mut ControlSession, kind: u16, payload: &[u8]| {
+        host_seq += 1;
+        s.handle_datagram(t0, &from_host(host_seq, kind, payload))
+            .unwrap();
+    };
+    let with = |ids: &[u16]| {
+        ControlSession::new(
+            HostCapabilities {
+                control_messages: ids.to_vec(),
+                ..rubylight()
+            },
+            &KEY,
+            SessionOptions::default(),
+        )
+    };
+    let mut v1_host = with(&[0x5540]);
+    assert_eq!(
+        v1_host.send(ClientMessage::CursorShapeRequest {
+            enabled: true,
+            want_position: true,
+        }),
+        Err(SendError::Unsupported)
+    );
+    v1_host
+        .send(ClientMessage::CursorShapeRequest {
+            enabled: true,
+            want_position: false,
+        })
+        .unwrap();
+    let pos1 = CursorPosition {
+        visible: true,
+        x_norm: 1000,
+        y_norm: 2000,
+        seq: 1,
+    };
+    // v1 session did not opt into positions: dropped.
+    feed(&mut v1_host, 0x5542, &pos1.encode());
+    assert!(v1_host.take_events().is_empty());
+
+    let mut v2_host = with(&[0x5540, 0x5542]);
+    v2_host
+        .send(ClientMessage::CursorShapeRequest {
+            enabled: true,
+            want_position: true,
+        })
+        .unwrap();
+    let sent = host_reads(&mut v2_host);
+    assert_eq!(sent[0].2, 0x5540);
+    assert_eq!(sent[0].3, [2, 1, 96, 0, 1]);
+
+    let pos5 = CursorPosition {
+        visible: true,
+        x_norm: 32000,
+        y_norm: 16000,
+        seq: 5,
+    };
+    let stale = CursorPosition {
+        visible: true,
+        x_norm: 100,
+        y_norm: 200,
+        seq: 4,
+    };
+    let pos6 = CursorPosition {
+        visible: false,
+        x_norm: 32000,
+        y_norm: 16000,
+        seq: 6,
+    };
+    feed(&mut v2_host, 0x5542, &pos5.encode());
+    feed(&mut v2_host, 0x5542, &stale.encode());
+    feed(&mut v2_host, 0x5542, &pos5.encode());
+    assert_eq!(v2_host.take_events(), [ControlEvent::CursorPosition(pos5)]);
+    // Burst coalesces to the newest position.
+    feed(&mut v2_host, 0x5542, &pos6.encode());
+    let pos7 = CursorPosition {
+        visible: true,
+        x_norm: 65535,
+        y_norm: 0,
+        seq: 7,
+    };
+    feed(&mut v2_host, 0x5542, &pos7.encode());
+    assert_eq!(v2_host.take_events(), [ControlEvent::CursorPosition(pos7)]);
 }

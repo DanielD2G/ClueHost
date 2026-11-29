@@ -119,8 +119,17 @@ async fn nightjar_receives_the_cursor_it_draws() -> Result<()> {
             .host_control_messages
             .contains(&ptype::CURSOR_SHAPE_REQUEST)
     );
+    assert!(
+        stream
+            .outcome()
+            .host_control_messages
+            .contains(&ptype::CURSOR_POSITION)
+    );
     assert!(!session.client_cursor.active());
-    stream.send(ClientMessage::CursorShapeRequest { enabled: true })?;
+    stream.send(ClientMessage::CursorShapeRequest {
+        enabled: true,
+        want_position: true,
+    })?;
     until("the host leaves the pointer out", LOADED, || {
         session.client_cursor.active()
     })
@@ -154,10 +163,23 @@ async fn nightjar_receives_the_cursor_it_draws() -> Result<()> {
         logic: false,
         pixels,
     };
-    session
-        .client_cursor
-        .note(Some(pointer(&arrow, 8, 8)), "fake");
+    session.client_cursor.note_with_position(
+        Some(pointer(&arrow, 8, 8)),
+        "fake",
+        Some([960, 540]),
+        (1920, 1080),
+    );
     until("the arrow at Nightjar", LOADED, || images().len() == 1).await;
+    until("the cursor position at Nightjar", LOADED, || {
+        recorder.saw(|e| {
+            matches!(
+                e,
+                ControlEvent::CursorPosition(pos)
+                    if pos.visible && pos.x_norm > 32_000 && pos.x_norm < 33_500
+            )
+        })
+    })
+    .await;
     session
         .client_cursor
         .note(Some(pointer(&beam, 4, 12)), "fake");
@@ -178,7 +200,10 @@ async fn nightjar_receives_the_cursor_it_draws() -> Result<()> {
     .await;
     assert_eq!(images().len(), 2, "a cached shape is not sent again");
 
-    stream.send(ClientMessage::CursorShapeRequest { enabled: false })?;
+    stream.send(ClientMessage::CursorShapeRequest {
+        enabled: false,
+        want_position: false,
+    })?;
     until("the pointer back in the video", LOADED, || {
         !session.client_cursor.active()
     })

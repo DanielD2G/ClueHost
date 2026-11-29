@@ -183,24 +183,32 @@ Frame Warp on a 6.5 host, and the host ignores the older request if one comes. E
 stream runs normally without Frame Warp, and the `frame_warp` settings on both sides keep their
 values.
 
-- **Faster lock.** Besides the four-second fit above, the host fits the gains and the lag as each
-  move comes in (recursive least squares, forgetting old moves faster while the fit is poor), and
-  the field of view in two passes (6 degree steps, then three parabola steps around the best), and
-  sends the model as soon as that fit explains 80% of the motion. A game's saved prior is
+- **Faster lock and joint stick + gyro estimation.** Besides the four-second fit above, the host
+  fits the gains and the lag as each move comes in (recursive least squares, forgetting old moves
+  faster while the fit is poor), uses a joint 2-input stick+gyro RLS solver (`rls_joint.rs`) when
+  both inputs move together so neither biases the other's gain, and fits the field of view in two
+  passes (6 degree steps, then three parabola steps around the best). A game's saved prior is
   confirmed by the first turn.
-- **The gyro.** The pad's gyro turns the camera as the mouse and the right stick do: the host learns
-  its gain per radian, which of the pad's axes is the yaw, and the gyro's resting offset, and tags
-  every frame with the last gyro packet it reflects; Nightjar adds the gyro's turn the picture does
-  not show yet.
-- **Confidence.** Every frame carries how sure the host is that the camera moves the picture. A cut
-  to another scene, a move the model doesn't explain or a pointer on the host's screen (as Desktop
-  Duplication captures it; Windows Graphics Capture reports no pointer) drops it, and
-  Nightjar fades the shift out within 100 ms and back in over 180 ms when the camera returns, so a
-  pause menu or a cutscene is never pushed the wrong way.
-- **Cleaner edges.** The strip a shift uncovers samples just inside the edge, squeezed to a quarter,
-  and darkens along a smooth curve, so something crossing the edge doesn't appear twice. A point
-  whose source lies under the HUD looks up to two mask cells further back along the shift for the
-  scene before it keeps its own pixel, which removes the cut-out beside a crosshair or a minimap.
+- **The gyro and 3×3 rotational lens.** The pad's gyro turns the camera as the mouse and the right
+  stick do: the host learns its gain per radian, which of the pad's axes is the yaw, and the gyro's
+  resting offset, and tags every frame with the last gyro packet it reflects; Nightjar adds the
+  gyro's turn the picture does not show yet (predicting ahead to scanout time by half a refresh,
+  capped at 8 ms) and projects the combined yaw, pitch and gyro roll through an exact 3×3
+  rotational homography `K · R_z(roll) · R_x(pitch) · R_y(-yaw) · K⁻¹`.
+- **Per-axis confidence and pinned-cursor gating.** Every frame carries how sure the host is that
+  the camera moves the picture. A cut to another scene, a move the model doesn't explain or a
+  moving pointer on the host's screen (from Desktop Duplication or `rubylight-vdisplay` hardware
+  cursor) drops confidence, while a hidden cursor pinned at a fixed coordinate by a game engine
+  (stationary for ≥500 ms with confirmed camera turns) stops false gating and re-gates immediately
+  on any 1 px move. When vertical pitch hits the game's up/down clamp while yaw still matches, the
+  host sets `PITCH_CLAMPED` (bit 7 of meta `flags`) so Nightjar decays only pitch without dropping
+  horizontal yaw confidence.
+- **Cleaner edges and reticle anchoring.** The strip a shift uncovers samples just inside the edge,
+  squeezed to a quarter with a 3-tap tangential soft blur, and darkens along a smooth curve in
+  linear light for HDR PQ streams so shadows don't crush or hue-shift. A point whose source lies
+  under the HUD looks up to two mask cells further back along the shift (plus one cell when
+  `HUD_SOFT_EDGE` is set) before keeping its own pixel, and persistent still pixels in the central
+  reticle zone are merged into the HUD mask so 1–2 px crosshairs stay anchored.
 
 Messages: the request (0x5543, 12 bytes) and the meta (0x5549, unreliable, one per frame);
 [the protocol](../client/docs/protocol/frame-warp.md#messages) has their formats.

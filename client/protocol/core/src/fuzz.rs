@@ -230,12 +230,32 @@ round_trip!(
 );
 round_trip!(
     cursor_shape_request,
-    (any::<bool>(), 0u16..200).prop_map(|(enabled, max_edge)| {
-        cursor_shape::CursorShapeRequest { enabled, max_edge }
-            .encode()
-            .to_vec()
+    (any::<bool>(), 0u16..200, any::<bool>()).prop_map(|(enabled, max_edge, want_position)| {
+        cursor_shape::CursorShapeRequest {
+            enabled,
+            max_edge,
+            want_position,
+        }
+        .encode_bytes()
     }),
     |b| cursor_shape::CursorShapeRequest::decode(b),
+    |v| Some(v.encode_bytes())
+);
+round_trip!(
+    cursor_position,
+    (any::<bool>(), any::<u16>(), any::<u16>(), any::<u32>()).prop_map(
+        |(visible, x_norm, y_norm, seq)| {
+            cursor_shape::CursorPosition {
+                visible,
+                x_norm,
+                y_norm,
+                seq,
+            }
+            .encode()
+            .to_vec()
+        }
+    ),
+    |b| cursor_shape::CursorPosition::decode(b),
     |v| Some(v.encode().to_vec())
 );
 round_trip!(

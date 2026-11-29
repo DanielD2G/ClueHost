@@ -106,6 +106,8 @@ pub struct ControlSession {
     hdr_enabled: bool,
     hdr_metadata: HdrMetadata,
     cursor_shapes: bool,
+    cursor_positions: bool,
+    cursor_position_seq: Option<u32>,
     clock_sync_sequence: u32,
     /// Frame Warp's shared state, fed the host's model, tags and mask while requested.
     frame_warp: Option<std::sync::Arc<crate::frame_warp::FrameWarp>>,
@@ -147,6 +149,8 @@ impl ControlSession {
             hdr_enabled: false,
             hdr_metadata: HdrMetadata::default(),
             cursor_shapes: false,
+            cursor_positions: false,
+            cursor_position_seq: None,
             clock_sync_sequence: 0,
             frame_warp: None,
             frame_warp_on: false,
@@ -218,10 +222,19 @@ impl ControlSession {
         {
             return Err(SendError::Unsupported);
         }
-        if let ClientMessage::CursorShapeRequest { enabled } = message {
-            // Shapes are accepted from just before an enable goes out, so the host's first
-            // answer is not dropped, and refused from just before a disable.
+        if let ClientMessage::CursorShapeRequest {
+            enabled,
+            want_position,
+        } = message
+        {
+            if enabled && want_position && !self.caps.supports_control_message(ptype::CURSOR_SHAPE_REQUEST) {
+                return Err(SendError::Unsupported);
+            }
+            // Shapes and positions are accepted from just before an enable goes out, so the
+            // host's first answer is not dropped, and refused from just before a disable.
             self.cursor_shapes = enabled;
+            self.cursor_positions = enabled && want_position;
+            self.cursor_position_seq = None;
         }
         if let ClientMessage::FrameWarpRequest(request) = message {
             // As for cursor shapes: accepted from just before an enable goes out.
@@ -230,6 +243,8 @@ impl ControlSession {
         if !self.queue(&message) {
             if matches!(message, ClientMessage::CursorShapeRequest { .. }) {
                 self.cursor_shapes = false;
+                self.cursor_positions = false;
+                self.cursor_position_seq = None;
             }
             if matches!(message, ClientMessage::FrameWarpRequest(_)) {
                 self.frame_warp_on = false;
@@ -486,6 +501,20 @@ impl ControlSession {
             }
             ptype::CURSOR_SHAPE if extensions && self.cursor_shapes => {
                 Some(events::cursor_shape(p))
+            }
+            ptype::CURSOR_POSITION if extensions && self.cursor_positions => {
+                events::cursor_position(p).filter(|ev| {
+                    let ControlEvent::CursorPosition(pos) = ev else {
+                        return false;
+                    };
+                    let newer = self.cursor_position_seq.is_none_or(|prev| {
+                        pos.seq.wrapping_sub(prev).wrapping_sub(1) < u32::MAX / 2
+                    });
+                    if newer {
+                        self.cursor_position_seq = Some(pos.seq);
+                    }
+                    newer
+                })
             }
             ptype::FRAME_WARP_MODEL
             | ptype::FRAME_WARP_TAGS

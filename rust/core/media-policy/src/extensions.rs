@@ -346,6 +346,10 @@ impl Offered {
                 self.cursor_shape,
                 cursor_shape::CURSOR_SHAPE_REQUEST_MESSAGE_TYPE,
             ),
+            (
+                self.cursor_shape,
+                cursor_shape::CURSOR_POSITION_MESSAGE_TYPE,
+            ),
             (self.frame_warp, frame_warp::FRAME_WARP_REQUEST_MESSAGE_TYPE),
             (self.frame_warp, frame_warp::FRAME_WARP_MODEL_MESSAGE_TYPE),
             (self.frame_warp, frame_warp::FRAME_WARP_TAGS_MESSAGE_TYPE),

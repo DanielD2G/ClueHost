@@ -59,6 +59,10 @@ fn moonbridge_names_the_3_0_control_messages_as_rubylight_protocol_defines_them(
                 cursor_shape::CURSOR_SHAPE_REQUEST_MESSAGE_TYPE
             ),
             (
+                "CONTROL_MESSAGE_CURSOR_POSITION",
+                cursor_shape::CURSOR_POSITION_MESSAGE_TYPE
+            ),
+            (
                 "CONTROL_MESSAGE_CLIPBOARD_SYNC",
                 clipboard_sync::CLIPBOARD_SYNC_MESSAGE_TYPE
             ),

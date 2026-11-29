@@ -56,8 +56,10 @@ pub mod ptype {
     pub const RATE_CHANGE: u16 = rubylight_protocol::rate_change::RATE_CHANGE_MESSAGE_TYPE;
     /// Moonlight V+'s clipboard sync (both ways), offered to a launch that asked.
     pub const CLIPBOARD_SYNC: u16 = rubylight_protocol::clipboard_sync::CLIPBOARD_SYNC_MESSAGE_TYPE;
-    pub const CURSOR_SHAPE_REQUEST: u16 = 0x5540;
-    pub const CURSOR_SHAPE: u16 = 0x5541;
+    pub const CURSOR_SHAPE_REQUEST: u16 =
+        rubylight_protocol::cursor_shape::CURSOR_SHAPE_REQUEST_MESSAGE_TYPE;
+    pub const CURSOR_SHAPE: u16 = rubylight_protocol::cursor_shape::CURSOR_SHAPE_MESSAGE_TYPE;
+    pub const CURSOR_POSITION: u16 = rubylight_protocol::cursor_shape::CURSOR_POSITION_MESSAGE_TYPE;
     /// Rubylight's Frame Warp: the client's request, then the host's model, tags and mask.
     pub const FRAME_WARP_REQUEST: u16 =
         rubylight_protocol::frame_warp::FRAME_WARP_REQUEST_MESSAGE_TYPE;

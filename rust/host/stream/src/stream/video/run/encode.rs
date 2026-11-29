@@ -216,18 +216,26 @@ pub(super) fn encode_frame(
     let leave_pointer_out = s.client_cursor.active()
         && {
             let separated = can_leave_pointer_out(backend, image.cursor_separated());
-            let pointer = image.pointer().filter(|_| separated).map(|p| {
-                butterpollo_input_policy::client_cursor::Pointer {
-                    width: p.width,
-                    height: p.height,
-                    hotspot: p.hotspot,
-                    logic: p.logic,
-                    pixels: p.pixels,
-                }
+            let raw_pointer = image.pointer().filter(|_| separated);
+            let hotspot_pos = raw_pointer.as_ref().map(|p| {
+                [
+                    p.position[0].saturating_add(p.hotspot[0]),
+                    p.position[1].saturating_add(p.hotspot[1]),
+                ]
             });
-            if s.client_cursor
-                .note(pointer, &image.gpu.display.display_name)
-            {
+            let pointer = raw_pointer.map(|p| butterpollo_input_policy::client_cursor::Pointer {
+                width: p.width,
+                height: p.height,
+                hotspot: p.hotspot,
+                logic: p.logic,
+                pixels: p.pixels,
+            });
+            if s.client_cursor.note_with_position(
+                pointer,
+                &image.gpu.display.display_name,
+                hotspot_pos,
+                (image.width, image.height),
+            ) {
                 let _ = m.control_wake.send(&[1]);
             }
             if separated {

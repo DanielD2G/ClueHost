@@ -395,8 +395,14 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_sendCursorSha
     _: JClass,
     enabled: jboolean,
 ) -> jboolean {
+    let enabled = enabled == JNI_TRUE;
+    let want_position = enabled
+        && engine::host_supports(
+            rubylight_protocol::cursor_shape::CURSOR_POSITION_MESSAGE_TYPE,
+        );
     jbool(engine::send(ClientMessage::CursorShapeRequest {
-        enabled: enabled == JNI_TRUE,
+        enabled,
+        want_position,
     }))
 }
 

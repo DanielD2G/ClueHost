@@ -98,6 +98,7 @@ fn message_type() -> impl Strategy<Value = u16> {
             ptype::RATE_CHANGE,
             ptype::CURSOR_SHAPE_REQUEST,
             ptype::CURSOR_SHAPE,
+            ptype::CURSOR_POSITION,
             ptype::USB,
         ]),
         1 => any::<u16>(),

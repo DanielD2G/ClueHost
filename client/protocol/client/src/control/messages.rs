@@ -14,8 +14,7 @@ use super::wire::{Delivery, channel, ptype};
 use crate::control::haptics;
 
 /// Largest edge of a cursor image the client accepts (docs/protocol/cursor-shape.md).
-pub const CURSOR_SHAPE_MAX_EDGE: u16 = 96;
-const CURSOR_SHAPE_VERSION: u8 = 1;
+pub const CURSOR_SHAPE_MAX_EDGE: u16 = rubylight_protocol::cursor_shape::MAX_EDGE;
 
 /// Sunshine's per-frame FEC report (`SS_FRAME_FEC_STATUS`). All fields are big-endian on
 /// the wire.
@@ -99,9 +98,11 @@ pub enum ClientMessage {
     /// [`ControlEvent::RateChange`](super::events::ControlEvent).
     RateChange(RateChangeRequest),
     /// Asks the host to send its cursor image (0x5541) and leave it out of the video, or to
-    /// stop.
+    /// stop. When `want_position` is set (on a host announcing `0x5542`), sends a v2 request so
+    /// the host also streams normalized cursor positions (`0x5542`).
     CursorShapeRequest {
         enabled: bool,
+        want_position: bool,
     },
     /// Asks the host to say when one of its text fields takes or loses focus (0x553B), or
     /// to stop.
@@ -207,14 +208,17 @@ impl ClientMessage {
             Self::FecSummary(summary) => out.extend_from_slice(&summary.encode()),
             Self::PipelineRatesRequest(request) => out.extend_from_slice(&request.encode()),
             Self::RateChange(request) => out.extend_from_slice(&request.encode()),
-            Self::CursorShapeRequest { enabled } => {
-                let edge = CURSOR_SHAPE_MAX_EDGE.to_le_bytes();
-                out.extend_from_slice(&[
-                    CURSOR_SHAPE_VERSION,
-                    u8::from(*enabled),
-                    edge[0],
-                    edge[1],
-                ]);
+            Self::CursorShapeRequest {
+                enabled,
+                want_position,
+            } => {
+                let bytes = rubylight_protocol::cursor_shape::CursorShapeRequest {
+                    enabled: *enabled,
+                    max_edge: CURSOR_SHAPE_MAX_EDGE,
+                    want_position: *want_position,
+                }
+                .encode_bytes();
+                out.extend_from_slice(&bytes);
             }
             Self::TextInputRequest(request) => out.extend_from_slice(&request.encode()),
             // is_valid refuses a layout that does not encode.
@@ -304,7 +308,6 @@ impl ClientMessage {
             | Self::FecReport(_)
             | Self::PipelineRatesRequest(_)
             | Self::RateChange(_)
-            | Self::CursorShapeRequest { .. }
             | Self::TextInputRequest(_)
             | Self::KeyboardLayout(_)
             | Self::ControllerMicrophone(_)
@@ -315,6 +318,11 @@ impl ClientMessage {
             | Self::QuickSuspend(_)
             | Self::StreamDvr(_)
             | Self::PartyAudio(_) => Some(self.message_type()),
+            Self::CursorShapeRequest {
+                enabled: true,
+                want_position: true,
+            } => Some(ptype::CURSOR_POSITION),
+            Self::CursorShapeRequest { .. } => Some(ptype::CURSOR_SHAPE_REQUEST),
             // A host before 7.0 announced 0x5543 to 0x5546 but not the meta, and took a request
             // this client no longer sends: it gets none.
             Self::FrameWarpRequest(_) => Some(ptype::FRAME_WARP_V2_META),
@@ -414,11 +422,27 @@ mod tests {
             [9, 0, 0, 0, 0, 0, 0, 0]
         );
         assert_eq!(
-            ClientMessage::CursorShapeRequest { enabled: true }.payload(),
+            ClientMessage::CursorShapeRequest {
+                enabled: true,
+                want_position: false,
+            }
+            .payload(),
             [1, 1, 96, 0]
         );
         assert_eq!(
-            ClientMessage::CursorShapeRequest { enabled: false }.payload(),
+            ClientMessage::CursorShapeRequest {
+                enabled: true,
+                want_position: true,
+            }
+            .payload(),
+            [2, 1, 96, 0, 1]
+        );
+        assert_eq!(
+            ClientMessage::CursorShapeRequest {
+                enabled: false,
+                want_position: false,
+            }
+            .payload(),
             [1, 0, 96, 0]
         );
         assert_eq!(

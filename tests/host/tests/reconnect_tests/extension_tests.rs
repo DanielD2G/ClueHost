@@ -413,11 +413,13 @@ async fn cursor_shape_is_offered_for_vdisplay_hardware_cursor_and_withheld_when_
     let launch = h.launch(0, false).await?;
     let without_driver = h.rtsp(&launch, 10, "DESCRIBE", "").await?;
     assert!(!without_driver.contains("0x5540"), "{without_driver}");
+    assert!(!without_driver.contains("0x5542"), "{without_driver}");
 
     h.h.vdisplay_hardware_cursor
         .store(true, std::sync::atomic::Ordering::Release);
     let with_driver = h.rtsp(&launch, 11, "DESCRIBE", "").await?;
     assert!(with_driver.contains("0x5540"), "{with_driver}");
+    assert!(with_driver.contains("0x5542"), "{with_driver}");
     let offered = butterpollo_stream::extensions::offered(
         &h.h,
         &Config::parse("capture=idd-push\n").unwrap(),

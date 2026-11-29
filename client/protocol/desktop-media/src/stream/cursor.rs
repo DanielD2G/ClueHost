@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use image::{Rgba, RgbaImage};
 use nightjar_core::control::events::CursorShape;
+use rubylight_protocol::cursor_shape::CursorPosition;
 use sdl3_sys::everything::*;
 
 /// How long a hide from the PC waits for a show that cancels it. Windows hides the cursor for a
@@ -16,6 +17,10 @@ pub struct Cursor {
     /// Cursor ids whose image creation failed, so later `Show { id }` falls back quietly to default.
     failed: HashSet<u32>,
     pub enabled: bool,
+    /// Whether this cursor session opted into host cursor position sync (`0x5542`).
+    pub want_position: bool,
+    /// Latest authoritative host cursor position (`0x5542`), when `want_position` is active.
+    pub host_position: Option<CursorPosition>,
     /// When a hide from the PC takes effect, unless a show comes first.
     hide_at: Option<Instant>,
 }
@@ -134,6 +139,29 @@ impl Cursor {
         }
     }
 
+    /// Records an authoritative host cursor position (`0x5542`) while position sync is active.
+    pub fn apply_position(&mut self, pos: CursorPosition) {
+        if !self.enabled || !self.want_position {
+            return;
+        }
+        self.host_position = Some(pos);
+    }
+
+    /// Maps the synced host cursor position onto the video destination rectangle `(x, y, w, h)`
+    /// when visible.
+    #[cfg(test)]
+    pub fn synced_window_point(&self, dest: (f32, f32, f32, f32)) -> Option<(f32, f32)> {
+        let pos = self.host_position.filter(|p| p.visible)?;
+        let (x, y, w, h) = dest;
+        if w <= 0.0 || h <= 0.0 {
+            return None;
+        }
+        Some((
+            x + f32::from(pos.x_norm) / f32::from(u16::MAX) * w,
+            y + f32::from(pos.y_norm) / f32::from(u16::MAX) * h,
+        ))
+    }
+
     pub fn clear(&mut self) {
         self.hide_at = None;
         self.default_cursor();
@@ -142,6 +170,8 @@ impl Cursor {
         }
         self.failed.clear();
         self.enabled = false;
+        self.want_position = false;
+        self.host_position = None;
     }
 }
 
@@ -250,5 +280,33 @@ mod tests {
         cursor.hide_at = Some(now + HIDE_DELAY);
         cursor.clear();
         assert_eq!(cursor.hide_in(now), None);
+    }
+
+    #[test]
+    fn host_position_maps_onto_video_rect_when_visible_and_opted_in() {
+        let _sdl = crate::sdl::TEST_LOCK.lock().unwrap();
+        let mut cursor = Cursor::default();
+        let pos = CursorPosition {
+            visible: true,
+            x_norm: 32768,
+            y_norm: 65535,
+            seq: 1,
+        };
+        // Ignored until enabled with want_position.
+        cursor.apply_position(pos);
+        assert_eq!(cursor.host_position, None);
+        cursor.enabled = true;
+        cursor.want_position = true;
+        cursor.apply_position(pos);
+        let (x, y) = cursor
+            .synced_window_point((100.0, 50.0, 1000.0, 500.0))
+            .unwrap();
+        assert!((x - 600.0).abs() < 0.05, "x={x}");
+        assert!((y - 550.0).abs() < 0.05, "y={y}");
+        cursor.apply_position(CursorPosition { visible: false, ..pos });
+        assert_eq!(cursor.synced_window_point((100.0, 50.0, 1000.0, 500.0)), None);
+        cursor.clear();
+        assert!(!cursor.want_position);
+        assert_eq!(cursor.host_position, None);
     }
 }

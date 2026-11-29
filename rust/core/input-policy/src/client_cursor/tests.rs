@@ -1,7 +1,97 @@
 use super::*;
 
 fn request(enabled: bool, max_edge: u16) -> [u8; 4] {
-    CursorShapeRequest { enabled, max_edge }.encode()
+    CursorShapeRequest {
+        enabled,
+        max_edge,
+        want_position: false,
+    }
+    .encode()
+}
+
+#[test]
+fn cursor_position_streams_only_when_opted_in_and_dedups_unchanged_positions() {
+    let cursor = ClientCursor::default();
+    let arrow = solid(4, 4, [10, 20, 30, 255]);
+    // v1 client: want_position is false, so no 0x5542 packets are ever queued.
+    assert_eq!(cursor.on_request(&request(true, 96), true, 1), Some(true));
+    assert!(cursor.note_with_position(
+        Some(pointer(&arrow, 4, 4)),
+        "D1",
+        Some([960, 540]),
+        (1920, 1080)
+    ));
+    assert!(!cursor.pos_queued());
+    assert_eq!(cursor.take_position(1), None);
+
+    // v2 client opting into 0x5542: position changes queue updates even when the shape is unchanged.
+    let v2 = CursorShapeRequest {
+        enabled: true,
+        max_edge: 96,
+        want_position: true,
+    }
+    .encode_bytes();
+    assert_eq!(cursor.on_request(&v2, true, 1), Some(true));
+    assert!(cursor.note_with_position(
+        Some(pointer(&arrow, 4, 4)),
+        "D1",
+        Some([0, 0]),
+        (1920, 1080)
+    ));
+    assert!(cursor.pos_queued());
+    // Wrong owner gets nothing.
+    assert_eq!(cursor.take_position(2), None);
+    let first = CursorPosition::decode(&cursor.take_position(1).unwrap()).unwrap();
+    assert_eq!(
+        first,
+        CursorPosition {
+            visible: true,
+            x_norm: 0,
+            y_norm: 0,
+            seq: 1,
+        }
+    );
+    assert!(!cursor.pos_queued());
+
+    // Same shape + same position queues nothing.
+    assert!(!cursor.note_with_position(
+        Some(pointer(&arrow, 4, 4)),
+        "D1",
+        Some([0, 0]),
+        (1920, 1080)
+    ));
+    assert!(!cursor.pos_queued());
+
+    // Same shape + moved position queues position only, with seq + 1.
+    assert!(cursor.note_with_position(
+        Some(pointer(&arrow, 4, 4)),
+        "D1",
+        Some([1919, 1079]),
+        (1920, 1080)
+    ));
+    let second = CursorPosition::decode(&cursor.take_position(1).unwrap()).unwrap();
+    assert_eq!(
+        second,
+        CursorPosition {
+            visible: true,
+            x_norm: 65535,
+            y_norm: 65535,
+            seq: 2,
+        }
+    );
+
+    // Cursor hides: visible becomes false, keeping the last coordinates.
+    assert!(cursor.note_with_position(None, "D1", None, (1920, 1080)));
+    let hidden = CursorPosition::decode(&cursor.take_position(1).unwrap()).unwrap();
+    assert_eq!(
+        hidden,
+        CursorPosition {
+            visible: false,
+            x_norm: 65535,
+            y_norm: 65535,
+            seq: 3,
+        }
+    );
 }
 
 fn solid(width: u32, height: u32, rgba: [u8; 4]) -> Arc<[u8]> {

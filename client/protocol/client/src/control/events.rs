@@ -248,6 +248,8 @@ pub enum ControlEvent {
     CursorShape(CursorShape),
     /// A cursor shape message that broke a rule of the format.
     CursorShapeRejected(&'static str),
+    /// The host OS cursor's normalized position and visibility (0x5542), while requested.
+    CursorPosition(rubylight_protocol::cursor_shape::CursorPosition),
     /// The host's Frame Warp model changed (0x5544), while Frame Warp is requested. Tags and
     /// HUD masks go straight to [`crate::frame_warp::FrameWarp`] and are not events.
     FrameWarpModel(rubylight_protocol::frame_warp::Model),
@@ -303,6 +305,7 @@ impl ControlEvent {
             Self::RumbleTriggers { controller, .. } => Some((1, *controller)),
             Self::SetControllerLed { controller, .. } => Some((2, *controller)),
             Self::HdrMode { .. } => Some((3, 0)),
+            Self::CursorPosition(_) => Some((4, 0)),
             _ => None,
         }
     }
@@ -558,6 +561,13 @@ pub(crate) fn cursor_shape(p: &[u8]) -> ControlEvent {
         Ok(shape) => ControlEvent::CursorShape(shape),
         Err(reason) => ControlEvent::CursorShapeRejected(reason),
     }
+}
+
+pub(crate) fn cursor_position(p: &[u8]) -> Option<ControlEvent> {
+    if p.len() > 64 {
+        return None;
+    }
+    rubylight_protocol::cursor_shape::CursorPosition::decode(p).map(ControlEvent::CursorPosition)
 }
 
 pub(crate) fn steam_haptic(p: &[u8]) -> ControlEvent {

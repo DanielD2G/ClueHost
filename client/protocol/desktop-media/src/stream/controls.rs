@@ -291,10 +291,12 @@ impl Streaming {
             true
         };
         let cursor_shapes = cursor_shapes_asked(on, self.absolute, self.settings.cursor_shapes, self.facts.cursor_shapes, sdl_cursor_shows);
-        if cursor_shapes != self.cursor.enabled
-            && self.session.send(ClientMessage::CursorShapeRequest { enabled: cursor_shapes }).is_ok() {
+        let want_position = cursor_shapes && self.facts.cursor_position;
+        if (cursor_shapes != self.cursor.enabled || want_position != self.cursor.want_position)
+            && self.session.send(ClientMessage::CursorShapeRequest { enabled: cursor_shapes, want_position }).is_ok() {
             self.cursor.clear();
             self.cursor.enabled = cursor_shapes;
+            self.cursor.want_position = want_position;
         }
         // SAFETY: a live window.
         unsafe {

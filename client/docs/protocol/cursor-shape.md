@@ -39,15 +39,29 @@ a=x-rl-control:0x5540
 
 Both messages travel on the encrypted control stream (`SS_ENC_CONTROL_V2`) as reliable ENet packets, so they arrive once and in order. All multi-byte fields are little-endian. A receiver drops a message that breaks any rule below, logs why, and draws its default pointer.
 
-### `0x5540` request, client to host (4 bytes)
+### `0x5540` request, client to host (4 bytes v1, or 5 bytes v2)
+
+| Offset | Size | Field | Rule |
+| --- | --- | --- | --- |
+| 0 | u8 | version | 1 (4 bytes) or 2 (5 bytes with `flags`) |
+| 1 | u8 | enabled | 1 = send shapes and leave the cursor out of the video; 0 = stop |
+| 2 | u16 | max edge | Largest width or height the client accepts, 1–96. Nightjar sends 96. |
+| 4 | u8 | flags (v2 only) | bit 0 = opt into unreliable `0x5542` cursor position sync (requires `0x5542` in `a=x-rl-control`) |
+
+Every enable request starts a fresh session: both sides empty their shape cache, and the host sends the current shape (or `HIDE`) right away. Sending enable again therefore resynchronizes a client that lost track. A disable request ends the session; the host stops sending shapes and positions and draws the cursor into the video again. The host also ends the session when the stream ends.
+
+### `0x5542` position, host to client (12 bytes, unreliable)
+
+Sent only while a v2 enable request set `flags` bit 0 and the host advertised `0x5542` in `a=x-rl-control`.
 
 | Offset | Size | Field | Rule |
 | --- | --- | --- | --- |
 | 0 | u8 | version | 1 |
-| 1 | u8 | enabled | 1 = send shapes and leave the cursor out of the video; 0 = stop |
-| 2 | u16 | max edge | Largest width or height the client accepts, 1–96. Nightjar sends 96. |
-
-Every enable request starts a fresh session: both sides empty their shape cache, and the host sends the current shape (or `HIDE`) right away. Sending enable again therefore resynchronizes a client that lost track. A disable request ends the session; the host stops sending shapes and draws the cursor into the video again. The host also ends the session when the stream ends.
+| 1 | u8 | flags | bit 0 = cursor is currently visible |
+| 2 | u16 | x_norm | Hotspot X normalized to `0..=65535` across the streamed picture width |
+| 4 | u16 | y_norm | Hotspot Y normalized to `0..=65535` across the streamed picture height |
+| 6 | u16 | reserved | 0 |
+| 8 | u32 | seq | Monotonically increasing sequence number; clients drop out-of-order packets |
 
 ### `0x5541` shape, host to client (8 bytes, or 20 + pixels for `IMAGE`)
 

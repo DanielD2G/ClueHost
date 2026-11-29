@@ -49,6 +49,7 @@ public interface NvConnectionListener {
     default void controllerAudio(int kind, byte[] payload) {}
     default void controllerHaptics(short controllerNumber, int sequence, byte[] pcm) {}
     default void cursorShape(byte[] message) {}
+    default void cursorPosition(boolean visible, int xNorm, int yNorm, int seq) {}
 
     /**
      * The host's notice that it holds the video bitrate below the requested one because of the

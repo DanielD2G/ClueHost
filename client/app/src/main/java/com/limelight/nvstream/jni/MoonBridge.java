@@ -320,6 +320,13 @@ public class MoonBridge extends MoonBridgeForwarders {
         if (listener != null) listener.cursorShape(message);
     }
 
+    // Host cursor position sync (0x5542), on the control stream's receive thread when the host
+    // announced 0x5542 and sendCursorShapeRequest(true) opted in with a v2 request.
+    public static void bridgeClCursorPosition(boolean visible, int xNorm, int yNorm, int seq) {
+        NvConnectionListener listener = connectionListener;
+        if (listener != null) listener.cursorPosition(visible, xNorm, yNorm, seq);
+    }
+
     public static void bridgeClUsbChanged() {
         Runnable listener = usbListener;
         if (listener != null) listener.run();

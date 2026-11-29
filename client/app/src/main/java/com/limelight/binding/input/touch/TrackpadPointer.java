@@ -1,5 +1,6 @@
 package com.limelight.binding.input.touch;
 
+import android.os.SystemClock;
 import android.view.Choreographer;
 import android.view.View;
 
@@ -24,8 +25,11 @@ public final class TrackpadPointer {
     private boolean localCursor;
     private boolean cursorShown;
     private boolean hostCursorHidden;
+    /** Do not snap the drawn pointer to host 0x5542 positions while the user just moved locally. */
+    private static final long HOST_SYNC_IDLE_MS = 150;
     private int referenceWidth = 1, referenceHeight = 1;
     private float cursorX, cursorY;
+    private long lastLocalMoveMs;
     private boolean frameScheduled;
 
     private final Choreographer.FrameCallback momentumFrame = new Choreographer.FrameCallback() {
@@ -111,13 +115,29 @@ public final class TrackpadPointer {
         stopMomentum();
         if (acceleration != null) acceleration.reset();
         if (localCursor) {
+            lastLocalMoveMs = SystemClock.uptimeMillis();
             // The host pointer may have been moved by a mouse or the host itself since.
             sendCursorPosition();
         }
     }
 
+    /**
+     * Syncs the drawn pointer to an authoritative host cursor position (0x5542, normalized
+     * 0..65535) when the user is not actively moving or flinging the local cursor.
+     */
+    public void syncHostPosition(boolean visible, int xNorm, int yNorm) {
+        if (!localCursor || !visible || isGliding()) return;
+        if (SystemClock.uptimeMillis() - lastLocalMoveMs < HOST_SYNC_IDLE_MS) return;
+        float clampedX = Math.max(0, Math.min(65535, xNorm)) / 65535f;
+        float clampedY = Math.max(0, Math.min(65535, yNorm)) / 65535f;
+        cursorX = clampedX * Math.max(0, referenceWidth - 1);
+        cursorY = clampedY * Math.max(0, referenceHeight - 1);
+        syncCursor();
+    }
+
     public void moveBy(int dx, int dy) {
         if (localCursor) {
+            lastLocalMoveMs = SystemClock.uptimeMillis();
             cursorX = Math.max(0, Math.min(referenceWidth - 1, cursorX + dx));
             cursorY = Math.max(0, Math.min(referenceHeight - 1, cursorY + dy));
             sendCursorPosition();

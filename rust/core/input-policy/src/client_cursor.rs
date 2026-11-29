@@ -1,19 +1,22 @@
 //! A cursor the device draws itself (`rubylight_protocol::cursor_shape`, control messages
-//! 0x5540 and 0x5541, Experimental).
+//! 0x5540, 0x5541 and 0x5542).
 //!
 //! Between a device's enable and disable the stream leaves the pointer out of the video
 //! and notes it here each picture; the control loop sends the pointer's shape when it
 //! changed, at most one message per [`INTERVAL`] with the newest winning. A shape is sent
-//! once a session: one the device still caches is shown again by id. The device keeps
-//! drawing the pointer where it sends absolute mouse positions, so no position is sent.
+//! once a session: one the device still caches is shown again by id. When the client opted in
+//! via a v2 request (`want_position`), the control loop also sends unreliable normalized
+//! cursor positions (`0x5542`) whenever visibility or position changes.
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use rubylight_protocol::cursor_shape::{CACHE_ENTRIES, MAX_SCALE, MIN_SCALE};
+use rubylight_protocol::cursor_shape::{
+    CACHE_ENTRIES, CURSOR_POSITION_BYTES, MAX_SCALE, MIN_SCALE,
+};
 pub use rubylight_protocol::cursor_shape::{
-    CURSOR_SHAPE_MESSAGE_TYPE, CURSOR_SHAPE_REQUEST_MESSAGE_TYPE, CursorImage, CursorShape,
-    CursorShapeRequest,
+    CURSOR_POSITION_MESSAGE_TYPE, CURSOR_SHAPE_MESSAGE_TYPE, CURSOR_SHAPE_REQUEST_MESSAGE_TYPE,
+    CursorImage, CursorPosition, CursorShape, CursorShapeRequest,
 };
 
 /// Changes closer than this are coalesced: at most about 60 messages a second.
@@ -44,6 +47,8 @@ pub struct ClientCursor {
     /// by `note`, and cleared under it by `take` once the change is sent, so a
     /// note cannot land behind the clear.
     dirty: AtomicBool,
+    /// Whether a cursor position update (0x5542) waits to be sent, read without the lock.
+    pos_dirty: AtomicBool,
     state: Mutex<State>,
 }
 
@@ -56,6 +61,8 @@ struct Session {
     /// The control peer that enabled it.
     owner: usize,
     max_edge: u16,
+    /// Client opted into host cursor position sync (0x5542) via v2 request.
+    want_position: bool,
     /// The pointer as last noted (None: hidden), once one was.
     noted: Option<Option<Noted>>,
     /// Something was noted since the last message.
@@ -70,6 +77,12 @@ struct Session {
     /// Whether the pending shape waits for its display's scale, read elsewhere: no
     /// deadline then, as the reader wakes the caller once it is known.
     scale_pending: bool,
+    /// Latest normalized cursor state `(visible, x_norm, y_norm)`.
+    last_pos: Option<(bool, u16, u16)>,
+    /// Whether `last_pos` has not been emitted yet.
+    pos_dirty: bool,
+    /// Monotonically increasing sequence number for `0x5542`.
+    pos_seq: u32,
 }
 
 #[derive(Clone)]
@@ -101,6 +114,7 @@ impl ClientCursor {
             state.session = Some(Session {
                 owner,
                 max_edge: request.max_edge,
+                want_position: request.want_position,
                 noted: None,
                 dirty: false,
                 sent_at: None,
@@ -108,9 +122,15 @@ impl ClientCursor {
                 shown: None,
                 scale: None,
                 scale_pending: false,
+                last_pos: None,
+                pos_dirty: false,
+                pos_seq: 0,
             });
+            self.pos_dirty.store(false, Ordering::Release);
         } else if state.session.as_ref().is_some_and(|s| s.owner == owner) {
             state.session = None;
+            self.dirty.store(false, Ordering::Release);
+            self.pos_dirty.store(false, Ordering::Release);
         }
         self.active
             .store(state.session.is_some(), Ordering::Release);
@@ -124,6 +144,8 @@ impl ClientCursor {
         if state.session.as_ref().is_some_and(|s| s.owner == owner) {
             state.session = None;
             self.active.store(false, Ordering::Release);
+            self.dirty.store(false, Ordering::Release);
+            self.pos_dirty.store(false, Ordering::Release);
         }
     }
 
@@ -135,10 +157,43 @@ impl ClientCursor {
     /// The stream's pointer for the picture it encodes on `output` (None: hidden). True when
     /// it changed, so the control loop should run.
     pub fn note(&self, pointer: Option<Pointer<'_>>, output: &str) -> bool {
+        self.note_with_position(pointer, output, None, (0, 0))
+    }
+
+    /// Notes both the pointer's shape and its hotspot screen position within `picture`
+    /// (`(width, height)`). Returns `true` when either a shape or a position update is queued
+    /// so the control loop should wake.
+    pub fn note_with_position(
+        &self,
+        pointer: Option<Pointer<'_>>,
+        output: &str,
+        hotspot_pos: Option<[i32; 2]>,
+        picture: (u32, u32),
+    ) -> bool {
         let mut state = self.state.lock().unwrap();
         let Some(session) = state.session.as_mut() else {
             return false;
         };
+        let mut changed = false;
+        if session.want_position && (hotspot_pos.is_none() || (picture.0 > 0 && picture.1 > 0)) {
+            let next_pos = match hotspot_pos {
+                Some([x, y]) => (
+                    true,
+                    CursorPosition::normalize(x, picture.0),
+                    CursorPosition::normalize(y, picture.1),
+                ),
+                None => {
+                    let (_, lx, ly) = session.last_pos.unwrap_or((false, 0, 0));
+                    (false, lx, ly)
+                }
+            };
+            if session.last_pos != Some(next_pos) {
+                session.last_pos = Some(next_pos);
+                session.pos_dirty = true;
+                self.pos_dirty.store(true, Ordering::Release);
+                changed = true;
+            }
+        }
         let same = match (&session.noted, &pointer) {
             (Some(None), None) => true,
             (Some(Some(noted)), Some(pointer)) => {
@@ -155,7 +210,7 @@ impl ClientCursor {
             _ => false,
         };
         if same {
-            return false;
+            return changed;
         }
         session.noted = Some(pointer.map(|pointer| Noted {
             width: pointer.width,
@@ -226,6 +281,33 @@ impl ClientCursor {
     /// Whether the control loop should look for a shape.
     pub fn queued(&self) -> bool {
         self.dirty.load(Ordering::Acquire)
+    }
+
+    /// Whether the control loop should send a cursor position (0x5542).
+    pub fn pos_queued(&self) -> bool {
+        self.pos_dirty.load(Ordering::Acquire)
+    }
+
+    /// Takes the newest cursor position (0x5542) for control peer `owner`, if any.
+    pub fn take_position(&self, owner: usize) -> Option<[u8; CURSOR_POSITION_BYTES]> {
+        let mut state = self.state.lock().unwrap();
+        let session = state.session.as_mut().filter(|s| s.owner == owner)?;
+        if !session.want_position || !session.pos_dirty {
+            return None;
+        }
+        session.pos_dirty = false;
+        self.pos_dirty.store(false, Ordering::Release);
+        let (visible, x_norm, y_norm) = session.last_pos?;
+        session.pos_seq = session.pos_seq.wrapping_add(1);
+        Some(
+            CursorPosition {
+                visible,
+                x_norm,
+                y_norm,
+                seq: session.pos_seq,
+            }
+            .encode(),
+        )
     }
 }
 

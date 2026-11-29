@@ -688,6 +688,12 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
         if (shapes != null) shapes.accept(message);
     }
 
+    @Override
+    public void cursorPosition(boolean visible, int xNorm, int yNorm, int seq) {
+        HostCursorShapes shapes = hostCursorShapes;
+        if (shapes != null) shapes.acceptPosition(visible, xNorm, yNorm);
+    }
+
     @Override public void controllerAudio(int kind, byte[] payload) { controllerHandler.handleControllerAudio(kind, payload); }
     @Override public void controllerHaptics(short controllerNumber, int sequence, byte[] pcm) { controllerHandler.handleControllerHaptics(controllerNumber, sequence, pcm); }
 

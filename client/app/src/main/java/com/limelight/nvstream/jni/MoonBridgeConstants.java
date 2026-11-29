@@ -208,8 +208,9 @@ public interface MoonBridgeConstants {
     int CONTROL_MESSAGE_LINK_NOTICE = 0x5538;
     // Clock sync (0x5537) and timestamp presentation (protocol/core/src/present_clock.rs). Times are System.nanoTime().
     int CONTROL_MESSAGE_CLOCK_SYNC = 0x5537;
-    // Host cursor shapes, client to host (docs/protocol/cursor-shape.md).
+    // Host cursor shapes and positions, client to host / host to client (docs/protocol/cursor-shape.md).
     int CONTROL_MESSAGE_CURSOR_SHAPE_REQUEST = 0x5540;
+    int CONTROL_MESSAGE_CURSOR_POSITION = 0x5542;
 
     // The 3.0 extensions (protocol/core/src/ids.rs). Defined so hostSupportsControlMessage can ask
     // for them. MoonBridgeControlMessagesTest holds these and the cursor shape request to test

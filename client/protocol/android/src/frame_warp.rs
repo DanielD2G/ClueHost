@@ -44,9 +44,7 @@ pub const API_VERSION: u32 = 4;
 pub const WARP_FLOATS: usize = 12;
 /// What they write for a picture drawn as it is: no shift, through the lens of a flat picture, and
 /// a row of zeros (a shader reads no row without a shift).
-pub const WARP_STILL: [f32; WARP_FLOATS] = [
-    0.0, 0.0, 0.0, 0.0, FLAT[0], FLAT[1], FLAT[2], FLAT[3], 0.0, 0.0, 0.0, 0.0,
-];
+pub const WARP_STILL: [f32; WARP_FLOATS] = [0.0, 0.0, 0.0, 0.0, FLAT[0], FLAT[1], FLAT[2], FLAT[3], 0.0, 0.0, 0.0, 0.0];
 /// `warp` codes besides a mask generation (0 to 65535).
 pub const WARP_NO_MASK: i32 = -1;
 pub const WARP_INACTIVE: i32 = -2;
@@ -256,23 +254,7 @@ pub fn encode_warp(warp: &Warp) -> (i32, [f32; WARP_FLOATS]) {
     let code = warp.mask_generation.map_or(WARP_NO_MASK, i32::from);
     let [kx, ky, nx, ny] = warp.lens;
     let [edge, probe, confidence, flags] = warp.v2;
-    (
-        code,
-        [
-            warp.uv[0],
-            warp.uv[1],
-            warp.pixels[0],
-            warp.pixels[1],
-            kx,
-            ky,
-            nx,
-            ny,
-            edge,
-            probe,
-            confidence,
-            flags,
-        ],
-    )
+    (code, [warp.uv[0], warp.uv[1], warp.pixels[0], warp.pixels[1], kx, ky, nx, ny, edge, probe, confidence, flags])
 }
 
 /// Writes `mask` as one byte per cell, [`CELL_SET`] or [`CELL_CLEAR`], rows from the top, into

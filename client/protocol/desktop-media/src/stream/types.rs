@@ -131,6 +131,8 @@ pub struct Facts {
     pub clock_sync: bool,
     pub display_caps: bool,
     pub cursor_shapes: bool,
+    /// The host streams unreliable cursor positions (0x5542) when asked via v2 0x5540.
+    pub cursor_position: bool,
     /// The host says when one of its text fields takes or loses focus (0x553B), once asked.
     pub text_input: bool,
     /// The controller slots this host takes: four on GFE's GameStream, 16 on Sunshine and its

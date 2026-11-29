@@ -340,6 +340,7 @@ impl Streaming {
                     self.cursor_error(error);
                 }
             }
+            ControlEvent::CursorPosition(pos) => self.cursor.apply_position(pos),
             ControlEvent::CursorShapeRejected(reason) if self.cursor.enabled => {
                 self.cursor.default_cursor();
                 self.cursor_error(reason.to_owned());
