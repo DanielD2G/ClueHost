@@ -470,6 +470,9 @@ fn an_arrival_is_the_batch_clock_minus_the_datagrams_age() {
 #[cfg(any(target_os = "linux", target_os = "android"))]
 #[test]
 fn datagrams_of_one_batch_carry_their_own_kernel_arrival() {
+    // Anchor the process-local monotonic origin before the 500 ms priming receive so per-test
+    // process isolation (nextest) does not initialize now_us() at 0 when the batch arrives.
+    let _ = super::super::now_us();
     let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
     receiver
         .set_read_timeout(Some(Duration::from_millis(500)))
