@@ -118,4 +118,10 @@
     <string name="pad_picker_use">사용 (F)</string>
     <string name="pad_picker_tab">점수판 (Tab)</string>
     <string name="pad_picker_esc">메뉴 (Esc)</string>
+    <string name="pad_zone_section_kind">영역 유형</string>
+    <string name="pad_zone_section_preset">빠른 레이아웃</string>
+    <string name="pad_zone_section_curve">가속</string>
+    <string name="pad_zone_section_tap">탭 동작</string>
+    <string name="pad_kbm_section_shape">버튼 모양</string>
+    <string name="pad_picker_no_matches">일치하는 키가 없습니다</string>
 </resources>

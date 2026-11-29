@@ -118,4 +118,10 @@
     <string name="pad_picker_use">使う (F)</string>
     <string name="pad_picker_tab">スコア (Tab)</string>
     <string name="pad_picker_esc">メニュー (Esc)</string>
+    <string name="pad_zone_section_kind">ゾーンの種類</string>
+    <string name="pad_zone_section_preset">クイックレイアウト</string>
+    <string name="pad_zone_section_curve">加速</string>
+    <string name="pad_zone_section_tap">タップ操作</string>
+    <string name="pad_kbm_section_shape">ボタンの形</string>
+    <string name="pad_picker_no_matches">一致するキーがありません</string>
 </resources>

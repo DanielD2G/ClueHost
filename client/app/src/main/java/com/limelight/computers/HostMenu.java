@@ -242,9 +242,18 @@ public final class HostMenu {
      * The version "Update the PC's host" installs: only on a ready PC whose host listed {@code update} and lets this
      * device control it, and whose last answer in this process had a newer release to install. Null otherwise.
      */
-    static String updateOffer(ComputerDetails details, PcGridAdapter.RowState state) {
-        return known(details, state).has(HostCapabilities.Feature.HOST_UPDATE) ? KnownUpdates.offered(details.uuid)
+    public static String updateOffer(ComputerDetails details, PcGridAdapter.RowState state) {
+        return details != null && known(details, state).has(HostCapabilities.Feature.HOST_UPDATE)
+                ? KnownUpdates.offered(details.uuid)
                 : null;
+    }
+
+    /**
+     * The version an active stream's host can install in place: requires {@link HostCapabilities.Feature#HOST_UPDATE}
+     * and an offered release from {@link KnownUpdates}. Null otherwise.
+     */
+    public static String streamUpdateOffer(ComputerDetails details) {
+        return updateOffer(details, PcGridAdapter.RowState.RUNNING);
     }
 
     /** Whether Home asks this online PC which devices wait to pair, as last read: its capability, with Host control. */

@@ -118,4 +118,10 @@
     <string name="pad_picker_use">互动 (F)</string>
     <string name="pad_picker_tab">战绩 (Tab)</string>
     <string name="pad_picker_esc">菜单 (Esc)</string>
+    <string name="pad_zone_section_kind">区域类型</string>
+    <string name="pad_zone_section_preset">快速布局</string>
+    <string name="pad_zone_section_curve">加速度</string>
+    <string name="pad_zone_section_tap">轻点操作</string>
+    <string name="pad_kbm_section_shape">按钮形状</string>
+    <string name="pad_picker_no_matches">没有匹配的按键</string>
 </resources>

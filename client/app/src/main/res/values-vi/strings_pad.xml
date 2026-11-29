@@ -118,4 +118,10 @@
     <string name="pad_picker_use">Dùng (F)</string>
     <string name="pad_picker_tab">Bảng điểm (Tab)</string>
     <string name="pad_picker_esc">Menu (Esc)</string>
+    <string name="pad_zone_section_kind">Loại vùng</string>
+    <string name="pad_zone_section_preset">Bố cục nhanh</string>
+    <string name="pad_zone_section_curve">Gia tốc</string>
+    <string name="pad_zone_section_tap">Thao tác chạm</string>
+    <string name="pad_kbm_section_shape">Hình dạng nút</string>
+    <string name="pad_picker_no_matches">Không có phím phù hợp</string>
 </resources>

@@ -118,4 +118,10 @@
     <string name="pad_picker_use">Utiliser (F)</string>
     <string name="pad_picker_tab">Score (Tab)</string>
     <string name="pad_picker_esc">Menu (Esc)</string>
+    <string name="pad_zone_section_kind">Type de zone</string>
+    <string name="pad_zone_section_preset">Disposition rapide</string>
+    <string name="pad_zone_section_curve">Accélération</string>
+    <string name="pad_zone_section_tap">Action au toucher</string>
+    <string name="pad_kbm_section_shape">Forme du bouton</string>
+    <string name="pad_picker_no_matches">Aucune touche correspondante</string>
 </resources>

@@ -133,6 +133,10 @@ pub(crate) struct StreamOverlay {
     /// Whether the previous overlay pass had the Control Center open, so closing it flushes
     /// egui's platform cursor reset once instead of leaving `PointingHand` stuck.
     pub(crate) menu_was_visible: bool,
+    /// Offered host update version for the streaming PC when it advertises `Feature::HostUpdate`.
+    pub(crate) host_update_version: Option<String>,
+    /// Set when the player confirms an in-stream host update from the Control Center; consumed on stream end.
+    pub(crate) install_host_update: bool,
 }
 
 impl StreamOverlay {

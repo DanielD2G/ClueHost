@@ -37,7 +37,7 @@ public final class StreamMenu {
         VIDEO_SCALING, PICTURE_POSITION, FLIP_SCREEN, ZOOM, ZOOM_RESET, OVERLAY_PAGE, PICTURE_IN_PICTURE, VIDEO_OUTPUT,
         BITRATE, RATE_CHANGE, AUTOMATIC_QUALITY, AUTOMATIC_BITRATE,
         HOST_MENU, SERVER_COMMANDS, CLIPBOARD_SEND, CLIPBOARD_RECEIVE, IMAGE_CLIPBOARD_SEND, IMAGE_CLIPBOARD_RECEIVE,
-        USB_DEVICES, CONTROLLER_SETTINGS, GUESTS, FILES, HOST_WEB_UI, HOST_STATUS,
+        USB_DEVICES, CONTROLLER_SETTINGS, GUESTS, FILES, HOST_WEB_UI, HOST_STATUS, UPDATE_HOST,
         RECONNECT, DISCONNECT, CONFIRM_DISCONNECT, QUIT_GAME, END_SESSION, END_HOST_SESSION, CLOSE_GAME,
         NATIVE_PAGE, NATIVE_RESUME, SUSPEND_GAME, RESUME_GAME, SAVE_CLIP, RECORD, SHORTCUTS, CLOSE,
         OVERLAY_OFF, OVERLAY_COMPACT, OVERLAY_STATISTICS, OVERLAY_DEBUG,
@@ -151,6 +151,8 @@ public final class StreamMenu {
         public java.util.Set<String> gates = java.util.Collections.emptySet();
         /** Instant Replay on a host that offers Stream DVR for this stream, its cards on Clips; null leaves it out. */
         public StreamMenuDvrSection dvr;
+        /** Newer host version installable in-app ({@code Feature.HOST_UPDATE}); null leaves out the update banner. */
+        public String hostUpdateVersion;
 
         public Options(NvApp.Role role, ComputerDetails host) {
             this.role = role;

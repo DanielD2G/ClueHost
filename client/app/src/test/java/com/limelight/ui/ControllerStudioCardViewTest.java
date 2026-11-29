@@ -86,4 +86,43 @@ public class ControllerStudioCardViewTest {
         assertTrue("expected German TalkBack summary, got: " + desc,
                 desc.contains("Controller-Studio") && desc.contains("B A Y X") && desc.contains("-10%") && desc.contains("5%"));
     }
+
+    @Test
+    public void accentInkMeetsContrastFloorAcrossThemesAndHighContrast() {
+        int nightSurface = 0xFF171B24;
+        int daySurface = 0xFFF7F7FA;
+        int oledSurface = 0xFF000000;
+        int rubyInk = 0xFFFF7596;
+        int hcYellow = 0xFFFFD60A;
+
+        int nightAccent = ControllerStudioCardView.resolveAccentInk(rubyInk, nightSurface, 0xFFF5F7FA, false);
+        assertTrue(ColorUtils.calculateContrast(nightAccent, nightSurface) >= 4.5);
+
+        // Low-contrast bright ruby on light Day surface must fall back to accessible high-contrast ink.
+        int dayAccent = ControllerStudioCardView.resolveAccentInk(rubyInk, daySurface, 0xFF111318, false);
+        assertTrue(ColorUtils.calculateContrast(dayAccent, daySurface) >= 4.5);
+
+        int hcAccent = ControllerStudioCardView.resolveAccentInk(hcYellow, oledSurface, 0xFFFFFFFF, true);
+        assertTrue(ColorUtils.calculateContrast(hcAccent, oledSurface) >= 7.0);
+    }
+
+    @Test
+    public void cardHeightScalesWithLargeFontWithoutClipping() {
+        Context base = RuntimeEnvironment.getApplication();
+        base.setTheme(R.style.AppTheme);
+        ControllerStudioCardView normal = new ControllerStudioCardView(base);
+        int widthSpec = android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY);
+        int unspec = android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED);
+        normal.measure(widthSpec, unspec);
+
+        Configuration largeCfg = new Configuration(base.getResources().getConfiguration());
+        largeCfg.fontScale = 2.0f;
+        Context largeCtx = base.createConfigurationContext(largeCfg);
+        largeCtx.setTheme(R.style.AppTheme);
+        ControllerStudioCardView large = new ControllerStudioCardView(largeCtx);
+        large.measure(widthSpec, unspec);
+
+        assertTrue("2.0x font scale should grow Controller Studio height",
+                large.getMeasuredHeight() > normal.getMeasuredHeight());
+    }
 }

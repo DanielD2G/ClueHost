@@ -284,3 +284,39 @@ pub fn notice_row(ui: &mut Ui, text_: &str) -> Rect {
     ui.painter().rect_filled(bar, 2, if crate::theme::high_contrast() { ruby_ink() } else { ruby_fill() });
     rect
 }
+
+/// Actionable Obsidian Ruby banner for one-tap in-stream host updates: soft ruby surface, download
+/// icon, stacked title + detail subtitle, trailing chevron, full focus ring, and >= 54 px height.
+pub fn update_banner(ui: &mut Ui, id: Id, label: &str, detail: &str) -> Response {
+    let width = ui.available_width().max(120.0);
+    let height = 56.0;
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let mut response = ui.interact(rect, id, Sense::click());
+    surface(ui, rect, true, &response);
+    let (ink, quiet) = inks();
+    let accent = ruby_ink();
+    let icon_rect = Rect::from_center_size(pos2(rect.left() + PAD_X + ICON / 2.0, rect.center().y), vec2(ICON, ICON));
+    glyphs::icon(ui.painter(), icon_rect, Icon::Download, accent);
+
+    let c = pos2(rect.right() - PAD_X - 3.0, rect.center().y);
+    ui.painter().add(Shape::line(
+        vec![c + vec2(-2.5, -4.5), c + vec2(2.0, 0.0), c + vec2(-2.5, 4.5)],
+        Stroke::new(1.5, accent.gamma_multiply(0.9)),
+    ));
+
+    let text_left = icon_rect.right() + ICON_GAP;
+    let text_w = (rect.right() - PAD_X - 14.0 - text_left).max(40.0);
+    let title_g = line(ui, label, semibold(text::LABEL), ink, text_w);
+    let detail_g = line(ui, detail, regular(text::CAPTION), quiet, text_w);
+    let elided = title_g.elided || detail_g.elided;
+    let total_h = title_g.size().y + 2.0 + detail_g.size().y;
+    let top = rect.center().y - total_h / 2.0;
+    ui.painter().galley(pos2(text_left, top), title_g, ink);
+    ui.painter().galley(pos2(text_left, top + total_h - detail_g.size().y), detail_g, quiet);
+    if elided {
+        response = response.on_hover_text(format!("{label} — {detail}"));
+    }
+    let (enabled, said) = (ui.is_enabled(), format!("{label}, {detail}"));
+    response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, enabled, &said));
+    response
+}

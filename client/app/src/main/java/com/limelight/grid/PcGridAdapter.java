@@ -204,6 +204,9 @@ public class PcGridAdapter extends GenericGridAdapter<PcView.ComputerObject> {
 
         /** What a tap on the row does: Open, Wake or Pair. */
         void onMain(PcView.ComputerObject computer);
+
+        /** One-tap host update from the PC card's update pill, when the host offers in-app updates. */
+        default void onUpdateHost(PcView.ComputerObject computer) { }
     }
 
     public void setActions(Actions actions) {
@@ -308,12 +311,21 @@ public class PcGridAdapter extends GenericGridAdapter<PcView.ComputerObject> {
         }
         bindActions(parentView, obj);
 
-        String update = HostUpdateChecker.availableVersion(context, obj.details.uuid, obj.details.caps);
+        String installable = com.limelight.computers.HostMenu.updateOffer(obj.details, state);
+        String update = installable != null
+                ? installable
+                : HostUpdateChecker.availableVersion(context, obj.details.uuid, obj.details.caps);
         TextView updateView = parentView.findViewById(R.id.grid_update);
         updateView.setVisibility(update == null ? View.GONE : View.VISIBLE);
         if (update != null) {
-            updateView.setText(context.getString(R.string.host_update_available, update));
+            bindUpdatePill(parentView, updateView, obj, update, installable != null, card);
             status += ". " + updateView.getText();
+        } else {
+            updateView.setOnClickListener(null);
+            updateView.setClickable(false);
+            updateView.setBackground(null);
+            updateView.setCompoundDrawablesRelative(null, null, null, null);
+            updateView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         }
 
         parentView.setContentDescription(context.getString(R.string.library_item_description, obj.details.displayName(), status));
@@ -403,8 +415,10 @@ public class PcGridAdapter extends GenericGridAdapter<PcView.ComputerObject> {
         GlassButton primary = parent.findViewById(R.id.grid_resume);
         GlassButton quiet = parent.findViewById(R.id.grid_action);
         View more = parent.findViewById(R.id.grid_more);
+        View updateView = parent.findViewById(R.id.grid_update);
         // Touch is the only way into these controls; under 48dp they get a 48dp touch area, and keep their look and place.
-        TouchTargets.apply(parent instanceof PcRow ? (ViewGroup) parent : (ViewGroup) more.getParent(), primary, quiet, more);
+        TouchTargets.apply(parent instanceof PcRow ? (ViewGroup) parent : (ViewGroup) more.getParent(),
+                primary, quiet, more, updateView);
         int word = television ? 0 : actionWord(context, obj);
         boolean amber = word != 0 && leads(itemList.indexOf(obj), state);
         primary.setVisibility(amber ? View.VISIBLE : View.GONE);
@@ -419,6 +433,79 @@ public class PcGridAdapter extends GenericGridAdapter<PcView.ComputerObject> {
             if (resumes) actions.onResume(obj);
             else actions.onMain(obj);
         });
+    }
+
+    /**
+     * Styles the PC card's update badge. When the host supports in-app updates ({@code actionable}),
+     * renders an interactive Obsidian Ruby pill with a download icon and >= 48dp touch delegate so
+     * one tap opens the host update confirmation directly.
+     */
+    private void bindUpdatePill(View parentView, TextView updateView, PcView.ComputerObject obj,
+                                String version, boolean actionable, boolean card) {
+        float density = context.getResources().getDisplayMetrics().density;
+        boolean hc = AppTheme.isHighContrast(context);
+        boolean tv = GlassForm.of(context) == GlassForm.TELEVISION;
+        int accent = hc
+                ? ContextCompat.getColor(context, R.color.nj_hc_color_moon)
+                : MaterialColors.getColor(updateView, androidx.appcompat.R.attr.colorPrimary,
+                        ContextCompat.getColor(context, R.color.nj_color_moon_ink));
+        if (actionable) {
+            updateView.setText(context.getString(R.string.host_update_pill, version));
+            updateView.setTextColor(accent);
+            android.graphics.drawable.GradientDrawable pill = new android.graphics.drawable.GradientDrawable();
+            pill.setCornerRadius(999f * density);
+            pill.setColor(hc ? 0xFF000000 : androidx.core.graphics.ColorUtils.setAlphaComponent(accent, 0x24));
+            pill.setStroke(Math.max(1, Math.round((hc ? 2f : 1f) * density)),
+                    hc ? ContextCompat.getColor(context, R.color.nj_hc_color_rim)
+                            : androidx.core.graphics.ColorUtils.setAlphaComponent(accent, 0x7A));
+            updateView.setBackground(pill);
+            int padH = Math.round(10 * density);
+            int padV = Math.round(4 * density);
+            updateView.setPaddingRelative(padH, padV, padH, padV);
+            android.graphics.drawable.Drawable icon = androidx.appcompat.content.res.AppCompatResources
+                    .getDrawable(context, R.drawable.ic_download);
+            if (icon != null) {
+                icon = icon.mutate();
+                int size = Math.round(14 * density);
+                icon.setBounds(0, 0, size, size);
+                icon.setTint(accent);
+                updateView.setCompoundDrawablesRelative(icon, null, null, null);
+                updateView.setCompoundDrawablePadding(Math.round(5 * density));
+            }
+            ViewGroup.LayoutParams lp = updateView.getLayoutParams();
+            if (lp instanceof LinearLayout.LayoutParams) {
+                LinearLayout.LayoutParams llp = (LinearLayout.LayoutParams) lp;
+                llp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+                llp.topMargin = Math.round(6 * density);
+                llp.gravity = card ? Gravity.CENTER_HORIZONTAL : Gravity.START;
+                updateView.setLayoutParams(llp);
+            }
+            updateView.setContentDescription(context.getString(
+                    R.string.host_update_pill_a11y, obj.details.displayName(), version));
+            updateView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+            updateView.setEnabled(!tv);
+            updateView.setClickable(!tv);
+            updateView.setOnClickListener(tv ? null : v -> {
+                if (actions != null) actions.onUpdateHost(obj);
+            });
+        } else {
+            updateView.setText(context.getString(R.string.host_update_available, version));
+            updateView.setTextColor(accent);
+            updateView.setBackground(null);
+            updateView.setPaddingRelative(0, Math.round(2 * density), 0, 0);
+            updateView.setCompoundDrawablesRelative(null, null, null, null);
+            ViewGroup.LayoutParams lp = updateView.getLayoutParams();
+            if (lp instanceof LinearLayout.LayoutParams) {
+                LinearLayout.LayoutParams llp = (LinearLayout.LayoutParams) lp;
+                llp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+                llp.topMargin = 0;
+                updateView.setLayoutParams(llp);
+            }
+            updateView.setEnabled(false);
+            updateView.setClickable(false);
+            updateView.setOnClickListener(null);
+            updateView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
     }
 
     /** The dot beside a PC's state; a PC that is not paired has none, its screen shows a lock. */

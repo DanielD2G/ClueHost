@@ -36,6 +36,8 @@ pub enum Page {
     Confirm(HostExit),
     /// Asks before Disconnect run from a controller button, so a stray press never ends the stream.
     ConfirmDisconnect,
+    /// Asks before triggering an in-app host update from the Control Center (ends stream & restarts host).
+    ConfirmUpdateHost { version: String },
 }
 
 impl Page {
@@ -52,6 +54,7 @@ impl Page {
             Page::Editor(_) => tr("New shortcut"),
             Page::Confirm(exit) => tr(exit.label()),
             Page::ConfirmDisconnect => tr("Disconnect"),
+            Page::ConfirmUpdateHost { .. } => tr("Update host"),
         }
     }
 }
@@ -556,6 +559,15 @@ pub fn back_from_confirm(exit: HostExit) -> Page {
 /// Asks before Disconnect run from a controller button, as [`confirm`] does.
 pub fn confirm_disconnect(ui: &mut Ui, focus_first: bool) -> Option<bool> {
     ask(ui, tr("Disconnect from the stream?"), tr("Disconnect"), focus_first)
+}
+
+/// Asks before installing a host update from inside a live stream, with Cancel focused by default.
+pub fn confirm_update_host(ui: &mut Ui, version: &str, focus_first: bool) -> Option<bool> {
+    let question = crate::strings::trf(
+        "This ends your stream and restarts the PC’s streaming app to install version {}.",
+        &[&version],
+    );
+    ask(ui, &question, tr("Update"), focus_first)
 }
 
 fn ask(ui: &mut Ui, question: &str, action: &str, focus_first: bool) -> Option<bool> {

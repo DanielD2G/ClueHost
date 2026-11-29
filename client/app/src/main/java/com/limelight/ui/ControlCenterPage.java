@@ -216,4 +216,11 @@ final class ControlCenterPage {
     TextView addNotice(int icon, CharSequence text) {
         return ControlCenterCards.notice(context, content, icon, text);
     }
+
+    /** An actionable Obsidian Ruby banner for one-tap in-stream host updates. */
+    MaterialButton addUpdateBanner(CharSequence label, CharSequence detail) {
+        MaterialButton button = ControlCenterCards.updateBanner(context, content, label, detail);
+        claim(button);
+        return button;
+    }
 }

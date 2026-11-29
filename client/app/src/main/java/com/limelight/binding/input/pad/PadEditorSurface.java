@@ -63,22 +63,28 @@ final class PadEditorSurface extends View {
         handle = resources.getDimension(R.dimen.nj_pad_studio_handle);
         snap = new PadSnapGrid(gridStep, resources.getDimension(R.dimen.nj_pad_studio_snap_distance));
         slop = android.view.ViewConfiguration.get(context).getScaledTouchSlop();
-        scrim.setColor(0x99000000);
-        grid.setColor(ContextCompat.getColor(context, R.color.nj_pad_studio_grid_color));
+        boolean highContrast = com.limelight.ui.AppTheme.isHighContrast(context);
+        scrim.setColor(highContrast ? 0xCC000000 : 0x99000000);
+        grid.setColor(highContrast
+                ? ColorUtils.setAlphaComponent(ContextCompat.getColor(context, R.color.nj_hc_color_rim), 0x44)
+                : ContextCompat.getColor(context, R.color.nj_pad_studio_grid_color));
         grid.setStrokeWidth(Math.max(1, density));
-        int guideColor = ContextCompat.getColor(context, R.color.nj_pad_studio_guide_color);
+        int guideColor = ContextCompat.getColor(context,
+                highContrast ? R.color.nj_hc_color_moon : R.color.nj_pad_studio_guide_color);
         float guideWidth = resources.getDimension(R.dimen.nj_pad_studio_guide_width);
         guide.setColor(guideColor);
-        guide.setStrokeWidth(guideWidth);
+        guide.setStrokeWidth(highContrast ? Math.max(guideWidth, 2f * density) : guideWidth);
         guideSpill.setColor(ColorUtils.setAlphaComponent(guideColor,
                 Math.round(android.graphics.Color.alpha(guideColor) * GUIDE_SPILL_ALPHA)));
         guideSpill.setStrokeWidth(guideWidth * GUIDE_SPILL);
-        // Every control's touch box, faintly; the picked one's in the studio's amber over a dark hairline.
+        // Every control's touch box, faintly; the picked one's in the studio's accent over a dark hairline.
         faint.setStyle(Paint.Style.STROKE);
-        faint.setStrokeWidth(Math.max(1, density));
-        faint.setColor(ContextCompat.getColor(context, R.color.nj_pad_studio_inspector_rim));
+        faint.setStrokeWidth(Math.max(1, (highContrast ? 1.5f : 1f) * density));
+        faint.setColor(ContextCompat.getColor(context,
+                highContrast ? R.color.nj_hc_color_rim : R.color.nj_pad_studio_inspector_rim));
         picked.setStyle(Paint.Style.STROKE);
-        picked.setColor(ContextCompat.getColor(context, R.color.nj_pad_studio_selected_rim));
+        picked.setColor(ContextCompat.getColor(context,
+                highContrast ? R.color.nj_hc_color_moon : R.color.nj_pad_studio_selected_rim));
         under.setStyle(Paint.Style.STROKE);
         under.setColor(ContextCompat.getColor(context, R.color.nj_pad_skin_shadow));
         // The sticks show the deadzone they play with.

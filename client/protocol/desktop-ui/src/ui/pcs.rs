@@ -389,6 +389,45 @@ pub(super) fn action_button(ui: &mut Ui, rect: Rect, id: Id, action: PcAction, s
     response
 }
 
+/// Actionable one-click host update pill on a PC card when the host advertises `Feature::HostUpdate`
+/// and an available update: soft ruby tint + rim, download icon, crisp focus ring, and 48 px height.
+fn update_host_button(ui: &mut Ui, rect: Rect, id: Id, words: &str, said: &str) -> Response {
+    let mut response = ui.interact(rect, id, Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), said));
+    let ctx = ui.ctx().clone();
+    let feel = glass::feel(&ctx, &response, t::FOCUS_SCALE_CONTROL, 1.0);
+    let shown = glass::scaled_rect(rect, feel.scale);
+    let r = shown.height() / 2.0;
+    let high = high_contrast();
+    let mut out = Vec::new();
+    let fill = *crate::theme::MOON_CONTAINER;
+    glass::solid(&mut out, &ctx, shown, r, fill);
+    lift_shapes(&mut out, &ctx, shown, r, feel.hovered, feel.pressed);
+    let rim_color = if high { t::HC_COLOR_RIM } else { *crate::theme::MOON };
+    let rim_w = if high { 2.0 } else { 1.0 };
+    glass::rim(&mut out, &ctx, shown, r, rim_w, &|_| rim_color);
+    let ink = *crate::theme::ON_MOON_CONTAINER;
+    action_words(ui, &mut out, shown, Some(Icon::Download), words, ink);
+    ui.painter().extend(out);
+    if feel.focused {
+        let mut ring = Vec::new();
+        glass::focus(&mut ring, &ctx, shown, r, false);
+        glass::defer_focused(ui, ring);
+    }
+    response = response.on_hover_text(said);
+    response
+}
+
+fn update_pill_width(ui: &Ui, words: &str, most: f32) -> f32 {
+    let text_w = ui
+        .painter()
+        .layout_no_wrap(words.to_owned(), semibold(t::TYPE_BODY_SIZE), Color32::WHITE)
+        .size()
+        .x;
+    // Match `action_words` horizontal budget (`2 * space::M` + 18 px icon + 8 px gap + rounding slack).
+    (2.0 * space::M + 18.0 + 8.0 + text_w + 4.0).min(most)
+}
+
 /// The round More at a card's end.
 fn more_button(ui: &mut Ui, rect: Rect, id: Id, said: &str) -> Response {
     let response = ui
@@ -642,8 +681,23 @@ impl Launcher {
             pos2(inner.right() - ACTION_H, foot.y),
             Vec2::splat(ACTION_H),
         );
-        let most = (more_rect.left() - 10.0 - foot.x).max(ACTION_H);
-        let action_rect = Rect::from_min_size(foot, vec2(action_width(ui, action, most), ACTION_H));
+        let update_offer = host.update_offer().map(str::to_owned);
+        let avail_buttons = (more_rect.left() - 10.0 - foot.x).max(ACTION_H);
+        let update_label = update_offer
+            .as_deref()
+            .map(|ver| trf("Update to {}", &[&ver]));
+        let (action_w, update_rect) = if let Some(words) = update_label.as_deref() {
+            let act_w = action_width(ui, action, (avail_buttons * 0.45).max(ACTION_H));
+            let ux = foot.x + act_w + 8.0;
+            let rem = (more_rect.left() - 8.0 - ux).max(0.0);
+            let wanted_pill = update_pill_width(ui, words, rem);
+            let pill_rect = (rem >= 88.0)
+                .then(|| Rect::from_min_size(pos2(ux, foot.y), vec2(wanted_pill, ACTION_H)));
+            (act_w, pill_rect)
+        } else {
+            (action_width(ui, action, avail_buttons), None)
+        };
+        let action_rect = Rect::from_min_size(foot, vec2(action_w, ACTION_H));
         let action_id = Id::unique(("pc-action", host.id));
         let action_response = action_button(
             ui,
@@ -652,20 +706,52 @@ impl Launcher {
             action,
             &format!("{}, {name}, {}", action.words(), line.words()),
         );
+        let update_response = match (update_rect, update_offer.as_deref(), update_label.as_deref()) {
+            (Some(urect), Some(version), Some(words)) => Some(update_host_button(
+                ui,
+                urect,
+                action_id.with("update-host"),
+                words,
+                &trf("Update the streaming app on {} to {}?", &[&name, &version]),
+            )),
+            _ => None,
+        };
         let more = more_button(
             ui,
             more_rect,
             action_id.with("options"),
             &format!("{}, {name}", tr("Options")),
         );
-        // Focus on either brings the whole card into view, clear of the chrome.
+        // Focus on any footer control brings the whole card into view, clear of the chrome.
         let key = format!("host:{}", host.id);
         let mut whole = action_response.clone();
         whole.rect = slot;
         self.focus_item(&whole, &key, first);
+        let update_key = format!("update:{}", host.id);
+        if let Some(ref update_btn) = update_response {
+            let mut whole_update = update_btn.clone();
+            whole_update.rect = slot;
+            self.focus_item(&whole_update, &update_key, false);
+        }
         let mut whole_more = more.clone();
         whole_more.rect = slot;
         self.focus_item(&whole_more, &format!("options:{}", host.id), false);
+        if let Some(ref update_btn) = update_response {
+            if update_btn.has_focus() {
+                hint_here(ui.ctx(), tr("Update host"));
+            }
+            if update_btn.clicked()
+                && let Some(version) = update_offer
+            {
+                self.focused_key = Some(update_key);
+                self.dialog = Dialog::ConfirmUpdate {
+                    host: host.id,
+                    name: name.to_owned(),
+                    version,
+                };
+                self.focus_dialog = true;
+            }
+        }
         if action_response.clicked() {
             commands.push(action.command(host.id));
         } else if card.clicked() {

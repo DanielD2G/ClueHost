@@ -151,7 +151,12 @@ pub(crate) fn show(ctx: &egui::Context, window: *mut SDL_Window, s: &mut Streami
         page = stream_menu::Page::Grid;
     }
     let on_module = page == stream_menu::Page::Grid;
-    let question = matches!(page, stream_menu::Page::Confirm(_) | stream_menu::Page::ConfirmDisconnect);
+    let question = matches!(
+        page,
+        stream_menu::Page::Confirm(_)
+            | stream_menu::Page::ConfirmDisconnect
+            | stream_menu::Page::ConfirmUpdateHost { .. }
+    );
     let (heading, line, telemetry_dot) = if on_module {
         let (h, mode_line) = s.menu_header();
         let (telemetry, dot) = telemetry_header(s, &mode_line);
@@ -182,6 +187,8 @@ pub(crate) fn show(ctx: &egui::Context, window: *mut SDL_Window, s: &mut Streami
         controller_audio: &mut overlay.controller_audio,
         session_page_requested: &mut overlay.session_page_requested,
         pending_exit: &mut overlay.pending_exit,
+        host_update: overlay.host_update_version.as_deref(),
+        install_host_update: &mut overlay.install_host_update,
         next: None,
         select: None,
         shortcuts_changed: false,

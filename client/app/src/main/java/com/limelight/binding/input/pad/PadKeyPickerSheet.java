@@ -4,10 +4,9 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.StateListDrawable;
 import android.text.Editable;
 import android.text.InputFilter;
+import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -19,8 +18,12 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import androidx.core.content.ContextCompat;
+import androidx.core.view.ViewCompat;
+
 import com.limelight.R;
 import com.limelight.nvstream.input.MouseButtonPacket;
+import com.limelight.ui.AppTheme;
 import com.limelight.ui.NavigationDialogBuilder;
 
 import java.util.ArrayList;
@@ -102,18 +105,23 @@ final class PadKeyPickerSheet {
 
         TextView currentSummary = makeSectionTitle(context, density,
                 context.getString(R.string.pad_picker_current, working.defaultBindingLabel()));
-        currentSummary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        root.addView(currentSummary);
+        currentSummary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        currentSummary.setPadding(dp(density, 12), dp(density, 8), dp(density, 12), dp(density, 8));
+        currentSummary.setBackground(PadCustomInspector.chipBackground(context, density, true));
+        currentSummary.setTextColor(ContextCompat.getColor(context, AppTheme.isHighContrast(context)
+                ? R.color.nj_hc_color_moon : R.color.nj_color_moon_ink));
+        root.addView(currentSummary, marginParams(0, 0, 0, gap));
 
         EditText labelInput = new EditText(context);
         labelInput.setHint(R.string.pad_picker_label_hint);
+        labelInput.setContentDescription(context.getString(R.string.pad_picker_label_hint));
         labelInput.setSingleLine(true);
         labelInput.setMinHeight(minTouch);
         labelInput.setFilters(new InputFilter[] {
                 new InputFilter.LengthFilter(PadCustomButton.MAX_LABEL_LENGTH)
         });
         labelInput.setText(working.label);
-        root.addView(labelInput, marginParams(0, gap, 0, gap));
+        root.addView(labelInput, marginParams(0, 0, 0, gap));
 
         final Runnable[] refreshUi = new Runnable[1];
 
@@ -121,19 +129,13 @@ final class PadKeyPickerSheet {
         LinearLayout quickWrap = new LinearLayout(context);
         quickWrap.setOrientation(LinearLayout.VERTICAL);
         root.addView(quickWrap, marginParams(0, dp(density, 4), 0, gap));
-        populateChips(context, quickWrap, density, quickEntries(context), entry -> {
-            applyEntry(working, entry, false);
-            refreshUi[0].run();
-        });
+        List<Entry> quickList = quickEntries(context);
 
         root.addView(makeSectionTitle(context, density, context.getString(R.string.pad_picker_mouse)));
         LinearLayout mouseWrap = new LinearLayout(context);
         mouseWrap.setOrientation(LinearLayout.VERTICAL);
         root.addView(mouseWrap, marginParams(0, dp(density, 4), 0, gap));
-        populateChips(context, mouseWrap, density, mouseEntries(context), entry -> {
-            applyEntry(working, entry, false);
-            refreshUi[0].run();
-        });
+        List<Entry> mouseList = mouseEntries(context);
 
         LinearLayout chordRow = new LinearLayout(context);
         chordRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -157,6 +159,7 @@ final class PadKeyPickerSheet {
         root.addView(makeSectionTitle(context, density, context.getString(R.string.pad_picker_keyboard)));
         EditText searchInput = new EditText(context);
         searchInput.setHint(R.string.pad_picker_search_hint);
+        searchInput.setContentDescription(context.getString(R.string.pad_picker_search_hint));
         searchInput.setSingleLine(true);
         searchInput.setMinHeight(minTouch);
         root.addView(searchInput, marginParams(0, dp(density, 4), 0, gap));
@@ -167,7 +170,7 @@ final class PadKeyPickerSheet {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         Runnable rebuildKeys = () -> populateChips(context, keyList, density,
-                filterKeyEntries(searchInput.getText().toString()), entry -> {
+                filterKeyEntries(searchInput.getText().toString()), working, entry -> {
                     applyEntry(working, entry, chordToggle.isChecked());
                     refreshUi[0].run();
                 });
@@ -176,6 +179,15 @@ final class PadKeyPickerSheet {
             currentSummary.setText(context.getString(
                     R.string.pad_picker_current, working.defaultBindingLabel()));
             labelInput.setHint(working.defaultBindingLabel());
+            populateChips(context, quickWrap, density, quickList, working, entry -> {
+                applyEntry(working, entry, false);
+                refreshUi[0].run();
+            });
+            populateChips(context, mouseWrap, density, mouseList, working, entry -> {
+                applyEntry(working, entry, false);
+                refreshUi[0].run();
+            });
+            rebuildKeys.run();
         };
         chordToggle.setOnCheckedChangeListener((btn, checked) -> {
             if (!checked && working.bindingKind == PadCustomButton.BindingKind.KEY_CHORD) {
@@ -289,9 +301,39 @@ final class PadKeyPickerSheet {
         void onClick(Entry entry);
     }
 
+    static boolean isEntrySelected(PadCustomButton working, Entry entry) {
+        if (working == null || entry == null) return false;
+        switch (entry.kind) {
+            case MOUSE_BUTTON:
+                return working.bindingKind == PadCustomButton.BindingKind.MOUSE_BUTTON
+                        && working.mouseButton == entry.code;
+            case MOUSE_SCROLL:
+                return working.bindingKind == PadCustomButton.BindingKind.MOUSE_SCROLL
+                        && working.scrollDirection == entry.code;
+            case KEY:
+            default:
+                if (working.bindingKind == PadCustomButton.BindingKind.KEY
+                        || working.bindingKind == PadCustomButton.BindingKind.KEY_CHORD) {
+                    for (int vk : working.keys()) {
+                        if (vk == entry.code) return true;
+                    }
+                }
+                return false;
+        }
+    }
+
     private static void populateChips(Context context, LinearLayout container, float density,
-                                      List<Entry> entries, EntryClick click) {
+                                      List<Entry> entries, PadCustomButton working, EntryClick click) {
         container.removeAllViews();
+        if (entries.isEmpty()) {
+            TextView empty = new TextView(context);
+            empty.setText(R.string.pad_picker_no_matches);
+            empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            empty.setTextColor(ContextCompat.getColor(context, R.color.nj_surface_control_center_label_secondary));
+            empty.setPadding(dp(density, 4), dp(density, 8), dp(density, 4), dp(density, 8));
+            container.addView(empty);
+            return;
+        }
         int perRow = 3;
         int gap = dp(density, 6);
         LinearLayout row = null;
@@ -302,7 +344,8 @@ final class PadKeyPickerSheet {
                 container.addView(row, marginParams(0, 0, 0, gap));
             }
             Entry entry = entries.get(i);
-            TextView chip = makeChip(context, density, entry.label, false);
+            boolean selected = isEntrySelected(working, entry);
+            TextView chip = makeChip(context, density, entry.label, selected);
             chip.setOnClickListener(v -> click.onClick(entry));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -324,6 +367,7 @@ final class PadKeyPickerSheet {
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         tv.setPadding(0, dp(density, 6), 0, dp(density, 4));
+        ViewCompat.setAccessibilityHeading(tv, true);
         return tv;
     }
 
@@ -332,6 +376,7 @@ final class PadKeyPickerSheet {
         chip.setText(text);
         chip.setGravity(Gravity.CENTER);
         chip.setSingleLine(true);
+        chip.setEllipsize(TextUtils.TruncateAt.END);
         chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         chip.setMinWidth(dp(density, 48));
         chip.setMinHeight(dp(density, 48));
@@ -340,33 +385,16 @@ final class PadKeyPickerSheet {
         chip.setPadding(hPad, vPad, hPad, vPad);
         chip.setClickable(true);
         chip.setFocusable(true);
-        chip.setBackground(chipBackground(density, selected));
-        chip.setTextColor(ColorStateList.valueOf(resolveTextColor(context)));
+        chip.setSelected(selected);
+        chip.setBackground(PadCustomInspector.chipBackground(context, density, selected));
+        boolean hc = AppTheme.isHighContrast(context);
+        int textColor = selected
+                ? ContextCompat.getColor(context, hc ? R.color.nj_hc_color_moon : R.color.nj_color_moon_ink)
+                : resolveTextColor(context);
+        chip.setTextColor(ColorStateList.valueOf(textColor));
+        ViewCompat.setStateDescription(chip, context.getString(selected
+                ? R.string.stream_choice_selected : R.string.stream_choice_not_selected));
         return chip;
-    }
-
-    private static StateListDrawable chipBackground(float density, boolean selected) {
-        StateListDrawable states = new StateListDrawable();
-        float r = dp(density, 10);
-        GradientDrawable focused = roundedRect(r, Color.argb(68, 96, 165, 250),
-                dp(density, 2), Color.argb(240, 147, 197, 253));
-        GradientDrawable pressed = roundedRect(r, Color.argb(96, 96, 165, 250),
-                dp(density, 1), Color.argb(200, 147, 197, 253));
-        GradientDrawable normal = roundedRect(r,
-                selected ? Color.argb(64, 96, 165, 250) : Color.argb(28, 255, 255, 255),
-                dp(density, 1), Color.argb(72, 255, 255, 255));
-        states.addState(new int[] {android.R.attr.state_pressed}, pressed);
-        states.addState(new int[] {android.R.attr.state_focused}, focused);
-        states.addState(new int[0], normal);
-        return states;
-    }
-
-    private static GradientDrawable roundedRect(float radius, int fill, int strokeW, int stroke) {
-        GradientDrawable d = new GradientDrawable();
-        d.setCornerRadius(radius);
-        d.setColor(fill);
-        d.setStroke(strokeW, stroke);
-        return d;
     }
 
     private static int resolveTextColor(Context context) {

@@ -118,4 +118,10 @@
     <string name="pad_picker_use">Дія (F)</string>
     <string name="pad_picker_tab">Рахунок (Tab)</string>
     <string name="pad_picker_esc">Меню (Esc)</string>
+    <string name="pad_zone_section_kind">Тип зони</string>
+    <string name="pad_zone_section_preset">Швидкий макет</string>
+    <string name="pad_zone_section_curve">Прискорення</string>
+    <string name="pad_zone_section_tap">Дія за торканням</string>
+    <string name="pad_kbm_section_shape">Форма кнопки</string>
+    <string name="pad_picker_no_matches">Відповідних клавіш не знайдено</string>
 </resources>

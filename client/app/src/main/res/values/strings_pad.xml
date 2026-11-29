@@ -124,4 +124,10 @@
     <string name="pad_picker_use">Use (F)</string>
     <string name="pad_picker_tab">Score (Tab)</string>
     <string name="pad_picker_esc">Menu (Esc)</string>
+    <string name="pad_zone_section_kind">Zone type</string>
+    <string name="pad_zone_section_preset">Quick layout</string>
+    <string name="pad_zone_section_curve">Acceleration</string>
+    <string name="pad_zone_section_tap">Tap action</string>
+    <string name="pad_kbm_section_shape">Button shape</string>
+    <string name="pad_picker_no_matches">No matching keys</string>
 </resources>

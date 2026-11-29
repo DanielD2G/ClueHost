@@ -30,4 +30,10 @@
     <string name="update_error_install_start">Impossibile avviare l\'aggiornamento.</string>
     <string name="update_error_install">Impossibile installare l\'aggiornamento: %1$s</string>
     <string name="update_error_install_blocked">Android non ha aperto la schermata di installazione. Riprova l\'aggiornamento.</string>
+    <string name="host_update_pill">Aggiorna a %1$s</string>
+    <string name="host_update_pill_a11y">Aggiorna l’app di streaming su %1$s alla %2$s</string>
+    <string name="host_update_stream_notice_in_app">Rubylight %1$s è disponibile. Aggiorna dal Centro di controllo o dalla scheda del PC.</string>
+    <string name="host_update_stream_action">Aggiorna host a %1$s</string>
+    <string name="host_update_stream_detail">Termina lo streaming e riavvia l’app di streaming del PC</string>
+    <string name="host_update_stream_confirm">Questo termina lo streaming e riavvia l’app di streaming del PC per installare la versione %1$s.</string>
 </resources>

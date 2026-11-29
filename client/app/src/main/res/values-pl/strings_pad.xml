@@ -118,4 +118,10 @@
     <string name="pad_picker_use">Użyj (F)</string>
     <string name="pad_picker_tab">Tabela (Tab)</string>
     <string name="pad_picker_esc">Menu (Esc)</string>
+    <string name="pad_zone_section_kind">Typ strefy</string>
+    <string name="pad_zone_section_preset">Szybki układ</string>
+    <string name="pad_zone_section_curve">Przyspieszenie</string>
+    <string name="pad_zone_section_tap">Akcja stuknięcia</string>
+    <string name="pad_kbm_section_shape">Kształt przycisku</string>
+    <string name="pad_picker_no_matches">Brak pasujących klawiszy</string>
 </resources>

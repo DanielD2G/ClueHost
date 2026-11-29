@@ -391,6 +391,7 @@ final class PcViewChrome {
         view.pcGridAdapter.setActions(new PcGridAdapter.Actions() {
             @Override public void onResume(PcView.ComputerObject computer) { actions.onComputerAction(computer, HostMenu.RESUME); }
             @Override public void onMain(PcView.ComputerObject computer) { actions.onComputerTapped(computer); }
+            @Override public void onUpdateHost(PcView.ComputerObject computer) { actions.onComputerAction(computer, HostMenu.UPDATE_HOST); }
         });
         listView.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(android.widget.AdapterView<?> parent, View v, int position, long id) { showSelection(); }

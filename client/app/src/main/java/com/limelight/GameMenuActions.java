@@ -264,6 +264,7 @@ final class GameMenuActions {
                 game.getString(R.string.launch_warning_virtual_display_disabled_by_client));
         options.encoderLoad = game.overlays.encoderLoad();
         options.dvr = game.streamDvr;
+        options.hostUpdateVersion = com.limelight.computers.HostMenu.streamUpdateOffer(game.conn.getHostDetails());
         // Open feature-gated Control Center cards strictly from HostCapabilities.
         java.util.Set<String> gates = new java.util.HashSet<>();
         if (options.dvr != null) gates.add("stream_dvr");
@@ -339,6 +340,7 @@ final class GameMenuActions {
             case HOST_WEB_UI: action = hostActions::showHostWebUi; break;
             case HOST_STATUS: action = hostActions::refreshHostStatus; break;
             case HOST_MENU: action = hostActions::openHostMenu; break;
+            case UPDATE_HOST: action = this::confirmUpdateHost; break;
             case SUSPEND_GAME:
             case RESUME_GAME: action = () -> hostActions.quickSuspend.choose(item); break;
             case SAVE_CLIP:
@@ -457,6 +459,54 @@ final class GameMenuActions {
 
     private void confirmEndHostSession() {
         confirmHostExit(R.string.stream_end_session, R.string.stream_end_session_confirm, this::endHostSession);
+    }
+
+    private void confirmUpdateHost() {
+        if (game.conn == null || game.conn.getHostDetails() == null) return;
+        ComputerDetails details = game.conn.getHostDetails();
+        String version = com.limelight.computers.HostMenu.streamUpdateOffer(details);
+        if (version == null) {
+            game.messages.alert(R.string.host_update_none, Toast.LENGTH_LONG);
+            return;
+        }
+        AlertDialog dialog = new NavigationDialogBuilder(game).startOnCancel()
+                .setTitle(game.getString(R.string.host_update_title, details.displayName(), version))
+                .setMessage(game.getString(R.string.host_update_stream_confirm, version))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.host_update_action, (prompt, which) ->
+                        game.streamMenuAction = () -> installHostUpdate(details, version))
+                .create();
+        showStreamDialog(dialog);
+    }
+
+    /** Triggers POST /update/install on the streaming host and leaves the stream cleanly. */
+    private void installHostUpdate(ComputerDetails details, String version) {
+        if (game.hostActionInProgress || !game.foreground || !game.connected || game.conn == null) return;
+        com.limelight.nativeapi.NativeApiClient client = game.conn.nativeApiClient();
+        if (client == null) {
+            game.messages.alert(R.string.host_update_failed, Toast.LENGTH_LONG);
+            return;
+        }
+        int generation = game.foregroundGeneration;
+        final Object actionToken = GameAdaptation.beginHostAction(game);
+        Context app = game.getApplicationContext();
+        game.hostExitRequested = true;
+        new Thread(() -> {
+            try {
+                client.installHostUpdate();
+                com.limelight.nativeapi.KnownUpdates.forget(details.uuid);
+                com.limelight.console.HostFeed.noteStreamEnded(details.uuid);
+                game.runOnUiThread(() -> {
+                    Toast.makeText(app, app.getString(R.string.host_update_started, version), Toast.LENGTH_LONG).show();
+                    game.finish();
+                });
+            } catch (com.limelight.nativeapi.NativeApiException | RuntimeException e) {
+                game.runOnUiThread(this::confirmHostExitFailedLater);
+                game.adaptation.showHostActionError(e, generation);
+            } finally {
+                GameAdaptation.endHostAction(game, actionToken);
+            }
+        }, "Stream host update").start();
     }
 
     // A controller button in the stream menu that runs Disconnect asks first, as the ways out that end the game do:

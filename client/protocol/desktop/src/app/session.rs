@@ -155,6 +155,17 @@ impl App {
         if let Some(off) = streaming.controllers_off_notice(self.pads.pads.len()) {
             streaming.add_toast(off);
         }
+        // Surface an available in-app host update on stream start and inside the Control Center.
+        self.overlay.host_update_version = self
+            .hosts
+            .get(streaming.host_id)
+            .and_then(|h| h.ui_view().update_offer().map(str::to_owned));
+        if let Some(version) = self.overlay.host_update_version.as_deref() {
+            streaming.add_toast(trf(
+                "Rubylight {} is available. Open the Control Center or the PC card to update.",
+                &[&version],
+            ));
+        }
         // Straight to the display, the pictures go on a display plane from the first one.
         #[cfg(target_os = "linux")]
         {
@@ -269,6 +280,8 @@ impl App {
         };
         // Left for the controller editor: Settings opens at its section, and the game keeps running.
         let settings_after = streaming.settings_after.take();
+        let install_host_update = std::mem::take(&mut self.overlay.install_host_update);
+        self.overlay.host_update_version = None;
         let host = streaming.host_id;
         // The launcher didn't see the window move while the stream had it.
         self.gui.set_refresh(display_of(self.window).refresh_hz);
@@ -301,7 +314,7 @@ impl App {
         if let Some(section) = settings_after {
             self.launcher.open_settings_section(section);
         }
-        if matches!(exit, Exit::User) && settings_after.is_none() && !second_screen::this_process() {
+        if matches!(exit, Exit::User) && settings_after.is_none() && !install_host_update && !second_screen::this_process() {
             let app = streaming.app();
             // Quit game confirmed in the stream menu, or the launch's own choice to quit on leaving.
             // moonlight-qt's --quit-after or --no-quit-after on the command line stands for the game's own choice.
@@ -348,6 +361,9 @@ impl App {
         }
         self.set_render_vsync(1);
         self.hosts.refresh_after_exit(host);
+        if install_host_update {
+            self.hosts.install_update(host);
+        }
         // A reconnect asks the PC itself before it launches.
         if reconnect.is_none() && self.running {
             self.hosts.read_stream_move(host, streaming_app, matches!(exit, Exit::User | Exit::CloseWindow));

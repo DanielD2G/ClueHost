@@ -118,4 +118,10 @@
     <string name="pad_picker_use">Kullan (F)</string>
     <string name="pad_picker_tab">Skor (Tab)</string>
     <string name="pad_picker_esc">Menü (Esc)</string>
+    <string name="pad_zone_section_kind">Bölge türü</string>
+    <string name="pad_zone_section_preset">Hızlı düzen</string>
+    <string name="pad_zone_section_curve">İvmelenme</string>
+    <string name="pad_zone_section_tap">Dokunma eylemi</string>
+    <string name="pad_kbm_section_shape">Düğme şekli</string>
+    <string name="pad_picker_no_matches">Eşleşen tuş yok</string>
 </resources>

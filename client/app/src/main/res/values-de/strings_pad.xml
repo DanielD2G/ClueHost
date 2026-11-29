@@ -118,4 +118,10 @@
     <string name="pad_picker_use">Benutzen (F)</string>
     <string name="pad_picker_tab">Punkte (Tab)</string>
     <string name="pad_picker_esc">Menü (Esc)</string>
+    <string name="pad_zone_section_kind">Zonentyp</string>
+    <string name="pad_zone_section_preset">Schnelllayout</string>
+    <string name="pad_zone_section_curve">Beschleunigung</string>
+    <string name="pad_zone_section_tap">Tippaktion</string>
+    <string name="pad_kbm_section_shape">Tastenform</string>
+    <string name="pad_picker_no_matches">Keine passenden Tasten</string>
 </resources>

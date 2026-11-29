@@ -10,6 +10,8 @@ import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
+import android.text.TextPaint;
+import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -19,9 +21,13 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 
 import androidx.appcompat.widget.SwitchCompat;
+import androidx.core.content.ContextCompat;
+import androidx.core.graphics.ColorUtils;
+import androidx.core.view.ViewCompat;
 
 import com.limelight.R;
 import com.limelight.binding.input.touch.PointerAcceleration;
+import com.limelight.ui.AppTheme;
 
 /**
  * Coordinates the Studio editor additions for {@link PadTouchZone} and {@link PadCustomButton}:
@@ -100,6 +106,7 @@ final class PadCustomInspector {
                 R.string.pad_edit_zone_move_wasd, R.string.pad_edit_zone_move_stick,
                 R.string.pad_edit_zone_look_mouse, R.string.pad_edit_zone_look_stick
         };
+        zoneSection.addView(makeSectionLabel(context.getString(R.string.pad_zone_section_kind)), marginLp(0, gap, 0, dp(4)));
         LinearLayout kindRow = makeRow(gap);
         for (int i = 0; i < kinds.length; i++) {
             final PadTouchZone.Kind k = kinds[i];
@@ -116,13 +123,14 @@ final class PadCustomInspector {
             });
             kindRow.addView(kindChips[i], weightLp(i < kinds.length - 1 ? gap : 0));
         }
-        zoneSection.addView(kindRow, marginLp(0, gap, 0, gap));
+        zoneSection.addView(kindRow, marginLp(0, 0, 0, gap));
 
         PadTouchZone.QuickPreset[] presets = PadTouchZone.QuickPreset.values();
         int[] presetLabels = {
                 R.string.pad_zone_preset_50_50, R.string.pad_zone_preset_40_60,
                 R.string.pad_zone_preset_right_cam, R.string.pad_zone_preset_custom
         };
+        zoneSection.addView(makeSectionLabel(context.getString(R.string.pad_zone_section_preset)), marginLp(0, 0, 0, dp(4)));
         LinearLayout presetRow = makeRow(gap);
         for (int i = 0; i < presets.length; i++) {
             final PadTouchZone.QuickPreset p = presets[i];
@@ -186,6 +194,7 @@ final class PadCustomInspector {
                 R.string.pad_zone_accel_linear, R.string.pad_zone_accel_gentle,
                 R.string.pad_zone_accel_medium, R.string.pad_zone_accel_strong
         };
+        lookCol.addView(makeSectionLabel(context.getString(R.string.pad_zone_section_curve)), marginLp(0, gap, 0, dp(4)));
         LinearLayout curveRow = makeRow(gap);
         for (int i = 0; i < curves.length; i++) {
             final String c = curves[i];
@@ -199,12 +208,15 @@ final class PadCustomInspector {
             });
             curveRow.addView(curveChips[i], weightLp(i < curves.length - 1 ? gap : 0));
         }
-        lookCol.addView(curveRow, marginLp(0, gap, 0, gap));
+        lookCol.addView(curveRow, marginLp(0, 0, 0, gap));
 
         PadTouchZone.TapAction[] taps = PadTouchZone.TapAction.values();
         int[] tapLabels = {
                 R.string.pad_zone_tap_none, R.string.pad_zone_tap_left, R.string.pad_zone_tap_right
         };
+        LinearLayout tapBlock = new LinearLayout(context);
+        tapBlock.setOrientation(LinearLayout.VERTICAL);
+        tapBlock.addView(makeSectionLabel(context.getString(R.string.pad_zone_section_tap)), marginLp(0, 0, 0, dp(4)));
         LinearLayout tRow = makeRow(gap);
         for (int i = 0; i < taps.length; i++) {
             final PadTouchZone.TapAction t = taps[i];
@@ -218,8 +230,9 @@ final class PadCustomInspector {
             });
             tRow.addView(tapChips[i], weightLp(i < taps.length - 1 ? gap : 0));
         }
-        tapRow = tRow;
-        lookCol.addView(tRow, marginLp(0, 0, 0, gap));
+        tapBlock.addView(tRow);
+        tapRow = tapBlock;
+        lookCol.addView(tapBlock, marginLp(0, 0, 0, gap));
         lookGroup = lookCol;
         zoneSection.addView(lookCol);
 
@@ -232,7 +245,7 @@ final class PadCustomInspector {
                     zoneOpacityValue.setText(progress + "%");
                 });
 
-        TextView deleteZone = makeChip(context.getString(R.string.pad_kbm_delete));
+        TextView deleteZone = makeDestructiveChip(context.getString(R.string.pad_kbm_delete));
         deleteZone.setOnClickListener(v -> editor.deleteSelected());
         zoneSection.addView(deleteZone, marginLp(0, gap, 0, 0));
     }
@@ -242,6 +255,7 @@ final class PadCustomInspector {
         int gap = dp(6);
 
         keySummaryButton = makeChip(context.getString(R.string.pad_kbm_change_key));
+        keySummaryButton.setBackground(chipBackground(context, density, true));
         keySummaryButton.setOnClickListener(v -> {
             PadCustomButton current = editor.selectedButton();
             if (current == null) return;
@@ -259,6 +273,7 @@ final class PadCustomInspector {
         int[] shapeLabels = {
                 R.string.pad_kbm_shape_round, R.string.pad_kbm_shape_pill, R.string.pad_kbm_shape_rect
         };
+        kbmSection.addView(makeSectionLabel(context.getString(R.string.pad_kbm_section_shape)), marginLp(0, 0, 0, dp(4)));
         LinearLayout shapeRow = makeRow(gap);
         for (int i = 0; i < shapes.length; i++) {
             final PadCustomButton.Shape s = shapes[i];
@@ -306,7 +321,7 @@ final class PadCustomInspector {
         LinearLayout actions = makeRow(gap);
         duplicateButton = makeChip(context.getString(R.string.pad_kbm_duplicate));
         duplicateButton.setOnClickListener(v -> editor.duplicateSelectedButton());
-        TextView deleteButton = makeChip(context.getString(R.string.pad_kbm_delete));
+        TextView deleteButton = makeDestructiveChip(context.getString(R.string.pad_kbm_delete));
         deleteButton.setOnClickListener(v -> editor.deleteSelected());
         actions.addView(duplicateButton, weightLp(gap));
         actions.addView(deleteButton, weightLp(0));
@@ -398,10 +413,11 @@ final class PadCustomInspector {
         int padV = Math.round(10 * d);
         TextView tile = new TextView(context);
         String label = context.getString(isZone ? R.string.pad_edit_touch_zone : R.string.pad_edit_kbm_button);
-        tile.setText((isZone ? "+ " : "+ ") + label);
-        tile.setContentDescription(label);
+        tile.setText("+ " + label);
+        tile.setContentDescription(context.getString(R.string.pad_edit_add_control, label));
         tile.setGravity(Gravity.CENTER);
         tile.setSingleLine(true);
+        tile.setEllipsize(TextUtils.TruncateAt.END);
         tile.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         tile.setTypeface(Typeface.DEFAULT_BOLD);
         tile.setMinHeight(Math.round(48 * d));
@@ -409,8 +425,8 @@ final class PadCustomInspector {
         tile.setPadding(padH, padV, padH, padV);
         tile.setClickable(true);
         tile.setFocusable(true);
-        tile.setTextColor(Color.WHITE);
-        tile.setBackground(chipBackground(d, false));
+        tile.setTextColor(ContextCompat.getColor(context, R.color.nj_surface_control_center_label));
+        tile.setBackground(chipBackground(context, d, false));
         tile.setOnClickListener(v -> {
             if (isZone) editor.addTouchZone();
             else editor.addCustomButton();
@@ -421,34 +437,62 @@ final class PadCustomInspector {
     static void drawTouchZones(Context context, Canvas canvas, PadLayout draft, float w, float h,
                                float density, String selectedZoneId) {
         if (draft == null || w <= 0f || h <= 0f) return;
+        boolean hc = AppTheme.isHighContrast(context);
+        int accent = ContextCompat.getColor(context, hc ? R.color.nj_hc_color_moon : R.color.nj_pad_studio_selected_rim);
         Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
         Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
         stroke.setStyle(Paint.Style.STROKE);
         stroke.setPathEffect(new DashPathEffect(new float[] {6f * density, 4f * density}, 0f));
-        Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
-        text.setTextSize(12f * density);
+        Paint badgeBg = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Paint badgeRim = new Paint(Paint.ANTI_ALIAS_FLAG);
+        badgeRim.setStyle(Paint.Style.STROKE);
+        TextPaint text = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        text.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 12f,
+                context.getResources().getDisplayMetrics()));
         text.setTypeface(Typeface.DEFAULT_BOLD);
         float[] box = new float[4];
         RectF rect = new RectF();
+        RectF badgeRect = new RectF();
         float radius = 12f * density;
         for (PadTouchZone z : draft.touchZones()) {
             z.pixelBounds(w, h, box);
             rect.set(box[0], box[1], box[0] + box[2], box[1] + box[3]);
             boolean selected = z.id.equals(selectedZoneId);
             boolean move = z.kind.isMove();
-            fill.setColor(move
-                    ? Color.argb(selected ? 46 : 26, 56, 189, 248)
-                    : Color.argb(selected ? 46 : 26, 168, 85, 247));
+            if (hc) {
+                fill.setColor(Color.argb(selected ? 76 : 44, 0, 0, 0));
+            } else {
+                // Distinct cool-cyan tint for Move zones and warm-ruby tint for Look zones.
+                fill.setColor(move
+                        ? Color.argb(selected ? 52 : 28, 56, 189, 248)
+                        : ColorUtils.setAlphaComponent(accent, selected ? 52 : 28));
+            }
             canvas.drawRoundRect(rect, radius, radius, fill);
-            stroke.setStrokeWidth((selected ? 2f : 1.25f) * density);
-            stroke.setColor(selected
-                    ? Color.argb(230, 147, 197, 253)
-                    : Color.argb(130, 255, 255, 255));
+            stroke.setStrokeWidth((selected ? 2.25f : hc ? 1.75f : 1.25f) * density);
+            stroke.setColor(selected ? accent : hc ? Color.WHITE : Color.argb(150, 255, 255, 255));
             canvas.drawRoundRect(rect, radius, radius, stroke);
-            text.setColor(Color.argb(selected ? 245 : 190, 255, 255, 255));
-            String badge = kindName(context, z.kind);
-            if (z.opacity == 0) badge += " (0%)";
-            canvas.drawText(badge, rect.left + 10f * density, rect.top + 18f * density, text);
+
+            // High-contrast scrim pill behind the zone badge so text stays >= 4.5:1 over bright game frames.
+            String rawBadge = kindName(context, z.kind) + (z.opacity == 0 ? " (0%)" : "");
+            float badgePadH = 8f * density;
+            float badgePadV = 4f * density;
+            float maxTextW = Math.max(0f, rect.width() - 16f * density - badgePadH * 2f);
+            if (maxTextW >= 16f * density) {
+                String badge = TextUtils.ellipsize(rawBadge, text, maxTextW, TextUtils.TruncateAt.END).toString();
+                float textW = text.measureText(badge);
+                Paint.FontMetrics fm = text.getFontMetrics();
+                float textH = fm.descent - fm.ascent;
+                float bx = rect.left + 8f * density;
+                float by = rect.top + 8f * density;
+                badgeRect.set(bx, by, bx + textW + badgePadH * 2f, by + textH + badgePadV * 2f);
+                badgeBg.setColor(hc ? 0xFF000000 : 0xD9111318);
+                canvas.drawRoundRect(badgeRect, 8f * density, 8f * density, badgeBg);
+                badgeRim.setStrokeWidth((hc ? 1.5f : 1f) * density);
+                badgeRim.setColor(selected ? accent : hc ? Color.WHITE : Color.argb(90, 255, 255, 255));
+                canvas.drawRoundRect(badgeRect, 8f * density, 8f * density, badgeRim);
+                text.setColor(selected && hc ? accent : Color.WHITE);
+                canvas.drawText(badge, bx + badgePadH, by + badgePadV - fm.ascent, text);
+            }
         }
     }
 
@@ -585,38 +629,101 @@ final class PadCustomInspector {
         return bar;
     }
 
+    private TextView makeSectionLabel(String title) {
+        TextView label = new TextView(context);
+        label.setText(title);
+        label.setTextColor(ContextCompat.getColor(context, R.color.nj_surface_control_center_label_secondary));
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        label.setTypeface(Typeface.DEFAULT_BOLD);
+        ViewCompat.setAccessibilityHeading(label, true);
+        return label;
+    }
+
     private TextView makeChip(String text) {
         TextView chip = new TextView(context);
         chip.setText(text);
         chip.setGravity(Gravity.CENTER);
         chip.setSingleLine(true);
-        chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        chip.setEllipsize(TextUtils.TruncateAt.END);
+        chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         chip.setMinHeight(dp(48));
         chip.setMinWidth(dp(48));
         chip.setPadding(dp(8), dp(6), dp(8), dp(6));
         chip.setClickable(true);
         chip.setFocusable(true);
-        chip.setTextColor(ColorStateList.valueOf(Color.WHITE));
-        chip.setBackground(chipBackground(density, false));
+        chip.setTextColor(ColorStateList.valueOf(
+                ContextCompat.getColor(context, R.color.nj_surface_control_center_label)));
+        chip.setBackground(chipBackground(context, density, false));
+        return chip;
+    }
+
+    private TextView makeDestructiveChip(String text) {
+        TextView chip = makeChip(text);
+        boolean hc = AppTheme.isHighContrast(context);
+        int textCol = ContextCompat.getColor(context,
+                hc ? R.color.nj_surface_control_center_label : R.color.nj_color_danger_text);
+        chip.setTextColor(ColorStateList.valueOf(textCol));
+        chip.setTypeface(Typeface.DEFAULT_BOLD);
+        chip.setBackground(destructiveChipBackground(context, density));
         return chip;
     }
 
     private void setChipSelected(TextView chip, boolean selected) {
         if (chip == null) return;
-        chip.setBackground(chipBackground(density, selected));
+        chip.setSelected(selected);
+        chip.setBackground(chipBackground(context, density, selected));
+        boolean hc = AppTheme.isHighContrast(context);
+        int textCol = selected
+                ? ContextCompat.getColor(context, hc ? R.color.nj_hc_color_moon : R.color.nj_color_moon_ink)
+                : ContextCompat.getColor(context, R.color.nj_surface_control_center_label);
+        chip.setTextColor(ColorStateList.valueOf(textCol));
+        ViewCompat.setStateDescription(chip, context.getString(selected
+                ? R.string.stream_choice_selected : R.string.stream_choice_not_selected));
     }
 
-    private static StateListDrawable chipBackground(float d, boolean selected) {
+    static StateListDrawable chipBackground(Context context, float d, boolean selected) {
+        boolean hc = AppTheme.isHighContrast(context);
+        int fillNormal = hc
+                ? 0xFF000000
+                : ContextCompat.getColor(context, selected
+                        ? R.color.nj_surface_control_center_card_fill_on
+                        : R.color.nj_surface_control_center_card_fill);
+        int rimNormal = hc
+                ? ContextCompat.getColor(context, selected ? R.color.nj_hc_color_moon : R.color.nj_hc_color_rim)
+                : ContextCompat.getColor(context, selected
+                        ? R.color.nj_surface_control_center_card_rim_on
+                        : R.color.nj_surface_control_center_card_rim);
+        int focusRing = ContextCompat.getColor(context, R.color.nj_focus_ring_color);
+        int lift = ContextCompat.getColor(context, R.color.nj_focus_fill_lift);
         StateListDrawable states = new StateListDrawable();
         float r = 10f * d;
-        GradientDrawable focused = rectDrawable(r, Color.argb(90, 96, 165, 250),
-                Math.round(2 * d), Color.argb(240, 147, 197, 253));
-        GradientDrawable normal = rectDrawable(r,
-                selected ? Color.argb(88, 59, 130, 246) : Color.argb(36, 255, 255, 255),
-                Math.round(1 * d),
-                selected ? Color.argb(220, 147, 197, 253) : Color.argb(80, 255, 255, 255));
+        GradientDrawable focused = rectDrawable(r,
+                hc ? 0xFF000000 : ColorUtils.compositeColors(lift, fillNormal),
+                Math.round(2 * d), focusRing);
+        GradientDrawable pressed = rectDrawable(r,
+                hc ? 0xFF000000 : ColorUtils.compositeColors(lift, fillNormal),
+                Math.round((hc ? 2 : 1) * d), rimNormal);
+        GradientDrawable normal = rectDrawable(r, fillNormal, Math.round((hc ? 2 : 1) * d), rimNormal);
+        states.addState(new int[] {android.R.attr.state_pressed}, pressed);
         states.addState(new int[] {android.R.attr.state_focused}, focused);
         states.addState(new int[0], normal);
+        return states;
+    }
+
+    private static StateListDrawable destructiveChipBackground(Context context, float d) {
+        boolean hc = AppTheme.isHighContrast(context);
+        int fill = hc ? 0xFF000000 : ContextCompat.getColor(context, R.color.nj_color_danger_soft_fill);
+        int rim = hc ? ContextCompat.getColor(context, R.color.nj_hc_color_rim)
+                : ContextCompat.getColor(context, R.color.nj_color_danger_border);
+        int focusRing = ContextCompat.getColor(context, R.color.nj_focus_ring_color);
+        int lift = ContextCompat.getColor(context, R.color.nj_focus_fill_lift);
+        StateListDrawable states = new StateListDrawable();
+        float r = 10f * d;
+        states.addState(new int[] {android.R.attr.state_pressed},
+                rectDrawable(r, hc ? 0xFF000000 : ColorUtils.compositeColors(lift, fill), Math.round((hc ? 2 : 1) * d), rim));
+        states.addState(new int[] {android.R.attr.state_focused},
+                rectDrawable(r, fill, Math.round(2 * d), focusRing));
+        states.addState(new int[0], rectDrawable(r, fill, Math.round((hc ? 2 : 1) * d), rim));
         return states;
     }
 

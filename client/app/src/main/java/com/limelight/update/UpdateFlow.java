@@ -192,9 +192,13 @@ public final class UpdateFlow {
             HostUpdateChecker.refresh(app, host.caps);
             activity.runOnUiThread(() -> {
                 if (canShow.getAsBoolean() && !activity.isFinishing() && !activity.isDestroyed()) {
+                    String inAppOffer = com.limelight.computers.HostMenu.streamUpdateOffer(host);
+                    String hostVersion = inAppOffer != null
+                            ? inAppOffer
+                            : HostUpdateChecker.availableVersion(app, host.uuid, host.caps);
                     String message = streamUpdateMessage(activity, isAvailable(app) ?
                             prefs.availableVersion(BuildConfig.VERSION_NAME) : null,
-                            HostUpdateChecker.availableVersion(app, host.uuid, host.caps));
+                            hostVersion, inAppOffer != null);
                     if (!message.isEmpty()) notice.accept(message);
                 }
             });
@@ -202,10 +206,16 @@ public final class UpdateFlow {
     }
 
     static String streamUpdateMessage(Context context, String appVersion, String hostVersion) {
+        return streamUpdateMessage(context, appVersion, hostVersion, false);
+    }
+
+    static String streamUpdateMessage(Context context, String appVersion, String hostVersion, boolean inAppSupported) {
         String message = appVersion == null ? "" : context.getString(R.string.update_stream_notice, appVersion);
         if (hostVersion != null) {
             if (!message.isEmpty()) message += "\n";
-            message += context.getString(R.string.host_update_stream_notice, hostVersion);
+            message += context.getString(
+                    inAppSupported ? R.string.host_update_stream_notice_in_app : R.string.host_update_stream_notice,
+                    hostVersion);
         }
         return message;
     }

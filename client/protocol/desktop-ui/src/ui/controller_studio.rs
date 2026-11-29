@@ -142,7 +142,7 @@ pub(in crate::ui) fn show(
         + 6.0 * (StudioLayout::ALL.len().saturating_sub(1) as f32);
     let side_by_side = avail >= 560.0;
     let header_stacked = avail < 520.0 || title_w + scope_w + 12.0 + pills_w > inner_w;
-    let header_h = if header_stacked { 52.0 } else { 28.0 };
+    let header_h = if header_stacked { 58.0 } else { 32.0 };
     let body_h = if side_by_side { PANEL_H } else { PANEL_H * 2.0 + space::M };
     let card_h = CARD_PAD * 2.0 + header_h + space::S + body_h;
     let (card_rect, _) = ui.allocate_exact_size(vec2(avail, card_h), Sense::hover());
@@ -192,7 +192,7 @@ fn paint_header(
     let title_pos = pos2(inner.left(), inner.top() + 4.0);
     painter.galley(title_pos, title.clone(), *ON_SURFACE);
 
-    let pill_y = if stacked { inner.top() + 26.0 } else { inner.top() + 2.0 };
+    let pill_y = if stacked { inner.top() + 26.0 } else { inner.top() + 1.0 };
     let pills: Vec<_> = StudioLayout::ALL
         .into_iter()
         .map(|layout| {
@@ -230,7 +230,7 @@ fn paint_header(
     let mut x = pills_left;
 
     for (layout, words, g, w) in pills {
-        let rect = Rect::from_min_size(pos2(x, pill_y), vec2(w, 24.0));
+        let rect = Rect::from_min_size(pos2(x, pill_y), vec2(w, 30.0));
         x += w + 6.0;
         if rect.left() < inner.left() - 1.0 || rect.right() > inner.right() + 1.0 {
             continue;
@@ -241,7 +241,7 @@ fn paint_header(
         if resp.clicked() {
             ui.data_mut(|d| d.insert_temp(pick_id, layout));
         }
-        let round = CornerRadius::same(12);
+        let round = CornerRadius::same(15);
         let (fill, stroke, ink) = if selected {
             let f = if high_contrast() { Color32::TRANSPARENT } else { MOON.gamma_multiply(0.18) };
             (f, Stroke::new(1.3, *ACCENT_TEXT), *ACCENT_TEXT)
@@ -376,12 +376,25 @@ fn paint_controller_panel(ui: &mut Ui, rect: Rect, s: &Settings, layout: StudioL
         (labels.touchpad, s.gamepad_touchpad_as_mouse || layout == StudioLayout::PlayStation),
         (labels.vibration, !s.disable_rumble),
     ];
+    let avail_pills = (rect.width() - 20.0 - 16.0).max(60.0);
+    let natural: Vec<f32> = pills
+        .iter()
+        .map(|(word, _)| painter.layout_no_wrap((*word).to_owned(), regular(text::CAPTION), *ON_SURFACE).size().x + 16.0)
+        .collect();
+    let natural_sum: f32 = natural.iter().sum();
+    let per_pill_max = if natural_sum <= avail_pills {
+        avail_pills
+    } else {
+        (avail_pills / pills.len() as f32).max(40.0)
+    };
     let mut x = rect.left() + 10.0;
     let foot_y = rect.bottom() - 21.0;
     for (word, active) in pills {
-        let g = painter.layout_no_wrap(word.to_owned(), regular(text::CAPTION), *ON_SURFACE);
-        let w = g.size().x + 16.0;
-        if x + w > rect.right() - 8.0 {
+        let mut job = egui::text::LayoutJob::simple_singleline(word.to_owned(), regular(text::CAPTION), *ON_SURFACE);
+        job.wrap = egui::text::TextWrapping::truncate_at_width((per_pill_max - 14.0).max(20.0));
+        let g = painter.layout_job(job);
+        let w = (g.size().x + 16.0).min(rect.right() - 8.0 - x);
+        if w < 24.0 {
             break;
         }
         let pill = Rect::from_min_size(pos2(x, foot_y), vec2(w, 16.0));

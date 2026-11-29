@@ -47,6 +47,8 @@ struct Demo {
     /// A sub-page's title, when one is up.
     sub_page: Option<&'static str>,
     notice: Option<&'static str>,
+    host_update: Option<&'static str>,
+    confirm_host_update: Option<&'static str>,
     kbps: u32,
     night_mode: bool,
     headphone_surround: bool,
@@ -88,6 +90,8 @@ impl Demo {
             ppp: 1.0,
             sub_page: None,
             notice: None,
+            host_update: None,
+            confirm_host_update: None,
             kbps: 40_000,
             night_mode: true,
             headphone_surround: false,
@@ -155,7 +159,7 @@ impl Demo {
                 input: self.input,
                 sub_page: self.sub_page.is_some(),
             };
-            let (saved, kbps, night_mode, headphone_surround, adaptive_bitrate, keep_bitrate, picture_switches, audio_surround_row, usb_panel, controller_settings_note, notice, sub_page) = (
+            let (saved, kbps, night_mode, headphone_surround, adaptive_bitrate, keep_bitrate, picture_switches, audio_surround_row, usb_panel, controller_settings_note, notice, host_update, confirm_host_update, sub_page) = (
                 &self.saved,
                 &mut self.kbps,
                 &mut self.night_mode,
@@ -167,6 +171,8 @@ impl Demo {
                 self.usb_panel.as_ref(),
                 self.controller_settings_note,
                 self.notice,
+                self.host_update,
+                self.confirm_host_update,
                 self.sub_page,
             );
             let (mut chosen, mut leave) = (None, None);
@@ -177,6 +183,10 @@ impl Demo {
                 &frame,
                 |ui, tab| {
                     let focus_first = ctx.memory(|m| m.focused().is_none());
+                    if let Some(ver) = confirm_host_update {
+                        stream_menu::confirm_update_host(ui, ver, focus_first);
+                        return;
+                    }
                     if sub_page == Some(HELP) {
                         menu_style::sheet(ui, crate::glyphs::Style::Xbox, crate::config::GamepadQuitCombo::default(), true, true, true);
                         return;
@@ -203,6 +213,16 @@ impl Demo {
                         cards::wide(ui, glyphs::Icon::Gauge, tr("Bitrate"), None, |ui| {
                             crate::stream_overlay_widgets::bitrate_slider_bar(ui, kbps, true);
                         });
+                        ui.add_space(cards::GAP);
+                    }
+                    if tab == DrawerTab::Quick && let Some(ver) = host_update {
+                        let title = crate::strings::trf("Update host to {}", &[&ver]);
+                        cards::update_banner(
+                            ui,
+                            egui::Id::unique("control-center-host-update"),
+                            &title,
+                            tr("Ends stream and restarts the PC’s streaming app"),
+                        );
                         ui.add_space(cards::GAP);
                     }
                     if tab == DrawerTab::Picture && picture_switches {
@@ -828,6 +848,27 @@ fn control_center_screenshots() {
     }
     if wanted("cc-sub-page") {
         shoot(&dir, "cc-sub-page", deck, Look::Night, true, |demo| demo.sub_page = Some("Shortcuts"));
+    }
+    if wanted("cc-quick-host-update") {
+        shoot(&dir, "cc-quick-host-update", deck, Look::Night, false, |demo| {
+            demo.available.mouse = Some(true);
+            demo.host_update = Some("7.0.1");
+            demo.input = InputSource::Pad(glyphs::Style::Xbox);
+        });
+    }
+    if wanted("cc-quick-host-update-de") {
+        shoot(&dir, "cc-quick-host-update-de", deck, Look::Night, false, |demo| {
+            demo.lang = Some(crate::strings::Lang::De);
+            demo.available.mouse = Some(true);
+            demo.host_update = Some("7.0.1");
+            demo.input = InputSource::Keyboard;
+        });
+    }
+    if wanted("cc-confirm-host-update") {
+        shoot(&dir, "cc-confirm-host-update", deck, Look::Night, false, |demo| {
+            demo.sub_page = Some("Update host");
+            demo.confirm_host_update = Some("7.0.1");
+        });
     }
     let i18n_cases = [
         ("cc-es-controls-usb", deck, crate::strings::Lang::Es, DrawerTab::ControlsPc),

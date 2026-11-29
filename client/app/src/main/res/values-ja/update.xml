@@ -30,4 +30,10 @@
     <string name="update_error_install_start">アップデートを開始できませんでした。</string>
     <string name="update_error_install">アップデートをインストールできませんでした: %1$s</string>
     <string name="update_error_install_blocked">Androidがインストール画面を開きませんでした。もう一度アップデートをお試しください。</string>
+    <string name="host_update_pill">%1$s に更新</string>
+    <string name="host_update_pill_a11y">%1$s のストリーミングアプリを %2$s に更新</string>
+    <string name="host_update_stream_notice_in_app">Rubylight %1$s が利用可能です。コントロールセンターまたはPCカードから更新できます。</string>
+    <string name="host_update_stream_action">ホストを %1$s に更新</string>
+    <string name="host_update_stream_detail">ストリームを終了してPCのストリーミングアプリを再起動します</string>
+    <string name="host_update_stream_confirm">ストリームを終了し、PCのストリーミングアプリを再起動してバージョン %1$s をインストールします。</string>
 </resources>

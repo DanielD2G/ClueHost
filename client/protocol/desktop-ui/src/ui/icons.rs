@@ -50,6 +50,7 @@ pub enum Icon {
     Close,
     Check,
     Backspace,
+    Download,
 }
 
 /// Draws `icon` into the square `rect` in `color`.
@@ -306,6 +307,12 @@ pub fn shapes(icon: Icon, rect: Rect, color: Color32) -> Vec<Shape> {
             line(arc(12.0, 10.5, 6.5, 0.0, PI));
             line(vec![p(12.0, 17.0), p(12.0, 20.5)]);
         }
+        Icon::Download => {
+            // Downward arrow into a tray (matches Android ic_download).
+            line(vec![p(12.0, 4.0), p(12.0, 15.0)]);
+            line(vec![p(7.5, 10.8), p(12.0, 15.3), p(16.5, 10.8)]);
+            line(vec![p(4.5, 16.0), p(4.5, 19.5), p(19.5, 19.5), p(19.5, 16.0)]);
+        }
     };
     out.into_inner()
 }
@@ -409,7 +416,7 @@ fn gear(p: &impl Fn(f32, f32) -> Pos2) -> Vec<Pos2> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 30] = [
+    const ALL: [Icon; 31] = [
         Icon::Search,
         Icon::Down,
         Icon::Gamepad,
@@ -440,6 +447,7 @@ mod tests {
         Icon::Lock,
         Icon::Network,
         Icon::Terminal,
+        Icon::Download,
     ];
 
     #[test]

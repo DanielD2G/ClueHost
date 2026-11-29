@@ -54,6 +54,8 @@ final class StreamMenuModulePage {
     private View[] cells = new View[0];
     private StepSlider bitrateSlider;
     private TextView bitrateShown, audioNote, launchNotice, encoderLoad;
+    private MaterialButton hostUpdateBanner;
+    private String hostUpdateShown;
     private MenuRow bitrateRow;
     // What Quick shows of Instant Replay's state; null on another page.
     private String dvrShown;
@@ -72,6 +74,8 @@ final class StreamMenuModulePage {
         cells = new View[0];
         bitrateSlider = null;
         bitrateShown = audioNote = launchNotice = encoderLoad = null;
+        hostUpdateBanner = null;
+        hostUpdateShown = null;
         bitrateRow = null;
         dvrShown = null;
     }
@@ -115,8 +119,10 @@ final class StreamMenuModulePage {
         boolean notice = quick && o.launchNotice != null && !o.launchNotice.isEmpty();
         boolean encoder = ControlCenterModel.PICTURE.equals(tab) && o.encoderLoad != null;
         String dvr = quick && o.dvr != null ? o.dvr.shown() : null;
+        String update = quick && o.hostUpdateVersion != null && !o.hostUpdateVersion.isEmpty() ? o.hostUpdateVersion : null;
         return audio == (audioNote != null) && notice == (launchNotice != null) && encoder == (encoderLoad != null)
-                && java.util.Objects.equals(dvr, dvrShown);
+                && java.util.Objects.equals(dvr, dvrShown)
+                && java.util.Objects.equals(update, hostUpdateShown);
     }
 
     /**
@@ -125,6 +131,7 @@ final class StreamMenuModulePage {
      */
     static boolean shows(ControlCenterModel.Page page, List<Entry> offered, Options o) {
         if (ControlCenterModel.QUICK.equals(page.module) && ((o.launchNotice != null && !o.launchNotice.isEmpty())
+                || (o.hostUpdateVersion != null && !o.hostUpdateVersion.isEmpty())
                 || (o.role == com.limelight.nvstream.http.NvApp.Role.STREAM && o.hostAudioUnread))) return true;
         for (StreamMenuModel.Cell card : page.cards) {
             if (card.kind != StreamMenuModel.Cell.Kind.TILE || StreamMenuCatalog.find(offered, card.id) != null) return true;
@@ -200,6 +207,17 @@ final class StreamMenuModulePage {
         // Live Bitrate slider directly on Quick when the stream offers runtime bitrate control.
         if (quick && hasRuntimeBitrate(offered, o)) {
             addBitrateSlider(o);
+        }
+        // One-tap host update banner directly on Quick when the host advertises Feature.HOST_UPDATE and an available update.
+        if (quick && o.hostUpdateVersion != null && !o.hostUpdateVersion.isEmpty()) {
+            hostUpdateShown = o.hostUpdateVersion;
+            Entry updateEntry = StreamMenuCatalog.action(Section.HOST, Item.UPDATE_HOST, R.string.host_menu_update, R.drawable.ic_download);
+            hostUpdateBanner = view.addUpdateBanner(
+                    activity.getString(R.string.host_update_stream_action, o.hostUpdateVersion),
+                    activity.getString(R.string.host_update_stream_detail));
+            host.put(updateEntry, hostUpdateBanner);
+            cellsById.put(StreamMenuCatalog.id(Item.UPDATE_HOST), hostUpdateBanner);
+            hostUpdateBanner.setOnClickListener(pressed -> host.choose(updateEntry));
         }
         addStatus(page, o, offered, status, labels);
         if (ControlCenterModel.PICTURE.equals(page.module) && o.encoderLoad != null) {

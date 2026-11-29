@@ -333,8 +333,11 @@ final class ControlCenterCards {
             text.append(state);
             text.setSpan(new android.text.style.TextAppearanceSpan(context, R.style.TextAppearance_Nightjar_TileDetail),
                     start, text.length(), 0);
-            text.setSpan(new android.text.style.ForegroundColorSpan(ContextCompat.getColor(context,
-                    R.color.nj_surface_control_center_label_secondary)), start, text.length(), 0);
+            int stateColor = card.isChecked()
+                    ? ContextCompat.getColor(context, AppTheme.isHighContrast(context)
+                            ? R.color.nj_hc_color_moon : R.color.nj_color_moon_ink)
+                    : ContextCompat.getColor(context, R.color.nj_surface_control_center_label_secondary);
+            text.setSpan(new android.text.style.ForegroundColorSpan(stateColor), start, text.length(), 0);
             card.setText(text);
         }
         StringBuilder said = new StringBuilder(label);
@@ -458,20 +461,99 @@ final class ControlCenterCards {
             notice.setCompoundDrawablesRelative(mark, null, null, null);
             notice.setCompoundDrawablePadding(gap);
         }
+        boolean highContrast = AppTheme.isHighContrast(context);
+        float density = res.getDisplayMetrics().density;
         android.graphics.drawable.GradientDrawable fill = new android.graphics.drawable.GradientDrawable();
         fill.setCornerRadius(res.getDimension(R.dimen.nj_radius_tile));
-        fill.setColor(AppTheme.isHighContrast(context) ? 0 : ContextCompat.getColor(context, R.color.nj_surface_control_center_rail_fill));
-        if (AppTheme.isHighContrast(context)) {
-            fill.setStroke(Math.round(2 * res.getDisplayMetrics().density), ContextCompat.getColor(context, R.color.nj_hc_color_rim));
+        fill.setColor(highContrast ? 0 : ContextCompat.getColor(context, R.color.nj_surface_control_center_rail_fill));
+        if (highContrast) {
+            fill.setStroke(Math.round(2 * density), ContextCompat.getColor(context, R.color.nj_hc_color_rim));
+            notice.setBackground(fill);
+        } else {
+            fill.setStroke(Math.max(1, Math.round(density)),
+                    ContextCompat.getColor(context, R.color.nj_surface_control_center_card_rim));
+            android.graphics.drawable.GradientDrawable bar = new android.graphics.drawable.GradientDrawable();
+            bar.setCornerRadius(2 * density);
+            bar.setColor(ContextCompat.getColor(context, R.color.nj_color_moon));
+            android.graphics.drawable.LayerDrawable layered = new android.graphics.drawable.LayerDrawable(
+                    new Drawable[] {fill, bar});
+            int insetV = Math.round(8 * density);
+            int barStart = Math.round(8 * density);
+            int barW = Math.round(3 * density);
+            layered.setLayerWidth(1, barW);
+            layered.setLayerGravity(1, Gravity.START | Gravity.FILL_VERTICAL);
+            layered.setLayerInsetRelative(1, barStart, insetV, 0, insetV);
+            notice.setBackground(layered);
         }
-        notice.setBackground(fill);
-        notice.setPadding(gap * 3 / 2, gap, gap * 3 / 2, gap);
+        notice.setPaddingRelative(highContrast ? gap * 3 / 2 : Math.round(18 * density), gap, gap * 3 / 2, gap);
         notice.setMinHeight(res.getDimensionPixelSize(R.dimen.stream_menu_row_height));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
         params.setMargins(gap, gap / 2, gap, gap / 2);
         content.addView(notice, params);
         return notice;
+    }
+
+    /**
+     * Actionable Obsidian Ruby banner for in-stream one-tap host updates: ruby-tinted card surface,
+     * leading download icon, stacked title + detail subtitle, trailing chevron, >= 48dp hit target
+     * (1.5x on TV), and crisp keyboard/D-pad focus ring.
+     */
+    static MaterialButton updateBanner(Context context, LinearLayout content, CharSequence label, CharSequence detail) {
+        Resources res = context.getResources();
+        float density = res.getDisplayMetrics().density;
+        int gap = res.getDimensionPixelSize(R.dimen.control_center_gap);
+        boolean tv = television(context);
+        boolean hc = AppTheme.isHighContrast(context);
+        MaterialButton button = new MaterialButton(context, null, androidx.appcompat.R.attr.borderlessButtonStyle);
+        button.setAllCaps(false);
+        button.setTextAppearance(context, tv ? R.style.TextAppearance_Nightjar_Label : R.style.TextAppearance_Nightjar_Tile);
+        if (!tv) {
+            button.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        }
+        int titleInk = ContextCompat.getColor(context, R.color.nj_surface_control_center_label);
+        int accentInk = ContextCompat.getColor(context, hc ? R.color.nj_hc_color_moon : R.color.nj_color_moon_ink);
+        int detailInk = ContextCompat.getColor(context,
+                hc ? R.color.nj_surface_control_center_label : R.color.nj_surface_control_center_label_secondary);
+        android.text.SpannableStringBuilder text = new android.text.SpannableStringBuilder(label);
+        if (detail != null && detail.length() > 0) {
+            text.append('\n');
+            int start = text.length();
+            text.append(detail);
+            text.setSpan(new android.text.style.TextAppearanceSpan(context, R.style.TextAppearance_Nightjar_TileDetail),
+                    start, text.length(), 0);
+            text.setSpan(new android.text.style.ForegroundColorSpan(detailInk), start, text.length(), 0);
+        }
+        button.setText(text);
+        button.setTextColor(titleInk);
+        button.setSingleLine(false);
+        button.setMaxLines(3);
+        button.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        button.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
+        button.setIconResource(R.drawable.ic_download);
+        button.setIconTint(ColorStateList.valueOf(accentInk));
+        button.setIconSize(res.getDimensionPixelSize(R.dimen.control_center_card_icon));
+        button.setIconPadding(Math.round(10 * density));
+        button.setIconGravity(MaterialButton.ICON_GRAVITY_START);
+        int minHeight = res.getDimensionPixelSize(R.dimen.nj_size_touch_min);
+        button.setMinHeight(minHeight);
+        button.setMinimumHeight(minHeight);
+        button.setInsetTop(0);
+        button.setInsetBottom(0);
+        int padH = res.getDimensionPixelSize(R.dimen.control_center_card_pad);
+        int padV = Math.round(10 * density);
+        button.setPaddingRelative(padH, padV, padH, padV);
+        button.setBackground(new Tint(context, Tint.Kind.CARD, Math.round(16 * density)));
+        // Selected state engages the Ruby Soft fill + rim while keeping standard click semantics.
+        button.setSelected(true);
+        button.setContentDescription(detail != null && detail.length() > 0 ? label + ", " + detail : label);
+        if (tv) button.setStateListAnimator(Motion.rowFocus(context));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        params.setMargins(gap, gap / 2, gap, gap / 2);
+        content.addView(button, params);
+        return button;
     }
 
     /**

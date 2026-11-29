@@ -118,4 +118,10 @@
     <string name="pad_picker_use">Usar (F)</string>
     <string name="pad_picker_tab">Marcador (Tab)</string>
     <string name="pad_picker_esc">Menú (Esc)</string>
+    <string name="pad_zone_section_kind">Tipo de zona</string>
+    <string name="pad_zone_section_preset">Diseño rápido</string>
+    <string name="pad_zone_section_curve">Aceleración</string>
+    <string name="pad_zone_section_tap">Acción al tocar</string>
+    <string name="pad_kbm_section_shape">Forma del botón</string>
+    <string name="pad_picker_no_matches">No hay teclas coincidentes</string>
 </resources>

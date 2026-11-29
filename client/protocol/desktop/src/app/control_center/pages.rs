@@ -21,6 +21,10 @@ pub(super) struct Host<'a> {
     pub(super) controller_audio: &'a mut overlay::ControllerAudioCache,
     pub(super) session_page_requested: &'a mut bool,
     pub(super) pending_exit: &'a mut Option<session_page::HostExit>,
+    /// Offered host update version for the streaming PC, if `Feature::HostUpdate` is supported.
+    pub(super) host_update: Option<&'a str>,
+    /// Set to true when the player confirms installing the host update from the Control Center.
+    pub(super) install_host_update: &'a mut bool,
     /// The page to show from the next frame on.
     pub(super) next: Option<stream_menu::Page>,
     /// The module to turn to.
@@ -54,6 +58,15 @@ impl Host<'_> {
             },
             stream_menu::Page::ConfirmDisconnect => match stream_menu::confirm_disconnect(ui, focus_first) {
                 Some(true) => s.exit = Some(Exit::User),
+                Some(false) => self.next = Some(stream_menu::Page::Grid),
+                None => {}
+            },
+            stream_menu::Page::ConfirmUpdateHost { version } => match stream_menu::confirm_update_host(ui, version, focus_first) {
+                Some(true) => {
+                    *self.install_host_update = true;
+                    s.exit = Some(Exit::User);
+                    self.next = Some(stream_menu::Page::Grid);
+                }
                 Some(false) => self.next = Some(stream_menu::Page::Grid),
                 None => {}
             },
@@ -164,6 +177,23 @@ impl Host<'_> {
             let apply = self.bitrate_card(ui);
             if apply {
                 self.s.change_rates();
+            }
+            ui.add_space(cards::GAP);
+        }
+        // One-tap host update banner on Quick when the streaming PC advertises Feature::HostUpdate.
+        if tab == DrawerTab::Quick && let Some(version) = self.host_update {
+            let title = trf("Update host to {}", &[&version]);
+            if cards::update_banner(
+                ui,
+                egui::Id::unique("control-center-host-update"),
+                &title,
+                tr("Ends stream and restarts the PC’s streaming app"),
+            )
+            .clicked()
+            {
+                self.next = Some(stream_menu::Page::ConfirmUpdateHost {
+                    version: version.to_owned(),
+                });
             }
             ui.add_space(cards::GAP);
         }

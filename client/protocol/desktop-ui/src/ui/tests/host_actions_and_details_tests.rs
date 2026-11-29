@@ -177,6 +177,76 @@ fn update_the_pcs_host_is_offered_with_host_control_and_confirmed_with_cancel_fo
 }
 
 #[test]
+fn pc_card_update_pill_opens_confirmation_directly_and_hides_without_permission() {
+    let mut f = every_state().into_iter().find(|s| s.name == "power").unwrap().frames();
+    let id = f.hosts.list[0].id;
+    f.size = vec2(1280.0, 800.0);
+    f.settle();
+    let pill = f
+        .placed
+        .iter()
+        .find(|(text, ..)| text == "Update to 3.4.0")
+        .map(|(_, rect, _)| *rect)
+        .expect("PC card shows one-click Update to 3.4.0 pill");
+    assert!(pill.width() > 60.0);
+    f.click_at(pill.center(), egui::PointerButton::Primary);
+    assert!(
+        matches!(&f.l.dialog, Dialog::ConfirmUpdate { host, version, .. } if *host == id && version == "3.4.0"),
+        "clicking PC card update pill opens ConfirmUpdate directly"
+    );
+
+    // Without Host control permission, no update pill is rendered on the PC card.
+    let mut locked = every_state().into_iter().find(|s| s.name == "power not allowed").unwrap().frames();
+    locked.size = vec2(1280.0, 800.0);
+    locked.settle();
+    assert!(
+        !locked.drawn.iter().any(|text| text.contains("Update to")),
+        "update pill must stay hidden when host_control is false"
+    );
+}
+
+/// Visual review screenshots for PC card host-update pill and polished Controller Studio:
+/// `NIGHTJAR_SHOTS=<dir> cargo test -p nightjar-desktop-ui --lib ux_polish_screenshots -- --ignored`.
+#[test]
+#[ignore = "writes PNGs; set NIGHTJAR_SHOTS"]
+fn ux_polish_screenshots() {
+    let Some(dir) = std::env::var_os("NIGHTJAR_SHOTS").map(std::path::PathBuf::from) else {
+        return;
+    };
+    std::fs::create_dir_all(&dir).expect("the folder for the screenshots");
+    let capture_pcs = |name: &str, theme: crate::config::Theme, hc: bool, language: crate::config::Language| {
+        let mut f = every_state().into_iter().find(|s| s.name == "power").unwrap().frames();
+        f.shots = true;
+        f.size = vec2(1280.0, 800.0);
+        f.l.settings.theme = theme;
+        f.l.settings.high_contrast = hc;
+        f.l.settings.language = language;
+        f.hosts.list[0].record.name = "Living Room PC".into();
+        f.hosts.list[0].native.update.as_mut().unwrap().latest_version = Some("7.0.1".into());
+        f.settle();
+        f.shoot(&dir, name);
+        crate::theme::own_palette();
+    };
+    capture_pcs("pcs-host-update-night", crate::config::Theme::Dark, false, crate::config::Language::English);
+    capture_pcs("pcs-host-update-day-de", crate::config::Theme::Light, false, crate::config::Language::German);
+    capture_pcs("pcs-host-update-hc", crate::config::Theme::Dark, true, crate::config::Language::English);
+
+    let capture_studio = |name: &str, theme: crate::config::Theme, language: crate::config::Language| {
+        let mut f = every_state().into_iter().find(|s| s.name == "paired").unwrap().frames();
+        f.shots = true;
+        f.size = vec2(1280.0, 800.0);
+        f.l.settings.theme = theme;
+        f.l.settings.language = language;
+        f.l.open_settings_section(crate::strings::en("Controller"));
+        f.settle();
+        f.shoot(&dir, name);
+        crate::theme::own_palette();
+    };
+    capture_studio("controller-studio-night", crate::config::Theme::Dark, crate::config::Language::English);
+    capture_studio("controller-studio-de", crate::config::Theme::Dark, crate::config::Language::German);
+}
+
+#[test]
 fn sleep_pc_waits_for_the_offer_and_spends_it_only_when_confirmed() {
     let mut f = every_state().into_iter().find(|s| s.name == "can sleep").unwrap().frames();
     let id = f.hosts.list[0].id;
