@@ -302,8 +302,7 @@ impl<T> Latest<T> {
     pub(super) fn publish_captured(&self, image: Arc<T>, captured: Instant) -> Result<()> {
         self.publish_focus(image, captured, None)
     }
-    /// Publish a capture and whether it changed the focus window, `None`
-    /// when the capture cannot tell (`Freshness::observe_focus`).
+    #[cfg(test)]
     pub(super) fn publish_focus(
         &self,
         image: Arc<T>,
@@ -313,7 +312,7 @@ impl<T> Latest<T> {
         self.publish(image, captured, focus, false, true)
             .map(|_| ())
     }
-    /// Like [`Self::publish_focus`], also telling cadence tracking whether
+    /// Publish a capture and whether it changed the focus window, also telling cadence tracking whether
     /// the captured desktop pixels updated (`desktop_updated == false` for DDX
     /// pointer-only updates).
     pub(super) fn publish_capture(

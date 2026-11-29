@@ -121,6 +121,19 @@ pub(super) enum RebuildOutcome {
     Continue,
 }
 
+fn apply_runtime_compute_fallback(
+    compute_fell_back: bool,
+    compute_demotion: &mut ComputeDemotion,
+    at: Instant,
+) -> bool {
+    if compute_fell_back && !compute_demotion.sticky() {
+        compute_demotion.demote_sticky(at);
+        true
+    } else {
+        false
+    }
+}
+
 /// Rebuilds the encoder with compute-demotion and VPE-fallback tuning, refreshing `image`
 /// after creation.
 #[allow(clippy::too_many_arguments)]
@@ -150,7 +163,14 @@ pub(super) fn rebuild_encoder_now(
     image: &Arc<GpuImage>,
 ) -> Result<RebuildOutcome> {
     let s = thread.s;
+    let fell_back_from_compute = encoder.as_ref().is_some_and(Encoder::compute_fell_back);
     *encoder = None;
+    if apply_runtime_compute_fallback(fell_back_from_compute, compute_demotion, Instant::now()) {
+        tracing::warn!(
+            client = %s.launch.client.name,
+            "NVENC's D3D12 compute path fell back during encoding; keeping the graphics queue for this stream"
+        );
+    }
     // Failures while compute converted can move conversion
     // to the graphics queue for a while ([`ComputeDemotion`]).
     // Each failure event counts once, not each rebuild: a
@@ -485,6 +505,32 @@ mod runtime_config_tests {
         assert!(
             will_change_pos < phase_pos,
             "live enhancement switch must mark Phase::EncoderCreate under enhancer.will_change before enhancer.apply"
+        );
+    }
+
+    #[test]
+    fn runtime_compute_fallback_demotes_sticky_before_dropping_encoder() {
+        let now = Instant::now();
+        let mut demotion = ComputeDemotion::default();
+        assert!(apply_runtime_compute_fallback(true, &mut demotion, now));
+        assert!(demotion.demoted());
+        assert!(demotion.sticky());
+        assert!(!apply_runtime_compute_fallback(true, &mut demotion, now));
+
+        let rebuild_src = include_str!("rebuild.rs").replace("\r\n", "\n");
+        let fn_start = rebuild_src
+            .find("pub(super) fn rebuild_encoder_now(")
+            .expect("rebuild_encoder_now in rebuild.rs");
+        let fn_body = &rebuild_src[fn_start..];
+        let fell_back_pos = fn_body
+            .find("compute_fell_back")
+            .expect("compute_fell_back check in rebuild_encoder_now");
+        let drop_pos = fn_body
+            .find("*encoder = None;")
+            .expect("*encoder = None in rebuild_encoder_now");
+        assert!(
+            fell_back_pos < drop_pos,
+            "compute_fell_back must be read before *encoder = None drops the active encoder"
         );
     }
 }

@@ -168,6 +168,20 @@ fn a_capture_reopens_on_its_own_backend_unless_the_fullscreen_fallback_moved_it(
     // WGC picture could not, so it keeps it for the session.
     assert_eq!(reopen_backend("wgc", true), "ddx");
     assert_eq!(reopen_backend("idd-push", true), "ddx");
+    // Switching capture to another output clears sticky DDX fallback so the
+    // new monitor opens on the stream's preferred backend.
+    assert_eq!(
+        reopen_backend_for_output("wgc", true, r"\\.\DISPLAY2", r"\\.\DISPLAY1"),
+        "wgc"
+    );
+    assert_eq!(
+        reopen_backend_for_output("idd-push", true, r"\\.\DISPLAY2", r"\\.\DISPLAY1"),
+        "idd-push"
+    );
+    assert_eq!(
+        reopen_backend_for_output("wgc", true, r"\\.\DISPLAY1", r"\\.\DISPLAY1"),
+        "ddx"
+    );
 }
 #[test]
 fn a_secure_desktops_duplication_returns_to_wgc_but_the_fullscreen_fallback_keeps_it() {

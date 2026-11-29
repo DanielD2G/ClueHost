@@ -136,6 +136,17 @@ fn reopen_on(
 fn reopen_backend(kind: &str, switched_to_duplication: bool) -> &str {
     if switched_to_duplication { "ddx" } else { kind }
 }
+fn reopen_backend_for_output<'a>(
+    kind: &'a str,
+    switched_to_duplication: bool,
+    target_output: &str,
+    previous_output: &str,
+) -> &'a str {
+    reopen_backend(
+        kind,
+        switched_to_duplication && target_output == previous_output,
+    )
+}
 /// Whether a capture on Desktop Duplication reopens on Windows Graphics
 /// Capture now that the desktop is visible again: it fell back because WGC
 /// cannot capture a secure desktop (a UAC prompt, the lock screen), not

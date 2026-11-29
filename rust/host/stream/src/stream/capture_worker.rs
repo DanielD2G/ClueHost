@@ -516,6 +516,8 @@ impl Media {
                             || returned
                         {
                             let previous_output = target.0.clone();
+                            let want_duplication =
+                                switched_to_duplication && next.0 == previous_output;
                             let lost = std::mem::replace(&mut capture, Capture::Closed);
                             progress.mark(crate::stall_watch::Phase::Reopen);
                             let reopened_rev;
@@ -523,7 +525,12 @@ impl Media {
                                 lost,
                                 &next,
                                 &previous_output,
-                                reopen_backend(&kind, switched_to_duplication),
+                                reopen_backend_for_output(
+                                    &kind,
+                                    switched_to_duplication,
+                                    &next.0,
+                                    &previous_output,
+                                ),
                             ) {
                                 Ok(capture) => capture,
                                 Err(_) if worker_stop.load(Ordering::Acquire) => return Ok(()),
@@ -533,8 +540,13 @@ impl Media {
                                 switched_to_duplication = false;
                                 duplication_tried = false;
                                 fullscreen_exited_since = None;
-                            } else if switched_to_duplication && capture.backend() == "ddx" {
+                                capture_warnings.clear("capture_backend");
+                            } else if want_duplication && capture.backend() == "ddx" {
                                 capture_warnings.set("capture_backend", DUPLICATION_WARNING);
+                            } else if switched_to_duplication {
+                                switched_to_duplication = false;
+                                fullscreen_exited_since = None;
+                                capture_warnings.clear("capture_backend");
                             }
                             opened_display = worker_targets.display_target();
                             capture.set_claim_grid(worker_grid.clone(), aligned);
@@ -635,6 +647,7 @@ impl Media {
                                         switched_to_duplication = false;
                                         duplication_tried = false;
                                         fullscreen_exited_since = None;
+                                        capture_warnings.clear("capture_backend");
                                     } else if capture.backend() == "ddx" {
                                         switched_to_duplication = true;
                                         fullscreen_exited_since = None;
@@ -795,8 +808,13 @@ impl Media {
                                 switched_to_duplication = false;
                                 duplication_tried = false;
                                 fullscreen_exited_since = None;
+                                capture_warnings.clear("capture_backend");
                             } else if switched_to_duplication && capture.backend() == "ddx" {
                                 capture_warnings.set("capture_backend", DUPLICATION_WARNING);
+                            } else if switched_to_duplication {
+                                switched_to_duplication = false;
+                                fullscreen_exited_since = None;
+                                capture_warnings.clear("capture_backend");
                             }
                             opened_display = worker_targets.display_target();
                             capture.set_claim_grid(worker_grid.clone(), aligned);
