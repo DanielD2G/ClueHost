@@ -299,6 +299,7 @@ pub(crate) fn register_hooks() {
         offers_714: stream::offers_714,
         self_update_checks: || self_update::current().checks(),
         kms_active: kms::active,
+        fullscreen_spaces: sdl::fullscreen_spaces_on,
         gpu_pair: || {
             #[cfg(windows)]
             {
@@ -376,6 +377,49 @@ pub(crate) fn amd_decode_note(
     }
 }
 
+/// The `.app` bundle holding `exe` when `exe` sits at `<Name>.app/Contents/MacOS/<bin>`.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn app_bundle_for(exe: &std::path::Path) -> Option<std::path::PathBuf> {
+    let macos = exe.parent().filter(|p| p.file_name() == Some(std::ffi::OsStr::new("MacOS")))?;
+    let contents = macos.parent().filter(|p| p.file_name() == Some(std::ffi::OsStr::new("Contents")))?;
+    let bundle = contents.parent().filter(|p| p.extension() == Some(std::ffi::OsStr::new("app")))?;
+    Some(bundle.to_path_buf())
+}
+
+/// Shell snippet that waits for the dying PID (`$1`, up to 15 s) and relaunches `$2`.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn relaunch_script(is_bundle: bool) -> &'static str {
+    if is_bundle {
+        r#"i=0; while kill -0 "$1" 2>/dev/null; do [ "$i" -ge 150 ] && exit 0; i=$((i + 1)); sleep 0.1; done; exec /usr/bin/open -n "$2""#
+    } else {
+        r#"i=0; while kill -0 "$1" 2>/dev/null; do [ "$i" -ge 150 ] && exit 0; i=$((i + 1)); sleep 0.1; done; exec "$2""#
+    }
+}
+
+/// Settings' Restart now (macOS): opens Nightjar again once this process has ended, from its app
+/// bundle when it runs from one, so the new run starts SDL with the changed Own Space.
+#[cfg(target_os = "macos")]
+pub(crate) fn relaunch_when_closed() -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let bundle = app_bundle_for(&exe);
+    let script = relaunch_script(bundle.is_some());
+    Command::new("/bin/sh")
+        .arg("-c")
+        .arg(script)
+        .arg("nightjar-restart")
+        .arg(std::process::id().to_string())
+        .arg(bundle.unwrap_or(exe))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .map(drop)
+        .map_err(|e| e.to_string())
+}
+
 /// Sets SDL hints, resolves Linux KMS/desktop backend selection, and initializes SDL subsystems.
 pub(crate) fn init_sdl() -> Result<(), String> {
     sdl::set_hint(SDL_HINT_APP_NAME, c"Nightjar");
@@ -432,7 +476,14 @@ pub(crate) fn init_sdl() -> Result<(), String> {
     #[cfg(not(target_os = "macos"))]
     let subsystems = subsystems | SDL_INIT_AUDIO;
     sdl::screen_sleeps_outside_streams();
-    sdl::fullscreen_over_the_notch();
+    // macOS, for the whole app: SDL reads it only in SDL_Init, so a change of the main Window
+    // setting to or from Own Space applies when Nightjar restarts (Settings offers Restart now).
+    #[cfg(target_os = "macos")]
+    let own_space = !second_screen::this_process()
+        && Store::open().is_ok_and(|store| store.read_only().settings().window_mode == WindowMode::Space);
+    #[cfg(not(target_os = "macos"))]
+    let own_space = false;
+    sdl::fullscreen_spaces(own_space);
     // SAFETY: SDL initialisation on the main thread.
     unsafe {
         if !SDL_Init(subsystems) {

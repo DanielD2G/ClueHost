@@ -188,8 +188,10 @@ fn gamepad_activity_ignores_stick_jitter_and_passive_sensors() {
 fn effective_launcher_window_mode_honors_windowed_launcher() {
     assert_eq!(effective_launcher_window_mode(WindowMode::Borderless, false), WindowMode::Borderless);
     assert_eq!(effective_launcher_window_mode(WindowMode::Fullscreen, false), WindowMode::Fullscreen);
+    assert_eq!(effective_launcher_window_mode(WindowMode::Space, false), WindowMode::Space);
     assert_eq!(effective_launcher_window_mode(WindowMode::Borderless, true), WindowMode::Windowed);
     assert_eq!(effective_launcher_window_mode(WindowMode::Fullscreen, true), WindowMode::Windowed);
+    assert_eq!(effective_launcher_window_mode(WindowMode::Space, true), WindowMode::Windowed);
     assert_eq!(effective_launcher_window_mode(WindowMode::Windowed, true), WindowMode::Windowed);
 }
 

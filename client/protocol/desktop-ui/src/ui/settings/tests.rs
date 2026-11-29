@@ -150,8 +150,37 @@ fn the_tier_tables_name_each_row_once() {
     for action in ACTION_ROWS {
         assert!(settings.get(action).is_none(), "{action} stores nothing");
     }
-    assert!(main_row("window_mode") && main_row("vrr") && main_row("mouse_mode") && main_row("overlay_position") && main_row("connection_test"));
+    assert!(main_row("window_mode") && main_row("restart_nightjar") && main_row("vrr") && main_row("mouse_mode") && main_row("overlay_position") && main_row("connection_test"));
     assert!(!main_row("swap_face_buttons") && !main_row("prefer_yuv444") && !main_row("pyrowave_pace") && !main_row("usb_forwarding"));
+}
+
+#[test]
+fn own_space_is_offered_on_macos_main_settings_and_asks_for_restart_on_change() {
+    use super::video_sections::{needs_own_space_restart, window_modes};
+    assert_eq!(
+        window_modes(true, false),
+        &[WindowMode::Fullscreen, WindowMode::Borderless, WindowMode::Space, WindowMode::Windowed],
+    );
+    assert_eq!(
+        window_modes(true, true),
+        &[WindowMode::Fullscreen, WindowMode::Borderless, WindowMode::Windowed],
+        "per-PC, per-game and profile settings do not offer Own Space",
+    );
+    assert_eq!(window_modes(false, false), &[WindowMode::Fullscreen, WindowMode::Borderless, WindowMode::Windowed]);
+    assert_eq!(window_modes(false, true), &[WindowMode::Fullscreen, WindowMode::Borderless, WindowMode::Windowed]);
+
+    assert_eq!(window_name(WindowMode::Space), "Own Space");
+    assert!(ACTION_ROWS.contains(&"restart_nightjar"));
+    assert!(main_row("restart_nightjar"));
+
+    assert!(!needs_own_space_restart(true, false, WindowMode::Borderless, false));
+    assert!(needs_own_space_restart(true, false, WindowMode::Space, false));
+    assert!(!needs_own_space_restart(true, false, WindowMode::Space, true));
+    assert!(needs_own_space_restart(true, false, WindowMode::Borderless, true));
+    assert!(needs_own_space_restart(true, false, WindowMode::Fullscreen, true));
+    assert!(needs_own_space_restart(true, false, WindowMode::Windowed, true));
+    assert!(!needs_own_space_restart(true, true, WindowMode::Space, false));
+    assert!(!needs_own_space_restart(false, false, WindowMode::Space, false));
 }
 
 /// A button given Close game before it became Quit game reads as the one Quit game choice.

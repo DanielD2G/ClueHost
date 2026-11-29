@@ -309,7 +309,7 @@ fn under_gamescope_the_launcher_window_opens_borderless_fullscreen() {
     let windowed = start_flags(handheld::start_window(WindowMode::Windowed, false));
     assert_eq!(windowed.0, (SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN).0);
     // The Window setting opens the launcher as it opens its streams' window, on a desktop.
-    for mode in [WindowMode::Fullscreen, WindowMode::Borderless] {
+    for mode in [WindowMode::Fullscreen, WindowMode::Borderless, WindowMode::Space] {
         let desktop = start_flags(handheld::start_window(mode, false));
         assert!(desktop.0 & SDL_WINDOW_FULLSCREEN.0 != 0, "{mode:?}");
         assert_eq!(desktop.0 & SDL_WINDOW_BORDERLESS.0, 0, "SDL's fullscreen has no border");
@@ -317,8 +317,9 @@ fn under_gamescope_the_launcher_window_opens_borderless_fullscreen() {
     assert_eq!(stream_window_mode(WindowMode::Fullscreen, true, false), WindowMode::Borderless, "no exclusive mode under gamescope");
     assert_eq!(stream_window_mode(WindowMode::Fullscreen, false, false), WindowMode::Fullscreen);
     assert_eq!(stream_window_mode(WindowMode::Windowed, true, false), WindowMode::Windowed);
+    assert_eq!(stream_window_mode(WindowMode::Space, true, false), WindowMode::Space);
     // Straight to the display the window keeps the display's mode whatever the setting.
-    for mode in [WindowMode::Fullscreen, WindowMode::Windowed, WindowMode::Borderless] {
+    for mode in [WindowMode::Fullscreen, WindowMode::Windowed, WindowMode::Borderless, WindowMode::Space] {
         assert_eq!(stream_window_mode(mode, false, true), WindowMode::Borderless);
     }
 }
@@ -664,8 +665,31 @@ fn controllers_off_with_one_connected_says_where_it_was_turned_off() {
 
 #[test]
 fn macos_fullscreen_leaves_spaces_for_the_notch() {
-    assert_eq!(crate::sdl::fullscreen_spaces_hint(true), Some(c"0"), "SDL's own fullscreen covers the notch area");
-    assert_eq!(crate::sdl::fullscreen_spaces_hint(false), None, "Windows and Linux keep SDL's defaults");
+    assert_eq!(crate::sdl::fullscreen_spaces_hint(true, false), Some(c"0"), "SDL's own fullscreen covers the notch area");
+    assert_eq!(crate::sdl::fullscreen_spaces_hint(true, true), None, "Own Space keeps SDL's Spaces");
+    assert_eq!(crate::sdl::fullscreen_spaces_hint(false, false), None, "Windows and Linux keep SDL's defaults");
+    assert_eq!(crate::sdl::fullscreen_spaces_hint(false, true), None, "the setting is the Mac's alone");
+    assert_eq!(crate::config::Settings::default().window_mode, crate::config::WindowMode::Borderless, "covering the notch stays the default");
+}
+
+#[test]
+fn macos_relaunch_detects_app_bundle_and_bounds_wait() {
+    use std::path::Path;
+    assert_eq!(
+        startup::app_bundle_for(Path::new("/Applications/Nightjar.app/Contents/MacOS/nightjar")).as_deref(),
+        Some(Path::new("/Applications/Nightjar.app")),
+    );
+    assert_eq!(
+        startup::app_bundle_for(Path::new("/Users/dev/work.app/client/target/debug/nightjar")),
+        None,
+        "an unrelated ancestor ending in .app is not a bundle",
+    );
+    assert_eq!(startup::app_bundle_for(Path::new("/usr/local/bin/nightjar")), None);
+
+    let bundle = startup::relaunch_script(true);
+    let binary = startup::relaunch_script(false);
+    assert!(bundle.contains("/usr/bin/open -n \"$2\"") && bundle.contains("150"), "{bundle}");
+    assert!(binary.contains("exec \"$2\"") && !binary.contains("/usr/bin/open") && binary.contains("150"), "{binary}");
 }
 
 /// A device still in use is not a renderer failure: only the stream that asked is refused, and the
