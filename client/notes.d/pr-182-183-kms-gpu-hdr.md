@@ -1,2 +1,0 @@
-## desktop
-- Fixed the Linux GPU (Vulkan) renderer failing to find a display when drawing straight to the display from a text console (KMS/KMSDRM), drawing the pointer when Vulkan holds the display, returning Automatic to video planes after a GPU-only stream, and guarding VK_KHR_display HDR behind a Mesa fix (NIGHTJAR_KMS_GPU_HDR=1 to opt in) (#203). Thanks to **Marc Almirall Bertran** (@MarcAlmirallBertran, #182, #183).

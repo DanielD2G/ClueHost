@@ -1,2 +1,0 @@
-# Settings layout
-- **Quieter All settings tabs.** Non-essential and automatic-by-default setting groups (such as Updates, Sleep and wake, Resolution and refresh rate, Codecs, Encoder, RTX HDR, RTX Video enhancement, Audio devices, Virtual speakers, Controllers, Couch menu, Library sync, Streams, WebRTC, and Compatibility) now start folded in place while keeping every customized group automatically expanded, leaving at most 9 open settings on any topic tab.
