@@ -552,6 +552,7 @@ final class MediaCodecSession {
         r.maxDecodeHeight = r.expectedHeight = r.reconfigure.streamHeight = height;
         r.videoFormat = format;
         r.refreshRate = redrawRate;
+        boolean reconnecting = r.streamStartMs >= 0;
         if (r.streamStartMs < 0) {
             r.streamStartMs = System.currentTimeMillis();
             r.streamStartUptimeMs = SystemClock.uptimeMillis();
@@ -561,6 +562,9 @@ final class MediaCodecSession {
         long refreshNs;
         synchronized (r.vsyncMonitor) {
             refreshNs = r.vsyncIntervalNs;
+        }
+        if (reconnecting) {
+            r.framePresenter.cadenceGuard.onReconnect();
         }
         r.framePresenter.cadenceGuard.onStreamOrDisplayCadence(r.streamFrameRateMilliHz, refreshNs);
         String drop = NightjarPolicyJni.videoHostTenBitDrop(r.packedTenBitOffered, r.codecSelector.packedHdrDrop,

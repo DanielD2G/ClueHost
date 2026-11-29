@@ -64,7 +64,7 @@ public final class PacingCadenceGuard {
     public synchronized boolean onStreamOrDisplayCadence(int streamFrameRateMilliHz, long displayRefreshNs) {
         boolean shifted = isSignificantCadenceShift(lastStreamMilliHz, streamFrameRateMilliHz)
                 || isSignificantIntervalShift(lastDisplayRefreshNs, displayRefreshNs);
-        if (lastStreamMilliHz == 0 || shifted) {
+        if (shifted) {
             pendingFlush.set(true);
             resetResidencyTrackingLocked();
         }

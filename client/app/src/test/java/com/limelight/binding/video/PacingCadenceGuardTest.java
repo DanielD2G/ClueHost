@@ -62,8 +62,8 @@ public class PacingCadenceGuardTest {
     @Test
     public void shieldReconnectAndCadenceShiftRequestOneShotZeroDebtFlush() {
         PacingCadenceGuard guard = new PacingCadenceGuard();
-        guard.onStreamOrDisplayCadence(60_000, NS_60HZ);
-        assertTrue(guard.consumePendingFlush());
+        // Initial cadence baseline setup must not trigger a spurious flush (or wipe Debt).
+        assertFalse(guard.onStreamOrDisplayCadence(60_000, NS_60HZ));
         assertFalse(guard.consumePendingFlush());
 
         // Reconnect marks a fresh zero-debt flush (Nightjar #7).
@@ -77,6 +77,12 @@ public class PacingCadenceGuardTest {
         assertTrue(guard.onStreamOrDisplayCadence(60_000, NS_90HZ));
         assertTrue(guard.isLastMismatchedRefresh());
         assertTrue(guard.consumePendingFlush());
+        assertFalse(guard.consumePendingFlush());
+
+        // Stream FPS shift triggers a one-shot flush.
+        assertTrue(guard.onStreamOrDisplayCadence(120_000, NS_90HZ));
+        assertTrue(guard.consumePendingFlush());
+        assertFalse(guard.consumePendingFlush());
     }
 
     @Test
