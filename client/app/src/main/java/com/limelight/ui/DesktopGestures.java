@@ -9,8 +9,8 @@ import com.limelight.binding.input.touch.TwoFingerTapGesture;
 
 /** Two-finger pan/pinch tracks active pointer IDs directly and never leaks pointer-up events into a canceled host gesture. */
 public final class DesktopGestures {
-    private static final float PASSIVE_PINCH_THRESHOLD_DP = 28f;
-    private static final float PASSIVE_FOCUS_RATIO = 0.75f;
+    private static final float PASSIVE_PINCH_THRESHOLD_DP = 40f;
+    private static final float PASSIVE_FOCUS_RATIO = 1.1f;
     private static final float PASSIVE_RELEASE_RESET_LOW = 0.97f;
     private static final float PASSIVE_RELEASE_RESET_HIGH = 1.03f;
     private static final float MIN_SPAN_PX = 1e-3f;
@@ -177,8 +177,8 @@ public final class DesktopGestures {
         if (action == MotionEvent.ACTION_POINTER_DOWN) {
             if (!hasBaseline && event.getPointerCount() >= 2) {
                 capturePair(event, -1);
-                boolean passiveWaitAtOneX = allowScrollThrough && !enabled && !viewport.isTransformed();
-                if (passiveWaitAtOneX) {
+                boolean passive = allowScrollThrough && !enabled;
+                if (passive) {
                     consuming = false;
                 } else if (!consuming) {
                     cancelInput.run();
@@ -218,13 +218,13 @@ public final class DesktopGestures {
                     float focusTravel = (float) Math.hypot(focusX - anchorFocusX, focusY - anchorFocusY);
                     boolean pinchDiverged = dSpan >= PASSIVE_PINCH_THRESHOLD_DP * density
                             && dSpan > focusTravel * PASSIVE_FOCUS_RATIO;
-                    boolean passiveWaitAtOneX = allowScrollThrough && !enabled && !viewport.isTransformed();
-                    if (!passiveWaitAtOneX || pinchDiverged) {
+                    boolean passive = allowScrollThrough && !enabled;
+                    if (!passive || pinchDiverged) {
                         cancelInput.run();
                         consuming = true;
                         twoFingerTap.invalidate();
                         // Re-baseline when passive pinch threshold latches so the first move causes zero start jump.
-                        if (pinchDiverged && passiveWaitAtOneX) {
+                        if (pinchDiverged && passive) {
                             prevSpan = span;
                             prevFocusX = focusX;
                             prevFocusY = focusY;
@@ -234,7 +234,12 @@ public final class DesktopGestures {
                 }
                 if (consuming && !twoFingerTap.isPossible()) {
                     float factor = (prevSpan > MIN_SPAN_PX && span > MIN_SPAN_PX) ? span / prevSpan : 1.0f;
-                    viewport.zoomAndPan(factor, prevFocusX, prevFocusY, focusX - prevFocusX, focusY - prevFocusY);
+                    float minScale = enabled ? DesktopViewport.MIN_SCALE : 1.0f;
+                    viewport.zoomAndPan(factor, prevFocusX, prevFocusY, focusX - prevFocusX, focusY - prevFocusY,
+                            minScale, DesktopViewport.MAX_SCALE);
+                    if (!enabled && viewport.scale() <= 1.0f && factor < 1.0f) {
+                        viewport.reset();
+                    }
                     apply();
                 }
                 prevSpan = span;
