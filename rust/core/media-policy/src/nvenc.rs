@@ -820,6 +820,9 @@ impl References {
             if !self.dpb.has_valid_anchor_before(first) {
                 return Recovery::Idr;
             }
+            if self.dpb.retained_in_range(first, last).is_empty() {
+                return Recovery::AlreadyApplied;
+            }
             let live = self.dpb.retained_in_range(first, self.last);
             return match (live.first().copied(), live.last().copied()) {
                 (Some(inv_first), Some(inv_last)) => Recovery::Invalidate {

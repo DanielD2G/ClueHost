@@ -766,5 +766,22 @@ fn format_444_surface_pool_and_rtx_pool_transition_behave_deterministically() ->
             session_rebuilds: 1
         }
     );
+
+    // D3D11 sessions (`on_compute == false`) do not need NT-shareable surfaces, so flipping
+    // `shareable` on an identical `(width, height, pixel)` surface swaps via fence without
+    // draining or rebuilding `gpu_color::Converter`.
+    let mut d3d11_rtx = RtxPoolTransition::default();
+    assert_eq!(d3d11_rtx.evaluate(sdr, false), A::Initial);
+    assert_eq!(d3d11_rtx.evaluate(plain, false), A::SwapViaFence);
+    assert_eq!(d3d11_rtx.evaluate(sdr, false), A::SwapViaFence);
+    assert_eq!(d3d11_rtx.evaluate(hdr, false), A::DrainAndRebuildConverter);
+    assert_eq!(
+        d3d11_rtx.stats(),
+        RtxPoolStats {
+            swaps_via_fence: 2,
+            converter_rebuilds: 1,
+            session_rebuilds: 0
+        }
+    );
     Ok(())
 }

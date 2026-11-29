@@ -538,3 +538,46 @@ fn dpb_tracker_invalidates_only_retained_slots_and_avoids_unnecessary_idr_resets
     assert_eq!(refs.plan(12, 13, 5, true), Recovery::AlreadyApplied);
     assert_eq!(refs.plan(14, 14, 5, true), Recovery::Idr);
 }
+#[test]
+fn dpb_tracker_ignores_stale_rfi_after_later_non_adjacent_invalidation_replaces_covered() {
+    let mut refs = References::with_capacity(5);
+    for frame in 1..=10 {
+        refs.completed(frame, frame == 1);
+    }
+    // First invalidation removes [8, 9, 10]; anchors [6, 7] remain live.
+    assert_eq!(
+        refs.plan(8, 8, 5, true),
+        Recovery::Invalidate { first: 8, last: 10 }
+    );
+    refs.applied(8, 10);
+
+    // Frames 11..=13 build on surviving anchor 7.
+    for frame in 11..=13 {
+        refs.completed(frame, false);
+    }
+    // Non-adjacent invalidation on [12, 13] overwrites `covered` (was 8..=10, now 12..=13).
+    assert_eq!(
+        refs.plan(12, 12, 5, true),
+        Recovery::Invalidate {
+            first: 12,
+            last: 13
+        }
+    );
+    refs.applied(12, 13);
+    refs.completed(14, false);
+    assert_eq!(refs.dpb().valid_frames(), vec![6, 7, 11, 14]);
+
+    // Stale duplicate RFI for already-invalidated [8, 10] must return AlreadyApplied
+    // instead of invalidating healthy newer frames [11, 14].
+    assert_eq!(refs.plan(8, 10, 5, true), Recovery::AlreadyApplied);
+    assert_eq!(refs.plan(8, 8, 5, true), Recovery::AlreadyApplied);
+
+    // Feedback that reaches a still-live frame (11) still invalidates from 11 onward.
+    assert_eq!(
+        refs.plan(8, 11, 5, true),
+        Recovery::Invalidate {
+            first: 11,
+            last: 14
+        }
+    );
+}

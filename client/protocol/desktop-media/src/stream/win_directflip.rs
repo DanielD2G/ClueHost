@@ -1,7 +1,7 @@
 //! Windows DXGI DirectFlip / Independent Flip / MPO presentation policy, waitable swapchain
-//! latency control (`SetMaximumFrameLatency(1)` + `GetFrameLatencyWaitableObject`), decode-to-
-//! present wake coalescing, and Win10 Exclusive Fullscreen scaled PyroWave color-metadata checks
-//! (Nightjar #120).
+//! latency control (`SetMaximumFrameLatency` honoring `NIGHTJAR_D3D11_MAX_LATENCY` +
+//! `GetFrameLatencyWaitableObject`), decode-to-present wake coalescing, and Win10 Exclusive
+//! Fullscreen scaled PyroWave color-metadata checks (Nightjar #120).
 //!
 //! `NIGHTJAR_WIN_DIRECTFLIP=0` disables waitable-latency and DirectFlip optimizations and keeps
 //! SDL's default DXGI flip behavior.
@@ -122,15 +122,21 @@ impl Default for WaitableLatencyState {
 }
 
 impl WaitableLatencyState {
-    /// Creates a waitable-latency state tracker (`enabled` reflects switch + swapchain flag).
-    pub const fn new(enabled: bool) -> Self {
+    /// Creates a waitable-latency state tracker with an explicit maximum frame latency.
+    pub const fn with_max_latency(enabled: bool, max_latency: u32) -> Self {
         Self {
             enabled,
-            max_latency: TARGET_MAX_FRAME_LATENCY,
+            max_latency,
             consecutive_timeouts: 0,
             total_timeouts: 0,
             total_waits: 0,
         }
+    }
+
+    /// Creates a waitable-latency state tracker (`enabled` reflects switch + swapchain flag)
+    /// targeting [`TARGET_MAX_FRAME_LATENCY`].
+    pub const fn new(enabled: bool) -> Self {
+        Self::with_max_latency(enabled, TARGET_MAX_FRAME_LATENCY)
     }
 
     /// Whether the presenter should wait on the waitable handle before drawing the next frame.
@@ -138,7 +144,7 @@ impl WaitableLatencyState {
         self.enabled
     }
 
-    /// Configured maximum frame latency (`1`).
+    /// Configured maximum frame latency (defaults to `1`, honors `NIGHTJAR_D3D11_MAX_LATENCY`).
     pub const fn max_latency(&self) -> u32 {
         self.max_latency
     }
@@ -275,8 +281,7 @@ pub mod native {
     use windows::core::Interface;
 
     use super::{
-        DEFAULT_WAITABLE_TIMEOUT_MS, TARGET_MAX_FRAME_LATENCY, WaitOutcome, WaitableLatencyState,
-        directflip_enabled,
+        DEFAULT_WAITABLE_TIMEOUT_MS, WaitOutcome, WaitableLatencyState, directflip_enabled,
     };
 
     /// Owns the `HANDLE` returned by `IDXGISwapChain2::GetFrameLatencyWaitableObject` and closes
@@ -289,14 +294,19 @@ pub mod native {
 
     impl WaitableSwapChain {
         /// Queries SDL's D3D11 DXGI swapchain and, when created with
-        /// `DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT`, sets `MaximumFrameLatency(1)`
-        /// and retains its waitable object. Returns `None` cleanly on non-waitable swapchains or
-        /// when `NIGHTJAR_WIN_DIRECTFLIP=0`.
+        /// `DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT`, applies `NIGHTJAR_D3D11_MAX_LATENCY`
+        /// (default `1`; `0` opts out and leaves DXGI's default depth untouched) and retains its
+        /// waitable object. Returns `None` cleanly on non-waitable swapchains, when
+        /// `NIGHTJAR_D3D11_MAX_LATENCY=0`, or when `NIGHTJAR_WIN_DIRECTFLIP=0`.
         ///
         /// # Safety
         /// `renderer` must be the live D3D11 `SDL_Renderer` on the presenting thread.
         pub unsafe fn attach(renderer: *mut SDL_Renderer) -> Option<Self> {
             if !directflip_enabled() {
+                return None;
+            }
+            let max_latency = crate::sdl::d3d11_max_latency_from_env();
+            if max_latency == 0 {
                 return None;
             }
             let raw = crate::render_device::live_renderer_pointer(
@@ -314,10 +324,7 @@ pub mod native {
                 if desc.Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT.0 as u32 == 0 {
                     return None;
                 }
-                if sc2
-                    .SetMaximumFrameLatency(TARGET_MAX_FRAME_LATENCY)
-                    .is_err()
-                {
+                if sc2.SetMaximumFrameLatency(max_latency).is_err() {
                     return None;
                 }
                 let handle = sc2.GetFrameLatencyWaitableObject();
@@ -327,7 +334,7 @@ pub mod native {
                 Some(Self {
                     handle,
                     swapchain_ptr: raw as usize,
-                    state: WaitableLatencyState::new(true),
+                    state: WaitableLatencyState::with_max_latency(true, max_latency),
                 })
             }
         }

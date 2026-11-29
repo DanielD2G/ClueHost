@@ -61,24 +61,168 @@ fn annex_b_to_hvcc_extracts_hevc_parameter_sets_and_strips_aud() {
     assert!(annex_b_to_length_prefixed(VtCodec::Av1, &bitstream, true).is_err());
 }
 
+#[derive(Default)]
+struct BitWriter {
+    bytes: Vec<u8>,
+    bit_pos: usize,
+}
+
+impl BitWriter {
+    fn write_bits(&mut self, value: u32, count: usize) {
+        for i in (0..count).rev() {
+            let bit = ((value >> i) & 1) as u8;
+            if self.bit_pos.is_multiple_of(8) {
+                self.bytes.push(0);
+            }
+            let shift = 7 - (self.bit_pos % 8);
+            *self.bytes.last_mut().unwrap() |= bit << shift;
+            self.bit_pos += 1;
+        }
+    }
+
+    fn write_bool(&mut self, value: bool) {
+        self.write_bits(u32::from(value), 1);
+    }
+
+    fn finish_obu(mut self) -> Vec<u8> {
+        // AV1 trailing_bits(): one '1' bit followed by zero-padding to byte boundary.
+        self.write_bool(true);
+        let payload = self.bytes;
+        assert!(payload.len() < 128);
+        let mut obu = vec![0x12, 0x00, 0x0A, payload.len() as u8];
+        obu.extend_from_slice(&payload);
+        obu
+    }
+}
+
 #[test]
 fn av1_obu_extracts_sequence_header_into_av1c_record() {
-    // Temporal Delimiter OBU (type 2, size 0): header=0x12, size=0x00
-    // Sequence Header OBU (type 1, has_size=1): header=0x0A, size=0x05, payload=[0x28, 0x0D, 0x00, 0x00, 0x00]
-    // (seq_profile=1 [4:4:4 High], reduced_still=1, level=0x0D -> 5.1)
-    let obu_stream = [0x12, 0x00, 0x0A, 0x05, 0x28, 0x0D, 0x00, 0x00, 0x00];
-    let av1c = extract_av1c_config(&obu_stream).expect("valid Sequence Header OBU");
-    assert_eq!(av1c.seq_profile, 1);
-    assert!(av1c.high_bitdepth);
-    assert!(!av1c.chroma_subsampling_x && !av1c.chroma_subsampling_y);
-    assert_eq!(av1c.bytes[0], 0x81, "ISO BMFF av1C marker=1, version=1");
-    assert_eq!(
-        &av1c.bytes[4..],
-        &obu_stream[2..],
-        "configOBUs holds raw Sequence Header OBU"
+    // 1. Live (reduced_still=0) 10-bit 4:2:0 HDR10 Main Profile (seq_profile=0, level=5.1, tier=0).
+    let mut hdr10 = BitWriter::default();
+    hdr10.write_bits(0, 3); // seq_profile = 0 (Main)
+    hdr10.write_bool(false); // still_picture
+    hdr10.write_bool(false); // reduced_still_picture_header
+    hdr10.write_bool(true); // timing_info_present_flag
+    hdr10.write_bits(1001, 32); // num_units_in_display_tick
+    hdr10.write_bits(120_000, 32); // time_scale
+    hdr10.write_bool(true); // equal_picture_interval
+    hdr10.write_bits(0b1, 1); // num_ticks_per_picture_minus_1 = 0 (uvlc)
+    hdr10.write_bool(false); // decoder_model_info_present_flag
+    hdr10.write_bool(false); // initial_display_delay_present_flag
+    hdr10.write_bits(0, 5); // operating_points_cnt_minus_1 = 0
+    hdr10.write_bits(0, 12); // operating_point_idc[0]
+    hdr10.write_bits(13, 5); // seq_level_idx[0] = 13 (Level 5.1)
+    hdr10.write_bits(0, 1); // seq_tier[0] = 0 (Main)
+    hdr10.write_bits(11, 4); // frame_width_bits_minus_1 = 11 (12 bits)
+    hdr10.write_bits(11, 4); // frame_height_bits_minus_1 = 11 (12 bits)
+    hdr10.write_bits(3839, 12); // max_frame_width_minus_1
+    hdr10.write_bits(2159, 12); // max_frame_height_minus_1
+    hdr10.write_bool(false); // frame_id_numbers_present_flag
+    hdr10.write_bits(0, 3); // superblock, filter_intra, intra_edge
+    hdr10.write_bits(0, 4); // interintra, masked, warped, dual_filter
+    hdr10.write_bool(true); // enable_order_hint
+    hdr10.write_bits(0, 2); // jnt_comp, ref_frame_mvs
+    hdr10.write_bool(true); // seq_choose_screen_content_tools
+    hdr10.write_bool(true); // seq_choose_integer_mv
+    hdr10.write_bits(6, 3); // order_hint_bits_minus_1
+    hdr10.write_bits(0, 3); // superres, cdef, restoration
+    // color_config(): 10-bit HDR10 (BT.2020 / PQ / BT.2020 NCL, colocated chroma)
+    hdr10.write_bool(true); // high_bitdepth = true
+    hdr10.write_bool(false); // mono_chrome = false
+    hdr10.write_bool(true); // color_description_present_flag
+    hdr10.write_bits(9, 8); // CP_BT_2020
+    hdr10.write_bits(16, 8); // TC_SMPTE_2084 (PQ)
+    hdr10.write_bits(9, 8); // MC_BT_2020_NCL
+    hdr10.write_bool(false); // color_range (studio)
+    hdr10.write_bits(2, 2); // chroma_sample_position = CSP_COLOCATED
+    hdr10.write_bool(false); // separate_uv_delta_q
+    hdr10.write_bool(false); // film_grain_params_present
+    let hdr10_obu = hdr10.finish_obu();
+    let av1c_hdr10 =
+        extract_av1c_config(&hdr10_obu).expect("live 10-bit 4:2:0 HDR10 Sequence Header");
+    assert_eq!(av1c_hdr10.seq_profile, 0);
+    assert_eq!(av1c_hdr10.seq_level_idx_0, 13);
+    assert_eq!(av1c_hdr10.seq_tier_0, 0);
+    assert!(
+        av1c_hdr10.high_bitdepth,
+        "Main profile 10-bit HDR10 must set high_bitdepth"
     );
-    // Corrupt forbidden bit must fail cleanly.
+    assert!(!av1c_hdr10.twelve_bit && !av1c_hdr10.monochrome);
+    assert!(av1c_hdr10.chroma_subsampling_x && av1c_hdr10.chroma_subsampling_y);
+    assert_eq!(av1c_hdr10.chroma_sample_position, 2);
+    assert_eq!(&av1c_hdr10.bytes[..4], &[0x81, 0x0D, 0x4E, 0x00]);
+    assert_eq!(&av1c_hdr10.bytes[4..], &hdr10_obu[2..]);
+
+    // 2. Live (reduced_still=0) 8-bit 4:4:4 High Profile (seq_profile=1, level=4.1, tier=1).
+    let mut yuv444_8 = BitWriter::default();
+    yuv444_8.write_bits(1, 3); // seq_profile = 1 (High / 4:4:4)
+    yuv444_8.write_bool(false); // still_picture
+    yuv444_8.write_bool(false); // reduced_still_picture_header
+    yuv444_8.write_bool(false); // timing_info_present_flag
+    yuv444_8.write_bool(false); // initial_display_delay_present_flag
+    yuv444_8.write_bits(0, 5); // operating_points_cnt_minus_1 = 0
+    yuv444_8.write_bits(0, 12); // operating_point_idc[0]
+    yuv444_8.write_bits(9, 5); // seq_level_idx[0] = 9 (Level 4.1)
+    yuv444_8.write_bits(1, 1); // seq_tier[0] = 1 (High)
+    yuv444_8.write_bits(10, 4); // frame_width_bits_minus_1 = 10 (11 bits)
+    yuv444_8.write_bits(10, 4); // frame_height_bits_minus_1 = 10 (11 bits)
+    yuv444_8.write_bits(1919, 11);
+    yuv444_8.write_bits(1079, 11);
+    yuv444_8.write_bool(false); // frame_id_numbers_present_flag
+    yuv444_8.write_bits(0, 3); // superblock, filter_intra, intra_edge
+    yuv444_8.write_bits(0, 4); // interintra, masked, warped, dual_filter
+    yuv444_8.write_bool(false); // enable_order_hint
+    yuv444_8.write_bool(false); // seq_choose_screen_content_tools = 0
+    yuv444_8.write_bits(0, 1); // seq_force_screen_content_tools = 0
+    yuv444_8.write_bits(0, 3); // superres, cdef, restoration
+    // color_config(): 8-bit 4:4:4 (seq_profile == 1 omits mono_chrome bit)
+    yuv444_8.write_bool(false); // high_bitdepth = false
+    yuv444_8.write_bool(false); // color_description_present_flag
+    yuv444_8.write_bool(true); // color_range (full)
+    yuv444_8.write_bool(false); // separate_uv_delta_q
+    yuv444_8.write_bool(false); // film_grain_params_present
+    let yuv444_obu = yuv444_8.finish_obu();
+    let av1c_444 = extract_av1c_config(&yuv444_obu).expect("live 8-bit 4:4:4 Sequence Header");
+    assert_eq!(av1c_444.seq_profile, 1);
+    assert_eq!(av1c_444.seq_level_idx_0, 9);
+    assert_eq!(av1c_444.seq_tier_0, 1);
+    assert!(
+        !av1c_444.high_bitdepth,
+        "High profile 8-bit 4:4:4 must NOT set high_bitdepth"
+    );
+    assert!(!av1c_444.chroma_subsampling_x && !av1c_444.chroma_subsampling_y);
+    assert_eq!(av1c_444.chroma_sample_position, 0);
+    assert_eq!(&av1c_444.bytes[..4], &[0x81, 0x29, 0x80, 0x00]);
+    assert_eq!(&av1c_444.bytes[4..], &yuv444_obu[2..]);
+
+    // 3. Reduced-still (reduced_still=1) 10-bit 4:4:4 High Profile.
+    let mut still = BitWriter::default();
+    still.write_bits(1, 3); // seq_profile = 1
+    still.write_bool(true); // still_picture
+    still.write_bool(true); // reduced_still_picture_header
+    still.write_bits(13, 5); // seq_level_idx[0] = 13
+    still.write_bits(7, 4); // width bits = 8
+    still.write_bits(7, 4); // height bits = 8
+    still.write_bits(255, 8);
+    still.write_bits(255, 8);
+    still.write_bits(0, 3); // superblock, filter_intra, intra_edge
+    still.write_bits(0, 3); // superres, cdef, restoration
+    still.write_bool(true); // high_bitdepth = true
+    still.write_bool(false); // color_description_present_flag
+    still.write_bool(true); // color_range
+    still.write_bool(false); // separate_uv_delta_q
+    still.write_bool(false); // film_grain_params_present
+    let still_obu = still.finish_obu();
+    let av1c_still = extract_av1c_config(&still_obu).expect("reduced-still Sequence Header");
+    assert_eq!(av1c_still.seq_profile, 1);
+    assert_eq!(av1c_still.seq_level_idx_0, 13);
+    assert_eq!(av1c_still.seq_tier_0, 0);
+    assert!(av1c_still.high_bitdepth);
+    assert!(!av1c_still.chroma_subsampling_x && !av1c_still.chroma_subsampling_y);
+
+    // Corrupt forbidden bit and truncated Sequence Header OBU must fail cleanly.
     assert!(extract_av1c_config(&[0x8A, 0x04, 0, 0, 0, 0]).is_none());
+    assert!(extract_av1c_config(&[0x0A, 0x02, 0x00, 0x00]).is_none());
 }
 
 #[test]

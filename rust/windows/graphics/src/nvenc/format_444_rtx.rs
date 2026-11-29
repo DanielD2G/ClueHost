@@ -222,7 +222,7 @@ impl RtxPoolTransition {
         if prev.width == next.width
             && prev.height == next.height
             && prev.pixel == next.pixel
-            && prev.shareable == next.shareable
+            && (!on_compute || prev.shareable == next.shareable)
         {
             self.swaps_via_fence += 1;
             self.active = Some(next);

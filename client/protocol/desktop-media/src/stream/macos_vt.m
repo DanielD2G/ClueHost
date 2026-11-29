@@ -180,7 +180,7 @@ void *nj_vt_create_hevc(
     void *cb_ctx
 ) {
     @autoreleasepool {
-        if (vps_count == 0 || sps_count == 0 || pps_count == 0 || !vps || !sps || !pps) {
+        if (vps_count == 0 || sps_count == 0 || pps_count == 0 || !vps || !vps_sizes || !sps || !sps_sizes || !pps || !pps_sizes) {
             return NULL;
         }
         size_t total = vps_count + sps_count + pps_count;
@@ -243,10 +243,9 @@ void *nj_vt_create_av1(
             (__bridge NSString *)kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms: atoms,
         };
         CMVideoFormatDescriptionRef formatDesc = NULL;
-        const CMVideoCodecType codecAv1 = (CMVideoCodecType)'av01';
         OSStatus status = CMVideoFormatDescriptionCreate(
             kCFAllocatorDefault,
-            codecAv1,
+            kCMVideoCodecType_AV1,
             width,
             height,
             (__bridge CFDictionaryRef)extensions,

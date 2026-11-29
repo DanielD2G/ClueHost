@@ -94,6 +94,24 @@ fn waitable_handle_recovers_from_transient_timeouts_and_disables_after_persisten
     assert!(state.active());
     assert!(!state.record(WaitOutcome::Failed));
     assert!(!state.active());
+
+    // Explicit latency honors NIGHTJAR_D3D11_MAX_LATENCY (default 1, custom 1..=16, 0 opts out).
+    let custom = WaitableLatencyState::with_max_latency(true, 3);
+    assert!(custom.active());
+    assert_eq!(custom.max_latency(), 3);
+    assert_eq!(crate::sdl::parse_d3d11_max_latency(Some("0")), 0);
+    assert_eq!(crate::sdl::parse_d3d11_max_latency(Some("3")), 3);
+    #[cfg(windows)]
+    {
+        assert_eq!(
+            crate::stream::direct::win_perf_mode_label(false, true),
+            "d3d11-copy + directflip-waitable"
+        );
+        assert_eq!(
+            crate::stream::direct::win_perf_mode_label(false, false),
+            "d3d11-copy + default-dxgi"
+        );
+    }
 }
 
 #[test]
