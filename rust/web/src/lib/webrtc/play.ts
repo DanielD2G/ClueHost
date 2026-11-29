@@ -104,7 +104,6 @@ async function opened(url: string): Promise<{ sig: Signalling; nonce: string }> 
 /** The play page's socket and the stream it runs, signed in as this browser's device. */
 export class PlayStream extends ConsoleStream {
   gatewayName = '';
-  private control: RTCDataChannel | null = null;
   private pad: RTCDataChannel | null = null;
   private pads = new Pads();
 
@@ -170,14 +169,17 @@ export class PlayStream extends ConsoleStream {
   }
 
   protected override opened(pc: RTCPeerConnection) {
-    this.control = this.pad = null;
+    this.pad = null;
     this.pads = new Pads();
-    pc.ondatachannel = (event) => {
-      if (event.channel.label === 'control') {
-        this.control = event.channel;
-        event.channel.onmessage = (message) => rumble(String(message.data));
-      } else if (event.channel.label === 'gamepad') this.pad = event.channel;
-    };
+    super.opened(pc);
+  }
+
+  protected override onControlText(text: string) {
+    rumble(text);
+  }
+
+  protected override onDataChannel(channel: RTCDataChannel) {
+    if (channel.label === 'gamepad') this.pad = channel;
   }
 
   /** Sends what changed on this browser's pads; `idle` sends them as let go, for the menu. */

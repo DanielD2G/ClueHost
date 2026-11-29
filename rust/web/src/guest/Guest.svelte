@@ -8,6 +8,7 @@
   import Badge from '../components/Badge.svelte';
   import Button from '../components/Button.svelte';
   import GuestJoinCard, { PERMISSION_TEXT } from './GuestJoinCard.svelte';
+  import { CursorController, overlayPosition } from '../lib/webrtc/cursor';
   import { GuestStream, gamepads, inviteToken, keyboardMouse, type Ending, type Joined, type Permission } from '../lib/webrtc/guest';
   import { buttonChanges, cropPadding, keyMessage, positionMessage, shownSize, Wheel } from '../lib/webrtc/input';
 
@@ -48,6 +49,33 @@
   /** The mouse buttons the host holds, as a `MouseEvent.buttons` mask. */
   let buttons = 0;
   let wheelInput = new Wheel();
+  let cursorCss = $state('');
+  let surfaceFocused = $state(false);
+  let overlayCursor = $state.raw<{ url: string; width: number; height: number; x: number; y: number } | null>(null);
+
+  function syncCursor() {
+    cursorCss = cursor.css;
+    const ov = cursor.overlay;
+    if (!ov || !video || !surface) {
+      overlayCursor = null;
+      return;
+    }
+    const vRect = video.getBoundingClientRect();
+    const sRect = surface.getBoundingClientRect();
+    const size = { width: video.videoWidth, height: video.videoHeight };
+    const shown = joined ? shownSize(size, joined) : size;
+    const pos = overlayPosition(
+      ov.xNorm,
+      ov.yNorm,
+      { left: vRect.left - sRect.left, top: vRect.top - sRect.top, width: vRect.width, height: vRect.height },
+      size,
+      shown,
+    );
+    overlayCursor = pos
+      ? { url: ov.url, width: ov.width, height: ov.height, x: pos.x - ov.hotspotX, y: pos.y - ov.hotspotY }
+      : null;
+  }
+  const cursor = new CursorController(syncCursor);
 
   const typing = $derived(joined !== null && keyboardMouse(joined.permission));
   const playing = $derived(joined !== null && joined.permission !== 'view');
@@ -89,7 +117,9 @@
     video.srcObject = media;
     play(media);
     const current = GuestStream.join(token, String(name ?? '').trim(), media, (live) => streaming(live));
+    cursor.reset();
     current.onended = (why) => over(current, why);
+    current.oncursor = (data) => cursor.apply(data);
     stream = current;
   }
 
@@ -114,6 +144,7 @@
   }
 
   function stopped() {
+    cursor.reset();
     cancelAnimationFrame(frame);
     frame = 0;
     stream = null;
@@ -232,12 +263,14 @@
   }
 
   function blurred() {
+    surfaceFocused = false;
     stream?.releaseAll();
     buttons = 0;
   }
 
   onDestroy(() => {
     gone = true;
+    cursor.reset();
     clearTimeout(retry);
     clearTimeout(barTimer);
     if (!stream) return;
@@ -248,6 +281,7 @@
 
 <!-- Leaving the page ends the stream and lets go of its tracks. -->
 <svelte:window
+  onresize={syncCursor}
   onpagehide={() => {
     stream?.leave();
     stopped();
@@ -277,6 +311,8 @@
         tabindex="0"
         role="application"
         aria-label="Stream picture"
+        style:cursor={phase === 'streaming' && typing && surfaceFocused && cursorCss ? cursorCss : null}
+        onfocus={() => (surfaceFocused = true)}
         onkeydown={(event) => key(event, true)}
         onkeyup={(event) => key(event, false)}
         onpointermove={pointer}
@@ -288,6 +324,17 @@
         onblur={blurred}
       >
         <video id="guest-video" bind:this={video} autoplay playsinline></video>
+        {#if overlayCursor && phase === 'streaming' && (!typing || !surfaceFocused)}
+          <img
+            class="remote-cursor"
+            src={overlayCursor.url}
+            alt=""
+            aria-hidden="true"
+            style:width="{overlayCursor.width}px"
+            style:height="{overlayCursor.height}px"
+            style:transform="translate3d({overlayCursor.x}px, {overlayCursor.y}px, 0)"
+          />
+        {/if}
       </div>
       {#if paused}
         <div class="paused">
@@ -362,6 +409,14 @@
     height: 100%;
     object-fit: contain;
     pointer-events: none;
+  }
+  .remote-cursor {
+    position: absolute;
+    left: 0;
+    top: 0;
+    pointer-events: none;
+    user-select: none;
+    will-change: transform;
   }
   .paused {
     position: absolute;

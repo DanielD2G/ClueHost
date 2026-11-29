@@ -167,6 +167,8 @@ export class ConsoleStream {
   capabilities: Capabilities = {};
   private pc: RTCPeerConnection | null = null;
   private input: RTCDataChannel | null = null;
+  protected control: RTCDataChannel | null = null;
+  private cursorRequested: { enabled: boolean; wantPosition: boolean } | null = null;
   private held = new Held();
   private stopListening: (() => void) | null = null;
   /** Rejects the start in progress. */
@@ -178,13 +180,58 @@ export class ConsoleStream {
    * closed (`closed`, and the page must connect again).
    */
   onended: ((reason: string, closed: boolean) => void) | null = null;
+  /** Binary host cursor frames (`0x5541` shapes, `0x5542` positions) on the `control` channel. */
+  oncursor: ((data: ArrayBuffer) => void) | null = null;
 
   protected constructor(protected sig: Signalling) {
     sig.onclose = () => this.end(closedMessage(sig.closeReason), false);
   }
 
-  /** The stream's peer connection exists; the play page takes the host's gamepad channels here. */
-  protected opened(_pc: RTCPeerConnection) {}
+  /** Text message on the host's `control` DataChannel (e.g. gamepad rumble in PlayStream). */
+  protected onControlText(_text: string) {}
+
+  /** Non-`control` DataChannel offered by the host (e.g. `gamepad` in PlayStream). */
+  protected onDataChannel(_channel: RTCDataChannel) {}
+
+  /** The stream's peer connection exists; listens for the host's `control` (and subclass) channels. */
+  protected opened(pc: RTCPeerConnection) {
+    this.control = null;
+    pc.ondatachannel = (event) => {
+      if (event.channel.label === 'control') {
+        const ch = (this.control = event.channel);
+        ch.binaryType = 'arraybuffer';
+        const sendPending = () => {
+          if (this.control === ch && this.cursorRequested && ch.readyState === 'open') {
+            ch.send(JSON.stringify({ type: 'cursor-shape-request', ...this.cursorRequested }));
+          }
+        };
+        ch.onopen = sendPending;
+        sendPending();
+        ch.onmessage = (message) => {
+          if (typeof message.data === 'string') {
+            this.onControlText(message.data);
+          } else if (message.data instanceof ArrayBuffer) {
+            this.oncursor?.(message.data);
+          } else if (ArrayBuffer.isView(message.data)) {
+            const view = message.data;
+            this.oncursor?.(view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength) as ArrayBuffer);
+          } else if (typeof Blob !== 'undefined' && message.data instanceof Blob) {
+            void message.data.arrayBuffer().then((buf) => this.oncursor?.(buf));
+          }
+        };
+      } else {
+        this.onDataChannel(event.channel);
+      }
+    };
+  }
+
+  /** Asks the host to stream binary cursor shapes/positions over `control` (no-op on older hosts). */
+  requestCursorShapes(enabled: boolean, wantPosition = true) {
+    this.cursorRequested = enabled ? { enabled, wantPosition } : null;
+    if (this.control?.readyState === 'open') {
+      this.control.send(JSON.stringify({ type: 'cursor-shape-request', enabled, wantPosition }));
+    }
+  }
 
   /** Opens the console's socket, which the host has signed in already. */
   static async connect(csrf: string, url = signalUrl(location)): Promise<ConsoleStream> {
@@ -385,6 +432,7 @@ export class ConsoleStream {
     if (this.input) this.input.onclose = null;
     this.input?.close();
     this.input = null;
+    this.control = null;
     this.pc?.close();
     this.pc = null;
   }

@@ -27,6 +27,7 @@
     type Codec,
     type StreamOption,
   } from '../lib/webrtc/client';
+  import { CursorController } from '../lib/webrtc/cursor';
   import { buttonChanges, cropPadding, keyMessage, positionMessage, shownSize, Wheel } from '../lib/webrtc/input';
   import { RefusedError } from '../lib/webrtc/signalling';
 
@@ -56,6 +57,9 @@
   /** The mouse buttons the host holds, as a `MouseEvent.buttons` mask. */
   let buttons = 0;
   let wheelInput = new Wheel();
+  let cursorCss = $state('');
+  let surfaceFocused = $state(false);
+  const cursor = new CursorController(() => (cursorCss = cursor.css));
   /** What both this browser and the host can stream, and what the page asks for. */
   let options = $state.raw<StreamOption[]>([]);
   let choice = $state<Choice | null>(null);
@@ -163,6 +167,7 @@
       if (gone) return opened.close();
       stream = opened;
       opened.onended = (reason, closed) => ended(opened, reason, closed);
+      opened.oncursor = (data) => cursor.apply(data);
       const receivable = receivableCodecs(RTCRtpReceiver.getCapabilities?.('video'));
       const offered = streamOptions(opened.capabilities, receivable);
       if (!offered.length) {
@@ -188,6 +193,7 @@
   /** The stream ended on its own; `closed` when the socket went with it. */
   function ended(from: ConsoleStream, reason: string, closed: boolean) {
     if (stream !== from || gone) return;
+    cursor.reset();
     error = reason;
     status = '';
     if (document.fullscreenElement) void document.exitFullscreen();
@@ -219,6 +225,8 @@
     phase = 'starting';
     buttons = 0;
     wheelInput = new Wheel();
+    cursor.reset();
+    current.requestCursorShapes(true, true);
     // Called before the first await: `video.play()` needs the click's user gesture in Safari.
     const started = current.start(app.id, choice, video, (text) => (status = text));
     try {
@@ -237,6 +245,8 @@
   }
 
   function leave() {
+    cursor.reset();
+    stream?.requestCursorShapes(false, false);
     status = '';
     if (document.fullscreenElement) void document.exitFullscreen();
     phase = 'ready';
@@ -318,6 +328,7 @@
   }
 
   function blurred() {
+    surfaceFocused = false;
     stream?.releaseAll();
     buttons = 0;
   }
@@ -325,6 +336,7 @@
   onMount(() => void check());
   onDestroy(() => {
     gone = true;
+    cursor.reset();
     stream?.close();
     stream = null;
   });
@@ -444,6 +456,8 @@
       tabindex="0"
       role="application"
       aria-label="Stream picture. Keys and the mouse go to the PC while it has the focus; Ctrl+Alt+Shift+Z gives the keyboard back."
+      style:cursor={phase === 'streaming' && surfaceFocused && cursorCss ? cursorCss : null}
+      onfocus={() => (surfaceFocused = true)}
       onkeydown={(event) => key(event, true)}
       onkeyup={(event) => key(event, false)}
       onpointermove={pointer}

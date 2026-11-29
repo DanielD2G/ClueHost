@@ -64,6 +64,8 @@ export class GuestStream {
   joined: Joined | null = null;
   /** Called once, when the stream ended or never started. */
   onended: ((ending: Ending) => void) | null = null;
+  /** Binary host cursor frames (`0x5541` shapes, `0x5542` positions) fanned out from the owner's stream. */
+  oncursor: ((data: ArrayBuffer) => void) | null = null;
   private pc: RTCPeerConnection | null = null;
   private input: RTCDataChannel | null = null;
   private control: RTCDataChannel | null = null;
@@ -157,7 +159,19 @@ export class GuestStream {
     pc.ondatachannel = (event) => {
       if (event.channel.label === 'control') {
         this.control = event.channel;
-        event.channel.onmessage = (message) => rumble(String(message.data));
+        event.channel.binaryType = 'arraybuffer';
+        event.channel.onmessage = (message) => {
+          if (typeof message.data === 'string') {
+            rumble(message.data);
+          } else if (message.data instanceof ArrayBuffer) {
+            this.oncursor?.(message.data);
+          } else if (ArrayBuffer.isView(message.data)) {
+            const view = message.data;
+            this.oncursor?.(view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength) as ArrayBuffer);
+          } else if (typeof Blob !== 'undefined' && message.data instanceof Blob) {
+            void message.data.arrayBuffer().then((buf) => this.oncursor?.(buf));
+          }
+        };
       } else if (event.channel.label === 'gamepad') this.pad = event.channel;
     };
     await pc.setRemoteDescription({ type: 'offer', sdp: browserOffer(String(offer.sdp)) });

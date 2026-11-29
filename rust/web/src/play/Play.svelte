@@ -16,6 +16,7 @@
   import PlayStatsCapsule from './PlayStatsCapsule.svelte';
   import { activePad, firstSource, hints, keySource, pointerSource, type HintContext, type InputSource } from './play-input-source';
   import { CODECS, codecName, defaultChoice, fitChoice, hardwareCodecs, optionFor, receivableCodecs, streamOptions, type AppEntry, type Choice, type StreamOption } from '../lib/webrtc/client';
+  import { CursorController, overlayPosition } from '../lib/webrtc/cursor';
   import { buttonChanges, cropPadding, keyMessage, positionMessage, shownSize, Wheel } from '../lib/webrtc/input';
   import { deviceName, forgetCredentials, Hold, keyAction, loadCredentials, nearest, newPin, PadNavigator, PlayStream, saveCredentials, type Action, type Move } from '../lib/webrtc/play';
   import { RefusedError, SignallingError } from '../lib/webrtc/signalling';
@@ -75,6 +76,33 @@
   let quitting = false;
   let buttons = 0;
   let wheelInput = new Wheel();
+  let cursorCss = $state('');
+  let surfaceFocused = $state(false);
+  let overlayCursor = $state.raw<{ url: string; width: number; height: number; x: number; y: number } | null>(null);
+
+  function syncCursor() {
+    cursorCss = cursor.css;
+    const ov = cursor.overlay;
+    if (!ov || !video || !surface) {
+      overlayCursor = null;
+      return;
+    }
+    const vRect = video.getBoundingClientRect();
+    const sRect = surface.getBoundingClientRect();
+    const size = { width: video.videoWidth, height: video.videoHeight };
+    const shown = choice ? shownSize(size, choice) : size;
+    const pos = overlayPosition(
+      ov.xNorm,
+      ov.yNorm,
+      { left: vRect.left - sRect.left, top: vRect.top - sRect.top, width: vRect.width, height: vRect.height },
+      size,
+      shown,
+    );
+    overlayCursor = pos
+      ? { url: ov.url, width: ov.width, height: ov.height, x: pos.x - ov.hotspotX, y: pos.y - ov.hotspotY }
+      : null;
+  }
+  const cursor = new CursorController(syncCursor);
 
   const live = $derived(phase === 'stream' || phase === 'starting');
   const codecs = $derived(CODECS.filter((c) => options.some((o) => o.codec === c.id)));
@@ -197,6 +225,7 @@
     stream = opened;
     host = opened.gatewayName;
     opened.onended = (reason, closed) => ended(opened, reason, closed);
+    opened.oncursor = (data) => cursor.apply(data);
     const receivable = receivableCodecs(RTCRtpReceiver.getCapabilities?.('video'));
     options = streamOptions(opened.capabilities, receivable);
     choice = defaultChoice(options, await hardwareCodecs(receivable), savedChoice());
@@ -272,6 +301,10 @@
     playing = app.title;
     playingApp = app;
     stats = null;
+    cursor.reset();
+    if (typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches) {
+      stream.requestCursorShapes(true, true);
+    }
     phase = 'starting';
     // Sound needs a key press or click on the page first; a pad press is none.
     const activation = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation;
@@ -350,6 +383,7 @@
 
   function ended(from: PlayStream, reason: string, closed: boolean) {
     if (stream !== from || gone) return;
+    cursor.reset();
     libraryRun++;
     attempt = null;
     playingApp = null;
@@ -379,6 +413,8 @@
   }
 
   function disconnect() {
+    cursor.reset();
+    stream?.requestCursorShapes(false, false);
     libraryRun++;
     attempt = null;
     playingApp = null;
@@ -392,6 +428,7 @@
   async function quit() {
     const from = stream;
     if (quitting || !from || from.closed) return;
+    cursor.reset();
     quitting = true;
     libraryRun++;
     attempt = null;
@@ -532,6 +569,7 @@
   }
 
   function blurred() {
+    surfaceFocused = false;
     stream?.releaseAll();
     buttons = 0;
     backKey = false;
@@ -554,6 +592,7 @@
 
   onDestroy(() => {
     gone = true;
+    cursor.reset();
     if (frame) cancelAnimationFrame(frame);
     clearTimeout(hintTimer);
     cancelPairing?.();
@@ -561,7 +600,7 @@
   });
 </script>
 
-<svelte:window onkeydown={windowKey} onkeyup={windowKeyUp} onblur={blurred} onpointerdown={pointed} onpointermove={pointed} onpagehide={() => stream?.close()} />
+<svelte:window onkeydown={windowKey} onkeyup={windowKeyUp} onblur={blurred} onpointerdown={pointed} onpointermove={pointed} onresize={syncCursor} onpagehide={() => stream?.close()} />
 <svelte:document onfullscreenchange={() => (fullscreen = !!document.fullscreenElement)} />
 
 <main class="media-plane" class:live class:hinted={footHints} bind:this={page}>
@@ -606,6 +645,8 @@
       tabindex="0"
       role="application"
       aria-label="Game picture"
+      style:cursor={phase === 'stream' && !menu && surfaceFocused && cursorCss ? cursorCss : null}
+      onfocus={() => (surfaceFocused = true)}
       onkeydown={(event) => key(event, true)}
       onkeyup={(event) => key(event, false)}
       onpointermove={pointer}
@@ -617,6 +658,17 @@
       onblur={blurred}
     >
       <video id="play-video" bind:this={video} autoplay playsinline></video>
+      {#if overlayCursor && phase === 'stream' && !menu && source !== 'mouse'}
+        <img
+          class="remote-cursor"
+          src={overlayCursor.url}
+          alt=""
+          aria-hidden="true"
+          style:width="{overlayCursor.width}px"
+          style:height="{overlayCursor.height}px"
+          style:transform="translate3d({overlayCursor.x}px, {overlayCursor.y}px, 0)"
+        />
+      {/if}
     </div>
     {#if phase === 'starting' || status}
       <PlayLaunchCurtain title={playing} {host} {picture} {status} curtain={phase === 'starting'} />
@@ -739,6 +791,7 @@
   .player { position: fixed; inset: 0; background: var(--media-black); }
   .surface { position: absolute; inset: 0; overflow: hidden; outline: none; touch-action: none; }
   video { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+  .remote-cursor { position: absolute; left: 0; top: 0; pointer-events: none; user-select: none; will-change: transform; }
   /* Over the picture: solid decks, never a blur. */
   .sound {
     position: absolute;
