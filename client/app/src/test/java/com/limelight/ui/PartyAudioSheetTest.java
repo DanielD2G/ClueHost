@@ -170,4 +170,159 @@ public class PartyAudioSheetTest {
         monitor.partyAudioOffered = true;
         assertFalse(StreamMenu.mainPage(monitor).stream().anyMatch(e -> e.item == StreamMenu.Item.PARTY_MIX));
     }
+
+    @Test
+    public void stateSyncWithSameSlotsUpdatesInPlaceAndKeepsFocusDuringDpadSteps() {
+        Activity activity = Robolectric.buildActivity(Activity.class).create().get();
+        activity.setTheme(R.style.AppTheme);
+        java.util.concurrent.atomic.AtomicInteger lastGameVolume = new java.util.concurrent.atomic.AtomicInteger(-1);
+        PartyAudioSheet sheet = new PartyAudioSheet(activity, new PartyAudioSheet.Callbacks() {
+            @Override public void onOwnMixChanged(OwnMix mix, boolean continuous) { lastGameVolume.set(mix.gameVolumePct); }
+            @Override public void onSlotChanged(SlotMix slot, boolean continuous) {}
+            @Override public void onHostOutputChanged(boolean couchMirror) {}
+            @Override public void onClosed() {}
+        }, false);
+        sheet.showState(sampleState(true, true));
+        sheet.dialog().show();
+
+        StepSlider gameSlider = (StepSlider) sheet.controlByKey(PartyAudioSheet.KEY_OWN_GAME_VOLUME);
+        android.view.View muteBtn = sheet.controlByKey(PartyAudioSheet.KEY_OWN_MUTE_VOICES);
+        android.view.View guestMute = sheet.controlByKey(PartyAudioSheet.slotMuteKey(2));
+        android.widget.TextView guestStatus = sheet.slotStatusView(2);
+        assertNotNull(gameSlider);
+        assertNotNull(muteBtn);
+        assertNotNull(guestMute);
+        assertNotNull(guestStatus);
+        assertEquals(activity.getString(R.string.party_audio_speaking), guestStatus.getText().toString());
+
+        assertTrue(gameSlider.requestFocus());
+        assertTrue(gameSlider.isFocused());
+
+        // Incoming 0x554C StateSync flips slot 2 speaking flag & changes voice volume with same slot IDs.
+        State next = new State(
+                13,
+                true,
+                null,
+                1,
+                true,
+                new HostOutput(HostOutputMode.REMOTE_ONLY, true, "Living Room TV", null, null),
+                new OwnMix(85, 140, DuckingLevel.CLEAR, false),
+                Arrays.asList(
+                        new SlotMix(1, "Living Room Handheld", true, true, true, false, false, 100, 0),
+                        new SlotMix(2, "Guest Phone", false, false, true, false, false, 120, 30)));
+        sheet.showState(next);
+
+        assertSame("Same-slot StateSync must update slider in place",
+                gameSlider, sheet.controlByKey(PartyAudioSheet.KEY_OWN_GAME_VOLUME));
+        assertSame("Same-slot StateSync must keep mute button instance",
+                muteBtn, sheet.controlByKey(PartyAudioSheet.KEY_OWN_MUTE_VOICES));
+        assertSame("Same-slot StateSync must keep guest mute button instance",
+                guestMute, sheet.controlByKey(PartyAudioSheet.slotMuteKey(2)));
+        assertTrue("Focus must remain on the active slider across StateSync updates", gameSlider.isFocused());
+        assertEquals("Speaking badge must update in place", "", guestStatus.getText().toString());
+
+        // D-pad step on StepSlider updates volume and keeps focus without destroying views.
+        android.view.KeyEvent right = new android.view.KeyEvent(
+                android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_RIGHT);
+        assertTrue(gameSlider.onKeyDown(android.view.KeyEvent.KEYCODE_DPAD_RIGHT, right));
+        assertEquals(90, lastGameVolume.get());
+        assertTrue(gameSlider.isFocused());
+
+        // Toggling mute updates in place without dropping view identity.
+        muteBtn.performClick();
+        assertSame(muteBtn, sheet.controlByKey(PartyAudioSheet.KEY_OWN_MUTE_VOICES));
+        assertTrue(sheet.currentState().ownMix.muted);
+        sheet.dialog().dismiss();
+    }
+
+    @Test
+    public void slotListChangeRebuildsAndRestoresFocusByControlKey() {
+        Activity activity = Robolectric.buildActivity(Activity.class).create().get();
+        activity.setTheme(R.style.AppTheme);
+        PartyAudioSheet sheet = new PartyAudioSheet(activity, null, false);
+        sheet.showState(sampleState(true, true));
+        sheet.dialog().show();
+
+        android.view.View guestVolBefore = sheet.controlByKey(PartyAudioSheet.slotVolumeKey(2));
+        assertNotNull(guestVolBefore);
+        assertTrue(guestVolBefore.requestFocus());
+        assertTrue(guestVolBefore.isFocused());
+
+        // Participant slot 3 joins: slot ID list changes -> sheet rebuilds and restores focus to slot 2 volume.
+        State withThird = new State(
+                14,
+                true,
+                null,
+                1,
+                true,
+                new HostOutput(HostOutputMode.REMOTE_ONLY, true, "Living Room TV", null, null),
+                new OwnMix(85, 120, DuckingLevel.SUBTLE, false),
+                Arrays.asList(
+                        new SlotMix(1, "Living Room Handheld", true, true, true, false, false, 100, 0),
+                        new SlotMix(2, "Guest Phone", false, false, true, true, false, 110, -45),
+                        new SlotMix(3, "Second Guest", false, false, true, false, false, 100, 25)));
+        sheet.showState(withThird);
+
+        android.view.View guestVolAfter = sheet.controlByKey(PartyAudioSheet.slotVolumeKey(2));
+        assertNotNull(guestVolAfter);
+        assertNotSame("Slot-list change rebuilds views", guestVolBefore, guestVolAfter);
+        assertTrue("Focus must be restored to the same control key after rebuild", guestVolAfter.isFocused());
+        sheet.dialog().dismiss();
+    }
+
+    @Test
+    public void staleHttpRefreshMergesMetadataWithoutClobberingNewerWireRevision() {
+        State wireNewer = new State(
+                20,
+                true,
+                null,
+                1,
+                true,
+                new HostOutput(HostOutputMode.COUCH_MIRROR, false, null, null, null),
+                new OwnMix(65, 150, DuckingLevel.CLEAR, true),
+                Arrays.asList(
+                        new SlotMix(1, "Player 1", true, true, true, false, false, 100, 0),
+                        new SlotMix(2, "Player 2", false, false, true, true, true, 130, 40)));
+        State httpStale = new State(
+                15,
+                true,
+                "active_session",
+                1,
+                true,
+                new HostOutput(HostOutputMode.REMOTE_ONLY, true, "Living Room TV", "ok", "Using HDMI"),
+                new OwnMix(100, 100, DuckingLevel.OFF, false),
+                Arrays.asList(
+                        new SlotMix(1, "Living Room Handheld", true, true, true, false, false, 100, 0),
+                        new SlotMix(2, "Guest Phone", false, false, false, false, false, 100, -45)));
+
+        State merged = NativePartyAudio.mergeHttpRefresh(wireNewer, httpStale);
+        assertEquals(20, merged.revision);
+        assertEquals(65, merged.ownMix.gameVolumePct);
+        assertEquals(150, merged.ownMix.voiceVolumePct);
+        assertEquals(DuckingLevel.CLEAR, merged.ownMix.ducking);
+        assertTrue(merged.ownMix.muted);
+        assertEquals(HostOutputMode.COUCH_MIRROR, merged.hostOutput.mode);
+        assertTrue("HTTP-only configurable flag must be merged", merged.hostOutput.configurable);
+        assertEquals("Living Room TV", merged.hostOutput.endpointName);
+        assertEquals("Using HDMI", merged.hostOutput.message);
+        assertEquals("active_session", merged.reason);
+        assertEquals("Living Room Handheld", merged.slots.get(0).deviceName);
+        assertEquals("Guest Phone", merged.slots.get(1).deviceName);
+        assertTrue("Newer wire speaking flag must survive stale HTTP refresh", merged.slots.get(1).speaking);
+        assertTrue("Newer wire mute flag must survive stale HTTP refresh", merged.slots.get(1).mutedForMe);
+        assertEquals(130, merged.slots.get(1).volumePct);
+        assertEquals(40, merged.slots.get(1).pan);
+
+        // When HTTP revision is equal or newer, HTTP wins outright.
+        State httpNewer = new State(
+                20,
+                true,
+                "updated",
+                1,
+                true,
+                new HostOutput(HostOutputMode.REMOTE_ONLY, true, "TV", null, null),
+                new OwnMix(90, 90, DuckingLevel.OFF, false),
+                httpStale.slots);
+        assertSame(httpNewer, NativePartyAudio.mergeHttpRefresh(wireNewer, httpNewer));
+    }
 }

@@ -41,6 +41,7 @@ import com.limelight.binding.video.MediaCodecHelper;
 import com.limelight.binding.video.PackedFallback;
 import com.limelight.binding.video.PerformanceOverlay;
 import com.limelight.binding.video.Sdr10Policy;
+import com.limelight.binding.video.VulkanRendererBridge;
 import com.limelight.computers.HostCapabilityCache;
 import com.limelight.computers.HostNotices;
 import com.limelight.grid.assets.DiskAssetLoader;
@@ -285,6 +286,7 @@ final class GameStreamUiSetup {
 
         GlPreferences glPrefs = GlPreferences.readPreferences(game);
         MediaCodecHelper.initialize(game, glPrefs.glRenderer);
+        VulkanRendererBridge.setAppContext(game);
 
         boolean willStreamHdr = false;
         if (mediaStream && game.prefConfig.enableHdr) {

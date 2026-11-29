@@ -112,10 +112,19 @@ public class SimpleProfileTest {
 
         prefs.edit().putString(PreferenceConfiguration.FRAME_PACING_PREF_STRING, "cap-fps").commit();
         assertTrue(SimpleProfile.custom(context, SimpleProfile.SMOOTHNESS));
+        assertFalse("pacing override must not mark Picture quality Custom",
+                SimpleProfile.custom(context, SimpleProfile.PICTURE));
+        assertFalse("HDR row never reads Custom", SimpleProfile.custom(context, SimpleProfile.HDR));
+
+        prefs.edit()
+                .putInt(PreferenceConfiguration.BITRATE_PREF_STRING, 12_345)
+                .putBoolean(PreferenceConfiguration.BITRATE_USER_SET_PREF_STRING, true)
+                .commit();
         assertTrue(SimpleProfile.custom(context, SimpleProfile.PICTURE));
 
         assertTrue(SimpleProfile.applyRecommended(context));
         assertFalse(SimpleProfile.custom(context, SimpleProfile.SMOOTHNESS));
+        assertFalse(SimpleProfile.custom(context, SimpleProfile.PICTURE));
         assertEquals("latency", prefs.getString(PreferenceConfiguration.FRAME_PACING_PREF_STRING, null));
     }
 
@@ -263,6 +272,58 @@ public class SimpleProfileTest {
         assertEquals("165", prefs.getString(PreferenceConfiguration.FPS_PREF_STRING, null));
         assertEquals("forceh265", prefs.getString(PreferenceConfiguration.VIDEO_FORMAT_PREF_STRING, null));
         assertTrue(prefs.getBoolean(PreferenceConfiguration.ENABLE_HDR_PREF_STRING, false));
+    }
+
+    @Test
+    public void recommendedRowsEvaluatePerRowAndHdrPickerMatchesEffectiveHdrWithManualOverrides() {
+        hdrDisplay();
+        // Fresh install (HDR switch off) with manual resolution, FPS, bitrate, and codec overrides.
+        prefs.edit()
+                .putString(PreferenceConfiguration.RESOLUTION_PREF_STRING, "2560x1440")
+                .putBoolean(PreferenceConfiguration.RESOLUTION_FOLLOWS_SCREEN_PREF_STRING, false)
+                .putString(PreferenceConfiguration.FPS_PREF_STRING, "165")
+                .putInt(PreferenceConfiguration.BITRATE_PREF_STRING, 150_000)
+                .putBoolean(PreferenceConfiguration.BITRATE_USER_SET_PREF_STRING, true)
+                .putString(PreferenceConfiguration.VIDEO_FORMAT_PREF_STRING, "forceh265")
+                .putInt(PreferenceConfiguration.PREFS_VERSION_PREF_STRING,
+                        PreferenceConfiguration.FOLLOW_SCREEN_VERSION)
+                .commit();
+
+        assertTrue("Manual bitrate & codec make Picture quality Custom",
+                SimpleProfile.custom(context, SimpleProfile.PICTURE));
+        assertFalse("Smoothness stays independent of manual bitrate/resolution/codec",
+                SimpleProfile.custom(context, SimpleProfile.SMOOTHNESS));
+        assertFalse("HDR row is never Custom",
+                SimpleProfile.custom(context, SimpleProfile.HDR));
+
+        settingsController = org.robolectric.Robolectric.buildActivity(StreamSettings.class).setup();
+        StreamSettings.SettingsFragment simple = SettingsStructureTest.open(settingsController.get(), "simple");
+        SimpleProfilePreference smoothnessRow = (SimpleProfilePreference) simple.findPreference(SimpleProfile.SMOOTHNESS);
+        SimpleProfilePreference pictureRow = (SimpleProfilePreference) simple.findPreference(SimpleProfile.PICTURE);
+        SimpleProfilePreference hdrRow = (SimpleProfilePreference) simple.findPreference(SimpleProfile.HDR);
+        assertNotNull(smoothnessRow);
+        assertNotNull(pictureRow);
+        assertNotNull(hdrRow);
+
+        assertEquals("HDR picker must pre-select Off when checkbox_enable_hdr is false", "off", hdrRow.getValue());
+        assertEquals("Off", hdrRow.getEntry().toString());
+        assertEquals("Auto (recommended)", smoothnessRow.getEntry().toString());
+        assertEquals("Custom", pictureRow.getEntry().toString());
+
+        // Picking HDR -> Auto and Smoothness -> Balanced must show their chosen labels, never stuck on Custom.
+        assertTrue(SimpleProfile.apply(context, SimpleProfile.HDR, "auto"));
+        assertTrue(SimpleProfile.apply(context, SimpleProfile.SMOOTHNESS, "balanced"));
+        assertEquals("auto", hdrRow.getValue());
+        assertEquals("Auto (recommended)", hdrRow.getEntry().toString());
+        assertEquals("Balanced", smoothnessRow.getEntry().toString());
+        assertEquals("Custom", pictureRow.getEntry().toString());
+
+        // Picking Picture -> Best on a non-native resolution must compute bitrate against storedResolution + storedFps
+        // and recognize Best rather than reading as Custom.
+        assertTrue(SimpleProfile.apply(context, SimpleProfile.PICTURE, "best"));
+        assertEquals(Integer.valueOf(1500), SimpleProfile.current(context).bitrateMilli);
+        assertFalse(SimpleProfile.custom(context, SimpleProfile.PICTURE));
+        assertEquals("Best", pictureRow.getEntry().toString());
     }
 
     @Test

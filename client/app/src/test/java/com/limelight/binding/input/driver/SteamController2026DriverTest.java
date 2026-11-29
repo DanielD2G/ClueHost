@@ -342,6 +342,58 @@ public class SteamController2026DriverTest {
     }
 
     @Test
+    public void standardMoonlightRumbleSendsAndRefreshes0x80UntilZeroOrSteamHapticActive() throws Exception {
+        UsbPads.Connection.inputReport = buildInputReport(
+                0, (short) 0, (short) 0, (short) 0, (short) 0, (short) 0, (short) 0,
+                (short) 0, (short) 0, 0, (short) 0, (short) 0, 0, (short) 0, (short) 0, (short) 0);
+        UsbDevice usb = sc26Device("/dev/bus/usb/001/029", SteamController2026Driver.PRODUCT_ID_USB);
+        UsbDeviceConnection conn = Shadow.newInstanceOf(UsbDeviceConnection.class);
+        SteamController2026Driver driver = new SteamController2026Driver(usb, conn, 2, listener);
+        driver.rumbleRefreshMs = 25L;
+        assertTrue(driver.start());
+        try {
+            byte[] expectedActive = new byte[] {
+                    (byte) 0x80, 0, (byte) 0xFF, (byte) 0xFF,
+                    0x34, 0x12, 0, (byte) 0xCD, (byte) 0xAB, 0
+            };
+            assertArrayEquals(expectedActive,
+                    SteamController2026Driver.buildRumbleReport((short) 0x1234, (short) 0xABCD));
+
+            driver.rumble((short) 0x1234, (short) 0xABCD);
+            UsbPads.await(() -> UsbPads.Connection.outputs.size() >= 2);
+            assertArrayEquals("Initial 0x80 rumble packet", expectedActive, UsbPads.Connection.outputs.get(0));
+            assertArrayEquals("Refreshed 0x80 rumble packet", expectedActive, UsbPads.Connection.outputs.get(1));
+
+            // Clearing rumble sends a single zero 0x80 report and stops refreshing.
+            byte[] expectedZero = new byte[] {
+                    (byte) 0x80, 0, (byte) 0xFF, (byte) 0xFF, 0, 0, 0, 0, 0, 0
+            };
+            driver.rumble((short) 0, (short) 0);
+            UsbPads.await(() -> !UsbPads.Connection.outputs.isEmpty()
+                    && java.util.Arrays.equals(expectedZero,
+                    UsbPads.Connection.outputs.get(UsbPads.Connection.outputs.size() - 1)));
+            int countAfterZero = UsbPads.Connection.outputs.size();
+            Thread.sleep(70);
+            assertEquals("Rumble refresh must stop after (0, 0)", countAfterZero, UsbPads.Connection.outputs.size());
+
+            // Once native 0x5504 steamHaptic is active, fallback rumble is suppressed.
+            byte[] nativeHaptic = new byte[] {(byte) 0x82, 0, 2, (byte) 0xFA};
+            driver.steamHaptic(nativeHaptic);
+            UsbPads.await(() -> !UsbPads.Connection.outputs.isEmpty()
+                    && java.util.Arrays.equals(nativeHaptic,
+                    UsbPads.Connection.outputs.get(UsbPads.Connection.outputs.size() - 1)));
+            int countAfterNative = UsbPads.Connection.outputs.size();
+            driver.rumble((short) 0x5555, (short) 0x6666);
+            Thread.sleep(70);
+            assertEquals("Standard rumble must stay suppressed once 0x5504 steamHaptic is active",
+                    countAfterNative, UsbPads.Connection.outputs.size());
+        } finally {
+            driver.stop();
+            UsbPads.await(() -> UsbPads.Connection.closes.get() == 1);
+        }
+    }
+
+    @Test
     public void readLoopFastFailDisconnectExitsCleanlyAndNotifiesRemoved() throws Exception {
         // Leaving inputReport == null causes bulkTransfer to fail fast (-1 in ~4 ms),
         // simulating USB unplug/error. readLoop must break and invoke stop() instead of spinning.

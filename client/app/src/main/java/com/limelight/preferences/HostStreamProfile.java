@@ -489,7 +489,7 @@ public final class HostStreamProfile {
                 .getString(hostUuid, null);
     }
 
-    static HostStreamProfile load(Context context, String hostUuid) {
+    public static HostStreamProfile load(Context context, String hostUuid) {
         if (hostUuid == null) {
             return null;
         }
@@ -502,7 +502,7 @@ public final class HostStreamProfile {
         return profile.isEmpty() ? null : profile;
     }
 
-    void save(Context context, String hostUuid) {
+    public void save(Context context, String hostUuid) {
         if (isEmpty()) {
             reset(context, hostUuid);
             return;

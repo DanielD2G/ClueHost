@@ -217,13 +217,59 @@ public final class SimpleProfile {
         return true;
     }
 
+    /**
+     * The choice {@code key} currently matches on its own, or {@code null} when that row's
+     * advanced settings match none of its choices (so only that row reads as Custom).
+     */
+    static String rowChoice(Context context, String key) {
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        SimpleProfileModel.Capabilities caps = capabilities(context);
+        SimpleProfileModel.Current cur = current(context);
+        if (HDR.equals(key)) {
+            String[] all = SimpleProfileModel.chosen(caps, cur);
+            return all != null ? all[2] : effectiveHdr(prefs);
+        }
+        if (SMOOTHNESS.equals(key)) {
+            String stored = read(prefs, SMOOTHNESS);
+            SimpleProfileModel.Values wanted = SimpleProfileModel.values(stored, "auto", "off", caps);
+            return wanted != null && matchesSmoothness(wanted, cur) ? stored : null;
+        }
+        if (PICTURE.equals(key)) {
+            String stored = read(prefs, PICTURE);
+            SimpleProfileModel.Values wanted = SimpleProfileModel.values("auto", stored, "off", caps);
+            return wanted != null && matchesPicture(wanted, cur) ? stored : null;
+        }
+        return null;
+    }
+
+    private static boolean matchesSmoothness(SimpleProfileModel.Values wanted, SimpleProfileModel.Current cur) {
+        if (cur.pacing == null || !wanted.pacing.equals(cur.pacing)) return false;
+        if (wanted.vrr != cur.vrr) return false;
+        if (wanted.vrr && wanted.realVrr != null && wanted.realVrr != cur.realVrr) return false;
+        return wanted.latencySwitches == cur.latencySwitches
+                && wanted.dropLateFrames == cur.dropLateFrames
+                && wanted.hostFrameTimes == cur.hostFrameTimes
+                && wanted.reduceRefresh == cur.reduceRefresh
+                && wanted.contentRate == cur.contentRate;
+    }
+
+    private static boolean matchesPicture(SimpleProfileModel.Values wanted, SimpleProfileModel.Current cur) {
+        if (cur.adaptiveQuality == null || !wanted.adaptiveQuality.equals(cur.adaptiveQuality)) return false;
+        boolean bitrateMatches = wanted.bitrateMilli == 1000
+                ? cur.bitrateMilli == null
+                : (cur.bitrateMilli != null && cur.bitrateMilli == wanted.bitrateMilli);
+        return bitrateMatches
+                && wanted.codec.equals(cur.codec)
+                && wanted.adaptiveBitrate == cur.adaptiveBitrate;
+    }
+
     /** {@code key} is Custom when the settings match no choice of the row. */
     static boolean custom(Context context, String key) {
-        return chosen(context) == null;
+        return rowChoice(context, key) == null;
     }
 
     /** The HDR choice the stream is using: Auto while its switch asks for HDR, Off while it does not. */
-    private static String effectiveHdr(SharedPreferences prefs) {
+    static String effectiveHdr(SharedPreferences prefs) {
         boolean streamed = prefs.getBoolean(PreferenceConfiguration.ENABLE_HDR_PREF_STRING,
                 PreferenceConfiguration.DEFAULT_ENABLE_HDR)
                 && !PreferenceConfiguration.isShieldAtvFirmwareWithBrokenHdr();
@@ -235,11 +281,13 @@ public final class SimpleProfile {
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
         // The settings may equal a profile the stored choices do not name (a profile the player
         // matched by hand, or the app's defaults): a change starts from what the rows show.
-        String[] shown = chosen(context);
-        String smoothness = shown != null ? shown[0] : read(prefs, SMOOTHNESS);
-        String picture = shown != null ? shown[1] : read(prefs, PICTURE);
+        String smoothness = rowChoice(context, SMOOTHNESS);
+        if (smoothness == null) smoothness = read(prefs, SMOOTHNESS);
+        String picture = rowChoice(context, PICTURE);
+        if (picture == null) picture = read(prefs, PICTURE);
         // A pick in one row keeps the stream's own HDR choice: only the HDR row may change it.
-        String hdr = shown != null ? shown[2] : effectiveHdr(prefs);
+        String hdr = rowChoice(context, HDR);
+        if (hdr == null) hdr = effectiveHdr(prefs);
         if (SMOOTHNESS.equals(key)) smoothness = value;
         else if (PICTURE.equals(key)) picture = value;
         else if (HDR.equals(key)) hdr = value;
@@ -387,7 +435,7 @@ public final class SimpleProfile {
         }
         Integer bitrateMilli = null;
         if (prefs.getBoolean(PreferenceConfiguration.BITRATE_USER_SET_PREF_STRING, false)) {
-            String res = nativeResolution != null ? nativeResolution
+            String res = (nativeSize && nativeResolution != null) ? nativeResolution
                     : storedResolution.contains("x") ? storedResolution : PreferenceConfiguration.DEFAULT_RESOLUTION;
             int defaultBitrate = PreferenceConfiguration.getDefaultBitrate(res, Integer.toString(storedFps));
             int stored = prefs.getInt(PreferenceConfiguration.BITRATE_PREF_STRING, defaultBitrate);

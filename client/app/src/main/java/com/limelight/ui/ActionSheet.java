@@ -530,6 +530,11 @@ public final class ActionSheet extends BottomSheetDialog {
         ActionSheetRows.addInfo(getContext(), parent, label, value, spacing);
     }
 
+    /** Same as {@link #addInfo}, returning the row container for in-place text updates. */
+    LinearLayout addInfoRow(android.view.ViewGroup parent, CharSequence label, CharSequence value) {
+        return ActionSheetRows.addInfo(getContext(), parent, label, value, spacing);
+    }
+
     /**
      * The focus look of a full-width row, also for rows a page adds itself: the one glass ring on every form, with no zoom, so
      * its edges stay in line with the rows around it.

@@ -256,6 +256,12 @@ public class HostStreamSettings extends NightjarActivity {
         return raw == null ? new HostStreamProfile() : HostStreamProfile.deserializeLenient(raw);
     }
 
+    void reloadOverrides() {
+        overrides = loadOwn(StreamProfiles.load(this));
+        savedProfile = overrides.serialize();
+        updateSaveState();
+    }
+
     void saveVirtualDisplay(Boolean value) {
         overrides.virtualDisplay = value;
         HostStreamProfile saved = HostStreamProfile.deserializeLenient(savedProfile);

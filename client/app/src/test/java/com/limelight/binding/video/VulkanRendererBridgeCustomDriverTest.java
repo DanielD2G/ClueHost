@@ -258,6 +258,39 @@ public class VulkanRendererBridgeCustomDriverTest {
         assertEquals(R.string.gpu_driver_system_fallback, GpuDriverStore.fallbackSummary(context));
     }
 
+    @Test
+    public void coldProbeBeforeSetAppContextIsInvalidatedWhenAppContextArrives() throws Exception {
+        GpuDriverStore.Driver panvk = installPanvk();
+        GpuDriverStore.select(context, panvk);
+
+        // Simulate cold stream launch before setAppContext() has been called:
+        // system driver lacks Vulkan renderer support, while the selected custom driver supports it + HLG.
+        VulkanRendererBridge.setAppContextForTest(null);
+        VulkanRendererBridge.onCustomDriverChanged();
+        fake.systemProbeResult = false;
+        fake.customProbeResult = true;
+        fake.hdrColorSpaces = true;
+
+        assertFalse("Probe while appContext is null only sees system driver", VulkanRendererBridge.isSupported());
+        assertFalse("HLG cache is false after system-only probe", VulkanRendererBridge.drawsHlg());
+        assertEquals(Collections.singletonList((String) null), fake.probeDriverNames);
+
+        // Supplying appContext must invalidate the appContext==null probe cache so custom driver is probed.
+        VulkanRendererBridge.setAppContext(context);
+        assertTrue("Re-probe after setAppContext must pick up selected custom driver",
+                VulkanRendererBridge.isSupported());
+        assertTrue("HLG support from custom driver must now be reported",
+                VulkanRendererBridge.drawsHlg());
+        assertEquals(2, fake.probeDriverNames.size());
+        assertNull(fake.probeDriverNames.get(0));
+        assertEquals("libvulkan_panfrost.so", fake.probeDriverNames.get(1));
+
+        // Subsequent setAppContext calls after a context-aware probe must keep the cache warm.
+        VulkanRendererBridge.setAppContext(context);
+        assertTrue(VulkanRendererBridge.isSupported());
+        assertEquals("Context-aware cache must not re-probe redundantly", 2, fake.probeDriverNames.size());
+    }
+
     private VulkanRendererBridge createBridge() {
         return VulkanRendererBridge.create(
                 outputSurface, 1920, 1080, 60,

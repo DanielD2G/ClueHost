@@ -264,8 +264,10 @@ final class GameHostActions {
                 game.runOnUiThread(() -> {
                     if (generation != game.foregroundGeneration || game.isFinishing()) return;
                     if (answer != null) {
-                        lastPartyAudioState = answer;
-                        if (partyAudioSheet == sheet) sheet.showState(answer);
+                        com.limelight.nativeapi.NativePartyAudio.State merged =
+                                com.limelight.nativeapi.NativePartyAudio.mergeHttpRefresh(lastPartyAudioState, answer);
+                        lastPartyAudioState = merged;
+                        if (partyAudioSheet == sheet) sheet.showState(merged);
                     } else if (partyAudioSheet == sheet) {
                         sheet.showError(err != null ? err : game.getString(R.string.party_audio_waiting));
                     }
@@ -333,8 +335,10 @@ final class GameHostActions {
                 game.runOnUiThread(() -> {
                     if (generation != game.foregroundGeneration || game.isFinishing()) return;
                     if (answer != null) {
-                        lastPartyAudioState = answer;
-                        if (partyAudioSheet == sheet && sheet != null) sheet.showState(answer);
+                        com.limelight.nativeapi.NativePartyAudio.State merged =
+                                com.limelight.nativeapi.NativePartyAudio.mergeHttpRefresh(lastPartyAudioState, answer);
+                        lastPartyAudioState = merged;
+                        if (partyAudioSheet == sheet && sheet != null) sheet.showState(merged);
                     } else if (partyAudioSheet == sheet && sheet != null && failure != null) {
                         sheet.showError(failure);
                     }

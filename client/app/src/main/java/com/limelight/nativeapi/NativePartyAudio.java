@@ -345,6 +345,59 @@ public final class NativePartyAudio {
                 slots);
     }
 
+    /**
+     * Merges an HTTP {@code GET/POST /api/native/v1/audio/party} response with {@code current}.
+     * When {@code current} already carries a newer {@code 0x554C} wire revision
+     * ({@code current.revision > fetched.revision}), preserves the live wire state while filling
+     * in HTTP-only metadata ({@code hostOutput.configurable}/{@code endpointName}/{@code reason}/{@code message},
+     * top-level {@code reason}, and participant {@code deviceName}s).
+     */
+    public static State mergeHttpRefresh(State current, State fetched) {
+        if (fetched == null) return current;
+        if (current == null || current.revision <= fetched.revision) return fetched;
+
+        HostOutput baseHo = current.hostOutput;
+        HostOutput httpHo = fetched.hostOutput;
+        HostOutput mergedHo;
+        if (httpHo != null) {
+            HostOutputMode mode = baseHo != null ? baseHo.mode : httpHo.mode;
+            mergedHo = new HostOutput(
+                    mode,
+                    httpHo.configurable,
+                    httpHo.endpointName != null ? httpHo.endpointName : (baseHo != null ? baseHo.endpointName : null),
+                    httpHo.reason != null ? httpHo.reason : (baseHo != null ? baseHo.reason : null),
+                    httpHo.message != null ? httpHo.message : (baseHo != null ? baseHo.message : null));
+        } else {
+            mergedHo = baseHo;
+        }
+
+        String mergedReason = fetched.reason != null ? fetched.reason : current.reason;
+        List<SlotMix> mergedSlots = new ArrayList<>(current.slots.size());
+        for (SlotMix slot : current.slots) {
+            String httpName = findSlotName(fetched, slot.slotId);
+            String name = (httpName != null && !httpName.isEmpty()) ? httpName : slot.deviceName;
+            mergedSlots.add(new SlotMix(
+                    slot.slotId,
+                    name,
+                    slot.isOwner,
+                    slot.isSelf,
+                    slot.micActive,
+                    slot.speaking,
+                    slot.mutedForMe,
+                    slot.volumePct,
+                    slot.pan));
+        }
+        return new State(
+                current.revision,
+                current.active,
+                mergedReason,
+                current.callerSlotId,
+                current.callerIsOwner,
+                mergedHo,
+                current.ownMix,
+                mergedSlots);
+    }
+
     private static String findSlotName(State state, int slotId) {
         if (state == null) return null;
         for (SlotMix s : state.slots) {

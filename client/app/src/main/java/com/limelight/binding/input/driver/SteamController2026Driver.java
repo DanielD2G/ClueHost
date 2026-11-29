@@ -97,6 +97,9 @@ public class SteamController2026Driver extends AbstractController {
     public static final int INPUT_REPORT_SIZE = 54;
     public static final byte BATTERY_REPORT_ID = 0x43;
     public static final int BATTERY_REPORT_SIZE = 15;
+    public static final byte HAPTIC_RUMBLE_ID = (byte) 0x80;
+    public static final int HAPTIC_RUMBLE_REPORT_SIZE = 10;
+    static final long RUMBLE_REFRESH_MS = 100L;
 
     public static final byte CMD_CLEAR_DIGITAL_MAPPINGS = (byte) 0x81;
     public static final byte CMD_GET_ATTRIBUTES_VALUES = (byte) 0x83;
@@ -200,6 +203,11 @@ public class SteamController2026Driver extends AbstractController {
     private long lastAccelNs;
     private long lastGyroNs;
     private boolean imuActive;
+    private volatile boolean steamHapticActive;
+    private short rumbleLow;
+    private short rumbleHigh;
+    private boolean rumblePending;
+    long rumbleRefreshMs = RUMBLE_REFRESH_MS;
 
     private final boolean[] padActive = new boolean[2];
     private final float[] lastPadX = new float[2];
@@ -370,6 +378,24 @@ public class SteamController2026Driver extends AbstractController {
             default:
                 return 0;
         }
+    }
+
+    /** Encodes standard Moonlight dual-motor rumble into SC26's 10-byte {@code 0x80} output report. */
+    public static byte[] buildRumbleReport(short lowFreqMotor, short highFreqMotor) {
+        int low = lowFreqMotor & 0xFFFF;
+        int high = highFreqMotor & 0xFFFF;
+        return new byte[] {
+                HAPTIC_RUMBLE_ID,
+                0,
+                (byte) 0xFF,
+                (byte) 0xFF,
+                (byte) (low & 0xFF),
+                (byte) ((low >> 8) & 0xFF),
+                0,
+                (byte) (high & 0xFF),
+                (byte) ((high >> 8) & 0xFF),
+                0
+        };
     }
 
     /** Encodes a host {@code 0x5505} settings message into a 64-byte SC26 HID feature report ({@code 0x01}). */
@@ -631,7 +657,12 @@ public class SteamController2026Driver extends AbstractController {
             wasAdded = added;
             added = false;
         }
+        boolean sendStopRumble;
         synchronized (outputLock) {
+            sendStopRumble = !steamHapticActive && (rumbleLow != 0 || rumbleHigh != 0);
+            rumbleLow = 0;
+            rumbleHigh = 0;
+            rumblePending = false;
             outputQueue.clear();
             outputLock.notifyAll();
         }
@@ -644,6 +675,9 @@ public class SteamController2026Driver extends AbstractController {
         runOnUsbWorker(() -> {
             joinQuietly(writer);
             joinQuietly(reader);
+            if (sendStopRumble) {
+                sendHapticReport(buildRumbleReport((short) 0, (short) 0), true);
+            }
             closeUsbConnection();
             if (wasAdded) {
                 notifyDeviceRemoved();
@@ -697,23 +731,52 @@ public class SteamController2026Driver extends AbstractController {
     }
 
     private void outputLoop() {
+        long lastRumbleNs = 0L;
         while (!stopped && !Thread.currentThread().isInterrupted()) {
-            Runnable next;
+            Runnable next = null;
+            byte[] rumbleReport = null;
             synchronized (outputLock) {
-                while (!stopped && outputQueue.isEmpty()) {
-                    try {
-                        outputLock.wait();
-                    } catch (InterruptedException e) {
-                        return;
+                while (!stopped && outputQueue.isEmpty() && !rumblePending) {
+                    boolean keepRumbling = !steamHapticActive && (rumbleLow != 0 || rumbleHigh != 0);
+                    if (keepRumbling) {
+                        long refreshNs = Math.max(1L, rumbleRefreshMs) * 1_000_000L;
+                        long nowNs = System.nanoTime();
+                        long elapsedNs = lastRumbleNs == 0L ? refreshNs : (nowNs - lastRumbleNs);
+                        if (elapsedNs >= refreshNs) {
+                            rumbleReport = buildRumbleReport(rumbleLow, rumbleHigh);
+                            break;
+                        }
+                        long waitMs = Math.max(1L, (refreshNs - elapsedNs + 999_999L) / 1_000_000L);
+                        try {
+                            outputLock.wait(waitMs);
+                        } catch (InterruptedException e) {
+                            return;
+                        }
+                    } else {
+                        try {
+                            outputLock.wait();
+                        } catch (InterruptedException e) {
+                            return;
+                        }
                     }
                 }
                 if (stopped) {
                     return;
                 }
-                next = outputQueue.pollFirst();
+                if (!outputQueue.isEmpty()) {
+                    next = outputQueue.pollFirst();
+                } else if (rumblePending) {
+                    rumblePending = false;
+                    if (!steamHapticActive) {
+                        rumbleReport = buildRumbleReport(rumbleLow, rumbleHigh);
+                    }
+                }
             }
             if (next != null) {
                 next.run();
+            } else if (rumbleReport != null) {
+                lastRumbleNs = System.nanoTime();
+                sendHapticSync(rumbleReport);
             }
         }
     }
@@ -805,8 +868,12 @@ public class SteamController2026Driver extends AbstractController {
     }
 
     private void sendHapticSync(byte[] report) {
+        sendHapticReport(report, false);
+    }
+
+    private void sendHapticReport(byte[] report, boolean allowWhileStopping) {
         synchronized (usbWriteLock) {
-            if (stopped || closed || hidInterface == null) {
+            if ((!allowWhileStopping && stopped) || closed || hidInterface == null) {
                 return;
             }
             if (outEndpoint != null) {
@@ -832,6 +899,12 @@ public class SteamController2026Driver extends AbstractController {
         int expected = hapticReportSize(report[0]);
         if (expected == 0 || report.length != expected) {
             return;
+        }
+        synchronized (outputLock) {
+            steamHapticActive = true;
+            rumbleLow = 0;
+            rumbleHigh = 0;
+            rumblePending = false;
         }
         byte[] copy = report.clone();
         enqueueOutput(() -> sendHapticSync(copy), true);
@@ -882,7 +955,22 @@ public class SteamController2026Driver extends AbstractController {
 
     @Override
     public void rumble(short lowFreqMotor, short highFreqMotor) {
-        // Real SC26 haptics arrive via 0x5504 steamHaptic(); fallback rumble is unused.
+        if (stopped || steamHapticActive) {
+            return;
+        }
+        synchronized (outputLock) {
+            if (stopped || steamHapticActive) {
+                return;
+            }
+            if (rumbleLow == lowFreqMotor && rumbleHigh == highFreqMotor
+                    && lowFreqMotor == 0 && highFreqMotor == 0) {
+                return;
+            }
+            rumbleLow = lowFreqMotor;
+            rumbleHigh = highFreqMotor;
+            rumblePending = true;
+            outputLock.notify();
+        }
     }
 
     @Override

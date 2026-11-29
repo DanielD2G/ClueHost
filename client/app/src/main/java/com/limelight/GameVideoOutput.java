@@ -64,6 +64,7 @@ final class GameVideoOutput {
     boolean autoCompositorKeepalive;
     boolean autoCompositorPulse;
     boolean autoCompositorViewFallback;
+    boolean surfaceControlKeepaliveTried;
     private final Runnable endCompositorPulse = () -> {
         autoCompositorPulse = false;
         updateCompositorHeartbeat();
@@ -348,6 +349,10 @@ final class GameVideoOutput {
                     : com.limelight.ui.CompositorHeartbeat.forStream(holder, surfaceView);
             compositorHeartbeat.start();
         }
+        if (show && autoCompositorKeepalive && !preferView
+                && compositorHeartbeat != null && compositorHeartbeat.usesSurfaceControl()) {
+            surfaceControlKeepaliveTried = true;
+        }
         if (refresh.refreshHeartbeat != null && !refresh.canKeepRefreshHeartbeat()) {
             refresh.stopRefreshHeartbeat();
         }
@@ -369,17 +374,17 @@ final class GameVideoOutput {
             game.runOnUiThread(() -> setAutoCompositorKeepalive(active));
             return;
         }
-        if (!active) {
-            autoCompositorViewFallback = false;
-        } else if (autoCompositorKeepalive && compositorHeartbeat != null && compositorHeartbeat.usesSurfaceControl()) {
-            // If CompositorWatch triggers lock-on again while SurfaceControl keepalive is already
-            // running, escalate to the 100 ms imperceptible View keepalive (Nightjar #219).
-            autoCompositorViewFallback = true;
+        if (compositorHeartbeat != null && compositorHeartbeat.usesSurfaceControl()) {
+            surfaceControlKeepaliveTried = true;
         }
-        if (autoCompositorKeepalive == active && !autoCompositorViewFallback) {
+        // If SurfaceControl keepalive already ran and CompositorWatch stopped and retries,
+        // escalate to the 100 ms imperceptible View keepalive (Nightjar #219).
+        boolean nextFallback = active && surfaceControlKeepaliveTried;
+        if (autoCompositorKeepalive == active && autoCompositorViewFallback == nextFallback) {
             return;
         }
         autoCompositorKeepalive = active;
+        autoCompositorViewFallback = nextFallback;
         updateCompositorHeartbeat();
     }
 
@@ -391,6 +396,7 @@ final class GameVideoOutput {
         autoCompositorKeepalive = false;
         autoCompositorPulse = false;
         autoCompositorViewFallback = false;
+        surfaceControlKeepaliveTried = false;
         game.bitrateHandler.removeCallbacks(endCompositorPulse);
         updateCompositorHeartbeat();
     }

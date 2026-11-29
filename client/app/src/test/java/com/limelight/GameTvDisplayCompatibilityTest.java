@@ -278,4 +278,59 @@ public class GameTvDisplayCompatibilityTest {
         game.onResume();
         assertNull("unlocked keepalive does not resume after pause", game.videoOutput.compositorHeartbeat);
     }
+
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public void stopThenSecondKeepOnEscalatesFromSurfaceControlTo100MsViewAlpha() throws Exception {
+        Game game = connecting(false);
+        game.streamView.initializeSurface(false);
+        game.surfaceCreated = true;
+        start(game);
+
+        // First auto keepalive attempt starts in stream mode (SurfaceControl on Android TV 14+).
+        game.videoOutput.setAutoCompositorKeepalive(true);
+        shadowOf(Looper.getMainLooper()).idle();
+        CompositorHeartbeat first = game.videoOutput.compositorHeartbeat;
+        assertNotNull("first auto KeepOn starts keepalive", first);
+        assertFalse("first attempt does not start in escalated 100 ms View fallback",
+                game.videoOutput.autoCompositorViewFallback);
+
+        // Simulate Android TV 14+ where the first auto keepalive succeeded in SurfaceControl mode.
+        Class<?> modeClass = Class.forName("com.limelight.ui.CompositorHeartbeat$Mode");
+        Object scMode = Enum.valueOf((Class<Enum>) modeClass, "SURFACE_CONTROL_CLEAR");
+        ReflectionHelpers.setField(first, "mode", scMode);
+        assertTrue(first.usesSurfaceControl());
+
+        // CompositorWatch emits Stop when SurfaceControl keepalive fails to prevent HWC freezes.
+        game.videoOutput.setAutoCompositorKeepalive(false);
+        shadowOf(Looper.getMainLooper()).idle();
+        assertNull("Stop tears down first keepalive", game.videoOutput.compositorHeartbeat);
+        assertTrue("surfaceControlKeepaliveTried must survive setAutoCompositorKeepalive(false)",
+                game.videoOutput.surfaceControlKeepaliveTried);
+
+        // Second KeepOn retry must escalate to the 100 ms imperceptible VIEW_ALPHA keepalive.
+        game.videoOutput.setAutoCompositorKeepalive(true);
+        shadowOf(Looper.getMainLooper()).idle();
+        CompositorHeartbeat second = game.videoOutput.compositorHeartbeat;
+        assertNotNull("second KeepOn starts escalated keepalive", second);
+        assertTrue("second KeepOn sets autoCompositorViewFallback",
+                game.videoOutput.autoCompositorViewFallback);
+        assertFalse("escalated keepalive must use View fallback instead of SurfaceControl",
+                second.usesSurfaceControl());
+        ViewGroup holder = (ViewGroup) game.renderView.getParent();
+        assertTrue("escalated keepalive must be 100 ms VIEW_ALPHA",
+                second.matchesStreamTarget(holder, game.renderView.getSurfaceView(), true));
+        View escalatedDot = dot(game);
+        assertNotNull("escalated View keepalive attaches imperceptible dot", escalatedDot);
+        int phaseOne = color(escalatedDot);
+        idle(CompositorHeartbeat.INTERVAL_MS);
+        assertNotEquals("escalated View keepalive ticks every 100 ms", phaseOne, color(escalatedDot));
+
+        // Full session clear resets escalation state for the next stream.
+        game.videoOutput.clearAutoCompositorKeepalive();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertNull(game.videoOutput.compositorHeartbeat);
+        assertFalse(game.videoOutput.surfaceControlKeepaliveTried);
+        assertFalse(game.videoOutput.autoCompositorViewFallback);
+    }
 }

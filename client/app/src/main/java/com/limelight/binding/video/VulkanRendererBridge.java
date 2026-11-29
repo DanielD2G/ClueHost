@@ -91,6 +91,7 @@ public class VulkanRendererBridge {
     private static Boolean supported;
     private static boolean hdrColorSpaces;
     private static String unsupportedReason;
+    private static boolean probedWithAppContext;
     private static volatile Context appContext;
 
     // handle and decoderSurface are used under the gate's lock once the renderer is running
@@ -110,20 +111,31 @@ public class VulkanRendererBridge {
      * Supplies the application context so the Vulkan video renderer can use the user's selected
      * custom Vulkan driver from {@link GpuDriverStore} when one is configured.
      */
-    public static void setAppContext(Context context) {
+    public static synchronized void setAppContext(Context context) {
         if (context == null) return;
         Context app = context.getApplicationContext();
         appContext = app != null ? app : context;
+        if (supported != null && !probedWithAppContext) {
+            supported = null;
+            hdrColorSpaces = false;
+            unsupportedReason = null;
+        }
     }
 
-    static void setAppContextForTest(Context context) {
+    static synchronized void setAppContextForTest(Context context) {
         appContext = context;
+        if (context != null && supported != null && !probedWithAppContext) {
+            supported = null;
+            hdrColorSpaces = false;
+            unsupportedReason = null;
+        }
     }
 
     static synchronized void onCustomDriverChanged() {
         supported = null;
         hdrColorSpaces = false;
         unsupportedReason = null;
+        probedWithAppContext = false;
     }
 
     /**
@@ -136,9 +148,10 @@ public class VulkanRendererBridge {
             boolean result = false;
             boolean hdr = false;
             String reason = null;
+            Context ctx = appContext;
+            probedWithAppContext = ctx != null;
             try {
                 nativeOps.loadLibrary();
-                Context ctx = appContext;
                 GpuDriverStore.Driver custom = (ctx != null && GpuDriverStore.isSupported())
                         ? GpuDriverStore.selected(ctx) : null;
                 if (custom != null) {

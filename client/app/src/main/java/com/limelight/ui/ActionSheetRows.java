@@ -381,7 +381,7 @@ final class ActionSheetRows {
         return note;
     }
 
-    static void addInfo(Context context, android.view.ViewGroup parent, CharSequence label, CharSequence value, int spacing) {
+    static LinearLayout addInfo(Context context, android.view.ViewGroup parent, CharSequence label, CharSequence value, int spacing) {
         LinearLayout row = new LinearLayout(context);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(spacing, spacing / 2, spacing, spacing / 2);
@@ -405,6 +405,7 @@ final class ActionSheetRows {
         row.setContentDescription(label + ": " + value);
         parent.addView(row, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
+        return row;
     }
 
     static void styleRow(Context context, boolean television, MaterialButton button) {
