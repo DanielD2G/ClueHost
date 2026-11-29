@@ -638,4 +638,26 @@
     <string name="hub_override_explain">Ghi đè của máy chủ ưu tiên theo thứ tự: trò chơi trên thiết bị này, trò chơi, thiết bị, rồi mặc định PC (%1$s).</string>
     <string name="hub_sync_profiles_section">Hồ sơ phát trực tuyến đã đồng bộ</string>
     <string name="hub_sync_no_profiles">Chưa có hồ sơ đồng bộ nào được lưu trên PC này.</string>
+    <string name="party_audio_title">Âm thanh nhóm</string>
+    <string name="party_audio_loading">Đang tải âm thanh nhóm…</string>
+    <string name="party_audio_waiting">Đang chờ PC…</string>
+    <string name="party_audio_game_volume">Âm lượng trò chơi</string>
+    <string name="party_audio_voice_volume">Âm lượng giọng nói</string>
+    <string name="party_audio_ducking">Giảm âm game khi nói</string>
+    <string name="party_audio_ducking_off">Tắt</string>
+    <string name="party_audio_ducking_subtle">Nhẹ (-6 dB)</string>
+    <string name="party_audio_ducking_clear">Rõ (-12 dB)</string>
+    <string name="party_audio_mute_voices">Tắt tiếng giọng nói nhóm</string>
+    <string name="party_audio_participants">Người tham gia</string>
+    <string name="party_audio_badge_host">Chủ phòng</string>
+    <string name="party_audio_badge_you">Bạn</string>
+    <string name="party_audio_speaking">Đang nói</string>
+    <string name="party_audio_no_mic">Không có micrô hoạt động</string>
+    <string name="party_audio_mute_for_me">Tắt tiếng đối với tôi</string>
+    <string name="party_audio_stereo_pan">Cân bằng stereo</string>
+    <string name="party_audio_pc_speakers">Đầu ra loa PC</string>
+    <string name="party_audio_play_pc_speakers">Phát trên loa PC</string>
+    <string name="party_audio_owner_only_note">Chỉ thiết bị chủ trì phiên này mới có thể đổi đầu ra loa PC.</string>
+    <string name="party_audio_pc_speakers_unavailable">Không thể phát trên loa PC khi đang truyền phát (thiết bị bận hoặc ngắt kết nối). Tai nghe và các thiết bị từ xa vẫn hoạt động bình thường.</string>
+    <string name="party_audio_bt_a2dp_notice">Đang dùng micrô tích hợp của thiết bị để giữ âm thanh stereo cho tai nghe Bluetooth.</string>
 </resources>

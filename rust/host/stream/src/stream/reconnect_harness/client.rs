@@ -86,6 +86,8 @@ pub struct Client {
     pub clipboard: Notices,
     /// Launch curtain states (0x5548) the host sent.
     pub curtain: Notices,
+    /// Couch Party Audio state syncs (0x554C) the host sent.
+    pub party_audio: Notices,
     /// Frame Warp messages (0x5544 to 0x5546) the host sent, with their types.
     pub frame_warp: FrameWarpMessages,
     /// Plain control messages for the worker to send, reliable.
@@ -123,6 +125,7 @@ impl Client {
         let rate_answers = Notices::default();
         let clipboard = Notices::default();
         let curtain = Notices::default();
+        let party_audio = Notices::default();
         let frame_warp = FrameWarpMessages::default();
         let outbox = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
         let control_move = Arc::<Mutex<Option<UdpSocket>>>::default();
@@ -163,6 +166,7 @@ impl Client {
         let worker_rate_answers = rate_answers.clone();
         let worker_clipboard = clipboard.clone();
         let worker_curtain = curtain.clone();
+        let worker_party_audio = party_audio.clone();
         let worker_frame_warp = frame_warp.clone();
         let worker_rounds = rounds.clone();
         let worker_keyframe_heartbeat = keyframe_heartbeat.clone();
@@ -212,6 +216,13 @@ impl Client {
                             == rubylight_protocol::launch_curtain::LAUNCH_CURTAIN_STATE_MESSAGE_TYPE
                         {
                             worker_curtain
+                                .lock()
+                                .unwrap()
+                                .push((Instant::now(), payload.clone()));
+                        }
+                        if kind == rubylight_protocol::party_audio::PARTY_AUDIO_CONTROL_MESSAGE_TYPE
+                        {
+                            worker_party_audio
                                 .lock()
                                 .unwrap()
                                 .push((Instant::now(), payload.clone()));
@@ -311,6 +322,7 @@ impl Client {
             rate_answers,
             clipboard,
             curtain,
+            party_audio,
             frame_warp,
             outbox,
             control_move,

@@ -194,6 +194,11 @@ final class GameMenuActions {
         hostActions.quickSuspend.reset();
     }
 
+    void onPartyAudioWire(byte[] payload) {
+        if (game.isFinishing() || game.isDestroyed()) return;
+        hostActions.onPartyAudioWire(payload);
+    }
+
     // What the stream menu offers right now. Host features and permissions decide the rest.
     private com.limelight.ui.StreamMenu.Options streamMenuOptions() {
         com.limelight.ui.StreamMenu.Options options = new com.limelight.ui.StreamMenu.Options(game.app.getRole(), game.conn.getHostDetails());
@@ -212,6 +217,7 @@ final class GameMenuActions {
         options.microphoneMuted = game.conn.isMicrophoneMuted();
         options.nightModeOffered = game.conn.offersHostAudio(com.limelight.nativeapi.NativeCapabilities.NIGHT_MODE);
         options.headphoneSurroundOffered = game.conn.offersHostAudio(com.limelight.nativeapi.NativeCapabilities.HEADPHONE_SURROUND);
+        options.partyAudioOffered = com.limelight.ui.PartyAudioSheet.hostOffers(game.conn.getHostDetails());
         options.hostAudio = hostActions.hostAudio();
         options.hostAudioUnread = hostActions.hostAudioUnread();
         options.quickSuspendOffered = hostActions.quickSuspend.offered();
@@ -258,8 +264,11 @@ final class GameMenuActions {
                 game.getString(R.string.launch_warning_virtual_display_disabled_by_client));
         options.encoderLoad = game.overlays.encoderLoad();
         options.dvr = game.streamDvr;
-        // Clips opens for Instant Replay's cards while the host offers Stream DVR for this stream.
-        if (options.dvr != null) options.gates = java.util.Collections.singleton("stream_dvr");
+        // Open feature-gated Control Center cards strictly from HostCapabilities.
+        java.util.Set<String> gates = new java.util.HashSet<>();
+        if (options.dvr != null) gates.add("stream_dvr");
+        if (options.partyAudioOffered) gates.add("party_audio");
+        if (!gates.isEmpty()) options.gates = gates;
         return options;
     }
 
@@ -334,6 +343,7 @@ final class GameMenuActions {
             case RESUME_GAME: action = () -> hostActions.quickSuspend.choose(item); break;
             case SAVE_CLIP:
             case RECORD: action = () -> { if (game.streamDvr != null) game.streamDvr.choose(item); }; break;
+            case PARTY_MIX: action = hostActions::showPartyAudio; break;
             case RECONNECT: action = game.streamRecovery::reconnectStream; break;
             case DISCONNECT: action = this::leaveStream; break;
             case CONFIRM_DISCONNECT: action = this::confirmDisconnect; break;

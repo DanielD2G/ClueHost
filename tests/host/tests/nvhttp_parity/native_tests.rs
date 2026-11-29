@@ -59,6 +59,8 @@ mod launcher;
 mod neural;
 #[path = "native_tests/pairing.rs"]
 mod pairing;
+#[path = "native_tests/party_audio.rs"]
+mod party_audio;
 #[path = "native_tests/power.rs"]
 mod power;
 #[path = "native_tests/radeon.rs"]

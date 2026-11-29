@@ -35,6 +35,8 @@ public final class NativeCapabilities {
     public static final String NIGHT_MODE = "audio.night_mode";
     /** GET /audio and POST /audio/settings carry headphone surround for this device's stream. */
     public static final String HEADPHONE_SURROUND = "audio.headphone_surround";
+    /** GET/POST /audio/party carry Couch Party Audio mix, per-guest spatial controls, and PC speaker mirroring. */
+    public static final String AUDIO_PARTY = "audio.party";
     /** GET /session/suspend reads Quick Suspend's state; POST /session/suspend and /session/resume pause and resume the game. */
     public static final String QUICK_SUSPEND = "session.quick_suspend";
 

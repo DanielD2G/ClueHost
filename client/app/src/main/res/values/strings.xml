@@ -683,4 +683,26 @@
     <string name="hub_override_explain">Host overrides take precedence in order: game on this device, game, device, then PC defaults (%1$s).</string>
     <string name="hub_sync_profiles_section">Synced stream profiles</string>
     <string name="hub_sync_no_profiles">No synced profiles saved on this PC yet.</string>
+    <string name="party_audio_title">Party Audio</string>
+    <string name="party_audio_loading">Loading party audio…</string>
+    <string name="party_audio_waiting">Waiting for the PC…</string>
+    <string name="party_audio_game_volume">Game volume</string>
+    <string name="party_audio_voice_volume">Voice volume</string>
+    <string name="party_audio_ducking">Voice ducking</string>
+    <string name="party_audio_ducking_off">Off</string>
+    <string name="party_audio_ducking_subtle">Subtle (-6 dB)</string>
+    <string name="party_audio_ducking_clear">Clear (-12 dB)</string>
+    <string name="party_audio_mute_voices">Mute party voices</string>
+    <string name="party_audio_participants">Participants</string>
+    <string name="party_audio_badge_host">Host</string>
+    <string name="party_audio_badge_you">You</string>
+    <string name="party_audio_speaking">Speaking</string>
+    <string name="party_audio_no_mic">No microphone active</string>
+    <string name="party_audio_mute_for_me">Mute for me</string>
+    <string name="party_audio_stereo_pan">Stereo pan</string>
+    <string name="party_audio_pc_speakers">PC speaker output</string>
+    <string name="party_audio_play_pc_speakers">Play on PC speakers</string>
+    <string name="party_audio_owner_only_note">Only the device hosting this session can change PC speaker output.</string>
+    <string name="party_audio_pc_speakers_unavailable">Could not play on PC speakers while streaming (device busy or disconnected). Headphones and remote devices continue normally.</string>
+    <string name="party_audio_bt_a2dp_notice">Using your device’s built-in mic to keep Bluetooth headphones in stereo.</string>
 </resources>

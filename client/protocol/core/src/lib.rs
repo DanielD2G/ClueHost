@@ -33,6 +33,7 @@ pub mod mic;
 pub mod nvidia_enhance;
 pub mod packed444;
 pub mod pairing_uri;
+pub mod party_audio;
 pub mod pen;
 pub mod phase_lock;
 pub mod pipeline_rates;

@@ -7,7 +7,7 @@ use super::launch_warning::LaunchWarning;
 use super::luminance::DisplayLuminance;
 use super::transport::encode_query;
 use super::{
-    der, launch_failure, xml, Error, Scheme, ServerInfo, LAUNCH_READ_TIMEOUT, LONG_CONNECT_TIMEOUT,
+    Error, LAUNCH_READ_TIMEOUT, LONG_CONNECT_TIMEOUT, Scheme, ServerInfo, der, launch_failure, xml,
 };
 use crate::sdp::AudioConfiguration;
 use rubylight_protocol::clipboard_sync;
@@ -81,6 +81,9 @@ pub struct LaunchRequest {
     /// state (`rlLaunchCurtain=1`, control message 0x5548), so the client can cover the PC's
     /// desktop and launchers until the game is in front. Only a stream with a picture asks.
     pub launch_curtain: bool,
+    /// Opts this stream into Couch Party Audio control sync (`rlPartyAudio=1`, `0x554C`) when
+    /// the host advertises [`Feature::PartyAudio`].
+    pub party_audio: bool,
     /// The display's luminance, sent at launch to hosts other than Rubylight (which gets it in
     /// the DisplayCaps control message); `None` leaves it to the host.
     pub display_luminance: Option<DisplayLuminance>,
@@ -129,6 +132,7 @@ impl Default for LaunchRequest {
             confirm_replace: false,
             clipboard_sync: false,
             launch_curtain: false,
+            party_audio: false,
             display_luminance: None,
             rtx_hdr: None,
             rtx_video: None,
@@ -474,6 +478,12 @@ impl LaunchRequest {
             q.push_str(&format!(
                 "&{}=1",
                 rubylight_protocol::launch_curtain::LAUNCH_PARAMETER
+            ));
+        }
+        if self.party_audio && self.role == AppRole::Stream && caps.has(Feature::PartyAudio) {
+            q.push_str(&format!(
+                "&{}=1",
+                rubylight_protocol::party_audio::LAUNCH_PARAMETER
             ));
         }
         if !input_only {

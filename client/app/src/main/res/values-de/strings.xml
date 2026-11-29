@@ -638,4 +638,26 @@
     <string name="hub_override_explain">Host-Überschreibungen greifen in dieser Reihenfolge: Spiel auf diesem Gerät, Spiel, Gerät, dann PC-Standards (%1$s).</string>
     <string name="hub_sync_profiles_section">Synchronisierte Stream-Profile</string>
     <string name="hub_sync_no_profiles">Auf diesem PC sind noch keine synchronisierten Profile gespeichert.</string>
+    <string name="party_audio_title">Party-Audio</string>
+    <string name="party_audio_loading">Party-Audio wird geladen…</string>
+    <string name="party_audio_waiting">Warten auf den PC…</string>
+    <string name="party_audio_game_volume">Spiellautstärke</string>
+    <string name="party_audio_voice_volume">Sprachlautstärke</string>
+    <string name="party_audio_ducking">Sprachabsenkung</string>
+    <string name="party_audio_ducking_off">Aus</string>
+    <string name="party_audio_ducking_subtle">Dezent (-6 dB)</string>
+    <string name="party_audio_ducking_clear">Deutlich (-12 dB)</string>
+    <string name="party_audio_mute_voices">Party-Stimmen stummschalten</string>
+    <string name="party_audio_participants">Teilnehmer</string>
+    <string name="party_audio_badge_host">Host</string>
+    <string name="party_audio_badge_you">Du</string>
+    <string name="party_audio_speaking">Spricht</string>
+    <string name="party_audio_no_mic">Kein Mikrofon aktiv</string>
+    <string name="party_audio_mute_for_me">Für mich stummschalten</string>
+    <string name="party_audio_stereo_pan">Stereo-Balance</string>
+    <string name="party_audio_pc_speakers">PC-Lautsprecherausgabe</string>
+    <string name="party_audio_play_pc_speakers">Über PC-Lautsprecher wiedergeben</string>
+    <string name="party_audio_owner_only_note">Nur das Gerät, das diese Sitzung hostet, kann die PC-Lautsprecherausgabe ändern.</string>
+    <string name="party_audio_pc_speakers_unavailable">Wiedergabe über PC-Lautsprecher während des Streams nicht möglich (Gerät belegt oder getrennt). Kopfhörer und verbundene Geräte laufen normal weiter.</string>
+    <string name="party_audio_bt_a2dp_notice">Das integrierte Mikrofon wird verwendet, damit Bluetooth-Kopfhörer in Stereo bleiben.</string>
 </resources>

@@ -8,6 +8,7 @@
 mod binaural;
 mod hrir;
 mod night;
+pub mod party;
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
@@ -411,6 +412,7 @@ pub struct Chain {
     output_channels: usize,
     night: Night,
     surround: Option<Surround>,
+    party: party::PartyMixer,
     source_known: bool,
     bad_samples: bool,
 }
@@ -500,6 +502,7 @@ impl Chain {
             output_channels,
             night: Night::default(),
             surround,
+            party: party::PartyMixer::new(),
             source_known: false,
             bad_samples: false,
         })
@@ -533,6 +536,17 @@ impl Chain {
 
     /// Turns a packet of `capture_channels` into one of `output_channels`.
     pub fn process(&mut self, packet: &mut Vec<f32>, settings: Settings) {
+        self.process_with_party(packet, settings, None);
+    }
+
+    /// As [`Self::process`], running optional lock-free Couch Party Audio mixing between surround
+    /// downmix and Night mode (single relaxed atomic bypass when inactive).
+    pub fn process_with_party(
+        &mut self,
+        packet: &mut Vec<f32>,
+        settings: Settings,
+        party: Option<(&party::PartyControls, &party::PartyVoiceBus)>,
+    ) {
         let mut rendered = false;
         if let Some(surround) = &mut self.surround {
             for sample in packet.iter_mut() {
@@ -546,12 +560,19 @@ impl Chain {
             rendered = surround.process(packet, settings.headphone_surround);
             std::mem::swap(packet, &mut surround.output);
         }
+        let party_ran = match party {
+            Some((controls, bus)) => {
+                self.party
+                    .process(packet, self.output_channels, controls, bus)
+            }
+            None => false,
+        };
         let clipped = self
             .night
             .process(packet, self.output_channels, settings.night_mode);
-        // Night's clipper covers the frames it processed; the HRIRs' safety
-        // clipper only the rest, so no sample is clipped twice.
-        if rendered {
+        // Night's clipper covers the frames it processed; the safety clipper covers the rest
+        // when HRIR rendering or party voice mixing ran, so no sample is clipped twice.
+        if rendered || party_ran {
             for sample in &mut packet[clipped * self.output_channels..] {
                 *sample = night::soft_clip(*sample);
             }
@@ -560,7 +581,9 @@ impl Chain {
 
     /// Whether NaN or infinite samples were replaced since the last call.
     pub fn take_bad_samples(&mut self) -> bool {
-        self.night.take_bad_samples() | std::mem::take(&mut self.bad_samples)
+        self.night.take_bad_samples()
+            | self.party.take_bad_samples()
+            | std::mem::take(&mut self.bad_samples)
     }
 
     pub fn capture_channels(&self) -> usize {

@@ -482,6 +482,7 @@ fn handle_disconnect(
     // Its forwarded USB devices detach; the client is gone, so nobody
     // hears.
     drop(h.usb.end_session(&p.id));
+    h.party_audio.unregister_stream(&p.id, &h.directory);
     if let Some(session) = session
         && session.launch.role == Role::RemoteMonitor
         && h.config.read().unwrap().remove_remote_monitor()
@@ -642,7 +643,7 @@ fn poll_peer(
         p.input_released = true;
     }
     tick_and_send_qos(host, peer_id, p, &s, poll_feedback);
-    send_extension_updates(h, host, peer_id, p, &s);
+    send_extension_updates(h, control_wake, host, peer_id, p, &s);
     super::quick_suspend::send(h, control_wake, host, peer_id, p, &s);
     super::launch_curtain::send(h, host, peer_id, p, &s);
     send_clipboard_and_focus_updates(h, control_wake, host, peer_id, p, &s);

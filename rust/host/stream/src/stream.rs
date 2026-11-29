@@ -24,6 +24,7 @@ mod game_audio;
 mod hdr;
 mod instance_audio;
 mod keyboard_layout;
+pub mod party_audio;
 mod qos;
 mod roaming;
 pub(crate) mod slices;

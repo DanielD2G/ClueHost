@@ -21,6 +21,7 @@ pub mod hub;
 pub mod library;
 pub mod neural;
 pub mod pairing;
+pub mod party_audio;
 pub mod power;
 pub mod quick_suspend;
 pub mod radeon;
@@ -125,4 +126,7 @@ pub mod feature {
     /// [`crate::hub`]: `GET /hub/snapshot`, `PUT`/`DELETE /hub/profiles/{id}`, and
     /// `GET /hub/covers/{app_id}` sync covers, stream profiles, and override visibility.
     pub const HUB_SYNC: &str = "hub.sync";
+    /// [`crate::party_audio`]: `GET` and `POST /audio/party` read and adjust per-device Couch
+    /// Party Audio mix, voice ducking, per-slot pan/mute, and host speaker mirroring.
+    pub const AUDIO_PARTY: &str = "audio.party";
 }

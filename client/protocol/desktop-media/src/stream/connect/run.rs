@@ -83,6 +83,7 @@ pub(crate) fn connect(
         // setting decides whether the stream's DESCRIBE offers the curtain. Dual screen's second
         // screen shows the same start without one: the curtain is the main screen's.
         launch_curtain: !crate::second_screen::this_process(),
+        party_audio: role == AppRole::Stream && plan.info.capabilities.has(Feature::PartyAudio),
         ..Default::default()
     };
     if plan.record.server_certificate.is_none() {
@@ -595,6 +596,8 @@ pub(crate) fn connect(
         stream_dvr: plan.info.capabilities.has(Feature::StreamDvr)
             && outcome.host_control_messages.contains(&rubylight_protocol::stream_dvr::DVR_STATE_MESSAGE_TYPE)
             && role == AppRole::Stream,
+        party_audio: plan.info.capabilities.has(Feature::PartyAudio) && role == AppRole::Stream,
+        party_audio_control: outcome.host_control_messages.contains(&rubylight_protocol::party_audio::PARTY_AUDIO_CONTROL_MESSAGE_TYPE),
         usb: if !settings.usb_forwarding {
             Availability::Unknown
         } else if !usb_ask_started {

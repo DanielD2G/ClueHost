@@ -99,6 +99,9 @@ public interface NvConnectionListener {
     /** The launch curtain changed ({@code CurtainBridge.state()}). On any thread. */
     default void launchCurtainChanged() {}
 
+    /** Couch Party Audio StateSync frame (0x554C). On the control receive thread. */
+    default void partyAudio(byte[] payload) {}
+
     default void setAdaptiveTriggers(short controllerNumber, byte eventFlags, byte typeLeft,
                                      byte typeRight, byte[] left, byte[] right) {}
 

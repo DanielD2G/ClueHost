@@ -12,8 +12,8 @@ use std::collections::BTreeMap;
 use anyhow::{Result, bail};
 use rubylight_protocol::{
     audio_ext, clipboard_sync, controller_identity, cursor_shape, fec_report, frame_warp,
-    frame_warp_v2, hdr, keyboard_layout, launch_curtain, pen, pipeline_rates, quick_suspend,
-    rate_change, stream_dvr, text_input, transport_feedback, usb, video_packet,
+    frame_warp_v2, hdr, keyboard_layout, launch_curtain, party_audio, pen, pipeline_rates,
+    quick_suspend, rate_change, stream_dvr, text_input, transport_feedback, usb, video_packet,
 };
 
 pub use rubylight_protocol::fec_report::FecChoice;
@@ -144,6 +144,11 @@ pub struct Offered {
     pub hdr_dynamic_control: bool,
     /// `AwayWakeRelayVersion`: Play over the internet and Away wake relay are both on.
     pub away_wake_relay: bool,
+    /// `PartyAudioVersion` serverinfo element: Couch Party Audio routing & spatial mix.
+    pub party_audio: bool,
+    /// Party Audio control channel (`0x554C`), in the DESCRIBE of a stream whose launch asked
+    /// with `rlPartyAudio=1`.
+    pub party_audio_stream: bool,
 }
 
 impl Offered {
@@ -175,6 +180,8 @@ impl Offered {
         max_video_packet: 0,
         hdr_dynamic_control: false,
         away_wake_relay: false,
+        party_audio: false,
+        party_audio_stream: false,
     };
 
     /// The serverinfo elements of what is offered, in a fixed order; none for
@@ -271,6 +278,12 @@ impl Offered {
         if self.away_wake_relay {
             fields.push((AWAY_WAKE_RELAY_SERVERINFO_FIELD, version()));
         }
+        if self.party_audio {
+            fields.push((
+                party_audio::SERVERINFO_FIELD,
+                party_audio::SERVERINFO_VERSION.to_string(),
+            ));
+        }
         fields
     }
 
@@ -356,6 +369,10 @@ impl Offered {
             (
                 self.quick_suspend,
                 quick_suspend::QUICK_SUSPEND_MESSAGE_TYPE,
+            ),
+            (
+                self.party_audio_stream,
+                party_audio::PARTY_AUDIO_CONTROL_MESSAGE_TYPE,
             ),
         ]
         .into_iter()

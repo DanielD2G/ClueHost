@@ -25,9 +25,9 @@ use nightjar_core::http::native_api::session::{ActionId, CouchMenu, CouchMenuReq
 use nightjar_core::http::native_api::wake::Wake;
 use nightjar_core::http::{
     AddedGame, ClientIdentity, Coop, CoopJoined, Error, GuestAction, HostClient, HostUpdate,
-    InviteCreate, InviteCreated, NativeCapabilities, NativeLibrary, PairingApprove, PairingApproved,
-    PairingRequests, PcPower, PcPowerOffer, PowerError, PowerReply, Refusal, SessionGuests,
-    StreamMove, update_arrived, valid_pairing_pin,
+    InviteCreate, InviteCreated, NativeCapabilities, NativeLibrary, PairingApprove,
+    PairingApproved, PairingRequests, PcPower, PcPowerOffer, PowerError, PowerReply, Refusal,
+    SessionGuests, StreamMove, update_arrived, valid_pairing_pin,
 };
 use nightjar_core::http::{Neural, NeuralWrite};
 
@@ -468,6 +468,7 @@ pub fn request(endpoint: &Endpoint, op: &str, argument: &str) -> String {
         Ok(client) if op == "session.curtain.dismiss" => ok(client.dismiss_launch_curtain()),
         Ok(client) => quick_suspend::execute(&client, op)
             .or_else(|| stream_doctor::execute(&client, op, argument))
+            .or_else(|| party_audio::execute(&client, op, argument))
             .or_else(|| crate::hub_sync::execute(&client, op, argument))
             .unwrap_or_else(|| execute(&client, op, argument)),
         Err(error) => error_envelope(&error),
@@ -561,6 +562,7 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_nativeApiRequ
     }
 }
 
+mod party_audio;
 mod quick_suspend;
 mod stream_doctor;
 

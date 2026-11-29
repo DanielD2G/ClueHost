@@ -302,6 +302,16 @@ public final class NightjarJni {
 
     public static native boolean sendStreamDvr(int requestId, int op, int durationSecs);
 
+    public static native boolean sendPartyAudioOwnMix(
+            int revision, int gamePct, int voicePct, int duckingCode, boolean muted, boolean continuous);
+
+    public static native boolean sendPartyAudioGuestSlot(
+            int revision, int slotId, boolean mutedForMe, int volumePct, int panPct, boolean continuous);
+
+    public static native boolean sendPartyAudioHostOutput(int revision, boolean couchMirror);
+
+    public static native void flushPartyAudioThrottle();
+
     public static native boolean sendKeyboardLayout(String bcp47Tag);
 
     public static native int clipboardSyncStart(String current);

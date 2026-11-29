@@ -9,7 +9,7 @@
 
 use crate::{
     clipboard_sync, control, controller_identity, cursor_shape, fec_report, frame_warp,
-    keyboard_layout, launch_curtain, pen, phase_lock, pipeline_rates, ps_speaker_pcm,
+    keyboard_layout, launch_curtain, party_audio, pen, phase_lock, pipeline_rates, ps_speaker_pcm,
     quick_suspend, rate_change, steam_controller, stream_dvr, text_input, transport_feedback, usb,
 };
 use core::ops::RangeInclusive;
@@ -106,6 +106,10 @@ pub const CONTROL_IDS: &[(u16, &str)] = &[
     ),
     (stream_dvr::DVR_STATE_MESSAGE_TYPE, "stream DVR"),
     (quick_suspend::QUICK_SUSPEND_MESSAGE_TYPE, "quick suspend"),
+    (
+        party_audio::PARTY_AUDIO_CONTROL_MESSAGE_TYPE,
+        "couch party audio",
+    ),
     (0x5601, "DualSense haptics"),
     (
         ps_speaker_pcm::PS_SPEAKER_PCM_MESSAGE_TYPE,
@@ -273,6 +277,7 @@ mod tests {
             0x5549, // frame warp 2 meta
             0x554A, // stream DVR
             0x554B, // quick suspend
+            0x554C, // couch party audio
         ];
         assert_eq!(new, expected);
     }

@@ -151,6 +151,10 @@ pub struct Facts {
     pub rate_change: bool,
     /// The host offers Stream DVR and listed 0x554A: the menu's Save clip and recording.
     pub stream_dvr: bool,
+    /// The host offers Couch Party Audio (`Feature::PartyAudio`) on this stream.
+    pub party_audio: bool,
+    /// The host listed `0x554C` in DESCRIBE for live Party Audio control sync.
+    pub party_audio_control: bool,
     /// Whether the PC forwards USB devices and lets this device attach them; asked only while
     /// the setting is on.
     pub usb: Availability,

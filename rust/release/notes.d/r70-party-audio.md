@@ -1,0 +1,3 @@
+# Couch Party Audio
+- **Couch Party Audio routing and spatial mix.** Every streaming device can now balance game volume, party voice volume, optional voice ducking (Off, Subtle -6 dB, Clear -12 dB), per-guest mute, volume, and stereo pan (`0x554C` and `/api/native/v1/audio/party`) without hearing its own microphone echoed back. Solo streams with default settings bypass the mixer with zero added latency or allocations.
+- **Play on PC speakers (host couch mirror).** The session owner can mirror game audio to the PC's pre-stream physical speakers during a stream; a crash-safe recovery journal (`party-audio-recovery.json`) restores host speaker state cleanly on disconnect, session end, or crash, and virtual endpoints are never restored as the Windows default speaker.

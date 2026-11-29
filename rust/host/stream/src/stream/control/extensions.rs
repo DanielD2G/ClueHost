@@ -162,6 +162,10 @@ pub(super) fn handle_extension_packet(
         rubylight_protocol::stream_dvr::DVR_STATE_MESSAGE_TYPE => {
             crate::stream::dvr::handle_control(h, control_wake, s, payload, encrypted);
         }
+        // Couch Party Audio (0x554C): mix controls, per-guest overrides, and PC speaker mirror.
+        rubylight_protocol::party_audio::PARTY_AUDIO_CONTROL_MESSAGE_TYPE => {
+            crate::stream::party_audio::handle_control(h, control_wake, s, payload, encrypted);
+        }
         _ => return false,
     }
     true
@@ -259,6 +263,7 @@ fn handle_rate_change(h: &Shared, p: &mut ControlPeer, s: &Arc<Session>, payload
 /// `peer_id`.
 pub(super) fn send_extension_updates(
     h: &Shared,
+    control_wake: &Arc<UdpSocket>,
     host: &mut Host<ControlSocket>,
     peer_id: PeerID,
     p: &mut ControlPeer,
@@ -318,6 +323,8 @@ pub(super) fn send_extension_updates(
     }
     // Stream DVR state and clip results (0x554A), reliable and in order.
     crate::stream::dvr::send_outgoing(host, peer_id, p, s);
+    // Couch Party Audio state syncs (0x554C), reliable and only to opted-in peers.
+    crate::stream::party_audio::send_outgoing(h, control_wake, host, peer_id, p, s);
     // Rate change answers (0x553C), reliable and in order.
     if s.rate_changes.queued() {
         while let Some(result) = s.rate_changes.take() {

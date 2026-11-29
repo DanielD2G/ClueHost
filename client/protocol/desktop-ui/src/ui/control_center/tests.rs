@@ -30,6 +30,7 @@ fn everything() -> Available {
         guests: true,
         suspend: Some(false),
         dvr: None,
+        party_audio: false,
         exits: vec![HostExit::End, HostExit::QuitApp],
     }
 }

@@ -14,7 +14,7 @@ pub fn set_recovery_hooks(hooks: RecoveryJournalHooks) {
     let _ = RECOVERY_HOOKS.set(hooks);
 }
 
-pub(super) fn mark_audio(pending: bool) -> Result<()> {
+pub(crate) fn mark_audio(pending: bool) -> Result<()> {
     RECOVERY_HOOKS
         .get()
         .map_or(Ok(()), |hooks| (hooks.audio)(pending))

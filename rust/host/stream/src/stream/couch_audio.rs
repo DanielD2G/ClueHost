@@ -109,11 +109,28 @@ impl<'a> CouchAudio<'a> {
 
     /// Turns one packet of capture channels into the client's, with the settings as they are
     /// now; inactive reasons become session warnings.
+    #[cfg(test)]
     pub(super) fn process(
         &mut self,
         controls: &Controls,
         warnings: &Warnings,
         packet: &mut Vec<f32>,
+    ) {
+        self.process_with_party(controls, warnings, packet, None);
+    }
+
+    /// Turns one packet of capture channels into the client's, with the settings as they are
+    /// now, additionally applying lock-free Couch Party Audio mixing and voice ducking when
+    /// `party` is active (0.00 ms bypass when inactive); inactive reasons become session warnings.
+    pub(super) fn process_with_party(
+        &mut self,
+        controls: &Controls,
+        warnings: &Warnings,
+        packet: &mut Vec<f32>,
+        party: Option<(
+            &audio_dsp::party::PartyControls,
+            &audio_dsp::party::PartyVoiceBus,
+        )>,
     ) {
         let settings = controls.settings(self.start);
         self.report.update(
@@ -123,7 +140,7 @@ impl<'a> CouchAudio<'a> {
             settings,
             &mut self.chain,
         );
-        self.chain.process(packet, settings);
+        self.chain.process_with_party(packet, settings, party);
         let live = controls.live();
         if live != self.remembered {
             if let Some((memory, client, app)) = &self.memory {

@@ -638,4 +638,26 @@
     <string name="hub_override_explain">Nadpisania hosta działają w kolejności: gra na tym urządzeniu, gra, urządzenie, domyślne ustawienia PC (%1$s).</string>
     <string name="hub_sync_profiles_section">Zsynchronizowane profile strumienia</string>
     <string name="hub_sync_no_profiles">Na tym PC nie zapisano jeszcze zsynchronizowanych profili.</string>
+    <string name="party_audio_title">Dźwięk grupy</string>
+    <string name="party_audio_loading">Wczytywanie dźwięku grupy…</string>
+    <string name="party_audio_waiting">Oczekiwanie na PC…</string>
+    <string name="party_audio_game_volume">Głośność gry</string>
+    <string name="party_audio_voice_volume">Głośność głosu</string>
+    <string name="party_audio_ducking">Wyciszanie tła przy mowie</string>
+    <string name="party_audio_ducking_off">Wył.</string>
+    <string name="party_audio_ducking_subtle">Delikatne (-6 dB)</string>
+    <string name="party_audio_ducking_clear">Wyraźne (-12 dB)</string>
+    <string name="party_audio_mute_voices">Wycisz głosy grupy</string>
+    <string name="party_audio_participants">Uczestnicy</string>
+    <string name="party_audio_badge_host">Host</string>
+    <string name="party_audio_badge_you">Ty</string>
+    <string name="party_audio_speaking">Mówi</string>
+    <string name="party_audio_no_mic">Brak aktywnego mikrofonu</string>
+    <string name="party_audio_mute_for_me">Wycisz dla mnie</string>
+    <string name="party_audio_stereo_pan">Balans stereo</string>
+    <string name="party_audio_pc_speakers">Wyjście głośników PC</string>
+    <string name="party_audio_play_pc_speakers">Odtwarzaj na głośnikach PC</string>
+    <string name="party_audio_owner_only_note">Tylko urządzenie hostujące tę sesję może zmienić wyjście głośników PC.</string>
+    <string name="party_audio_pc_speakers_unavailable">Nie udało się odtworzyć na głośnikach PC podczas strumieniowania (urządzenie zajęte lub odłączone). Słuchawki i urządzenia zdalne działają normalnie.</string>
+    <string name="party_audio_bt_a2dp_notice">Używany jest wbudowany mikrofon, aby utrzymać dźwięk stereo w słuchawkach Bluetooth.</string>
 </resources>

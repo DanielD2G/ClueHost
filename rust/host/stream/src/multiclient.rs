@@ -234,6 +234,7 @@ pub(crate) fn sweep(h: &Shared) {
             "a guest's controllers were unplugged with its stream"
         );
     }
+    crate::stream::party_audio::sync_slots(h);
 }
 
 /// Watches the PC's own keyboard and mouse while a guest may hold them, and only then.

@@ -62,6 +62,7 @@ pub struct Methods {
     pub dvr_state: JStaticMethodID,
     pub dvr_clip: JStaticMethodID,
     pub launch_curtain: JStaticMethodID,
+    pub party_audio: JStaticMethodID,
 }
 
 pub struct Bridge {
@@ -143,6 +144,7 @@ pub fn init(env: &mut JNIEnv, class: &JClass) -> jni::errors::Result<()> {
         dvr_state: id("bridgeClDvrState", "(IIIIIIJJ)V")?,
         dvr_clip: id("bridgeClDvrClip", "(IIIIJ)V")?,
         launch_curtain: id("bridgeClLaunchCurtain", "()V")?,
+        party_audio: id("bridgeClPartyAudio", "([B)V")?,
     };
     let bridge = Arc::new(Bridge {
         vm: env.get_java_vm()?,

@@ -100,6 +100,7 @@ impl Host {
         // the move. Callers that end the streams first settle before they do: a stopped stream
         // no longer counts as arrived.
         self.settle_move();
+        self.party_audio.teardown(&self.directory);
         let teardown = self.session_teardown(crate::session_control::Scope::Game);
         // Stopping the app waits for it to exit, up to its exit timeout and
         // undo commands: never under the lock every serverinfo request takes.
@@ -429,6 +430,9 @@ impl Host {
         let session = crate::session_control::Control::new(&directory);
         let session_history = crate::session_history::History::load(&directory);
         let hub = crate::hub_store::HubStore::load(&directory, &warnings);
+        if let Err(error) = butterpollo_win_io::audio_party_route::recover(&directory) {
+            tracing::warn!(%error, "party-audio startup speaker recovery failed");
+        }
         let maintain_wake = Arc::new(tokio::sync::Notify::new());
         // A launch or a stream that starts ends the maintenance loop's idle wait.
         let sessions = Sessions::default().with_waker({
@@ -514,6 +518,7 @@ impl Host {
             session: Mutex::new(session),
             session_history,
             hub,
+            party_audio: Arc::new(crate::stream::party_audio::PartyHub::new()),
             confirmations: Mutex::new(Default::default()),
             app_audio: Mutex::new(None),
             app_display: Mutex::new(BTreeMap::new()),

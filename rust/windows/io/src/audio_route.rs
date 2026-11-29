@@ -229,7 +229,78 @@ pub fn recover(directory: &Path) -> Result<()> {
     if active.is_some() {
         bail!("audio routing is in use");
     }
-    restore(directory)
+    let route_res = restore(directory);
+    let party_res = crate::audio_party_route::recover(directory);
+    route_res.and(party_res)
+}
+
+/// Select the user's pre-stream physical speaker endpoint for couch mirroring, excluding any
+/// host-owned virtual speakers or microphone endpoints.
+pub fn pre_stream_physical_endpoint(directory: &Path) -> Option<Endpoint> {
+    let available = endpoints().ok()?;
+    let before = pending(directory)
+        .map(|journal| journal.before)
+        .unwrap_or_default();
+    select_physical_speaker(&available, &before).cloned()
+}
+
+pub(crate) fn select_physical_speaker<'a>(
+    available: &'a [Endpoint],
+    before: &[Option<String>; 3],
+) -> Option<&'a Endpoint> {
+    let is_physical = |ep: &Endpoint| {
+        !ep.virtual_sink
+            && !butterpollo_media_policy::audio_defaults::host_owned(&ep.name, &ep.adapter)
+    };
+    for saved in before.iter().flatten() {
+        if let Some(ep) = available
+            .iter()
+            .find(|ep| ep.id.eq_ignore_ascii_case(saved) && is_physical(ep))
+        {
+            return Some(ep);
+        }
+    }
+    available
+        .iter()
+        .find(|ep| ep.default && is_physical(ep))
+        .or_else(|| available.iter().find(|ep| is_physical(ep)))
+}
+
+/// Pick the fallback playback endpoint when Windows reports no console default (for example on a
+/// headless host with only a virtual audio sink active).
+pub(crate) fn select_fallback_default(available: &[Endpoint]) -> Option<&Endpoint> {
+    available
+        .iter()
+        .find(|endpoint| endpoint.default)
+        .or_else(|| available.iter().find(|endpoint| endpoint.virtual_sink))
+}
+
+/// Verify that `sink` is still present in the active playback endpoint list, falling back to an
+/// active default for non-virtual auto-capture routes and failing visibly for vanished sinks.
+pub(crate) fn verify_active_sink(
+    available: &[Endpoint],
+    sink: &str,
+    virtual_sink: bool,
+    auto_capture_sink: bool,
+    capture_only: bool,
+) -> Result<String> {
+    if !capture_only
+        && !virtual_sink
+        && auto_capture_sink
+        && let Some(default) = available.iter().find(|ep| ep.default)
+    {
+        return Ok(default.id.clone());
+    }
+    if available.iter().any(|ep| ep.id.eq_ignore_ascii_case(sink)) {
+        return Ok(sink.to_owned());
+    }
+    if !virtual_sink
+        && !capture_only
+        && let Some(default) = available.iter().find(|ep| ep.default)
+    {
+        return Ok(default.id.clone());
+    }
+    bail!("active audio capture endpoint is no longer available")
 }
 /// Install Steam Streaming Speakers when Steam provides them and none exist.
 /// Best effort: streaming continues on another endpoint if this fails.
@@ -408,10 +479,8 @@ impl Route {
         } else {
             configured
         };
-        let default = available
-            .iter()
-            .find(|endpoint| endpoint.default)
-            .context("no default playback endpoint")?;
+        let default =
+            select_fallback_default(&available).context("no default playback endpoint")?;
         let selected = if capture_only {
             find(&available, configured)
                 .context("configured capture-only audio sink is unavailable")?
@@ -577,11 +646,14 @@ impl Route {
         Ok(())
     }
     pub fn capture_sink(&self, config: &Config) -> Result<String> {
-        if self.capture_only || self.virtual_sink || !config.boolean("auto_capture_sink", true) {
-            return Ok(self.sink.clone());
-        }
-        let current = defaults()?;
-        Ok(current[0].clone().unwrap_or_else(|| self.sink.clone()))
+        let available = endpoints()?;
+        verify_active_sink(
+            &available,
+            &self.sink,
+            self.virtual_sink,
+            config.boolean("auto_capture_sink", true),
+            self.capture_only,
+        )
     }
     /// Format the managed sink for `channels` and return the channels it now
     /// has: fewer when the device refused them, more when another stream on it

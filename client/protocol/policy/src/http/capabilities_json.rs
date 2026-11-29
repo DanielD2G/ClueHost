@@ -194,9 +194,14 @@ impl Evidence {
             "launchCurtainOffered".into(),
             Value::from(self.launch_curtain_offered),
         );
+        map.insert("hubSyncOffered".into(), Value::from(self.hub_sync_offered));
         map.insert(
-            "hubSyncOffered".into(),
-            Value::from(self.hub_sync_offered),
+            "partyAudioVersion".into(),
+            Value::from(self.party_audio_version),
+        );
+        map.insert(
+            "partyAudioOffered".into(),
+            Value::from(self.party_audio_offered),
         );
         if let Some(version) = &self.rust_host_version {
             map.insert("rustHostVersion".into(), Value::from(version.as_str()));
@@ -347,6 +352,8 @@ impl Evidence {
             launch_curtain_version: opt_i32("launchCurtainVersion", -1)?,
             launch_curtain_offered: opt_bool("launchCurtainOffered")?,
             hub_sync_offered: opt_bool("hubSyncOffered")?,
+            party_audio_version: opt_i32("partyAudioVersion", -1)?,
+            party_audio_offered: opt_bool("partyAudioOffered")?,
             max_video_packet,
         })
     }

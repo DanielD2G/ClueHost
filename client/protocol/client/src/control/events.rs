@@ -4,12 +4,11 @@
 use std::time::Instant;
 
 use rubylight_protocol::control::{
-    ClockSyncReply, HostTiming, HostTimingExtra, LinkNotice, HOST_TIMING_EXTRA_BYTES,
-    HOST_TIMING_HEADER_BYTES, HOST_TIMING_MAX_RECORDS, HOST_TIMING_RECORD_BYTES,
-    LINK_NOTICE_BYTES,
+    ClockSyncReply, HOST_TIMING_EXTRA_BYTES, HOST_TIMING_HEADER_BYTES, HOST_TIMING_MAX_RECORDS,
+    HOST_TIMING_RECORD_BYTES, HostTiming, HostTimingExtra, LINK_NOTICE_BYTES, LinkNotice,
 };
-use rubylight_protocol::pipeline_rates::{PipelineRatesReport, PIPELINE_RATES_REPORT_BYTES};
-use rubylight_protocol::rate_change::{RateChangeResult, RATE_CHANGE_RESULT_BYTES};
+use rubylight_protocol::pipeline_rates::{PIPELINE_RATES_REPORT_BYTES, PipelineRatesReport};
+use rubylight_protocol::rate_change::{RATE_CHANGE_RESULT_BYTES, RateChangeResult};
 use rubylight_protocol::steam_controller::{SteamError, SteamHaptic, SteamSettings};
 use rubylight_protocol::usb::UsbMessage;
 
@@ -284,6 +283,8 @@ pub enum ControlEvent {
     /// The host's launch curtain state (0x5548) for a launch that asked, for
     /// `nightjar_policy::launch_curtain`. Never coalesced.
     LaunchCurtain(rubylight_protocol::launch_curtain::CurtainState),
+    /// The host's Couch Party Audio authoritative state sync (0x554C).
+    PartyAudio(rubylight_protocol::party_audio::PartyAudioState),
     ConnectionStatus(ConnectionStatus),
     /// Client roaming started, moved the stream, gave up, or was not needed.
     Roam(RoamEvent),
@@ -509,6 +510,14 @@ pub(crate) fn launch_curtain(p: &[u8]) -> Option<ControlEvent> {
         return None;
     }
     rubylight_protocol::launch_curtain::CurtainState::decode(p).map(ControlEvent::LaunchCurtain)
+}
+
+/// A Couch Party Audio state sync (0x554C); client commands or malformed frames are dropped.
+pub(crate) fn party_audio(p: &[u8]) -> Option<ControlEvent> {
+    if p.len() > 256 {
+        return None;
+    }
+    rubylight_protocol::party_audio::PartyAudioState::decode(p).map(ControlEvent::PartyAudio)
 }
 
 /// A rate change result: 20 bytes, and a newer host may append fields. Anything over 256

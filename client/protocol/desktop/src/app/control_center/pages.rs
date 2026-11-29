@@ -77,11 +77,12 @@ impl Host<'_> {
                 stream_menu::Edited::Cancel => self.next = Some(stream_menu::Page::Shortcuts),
             },
             stream_menu::Page::Commands => self.commands(ui, focus_first),
+            stream_menu::Page::PartyAudio => self.party_audio(ui, focus_first),
             stream_menu::Page::Grid | stream_menu::Page::More | stream_menu::Page::Quality | stream_menu::Page::Guests => {
                 self.tab_page(ui, dock, tab, pressed, focus_first);
             }
         }
-        if matches!(page, stream_menu::Page::Shortcuts | stream_menu::Page::Editor(_) | stream_menu::Page::Commands) {
+        if matches!(page, stream_menu::Page::Shortcuts | stream_menu::Page::Editor(_) | stream_menu::Page::Commands | stream_menu::Page::PartyAudio) {
             ui.add_space(theme::space::M);
             if menu_style::action_keys(ui, glyphs::Icon::Back, tr("Back"), Some(crate::shortcuts::Key::Escape.cap().as_ref())).clicked() {
                 self.next = Some(stream_menu::Page::Grid);
@@ -114,6 +115,23 @@ impl Host<'_> {
                         ctx.memory_mut(|m| m.surrender_focus(m.focused().unwrap_or(egui::Id::NULL)));
                     }
                 }
+            }
+        }
+    }
+
+    fn party_audio(&mut self, ui: &mut egui::Ui, focus_first: bool) {
+        use nightjar_desktop_ui::ui::party_audio::{self, Action as PartyAction};
+        let s = &mut *self.s;
+        let actions = party_audio::show(ui, s.party_audio_state(), s.party_audio_loading(), s.party_audio_error(), focus_first);
+        for action in actions {
+            match action {
+                PartyAction::SetOwnMix { game_volume_pct, voice_volume_pct, ducking, muted, continuous } => {
+                    s.set_party_own_mix(game_volume_pct, voice_volume_pct, ducking, muted, continuous);
+                }
+                PartyAction::SetGuestSlot { slot_id, muted_for_me, volume_pct, pan, continuous } => {
+                    s.set_party_guest_slot(slot_id, muted_for_me, volume_pct, pan, continuous);
+                }
+                PartyAction::SetHostOutput { couch_mirror } => s.set_party_host_output(couch_mirror),
             }
         }
     }
@@ -238,6 +256,10 @@ impl Host<'_> {
                             s.dvr_request(entry.op);
                         }
                     }
+                }
+                "party_mix" => {
+                    s.refresh_party_audio();
+                    self.next = Some(stream_menu::Page::PartyAudio);
                 }
                 other => eprintln!("nightjar: the Control Center has no action for the card {other}"),
             },

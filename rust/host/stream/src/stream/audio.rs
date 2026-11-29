@@ -277,6 +277,23 @@ impl Media {
         // Night mode and headphone surround; with both off the packets pass untouched.
         let mut couch =
             couch_audio::CouchAudio::start(&s, &config, &h.audio_memory, game_audio, muted)?;
+        struct PartyRegistration {
+            h: Shared,
+            launch_id: String,
+        }
+        impl Drop for PartyRegistration {
+            fn drop(&mut self) {
+                self.h
+                    .party_audio
+                    .unregister_stream(&self.launch_id, &self.h.directory);
+            }
+        }
+        let (_party_slot, party_controls) = h.party_audio.register_stream(&s);
+        let _party_guard = PartyRegistration {
+            h: h.clone(),
+            launch_id: s.launch.id.clone(),
+        };
+        let is_party_owner = s.launch.guest().is_none();
         let capture_channels = couch.capture_channels();
         let mut route = s
             .launch
@@ -564,7 +581,14 @@ impl Media {
                     Instant::now,
                     &mut on_interrupted,
                     |chunk| {
-                        couch.process(&s.audio, &s.launch.warnings, chunk);
+                        couch.process_with_party(
+                            &s.audio,
+                            &s.launch.warnings,
+                            chunk,
+                            Some((&party_controls, h.party_audio.voice_bus())),
+                        );
+                        h.party_audio
+                            .push_mirror(chunk, client_channels, is_party_owner);
                         if ready {
                             s.audio_haptics.push(chunk, client_channels);
                         }
@@ -597,7 +621,14 @@ impl Media {
                     .enumerate()
                 {
                     if index >= pre_processed {
-                        couch.process(&s.audio, &s.launch.warnings, samples);
+                        couch.process_with_party(
+                            &s.audio,
+                            &s.launch.warnings,
+                            samples,
+                            Some((&party_controls, h.party_audio.voice_bus())),
+                        );
+                        h.party_audio
+                            .push_mirror(samples, client_channels, is_party_owner);
                     }
                     let dropped = encoder.send(output.as_mut(), samples, now, at, &s.dvr)?;
                     for _ in 0..dropped.refused {

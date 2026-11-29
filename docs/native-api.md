@@ -512,6 +512,78 @@ POST /api/native/v1/audio/settings
 
 **Launch parameters.** `/launch` and `/resume` take `audioNightMode=on|off` and `audioHeadphoneSurround=on|off`, the session choice above. A client sends them only when the host lists the feature and the user picked something other than the host setting. Other values are logged and ignored, and hosts without the features ignore the parameters.
 
+## Couch Party Audio (`audio.party`)
+
+Status: served (7.0.0, [design](designs/10-couch-party-audio.md)). Types in `rubylight_native_api::party_audio`, fixture `client/protocol/native-api/tests/fixtures/party_audio.json`. Clients gate the Party Audio sheet strictly on `HostCapabilities` (`PartyAudioVersion >= 1` in `/serverinfo` and `audio.party` in native capabilities).
+
+```http
+GET /api/native/v1/audio/party
+```
+
+```json
+{
+  "revision": 12,
+  "active": true,
+  "caller_slot_id": 1,
+  "caller_is_owner": true,
+  "host_output": {
+    "mode": "remote_only",
+    "configurable": true,
+    "endpoint_name": "Living Room TV (HDMI)",
+    "reason": null,
+    "message": null
+  },
+  "own_mix": {
+    "game_volume_pct": 85,
+    "voice_volume_pct": 120,
+    "ducking": "subtle",
+    "muted": false
+  },
+  "slots": [
+    {
+      "slot_id": 1,
+      "device_name": "Living Room Handheld",
+      "is_owner": true,
+      "is_self": true,
+      "mic_active": false,
+      "speaking": false,
+      "muted_for_me": false,
+      "volume_pct": 100,
+      "pan": 0
+    },
+    {
+      "slot_id": 2,
+      "device_name": "Alex's Phone",
+      "is_owner": false,
+      "is_self": false,
+      "mic_active": true,
+      "speaking": true,
+      "muted_for_me": false,
+      "volume_pct": 100,
+      "pan": -35
+    }
+  ]
+}
+```
+
+- Requires a paired device with `View` or `Launch` (`403 permission_required` otherwise). When no live stream exists for the caller, `GET` answers `200` with `active: false` and `reason: "no_session"`.
+- `own_mix`: `game_volume_pct` (`0..=100`, default `100`), `voice_volume_pct` (`0..=200`, default `100`), `ducking` (`off` default, `subtle` -6 dB, `clear` -12 dB), `muted` (default `false`).
+- `slots`: every connected stream participant (`1..=8`). `is_self` marks the caller's own slot; self slots never expose mute/pan overrides because each listener's own microphone is excluded from their headphone mix.
+- `host_output.mode`: `remote_only` (default) or `couch_mirror` (mirrors game audio to the host PC's pre-stream physical speakers with a crash-safe `party-audio-recovery.json` restore journal).
+
+```http
+POST /api/native/v1/audio/party
+{
+  "own_mix": { "game_volume_pct": 80, "ducking": "subtle" },
+  "slot_updates": [ { "slot_id": 2, "muted_for_me": false, "volume_pct": 125, "pan": -40 } ],
+  "host_output_mode": "couch_mirror"
+}
+```
+
+- Requires a live stream for the caller (`409 no_session` when idle) and rejects unknown fields or out-of-range values with `400 invalid_request`.
+- Any live participant may update `own_mix` and `slot_updates` for their own stream.
+- Only the session owner (or a device with Host control) may change `host_output_mode`; a guest attempting to set `host_output_mode` receives `409 not_session_owner` with zero host speaker side effects. All writes return the updated `PartyAudioState` and broadcast `0x554C StateSync` to opted-in streams.
+
 ## Neural Rendering (`neural.frame_generation`)
 
 A game's Neural Rendering switches, as the console's game page has them. Today the host has one, `frame_generation`: frame generation for a game that offers DLSS frame generation, through a third-party mod the host downloads at the user's request (about 14 MB, pinned by SHA-256) and puts into the game's folder. A client says so in a notice before the first write that turns it on.

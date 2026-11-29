@@ -392,6 +392,12 @@ public class MoonBridge extends MoonBridgeForwarders {
         if (listener != null) listener.launchCurtainChanged();
     }
 
+    // Couch Party Audio state sync (0x554C, Opcode::StateSync) on the control receive thread.
+    public static void bridgeClPartyAudio(byte[] payload) {
+        NvConnectionListener listener = connectionListener;
+        if (listener != null) listener.partyAudio(payload);
+    }
+
     public static void bridgeClHostTiming(byte[] payload) {
         VideoDecoderRenderer renderer = videoRenderer;
         HostTimingReport report = HostTimingReport.parse(payload);

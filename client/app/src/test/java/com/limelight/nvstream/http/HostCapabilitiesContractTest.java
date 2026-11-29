@@ -101,6 +101,7 @@ public class HostCapabilitiesContractTest {
             case STREAM_DOCTOR_V2: return "stream_doctor_v2";
             case LAUNCH_CURTAIN: return "launch_curtain";
             case HUB_SYNC: return "hub_sync";
+            case PARTY_AUDIO: return "party_audio";
             default: return null;
         }
     }

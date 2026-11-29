@@ -247,6 +247,8 @@ pub struct Host {
     pub assets: PathBuf,
     /// Persistent Host Hub Sync store (`hub-sync.json`) and lazy SHA-256 cover cache.
     pub hub: Arc<crate::hub_store::HubStore>,
+    /// Couch Party Audio coordinator: per-stream voice slots, mix controls, and PC speaker mirror.
+    pub party_audio: Arc<crate::stream::party_audio::PartyHub>,
 }
 
 /// A device's latest stream failure, and since when it counts.

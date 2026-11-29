@@ -358,6 +358,26 @@ A client request adds `op` at byte 8: `1` query the state, `2` suspend, `3` resu
 
 The host answers each request on a worker of its own, never on the control loop (requests a device sends while its previous one runs fold into one: at most 16 ids waiting are echoed, the latest suspend or resume always among them, and the rest learn the outcome from those answers), and after a device's first request also tells it each change another device or the console made. Only the device that owns the session, or one with Host control, may suspend or resume; the stream stays connected and shows the game's last frame. The next stream of the game, the session's end, the game's stop, the grace period running out and the host's shutdown resume it first. A host crash leaves the journal `quick-suspend.json` in the profile, which a watchdog beside the host, or the next host start, resumes.
 
+### 0x554C Couch Party Audio (24-byte header and optional 12-byte slots)
+
+Per-listener game/voice balance, voice ducking, per-guest spatial panning, and owner-controlled PC speaker mirroring (`client/protocol/core/src/party_audio.rs`). The host lists `<PartyAudioVersion>1</PartyAudioVersion>` in `/serverinfo`. Only a stream launched or resumed with `rlPartyAudio=1` receives `a=x-rl-control:0x554C` in `DESCRIBE` and accepts or sends `0x554C` packets; stock Moonlight clients see zero new `DESCRIBE` lines and zero `0x554C` traffic. Reliable and encrypted, little-endian:
+
+| Bytes | Type | Field | Meaning |
+| --- | --- | --- | --- |
+| 0 | `u8` | `version` | `1` (any other version is dropped) |
+| 1 | `u8` | `opcode` | `1` `SetOwnMix`, `2` `SetGuestSlot`, `3` `SetHostOutput` (client to host); `4` `StateSync` (host to client) |
+| 2-3 | `u16` | `flags` | bit 0 `muted`, bit 1 `ducking_enabled`, bit 2 `host_couch_mirror`, bit 3 `party_active` |
+| 4-7 | `u32` | `revision` | Monotonic party-mix revision |
+| 8-9 | `u16` | `game_gain_q15` | `0..=32768` (`32768` = 1.00x) |
+| 10-11 | `u16` | `voice_gain_q15` | `0..=65535` (`32768` = 1.00x, `65535` ~= 2.00x) |
+| 12-13 | `u16` | `duck_depth_q15` | `8192..=32768` (`32768` = off, `16422` = -6 dB, `8231` = -12 dB) |
+| 14-15 | `i16` | `target_pan_q15` | `-32767..=32767` (`0` = center) |
+| 16-19 | `u32` | `target_slot_id` | `0` for own stream; guest slot id (`1..=8`) for `SetGuestSlot` |
+| 20 | `u8` | `slot_count` | `0` for opcodes 1-3; `0..=8` trailing 12-byte slot records for `StateSync` |
+| 21-23 | `[u8; 3]` | `reserved` | `0` |
+
+Each trailing 12-byte `SlotSummary` in `StateSync` carries `slot_id u32`, `flags u16` (bit 0 `muted`, bit 1 `speaking`, bit 2 `is_self`, bit 3 `is_owner`, bit 4 `mic_active`), `gain_q15 u16`, `pan_q15 i16`, and `reserved u16` (`0`). Clients coalesce continuous slider drags to at most 20 Hz (50 ms) and flush the final value on release or sheet close. Only the session owner (or a device with Host control) may send `SetHostOutput`; a guest's `SetHostOutput` is refused and answered with an authoritative `StateSync`. Every slot always excludes its own microphone from its own headphone mix.
+
 ### 0x5548 launch curtain (17 bytes and three texts)
 
 Where the start of a game on the PC is, so a client can keep its own screen over the stream until the game's window is in front ([configuration](configuration.md#launch-curtain)). A host lists `LaunchCurtainVersion` `1` while `launch_curtain` is on; a launch or resume that sends `rlLaunchCurtain=1` gets `0x5548` in its `DESCRIBE` (not a guest's, a co-op player's or a background stream's), and the host sends the state reliable and encrypted when the stream's control peer first polls, on every change, and unchanged every 2 s while the curtain is up. Little-endian:

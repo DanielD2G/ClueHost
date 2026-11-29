@@ -249,6 +249,20 @@ final class RustBridge {
     static boolean sendStreamDvr(int requestId, int op, int durationSecs) {
         return NightjarJni.sendStreamDvr(requestId, op, durationSecs);
     }
+    static boolean sendPartyAudioOwnMix(int revision, int gamePct, int voicePct, int duckingCode,
+                                        boolean muted, boolean continuous) {
+        return NightjarJni.sendPartyAudioOwnMix(revision, gamePct, voicePct, duckingCode, muted, continuous);
+    }
+    static boolean sendPartyAudioGuestSlot(int revision, int slotId, boolean mutedForMe,
+                                           int volumePct, int panPct, boolean continuous) {
+        return NightjarJni.sendPartyAudioGuestSlot(revision, slotId, mutedForMe, volumePct, panPct, continuous);
+    }
+    static boolean sendPartyAudioHostOutput(int revision, boolean couchMirror) {
+        return NightjarJni.sendPartyAudioHostOutput(revision, couchMirror);
+    }
+    static void flushPartyAudioThrottle() {
+        NightjarJni.flushPartyAudioThrottle();
+    }
     static boolean sendKeyboardLayout(String bcp47Tag) { return NightjarJni.sendKeyboardLayout(bcp47Tag); }
     // Clipboard sync (0x5508): MoonBridge.CLIPBOARD_SYNC_* and MoonBridge.CLIPBOARD_COPY_*.
     static int clipboardSyncStart(String current) { return NightjarJni.clipboardSyncStart(current); }

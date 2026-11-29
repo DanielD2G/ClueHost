@@ -186,6 +186,30 @@ public final class NativeApiClient {
         }
     }
 
+    /** Couch Party Audio snapshot for this stream (GET /audio/party). Gate on {@code Feature.PARTY_AUDIO}. */
+    public NativePartyAudio.State partyAudio() throws NativeApiException {
+        try {
+            return NativePartyAudio.parse(call("audio.party", ""));
+        } catch (Json.SyntaxException e) {
+            throw malformed("party audio", e);
+        }
+    }
+
+    /** Updates own mix, a per-guest slot override, or owner PC speaker output (POST /audio/party). */
+    public NativePartyAudio.State writePartyAudio(NativePartyAudio.Write write) throws NativeApiException {
+        String body;
+        try {
+            body = write.toJson();
+        } catch (Json.SyntaxException e) {
+            throw new NativeApiException(NativeApiException.Kind.INVALID_ARGUMENT, "Party audio write: " + e.getMessage());
+        }
+        try {
+            return NativePartyAudio.parse(call("audio.party.write", body));
+        } catch (Json.SyntaxException e) {
+            throw malformed("party audio", e);
+        }
+    }
+
     /** Quick Suspend's state for this device's game. Only for a host that advertises {@link NativeCapabilities#QUICK_SUSPEND}. */
     public NativeQuickSuspend quickSuspend() throws NativeApiException {
         return quickSuspend("quick_suspend");

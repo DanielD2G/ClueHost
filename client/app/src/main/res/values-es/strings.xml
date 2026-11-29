@@ -638,4 +638,26 @@
     <string name="hub_override_explain">Las anulaciones del host se aplican en orden: juego en este dispositivo, juego, dispositivo y valores predeterminados del PC (%1$s).</string>
     <string name="hub_sync_profiles_section">Perfiles de transmisión sincronizados</string>
     <string name="hub_sync_no_profiles">Aún no hay perfiles sincronizados guardados en este PC.</string>
+    <string name="party_audio_title">Audio de grupo</string>
+    <string name="party_audio_loading">Cargando audio de grupo…</string>
+    <string name="party_audio_waiting">Esperando al PC…</string>
+    <string name="party_audio_game_volume">Volumen del juego</string>
+    <string name="party_audio_voice_volume">Volumen de voz</string>
+    <string name="party_audio_ducking">Atenuación por voz</string>
+    <string name="party_audio_ducking_off">Desactivado</string>
+    <string name="party_audio_ducking_subtle">Sutil (-6 dB)</string>
+    <string name="party_audio_ducking_clear">Clara (-12 dB)</string>
+    <string name="party_audio_mute_voices">Silenciar voces del grupo</string>
+    <string name="party_audio_participants">Participantes</string>
+    <string name="party_audio_badge_host">Anfitrión</string>
+    <string name="party_audio_badge_you">Tú</string>
+    <string name="party_audio_speaking">Hablando</string>
+    <string name="party_audio_no_mic">Sin micrófono activo</string>
+    <string name="party_audio_mute_for_me">Silenciar para mí</string>
+    <string name="party_audio_stereo_pan">Balance estéreo</string>
+    <string name="party_audio_pc_speakers">Salida de altavoces del PC</string>
+    <string name="party_audio_play_pc_speakers">Reproducir en altavoces del PC</string>
+    <string name="party_audio_owner_only_note">Solo el dispositivo que aloja esta sesión puede cambiar la salida de altavoces del PC.</string>
+    <string name="party_audio_pc_speakers_unavailable">No se pudo reproducir en los altavoces del PC durante la transmisión (dispositivo ocupado o desconectado). Los auriculares y dispositivos remotos siguen con normalidad.</string>
+    <string name="party_audio_bt_a2dp_notice">Se usa el micrófono integrado del dispositivo para mantener los auriculares Bluetooth en estéreo.</string>
 </resources>

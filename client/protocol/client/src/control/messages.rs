@@ -133,6 +133,9 @@ pub enum ClientMessage {
     /// stopped. The host answers with a state or a clip result
     /// ([`ControlEvent`](super::events::ControlEvent)) carrying the same request id.
     StreamDvr(rubylight_protocol::stream_dvr::Request),
+    /// A Couch Party Audio control command (0x554C): own mix, per-guest slot override, or
+    /// owner-only PC speaker mirror toggle.
+    PartyAudio(rubylight_protocol::party_audio::PartyAudioCommand),
 }
 
 impl ClientMessage {
@@ -166,6 +169,7 @@ impl ClientMessage {
             Self::TransportFeedback(_) => ptype::TRANSPORT_FEEDBACK,
             Self::QuickSuspend(_) => ptype::QUICK_SUSPEND,
             Self::StreamDvr(_) => ptype::STREAM_DVR,
+            Self::PartyAudio(_) => ptype::PARTY_AUDIO,
         }
     }
 
@@ -245,6 +249,11 @@ impl ClientMessage {
                 let message = rubylight_protocol::stream_dvr::Message::Request(*request);
                 out.extend_from_slice(&message.encode().unwrap_or_default());
             }
+            Self::PartyAudio(command) => {
+                if let Some(bytes) = command.encode() {
+                    out.extend_from_slice(&bytes);
+                }
+            }
         }
     }
 
@@ -304,7 +313,8 @@ impl ClientMessage {
             | Self::ClipboardSync(_)
             | Self::TransportFeedback(_)
             | Self::QuickSuspend(_)
-            | Self::StreamDvr(_) => Some(self.message_type()),
+            | Self::StreamDvr(_)
+            | Self::PartyAudio(_) => Some(self.message_type()),
             // A host before 7.0 announced 0x5543 to 0x5546 but not the meta, and took a request
             // this client no longer sends: it gets none.
             Self::FrameWarpRequest(_) => Some(ptype::FRAME_WARP_V2_META),
@@ -349,6 +359,7 @@ impl ClientMessage {
             Self::TransportFeedback(report) => report.is_valid(),
             // The host echoes the id; 0 marks its own reports.
             Self::QuickSuspend(request) => request.request_id != 0 && request.flags == 0,
+            Self::PartyAudio(command) => command.is_valid(),
             // Only the client's kinds, and only what encodes.
             Self::Usb(message) => match message {
                 UsbMessage::AttachRequest {

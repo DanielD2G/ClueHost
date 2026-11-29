@@ -637,3 +637,29 @@ fn launch_curtain_needs_the_serverinfo_field_or_the_native_feature() {
     let json = on.to_versioned_json().unwrap();
     assert!(HostCapabilities::from_versioned_json(&json).has(Feature::LaunchCurtain));
 }
+
+#[test]
+fn party_audio_needs_the_serverinfo_field_and_the_native_feature() {
+    let xml = include_str!("../../../../app/src/test/resources/protocol/rubylight-30-serverinfo.xml");
+    let native = |features: &str| -> NativeCapabilities {
+        serde_json::from_str(&format!(
+            r#"{{"api_version":1,"host":{{"name":"RL","version":"7.0.0","unique_id":"rl"}},"features":[{features}],"permissions":{{"list":true,"view":true,"launch":true,"host_control":false}}}}"#
+        ))
+        .unwrap()
+    };
+    let older = HostCapabilities::from_server_info_xml(xml).unwrap();
+    assert_eq!(older.availability(Feature::PartyAudio), Availability::NEVER);
+    assert!(!older.with_native(&native(r#""audio.party""#)).has(Feature::PartyAudio));
+
+    let with_field = xml.replace("</root>", "<PartyAudioVersion>1</PartyAudioVersion></root>");
+    let party = HostCapabilities::from_server_info_xml(&with_field).unwrap();
+    assert_eq!(party.availability(Feature::PartyAudio), Availability::Unknown);
+    let offered = party.with_native(&native(r#""audio.party""#));
+    assert!(offered.has(Feature::PartyAudio));
+    assert_eq!(party.with_native(&native(r#""library""#)).availability(Feature::PartyAudio), Availability::NEVER);
+    let zero = xml.replace("</root>", "<PartyAudioVersion>0</PartyAudioVersion></root>");
+    let zero = HostCapabilities::from_server_info_xml(&zero).unwrap();
+    assert!(!zero.with_native(&native(r#""audio.party""#)).has(Feature::PartyAudio));
+    let restored = HostCapabilities::from_versioned_json(&offered.to_versioned_json().unwrap());
+    assert!(restored.has(Feature::PartyAudio));
+}

@@ -87,7 +87,8 @@ public final class HostCapabilities {
         AWAY_WAKE_RELAY(0),
         STREAM_DOCTOR_V2(0),
         LAUNCH_CURTAIN(0),
-        HUB_SYNC(0);
+        HUB_SYNC(0),
+        PARTY_AUDIO(0);
 
         @StringRes public final int label;
 

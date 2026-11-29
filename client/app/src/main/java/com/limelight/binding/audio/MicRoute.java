@@ -56,6 +56,20 @@ public class MicRoute {
         return builtIn ? AudioDeviceInfo.TYPE_BUILTIN_MIC : 0;
     }
 
+    /**
+     * Whether the classic Bluetooth A2DP voice-quality guard is active for these audio devices:
+     * classic A2DP stereo output with no LE Audio headset and no external wired/USB microphone, so
+     * Nightjar records from the device's built-in mic to keep game audio in stereo.
+     */
+    public static boolean isClassicA2dpVoiceGuardActive(int[] outputTypes, int[] inputTypes, boolean inCall) {
+        return preferredInput(outputTypes, inputTypes, inCall) == AudioDeviceInfo.TYPE_BUILTIN_MIC;
+    }
+
+    /** Whether the classic Bluetooth A2DP voice-quality guard is active for the current system devices. */
+    public boolean isClassicA2dpVoiceGuardActive() {
+        return preferredInput() != null;
+    }
+
     private static boolean leAudio(int[] types) {
         return contains(types, TYPE_BLE_HEADSET) || contains(types, TYPE_BLE_SPEAKER)
                 || contains(types, TYPE_BLE_BROADCAST);

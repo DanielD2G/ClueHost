@@ -521,6 +521,11 @@ impl Listener for Events {
             }
             // The curtain's rules run here (launch_curtain.rs); Java reads the result.
             ControlEvent::LaunchCurtain(state) => crate::launch_curtain::heard(b, state),
+            ControlEvent::PartyAudio(state) => {
+                if let Some(bytes) = state.encode() {
+                    self.bytes_callback(m.party_audio, None, &bytes);
+                }
+            }
             // The session reports terminations through connection_terminated.
             ControlEvent::Terminated { .. } => {}
         }

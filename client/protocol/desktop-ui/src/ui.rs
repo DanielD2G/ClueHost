@@ -32,6 +32,7 @@ mod latency_bench;
 mod library;
 mod navigation;
 mod pages;
+pub mod party_audio;
 pub(crate) mod pcs;
 mod settings;
 mod settings_previews;

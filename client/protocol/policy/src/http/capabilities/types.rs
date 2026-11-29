@@ -140,10 +140,13 @@ pub enum Feature {
     LaunchCurtain,
     /// Host Hub Sync (native `hub.sync`): profiles, input decks, cover ETags, and host override summaries.
     HubSync,
+    /// Couch Party Audio (`PartyAudioVersion >= 1` and native `audio.party`): per-device game/voice
+    /// balance, ducking, per-guest pan/mute, and owner PC speaker mirroring over `0x554C`.
+    PartyAudio,
 }
 
 impl Feature {
-    pub const ALL: [Feature; 60] = [
+    pub const ALL: [Feature; 61] = [
         Feature::Permissions,
         Feature::OtpPairing,
         Feature::Clipboard,
@@ -204,6 +207,7 @@ impl Feature {
         Feature::StreamDoctorV2,
         Feature::LaunchCurtain,
         Feature::HubSync,
+        Feature::PartyAudio,
     ];
 }
 
@@ -388,6 +392,10 @@ pub struct Evidence {
     pub launch_curtain_offered: bool,
     /// `hub.sync` in native features.
     pub hub_sync_offered: bool,
+    /// -1 without `PartyAudioVersion`: the host does not offer Couch Party Audio.
+    pub party_audio_version: i32,
+    /// `audio.party` in native features.
+    pub party_audio_offered: bool,
     /// `MaxVideoPacket`: the largest video packet this host accepts, including a client's
     /// 32-byte encryption header. 0 when the host offers no more than stock Moonlight's 1400.
     pub max_video_packet: u16,

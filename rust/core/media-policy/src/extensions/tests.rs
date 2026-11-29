@@ -30,6 +30,8 @@ const ALL_ON: Offered = Offered {
     max_video_packet: video_packet::MAX_VIDEO_PACKET,
     hdr_dynamic_control: true,
     away_wake_relay: true,
+    party_audio: true,
+    party_audio_stream: true,
 };
 
 #[test]
@@ -75,6 +77,7 @@ fn everything_offered_gives_the_exact_fields_and_lines() {
             ("NvidiaEnhancements", "3"),
             ("HdrDynamicControl", "1"),
             ("AwayWakeRelayVersion", "1"),
+            ("PartyAudioVersion", "1"),
         ]
     );
     assert_eq!(
@@ -88,13 +91,13 @@ fn everything_offered_gives_the_exact_fields_and_lines() {
              a=fmtp:97 surround-params=12,12,0,0,1,2,3,4,5,6,7,8,9,10,11\r\n\
              a=x-ss-general.penBarrelRoll:1\r\n\
              a=x-rl-control:0x5508,0x5539,0x553a,0x553b,0x553c,0x553d,0x553e,0x5540,0x5543,\
-             0x5544,0x5545,0x5546,0x5547,0x5548,0x5549,0x554a,0x554b\r\n"
+             0x5544,0x5545,0x5546,0x5547,0x5548,0x5549,0x554a,0x554b,0x554c\r\n"
     );
     assert_eq!(
         ALL_ON.control_ids(),
         [
             0x5508, 0x5539, 0x553A, 0x553B, 0x553C, 0x553D, 0x553E, 0x5540, 0x5543, 0x5544, 0x5545,
-            0x5546, 0x5547, 0x5548, 0x5549, 0x554A, 0x554B
+            0x5546, 0x5547, 0x5548, 0x5549, 0x554A, 0x554B, 0x554C
         ]
     );
 }
@@ -146,6 +149,24 @@ fn launch_curtain_is_a_serverinfo_element_and_a_describe_id_per_launch() {
         ..host
     };
     assert_eq!(stream.describe_lines(), "a=x-rl-control:0x5548\r\n");
+}
+
+#[test]
+fn party_audio_is_a_serverinfo_element_and_a_describe_id_only_on_opt_in() {
+    let host = Offered {
+        party_audio: true,
+        ..Offered::NONE
+    };
+    assert_eq!(
+        host.serverinfo_fields(),
+        [("PartyAudioVersion", "1".to_string())]
+    );
+    assert_eq!(host.describe_lines(), "");
+    let opted_in = Offered {
+        party_audio_stream: true,
+        ..host
+    };
+    assert_eq!(opted_in.describe_lines(), "a=x-rl-control:0x554c\r\n");
 }
 
 #[test]

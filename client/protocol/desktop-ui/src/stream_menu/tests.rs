@@ -64,7 +64,7 @@ fn every_choice_for_a_button_is_one_the_desktop_can_draw_and_run() {
 fn everything() -> Available {
     Available {
         mouse: Some(true), overlay: true, shortcuts: true, microphone: Some(false), quality: true, clipboard: true, image_clipboard: true,
-        commands: true, session: true, host_audio: true, controller_audio: true, usb: true, controller_settings: true, guests: true, suspend: Some(false), dvr: None, exits: vec![HostExit::End, HostExit::CloseGame],
+        commands: true, session: true, host_audio: true, controller_audio: true, usb: true, controller_settings: true, guests: true, suspend: Some(false), dvr: None, party_audio: false, exits: vec![HostExit::End, HostExit::CloseGame],
     }
 }
 

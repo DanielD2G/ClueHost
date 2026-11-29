@@ -32,6 +32,7 @@ pub mod dvr;
 pub use rate_change::{own_lowering_at_start, store_keep};
 pub mod menu_extras;
 pub mod guests;
+pub mod party_audio;
 pub mod quick_suspend;
 mod touch;
 /// Touchpad passthrough: Raw Input on Windows, evdev on Linux, trackpad touches on macOS.
@@ -457,6 +458,8 @@ pub struct Streaming {
     pub rate_change: Option<rate_change::RateChange>,
     /// Instant replay over 0x554A, on a stream that offers it.
     dvr: Option<dvr::Dvr>,
+    /// Couch Party Audio routing & spatial mix (`0x554C` + Native API `/audio/party`).
+    party_audio: party_audio::PartyAudio,
     pub quality_mode: QualityMode,
     quality_policy: Option<quality::Quality>,
     quality_ceiling: Reconfigure,

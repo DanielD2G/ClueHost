@@ -50,6 +50,9 @@ final class GameHostActions {
     private boolean latencyTestRunning;
     // Suspend game and Resume game in the stream menu, on a host that offers Quick Suspend.
     final com.limelight.ui.StreamMenuSuspendSection quickSuspend;
+    // Open Couch Party Audio sheet while shown over the stream; UI thread.
+    private com.limelight.ui.PartyAudioSheet partyAudioSheet;
+    private com.limelight.nativeapi.NativePartyAudio.State lastPartyAudioState;
 
     GameHostActions(Game game, GameMenuActions menu) {
         this.game = game;
@@ -201,6 +204,144 @@ final class GameHostActions {
         } catch (java.util.concurrent.RejectedExecutionException ignored) {
             // The stream is over.
             hostAudioBusy = false;
+        }
+    }
+
+    /** Opens the Couch Party Audio sheet over the stream with zero backdrop blur. */
+    void showPartyAudio() {
+        if (!game.connected || game.isFinishing() || game.conn == null) return;
+        com.limelight.binding.audio.MicRoute micRoute = new com.limelight.binding.audio.MicRoute(game);
+        boolean btA2dpGuard = micRoute.isClassicA2dpVoiceGuardActive();
+        com.limelight.ui.PartyAudioSheet sheet = new com.limelight.ui.PartyAudioSheet(game,
+                new com.limelight.ui.PartyAudioSheet.Callbacks() {
+                    @Override public void onOwnMixChanged(com.limelight.nativeapi.NativePartyAudio.OwnMix mix, boolean continuous) {
+                        sendPartyAudioOwnMix(mix, continuous);
+                    }
+
+                    @Override public void onSlotChanged(com.limelight.nativeapi.NativePartyAudio.SlotMix slot, boolean continuous) {
+                        sendPartyAudioSlot(slot, continuous);
+                    }
+
+                    @Override public void onHostOutputChanged(boolean couchMirror) {
+                        sendPartyAudioHostOutput(couchMirror);
+                    }
+
+                    @Override public void onClosed() {
+                        com.limelight.nvstream.jni.MoonBridge.flushPartyAudioThrottle();
+                        partyAudioSheet = null;
+                    }
+                }, btA2dpGuard);
+        partyAudioSheet = sheet;
+        if (lastPartyAudioState != null) sheet.showState(lastPartyAudioState);
+        menu.showStreamDialog(sheet.dialog());
+        refreshPartyAudio(sheet);
+    }
+
+    /** Applies an incoming 0x554C StateSync frame on the UI thread. */
+    void onPartyAudioWire(byte[] payload) {
+        com.limelight.nativeapi.NativePartyAudio.State merged =
+                com.limelight.nativeapi.NativePartyAudio.applyWireStateSync(lastPartyAudioState, payload);
+        if (merged == null) return;
+        lastPartyAudioState = merged;
+        if (partyAudioSheet != null) partyAudioSheet.showState(merged);
+    }
+
+    private void refreshPartyAudio(com.limelight.ui.PartyAudioSheet sheet) {
+        com.limelight.nativeapi.NativeApiClient client = game.conn == null ? null : game.conn.nativeApiClient();
+        if (client == null) return;
+        int generation = game.foregroundGeneration;
+        try {
+            nativeMenuThread().execute(() -> {
+                com.limelight.nativeapi.NativePartyAudio.State fetched = null;
+                String failure = null;
+                try {
+                    fetched = client.partyAudio();
+                } catch (com.limelight.nativeapi.NativeApiException e) {
+                    failure = e.getMessage();
+                }
+                com.limelight.nativeapi.NativePartyAudio.State answer = fetched;
+                String err = failure;
+                game.runOnUiThread(() -> {
+                    if (generation != game.foregroundGeneration || game.isFinishing()) return;
+                    if (answer != null) {
+                        lastPartyAudioState = answer;
+                        if (partyAudioSheet == sheet) sheet.showState(answer);
+                    } else if (partyAudioSheet == sheet) {
+                        sheet.showError(err != null ? err : game.getString(R.string.party_audio_waiting));
+                    }
+                });
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            // Stream ended.
+        }
+    }
+
+    private void sendPartyAudioOwnMix(com.limelight.nativeapi.NativePartyAudio.OwnMix mix, boolean continuous) {
+        int rev = lastPartyAudioState == null ? 0 : (int) lastPartyAudioState.revision;
+        if (com.limelight.nvstream.jni.MoonBridge.hostSupportsControlMessage(
+                com.limelight.nvstream.jni.MoonBridge.CONTROL_MESSAGE_PARTY_AUDIO)
+                && com.limelight.nvstream.jni.MoonBridge.sendPartyAudioOwnMix(
+                        rev, mix.gameVolumePct, mix.voiceVolumePct, mix.ducking.code, mix.muted, continuous)) {
+            return;
+        }
+        if (!continuous) {
+            writePartyAudioHttp(com.limelight.nativeapi.NativePartyAudio.Write.ownMix(mix));
+        }
+    }
+
+    private void sendPartyAudioSlot(com.limelight.nativeapi.NativePartyAudio.SlotMix slot, boolean continuous) {
+        int rev = lastPartyAudioState == null ? 0 : (int) lastPartyAudioState.revision;
+        if (com.limelight.nvstream.jni.MoonBridge.hostSupportsControlMessage(
+                com.limelight.nvstream.jni.MoonBridge.CONTROL_MESSAGE_PARTY_AUDIO)
+                && com.limelight.nvstream.jni.MoonBridge.sendPartyAudioGuestSlot(
+                        rev, slot.slotId, slot.mutedForMe, slot.volumePct, slot.pan, continuous)) {
+            return;
+        }
+        if (!continuous) {
+            writePartyAudioHttp(com.limelight.nativeapi.NativePartyAudio.Write.slot(slot));
+        }
+    }
+
+    private void sendPartyAudioHostOutput(boolean couchMirror) {
+        int rev = lastPartyAudioState == null ? 0 : (int) lastPartyAudioState.revision;
+        if (com.limelight.nvstream.jni.MoonBridge.hostSupportsControlMessage(
+                com.limelight.nvstream.jni.MoonBridge.CONTROL_MESSAGE_PARTY_AUDIO)
+                && com.limelight.nvstream.jni.MoonBridge.sendPartyAudioHostOutput(rev, couchMirror)) {
+            return;
+        }
+        writePartyAudioHttp(com.limelight.nativeapi.NativePartyAudio.Write.hostOutput(
+                couchMirror ? com.limelight.nativeapi.NativePartyAudio.HostOutputMode.COUCH_MIRROR
+                        : com.limelight.nativeapi.NativePartyAudio.HostOutputMode.REMOTE_ONLY));
+    }
+
+    private void writePartyAudioHttp(com.limelight.nativeapi.NativePartyAudio.Write write) {
+        com.limelight.nativeapi.NativeApiClient client = game.conn == null ? null : game.conn.nativeApiClient();
+        if (client == null) return;
+        int generation = game.foregroundGeneration;
+        com.limelight.ui.PartyAudioSheet sheet = partyAudioSheet;
+        try {
+            nativeMenuThread().execute(() -> {
+                com.limelight.nativeapi.NativePartyAudio.State updated = null;
+                String err = null;
+                try {
+                    updated = client.writePartyAudio(write);
+                } catch (com.limelight.nativeapi.NativeApiException e) {
+                    err = e.getMessage();
+                }
+                com.limelight.nativeapi.NativePartyAudio.State answer = updated;
+                String failure = err;
+                game.runOnUiThread(() -> {
+                    if (generation != game.foregroundGeneration || game.isFinishing()) return;
+                    if (answer != null) {
+                        lastPartyAudioState = answer;
+                        if (partyAudioSheet == sheet && sheet != null) sheet.showState(answer);
+                    } else if (partyAudioSheet == sheet && sheet != null && failure != null) {
+                        sheet.showError(failure);
+                    }
+                });
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            // Stream ended.
         }
     }
 

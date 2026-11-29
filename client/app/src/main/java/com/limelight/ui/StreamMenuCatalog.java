@@ -160,6 +160,9 @@ final class StreamMenuCatalog {
         }
         StreamMenuSuspendSection.addTo(entries, o);
         StreamMenuDvrSection.addTo(entries, o);
+        if (o.role == NvApp.Role.STREAM && o.partyAudioOffered) {
+            entries.add(action(Section.HOST, Item.PARTY_MIX, R.string.party_audio_title, R.drawable.ic_speaker));
+        }
         // Only when the host's native capabilities offer it, whoever made the host.
         if (o.role == NvApp.Role.STREAM && o.hostMenu) {
             entries.add(action(Section.HOST, Item.HOST_MENU, R.string.stream_host_menu, R.drawable.ic_computer));

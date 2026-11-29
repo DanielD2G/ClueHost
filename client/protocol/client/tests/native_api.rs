@@ -6,6 +6,7 @@ use nightjar_core::http::native_api::audio::{Audio, AudioWrite};
 use nightjar_core::http::native_api::capabilities::Capabilities;
 use nightjar_core::http::native_api::error::{ApiError, ErrorBody, ErrorCode};
 use nightjar_core::http::native_api::library::Library;
+use nightjar_core::http::native_api::party_audio::PartyAudioState;
 use nightjar_core::http::native_api::radeon::{Radeon, SettingsWrite};
 use nightjar_core::http::native_api::session::{
     ActionId, CouchMenu, CouchMenuRequest, Owner, Session, SessionApp, State,
@@ -22,7 +23,7 @@ use std::net::TcpListener;
 use std::sync::{Arc, Mutex, OnceLock};
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../native-api/tests/fixtures");
-const NAMES: [&str; 27] = [
+const NAMES: [&str; 28] = [
     "capabilities",
     "library",
     "session",
@@ -50,6 +51,7 @@ const NAMES: [&str; 27] = [
     "dvr_clips",
     "stream_doctor",
     "hub_snapshot",
+    "party_audio",
 ];
 
 fn fixture(name: &str) -> String {
@@ -111,6 +113,7 @@ fn the_hosts_fixtures_parse_and_write_back() {
     assert_eq!(wake.targets[0].broadcasts, ["192.168.4.255"]);
     let _: Audio = round_trip("audio");
     let _: AudioWrite = round_trip("audio_write");
+    let _: PartyAudioState = round_trip("party_audio");
 }
 
 /// The vendored fixtures are copies of the pinned crate's, byte for byte, so a pin bump that

@@ -536,6 +536,30 @@ public abstract class MoonBridgeForwarders implements MoonBridgeConstants {
         return RustBridge.isAvailable() && RustBridge.sendStreamDvr(requestId, op, durationSecs);
     }
 
+    /** Sends a Couch Party Audio own-mix command (0x554C); continuous slider drags coalesce to 20 Hz. */
+    public static boolean sendPartyAudioOwnMix(int revision, int gamePct, int voicePct, int duckingCode,
+                                               boolean muted, boolean continuous) {
+        return RustBridge.isAvailable()
+                && RustBridge.sendPartyAudioOwnMix(revision, gamePct, voicePct, duckingCode, muted, continuous);
+    }
+
+    /** Sends a Couch Party Audio per-guest slot command (0x554C); continuous slider drags coalesce to 20 Hz. */
+    public static boolean sendPartyAudioGuestSlot(int revision, int slotId, boolean mutedForMe,
+                                                  int volumePct, int panPct, boolean continuous) {
+        return RustBridge.isAvailable()
+                && RustBridge.sendPartyAudioGuestSlot(revision, slotId, mutedForMe, volumePct, panPct, continuous);
+    }
+
+    /** Sends a Couch Party Audio owner-only PC speaker toggle (0x554C). */
+    public static boolean sendPartyAudioHostOutput(int revision, boolean couchMirror) {
+        return RustBridge.isAvailable() && RustBridge.sendPartyAudioHostOutput(revision, couchMirror);
+    }
+
+    /** Flushes any trailing coalesced Party Audio slider command immediately (e.g. on slider release or close). */
+    public static void flushPartyAudioThrottle() {
+        if (RustBridge.isAvailable()) RustBridge.flushPartyAudioThrottle();
+    }
+
     // Reports the client's keyboard layout as a BCP 47 tag (0x553E), so the host types keys the
     // client did not normalize in that layout. Only call when
     // hostSupportsControlMessage(CONTROL_MESSAGE_KEYBOARD_LAYOUT); false when it could not be

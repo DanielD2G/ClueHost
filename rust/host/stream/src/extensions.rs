@@ -50,8 +50,17 @@ pub fn stream_offered(h: &Shared, config: &Config, dolby: u8, launch: &Launch) -
         rate_change: rate_change(&launch.options),
         clipboard_sync: clipboard_sync(config, launch),
         launch_curtain_stream: launch_curtain_stream(config, launch),
+        party_audio_stream: party_audio_stream(launch),
         ..offer(h, config, dolby)
     }
+}
+
+/// Couch Party Audio control channel (`0x554C`): offered in DESCRIBE only when the client opts in
+/// with `rlPartyAudio=1` on a Stream launch so stock Moonlight clients never see `0x554C`.
+pub fn party_audio_stream(launch: &Launch) -> bool {
+    use rubylight_protocol::party_audio::{LAUNCH_PARAMETER, requested};
+    requested(launch.options.get(LAUNCH_PARAMETER).map(String::as_str))
+        && launch.role == butterpollo_session::session::Role::Stream
 }
 
 /// Video: the largest video packet this stream's path carries (`MaxVideoPacket`'s
@@ -156,6 +165,8 @@ fn offer(h: &Shared, config: &Config, dolby: u8) -> Offered {
         // `rlHdrDynamic` is read on every launch.
         hdr_dynamic_control: true,
         away_wake_relay: crate::wake_relay::offered(config),
+        party_audio: true,
+        party_audio_stream: false,
     }
 }
 
@@ -297,7 +308,10 @@ pub fn native_features(h: &Shared, config: &Config) -> Vec<&'static str> {
             .then_some(vec![feature::LAUNCH_CURTAIN])
             .unwrap_or_default(),
         // Stream DVR's routes answer with its state whether or not it is on.
-        vec![rubylight_native_api::feature::STREAM_DVR],
+        vec![
+            rubylight_native_api::feature::STREAM_DVR,
+            feature::AUDIO_PARTY,
+        ],
         wake_relay_feature(config),
     ]
     .concat()

@@ -638,4 +638,26 @@
     <string name="hub_override_explain">ホストの上書きは、このデバイス上のゲーム → ゲーム → デバイス → PC の既定値の順で優先されます（%1$s）。</string>
     <string name="hub_sync_profiles_section">同期されたストリームプロファイル</string>
     <string name="hub_sync_no_profiles">この PC にはまだ同期プロファイルが保存されていません。</string>
+    <string name="party_audio_title">パーティーオーディオ</string>
+    <string name="party_audio_loading">パーティーオーディオを読み込み中…</string>
+    <string name="party_audio_waiting">PCを待っています…</string>
+    <string name="party_audio_game_volume">ゲーム音量</string>
+    <string name="party_audio_voice_volume">ボイス音量</string>
+    <string name="party_audio_ducking">ボイスダッキング</string>
+    <string name="party_audio_ducking_off">オフ</string>
+    <string name="party_audio_ducking_subtle">控えめ (-6 dB)</string>
+    <string name="party_audio_ducking_clear">はっきり (-12 dB)</string>
+    <string name="party_audio_mute_voices">パーティーボイスをミュート</string>
+    <string name="party_audio_participants">参加者</string>
+    <string name="party_audio_badge_host">ホスト</string>
+    <string name="party_audio_badge_you">あなた</string>
+    <string name="party_audio_speaking">発言中</string>
+    <string name="party_audio_no_mic">マイク無効</string>
+    <string name="party_audio_mute_for_me">自分だけミュート</string>
+    <string name="party_audio_stereo_pan">ステレオパン</string>
+    <string name="party_audio_pc_speakers">PCスピーカー出力</string>
+    <string name="party_audio_play_pc_speakers">PCスピーカーで再生</string>
+    <string name="party_audio_owner_only_note">PCスピーカー出力を変更できるのはこのセッションのホスト端末のみです。</string>
+    <string name="party_audio_pc_speakers_unavailable">ストリーミング中にPCスピーカーで再生できませんでした（デバイスが使用中または切断されています）。ヘッドホンとリモート端末は通常どおり再生されます。</string>
+    <string name="party_audio_bt_a2dp_notice">Bluetoothヘッドホンのステレオ音質を保つため、端末の内蔵マイクを使用しています。</string>
 </resources>

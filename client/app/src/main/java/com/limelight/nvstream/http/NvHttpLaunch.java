@@ -111,7 +111,9 @@ final class NvHttpLaunch {
                 .put("rate_change", ctx.rateChange).put("confirm_replace", ctx.confirmReplace)
                 .put("clipboard_sync", ctx.streamConfig.getClipboardSync())
                 // A game's start, as opposed to a resume or an action: the host's setting decides the rest.
-                .put("launch_curtain", app != null && role == NvApp.Role.STREAM && app.getControl() == NvApp.Control.NONE);
+                .put("launch_curtain", app != null && role == NvApp.Role.STREAM && app.getControl() == NvApp.Control.NONE)
+                // Opt in to 0x554C only for real streams; nightjar-core still gates on Feature::PartyAudio.
+                .put("party_audio", app != null && role == NvApp.Role.STREAM && app.getControl() == NvApp.Control.NONE);
         j.put("hdr_static_only", sc.getHdrStaticOnly());
         if (ctx.fecChoice != null) j.put("fec", ctx.fecChoice.wireValue);
         if (sc.getDisplayLuminance() != null) {

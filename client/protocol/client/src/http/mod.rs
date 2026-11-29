@@ -24,6 +24,7 @@ pub mod launch_warning;
 mod native;
 mod native_curtain;
 mod native_doctor;
+mod native_party_audio;
 mod native_suspend;
 mod network_path;
 mod neural;
@@ -51,6 +52,9 @@ pub use coop::{
     Coop, CoopEnd, CoopEndReason, CoopGame, CoopJoined, CoopPhase, CoopPlayer, CoopProblem,
     CoopSession,
 };
+pub use der::{
+    certificate_sha256_der, certificate_sha256_pem, pem_decode_certificate, pem_encode_certificate,
+};
 pub use device_approval::{
     FEATURE_PAIRING_APPROVE, PairingApprove, PairingApproved, PairingDeny, PairingRequest,
     PairingRequests, valid_pairing_pin,
@@ -66,12 +70,12 @@ pub use hardware_metrics::{
 pub use hub::{HubCoverResult, HubDeleteResult, HubPutResult, HubSnapshotResult};
 pub use identity::ClientIdentity;
 pub use internet_play::{InternetPlay, MAX_INTERNET_PLAY_BYTES};
-pub use launch_warning::LaunchWarning;
 pub use launch::{
     CONFIRM_REPLACE, CORE_LAUNCH_PARAMETERS, HostDisplay, LaunchRequest, Launched,
     asks_to_confirm_replace, asks_to_confirm_terminate, is_role_completed, is_terminate_completed,
     parse_launch_reply, random_ri_key,
 };
+pub use launch_warning::LaunchWarning;
 pub use native::{
     AddedGame, FilePermissions, GameExtra, MovedTo, NativeCapabilities, NativeLibrary, PlayingOn,
     StreamMove,
@@ -96,9 +100,6 @@ pub use session_guests::{
     FEATURE_GUEST_INVITES, FEATURE_SESSION_GUESTS, GUEST_CONTROLLER, GUEST_KEYBOARD_MOUSE,
     GUEST_PERMISSIONS, GUEST_VIEW, GUESTS_POLL_MS, GuestAction, GuestRequest, INVITED_JOINS_ONLY,
     InviteCreate, InviteCreated, SessionGuest, SessionGuests, guest_ended, join_refused,
-};
-pub use der::{
-    certificate_sha256_der, certificate_sha256_pem, pem_decode_certificate, pem_encode_certificate,
 };
 pub use transport::{HostClientCanceller, set_app_version};
 pub use usb::{

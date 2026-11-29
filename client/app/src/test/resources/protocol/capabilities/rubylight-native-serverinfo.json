@@ -62,6 +62,7 @@
     "away_wake_relay": "unsupported",
     "stream_doctor_v2": "unknown",
     "launch_curtain": "unsupported",
-    "hub_sync": "unknown"
+    "hub_sync": "unknown",
+    "party_audio": "unsupported"
   }
 }

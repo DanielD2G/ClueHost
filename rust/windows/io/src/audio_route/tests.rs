@@ -623,3 +623,78 @@ fn capture_only_route_preserves_pending_recovery_journal_and_skips_restore_on_dr
     assert_eq!(marked, [false]);
     Ok(())
 }
+
+#[test]
+fn physical_speaker_selection_excludes_host_owned_virtual_endpoints() {
+    let ep = |id: &str, name: &str, adapter: &str, default: bool, virtual_sink: bool| Endpoint {
+        id: id.into(),
+        name: name.into(),
+        description: "Speakers".into(),
+        adapter: adapter.into(),
+        default,
+        virtual_sink,
+    };
+    let endpoints = [
+        ep(
+            "{steam}",
+            "Speakers (Steam Streaming Speakers)",
+            "Steam Streaming Speakers",
+            true,
+            true,
+        ),
+        ep(
+            "{steam-mic}",
+            "Speakers (Steam Streaming Microphone)",
+            "Steam Streaming Microphone",
+            false,
+            false,
+        ),
+        ep("{realtek}", "Speakers (Realtek)", "Realtek", false, false),
+    ];
+    let before = [Some("{steam}".into()), Some("{realtek}".into()), None];
+    assert_eq!(
+        select_physical_speaker(&endpoints, &before).map(|e| e.id.as_str()),
+        Some("{realtek}")
+    );
+    // Only virtual endpoints -> None.
+    assert!(select_physical_speaker(&endpoints[..2], &before).is_none());
+    // Headless fallback picks virtual sink when no console default exists.
+    let headless = [ep(
+        "{steam}",
+        "Speakers (Steam Streaming Speakers)",
+        "Steam Streaming Speakers",
+        false,
+        true,
+    )];
+    assert_eq!(
+        select_fallback_default(&headless).map(|e| e.id.as_str()),
+        Some("{steam}")
+    );
+}
+
+#[test]
+fn verify_active_sink_detects_vanished_virtual_sink_and_tracks_default_fallback() -> Result<()> {
+    let ep = |id: &str, default: bool, virtual_sink: bool| Endpoint {
+        id: id.into(),
+        name: id.into(),
+        description: "Speakers".into(),
+        adapter: "Adapter".into(),
+        default,
+        virtual_sink,
+    };
+    let available = [ep("{phys}", true, false)];
+    // Vanished virtual sink fails visibly instead of streaming silence forever.
+    assert!(verify_active_sink(&available, "{virtual}", true, true, false).is_err());
+    // Non-virtual auto-capture follows current active default.
+    assert_eq!(
+        verify_active_sink(&available, "{old-phys}", false, true, false)?,
+        "{phys}"
+    );
+    // Present virtual sink stays selected.
+    let with_virtual = [ep("{phys}", false, false), ep("{virtual}", true, true)];
+    assert_eq!(
+        verify_active_sink(&with_virtual, "{virtual}", true, true, false)?,
+        "{virtual}"
+    );
+    Ok(())
+}

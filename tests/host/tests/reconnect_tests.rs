@@ -33,6 +33,8 @@ mod extension_tests;
 mod frame_warp_tests;
 #[path = "reconnect_tests/frame_warp_v2_tests.rs"]
 mod frame_warp_v2_tests;
+#[path = "reconnect_tests/party_audio_tests.rs"]
+mod party_audio_tests;
 #[path = "reconnect_tests/rate_change_tests.rs"]
 mod rate_change_tests;
 #[path = "reconnect_tests/roaming_tests.rs"]

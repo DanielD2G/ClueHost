@@ -638,4 +638,26 @@
     <string name="hub_override_explain">主机覆盖按以下顺序生效：此设备上的游戏、游戏、设备、PC 默认设置（%1$s）。</string>
     <string name="hub_sync_profiles_section">已同步的串流配置文件</string>
     <string name="hub_sync_no_profiles">此 PC 上尚未保存任何同步配置文件。</string>
+    <string name="party_audio_title">派对音频</string>
+    <string name="party_audio_loading">正在加载派对音频…</string>
+    <string name="party_audio_waiting">正在等待 PC…</string>
+    <string name="party_audio_game_volume">游戏音量</string>
+    <string name="party_audio_voice_volume">语音音量</string>
+    <string name="party_audio_ducking">语音闪避</string>
+    <string name="party_audio_ducking_off">关闭</string>
+    <string name="party_audio_ducking_subtle">轻度 (-6 dB)</string>
+    <string name="party_audio_ducking_clear">明显 (-12 dB)</string>
+    <string name="party_audio_mute_voices">静音派对语音</string>
+    <string name="party_audio_participants">参与者</string>
+    <string name="party_audio_badge_host">房主</string>
+    <string name="party_audio_badge_you">你</string>
+    <string name="party_audio_speaking">正在说话</string>
+    <string name="party_audio_no_mic">未启用麦克风</string>
+    <string name="party_audio_mute_for_me">仅对我静音</string>
+    <string name="party_audio_stereo_pan">立体声声像</string>
+    <string name="party_audio_pc_speakers">PC 扬声器输出</string>
+    <string name="party_audio_play_pc_speakers">在 PC 扬声器上播放</string>
+    <string name="party_audio_owner_only_note">只有发起此会话的设备才能更改 PC 扬声器输出。</string>
+    <string name="party_audio_pc_speakers_unavailable">串流时无法在 PC 扬声器上播放（设备正忙或已断开）。耳机和远程设备仍可正常使用。</string>
+    <string name="party_audio_bt_a2dp_notice">正在使用设备内置麦克风，以保持蓝牙耳机的立体声音质。</string>
 </resources>

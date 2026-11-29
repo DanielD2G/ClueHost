@@ -19,6 +19,7 @@ mod guests;
 mod hub;
 mod neural;
 pub mod pairing;
+mod party_audio;
 mod power;
 mod quick_suspend;
 pub mod radeon;
@@ -221,6 +222,12 @@ pub fn router() -> Router<Shared> {
         .route(
             &path("/audio/settings"),
             post(audio::write).fallback(unknown),
+        )
+        .route(
+            &path("/audio/party"),
+            get(party_audio::read)
+                .post(party_audio::write)
+                .fallback(unknown),
         )
         .route(&path("/power"), get(power::read).fallback(unknown))
         .route(

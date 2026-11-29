@@ -32,7 +32,7 @@ import java.util.function.Supplier;
  */
 public final class StreamMenu {
     public enum Item {
-        KEYBOARD, PC_KEYBOARD, OVERLAY, MICROPHONE, NIGHT_MODE, HEADPHONE_SURROUND,
+        KEYBOARD, PC_KEYBOARD, OVERLAY, MICROPHONE, NIGHT_MODE, HEADPHONE_SURROUND, PARTY_MIX,
         TOUCH_MODE, MOUSE_CURSOR, CONTROLLER_MOUSE, ONSCREEN_CONTROLS, CONTROLS_LAYOUT, MIC_BUTTON, MENU_BUTTON, GAME_CONTROLS, KEYBOARD_KEYS,
         VIDEO_SCALING, PICTURE_POSITION, FLIP_SCREEN, ZOOM, ZOOM_RESET, OVERLAY_PAGE, PICTURE_IN_PICTURE, VIDEO_OUTPUT,
         BITRATE, RATE_CHANGE, AUTOMATIC_QUALITY, AUTOMATIC_BITRATE,
@@ -133,6 +133,8 @@ public final class StreamMenu {
         public boolean imageClipboard;
         /** The host offers night mode and headphone surround for this device's stream ({@code audio.*}). */
         public boolean nightModeOffered, headphoneSurroundOffered;
+        /** The host offers Couch Party Audio ({@code HostCapabilities.Feature.PARTY_AUDIO}). */
+        public boolean partyAudioOffered;
         /** The host's last Quick Suspend state offers a tile: Resume game while the game is paused, Suspend game otherwise. */
         public boolean quickSuspendOffered, quickSuspendPaused;
         /** What the host last said about them (GET /audio); null until it answered. */

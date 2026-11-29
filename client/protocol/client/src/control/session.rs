@@ -523,6 +523,11 @@ impl ControlSession {
             {
                 events::launch_curtain(p)
             }
+            ptype::PARTY_AUDIO
+                if extensions && self.caps.supports_control_message(ptype::PARTY_AUDIO) =>
+            {
+                events::party_audio(p)
+            }
             _ => None,
         };
         if let Some(event) = event {

@@ -638,4 +638,26 @@
     <string name="hub_override_explain">Ana bilgisayar geçersiz kılmaları şu sırayla uygulanır: bu cihazda oyun, oyun, cihaz, sonra PC varsayılanları (%1$s).</string>
     <string name="hub_sync_profiles_section">Eşitlenen yayın profilleri</string>
     <string name="hub_sync_no_profiles">Bu PC’de henüz eşitlenmiş profil kaydedilmedi.</string>
+    <string name="party_audio_title">Parti Sesi</string>
+    <string name="party_audio_loading">Parti sesi yükleniyor…</string>
+    <string name="party_audio_waiting">PC bekleniyor…</string>
+    <string name="party_audio_game_volume">Oyun sesi</string>
+    <string name="party_audio_voice_volume">Konuşma sesi</string>
+    <string name="party_audio_ducking">Konuşmada sesi kısma</string>
+    <string name="party_audio_ducking_off">Kapalı</string>
+    <string name="party_audio_ducking_subtle">Hafif (-6 dB)</string>
+    <string name="party_audio_ducking_clear">Belirgin (-12 dB)</string>
+    <string name="party_audio_mute_voices">Parti seslerini kapat</string>
+    <string name="party_audio_participants">Katılımcılar</string>
+    <string name="party_audio_badge_host">Ana cihaz</string>
+    <string name="party_audio_badge_you">Sen</string>
+    <string name="party_audio_speaking">Konuşuyor</string>
+    <string name="party_audio_no_mic">Etkin mikrofon yok</string>
+    <string name="party_audio_mute_for_me">Benim için sessize al</string>
+    <string name="party_audio_stereo_pan">Stereo denge</string>
+    <string name="party_audio_pc_speakers">PC hoparlör çıkışı</string>
+    <string name="party_audio_play_pc_speakers">PC hoparlörlerinde çal</string>
+    <string name="party_audio_owner_only_note">PC hoparlör çıkışını yalnızca bu oturumu başlatan cihaz değiştirebilir.</string>
+    <string name="party_audio_pc_speakers_unavailable">Akış sırasında PC hoparlörlerinde çalınamadı (aygıt meşgul veya bağlantısı kesildi). Kulaklıklar ve bağlı cihazlar normal devam eder.</string>
+    <string name="party_audio_bt_a2dp_notice">Bluetooth kulaklıkların stereo kalması için cihazın dahili mikrofonu kullanılıyor.</string>
 </resources>

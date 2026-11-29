@@ -134,6 +134,7 @@ struct Receiver {
     decoder: Arc<Mutex<Option<OpusDecoder>>>,
     playout: Arc<Mutex<Playout>>,
     output: Output,
+    party_tap: party_tap::PartyTap,
     opus: Vec<u8>,
     pcm: Vec<f32>,
 }
@@ -153,6 +154,7 @@ impl Receiver {
             decoder: Default::default(),
             playout: Default::default(),
             output: Output::default(),
+            party_tap: Default::default(),
             opus: Vec::new(),
             pcm: Vec::new(),
         }
@@ -189,6 +191,7 @@ impl Receiver {
             {
                 self.finish();
             }
+            self.party_tap.sweep(&self.h);
         }
         self.finish();
     }
@@ -261,6 +264,16 @@ impl Receiver {
             self.counters.refused.fetch_add(1, Ordering::Relaxed);
             return;
         };
+        // Feed every authenticated party participant's voice into its lock-free slot ring
+        // before single-speaker Windows virtual-mic handover refusal.
+        self.party_tap.on_packet(
+            &self.h,
+            &self.directory,
+            self.native,
+            &session,
+            packet.sequence,
+            &self.opus,
+        );
         // A guest's microphone plays on the PC only with its keyboard-and-mouse permission.
         if !self.h.device_guests.full_access(&session) {
             self.counters.refused.fetch_add(1, Ordering::Relaxed);
@@ -753,6 +766,7 @@ fn gain_failed(
     }
 }
 mod install;
+mod party_tap;
 use install::endpoint;
 #[cfg(test)]
 use install::{INSTALL_BACKOFF, Install, wait_for_installed_endpoint};

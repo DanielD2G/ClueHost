@@ -638,4 +638,26 @@
     <string name="hub_override_explain">As substituições do host seguem a ordem: jogo neste dispositivo, jogo, dispositivo e padrões do PC (%1$s).</string>
     <string name="hub_sync_profiles_section">Perfis de transmissão sincronizados</string>
     <string name="hub_sync_no_profiles">Nenhum perfil sincronizado salvo neste PC ainda.</string>
+    <string name="party_audio_title">Áudio do grupo</string>
+    <string name="party_audio_loading">Carregando áudio do grupo…</string>
+    <string name="party_audio_waiting">Aguardando o PC…</string>
+    <string name="party_audio_game_volume">Volume do jogo</string>
+    <string name="party_audio_voice_volume">Volume da voz</string>
+    <string name="party_audio_ducking">Atenuação de voz</string>
+    <string name="party_audio_ducking_off">Desativado</string>
+    <string name="party_audio_ducking_subtle">Sutil (-6 dB)</string>
+    <string name="party_audio_ducking_clear">Clara (-12 dB)</string>
+    <string name="party_audio_mute_voices">Silenciar vozes do grupo</string>
+    <string name="party_audio_participants">Participantes</string>
+    <string name="party_audio_badge_host">Anfitrião</string>
+    <string name="party_audio_badge_you">Você</string>
+    <string name="party_audio_speaking">Falando</string>
+    <string name="party_audio_no_mic">Nenhum microfone ativo</string>
+    <string name="party_audio_mute_for_me">Silenciar para mim</string>
+    <string name="party_audio_stereo_pan">Balanço estéreo</string>
+    <string name="party_audio_pc_speakers">Saída de alto-falantes do PC</string>
+    <string name="party_audio_play_pc_speakers">Reproduzir nos alto-falantes do PC</string>
+    <string name="party_audio_owner_only_note">Apenas o dispositivo que hospeda esta sessão pode alterar a saída dos alto-falantes do PC.</string>
+    <string name="party_audio_pc_speakers_unavailable">Não foi possível reproduzir nos alto-falantes do PC durante a transmissão (dispositivo ocupado ou desconectado). Fones e dispositivos remotos continuam normalmente.</string>
+    <string name="party_audio_bt_a2dp_notice">Usando o microfone integrado do dispositivo para manter os fones Bluetooth em estéreo.</string>
 </resources>

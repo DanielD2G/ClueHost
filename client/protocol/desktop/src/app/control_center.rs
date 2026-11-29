@@ -95,10 +95,11 @@ fn dock_now(s: &Streaming, overlay: &StreamOverlay, pads: &Gamepads, saved: usiz
         guests: s.guests.shown(),
         suspend: s.quick_suspend.tile(),
         dvr: s.dvr_menu().map(|[_, record]| record.op == rubylight_protocol::stream_dvr::Op::StopRecord),
+        party_audio: s.party_audio_available(),
         exits: page_hosts::game_exits(s, overlay.hints),
     };
-    // Instant Replay's cards on Clips: the host offers Stream DVR for this stream.
-    let gates = Gates { stream_dvr: available.dvr.is_some(), ..Gates::default() };
+    // Instant Replay's cards on Clips and Party Audio on Audio: gated by host capabilities.
+    let gates = Gates { stream_dvr: available.dvr.is_some(), party_audio: available.party_audio, ..Gates::default() };
     // LB and RB switch the 4-pill top tab bar directly in the Control Center drawer.
     let mut buttons = pads.menu_buttons().clone();
     buttons.insert(nightjar_policy::stream_menu::Hotkey::Lb, nightjar_policy::stream_menu::NO_TILE.to_owned());

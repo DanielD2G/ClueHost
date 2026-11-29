@@ -29,6 +29,8 @@ pub enum Page {
     Commands,
     /// Who waits to join and the guests: opened for a new join request.
     Guests,
+    /// Couch Party Audio routing & spatial mix page.
+    PartyAudio,
     Editor(Draft),
     /// Asks before a way out that ends the PC's session or game.
     Confirm(HostExit),
@@ -45,6 +47,7 @@ impl Page {
             Page::Quality => tr("Quality"),
             Page::Commands => tr("PC commands"),
             Page::Guests => tr("Guests"),
+            Page::PartyAudio => tr("Party audio"),
             Page::Editor(draft) if draft.id.is_some() => tr("Edit shortcut"),
             Page::Editor(_) => tr("New shortcut"),
             Page::Confirm(exit) => tr(exit.label()),
@@ -83,6 +86,8 @@ pub struct Available {
     /// Instant Replay, on a stream whose host offers Stream DVR: whether a recording runs. Its
     /// cards (Save clip, Start / Stop recording) are Control Center extras on Clips.
     pub dvr: Option<bool>,
+    /// Couch Party Audio, on a stream whose host offers `Feature::PartyAudio`.
+    pub party_audio: bool,
     /// The ways out that end the PC's session or game, beside Disconnect: End session (a More row)
     /// and Close or Quit game as the Session and graphics page offers them, Quit game on a PC
     /// without it.
@@ -226,6 +231,7 @@ pub fn label(id: &str) -> &'static str {
         "resume_game" => tr("Resume game"),
         "save_clip" => tr("Save clip"),
         "record" => tr("Start recording"),
+        "party_mix" => tr("Party audio"),
         model::MORE => tr("More"),
         other => unreachable!("grid tile {other} without a label"),
     }
@@ -246,6 +252,7 @@ fn icon(id: &str) -> Icon {
         "resume_game" => Icon::Play,
         "save_clip" => Icon::Download,
         "record" => Icon::Record,
+        "party_mix" => Icon::Speaker,
         _ => Icon::More,
     }
 }
@@ -390,6 +397,9 @@ pub fn dock(a: &Available, saved: usize, buttons: &model::Buttons, gates: &Gates
     if let Some(recording) = a.dvr {
         offers.push(Offer::action("save_clip"));
         offers.push(Offer::switch("record", recording));
+    }
+    if a.party_audio {
+        offers.push(Offer::action("party_mix"));
     }
     nightjar_policy::control_center::dock(&offers, a.shortcuts.then_some(saved), buttons, gates).expect("the desktop offers only tiles the model knows")
 }

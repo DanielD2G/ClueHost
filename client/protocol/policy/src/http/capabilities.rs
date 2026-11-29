@@ -154,6 +154,7 @@ impl HostCapabilities {
             && (permissions.view || permissions.launch);
         evidence.launch_curtain_offered = listed(rubylight_native_api::feature::LAUNCH_CURTAIN);
         evidence.hub_sync_offered = listed(rubylight_native_api::feature::HUB_SYNC);
+        evidence.party_audio_offered = listed(rubylight_native_api::feature::AUDIO_PARTY);
         Self::from_evidence(evidence)
     }
 

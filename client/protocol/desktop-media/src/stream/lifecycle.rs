@@ -126,6 +126,7 @@ impl Streaming {
         phase::reset_display_timing();
         let reconnect_recovery = connecting.plan.recovery.is_some();
         let dvr = facts.stream_dvr.then(dvr::Dvr::default);
+        let party_audio = party_audio::PartyAudio::new(facts.party_audio, facts.party_audio_control);
         // A launch asks for the curtain on a stream with a picture from a PC that follows a game's start.
         let curtain = launch_curtain::StreamCurtain::start(
             facts.role == AppRole::Stream && connecting.plan.info.capabilities.has(Feature::LaunchCurtain),
@@ -266,6 +267,7 @@ impl Streaming {
             doctor_v2: doctor_v2::DoctorV2::default(),
             rate_change,
             dvr,
+            party_audio,
             quality_mode,
             quality_policy,
             quality_ceiling: mode,

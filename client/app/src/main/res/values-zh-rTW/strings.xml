@@ -638,4 +638,26 @@
     <string name="hub_override_explain">主機覆寫依序優先套用：此裝置上的遊戲、遊戲、裝置、PC 預設值（%1$s）。</string>
     <string name="hub_sync_profiles_section">已同步的串流設定檔</string>
     <string name="hub_sync_no_profiles">此 PC 上尚未儲存任何同步設定檔。</string>
+    <string name="party_audio_title">派對音訊</string>
+    <string name="party_audio_loading">正在載入派對音訊…</string>
+    <string name="party_audio_waiting">正在等待 PC…</string>
+    <string name="party_audio_game_volume">遊戲音量</string>
+    <string name="party_audio_voice_volume">語音音量</string>
+    <string name="party_audio_ducking">語音閃避</string>
+    <string name="party_audio_ducking_off">關閉</string>
+    <string name="party_audio_ducking_subtle">輕微 (-6 dB)</string>
+    <string name="party_audio_ducking_clear">明顯 (-12 dB)</string>
+    <string name="party_audio_mute_voices">靜音派對語音</string>
+    <string name="party_audio_participants">參與者</string>
+    <string name="party_audio_badge_host">房主</string>
+    <string name="party_audio_badge_you">你</string>
+    <string name="party_audio_speaking">正在說話</string>
+    <string name="party_audio_no_mic">沒有啟用的麥克風</string>
+    <string name="party_audio_mute_for_me">僅對我靜音</string>
+    <string name="party_audio_stereo_pan">立體聲平衡</string>
+    <string name="party_audio_pc_speakers">PC 喇叭輸出</string>
+    <string name="party_audio_play_pc_speakers">在 PC 喇叭上播放</string>
+    <string name="party_audio_owner_only_note">只有主持此工作階段的裝置才能變更 PC 喇叭輸出。</string>
+    <string name="party_audio_pc_speakers_unavailable">串流時無法在 PC 喇叭上播放（裝置忙碌中或已中斷連線）。耳機與遠端裝置仍會正常運作。</string>
+    <string name="party_audio_bt_a2dp_notice">正在使用裝置內建麥克風，以維持藍牙耳機的立體聲音質。</string>
 </resources>

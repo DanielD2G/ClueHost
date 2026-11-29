@@ -239,6 +239,8 @@ public interface MoonBridgeConstants {
     int CONTROL_MESSAGE_FEC_SUMMARY = 0x5510;
     // Stream DVR (7.0): clips and recordings on the host PC, asked from the stream menu.
     int CONTROL_MESSAGE_STREAM_DVR = 0x554A;
+    // Couch Party Audio (7.0): per-listener game/voice mix, spatial pan, and owner couch-speaker mirror.
+    int CONTROL_MESSAGE_PARTY_AUDIO = 0x554C;
 
     // Microphone state for this session.
     int MIC_STATE_OFF = 0;

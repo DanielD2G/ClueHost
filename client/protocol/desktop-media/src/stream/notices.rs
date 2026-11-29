@@ -93,6 +93,7 @@ impl Streaming {
                     }
                     self.needs_redraw = true;
                 }
+                Notice::PartyAudio(result) => self.party_audio_answered(result),
                 Notice::NetworkChanged(hint, after_loss) => {
                     // A session without roaming (off, or a host that does not roam) never roams,
                     // but still says whether its connection carries on.
@@ -193,6 +194,7 @@ impl Streaming {
             }
         }
         self.poll_guests();
+        self.poll_party_audio();
         // A controller forwarded over USB pauses here and comes back once that stops.
         if pads.arbitration_due() {
             let audio = self.controller_audio_available();
@@ -321,6 +323,7 @@ impl Streaming {
             ControlEvent::StreamDvrState(state) => self.dvr_state(state),
             ControlEvent::StreamDvrClip(clip) => self.dvr_clip(&clip),
             ControlEvent::LaunchCurtain(state) => self.curtain_heard(state),
+            ControlEvent::PartyAudio(state) => self.party_audio_wire_sync(state),
             ControlEvent::ClockSync { reply, received } => {
                 let receive_us = session::now_us().saturating_sub(received.elapsed().as_micros() as u64);
                 self.offset.add(&reply, receive_us);

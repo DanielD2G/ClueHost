@@ -54,4 +54,12 @@ public class MicRouteTest {
                         MicRoute.TYPE_ECHO_REFERENCE}, false));
         assertEquals(0, MicRoute.preferredInput(A2DP, new int[] {MicRoute.TYPE_ECHO_REFERENCE}, false));
     }
+
+    @Test public void classicA2dpVoiceGuardHelperMatchesPreferredInput() {
+        org.junit.Assert.assertTrue(MicRoute.isClassicA2dpVoiceGuardActive(A2DP, PHONE_MICS, false));
+        org.junit.Assert.assertFalse(MicRoute.isClassicA2dpVoiceGuardActive(
+                new int[] {AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, MicRoute.TYPE_BLE_HEADSET}, PHONE_MICS, false));
+        org.junit.Assert.assertFalse(MicRoute.isClassicA2dpVoiceGuardActive(
+                new int[] {AudioDeviceInfo.TYPE_WIRED_HEADPHONES}, PHONE_MICS, false));
+    }
 }

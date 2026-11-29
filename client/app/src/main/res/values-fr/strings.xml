@@ -638,4 +638,26 @@
     <string name="hub_override_explain">Les remplacements de l’hôte s’appliquent dans cet ordre : jeu sur cet appareil, jeu, appareil, puis valeurs par défaut du PC (%1$s).</string>
     <string name="hub_sync_profiles_section">Profils de streaming synchronisés</string>
     <string name="hub_sync_no_profiles">Aucun profil synchronisé n’est encore enregistré sur ce PC.</string>
+    <string name="party_audio_title">Audio de groupe</string>
+    <string name="party_audio_loading">Chargement de l’audio de groupe…</string>
+    <string name="party_audio_waiting">En attente du PC…</string>
+    <string name="party_audio_game_volume">Volume du jeu</string>
+    <string name="party_audio_voice_volume">Volume vocal</string>
+    <string name="party_audio_ducking">Atténuation vocale</string>
+    <string name="party_audio_ducking_off">Désactivé</string>
+    <string name="party_audio_ducking_subtle">Subtile (-6 dB)</string>
+    <string name="party_audio_ducking_clear">Nette (-12 dB)</string>
+    <string name="party_audio_mute_voices">Couper les voix du groupe</string>
+    <string name="party_audio_participants">Participants</string>
+    <string name="party_audio_badge_host">Hôte</string>
+    <string name="party_audio_badge_you">Vous</string>
+    <string name="party_audio_speaking">Parle</string>
+    <string name="party_audio_no_mic">Aucun micro actif</string>
+    <string name="party_audio_mute_for_me">Couper pour moi</string>
+    <string name="party_audio_stereo_pan">Balance stéréo</string>
+    <string name="party_audio_pc_speakers">Sortie haut-parleurs du PC</string>
+    <string name="party_audio_play_pc_speakers">Lire sur les haut-parleurs du PC</string>
+    <string name="party_audio_owner_only_note">Seul l’appareil hébergeant cette session peut modifier la sortie des haut-parleurs du PC.</string>
+    <string name="party_audio_pc_speakers_unavailable">Impossible de lire sur les haut-parleurs du PC pendant le stream (appareil occupé ou déconnecté). Les casques et appareils distants continuent normalement.</string>
+    <string name="party_audio_bt_a2dp_notice">Le micro intégré est utilisé pour conserver la stéréo sur le casque Bluetooth.</string>
 </resources>

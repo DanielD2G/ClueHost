@@ -424,6 +424,15 @@ impl Evidence {
             Feature::LaunchCurtain if self.launch_curtain_offered => Availability::Supported,
             Feature::LaunchCurtain => self.serverinfo_version(self.launch_curtain_version),
             Feature::HubSync => self.native_feature(self.hub_sync_offered, None),
+            // Proven by both serverinfo PartyAudioVersion >= 1 and native `audio.party`.
+            Feature::PartyAudio => {
+                let serverinfo = self.serverinfo_version(self.party_audio_version);
+                if serverinfo.is_supported() {
+                    self.native_feature(self.party_audio_offered, None)
+                } else {
+                    serverinfo
+                }
+            }
         }
     }
 

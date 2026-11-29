@@ -638,4 +638,26 @@
     <string name="hub_override_explain">Перевизначення хоста застосовуються в порядку: гра на цьому пристрої, гра, пристрій, далі типові налаштування ПК (%1$s).</string>
     <string name="hub_sync_profiles_section">Синхронізовані профілі трансляції</string>
     <string name="hub_sync_no_profiles">На цьому ПК ще немає збережених синхронізованих профілів.</string>
+    <string name="party_audio_title">Звук групи</string>
+    <string name="party_audio_loading">Завантаження звуку групи…</string>
+    <string name="party_audio_waiting">Очікування ПК…</string>
+    <string name="party_audio_game_volume">Гучність гри</string>
+    <string name="party_audio_voice_volume">Гучність голосу</string>
+    <string name="party_audio_ducking">Приглушення гри під час мови</string>
+    <string name="party_audio_ducking_off">Вимк.</string>
+    <string name="party_audio_ducking_subtle">М’яко (-6 дБ)</string>
+    <string name="party_audio_ducking_clear">Чітко (-12 дБ)</string>
+    <string name="party_audio_mute_voices">Вимкнути голоси групи</string>
+    <string name="party_audio_participants">Учасники</string>
+    <string name="party_audio_badge_host">Хост</string>
+    <string name="party_audio_badge_you">Ви</string>
+    <string name="party_audio_speaking">Говорить</string>
+    <string name="party_audio_no_mic">Немає активного мікрофона</string>
+    <string name="party_audio_mute_for_me">Вимкнути для мене</string>
+    <string name="party_audio_stereo_pan">Стереобаланс</string>
+    <string name="party_audio_pc_speakers">Вивід на динаміки ПК</string>
+    <string name="party_audio_play_pc_speakers">Відтворювати на динаміках ПК</string>
+    <string name="party_audio_owner_only_note">Лише пристрій, який веде цю сесію, може змінювати вивід на динаміки ПК.</string>
+    <string name="party_audio_pc_speakers_unavailable">Не вдалося відтворити на динаміках ПК під час трансляції (пристрій зайнятий або від’єднаний). Навушники та віддалені пристрої працюють як зазвичай.</string>
+    <string name="party_audio_bt_a2dp_notice">Використовується вбудований мікрофон, щоб Bluetooth-навушники залишалися у стереорежимі.</string>
 </resources>
