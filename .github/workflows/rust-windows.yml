@@ -10,11 +10,12 @@ on:
     # GitHub ignores paths for tag pushes, so a tag always runs.
     tags: ['v[0-9]*']
     # Changes to docs and Markdown alone don't run CI; a release of such a
-    # commit builds it in the windows job. The host builds Nightjar's protocol
-    # crate from client/protocol by path.
-    paths: ['rust/**', '!rust/**/*.md', 'client/protocol/**', '!client/protocol/**/*.md', 'tests/**', '!tests/**/*.md', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', 'clippy.toml', 'third-party/**', '.github/workflows/rust-windows.yml']
+    # commit builds it in the windows job. The host builds Nightjar's shared
+    # protocol crates (core, wire, native-api, traverse, client, policy,
+    # vendor/rusty_enet) from client/protocol by path, not desktop/android/ffi/cli.
+    paths: ['rust/**', '!rust/**/*.md', 'client/protocol/**', '!client/protocol/**/*.md', '!client/protocol/desktop/**', '!client/protocol/desktop-config/**', '!client/protocol/desktop-media/**', '!client/protocol/desktop-ui/**', '!client/protocol/android/**', '!client/protocol/cli/**', '!client/protocol/ffi/**', '!client/protocol/vendor/sdl3-src/**', 'tests/**', '!tests/**/*.md', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', 'clippy.toml', 'third-party/**', '.github/workflows/rust-windows.yml']
   pull_request:
-    paths: ['rust/**', '!rust/**/*.md', 'client/protocol/**', '!client/protocol/**/*.md', 'tests/**', '!tests/**/*.md', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', 'clippy.toml', 'third-party/**', '.github/workflows/rust-windows.yml']
+    paths: ['rust/**', '!rust/**/*.md', 'client/protocol/**', '!client/protocol/**/*.md', '!client/protocol/desktop/**', '!client/protocol/desktop-config/**', '!client/protocol/desktop-media/**', '!client/protocol/desktop-ui/**', '!client/protocol/android/**', '!client/protocol/cli/**', '!client/protocol/ffi/**', '!client/protocol/vendor/sdl3-src/**', 'tests/**', '!tests/**/*.md', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', 'clippy.toml', 'third-party/**', '.github/workflows/rust-windows.yml']
   workflow_dispatch:
     inputs:
       publish:
@@ -109,6 +110,8 @@ jobs:
     env:
       # No debug info: linking it dominated the test build.
       CARGO_PROFILE_DEV_DEBUG: 0
+      # Exposed before Swatinem/rust-cache so the cache key matches build.ps1's lld linker flags.
+      CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS: '-Clink-arg=-fuse-ld=lld'
       # The host's stream tests mostly wait on sockets and timers: on four
       # cores, 8 threads ran them in 90 s instead of 155 s.
       RUST_TEST_THREADS: 8
@@ -140,20 +143,18 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: taiki-e/install-action@2b545d4fd42fdd72ed2a44eab8fedd1850e8f731 # nextest
       # Nothing from these jobs ships, so a signed release's tests and
-      # clippy use the cache too.
+      # clippy use the cache too. Swatinem/rust-cache handles ~/.cargo/registry.
       - uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
         id: sdk-cache
         with:
-          path: |
-            ~/AppData/Local/ButterpolloRust/sdk
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: rust-sdk-v5-pyro-a32b05e0-patched-ffmpeg-8.1.3
+          path: ~/AppData/Local/ButterpolloRust/sdk
+          key: rust-sdk-v6-pyro-a32b05e0-patched-ffmpeg-8.1.3
       # Compiled dependencies, one cache per job (rust-cache keys on the job
-      # id); only main saves.
+      # id); include root Cargo.toml so [profile.*] changes rotate cleanly.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           workspaces: '. -> ../../_temp/butterpollo-rust-target'
+          key: ${{ hashFiles('Cargo.toml') }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Test Rust
         run: |
@@ -165,10 +166,7 @@ jobs:
       - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
         if: github.ref == 'refs/heads/main' && steps.sdk-cache.outputs.cache-hit != 'true'
         with:
-          path: |
-            ~/AppData/Local/ButterpolloRust/sdk
-            ~/.cargo/registry
-            ~/.cargo/git
+          path: ~/AppData/Local/ButterpolloRust/sdk
           key: ${{ steps.sdk-cache.outputs.cache-primary-key }}
   # Clippy, the web console and the release tooling tests.
   lint:
@@ -181,6 +179,8 @@ jobs:
     env:
       # No debug info: linking it dominated the test build.
       CARGO_PROFILE_DEV_DEBUG: 0
+      # Exposed before Swatinem/rust-cache so the cache key matches build.ps1's lld linker flags.
+      CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS: '-Clink-arg=-fuse-ld=lld'
     defaults:
       run:
         shell: pwsh
@@ -210,6 +210,8 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: rust/web/package-lock.json
       - name: Check the web console
         working-directory: rust/web
         run: |
@@ -220,22 +222,20 @@ jobs:
           node --test "*.test.mjs"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Check release notes tooling
-        run: python -m unittest discover -s rust/release -p "test_*.py" -v
+        run: python tools/dev.py test-suite rust/release
       # Nothing from these jobs ships, so a signed release's tests and
-      # clippy use the cache too.
+      # clippy use the cache too. Swatinem/rust-cache handles ~/.cargo/registry.
       - uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
         id: sdk-cache
         with:
-          path: |
-            ~/AppData/Local/ButterpolloRust/sdk
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: rust-sdk-v5-pyro-a32b05e0-patched-ffmpeg-8.1.3
+          path: ~/AppData/Local/ButterpolloRust/sdk
+          key: rust-sdk-v6-pyro-a32b05e0-patched-ffmpeg-8.1.3
       # Compiled dependencies, one cache per job (rust-cache keys on the job
-      # id); only main saves.
+      # id); include root Cargo.toml so [profile.*] changes rotate cleanly.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           workspaces: '. -> ../../_temp/butterpollo-rust-target'
+          key: ${{ hashFiles('Cargo.toml') }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Lint Rust
         run: |
@@ -247,10 +247,7 @@ jobs:
       - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
         if: github.ref == 'refs/heads/main' && steps.sdk-cache.outputs.cache-hit != 'true'
         with:
-          path: |
-            ~/AppData/Local/ButterpolloRust/sdk
-            ~/.cargo/registry
-            ~/.cargo/git
+          path: ~/AppData/Local/ButterpolloRust/sdk
           key: ${{ steps.sdk-cache.outputs.cache-primary-key }}
   # The release build and package, and a release's signing.
   windows:
@@ -270,6 +267,8 @@ jobs:
       # SignPath Foundation's release policy needs a manual approval for every
       # signing request, so main's pushes and pull requests stay unsigned.
       SIGNPATH_ENABLED: ${{ needs.tag.outputs.sign == 'true' }}
+      # Exposed before Swatinem/rust-cache so the cache key matches build.ps1's lld linker flags.
+      CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS: '-Clink-arg=-fuse-ld=lld'
     defaults:
       run:
         shell: pwsh
@@ -313,23 +312,23 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: rust/web/package-lock.json
       # A signed release is built from this run's checkout and downloads,
-      # never from an earlier run's cache.
+      # never from an earlier run's cache. Swatinem/rust-cache handles ~/.cargo/registry.
       - uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
         id: sdk-cache
         if: env.SIGNPATH_ENABLED != 'true'
         with:
-          path: |
-            ~/AppData/Local/ButterpolloRust/sdk
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: rust-sdk-v5-pyro-a32b05e0-patched-ffmpeg-8.1.3
-      # Compiled dependencies (not the workspace crates), keyed on Cargo.lock
-      # and the toolchain; only main saves. The target is $RUNNER_TEMP's.
+          path: ~/AppData/Local/ButterpolloRust/sdk
+          key: rust-sdk-v6-pyro-a32b05e0-patched-ffmpeg-8.1.3
+      # Compiled dependencies (not the workspace crates), keyed on Cargo.lock,
+      # Cargo.toml ([profile.*]) and the toolchain; only main saves. The target is $RUNNER_TEMP's.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         if: env.SIGNPATH_ENABLED != 'true'
         with:
           workspaces: '. -> ../../_temp/butterpollo-rust-target'
+          key: ${{ hashFiles('Cargo.toml') }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # The release list the package takes the previous release's service from
       # (rust/release/previous_service.py), read here so that the build itself
@@ -502,10 +501,7 @@ jobs:
       - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
         if: env.SIGNPATH_ENABLED != 'true' && github.ref == 'refs/heads/main' && steps.sdk-cache.outputs.cache-hit != 'true'
         with:
-          path: |
-            ~/AppData/Local/ButterpolloRust/sdk
-            ~/.cargo/registry
-            ~/.cargo/git
+          path: ~/AppData/Local/ButterpolloRust/sdk
           key: ${{ steps.sdk-cache.outputs.cache-primary-key }}
   # The NVIDIA component (rust/build.ps1 -Nvidia): the NGX adapter, which
   # links NVIDIA's RTX Video SDK, with NVIDIA's runtime DLLs, in the one

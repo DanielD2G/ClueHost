@@ -113,7 +113,9 @@ Expand-Archive $zip -DestinationPath $out
 $priority = Enter-CheckPriority
 
 Step 'test receivers and probes'
-git -C $checkout submodule update --init --recursive --depth 1 third-party/moonlight-common-c
+if (-not (Test-Path -LiteralPath (Join-Path $checkout 'third-party\moonlight-common-c\src\Limelight.h'))) {
+    git -C $checkout submodule update --init --recursive --depth 1 third-party/moonlight-common-c
+}
 # Builds hold BUILD-LOCK only; GPU-LOCK is for the streams.
 $held = Enter-CheckBuildLock
 try {

@@ -31,5 +31,5 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Check workflow coordination without hardware
         run: |
-          python -m unittest discover -s tools -p 'test_*.py' -v
+          python tools/dev.py test-suite tools
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

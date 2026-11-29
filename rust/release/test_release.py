@@ -280,7 +280,7 @@ class ReleaseVersions(unittest.TestCase):
     def test_tag_job_refuses_failed_main_ci_run_and_workflow_covers_all_suites_and_v10(self):
         workflow = (ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8')
         self.assertIn("tags: ['v[0-9]*']", workflow)
-        self.assertIn('python -m unittest discover -s rust/release -p "test_*.py" -v', workflow)
+        self.assertIn('python tools/dev.py test-suite rust/release', workflow)
         script = textwrap.dedent(re.search(
             r'(?ms)^      - name: Check main CI\n.*?^        run: \|\n(.*?)(?=^      - id: built\b)', workflow)[1])
         stub = 'gh() { printf \'%s\' "$MOCK_BAD"; }\n'

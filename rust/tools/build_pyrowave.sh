@@ -68,6 +68,48 @@ WORKDIR=$(cd "$WORKDIR" && pwd)
 PREFIX=$(cd "$PREFIX" && pwd)
 SRC=$WORKDIR/pyrowave
 BUILD=$WORKDIR/build
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+PATCH_DIR=$SCRIPT_DIR/../codec-patches/pyrowave
+PATCHES=$(for patch in "$PATCH_DIR"/*.patch; do basename "$patch" .patch; done | paste -sd,)
+PATCH_SHA=$(cat "$PATCH_DIR"/*.patch | git hash-object --stdin)
+INFO_FILE=$PREFIX/share/pyrowave-shared/build-info.txt
+LICENSE_DIR=$PREFIX/share/licenses/pyrowave
+
+check_installed_dll() {
+	shopt -s nullglob
+	local dlls=("$PREFIX"/bin/libpyrowave-shared-*.dll)
+	if (( ${#dlls[@]} != 1 )); then
+		echo "error: expected exactly one libpyrowave-shared-*.dll in $PREFIX/bin" >&2
+		return 1
+	fi
+	DLL=${dlls[0]}
+	local imports
+	imports=$(objdump -p "$DLL" | sed -n 's/^[[:space:]]*DLL Name: //p')
+	echo "Imports of $(basename "$DLL"):"
+	sed 's/^/  /' <<<"$imports"
+	if grep -Eiq '^(vulkan-1|libstdc\+\+-6|libgcc_s_.*|libwinpthread-1|libc\+\+|libunwind)\.dll$' <<<"$imports"; then
+		echo "error: $(basename "$DLL") links a DLL that must not be a hard dependency" >&2
+		return 1
+	fi
+	if objdump -h "$DLL" | grep -Eq ' \.(debug|zdebug)' && [[ "${PYROWAVE_STRIP:-1}" == "1" ]]; then
+		echo "error: $(basename "$DLL") still carries debug sections" >&2
+		return 1
+	fi
+}
+
+# 0. A prefix that already holds this commit, patch set and toolchain (a later
+#    gate or CI's SDK cache) is kept once its DLL imports check out, avoiding
+#    recompiling C++ and bumping header/library mtimes.
+if [[ -f "$INFO_FILE" && -f "$PREFIX/include/pyrowave/pyrowave.h" && -f "$PREFIX/lib/libpyrowave-shared.dll.a" && -f "$LICENSE_DIR/LICENSE" ]] &&
+	grep -qxF "pyrowave_commit=$COMMIT" "$INFO_FILE" &&
+	grep -qxF "patches=$PATCHES" "$INFO_FILE" &&
+	grep -qxF "patch_sha256=$PATCH_SHA" "$INFO_FILE" &&
+	grep -qxF "msystem=$MSYSTEM" "$INFO_FILE"; then
+	check_installed_dll
+	echo "PyroWave $COMMIT ($MSYSTEM) is already in $PREFIX"
+	cat "$INFO_FILE"
+	exit 0
+fi
 
 # 1. PyroWave at the exact commit (shallow; GitHub serves reachable SHAs directly).
 if [[ ! -d "$SRC/.git" ]]; then
@@ -98,8 +140,6 @@ if [[ "$GRANITE_SHA" != "$GRANITE_COMMIT" ]]; then
 	exit 1
 fi
 echo "Granite: $GRANITE_SHA"
-SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-PATCH_DIR=$SCRIPT_DIR/../codec-patches/pyrowave
 for patch in "$PATCH_DIR"/*.patch; do
 	git -C "$SRC" apply --check "$patch"
 	git -C "$SRC" apply "$patch"
@@ -107,6 +147,7 @@ done
 
 # 3. Configure. The defaults build the shared C API; PYROWAVE_DEVEL/UTILS would
 #    pull in the full Granite (SDL, glslang, ...).
+rm -f "$INFO_FILE"
 cmake -S "$SRC" -B "$BUILD" -G Ninja \
 	-DCMAKE_BUILD_TYPE=Release \
 	-DCMAKE_INSTALL_PREFIX="$PREFIX" \
@@ -123,45 +164,29 @@ else
 fi
 
 # 5. MIT notices for everything linked into the DLL.
-LICENSE_DIR=$PREFIX/share/licenses/pyrowave
 mkdir -p "$LICENSE_DIR"
 cp "$SRC/LICENSE" "$LICENSE_DIR/LICENSE"
 cp "$SRC/Granite/LICENSE" "$LICENSE_DIR/LICENSE.Granite"
 cp "$SRC/Granite/third_party/volk/LICENSE.md" "$LICENSE_DIR/LICENSE.volk.md"
 
-PATCHES=$(for patch in "$PATCH_DIR"/*.patch; do basename "$patch" .patch; done | paste -sd,)
+# 6. The DLL may only depend on Windows system DLLs and the UCRT: no Vulkan
+#    loader link (volk loads it) and no MinGW runtime DLLs (upstream links
+#    libstdc++/libgcc/winpthread statically; libc++ and libunwind with clang).
+check_installed_dll
+
+# Write build-info.txt last so step 0 reuses only a verified, finished build.
 API_VERSION=$(sed -n 's/^#define PYROWAVE_API_VERSION_\(MAJOR\|MINOR\|PATCH\) \([0-9]*\)$/\2/p' "$SRC/pyrowave.h" | paste -sd.)
 mkdir -p "$PREFIX/share/pyrowave-shared"
-cat > "$PREFIX/share/pyrowave-shared/build-info.txt" <<EOF
+cat > "$INFO_FILE" <<EOF
 pyrowave_commit=$PYROWAVE_SHA
 granite_commit=$GRANITE_SHA
 api_version=$API_VERSION
 patches=$PATCHES
+patch_sha256=$PATCH_SHA
+msystem=$MSYSTEM
 compiler=$("$COMPILER" --version | head -n1)
 cmake=$(cmake --version | head -n1)
 EOF
-
-# 6. The DLL may only depend on Windows system DLLs and the UCRT: no Vulkan
-#    loader link (volk loads it) and no MinGW runtime DLLs (upstream links
-#    libstdc++/libgcc/winpthread statically; libc++ and libunwind with clang).
-shopt -s nullglob
-dlls=("$PREFIX"/bin/libpyrowave-shared-*.dll)
-if (( ${#dlls[@]} != 1 )); then
-	echo "error: expected exactly one libpyrowave-shared-*.dll in $PREFIX/bin" >&2
-	exit 1
-fi
-DLL=${dlls[0]}
-imports=$(objdump -p "$DLL" | sed -n 's/^[[:space:]]*DLL Name: //p')
-echo "Imports of $(basename "$DLL"):"
-sed 's/^/  /' <<<"$imports"
-if grep -Eiq '^(vulkan-1|libstdc\+\+-6|libgcc_s_.*|libwinpthread-1|libc\+\+|libunwind)\.dll$' <<<"$imports"; then
-	echo "error: $(basename "$DLL") links a DLL that must not be a hard dependency" >&2
-	exit 1
-fi
-if objdump -h "$DLL" | grep -Eq ' \.(debug|zdebug)' && [[ "${PYROWAVE_STRIP:-1}" == "1" ]]; then
-	echo "error: $(basename "$DLL") still carries debug sections" >&2
-	exit 1
-fi
 
 echo
 echo "Installed PyroWave C API $API_VERSION ($PYROWAVE_SHA) to $PREFIX:"

@@ -1214,6 +1214,29 @@ class HandRunCargo(unittest.TestCase):
         self.assertIn('local', cfg['profile'])
         self.assertIn('default-filter', cfg['profile']['local'])
 
+    def test_test_suite_cli_runs_discovered_unittest_directory(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            suite = root / 'mini'
+            suite.mkdir()
+            (suite / 'test_ok.py').write_text(
+                'import unittest\nclass T(unittest.TestCase):\n    def test_one(self): self.assertEqual(1, 1)\n',
+                encoding='utf-8',
+            )
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = dev.run_test_suite_cli(root, 'mini', jobs=2)
+            self.assertEqual(code, 0, out.getvalue())
+            (suite / 'test_bad.py').write_text(
+                'import unittest\nclass Bad(unittest.TestCase):\n    def test_fail(self): self.fail("boom")\n',
+                encoding='utf-8',
+            )
+            out2 = io.StringIO()
+            with contextlib.redirect_stdout(out2):
+                code2 = dev.run_test_suite_cli(root, 'mini', jobs=2)
+            self.assertEqual(code2, 1, out2.getvalue())
+            self.assertIn('boom', out2.getvalue())
+
 
 if __name__ == '__main__':
     unittest.main()

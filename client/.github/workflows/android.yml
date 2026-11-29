@@ -19,6 +19,10 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+
 jobs:
   docs:
     runs-on: ubuntu-latest
@@ -37,7 +41,7 @@ jobs:
     # The Windows/Linux client: Linux build, unit tests and clippy (SDL3 is built from source).
     # 24.04 for its glslang-tools 15.1.0, which rebuilds the PQ pass's SPIR-V byte for byte.
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -45,21 +49,37 @@ jobs:
       # SDL with the Vulkan interop patch (protocol/vendor/sdl3-src/README.md).
       - name: SDL source
         run: git submodule update --init --depth 1 protocol/vendor/sdl3-src/SDL
-      - name: Test and lint the desktop client
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: 'protocol -> target'
+          key: ${{ hashFiles('protocol/Cargo.toml') }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: apt-cache
+        with:
+          path: ~/apt-archives
+          key: desktop-apt-${{ runner.os }}-${{ hashFiles('.github/workflows/android.yml') }}
+          restore-keys: desktop-apt-${{ runner.os }}-
+      - name: Install desktop build packages
+        timeout-minutes: 25
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends cmake ninja-build pkg-config libclang-dev \
+          mkdir -p ~/apt-archives/partial
+          apt="-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o DPkg::Lock::Timeout=300 -o Dir::Cache::Archives=$HOME/apt-archives -o APT::Keep-Downloaded-Packages=true"
+          sudo apt-get $apt update -q
+          sudo apt-get $apt install -y -q --no-install-recommends ninja-build pkg-config libclang-dev \
             libavcodec-dev libavutil-dev libopus-dev libva-dev libx11-dev libxext-dev libxrandr-dev \
             libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev libxkbcommon-dev libwayland-dev \
             wayland-protocols libegl-dev libgl-dev libgles-dev libdrm-dev libgbm-dev libpulse-dev \
             libasound2-dev libpipewire-0.3-dev libudev-dev libdbus-1-dev libdecor-0-dev \
             glslang-tools libvulkan1 mesa-vulkan-drivers
+          sudo chown -R "$USER" ~/apt-archives
+          cmake --version | head -n 1
+      - uses: taiki-e/install-action@2b545d4fd42fdd72ed2a44eab8fedd1850e8f731 # nextest
+      - name: Test and lint the desktop client
+        run: |
           cd protocol
           cargo clippy --workspace --all-targets --locked -- -D warnings
-          cargo test -p nightjar-desktop -p nightjar-desktop-config -p nightjar-desktop-ui --locked
-          # SDL3 asserts SDL_IsMainThread() in SDL_PumpEventsInternal once any thread calls SDL_Init;
-          # run desktop-media tests on the main thread (--test-threads=1) when not using nextest.
-          cargo test -p nightjar-desktop-media --locked -- --test-threads=1
+          cargo nextest run -p nightjar-desktop -p nightjar-desktop-config -p nightjar-desktop-ui -p nightjar-desktop-media --locked
       # The PQ pass: its SPIR-V against glslang 15 (a missing or other glslang fails here), and the
       # ignored GPU test on Mesa's software Vulkan (lavapipe, the runner has no GPU).
       - name: Test the PQ present pass
@@ -67,7 +87,12 @@ jobs:
           NIGHTJAR_REQUIRE_GLSLANG: '1'
         run: |
           cd protocol
-          cargo test -p nightjar-desktop-media --locked -- pq_present --include-ignored
+          cargo nextest run -p nightjar-desktop-media --locked --run-ignored all -E 'test(pq_present)'
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref == 'refs/heads/main' && steps.apt-cache.outputs.cache-hit != 'true'
+        with:
+          path: ~/apt-archives
+          key: ${{ steps.apt-cache.outputs.cache-primary-key }}
   # The APKs, lint, the JVM unit tests and the native sanitizer runs are four jobs that run side
   # by side; together they took 26-32 minutes as one job.
   build:
@@ -88,7 +113,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           workspaces: 'protocol -> target'
+          key: ${{ hashFiles('protocol/Cargo.toml') }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@2b545d4fd42fdd72ed2a44eab8fedd1850e8f731 # nextest
       - name: Test and rebuild the shipped Rust protocol
         run: |
           rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
@@ -195,8 +222,13 @@ jobs:
           bash gradlew --no-daemon --max-workers=4
           :app:lintNonRootDebug :app:lintNonRootRelease :app:lintRootRelease
   unit-tests:
+    name: unit-tests (${{ matrix.shard }}/2)
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -210,13 +242,18 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           workspaces: 'protocol -> target'
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      # The shared suite runs in the nonRoot flavor; the root flavor's task runs src/testRoot's
-      # tests (app/build.gradle). Two test JVMs: four took 490 s on the runner's four cores, two 376 s.
+          shared-key: unit-tests
+          key: ${{ hashFiles('protocol/Cargo.toml') }}
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}
+      # The shared suite runs sharded across two runners in the nonRoot flavor; shard 1 also runs
+      # the root flavor's src/testRoot tests (app/build.gradle).
       - name: Run the unit tests
-        run: >-
-          bash gradlew --no-daemon --max-workers=4
-          :app:testNonRootDebugUnitTest :app:testRootDebugUnitTest
+        run: |
+          tasks=(:app:testNonRootDebugUnitTest)
+          if [ "${{ matrix.shard }}" = "1" ]; then
+            tasks+=(:app:testRootDebugUnitTest)
+          fi
+          bash gradlew --no-daemon --max-workers=4 -PtestShard=${{ matrix.shard }}/2 "${tasks[@]}"
   native:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -225,6 +262,14 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: 'protocol -> target'
+          key: ${{ hashFiles('protocol/Cargo.toml') }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # The Rust workspace tests already run in parallel in the build job (via nextest).
       - name: Check all native regressions with sanitizers
+        env:
+          TEST_NATIVE_SKIP_WORKSPACE_TESTS: '1'
         run: |
           bash scripts/test-native.sh

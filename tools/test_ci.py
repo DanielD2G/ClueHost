@@ -25,6 +25,8 @@ class Filters(unittest.TestCase):
         self.assertEqual(ci.expected('wip/x', ['docs/building.md', 'rust/RELEASE_NOTES.md', 'client/docs/settings.md']), [])
         self.assertEqual(ci.expected('wip/x', ['rust/core/session/src/lib.rs']), ['host', 'tools'])
         self.assertEqual(ci.expected('wip/x', ['client/protocol/core/src/lib.rs']), ['host', 'android', 'macos', 'tools'])
+        self.assertEqual(ci.expected('wip/x', ['client/protocol/desktop-ui/src/lib.rs']), ['android', 'macos', 'tools'])
+        self.assertEqual(ci.expected('wip/x', ['client/protocol/android/src/lib.rs']), ['android', 'macos', 'tools'])
         self.assertEqual(ci.expected('wip/x', ['client/app/src/main/java/A.java']), ['android', 'tools'])
         self.assertEqual(ci.expected('wip/x', ['tools/dev.py']), ['tools'])
         self.assertEqual(ci.expected('feature/x', ['rust/core/session/src/lib.rs']), [])
@@ -35,6 +37,20 @@ class Filters(unittest.TestCase):
         self.assertEqual(branches, ['main', 'wip/**'])
         self.assertIn('!rust/**/*.md', paths)
         self.assertIn('!client/docs/**', ci.path_filter('nightjar-android.yml')[1])
+
+    def test_rust_windows_and_macos_cache_keys_stay_aligned(self):
+        rw = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))
+        for job_name in ('test', 'lint', 'windows'):
+            job = rw['jobs'][job_name]
+            self.assertIn('-fuse-ld=lld', job['env']['CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS'], job_name)
+            rc_step = next(s for s in job['steps'] if str(s.get('uses', '')).startswith('Swatinem/rust-cache@'))
+            self.assertIn("hashFiles('Cargo.toml')", rc_step['with']['key'], job_name)
+        for wf_path in ('.github/workflows/nightjar-macos.yml', 'client/.github/workflows/macos.yml',
+                        'client/.github/workflows/release.yml'):
+            text = (ci.ROOT / wf_path).read_text(encoding='utf-8')
+            for line in text.splitlines():
+                if 'key: macos-media-' in line:
+                    self.assertIn('metal-command-queue.patch', line, f'{wf_path}: {line}')
 
 
 class Watch(unittest.TestCase):

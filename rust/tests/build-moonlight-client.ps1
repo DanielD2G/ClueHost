@@ -12,6 +12,22 @@ if (!(Test-Path -LiteralPath (Join-Path $MoonlightRoot 'src\Limelight.h'))) {
 New-Item -ItemType Directory -Path $ArtifactDirectory -Force | Out-Null
 $ArtifactDirectory = (Resolve-Path -LiteralPath $ArtifactDirectory).ProviderPath
 $MoonlightRoot = (Resolve-Path -LiteralPath $MoonlightRoot).ProviderPath
+$outExe = Join-Path $ArtifactDirectory 'moonlight-client.exe'
+$stampPath = Join-Path $ArtifactDirectory 'moonlight-client.build-stamp'
+$moonlightRev = (& git -C $MoonlightRoot rev-parse HEAD 2>$null)
+$moonlightDirty = (& git -C $MoonlightRoot status --porcelain 2>$null)
+if ($moonlightRev -and !$moonlightDirty -and (Test-Path -LiteralPath $outExe) -and (Test-Path -LiteralPath $stampPath)) {
+    $expectedStamp = @(
+        "rev=$moonlightRev"
+        "client=$((Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'moonlight_client.c') -Algorithm SHA256).Hash)"
+        "test=$((Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'moonlight_client_test.c') -Algorithm SHA256).Hash)"
+        "script=$((Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash)"
+    ) -join "`n"
+    if (((Get-Content -LiteralPath $stampPath -Raw).Trim()) -eq $expectedStamp.Trim()) {
+        Write-Output "Independent client (cached): $outExe"
+        return
+    }
+}
 $build = Join-Path $ArtifactDirectory 'moonlight-client-build'
 # CMake refuses a build directory configured from another source checkout
 # (check.ps1 builds from whichever checkout it runs in); start that one afresh.
@@ -35,4 +51,13 @@ try {
     & "$build/moonlight-client-test.exe"
     if ($LASTEXITCODE) { throw 'Moonlight fixture tests failed' }
 } finally { Pop-Location }
+if ($moonlightRev -and !$moonlightDirty) {
+    $stamp = @(
+        "rev=$moonlightRev"
+        "client=$((Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'moonlight_client.c') -Algorithm SHA256).Hash)"
+        "test=$((Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'moonlight_client_test.c') -Algorithm SHA256).Hash)"
+        "script=$((Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash)"
+    ) -join "`n"
+    Set-Content -LiteralPath $stampPath -Value $stamp -Encoding ascii
+}
 Write-Output "Independent client: $ArtifactDirectory\moonlight-client.exe"

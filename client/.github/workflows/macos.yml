@@ -54,13 +54,14 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           workspaces: 'protocol -> target'
+          key: ${{ hashFiles('protocol/Cargo.toml') }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # The media libraries macos-deps.sh builds (SDL, Opus, dav1d, FFmpeg), per architecture.
-      # Its prefix is named after the hash of the script and its FFmpeg patches and is reused once complete.
+      # Its prefix is named after the hash of the script and its FFmpeg/SDL patches and is reused once complete.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: protocol/target/macos-native/*/prefix
-          key: macos-media-${{ runner.arch }}-${{ hashFiles('protocol/desktop-media/macos-deps.sh', 'protocol/desktop-media/ffmpeg-patches/macos/*.patch') }}
+          key: macos-media-${{ runner.arch }}-${{ hashFiles('protocol/desktop-media/macos-deps.sh', 'protocol/desktop-media/ffmpeg-patches/macos/*.patch', 'protocol/vendor/sdl3-src/patches/metal-command-queue.patch') }}
       - name: Build the application and verify a relocated copy
         run: |
           python3 desktop/package-macos.py --debug
@@ -72,10 +73,8 @@ jobs:
           cargo clippy --workspace --all-targets --features nightjar-desktop/demo-library --locked -- -D warnings
           # The mouse-pace loopback test measures wall-clock gaps for an idle machine; the shared
           # macOS runners' scheduling misses its 3 ms (p90 5.9 ms, 2026-11-10); run it on a Mac by hand.
-          cargo nextest run --locked --no-fail-fast -p nightjar-desktop -p nightjar-desktop-config -p nightjar-desktop-ui -p nightjar-desktop-media -p nightjar-core -p nightjar-policy -E 'not test(unbatched_mouse_motion_reaches_the_host_at_the_mouse_pace)'
-          cargo test --doc --locked -p nightjar-desktop -p nightjar-desktop-config -p nightjar-desktop-ui -p nightjar-desktop-media -p nightjar-core -p nightjar-policy
-          cargo nextest run --locked --manifest-path core/Cargo.toml
-          cargo test --doc --locked --manifest-path core/Cargo.toml
+          cargo nextest run --locked --no-fail-fast -p nightjar-desktop -p nightjar-desktop-config -p nightjar-desktop-ui -p nightjar-desktop-media -p nightjar-core -p nightjar-policy -p rubylight-protocol -E 'not test(unbatched_mouse_motion_reaches_the_host_at_the_mouse_pace)'
+          cargo test --doc --locked -p nightjar-desktop -p nightjar-desktop-config -p nightjar-desktop-ui -p nightjar-desktop-media -p nightjar-core -p nightjar-policy -p rubylight-protocol
       - name: Cross-package and inspect the Intel archive on Apple Silicon
         if: runner.arch == 'ARM64'
         run: |

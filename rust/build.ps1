@@ -188,17 +188,25 @@ $runBuild = $Stage -in 'All', 'Build'
 if ($Package -and !$runBuild) { throw "-Package needs the Build stage, not $Stage" }
 # Only the package carries the drivers.
 function Expand-VibepolloDrivers([string]$Version, [string]$Hash) {
+    $expanded = Join-Path $Dependencies "vibepollo-$Version-msi"
+    $drivers = Join-Path $expanded 'Apollo\drivers'
+    $stamp = Join-Path $expanded '.source-sha256'
+    if ((Test-Path -LiteralPath $stamp) -and
+        (Test-Path -LiteralPath (Join-Path $drivers 'sunshine\nefconc.exe')) -and
+        ((Get-Content -LiteralPath $stamp -Raw).Trim() -eq $Hash)) {
+        return $drivers
+    }
     $setup = Join-Path $Dependencies "VibepolloSetup-v$Version.exe"
     Get-PinnedArchive "https://github.com/Nonary/Vibepollo/releases/download/$Version/VibepolloSetup-v$Version.exe" $setup $Hash
     $msi = Join-Path $Dependencies "vibepollo-$Version-payload.msi"
     $resource = [Reflection.Assembly]::LoadFile($setup).GetManifestResourceStream('Payload.msi')
     $file = [IO.File]::Create($msi)
     try { $resource.CopyTo($file) } finally { $file.Dispose(); $resource.Dispose() }
-    $expanded = Join-Path $Dependencies "vibepollo-$Version-msi"
     if (Test-Path -LiteralPath $expanded) { Remove-Item -LiteralPath $expanded -Recurse -Force }
     $process = Start-Process msiexec.exe -ArgumentList "/a `"$msi`" /qn TARGETDIR=`"$expanded`"" -Wait -PassThru
     if ($process.ExitCode -ne 0) { throw "Extracting the Vibepollo $Version driver packages failed with $($process.ExitCode)" }
-    Join-Path $expanded 'Apollo\drivers'
+    Set-Content -LiteralPath $stamp -Value $Hash -Encoding ascii
+    $drivers
 }
 if ($FetchDependencies -and !$DriverRoot -and $runBuild) {
     # nefconc.exe and the Playnite plugin from Vibepollo 2.0.0. Rubylight's own
@@ -344,8 +352,13 @@ try {
         if ($LASTEXITCODE -ge 8) { throw "Copying the web console failed with $LASTEXITCODE" }
         Push-Location -LiteralPath $webBuild
         try {
-            & npm ci --no-audit --no-fund
-            Assert-NativeExit 'Web console dependencies'
+            $lockHash = (Get-FileHash -LiteralPath (Join-Path $webBuild 'package-lock.json') -Algorithm SHA256).Hash.ToLowerInvariant()
+            $webStamp = Join-Path $webBuild 'node_modules\.package-lock.sha256'
+            if (!(Test-Path -LiteralPath $webStamp) -or ((Get-Content -LiteralPath $webStamp -Raw).Trim() -ne $lockHash)) {
+                & npm ci --no-audit --no-fund
+                Assert-NativeExit 'Web console dependencies'
+                Set-Content -LiteralPath $webStamp -Value $lockHash -Encoding ascii
+            }
             & npm run build
             Assert-NativeExit 'Web console build'
         } finally { Pop-Location }

@@ -1217,6 +1217,41 @@ def run_unittest_parallel(root, start_dir, patterns, log, env):
     return all(results)
 
 
+def run_test_suite_cli(root, start_dir, pattern='test_*.py', jobs=None):
+    """Run a unittest suite in parallel (for CI and local tooling runs), streaming a concise summary."""
+    py = preferred_python(os.environ)
+    env = dict(os.environ)
+    targets = None if env.get('RUBYLIGHT_SERIAL_PYTEST', '').strip() == '1' else _discover_unittest_targets(root, start_dir, [pattern], env)
+    if targets is None or len(targets) <= 1:
+        res = subprocess.run([py, '-m', 'unittest', 'discover', '-s', start_dir, '-p', pattern, '-v'], cwd=root, env=env)
+        return res.returncode
+    workers = jobs if jobs and jobs > 0 else min(len(targets), max(2, min(8, os.cpu_count() or 4)))
+    child_env = dict(env)
+    child_env['PYTHONPATH'] = prepend_path(child_env.get('PYTHONPATH', ''), [str(root / start_dir)])
+    started = time.monotonic()
+
+    def run_target(target):
+        names = [target] if isinstance(target, str) else list(target)
+        cmd = [py, '-m', 'unittest', *names]
+        t0 = time.monotonic()
+        proc = subprocess.Popen(cmd, cwd=root, env=child_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, encoding='utf-8', errors='replace')
+        build_lock.lower_handle_priority(getattr(proc, '_handle', None))
+        out, _ = proc.communicate()
+        label = target if isinstance(target, str) else f'{names[0].rsplit(".", 1)[0]}[{len(names)}]'
+        return proc.returncode == 0, label, time.monotonic() - t0, out
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(run_target, targets))
+    failed = [r for r in results if not r[0]]
+    for ok, label, took, out in results:
+        if not ok:
+            print(f'FAIL {label} ({took:.1f}s)\n{out}', flush=True)
+    elapsed = time.monotonic() - started
+    print(f'{start_dir}: {len(results) - len(failed)}/{len(results)} units passed in {elapsed:.1f}s ({workers} workers)', flush=True)
+    return 1 if failed else 0
+
+
 def web_dependencies(web, log, refresh=False, env=None):
     """Reuse only installs made successfully by this checker, for these inputs."""
     stamp = web / 'node_modules/.rubylight-dependencies.json'
@@ -1546,7 +1581,10 @@ def main(argv=None):
         import dev_cargo  # it imports this module
         return dev_cargo.main(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    parser.add_argument('command', choices=['check', 'claim-slot'])
+    parser.add_argument('command', choices=['check', 'claim-slot', 'test-suite'])
+    parser.add_argument('suite_dir', nargs='?', help='test-suite: directory containing unittest files (e.g. tools, rust/release)')
+    parser.add_argument('--pattern', default='test_*.py', help='test-suite: unittest filename glob (default: test_*.py)')
+    parser.add_argument('--jobs', type=int, help='test-suite: parallel worker count')
     parser.add_argument('--slot', type=pathlib.Path, help="claim-slot: the slot's lock file, which the caller holds")
     parser.add_argument('--base', default='origin/main', help='compare against the merge base with this ref')
     parser.add_argument('--dry-run', action='store_true', help='print the plan only')
@@ -1574,6 +1612,11 @@ def main(argv=None):
             parser.error('claim-slot needs --slot <pool>\\<n>.lock')
         print(claim_slot(args.slot, root))
         return 0
+    if args.command == 'test-suite':
+        if not args.suite_dir:
+            parser.error('test-suite needs a directory (e.g. tools or rust/release)')
+        build_lock.end_children_with_me()
+        return run_test_suite_cli(root, args.suite_dir, pattern=args.pattern, jobs=args.jobs)
     if not args.dry_run:
         build_lock.end_children_with_me()
     if args.paths is None:

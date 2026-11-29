@@ -188,6 +188,34 @@ android {
                         testTask.filter.includeTestsMatching(d.relativePath.pathString.replaceAll(/\.(java|kt)$/, '').replace('/', '.'))
                     }
                 }
+            } else if (project.findProperty('testShard') != null) {
+                def rawShard = project.findProperty('testShard').toString().trim()
+                def m = (rawShard =~ /^(\d+)\/(\d+)$/)
+                if (!m.matches()) {
+                    throw new GradleException("testShard must be <index>/<total> (e.g. 1/2), got '${rawShard}'")
+                }
+                int shardIdx = m.group(1) as int
+                int shardTotal = m.group(2) as int
+                if (shardTotal < 1 || shardIdx < 1 || shardIdx > shardTotal) {
+                    throw new GradleException("testShard out of range: '${rawShard}'")
+                }
+                def allClasses = []
+                fileTree('src/test/java') { include '**/*Test.java', '**/*Test.kt' }.visit { d ->
+                    if (!d.directory) {
+                        allClasses << d.relativePath.pathString.replaceAll(/\.(java|kt)$/, '')
+                    }
+                }
+                allClasses.sort()
+                def selected = []
+                allClasses.eachWithIndex { rel, idx ->
+                    if ((idx % shardTotal) == (shardIdx - 1)) {
+                        selected << rel
+                    }
+                }
+                testTask.inputs.property('testShard', "${shardIdx}/${shardTotal}:${selected.size()}")
+                selected.each { rel ->
+                    testTask.include("${rel}.class", "${rel}\$*.class")
+                }
             }
             // Robolectric keeps every locale's resource table in memory.
             maxHeapSize = '2g'
