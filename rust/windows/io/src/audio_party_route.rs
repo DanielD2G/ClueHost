@@ -194,6 +194,46 @@ pub fn physical_speaker_available(directory: &Path) -> Option<Endpoint> {
     audio_route::pre_stream_physical_endpoint(directory)
 }
 
+/// Availability of the PC's physical speaker endpoint for couch mirroring.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MirrorEndpoint {
+    /// A physical speaker exists and Windows playback is redirected onto a distinct virtual sink.
+    Available(Endpoint),
+    /// A physical speaker exists, but Windows playback is not redirected onto a virtual sink
+    /// (for example `hostAudio=1`, no virtual sink active, capture-only sink, or game-only
+    /// capture), so PC audio is already playing directly on speakers.
+    AlreadyPlayingOnHost(Endpoint),
+    /// No active physical speaker endpoint exists on the host.
+    Unavailable,
+}
+
+pub(crate) fn classify_mirror_endpoint(
+    endpoint: Option<Endpoint>,
+    redirected_to_virtual: impl FnOnce(&str) -> bool,
+) -> MirrorEndpoint {
+    let Some(endpoint) = endpoint else {
+        return MirrorEndpoint::Unavailable;
+    };
+    if endpoint.virtual_sink
+        || butterpollo_media_policy::audio_defaults::host_owned(&endpoint.name, &endpoint.adapter)
+    {
+        return MirrorEndpoint::Unavailable;
+    }
+    if redirected_to_virtual(&endpoint.id) {
+        MirrorEndpoint::Available(endpoint)
+    } else {
+        MirrorEndpoint::AlreadyPlayingOnHost(endpoint)
+    }
+}
+
+/// Checks whether couch mirroring can safely target a physical speaker endpoint without causing
+/// WASAPI loopback feedback or delayed double audio.
+pub fn mirror_endpoint(directory: &Path) -> MirrorEndpoint {
+    classify_mirror_endpoint(physical_speaker_available(directory), |id| {
+        audio_route::redirects_to_virtual_sink(directory, id)
+    })
+}
+
 /// Restore mute and scalar volume from `party-audio-recovery.json` if a previous couch-mirror
 /// session ended uncleanly or during normal teardown. Never mutates a host-owned virtual endpoint.
 pub fn recover(directory: &Path) -> Result<()> {
@@ -305,21 +345,23 @@ pub struct CouchMirror {
 
 impl CouchMirror {
     /// Start couch mirroring on the PC's pre-stream physical speaker endpoint.
-    /// Fails cleanly if no active non-virtual speaker endpoint exists or WASAPI open fails.
+    /// Fails cleanly if no active non-virtual speaker endpoint exists, Windows audio is not
+    /// currently redirected onto a distinct virtual sink, or WASAPI open fails.
     pub fn start(
         directory: &Path,
         on_fault: Option<Arc<dyn Fn(String) + Send + Sync>>,
     ) -> Result<Self> {
-        let endpoint = physical_speaker_available(directory)
-            .context("No physical speaker endpoint available for couch mirroring")?;
-        if endpoint.virtual_sink
-            || butterpollo_media_policy::audio_defaults::host_owned(
-                &endpoint.name,
-                &endpoint.adapter,
-            )
-        {
-            bail!("Refusing to mirror audio onto a host-owned virtual endpoint");
-        }
+        let endpoint = match mirror_endpoint(directory) {
+            MirrorEndpoint::Available(endpoint) => endpoint,
+            MirrorEndpoint::AlreadyPlayingOnHost(_) => {
+                bail!(
+                    "PC audio is already playing directly on speakers; couch mirroring requires an active redirected virtual audio sink"
+                );
+            }
+            MirrorEndpoint::Unavailable => {
+                bail!("No physical speaker endpoint available for couch mirroring");
+            }
+        };
         let ring = Arc::new(CouchMirrorRing::new());
         let stop = Arc::new(AtomicBool::new(false));
         let faulted = Arc::new(AtomicBool::new(false));
@@ -729,6 +771,57 @@ mod tests {
             );
             thread::sleep(Duration::from_millis(5));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn mirror_endpoint_blocks_when_windows_audio_is_not_redirected_to_virtual_sink() {
+        let physical = Endpoint {
+            id: "{realtek}".into(),
+            name: "Speakers (Realtek)".into(),
+            description: "Speakers".into(),
+            adapter: "Realtek".into(),
+            default: true,
+            virtual_sink: false,
+        };
+        let virtual_ep = Endpoint {
+            id: "{steam}".into(),
+            name: "Speakers (Steam Streaming Speakers)".into(),
+            description: "Speakers".into(),
+            adapter: "Steam Streaming Speakers".into(),
+            default: false,
+            virtual_sink: true,
+        };
+        assert_eq!(
+            classify_mirror_endpoint(None, |_| true),
+            MirrorEndpoint::Unavailable
+        );
+        assert_eq!(
+            classify_mirror_endpoint(Some(virtual_ep), |_| true),
+            MirrorEndpoint::Unavailable
+        );
+        assert_eq!(
+            classify_mirror_endpoint(Some(physical.clone()), |_| false),
+            MirrorEndpoint::AlreadyPlayingOnHost(physical.clone())
+        );
+        assert_eq!(
+            classify_mirror_endpoint(Some(physical.clone()), |id| id == "{realtek}"),
+            MirrorEndpoint::Available(physical)
+        );
+    }
+
+    #[test]
+    fn couch_mirror_start_refuses_without_live_redirected_virtual_sink() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        // With no active redirected virtual sink in `audio_route::ACTIVE`, `CouchMirror::start`
+        // must fail cleanly before spawning WASAPI render or writing a recovery journal.
+        let err = CouchMirror::start(dir.path(), None)
+            .err()
+            .expect("CouchMirror::start must refuse without a live redirected virtual sink");
+        assert!(
+            !journal_path(dir.path()).exists(),
+            "refused start must not write a recovery journal (err={err:#})"
+        );
         Ok(())
     }
 }

@@ -338,8 +338,11 @@ impl Encoder {
         Ok(())
     }
     pub fn accepts_gpu_device(&self, image: &GpuImage) -> bool {
-        self._device.device.as_raw() == image.gpu.device.as_raw()
+        self.matches_capture_device(image)
             && (self.compute.is_none() || crate::compute::shareable(&image.texture))
+    }
+    pub fn matches_capture_device(&self, image: &GpuImage) -> bool {
+        self._device.device.as_raw() == image.gpu.device.as_raw()
     }
     fn wait_capacity(&mut self) -> Result<Vec<Encoded>> {
         // Only a full queue waits: a poll blocks for the query timeout while a

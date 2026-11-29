@@ -698,3 +698,50 @@ fn verify_active_sink_detects_vanished_virtual_sink_and_tracks_default_fallback(
     );
     Ok(())
 }
+
+#[test]
+fn redirects_to_virtual_sink_requires_live_non_capture_only_distinct_virtual_sink() {
+    let dir = Path::new("C:\\ProgramData\\Butterpollo\\config");
+    let other_dir = Path::new("C:\\ProgramData\\Other\\config");
+    let make = |directory: &Path, sink: &str, virtual_sink: bool, owns_journal: bool| Active {
+        directory: directory.into(),
+        sink: sink.into(),
+        virtual_sink,
+        owns_journal,
+        users: 1,
+        channels: BTreeMap::new(),
+    };
+
+    // No active route (e.g. audio_capture_mode = "game" or stream idle).
+    assert!(!is_redirected_virtual_sink(None, dir, "{phys}"));
+    // Physical playback route (hostAudio=1 or no virtual sink installed).
+    assert!(!is_redirected_virtual_sink(
+        Some(&make(dir, "{phys}", false, true)),
+        dir,
+        "{phys}"
+    ));
+    // Capture-only route never redirects Windows defaults away from physical speakers.
+    assert!(!is_redirected_virtual_sink(
+        Some(&make(dir, "{virtual}", true, false)),
+        dir,
+        "{phys}"
+    ));
+    // Virtual sink matching the target physical endpoint (case-insensitive) would feedback-loop.
+    assert!(!is_redirected_virtual_sink(
+        Some(&make(dir, "{PHYS}", true, true)),
+        dir,
+        "{phys}"
+    ));
+    // Different host config directory.
+    assert!(!is_redirected_virtual_sink(
+        Some(&make(other_dir, "{virtual}", true, true)),
+        dir,
+        "{phys}"
+    ));
+    // Live redirected virtual sink distinct from physical speakers.
+    assert!(is_redirected_virtual_sink(
+        Some(&make(dir, "{virtual}", true, true)),
+        dir,
+        "{phys}"
+    ));
+}

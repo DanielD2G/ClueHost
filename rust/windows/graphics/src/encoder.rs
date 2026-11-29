@@ -333,6 +333,15 @@ impl Encoder {
             Self::Pyrowave(e) => e.accepts_gpu_device(image),
         }
     }
+    /// Whether `image` is on the same D3D11 device as this encoder, ignoring
+    /// whether the texture itself is NT-handle shareable.
+    pub fn matches_capture_device(&self, image: &GpuImage) -> bool {
+        match self {
+            Self::Amf(e) => e.matches_capture_device(image),
+            Self::Nvenc(e) => e.matches_capture_device(image),
+            Self::Pyrowave(e) => e.matches_capture_device(image),
+        }
+    }
     pub fn pending(&self) -> bool {
         match self {
             Self::Amf(e) => e.pending(),

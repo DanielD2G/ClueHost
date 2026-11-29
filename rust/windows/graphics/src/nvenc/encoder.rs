@@ -463,8 +463,14 @@ impl Encoder {
         }
     }
     pub fn accepts_gpu_device(&self, image: &GpuImage) -> bool {
-        self.gpu.device.as_raw() == image.gpu.device.as_raw()
+        self.matches_capture_device(image)
             && (self.compute.is_none() || crate::compute::shareable(&image.texture))
+    }
+    /// Whether `image` lives on the same D3D11 device as this encoder, without
+    /// checking texture shareability (an enhancer such as RTX Video / RTX HDR
+    /// can emit a shared texture from a non-shared capture surface).
+    pub fn matches_capture_device(&self, image: &GpuImage) -> bool {
+        self.gpu.device.as_raw() == image.gpu.device.as_raw()
     }
     /// Whether this encoder's frames are converted on the D3D12 compute queue.
     pub fn converts_on_compute(&self) -> bool {
@@ -702,6 +708,7 @@ mod repeat_dynamic_tests {
     use butterpollo_media_policy::nvenc::ApiVersion;
     use butterpollo_media_policy::{RecordedWarnings, hdr_dynamic::Codec, rtsp::Negotiated};
     use std::sync::{Arc, Mutex};
+    use windows::core::Interface;
 
     struct SharedStatsState {
         ready: Option<HdrStatsReadout>,
@@ -814,5 +821,113 @@ mod repeat_dynamic_tests {
         assert_eq!(repeat.len(), 1);
         assert_eq!(encoder.dynamic.as_deref().unwrap().sampled(), 1);
         assert_eq!(state.lock().unwrap().submits, 2);
+    }
+
+    #[test]
+    fn non_shared_capture_with_shared_enhancer_output_on_same_device_does_not_rebuild() {
+        let Ok(_com) = crate::capture::ComGuard::new() else {
+            return;
+        };
+        let Ok(gpu) = crate::capture::Device::new("") else {
+            return;
+        };
+        let Ok(compute) = crate::compute::Compute::for_device(&gpu.device) else {
+            return;
+        };
+        let config = Negotiated {
+            width: 64,
+            height: 64,
+            codec: 1, // HEVC
+            hdr: false,
+            ..Negotiated::default()
+        };
+        let warnings: Arc<dyn butterpollo_media_policy::WarningSink> =
+            Arc::new(RecordedWarnings::default());
+        let runtime = Arc::new(Runtime {
+            _library: None,
+            create: crate::nvenc::tests::fake_driver::create,
+            maximum: ApiVersion(13, 0),
+        });
+        let nvenc = Encoder::new_with_runtime(
+            &config,
+            gpu.clone(),
+            &Config::default(),
+            &warnings,
+            Some(compute),
+            runtime,
+        )
+        .expect("fake D3D12-compute NVENC encoder");
+        assert!(nvenc.converts_on_compute());
+        let encoder = crate::encoder::Encoder::Nvenc(Box::new(nvenc));
+
+        // Raw capture texture on `gpu` without NT-handle sharing (e.g. wgc_compute_copy = false).
+        let base_image = crate::capture::GpuImage::upload_settled(
+            &gpu,
+            &crate::capture::Image {
+                width: 64,
+                height: 64,
+                stride: 64 * 4,
+                bytes: vec![64; 64 * 64 * 4],
+                captured: std::time::Instant::now(),
+                pixel: crate::capture::Pixel::Bgra8,
+            },
+        )
+        .expect("upload base image");
+        let mut non_shared_pool = crate::capture::GpuPool::default();
+        let non_shared_tex = non_shared_pool
+            .acquire_texture(
+                &gpu,
+                64,
+                64,
+                windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+            )
+            .expect("allocate non-shared capture texture")
+            .expect("pool slot available");
+        let mut raw_image = base_image.clone();
+        raw_image.texture = non_shared_tex;
+        assert!(!crate::compute::shareable(&raw_image.texture));
+
+        // Enhanced output texture on the same `gpu` with NT-handle sharing (RTX Video / RTX HDR).
+        let mut shared_pool = crate::capture::GpuPool::shared();
+        let shared_tex = shared_pool
+            .acquire_texture(
+                &gpu,
+                64,
+                64,
+                windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+            )
+            .expect("allocate shared enhancer output texture")
+            .expect("pool slot available");
+        let mut enhanced_image = base_image;
+        enhanced_image.texture = shared_tex;
+        assert!(crate::compute::shareable(&enhanced_image.texture));
+
+        // Pre-enhancement check (device identity only) accepts the non-shared capture on `gpu`
+        // so an enhancer does not trigger an infinite per-frame NVENC rebuild loop.
+        assert!(encoder.matches_capture_device(&raw_image));
+        // Post-enhancement check validates shareability on the enhanced output texture.
+        assert!(encoder.accepts_gpu_device(&enhanced_image));
+        // Without an enhancer, a non-shared texture still fails `accepts_gpu_device` so the
+        // compute encoder rebuilds onto the graphics queue.
+        assert!(!encoder.accepts_gpu_device(&raw_image));
+
+        // A recreated capture D3D11 device fails the pre-enhancement device-identity check.
+        if let Ok(other_gpu) = crate::capture::Device::new("")
+            && other_gpu.device.as_raw() != gpu.device.as_raw()
+        {
+            let other_image = crate::capture::GpuImage::upload_settled(
+                &other_gpu,
+                &crate::capture::Image {
+                    width: 64,
+                    height: 64,
+                    stride: 64 * 4,
+                    bytes: vec![32; 64 * 64 * 4],
+                    captured: std::time::Instant::now(),
+                    pixel: crate::capture::Pixel::Bgra8,
+                },
+            )
+            .expect("upload image on second device");
+            assert!(!encoder.matches_capture_device(&other_image));
+        }
     }
 }

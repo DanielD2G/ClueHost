@@ -8,7 +8,7 @@ use crate::{
 };
 use butterpollo_media_policy::audio_dsp::party::{MAX_SLOTS, PartyControls, PartyVoiceBus};
 use butterpollo_session::{session::Role, session_state::Refusal, state::Client};
-use butterpollo_win_io::audio_party_route::{self, CouchMirror, CouchMirrorRing};
+use butterpollo_win_io::audio_party_route::{self, CouchMirror, CouchMirrorRing, MirrorEndpoint};
 use rubylight_native_api::{
     error::ErrorCode,
     party_audio::{
@@ -38,6 +38,7 @@ use std::{
 const WARNING_MIRROR: &str = "party_audio_mirror";
 const VAD_BROADCAST_MIN_INTERVAL: Duration = Duration::from_millis(120);
 const MIRROR_UNAVAILABLE_MSG: &str = "Could not play on PC speakers while streaming (device busy or disconnected). Headphones and remote devices continue normally.";
+const MIRROR_ALREADY_ON_SPEAKERS_MSG: &str = "PC audio is already playing directly on your speakers (host audio enabled, game-only capture, or no virtual audio sink active).";
 const MIRROR_OWNER_ONLY_MSG: &str =
     "Only the device hosting this session can change PC speaker output.";
 
@@ -66,11 +67,19 @@ struct Participant {
     wake: Option<Arc<UdpSocket>>,
 }
 
+struct MirrorTap {
+    owner_launch_id: Option<String>,
+    ring: Arc<CouchMirrorRing>,
+}
+
 #[derive(Default)]
 struct HubInner {
     participants: Vec<Participant>,
+    /// The single designated owner stream allowed to feed the SPSC `CouchMirrorRing`.
+    owner_launch_id: Option<String>,
     host_output_mode: HostOutputMode,
     mirror: Option<CouchMirror>,
+    mirror_generation: u64,
     mirror_fault: Option<String>,
     owner_recall: HashMap<(String, u32), SavedOwnerMix>,
     revision: u64,
@@ -78,11 +87,14 @@ struct HubInner {
 }
 
 /// Host-wide coordinator for Couch Party Audio slots, mix controls, and PC speaker mirroring.
+///
+/// Lock order (outermost to innermost): `mirror_lifecycle` -> `inner` -> `mirror_ring`.
 pub struct PartyHub {
     voice_bus: Arc<PartyVoiceBus>,
     mirror_active: AtomicBool,
     vad_broadcast_dirty: AtomicBool,
-    mirror_ring: RwLock<Option<Arc<CouchMirrorRing>>>,
+    mirror_ring: RwLock<Option<MirrorTap>>,
+    mirror_lifecycle: Mutex<()>,
     inner: Mutex<HubInner>,
 }
 
@@ -99,6 +111,7 @@ impl PartyHub {
             mirror_active: AtomicBool::new(false),
             vad_broadcast_dirty: AtomicBool::new(false),
             mirror_ring: RwLock::new(None),
+            mirror_lifecycle: Mutex::new(()),
             inner: Mutex::new(HubInner::default()),
         }
     }
@@ -108,21 +121,38 @@ impl PartyHub {
     }
 
     /// Lock-free hot-path mirror tap called from the owner's audio thread after `CouchAudio::process`.
-    /// Executes one relaxed atomic load (0.00 ms) when couch mirroring is off.
+    /// Executes one relaxed atomic load (0.00 ms) when couch mirroring is off, and admits only the
+    /// single designated owner `launch_id` while holding the read guard so `CouchMirrorRing` stays
+    /// strictly single-producer even if two non-guest streams briefly overlap during reconnect.
     #[inline]
-    pub fn push_mirror(&self, samples: &[f32], channels: usize, is_owner: bool) {
-        if !is_owner || !self.mirror_active.load(Ordering::Relaxed) {
+    pub fn push_mirror(&self, launch_id: &str, samples: &[f32], channels: usize) {
+        if !self.mirror_active.load(Ordering::Relaxed) {
             return;
         }
         if let Ok(guard) = self.mirror_ring.try_read()
-            && let Some(ring) = guard.as_ref()
+            && let Some(tap) = guard.as_ref()
+            && tap.owner_launch_id.as_deref() == Some(launch_id)
         {
-            ring.push_interleaved(samples, channels);
+            tap.ring.push_interleaved(samples, channels);
         }
     }
 
-    /// Registers a live stream session (idempotent) and returns its `(slot_id, controls)`.
+    fn sync_mirror_owner(&self, owner_launch_id: &Option<String>) {
+        let mut guard = self
+            .mirror_ring
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(tap) = guard.as_mut() {
+            tap.owner_launch_id = owner_launch_id.clone();
+        }
+    }
+
+    /// Registers a live `Role::Stream` session (idempotent) and returns its `(slot_id, controls)`.
+    /// Non-stream sessions such as `Role::RemoteMonitor` are ignored.
     pub fn register_stream(&self, s: &Session) -> (u32, Arc<PartyControls>) {
+        if s.launch.role != Role::Stream {
+            return (0, Arc::new(PartyControls::new()));
+        }
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(existing) = inner
             .participants
@@ -177,6 +207,10 @@ impl PartyHub {
             outgoing: VecDeque::new(),
             wake: None,
         });
+        if is_owner {
+            inner.owner_launch_id = Some(s.launch.id.clone());
+            self.sync_mirror_owner(&inner.owner_launch_id);
+        }
         inner.revision = inner.revision.wrapping_add(1);
         recompute_active(&mut inner);
         queue_broadcast(&mut inner, &self.voice_bus);
@@ -186,7 +220,11 @@ impl PartyHub {
     /// Unregisters a stream when its audio thread or control peer ends. Stops PC speaker
     /// mirroring and restores the speaker journal when the last stream exits.
     pub fn unregister_stream(&self, launch_id: &str, directory: &Path) {
-        let dropped_mirror = {
+        let _lifecycle = self
+            .mirror_lifecycle
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let (dropped_mirror, became_empty) = {
             let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
             let Some(pos) = inner
                 .participants
@@ -204,34 +242,49 @@ impl PartyHub {
                     ctrl.reset(0);
                 }
             }
+            if inner.owner_launch_id.as_deref() == Some(launch_id) {
+                inner.owner_launch_id = inner
+                    .participants
+                    .iter()
+                    .rev()
+                    .find(|p| p.is_owner)
+                    .map(|p| p.launch_id.clone());
+                self.sync_mirror_owner(&inner.owner_launch_id);
+            }
             inner.revision = inner.revision.wrapping_add(1);
             recompute_active(&mut inner);
             if inner.participants.is_empty() {
                 inner.host_output_mode = HostOutputMode::RemoteOnly;
                 inner.mirror_fault = None;
+                inner.mirror_generation = inner.mirror_generation.wrapping_add(1);
                 self.mirror_active.store(false, Ordering::Release);
                 *self
                     .mirror_ring
                     .write()
                     .unwrap_or_else(PoisonError::into_inner) = None;
-                inner.mirror.take()
+                (inner.mirror.take(), true)
             } else {
                 queue_broadcast(&mut inner, &self.voice_bus);
-                None
+                (None, false)
             }
         };
         drop(dropped_mirror);
-        if self.is_empty() {
+        if became_empty {
             let _ = audio_party_route::recover(directory);
         }
     }
 
     /// Stops any active mirror thread and runs crash-safe speaker recovery on app stop / shutdown.
     pub fn teardown(&self, directory: &Path) {
+        let _lifecycle = self
+            .mirror_lifecycle
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let mirror = {
             let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
             inner.host_output_mode = HostOutputMode::RemoteOnly;
             inner.mirror_fault = None;
+            inner.mirror_generation = inner.mirror_generation.wrapping_add(1);
             self.mirror_active.store(false, Ordering::Release);
             *self
                 .mirror_ring
@@ -540,6 +593,12 @@ impl PartyHub {
     }
 
     fn set_host_output_mode(&self, h: &Shared, mode: HostOutputMode) -> Result<(), Failure> {
+        // Serialize all mirror start/stop/recover transitions so any prior mirror is stopped and
+        // recovered before a new one snapshots speaker mute/volume and writes its recovery journal.
+        let _lifecycle = self
+            .mirror_lifecycle
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let existing_mode = self
             .inner
             .lock()
@@ -554,6 +613,7 @@ impl PartyHub {
                     let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
                     inner.host_output_mode = HostOutputMode::RemoteOnly;
                     inner.mirror_fault = None;
+                    inner.mirror_generation = inner.mirror_generation.wrapping_add(1);
                     self.mirror_active.store(false, Ordering::Release);
                     *self
                         .mirror_ring
@@ -564,6 +624,7 @@ impl PartyHub {
                     inner.mirror.take()
                 };
                 drop(dropped);
+                let _ = audio_party_route::recover(&h.directory);
                 h.warnings.clear(WARNING_MIRROR);
                 Ok(())
             }
@@ -578,30 +639,70 @@ impl PartyHub {
                     recompute_active(&mut inner);
                     return Ok(());
                 }
+                if matches!(
+                    audio_party_route::mirror_endpoint(&h.directory),
+                    MirrorEndpoint::AlreadyPlayingOnHost(_)
+                ) {
+                    let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+                    inner.host_output_mode = HostOutputMode::RemoteOnly;
+                    inner.mirror_fault = None;
+                    recompute_active(&mut inner);
+                    return Err(Failure::new(
+                        ErrorCode::TemporarilyUnavailable,
+                        MIRROR_ALREADY_ON_SPEAKERS_MSG,
+                    ));
+                }
+                // Stop and recover any lingering prior mirror BEFORE starting a new one so
+                // `was_muted_before` and `party-audio-recovery.json` cannot be clobbered.
+                let (prior_mirror, generation) = {
+                    let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+                    self.mirror_active.store(false, Ordering::Release);
+                    *self
+                        .mirror_ring
+                        .write()
+                        .unwrap_or_else(PoisonError::into_inner) = None;
+                    inner.mirror_generation = inner.mirror_generation.wrapping_add(1);
+                    (inner.mirror.take(), inner.mirror_generation)
+                };
+                if let Some(old) = prior_mirror {
+                    drop(old);
+                    let _ = audio_party_route::recover(&h.directory);
+                }
                 let weak_host = Arc::downgrade(h);
                 let on_fault: Arc<dyn Fn(String) + Send + Sync> = Arc::new(move |reason| {
                     if let Some(host) = weak_host.upgrade() {
-                        host.party_audio.on_mirror_fault(&host, reason);
+                        host.party_audio.on_mirror_fault(&host, generation, reason);
                     }
                 });
                 match CouchMirror::start(&h.directory, Some(on_fault)) {
                     Ok(mirror) => {
                         let ring = mirror.ring().clone();
-                        let old = {
+                        let stale_mirror = {
                             let mut inner =
                                 self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-                            inner.host_output_mode = HostOutputMode::CouchMirror;
-                            inner.mirror_fault = None;
-                            *self
-                                .mirror_ring
-                                .write()
-                                .unwrap_or_else(PoisonError::into_inner) = Some(ring);
-                            self.mirror_active.store(true, Ordering::Release);
-                            inner.revision = inner.revision.wrapping_add(1);
-                            recompute_active(&mut inner);
-                            inner.mirror.replace(mirror)
+                            if inner.participants.is_empty() {
+                                Some(mirror)
+                            } else {
+                                inner.host_output_mode = HostOutputMode::CouchMirror;
+                                inner.mirror_fault = None;
+                                *self
+                                    .mirror_ring
+                                    .write()
+                                    .unwrap_or_else(PoisonError::into_inner) = Some(MirrorTap {
+                                    owner_launch_id: inner.owner_launch_id.clone(),
+                                    ring,
+                                });
+                                self.mirror_active.store(true, Ordering::Release);
+                                inner.revision = inner.revision.wrapping_add(1);
+                                recompute_active(&mut inner);
+                                inner.mirror.replace(mirror)
+                            }
                         };
-                        drop(old);
+                        if let Some(stale) = stale_mirror {
+                            drop(stale);
+                            let _ = audio_party_route::recover(&h.directory);
+                            return Err(Failure::from(Refusal::NoSession));
+                        }
                         h.warnings.clear(WARNING_MIRROR);
                         Ok(())
                     }
@@ -626,14 +727,20 @@ impl PartyHub {
         }
     }
 
-    fn on_mirror_fault(&self, h: &Shared, reason: String) {
-        self.mirror_active.store(false, Ordering::Release);
-        *self
-            .mirror_ring
-            .write()
-            .unwrap_or_else(PoisonError::into_inner) = None;
+    fn on_mirror_fault(&self, h: &Shared, generation: u64, reason: String) {
+        // Invoked on the mirror render thread after it has already stopped WASAPI and run
+        // `audio_party_route::recover`. Must NOT lock `mirror_lifecycle` (which a stopper may hold
+        // while joining the mirror thread); instead gate on `mirror_generation` under `inner`.
         let dropped = {
             let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+            if inner.mirror_generation != generation {
+                return;
+            }
+            self.mirror_active.store(false, Ordering::Release);
+            *self
+                .mirror_ring
+                .write()
+                .unwrap_or_else(PoisonError::into_inner) = None;
             inner.host_output_mode = HostOutputMode::RemoteOnly;
             inner.mirror_fault = Some(reason.clone());
             inner.revision = inner.revision.wrapping_add(1);
@@ -661,6 +768,9 @@ pub(crate) fn handle_control(
 ) {
     if !encrypted {
         tracing::debug!("ignoring unencrypted 0x554C party audio packet");
+        return;
+    }
+    if s.launch.role != Role::Stream {
         return;
     }
     let Some(PartyAudioMessage::Command(cmd)) = PartyAudioMessage::decode(payload) else {
@@ -1021,38 +1131,53 @@ fn q15_to_ducking_level(enabled: bool, depth_q15: u16) -> DuckingLevel {
     }
 }
 
-fn build_api_state(
-    h: &Shared,
-    inner: &HubInner,
-    caller: &Participant,
-    bus: &PartyVoiceBus,
-    client: &Client,
-) -> ApiState {
-    let can_toggle_host = caller.is_owner || client.allows_host_control();
-    let endpoint_name = inner
-        .mirror
-        .as_ref()
-        .map(|m| m.endpoint_name().to_owned())
-        .or_else(|| {
-            #[cfg(any(test, feature = "test-support"))]
-            if h.reconnect_fixture.is_some() {
-                return Some("Speakers (Test Fixture)".to_owned());
-            }
-            audio_party_route::physical_speaker_available(&h.directory).map(|ep| ep.name)
-        });
+enum MirrorAvailability {
+    Available(String),
+    AlreadyPlayingOnHost(String),
+    Unavailable,
+}
+
+fn mirror_availability_from_endpoint(endpoint: MirrorEndpoint) -> MirrorAvailability {
+    match endpoint {
+        MirrorEndpoint::Available(ep) => MirrorAvailability::Available(ep.name),
+        MirrorEndpoint::AlreadyPlayingOnHost(ep) => {
+            MirrorAvailability::AlreadyPlayingOnHost(ep.name)
+        }
+        MirrorEndpoint::Unavailable => MirrorAvailability::Unavailable,
+    }
+}
+
+fn resolve_host_output_state(
+    mode: HostOutputMode,
+    can_toggle_host: bool,
+    availability: MirrorAvailability,
+    mirror_fault: Option<&str>,
+) -> HostOutputState {
+    let endpoint_name = match &availability {
+        MirrorAvailability::Available(name) | MirrorAvailability::AlreadyPlayingOnHost(name) => {
+            Some(name.clone())
+        }
+        MirrorAvailability::Unavailable => None,
+    };
     let (configurable, reason, message) = if !can_toggle_host {
         (
             false,
             Some(api_reason::NOT_SESSION_OWNER.to_owned()),
             Some(MIRROR_OWNER_ONLY_MSG.to_owned()),
         )
-    } else if let Some(fault) = &inner.mirror_fault {
+    } else if matches!(availability, MirrorAvailability::AlreadyPlayingOnHost(_)) {
         (
-            endpoint_name.is_some(),
-            Some(api_reason::ENDPOINT_UNAVAILABLE.to_owned()),
-            Some(fault.clone()),
+            false,
+            Some(api_reason::DISABLED.to_owned()),
+            Some(MIRROR_ALREADY_ON_SPEAKERS_MSG.to_owned()),
         )
-    } else if endpoint_name.is_none() {
+    } else if let Some(fault) = mirror_fault {
+        (
+            matches!(availability, MirrorAvailability::Available(_)),
+            Some(api_reason::ENDPOINT_UNAVAILABLE.to_owned()),
+            Some(fault.to_owned()),
+        )
+    } else if matches!(availability, MirrorAvailability::Unavailable) {
         (
             false,
             Some(api_reason::ENDPOINT_UNAVAILABLE.to_owned()),
@@ -1061,6 +1186,42 @@ fn build_api_state(
     } else {
         (true, None, None)
     };
+    HostOutputState {
+        mode,
+        configurable,
+        endpoint_name,
+        reason,
+        message,
+    }
+}
+
+fn build_api_state(
+    h: &Shared,
+    inner: &HubInner,
+    caller: &Participant,
+    bus: &PartyVoiceBus,
+    client: &Client,
+) -> ApiState {
+    let can_toggle_host = caller.is_owner || client.allows_host_control();
+    let availability = if let Some(mirror) = &inner.mirror {
+        MirrorAvailability::Available(mirror.endpoint_name().to_owned())
+    } else {
+        #[cfg(any(test, feature = "test-support"))]
+        let fixture = h.reconnect_fixture.is_some();
+        #[cfg(not(any(test, feature = "test-support")))]
+        let fixture = false;
+        if fixture {
+            MirrorAvailability::Available("Speakers (Test Fixture)".to_owned())
+        } else {
+            mirror_availability_from_endpoint(audio_party_route::mirror_endpoint(&h.directory))
+        }
+    };
+    let host_output = resolve_host_output_state(
+        inner.host_output_mode,
+        can_toggle_host,
+        availability,
+        inner.mirror_fault.as_deref(),
+    );
     let slots = inner
         .participants
         .iter()
@@ -1095,13 +1256,7 @@ fn build_api_state(
         reason: None,
         caller_slot_id: caller.slot_id,
         caller_is_owner: caller.is_owner,
-        host_output: HostOutputState {
-            mode: inner.host_output_mode,
-            configurable,
-            endpoint_name,
-            reason,
-            message,
-        },
+        host_output,
         own_mix: OwnMix {
             game_volume_pct: gain_q15_to_pct(caller.controls.game_gain_q15()),
             voice_volume_pct: gain_q15_to_pct(caller.controls.voice_gain_q15()),
@@ -1112,5 +1267,176 @@ fn build_api_state(
             muted: caller.controls.muted(),
         },
         slots,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::test_support::Fixture;
+    use butterpollo_media_policy::rtsp::Negotiated;
+    use std::sync::mpsc;
+
+    #[test]
+    fn resolve_host_output_disables_mirror_when_audio_already_plays_on_host_speakers() {
+        let state = resolve_host_output_state(
+            HostOutputMode::RemoteOnly,
+            true,
+            MirrorAvailability::AlreadyPlayingOnHost("Speakers (Realtek)".into()),
+            None,
+        );
+        assert!(!state.configurable);
+        assert_eq!(state.endpoint_name.as_deref(), Some("Speakers (Realtek)"));
+        assert_eq!(state.reason.as_deref(), Some(api_reason::DISABLED));
+        assert_eq!(
+            state.message.as_deref(),
+            Some(MIRROR_ALREADY_ON_SPEAKERS_MSG)
+        );
+
+        let available = resolve_host_output_state(
+            HostOutputMode::RemoteOnly,
+            true,
+            MirrorAvailability::Available("Speakers (Realtek)".into()),
+            None,
+        );
+        assert!(available.configurable);
+        assert_eq!(available.reason, None);
+        assert_eq!(available.message, None);
+
+        let guest = resolve_host_output_state(
+            HostOutputMode::RemoteOnly,
+            false,
+            MirrorAvailability::AlreadyPlayingOnHost("Speakers (Realtek)".into()),
+            None,
+        );
+        assert!(!guest.configurable);
+        assert_eq!(guest.reason.as_deref(), Some(api_reason::NOT_SESSION_OWNER));
+    }
+
+    #[test]
+    fn remote_monitor_is_not_registered_and_cannot_push_mirror_or_break_solo_bypass() {
+        let f = Fixture::new();
+        let hub = PartyHub::new();
+
+        let owner_session =
+            Session::new(f.launch(f.client(0), Role::Stream), Negotiated::default());
+        let (owner_slot, owner_controls) = hub.register_stream(&owner_session);
+        assert_eq!(owner_slot, 1);
+        assert!(!owner_controls.is_active());
+
+        // RemoteMonitor also has `guest().is_none()`, but must never register as a party owner.
+        let mut monitor_client = f.client(0);
+        monitor_client.uuid = "monitor-client".into();
+        let monitor_session = Session::new(
+            f.launch(monitor_client, Role::RemoteMonitor),
+            Negotiated::default(),
+        );
+        assert!(monitor_session.launch.guest().is_none());
+        let (monitor_slot, _) = hub.register_stream(&monitor_session);
+        assert_eq!(monitor_slot, 0);
+        assert_eq!(hub.inner.lock().unwrap().participants.len(), 1);
+        assert!(
+            !owner_controls.is_active(),
+            "RemoteMonitor must not disable the 0 ms solo DSP bypass"
+        );
+
+        // Activate a test mirror ring and verify only the designated owner launch_id may push.
+        let ring = Arc::new(CouchMirrorRing::new());
+        *hub.mirror_ring.write().unwrap() = Some(MirrorTap {
+            owner_launch_id: hub.inner.lock().unwrap().owner_launch_id.clone(),
+            ring: ring.clone(),
+        });
+        hub.mirror_active.store(true, Ordering::Release);
+
+        hub.push_mirror(&monitor_session.launch.id, &[0.0, 0.0, 0.0, 0.0], 2);
+        let mut out = [0.0f32; 4];
+        assert_eq!(
+            ring.pop_stereo_frames(&mut out),
+            0,
+            "RemoteMonitor must never write into CouchMirrorRing"
+        );
+
+        hub.push_mirror(&owner_session.launch.id, &[0.5, -0.5, 0.25, -0.25], 2);
+        assert_eq!(ring.pop_stereo_frames(&mut out), 2);
+        assert_eq!(out, [0.5, -0.5, 0.25, -0.25]);
+
+        // If a second non-guest Role::Stream overlaps briefly during reconnect, designation moves
+        // atomically to the new owner so the old owner cannot race the single-producer ring.
+        let reconnect_session =
+            Session::new(f.launch(f.client(0), Role::Stream), Negotiated::default());
+        let (reconnect_slot, _) = hub.register_stream(&reconnect_session);
+        assert_ne!(reconnect_slot, 0);
+
+        hub.push_mirror(&owner_session.launch.id, &[0.9, 0.9], 2);
+        assert_eq!(
+            ring.pop_stereo_frames(&mut out),
+            0,
+            "superseded owner launch_id must not race CouchMirrorRing"
+        );
+        hub.push_mirror(&reconnect_session.launch.id, &[0.75, -0.75], 2);
+        assert_eq!(ring.pop_stereo_frames(&mut out), 1);
+        assert_eq!(&out[..2], &[0.75, -0.75]);
+    }
+
+    #[test]
+    fn mirror_lifecycle_serializes_teardown_before_new_start_and_ignores_stale_faults() {
+        let f = Fixture::new();
+        let hub = f.host.party_audio.clone();
+
+        // Hold `mirror_lifecycle` to simulate an in-flight teardown/recovery; a concurrent
+        // `teardown` / `set_host_output_mode` must block until the prior lifecycle completes.
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+
+        let guard = hub.mirror_lifecycle.lock().unwrap();
+        let hub_bg = hub.clone();
+        let dir = f.host.directory.clone();
+        let worker = std::thread::spawn(move || {
+            entered_tx.send(()).unwrap();
+            hub_bg.teardown(&dir);
+            done_tx.send(()).unwrap();
+        });
+        entered_rx.recv().unwrap();
+        // While the first lifecycle holds the mutex, the second must not finish early.
+        assert!(
+            done_rx.recv_timeout(Duration::from_millis(40)).is_err(),
+            "teardown must serialize behind mirror_lifecycle"
+        );
+        release_tx.send(()).unwrap();
+        let _ = release_rx.recv();
+        drop(guard);
+        done_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("teardown completes once lifecycle lock releases");
+        worker.join().unwrap();
+
+        // Stale mirror fault from an older generation must not clobber a newer active mirror.
+        {
+            let mut inner = hub.inner.lock().unwrap();
+            inner.host_output_mode = HostOutputMode::CouchMirror;
+            inner.mirror_generation = 2;
+            inner.mirror_fault = None;
+        }
+        hub.mirror_active.store(true, Ordering::Release);
+        hub.on_mirror_fault(&f.host, 1, "stale fault".into());
+        assert_eq!(
+            hub.inner.lock().unwrap().host_output_mode,
+            HostOutputMode::CouchMirror
+        );
+        assert!(hub.mirror_active.load(Ordering::Acquire));
+
+        // Matching generation clears mirror state cleanly without touching mirror_lifecycle.
+        let _held_lifecycle = hub.mirror_lifecycle.lock().unwrap();
+        hub.on_mirror_fault(&f.host, 2, "real device loss".into());
+        assert_eq!(
+            hub.inner.lock().unwrap().host_output_mode,
+            HostOutputMode::RemoteOnly
+        );
+        assert_eq!(
+            hub.inner.lock().unwrap().mirror_fault.as_deref(),
+            Some("real device loss")
+        );
+        assert!(!hub.mirror_active.load(Ordering::Acquire));
     }
 }

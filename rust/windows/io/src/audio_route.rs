@@ -244,6 +244,36 @@ pub fn pre_stream_physical_endpoint(directory: &Path) -> Option<Endpoint> {
     select_physical_speaker(&available, &before).cloned()
 }
 
+/// Returns whether `ACTIVE` currently holds a live redirected virtual sink for `directory` that
+/// is distinct from `physical_endpoint_id` (not capture-only and not targeting the physical
+/// speakers themselves).
+///
+/// Couch mirroring must only run when this returns `true`; otherwise Windows is already playing
+/// audio directly on the PC speakers (`hostAudio=1`, no virtual sink, capture-only sink, or
+/// `audio_capture_mode = "game"`), and rendering into `physical_endpoint_id` would cause WASAPI
+/// loopback feedback or delayed double audio.
+pub fn redirects_to_virtual_sink(directory: &Path, physical_endpoint_id: &str) -> bool {
+    let active = ACTIVE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    is_redirected_virtual_sink(active.as_ref(), directory, physical_endpoint_id)
+}
+
+fn is_redirected_virtual_sink(
+    active: Option<&Active>,
+    directory: &Path,
+    physical_endpoint_id: &str,
+) -> bool {
+    let Some(shared) = active else {
+        return false;
+    };
+    shared.directory == directory
+        && shared.virtual_sink
+        && shared.owns_journal
+        && !shared.sink.is_empty()
+        && !shared.sink.eq_ignore_ascii_case(physical_endpoint_id)
+}
+
 pub(crate) fn select_physical_speaker<'a>(
     available: &'a [Endpoint],
     before: &[Option<String>; 3],

@@ -341,6 +341,9 @@ impl Encoder {
         Ok(())
     }
     pub fn accepts_gpu_device(&self, image: &GpuImage) -> bool {
+        self.matches_capture_device(image)
+    }
+    pub fn matches_capture_device(&self, image: &GpuImage) -> bool {
         self.d3d.device.as_raw() == image.gpu.device.as_raw()
     }
     pub(crate) fn device_removed(&self) -> Option<crate::device_loss::DeviceLost> {

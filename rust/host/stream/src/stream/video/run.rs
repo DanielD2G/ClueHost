@@ -463,9 +463,13 @@ impl SessionThread<'_> {
             rebuild_encoder |=
                 enhancer.will_change(&s, &runtime_config, runtime_revision, &raw_image);
             // Resolution changes or DXGI loss can recreate the capture device.
+            // Check D3D11 device identity only here: an enhancer (RTX Video /
+            // RTX HDR) can output an NT-handle shared texture from a non-shared
+            // capture surface, so texture shareability is checked on the
+            // post-enhancement `image` below.
             rebuild_encoder |= encoder
                 .as_ref()
-                .is_none_or(|encoder| !encoder.accepts_gpu_device(&raw_image));
+                .is_none_or(|encoder| !encoder.matches_capture_device(&raw_image));
             if !vpe_gave_way
                 && encoder
                     .as_ref()

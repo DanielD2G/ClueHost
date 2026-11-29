@@ -277,6 +277,17 @@ impl Media {
         // Night mode and headphone surround; with both off the packets pass untouched.
         let mut couch =
             couch_audio::CouchAudio::start(&s, &config, &h.audio_memory, game_audio, muted)?;
+        let capture_channels = couch.capture_channels();
+        // Declare `route` BEFORE `_party_guard` so reverse-order drop unregisters the stream and
+        // stops/recovers `CouchMirror` (`party-audio-recovery.json`) BEFORE `route` clears
+        // `hooks::mark_audio(false)`.
+        let mut route = s
+            .launch
+            .audio_preparation
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|route| route.route());
         struct PartyRegistration {
             h: Shared,
             launch_id: String,
@@ -288,20 +299,18 @@ impl Media {
                     .unregister_stream(&self.launch_id, &self.h.directory);
             }
         }
-        let (_party_slot, party_controls) = h.party_audio.register_stream(&s);
-        let _party_guard = PartyRegistration {
-            h: h.clone(),
-            launch_id: s.launch.id.clone(),
+        let (party_controls, _party_guard) = if s.launch.role == Role::Stream {
+            let (_party_slot, controls) = h.party_audio.register_stream(&s);
+            (
+                Some(controls),
+                Some(PartyRegistration {
+                    h: h.clone(),
+                    launch_id: s.launch.id.clone(),
+                }),
+            )
+        } else {
+            (None, None)
         };
-        let is_party_owner = s.launch.guest().is_none();
-        let capture_channels = couch.capture_channels();
-        let mut route = s
-            .launch
-            .audio_preparation
-            .lock()
-            .unwrap()
-            .as_ref()
-            .map(|route| route.route());
         let mut game_capture = if game_audio && !muted {
             Some(game_audio::GameAudio::start(
                 h.clone(),
@@ -585,10 +594,14 @@ impl Media {
                             &s.audio,
                             &s.launch.warnings,
                             chunk,
-                            Some((&party_controls, h.party_audio.voice_bus())),
+                            party_controls
+                                .as_deref()
+                                .map(|controls| (controls, h.party_audio.voice_bus().as_ref())),
                         );
-                        h.party_audio
-                            .push_mirror(chunk, client_channels, is_party_owner);
+                        if party_controls.is_some() {
+                            h.party_audio
+                                .push_mirror(&s.launch.id, chunk, client_channels);
+                        }
                         if ready {
                             s.audio_haptics.push(chunk, client_channels);
                         }
@@ -625,10 +638,14 @@ impl Media {
                             &s.audio,
                             &s.launch.warnings,
                             samples,
-                            Some((&party_controls, h.party_audio.voice_bus())),
+                            party_controls
+                                .as_deref()
+                                .map(|controls| (controls, h.party_audio.voice_bus().as_ref())),
                         );
-                        h.party_audio
-                            .push_mirror(samples, client_channels, is_party_owner);
+                        if party_controls.is_some() {
+                            h.party_audio
+                                .push_mirror(&s.launch.id, samples, client_channels);
+                        }
                     }
                     let dropped = encoder.send(output.as_mut(), samples, now, at, &s.dvr)?;
                     for _ in 0..dropped.refused {

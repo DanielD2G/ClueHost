@@ -27,7 +27,7 @@ const ADAPTER: PROPERTYKEY = PROPERTYKEY {
     pid: 2,
 };
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Endpoint {
     pub id: String,
     pub name: String,
