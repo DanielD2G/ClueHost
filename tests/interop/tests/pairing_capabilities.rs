@@ -258,6 +258,7 @@ const SERVERINFO_FIELDS: &[(&str, Reading)] = &[
     ("ControllerIdentityVersion", Reading::Read),
     ("StreamDvrVersion", Reading::Read),
     ("HdrDynamicControl", Reading::Read),
+    ("PartyAudioVersion", Reading::Read),
     ("RustHostInternetPlayVersion", Reading::Read),
     (
         "RustHostSessionCount",

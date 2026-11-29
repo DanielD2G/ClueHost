@@ -207,7 +207,8 @@ async fn capabilities_list_the_radeon_features_only_with_a_worker() {
             "pairing.approve",
             "session.guest-invites",
             "clipboard.image",
-            "stream.dvr"
+            "stream.dvr",
+            "audio.party"
         ]
     );
 }

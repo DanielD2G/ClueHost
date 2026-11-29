@@ -109,6 +109,7 @@ async fn serverinfo_for_a_default_config_is_byte_identical() {
              <ControllerIdentityVersion>1</ControllerIdentityVersion>\
              <StreamDvrVersion>1</StreamDvrVersion>\
              <HdrDynamicControl>1</HdrDynamicControl>\
+             <PartyAudioVersion>1</PartyAudioVersion>\
              </root>"
         ),
         "{paired}"
@@ -175,6 +176,7 @@ async fn serverinfo_for_a_default_config_is_byte_identical() {
              <ControllerIdentityVersion>1</ControllerIdentityVersion>\
              <StreamDvrVersion>1</StreamDvrVersion>\
              <HdrDynamicControl>1</HdrDynamicControl>\
+             <PartyAudioVersion>1</PartyAudioVersion>\
              </root>"
         ),
         "{unpaired}"

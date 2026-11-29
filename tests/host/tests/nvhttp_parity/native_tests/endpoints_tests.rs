@@ -186,7 +186,8 @@ async fn capabilities_list_the_features_and_the_callers_permissions() {
             "pairing.approve",
             "session.guest-invites",
             "clipboard.image",
-            "stream.dvr"
+            "stream.dvr",
+            "audio.party"
         ]
     );
     // Guests from other devices are listed only while `guest_join` is not off (the default).
@@ -200,7 +201,7 @@ async fn capabilities_list_the_features_and_the_callers_permissions() {
     let guests_at = asking.features.iter().position(|f| f == "session.guests");
     assert_eq!(
         guests_at,
-        Some(asking.features.len() - 4),
+        Some(asking.features.len() - 5),
         "{:?}",
         asking.features
     );
@@ -239,7 +240,8 @@ async fn capabilities_list_the_features_and_the_callers_permissions() {
             "pairing.approve",
             "session.guest-invites",
             "clipboard.image",
-            "stream.dvr"
+            "stream.dvr",
+            "audio.party"
         ]
     );
     s.host().nucleus.use_pc(Arc::new(
