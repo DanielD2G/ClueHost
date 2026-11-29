@@ -30,7 +30,7 @@
     <string name="update_error_install_start">Das Update konnte nicht gestartet werden.</string>
     <string name="update_error_install">Das Update konnte nicht installiert werden: %1$s</string>
     <string name="update_error_install_blocked">Android hat den Installationsdialog nicht geöffnet. Versuche das Update erneut.</string>
-    <string name="host_update_pill">Auf %1$s aktualisieren</string>
+    <string name="host_update_pill">Update %1$s</string>
     <string name="host_update_pill_a11y">Streaming-App auf %1$s auf %2$s aktualisieren</string>
     <string name="host_update_stream_notice_in_app">Rubylight %1$s ist verfügbar. Über das Kontrollzentrum oder die PC-Karte aktualisieren.</string>
     <string name="host_update_stream_action">Host auf %1$s aktualisieren</string>

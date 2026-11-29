@@ -1,7 +1,7 @@
 //! The Controller section, the controller editor: every controller setting in one place. Its main rows
-//! (Controllers, the buttons page and its test, the dead zones, motion and vibration), then the
-//! Controllers, Stream menu and USB groups. Android's Controller section shows the same rows
-//! (`StreamSettings.SECTIONS`, "controller"); Controls opens it with its Controller row.
+//! (Controllers, the buttons page and its test, the dead zones and vibration), then the
+//! Controllers, Control Center and USB groups. Android's Controller section shows the same rows
+//! (`StreamSettings.SECTIONS`, "controller") directly in the top-level settings rail.
 
 use super::*;
 

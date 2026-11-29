@@ -359,8 +359,8 @@
     <string name="settings_navigate_up">Перейти вгору</string>
     <string name="settings_section_video">Відео</string>
     <string name="settings_section_video_summary">%1$s · %2$s · %3$s · %4$s</string>
-    <string name="settings_section_input">Керування</string>
-    <string name="settings_section_input_summary">Контролери, сенсор, миша та клавіатура</string>
+    <string name="settings_section_input">Сенсор і клавіатура</string>
+    <string name="settings_section_input_summary">Сенсор, екранні елементи керування, миша та клавіатура</string>
     <string name="settings_section_app">Застосунок</string>
     <string name="settings_section_app_summary">Мова, довідка та інформація · %1$s</string>
     <string name="title_reset_settings">Скинути всі налаштування</string>

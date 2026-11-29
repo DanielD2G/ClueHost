@@ -371,7 +371,7 @@ fn settings_sections_follow_androids_order() {
     f.settle();
     // The list beside the rows names the sections as Android's does, the simple ones first and the
     // rest in Android's order, then the open one heads the rows.
-    let listed: [&str; 10] = ["Recommended", "Controls", "Audio", "App", "Video", "Display & image", "Controller", "Streaming", "Advanced", "Debug"];
+    let listed: [&str; 10] = ["Recommended", "Controller", "Mouse & keyboard", "Audio", "App", "Video", "Display & image", "Streaming", "Advanced", "Debug"];
     let titles: Vec<&str> = f.drawn.iter().map(String::as_str).filter(|t| SETTINGS_SECTIONS.contains(t)).collect();
     assert_eq!(titles[..10], listed, "the list names the sections in order");
     assert_eq!(titles[10..], ["Video"], "and the chosen one is open");

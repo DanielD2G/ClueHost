@@ -359,8 +359,8 @@
     <string name="settings_navigate_up">Перейти вверх</string>
     <string name="settings_section_video">Видео</string>
     <string name="settings_section_video_summary">%1$s · %2$s · %3$s · %4$s</string>
-    <string name="settings_section_input">Управление</string>
-    <string name="settings_section_input_summary">Контроллеры, сенсор, мышь и клавиатура</string>
+    <string name="settings_section_input">Сенсор и клавиатура</string>
+    <string name="settings_section_input_summary">Сенсор, экранные кнопки, мышь и клавиатура</string>
     <string name="settings_section_app">Приложение</string>
     <string name="settings_section_app_summary">Язык, справка и сведения · %1$s</string>
     <string name="title_reset_settings">Сбросить все настройки</string>

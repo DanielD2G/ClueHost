@@ -359,8 +359,8 @@
     <string name="settings_navigate_up">上へ移動</string>
     <string name="settings_section_video">映像</string>
     <string name="settings_section_video_summary">%1$s · %2$s · %3$s · %4$s</string>
-    <string name="settings_section_input">操作</string>
-    <string name="settings_section_input_summary">コントローラ、タッチ、マウス、キーボード</string>
+    <string name="settings_section_input">タッチとキーボード</string>
+    <string name="settings_section_input_summary">タッチ、オンスクリーンコントロール、マウス、キーボード</string>
     <string name="settings_section_app">アプリ</string>
     <string name="settings_section_app_summary">言語、ヘルプ、アプリ情報 · %1$s</string>
     <string name="title_reset_settings">すべての設定をリセット</string>

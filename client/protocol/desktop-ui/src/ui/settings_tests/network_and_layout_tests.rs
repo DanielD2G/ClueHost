@@ -49,7 +49,7 @@ fn settings_screenshots() {
             f.frame(vec![egui::Event::PointerMoved(rate)]);
             shoot(&mut f, "settings-hint");
             f.frame(vec![egui::Event::PointerGone]);
-            f.l.settings_view.section = "Controls";
+            f.l.settings_view.section = "Mouse & keyboard";
             f.l.settings_view.to_top = true;
             shoot(&mut f, "settings-controls");
             if high {
@@ -336,7 +336,7 @@ fn system_keys_only_in_full_screen_is_a_choice_of_send_system_keys() {
     let saved = serde_json::to_value(Settings { system_keys_fullscreen_only: true, ..Settings::default() }).unwrap();
     assert_eq!((saved["capture_system_keys"].as_bool(), saved["system_keys_fullscreen_only"].as_bool()), (Some(true), Some(true)));
     let mut f = settings_with(Settings::default());
-    f.l.settings_view.section = "Controls";
+    f.l.settings_view.section = "Mouse & keyboard";
     open_folds(&mut f);
     assert!(shows(&f, "Send system keys") && !shows(&f, "System keys only in full screen"), "{:?}", f.drawn);
     let rows = setting_keys(&f);
@@ -357,7 +357,7 @@ fn keyboard_follows_text_fields_is_a_controls_setting_on_by_default() {
     let id = f.hosts.list[0].id;
     for screen in [Screen::Settings, Screen::HostSettings(id)] {
         f.l.go(screen);
-        f.l.settings_view.section = "Controls";
+        f.l.settings_view.section = "Mouse & keyboard";
         open_folds(&mut f);
         let rows = setting_keys(&f);
         let at = rows.iter().position(|key| *key == "keyboard_follows_text_fields").unwrap_or_else(|| panic!("{screen:?}: {rows:?}"));
@@ -374,7 +374,7 @@ fn rows_that_do_nothing_here_say_why() {
     use crate::config::MouseMode;
     let mut f = settings_with(Settings { mouse_mode: MouseMode::Absolute, ..Settings::default() });
     open_folds(&mut f);
-    in_section(&mut f, "Controls");
+    in_section(&mut f, "Mouse & keyboard");
     assert!(shows(&f, "Not used with Desktop pointer"), "Mouse speed: {:?}", f.drawn);
     assert!(shows(&f, "Not used: this computer has no on-screen keyboard"), "{:?}", f.drawn);
     f.l.screen_keyboard = true;

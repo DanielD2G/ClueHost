@@ -37,10 +37,10 @@ import static org.junit.Assert.*;
         instrumentedPackages = "com.limelight.nvstream.jni")
 public class SettingsRailFoldTest {
     private static final String WIDE = "w1280dp-h720dp-land-mdpi";
-    private static final List<String> SIMPLE = Arrays.asList("simple", "input", "audio", "app", "more_sections");
+    private static final List<String> SIMPLE = Arrays.asList("simple", "controller", "input", "audio", "app", "more_sections");
     /** The list unfolded at the defaults: Debug only on request (Show debug settings, SettingsHideTest). */
-    private static final List<String> ALL = Arrays.asList("simple", "input", "audio", "app", "more_sections",
-            "stream_presets", "stream_profiles", "video", "display", "controller", "streaming", "advanced");
+    private static final List<String> ALL = Arrays.asList("simple", "controller", "input", "audio", "app", "more_sections",
+            "stream_presets", "stream_profiles", "video", "display", "streaming", "advanced");
 
     private static void settle(StreamSettings screen) {
         ShadowLooper.idleMainLooper(300, TimeUnit.MILLISECONDS);

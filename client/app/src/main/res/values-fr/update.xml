@@ -30,7 +30,7 @@
     <string name="update_error_install_start">Impossible de lancer la mise à jour.</string>
     <string name="update_error_install">Impossible d’installer la mise à jour : %1$s</string>
     <string name="update_error_install_blocked">Android n’a pas ouvert l’écran d’installation. Réessayez la mise à jour.</string>
-    <string name="host_update_pill">Mettre à jour vers %1$s</string>
+    <string name="host_update_pill">Mise à jour %1$s</string>
     <string name="host_update_pill_a11y">Mettre à jour l’application de streaming sur %1$s vers %2$s</string>
     <string name="host_update_stream_notice_in_app">Rubylight %1$s est disponible. Mettez à jour depuis le Centre de contrôle ou la carte du PC.</string>
     <string name="host_update_stream_action">Mettre à jour l’hôte vers %1$s</string>

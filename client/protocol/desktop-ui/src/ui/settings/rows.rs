@@ -202,8 +202,8 @@ pub(in crate::ui) const MAIN_KEYS: [(&str, &[&str]); SECTION_COUNT] = [
     ("simple", &["simple_smoothness", "simple_picture", "simple_screen", "simple_hdr", "checkbox_console_home", "simple_back_to_recommended"]),
     ("video", &["list_resolution", "list_fps", "automatic_bitrate", "seekbar_bitrate_kbps", "checkbox_enable_hdr"]),
     ("display", &["video_scaling", "stream_orientation", "checkbox_vrr", "frame_pacing"]),
-    ("input", &["touch_mode", "checkbox_absolute_mouse_mode", "controller_editor", "checkbox_show_onscreen_controls"]),
     ("controller", &["controllers", "controller_button_mapping", "controller_test", "seekbar_deadzone", "seekbar_trigger_deadzone", "list_rumble_feel"]),
+    ("input", &["touch_mode", "checkbox_absolute_mouse_mode", "checkbox_show_onscreen_controls"]),
     ("audio", &["list_audio_config", "checkbox_host_audio", "checkbox_enable_mic", "checkbox_mic_button"]),
     ("streaming", &["checkbox_enable_perf_overlay", "performance_overlay_position", "network_tests"]),
     ("app", &["theme", "list_languages", "list_open_on_start", "help", "report_problem", "check_updates_now"]),
@@ -233,8 +233,8 @@ pub(in crate::ui) const ANDROID_KEYS: &[(&str, &str)] = &[
     ("align_video_top", "video_alignment"),
     ("virtual_display_scale", "seekbar_virtual_display_scale"), ("virtual_display_dpi", "list_virtual_display_dpi"),
     ("host_display", "host_display_location"),
-    // Controls
-    ("mouse_mode", "checkbox_absolute_mouse_mode"), ("controller_editor", "controller_editor"),
+    // Mouse & keyboard
+    ("mouse_mode", "checkbox_absolute_mouse_mode"),
     ("keyboard_follows_text_fields", "checkbox_keyboard_follows_text_fields"), ("clipboard_sync", "checkbox_clipboard_sync"),
     // Controller
     ("controllers", "controllers"), ("controller_buttons", "controller_button_mapping"),
@@ -287,7 +287,7 @@ pub(in crate::ui) const DESKTOP_MAIN: [&str; 4] = ["window_mode", "restart_night
 
 /// The action rows: they open a page or run a test and store nothing, so no setting key names them.
 #[cfg_attr(not(test), allow(dead_code))]
-pub(in crate::ui) const ACTION_ROWS: [&str; 25] = ["mobile_bitrate", "restart_nightjar", "controller_editor", "controller_buttons", "controller_test", "keyboard_shortcuts", "stream_hotkeys",
+pub(in crate::ui) const ACTION_ROWS: [&str; 24] = ["mobile_bitrate", "restart_nightjar", "controller_buttons", "controller_test", "keyboard_shortcuts", "stream_hotkeys",
     "connection_test", "pin_lock", "help", "report_problem", "check_updates_now", "sign_in", "about_app", "logs", "reset_all", "pyrowave_pace",
     "latency_benchmark", "export_latency_csv", "steamgriddb_key", "igdb_client_id", "igdb_client_secret",
     "simple_console", "simple_screen", "simple_back"];

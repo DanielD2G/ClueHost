@@ -50,7 +50,7 @@ fn presets_show_only_on_the_sections_they_change_with_chips_of_one_size() {
         f.placed.iter().find(|(t, ..)| t == label).map(|p| p.1.height()).unwrap_or_else(|| panic!("{label}: {:?}", f.drawn))
     };
     assert_eq!(height(&f, "Native (recommended)"), height(&f, "Battery saver"), "the chosen chip's type is the other's");
-    for section in ["Controls", "Audio", "Streaming", "App", "Advanced"] {
+    for section in ["Controller", "Mouse & keyboard", "Audio", "Streaming", "App", "Advanced"] {
         f.l.settings_view.section = SETTINGS_SECTIONS.iter().copied().find(|s| *s == section).unwrap();
         f.settle();
         assert!(!shows(&f, "Presets") && !shows(&f, "Battery saver"), "{section}: {:?}", f.drawn);

@@ -359,8 +359,8 @@
     <string name="settings_navigate_up">Di chuyển lên</string>
     <string name="settings_section_video">Video</string>
     <string name="settings_section_video_summary">%1$s · %2$s · %3$s · %4$s</string>
-    <string name="settings_section_input">Điều khiển</string>
-    <string name="settings_section_input_summary">Tay cầm điều khiển, cảm ứng, chuột và bàn phím</string>
+    <string name="settings_section_input">Cảm ứng &amp; bàn phím</string>
+    <string name="settings_section_input_summary">Cảm ứng, điều khiển trên màn hình, chuột và bàn phím</string>
     <string name="settings_section_app">Ứng dụng</string>
     <string name="settings_section_app_summary">Ngôn ngữ, trợ giúp và giới thiệu · %1$s</string>
     <string name="title_reset_settings">Đặt lại tất cả cài đặt</string>

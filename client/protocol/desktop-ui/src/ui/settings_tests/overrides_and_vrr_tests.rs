@@ -409,20 +409,17 @@ fn bitrate_on_mobile_data_is_the_profiles_cap() {
     assert!(!shows(&f, "Bitrate on mobile data"), "{:?}", f.drawn);
 }
 
-/// Controls' Controller row opens the controller editor, the Controller section; it opens the
-/// Controller buttons page from one row, the test from its own; Controllers is one choice, and
-/// with it off the controller rows have nothing to set.
+/// Controller is its own top-level section with Controller Studio, Controller buttons and test,
+/// dead zones and vibration; Mouse & keyboard has no duplicate Controller Studio or jump link.
 #[test]
 fn the_controller_rows_open_their_page_and_controllers_is_one_choice() {
     let mut f = settings_with(Settings::default());
-    f.l.settings_view.section = "Controls";
+    f.l.settings_view.section = "Mouse & keyboard";
     f.settle();
-    assert!(shows(&f, "Controller") && !shows(&f, "Stick dead zone"), "{:?}", f.drawn);
-    let open = f.placed.iter().filter(|(t, ..)| t == "Open").map(|p| p.1).next().expect("the Controller row's button");
-    f.click_at(open.center(), egui::PointerButton::Primary);
+    assert!(!shows(&f, "Controller Studio") && !shows(&f, "Open") && shows(&f, "Mouse mode"), "{:?}", f.drawn);
+    f.l.settings_view.section = "Controller";
     f.settle();
-    assert_eq!(f.l.settings_view.section, "Controller", "the row opens the controller editor");
-    assert!(shows(&f, "Stick dead zone") && shows(&f, "Vibration"), "its main rows: {:?}", f.drawn);
+    assert!(shows(&f, "Controller Studio") && shows(&f, "Stick dead zone") && shows(&f, "Trigger dead zone") && shows(&f, "Vibration"), "its main rows: {:?}", f.drawn);
     for (button, test) in [("Controller buttons", false), ("Test", true)] {
         f.l.controller_test = !test;
         // The button, right of the row's label.
@@ -463,8 +460,8 @@ fn the_controller_editor_keeps_every_key_and_default() {
     assert_eq!(d.gamepad_quit_combo, crate::config::GamepadQuitCombo::StartSelectLbRb);
     assert_eq!(d.analog_scrolling, crate::config::AnalogScrolling::Right);
     assert!(d.stream_menu_buttons.is_empty());
-    // Controls keeps the mouse, touch and keyboard rows and leads to the editor with one main row.
-    assert!(main_row("controller_editor") && main_row("deadzone") && main_row("controllers") && !main_row("swap_face_buttons"));
+    // Controller is its own top-level section with its main rows above the fold; Mouse & keyboard has no controller_editor jump row.
+    assert!(main_row("mouse_mode") && main_row("deadzone") && main_row("trigger_deadzone") && main_row("controllers") && !main_row("swap_face_buttons"));
 }
 
 /// When Nightjar opens is one choice for Home and the start screen; A chosen game is listed once a

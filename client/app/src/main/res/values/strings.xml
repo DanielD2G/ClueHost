@@ -467,8 +467,8 @@
     <string name="settings_navigate_up">Navigate up</string>
     <string name="settings_section_video">Video</string>
     <string name="settings_section_video_summary">%1$s · %2$s · %3$s · %4$s</string>
-    <string name="settings_section_input">Controls</string>
-    <string name="settings_section_input_summary">Controllers, touch, mouse and keyboard</string>
+    <string name="settings_section_input">Touch &amp; keyboard</string>
+    <string name="settings_section_input_summary">Touch, on-screen controls, mouse and keyboard</string>
     <string name="settings_section_app">App</string>
     <string name="settings_section_app_summary">Language, help and about · %1$s</string>
     <string name="title_reset_settings">Reset all settings</string>

@@ -375,7 +375,8 @@ final class PadKeyPickerSheet {
         TextView chip = new TextView(context);
         chip.setText(text);
         chip.setGravity(Gravity.CENTER);
-        chip.setSingleLine(true);
+        chip.setMaxLines(1);
+        chip.setHorizontallyScrolling(false);
         chip.setEllipsize(TextUtils.TruncateAt.END);
         chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         chip.setMinWidth(dp(density, 48));

@@ -231,19 +231,21 @@ fn ux_polish_screenshots() {
     capture_pcs("pcs-host-update-day-de", crate::config::Theme::Light, false, crate::config::Language::German);
     capture_pcs("pcs-host-update-hc", crate::config::Theme::Dark, true, crate::config::Language::English);
 
-    let capture_studio = |name: &str, theme: crate::config::Theme, language: crate::config::Language| {
+    let capture_settings = |name: &str, section: &'static str, rail_more: bool, theme: crate::config::Theme, language: crate::config::Language| {
         let mut f = every_state().into_iter().find(|s| s.name == "paired").unwrap().frames();
         f.shots = true;
         f.size = vec2(1280.0, 800.0);
         f.l.settings.theme = theme;
         f.l.settings.language = language;
-        f.l.open_settings_section(crate::strings::en("Controller"));
+        f.l.settings_view.rail_more = rail_more;
+        f.l.open_settings_section(section);
         f.settle();
         f.shoot(&dir, name);
         crate::theme::own_palette();
     };
-    capture_studio("controller-studio-night", crate::config::Theme::Dark, crate::config::Language::English);
-    capture_studio("controller-studio-de", crate::config::Theme::Dark, crate::config::Language::German);
+    capture_settings("settings-controller-night", crate::strings::en("Controller"), true, crate::config::Theme::Dark, crate::config::Language::English);
+    capture_settings("settings-mouse-keyboard-night", crate::strings::en("Mouse & keyboard"), false, crate::config::Theme::Dark, crate::config::Language::English);
+    capture_settings("settings-controller-de", crate::strings::en("Controller"), false, crate::config::Theme::Dark, crate::config::Language::German);
 }
 
 #[test]

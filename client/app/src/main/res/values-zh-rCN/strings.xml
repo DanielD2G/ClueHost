@@ -359,8 +359,8 @@
     <string name="settings_navigate_up">向上导航</string>
     <string name="settings_section_video">视频</string>
     <string name="settings_section_video_summary">%1$s · %2$s · %3$s · %4$s</string>
-    <string name="settings_section_input">控制</string>
-    <string name="settings_section_input_summary">手柄、触控、鼠标和键盘</string>
+    <string name="settings_section_input">触控和键盘</string>
+    <string name="settings_section_input_summary">触控、屏幕控制按钮、鼠标和键盘</string>
     <string name="settings_section_app">应用</string>
     <string name="settings_section_app_summary">语言、帮助和关于 · %1$s</string>
     <string name="title_reset_settings">重置所有设置</string>

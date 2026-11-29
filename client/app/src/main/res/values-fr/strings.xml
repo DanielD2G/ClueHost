@@ -359,8 +359,8 @@
     <string name="settings_navigate_up">Revenir en arrière</string>
     <string name="settings_section_video">Vidéo</string>
     <string name="settings_section_video_summary">%1$s · %2$s · %3$s · %4$s</string>
-    <string name="settings_section_input">Commandes</string>
-    <string name="settings_section_input_summary">Manettes, tactile, souris et clavier</string>
+    <string name="settings_section_input">Tactile et clavier</string>
+    <string name="settings_section_input_summary">Tactile, commandes à l’écran, souris et clavier</string>
     <string name="settings_section_app">Application</string>
     <string name="settings_section_app_summary">Langue, aide et à propos · %1$s</string>
     <string name="title_reset_settings">Réinitialiser tous les paramètres</string>

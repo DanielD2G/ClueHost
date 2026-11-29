@@ -30,7 +30,7 @@
     <string name="update_error_install_start">Não foi possível iniciar a atualização.</string>
     <string name="update_error_install">Não foi possível instalar a atualização: %1$s</string>
     <string name="update_error_install_blocked">O Android não abriu a tela de instalação. Tente a atualização novamente.</string>
-    <string name="host_update_pill">Atualizar para %1$s</string>
+    <string name="host_update_pill">Atualizar %1$s</string>
     <string name="host_update_pill_a11y">Atualizar o aplicativo de transmissão em %1$s para %2$s</string>
     <string name="host_update_stream_notice_in_app">O Rubylight %1$s está disponível. Atualize pela Central de controle ou pelo cartão do PC.</string>
     <string name="host_update_stream_action">Atualizar host para %1$s</string>

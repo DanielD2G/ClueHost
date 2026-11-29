@@ -30,7 +30,7 @@
     <string name="update_error_install_start">No se pudo iniciar la actualización.</string>
     <string name="update_error_install">No se pudo instalar la actualización: %1$s</string>
     <string name="update_error_install_blocked">Android no abrió la pantalla de instalación. Vuelve a intentar la actualización.</string>
-    <string name="host_update_pill">Actualizar a %1$s</string>
+    <string name="host_update_pill">Actualizar %1$s</string>
     <string name="host_update_pill_a11y">Actualizar la app de transmisión en %1$s a %2$s</string>
     <string name="host_update_stream_notice_in_app">Rubylight %1$s está disponible. Actualiza desde el Centro de control o la tarjeta del PC.</string>
     <string name="host_update_stream_action">Actualizar host a %1$s</string>

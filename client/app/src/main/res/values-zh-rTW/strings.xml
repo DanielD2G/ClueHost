@@ -359,8 +359,8 @@
     <string name="settings_navigate_up">向上瀏覽</string>
     <string name="settings_section_video">視訊</string>
     <string name="settings_section_video_summary">%1$s · %2$s · %3$s · %4$s</string>
-    <string name="settings_section_input">控制</string>
-    <string name="settings_section_input_summary">控制器、觸控、滑鼠和鍵盤</string>
+    <string name="settings_section_input">觸控與鍵盤</string>
+    <string name="settings_section_input_summary">觸控、螢幕控制按鈕、滑鼠和鍵盤</string>
     <string name="settings_section_app">應用程式</string>
     <string name="settings_section_app_summary">語言、說明和關於 · %1$s</string>
     <string name="title_reset_settings">重設所有設定</string>

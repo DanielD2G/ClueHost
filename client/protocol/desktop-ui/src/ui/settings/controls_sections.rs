@@ -1,4 +1,4 @@
-//! Settings rows for Controls, Audio, Streaming, and App sections.
+//! Settings rows for Controller, Mouse & keyboard, Audio, Streaming, and App sections.
 
 use super::*;
 
@@ -22,15 +22,20 @@ pub(super) fn draw_controls_sections(
     let mut open_controllers = ctx.open_controllers;
     let mut open_help = ctx.open_help;
     let mut open_page = ctx.open_page;
-    let mut open_section = ctx.open_section;
     let style = ctx.style;
     let open = ctx.open;
-    rows.section(ui, en("Controls"));
-    if open == en("Controls") && !rows.searching() {
-        let labels = super::controller_section::studio_labels();
-        crate::ui::controller_studio::show(ui, s, style, view.pads, layered, &labels);
-        ui.add_space(space::M);
-    }
+    super::controller_section::draw_controller_section(
+        ui,
+        view.pads,
+        open,
+        s,
+        rows,
+        layered,
+        links,
+        style,
+        &mut open_controllers,
+    );
+    rows.section(ui, en("Mouse & keyboard"));
     setting_row(ui, s, rows, &["mouse_mode"], "Mouse mode", "Captured keeps the pointer in the stream and sends relative movement, which games with mouse look need. Desktop pointer moves like an ordinary mouse, for desktop work.", |ui, s| {
         Combo::from_id_salt("mouse")
             .selected_text(mouse_name(s.mouse_mode))
@@ -40,14 +45,6 @@ pub(super) fn draw_controls_sections(
                 }
             })
             .response
-    });
-    // The controller editor: every controller setting in one place, the section after this one.
-    rows.action("controller_editor");
-    setting_row(ui, s, rows, &[], "Controller", "Every controller setting in one place: sticks, triggers, motion, vibration and buttons.", |ui, _| {
-        let button = quiet_button(ui, "Open");
-        if button.clicked() { open_section = Some(en("Controller")); }
-        links.push(("controller-editor-link", button.clone()));
-        button
     });
     rows.group(en("Touch & mouse"));
     if s.mouse_mode != MouseMode::Capture {
@@ -98,17 +95,6 @@ pub(super) fn draw_controls_sections(
         response
     });
     setting_row(ui, s, rows, &["right_alt_as_meta"], "Right Alt as Windows key", "Right Alt sends the Windows key, which a Mac uses as Command. Leave it off if you type characters with AltGr: Right Alt then no longer works as AltGr.", |ui, s| toggle(ui, &mut s.right_alt_as_meta));
-    super::controller_section::draw_controller_section(
-        ui,
-        view.pads,
-        open,
-        s,
-        rows,
-        layered,
-        links,
-        style,
-        &mut open_controllers,
-    );
 
     rows.section(ui, en("Audio"));
     setting_row(ui, s, rows, &["audio"], "Channels", "Stereo, or 5.1, 7.1 or 7.1.4 surround. Use Stereo for headphones or two speakers; pick surround only if your speakers and the PC are set up for it.", |ui, s| {
@@ -438,7 +424,6 @@ pub(super) fn draw_controls_sections(
     ctx.open_controllers = open_controllers;
     ctx.open_help = open_help;
     ctx.open_page = open_page;
-    ctx.open_section = open_section;
 }
 
 fn wake_relay_status_note(status: &WakeRelayView) -> Option<(String, bool)> {

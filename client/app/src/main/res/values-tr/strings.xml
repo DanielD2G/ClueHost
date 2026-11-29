@@ -359,8 +359,8 @@
     <string name="settings_navigate_up">Yukarı git</string>
     <string name="settings_section_video">Video</string>
     <string name="settings_section_video_summary">%1$s · %2$s · %3$s · %4$s</string>
-    <string name="settings_section_input">Kontroller</string>
-    <string name="settings_section_input_summary">Kumandalar, dokunma, fare ve klavye</string>
+    <string name="settings_section_input">Dokunma ve klavye</string>
+    <string name="settings_section_input_summary">Dokunma, ekran kontrolleri, fare ve klavye</string>
     <string name="settings_section_app">Uygulama</string>
     <string name="settings_section_app_summary">Dil, yardım ve hakkında · %1$s</string>
     <string name="title_reset_settings">Tüm ayarları sıfırla</string>

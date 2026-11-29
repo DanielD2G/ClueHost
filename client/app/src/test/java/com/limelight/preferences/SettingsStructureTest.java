@@ -139,12 +139,12 @@ public class SettingsStructureTest {
             settle(screen);
             PreferenceScreen root = ((StreamSettings.RootFragment) shown(screen)).getPreferenceScreen();
             // Debug only on request (Show debug settings) or while one of its settings is changed.
-            assertEquals(Arrays.asList("simple", "input", "audio", "app", "more_sections", "stream_presets", "stream_profiles", "video", "display",
-                "controller", "streaming", "advanced"), keys(root));
+            assertEquals(Arrays.asList("simple", "controller", "input", "audio", "app", "more_sections", "stream_presets", "stream_profiles", "video", "display",
+                "streaming", "advanced"), keys(root));
             prefs().edit().putBoolean(SettingRules.SHOW_DEBUG, true).commit();
             settle(screen);
-            assertEquals(Arrays.asList("simple", "input", "audio", "app", "more_sections", "stream_presets", "stream_profiles", "video", "display",
-                "controller", "streaming", "advanced", "debug"), keys(root));
+            assertEquals(Arrays.asList("simple", "controller", "input", "audio", "app", "more_sections", "stream_presets", "stream_profiles", "video", "display",
+                "streaming", "advanced", "debug"), keys(root));
             assertEquals(screen.getString(R.string.settings_section_display), root.findPreference("display").getTitle());
             assertNotNull(root.findPreference("display").getSummary());
             assertNotNull(root.findPreference("audio").getSummary());
@@ -212,11 +212,11 @@ public class SettingsStructureTest {
             PreferenceScreen controls = open(screen, "input").getPreferenceScreen();
             // The main rows in an untitled first group, then the More row (open here), then the groups behind it.
             assertEquals(Arrays.asList("category_input_main", "category_more_input"), keys(controls).subList(0, 2));
-            assertEquals(Arrays.asList("touch_mode", "checkbox_absolute_mouse_mode", "controller_editor",
+            assertEquals(Arrays.asList("touch_mode", "checkbox_absolute_mouse_mode",
                     "checkbox_show_onscreen_controls"),
                     keys((PreferenceGroup) controls.getPreference(0)));
             assertEquals(Arrays.asList("category_input_main", "category_more_input", "category_input_settings",
-                    "category_keyboard_shortcuts"), Arrays.asList(StreamSettings.SECTIONS.get("input")));
+                    "category_keyboard_shortcuts", "category_onscreen_controls"), Arrays.asList(StreamSettings.SECTIONS.get("input")));
             // The controller editor: every controller setting in one place, its main rows first.
             PreferenceScreen controller = open(screen, StreamSettings.CONTROLLER_SECTION).getPreferenceScreen();
             assertEquals(Arrays.asList("category_controller_main", "category_more_controller"), keys(controller).subList(0, 2));
@@ -224,7 +224,7 @@ public class SettingsStructureTest {
                     "seekbar_deadzone", "seekbar_trigger_deadzone", "list_rumble_feel"),
                     keys((PreferenceGroup) controller.getPreference(0)));
             assertEquals(Arrays.asList("category_controller_main", "category_more_controller", "category_gamepad_settings",
-                    "category_stream_menu", "category_onscreen_controls", "category_usb_controllers"),
+                    "category_stream_menu", "category_usb_controllers"),
                     Arrays.asList(StreamSettings.SECTIONS.get(StreamSettings.CONTROLLER_SECTION)));
             // How the menu opens and what it holds, in one place; the keyboard's shortcuts sit with the keyboard.
             PreferenceGroup menu = (PreferenceGroup) open(screen, "controller").findPreference("category_stream_menu");

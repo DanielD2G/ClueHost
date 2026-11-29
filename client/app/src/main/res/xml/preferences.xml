@@ -286,16 +286,13 @@
             android:defaultValue="0" />
     </PreferenceCategory>
 
-    <!-- Controls -->
+    <!-- Touch & keyboard -->
     <PreferenceCategory android:key="category_input_main">
         <Preference android:key="touch_mode"
             android:title="@string/stream_touch_mode" android:persistent="false" />
         <!-- Captured or Desktop pointer: the switch checkbox_absolute_mouse_mode, drawn as the two-value choice. -->
         <Preference android:key="checkbox_absolute_mouse_mode" android:title="@string/title_checkbox_absolute_mouse_mode"
             android:dialogMessage="@string/summary_checkbox_absolute_mouse_mode" android:persistent="false" />
-        <!-- Opens the Controller section, every controller setting in one place (StreamSettings.SECTIONS "controller"). -->
-        <Preference android:key="controller_editor" android:title="@string/settings_section_controller"
-            android:summary="@string/controller_editor_summary" android:persistent="false" />
         <com.limelight.preferences.MaterialSwitchPreference
             android:key="checkbox_show_onscreen_controls"
             android:title="@string/title_checkbox_show_onscreen_controls"
@@ -481,6 +478,75 @@
             android:title="@string/keyboard_shortcuts_title"
             android:summary="@string/keyboard_shortcuts_summary" />
     </PreferenceCategory>
+    <PreferenceCategory android:key="category_onscreen_controls" android:title="@string/category_on_screen_controls_settings">
+        <com.limelight.preferences.MaterialListPreference
+            android:key="list_osc_stick_mode"
+            android:title="@string/title_list_osc_stick_mode"
+            android:dialogMessage="@string/summary_list_osc_stick_mode"
+            android:entries="@array/osc_stick_mode_names"
+            android:entryValues="@array/osc_stick_mode_values"
+            android:defaultValue="floating" />
+        <com.limelight.preferences.SeekBarPreference
+            android:key="seekbar_osc_stick_deadzone"
+            android:title="@string/title_seekbar_osc_stick_deadzone"
+            android:dialogMessage="@string/summary_seekbar_osc_stick_deadzone"
+            seekbar:min="0"
+            seekbar:step="1"
+            android:max="30"
+            android:defaultValue="8"
+            android:text="%" />
+        <com.limelight.preferences.MaterialSwitchPreference
+            android:key="checkbox_vibrate_osc"
+            android:title="@string/title_checkbox_vibrate_osc"
+            android:dialogMessage="@string/hint_vibrate_osc"
+            android:defaultValue="true" />
+        <com.limelight.preferences.MaterialSwitchPreference
+            android:key="checkbox_osc_auto_hide"
+            android:title="@string/title_osc_auto_hide"
+            android:dialogMessage="@string/summary_osc_auto_hide"
+            android:defaultValue="true" />
+        <com.limelight.preferences.MaterialSwitchPreference
+            android:key="checkbox_only_show_L3R3"
+            android:title="@string/title_only_l3r3"
+            android:dialogMessage="@string/summary_only_l3r3"
+            android:defaultValue="false" />
+        <com.limelight.preferences.MaterialSwitchPreference
+            android:key="checkbox_onscreen_own_player"
+            android:title="@string/title_onscreen_own_player"
+            android:dialogMessage="@string/summary_onscreen_own_player"
+            android:defaultValue="false" />
+        <com.limelight.preferences.MaterialSwitchPreference
+            android:key="checkbox_show_guide_button"
+            android:title="@string/title_show_guide_button"
+            android:dialogMessage="@string/hint_show_guide_button"
+            android:defaultValue="true" />
+        <com.limelight.preferences.MaterialSwitchPreference
+            android:key="checkbox_show_touchpad_button"
+            android:title="@string/title_show_touchpad_button"
+            android:dialogMessage="@string/summary_show_touchpad_button"
+            android:defaultValue="false" />
+        <com.limelight.preferences.MaterialSwitchPreference
+            android:key="checkbox_osc_steam_controls"
+            android:title="@string/title_osc_steam_controls"
+            android:dialogMessage="@string/summary_osc_steam_controls"
+            android:defaultValue="false" />
+        <com.limelight.preferences.SeekBarPreference
+            android:key="seekbar_osc_opacity"
+            android:dialogMessage="@string/summary_osc_opacity"
+            seekbar:min="0"
+            seekbar:step="1"
+            android:max="100"
+            android:defaultValue="90"
+            android:text="@string/suffix_osc_opacity"
+            android:title="@string/title_osc_opacity" />
+        <com.limelight.preferences.ConfirmDeleteOscPreference
+            android:key="reset_osc"
+            android:title="@string/title_reset_osc"
+            android:dialogTitle="@string/dialog_title_reset_osc"
+            android:dialogMessage="@string/dialog_text_reset_osc"
+            android:positiveButtonText="@string/dialog_reset_settings_confirm"
+            android:negativeButtonText="@android:string/cancel" />
+    </PreferenceCategory>
     <!-- Controller: the controller editor, every controller setting in one place. -->
     <PreferenceCategory android:key="category_controller_main">
         <!-- Off, One player or A player each: writes checkbox_send_controllers and checkbox_multi_controller (ControllersChoice). -->
@@ -647,75 +713,6 @@
             android:entries="@array/stream_menu_button_names"
             android:entryValues="@array/stream_menu_button_values"
             android:defaultValue="default" />
-    </PreferenceCategory>
-    <PreferenceCategory android:key="category_onscreen_controls" android:title="@string/category_on_screen_controls_settings">
-        <com.limelight.preferences.MaterialListPreference
-            android:key="list_osc_stick_mode"
-            android:title="@string/title_list_osc_stick_mode"
-            android:dialogMessage="@string/summary_list_osc_stick_mode"
-            android:entries="@array/osc_stick_mode_names"
-            android:entryValues="@array/osc_stick_mode_values"
-            android:defaultValue="floating" />
-        <com.limelight.preferences.SeekBarPreference
-            android:key="seekbar_osc_stick_deadzone"
-            android:title="@string/title_seekbar_osc_stick_deadzone"
-            android:dialogMessage="@string/summary_seekbar_osc_stick_deadzone"
-            seekbar:min="0"
-            seekbar:step="1"
-            android:max="30"
-            android:defaultValue="8"
-            android:text="%" />
-        <com.limelight.preferences.MaterialSwitchPreference
-            android:key="checkbox_vibrate_osc"
-            android:title="@string/title_checkbox_vibrate_osc"
-            android:dialogMessage="@string/hint_vibrate_osc"
-            android:defaultValue="true" />
-        <com.limelight.preferences.MaterialSwitchPreference
-            android:key="checkbox_osc_auto_hide"
-            android:title="@string/title_osc_auto_hide"
-            android:dialogMessage="@string/summary_osc_auto_hide"
-            android:defaultValue="true" />
-        <com.limelight.preferences.MaterialSwitchPreference
-            android:key="checkbox_only_show_L3R3"
-            android:title="@string/title_only_l3r3"
-            android:dialogMessage="@string/summary_only_l3r3"
-            android:defaultValue="false" />
-        <com.limelight.preferences.MaterialSwitchPreference
-            android:key="checkbox_onscreen_own_player"
-            android:title="@string/title_onscreen_own_player"
-            android:dialogMessage="@string/summary_onscreen_own_player"
-            android:defaultValue="false" />
-        <com.limelight.preferences.MaterialSwitchPreference
-            android:key="checkbox_show_guide_button"
-            android:title="@string/title_show_guide_button"
-            android:dialogMessage="@string/hint_show_guide_button"
-            android:defaultValue="true" />
-        <com.limelight.preferences.MaterialSwitchPreference
-            android:key="checkbox_show_touchpad_button"
-            android:title="@string/title_show_touchpad_button"
-            android:dialogMessage="@string/summary_show_touchpad_button"
-            android:defaultValue="false" />
-        <com.limelight.preferences.MaterialSwitchPreference
-            android:key="checkbox_osc_steam_controls"
-            android:title="@string/title_osc_steam_controls"
-            android:dialogMessage="@string/summary_osc_steam_controls"
-            android:defaultValue="false" />
-        <com.limelight.preferences.SeekBarPreference
-            android:key="seekbar_osc_opacity"
-            android:dialogMessage="@string/summary_osc_opacity"
-            seekbar:min="0"
-            seekbar:step="1"
-            android:max="100"
-            android:defaultValue="90"
-            android:text="@string/suffix_osc_opacity"
-            android:title="@string/title_osc_opacity" />
-        <com.limelight.preferences.ConfirmDeleteOscPreference
-            android:key="reset_osc"
-            android:title="@string/title_reset_osc"
-            android:dialogTitle="@string/dialog_title_reset_osc"
-            android:dialogMessage="@string/dialog_text_reset_osc"
-            android:positiveButtonText="@string/dialog_reset_settings_confirm"
-            android:negativeButtonText="@android:string/cancel" />
     </PreferenceCategory>
     <PreferenceCategory android:key="category_usb_controllers" android:title="@string/settings_category_usb">
         <com.limelight.preferences.MaterialSwitchPreference

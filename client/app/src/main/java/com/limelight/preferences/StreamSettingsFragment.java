@@ -451,7 +451,7 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
         ListView list = view.findViewById(android.R.id.list);
         String raw = getArguments() == null ? null : getArguments().getString(ARG_SECTION);
         String normalized = StreamSettings.normalizeSection(raw);
-        if (list != null && (StreamSettings.CONTROLLER_SECTION.equals(raw) || "input".equals(normalized))) {
+        if (list != null && StreamSettings.CONTROLLER_SECTION.equals(normalized)) {
             studioCard = new com.limelight.ui.ControllerStudioCardView(getActivity());
             list.addHeaderView(studioCard, null, false);
             syncStudioCard();

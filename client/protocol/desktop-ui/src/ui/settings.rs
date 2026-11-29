@@ -17,14 +17,14 @@ use nightjar_policy::stream_menu::{Hotkey, NO_TILE};
 
 /// The settings sections in the order Android lists them (App only on the main settings). Recommended is
 /// the simple layer (SimpleProfile): three plain choices over the settings the other sections hold.
-pub(super) const SETTINGS_SECTIONS: [&str; SECTION_COUNT] = [en("Recommended"), en("Video"), en("Display & image"), en("Controls"), en("Controller"), en("Audio"), en("Streaming"), en("App"), en("Advanced"), en("Debug")];
+pub(super) const SETTINGS_SECTIONS: [&str; SECTION_COUNT] = [en("Recommended"), en("Video"), en("Display & image"), en("Controller"), en("Mouse & keyboard"), en("Audio"), en("Streaming"), en("App"), en("Advanced"), en("Debug")];
 /// How many sections there are; Controller is the controller editor, every controller setting in one place.
 pub(super) const SECTION_COUNT: usize = 10;
 
 /// The sections the list always shows, simple first; "More settings" unfolds Profiles and the
 /// other sections under them, as Android's overview does (`StreamSettings.RAIL_FOLDED`). A PC's,
 /// game's or profile's settings list every section they have: they are the detail already.
-pub(super) const RAIL_MAIN: [&str; 4] = [en("Recommended"), en("Controls"), en("Audio"), en("App")];
+pub(super) const RAIL_MAIN: [&str; 5] = [en("Recommended"), en("Controller"), en("Mouse & keyboard"), en("Audio"), en("App")];
 
 /// Whether this section's entry sits behind "More settings" on the main settings.
 pub(super) fn rail_folded(section: &str) -> bool {
@@ -60,16 +60,17 @@ pub(super) const SECTION_KEYS: [&[&[&str]]; SECTION_COUNT] = [
         &["frame_pacing", "drop_late_frames", "host_frame_times"], &["vsync", "fractional_vsync"],
         &["upscaling"], &["upscale_sharpness"], &["align_video_top"], &["full_range"],
         &["host_display", "virtual_display"], &["virtual_display_scale"], &["virtual_display_dpi"]],
-    &[&["mouse_mode"],
-        &["mouse_speed"], &["mouse_nav_buttons"], &["native_touchpad"],
-        &["keyboard_follows_text_fields"], &["clipboard_sync"],
-        &["capture_system_keys", "system_keys_fullscreen_only"], &["right_alt_as_meta"]],
     // Controller, the controller editor: its main rows, then Controllers, Stream menu and USB.
     &[&["controllers", "multi_controller"], &["deadzone"], &["trigger_deadzone"], &["disable_rumble", "rumble_feel"],
         &["stick_outer_deadzone"], &["controller_motion"], &["swap_face_buttons"], &["gamepad_quit_combo"],
         &["controller_mouse"], &["analog_scrolling"], &["mouse_fixed_step"], &["gamepad_touchpad_as_mouse"], &["background_controllers"],
         &["guide_hold_ms"], &["back_opens_menu", "back_as_guide"], &["stream_menu_buttons"],
         &["controller_audio"], &["usb_forwarding"]],
+    // Mouse & keyboard: pointer, touchpad and keyboard rows.
+    &[&["mouse_mode"],
+        &["mouse_speed"], &["mouse_nav_buttons"], &["native_touchpad"],
+        &["keyboard_follows_text_fields"], &["clipboard_sync"],
+        &["capture_system_keys", "system_keys_fullscreen_only"], &["right_alt_as_meta"]],
     &[&["audio"], &["play_audio_on_host"], &["microphone"], &["mic_echo_cancel"], &["mic_noise_suppression"], &["mic_auto_gain"], &["mic_gain"],
         &["mute_audio"], &["audio_passthrough"]],
     &[&["overlay", "overlay_mode"], &["overlay_position"], &["auto_reconnect"],
@@ -201,8 +202,6 @@ pub(super) struct SectionsCtx<'a, 'h> {
     /// Settings' Restart now, after a change to or from a Mac's Own Space.
     pub(super) restart: bool,
     pub(super) open_page: Option<Screen>,
-    /// A section a row opens on this page: Controls' Controller row opens the controller editor.
-    pub(super) open_section: Option<&'static str>,
     pub(super) probe_device: usize,
     pub(super) gpu_mode: bool,
     pub(super) ten_bit: bool,
@@ -611,7 +610,6 @@ impl Launcher {
         let (mut open_controllers, mut open_help) = (None, false);
         let mut restart = false;
         let mut open_page: Option<Screen> = None;
-        let mut open_section: Option<&'static str> = None;
         {
             if searching {
                 ui.label(RichText::new(trf("Results for “{}”", &[&self.settings_view.query.trim()])).font(semibold(text::SECTION)).color(PAPER));
@@ -662,7 +660,6 @@ impl Launcher {
                 open_help,
                 restart,
                 open_page,
-                open_section,
                 probe_device,
                 gpu_mode,
                 ten_bit,
@@ -687,7 +684,6 @@ impl Launcher {
             open_help = ctx.open_help;
             restart = ctx.restart;
             open_page = ctx.open_page;
-            open_section = ctx.open_section;
             self.hdr_display = ctx.hdr_display;
             self.settings_view.hdr_probed = ctx.hdr_probed;
             rows.finish(ui);
@@ -753,11 +749,6 @@ impl Launcher {
         if let Some(page) = open_page {
             commands.push(Command::SaveSettings);
             self.open(page);
-        }
-        if let Some(section) = open_section {
-            // As its entry in the list beside the rows would, focus included.
-            self.settings_view.open(section);
-            self.settings_view.focus_rows = true;
         }
     }
 

@@ -2146,20 +2146,12 @@ desktop_key = "clipboard_sync"
 advice = "Off by default. Turn on to share copied text both ways while streaming. Android lets the app read the clipboard only while the stream is in front, so copies made in other apps go when you return. Needs a host that offers clipboard sync and lets this device read and write its clipboard. It carries text only: copy a PC image from the Control Center, and send large copies with Send clipboard to host."
 
 [[android_setting]]
-key = "controller_editor"
-category = "category_input_main"
-tier = "main"
-kind = "action"
-scope = "global"
-advice = "Opens the Controller section, the controller editor: every controller setting in one place, from dead zones, motion and vibration to the menu buttons, the on-screen controls and USB controllers. A game page and the Control Center's Controller module open it too."
-
-[[android_setting]]
 key = "more_input"
 category = "category_more_input"
 tier = "main"
 kind = "action"
 scope = "global"
-advice = "Shows or hides the Controls rows that are not main, such as trackpad, mouse and keyboard settings. Settings search and links find them while it is closed."
+advice = "Shows or hides the Touch & keyboard rows that are not main, such as trackpad, mouse, keyboard and on-screen controls settings. Settings search and links find them while it is closed."
 
 [[android_setting]]
 key = "more_controller"
@@ -2167,7 +2159,7 @@ category = "category_more_controller"
 tier = "main"
 kind = "action"
 scope = "global"
-advice = "Shows or hides the Controller rows that are not main, such as the Nintendo layout, controller mouse, menu buttons, on-screen controls and USB controllers. Settings search and links find them while it is closed."
+advice = "Shows or hides the Controller rows that are not main, such as the Nintendo layout, controller mouse, menu buttons and USB controllers. Settings search and links find them while it is closed."
 
 [[android_setting]]
 key = "checkbox_flip_face_buttons"

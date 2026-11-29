@@ -359,8 +359,8 @@
     <string name="settings_navigate_up">Torna su</string>
     <string name="settings_section_video">Video</string>
     <string name="settings_section_video_summary">%1$s · %2$s · %3$s · %4$s</string>
-    <string name="settings_section_input">Controlli</string>
-    <string name="settings_section_input_summary">Controller, touch, mouse e tastiera</string>
+    <string name="settings_section_input">Touch e tastiera</string>
+    <string name="settings_section_input_summary">Touch, controlli a schermo, mouse e tastiera</string>
     <string name="settings_section_app">App</string>
     <string name="settings_section_app_summary">Lingua, aiuto e informazioni · %1$s</string>
     <string name="title_reset_settings">Ripristina tutte le impostazioni</string>

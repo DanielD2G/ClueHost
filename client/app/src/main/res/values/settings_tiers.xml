@@ -29,12 +29,6 @@
         <item>checkbox_vrr</item>
         <item>frame_pacing</item>
     </string-array>
-    <string-array name="settings_tier_input" translatable="false">
-        <item>touch_mode</item>
-        <item>checkbox_absolute_mouse_mode</item>
-        <item>controller_editor</item>
-        <item>checkbox_show_onscreen_controls</item>
-    </string-array>
     <string-array name="settings_tier_controller" translatable="false">
         <item>controllers</item>
         <item>controller_button_mapping</item>
@@ -42,6 +36,11 @@
         <item>seekbar_deadzone</item>
         <item>seekbar_trigger_deadzone</item>
         <item>list_rumble_feel</item>
+    </string-array>
+    <string-array name="settings_tier_input" translatable="false">
+        <item>touch_mode</item>
+        <item>checkbox_absolute_mouse_mode</item>
+        <item>checkbox_show_onscreen_controls</item>
     </string-array>
     <string-array name="settings_tier_audio" translatable="false">
         <item>list_audio_config</item>

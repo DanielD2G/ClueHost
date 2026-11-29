@@ -43,7 +43,7 @@ public class SettingsRowCountTest {
         context().getSharedPreferences("SettingsScreenState", Context.MODE_PRIVATE).edit().clear().commit();
     }
 
-    /** Settings' rows at the defaults, every More row open, including Show debug settings, NJ#187 controller mouse sensitivity, NJ#191 compact overlay device info, NJ#190 Picture position, Pinch to zoom, and Controls' Controller row that opens the controller editor. */
+    /** Settings' rows at the defaults, every More row open, including Show debug settings, NJ#187 controller mouse sensitivity, NJ#191 compact overlay device info, NJ#190 Picture position, Pinch to zoom, and NJ#224 stick outer dead zone. */
     static final int ROWS_AT_DEFAULTS = 117;
 
     @Test

@@ -30,7 +30,7 @@
     <string name="update_error_install_start">Không thể bắt đầu cập nhật.</string>
     <string name="update_error_install">Không thể cài đặt bản cập nhật: %1$s</string>
     <string name="update_error_install_blocked">Android không mở màn hình cài đặt. Hãy thử cập nhật lại.</string>
-    <string name="host_update_pill">Cập nhật lên %1$s</string>
+    <string name="host_update_pill">Cập nhật %1$s</string>
     <string name="host_update_pill_a11y">Cập nhật ứng dụng phát trên %1$s lên %2$s</string>
     <string name="host_update_stream_notice_in_app">Đã có Rubylight %1$s. Cập nhật từ Trung tâm điều khiển hoặc thẻ PC.</string>
     <string name="host_update_stream_action">Cập nhật máy chủ lên %1$s</string>

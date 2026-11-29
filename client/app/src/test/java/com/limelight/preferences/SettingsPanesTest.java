@@ -130,7 +130,7 @@ public class SettingsPanesTest {
         ActivityController<StreamSettings> controller = open();
         try {
             StreamSettings screen = controller.get();
-            assertEquals("input", shownSection(screen));
+            assertEquals("controller", shownSection(screen));
             ListView list = sections(screen);
             assertTrue("first focus is on content, not the toolbar", list.hasFocus());
             assertFalse(content(screen).hasFocus());

@@ -43,10 +43,10 @@ fn rail_entries(f: &Frames) -> Vec<&str> {
     entries.into_iter().map(|e| e.0).collect()
 }
 
-const RAIL_SIMPLE: [&str; 5] = ["Recommended", "Controls", "Audio", "App", "More settings"];
+const RAIL_SIMPLE: [&str; 6] = ["Recommended", "Controller", "Mouse & keyboard", "Audio", "App", "More settings"];
 /// The list unfolded at the defaults: Debug is listed only on request
 /// (`debug_is_listed_on_request_or_while_a_debug_setting_is_changed`).
-const RAIL_ALL: [&str; 11] = ["Recommended", "Controls", "Audio", "App", "More settings", "Profiles", "Video", "Display & image", "Controller", "Streaming", "Advanced"];
+const RAIL_ALL: [&str; 11] = ["Recommended", "Controller", "Mouse & keyboard", "Audio", "App", "More settings", "Profiles", "Video", "Display & image", "Streaming", "Advanced"];
 
 /// Simple first: a first visit opens Recommended and lists the four sections most people need;
 /// More settings unfolds Profiles and the sections of detail under them, and folds them again.
@@ -169,7 +169,7 @@ fn a_pcs_settings_list_every_section_without_a_fold() {
     f.l.open_host_settings(id, &f.hosts.list[0]);
     f.settle();
     // Debug by the same rule as Settings (`a_pcs_settings_list_debug_by_the_same_rule`).
-    assert_eq!(rail_entries(&f), ["Video", "Display & image", "Controls", "Controller", "Audio", "Streaming", "Advanced"]);
+    assert_eq!(rail_entries(&f), ["Video", "Display & image", "Controller", "Mouse & keyboard", "Audio", "Streaming", "Advanced"]);
 }
 
 /// Opens every section's fold, as its "More … settings" row does.
@@ -290,7 +290,7 @@ fn the_search_finds_rows_in_every_section_and_says_when_nothing_matches() {
     f.l.settings_view.query = "microphone".into();
     f.settle();
     // Rows behind a closed fold too.
-    for text in ["Results for “microphone”", "Audio", "Send microphone to the PC", "Echo cancellation", "Microphone gain", "Controls", "USB DualSense audio and haptics"] {
+    for text in ["Results for “microphone”", "Audio", "Send microphone to the PC", "Echo cancellation", "Microphone gain", "Controller", "USB DualSense audio and haptics"] {
         assert!(shows(&f, text), "{text} is found: {:?}", f.drawn);
     }
     assert!(!shows(&f, "Resolution") && !shows(&f, "Channels"), "rows without the word hide: {:?}", f.drawn);
@@ -513,7 +513,7 @@ fn a_pcs_row_says_whether_it_follows_the_main_settings_or_its_own() {
 fn a_new_search_shows_its_results_from_the_top() {
     let mut f = settings_with(Settings::default());
     f.size = vec2(1280.0, 720.0);
-    f.l.settings_view.section = "Controls";
+    f.l.settings_view.section = "Mouse & keyboard";
     open_folds(&mut f);
     f.scroll_to_end();
     let seen = |f: &Frames, text: &str| f.placed.iter().find(|(t, ..)| t == text).is_some_and(|(_, r, clip)| r.top() >= clip.top());
@@ -545,7 +545,7 @@ fn a_section_without_matches_shows_no_count_and_opens_from_its_entry() {
 fn profiles_sit_above_the_sections_and_open_their_page() {
     let mut f = settings_with(Settings::default());
     // Above the sections of detail, under More settings.
-    assert_eq!(rail_entries(&f)[4..7], ["More settings", "Profiles", "Video"], "{:?}", f.drawn);
+    assert_eq!(rail_entries(&f)[5..8], ["More settings", "Profiles", "Video"], "{:?}", f.drawn);
     let commands = click_text(&mut f, "Profiles");
     assert_eq!(f.l.screen, Screen::Profiles);
     assert!(commands.iter().any(|c| matches!(c, Command::SaveSettings)), "{} commands", commands.len());

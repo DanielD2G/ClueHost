@@ -359,8 +359,8 @@
     <string name="settings_navigate_up">Przejdź wyżej</string>
     <string name="settings_section_video">Wideo</string>
     <string name="settings_section_video_summary">%1$s · %2$s · %3$s · %4$s</string>
-    <string name="settings_section_input">Sterowanie</string>
-    <string name="settings_section_input_summary">Kontrolery, dotyk, mysz i klawiatura</string>
+    <string name="settings_section_input">Dotyk i klawiatura</string>
+    <string name="settings_section_input_summary">Dotyk, sterowanie ekranowe, mysz i klawiatura</string>
     <string name="settings_section_app">Aplikacja</string>
     <string name="settings_section_app_summary">Język, pomoc i informacje · %1$s</string>
     <string name="title_reset_settings">Resetuj wszystkie ustawienia</string>

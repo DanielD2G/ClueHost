@@ -359,8 +359,8 @@
     <string name="settings_navigate_up">Subir</string>
     <string name="settings_section_video">Vídeo</string>
     <string name="settings_section_video_summary">%1$s · %2$s · %3$s · %4$s</string>
-    <string name="settings_section_input">Controles</string>
-    <string name="settings_section_input_summary">Mandos, pantalla táctil, ratón y teclado</string>
+    <string name="settings_section_input">Táctil y teclado</string>
+    <string name="settings_section_input_summary">Pantalla táctil, controles en pantalla, ratón y teclado</string>
     <string name="settings_section_app">Aplicación</string>
     <string name="settings_section_app_summary">Idioma, ayuda e información · %1$s</string>
     <string name="title_reset_settings">Restablecer todos los ajustes</string>
