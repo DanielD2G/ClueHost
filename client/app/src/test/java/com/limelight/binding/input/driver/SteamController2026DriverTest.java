@@ -277,18 +277,19 @@ public class SteamController2026DriverTest {
 
     @Test
     public void routes0x5504And0x5505ThroughMoonBridgeToDriver() throws Exception {
+        UsbPads.Connection.inputReport = buildInputReport(
+                0, (short) 0, (short) 0, (short) 0, (short) 0, (short) 0, (short) 0,
+                (short) 0, (short) 0, 0, (short) 0, (short) 0, 0, (short) 0, (short) 0, (short) 0);
         UsbDevice usb = sc26Device("/dev/bus/usb/001/024", SteamController2026Driver.PRODUCT_ID_USB);
         UsbDeviceConnection conn = Shadow.newInstanceOf(UsbDeviceConnection.class);
         SteamController2026Driver driver = new SteamController2026Driver(usb, conn, 1, listener);
         assertTrue(driver.start());
         try {
-            // Re-reading attributes on reconnect returns a valid 84-byte 0x5500_0008 packet.
-            byte[] reconnectAttrs = driver.readSteamAttributesPacket((byte) 2);
-            assertNotNull(reconnectAttrs);
-            assertEquals(SteamController2026Driver.STEAM_ATTRIBUTES_BYTES, reconnectAttrs.length);
-            assertEquals((byte) 2, reconnectAttrs[8]);
+            // When hardware feature probes return zero valid fields, readSteamAttributesPacket returns null
+            // so Issue #90's host virtual_attributes guard stays intact.
+            assertNull(driver.readSteamAttributesPacket((byte) 2));
 
-            // Route 0x5504 & 0x5505 through MoonBridge's bridgeCl* callbacks to the driver.
+            // Route 0x5504 & 0x5505 through MoonBridge's bridgeCl* callbacks off-thread to the driver.
             MoonBridge.setupBridge(null, null, new NvConnectionListener() {
                 @Override public void stageStarting(String stage) {}
                 @Override public void stageComplete(String stage) {}
@@ -311,25 +312,112 @@ public class SteamController2026DriverTest {
                 }
             }, () -> false);
 
+            String callerThread = Thread.currentThread().getName();
             int controlsBefore = UsbPads.Connection.controlsEnded.get();
             byte[] haptic = new byte[]{(byte) 0x82, 0, 2, (byte) 0xFA};
             MoonBridge.bridgeClSteamHaptic((short) 0, haptic);
-            assertEquals(1, UsbPads.Connection.outputs.size());
+            UsbPads.await(() -> UsbPads.Connection.outputs.size() == 1);
             assertArrayEquals(haptic, UsbPads.Connection.outputs.get(0));
+            assertFalse("steamHaptic must run off the caller thread",
+                    UsbPads.Connection.outputThreads.contains(callerThread));
 
             // Malformed haptic report ID or length is dropped cleanly.
             MoonBridge.bridgeClSteamHaptic((short) 0, new byte[]{(byte) 0x80, 1, 2});
             assertEquals(1, UsbPads.Connection.outputs.size());
 
-            // 0x5505 settings write dispatches HID feature SET_REPORT control transfer.
+            // 0x5505 settings write dispatches HID feature SET_REPORT asynchronously on outputThread.
             MoonBridge.bridgeClSteamSettings((short) 0, SteamController2026Driver.CMD_SET_SETTINGS_VALUES,
                     new byte[]{SteamController2026Driver.SETTING_LIZARD_MODE, 0, 0});
-            assertTrue(UsbPads.Connection.controlsEnded.get() > controlsBefore);
+            UsbPads.await(() -> UsbPads.Connection.controlsEnded.get() > controlsBefore);
+
+            // setMotionEventState queues IMU mode enable asynchronously off the caller thread.
+            int controlsBeforeMotion = UsbPads.Connection.controlsEnded.get();
+            driver.setMotionEventState(MoonBridge.LI_MOTION_TYPE_GYRO, (short) 250);
+            UsbPads.await(() -> UsbPads.Connection.controlsEnded.get() > controlsBeforeMotion);
         } finally {
             MoonBridge.setupBridge(null, null, null, null);
             driver.stop();
             UsbPads.await(() -> UsbPads.Connection.closes.get() == 1);
         }
+    }
+
+    @Test
+    public void readLoopFastFailDisconnectExitsCleanlyAndNotifiesRemoved() throws Exception {
+        // Leaving inputReport == null causes bulkTransfer to fail fast (-1 in ~4 ms),
+        // simulating USB unplug/error. readLoop must break and invoke stop() instead of spinning.
+        UsbPads.Connection.inputReport = null;
+        UsbDevice usb = sc26Device("/dev/bus/usb/001/027", SteamController2026Driver.PRODUCT_ID_USB);
+        UsbDeviceConnection conn = Shadow.newInstanceOf(UsbDeviceConnection.class);
+        SteamController2026Driver driver = new SteamController2026Driver(usb, conn, 2, listener);
+        assertTrue(driver.start());
+        UsbPads.await(() -> UsbPads.Connection.closes.get() == 1 && listener.has("removed"));
+        assertEquals(1, UsbPads.Connection.releases.get());
+        assertEquals(1, UsbPads.Connection.closes.get());
+    }
+
+    @Test
+    public void concurrentStopDuringStartProbeNeverLeaksThreadOrNotifiesAdded() throws Exception {
+        UsbPads.Connection.inputReport = buildInputReport(
+                0, (short) 0, (short) 0, (short) 0, (short) 0, (short) 0, (short) 0,
+                (short) 0, (short) 0, 0, (short) 0, (short) 0, 0, (short) 0, (short) 0, (short) 0);
+        UsbPads.Connection.controlGate = new java.util.concurrent.CountDownLatch(1);
+        UsbPads.Connection.holdControls = true;
+        UsbDevice usb = sc26Device("/dev/bus/usb/001/028", SteamController2026Driver.PRODUCT_ID_USB);
+        UsbDeviceConnection conn = Shadow.newInstanceOf(UsbDeviceConnection.class);
+        SteamController2026Driver driver = new SteamController2026Driver(usb, conn, 3, listener);
+
+        java.util.concurrent.atomic.AtomicBoolean startResult = new java.util.concurrent.atomic.AtomicBoolean(true);
+        Thread starter = new Thread(() -> startResult.set(driver.start()), "test-sc26-starter");
+        starter.start();
+        UsbPads.await(UsbPads.Connection.controlHeld::get);
+
+        // Stop races while start() is blocked in feature probing.
+        driver.stop();
+        UsbPads.Connection.controlGate.countDown();
+        starter.join(2000);
+        UsbPads.await(() -> UsbPads.Connection.closes.get() == 1);
+
+        assertFalse("start() must return false when stopped mid-probe", startResult.get());
+        assertFalse("must never notify deviceAdded after stop", listener.has("added"));
+        assertEquals(1, UsbPads.Connection.closes.get());
+        assertEquals(0, UsbPads.Connection.readsStarted.get());
+    }
+
+    @Test
+    public void badStringAttributeDoesNotClobberValidDeviceInfoSerialAndMotionPacesBelow250Hz() {
+        byte[] devInfo = new byte[SteamController2026Driver.FEATURE_REPORT_SIZE];
+        devInfo[0] = SteamController2026Driver.FEATURES_REPORT_ID;
+        devInfo[1] = SteamController2026Driver.CMD_GET_DEVICE_INFO;
+        devInfo[2] = 48;
+        byte[] good = "GOOD01".getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(good, 0, devInfo, 28, good.length);
+
+        // Follow-up 0xAE string attribute reply with non-printable ASCII must NOT clobber GOOD01.
+        byte[] badUnitReply = new byte[SteamController2026Driver.FEATURE_REPORT_SIZE];
+        badUnitReply[0] = SteamController2026Driver.FEATURES_REPORT_ID;
+        badUnitReply[1] = SteamController2026Driver.CMD_GET_STRING_ATTRIBUTE;
+        badUnitReply[2] = 7;
+        badUnitReply[3] = SteamController2026Driver.STRING_ATTR_UNIT_SERIAL;
+        badUnitReply[4] = 0x01; // non-printable control byte
+
+        byte[] pkt = SteamController2026Driver.buildAttributesPacket(
+                (byte) 0, SteamController2026Driver.LI_SCATTR_TRANSPORT_USB,
+                null, devInfo, badUnitReply, null);
+        assertEquals("GOOD01", new String(pkt, 52, 6, StandardCharsets.US_ASCII));
+
+        // Motion rate pacing: 100 Hz (10 ms) throttles 4 ms HID reports to 2 emissions over 0/4/8/12 ms.
+        UsbDevice usb = sc26Device("/dev/bus/usb/001/029", SteamController2026Driver.PRODUCT_ID_USB);
+        UsbDeviceConnection conn = Shadow.newInstanceOf(UsbDeviceConnection.class);
+        SteamController2026Driver driver = new SteamController2026Driver(usb, conn, 4, listener);
+        driver.setMotionEventState(MoonBridge.LI_MOTION_TYPE_GYRO, (short) 100);
+        byte[] report = buildInputReport(
+                0, (short) 0, (short) 0, (short) 0, (short) 0, (short) 0, (short) 0,
+                (short) 0, (short) 0, 0, (short) 0, (short) 0, 0, (short) 16384, (short) 0, (short) 0);
+        long baseNs = 1_000_000_000L;
+        for (long ms : new long[]{0L, 4L, 8L, 12L}) {
+            driver.handleReportAt(report, report.length, baseNs + ms * 1_000_000L);
+        }
+        assertEquals(2, listener.count("motion"));
     }
 
     @Test

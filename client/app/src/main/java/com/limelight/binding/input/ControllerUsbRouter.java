@@ -302,6 +302,13 @@ final class ControllerUsbRouter {
                     context.rightStickY = (short) context.usbAxesOut[3];
                     context.leftTrigger = (byte) context.usbAxesOut[4];
                     context.rightTrigger = (byte) context.usbAxesOut[5];
+                    if (context.device instanceof com.limelight.binding.input.driver.SteamController2026Driver) {
+                        byte type = context.arrivalType();
+                        short scopedCaps = com.limelight.binding.input.driver.SteamController2026Driver.scopeDriverCapabilities(
+                                type, context.capabilities());
+                        buttons = com.limelight.binding.input.driver.SteamController2026Driver.filterButtonFlags(
+                                type, scopedCaps, buttons, false);
+                    }
                     context.inputMap = context.clickpadButtons(buttons);
                     if (NightjarInputJni.shouldArmMenuCombo(buttons)) {
                         context.menuComboPending = true;

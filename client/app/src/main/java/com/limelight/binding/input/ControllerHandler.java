@@ -326,11 +326,11 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         usb.handleSetAdaptiveTriggers(controllerNumber, eventFlags, typeLeft, typeRight, left, right);
     }
 
-    public synchronized void handleSteamHaptic(short controllerNumber, byte[] report) {
+    public void handleSteamHaptic(short controllerNumber, byte[] report) {
         usb.handleSteamHaptic(controllerNumber, report);
     }
 
-    public synchronized void handleSteamSettings(short controllerNumber, byte command, byte[] triples) {
+    public void handleSteamSettings(short controllerNumber, byte command, byte[] triples) {
         usb.handleSteamSettings(controllerNumber, command, triples);
     }
 

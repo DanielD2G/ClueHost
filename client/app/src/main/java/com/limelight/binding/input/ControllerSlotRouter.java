@@ -434,14 +434,18 @@ final class ControllerSlotRouter {
         long deadline = android.os.SystemClock.uptimeMillis() + 2500;
         do {
             int attachedDualSenses = handler.prefConfig.usbDualSenseHaptics ? countAttachedDualSenses() : 0;
+            int attachedSc26 = countAttachedSteamControllers();
             synchronized (handler) {
                 if (handler.stopped || !handler.conn.canSendControllerInput()) return "";
-                int handedOver = 0;
+                int handedOverDualSense = 0;
+                int handedOverSc26 = 0;
                 for (ControllerHandler.UsbDeviceContext context : handler.usbDeviceContexts.values()) {
-                    if (ControllerDeviceClassifier.isDualSense(context.vendorId, context.productId)) handedOver++;
+                    if (ControllerDeviceClassifier.isDualSense(context.vendorId, context.productId)) handedOverDualSense++;
+                    if (com.limelight.binding.input.driver.SteamController2026Driver.isSc26Device(
+                            context.vendorId, context.productId)) handedOverSc26++;
                 }
-                // Only a DualSense the USB service has not handed over yet can still become ready.
-                if (handedOver >= attachedDualSenses) break;
+                // Wait only while an attached, permitted DualSense or SC26 has not handed over yet.
+                if (handedOverDualSense >= attachedDualSenses && handedOverSc26 >= attachedSc26) break;
             }
             try { Thread.sleep(50); }
             catch (InterruptedException e) { Thread.currentThread().interrupt(); return ""; }
@@ -464,12 +468,25 @@ final class ControllerSlotRouter {
             for (ControllerHandler.UsbDeviceContext context : handler.usbDeviceContexts.values()) {
                 handler.assignControllerNumberIfNeeded(context);
                 if (!physical || !context.assignedControllerNumber) continue;
+                byte type = context.arrivalType();
                 short caps = context.capabilities();
                 if (!handler.prefConfig.gamepadMotionSensors) caps &= ~(MoonBridge.LI_CCAP_ACCEL | MoonBridge.LI_CCAP_GYRO);
-                controllers[context.controllerNumber] = launchController(context.controllerNumber,
-                        context.arrivalType(), withSteamControls(context.controllerNumber, caps, context.buttonMap),
-                        withSteamControlButtons(context.controllerNumber,
-                                context.device.getSupportedButtonFlags() | context.buttonMap.targetButtonFlags()));
+                boolean isSc26 = context.device instanceof com.limelight.binding.input.driver.SteamController2026Driver;
+                if (isSc26) {
+                    caps = com.limelight.binding.input.driver.SteamController2026Driver.scopeDriverCapabilities(type, caps);
+                }
+                short scopedCaps = withSteamControls(context.controllerNumber, caps, context.buttonMap);
+                if (isSc26) {
+                    scopedCaps = com.limelight.binding.input.driver.SteamController2026Driver.scopeDriverCapabilities(type, scopedCaps);
+                }
+                int buttons = withSteamControlButtons(context.controllerNumber,
+                        context.device.getSupportedButtonFlags() | context.buttonMap.targetButtonFlags());
+                if (isSc26) {
+                    buttons = com.limelight.binding.input.driver.SteamController2026Driver.filterButtonFlags(
+                            type, scopedCaps, buttons, false);
+                }
+                controllers[context.controllerNumber] = launchController(
+                        context.controllerNumber, type, scopedCaps, buttons);
             }
             if (controllers[0] == null && announcesOnscreenPad()) {
                 controllers[0] = launchController((short) 0, onscreenPadType(),
@@ -541,6 +558,21 @@ final class ControllerSlotRouter {
             // A pad still at the USB permission prompt, or whose driver failed, cannot arrive in time.
             if (DualSenseController.canClaimDevice(device) && usbManager.hasPermission(device) &&
                     !handler.failedUsbDevices.contains(device.getDeviceId())) count++;
+        }
+        return count;
+    }
+
+    private int countAttachedSteamControllers() {
+        UsbManager usbManager = (UsbManager) handler.activityContext.getSystemService(Context.USB_SERVICE);
+        if (usbManager == null) return 0;
+        int count = 0;
+        for (UsbDevice device : usbManager.getDeviceList().values()) {
+            if (com.limelight.binding.input.driver.SteamController2026Driver.canClaimDevice(device)
+                    && usbManager.hasPermission(device)
+                    && !com.limelight.binding.usb.UsbForwarding.isForwardingDevice(device)
+                    && !handler.failedUsbDevices.contains(device.getDeviceId())) {
+                count++;
+            }
         }
         return count;
     }

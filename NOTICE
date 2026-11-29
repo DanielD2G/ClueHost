@@ -308,7 +308,12 @@ Vibepollo 2.0.6. How the host maps a client onto it (rust/core/input-policy/src/
 Steam Controller paths in rust/windows/io/src/input/gamepads.rs: the explicit-click flag,
 split trackpads, haptic and settings forwarding, firmware attributes) follows
 Nonary/Vibepollo 2.0.6's docs/steam_controller.md (GPL-3.0). The wire format is the one
-rubylight_protocol::steam_controller already credits.
+rubylight_protocol::steam_controller already credits. Nightjar's direct HID protocol decoder and
+drivers for the physical Steam Controller (2026) (client/protocol/policy/src/sc26_hid.rs,
+client/protocol/desktop-media/src/steam_controller_2026.rs, and
+client/app/src/main/java/com/limelight/binding/input/driver/SteamController2026Driver.java) follow
+the HID input, battery, feature, and haptic report layouts documented in libvirtualgamepad
+(include/libvirtualgamepad/sc26_usb.h, MIT) and Vibepollo's docs/steam_controller.md (GPL-3.0).
 
 DualShock 4 on ViGEmBus
 

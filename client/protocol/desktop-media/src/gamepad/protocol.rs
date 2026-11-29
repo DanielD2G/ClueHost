@@ -5,11 +5,13 @@
 
 use nightjar_core::input::InputQueue;
 use nightjar_core::input::packets::{capability, motion_type};
+use nightjar_core::session::InputHandle;
 use nightjar_policy::controllers::Controllers;
 use rubylight_protocol::ps_speaker_pcm::PS_SPEAKER_CAPABILITY;
 use sdl3_sys::everything::*;
 
 use crate::gamepad_types::*;
+use crate::steam_controller_2026::Sc26Manager;
 
 use super::{Gamepads, Pad};
 
@@ -56,8 +58,9 @@ impl Gamepads {
             })
     }
 
-    /// Tells the host about every controller (at stream start).
-    pub fn announce_all(&mut self, queue: &mut InputQueue) {
+    /// Scans and probes physical SC26 devices outside the `InputQueue` mutex before stream start
+    /// or reconnect announcement so `announce_all` performs zero blocking HID I/O under lock.
+    pub fn prepare_sc26_announce(&mut self) {
         let used: Vec<u8> = self.pads.iter().map(|p| p.index).collect();
         let _ = self.sc26.scan(
             &self.arbitration,
@@ -66,6 +69,12 @@ impl Gamepads {
             self.controller_limit(),
             true,
         );
+        self.sc26.probe_needed();
+        self.assign_slots();
+    }
+
+    /// Tells the host about every controller (at stream start).
+    pub fn announce_all(&mut self, queue: &mut InputQueue) {
         self.assign_slots();
         let mask = self.active_mask();
         for pad in self.pads.iter_mut().filter(|pad| !pad.refused) {
@@ -86,8 +95,32 @@ impl Gamepads {
         self.sc26.announce_new(mask, self.motion, queue);
     }
 
+    pub(crate) fn has_unannounced(&self) -> bool {
+        self.pads.iter().any(|p| !p.announced && !p.refused) || self.sc26.has_unannounced()
+    }
+
+    /// Scans for hotplugged physical SC26 devices and drains HID input/battery reports outside the
+    /// `InputQueue` mutex. Locks `input` (waking the control thread) ONLY when SC26 actually has
+    /// removals, new announcements, or decoded reports to send — zero overhead when no SC26 is attached.
+    pub fn poll_sc26_handle(&mut self, input: Option<&InputHandle>) {
+        self.poll_sc26_with(|f| {
+            if let Some(handle) = input {
+                handle.input(f);
+            }
+        });
+    }
+
     /// Scans for hotplugged physical SC26 devices and drains HID input/battery reports into `queue`.
     pub fn poll_sc26(&mut self, queue: Option<&mut InputQueue>) {
+        let mut queue = queue;
+        self.poll_sc26_with(|f| {
+            if let Some(q) = queue.as_deref_mut() {
+                f(q);
+            }
+        });
+    }
+
+    pub(crate) fn poll_sc26_with(&mut self, mut with_queue: impl FnMut(&mut dyn FnMut(&mut InputQueue))) {
         let used: Vec<u8> = self.pads.iter().map(|p| p.index).collect();
         let scan_removed = self.sc26.scan(
             &self.arbitration,
@@ -96,21 +129,30 @@ impl Gamepads {
             self.controller_limit(),
             false,
         );
+        self.sc26.probe_needed();
         self.assign_slots();
+        let drained = self.sc26.drain_reports(self.motion);
+        let needs_announce = self.sc26.has_unannounced();
+        if scan_removed.is_empty() && drained.is_empty() && !needs_announce {
+            return;
+        }
         let mask = self.active_mask();
-        let mut queue = queue;
-        if let Some(q) = queue.as_deref_mut() {
-            for slot in scan_removed {
+        let motion = self.motion;
+        let mut drained = Some(drained);
+        with_queue(&mut |q| {
+            for &slot in &scan_removed {
                 self.send_removed(slot, q);
             }
-            self.sc26.announce_new(mask, self.motion, q);
-        }
-        let poll_removed = self.sc26.poll_all(queue.as_deref_mut(), mask, self.motion);
-        if let Some(q) = queue {
-            for slot in poll_removed {
-                self.send_removed(slot, q);
+            if needs_announce {
+                self.sc26.announce_new(mask, motion, q);
             }
-        }
+            if let Some(pending) = drained.take() {
+                let poll_removed = Sc26Manager::flush_drained(pending, mask, motion, q);
+                for slot in poll_removed {
+                    self.send_removed(slot, q);
+                }
+            }
+        });
     }
 
     /// Routes host `0x5504` (`SteamHaptic`) directly to matching SC26 hardware.

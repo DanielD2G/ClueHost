@@ -657,4 +657,120 @@ public class ControllerPreparationTest {
             } finally { handler.destroy(); }
         }
     }
+
+    @Test public void sc26ProductionArrivalLaunchPrepAndButtonsHonorConnectAsAndBootMouseEnumeration() {
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
+            // Create a mock SC26 USB device (28de:1302) with a vendor HID interface + interrupt IN endpoint.
+            android.hardware.usb.UsbEndpoint epIn = ReflectionHelpers.callConstructor(
+                    android.hardware.usb.UsbEndpoint.class,
+                    ReflectionHelpers.ClassParameter.from(int.class, 0x81),
+                    ReflectionHelpers.ClassParameter.from(int.class, android.hardware.usb.UsbConstants.USB_ENDPOINT_XFER_INT),
+                    ReflectionHelpers.ClassParameter.from(int.class, 64),
+                    ReflectionHelpers.ClassParameter.from(int.class, 1));
+            android.hardware.usb.UsbInterface vendorIf = ReflectionHelpers.callConstructor(
+                    android.hardware.usb.UsbInterface.class,
+                    ReflectionHelpers.ClassParameter.from(int.class, 2),
+                    ReflectionHelpers.ClassParameter.from(int.class, 0),
+                    ReflectionHelpers.ClassParameter.from(String.class, "sc26"),
+                    ReflectionHelpers.ClassParameter.from(int.class, android.hardware.usb.UsbConstants.USB_CLASS_HID),
+                    ReflectionHelpers.ClassParameter.from(int.class, 0),
+                    ReflectionHelpers.ClassParameter.from(int.class, 0));
+            ReflectionHelpers.callInstanceMethod(vendorIf, "setEndpoints",
+                    ReflectionHelpers.ClassParameter.from(android.os.Parcelable[].class, new android.os.Parcelable[]{epIn}));
+            android.hardware.usb.UsbDevice usb = org.robolectric.shadow.api.Shadow.newInstanceOf(android.hardware.usb.UsbDevice.class);
+            ReflectionHelpers.setField(usb, "mName", "/dev/bus/usb/001/099");
+            ReflectionHelpers.setField(usb, "mVendorId", com.limelight.binding.input.driver.SteamController2026Driver.VALVE_VENDOR_ID);
+            ReflectionHelpers.setField(usb, "mProductId", com.limelight.binding.input.driver.SteamController2026Driver.PRODUCT_ID_USB);
+            ReflectionHelpers.setField(usb, "mConfigurations", new android.hardware.usb.UsbConfiguration[0]);
+            ReflectionHelpers.setField(usb, "mInterfaces", new android.hardware.usb.UsbInterface[]{vendorIf});
+
+            // Attach both the USB device AND a kernel boot mouse InputDevice sharing 28de:1302.
+            usbManager(activity.get()).addOrUpdateUsbDevice(usb, true);
+            addInputDevice(activity.get(), 88, true, InputDevice.SOURCE_MOUSE, "Valve Mouse",
+                    com.limelight.binding.input.driver.SteamController2026Driver.VALVE_VENDOR_ID,
+                    com.limelight.binding.input.driver.SteamController2026Driver.PRODUCT_ID_USB);
+            assertEquals("SC26 must still be counted in gcmap despite kernel boot mouse InputDevice",
+                    1, ControllerDeviceClassifier.getAttachedControllerMask(activity.get()));
+
+            // 1. Default Steam mode: sends 0x5500_0008 before LI_CTYPE_STEAM arrival and keeps 0x4000 & 0x40_0000.
+            byte[] fakeAttrs = new byte[com.limelight.binding.input.driver.SteamController2026Driver.STEAM_ATTRIBUTES_BYTES];
+            fakeAttrs[12] = 0x01; // non-zero valid_mask
+            android.hardware.usb.UsbDeviceConnection usbConn = org.robolectric.shadow.api.Shadow.newInstanceOf(android.hardware.usb.UsbDeviceConnection.class);
+            com.limelight.binding.input.driver.SteamController2026Driver steamDriver =
+                    new com.limelight.binding.input.driver.SteamController2026Driver(usb, usbConn, 70, null) {
+                        @Override public byte[] readSteamAttributesPacket(byte controllerNumber) {
+                            byte[] copy = fakeAttrs.clone();
+                            copy[8] = controllerNumber;
+                            return copy;
+                        }
+                    };
+            Connection connSteam = new Connection(73);
+            PreferenceConfiguration prefs = new PreferenceConfiguration();
+            prefs.multiController = true;
+            ControllerHandler handlerSteam = new ControllerHandler(activity.get(), connSteam, null, prefs);
+            try {
+                handlerSteam.connectionStarted = true;
+                handlerSteam.deviceAdded(steamDriver);
+                assertEquals(MoonBridge.LI_CTYPE_STEAM, connSteam.arrivalType);
+                assertEquals(1, connSteam.steamAttributes);
+                assertTrue("0x5500_0008 must precede arrival: " + connSteam.events,
+                        connSteam.events.indexOf("attrs 0") >= 0
+                                && connSteam.events.indexOf("attrs 0") < connSteam.events.indexOf("arrival 0"));
+                assertNotEquals(0, connSteam.arrivalCaps & com.limelight.binding.input.driver.SteamController2026Driver.LI_CCAP_STEAM_ATTRIBUTES);
+                assertNotEquals(0, connSteam.arrivalButtons & com.limelight.binding.input.driver.SteamController2026Driver.LEFT_GRIP_TOUCH_FLAG);
+                String preparedSteam = handlerSteam.prepareControllersForLaunch();
+                String[] steamParts = preparedSteam.split(":");
+                assertEquals(4, steamParts.length);
+                assertEquals(String.valueOf(MoonBridge.LI_CTYPE_STEAM), steamParts[1]);
+                assertNotEquals(0, Integer.parseInt(steamParts[2]) & com.limelight.binding.input.driver.SteamController2026Driver.LI_CCAP_STEAM_ATTRIBUTES);
+                handlerSteam.reportControllerState(70,
+                        ControllerPacket.A_FLAG | com.limelight.binding.input.driver.SteamController2026Driver.LEFT_GRIP_TOUCH_FLAG,
+                        0, 0, 0, 0, 0, 0);
+                int sentGrip = ControllerPacket.A_FLAG | com.limelight.binding.input.driver.SteamController2026Driver.LEFT_GRIP_TOUCH_FLAG;
+                assertTrue("Steam mode must preserve LEFT_GRIP_TOUCH_FLAG: " + connSteam.events,
+                        connSteam.events.contains("input 0 " + sentGrip));
+            } finally {
+                handlerSteam.destroy();
+            }
+
+            // 2. Pinned to PlayStation via ControllerButtonMap.connectAs: strips 0x4000/Steam bits,
+            //    skips 0x5500_0008, and filters 0x40_0000 out of arrival, launch prep, and live buttons.
+            String storageKey = ControllerButtonMap.deviceKey(
+                    com.limelight.binding.input.driver.SteamController2026Driver.VALVE_VENDOR_ID,
+                    com.limelight.binding.input.driver.SteamController2026Driver.PRODUCT_ID_USB,
+                    usb.getDeviceName());
+            ControllerButtonMap pinnedPs = new ControllerButtonMap();
+            pinnedPs.setConnectAs(MoonBridge.LI_CTYPE_PS);
+            pinnedPs.save(activity.get(), storageKey);
+            Connection connPs = new Connection(73);
+            ControllerHandler handlerPs = new ControllerHandler(activity.get(), connPs, null, prefs);
+            try {
+                handlerPs.connectionStarted = true;
+                handlerPs.deviceAdded(steamDriver);
+                assertEquals(MoonBridge.LI_CTYPE_PS, connPs.arrivalType);
+                assertEquals("Pinned PS arrival must not send 0x5500_0008", 0, connPs.steamAttributes);
+                assertEquals("Pinned PS must strip SC26 0x4000 and Steam caps", 0,
+                        connPs.arrivalCaps & com.limelight.binding.input.driver.SteamController2026Driver.SC26_ONLY_CAPABILITIES);
+                assertEquals("Pinned PS arrival must strip 0x40_0000", 0,
+                        connPs.arrivalButtons & com.limelight.binding.input.driver.SteamController2026Driver.LEFT_GRIP_TOUCH_FLAG);
+
+                String prepared = handlerPs.prepareControllersForLaunch();
+                String[] parts = prepared.split(":");
+                assertEquals(4, parts.length);
+                assertEquals(String.valueOf(MoonBridge.LI_CTYPE_PS), parts[1]);
+                int prepCaps = Integer.parseInt(parts[2]);
+                int prepButtons = Integer.parseInt(parts[3]);
+                assertEquals(0, prepCaps & com.limelight.binding.input.driver.SteamController2026Driver.SC26_ONLY_CAPABILITIES);
+                assertEquals(0, prepButtons & com.limelight.binding.input.driver.SteamController2026Driver.LEFT_GRIP_TOUCH_FLAG);
+
+                handlerPs.reportControllerState(70,
+                        ControllerPacket.A_FLAG | com.limelight.binding.input.driver.SteamController2026Driver.LEFT_GRIP_TOUCH_FLAG,
+                        0, 0, 0, 0, 0, 0);
+                assertTrue("Pinned PS live input must filter 0x40_0000: " + connPs.events,
+                        connPs.events.contains("input 0 " + ControllerPacket.A_FLAG));
+            } finally {
+                handlerPs.destroy();
+            }
+        }
+    }
 }

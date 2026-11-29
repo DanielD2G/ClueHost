@@ -593,3 +593,145 @@ fn vhf_steam_requests_250_hz_motion_and_logs_12_byte_feedback_summary_on_unplug(
         pads.active.clear();
     });
 }
+
+/// Covers all 4 host `0x5500_0008` `SteamAttributes` state transitions:
+/// reconnect preservation, non-Steam -> Steam slot replacement buffering,
+/// pre-plugged `VHF_STEAM_CONTROLLER` attribute promotion, and `valid_mask == 0` fallback.
+#[test]
+fn vhf_steam_attributes_handle_reconnect_replacement_preplugged_and_empty_probe() {
+    use butterpollo_input_policy::input_policy::{
+        CTYPE_STEAM, VHF_DUALSENSE, VHF_STEAM_CONTROLLER,
+    };
+    use butterpollo_input_policy::steam_pad::virtual_attributes;
+    use rubylight_protocol::ps_speaker_pcm::CTYPE_PS;
+    use rubylight_protocol::steam_controller::{
+        LI_CCAP_STEAM_ATTRIBUTES, LI_CCAP_STEAM_HAPTIC, LI_CCAP_STEAM_SETTINGS,
+        LI_SCATTR_FIRMWARE_BUILD_TIME, LI_SCATTR_TRANSPORT_USB, SteamAttributes,
+    };
+
+    let _slots = stranded_slots();
+    let steam_caps =
+        LI_CCAP_STEAM_HAPTIC | LI_CCAP_STEAM_SETTINGS | LI_CCAP_STEAM_ATTRIBUTES | 0x30;
+    let mut pads = scripted_pads();
+    pads.profile = 0;
+    pads.available = (1 << (VHF_STEAM_CONTROLLER - 1)) | (1 << (VHF_DUALSENSE - 1));
+
+    let attrs_a = SteamAttributes {
+        controller: 0,
+        transport: LI_SCATTR_TRANSPORT_USB,
+        valid_mask: LI_SCATTR_FIRMWARE_BUILD_TIME,
+        firmware_build_time: 0x6A4D_85E3,
+        ..Default::default()
+    };
+    let attrs_b = SteamAttributes {
+        firmware_build_time: 0x6B00_0001,
+        ..attrs_a
+    };
+
+    // 1. Slot replacement: currently PlayStation (type 2, 0x4000 speaker), then pre-arrival
+    //    SteamAttributes arrives before LI_CTYPE_STEAM Arrival replaces the slot.
+    pads.apply(&Event::Arrival {
+        id: 0,
+        kind: CTYPE_PS,
+        capabilities: LI_CCAP_STEAM_ATTRIBUTES,
+        buttons: 0xFFFF,
+    })
+    .unwrap();
+    assert_eq!(pads.profiles.get(&0), Some(&VHF_DUALSENSE));
+    pads.apply(&Event::SteamAttributes(attrs_a)).unwrap();
+    assert!(
+        pads.steam_attributes.is_empty(),
+        "must not attach Steam attributes while slot is still PS"
+    );
+    assert_eq!(pads.pending_steam_attributes.get(&0), Some(&attrs_a));
+    pads.profile = VHF_STEAM_CONTROLLER;
+    script(&mut pads).steam_attributes.clear();
+    pads.apply(&Event::Arrival {
+        id: 0,
+        kind: CTYPE_STEAM,
+        capabilities: steam_caps,
+        buttons: 0xFFFF,
+    })
+    .unwrap();
+    assert_eq!(pads.profiles.get(&0), Some(&VHF_STEAM_CONTROLLER));
+    assert_eq!(pads.steam_attributes.get(&0), Some(&attrs_a));
+    assert_eq!(
+        script(&mut pads).steam_attributes.last().map(|(_, a)| *a),
+        Some(attrs_a)
+    );
+
+    // 2. Reconnect: slot already has (CTYPE_STEAM, 0x4000); client sends refreshed
+    //    SteamAttributes followed immediately by LI_CTYPE_STEAM Arrival.
+    script(&mut pads).steam_attributes.clear();
+    pads.apply(&Event::SteamAttributes(attrs_b)).unwrap();
+    pads.apply(&Event::Arrival {
+        id: 0,
+        kind: CTYPE_STEAM,
+        capabilities: steam_caps,
+        buttons: 0xFFFF,
+    })
+    .unwrap();
+    assert_eq!(
+        pads.steam_attributes.get(&0),
+        Some(&attrs_b),
+        "reconnect Arrival must not wipe freshly received SteamAttributes"
+    );
+    assert_eq!(
+        script(&mut pads).steam_attributes.last().map(|(_, a)| *a),
+        Some(attrs_b)
+    );
+
+    // 3. Pre-plugged VHF_STEAM_CONTROLLER: slot already active with VHF_STEAM_CONTROLLER
+    //    (e.g. launch preparation without 0x4000), then SteamAttributes + Arrival promote it.
+    pads.apply(&Event::Arrival {
+        id: 0,
+        kind: CTYPE_STEAM,
+        capabilities: LI_CCAP_STEAM_HAPTIC | LI_CCAP_STEAM_SETTINGS | 0x30,
+        buttons: 0xFFFF,
+    })
+    .unwrap();
+    assert_eq!(pads.profiles.get(&0), Some(&VHF_STEAM_CONTROLLER));
+    assert!(pads.steam_attributes.is_empty());
+    script(&mut pads).steam_attributes.clear();
+    pads.apply(&Event::SteamAttributes(attrs_a)).unwrap();
+    assert_eq!(pads.pending_steam_attributes.get(&0), Some(&attrs_a));
+    pads.apply(&Event::Arrival {
+        id: 0,
+        kind: CTYPE_STEAM,
+        capabilities: steam_caps,
+        buttons: 0xFFFF,
+    })
+    .unwrap();
+    assert_eq!(pads.steam_attributes.get(&0), Some(&attrs_a));
+    assert_eq!(
+        script(&mut pads).steam_attributes.last().map(|(_, a)| *a),
+        Some(attrs_a),
+        "already-plugged VHF_STEAM_CONTROLLER must receive promoted SteamAttributes"
+    );
+
+    // 4. Empty probe (valid_mask == 0): ignored so Issue #90 virtual_attributes fallback stays intact.
+    pads.apply(&state(0, 0)).unwrap();
+    script(&mut pads).steam_attributes.clear();
+    let empty_probe = SteamAttributes {
+        controller: 0,
+        transport: LI_SCATTR_TRANSPORT_USB,
+        valid_mask: 0,
+        ..Default::default()
+    };
+    pads.apply(&Event::SteamAttributes(empty_probe)).unwrap();
+    assert!(pads.pending_steam_attributes.is_empty());
+    assert!(pads.steam_attributes.is_empty());
+    pads.apply(&Event::Arrival {
+        id: 0,
+        kind: CTYPE_STEAM,
+        capabilities: steam_caps,
+        buttons: 0xFFFF,
+    })
+    .unwrap();
+    assert_eq!(
+        script(&mut pads).steam_attributes.last().map(|(_, a)| *a),
+        Some(virtual_attributes(0)),
+        "empty probe must fall back to virtual_attributes"
+    );
+    pads.active.clear();
+}

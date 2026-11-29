@@ -163,6 +163,7 @@ impl InputQueue {
                         owners.set(slot, 0);
                     }
                     self.held.clear_speaker_binding(slot);
+                    self.held.clear_steam_attributes(slot);
                 }
             }
         }

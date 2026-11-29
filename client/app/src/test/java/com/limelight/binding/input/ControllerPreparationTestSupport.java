@@ -180,7 +180,10 @@ final class ControllerPreparationTestSupport {
         int batteries, mouseMoves;
         @Override public void sendControllerBatteryEvent(byte slot, byte state, byte percentage) { batteries++; }
         @Override public void sendMouseMove(short deltaX, short deltaY) { mouseMoves++; }
-        int touches, motions;
+        int touches, motions, steamAttributes;
+        @Override public int sendSteamAttributesEvent(byte slot, byte[] packet) {
+            steamAttributes++; events.add("attrs " + slot); return 0;
+        }
         @Override public int sendControllerTouchEvent(byte slot, byte type, int pointer, float x, float y, float pressure) {
             touches++; return 0;
         }

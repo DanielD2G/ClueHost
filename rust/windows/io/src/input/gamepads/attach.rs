@@ -509,7 +509,11 @@ impl Gamepads {
         if self.profiles.get(&id) != Some(&VHF_STEAM_CONTROLLER) {
             return;
         }
-        let real = self.steam_attributes.get(&id).copied();
+        let real = self
+            .steam_attributes
+            .get(&id)
+            .copied()
+            .filter(|a| a.valid_mask != 0);
         let attributes = real.unwrap_or_else(|| steam_pad::virtual_attributes(id as u8));
         match self
             .backend

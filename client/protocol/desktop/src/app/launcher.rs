@@ -172,6 +172,8 @@ impl App {
                 self.launcher.notify(tr("Controller not connected"), why.message());
             }
         }
+        // Scan and drain physical SC26 HID pads so launch masks and Controller Studio stay live.
+        self.pads.poll_sc26(None);
         // What Nightjar left shared in usbipd-win when it stopped: asked about once at start.
         #[cfg(windows)]
         {

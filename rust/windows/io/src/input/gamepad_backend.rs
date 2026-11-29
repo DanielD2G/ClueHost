@@ -346,7 +346,8 @@ impl Backend {
     ) -> Result<()> {
         use butterpollo_input_policy::steam_pad::{ATTRIBUTES_IOCTL, attributes_request};
         #[cfg(test)]
-        if let Self::Fake(_) = self {
+        if let Self::Fake(driver) = self {
+            driver.steam_attributes.push((slot, *attributes));
             return Ok(());
         }
         self.call(ATTRIBUTES_IOCTL, &attributes_request(slot, attributes), 0)?;
@@ -453,6 +454,9 @@ pub(crate) mod fake {
         pub(crate) submits: VecDeque<Result<()>>,
         /// What each slot's feedback poll answers; an empty queue is no report.
         pub(crate) feedback: BTreeMap<u32, FeedbackQueue>,
+        /// Every `steam_attributes` payload forwarded to the virtual driver.
+        pub(crate) steam_attributes:
+            Vec<(u32, butterpollo_input_policy::steam_pad::SteamAttributes)>,
     }
     pub(crate) type FeedbackQueue = VecDeque<Result<Option<(u16, Vec<u8>)>>>;
     impl Driver {

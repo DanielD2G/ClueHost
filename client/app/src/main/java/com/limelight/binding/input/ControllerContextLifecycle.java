@@ -534,8 +534,15 @@ final class ControllerContextLifecycle {
         }
         byte type = context.arrivalType();
         if (!handler.prefConfig.sendControllers) return;
+        boolean isSc26 = context.device instanceof com.limelight.binding.input.driver.SteamController2026Driver;
+        if (isSc26) {
+            capabilities = com.limelight.binding.input.driver.SteamController2026Driver.scopeDriverCapabilities(type, capabilities);
+        }
         handler.conn.sendControllerIdentityEvent((byte) context.controllerNumber, context.vendorId, context.productId);
         short arrivalCaps = handler.slots.withSteamControls((short) context.controllerNumber, capabilities, context.buttonMap);
+        if (isSc26) {
+            arrivalCaps = com.limelight.binding.input.driver.SteamController2026Driver.scopeDriverCapabilities(type, arrivalCaps);
+        }
         if (type == MoonBridge.LI_CTYPE_STEAM
                 && (arrivalCaps & com.limelight.binding.input.driver.SteamController2026Driver.LI_CCAP_STEAM_ATTRIBUTES) != 0) {
             byte[] steamAttrs = context.device.readSteamAttributesPacket((byte) context.controllerNumber);
@@ -543,10 +550,14 @@ final class ControllerContextLifecycle {
                 handler.conn.sendSteamAttributesEvent((byte) context.controllerNumber, steamAttrs);
             }
         }
+        int supportedButtons = handler.slots.withSteamControlButtons((short) context.controllerNumber,
+                context.device.getSupportedButtonFlags() | context.buttonMap.targetButtonFlags());
+        if (isSc26) {
+            supportedButtons = com.limelight.binding.input.driver.SteamController2026Driver.filterButtonFlags(
+                    type, arrivalCaps, supportedButtons, false);
+        }
         int result = handler.conn.sendControllerArrivalEvent((byte) context.controllerNumber, handler.getActiveControllerMask(),
-                type, handler.slots.withSteamControlButtons((short) context.controllerNumber,
-                        context.device.getSupportedButtonFlags() | context.buttonMap.targetButtonFlags()),
-                arrivalCaps);
+                type, supportedButtons, arrivalCaps);
         if (result != 0) {
             if (!context.arrivalPending) {
                 LimeLog.warning("USB controller announcement deferred: slot=" + context.controllerNumber + ", rc=" + result);

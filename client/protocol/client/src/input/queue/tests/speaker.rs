@@ -323,4 +323,20 @@ fn steam_attributes_encode_on_gamepad_channel_and_replay_before_arrival() {
         .iter()
         .filter_map(|p| decode(&p.data).ok())
         .all(|e| !matches!(e, Input::SteamAttributes(_))));
+
+    // Slot departs from active_mask during silence: held SteamAttributes is cleared and never replays.
+    q.send_steam_attributes(attrs).unwrap();
+    q.send_controller_arrival(2, 1 << 2, CTYPE_STEAM, 0xFFFF, LI_CCAP_STEAM_ATTRIBUTES | 0x800)
+        .unwrap();
+    out.clear();
+    q.poll(now, true, &mut out);
+    q.send_controller(2, 0, 0, 0, 0, (0, 0), (0, 0)).unwrap();
+    q.poll(now, true, &mut out);
+    q.poll(now, false, &mut out);
+    assert!(
+        out.iter()
+            .filter_map(|p| decode(&p.data).ok())
+            .all(|e| !matches!(e, Input::SteamAttributes(_))),
+        "departed slot must not replay stale SteamAttributes"
+    );
 }

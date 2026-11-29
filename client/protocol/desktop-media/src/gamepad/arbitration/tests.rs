@@ -115,3 +115,34 @@ fn a_forwarded_controller_pauses_and_comes_back_whenever_forwarding_stops() {
         SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
     }
 }
+
+#[test]
+fn poll_sc26_never_locks_or_wakes_input_queue_when_empty_or_idle() {
+    use std::sync::Arc;
+    use crate::steam_controller_2026::{HidBackend, HidDevice, HidDeviceInfo, Sc26Manager};
+
+    struct EmptyBackend;
+    impl HidBackend for EmptyBackend {
+        fn enumerate_sc26(&self) -> Vec<HidDeviceInfo> {
+            Vec::new()
+        }
+        fn open(&self, _path: &str) -> Result<Box<dyn HidDevice>, String> {
+            Err("no device".into())
+        }
+    }
+
+    let mut pads = Gamepads {
+        sc26: Sc26Manager::with_backend(Arc::new(EmptyBackend)),
+        ..Default::default()
+    };
+    let mut queue_locks = 0usize;
+    for _ in 0..5 {
+        pads.poll_sc26_with(|_| {
+            queue_locks += 1;
+        });
+    }
+    assert_eq!(
+        queue_locks, 0,
+        "default path with no SC26 attached must never lock InputQueue or wake the control thread"
+    );
+}

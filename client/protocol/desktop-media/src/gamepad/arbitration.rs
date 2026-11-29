@@ -130,22 +130,33 @@ impl Gamepads {
         let sdl_used: Vec<u8> = self.pads.iter().map(|p| p.index).collect();
         let one_player = self.one_player;
         let limit = self.controller_limit();
-        let sc26_removed = match &mut sink {
-            QueueSink::None => self.sc26.arbitrate(&self.arbitration, &sdl_used, one_player, limit, None),
-            QueueSink::Direct(q) => self.sc26.arbitrate(&self.arbitration, &sdl_used, one_player, limit, Some(*q)),
-            QueueSink::Handle(handle) => {
-                let mut removed = Vec::new();
-                handle.input(|q| {
-                    removed = self.sc26.arbitrate(&self.arbitration, &sdl_used, one_player, limit, Some(q));
-                });
-                removed
-            }
-        };
+        // Close yielded SC26 handles and rescan resumed ones completely outside InputQueue locks.
+        let (sc26_cancelled, sc26_removed) =
+            self.sc26
+                .arbitrate_hid(&self.arbitration, &sdl_used, one_player, limit);
+        self.sc26.probe_needed();
         self.assign_slots();
-        for slot in sc26_removed {
-            sink.with(|q| self.send_removed(slot, q));
+        if !sc26_cancelled.is_empty() || !sc26_removed.is_empty() || self.has_unannounced() {
+            sink.with(|q| {
+                for (slot, ev) in &sc26_cancelled {
+                    let _ = q.send_controller_touch(
+                        *slot,
+                        ev.event,
+                        ev.touchpad,
+                        ev.pointer_id,
+                        0.0,
+                        0.0,
+                        0.0,
+                    );
+                }
+                for &slot in &sc26_removed {
+                    self.send_removed(slot, q);
+                }
+                if self.has_unannounced() {
+                    self.announce_new(q);
+                }
+            });
         }
-        sink.with(|q| self.announce_new(q));
         self.arbitration.applied(generation);
         failed
     }

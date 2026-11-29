@@ -94,6 +94,7 @@ impl App {
         if stream::own_lowering_at_start(manual_bitrate, settings.lower_bitrate.keeps(), settings.lower_bitrate.busy_controller(), streaming.quality_mode != config::QualityMode::Off, streaming.facts.link_notice) { streaming.enable_adaptive_bitrate(true); }
         if settings.controllers && streaming.facts.role != nightjar_core::http::AppRole::RemoteMonitor {
             self.pads.set_limit(streaming.facts.controller_limit);
+            self.pads.prepare_sc26_announce();
             streaming.session.input(|q| self.pads.announce_all(q));
         }
         // SAFETY: a live window.

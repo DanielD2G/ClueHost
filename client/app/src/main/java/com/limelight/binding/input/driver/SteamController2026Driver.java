@@ -20,6 +20,7 @@ import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbDeviceConnection;
 import android.hardware.usb.UsbEndpoint;
 import android.hardware.usb.UsbInterface;
+import android.os.SystemClock;
 
 import com.limelight.LimeLog;
 import com.limelight.nvstream.input.ControllerPacket;
@@ -27,6 +28,8 @@ import com.limelight.nvstream.jni.MoonBridge;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.ArrayDeque;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class SteamController2026Driver extends AbstractController {
     public static final int VALVE_VENDOR_ID = 0x28DE;
@@ -125,6 +128,15 @@ public class SteamController2026Driver extends AbstractController {
     public static final byte LI_SCATTR_TRANSPORT_USB = 0;
     public static final byte LI_SCATTR_TRANSPORT_PUCK = 2;
 
+    public static final short SC26_ONLY_CAPABILITIES = (short) (
+            LI_CCAP_GRIP_SENSE
+                    | LI_CCAP_STICK_TOUCH
+                    | LI_CCAP_STEAM_HAPTIC
+                    | LI_CCAP_SC26_BUTTONS
+                    | LI_CCAP_STEAM_SETTINGS
+                    | LI_CCAP_STEAM_ATTRIBUTES
+    );
+
     public static final short FULL_CAPABILITIES = (short) (
             MoonBridge.LI_CCAP_ANALOG_TRIGGERS
                     | MoonBridge.LI_CCAP_RUMBLE
@@ -133,12 +145,7 @@ public class SteamController2026Driver extends AbstractController {
                     | MoonBridge.LI_CCAP_ACCEL
                     | MoonBridge.LI_CCAP_GYRO
                     | MoonBridge.LI_CCAP_BATTERY_STATE
-                    | LI_CCAP_GRIP_SENSE
-                    | LI_CCAP_STICK_TOUCH
-                    | LI_CCAP_STEAM_HAPTIC
-                    | LI_CCAP_SC26_BUTTONS
-                    | LI_CCAP_STEAM_SETTINGS
-                    | LI_CCAP_STEAM_ATTRIBUTES
+                    | SC26_ONLY_CAPABILITIES
     );
 
     public static final int SUPPORTED_BUTTONS =
@@ -164,24 +171,34 @@ public class SteamController2026Driver extends AbstractController {
     private static final int USB_REQ_TYPE_CLASS_IF_OUT = 0x21;
     private static final int USB_REQ_TYPE_CLASS_IF_IN = 0xA1;
     private static final int USB_TIMEOUT_MS = 1000;
-    private static final int READ_TIMEOUT_MS = 100;
+    private static final int READ_TIMEOUT_MS = 1000;
+    private static final long FAST_FAIL_THRESHOLD_MS = 500L;
+    private static final int MAX_OUTPUT_QUEUE = 32;
 
     private static final float ACCEL_SCALE = 9.807f / 16384.0f;
     private static final float GYRO_SCALE = 1000.0f / 16384.0f;
 
     private final UsbDevice device;
     private final UsbDeviceConnection connection;
+    private final Object stateLock = new Object();
     private final Object usbWriteLock = new Object();
+    private final Object outputLock = new Object();
+    private final ArrayDeque<Runnable> outputQueue = new ArrayDeque<>();
+    private final AtomicBoolean stopQueued = new AtomicBoolean(false);
 
     private UsbInterface hidInterface;
     private UsbEndpoint inEndpoint;
     private UsbEndpoint outEndpoint;
     private Thread inputThread;
+    private Thread outputThread;
     private volatile boolean stopped;
-    private volatile boolean stopQueued;
-    private volatile boolean added;
-    private volatile boolean accelEnabled;
-    private volatile boolean gyroEnabled;
+    private boolean started;
+    private boolean closed;
+    private boolean added;
+    private volatile long accelIntervalNs;
+    private volatile long gyroIntervalNs;
+    private long lastAccelNs;
+    private long lastGyroNs;
     private boolean imuActive;
 
     private final boolean[] padActive = new boolean[2];
@@ -191,7 +208,7 @@ public class SteamController2026Driver extends AbstractController {
     private byte lastBatteryState = MoonBridge.LI_BATTERY_STATE_UNKNOWN;
     private byte lastBatteryPercent = MoonBridge.LI_BATTERY_PERCENTAGE_UNKNOWN;
 
-    private byte[] cachedAttributes;
+    private volatile byte[] cachedAttributes;
 
     public SteamController2026Driver(UsbDevice device, UsbDeviceConnection connection,
                                      int deviceId, UsbDriverListener listener) {
@@ -282,6 +299,25 @@ public class SteamController2026Driver extends AbstractController {
             return (short) (capabilities & ~(LI_CCAP_STEAM_HAPTIC | LI_CCAP_STEAM_SETTINGS));
         }
         return (short) (capabilities & ~(LI_CCAP_STEAM_ATTRIBUTES | LI_CCAP_STEAM_HAPTIC | LI_CCAP_STEAM_SETTINGS));
+    }
+
+    /**
+     * Scopes capabilities originating from a {@link SteamController2026Driver} to the effective
+     * arrival type (e.g. when pinned to PlayStation/Xbox/Nintendo in {@code ControllerButtonMap}),
+     * stripping Steam's {@code 0x4000} and other SC26-only flags so {@code 0x4000} never
+     * masquerades as PlayStation speaker and {@code 0x0040_0000} stays isolated.
+     */
+    public static short scopeDriverCapabilities(byte controllerType, short capabilities) {
+        if (controllerType == MoonBridge.LI_CTYPE_STEAM) {
+            return capabilities;
+        }
+        return (short) (capabilities & ~SC26_ONLY_CAPABILITIES);
+    }
+
+    static boolean hasValidAttributes(byte[] packet) {
+        return packet != null
+                && packet.length == STEAM_ATTRIBUTES_BYTES
+                && readLeInt(packet, 12) != 0;
     }
 
     /** Maps raw SC26 HID input report button bits into Moonlight 32-bit button flags. */
@@ -468,19 +504,22 @@ public class SteamController2026Driver extends AbstractController {
     }
 
     private static boolean copyPrintableAscii(byte[] dst, byte[] src, int offset, int maxLen) {
+        byte[] tmp = new byte[dst.length];
         int n = 0;
-        int limit = Math.min(15, Math.min(maxLen, src.length - offset));
-        for (int i = 0; i < dst.length; i++) dst[i] = 0;
+        int limit = Math.min(Math.min(15, dst.length - 1), Math.min(maxLen, src.length - offset));
         for (int i = 0; i < limit; i++) {
             int b = src[offset + i] & 0xFF;
             if (b == 0) break;
             if (b < 0x20 || b > 0x7E) {
-                for (int j = 0; j < dst.length; j++) dst[j] = 0;
                 return false;
             }
-            dst[n++] = (byte) b;
+            tmp[n++] = (byte) b;
         }
-        return n > 0;
+        if (n == 0) {
+            return false;
+        }
+        System.arraycopy(tmp, 0, dst, 0, dst.length);
+        return true;
     }
 
     private static int readLeInt(byte[] b, int off) {
@@ -512,98 +551,199 @@ public class SteamController2026Driver extends AbstractController {
 
     @Override
     public boolean start() {
-        if (stopped) {
-            return false;
-        }
-        hidInterface = findHidInterface(device);
-        if (hidInterface == null) {
-            LimeLog.warning("SteamController2026: no usable HID interface on " + device.getDeviceName());
-            return false;
-        }
-        if (!connection.claimInterface(hidInterface, true)) {
-            LimeLog.warning("SteamController2026: failed to claim HID interface on " + device.getDeviceName());
-            return false;
-        }
-        for (int i = 0; i < hidInterface.getEndpointCount(); i++) {
-            UsbEndpoint ep = hidInterface.getEndpoint(i);
-            if (ep.getType() != UsbConstants.USB_ENDPOINT_XFER_INT) {
-                continue;
+        UsbInterface claimed;
+        UsbEndpoint foundIn = null;
+        UsbEndpoint foundOut = null;
+        synchronized (stateLock) {
+            if (stopped || started) {
+                return false;
             }
-            if (ep.getDirection() == UsbConstants.USB_DIR_IN && inEndpoint == null) {
-                inEndpoint = ep;
-            } else if (ep.getDirection() == UsbConstants.USB_DIR_OUT && outEndpoint == null) {
-                outEndpoint = ep;
+            claimed = findHidInterface(device);
+            if (claimed == null) {
+                LimeLog.warning("SteamController2026: no usable HID interface on " + device.getDeviceName());
+                return false;
             }
-        }
-        if (inEndpoint == null) {
-            LimeLog.warning("SteamController2026: missing interrupt IN endpoint");
-            return false;
+            if (!connection.claimInterface(claimed, true)) {
+                LimeLog.warning("SteamController2026: failed to claim HID interface on " + device.getDeviceName());
+                return false;
+            }
+            for (int i = 0; i < claimed.getEndpointCount(); i++) {
+                UsbEndpoint ep = claimed.getEndpoint(i);
+                if (ep.getType() != UsbConstants.USB_ENDPOINT_XFER_INT) {
+                    continue;
+                }
+                if (ep.getDirection() == UsbConstants.USB_DIR_IN && foundIn == null) {
+                    foundIn = ep;
+                } else if (ep.getDirection() == UsbConstants.USB_DIR_OUT && foundOut == null) {
+                    foundOut = ep;
+                }
+            }
+            if (foundIn == null) {
+                connection.releaseInterface(claimed);
+                LimeLog.warning("SteamController2026: missing interrupt IN endpoint");
+                return false;
+            }
+            synchronized (usbWriteLock) {
+                hidInterface = claimed;
+                inEndpoint = foundIn;
+                outEndpoint = foundOut;
+            }
         }
 
-        // Disable lizard mode and capture firmware attributes before announcing controller arrival.
+        // Disable lizard mode and capture firmware attributes on the USB worker before arrival.
         sendFeatureReport(buildFeatureRequest(CMD_CLEAR_DIGITAL_MAPPINGS));
         sendFeatureReport(buildFeatureRequest(CMD_SET_SETTINGS_VALUES, SETTING_LIZARD_MODE, (byte) 0, (byte) 0));
-        cachedAttributes = queryAttributes((byte) 0);
-
-        if (stopped) {
-            return false;
+        byte[] probed = queryAttributes((byte) 0);
+        if (hasValidAttributes(probed)) {
+            cachedAttributes = probed;
         }
 
-        inputThread = new Thread(this::readLoop, "SC26-HID-" + getControllerId());
-        inputThread.start();
-        added = true;
-        notifyDeviceAdded();
-        return true;
+        synchronized (stateLock) {
+            if (stopped) {
+                closeUsbConnection();
+                return false;
+            }
+            started = true;
+            added = true;
+            outputThread = new Thread(this::outputLoop, "SC26-OUT-" + getControllerId());
+            inputThread = new Thread(this::readLoop, "SC26-HID-" + getControllerId());
+            outputThread.start();
+            inputThread.start();
+            notifyDeviceAdded();
+            return true;
+        }
     }
 
     @Override
     public void stop() {
         stopped = true;
-        if (stopQueued) {
+        if (!stopQueued.compareAndSet(false, true)) {
             return;
         }
-        stopQueued = true;
-        Thread reader = inputThread;
+        Thread reader;
+        Thread writer;
+        boolean wasAdded;
+        synchronized (stateLock) {
+            reader = inputThread;
+            writer = outputThread;
+            inputThread = null;
+            outputThread = null;
+            wasAdded = added;
+            added = false;
+        }
+        synchronized (outputLock) {
+            outputQueue.clear();
+            outputLock.notifyAll();
+        }
         if (reader != null) {
             reader.interrupt();
         }
+        if (writer != null) {
+            writer.interrupt();
+        }
         runOnUsbWorker(() -> {
-            if (reader != null && reader != Thread.currentThread()) {
-                try {
-                    reader.join(500);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
-            }
-            synchronized (usbWriteLock) {
-                if (hidInterface != null) {
-                    connection.releaseInterface(hidInterface);
-                    hidInterface = null;
-                }
-                connection.close();
-            }
-            if (added) {
-                added = false;
+            joinQuietly(writer);
+            joinQuietly(reader);
+            closeUsbConnection();
+            if (wasAdded) {
                 notifyDeviceRemoved();
             }
         });
     }
 
-    @Override
-    public byte[] readSteamAttributesPacket(byte controllerNumber) {
-        if (!stopped && hidInterface != null) {
-            byte[] fresh = queryAttributes(controllerNumber);
-            if (fresh != null) {
-                cachedAttributes = fresh;
-                return fresh;
+    private static void joinQuietly(Thread t) {
+        if (t == null || t == Thread.currentThread()) {
+            return;
+        }
+        try {
+            t.join(500);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private void closeUsbConnection() {
+        synchronized (usbWriteLock) {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            if (hidInterface != null) {
+                connection.releaseInterface(hidInterface);
+                hidInterface = null;
+            }
+            connection.close();
+        }
+    }
+
+    private void enqueueOutput(Runnable task, boolean dropOldestIfFull) {
+        if (stopped) {
+            return;
+        }
+        synchronized (outputLock) {
+            if (stopped) {
+                return;
+            }
+            if (outputQueue.size() >= MAX_OUTPUT_QUEUE) {
+                if (dropOldestIfFull) {
+                    outputQueue.pollFirst();
+                } else {
+                    return;
+                }
+            }
+            outputQueue.addLast(task);
+            outputLock.notify();
+        }
+    }
+
+    private void outputLoop() {
+        while (!stopped && !Thread.currentThread().isInterrupted()) {
+            Runnable next;
+            synchronized (outputLock) {
+                while (!stopped && outputQueue.isEmpty()) {
+                    try {
+                        outputLock.wait();
+                    } catch (InterruptedException e) {
+                        return;
+                    }
+                }
+                if (stopped) {
+                    return;
+                }
+                next = outputQueue.pollFirst();
+            }
+            if (next != null) {
+                next.run();
             }
         }
-        if (cachedAttributes == null) {
+    }
+
+    /**
+     * Returns the cached 84-byte {@code 0x5500_0008} attributes packet without blocking USB I/O,
+     * or {@code null} if hardware probing yielded no valid fields ({@code valid_mask == 0}).
+     */
+    @Override
+    public byte[] readSteamAttributesPacket(byte controllerNumber) {
+        byte[] attrs = cachedAttributes;
+        if (!hasValidAttributes(attrs)) {
             return null;
         }
-        byte[] copy = cachedAttributes.clone();
+        byte[] copy = attrs.clone();
         copy[8] = controllerNumber;
         return copy;
+    }
+
+    /** Re-queries hardware attributes synchronously (USB worker / tests only). */
+    byte[] refreshAttributesBlocking(byte controllerNumber) {
+        if (stopped) {
+            return null;
+        }
+        byte[] fresh = queryAttributes(controllerNumber);
+        if (hasValidAttributes(fresh)) {
+            cachedAttributes = fresh;
+            return fresh.clone();
+        }
+        return readSteamAttributesPacket(controllerNumber);
     }
 
     private byte[] queryAttributes(byte controllerNumber) {
@@ -611,13 +751,14 @@ public class SteamController2026Driver extends AbstractController {
         byte[] devInfoReply = queryFeatureReply(buildFeatureRequest(CMD_GET_DEVICE_INFO, (byte) 0), CMD_GET_DEVICE_INFO);
         byte[] unitReply = queryFeatureReply(buildFeatureRequest(CMD_GET_STRING_ATTRIBUTE, STRING_ATTR_UNIT_SERIAL), CMD_GET_STRING_ATTRIBUTE);
         byte[] boardReply = queryFeatureReply(buildFeatureRequest(CMD_GET_STRING_ATTRIBUTE, STRING_ATTR_BOARD_SERIAL), CMD_GET_STRING_ATTRIBUTE);
-        return buildAttributesPacket(
+        byte[] pkt = buildAttributesPacket(
                 controllerNumber,
                 transportForProductId(getProductId()),
                 attrReply,
                 devInfoReply,
                 unitReply,
                 boardReply);
+        return hasValidAttributes(pkt) ? pkt : null;
     }
 
     private byte[] queryFeatureReply(byte[] request, byte expectedCmd) {
@@ -629,7 +770,7 @@ public class SteamController2026Driver extends AbstractController {
             reply[0] = FEATURES_REPORT_ID;
             int n;
             synchronized (usbWriteLock) {
-                if (stopped || hidInterface == null) return null;
+                if (stopped || closed || hidInterface == null) return null;
                 n = connection.controlTransfer(
                         USB_REQ_TYPE_CLASS_IF_IN,
                         HID_REQ_GET_REPORT,
@@ -648,7 +789,7 @@ public class SteamController2026Driver extends AbstractController {
 
     private boolean sendFeatureReport(byte[] report) {
         synchronized (usbWriteLock) {
-            if (stopped || hidInterface == null || report == null) {
+            if (stopped || closed || hidInterface == null || report == null) {
                 return false;
             }
             int sent = connection.controlTransfer(
@@ -663,17 +804,9 @@ public class SteamController2026Driver extends AbstractController {
         }
     }
 
-    @Override
-    public void steamHaptic(byte[] report) {
-        if (stopped || report == null || report.length == 0) {
-            return;
-        }
-        int expected = hapticReportSize(report[0]);
-        if (expected == 0 || report.length != expected) {
-            return;
-        }
+    private void sendHapticSync(byte[] report) {
         synchronized (usbWriteLock) {
-            if (stopped || hidInterface == null) {
+            if (stopped || closed || hidInterface == null) {
                 return;
             }
             if (outEndpoint != null) {
@@ -692,34 +825,58 @@ public class SteamController2026Driver extends AbstractController {
     }
 
     @Override
+    public void steamHaptic(byte[] report) {
+        if (stopped || report == null || report.length == 0) {
+            return;
+        }
+        int expected = hapticReportSize(report[0]);
+        if (expected == 0 || report.length != expected) {
+            return;
+        }
+        byte[] copy = report.clone();
+        enqueueOutput(() -> sendHapticSync(copy), true);
+    }
+
+    @Override
     public void steamSettings(byte command, byte[] triples) {
         if (stopped) {
             return;
         }
         byte[] feature = encodeSettingsFeatureReport(command, triples);
         if (feature != null) {
-            sendFeatureReport(feature);
+            enqueueOutput(() -> sendFeatureReport(feature), false);
         }
     }
 
     @Override
     public void setMotionEventState(byte motionType, short reportRateHz) {
-        if (motionType == MoonBridge.LI_MOTION_TYPE_ACCEL) {
-            accelEnabled = reportRateHz != 0;
-        } else if (motionType == MoonBridge.LI_MOTION_TYPE_GYRO) {
-            gyroEnabled = reportRateHz != 0;
-        } else {
-            return;
+        int rate = reportRateHz & 0xFFFF;
+        long intervalNs = rate > 0 ? 1_000_000_000L / rate : 0L;
+        byte[] imuRequest = null;
+        synchronized (outputLock) {
+            if (motionType == MoonBridge.LI_MOTION_TYPE_ACCEL) {
+                accelIntervalNs = intervalNs;
+                lastAccelNs = 0L;
+            } else if (motionType == MoonBridge.LI_MOTION_TYPE_GYRO) {
+                gyroIntervalNs = intervalNs;
+                lastGyroNs = 0L;
+            } else {
+                return;
+            }
+            boolean wantImu = accelIntervalNs != 0L || gyroIntervalNs != 0L;
+            if (wantImu != imuActive) {
+                imuActive = wantImu;
+                int mode = wantImu ? IMU_MODE_GYRO_ACCEL : 0;
+                imuRequest = buildFeatureRequest(
+                        CMD_SET_SETTINGS_VALUES,
+                        SETTING_IMU_MODE,
+                        (byte) (mode & 0xFF),
+                        (byte) ((mode >> 8) & 0xFF));
+            }
         }
-        boolean wantImu = accelEnabled || gyroEnabled;
-        if (wantImu != imuActive) {
-            imuActive = wantImu;
-            int mode = wantImu ? IMU_MODE_GYRO_ACCEL : 0;
-            sendFeatureReport(buildFeatureRequest(
-                    CMD_SET_SETTINGS_VALUES,
-                    SETTING_IMU_MODE,
-                    (byte) (mode & 0xFF),
-                    (byte) ((mode >> 8) & 0xFF)));
+        if (imuRequest != null) {
+            byte[] req = imuRequest;
+            enqueueOutput(() -> sendFeatureReport(req), false);
         }
     }
 
@@ -734,19 +891,43 @@ public class SteamController2026Driver extends AbstractController {
     }
 
     private void readLoop() {
-        int packetSize = Math.max(FEATURE_REPORT_SIZE, inEndpoint.getMaxPacketSize());
-        byte[] buffer = new byte[packetSize];
-        while (!stopped && !Thread.currentThread().isInterrupted()) {
-            int len = connection.bulkTransfer(inEndpoint, buffer, buffer.length, READ_TIMEOUT_MS);
-            if (len <= 0) {
-                continue;
+        try {
+            UsbEndpoint in = inEndpoint;
+            if (in == null) {
+                return;
             }
-            handleReport(buffer, len);
+            int packetSize = Math.max(FEATURE_REPORT_SIZE, in.getMaxPacketSize());
+            byte[] buffer = new byte[packetSize];
+            while (!stopped && !Thread.currentThread().isInterrupted()) {
+                long before = SystemClock.uptimeMillis();
+                int len = connection.bulkTransfer(in, buffer, buffer.length, READ_TIMEOUT_MS);
+                if (len <= 0) {
+                    // A fast failure indicates USB disconnect/error; an expired read can be retried.
+                    if (SystemClock.uptimeMillis() - before < FAST_FAIL_THRESHOLD_MS) {
+                        break;
+                    }
+                    continue;
+                }
+                handleReport(buffer, len);
+            }
+        } finally {
+            stop();
         }
+    }
+
+    static long advanceMotionTimestamp(long lastNs, long nowNs, long intervalNs) {
+        if (lastNs == 0L || nowNs - lastNs >= intervalNs * 2L) {
+            return nowNs;
+        }
+        return lastNs + intervalNs;
     }
 
     /** Decodes one raw HID input ({@code 0x42}) or battery ({@code 0x43}) report and notifies the listener. */
     void handleReport(byte[] report, int len) {
+        handleReportAt(report, len, SystemClock.elapsedRealtimeNanos());
+    }
+
+    void handleReportAt(byte[] report, int len, long nowNs) {
         if (len >= INPUT_REPORT_SIZE && report[0] == INPUT_REPORT_ID) {
             int rawButtons = readLeInt(report, 2);
             buttonFlags = decodeButtons(rawButtons);
@@ -764,17 +945,21 @@ public class SteamController2026Driver extends AbstractController {
             stepTrackpad((byte) 1, (rawButtons & SC26_BTN_RIGHT_PAD_TOUCH) != 0,
                     readLeShort(report, 24), readLeShort(report, 26), readLeU16(report, 28));
 
-            if (accelEnabled) {
+            long aInt = accelIntervalNs;
+            if (aInt != 0L && (lastAccelNs == 0L || nowNs - lastAccelNs >= aInt)) {
                 float ax = readLeShort(report, 34) * ACCEL_SCALE;
                 float ay = readLeShort(report, 36) * ACCEL_SCALE;
                 float az = readLeShort(report, 38) * ACCEL_SCALE;
                 listener.reportControllerMotion(getControllerId(), MoonBridge.LI_MOTION_TYPE_ACCEL, ax, az, -ay);
+                lastAccelNs = advanceMotionTimestamp(lastAccelNs, nowNs, aInt);
             }
-            if (gyroEnabled) {
+            long gInt = gyroIntervalNs;
+            if (gInt != 0L && (lastGyroNs == 0L || nowNs - lastGyroNs >= gInt)) {
                 float gx = readLeShort(report, 40) * GYRO_SCALE;
                 float gy = readLeShort(report, 42) * GYRO_SCALE;
                 float gz = readLeShort(report, 44) * GYRO_SCALE;
                 listener.reportControllerMotion(getControllerId(), MoonBridge.LI_MOTION_TYPE_GYRO, gx, gz, -gy);
+                lastGyroNs = advanceMotionTimestamp(lastGyroNs, nowNs, gInt);
             }
         } else if (len >= BATTERY_REPORT_SIZE && report[0] == BATTERY_REPORT_ID) {
             byte state;

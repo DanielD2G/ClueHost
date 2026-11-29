@@ -152,6 +152,7 @@ final class ControllerDeviceClassifier {
         short playStation = 0;
 
         // Count all input devices that are gamepads
+        java.util.HashSet<Long> countedJoystickVidPids = new java.util.HashSet<>();
         InputManager im = (InputManager) context.getSystemService(Context.INPUT_SERVICE);
         for (int id : im.getInputDeviceIds()) {
             InputDevice dev = im.getInputDevice(id);
@@ -161,6 +162,7 @@ final class ControllerDeviceClassifier {
 
             if (hasJoystickAxes(dev)) {
                 LimeLog.info("Counting InputDevice: " + dev.getName());
+                countedJoystickVidPids.add((((long) dev.getVendorId()) << 16) | (dev.getProductId() & 0xFFFFL));
                 if (isPlayStation(dev.getVendorId(), dev.getProductId())) {
                     playStation |= 1 << count;
                 }
@@ -173,10 +175,14 @@ final class ControllerDeviceClassifier {
         UsbManager usbManager = (UsbManager) context.getSystemService(Context.USB_SERVICE);
         if (usbManager != null) {
             for (UsbDevice dev : usbManager.getDeviceList().values()) {
-                // We explicitly check not to claim devices that appear as InputDevices
-                // otherwise we will double count them.
-                if (UsbDriverService.shouldClaimDevice(dev, config) &&
-                        !UsbDriverService.isRecognizedInputDevice(dev)) {
+                // Skip devices already counted as joystick InputDevices, while letting SC26 count
+                // even when its kernel boot mouse/keyboard InputDevice is present.
+                boolean isSc26 = com.limelight.binding.input.driver.SteamController2026Driver.canClaimDevice(dev);
+                long vidPidKey = (((long) dev.getVendorId()) << 16) | (dev.getProductId() & 0xFFFFL);
+                boolean alreadyCounted = isSc26
+                        ? countedJoystickVidPids.contains(vidPidKey)
+                        : UsbDriverService.isRecognizedInputDevice(dev);
+                if (UsbDriverService.shouldClaimDevice(dev, config) && !alreadyCounted) {
                     LimeLog.info("Counting UsbDevice: " + dev.getDeviceName());
                     if (isPlayStation(dev.getVendorId(), dev.getProductId())) {
                         playStation |= 1 << count;

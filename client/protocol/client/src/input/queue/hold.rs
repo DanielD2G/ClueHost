@@ -53,6 +53,12 @@ impl Held {
             *entry = None;
         }
     }
+
+    pub(super) fn clear_steam_attributes(&mut self, slot: u8) {
+        if let Some(entry) = self.steam_attributes.get_mut(usize::from(slot)) {
+            *entry = None;
+        }
+    }
 }
 
 impl InputQueue {
@@ -87,6 +93,11 @@ impl InputQueue {
                 for (slot, binding) in held.speaker_bindings.iter_mut().enumerate() {
                     if active_mask & (1 << slot) == 0 {
                         *binding = None;
+                    }
+                }
+                for (slot, attrs) in held.steam_attributes.iter_mut().enumerate() {
+                    if active_mask & (1 << slot) == 0 {
+                        *attrs = None;
                     }
                 }
                 if let Some(slot) = held.controllers.get_mut(usize::from(number)) {

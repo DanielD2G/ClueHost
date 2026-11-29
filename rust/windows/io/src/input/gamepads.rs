@@ -445,16 +445,27 @@ impl Gamepads {
                 }
                 self.pending_motion_requests
                     .retain(|(i, _)| u16::from(*i) != id);
-                self.arrivals.insert(id, (*kind, *capabilities));
+                let prev_arrival = self.arrivals.insert(id, (*kind, *capabilities));
                 // Accept pre-arrival 0x5500_0008 attributes only when Arrival confirms
                 // LI_CTYPE_STEAM + LI_CCAP_STEAM_ATTRIBUTES (preserving 0x4000 scoping);
-                // a client may also send attributes after arrival.
+                // keep freshly stored attributes across a same-slot Steam reconnect, and
+                // discard them for any non-Steam or non-0x4000 arrival.
+                let mut steam_attrs_updated = false;
                 if *kind == butterpollo_input_policy::input_policy::CTYPE_STEAM
                     && *capabilities & steam_pad::LI_CCAP_STEAM_ATTRIBUTES != 0
                 {
                     if let Some(pending) = self.pending_steam_attributes.remove(&id) {
-                        self.steam_attributes.insert(id, pending);
-                    } else {
+                        if pending.valid_mask != 0 {
+                            self.steam_attributes.insert(id, pending);
+                            steam_attrs_updated = true;
+                        }
+                    } else if !matches!(
+                        prev_arrival,
+                        Some((
+                            butterpollo_input_policy::input_policy::CTYPE_STEAM,
+                            prev_caps,
+                        )) if prev_caps & steam_pad::LI_CCAP_STEAM_ATTRIBUTES != 0
+                    ) {
                         self.steam_attributes.remove(&id);
                     }
                 } else {
@@ -480,7 +491,14 @@ impl Gamepads {
                 // removal whose unplug failed left behind.
                 self.dropped.remove(&id);
                 if !self.ensure_switch2(id)? && !self.ensure_deck(id)? {
+                    let was_steam = self.profiles.get(&id) == Some(&VHF_STEAM_CONTROLLER);
                     self.ensure(id)?;
+                    if steam_attrs_updated
+                        && was_steam
+                        && self.profiles.get(&id) == Some(&VHF_STEAM_CONTROLLER)
+                    {
+                        self.send_steam_attributes(id);
+                    }
                 }
                 // Whichever branch gave it its pad (a USB/IP DualSense returns from `ensure`
                 // early), and also when the pad stayed as it was.
@@ -575,6 +593,11 @@ impl Gamepads {
             }
             Event::SteamAttributes(attributes) => {
                 use steam_pad::LI_CCAP_STEAM_ATTRIBUTES;
+                // Ignore empty probes (valid_mask == 0) so Issue #90's virtual_attributes guard
+                // stays intact instead of forwarding zeroed fields over the driver defaults.
+                if attributes.valid_mask == 0 {
+                    return Ok(());
+                }
                 let id = u16::from(attributes.controller);
                 match self.arrivals.get(&id).copied() {
                     Some((kind, capabilities))
@@ -585,10 +608,10 @@ impl Gamepads {
                         self.steam_attributes.insert(id, *attributes);
                         self.send_steam_attributes(id);
                     }
-                    Some(_) => {
-                        return Ok(());
-                    }
-                    None => {
+                    // Buffer pre-arrival attributes whether the slot is empty or currently holds
+                    // a different controller type that an incoming LI_CTYPE_STEAM arrival is
+                    // about to replace. Non-Steam arrivals discard pending_steam_attributes.
+                    _ => {
                         self.pending_steam_attributes.insert(id, *attributes);
                     }
                 }

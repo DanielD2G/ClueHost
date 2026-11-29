@@ -695,20 +695,23 @@ pub fn build_set_imu_mode_request(enabled: bool) -> [u8; FEATURE_REPORT_SIZE] {
 }
 
 fn copy_printable_ascii(dst: &mut [u8; 16], src: &[u8]) -> bool {
-    dst.fill(0);
+    let mut tmp = [0u8; 16];
     let mut n = 0usize;
     for &b in src.iter().take(15) {
         if b == 0 {
             break;
         }
         if !(0x20..=0x7E).contains(&b) {
-            dst.fill(0);
             return false;
         }
-        dst[n] = b;
+        tmp[n] = b;
         n += 1;
     }
-    n != 0
+    if n == 0 {
+        return false;
+    }
+    *dst = tmp;
+    true
 }
 
 /// Incrementally assembles a `0x5500_0008` [`SteamAttributes`] payload from physical SC26 HID
@@ -1205,5 +1208,38 @@ mod tests {
             scope_capabilities(controller_type::XBOX, sc26_caps),
             sc26_caps & !(LI_CCAP_STEAM_ATTRIBUTES | LI_CCAP_STEAM_HAPTIC | LI_CCAP_STEAM_SETTINGS)
         );
+    }
+
+    #[test]
+    fn bad_device_info_reply_does_not_clobber_valid_unit_serial() {
+        let mut builder = AttributesBuilder::for_pid(0, SC26_USB_PRODUCT_ID).unwrap();
+        let mut unit_reply = [0u8; FEATURE_REPORT_SIZE];
+        unit_reply[0] = FEATURES_REPORT_ID;
+        unit_reply[1] = CMD_GET_STRING_ATTRIBUTE;
+        unit_reply[2] = 7;
+        unit_reply[3] = STRING_ATTR_UNIT_SERIAL;
+        unit_reply[4..10].copy_from_slice(b"GOOD01");
+        assert!(builder.apply_string_attribute_reply(&unit_reply));
+        assert_eq!(&builder.build().unit_serial[..6], b"GOOD01");
+
+        // Follow-up 0xAE reply with non-ASCII / empty serial must keep GOOD01 intact.
+        let mut bad_unit = [0u8; FEATURE_REPORT_SIZE];
+        bad_unit[0] = FEATURES_REPORT_ID;
+        bad_unit[1] = CMD_GET_STRING_ATTRIBUTE;
+        bad_unit[2] = 7;
+        bad_unit[3] = STRING_ATTR_UNIT_SERIAL;
+        bad_unit[4] = 0x01; // non-printable control byte
+        assert!(!builder.apply_string_attribute_reply(&bad_unit));
+        assert_eq!(&builder.build().unit_serial[..6], b"GOOD01");
+
+        // Follow-up 0xF2 reply with non-ASCII serial must also keep GOOD01 intact.
+        let mut bad_info = [0u8; FEATURE_REPORT_SIZE];
+        bad_info[0] = FEATURES_REPORT_ID;
+        bad_info[1] = CMD_GET_DEVICE_INFO;
+        bad_info[2] = 48;
+        bad_info[28] = 0x01;
+        builder.apply_device_info_reply(&bad_info);
+        assert_eq!(&builder.build().unit_serial[..6], b"GOOD01");
+        assert_ne!(builder.build().valid_mask & LI_SCATTR_SERIALS, 0);
     }
 }

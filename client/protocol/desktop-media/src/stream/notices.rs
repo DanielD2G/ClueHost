@@ -200,11 +200,13 @@ impl Streaming {
             let failed = pads.arbitrate_handle(input.as_ref(), audio);
             for why in failed { self.show_toast(why.message()); }
         }
-        if self.settings.controllers && self.facts.role != AppRole::RemoteMonitor && !self.menu_visible && !self.curtain_down() && (self.focused || self.settings.background_controllers) {
-            self.session.input(|q| pads.poll_sc26(Some(q)));
-        } else {
-            pads.poll_sc26(None);
-        }
+        let sc26_input = (self.settings.controllers
+            && self.facts.role != AppRole::RemoteMonitor
+            && !self.menu_visible
+            && !self.curtain_down()
+            && (self.focused || self.settings.background_controllers))
+            .then(|| self.session.input_handle());
+        pads.poll_sc26_handle(sc26_input.as_ref());
         self.route_microphones(pads);
         *lock(&self.shared.controller_audio) = pads.pads.iter().filter_map(|p| p.audio.as_ref().map(|audio| Arc::downgrade(&audio.playback))).collect();
         self.controller_mouse_active = false;
