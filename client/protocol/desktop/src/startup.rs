@@ -322,6 +322,7 @@ pub(crate) fn register_hooks() {
             }
         },
         local_day,
+        copy_text: sdl::copy_text,
     });
 }
 

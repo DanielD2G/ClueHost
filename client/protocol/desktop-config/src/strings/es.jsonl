@@ -1995,3 +1995,5 @@
 ["Stick outer dead zone", "Zona muerta exterior del stick"]
 ["Reaches full stick deflection before the physical edge. Raise it if a stick falls short of full speed at the rim; it reduces room for fine outer aim, so leave it at 0 otherwise.", "Alcanza el recorrido máximo del stick antes del borde físico. Súbela si un stick no llega a la velocidad máxima en el borde; reduce el margen para apuntar con precisión cerca del límite, así que déjala en 0 en caso contrario."]
 ["Mouse & keyboard", "Ratón y teclado"]
+["Results saved to {}", "Resultados guardados en {}"]
+["Could not save the results", "No se pudieron guardar los resultados"]

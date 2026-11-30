@@ -14,6 +14,8 @@ Neither tool needs a PC.
 2. **Latency benchmark.** Open **Settings → Advanced → Latency benchmark** and tap **Start 10-second test**. Touch the screen, move a mouse or press controller buttons during the test so that it also collects input samples. Close other apps and keep the device plugged in; power saving changes the timing.
 3. Tap **Share results** on the same screen. Nightjar shows the exact text it would share and offers **Copy**, **Share** (Android's share sheet) and **Open report form**, which copies the text and opens the public GitHub form for device results.
 
+On Nightjar Desktop, **Copy results** on the same page puts the text on the clipboard. A session with no clipboard (a tty, with no desktop) writes it to `device-results.json` in Nightjar's config folder instead, `~/.config/nightjar` on Linux, and shows the path.
+
 Run the latency test before **Share results**; otherwise the text contains only the decoder benchmark. If the decoder benchmark has not run yet, stream once, return to the home screen, wait a minute and open the latency benchmark again.
 
 ## Read the results

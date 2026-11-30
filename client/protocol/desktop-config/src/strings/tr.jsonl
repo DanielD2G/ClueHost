@@ -1995,3 +1995,5 @@
 ["Stick outer dead zone", "Çubuk dış ölü bölgesi"]
 ["Reaches full stick deflection before the physical edge. Raise it if a stick falls short of full speed at the rim; it reduces room for fine outer aim, so leave it at 0 otherwise.", "Fiziksel kenara ulaşmadan tam çubuk hareketine erişir. Çubuk kenarda tam hıza ulaşamıyorsa artırın; dış kısımda hassas nişan alma aralığını daralttığı için gerekmiyorsa 0 olarak bırakın."]
 ["Mouse & keyboard", "Fare ve klavye"]
+["Results saved to {}", "Sonuçlar {} konumuna kaydedildi"]
+["Could not save the results", "Sonuçlar kaydedilemedi"]

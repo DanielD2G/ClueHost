@@ -1,13 +1,42 @@
 //! Settings → Advanced → Latency benchmark: this device's display, input, timer and decoder timing
 //! without a PC, as Android's `LatencyBenchmarkActivity`. The test itself is
 //! `crate::latency_bench`; app/launcher.rs starts it, feeds it the launcher's frames and input, and stops
-//! it when the page is left.
+//! it when the page is left. Copy results uses the clipboard where this session has one, and
+//! otherwise writes the text to the config directory and says where.
+
+use std::path::{Path, PathBuf};
 
 use super::*;
 use crate::latency_bench::{Codec, Metric};
 
 /// A result row has its label and its value, no hint.
 const NO_HINT: &str = "";
+
+/// The results text `Copy results` writes when this session has no clipboard, in the config
+/// directory: the same JSON Android's Share results gives.
+const RESULTS_FILE: &str = "device-results.json";
+
+/// What Copy results did with the text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Copied {
+    /// The clipboard has it: paste it anywhere.
+    Clipboard,
+    /// There is no clipboard here (a tty session): the text is in this file.
+    File(PathBuf),
+}
+
+/// Where Copy results leaves `text`: the clipboard when this session has one (the platform says
+/// so in `clipboard`), else [`RESULTS_FILE`] under `dir`, so a tty session with no clipboard can
+/// still share the results. Returns the file it wrote.
+fn copy_results(text: &str, clipboard: bool, dir: &Path) -> std::io::Result<Copied> {
+    if clipboard {
+        return Ok(Copied::Clipboard);
+    }
+    std::fs::create_dir_all(dir)?;
+    let path = dir.join(RESULTS_FILE);
+    crate::config::write_private(&path, text.as_bytes())?;
+    Ok(Copied::File(path))
+}
 
 impl Launcher {
     pub(super) fn latency_benchmark_page(&mut self, ui: &mut Ui, _view: &View<'_>, commands: &mut Vec<Command>) {
@@ -63,8 +92,53 @@ impl Launcher {
             }
         });
         if copy {
-            ui.ctx().copy_text(self.latency_bench.json(crate::VERSION));
-            self.toast(tr("Results copied"));
+            let text = self.latency_bench.json(crate::VERSION);
+            // SDL, not egui's copy command: its answer says whether this session has a clipboard at
+            // all (a tty has none), so a copy that goes nowhere leaves the text in a file instead.
+            let clipboard = (crate::platform_hooks::hooks().copy_text)(&text);
+            let copied = crate::config::config_dir()
+                .map_err(|e| e.to_string())
+                .and_then(|dir| copy_results(&text, clipboard, &dir).map_err(|e| e.to_string()));
+            match copied {
+                Ok(Copied::Clipboard) => self.toast(tr("Results copied")),
+                Ok(Copied::File(path)) => {
+                    eprintln!("nightjar: no clipboard here; device results saved to {}", path.display());
+                    self.toast(trf("Results saved to {}", &[&path.display()]));
+                }
+                Err(e) => self.message(tr("Could not save the results"), e),
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A folder of this test's own, empty, under the temp directory.
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("nightjar-results-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn with_a_clipboard_the_results_are_not_written_to_a_file() {
+        let dir = scratch("clipboard");
+        let text = crate::latency_bench::Bench::fixture().json("test");
+        assert_eq!(copy_results(&text, true, &dir).unwrap(), Copied::Clipboard);
+        assert!(!dir.exists(), "nothing is written when the clipboard took the text");
+    }
+
+    #[test]
+    fn without_a_clipboard_the_results_are_written_under_the_config_dir() {
+        let dir = scratch("file");
+        let text = crate::latency_bench::Bench::fixture().json("test");
+        let Copied::File(path) = copy_results(&text, false, &dir).unwrap() else {
+            panic!("a file without a clipboard");
+        };
+        assert_eq!(path, dir.join(RESULTS_FILE));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "the file is the results text");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

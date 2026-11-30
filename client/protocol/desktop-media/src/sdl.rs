@@ -83,6 +83,16 @@ pub fn open_url(url: &str) -> Result<(), String> {
     }
 }
 
+/// Puts `text` on the system clipboard, and says whether it got there: a tty session (KMSDRM)
+/// has no clipboard, so SDL refuses the copy there.
+pub fn copy_text(text: &str) -> bool {
+    let Ok(text) = std::ffi::CString::new(text) else {
+        return false;
+    };
+    // SAFETY: a NUL-terminated string that outlives the call.
+    unsafe { SDL_SetClipboardText(text.as_ptr()) }
+}
+
 pub type FileChoice = std::sync::mpsc::Receiver<Result<Option<std::path::PathBuf>, String>>;
 
 /// What a file dialog's callback was given: an error, nothing chosen, or the first path.

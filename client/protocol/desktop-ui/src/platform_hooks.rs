@@ -51,6 +51,8 @@ pub struct PlatformHooks {
     pub gpu_pair: fn() -> Option<(String, String)>,
     pub video_driver: fn() -> String,
     pub local_day: fn(u64) -> i64,
+    /// Puts text on the system clipboard; false when this session has none (a tty, KMSDRM).
+    pub copy_text: fn(&str) -> bool,
 }
 
 impl Default for PlatformHooks {
@@ -67,6 +69,7 @@ impl Default for PlatformHooks {
             gpu_pair: || None,
             video_driver: String::new,
             local_day: |secs| (secs / 86_400) as i64,
+            copy_text: |_| true,
         }
     }
 }
@@ -97,6 +100,7 @@ pub fn hooks() -> &'static PlatformHooks {
         gpu_pair: || None,
         video_driver: String::new,
         local_day: |secs| (secs / 86_400) as i64,
+        copy_text: |_| true,
     };
     HOOKS.get().unwrap_or(&DEFAULT)
 }

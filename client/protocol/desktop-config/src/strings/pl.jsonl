@@ -1995,3 +1995,5 @@
 ["Stick outer dead zone", "Zewnętrzna martwa strefa drążka"]
 ["Reaches full stick deflection before the physical edge. Raise it if a stick falls short of full speed at the rim; it reduces room for fine outer aim, so leave it at 0 otherwise.", "Osiąga pełne wychylenie drążka przed fizyczną krawędzią. Zwiększ, jeśli drążek nie osiąga pełnej prędkości przy brzegu; zmniejsza to precyzję celowania przy krawędzi, więc w przeciwnym razie zostaw 0."]
 ["Mouse & keyboard", "Mysz i klawiatura"]
+["Results saved to {}", "Zapisano wyniki w {}"]
+["Could not save the results", "Nie udało się zapisać wyników"]

@@ -1995,3 +1995,5 @@
 ["Stick outer dead zone", "Зовнішня мертва зона стіка"]
 ["Reaches full stick deflection before the physical edge. Raise it if a stick falls short of full speed at the rim; it reduces room for fine outer aim, so leave it at 0 otherwise.", "Досягає повного відхилення стіка до фізичного краю. Збільште, якщо стік не набирає повної швидкості біля краю; це зменшує запас для точного прицілювання скраю, тож інакше залиште 0."]
 ["Mouse & keyboard", "Миша і клавіатура"]
+["Results saved to {}", "Результати збережено в {}"]
+["Could not save the results", "Не вдалося зберегти результати"]
