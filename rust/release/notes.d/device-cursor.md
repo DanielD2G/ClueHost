@@ -1,1 +1,0 @@
-- **The device-drawn cursor is readable on inverted schemes.** Windows' inverted cursors drew as a plain black silhouette because the white outline was hidden under the scheme's opaque border; the outline now follows the black glyph, so the pointer stays visible on any background. Clients that ask for more than 96 px can receive cursors up to 127 px whole.
