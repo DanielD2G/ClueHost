@@ -55,12 +55,11 @@ pub fn launch(
     app: &App,
     args: &HashMap<String, String>,
 ) -> Result<RunningApp> {
-    launch_with_environment(
-        h,
-        app,
-        args,
-        butterpollo_win_io::process::user_environment(),
-    )
+    // Reading the signed-in user's environment opens their token: a launch stage of its own.
+    let environment = crate::nvhttp::launch::timed("app environment", || {
+        butterpollo_win_io::process::user_environment()
+    });
+    launch_with_environment(h, app, args, environment)
 }
 pub(super) fn launch_with_environment(
     h: &crate::state::Shared,
@@ -365,7 +364,9 @@ pub(super) fn launch_with_environment(
         .map(|_| butterpollo_win_io::process::processes().unwrap_or_default());
     // The game reads its own settings files as it starts: the device's own go in first (a
     // launch they cannot be swapped for fails), then the stream's keys.
-    let settings_swap = crate::game_settings::launching(h, &app, args, &environment)?;
+    let settings_swap = crate::nvhttp::launch::timed("game settings", || {
+        crate::game_settings::launching(h, &app, args, &environment)
+    })?;
     // Until the game runs, a failed launch puts back only the PC's files: the device's copies
     // stay as they were.
     let cancel = |swap: Option<crate::game_settings::Swap>| {
@@ -376,7 +377,9 @@ pub(super) fn launch_with_environment(
     let swapped = settings_swap
         .as_ref()
         .map_or_else(Vec::new, |swap| swap.files().to_vec());
-    if let Err(error) = crate::game_files::launching_beside(h, &app, args, &swapped) {
+    if let Err(error) = crate::nvhttp::launch::timed("game files", || {
+        crate::game_files::launching_beside(h, &app, args, &swapped)
+    }) {
         cancel(settings_swap);
         return Err(error);
     }

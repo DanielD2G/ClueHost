@@ -589,7 +589,9 @@ pub(super) fn prepare_launch_app(
     let mut background = false;
     let mut effective_host_audio = launch.host_audio;
     if launch.role != Role::InputOnly {
-        let config = crate::stream::effective_config(h, launch)?;
+        let config = timed("app configuration", || {
+            crate::stream::effective_config(h, launch)
+        })?;
         background = butterpollo_session::background::enabled(&config);
         effective_host_audio = crate::stream::plays_host_audio(&config, launch);
         if config.boolean("stream_audio", true)
@@ -619,12 +621,14 @@ pub(super) fn prepare_launch_app(
                 };
                 drop(stale);
             }
-            match butterpollo_win_io::audio_route::Route::acquire(
-                &config,
-                &h.directory,
-                effective_host_audio,
-                channels,
-            ) {
+            match timed("audio route", || {
+                butterpollo_win_io::audio_route::Route::acquire(
+                    &config,
+                    &h.directory,
+                    effective_host_audio,
+                    channels,
+                )
+            }) {
                 Ok(route) => {
                     *launch.audio_preparation.lock().unwrap() =
                         Some(Box::new(std::sync::Arc::new(route)))
@@ -659,8 +663,10 @@ pub(super) fn prepare_launch_app(
                 rate.rounded().to_string(),
             );
         }
-        return crate::process::launch(h, app.context("application not found")?, &process_args)
-            .map(Some);
+        return timed("app start", || {
+            crate::process::launch(h, app.context("application not found")?, &process_args)
+        })
+        .map(Some);
     }
     Ok(None)
 }

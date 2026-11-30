@@ -43,7 +43,7 @@ use std::{
 pub use test_support::clipboard;
 
 mod clipboard_route;
-mod launch;
+pub(crate) mod launch;
 mod launch_steps;
 #[cfg(any(test, feature = "test-support"))]
 pub mod pairing;

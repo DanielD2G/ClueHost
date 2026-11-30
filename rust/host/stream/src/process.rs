@@ -428,6 +428,7 @@ impl RunningApp {
                 bail!(LAUNCH_STOPPED);
             }
             if !prep.r#do.is_empty() {
+                let began = std::time::Instant::now();
                 let child = Process::shell_leaving_children(
                     &prep.r#do,
                     directory(&running.working),
@@ -449,6 +450,14 @@ impl RunningApp {
                 let Some(code) = code else {
                     bail!(LAUNCH_STOPPED);
                 };
+                // A slow preparation command is often what a launch waits for.
+                tracing::info!(
+                    app = %app.name,
+                    command = index + 1,
+                    code,
+                    ms = began.elapsed().as_millis() as u64,
+                    "preparation command timing"
+                );
                 // Failed: the launch is cancelled and this command's undo is never queued, so what
                 // it started ends with it when `child` drops, like after a stop or a timeout.
                 if code != 0 {

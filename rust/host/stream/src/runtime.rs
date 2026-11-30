@@ -473,6 +473,15 @@ pub async fn maintain(
         let h = h.clone();
         tokio::task::spawn_blocking(move || crate::neural::clear_legacy_cache(&h));
     }
+    {
+        // Installing Steam Streaming Speakers and waiting for their endpoint took seconds in the
+        // first launch's audio route; done once here, a launch never pays it.
+        let config = h.config.read().unwrap().clone();
+        let directory = h.directory.clone();
+        tokio::task::spawn_blocking(move || {
+            butterpollo_win_io::audio_route::warm_steam_speakers(&config, &directory);
+        });
+    }
     let mut update_at = Some(Instant::now());
     // The settings revision the release check last read: a save can change
     // the interval, and it wakes the loop, so the check follows the revision

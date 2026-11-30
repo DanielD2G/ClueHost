@@ -158,14 +158,16 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
     // joins the running game.
     let reply = if resume { "resume" } else { "gamesession" };
     if control != Some(Control::Terminate)
-        && let Err(error) = check_streaming_session(
-            &h,
-            if resume {
-                "resume_request"
-            } else {
-                "launch_request"
-            },
-        )
+        && let Err(error) = timed("session check", || {
+            check_streaming_session(
+                &h,
+                if resume {
+                    "resume_request"
+                } else {
+                    "launch_request"
+                },
+            )
+        })
     {
         return launch_response(Err(error), requested, reply, resume, false);
     }
@@ -197,8 +199,9 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
             .try_into()
             .map_err(|_| anyhow::anyhow!("invalid stream key length"))?;
         let key_id = stream_key_id(args.get("rikeyid").context("missing stream key ID")?)?;
-        let (role, app, app_id, coop) =
-            resolve_launch_app(&h, &args, &client, requested, control, owner, resume)?;
+        let (role, app, app_id, coop) = timed("app lookup", || {
+            resolve_launch_app(&h, &args, &client, requested, control, owner, resume)
+        })?;
         if role != Role::InputOnly {
             timed("codec wait", || {
                 h.wait_for_startup_codecs_blocking(STARTUP_CODEC_WAIT)

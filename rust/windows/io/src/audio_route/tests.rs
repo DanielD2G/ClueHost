@@ -839,3 +839,71 @@ fn route_matches_request_detects_host_audio_and_sink_changes_for_resume() -> Res
     assert!(!host_route.matches_request(&with_audio_sink, true));
     Ok(())
 }
+
+#[test]
+fn a_steam_speaker_install_that_found_no_endpoint_is_not_repeated() {
+    let profile = Path::new("C:/profile");
+    let mut last = None;
+    assert!(steam_install_due(last.as_ref(), profile));
+    // Installed, but Windows never listed the speakers: the next launch does not
+    // install the driver again and waits no endpoint time.
+    last = Some(SteamInstall {
+        directory: profile.into(),
+        appeared: false,
+    });
+    assert!(!steam_install_due(last.as_ref(), profile));
+    // Another profile, or an install that did produce speakers, is tried.
+    assert!(steam_install_due(last.as_ref(), Path::new("C:/other")));
+    last = Some(SteamInstall {
+        directory: profile.into(),
+        appeared: true,
+    });
+    assert!(steam_install_due(last.as_ref(), profile));
+}
+
+#[test]
+fn a_futile_steam_speaker_install_neither_reinstalls_nor_waits() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    *STEAM_INSTALL.lock().unwrap() = None;
+    let mut installs = 0;
+    let (_, installed) = steam_speakers_with(
+        directory.path(),
+        Vec::new(),
+        |_| {
+            installs += 1;
+            false
+        },
+        || Ok(Vec::new()),
+    )?;
+    assert_eq!((installs, installed), (1, false));
+    // Windows listed no speaker endpoint for this profile's install: the next
+    // launch does not run the driver install again, nor wait for an endpoint.
+    *STEAM_INSTALL.lock().unwrap() = Some(SteamInstall {
+        directory: directory.path().into(),
+        appeared: false,
+    });
+    let (_, installed) = steam_speakers_with(
+        directory.path(),
+        Vec::new(),
+        |_| panic!("a futile install must not run again"),
+        || unreachable!("nor wait for an endpoint"),
+    )?;
+    assert!(!installed);
+    // A profile whose install produced speakers is tried again if they go away.
+    *STEAM_INSTALL.lock().unwrap() = Some(SteamInstall {
+        directory: directory.path().into(),
+        appeared: true,
+    });
+    let mut installs = 0;
+    let (_, installed) = steam_speakers_with(
+        directory.path(),
+        Vec::new(),
+        |_| {
+            installs += 1;
+            false
+        },
+        || Ok(Vec::new()),
+    )?;
+    assert_eq!((installs, installed), (1, false));
+    Ok(())
+}

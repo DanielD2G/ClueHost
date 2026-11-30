@@ -9,6 +9,7 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
+    time::Duration,
 };
 #[cfg(test)]
 use windows::core::GUID;
@@ -336,6 +337,108 @@ pub(crate) fn verify_active_sink(
     }
     bail!("active audio capture endpoint is no longer available")
 }
+/// How long a Steam Streaming Speakers endpoint may take to appear after its driver is installed.
+const STEAM_ENDPOINT_WAIT: Duration = Duration::from_secs(5);
+
+/// A Steam Streaming Speakers install this host made for a profile, and whether a speaker endpoint
+/// appeared for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SteamInstall {
+    directory: PathBuf,
+    appeared: bool,
+}
+
+/// The install whose endpoint did not appear. Windows keeps that endpoint as the user left it
+/// (disabled or unplugged, so out of the active list), and installing its driver again at every
+/// launch costs seconds without bringing it back: the install is tried once per profile and host
+/// run, and again after a restart or once the endpoint appears in the list.
+static STEAM_INSTALL: Mutex<Option<SteamInstall>> = Mutex::new(None);
+
+/// Whether this launch should try to install Steam Streaming Speakers. Never again for a profile
+/// whose install produced no speaker endpoint.
+fn steam_install_due(last: Option<&SteamInstall>, directory: &Path) -> bool {
+    !matches!(last, Some(last) if last.directory == directory && !last.appeared)
+}
+
+/// Install Steam Streaming Speakers when Steam provides them and none is active, then give Windows
+/// a moment to publish the endpoint. Returns the endpoints seen and whether an install ran.
+fn steam_speakers(
+    directory: &Path,
+    config: &Config,
+    available: Vec<Endpoint>,
+) -> Result<(Vec<Endpoint>, bool)> {
+    steam_speakers_with(
+        directory,
+        available,
+        |available| install_steam(config, available),
+        endpoints,
+    )
+}
+
+fn steam_speakers_with(
+    directory: &Path,
+    mut available: Vec<Endpoint>,
+    install: impl FnOnce(&[Endpoint]) -> bool,
+    mut refresh: impl FnMut() -> Result<Vec<Endpoint>>,
+) -> Result<(Vec<Endpoint>, bool)> {
+    if !steam_install_due(STEAM_INSTALL.lock().unwrap().as_ref(), directory) {
+        tracing::debug!(
+            "Steam Streaming Speakers are installed but not an active endpoint; not installing them again in this host run"
+        );
+        return Ok((available, false));
+    }
+    let began = std::time::Instant::now();
+    if !install(&available) {
+        return Ok((available, false));
+    }
+    let install_ms = began.elapsed().as_millis() as u64;
+    // The new endpoint appears shortly after installation.
+    let waited = std::time::Instant::now();
+    let deadline = waited + STEAM_ENDPOINT_WAIT;
+    loop {
+        available = refresh()?;
+        if available.iter().any(|endpoint| endpoint.virtual_sink)
+            || std::time::Instant::now() >= deadline
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let appeared = available.iter().any(|endpoint| endpoint.virtual_sink);
+    *STEAM_INSTALL.lock().unwrap() = Some(SteamInstall {
+        directory: directory.into(),
+        appeared,
+    });
+    tracing::info!(
+        install_ms,
+        wait_ms = waited.elapsed().as_millis() as u64,
+        appeared,
+        "Steam Streaming Speakers install timing"
+    );
+    Ok((available, true))
+}
+
+/// Install Steam Streaming Speakers at host start when Steam provides them and no speaker endpoint
+/// is active, so the first launch's audio route does not pay the install and its wait.
+pub fn warm_steam_speakers(config: &Config, directory: &Path) {
+    if !config.boolean("install_steam_audio_drivers", true) {
+        return;
+    }
+    // Never beside a launch's own route: the driver install is a machine-wide one.
+    let Ok(_active) = ACTIVE.try_lock() else {
+        return;
+    };
+    let Ok(available) = endpoints() else {
+        return;
+    };
+    if available.iter().any(|endpoint| endpoint.virtual_sink) {
+        return;
+    }
+    if let Err(error) = steam_speakers(directory, config, available) {
+        tracing::warn!(error = %format!("{error:#}"), "Steam Streaming Speakers warm-up failed");
+    }
+}
+
 /// Install Steam Streaming Speakers when Steam provides them and none exist.
 /// Best effort: streaming continues on another endpoint if this fails.
 fn install_steam(config: &Config, endpoints: &[Endpoint]) -> bool {
@@ -575,30 +678,23 @@ impl Route {
                 owned,
             )
         };
-        if !host_audio && !capture_only && install_steam(config, &available) {
-            // The new endpoint appears shortly after installation.
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-            loop {
-                available = endpoints()?;
-                if available.iter().any(|endpoint| endpoint.virtual_sink)
-                    || std::time::Instant::now() >= deadline
+        if !host_audio && !capture_only {
+            let (list, installed) = steam_speakers(directory, config, available)?;
+            available = list;
+            if installed {
+                let moved = defaults()?;
+                if moved != before
+                    && let Ok(policy) = Policy::new()
                 {
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(250));
-            }
-            let moved = defaults()?;
-            if moved != before
-                && let Ok(policy) = Policy::new()
-            {
-                for (index, role) in ROLES.into_iter().enumerate() {
-                    if let Some(previous) = &before[index]
-                        && moved[index].as_ref() != Some(previous)
-                    {
-                        let _ = policy.set_default(previous, role);
+                    for (index, role) in ROLES.into_iter().enumerate() {
+                        if let Some(previous) = &before[index]
+                            && moved[index].as_ref() != Some(previous)
+                        {
+                            let _ = policy.set_default(previous, role);
+                        }
                     }
+                    available = endpoints()?;
                 }
-                available = endpoints()?;
             }
         }
         let requested_sink = desired_sink_name(config, host_audio).to_owned();
