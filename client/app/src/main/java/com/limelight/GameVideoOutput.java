@@ -229,9 +229,12 @@ final class GameVideoOutput {
     private void updateDisplayRefreshConfig(Display display) {
         game.panelMaxRefreshRate = DisplayFrameRatePolicy.maxRefreshRate(display,
                 game.prefConfig.width, game.prefConfig.height);
+        game.vrrRefreshRate = DisplayFrameRatePolicy.vrrRefreshRate(game.prefConfig.vrr, game.useArr,
+                game.requestedFrameRate, game.panelMaxRefreshRate,
+                DisplayFrameRatePolicy.maxRefreshRate(display));
         if (game.prefConfig.vrr) {
-            game.prefConfig.fps = DisplayFrameRatePolicy.streamFrameRate(game.panelMaxRefreshRate);
-            game.prefConfig.launchRefreshRateX100 = Math.max(100, Math.min(100000, Math.round(game.panelMaxRefreshRate * 100)));
+            game.prefConfig.fps = DisplayFrameRatePolicy.streamFrameRate(game.vrrRefreshRate);
+            game.prefConfig.launchRefreshRateX100 = Math.max(100, Math.min(100000, Math.round(game.vrrRefreshRate * 100)));
         }
         game.fpsFollowsDisplay = DisplayFrameRatePolicy.fpsFollowsDisplay(game.prefConfig.vrr,
                 game.prefConfig.fps, DisplayFrameRatePolicy.maxRefreshRate(display));

@@ -540,6 +540,20 @@ pub fn mode_fits_stream(mw: i32, mh: i32, cw: i32, ch: i32, sw: i32, sh: i32) ->
 pub fn stream_frame_rate(panel_max_hz: f32) -> i32 {
     java_round_f32(panel_max_hz).clamp(1, 1000)
 }
+
+/// The rate a VRR stream asks the PC for and votes on the screen: the screen's top rate for this
+/// stream, never below the rate chosen in Settings, and never above the screen's top rate at any
+/// size. Android's mode list can omit rates the video pipeline takes at the stream's size (Android
+/// TV reports the UI resolution), so a 60 Hz current mode must not lower a requested 120 Hz the
+/// panel offers at another size: the vote stays 120 and the app's refresh-switch diagnosis reports
+/// a screen that did not follow instead of calling 60 Hz success (nightjar#231). `panel_any_max_hz`
+/// 0 means unknown: the requested rate then stands.
+pub fn vrr_target_hz(requested_hz: f32, panel_max_hz: f32, panel_any_max_hz: f32) -> f32 {
+    let finite = |hz: f32| if hz.is_finite() { hz.max(0.0) } else { 0.0 };
+    let target = finite(requested_hz).max(finite(panel_max_hz));
+    let any = finite(panel_any_max_hz);
+    if any > 0.0 { target.min(any) } else { target }
+}
 pub fn fps_follows_display(vrr: bool, fps: i32, panel_max_hz: f32) -> bool {
     vrr || fps == stream_frame_rate(panel_max_hz)
 }
@@ -670,6 +684,22 @@ mod tests {
         let v = vrr_content_vote;
         assert_eq!(v(90.0, 120.0, false, &[120.0, 60.0, 90.0]), 90.0);
         assert_eq!(v(50.0, 120.0, false, &[120.0, 60.0, 90.0]), 120.0);
+        let t = vrr_target_hz;
+        // A 1440p VRR stream asked at 120 on a TV whose mode list reports 60 Hz for this size but
+        // 120 Hz at 1080p: the request is kept, so the vote cannot settle on the current 60 Hz
+        // (nightjar#231).
+        assert_eq!(t(120.0, 60.000004, 120.0), 120.0);
+        // Nothing proves the screen can take the asked rate anywhere: its own top stands.
+        assert_eq!(t(120.0, 60.0, 60.0), 60.0);
+        // An unknown top at any size leaves the request standing.
+        assert_eq!(t(120.0, 60.0, 0.0), 120.0);
+        // The screen's top rate still raises a lower request, as VRR always has.
+        assert_eq!(t(60.0, 120.0, 120.0), 120.0);
+        assert_eq!(t(30.0, 60.0, 60.0), 60.0);
+        // Nothing asked and nothing known stays nothing instead of inventing a rate.
+        assert_eq!(t(0.0, 0.0, 0.0), 0.0);
+        assert_eq!(t(f32::NAN, 60.0, 60.0), 60.0);
+        assert_eq!(t(120.0, f32::NAN, f32::NAN), 120.0);
         let modes = [
             pm(1, 60.0, &[90.0, 120.0]),
             pm(2, 90.0, &[60.0, 120.0]),

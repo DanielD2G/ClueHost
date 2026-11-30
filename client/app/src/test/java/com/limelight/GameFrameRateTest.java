@@ -321,6 +321,53 @@ public class GameFrameRateTest {
     }
 
     /**
+     * nightjar#231: VRR on a TV whose mode list reports only its current 60 Hz mode (or 120 Hz at a
+     * size a 1440p stream does not fit) voted 60 and asked the PC for 60, so a screen that can do
+     * 120 never saw the request. The vote and the stream rate keep the rate chosen in Settings.
+     */
+    @Test
+    @Config(sdk = 34, shadows = {FrameRateSurface.class, RefreshSwitchMonitorTest.FakePanel.class})
+    public void vrrKeepsTheRateChosenInSettingsWhenTheModeListOnlyReportsTheCurrent60() {
+        RefreshSwitchMonitorTest.FakePanel.set(RefreshSwitchMonitorTest.mode(1, 3840, 2160, 60.000004f),
+                RefreshSwitchMonitorTest.mode(1, 3840, 2160, 60.000004f),
+                RefreshSwitchMonitorTest.mode(2, 1920, 1080, 120f));
+        Game activity = Robolectric.buildActivity(Game.class).get();
+        PreferenceConfiguration prefs = new PreferenceConfiguration();
+        prefs.videoFormat = PreferenceConfiguration.FormatOption.AUTO;
+        prefs.width = 2560;
+        prefs.height = 1440;
+        prefs.fps = 120;
+        prefs.vrr = true;
+        ReflectionHelpers.setStaticField(MediaCodecHelper.class, "initialized", true);
+        ReconfigurableRenderer renderer = new ReconfigurableRenderer(activity, prefs);
+        ReflectionHelpers.setField(activity, "prefConfig", prefs);
+        ReflectionHelpers.setField(activity, "decoderRenderer", renderer);
+        ReflectionHelpers.setField(activity, "panelMaxRefreshRate", 60.000004f);
+        ReflectionHelpers.setField(activity, "requestedFrameRate", 120);
+        giveStreamView(activity);
+        try {
+            ReflectionHelpers.callInstanceMethod(activity.videoOutput, "prepareDisplayForRendering");
+            assertEquals("the chosen rate keeps the 120 asked for, not the current 60",
+                    120f, (float) ReflectionHelpers.getField(activity, "desiredRefreshRate"), 0f);
+            assertEquals(120f, (float) ReflectionHelpers.getField(activity, "vrrRefreshRate"), 0f);
+            SurfaceTexture texture = new SurfaceTexture(0);
+            Surface surface = new Surface(texture);
+            try {
+                FrameRateSurface vote = Shadow.extract(surface);
+                vote(activity, surface);
+                assertEquals(120f, vote.frameRate, 0f);
+                assertEquals(Surface.CHANGE_FRAME_RATE_ALWAYS, vote.strategy);
+                assertEquals(120, activity.streamConnection.streamFrameRate(60.000004f));
+            } finally {
+                surface.release();
+                texture.release();
+            }
+        } finally {
+            RefreshSwitchMonitorTest.FakePanel.clear();
+        }
+    }
+
+    /**
      * The reported defect: Smoothest video and Balanced with FPS limit at 60 fps took 60 Hz on a 60/120 Hz
      * screen set to 120. Only Lower refresh rate takes a lower whole multiple; without it every pacing
      * keeps 120 Hz and votes it, and the FPS limit leaves 60 fps even where the screen still shows 60 when

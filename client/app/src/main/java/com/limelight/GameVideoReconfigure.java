@@ -142,6 +142,11 @@ final class GameVideoReconfigure {
         scheduleReconfigureCheck();
     }
 
+    // The refresh rate this stream aims for: the VRR target, or the panel maximum when VRR is off.
+    private float displayRefreshRateTarget() {
+        return game.prefConfig.vrr && game.vrrRefreshRate > 0 ? game.vrrRefreshRate : game.panelMaxRefreshRate;
+    }
+
     void checkStreamReconfigure() {
         if (!game.connected || game.isFinishing() || game.decoderRenderer == null || (!game.nativeResolutionStream && !game.fpsFollowsDisplay &&
                 !StreamOrientation.followsRotation(game.streamOrientation, game.hostShapesStream))) {
@@ -173,7 +178,7 @@ final class GameVideoReconfigure {
             if (target == null || game.adaptation.applyAdaptiveQuality(target, now, offered[2])) {
                 game.qualityMaxWidth = offered[0]; game.qualityMaxHeight = offered[1]; game.qualityMaxFps = Math.round(offered[2] / 1000f);
                 game.qualityMaxFrameRateMilliHz = offered[2];
-                game.streamPanelHz = game.panelMaxRefreshRate;
+                game.streamPanelHz = displayRefreshRateTarget();
             }
             return;
         }
@@ -185,7 +190,7 @@ final class GameVideoReconfigure {
             // This is the new ceiling even if automatic quality is enabled later.
             game.qualityMaxWidth = offered[0]; game.qualityMaxHeight = offered[1]; game.qualityMaxFps = Math.round(offered[2] / 1000f);
             game.qualityMaxFrameRateMilliHz = offered[2];
-            game.streamPanelHz = game.panelMaxRefreshRate;
+            game.streamPanelHz = displayRefreshRateTarget();
         }
     }
 
@@ -232,6 +237,9 @@ final class GameVideoReconfigure {
         int fps = Math.round(fpsMillihz / 1000f);
         game.streamFps = fps;
         game.prefConfig.fps = fps;
+        game.requestedFrameRate = fps;
+        game.vrrRefreshRate = DisplayFrameRatePolicy.vrrRefreshRate(game.prefConfig.vrr, game.useArr, fps,
+                game.panelMaxRefreshRate, DisplayFrameRatePolicy.maxRefreshRate(output.getVideoDisplay()));
         game.decoderRenderer.setStreamFrameRateMilliHz(fpsMillihz);
         if (game.adaptiveBitrate != null) game.adaptiveBitrate.setFrameRate(fps);
         output.refresh.refreshSurfaceFrameRateVote();
@@ -257,7 +265,7 @@ final class GameVideoReconfigure {
                 StreamOrientation.followsRotation(game.streamOrientation, game.hostShapesStream) && !game.isInMultiWindowMode() ?
                 StreamOrientation.turnedSize(output.launchWidth, output.launchHeight, windowLandscape, limits[0], limits[1],
                         limits[2], limits[3]) : null;
-        int fps = StreamResizePolicy.targetFpsMillihz(game.fpsFollowsDisplay, fpsMillihz, game.streamPanelHz, game.panelMaxRefreshRate);
+        int fps = StreamResizePolicy.targetFpsMillihz(game.fpsFollowsDisplay, fpsMillihz, game.streamPanelHz, displayRefreshRateTarget());
         return size == null ? new int[] {width, height, fps} : new int[] {size[0], size[1], fps};
     }
 
@@ -322,8 +330,23 @@ final class GameVideoReconfigure {
         output.configureStreamWindow();
         game.panelMaxRefreshRate = DisplayFrameRatePolicy.maxRefreshRate(
                 output.getVideoDisplay(), game.prefConfig.width, game.prefConfig.height);
+        float previousVrrRate = game.vrrRefreshRate;
+        game.vrrRefreshRate = DisplayFrameRatePolicy.vrrRefreshRate(game.prefConfig.vrr, game.useArr,
+                game.requestedFrameRate, game.panelMaxRefreshRate,
+                DisplayFrameRatePolicy.maxRefreshRate(output.getVideoDisplay()));
+        if (game.prefConfig.vrr && !game.useArr) {
+            // A mode list read during or just after a switch can omit the rate it is moving to:
+            // never lower the vote that is already asking for it (nightjar#231).
+            game.vrrRefreshRate = Math.max(game.vrrRefreshRate, previousVrrRate);
+        }
         if (!game.useArr && game.appSurfaceFrameRateVote != null) {
-            output.refresh.syncWindowDisplayMode(game.appSurfaceFrameRateVote, output.appSurfaceSeamlessOnly);
+            if (game.prefConfig.vrr) {
+                // The new mode list may offer a rate the old vote was anchored away from: vote the
+                // new top rather than keeping the current mode's rate (nightjar#231).
+                output.refresh.refreshSurfaceFrameRateVote();
+            } else {
+                output.refresh.syncWindowDisplayMode(game.appSurfaceFrameRateVote, output.appSurfaceSeamlessOnly);
+            }
         }
         scheduleReconfigureCheck();
     }

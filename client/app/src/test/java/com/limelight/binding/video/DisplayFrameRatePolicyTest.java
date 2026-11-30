@@ -342,8 +342,27 @@ public class DisplayFrameRatePolicyTest {
     }
 
     @Test
-    public void aModeFitsTheStreamInEitherOrientation() {
-        assertTrue(DisplayFrameRatePolicy.modeFitsStream(1080, 2400, 1440, 3200, 1920, 1080));
+    public void aVrrStreamNeverLowersTheRateChosenInSettingsToTheCurrentMode() {
+        // nightjar#231: a 1440p VRR stream asked at 120 on a Hisense Pentonic TV. The mode list
+        // reports the 4K60 UI mode (or 120 Hz only at 1080p), so the size-filtered top is 60; the
+        // vote must still be 120, and the diagnosis then reports a screen that did not follow.
+        assertEquals(120f, DisplayFrameRatePolicy.vrrTargetHz(120f, 60.000004f, 120f), 0f);
+        // Nothing proves the screen takes the asked rate anywhere: its own top stands.
+        assertEquals(60f, DisplayFrameRatePolicy.vrrTargetHz(120f, 60f, 60f), 0f);
+        // An unknown top at any size leaves the request standing.
+        assertEquals(120f, DisplayFrameRatePolicy.vrrTargetHz(120f, 60f, 0f), 0f);
+        // The screen's top rate still raises a lower request, as VRR always has.
+        assertEquals(120f, DisplayFrameRatePolicy.vrrTargetHz(60f, 120f, 120f), 0f);
+        assertEquals(60f, DisplayFrameRatePolicy.vrrTargetHz(30f, 60f, 60f), 0f);
+        assertEquals(120f, DisplayFrameRatePolicy.vrrRefreshRate(true, false, 120, 60.000004f, 120f), 0f);
+        // ARR chooses its own rate: its panel maximum stays the stream's rate.
+        assertEquals(60f, DisplayFrameRatePolicy.vrrRefreshRate(true, true, 120, 60f, 120f), 0f);
+        // Without VRR nothing changes.
+        assertEquals(60f, DisplayFrameRatePolicy.vrrRefreshRate(false, false, 120, 60f, 120f), 0f);
+    }
+
+    @Test
+    public void aModeFitsTheStreamInEitherOrientation() {        assertTrue(DisplayFrameRatePolicy.modeFitsStream(1080, 2400, 1440, 3200, 1920, 1080));
         assertTrue(DisplayFrameRatePolicy.modeFitsStream(2400, 1080, 3200, 1440, 1920, 1080));
         assertFalse(DisplayFrameRatePolicy.modeFitsStream(1920, 1080, 3840, 2160, 3840, 2160));
         // The current size always fits, even below the stream (a 4K stream on a 1080p screen).

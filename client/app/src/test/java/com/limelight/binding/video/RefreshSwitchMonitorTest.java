@@ -138,6 +138,16 @@ public class RefreshSwitchMonitorTest {
         assertEquals(context.getString(R.string.refresh_diag_no_mode, "144", "60, 90, 120", "60"), settled(144f));
     }
 
+    @Test public void aRequested120TheScreenDidNotTakeIsNeverCalledVrrAt60() {
+        // A 4K TV resting at 60 whose mode list reports 60 Hz at this size, with 120 Hz only at
+        // 1080p: a 1440p VRR stream still votes the rate chosen in Settings (120), so the screen
+        // staying at 60 is a warning, not a silent "VRR at the panel's 60 Hz" success (nightjar#231).
+        FakePanel.set(mode(1, 3840, 2160, 60.000004f), mode(1, 3840, 2160, 60.000004f),
+                mode(2, 1920, 1080, 120f));
+        assertEquals(120f, DisplayFrameRatePolicy.vrrRefreshRate(true, false, 120, 60.000004f, 120f), 0f);
+        assertEquals(context.getString(R.string.refresh_diag_no_mode, "120", "60", "60"), settled(120f));
+    }
+
     @Test public void modesThatWouldBlankTheScreenAreNamedWhenTheyAreAllThatIsLeft() {
         FakePanel.set(mode(1, 60f), mode(1, 60f), mode(2, 120f));
         assertEquals(context.getString(R.string.refresh_diag_not_seamless, "120", "60", "60, 120"), settled(120f));
@@ -189,6 +199,11 @@ public class RefreshSwitchMonitorTest {
 
     /** Builds a Display.Mode whatever this API level's hidden constructor looks like. */
     public static Display.Mode mode(int id, float hz, float... alternatives) {
+        return mode(id, 1080, 2400, hz, alternatives);
+    }
+
+    /** As above, at a size of its own: a TV's modes need not all be one resolution. */
+    public static Display.Mode mode(int id, int width, int height, float hz, float... alternatives) {
         Constructor<?> best = null;
         int bestScore = -1;
         for (Constructor<?> candidate : Display.Mode.class.getDeclaredConstructors()) {
@@ -208,7 +223,7 @@ public class RefreshSwitchMonitorTest {
         assertNotNull("No usable Display.Mode constructor on this API level", best);
         Class<?>[] types = best.getParameterTypes();
         Object[] args = new Object[types.length];
-        int[] ints = {id, 1080, 2400};
+        int[] ints = {id, width, height};
         int nextInt = 0;
         for (int i = 0; i < types.length; i++) {
             if (types[i] == int.class) args[i] = ints[nextInt++];

@@ -406,7 +406,8 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_display
             &read_arr!(&mut env, &seamless_hz, f32, 0.0_f32, get_float_array_region),
         ),
         1 => video_pacing::content_vote(a, b, may_reduce != JNI_FALSE, c),
-        _ => video_pacing::arr_vote(a, b),
+        2 => video_pacing::arr_vote(a, b),
+        _ => video_pacing::vrr_target_hz(a, b, c),
     }
 }
 

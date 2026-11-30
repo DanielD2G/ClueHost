@@ -17,6 +17,7 @@ import android.os.Bundle;
 import android.os.SystemClock;
 import android.preference.PreferenceManager;
 import android.util.DisplayMetrics;
+import android.view.Display;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
@@ -146,11 +147,20 @@ final class GameStreamUiSetup {
         game.overlays.showStreamLayers(game.prefConfig, startNetwork == null);
         game.streamRecovery.readRecoveryBudget(SystemClock.elapsedRealtime());
         game.streamRecovery.restoreSessionBitrate();
+        game.requestedFrameRate = game.prefConfig.fps;
+        Display streamDisplay = game.videoOutput.getVideoDisplay();
         game.panelMaxRefreshRate = DisplayFrameRatePolicy.maxRefreshRate(
-                game.videoOutput.getVideoDisplay(), game.prefConfig.width, game.prefConfig.height);
+                streamDisplay, game.prefConfig.width, game.prefConfig.height);
+        boolean arrSupportedAtStart = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA &&
+                streamDisplay.hasArrSupport();
+        game.useArr = DisplayFrameRatePolicy.useAdaptiveRefreshRate(
+                Build.VERSION.SDK_INT, game.prefConfig.vrr, arrSupportedAtStart);
+        game.vrrRefreshRate = DisplayFrameRatePolicy.vrrRefreshRate(game.prefConfig.vrr, game.useArr,
+                game.requestedFrameRate, game.panelMaxRefreshRate,
+                DisplayFrameRatePolicy.maxRefreshRate(streamDisplay));
         if (game.prefConfig.vrr) {
-            game.prefConfig.fps = DisplayFrameRatePolicy.streamFrameRate(game.panelMaxRefreshRate);
-            game.prefConfig.launchRefreshRateX100 = Math.max(100, Math.min(100000, Math.round(game.panelMaxRefreshRate * 100)));
+            game.prefConfig.fps = DisplayFrameRatePolicy.streamFrameRate(game.vrrRefreshRate);
+            game.prefConfig.launchRefreshRateX100 = Math.max(100, Math.min(100000, Math.round(game.vrrRefreshRate * 100)));
         }
         RedactedLog.addSecret(game.getIntent().getStringExtra(Game.EXTRA_PC_NAME));
         RedactedLog.addSecret(game.getIntent().getStringExtra(Game.EXTRA_HOST));
@@ -405,7 +415,7 @@ final class GameStreamUiSetup {
             game.messages.note(game.getString(R.string.desktop_pacing_fallback));
         }
         game.streamFps = chosenFrameRate;
-        game.streamPanelHz = game.panelMaxRefreshRate;
+        game.streamPanelHz = game.vrrRefreshRate;
 
         boolean smallStream = game.app.isSmallStreamInputOnly();
         int launchRefreshRateX100 = smallStream ? 0 : game.prefConfig.launchRefreshRateX100;

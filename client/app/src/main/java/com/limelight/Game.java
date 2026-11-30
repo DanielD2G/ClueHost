@@ -234,6 +234,12 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
     NvApp app;
     float desiredRefreshRate;
     float panelMaxRefreshRate;
+    // The rate chosen in Settings, before VRR raises it to the screen's top (nightjar#231).
+    int requestedFrameRate;
+    // The rate a stream votes and asks the PC for: the panel's top, or the rate chosen in Settings
+    // when that is higher, so VRR never settles on a stale current mode. Equals panelMaxRefreshRate
+    // with VRR off and under ARR.
+    float vrrRefreshRate;
     // Mid-stream reconfigure (0x5532): a stream at the phone's native resolution, or at the
     // panel's top refresh rate, follows fold, window and panel changes without reconnecting.
     boolean nativeResolutionStream;
