@@ -510,3 +510,77 @@ fn smoothness_and_in_order_vsync_never_use_no_wait_or_egl_sbc_serialization() {
         );
     }
 }
+
+/// Regression for #195: when a display keeps refusing no-wait presents after `ResumedNoWait`,
+/// `SkippedPicture` must back off and stop retrying for the rest of this display mode instead of
+/// dropping a burst of frames every `PICTURES_SHORTEN` (~10 s) forever, while still resetting on
+/// a clean window or `restart()`.
+#[test]
+fn failed_no_wait_resumes_back_off_and_stop_until_restart() {
+    let (frame, refresh) = (8_333, 8_333);
+    let mut skipped = SkippedPicture::new(std::time::Duration::from_micros(refresh + HOLD_STEP_US));
+
+    // Trigger initial fallback to waiting mode.
+    for _ in 0..REFUSED_OF_64_WIDENS {
+        skipped.skipped(0, frame, refresh);
+    }
+    assert!(skipped.waits());
+
+    // First retry after 1x PICTURES_SHORTEN (~10 s at 120 fps), then immediately refused again.
+    let mut resumed = 0;
+    for _ in 0..PICTURES_SHORTEN {
+        if skipped.shown() == ShownOutcome::ResumedNoWait {
+            resumed += 1;
+        }
+    }
+    assert_eq!(resumed, 1);
+    assert!(!skipped.waits());
+    for _ in 0..REFUSED_OF_64_WIDENS {
+        skipped.skipped(0, frame, refresh);
+    }
+    assert!(skipped.waits());
+
+    // Second retry backs off to 2x PICTURES_SHORTEN.
+    for _ in 0..PICTURES_SHORTEN {
+        assert_eq!(skipped.shown(), ShownOutcome::Unchanged);
+    }
+    assert!(skipped.waits(), "must not retry after 1x window following a failed probe");
+    let mut second_resumed = 0;
+    for _ in 0..PICTURES_SHORTEN {
+        if skipped.shown() == ShownOutcome::ResumedNoWait {
+            second_resumed += 1;
+        }
+    }
+    assert_eq!(second_resumed, 1, "second probe runs after 2x PICTURES_SHORTEN");
+    assert!(!skipped.waits());
+    for _ in 0..REFUSED_OF_64_WIDENS {
+        skipped.skipped(0, frame, refresh);
+    }
+    assert!(skipped.waits());
+
+    // After MAX_RESUME_FAILURES consecutive failures, stay in waiting mode indefinitely.
+    for _ in 0..10 * PICTURES_SHORTEN {
+        assert_eq!(skipped.shown(), ShownOutcome::Unchanged);
+    }
+    assert!(skipped.waits(), "must stop probing no-wait after repeated failures");
+
+    // A display/rate change (`restart`) re-arms no-wait probes cleanly.
+    skipped.restart();
+    assert!(!skipped.waits());
+
+    // And a healthy clean window after `ResumedNoWait` clears prior failure count.
+    let mut recovering = SkippedPicture::new(std::time::Duration::from_micros(refresh + HOLD_STEP_US));
+    for _ in 0..REFUSED_OF_64_WIDENS {
+        recovering.skipped(0, frame, refresh);
+    }
+    assert!(recovering.waits());
+    for _ in 0..PICTURES_SHORTEN {
+        recovering.shown();
+    }
+    assert!(!recovering.waits());
+    // One clean window after resuming resets failure tracking.
+    for _ in 0..PICTURES_SHORTEN {
+        recovering.shown();
+    }
+    assert!(!recovering.waits());
+}

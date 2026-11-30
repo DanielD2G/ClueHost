@@ -20,6 +20,10 @@ pub(in crate::stream::present) const PICTURES_SHORTEN: u32 = 1024;
 /// pictures now and then (0.5 to 1.6%) must not keep it long for good, where too short a hold
 /// refuses far more.
 const REFUSED_SHORTEN: u32 = 16;
+/// Consecutive failed `ResumedNoWait` probes before staying in waiting mode for the rest of this
+/// display mode (reset by [`SkippedPicture::restart`]). Prevents a display that refuses no-wait
+/// presents from dropping a burst of frames every ~10 s forever (#195).
+pub(in crate::stream::present) const MAX_RESUME_FAILURES: u32 = 2;
 
 /// What a shown picture changed in [`SkippedPicture`]'s pacing state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,6 +75,11 @@ pub struct SkippedPicture {
     /// Refusals kept coming even once the hold passed a whole refresh: wait for each picture's
     /// turn (`SDL_RenderPresent`) until a clean window lets no-wait presents try again.
     waiting: bool,
+    /// True after `ResumedNoWait` until either a clean window proves no-wait stayed healthy or
+    /// refusals send us back into `waiting`.
+    resumed_pending: bool,
+    /// Consecutive `ResumedNoWait` probes that immediately fell back to `waiting`.
+    resume_failures: u32,
     /// Pictures left before another refusal burst may widen the hold again.
     widen_cooldown: u32,
 }
@@ -91,6 +100,8 @@ impl SkippedPicture {
             missed_often: false,
             settling: MISSED_OF,
             waiting: false,
+            resumed_pending: false,
+            resume_failures: 0,
             widen_cooldown: 0,
         }
     }
@@ -106,6 +117,8 @@ impl SkippedPicture {
         self.missed_often = false;
         self.settling = MISSED_OF;
         self.waiting = false;
+        self.resumed_pending = false;
+        self.resume_failures = 0;
         self.widen_cooldown = 0;
     }
 
@@ -144,12 +157,22 @@ impl SkippedPicture {
             self.refused = self.refused.saturating_add(1);
         }
         let mut outcome = ShownOutcome::Unchanged;
-        if !refused && self.pictures >= PICTURES_SHORTEN {
+        let window = if self.waiting {
+            PICTURES_SHORTEN.saturating_mul(1u32 << self.resume_failures.min(4))
+        } else {
+            PICTURES_SHORTEN
+        };
+        if !refused && self.pictures >= window {
             if self.refused <= REFUSED_SHORTEN {
                 if self.waiting {
-                    self.waiting = false;
-                    outcome = ShownOutcome::ResumedNoWait;
+                    if self.resume_failures < MAX_RESUME_FAILURES {
+                        self.waiting = false;
+                        self.resumed_pending = true;
+                        outcome = ShownOutcome::ResumedNoWait;
+                    }
                 } else {
+                    self.resumed_pending = false;
+                    self.resume_failures = 0;
                     let next = self.hold_us.saturating_sub(HOLD_STEP_US).max(self.base_us);
                     if next < self.hold_us {
                         self.hold_us = next;
@@ -191,6 +214,9 @@ impl SkippedPicture {
         self.widen_cooldown = WIDEN_COOLDOWN;
         if self.hold_us > refresh_us {
             self.waiting = true;
+            if std::mem::take(&mut self.resumed_pending) {
+                self.resume_failures = self.resume_failures.saturating_add(1);
+            }
             return None;
         }
         self.hold_us += HOLD_STEP_US;
