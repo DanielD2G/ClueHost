@@ -148,6 +148,14 @@ fn poll_sc26_never_locks_or_wakes_input_queue_when_empty_or_idle() {
 }
 
 #[test]
+fn sc26_direct_hid_is_skipped_under_gamescope_unless_overridden() {
+    assert!(super::super::sc26_direct_hid_allowed_for(false, None));
+    assert!(!super::super::sc26_direct_hid_allowed_for(true, None));
+    assert!(super::super::sc26_direct_hid_allowed_for(true, Some("1")));
+    assert!(!super::super::sc26_direct_hid_allowed_for(false, Some("0")));
+}
+
+#[test]
 fn sc26_disabled_when_controllers_off_never_opens_hid_or_disables_lizard_mode() {
     use std::sync::{Arc, Mutex};
     use crate::steam_controller_2026::{HidBackend, HidDevice, HidDeviceInfo, Sc26Manager};

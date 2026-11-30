@@ -284,12 +284,20 @@ impl Gamepads {
         let one_player = self.one_player;
         let limit = self.controller_limit();
         // Close yielded SC26 handles and rescan resumed ones completely outside InputQueue locks.
-        let (sc26_cancelled, sc26_removed) =
-            self.sc26
-                .arbitrate_hid(&self.arbitration, &sdl_used, one_player, limit);
-        if !opening {
-            self.sc26.probe_needed();
-        }
+        let (sc26_cancelled, sc26_removed) = if self.sc26_disabled && self.sc26.is_empty() {
+            (Vec::new(), Vec::new())
+        } else {
+            let res = self.sc26.arbitrate_hid(
+                &self.arbitration,
+                &sdl_used,
+                one_player,
+                limit,
+            );
+            if !opening && !self.sc26_disabled {
+                self.sc26.probe_needed();
+            }
+            res
+        };
         self.assign_slots();
         if !sc26_cancelled.is_empty() || !sc26_removed.is_empty() || (!opening && self.has_unannounced()) {
             sink.with(|q| {

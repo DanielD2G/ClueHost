@@ -65,6 +65,9 @@ impl Gamepads {
     /// Scans and probes physical SC26 devices outside the `InputQueue` mutex before stream start
     /// or reconnect announcement so `announce_all` performs zero blocking HID I/O under lock.
     pub fn prepare_sc26_announce(&mut self) {
+        if self.sc26_disabled {
+            return;
+        }
         let used: Vec<u8> = self.pads.iter().map(|p| p.index).collect();
         let _ = self.sc26.scan(
             &self.arbitration,

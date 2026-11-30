@@ -139,6 +139,31 @@ pub fn quit_mask(combo: crate::config::GamepadQuitCombo) -> u32 {
         }
 }
 
+/// Environment override (`=1`) to force direct SC26 raw-HID claiming inside Gamescope, or (`=0`)
+/// to disable it anywhere (`nightjar#236`).
+pub const SC26_HID_ENV: &str = "NIGHTJAR_SC26_HID";
+
+/// Pure decision for whether Nightjar may claim a physical Steam Controller (2026) directly via
+/// `SDL_hid_*` (`/dev/hidraw*`). Inside Gamescope (SteamOS / Bazzite Gaming Mode), Steam Input
+/// already owns the physical controller and translates it into mouse, gamepad, and overlay events;
+/// opening `/dev/hidraw*` alongside Steam Input causes double inputs and bypasses the Steam
+/// Overlay (`nightjar#236`).
+pub(crate) fn sc26_direct_hid_allowed_for(gamescope: bool, env_value: Option<&str>) -> bool {
+    match env_value.map(str::trim) {
+        Some("1") => true,
+        Some("0") => false,
+        _ => !gamescope,
+    }
+}
+
+pub(crate) fn sc26_direct_hid_allowed() -> bool {
+    #[cfg(target_os = "linux")]
+    let gamescope = crate::handheld::gamescope();
+    #[cfg(not(target_os = "linux"))]
+    let gamescope = false;
+    sc26_direct_hid_allowed_for(gamescope, std::env::var(SC26_HID_ENV).ok().as_deref())
+}
+
 impl Gamepads {
     /// Snapshot for `nightjar-desktop-ui` without exposing `sdl3-sys`.
     pub fn view(&self) -> PadsView {
@@ -165,7 +190,16 @@ impl Gamepads {
     }
 
     pub fn configure(&mut self, settings: &crate::config::Settings) {
-        self.sc26_disabled = !settings.controllers;
+        let direct_allowed = sc26_direct_hid_allowed();
+        if !direct_allowed && settings.controllers {
+            static LOGGED: std::sync::Once = std::sync::Once::new();
+            LOGGED.call_once(|| {
+                eprintln!(
+                    "nightjar: Steam Controller direct HID skipped under gamescope (Steam Input manages it; set {SC26_HID_ENV}=1 to force)"
+                );
+            });
+        }
+        self.sc26_disabled = !settings.controllers || !direct_allowed;
         if self.sc26_disabled {
             self.sc26.close_all();
             self.sc26_events.clear();
@@ -241,7 +275,7 @@ impl Gamepads {
         // SAFETY: read-only SDL query by joystick instance id before opening.
         let (pre_vid, pre_pid) =
             unsafe { (SDL_GetGamepadVendorForID(id), SDL_GetGamepadProductForID(id)) };
-        if nightjar_policy::sc26_hid::is_sc26(pre_vid, pre_pid) {
+        if nightjar_policy::sc26_hid::is_sc26(pre_vid, pre_pid) && sc26_direct_hid_allowed() {
             // Claimed directly by the SC26 HID driver so SDL does not open a duplicate handle.
             // Keep Lizard Mode untouched when controllers are disabled.
             if !self.sc26_disabled {
