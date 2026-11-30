@@ -43,9 +43,13 @@ pub(super) fn finish_worker(worker: thread::JoinHandle<()>, name: &str) {
 /// return it for the caller to drop before a replacement is opened. A consumer
 /// hands a lent capture texture back only to a live producer: the WGC helper
 /// owns the shared textures and their keyed mutexes, and ending its process
-/// first would return the texture to a dead producer. `check` surfaces a
-/// capture failure, `stopped` ends a worker whose stream stopped, `wait` paces
-/// the retries, and `deadline` bounds them.
+/// first would return the texture to a dead producer.
+///
+/// Every failure returns the capture with the error instead of dropping it:
+/// a recovery that fails while a stream still holds a lent texture must hand
+/// the capture to [`release_deferred_capture`], which waits for the stream to
+/// release it. `check` surfaces a capture failure, `stopped` ends a worker
+/// whose stream stopped, `wait` paces the retries, and `deadline` bounds them.
 fn keep_until_consumers_released<C>(
     capture: C,
     mut consumers_released: impl FnMut() -> Result<bool>,
@@ -53,19 +57,47 @@ fn keep_until_consumers_released<C>(
     stopped: impl Fn() -> bool,
     mut wait: impl FnMut(),
     deadline: Instant,
-) -> Result<C> {
-    while !consumers_released()? {
-        check()?;
-        if stopped() {
-            bail!("capture stopped while releasing resources");
+) -> std::result::Result<C, (C, anyhow::Error)> {
+    loop {
+        match consumers_released() {
+            Ok(true) => return Ok(capture),
+            Ok(false) => {}
+            Err(error) => return Err((capture, error)),
         }
-        anyhow::ensure!(
-            Instant::now() < deadline,
-            "streams did not release the lost capture device"
-        );
+        if let Err(error) = check() {
+            return Err((capture, error));
+        }
+        if stopped() {
+            return Err((
+                capture,
+                anyhow::anyhow!("capture stopped while releasing resources"),
+            ));
+        }
+        if Instant::now() >= deadline {
+            return Err((
+                capture,
+                anyhow::anyhow!("streams did not release the lost capture device"),
+            ));
+        }
         wait();
     }
-    Ok(capture)
+}
+
+/// Drop a lost capture only once every stream that may still read a texture it
+/// lent is gone. [`Latest::fail`] has already ended the streams whose capture
+/// failed; `released` says that every one of them has dropped the stream's
+/// [`Source`] and therefore its encoder (a teardown drops the encoder before
+/// the capture lease), keeping a WGC helper alive until no lent texture can
+/// return to it. A stream that never ends keeps the capture and its helper
+/// alive instead of returning a texture to an ended producer.
+fn release_deferred_capture<C>(mut released: impl FnMut() -> bool, deferred: Option<C>) {
+    let Some(capture) = deferred else {
+        return;
+    };
+    while !released() {
+        thread::sleep(Duration::from_millis(10));
+    }
+    drop(capture);
 }
 
 impl Drop for Source {
@@ -180,6 +212,10 @@ impl Media {
         // Before the wait below begins: the capture's tries end within it.
         let started = Instant::now();
         let thread = thread::Builder::new().name("capture".into()).spawn(move || {
+            // A reopen that fails keeps its lost capture here until it may
+            // drop, outside the closure that reports the failure, so an
+            // unhealthy recovery cannot free a helper its streams still use.
+            let mut lost_cleanup: Option<Capture> = None;
             let result = (|| -> Result<()> {
                 let _com = ComGuard::new()?;
                 let _priority = Priority::new();
@@ -235,16 +271,22 @@ impl Media {
                 // `chosen` is normally the stream's own backend; a display whose
                 // Windows Graphics Capture picture stopped asks for Desktop
                 // Duplication instead. A refused switch keeps the working one.
-                let reopen = |lost: Capture,
-                              target: &(String, u64),
-                              previous_output: &str,
-                              chosen: &str|
+                let mut reopen = |lost: Capture,
+                                  target: &(String, u64),
+                                  previous_output: &str,
+                                  chosen: &str|
                  -> Result<(Capture, bool, (String, u64), u64)> {
                     let recovery_started = Instant::now();
                     // Desktop Duplication reports the pointer's shape only
                     // when it changes; the new capture starts from this one.
                     let mut pointer = lost.pointer();
-                    worker.begin_recovery()?;
+                    // A capture the worker already failed on still keeps its
+                    // lent textures with the streams; every exit from here
+                    // parks it for deferred release.
+                    if let Err(error) = worker.begin_recovery() {
+                        lost_cleanup = Some(lost);
+                        return Err(error);
+                    }
                     let deadline = Instant::now() + Duration::from_secs(30);
                     // The lost capture (and, for a window, the WGC helper that
                     // lent its textures) stays alive until every stream has
@@ -252,14 +294,20 @@ impl Media {
                     // to its producer, and no device is freed under an encoder.
                     // It still drops before a new device is made, so Windows
                     // cannot hand out the stale adapter (see above).
-                    let lost = keep_until_consumers_released(
+                    let lost = match keep_until_consumers_released(
                         lost,
                         || Ok(worker.consumers_released()),
                         || worker.check(),
                         || worker_stop.load(Ordering::Acquire),
                         || timer.until(Instant::now() + Duration::from_millis(2)),
                         deadline,
-                    )?;
+                    ) {
+                        Ok(lost) => lost,
+                        Err((lost, error)) => {
+                            lost_cleanup = Some(lost);
+                            return Err(error);
+                        }
+                    };
                     drop(lost);
                     let release_ms = recovery_started.elapsed().as_millis();
                     let mut missing_since = None;
@@ -865,6 +913,15 @@ impl Media {
                 let _ = worker.fail(format!("{e:#}"));
                 tracing::error!(error=%format!("{e:#}"),"capture worker stopped");
             }
+            // A failed recovery's capture outlives the streams it was reporting
+            // to: `Source::drop` runs after its last session's teardown dropped
+            // that session's encoder, so a lent helper texture never goes back
+            // to a process that has gone. The stopped path returns `Ok` above,
+            // so this must run on every exit.
+            release_deferred_capture(
+                || worker_stop.load(Ordering::Acquire),
+                lost_cleanup.take(),
+            );
         })?;
         let latest = Arc::new(Source {
             warnings,
@@ -940,7 +997,8 @@ mod tests {
             || false,
             || {},
             Instant::now() + Duration::from_secs(5),
-        )?;
+        )
+        .expect("the capture is kept until its consumers released it");
         assert_eq!(checked.get(), 3);
         assert!(alive.load(Ordering::Acquire));
         drop(kept);
@@ -948,8 +1006,37 @@ mod tests {
         Ok(())
     }
 
+    /// A failed recovery keeps its capture alive until the consumer that holds
+    /// its lent texture releases it, then drops it.
+    fn failure_keeps_capture_until_release(failure: (Capture, anyhow::Error), expected: &str) {
+        let (capture, error) = failure;
+        assert!(error.to_string().contains(expected), "{error}");
+        let alive = capture.0.clone();
+        assert!(
+            alive.load(Ordering::Acquire),
+            "the capture dropped on the failed recovery"
+        );
+        let calls = std::cell::Cell::new(0u32);
+        let probe = alive.clone();
+        release_deferred_capture(
+            || {
+                calls.set(calls.get() + 1);
+                assert!(
+                    probe.load(Ordering::Acquire),
+                    "the capture dropped before its consumer released it"
+                );
+                calls.get() > 1
+            },
+            Some(capture),
+        );
+        assert!(
+            !alive.load(Ordering::Acquire),
+            "the capture stayed after its consumer released it"
+        );
+    }
+
     #[test]
-    fn a_lost_capture_is_refused_when_its_stream_stopped_or_its_consumers_never_released() {
+    fn a_lost_capture_stays_alive_on_every_failed_recovery_path_until_consumers_release() {
         let stopped = keep_until_consumers_released(
             Capture(Arc::new(AtomicBool::new(true))),
             || Ok(false),
@@ -957,21 +1044,41 @@ mod tests {
             || true,
             || {},
             Instant::now() + Duration::from_secs(5),
-        );
-        assert!(stopped.unwrap_err().to_string().contains("stopped"));
-        let timed_out = keep_until_consumers_released(
+        )
+        .unwrap_err();
+        failure_keeps_capture_until_release(stopped, "capture stopped while releasing resources");
+
+        let check_failed = keep_until_consumers_released(
+            Capture(Arc::new(AtomicBool::new(true))),
+            || Ok(false),
+            || -> Result<()> { anyhow::bail!("capture failed") },
+            || false,
+            || {},
+            Instant::now() + Duration::from_secs(5),
+        )
+        .unwrap_err();
+        failure_keeps_capture_until_release(check_failed, "capture failed");
+
+        let released_failed = keep_until_consumers_released(
+            Capture(Arc::new(AtomicBool::new(true))),
+            || -> Result<bool> { anyhow::bail!("acknowledgement failed") },
+            || Ok(()),
+            || false,
+            || {},
+            Instant::now() + Duration::from_secs(5),
+        )
+        .unwrap_err();
+        failure_keeps_capture_until_release(released_failed, "acknowledgement failed");
+
+        let expired = keep_until_consumers_released(
             Capture(Arc::new(AtomicBool::new(true))),
             || Ok(false),
             || Ok(()),
             || false,
             || {},
             Instant::now(),
-        );
-        assert!(
-            timed_out
-                .unwrap_err()
-                .to_string()
-                .contains("did not release the lost capture device")
-        );
+        )
+        .unwrap_err();
+        failure_keeps_capture_until_release(expired, "did not release the lost capture device");
     }
 }
