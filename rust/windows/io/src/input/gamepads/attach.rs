@@ -228,21 +228,21 @@ impl Gamepads {
         if self.decks.contains_key(&id) {
             return Ok(true);
         }
+        let mode = self.policy.steam_deck;
+        if mode == DeckPad::VirtualPad {
+            self.deck_failed.insert(id);
+            return Ok(false);
+        }
         let steam = self
             .arrivals
             .get(&id)
             .is_some_and(|(kind, _)| *kind == CTYPE_STEAM);
-        if !steam
+        if (mode == DeckPad::Auto && !steam)
             || self.deck_failed.contains(&id)
             || self.switch2s.contains_key(&id)
             || self.attaching.contains_key(&(AttachKind::Switch2, id))
             || self.attaching.contains_key(&(AttachKind::Deck, id))
         {
-            return Ok(false);
-        }
-        let mode = self.policy.steam_deck;
-        if mode == DeckPad::VirtualPad {
-            self.deck_failed.insert(id);
             return Ok(false);
         }
         self.wait_detach_before_plug(id);

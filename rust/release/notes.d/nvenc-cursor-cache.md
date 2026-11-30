@@ -1,1 +1,0 @@
-- Reduced idle desktop GPU usage on NVIDIA and AMD hosts: NVENC now reuses the last converted frame on cursor-only desktop updates (`!desktop_updated`), and when `minimum_fps_target` is left at its default, a completely static desktop backs off from 20 fps to 2 fps keepalives after 2 seconds (resuming at full rate with zero added latency on the next real frame).

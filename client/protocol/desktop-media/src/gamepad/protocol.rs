@@ -660,14 +660,18 @@ pub(super) fn send_state(pad: &Pad, mask: u16, queue: &mut InputQueue) {
 pub(super) fn describe(pad: &Pad) -> (u8, u32, u16) {
     // SAFETY: an open gamepad; read-only queries.
     unsafe {
-        let kind = match SDL_GetGamepadType(pad.handle) {
-            SDL_GAMEPAD_TYPE_XBOX360 | SDL_GAMEPAD_TYPE_XBOXONE => CTYPE_XBOX,
-            SDL_GAMEPAD_TYPE_PS3 | SDL_GAMEPAD_TYPE_PS4 | SDL_GAMEPAD_TYPE_PS5 => CTYPE_PS,
-            SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO
-            | SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT
-            | SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT
-            | SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR => CTYPE_NINTENDO,
-            _ => CTYPE_UNKNOWN,
+        let kind = if super::steam_deck_imu::is_steam_deck_pad(pad.usb_id, &pad.name) {
+            rubylight_protocol::steam_controller::LI_CTYPE_STEAM
+        } else {
+            match SDL_GetGamepadType(pad.handle) {
+                SDL_GAMEPAD_TYPE_XBOX360 | SDL_GAMEPAD_TYPE_XBOXONE => CTYPE_XBOX,
+                SDL_GAMEPAD_TYPE_PS3 | SDL_GAMEPAD_TYPE_PS4 | SDL_GAMEPAD_TYPE_PS5 => CTYPE_PS,
+                SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO
+                | SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT
+                | SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT
+                | SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR => CTYPE_NINTENDO,
+                _ => CTYPE_UNKNOWN,
+            }
         };
         let kind = pad.mapping.arrival_type(kind);
         let mut supported = 0u32;
@@ -860,6 +864,7 @@ mod tests {
             let parsed_default_caps: u16 =
                 default_launch.split(':').nth(2).unwrap().parse().unwrap();
             assert_eq!(parsed_default_caps & motion_caps, 0);
+            assert_eq!(kind, rubylight_protocol::steam_controller::LI_CTYPE_STEAM);
             assert_ne!(kind, CTYPE_PS);
 
             // Pinning to PlayStation (or Nintendo) attaches the hidraw IMU and advertises motion

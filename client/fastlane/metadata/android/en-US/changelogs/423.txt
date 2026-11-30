@@ -1,0 +1,3 @@
+• Steam Deck in Game Mode now announces itself as a Steam Deck controller to Rubylight so automatic usbip-win2 passthrough works (still falling back to Xbox when usbip-win2 isn't installed).
+• Fixed extra controller buttons (such as 8BitDo Ultimate 2 L4/R4) not registering in-stream on Android, and updated Controller Test to reflect custom button mappings.
+• Defaulted Google Play releases to Production.

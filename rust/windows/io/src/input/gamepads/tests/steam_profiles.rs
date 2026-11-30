@@ -621,3 +621,21 @@ fn async_attach_motion_requests_drain_once_and_clear_on_disconnect() {
     pads.apply(&state(0, 0)).unwrap();
     assert!(pads.motion_requests().is_empty());
 }
+
+#[test]
+fn explicit_steam_deck_mode_attaches_even_when_client_announces_xbox() {
+    let mut pads = scripted_pads();
+    pads.policy.steam_deck = butterpollo_input_policy::input_policy::DeckPad::SteamDeck;
+    pads.test_attach_hook = Some(std::sync::Arc::new(|_kind, _id| Ok(())));
+    let arrival = Event::Arrival {
+        id: 0,
+        kind: 1,
+        capabilities: 0,
+        buttons: 0xFFFF,
+    };
+    pads.apply(&arrival).unwrap();
+    assert!(
+        pads.attaching.contains_key(&(attach::AttachKind::Deck, 0)),
+        "explicit steam_deck_controller = steam_deck should attach even when client announces Xbox"
+    );
+}
