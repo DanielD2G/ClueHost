@@ -143,8 +143,10 @@ public final class PcKeyboardOverlay extends LinearLayout {
     }
 
     private void showLayoutName() {
-        layoutName.setText(PcKeyboardLayout.US.equals(controller.layout().id)
-                ? R.string.pc_keyboard_layout_us : R.string.pc_keyboard_layout_de);
+        String id = controller.layout().id;
+        layoutName.setText(PcKeyboardLayout.FR.equals(id) ? R.string.pc_keyboard_layout_fr
+                : PcKeyboardLayout.DE.equals(id) ? R.string.pc_keyboard_layout_de
+                : R.string.pc_keyboard_layout_us);
     }
 
     @Override

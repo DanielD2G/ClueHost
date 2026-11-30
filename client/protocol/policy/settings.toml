@@ -2608,7 +2608,7 @@ tier = "more"
 kind = "list"
 xml_default = "auto"
 scope = "global"
-advice = "Pick the legends of the on-screen PC keyboard. Automatic follows the system language (German or English). Keys send positions, so the PC's Windows layout decides the character: set both alike."
+advice = "Pick the legends of the on-screen PC keyboard. Automatic follows the system language (German, French or English). Keys send positions, so the PC's Windows layout decides the character: set both alike."
 
 [[android_setting]]
 key = "seekbar_pc_keyboard_size"

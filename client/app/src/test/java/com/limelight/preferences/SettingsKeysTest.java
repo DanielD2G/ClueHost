@@ -524,6 +524,18 @@ public class SettingsKeysTest {
     }
 
     @Test
+    public void pcKeyboardPickerListsFrenchAfterGerman() {
+        Application app = RuntimeEnvironment.getApplication();
+        assertEquals(Arrays.asList("auto", "us", "de", "fr"),
+                Arrays.asList(app.getResources().getStringArray(R.array.pc_keyboard_layout_values)));
+        String[] names = app.getResources().getStringArray(R.array.pc_keyboard_layout_names);
+        assertEquals(4, names.length);
+        assertEquals(app.getString(R.string.pc_keyboard_layout_us), names[1]);
+        assertEquals(app.getString(R.string.pc_keyboard_layout_de), names[2]);
+        assertEquals(app.getString(R.string.pc_keyboard_layout_fr), names[3]);
+    }
+
+    @Test
     public void profileStoreKeysKeepTheirNames() {
         assertEquals("StreamProfiles", StreamProfiles.PREFERENCES);
         assertEquals(Arrays.asList("order", "next_id", "name.", "values.", "active", "auto", "rule.mobile",

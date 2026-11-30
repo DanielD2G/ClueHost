@@ -5,6 +5,7 @@ import android.hardware.input.InputManager;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.View;
+import android.widget.TextView;
 
 import com.limelight.GameKeyboardOverlayTest.Capture;
 import com.limelight.GameKeyboardOverlayTest.RecordingConnection;
@@ -332,6 +333,22 @@ public class GamePcKeyboardOverlayTest {
         assertTrue(takenByPcKeyboard(game, padEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MENU, gamepad(), PAD_ID)));
         assertEquals(2, connection.keys.size());
         assertEquals(0x8000 | 0x0D, connection.keys.get(0)[0]);
+    }
+
+    @Test
+    public void theHeaderCyclesThroughTheThreeLayouts() {
+        Game game = pcKeyboardGame(new RecordingConnection());
+        game.prefConfig.pcKeyboardLayout = "us";
+        ReflectionHelpers.callInstanceMethod(game.keyboardInput, "togglePcKeyboard");
+        PcKeyboardOverlay overlay = ReflectionHelpers.getField(game, "pcKeyboard");
+        TextView name = ReflectionHelpers.getField(overlay, "layoutName");
+        assertEquals(game.getString(R.string.pc_keyboard_layout_us), name.getText().toString());
+        ReflectionHelpers.callInstanceMethod(overlay, "cycleLayout");
+        assertEquals(game.getString(R.string.pc_keyboard_layout_de), name.getText().toString());
+        ReflectionHelpers.callInstanceMethod(overlay, "cycleLayout");
+        assertEquals(game.getString(R.string.pc_keyboard_layout_fr), name.getText().toString());
+        ReflectionHelpers.callInstanceMethod(overlay, "cycleLayout");
+        assertEquals(game.getString(R.string.pc_keyboard_layout_us), name.getText().toString());
     }
 
     @Test
