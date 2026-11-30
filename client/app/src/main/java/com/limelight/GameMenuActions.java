@@ -60,6 +60,11 @@ final class GameMenuActions {
         return streamMenuTerminal;
     }
 
+    /** "Why did my stream stutter?" from the refresh-drop prompt, after that prompt closes. */
+    void openStreamDoctor() {
+        doctor.show();
+    }
+
     void showStreamDialog(android.app.Dialog dialog) {
         showStreamDialog(dialog, false);
     }

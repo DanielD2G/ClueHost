@@ -8,6 +8,7 @@ import com.limelight.binding.video.HdrFormatPolicy;
 import com.limelight.binding.video.HdrPolicy;
 import com.limelight.binding.video.HdrRecomposition;
 import com.limelight.binding.video.PerformanceOverlay;
+import com.limelight.binding.video.RefreshDropPrompt;
 import com.limelight.binding.video.RefreshSwitchDiagnosis;
 import com.limelight.binding.video.RefreshSwitchMonitor;
 import com.limelight.binding.video.Sdr10Policy;
@@ -17,6 +18,7 @@ import com.limelight.nvstream.http.NvApp;
 import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.preferences.PreferenceConfiguration;
 import com.limelight.ui.CompositorHeartbeat;
+import com.limelight.ui.NavigationDialogBuilder;
 import com.limelight.ui.StreamGlass;
 import android.os.Build;
 import android.os.Looper;
@@ -40,6 +42,8 @@ final class GameVideoRefresh {
             new DisplayFrameRatePolicy.ContentRateVote();
     // Tells why the screen did not follow the vote (see RefreshSwitchDiagnosis); created once connected.
     private RefreshSwitchMonitor refreshSwitchMonitor;
+    // The Stream Doctor prompt for a diagnosed drop: once per stream, from the monitor's settled result.
+    private final RefreshDropPrompt refreshDropPrompt = new RefreshDropPrompt();
     // Fallback recovery for pinned phone displays (e.g. OriginOS/ColorOS AMOLED LTPO) that drop
     // back to 60 Hz after UI views go idle (#168): stage 1 re-applies the pinned mode and frame
     // rate vote; stage 2 starts a UI compositor heartbeat if the display stays dropped or drops again.
@@ -256,6 +260,7 @@ final class GameVideoRefresh {
         if (refreshSwitchMonitor == null) {
             refreshSwitchMonitor = new RefreshSwitchMonitor(game);
         }
+        refreshDropPrompt.reset();
         game.bitrateHandler.removeCallbacks(output.pollRefreshSwitch);
         game.bitrateHandler.postDelayed(output.pollRefreshSwitch, 1000);
     }
@@ -293,7 +298,26 @@ final class GameVideoRefresh {
         Float voteHz = game.surfaceCreated && !game.useArr ? game.appSurfaceFrameRateVote : null;
         String text = refreshSwitchMonitor.poll(nowMs, display, voteHz, output.appSurfaceSeamlessOnly);
         if (game.messages.status("refresh", text)) game.overlays.updatePerformanceOverlay();
-        recoverPinnedRefresh(nowMs, display, voteHz, refreshSwitchMonitor.lastSettled());
+        RefreshSwitchDiagnosis.Result settled = refreshSwitchMonitor.lastSettled();
+        promptRefreshDrop(settled, output.appSurfaceSeamlessOnly);
+        recoverPinnedRefresh(nowMs, display, voteHz, settled);
+    }
+
+    // The Stream Doctor's prompt, from the same settled result the status line and the doctor's evidence use: a screen
+    // that fell below the stream's vote is announced once, so its OEM steps can be read while the stream still runs.
+    private void promptRefreshDrop(RefreshSwitchDiagnosis.Result settled, boolean seamlessOnly) {
+        if (game.isHidingOverlays || !game.foreground || !refreshDropPrompt.fires(settled)) return;
+        // The player is already in the stream's own menu, where the doctor is one row away.
+        if (game.streamMenu != null) return;
+        LimeLog.warning("Stream Doctor: prompting for the refresh drop: " + settled.logLine(seamlessOnly));
+        game.menuActions.showStreamDialog(new NavigationDialogBuilder(game)
+                .setTitle(R.string.health_title)
+                .setMessage(RefreshDropPrompt.message(game, settled, Build.VERSION.SDK_INT,
+                        Build.MANUFACTURER, Build.BRAND))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.health_title,
+                        (dialog, which) -> game.streamMenuAction = game.menuActions::openStreamDoctor)
+                .create());
     }
 
     boolean canKeepRefreshHeartbeat() {

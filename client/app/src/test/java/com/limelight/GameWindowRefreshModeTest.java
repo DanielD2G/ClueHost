@@ -13,6 +13,7 @@ import android.view.WindowManager;
 
 import com.limelight.binding.video.MediaCodecDecoderRenderer;
 import com.limelight.binding.video.MediaCodecHelper;
+import com.limelight.binding.video.RefreshSwitchDiagnosis;
 import com.limelight.binding.video.RefreshSwitchMonitorTest;
 import com.limelight.preferences.PreferenceConfiguration;
 import com.limelight.ui.StreamView;
@@ -25,6 +26,7 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadow.api.Shadow;
+import org.robolectric.shadows.ShadowDialog;
 import org.robolectric.shadows.ShadowSurfaceView;
 import org.robolectric.shadows.ShadowSystemClock;
 import org.robolectric.util.ReflectionHelpers;
@@ -491,6 +493,72 @@ public class GameWindowRefreshModeTest {
             Shadows.shadowOf(RuntimeEnvironment.getApplication().getPackageManager())
                     .setSystemFeature(PackageManager.FEATURE_LEANBACK, false);
             RefreshSwitchMonitorTest.FakePanel.clear();
+        }
+    }
+
+    @Test
+    @Config(sdk = 35, shadows = {GameFrameRateTest.FrameRateSurface.class, RefreshSwitchMonitorTest.FakePanel.class})
+    public void aDiagnosedRefreshDropPromptsTheStreamDoctorOnceAndAStableScreenDoesNot() {
+        Display.Mode m60 = RefreshSwitchMonitorTest.mode(1, 60f);
+        Display.Mode m144 = RefreshSwitchMonitorTest.mode(2, 144f);
+        RefreshSwitchMonitorTest.FakePanel.set(m144, m60, m144);
+        Game activity = Robolectric.buildActivity(Game.class).get();
+        PreferenceConfiguration prefs = new PreferenceConfiguration();
+        prefs.width = 2400;
+        prefs.height = 1080;
+        prefs.fps = 120;
+        android.widget.FrameLayout holder = new android.widget.FrameLayout(activity);
+        StreamView view = new StreamView(activity);
+        view.initializeSurface(false);
+        holder.addView(view);
+        attachOverlayViews(activity, holder);
+        ReflectionHelpers.setField(activity, "prefConfig", prefs);
+        ReflectionHelpers.setField(activity, "streamView", view);
+        ReflectionHelpers.setField(activity, "renderView", view);
+        ReflectionHelpers.setField(activity, "connected", true);
+        ReflectionHelpers.setField(activity, "foreground", true);
+        ReflectionHelpers.setField(activity, "panelMaxRefreshRate", 144f);
+        ReflectionHelpers.callInstanceMethod(activity.videoOutput, "prepareDisplayForRendering");
+
+        SurfaceTexture texture = new SurfaceTexture(0);
+        Surface surface = new Surface(texture);
+        try {
+            ReflectionHelpers.setField(activity, "videoSurface", surface);
+            ReflectionHelpers.setField(activity, "surfaceCreated", true);
+            vote(activity, surface);
+            ReflectionHelpers.callInstanceMethod(activity.videoOutput, "startRefreshSwitchPolling");
+            ShadowDialog.reset();
+
+            // The panel drops to 60 Hz: nothing to prompt before the diagnosis settles.
+            RefreshSwitchMonitorTest.FakePanel.set(m60, m60, m144);
+            activity.videoOutput.refresh.pollRefreshSwitchTick();
+            assertNull("nothing to say before the diagnosis settles", ShadowDialog.getLatestDialog());
+
+            ShadowSystemClock.advanceBy(Duration.ofMillis(RefreshSwitchDiagnosis.Watcher.SETTLE_MS));
+            activity.videoOutput.refresh.pollRefreshSwitchTick();
+            android.app.Dialog prompt = ShadowDialog.getLatestDialog();
+            assertNotNull("the Stream Doctor prompts for the diagnosed drop", prompt);
+            String message = ((android.widget.TextView) prompt.findViewById(android.R.id.message)).getText().toString();
+            assertTrue("the diagnosis's own evidence is in the prompt", message.contains("144") && message.contains("60"));
+            assertNotNull("the prompt leads to the doctor", prompt.findViewById(android.R.id.button1));
+
+            // The panel keeps falling back: the same drop is not announced every second.
+            ShadowSystemClock.advanceBy(Duration.ofSeconds(1));
+            activity.videoOutput.refresh.pollRefreshSwitchTick();
+            assertSame("the same drop prompts once", prompt, ShadowDialog.getLatestDialog());
+
+            // The screen follows the vote: no prompt.
+            RefreshSwitchMonitorTest.FakePanel.set(m144, m60, m144);
+            ShadowSystemClock.advanceBy(Duration.ofSeconds(1));
+            activity.videoOutput.refresh.pollRefreshSwitchTick();
+            assertSame("a stable screen never prompts", prompt, ShadowDialog.getLatestDialog());
+        } finally {
+            ReflectionHelpers.callInstanceMethod(activity.videoOutput, "stopRefreshSwitchPolling");
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            if (ShadowDialog.getLatestDialog() != null) ShadowDialog.getLatestDialog().dismiss();
+            RefreshSwitchMonitorTest.FakePanel.clear();
+            surface.release();
+            texture.release();
         }
     }
 
