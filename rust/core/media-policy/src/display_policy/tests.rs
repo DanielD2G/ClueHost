@@ -215,7 +215,8 @@ fn a_virtual_display_offers_the_streams_rate_at_the_clients_resolution() {
     // A fixed 60 Hz refresh under a 120 fps stream must not hide the stream's
     // rate from the mode list: the client's 20:9 mode has to be offered at 120.
     assert_eq!(offered(60_000, 120_000), 120_000);
-    // The mode the host applies is already faster: nothing changes.
+    // A configured mode faster than the stream is kept, so the list may offer
+    // more than the stream's rate (240 Hz for a 120 fps stream).
     assert_eq!(offered(240_000, 120_000), 240_000);
     assert_eq!(offered(1_000_000, 240_000), 1_000_000);
     // A slower stream keeps the configured mode.

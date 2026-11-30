@@ -530,12 +530,14 @@ pub fn capped_encode_size(requested: (u32, u32), cap: Option<(u32, u32)>) -> (u3
     (fit(requested.0, cap.0), fit(requested.1, cap.1))
 }
 /// The refresh a stream's own virtual display must advertise at the client's
-/// resolution: the mode the host applies, or the stream's rate when that is
-/// faster. A fixed refresh below the stream (a manual policy kept from a slower
-/// panel) would otherwise hide the client's resolution at the rate the stream
-/// asks for: Windows lists a monitor's modes from the list it arrived with, so
-/// a 2400x1080 client on a 60 Hz fixed refresh never sees 2400x1080@120 there.
-/// The mode the host applies stays the configured one.
+/// resolution: the faster of the mode the host applies and the stream's rate.
+/// A configured 240 Hz mode on a 120 fps stream stays 240 Hz, so the list can
+/// offer more than the stream's rate; a fixed refresh below the stream (a
+/// manual policy kept from a slower panel) would otherwise hide the client's
+/// resolution at the rate the stream asks for. Windows lists a monitor's modes
+/// from the list it arrived with, so a 2400x1080 client on a 60 Hz fixed
+/// refresh never sees 2400x1080@120 there. The host keeps applying the
+/// configured mode.
 pub fn advertised_virtual_rate(applied_mhz: u32, stream_mhz: u32) -> u32 {
     applied_mhz.max(stream_mhz)
 }
