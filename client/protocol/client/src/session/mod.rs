@@ -177,6 +177,10 @@ pub struct SessionConfig {
     /// model, tags and HUD mask, and feeds them in. The app hands the same state to its
     /// presenter.
     pub frame_warp: Option<Arc<crate::frame_warp::FrameWarp>>,
+    /// The host advertised `CursorShapeVersion` 2: cursor shape requests ask for up to 127
+    /// pixels a side instead of the version 1 maximum of 96, and version 2 images carry the
+    /// original extent of a cursor the host had to shrink.
+    pub cursor_shape_large: bool,
 }
 
 /// The decoder's answer for a frame (`DR_OK`, `DR_NEED_IDR`).

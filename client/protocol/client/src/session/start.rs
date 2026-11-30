@@ -226,6 +226,7 @@ pub(super) fn start(
         encryption_enabled: outcome.encryption_enabled,
         control_messages: outcome.host_control_messages.clone(),
         client_roaming: outcome.host_roaming,
+        cursor_shape_large: config.cursor_shape_large,
     };
     if !caps.encrypted_control() {
         return Err(fail(

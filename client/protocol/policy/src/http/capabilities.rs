@@ -176,6 +176,15 @@ impl HostCapabilities {
     pub fn native_features(&self) -> u32 {
         (u32::from(self.has(Feature::PyroWaveRecords)))
             | (u32::from(self.has(Feature::ControllerIdentity)) << 1)
+            | (u32::from(self.cursor_shape_large()) << 2)
+    }
+
+    /// The host's `CursorShapeVersion` is 2: it accepts a cursor request edge above 96 and may
+    /// send version 2 images that carry the original extent of a shrunk cursor.
+    pub fn cursor_shape_large(&self) -> bool {
+        self.evidence
+            .as_ref()
+            .is_some_and(|evidence| evidence.cursor_shape_version >= 2)
     }
 
     pub fn offers_enhancement(&self, bit: u8) -> bool {

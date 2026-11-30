@@ -146,6 +146,30 @@ fn cursor_shapes_follow_the_spec() {
         CursorShape::decode(&image[..image.len() - 1]),
         Err("wrong length")
     );
+    // Version 2 IMAGE adds the host's original extent before the pixels.
+    let mut shrunk = vec![2, 3, 0, 0, 9, 0, 0, 0];
+    shrunk.extend_from_slice(&[2, 0, 1, 0, 1, 0, 0, 0, 1, 0, 150, 0, 4, 0, 2, 0]);
+    shrunk.extend_from_slice(&[0xab; 8]);
+    assert_eq!(
+        CursorShape::decode(&shrunk),
+        Ok(CursorShape::Image {
+            id: 9,
+            width: 2,
+            height: 1,
+            hotspot_x: 1,
+            hotspot_y: 0,
+            scale_percent: 150,
+            original_width: 4,
+            original_height: 2,
+            rgba: vec![0xab; 8],
+        })
+    );
+    let mut short_original = shrunk.clone();
+    short_original[20] = 1;
+    assert_eq!(
+        CursorShape::decode(&short_original),
+        Err("original extent out of range")
+    );
     assert!(matches!(cursor_shape(&image), ControlEvent::CursorShape(_)));
     assert!(matches!(
         cursor_shape(&[1, 0]),

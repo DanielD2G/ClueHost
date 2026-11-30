@@ -15,6 +15,9 @@ use crate::control::haptics;
 
 /// Largest edge of a cursor image the client accepts (docs/protocol/cursor-shape.md).
 pub const CURSOR_SHAPE_MAX_EDGE: u16 = rubylight_protocol::cursor_shape::MAX_EDGE;
+/// Largest edge a cursor shape request sends unless the host advertised
+/// `CursorShapeVersion` 2; a version 1 host rejects anything above this.
+pub const CURSOR_SHAPE_REQUEST_MAX_EDGE: u16 = rubylight_protocol::cursor_shape::LEGACY_MAX_EDGE;
 
 /// Sunshine's per-frame FEC report (`SS_FRAME_FEC_STATUS`). All fields are big-endian on
 /// the wire.
@@ -214,7 +217,7 @@ impl ClientMessage {
             } => {
                 let bytes = rubylight_protocol::cursor_shape::CursorShapeRequest {
                     enabled: *enabled,
-                    max_edge: CURSOR_SHAPE_MAX_EDGE,
+                    max_edge: CURSOR_SHAPE_REQUEST_MAX_EDGE,
                     want_position: *want_position,
                 }
                 .encode_bytes();
@@ -427,7 +430,7 @@ mod tests {
                 want_position: false,
             }
             .payload(),
-            [1, 1, 127, 0]
+            [1, 1, 96, 0]
         );
         assert_eq!(
             ClientMessage::CursorShapeRequest {
@@ -435,7 +438,7 @@ mod tests {
                 want_position: true,
             }
             .payload(),
-            [2, 1, 127, 0, 1]
+            [2, 1, 96, 0, 1]
         );
         assert_eq!(
             ClientMessage::CursorShapeRequest {
@@ -443,7 +446,7 @@ mod tests {
                 want_position: false,
             }
             .payload(),
-            [1, 0, 127, 0]
+            [1, 0, 96, 0]
         );
         assert_eq!(
             ClientMessage::ClockSync(ClockSyncRequest::default()).delivery(),

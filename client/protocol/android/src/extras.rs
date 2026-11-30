@@ -17,6 +17,16 @@ use rubylight_protocol::rate_change::RateChangeRequest;
 use rubylight_protocol::stream_dvr::{ClipResult, HostState, Op, Request};
 use rubylight_protocol::text_input::TextInputRequest;
 
+/// `HostCapabilities.NATIVE_CURSOR_SHAPE_LARGE`: the host advertised `CursorShapeVersion` 2, so
+/// a cursor shape request may ask for 127 px a side and images may carry the original extent.
+pub(crate) const HOST_FEATURE_CURSOR_SHAPE_LARGE: i32 = 4;
+
+/// Whether `hostFeatures` from `MoonBridge.startConnection` has
+/// [`HOST_FEATURE_CURSOR_SHAPE_LARGE`].
+pub(crate) fn cursor_shape_large(host_features: i32) -> bool {
+    host_features & HOST_FEATURE_CURSOR_SHAPE_LARGE != 0
+}
+
 /// `LI_ERR_UNSUPPORTED`: the Java side falls back (touch to mouse, for example).
 pub const LI_ERR_UNSUPPORTED: i32 = -5501;
 
@@ -109,15 +119,15 @@ pub fn hdr_metadata_bytes(m: &HdrMetadata) -> [u8; 26] {
 /// The 0x5541 message for a decoded shape, as the Java side parses it
 /// (docs/protocol/cursor-shape.md).
 pub fn cursor_shape_message(shape: &CursorShape) -> Vec<u8> {
-    let header = |kind: u8, id: u32| {
-        let mut out = vec![1, kind, 0, 0];
+    let header = |version: u8, kind: u8, id: u32| {
+        let mut out = vec![version, kind, 0, 0];
         out.extend_from_slice(&id.to_le_bytes());
         out
     };
     match shape {
-        CursorShape::Hide => header(0, 0),
-        CursorShape::Default => header(1, 0),
-        CursorShape::Show { id } => header(2, *id),
+        CursorShape::Hide => header(1, 0, 0),
+        CursorShape::Default => header(1, 1, 0),
+        CursorShape::Show { id } => header(1, 2, *id),
         CursorShape::Image {
             id,
             width,
@@ -125,14 +135,21 @@ pub fn cursor_shape_message(shape: &CursorShape) -> Vec<u8> {
             hotspot_x,
             hotspot_y,
             scale_percent,
+            original_width,
+            original_height,
             rgba,
         } => {
-            let mut out = header(3, *id);
+            let original = *original_width != 0 || *original_height != 0;
+            let mut out = header(if original { 2 } else { 1 }, 3, *id);
             for word in [*width, *height, *hotspot_x, *hotspot_y] {
                 out.extend_from_slice(&word.to_le_bytes());
             }
             out.extend_from_slice(&[1, 0]);
             out.extend_from_slice(&scale_percent.to_le_bytes());
+            if original {
+                out.extend_from_slice(&original_width.to_le_bytes());
+                out.extend_from_slice(&original_height.to_le_bytes());
+            }
             out.extend_from_slice(rgba);
             out
         }

@@ -164,6 +164,8 @@ public final class HostCapabilities {
     public static final int PYROWAVE_CODEC_BITS = 0x00800000 | 0x01000000 | 0x02000000 | 0x04000000;
     public static final int NATIVE_PYROWAVE_RECORDS = 1;
     public static final int NATIVE_CONTROLLER_IDENTITY = 2;
+    /** The host advertised CursorShapeVersion 2 (cursor images up to 127 px and the original extent of shrunk ones). */
+    public static final int NATIVE_CURSOR_SHAPE_LARGE = 4;
     public static final String NVIDIA_ENHANCEMENTS_FIELD = "NvidiaEnhancements";
     public static final String MAX_VIDEO_PACKET_FIELD = "MaxVideoPacket";
     public static final int MAX_VIDEO_PACKET = 8192;

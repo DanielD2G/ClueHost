@@ -220,23 +220,32 @@ impl Offered {
                 text_input::SERVERINFO_VERSION.to_string(),
             ));
         }
-        for (offered, field) in [
-            (self.keyboard_layout, keyboard_layout::SERVERINFO_FIELD),
-            (self.pen_barrel_roll, pen::SERVERINFO_FIELD),
-            (self.cursor_shape, cursor_shape::SERVERINFO_FIELD),
-            (self.pipeline_rates, pipeline_rates::SERVERINFO_FIELD),
-            (
-                self.display_scale,
+        if self.keyboard_layout {
+            fields.push((keyboard_layout::SERVERINFO_FIELD, version()));
+        }
+        if self.pen_barrel_roll {
+            fields.push((pen::SERVERINFO_FIELD, version()));
+        }
+        if self.cursor_shape {
+            fields.push((
+                cursor_shape::SERVERINFO_FIELD,
+                cursor_shape::SERVERINFO_VERSION.to_string(),
+            ));
+        }
+        if self.pipeline_rates {
+            fields.push((pipeline_rates::SERVERINFO_FIELD, version()));
+        }
+        if self.display_scale {
+            fields.push((
                 crate::display_policy::DISPLAY_SCALE_SERVERINFO_FIELD,
-            ),
-            (
-                self.second_screen,
+                version(),
+            ));
+        }
+        if self.second_screen {
+            fields.push((
                 crate::display_policy::SECOND_SCREEN_SERVERINFO_FIELD,
-            ),
-        ] {
-            if offered {
-                fields.push((field, version()));
-            }
+                version(),
+            ));
         }
         if self.frame_warp {
             fields.push((

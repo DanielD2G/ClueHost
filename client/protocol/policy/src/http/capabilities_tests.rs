@@ -663,3 +663,20 @@ fn party_audio_needs_the_serverinfo_field_and_the_native_feature() {
     let restored = HostCapabilities::from_versioned_json(&offered.to_versioned_json().unwrap());
     assert!(restored.has(Feature::PartyAudio));
 }
+
+#[test]
+fn large_cursor_requests_need_cursor_shape_version_2() {
+    let xml =
+        include_str!("../../../../app/src/test/resources/protocol/rubylight-30-serverinfo.xml");
+    let v2 = HostCapabilities::from_server_info_xml(xml).unwrap();
+    assert!(v2.cursor_shape_large());
+    assert_eq!(v2.native_features() & 4, 4);
+    let v1 = xml.replace(
+        "<CursorShapeVersion>2</CursorShapeVersion>",
+        "<CursorShapeVersion>1</CursorShapeVersion>",
+    );
+    let v1 = HostCapabilities::from_server_info_xml(&v1).unwrap();
+    assert!(!v1.cursor_shape_large());
+    assert_eq!(v1.native_features() & 4, 0);
+    assert!(v1.has(Feature::CursorShape), "version 1 still sends shapes");
+}

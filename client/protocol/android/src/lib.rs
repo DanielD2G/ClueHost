@@ -217,6 +217,8 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_startConnecti
                     frame_warp::MASK_MAX_WIDTH,
                 )
             }),
+        // HostCapabilities.NATIVE_CURSOR_SHAPE_LARGE: CursorShapeVersion 2.
+        cursor_shape_large: extras::cursor_shape_large(host_features),
     };
     engine::start(
         bridge,

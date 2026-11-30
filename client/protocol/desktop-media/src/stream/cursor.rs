@@ -107,7 +107,11 @@ fn os_cursor_scale(dst_w: f32, stream_w: i32, pixel_density: f32) -> f32 {
     let pixels = dst_w / stream_w as f32;
     if cfg!(target_os = "macos") {
         // Render pixels per point: an NSImage cursor is sized in points.
-        let density = if pixel_density.is_finite() { pixel_density.clamp(1.0, 4.0) } else { 1.0 };
+        let density = if pixel_density.is_finite() {
+            pixel_density.clamp(1.0, 4.0)
+        } else {
+            1.0
+        };
         pixels / density
     } else {
         pixels
@@ -133,7 +137,13 @@ impl OsSprite {
         // allocation bounded while still scaling with the picture.
         let edge = self.width.max(self.height).max(1) as f32;
         let factor = factor.min(1024.0 / edge);
-        geometry(self.width, self.height, self.hotspot.0, self.hotspot.1, factor)
+        geometry(
+            self.width,
+            self.height,
+            self.hotspot.0,
+            self.hotspot.1,
+            factor,
+        )
     }
 
     fn destroy(&mut self) {
@@ -184,6 +194,40 @@ fn geometry(width: u32, height: u32, x: u16, y: u16, factor: f32) -> (u32, u32, 
         h,
         ((x as f32 * factor).round() as u32).min(w - 1),
         ((y as f32 * factor).round() as u32).min(h - 1),
+    )
+}
+
+/// The image at the host's full extent when it had to shrink the cursor to the client's edge:
+/// the sent pixels upscaled by the ratio the host sent, and the hotspot with them.
+fn restore(
+    width: u16,
+    height: u16,
+    hotspot_x: u16,
+    hotspot_y: u16,
+    original_width: u16,
+    original_height: u16,
+    rgba: Vec<u8>,
+) -> (u16, u16, u16, u16, Vec<u8>) {
+    if original_width == 0 || original_height == 0 {
+        return (width, height, hotspot_x, hotspot_y, rgba);
+    }
+    let source = RgbaImage::from_raw(u32::from(width), u32::from(height), rgba)
+        .expect("validated cursor image");
+    let pixels = scale(
+        source,
+        u32::from(original_width),
+        u32::from(original_height),
+    );
+    let at = |point: u16, from: u16, to: u16| {
+        ((u32::from(point) * u32::from(to) + u32::from(from) / 2) / u32::from(from))
+            .min(u32::from(to) - 1) as u16
+    };
+    (
+        original_width,
+        original_height,
+        at(hotspot_x, width, original_width),
+        at(hotspot_y, height, original_height),
+        pixels.into_raw(),
     )
 }
 
@@ -317,8 +361,19 @@ impl Cursor {
                 hotspot_x,
                 hotspot_y,
                 scale_percent: _,
+                original_width,
+                original_height,
                 rgba,
             } => {
+                let (width, height, hotspot_x, hotspot_y, rgba) = restore(
+                    width,
+                    height,
+                    hotspot_x,
+                    hotspot_y,
+                    original_width,
+                    original_height,
+                    rgba,
+                );
                 let width = u32::from(width);
                 let height = u32::from(height);
                 let source =
@@ -391,9 +446,20 @@ impl Cursor {
                 hotspot_x,
                 hotspot_y,
                 scale_percent: _,
+                original_width,
+                original_height,
                 rgba,
             } => {
                 self.overlay_hidden = false;
+                let (width, height, hotspot_x, hotspot_y, rgba) = restore(
+                    width,
+                    height,
+                    hotspot_x,
+                    hotspot_y,
+                    original_width,
+                    original_height,
+                    rgba,
+                );
                 let width = u32::from(width);
                 let height = u32::from(height);
                 let hx = f32::from(hotspot_x).min(width.saturating_sub(1) as f32);
@@ -636,6 +702,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_shrunk_host_cursor_is_drawn_at_its_original_extent() {
+        let mut cursor = Cursor::default();
+        cursor.enabled = true;
+        cursor.overlay_mode = true;
+        let rgba = [0u8, 0, 0, 255].repeat(127 * 127);
+        cursor
+            .apply(CursorShape::Image {
+                id: 1,
+                width: 127,
+                height: 127,
+                hotspot_x: 50,
+                hotspot_y: 40,
+                scale_percent: 198,
+                original_width: 256,
+                original_height: 256,
+                rgba,
+            })
+            .unwrap();
+        let sprite = &cursor.overlay_cache[0].1;
+        assert_eq!((sprite.width, sprite.height), (256, 256));
+        assert_eq!(sprite.hotspot, (101.0, 81.0));
+        // Half the picture's size: the original 256 px, not the 127 the host shrank it to.
+        let rect = sprite.draw_rect(0.0, 0.0, 0.5);
+        assert_eq!((rect.w, rect.h), (128.0, 128.0));
+    }
+
+    #[test]
     fn cursor_size_follows_the_picture_and_keeps_hotspot_inside() {
         // Issue 232: a 96 px pointer from a 3456-wide, 300%-scale virtual display shown in a
         // 1728-point-wide window is 48 points, not 96 * 100 / 300 = 32 or 32 * 2 = 64.
@@ -652,7 +745,12 @@ mod tests {
     #[test]
     fn the_picture_sets_the_os_cursor_scale() {
         let mut cursor = Cursor::default();
-        let dst = SDL_FRect { x: 0.0, y: 0.0, w: 3456.0, h: 2234.0 };
+        let dst = SDL_FRect {
+            x: 0.0,
+            y: 0.0,
+            w: 3456.0,
+            h: 2234.0,
+        };
         // macOS cursors are surfaces in points; elsewhere they are physical pixels.
         let expected = |width: f32| {
             if cfg!(target_os = "macos") {
@@ -676,11 +774,17 @@ mod tests {
     fn the_fallback_arrow_is_drawn_at_the_picture_scale() {
         let arrow = default_arrow_sprite();
         let at_half = arrow.draw_rect(100.0, 200.0, 0.5);
-        assert_eq!((at_half.x, at_half.y, at_half.w, at_half.h), (100.0, 200.0, 6.0, 9.0));
+        assert_eq!(
+            (at_half.x, at_half.y, at_half.w, at_half.h),
+            (100.0, 200.0, 6.0, 9.0)
+        );
         // A host image of the same bitmap at the same picture scale lands in the same place.
         let image = OverlaySprite::new(12, 18, (0.0, 0.0), vec![0; 12 * 18 * 4]);
         let rect = image.draw_rect(100.0, 200.0, 0.5);
-        assert_eq!((rect.x, rect.y, rect.w, rect.h), (at_half.x, at_half.y, at_half.w, at_half.h));
+        assert_eq!(
+            (rect.x, rect.y, rect.w, rect.h),
+            (at_half.x, at_half.y, at_half.w, at_half.h)
+        );
     }
 
     #[test]
@@ -789,6 +893,8 @@ mod tests {
                     hotspot_x: 1,
                     hotspot_y: 2,
                     scale_percent: 200,
+                    original_width: 0,
+                    original_height: 0,
                     rgba,
                 })
                 .unwrap()

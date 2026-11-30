@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use rubylight_protocol::cursor_shape::{
-    CACHE_ENTRIES, CURSOR_POSITION_BYTES, MAX_SCALE, MIN_SCALE,
+    CACHE_ENTRIES, CURSOR_POSITION_BYTES, LEGACY_MAX_EDGE, MAX_SCALE, MIN_SCALE,
 };
 pub use rubylight_protocol::cursor_shape::{
     CURSOR_POSITION_MESSAGE_TYPE, CURSOR_SHAPE_MESSAGE_TYPE, CURSOR_SHAPE_REQUEST_MESSAGE_TYPE,
@@ -355,7 +355,8 @@ fn take_shape(
         None => CursorShape::Hide,
         Some(noted) => {
             let display_scale = session.scale.as_ref().map_or(MIN_SCALE, |s| s.1);
-            match image(&noted, session.max_edge, display_scale) {
+            let keep_original = session.max_edge > LEGACY_MAX_EDGE;
+            match image(&noted, session.max_edge, display_scale, keep_original) {
                 Converted::Hidden => CursorShape::Hide,
                 Converted::Unusable(why) => {
                     tracing::warn!(
@@ -420,6 +421,8 @@ fn hash(image: &CursorImage) -> u64 {
         image.hotspot_x,
         image.hotspot_y,
         image.scale,
+        image.original_width,
+        image.original_height,
     ];
     for byte in fields
         .iter()
@@ -490,8 +493,10 @@ fn outline(rgba: &mut [u8], width: usize, height: usize, inverting: &[bool]) {
 
 /// The pointer as straight-alpha RGBA, at most `max_edge` on a side. Pixels that invert the
 /// screen become black with a white outline around the glyph; a shape larger than `max_edge`
-/// is shrunk, and its hotspot and scale with it.
-fn image(noted: &Noted, max_edge: u16, display_scale: u16) -> Converted {
+/// is shrunk, and its hotspot and scale with it. A client that asked for more than
+/// [`LEGACY_MAX_EDGE`] also gets the full extent in `original_width`/`original_height`, so it
+/// can draw the pointer at the size the host drew it.
+fn image(noted: &Noted, max_edge: u16, display_scale: u16, keep_original: bool) -> Converted {
     let (width, height) = (noted.width as usize, noted.height as usize);
     if width == 0 || height == 0 || width > 1024 || height > 1024 {
         return Converted::Unusable("size");
@@ -525,8 +530,8 @@ fn image(noted: &Noted, max_edge: u16, display_scale: u16) -> Converted {
     ];
     let edge = usize::from(max_edge.max(1));
     let longer = width.max(height);
-    let (image_width, image_height, pixels, scale) = if longer <= edge {
-        (width, height, rgba, display_scale)
+    let (image_width, image_height, pixels, scale, original) = if longer <= edge {
+        (width, height, rgba, display_scale, (0, 0))
     } else {
         let to_width = (width * edge / longer).max(1);
         let to_height = (height * edge / longer).max(1);
@@ -536,6 +541,11 @@ fn image(noted: &Noted, max_edge: u16, display_scale: u16) -> Converted {
             to_height,
             shrink(&rgba, (width, height), (to_width, to_height)),
             scale.max(MIN_SCALE),
+            if keep_original {
+                (width, height)
+            } else {
+                (0, 0)
+            },
         )
     };
     let at = |point: usize, from: usize, to: usize| (point * to / from).min(to - 1) as u16;
@@ -545,6 +555,8 @@ fn image(noted: &Noted, max_edge: u16, display_scale: u16) -> Converted {
         hotspot_x: at(hotspot[0], width, image_width),
         hotspot_y: at(hotspot[1], height, image_height),
         scale,
+        original_width: original.0 as u16,
+        original_height: original.1 as u16,
         pixels,
     })
 }

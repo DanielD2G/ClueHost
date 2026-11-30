@@ -1,6 +1,14 @@
 use super::*;
 
 #[test]
+fn large_cursor_shapes_follow_the_host_feature_bit() {
+    assert!(!cursor_shape_large(0));
+    assert!(!cursor_shape_large(2), "controller identity only");
+    assert!(cursor_shape_large(4));
+    assert!(cursor_shape_large(6));
+}
+
+#[test]
 fn passthrough_keeps_only_the_codecs_java_can_route() {
     use rubylight_protocol::audio_ext::{CODEC_AC3, CODEC_EAC3, CODEC_OPUS, CODEC_PCM};
     assert_eq!(audio_passthrough(0), 0);
@@ -234,7 +242,20 @@ fn cursor_shapes_encode_back_to_the_wire_form() {
             hotspot_x: 1,
             hotspot_y: 0,
             scale_percent: 150,
+            original_width: 0,
+            original_height: 0,
             rgba: vec![0xab; 8],
+        },
+        CursorShape::Image {
+            id: 10,
+            width: 2,
+            height: 1,
+            hotspot_x: 1,
+            hotspot_y: 0,
+            scale_percent: 150,
+            original_width: 4,
+            original_height: 2,
+            rgba: vec![0xcd; 8],
         },
     ];
     for shape in shapes {

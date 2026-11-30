@@ -308,7 +308,30 @@ impl ControlSession {
 
     fn queue(&mut self, message: &ClientMessage) -> bool {
         let mut payload = std::mem::take(&mut self.payload_buf);
-        message.encode_payload_into(&mut payload);
+        payload.clear();
+        if let ClientMessage::CursorShapeRequest {
+            enabled,
+            want_position,
+        } = message
+        {
+            // A version 1 host accepts at most 96 pixels a side; only a host that advertised
+            // CursorShapeVersion 2 takes 127.
+            let max_edge = if self.caps.cursor_shape_large {
+                rubylight_protocol::cursor_shape::MAX_EDGE
+            } else {
+                rubylight_protocol::cursor_shape::LEGACY_MAX_EDGE
+            };
+            payload.extend_from_slice(
+                &rubylight_protocol::cursor_shape::CursorShapeRequest {
+                    enabled: *enabled,
+                    max_edge,
+                    want_position: *want_position,
+                }
+                .encode_bytes(),
+            );
+        } else {
+            message.encode_payload_into(&mut payload);
+        }
         let ok = self.push(
             message.message_type(),
             &payload,

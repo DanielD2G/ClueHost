@@ -90,6 +90,11 @@ pub enum CursorShape {
         hotspot_y: u16,
         /// The host display's scale in percent (100 = 96 DPI).
         scale_percent: u16,
+        /// The host's full width before it shrank the image to `width`, or 0 when it did not
+        /// shrink (version 2 messages only).
+        original_width: u16,
+        /// The host's full height before it shrank the image to `height`, or 0.
+        original_height: u16,
         /// Straight-alpha sRGB RGBA, rows top to bottom.
         rgba: Vec<u8>,
     },
@@ -97,8 +102,9 @@ pub enum CursorShape {
 
 pub const CURSOR_SHAPE_HEADER_BYTES: usize = 8;
 pub const CURSOR_SHAPE_IMAGE_HEADER_BYTES: usize = 12;
+pub const CURSOR_SHAPE_IMAGE_HEADER_BYTES_V2: usize = 16;
 pub const CURSOR_SHAPE_MAX_PAYLOAD: usize = CURSOR_SHAPE_HEADER_BYTES
-    + CURSOR_SHAPE_IMAGE_HEADER_BYTES
+    + CURSOR_SHAPE_IMAGE_HEADER_BYTES_V2
     + CURSOR_SHAPE_MAX_EDGE as usize * CURSOR_SHAPE_MAX_EDGE as usize * 4;
 
 impl CursorShape {
@@ -108,15 +114,16 @@ impl CursorShape {
         if data.len() < CURSOR_SHAPE_HEADER_BYTES {
             return Err("short header");
         }
-        if data[0] != 1 {
+        if !matches!(data[0], 1 | 2) {
             return Err("unknown version");
         }
         if u16_at(2) != 0 {
             return Err("reserved header bytes set");
         }
+        let version = data[0];
         let id = u32::from_le_bytes([data[4], data[5], data[6], data[7]]);
         let simple = |shape: Self| {
-            if data.len() != CURSOR_SHAPE_HEADER_BYTES {
+            if version != 1 || data.len() != CURSOR_SHAPE_HEADER_BYTES {
                 Err("wrong length")
             } else {
                 Ok(shape)
@@ -129,12 +136,23 @@ impl CursorShape {
             2 | 3 if id == 0 => Err("zero id"),
             2 => simple(Self::Show { id }),
             3 => {
-                if data.len() < CURSOR_SHAPE_HEADER_BYTES + CURSOR_SHAPE_IMAGE_HEADER_BYTES {
+                let image_header = if version == 2 {
+                    CURSOR_SHAPE_IMAGE_HEADER_BYTES_V2
+                } else {
+                    CURSOR_SHAPE_IMAGE_HEADER_BYTES
+                };
+                let start = CURSOR_SHAPE_HEADER_BYTES + image_header;
+                if data.len() < start {
                     return Err("short image header");
                 }
                 let (width, height) = (u16_at(8), u16_at(10));
                 let (hotspot_x, hotspot_y) = (u16_at(12), u16_at(14));
                 let scale_percent = u16_at(18);
+                let (original_width, original_height) = if version == 2 {
+                    (u16_at(20), u16_at(22))
+                } else {
+                    (0, 0)
+                };
                 let edges = 1..=CURSOR_SHAPE_MAX_EDGE;
                 if !edges.contains(&width) || !edges.contains(&height) {
                     return Err("image size out of range");
@@ -151,7 +169,14 @@ impl CursorShape {
                 if !(100..=400).contains(&scale_percent) {
                     return Err("scale out of range");
                 }
-                let start = CURSOR_SHAPE_HEADER_BYTES + CURSOR_SHAPE_IMAGE_HEADER_BYTES;
+                if (original_width != 0 || original_height != 0)
+                    && (original_width < width
+                        || original_height < height
+                        || original_width > rubylight_protocol::cursor_shape::MAX_ORIGINAL_EDGE
+                        || original_height > rubylight_protocol::cursor_shape::MAX_ORIGINAL_EDGE)
+                {
+                    return Err("original extent out of range");
+                }
                 if data.len() != start + usize::from(width) * usize::from(height) * 4 {
                     return Err("wrong length");
                 }
@@ -162,6 +187,8 @@ impl CursorShape {
                     hotspot_x,
                     hotspot_y,
                     scale_percent,
+                    original_width,
+                    original_height,
                     rgba: data[start..].to_vec(),
                 })
             }

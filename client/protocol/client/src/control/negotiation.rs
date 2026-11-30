@@ -36,6 +36,9 @@ pub struct HostCapabilities {
     pub control_messages: Vec<u16>,
     /// The host takes roaming probes (`a=x-rl-roaming`); without it the client sends none.
     pub client_roaming: bool,
+    /// The host advertised `CursorShapeVersion` 2: it accepts a cursor request edge above 96
+    /// and may send version 2 images carrying the original extent of a shrunk cursor.
+    pub cursor_shape_large: bool,
 }
 
 impl HostCapabilities {
@@ -87,6 +90,7 @@ mod tests {
             feature_flags: feature::PEN_TOUCH_EVENTS,
             control_messages: vec![0x5531],
             client_roaming: false,
+            cursor_shape_large: false,
         };
         assert!(caps.is_sunshine() && caps.encrypted_control() && caps.control_v2());
         assert!(caps.sunshine_extensions());

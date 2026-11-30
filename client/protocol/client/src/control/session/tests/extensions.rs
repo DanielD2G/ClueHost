@@ -729,6 +729,25 @@ fn cursor_position_needs_0x5542_and_drops_stale_sequences() {
             want_position: false,
         })
         .unwrap();
+    // A version 1 host accepts at most 96 px a side, so the enable stays within it.
+    let sent = host_reads(&mut v1_host);
+    assert_eq!(sent[0].2, 0x5540);
+    assert_eq!(sent[0].3, [1, 1, 96, 0]);
+    // The pre-version-2 host decoder, 1..=96 only, takes these bytes and would reject 127.
+    let legacy_decode = |data: &[u8]| {
+        let max = u16::from_le_bytes([data[2], data[3]]);
+        (1..=96).contains(&max).then_some(max)
+    };
+    assert_eq!(legacy_decode(&sent[0].3), Some(96));
+    assert_eq!(legacy_decode(&[1, 1, 127, 0]), None);
+    assert_eq!(
+        rubylight_protocol::cursor_shape::CursorShapeRequest::decode(&sent[0].3),
+        Some(rubylight_protocol::cursor_shape::CursorShapeRequest {
+            enabled: true,
+            max_edge: 96,
+            want_position: false,
+        })
+    );
     let pos1 = CursorPosition {
         visible: true,
         x_norm: 1000,
@@ -748,7 +767,34 @@ fn cursor_position_needs_0x5542_and_drops_stale_sequences() {
         .unwrap();
     let sent = host_reads(&mut v2_host);
     assert_eq!(sent[0].2, 0x5540);
-    assert_eq!(sent[0].3, [2, 1, 127, 0, 1]);
+    assert_eq!(sent[0].3, [2, 1, 96, 0, 1]);
+
+    // A host that advertised CursorShapeVersion 2 takes the 127 px edge.
+    let mut large = ControlSession::new(
+        HostCapabilities {
+            control_messages: vec![0x5540],
+            cursor_shape_large: true,
+            ..rubylight()
+        },
+        &KEY,
+        SessionOptions::default(),
+    );
+    large
+        .send(ClientMessage::CursorShapeRequest {
+            enabled: true,
+            want_position: false,
+        })
+        .unwrap();
+    let sent = host_reads(&mut large);
+    assert_eq!(sent[0].3, [1, 1, 127, 0]);
+    assert_eq!(
+        rubylight_protocol::cursor_shape::CursorShapeRequest::decode(&sent[0].3),
+        Some(rubylight_protocol::cursor_shape::CursorShapeRequest {
+            enabled: true,
+            max_edge: 127,
+            want_position: false,
+        })
+    );
 
     let pos5 = CursorPosition {
         visible: true,

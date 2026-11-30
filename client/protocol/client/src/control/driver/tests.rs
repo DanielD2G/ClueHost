@@ -397,6 +397,7 @@ fn a_connect_none_of_whose_datagrams_left_fails_with_the_error() {
         encryption_enabled: super::super::negotiation::encryption::CONTROL_V2,
         control_messages: Vec::new(),
         client_roaming: false,
+        cursor_shape_large: false,
     };
     inject_sends(Some(Err(UNREACHABLE)));
     let result = connect(config, caps, &[0; 16], SessionOptions::default());
@@ -744,6 +745,7 @@ fn control_connect_stops_promptly_on_interrupt() {
         encryption_enabled: super::super::negotiation::encryption::CONTROL_V2,
         control_messages: Vec::new(),
         client_roaming: false,
+        cursor_shape_large: false,
     };
     let trigger = interrupt.clone();
     std::thread::spawn(move || {

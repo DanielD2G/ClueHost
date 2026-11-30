@@ -322,7 +322,7 @@ With `always_send_scancodes` on (the default), a key the client did not normaliz
 
 ### 0x5540, 0x5541 and 0x5542 cursor shape and position
 
-As Nightjar's [cursor shape protocol](../client/docs/protocol/cursor-shape.md): a 4-byte v1 request (or 5-byte v2 request with `flags` bit 0 set to opt into position sync), shapes (`0x5541`) with an 8-byte header (and for an image 12 more bytes plus width × height × 4 bytes of RGBA, at most 127 pixels a side, with 32 cached ids on each side), and optional unreliable 12-byte normalized cursor positions (`0x5542`: `0 version = 1`, `1 flags` bit 0 = visible, `2 x_norm u16`, `4 y_norm u16`, `6 reserved u16`, `8 seq u32`) sent whenever the host cursor moves or toggles visibility while the client opted in. Clients that send a v1 request never receive `0x5542`.
+As Nightjar's [cursor shape protocol](../client/docs/protocol/cursor-shape.md): a 4-byte v1 request (or 5-byte v2 request with `flags` bit 0 set to opt into position sync), shapes (`0x5541`) with an 8-byte header (and for an image 12 more bytes, or 16 in version 2, plus width × height × 4 bytes of RGBA; at most 96 pixels a side unless the client asked for more on a `CursorShapeVersion` 2 host, up to 127, where a shrunk image also carries its original extent; 32 cached ids on each side), and optional unreliable 12-byte normalized cursor positions (`0x5542`: `0 version = 1`, `1 flags` bit 0 = visible, `2 x_norm u16`, `4 y_norm u16`, `6 reserved u16`, `8 seq u32`) sent whenever the host cursor moves or toggles visibility while the client opted in. Clients that send a v1 request never receive `0x5542`.
 
 ### 0x5543 to 0x5546 Frame Warp
 

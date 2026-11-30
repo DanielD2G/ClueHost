@@ -264,16 +264,23 @@ round_trip!(
         Just(cursor_shape::CursorShape::Hide),
         Just(cursor_shape::CursorShape::Default),
         any::<u32>().prop_map(|id| cursor_shape::CursorShape::Show { id }),
-        (any::<u32>(), 1u16..6, 1u16..6, 0u16..6, 0u16..6, 90u16..410).prop_flat_map(
-            |(id, width, height, hotspot_x, hotspot_y, scale)| {
+        (any::<u32>(), 1u16..6, 1u16..6, 0u16..6, 0u16..6, 90u16..410, any::<bool>()).prop_flat_map(
+            |(id, width, height, hotspot_x, hotspot_y, scale, shrunk)| {
                 vec(any::<u8>(), usize::from(width) * usize::from(height) * 4).prop_map(
                     move |pixels| {
+                        let (original_width, original_height) = if shrunk {
+                            (width * 2, height * 2)
+                        } else {
+                            (0, 0)
+                        };
                         let image = cursor_shape::CursorImage {
                             width,
                             height,
                             hotspot_x,
                             hotspot_y,
                             scale,
+                            original_width,
+                            original_height,
                             pixels,
                         };
                         cursor_shape::CursorShape::Image { id, image }

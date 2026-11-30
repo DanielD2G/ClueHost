@@ -319,7 +319,7 @@ fn a_shape_waits_while_its_display_scale_is_read_elsewhere() {
 }
 
 fn converted(noted: Noted, max_edge: u16, scale: u16) -> CursorImage {
-    match image(&noted, max_edge, scale) {
+    match image(&noted, max_edge, scale, false) {
         Converted::Image(image) => image,
         Converted::Hidden => panic!("hidden"),
         Converted::Unusable(why) => panic!("{why}"),
@@ -457,7 +457,48 @@ fn large_and_unusable_shapes() {
 }
 
 fn image_of(noted: Noted) -> Converted {
-    image(&noted, 96, 100)
+    image(&noted, 96, 100, false)
+}
+
+/// A client that asked for more than 96 px a side gets the host's full extent, so the desktop
+/// can draw a shrunk pointer at the size the host drew it (issue 232).
+#[test]
+fn a_cursor_past_127_keeps_its_original_extent_for_a_v2_client() {
+    let mut big = noted(256, 256, false, [0, 0, 255, 255].repeat(256 * 256));
+    big.hotspot = [200, 100];
+    let Converted::Image(shrunk) = image(&big, 127, 400, true) else {
+        panic!("not an image");
+    };
+    assert_eq!((shrunk.width, shrunk.height), (127, 127));
+    assert_eq!((shrunk.original_width, shrunk.original_height), (256, 256));
+    assert_eq!(shrunk.scale, 198, "400% shrunk by 127/256");
+    assert_eq!((shrunk.hotspot_x, shrunk.hotspot_y), (99, 49));
+    // A version 1 client gets the legacy edge and no original extent.
+    let Converted::Image(old) = image(&big, 96, 400, false) else {
+        panic!("not an image");
+    };
+    assert_eq!((old.width, old.height), (96, 96));
+    assert_eq!((old.original_width, old.original_height), (0, 0));
+    assert_eq!(old.scale, 150);
+}
+
+/// A client that asked for the version 1 edge gets version 1 images: a pre-change Nightjar
+/// rejects version 2, so a new host must never send it there.
+#[test]
+fn an_old_client_gets_version_1_images_within_its_96_edge() {
+    let cursor = ClientCursor::default();
+    cursor.on_request(&request(true, 96), true, 1);
+    let big = solid(256, 256, [30, 40, 50, 255]);
+    cursor.note(Some(pointer(&big, 256, 256)), "D1");
+    let wire = cursor.take(1, Instant::now(), scale(400)).expect("a shape");
+    assert_eq!(wire[0], 1, "version 1 to a client that asked for 96");
+    let CursorShape::Image { image, .. } = CursorShape::decode(&wire).expect("a valid shape")
+    else {
+        panic!("not an image");
+    };
+    assert_eq!((image.width, image.height), (96, 96));
+    assert_eq!((image.original_width, image.original_height), (0, 0));
+    assert_eq!(image.scale, 150);
 }
 
 /// A pointer the video thread notes after the control loop's look is sent on

@@ -2,7 +2,7 @@
 
 [Nightjar docs](../index.md) › [Engineering notes](../index.md#engineering-notes) · [Host feature support](../PARITY-MATRIX.md) · [Controls](../controls.md#touch-modes)
 
-Status: version 1. Nightjar implements the client side, and Rubylight 3.0 the host side. Any host can implement it; a client checks the advertisement, never the host name.
+Status: version 2. Nightjar implements the client side, and Rubylight 3.0 the host side; version 2's larger image edge and original extent came later. Any host can implement it; a client checks the advertisement, never the host name.
 
 In Local cursor touch mode Nightjar draws the pointer on the phone, so it moves with no round trip to the PC. Without help from the host that pointer is always an arrow, and the PC's own cursor can still show in the video a frame or more behind it. This extension lets a host send its cursor image (arrow, I-beam, resize arrows, hand, a game's custom cursor) and whether it is visible, and leave the cursor out of the video while the client draws it.
 
@@ -22,10 +22,10 @@ The client keeps sending absolute mouse positions as it does today; this extensi
 **serverinfo** (`/serverinfo`, HTTP and HTTPS):
 
 ```xml
-<CursorShapeVersion>1</CursorShapeVersion>
+<CursorShapeVersion>2</CursorShapeVersion>
 ```
 
-The highest version of this document the host speaks, as a decimal integer. A host that sends any version also speaks version 1. A missing field, `0` or anything that is not a decimal number from 1 to 65535 means no support. Nightjar shows **Cursor shapes** among the host's features when the field is present and keeps it with the PC's other stored capabilities.
+The highest version of this document the host speaks, as a decimal integer. A host that sends any version also speaks version 1. A missing field, `0` or anything that is not a decimal number from 1 to 65535 means no support. Nightjar shows **Cursor shapes** among the host's features when the field is present and keeps it with the PC's other stored capabilities. Version 1 accepts a request max edge of at most 96; a client sends 96 to such a host. Version 2 accepts up to 127 and may send version 2 `IMAGE`s that carry the original extent of a cursor the host had to shrink.
 
 **Per stream** (RTSP DESCRIBE answer, the same attribute hosts already use for client-to-host control messages):
 
@@ -45,7 +45,7 @@ Both messages travel on the encrypted control stream (`SS_ENC_CONTROL_V2`) as re
 | --- | --- | --- | --- |
 | 0 | u8 | version | 1 (4 bytes) or 2 (5 bytes with `flags`) |
 | 1 | u8 | enabled | 1 = send shapes and leave the cursor out of the video; 0 = stop |
-| 2 | u16 | max edge | Largest width or height the client accepts, 1–127. Nightjar sends 127. |
+| 2 | u16 | max edge | Largest width or height the client accepts, 1–127. Nightjar sends 96 unless the host advertised `CursorShapeVersion` 2, and then 127. |
 | 4 | u8 | flags (v2 only) | bit 0 = opt into unreliable `0x5542` cursor position sync (requires `0x5542` in `a=x-rl-control`) |
 
 Every enable request starts a fresh session: both sides empty their shape cache, and the host sends the current shape (or `HIDE`) right away. Sending enable again therefore resynchronizes a client that lost track. A disable request ends the session; the host stops sending shapes and positions and draws the cursor into the video again. The host also ends the session when the stream ends.
@@ -63,13 +63,13 @@ Sent only while a v2 enable request set `flags` bit 0 and the host advertised `0
 | 6 | u16 | reserved | 0 |
 | 8 | u32 | seq | Monotonically increasing sequence number; clients drop out-of-order packets |
 
-### `0x5541` shape, host to client (8 bytes, or 20 + pixels for `IMAGE`)
+### `0x5541` shape, host to client (8 bytes, or 20 or 24 + pixels for `IMAGE`)
 
 Header:
 
 | Offset | Size | Field | Rule |
 | --- | --- | --- | --- |
-| 0 | u8 | version | 1 |
+| 0 | u8 | version | 1; 2 only for an `IMAGE` that carries its original extent |
 | 1 | u8 | kind | 0 `HIDE`, 1 `DEFAULT`, 2 `SHOW`, 3 `IMAGE` |
 | 2 | u16 | reserved | 0 |
 | 4 | u32 | id | Cache id. 0 for `HIDE` and `DEFAULT`; non-zero for `SHOW` and `IMAGE`. |
@@ -79,7 +79,7 @@ Kinds:
 - `HIDE` (8 bytes): the host cursor is hidden, for example while a game captures the mouse. The client draws no pointer until the next `DEFAULT`, `SHOW` or `IMAGE`.
 - `DEFAULT` (8 bytes): show the client's own default pointer. A host sends it for a cursor it cannot convert.
 - `SHOW` (8 bytes): show the image cached under `id`.
-- `IMAGE` (20 bytes + pixels): define `id` with this image and show it.
+- `IMAGE` (20 or 24 bytes + pixels): define `id` with this image and show it.
 
 `IMAGE` continues after the header:
 
@@ -92,11 +92,13 @@ Kinds:
 | 16 | u8 | format | 1 = RGBA8888 |
 | 17 | u8 | reserved | 0 |
 | 18 | u16 | scale | The host display's scale in percent, 100–400 (100 = 96 DPI) |
-| 20 | width × height × 4 | pixels | Rows top to bottom, no padding; per pixel R, G, B, A in sRGB with straight (not premultiplied) alpha |
+| 20 | u16 | original width | Version 2 only: the host's full width before it shrank the image, or 0; at least `width`, at most 1024 |
+| 22 | u16 | original height | Version 2 only: the host's full height before it shrank the image, or 0; at least `height`, at most 1024 |
+| 20 or 24 | width × height × 4 | pixels | Rows top to bottom, no padding; per pixel R, G, B, A in sRGB with straight (not premultiplied) alpha |
 
-The message length must be exactly 20 + width × height × 4 bytes, so the largest message is 64,536 bytes: 127 is the largest square that fits one encrypted control message, and a larger image needs a fragmented form this version does not have. A host shrinks an image larger than the client's max edge, keeping its aspect and adjusting `scale` with it; if it cannot, it sends `DEFAULT`. Hosts convert monochrome and XOR cursors (such as the classic Windows I-beam) to RGBA, for example black with a white outline around the whole glyph, or send `DEFAULT`. Animated cursors send one `IMAGE` or `SHOW` per frame change and should reuse ids for repeating frames.
+A version 1 message is 20 + width × height × 4 bytes; version 2 is 24 + width × height × 4, so the largest is 64,540 bytes: 127 is the largest square that fits one encrypted control message. A host shrinks an image larger than the client's max edge, keeping its aspect and adjusting `scale` with it. Only a host whose client asked for more than 96 may send version 2; such a client restores the original extent and draws the pointer at the size the host drew it. A version 1 client rejects version 2, so a host never sends it to one. If a host cannot send a shape, it sends `DEFAULT`. Hosts convert monochrome and XOR cursors (such as the classic Windows I-beam) to RGBA, for example black with a white outline around the whole glyph, or send `DEFAULT`. Animated cursors send one `IMAGE` or `SHOW` per frame change and should reuse ids for repeating frames.
 
-**Size on screen.** `scale` is the host display's scale for the image as sent: a host that shrinks a cursor to the max edge scales it down and adjusts `scale` with it. Clients that draw the pointer as a device pointer of their own (Nightjar's Android Local cursor mode) draw one host pixel at 100% scale as one density-independent pixel (dp), so the same cursor looks the same size whether the host display runs at 100% or 200%. Clients that draw the image over the video (Nightjar desktop with Local cursor) draw it at `image × (displayed picture size / stream size)`, so the pointer keeps the size the host drew it relative to the picture; neither display's scale changes it. A host should send the cursor at its display's own scale and set `scale` to match.
+**Size on screen.** `scale` is the host display's scale for the image as sent: a host that shrinks a cursor to the max edge scales it down and adjusts `scale` with it. Clients that draw the pointer as a device pointer of their own (Nightjar's Android Local cursor mode) draw one host pixel at 100% scale as one density-independent pixel (dp), so the same cursor looks the same size whether the host display runs at 100% or 200%. Clients that draw the image over the video (Nightjar desktop with Local cursor) draw it at `image × (displayed picture size / stream size)`, restoring a version 2 image's original extent first, so the pointer keeps the size the host drew it relative to the picture; neither display's scale changes it. A host should send the cursor at its display's own scale and set `scale` to match.
 
 ## Caching
 
@@ -106,7 +108,7 @@ Ids are opaque to the client. A host may derive them from a hash of the image or
 
 ## Client behavior (Nightjar)
 
-- Requests shapes only when the host advertises both the serverinfo field and `0x5540` for the stream, and only while the pointer is drawn locally: on Android in Local cursor touch mode, on the desktop in desktop-pointer mouse mode with the Debug setting **Local cursor** on (the default). It sends `enabled = 0` when the user leaves that mode.
+- Requests shapes only when the host advertises both the serverinfo field and `0x5540` for the stream, and only while the pointer is drawn locally: on Android in Local cursor touch mode, on the desktop in desktop-pointer mouse mode with the Debug setting **Local cursor** on (the default). It sends a max edge of 96, or 127 when the host advertised `CursorShapeVersion` 2, and `enabled = 0` when the user leaves that mode.
 - Accepts `0x5541` only between its own enable and disable requests; anything else is dropped in the native layer.
 - Checks size bounds on the control stream's receive thread and does everything else on a background thread: full validation, conversion, scaling and caching by id. Video, audio and input paths are not touched.
 - On a message it cannot use, logs the reason, draws its own arrow and tells the user once per session that the PC's cursor shape could not be drawn.
@@ -116,4 +118,4 @@ Ids are opaque to the client. A host may derive them from a hash of the image or
 
 - Leave the cursor out of the captured video for the whole session (between enable and disable), and put it back afterwards.
 - Send the current state right after an enable request, then only on changes. Coalesce rapid changes; a cursor rarely needs more than 60 messages per second.
-- Never send `0x5541` to a client that has not enabled the session, and never send an image larger than the client's max edge.
+- Never send `0x5541` to a client that has not enabled the session, and never send an image larger than the client's max edge. Send version 2 `IMAGE`s only to a client whose request asked for more than 96; a version 1 client rejects them.

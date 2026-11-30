@@ -439,6 +439,7 @@ pub(crate) fn connect(
         watch.is_some() && settings.client_roaming,
     );
     config.frame_warp = frame_warp.clone();
+    config.cursor_shape_large = plan.info.capabilities.cursor_shape_large();
     let session = Session::start(
         &host,
         config,
@@ -556,6 +557,7 @@ pub(crate) fn connect(
             && outcome
                 .host_control_messages
                 .contains(&rubylight_protocol::cursor_shape::CURSOR_POSITION_MESSAGE_TYPE),
+        cursor_shape_large: plan.info.capabilities.cursor_shape_large(),
         text_input: plan.info.capabilities.has(Feature::TextInput)
             && outcome
                 .host_control_messages

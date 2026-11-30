@@ -400,6 +400,8 @@ pub(super) fn session_config(
         decode_queue_bound: settings.decode_queue_frames as usize,
         roaming: roaming_config(settings, watching),
         frame_warp: None,
+        // Set by the caller from the host's CursorShapeVersion once serverinfo is known.
+        cursor_shape_large: false,
     }
 }
 
