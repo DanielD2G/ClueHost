@@ -543,7 +543,7 @@ impl Encoder {
         self.session.enforce_pending_bound()?;
         let focus_active = self.focus.settings.is_some() || self.focus.fixed.is_some();
         let format_changed = pool_action == format_444_rtx::PoolAction::DrainAndRebuildConverter;
-        let cached_hit = if repeat
+        let cached_hit = if (repeat || !image.desktop_updated)
             && !focus_active
             && !format_changed
             && let Some(cached) = &self.last_converted

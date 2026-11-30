@@ -1,0 +1,1 @@
+- NVENC now reuses the last converted frame on cursor-only desktop updates (`!desktop_updated`) when the frame texture, cursor, overlay, and luminance are unchanged, avoiding redundant 4K color conversion and dynamic HDR metadata passes on idle desktop pointer movement.
