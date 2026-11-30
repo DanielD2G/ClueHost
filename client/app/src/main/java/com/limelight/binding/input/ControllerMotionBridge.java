@@ -21,6 +21,11 @@ final class ControllerMotionBridge {
     private final ControllerHandler handler;
     // The activity display's rotation for device-orientation motion, read per sample without a Display lookup.
     private final DeviceRotation displayRotation = new DeviceRotation();
+    // Device motion fallback listeners for the on-screen pad in slot 0 (#235).
+    private short onscreenAccelReportRateHz;
+    private short onscreenGyroReportRateHz;
+    private MotionListener onscreenAccelListener;
+    private MotionListener onscreenGyroListener;
 
     ControllerMotionBridge(ControllerHandler handler) {
         this.handler = handler;
@@ -64,6 +69,20 @@ final class ControllerMotionBridge {
                 sendGyroAtRest(context.controllerNumber);
             }
         }
+        stopOnscreenSensors(atRest);
+    }
+
+    void stopOnscreenSensors(boolean atRest) {
+        SensorManager sm = handler.deviceSensorManager;
+        if (onscreenGyroListener != null) {
+            if (sm != null) closeMotionListener(sm, onscreenGyroListener);
+            onscreenGyroListener = null;
+            if (atRest) sendGyroAtRest((short) 0);
+        }
+        if (onscreenAccelListener != null) {
+            if (sm != null) closeMotionListener(sm, onscreenAccelListener);
+            onscreenAccelListener = null;
+        }
     }
 
     void enableSensors() {
@@ -79,6 +98,47 @@ final class ControllerMotionBridge {
         for (ControllerHandler.UsbDeviceContext context : handler.usbDeviceContexts.values()) {
             registerUsbDeviceMotion(context, MoonBridge.LI_MOTION_TYPE_ACCEL);
             registerUsbDeviceMotion(context, MoonBridge.LI_MOTION_TYPE_GYRO);
+        }
+        if (onscreenAccelReportRateHz != 0) {
+            updateOnscreenMotion(MoonBridge.LI_MOTION_TYPE_ACCEL, onscreenAccelReportRateHz);
+        }
+        if (onscreenGyroReportRateHz != 0) {
+            updateOnscreenMotion(MoonBridge.LI_MOTION_TYPE_GYRO, onscreenGyroReportRateHz);
+        }
+    }
+
+    private void updateOnscreenMotion(byte motionType, short reportRateHz) {
+        if (!handler.slots.announcesOnscreenPad() || handler.slots.onscreenDeviceMotionCapabilities() == 0) {
+            stopOnscreenSensors(false);
+            return;
+        }
+        SensorManager sm = handler.deviceSensorManager;
+        if (sm == null) return;
+        switch (motionType) {
+            case MoonBridge.LI_MOTION_TYPE_ACCEL:
+                onscreenAccelReportRateHz = reportRateHz;
+                if (onscreenAccelListener != null) {
+                    closeMotionListener(sm, onscreenAccelListener);
+                    onscreenAccelListener = null;
+                }
+                Sensor accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+                if (handler.sensorsEnabled && reportRateHz != 0 && accel != null) {
+                    onscreenAccelListener = createSensorListener((short) 0, motionType, true, null);
+                    registerMotionListener(sm, accel, onscreenAccelListener, NightjarInputJni.motionSamplingPeriodUs(reportRateHz));
+                }
+                break;
+            case MoonBridge.LI_MOTION_TYPE_GYRO:
+                onscreenGyroReportRateHz = reportRateHz;
+                if (onscreenGyroListener != null) {
+                    closeMotionListener(sm, onscreenGyroListener);
+                    onscreenGyroListener = null;
+                }
+                Sensor gyro = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
+                if (handler.sensorsEnabled && reportRateHz != 0 && gyro != null) {
+                    onscreenGyroListener = createSensorListener((short) 0, motionType, true, null);
+                    registerMotionListener(sm, gyro, onscreenGyroListener, NightjarInputJni.motionSamplingPeriodUs(reportRateHz));
+                }
+                break;
         }
     }
 
@@ -212,6 +272,9 @@ final class ControllerMotionBridge {
                         break;
                 }
             }
+        }
+        if (controllerNumber == 0 && handler.slots.announcesOnscreenPad()) {
+            updateOnscreenMotion(motionType, reportRateHz);
         }
     }
 

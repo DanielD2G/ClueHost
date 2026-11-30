@@ -1021,6 +1021,15 @@ jobs:
             test -s "$file" || { echo "::error::$file is missing from the desktop artifacts"; exit 1; }
           done
           ls -l desktop android
+      - name: Check out release scripts and changelog
+        if: ${{ env.PUBLISH == 'true' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts
+            app/build.gradle
+            fastlane/metadata/android/en-US/changelogs
       - name: Publish to the release
         id: publish
         if: ${{ env.PUBLISH == 'true' }}
@@ -1034,6 +1043,25 @@ jobs:
             DESKTOP_SIGNING="the Windows installers and nightjar.exe are signed by Ramazan Kara (Certum open-source code signing certificate); the other desktop packages (Linux .deb, .rpm, AppImage, Flatpak and tar.gz; macOS zip with an ad-hoc signature, not notarized) are not signed."
           else
             DESKTOP_SIGNING="the desktop packages (Windows installer and zip; Linux .deb, .rpm, AppImage, Flatpak and tar.gz; macOS zip with an ad-hoc signature, not notarized) are not signed."
+          fi
+          SIGNING_NOTE="The APKs are signed by CI with the Nightjar release key; $DESKTOP_SIGNING SHA-256 hashes of everything are in SHA256SUMS-$VERSION.txt."
+          VERSION_CODE=$(sed -n 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' app/build.gradle | head -n 1 || true)
+          CHANGELOG_FILE=""
+          if [[ -n "$VERSION_CODE" && -s "fastlane/metadata/android/en-US/changelogs/$VERSION_CODE.txt" ]]; then
+            CHANGELOG_FILE="fastlane/metadata/android/en-US/changelogs/$VERSION_CODE.txt"
+          fi
+          if [[ -n "$CHANGELOG_FILE" ]]; then
+            {
+              echo "## What's new"
+              echo ""
+              cat "$CHANGELOG_FILE"
+              echo ""
+              echo "---"
+              echo ""
+              echo "$SIGNING_NOTE"
+            } > release-notes.md
+          else
+            printf '%s\n' "$SIGNING_NOTE" > release-notes.md
           fi
           cp desktop/nightjar-desktop-* android/* out/
           (cd out && sha256sum nightjar-* nightjar.apk >"SHA256SUMS-$VERSION.txt")
@@ -1060,17 +1088,12 @@ jobs:
             if [ "${#flags[@]}" != 0 ]; then gh release edit "$GITHUB_REF_NAME" "${flags[@]}"; fi
           else
             gh release create "$GITHUB_REF_NAME" out/* --verify-tag --title "Nightjar $VERSION" \
-              --notes "The APKs are signed by CI with the Nightjar release key; $DESKTOP_SIGNING SHA-256 hashes of everything are in SHA256SUMS-$VERSION.txt." "${flags[@]}"
+              --notes-file release-notes.md "${flags[@]}"
             if [[ $VERSION != *-* ]]; then published_here=true; fi
           fi
           echo "published=$published_here" >> "$GITHUB_OUTPUT"
           echo "::notice::published $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$GITHUB_REF_NAME"
       # A full release removes the RCs it replaces; an RC drops failed RC drafts (rc.mjs prune).
-      - if: ${{ env.PUBLISH == 'true' }}
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-          sparse-checkout: .github/scripts
       - name: Remove replaced release candidates
         if: ${{ env.PUBLISH == 'true' }}
         env:

@@ -601,4 +601,39 @@ public class ControllerOnscreenPlayerTest {
             } finally { handler.destroy(); }
         }
     }
+
+    @Test public void onscreenPadAnnouncesAndStreamsDeviceMotionWhenFallbackIsEnabled() {
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
+            android.hardware.SensorManager sensors = (android.hardware.SensorManager)
+                    activity.get().getSystemService(Context.SENSOR_SERVICE);
+            for (int type : new int[] {android.hardware.Sensor.TYPE_ACCELEROMETER, android.hardware.Sensor.TYPE_GYROSCOPE}) {
+                org.robolectric.Shadows.shadowOf(sensors).addSensor(org.robolectric.shadows.ShadowSensor.newInstance(type));
+            }
+            PreferenceConfiguration prefs = new PreferenceConfiguration();
+            prefs.onscreenController = true;
+            prefs.sendControllers = true;
+            prefs.gamepadMotionSensors = true;
+            prefs.gamepadMotionSensorsFallbackToDevice = true;
+            Connection connection = new Connection(74);
+            ControllerHandler handler = new ControllerHandler(activity.get(), connection, null, prefs);
+            try {
+                handler.prepareControllersForLaunch();
+                handler.slots.sendOnscreenPadArrival();
+                assertTrue(connection.arrivals > 0);
+                short expectedMotion = (short) (MoonBridge.LI_CCAP_ACCEL | MoonBridge.LI_CCAP_GYRO);
+                assertEquals(expectedMotion, (short) (handler.slots.onscreenPadCapabilities() & expectedMotion));
+                assertEquals(MoonBridge.LI_CTYPE_PS, handler.slots.onscreenPadType());
+
+                handler.enableSensors();
+                handler.handleSetMotionEventState((short) 0, MoonBridge.LI_MOTION_TYPE_GYRO, (short) 100);
+                handler.handleSetMotionEventState((short) 0, MoonBridge.LI_MOTION_TYPE_ACCEL, (short) 100);
+                assertNotNull(ReflectionHelpers.getField(handler.motion, "onscreenGyroListener"));
+                assertNotNull(ReflectionHelpers.getField(handler.motion, "onscreenAccelListener"));
+
+                handler.disableSensors();
+                assertNull(ReflectionHelpers.getField(handler.motion, "onscreenGyroListener"));
+                assertNull(ReflectionHelpers.getField(handler.motion, "onscreenAccelListener"));
+            } finally { handler.destroy(); }
+        }
+    }
 }

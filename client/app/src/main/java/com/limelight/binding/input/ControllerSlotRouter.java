@@ -244,6 +244,7 @@ final class ControllerSlotRouter {
                                 ControllerHandler.takesDeviceMotion(handler.prefConfig.gamepadMotionSensorsFallbackToDevice,
                                         (short) (context.controllerNumber - handler.deviceFallbackSlot),
                                         usbContext.device.getCapabilities(), usbContext.buttonMap)) {
+                            handler.motion.stopOnscreenSensors(false);
                             usbContext.deviceSensors = handler.deviceSensorManager;
                             notifyTypeChanged = ControllerHandler.motionOverridesType(usbContext.device.getType(), true, usbContext.buttonMap);
                         }
@@ -313,6 +314,7 @@ final class ControllerSlotRouter {
             // If the gamepad doesn't have motion sensors, use the on-device sensors as a fallback for player 1
             if (handler.prefConfig.gamepadMotionSensorsFallbackToDevice && context.controllerNumber == handler.deviceFallbackSlot && devContext.sensorManager == null &&
                     !ControllerHandler.dropsMotionAndTouchpad(devContext.buttonMap) && !handler.motion.deviceSensorsInUse()) {
+                handler.motion.stopOnscreenSensors(false);
                 devContext.sensorManager = handler.deviceSensorManager;
             }
         }
@@ -391,6 +393,12 @@ final class ControllerSlotRouter {
                 }
             }
         }
+        if (onscreenDeviceMotionCapabilities() != 0
+                && handler.prefConfig.sendControllers
+                && (handler.prefConfig.onscreenController || handler.layoutGamepadUsed)
+                && !hasSlotZeroDevice) {
+            return true;
+        }
         return NightjarInputJni.announcesOnscreenPad(
                 handler.slotStateHandle, handler.prefConfig.sendControllers, handler.prefConfig.onscreenController,
                 handler.layoutGamepadUsed, hasSlotZeroDevice);
@@ -398,11 +406,37 @@ final class ControllerSlotRouter {
 
     void sendOnscreenPadArrival() {
         handler.conn.sendControllerArrivalEvent((byte) 0, handler.getActiveControllerMask(), onscreenPadType(),
-                onscreenPadButtons(), ControllerHandler.onscreenPadCapabilities(handler.steamControlsSession));
+                onscreenPadButtons(), onscreenPadCapabilities());
     }
 
-    // Its own player without the Touchpad button: the host's default pad, announced for its number.
+    /** Device motion capabilities available to the on-screen pad when fallback is on and no physical pad uses them (#235). */
+    short onscreenDeviceMotionCapabilities() {
+        if (!handler.prefConfig.gamepadMotionSensors
+                || !handler.prefConfig.gamepadMotionSensorsFallbackToDevice
+                || handler.deviceSensorManager == null
+                || handler.motion.deviceSensorsInUse()) {
+            return 0;
+        }
+        short caps = 0;
+        if (handler.deviceSensorManager.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER) != null) {
+            caps |= MoonBridge.LI_CCAP_ACCEL;
+        }
+        if (handler.deviceSensorManager.getDefaultSensor(android.hardware.Sensor.TYPE_GYROSCOPE) != null) {
+            caps |= MoonBridge.LI_CCAP_GYRO;
+        }
+        return caps;
+    }
+
+    short onscreenPadCapabilities() {
+        return (short) (ControllerHandler.onscreenPadCapabilities(handler.steamControlsSession)
+                | onscreenDeviceMotionCapabilities());
+    }
+
+    // Its own player without the Touchpad button or motion: the host's default pad, announced for its number.
     byte onscreenPadType() {
+        if (onscreenDeviceMotionCapabilities() != 0) {
+            return MoonBridge.LI_CTYPE_PS;
+        }
         return NightjarInputJni.onscreenPadType(handler.touchpadButtonSession);
     }
 
@@ -490,7 +524,7 @@ final class ControllerSlotRouter {
             }
             if (controllers[0] == null && announcesOnscreenPad()) {
                 controllers[0] = launchController((short) 0, onscreenPadType(),
-                        ControllerHandler.onscreenPadCapabilities(handler.steamControlsSession), onscreenPadButtons());
+                        onscreenPadCapabilities(), onscreenPadButtons());
             }
             StringBuilder result = new StringBuilder();
             for (String controller : controllers) {
