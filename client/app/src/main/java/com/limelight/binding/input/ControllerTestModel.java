@@ -29,6 +29,24 @@ public final class ControllerTestModel {
 
     private ControllerTestModel() {}
 
+    /**
+     * The button an Android controller key lights up, applying the user's {@link ControllerButtonMap}
+     * (including scan-code buttons like L4/R4 that arrive with {@code KEYCODE_UNKNOWN}) before
+     * falling back to the default key mapping.
+     */
+    public static int buttonFlag(int keyCode, int scanCode, ControllerButtonMap map) {
+        if (map != null) {
+            int mapped = map.mapEvent(keyCode, scanCode);
+            if (mapped == ControllerButtonMap.DISABLED) {
+                return 0;
+            }
+            if (mapped != ControllerButtonMap.UNMAPPED) {
+                return ControllerButtonMap.buttonFlag(mapped);
+            }
+        }
+        return buttonFlag(keyCode);
+    }
+
     /** The button an Android controller key lights up, or 0 for keys the page does not show. */
     public static int buttonFlag(int keyCode) {
         switch (keyCode) {

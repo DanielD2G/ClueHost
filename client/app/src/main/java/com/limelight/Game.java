@@ -564,6 +564,27 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
         return GameStatusText.rateChangeReason(context, reason);
     }
 
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getKeyCode() == KeyEvent.KEYCODE_UNKNOWN
+                && (event.getFlags() & KeyEvent.FLAG_FALLBACK) == 0
+                && com.limelight.binding.input.ControllerButtonMap.isScanCodeSource(
+                        com.limelight.binding.input.ControllerButtonMap.sourceForKey(
+                                event.getKeyCode(), event.getScanCode()))) {
+            int source = event.getSource();
+            InputDevice dev = event.getDevice();
+            boolean controller = (source & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
+                    || (source & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+                    || (dev != null && ((dev.getSources() & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
+                            || (dev.getSources() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK));
+            if (controller) {
+                if (event.getAction() == KeyEvent.ACTION_DOWN && handleKeyDown(event)) return true;
+                if (event.getAction() == KeyEvent.ACTION_UP && handleKeyUp(event)) return true;
+            }
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
     @Override public boolean onKeyDown(int keyCode, KeyEvent event) { return handleKeyDown(event) || super.onKeyDown(keyCode, event); }
     @Override public boolean handleKeyDown(KeyEvent event) { return keyboardInput.handleKeyDown(event); }
 

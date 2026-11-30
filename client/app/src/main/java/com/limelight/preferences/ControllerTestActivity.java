@@ -172,6 +172,11 @@ public class ControllerTestActivity extends NightjarActivity implements UsbDrive
     protected void onResume() {
         super.onResume();
         resumed = true;
+        if (device != null) {
+            buttonMap = com.limelight.binding.input.ControllerButtonMap.load(this,
+                    com.limelight.binding.input.ControllerButtonMap.deviceKey(
+                            device.getVendorId(), device.getProductId(), device.getName()));
+        }
         // Pausing turned a USB pad's motion reports off.
         outputs.armUsbMotion(usbController);
         outputs.registerSensors();
@@ -227,6 +232,9 @@ public class ControllerTestActivity extends NightjarActivity implements UsbDrive
         resetReadings();
         usbController = null;
         device = dev;
+        buttonMap = com.limelight.binding.input.ControllerButtonMap.load(this,
+                com.limelight.binding.input.ControllerButtonMap.deviceKey(
+                        dev.getVendorId(), dev.getProductId(), dev.getName()));
         for (InputDevice.MotionRange range : dev.getMotionRanges()) {
             if ((range.getSource() & InputDevice.SOURCE_CLASS_JOYSTICK) != 0) {
                 axes.add(range.getAxis());
@@ -242,13 +250,25 @@ public class ControllerTestActivity extends NightjarActivity implements UsbDrive
         render();
     }
 
-    private static boolean isController(InputDevice dev, int source) {
+    private com.limelight.binding.input.ControllerButtonMap buttonMap;
+
+    private static boolean isController(InputDevice dev, int source, int keyCode, int scanCode) {
         if (dev == null || dev.isVirtual()) return false;
         int sources = dev.getSources();
-        return (source & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
+        boolean devHasPad = (sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
+                || (sources & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK;
+        if ((source & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
                 (source & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK ||
                 ((source & InputDevice.SOURCE_DPAD) == InputDevice.SOURCE_DPAD &&
-                        (sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD);
+                        (sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD)) {
+            return true;
+        }
+        return devHasPad && com.limelight.binding.input.ControllerButtonMap.isScanCodeSource(
+                com.limelight.binding.input.ControllerButtonMap.sourceForKey(keyCode, scanCode));
+    }
+
+    private static boolean isController(InputDevice dev, int source) {
+        return isController(dev, source, KeyEvent.KEYCODE_UNKNOWN, 0);
     }
 
     private static boolean isDpadKey(int keyCode) {
@@ -260,7 +280,8 @@ public class ControllerTestActivity extends NightjarActivity implements UsbDrive
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         InputDevice dev = event.getDevice();
-        if (!isController(dev, event.getSource()) || (event.getFlags() & KeyEvent.FLAG_FALLBACK) != 0) {
+        if (!isController(dev, event.getSource(), event.getKeyCode(), event.getScanCode())
+                || (event.getFlags() & KeyEvent.FLAG_FALLBACK) != 0) {
             return super.dispatchKeyEvent(event);
         }
         if (usbController == null && (device == null || dev.getId() != device.getId())) {
@@ -268,7 +289,7 @@ public class ControllerTestActivity extends NightjarActivity implements UsbDrive
         }
         int keyCode = event.getKeyCode();
         boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
-        int flag = ControllerTestModel.buttonFlag(keyCode);
+        int flag = ControllerTestModel.buttonFlag(keyCode, event.getScanCode(), buttonMap);
         if (flag != 0 && event.getAction() != KeyEvent.ACTION_MULTIPLE) {
             keyButtons = down ? keyButtons | flag : keyButtons & ~flag;
             renderButtons();

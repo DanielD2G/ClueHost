@@ -249,5 +249,8 @@ public class ControllerButtonMapTest {
         assertEquals(ControllerButtonMap.TARGET_PADDLE3, restored.map(l4));
         assertEquals(ControllerButtonMap.TARGET_PADDLE4, restored.map(r4));
         assertEquals(PADDLE1_FLAG | PADDLE2_FLAG | PADDLE3_FLAG | PADDLE4_FLAG, restored.targetButtonFlags());
+        assertEquals(PADDLE3_FLAG, ControllerTestModel.buttonFlag(0, 0x2c0, restored));
+        assertEquals(PADDLE4_FLAG, ControllerTestModel.buttonFlag(0, 0x2c1, restored));
+        assertEquals(0, ControllerTestModel.buttonFlag(0, 0x2c0, null));
     }
 }
