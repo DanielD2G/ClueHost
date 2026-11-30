@@ -76,7 +76,8 @@ const FEEDBACK_POLL: Duration = Duration::from_millis(8);
 const CURSOR_POLL: Duration = Duration::from_millis(8);
 /// Distinct `ClientCursor` owner id for the WebRTC browser session.
 const WEBRTC_CURSOR_OWNER: usize = 0x5745_4252;
-/// Largest cursor edge requested by WebRTC browsers (matches `rubylight_protocol::cursor_shape::MAX_EDGE`).
+/// Largest cursor edge requested by WebRTC browsers. The protocol allows 127; the browser
+/// decoder still keeps the older 96 cap, so the host requests that.
 const WEBRTC_CURSOR_MAX_EDGE: u16 = 96;
 /// Matches `rubylight_protocol::cursor_shape::CACHE_ENTRIES` and browser `CURSOR_CACHE_ENTRIES`.
 const CURSOR_CACHE_ENTRIES: usize = 32;

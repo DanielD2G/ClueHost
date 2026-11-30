@@ -29,8 +29,11 @@ pub const CURSOR_REQUEST_FLAG_WANT_POSITION: u8 = 1 << 0;
 pub const CURSOR_SHAPE_HEADER_BYTES: usize = 8;
 /// Size of an `Image`'s fields between the header and the pixels.
 pub const CURSOR_SHAPE_IMAGE_HEADER_BYTES: usize = 12;
-/// Largest width or height.
-pub const MAX_EDGE: u16 = 96;
+/// Largest width or height. 127 is the largest square that fits one encrypted control
+/// message: its payload is `20 + 127 * 127 * 4` = 64,536 bytes, under the stream's
+/// 65,511-byte limit, while 128 would need 65,556. Larger Windows pointers are shrunk by
+/// the host (with `scale` adjusted) until a fragmented image form exists.
+pub const MAX_EDGE: u16 = 127;
 /// Largest message: an `Image` of `MAX_EDGE` by `MAX_EDGE` pixels.
 pub const MAX_PAYLOAD: usize = CURSOR_SHAPE_HEADER_BYTES
     + CURSOR_SHAPE_IMAGE_HEADER_BYTES
@@ -57,7 +60,7 @@ const IMAGE: u8 = 3;
 pub struct CursorShapeRequest {
     /// Send shapes and leave the cursor out of the video; false stops both.
     pub enabled: bool,
-    /// Largest width or height the client takes, 1-96.
+    /// Largest width or height the client takes, 1-127.
     pub max_edge: u16,
     /// Also stream unreliable host cursor positions (`0x5542`) when the host offers them.
     pub want_position: bool,
@@ -299,11 +302,11 @@ mod tests {
         assert_eq!(CURSOR_SHAPE_REQUEST_BYTES, 4);
         assert_eq!(CURSOR_SHAPE_REQUEST_V2_BYTES, 5);
         assert_eq!(CURSOR_POSITION_BYTES, 12);
-        assert_eq!(MAX_EDGE, 96);
+        assert_eq!(MAX_EDGE, 127);
         assert_eq!(CURSOR_SHAPE_HEADER_BYTES, 8);
         assert_eq!(CURSOR_SHAPE_IMAGE_HEADER_BYTES, 12);
-        // The largest message the document names.
-        assert_eq!(MAX_PAYLOAD, 36_884);
+        // The largest message the document names, under one control message's 65,511 bytes.
+        assert_eq!(MAX_PAYLOAD, 64_536);
     }
 
     #[test]
@@ -335,7 +338,15 @@ mod tests {
         };
         assert_eq!(CursorShapeRequest::decode(&stop.encode()), Some(stop));
         assert_eq!(CursorShapeRequest::decode(&[2, 0, 1, 0, 1]), Some(stop));
-        for data in [[1, 1, 0, 0], [1, 1, 97, 0], [1, 2, 96, 0], [0, 1, 96, 0]] {
+        assert_eq!(
+            CursorShapeRequest::decode(&[1, 1, 127, 0]),
+            Some(CursorShapeRequest {
+                enabled: true,
+                max_edge: 127,
+                want_position: false,
+            })
+        );
+        for data in [[1, 1, 0, 0], [1, 1, 128, 0], [1, 2, 127, 0], [0, 1, 127, 0]] {
             assert_eq!(CursorShapeRequest::decode(&data), None, "{data:?}");
         }
         assert_eq!(CursorShapeRequest::decode(&[1, 1, 96]), None);
@@ -401,12 +412,12 @@ mod tests {
         let largest = CursorShape::Image {
             id: 1,
             image: CursorImage {
-                width: 96,
-                height: 96,
-                hotspot_x: 95,
-                hotspot_y: 95,
+                width: 127,
+                height: 127,
+                hotspot_x: 126,
+                hotspot_y: 126,
                 scale: 400,
-                pixels: alloc::vec![0xFF; 96 * 96 * 4],
+                pixels: alloc::vec![0xFF; 127 * 127 * 4],
             },
         };
         assert_eq!(largest.encode().unwrap().len(), MAX_PAYLOAD);
@@ -422,7 +433,7 @@ mod tests {
         };
         for shape in [
             with(|i| i.width = 0),
-            with(|i| i.height = 97),
+            with(|i| i.height = 128),
             with(|i| i.hotspot_x = 2),
             with(|i| i.hotspot_y = 3),
             with(|i| i.scale = 99),

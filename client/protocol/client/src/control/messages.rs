@@ -427,7 +427,7 @@ mod tests {
                 want_position: false,
             }
             .payload(),
-            [1, 1, 96, 0]
+            [1, 1, 127, 0]
         );
         assert_eq!(
             ClientMessage::CursorShapeRequest {
@@ -435,7 +435,7 @@ mod tests {
                 want_position: true,
             }
             .payload(),
-            [2, 1, 96, 0, 1]
+            [2, 1, 127, 0, 1]
         );
         assert_eq!(
             ClientMessage::CursorShapeRequest {
@@ -443,7 +443,7 @@ mod tests {
                 want_position: false,
             }
             .payload(),
-            [1, 0, 96, 0]
+            [1, 0, 127, 0]
         );
         assert_eq!(
             ClientMessage::ClockSync(ClockSyncRequest::default()).delivery(),

@@ -125,7 +125,7 @@ fn only_an_offered_enable_starts_a_session() {
     let now = Instant::now();
     assert_eq!(cursor.on_request(&request(true, 96), false, 1), None);
     assert_eq!(cursor.on_request(&[1, 2, 96, 0], true, 1), None);
-    assert_eq!(cursor.on_request(&request(true, 97)[..], true, 1), None);
+    assert_eq!(cursor.on_request(&request(true, 128)[..], true, 1), None);
     assert!(!cursor.active());
     assert!(!cursor.note(Some(pointer(&arrow, 4, 4)), "D1"));
     assert_eq!(cursor.take(1, now, scale(100)), None);
@@ -357,6 +357,46 @@ fn inverting_pixels_become_black_with_a_white_outline() {
     // A color shape keeps its straight alpha.
     let glass = converted(noted(1, 1, false, vec![9, 8, 7, 100]), 96, 100);
     assert_eq!(glass.pixels, [9, 8, 7, 100]);
+}
+
+/// Windows' inverted schemes draw an opaque black border (`AND=0, XOR=0`) around an inverting
+/// body (`AND=1, XOR=1`). The white outline belongs outside that border, not under it, or the
+/// whole cursor is a plain black silhouette on a dark desktop (issue 192).
+#[test]
+fn an_inverted_scheme_cursor_is_outlined_around_its_black_border() {
+    // A 7x7 cursor: a transparent margin, a two-pixel black border, an inverting 3x3 body.
+    let mut pixels = vec![0u8; 7 * 7 * 4];
+    for y in 1..6 {
+        for x in 1..6 {
+            let at = y * 7 + x;
+            let body = (3..=5).contains(&x) && (3..=5).contains(&y);
+            let pixel = if body {
+                [255, 255, 255, 128]
+            } else {
+                [0, 0, 0, 255]
+            };
+            pixels[at * 4..at * 4 + 4].copy_from_slice(&pixel);
+        }
+    }
+    let image = converted(noted(7, 7, true, pixels), 127, 300);
+    let at = |x: usize, y: usize| &image.pixels[(y * 7 + x) * 4..][..4];
+    // The body and its whole border stay black, as the host draws them.
+    for (x, y) in [(4, 4), (1, 1), (5, 5), (3, 1), (1, 4)] {
+        assert_eq!(at(x, y), [0, 0, 0, 255], "{x},{y}");
+    }
+    // The outline is on the outside of the border, where it can be seen.
+    for (x, y) in [
+        (0, 0),
+        (2, 0),
+        (6, 0),
+        (0, 2),
+        (6, 4),
+        (0, 6),
+        (3, 6),
+        (6, 6),
+    ] {
+        assert_eq!(at(x, y), [255, 255, 255, 255], "{x},{y}");
+    }
 }
 
 /// A shape past the device's edge is shrunk with its hotspot and scale; an invisible one

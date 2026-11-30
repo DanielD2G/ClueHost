@@ -109,7 +109,7 @@ public class CursorShapeMessageTest {
         assertRejected("cut short", header(1, 3, 7));
         assertRejected("size 0x2", image(7, 0, 2, 0, 0, 1, 100));
         assertRejected("size 2x0", image(7, 2, 0, 0, 0, 1, 100));
-        assertRejected("size 97x1", image(7, 97, 1, 0, 0, 1, 100));
+        assertRejected("size 128x1", image(7, 128, 1, 0, 0, 1, 100));
         assertRejected("hotspot 2,0", image(7, 2, 2, 2, 0, 1, 100));
         assertRejected("hotspot 0,2", image(7, 2, 2, 0, 2, 1, 100));
         assertRejected("pixel format 0", image(7, 2, 2, 0, 0, 0, 100));

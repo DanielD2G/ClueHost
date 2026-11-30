@@ -748,7 +748,7 @@ fn cursor_position_needs_0x5542_and_drops_stale_sequences() {
         .unwrap();
     let sent = host_reads(&mut v2_host);
     assert_eq!(sent[0].2, 0x5540);
-    assert_eq!(sent[0].3, [2, 1, 96, 0, 1]);
+    assert_eq!(sent[0].3, [2, 1, 127, 0, 1]);
 
     let pos5 = CursorPosition {
         visible: true,

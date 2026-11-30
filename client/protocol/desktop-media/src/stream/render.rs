@@ -122,6 +122,13 @@ impl Streaming {
             let dst = viewport(self.texture.size(), (w, h), self.settings.video_scaling, self.settings.align_video_top);
             let output = (dst.w as i32, dst.h as i32);
             let input = self.texture.size();
+            let density = {
+                let window = SDL_GetRenderWindow(renderer);
+                if window.is_null() { 1.0 } else { SDL_GetWindowPixelDensity(window).clamp(1.0, 4.0) }
+            };
+            // An OS cursor is made at the size the picture draws it, and made again when a
+            // resize or scaling change moves that scale.
+            self.cursor.set_picture(&dst, input, density);
             #[cfg(target_os = "macos")]
             if self.settings.upscaling != config::Upscaling::MetalFx { self.metalfx = None; }
             let use_upscaler = self.settings.upscaling.is_shader() && !self.upscale_failed
@@ -229,7 +236,7 @@ impl Streaming {
             } else {
                 std::ptr::null_mut()
             };
-            self.cursor.draw_overlay(renderer, &dst, cursor_state);
+            self.cursor.draw_overlay(renderer, &dst, input, cursor_state);
         }
         draw_overlay(self, renderer);
         // The display probe reads the scan line around the present (nothing with the beam race off,

@@ -438,9 +438,59 @@ enum Converted {
     Unusable(&'static str),
 }
 
+/// Draws the white outline around the black glyph that inverting pixels became. The outline
+/// follows the glyph's whole opaque silhouette, not only the inverting pixels: Windows'
+/// inverted cursor schemes surround an inverting body (`AND=1, XOR=1`) with an opaque black
+/// border (`AND=0, XOR=0`), and a ring drawn under that border would not be seen (issue 192).
+fn outline(rgba: &mut [u8], width: usize, height: usize, inverting: &[bool]) {
+    // Only the black glyph needs the ring: inversion and the opaque black border of Windows'
+    // inverted schemes. A white or coloured cursor is already visible.
+    let black: Vec<bool> = rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|pixel| pixel[3] != 0 && pixel[..3] == [0, 0, 0])
+        .collect();
+    let mut glyph = vec![false; width * height];
+    let mut stack: Vec<usize> = inverting
+        .iter()
+        .enumerate()
+        .filter_map(|(at, &inverting)| inverting.then_some(at))
+        .collect();
+    for &at in &stack {
+        glyph[at] = true;
+    }
+    while let Some(at) = stack.pop() {
+        let (x, y) = (at % width, at / width);
+        for ny in y.saturating_sub(1)..=(y + 1).min(height - 1) {
+            for nx in x.saturating_sub(1)..=(x + 1).min(width - 1) {
+                let neighbor = ny * width + nx;
+                if !glyph[neighbor] && black[neighbor] {
+                    glyph[neighbor] = true;
+                    stack.push(neighbor);
+                }
+            }
+        }
+    }
+    for y in 0..height {
+        for x in 0..width {
+            let at = y * width + x;
+            if rgba[at * 4 + 3] != 0 {
+                continue;
+            }
+            let touches = (y.saturating_sub(1)..(y + 2).min(height)).any(|ny| {
+                (x.saturating_sub(1)..(x + 2).min(width)).any(|nx| glyph[ny * width + nx])
+            });
+            if touches {
+                rgba[at * 4..at * 4 + 4].copy_from_slice(&[255, 255, 255, 255]);
+            }
+        }
+    }
+}
+
 /// The pointer as straight-alpha RGBA, at most `max_edge` on a side. Pixels that invert the
-/// screen become black with a white outline; a shape larger than `max_edge` is shrunk, and
-/// its hotspot and scale with it.
+/// screen become black with a white outline around the glyph; a shape larger than `max_edge`
+/// is shrunk, and its hotspot and scale with it.
 fn image(noted: &Noted, max_edge: u16, display_scale: u16) -> Converted {
     let (width, height) = (noted.width as usize, noted.height as usize);
     if width == 0 || height == 0 || width > 1024 || height > 1024 {
@@ -464,20 +514,7 @@ fn image(noted: &Noted, max_edge: u16, display_scale: u16) -> Converted {
                 _ => [0; 4],
             };
         }
-        for y in 0..height {
-            for x in 0..width {
-                let at = y * width + x;
-                if rgba[at * 4 + 3] != 0 {
-                    continue;
-                }
-                let outline = (y.saturating_sub(1)..(y + 2).min(height)).any(|ny| {
-                    (x.saturating_sub(1)..(x + 2).min(width)).any(|nx| inverting[ny * width + nx])
-                });
-                if outline {
-                    rgba[at * 4..at * 4 + 4].copy_from_slice(&[255, 255, 255, 255]);
-                }
-            }
-        }
+        outline(&mut rgba, width, height, &inverting);
     }
     if rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 0) {
         return Converted::Hidden;

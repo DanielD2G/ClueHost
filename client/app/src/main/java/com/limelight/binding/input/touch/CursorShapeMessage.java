@@ -9,7 +9,7 @@ import java.util.Locale;
  */
 public final class CursorShapeMessage {
     public static final int VERSION = 1;
-    public static final int MAX_EDGE = 96;
+    public static final int MAX_EDGE = 127;
     public static final int HEADER_BYTES = 8;
     public static final int IMAGE_HEADER_BYTES = 12;
     public static final int MAX_BYTES = HEADER_BYTES + IMAGE_HEADER_BYTES + MAX_EDGE * MAX_EDGE * 4;

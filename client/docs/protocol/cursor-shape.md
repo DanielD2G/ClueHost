@@ -45,7 +45,7 @@ Both messages travel on the encrypted control stream (`SS_ENC_CONTROL_V2`) as re
 | --- | --- | --- | --- |
 | 0 | u8 | version | 1 (4 bytes) or 2 (5 bytes with `flags`) |
 | 1 | u8 | enabled | 1 = send shapes and leave the cursor out of the video; 0 = stop |
-| 2 | u16 | max edge | Largest width or height the client accepts, 1–96. Nightjar sends 96. |
+| 2 | u16 | max edge | Largest width or height the client accepts, 1–127. Nightjar sends 127. |
 | 4 | u8 | flags (v2 only) | bit 0 = opt into unreliable `0x5542` cursor position sync (requires `0x5542` in `a=x-rl-control`) |
 
 Every enable request starts a fresh session: both sides empty their shape cache, and the host sends the current shape (or `HIDE`) right away. Sending enable again therefore resynchronizes a client that lost track. A disable request ends the session; the host stops sending shapes and positions and draws the cursor into the video again. The host also ends the session when the stream ends.
@@ -85,8 +85,8 @@ Kinds:
 
 | Offset | Size | Field | Rule |
 | --- | --- | --- | --- |
-| 8 | u16 | width | 1 to max edge (at most 96) |
-| 10 | u16 | height | 1 to max edge (at most 96) |
+| 8 | u16 | width | 1 to max edge (at most 127) |
+| 10 | u16 | height | 1 to max edge (at most 127) |
 | 12 | u16 | hotspot x | Less than width |
 | 14 | u16 | hotspot y | Less than height |
 | 16 | u8 | format | 1 = RGBA8888 |
@@ -94,9 +94,9 @@ Kinds:
 | 18 | u16 | scale | The host display's scale in percent, 100–400 (100 = 96 DPI) |
 | 20 | width × height × 4 | pixels | Rows top to bottom, no padding; per pixel R, G, B, A in sRGB with straight (not premultiplied) alpha |
 
-The message length must be exactly 20 + width × height × 4 bytes, so the largest message is 36,884 bytes. Hosts convert monochrome and XOR cursors (such as the classic Windows I-beam) to RGBA, for example black with a white outline, or send `DEFAULT`. Animated cursors send one `IMAGE` or `SHOW` per frame change and should reuse ids for repeating frames.
+The message length must be exactly 20 + width × height × 4 bytes, so the largest message is 64,536 bytes: 127 is the largest square that fits one encrypted control message, and a larger image needs a fragmented form this version does not have. A host shrinks an image larger than the client's max edge, keeping its aspect and adjusting `scale` with it; if it cannot, it sends `DEFAULT`. Hosts convert monochrome and XOR cursors (such as the classic Windows I-beam) to RGBA, for example black with a white outline around the whole glyph, or send `DEFAULT`. Animated cursors send one `IMAGE` or `SHOW` per frame change and should reuse ids for repeating frames.
 
-**Size on screen.** One host pixel at 100% scale is drawn as one density-independent pixel (dp) on the client, so the same cursor looks the same size whether the host display runs at 100% or 200%. A host should send the cursor at its display's own scale and set `scale` to match.
+**Size on screen.** `scale` is the host display's scale for the image as sent: a host that shrinks a cursor to the max edge scales it down and adjusts `scale` with it. Clients that draw the pointer as a device pointer of their own (Nightjar's Android Local cursor mode) draw one host pixel at 100% scale as one density-independent pixel (dp), so the same cursor looks the same size whether the host display runs at 100% or 200%. Clients that draw the image over the video (Nightjar desktop with Local cursor) draw it at `image × (displayed picture size / stream size)`, so the pointer keeps the size the host drew it relative to the picture; neither display's scale changes it. A host should send the cursor at its display's own scale and set `scale` to match.
 
 ## Caching
 
