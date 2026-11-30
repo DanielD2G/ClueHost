@@ -5,9 +5,9 @@ name: Google Play
 # Google Play with the release notes from
 # fastlane/metadata/android/*/changelogs/<versionCode>.txt. Prereleases and release
 # candidates are skipped.
-# The track is the PLAY_TRACK repository variable (default alpha, the closed test;
-# production once the app is live). It needs the PLAY_SERVICE_ACCOUNT_JSON secret,
-# see "Google Play" in docs/building.md; without it the run only leaves a notice.
+# The track is the PLAY_TRACK repository variable (default production). It needs the
+# PLAY_SERVICE_ACCOUNT_JSON secret, see "Google Play" in docs/building.md; without it
+# the run only leaves a notice.
 
 on:
   release:
@@ -24,7 +24,7 @@ on:
         required: false
         default: false
       track:
-        description: Track (empty uses the PLAY_TRACK variable or alpha)
+        description: Track (empty uses the PLAY_TRACK variable or production)
         type: string
         required: false
         default: ''
@@ -38,7 +38,7 @@ on:
         type: boolean
         default: false
       track:
-        description: Track (empty uses the PLAY_TRACK variable or alpha)
+        description: Track (empty uses the PLAY_TRACK variable or production)
         required: false
 
 permissions:
@@ -57,7 +57,7 @@ jobs:
     timeout-minutes: 20
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
-      TRACK: ${{ inputs.track || vars.PLAY_TRACK || 'alpha' }}
+      TRACK: ${{ inputs.track || vars.PLAY_TRACK || 'production' }}
       PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
     steps:
       - name: Check the service account

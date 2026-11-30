@@ -250,7 +250,7 @@ The [feature reference](docs/features.md) lists everything else, from lock-scree
 
 <div align="center">
 
-**[Download Nightjar](https://github.com/RamazanKara/nightjar/releases/latest)** · [Everything Nightjar does](client/README.md) · [Website](https://ramazankara.github.io/nightjar/)
+**[Download Nightjar](https://github.com/RamazanKara/nightjar/releases/latest)** · **[Google Play](https://play.google.com/store/apps/details?id=com.butterpollo.client)** · [Everything Nightjar does](client/README.md) · [Website](https://ramazankara.github.io/nightjar/)
 
 </div>
 

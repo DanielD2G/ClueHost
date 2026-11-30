@@ -14,6 +14,7 @@
 </p>
 
 <p align="center">
+  <a href="https://play.google.com/store/apps/details?id=com.butterpollo.client"><img src="https://img.shields.io/badge/Google_Play-Download-34A853?logo=google-play&logoColor=white" alt="Get it on Google Play"></a>
   <a href="https://github.com/RamazanKara/nightjar/releases/latest"><img src="https://img.shields.io/github/v/release/RamazanKara/nightjar?label=release&color=f5b041" alt="Latest release"></a>
   <a href="https://github.com/RamazanKara/nightjar/releases"><img src="https://img.shields.io/github/downloads/RamazanKara/nightjar/total?color=f5b041" alt="Total downloads"></a>
   <a href="LICENSE.txt"><img src="https://img.shields.io/github/license/RamazanKara/nightjar?color=f5b041" alt="License: GPL-3.0"></a>
@@ -217,7 +218,7 @@ Download from the [latest release](https://github.com/RamazanKara/nightjar/relea
 
 | Platform | Package | How to install |
 | --- | --- | --- |
-| Android phones, tablets and handhelds | [`nightjar.apk`](https://github.com/RamazanKara/nightjar/releases/latest/download/nightjar.apk) | Open the APK and allow installation from the app that opened it. To receive updates through [Obtainium](https://github.com/ImranR98/Obtainium), add `https://github.com/RamazanKara/nightjar`. |
+| Android phones, tablets and handhelds | [Google Play](https://play.google.com/store/apps/details?id=com.butterpollo.client) or [`nightjar.apk`](https://github.com/RamazanKara/nightjar/releases/latest/download/nightjar.apk) | Install from [Google Play](https://play.google.com/store/apps/details?id=com.butterpollo.client), or open the APK from GitHub Releases and allow installation. For APK updates through [Obtainium](https://github.com/ImranR98/Obtainium), add `https://github.com/RamazanKara/nightjar`. |
 | Android TV and Fire TV | The same APK | Install AFTVnews' [Downloader](https://www.aftvnews.com/downloader/) from the TV's app store, enter the code **`3815143`** and install the APK it downloads. The code always points to the latest release. |
 | macOS 13 or later | `nightjar-desktop-<version>-macos-arm64.zip` (Apple Silicon), `…-macos-x86_64.zip` (Intel) | Unpack it, move `Nightjar.app` to Applications and [allow it to open](protocol/desktop/README.md#install) on first start. |
 | Windows 10 and 11 | `nightjar-desktop-<version>-windows-x86_64-setup.exe`, or `…-windows-arm64-setup.exe` on ARM64 PCs such as Snapdragon X laptops | Run the installer. It installs for the current user without administrator rights and updates in place, keeping settings and paired PCs. The `.zip` contains the same files and runs without installation. |
