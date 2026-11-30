@@ -245,6 +245,12 @@ public class VulkanRendererBridge {
         Context ctx = appContext;
         GpuDriverStore.Driver custom = (ctx != null && GpuDriverStore.isSupported())
                 ? GpuDriverStore.selected(ctx) : null;
+        if (custom != null && GpuDriverStore.videoImportFailed(ctx, custom)) {
+            LimeLog.warning("Custom GPU driver \"" + custom.name
+                    + "\" previously failed to import MediaCodec frames; using system Vulkan driver for this stream"
+                    + " (PyroWave keeps using \"" + custom.name + "\")");
+            custom = null;
+        }
         if (custom != null) {
             if (GpuDriverStore.beginUse(ctx, custom, false)) {
                 String hooks = ctx.getApplicationInfo().nativeLibraryDir;
@@ -543,7 +549,16 @@ public class VulkanRendererBridge {
     public String getFatalReason() {
         if (!gate.enter()) return null;
         try {
-            return handle != 0 ? nativeFatalReason(handle) : null;
+            String reason = handle != 0 ? nativeFatalReason(handle) : null;
+            if (reason != null && activeCustomDriver != null && activeDriverContext != null
+                    && reason.contains("importing a decoded frame")) {
+                GpuDriverStore.markVideoImportFailed(activeDriverContext, activeCustomDriver);
+                LimeLog.warning("Custom GPU driver \"" + activeCustomDriver.name
+                        + "\" failed to import MediaCodec frames (" + reason
+                        + "); future MediaCodec streams will use the system Vulkan driver while PyroWave keeps using \""
+                        + activeCustomDriver.name + "\"");
+            }
+            return reason;
         } finally {
             gate.exit();
         }

@@ -100,7 +100,7 @@ public final class GpuDriverStore {
     }
 
     private static boolean safeName(String name) {
-        return name.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,127}") && !name.contains("..");
+        return name.matches("[A-Za-z0-9][A-Za-z0-9._@+-]{0,127}") && !name.contains("..");
     }
 
     /** The parts of a ZIP entry name, or null for an absolute, traversing or backslashed path. */
@@ -205,9 +205,34 @@ public final class GpuDriverStore {
     @SuppressLint("ApplySharedPref")
     public static synchronized void select(Context context, Driver driver) {
         VulkanRendererBridge.setAppContext(context);
-        preferences(context).edit().putString("selected", driver == null ? "" : driver.id)
-                .putBoolean("fallback", false).remove("fallbackReason").commit();
+        SharedPreferences.Editor edit = preferences(context).edit()
+                .putString("selected", driver == null ? "" : driver.id)
+                .putBoolean("fallback", false)
+                .remove("fallbackReason");
+        if (driver != null) {
+            edit.remove(videoImportFailedKey(driver.id));
+        }
+        edit.commit();
         VulkanRendererBridge.onCustomDriverChanged();
+    }
+
+    private static String videoImportFailedKey(String driverId) {
+        return "videoImportFailed:" + driverId;
+    }
+
+    /** Whether {@code driver} previously failed to import MediaCodec AHardwareBuffers (#234). */
+    public static synchronized boolean videoImportFailed(Context context, Driver driver) {
+        return driver != null && preferences(context).getBoolean(videoImportFailedKey(driver.id), false);
+    }
+
+    /**
+     * Remembers that {@code driver} could not import decoded MediaCodec frames so future
+     * MediaCodec streams use the system Vulkan driver while PyroWave keeps using {@code driver}.
+     */
+    @SuppressLint("ApplySharedPref")
+    public static synchronized void markVideoImportFailed(Context context, Driver driver) {
+        if (context == null || driver == null) return;
+        preferences(context).edit().putBoolean(videoImportFailedKey(driver.id), true).commit();
     }
 
     public static boolean usedFallback(Context context) {

@@ -422,6 +422,18 @@ public class GpuDriverStoreTest {
         assertEquals(R.string.gpu_driver_failed_no_gpu, GpuDriverStore.fallbackSummary(context));
     }
 
+    @Test
+    public void importsDriverZipContainingHidlAtVersionedSharedLibraries() throws Exception {
+        Map<String, byte[]> files = packageFiles();
+        files.put("vk_dor.qti.hardware.display.mapper@2.0.so", elf());
+        files.put("vk_roid.hardware.graphics.common@1.2.so", elf());
+        files.put("libc++_shared.so", elf());
+        GpuDriverStore.Driver driver = install(files);
+        assertTrue(new File(driver.directory, "vk_dor.qti.hardware.display.mapper@2.0.so").isFile());
+        assertTrue(new File(driver.directory, "vk_roid.hardware.graphics.common@1.2.so").isFile());
+        assertTrue(new File(driver.directory, "libc++_shared.so").isFile());
+    }
+
     private static byte[] elf() {
         byte[] bytes = new byte[64];
         bytes[0] = 0x7f;

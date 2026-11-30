@@ -1,1 +1,3 @@
-• Removed the automatic "Why did my stream stutter?" modal popup on Android refresh-rate drops (Stream Doctor remains available in the stream menu whenever you want it).
+• Removed the automatic "Why did my stream stutter?" modal popup on Android refresh-rate drops.
+• Fixed importing Qualcomm GPU driver ZIPs with @-versioned .so libraries (e.g. v886.6).
+• Custom GPU drivers that fail MediaCodec frame import now fall back to the system Vulkan driver while keeping PyroWave on the custom driver.

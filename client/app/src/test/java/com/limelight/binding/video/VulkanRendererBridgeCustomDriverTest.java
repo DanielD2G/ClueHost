@@ -291,6 +291,24 @@ public class VulkanRendererBridgeCustomDriverTest {
         assertEquals("Context-aware cache must not re-probe redundantly", 2, fake.probeDriverNames.size());
     }
 
+    @Test
+    public void customDriverMarkedVideoImportFailedUsesSystemDriverForMediaCodecWhileStayingSelected() throws Exception {
+        GpuDriverStore.Driver driver = installPanvk();
+        GpuDriverStore.select(context, driver);
+        GpuDriverStore.markVideoImportFailed(context, driver);
+        assertTrue(GpuDriverStore.videoImportFailed(context, driver));
+        assertEquals("Driver stays selected for PyroWave", driver.id, GpuDriverStore.selected(context).id);
+
+        VulkanRendererBridge bridge = createBridge();
+        assertNotNull(bridge);
+        assertEquals(Collections.singletonList((String) null), fake.createDriverNames);
+        bridge.destroy();
+
+        // Re-selecting the driver clears the failure marker so the user can retry after an update.
+        GpuDriverStore.select(context, driver);
+        assertFalse(GpuDriverStore.videoImportFailed(context, driver));
+    }
+
     private VulkanRendererBridge createBridge() {
         return VulkanRendererBridge.create(
                 outputSurface, 1920, 1080, 60,
