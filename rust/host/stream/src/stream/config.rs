@@ -494,7 +494,7 @@ pub(super) fn capture_predictive_poll(config: &Config) -> bool {
 }
 
 pub(super) fn minimum_fps_target(config: &Config) -> &str {
-    config.get("minimum_fps_target", "20")
+    config.get("minimum_fps_target", "")
 }
 
 pub(super) fn wgc_pacing_smoothing(config: &Config) -> bool {

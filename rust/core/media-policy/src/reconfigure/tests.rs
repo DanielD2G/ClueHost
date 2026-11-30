@@ -300,6 +300,30 @@ fn rates_follow_the_stream_rate() {
         Rates::new(&at(60_000, 1), "fast").static_period,
         Duration::from_millis(50)
     );
+    // Unset minimum_fps_target backs off to 2 fps after 2s of static screen on non-PyroWave;
+    // explicit values and PyroWave keep their configured static_period.
+    let unset = Rates::new(&at(60_000, 1), "");
+    assert!(unset.idle_backoff);
+    assert_eq!(
+        unset.static_period_for(Duration::from_millis(1999)),
+        Duration::from_millis(50)
+    );
+    assert_eq!(
+        unset.static_period_for(Duration::from_secs(2)),
+        Duration::from_millis(500)
+    );
+    let explicit = Rates::new(&at(60_000, 1), "20");
+    assert!(!explicit.idle_backoff);
+    assert_eq!(
+        explicit.static_period_for(Duration::from_secs(10)),
+        Duration::from_millis(50)
+    );
+    let pyrowave = Rates::new(&at(120_000, 3), "");
+    assert!(!pyrowave.idle_backoff);
+    assert_eq!(
+        pyrowave.static_period_for(Duration::from_secs(10)),
+        Duration::from_millis(50)
+    );
     // A quoted one is read as the console shows it.
     assert_eq!(
         Rates::new(&at(60_000, 1), "\"30\"").static_period,

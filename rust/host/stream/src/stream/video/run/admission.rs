@@ -140,14 +140,15 @@ pub(super) fn check_admission(
         )?;
         return Ok(Admission::Wait);
     }
+    let static_period = rates.static_period_for(raw_image.captured.elapsed());
     let repeat_due = if arrival_pacing {
         pacer.repeat_deadline(
-            encoded_at + rates.static_period,
+            encoded_at + static_period,
             raw_image.captured,
             pacing.source_interval,
         )
     } else {
-        encoded_at + rates.static_period
+        encoded_at + static_period
     };
     // A recovery request on a moving picture rides the
     // next new frame; only a still one is encoded again

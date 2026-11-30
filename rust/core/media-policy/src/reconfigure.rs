@@ -209,14 +209,24 @@ pub struct Rates {
     pub static_period: Duration,
     /// An unchanged picture is resent below the stream rate.
     pub limit_static_rate: bool,
+    /// `minimum_fps_target` was left unset on a non-PyroWave stream, so a completely
+    /// still desktop can back off to 2 fps keepalives after 2 seconds to save idle GPU power.
+    pub idle_backoff: bool,
 }
 impl Rates {
+    /// After this long with zero new capture frames, an unconfigured host backs off
+    /// static keepalive resends to 2 fps (`500 ms`).
+    pub const IDLE_BACKOFF_AFTER: Duration = Duration::from_secs(2);
+    /// Deep-idle static keepalive period (2 fps).
+    pub const IDLE_BACKOFF_PERIOD: Duration = Duration::from_millis(500);
+
     /// `minimum_fps_target` as configured; as in Vibepollo, an unset minimum is 20 for
     /// every codec, PyroWave too: its old default of the full stream rate repeated a
     /// still picture every period, and under VRR a game frame a little late followed a
     /// repeat.
     pub fn new(stream: &Negotiated, minimum_fps_target: &str) -> Self {
         let fps = f64::from(stream.fps_millihz()) / 1000.;
+        let explicit = !minimum_fps_target.trim().is_empty();
         let minimum = butterpollo_config::config::number_text(minimum_fps_target)
             .parse::<f64>()
             .unwrap_or(20.);
@@ -231,6 +241,16 @@ impl Rates {
             period: crate::framegen::Rate(stream.fps_millihz()).period(),
             static_period: Duration::from_secs_f64(1. / minimum),
             limit_static_rate: minimum < fps,
+            idle_backoff: !explicit && stream.codec != 3,
+        }
+    }
+
+    /// Static resend period given how long the current picture has gone unchanged.
+    pub fn static_period_for(&self, idle: Duration) -> Duration {
+        if self.idle_backoff && idle >= Self::IDLE_BACKOFF_AFTER {
+            self.static_period.max(Self::IDLE_BACKOFF_PERIOD)
+        } else {
+            self.static_period
         }
     }
 }
