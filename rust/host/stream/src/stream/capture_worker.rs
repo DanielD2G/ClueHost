@@ -38,6 +38,36 @@ pub(super) fn finish_worker(worker: thread::JoinHandle<()>, name: &str) {
     }
 }
 
+/// Keep a lost capture alive until every consumer of its latest frame has
+/// released its encoder and images ([`Latest::consumers_released`]), then
+/// return it for the caller to drop before a replacement is opened. A consumer
+/// hands a lent capture texture back only to a live producer: the WGC helper
+/// owns the shared textures and their keyed mutexes, and ending its process
+/// first would return the texture to a dead producer. `check` surfaces a
+/// capture failure, `stopped` ends a worker whose stream stopped, `wait` paces
+/// the retries, and `deadline` bounds them.
+fn keep_until_consumers_released<C>(
+    capture: C,
+    mut consumers_released: impl FnMut() -> Result<bool>,
+    mut check: impl FnMut() -> Result<()>,
+    stopped: impl Fn() -> bool,
+    mut wait: impl FnMut(),
+    deadline: Instant,
+) -> Result<C> {
+    while !consumers_released()? {
+        check()?;
+        if stopped() {
+            bail!("capture stopped while releasing resources");
+        }
+        anyhow::ensure!(
+            Instant::now() < deadline,
+            "streams did not release the lost capture device"
+        );
+        wait();
+    }
+    Ok(capture)
+}
+
 impl Drop for Source {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
@@ -215,19 +245,22 @@ impl Media {
                     // when it changes; the new capture starts from this one.
                     let mut pointer = lost.pointer();
                     worker.begin_recovery()?;
-                    drop(lost);
                     let deadline = Instant::now() + Duration::from_secs(30);
-                    while !worker.consumers_released() {
-                        worker.check()?;
-                        if worker_stop.load(Ordering::Acquire) {
-                            bail!("capture stopped while releasing resources");
-                        }
-                        anyhow::ensure!(
-                            Instant::now() < deadline,
-                            "streams did not release the lost capture device"
-                        );
-                        timer.until(Instant::now() + Duration::from_millis(2));
-                    }
+                    // The lost capture (and, for a window, the WGC helper that
+                    // lent its textures) stays alive until every stream has
+                    // released its encoder and frames: a lent texture goes back
+                    // to its producer, and no device is freed under an encoder.
+                    // It still drops before a new device is made, so Windows
+                    // cannot hand out the stale adapter (see above).
+                    let lost = keep_until_consumers_released(
+                        lost,
+                        || Ok(worker.consumers_released()),
+                        || worker.check(),
+                        || worker_stop.load(Ordering::Acquire),
+                        || timer.until(Instant::now() + Duration::from_millis(2)),
+                        deadline,
+                    )?;
+                    drop(lost);
                     let release_ms = recovery_started.elapsed().as_millis();
                     let mut missing_since = None;
                     let mut override_fail: Option<(String, Instant)> = None;
@@ -870,5 +903,75 @@ impl Media {
             return Ok(existing);
         }
         Ok(latest)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A lost capture whose drop the test can see.
+    #[derive(Debug)]
+    struct Capture(Arc<AtomicBool>);
+    impl Drop for Capture {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::Release);
+        }
+    }
+
+    #[test]
+    fn a_lost_capture_drops_only_after_its_consumers_released_it() -> Result<()> {
+        let alive = Arc::new(AtomicBool::new(true));
+        let checked = std::cell::Cell::new(0u32);
+        let probe = alive.clone();
+        let kept = keep_until_consumers_released(
+            Capture(alive.clone()),
+            || {
+                checked.set(checked.get() + 1);
+                Ok(checked.get() > 2)
+            },
+            || {
+                assert!(
+                    probe.load(Ordering::Acquire),
+                    "the lost capture dropped before a consumer released its frames"
+                );
+                Ok(())
+            },
+            || false,
+            || {},
+            Instant::now() + Duration::from_secs(5),
+        )?;
+        assert_eq!(checked.get(), 3);
+        assert!(alive.load(Ordering::Acquire));
+        drop(kept);
+        assert!(!alive.load(Ordering::Acquire));
+        Ok(())
+    }
+
+    #[test]
+    fn a_lost_capture_is_refused_when_its_stream_stopped_or_its_consumers_never_released() {
+        let stopped = keep_until_consumers_released(
+            Capture(Arc::new(AtomicBool::new(true))),
+            || Ok(false),
+            || Ok(()),
+            || true,
+            || {},
+            Instant::now() + Duration::from_secs(5),
+        );
+        assert!(stopped.unwrap_err().to_string().contains("stopped"));
+        let timed_out = keep_until_consumers_released(
+            Capture(Arc::new(AtomicBool::new(true))),
+            || Ok(false),
+            || Ok(()),
+            || false,
+            || {},
+            Instant::now(),
+        );
+        assert!(
+            timed_out
+                .unwrap_err()
+                .to_string()
+                .contains("did not release the lost capture device")
+        );
     }
 }
