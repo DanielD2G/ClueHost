@@ -214,6 +214,14 @@ unsafe extern "C" fn initialize(
         d.initialized = Some((p, config));
         if d.reject_initialize == Some(api) {
             _NVENCSTATUS_NV_ENC_ERR_INVALID_VERSION
+        } else if d.d3d12
+            && same_guid(&p.encodeGUID, &NV_ENC_CODEC_H264_GUID)
+            && (p.maxEncodeWidth < p.encodeWidth || p.maxEncodeHeight < p.encodeHeight)
+        {
+            // The D3D12 interface refuses an H.264 session whose maximum
+            // extent is below the picture with `NV_ENC_ERR_INVALID_PARAM`
+            // (Rubylight #190).
+            _NVENCSTATUS_NV_ENC_ERR_INVALID_PARAM
         } else if d.d3d12 && d.reject_d3d12_format == Some(p.bufferFormat) {
             _NVENCSTATUS_NV_ENC_ERR_INVALID_PARAM
         } else {

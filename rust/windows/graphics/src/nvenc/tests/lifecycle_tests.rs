@@ -269,6 +269,52 @@ fn an_api_fallback_says_which_features_the_older_api_loses() {
 }
 
 #[test]
+fn every_codec_sets_the_d3d12_max_encode_extent() -> Result<()> {
+    // NVIDIA's sample sets both maximums to the encode extent
+    // (`Samples/NvCodec/NvEncoder/NvEncoder.cpp`, `CreateDefaultEncoderParams`).
+    // Left at 0, the D3D12 interface refused H.264 with
+    // `NV_ENC_ERR_INVALID_PARAM` and the stream fell back to D3D11 (Rubylight #190).
+    for codec in [0u8, 1, 2] {
+        reset();
+        let stream = Negotiated {
+            width: 2560,
+            height: 1440,
+            codec,
+            ..Default::default()
+        };
+        let mut encoder = d3d12_session(&stream, ApiVersion(13, 0), "")?;
+        let (parameters, _) = initialized();
+        assert_eq!(
+            (
+                parameters.encodeWidth,
+                parameters.encodeHeight,
+                parameters.maxEncodeWidth,
+                parameters.maxEncodeHeight,
+            ),
+            (2560, 1440, 2560, 1440),
+            "codec {codec}"
+        );
+        // A reconfigure passes the session's own maximums: `nvEncodeAPI.h`
+        // refuses a change of max width and height there.
+        encoder.bitrate(30_000)?;
+        state(|d| {
+            let (parameters, _) = d.reconfigured.as_ref().unwrap();
+            assert_eq!(
+                (
+                    parameters.reInitEncodeParams.maxEncodeWidth,
+                    parameters.reInitEncodeParams.maxEncodeHeight,
+                ),
+                (2560, 1440),
+                "codec {codec}"
+            );
+        });
+        drop(encoder);
+        assert_clean();
+    }
+    Ok(())
+}
+
+#[test]
 fn failed_bitrate_reconfigure_keeps_the_config_and_a_rise_needs_no_keyframe() -> Result<()> {
     reset();
     let stream = Negotiated {
