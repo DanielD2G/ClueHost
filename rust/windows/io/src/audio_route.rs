@@ -340,75 +340,390 @@ pub(crate) fn verify_active_sink(
 /// How long a Steam Streaming Speakers endpoint may take to appear after its driver is installed.
 const STEAM_ENDPOINT_WAIT: Duration = Duration::from_secs(5);
 
-/// A Steam Streaming Speakers install this host made for a profile, and whether a speaker endpoint
-/// appeared for it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct SteamInstall {
-    directory: PathBuf,
-    appeared: bool,
+/// The Steam Streaming Speakers INF Steam ships, if any.
+fn steam_inf() -> Option<PathBuf> {
+    let directory = std::env::var_os("CommonProgramFiles(x86)")?;
+    let inf =
+        PathBuf::from(directory).join("Steam/drivers/Windows10/x64/SteamStreamingSpeakers.inf");
+    inf.is_file().then_some(inf)
 }
 
-/// The install whose endpoint did not appear. Windows keeps that endpoint as the user left it
-/// (disabled or unplugged, so out of the active list), and installing its driver again at every
-/// launch costs seconds without bringing it back: the install is tried once per profile and host
-/// run, and again after a restart or once the endpoint appears in the list.
+/// The identity of that INF. An install is not repeated for the same driver that
+/// produced no endpoint, and a newer one is installed again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SteamInf {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+fn steam_inf_id() -> Option<SteamInf> {
+    let inf = steam_inf()?;
+    let metadata = std::fs::metadata(inf).ok()?;
+    Some(SteamInf {
+        len: metadata.len(),
+        modified: metadata.modified().ok(),
+    })
+}
+
+/// A Steam Streaming Speakers install this host is making or made, for a profile.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum SteamInstall {
+    /// An install is running. `before` is what a route snapshot taken meanwhile
+    /// must keep for the roles the install moves.
+    Installing {
+        directory: PathBuf,
+        before: [Option<String>; 3],
+        inf: Option<SteamInf>,
+    },
+    /// The install found no endpoint and could not put the defaults it moved
+    /// back yet. A route snapshot keeps `before`, and the next route tries again.
+    Unrestored {
+        directory: PathBuf,
+        before: [Option<String>; 3],
+        inf: Option<SteamInf>,
+        appeared: bool,
+    },
+    /// The install of `inf` found no speaker endpoint.
+    Futile {
+        directory: PathBuf,
+        inf: Option<SteamInf>,
+    },
+}
+
 static STEAM_INSTALL: Mutex<Option<SteamInstall>> = Mutex::new(None);
 
-/// Whether this launch should try to install Steam Streaming Speakers. Never again for a profile
-/// whose install produced no speaker endpoint.
-fn steam_install_due(last: Option<&SteamInstall>, directory: &Path) -> bool {
-    !matches!(last, Some(last) if last.directory == directory && !last.appeared)
+/// Whether an install is due: none is running, and the same driver that
+/// produced no endpoint is not installed again.
+fn steam_install_due(
+    last: Option<&SteamInstall>,
+    directory: &Path,
+    inf: Option<&SteamInf>,
+) -> bool {
+    match last {
+        None => true,
+        // Another install is running (a launch or the host-start warm-up): its
+        // result says whether one is needed. Defaults that are not back yet must
+        // be put back first.
+        Some(SteamInstall::Installing { .. } | SteamInstall::Unrestored { .. }) => false,
+        Some(SteamInstall::Futile {
+            directory: futile,
+            inf: futile_inf,
+        }) => !(futile == directory && futile_inf.as_ref() == inf),
+    }
 }
 
-/// Install Steam Streaming Speakers when Steam provides them and none is active, then give Windows
-/// a moment to publish the endpoint. Returns the endpoints seen and whether an install ran.
+/// Forget a futile install once a speaker endpoint is listed again: when it goes
+/// away later, the driver is installed for again.
+fn clear_futile_install(directory: &Path) {
+    let mut last = STEAM_INSTALL.lock().unwrap();
+    if matches!(
+        last.as_ref(),
+        Some(SteamInstall::Futile { directory: futile, .. }) if futile == directory
+    ) {
+        *last = None;
+    }
+}
+
+/// The install a claim holds, released however its code ends: a panic must not
+/// leave every later launch thinking an install still runs.
+struct InstallGuard {
+    directory: PathBuf,
+    before: [Option<String>; 3],
+    done: bool,
+}
+
+impl InstallGuard {
+    /// Record the install: a speaker endpoint appeared, or this driver found none.
+    fn finish(mut self, inf: Option<SteamInf>, appeared: bool) {
+        let mut last = STEAM_INSTALL.lock().unwrap();
+        *last = if appeared {
+            // The endpoint is here; a later disappearance installs for it again.
+            None
+        } else {
+            Some(SteamInstall::Futile {
+                directory: self.directory.clone(),
+                inf,
+            })
+        };
+        self.done = true;
+    }
+    /// The install moved defaults that are not back: keep the snapshot for the
+    /// next route to put back.
+    fn unrestored(mut self, inf: Option<SteamInf>, appeared: bool) {
+        *STEAM_INSTALL.lock().unwrap() = Some(SteamInstall::Unrestored {
+            directory: self.directory.clone(),
+            before: self.before.clone(),
+            inf,
+            appeared,
+        });
+        self.done = true;
+    }
+    /// No install ran (no INF, the setting is off, or it failed): try next time.
+    fn abandon(mut self) {
+        abandon_steam_install(&self.directory);
+        self.done = true;
+    }
+}
+
+impl Drop for InstallGuard {
+    fn drop(&mut self) {
+        if !self.done {
+            abandon_steam_install(&self.directory);
+        }
+    }
+}
+
+fn abandon_steam_install(directory: &Path) {
+    let mut last = STEAM_INSTALL.lock().unwrap();
+    if matches!(
+        last.as_ref(),
+        Some(SteamInstall::Installing { directory: running, .. }) if running == directory
+    ) {
+        *last = None;
+    }
+}
+
+/// Take the install for `directory` when it is due, publishing the defaults it
+/// may move. None when another install is running or this driver found no
+/// endpoint before.
+fn claim_steam_install(
+    directory: &Path,
+    before: &[Option<String>; 3],
+    inf: Option<&SteamInf>,
+) -> Option<InstallGuard> {
+    let mut last = STEAM_INSTALL.lock().unwrap();
+    if !steam_install_due(last.as_ref(), directory, inf) {
+        return None;
+    }
+    *last = Some(SteamInstall::Installing {
+        directory: directory.into(),
+        before: before.clone(),
+        inf: inf.cloned(),
+    });
+    Some(InstallGuard {
+        directory: directory.into(),
+        before: before.clone(),
+        done: false,
+    })
+}
+
+/// The snapshot an install that could not put the defaults back left for the
+/// next route: its `before`, the driver, and whether an endpoint appeared.
+fn unrestored_install(directory: &Path) -> Option<([Option<String>; 3], Option<SteamInf>, bool)> {
+    let last = STEAM_INSTALL.lock().unwrap();
+    match last.as_ref() {
+        Some(SteamInstall::Unrestored {
+            directory: left,
+            before,
+            inf,
+            appeared,
+        }) if left == directory => Some((before.clone(), inf.clone(), *appeared)),
+        _ => None,
+    }
+}
+
+/// The playback default endpoints and switch the install restore needs (mockable
+/// in tests).
+trait Defaults {
+    fn defaults(&self) -> Result<[Option<String>; 3]>;
+    fn set_default(&self, id: &str, role: ERole) -> Result<()>;
+}
+
+/// [`Defaults`] over Windows' audio policy.
+struct HostDefaults(Policy);
+
+impl Defaults for HostDefaults {
+    fn defaults(&self) -> Result<[Option<String>; 3]> {
+        policy::defaults()
+    }
+    fn set_default(&self, id: &str, role: ERole) -> Result<()> {
+        self.0.set_default(id, role)
+    }
+}
+
+/// Put back every default the install moved, and say whether it switched one.
+/// Only a role on a host endpoint (where an install moves it) is put back: one a
+/// stream or the user moved meanwhile is theirs. Fails when Windows did not take
+/// a switch, so the snapshot is kept for the next route.
+fn restore_install_defaults(
+    before: &[Option<String>; 3],
+    audio: &dyn Defaults,
+    owned: impl Fn(&str) -> bool,
+) -> Result<bool> {
+    let moved = audio.defaults()?;
+    let mut switched = false;
+    for (index, role) in ROLES.into_iter().enumerate() {
+        let (Some(wanted), Some(current)) = (&before[index], &moved[index]) else {
+            continue;
+        };
+        if !owned(current) || wanted == current {
+            continue;
+        }
+        let _ = audio.set_default(wanted, role);
+        if audio.defaults()?[index].as_ref() != Some(wanted) {
+            bail!("the audio defaults a Steam speakers install moved could not be put back");
+        }
+        switched = true;
+    }
+    Ok(switched)
+}
+
+/// Put back the defaults a Steam speakers install moved: a launch must never
+/// journal the endpoint an install moved Windows to as the user's choice.
+/// Returns whether they are back (or were never moved).
+fn restore_install_moved(before: &[Option<String>; 3], available: &mut Vec<Endpoint>) -> bool {
+    let Ok(policy) = Policy::new() else {
+        tracing::warn!("the defaults a Steam speakers install moved could not be put back");
+        return false;
+    };
+    let Ok(current) = endpoints() else {
+        tracing::warn!("audio endpoints after a Steam speakers install could not be listed");
+        return false;
+    };
+    let owned = |id: &str| host_owned(&current, id);
+    match restore_install_defaults(before, &HostDefaults(policy), owned) {
+        Ok(false) => true,
+        Ok(true) => match endpoints() {
+            Ok(list) => {
+                *available = list;
+                true
+            }
+            Err(error) => {
+                // The defaults are back; only the list for the route is stale.
+                tracing::warn!(error = %format!("{error:#}"), "audio endpoints after a Steam speakers install could not be listed");
+                true
+            }
+        },
+        Err(error) => {
+            tracing::warn!(error = %format!("{error:#}"), "the defaults a Steam speakers install moved could not be put back");
+            false
+        }
+    }
+}
+
+/// The defaults a stream must put back: what Windows shows, with roles a pending
+/// restore or a running install moved read from their snapshots.
+fn snapshot_defaults(
+    current: [Option<String>; 3],
+    pending: Option<&Journal>,
+    all: &[Endpoint],
+    install: Option<&SteamInstall>,
+) -> [Option<String>; 3] {
+    let owned = |id: &str| host_owned(all, id);
+    let current = originals(current, pending, owned);
+    // An install that is running can move a role to a host endpoint before it
+    // puts the user's back: a stream must journal the user's device, not the
+    // moved endpoint.
+    let current = match install {
+        Some(SteamInstall::Installing { before, .. } | SteamInstall::Unrestored { before, .. }) => {
+            butterpollo_media_policy::audio_defaults::with_pending(current, Some(before), owned)
+        }
+        _ => current,
+    };
+    butterpollo_media_policy::audio_defaults::restore_targets(&current, owned)
+}
+
+/// Install Steam Streaming Speakers when Steam provides them and none is active,
+/// wait for their endpoint, and put back the defaults the install moved. Returns
+/// the endpoints after it.
 fn steam_speakers(
     directory: &Path,
     config: &Config,
+    before: &[Option<String>; 3],
     available: Vec<Endpoint>,
-) -> Result<(Vec<Endpoint>, bool)> {
+) -> Result<Vec<Endpoint>> {
     steam_speakers_with(
         directory,
+        steam_inf_id().as_ref(),
+        before,
         available,
         |available| install_steam(config, available),
         endpoints,
+        STEAM_ENDPOINT_WAIT,
+        restore_install_moved,
     )
+    .map(|(available, _)| available)
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the Windows calls a test replaces: endpoints, install, wait and restore"
+)]
 fn steam_speakers_with(
     directory: &Path,
+    inf: Option<&SteamInf>,
+    before: &[Option<String>; 3],
     mut available: Vec<Endpoint>,
     install: impl FnOnce(&[Endpoint]) -> bool,
     mut refresh: impl FnMut() -> Result<Vec<Endpoint>>,
+    wait: Duration,
+    mut restore: impl FnMut(&[Option<String>; 3], &mut Vec<Endpoint>) -> bool,
 ) -> Result<(Vec<Endpoint>, bool)> {
-    if !steam_install_due(STEAM_INSTALL.lock().unwrap().as_ref(), directory) {
-        tracing::debug!(
-            "Steam Streaming Speakers are installed but not an active endpoint; not installing them again in this host run"
-        );
+    // An earlier install could not put the defaults it moved back: put them back
+    // before anything else, as another install would move them again.
+    if let Some((left, left_inf, appeared)) = unrestored_install(directory) {
+        if !restore(&left, &mut available) {
+            tracing::warn!(
+                "an earlier Steam speakers install moved the audio defaults and they are still not back"
+            );
+            return Ok((available, false));
+        }
+        let mut last = STEAM_INSTALL.lock().unwrap();
+        *last = if appeared {
+            None
+        } else {
+            Some(SteamInstall::Futile {
+                directory: directory.into(),
+                inf: left_inf,
+            })
+        };
+    }
+    if available.iter().any(|endpoint| endpoint.virtual_sink) {
+        // The endpoint is back: an install that found none is no longer futile.
+        clear_futile_install(directory);
         return Ok((available, false));
     }
+    // A launch never waits for an install another thread is running: it goes on
+    // with the endpoints it has. Sinks that exist are used; a stream starting in
+    // the seconds an install takes does not hold every other route up.
+    let Some(guard) = claim_steam_install(directory, before, inf) else {
+        tracing::debug!(
+            "Steam Streaming Speakers: an install runs or this driver found no endpoint; this route does not install them"
+        );
+        return Ok((available, false));
+    };
     let began = std::time::Instant::now();
     if !install(&available) {
+        guard.abandon();
         return Ok((available, false));
     }
     let install_ms = began.elapsed().as_millis() as u64;
     // The new endpoint appears shortly after installation.
     let waited = std::time::Instant::now();
-    let deadline = waited + STEAM_ENDPOINT_WAIT;
+    let deadline = waited + wait;
     loop {
-        available = refresh()?;
-        if available.iter().any(|endpoint| endpoint.virtual_sink)
-            || std::time::Instant::now() >= deadline
-        {
-            break;
+        match refresh() {
+            Ok(endpoints) => {
+                available = endpoints;
+                if available.iter().any(|endpoint| endpoint.virtual_sink)
+                    || std::time::Instant::now() >= deadline
+                {
+                    break;
+                }
+            }
+            Err(error) => {
+                guard.abandon();
+                return Err(error);
+            }
         }
         std::thread::sleep(Duration::from_millis(250));
     }
     let appeared = available.iter().any(|endpoint| endpoint.virtual_sink);
-    *STEAM_INSTALL.lock().unwrap() = Some(SteamInstall {
-        directory: directory.into(),
-        appeared,
-    });
+    if restore(before, &mut available) {
+        guard.finish(inf.cloned(), appeared);
+    } else {
+        guard.unrestored(inf.cloned(), appeared);
+    }
     tracing::info!(
         install_ms,
         wait_ms = waited.elapsed().as_millis() as u64,
@@ -418,23 +733,48 @@ fn steam_speakers_with(
     Ok((available, true))
 }
 
-/// Install Steam Streaming Speakers at host start when Steam provides them and no speaker endpoint
-/// is active, so the first launch's audio route does not pay the install and its wait.
+/// Whether the host's own route would install Steam's speakers at a launch:
+/// streaming audio, captured from the system, and not played on the PC instead.
+/// A device or app can still choose otherwise for its stream; this only keeps the
+/// warm-up off PCs whose every launch would skip the install.
+fn wants_virtual_speakers(config: &Config) -> bool {
+    config.boolean("stream_audio", true)
+        && config.get("audio_capture_mode", "system") == "system"
+        && !config.boolean("play_audio_on_pc", false)
+        && !desired_capture_only(config, false)
+}
+
+/// Install Steam Streaming Speakers at host start when Steam provides them and no
+/// speaker endpoint is active, so the first launch's audio route does not pay the
+/// install and its wait. The install can move Windows' defaults, so the user's are
+/// taken first and put back, and a route snapshot taken while it runs keeps them.
+/// No route lock is held: a launch that starts meanwhile never waits for it, and
+/// a launch that needs the driver found the install running (or done) and does not
+/// repeat it.
 pub fn warm_steam_speakers(config: &Config, directory: &Path) {
-    if !config.boolean("install_steam_audio_drivers", true) {
+    if !config.boolean("install_steam_audio_drivers", true) || !wants_virtual_speakers(config) {
         return;
     }
-    // Never beside a launch's own route: the driver install is a machine-wide one.
-    let Ok(_active) = ACTIVE.try_lock() else {
+    // Do not start beside a live route: the install moves machine-wide defaults.
+    let Ok(active) = ACTIVE.try_lock() else {
         return;
     };
+    drop(active);
     let Ok(available) = endpoints() else {
         return;
     };
-    if available.iter().any(|endpoint| endpoint.virtual_sink) {
-        return;
-    }
-    if let Err(error) = steam_speakers(directory, config, available) {
+    let pending = pending(directory);
+    let before = {
+        // Read under the install lock, as a launch does: a finished install has put
+        // the defaults back before it clears its state.
+        let install = STEAM_INSTALL.lock().unwrap();
+        let all = all_endpoints();
+        let Ok(current) = defaults() else {
+            return;
+        };
+        snapshot_defaults(current, pending.as_ref(), &all, install.as_ref())
+    };
+    if let Err(error) = steam_speakers(directory, config, &before, available) {
         tracing::warn!(error = %format!("{error:#}"), "Steam Streaming Speakers warm-up failed");
     }
 }
@@ -456,14 +796,9 @@ fn try_install_steam(config: &Config, endpoints: &[Endpoint]) -> Result<bool> {
     {
         return Ok(false);
     }
-    let Some(directory) = std::env::var_os("CommonProgramFiles(x86)") else {
+    let Some(inf) = steam_inf() else {
         return Ok(false);
     };
-    let inf =
-        PathBuf::from(directory).join("Steam/drivers/Windows10/x64/SteamStreamingSpeakers.inf");
-    if !inf.is_file() {
-        return Ok(false);
-    }
     let file = crate::text::to_wide(&inf.to_string_lossy());
     // SAFETY: `file` is NUL-terminated and outlives the call.
     unsafe {
@@ -658,14 +993,18 @@ impl Route {
             );
         }
         // Taken before any driver installation, which can move the defaults.
-        // Recording roles already on a host endpoint keep the user's choice.
+        // Recording roles already on a host endpoint keep the user's choice. Read
+        // under the install lock: an install that just finished put the defaults
+        // back before it cleared its state, so endpoints and defaults are always
+        // the user's.
         let pending = pending(directory);
-        let all = all_endpoints();
+        let (before, all) = {
+            let install = STEAM_INSTALL.lock().unwrap();
+            let all = all_endpoints();
+            let before = snapshot_defaults(defaults()?, pending.as_ref(), &all, install.as_ref());
+            (before, all)
+        };
         let owned = |id: &str| host_owned(&all, id);
-        let before = butterpollo_media_policy::audio_defaults::restore_targets(
-            &originals(defaults()?, pending.as_ref(), owned),
-            owned,
-        );
         let capture_before = if microphone_owns_recording(directory) {
             Default::default()
         } else {
@@ -679,23 +1018,7 @@ impl Route {
             )
         };
         if !host_audio && !capture_only {
-            let (list, installed) = steam_speakers(directory, config, available)?;
-            available = list;
-            if installed {
-                let moved = defaults()?;
-                if moved != before
-                    && let Ok(policy) = Policy::new()
-                {
-                    for (index, role) in ROLES.into_iter().enumerate() {
-                        if let Some(previous) = &before[index]
-                            && moved[index].as_ref() != Some(previous)
-                        {
-                            let _ = policy.set_default(previous, role);
-                        }
-                    }
-                    available = endpoints()?;
-                }
-            }
+            available = steam_speakers(directory, config, &before, available)?;
         }
         let requested_sink = desired_sink_name(config, host_audio).to_owned();
         let (selected, default, managed_virtual) =

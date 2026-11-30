@@ -475,7 +475,9 @@ pub async fn maintain(
     }
     {
         // Installing Steam Streaming Speakers and waiting for their endpoint took seconds in the
-        // first launch's audio route; done once here, a launch never pays it.
+        // first launch's audio route. This runs off the launch path: it holds no route lock, a
+        // launch that starts meanwhile never waits for it, and a route's snapshot keeps the user's
+        // defaults while the install runs.
         let config = h.config.read().unwrap().clone();
         let directory = h.directory.clone();
         tokio::task::spawn_blocking(move || {
