@@ -162,6 +162,38 @@ pub(super) struct HdrProperties {
     pub(super) headroom: Option<f32>,
 }
 
+/// ITU-R BT.2408 / SDL3 default PQ SDR reference white (`203` nits in `SDL_surface.c`), in
+/// 80-nit units. On macOS, SDL3 always reports `SDL_PROP_RENDERER_SDR_WHITE_POINT_FLOAT = 1.0`
+/// because macOS EDR maps `1.0` directly to the display's SDR white rather than Windows' 80-nit
+/// scRGB baseline.
+pub(super) const MACOS_PQ_SDR_WHITE_LEVEL: f32 = 203.0 / 80.0;
+
+/// Converts the renderer's reported `SDL_PROP_RENDERER_SDR_WHITE_POINT_FLOAT` into Nightjar's
+/// 80-nit-unit `white_level` for PQ/HLG shaders and `hdr_properties`.
+pub(super) fn hdr_white_level_for(reported: f32, macos: bool) -> f32 {
+    if macos && (reported - 1.0).abs() < 1e-4 {
+        MACOS_PQ_SDR_WHITE_LEVEL
+    } else {
+        reported.max(0.001)
+    }
+}
+
+/// Reads the renderer's HDR white level in 80-nit units.
+///
+/// # Safety
+/// `renderer` must be a live `SDL_Renderer` owned by the presenting thread.
+pub(super) unsafe fn hdr_white_level(renderer: *mut SDL_Renderer) -> f32 {
+    // SAFETY: Caller guarantees `renderer` is live on the presenting thread.
+    let reported = unsafe {
+        SDL_GetFloatProperty(
+            SDL_GetRendererProperties(renderer),
+            SDL_PROP_RENDERER_SDR_WHITE_POINT_FLOAT,
+            1.0,
+        )
+    };
+    hdr_white_level_for(reported, cfg!(target_os = "macos"))
+}
+
 /// The white point and headroom a texture is created with. `white_level` is the renderer's SDR
 /// white as a multiple of 80 nits; a value that is not a positive finite number is not passed on.
 pub(super) fn hdr_properties(hdr10: bool, white_level: f32, metadata: Option<nightjar_core::control::HdrMetadata>) -> HdrProperties {

@@ -323,14 +323,7 @@ impl VideoTexture {
         // SDL's HDR headroom and tone mapping are relative to the display's SDR white.
         let white_level = if shows_hdr(self.hdr_mode, self.hdr_stream, info.color_trc) {
             // SAFETY: The live renderer belongs to the presenting thread.
-            unsafe {
-                SDL_GetFloatProperty(
-                    SDL_GetRendererProperties(renderer),
-                    SDL_PROP_RENDERER_SDR_WHITE_POINT_FLOAT,
-                    1.0,
-                )
-                .max(0.001)
-            }
+            unsafe { hdr_white_level(renderer) }
         } else {
             1.0
         };

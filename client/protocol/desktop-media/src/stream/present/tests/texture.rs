@@ -94,6 +94,24 @@ fn the_texture_gets_the_display_white_and_the_peak_as_headroom() {
 }
 
 #[test]
+fn macos_hdr_white_level_maps_sdl_edr_unity_to_bt2408_reference_white() {
+    let metadata = nightjar_core::control::HdrMetadata {
+        max_display_luminance: 1000,
+        max_content_light_level: 0,
+        ..Default::default()
+    };
+    let mac_white = hdr_white_level_for(1.0, true);
+    assert!((mac_white * 80.0 - 203.0).abs() < 1e-3);
+    let props = hdr_properties(true, mac_white, Some(metadata));
+    assert_eq!(props.white_point, Some(203.0));
+    assert!((props.headroom.unwrap() - (1000.0 / 203.0)).abs() < 1e-4);
+    // Windows and Linux keep SDL's 80-nit-unit value untouched.
+    assert_eq!(hdr_white_level_for(1.0, false), 1.0);
+    assert_eq!(hdr_white_level_for(2.5, false), 2.5);
+    assert_eq!(hdr_white_level_for(0.0, false), 0.001);
+}
+
+#[test]
 fn destroying_the_texture_keeps_what_is_known_about_the_stream() {
     // `ensure` destroys first and reads the PQ flag after; a failing stream logs once, not per picture.
     let mut texture = VideoTexture { hdr_frame: true, ..Default::default() };
