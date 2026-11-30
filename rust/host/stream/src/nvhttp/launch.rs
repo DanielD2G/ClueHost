@@ -60,6 +60,9 @@ pub(crate) fn timed<T>(step: &'static str, work: impl FnOnce() -> T) -> T {
 }
 pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Response {
     let began = Instant::now();
+    // A game an earlier host run left running with its settings files swapped in is the running
+    // app this launch joins, not one to start beside it (issue #187).
+    crate::game_settings::adopt(&h);
     let requested = args
         .get("appid")
         .and_then(|id| id.parse::<u32>().ok())
@@ -637,6 +640,8 @@ pub fn launch_webrtc(
 ) -> std::result::Result<Launch, WebRtcLaunchError> {
     h.stop_launch(|device| device == request.client.uuid);
     let _transition = h.launch_transition.lock().unwrap();
+    // See [`start`]: an orphaned game is the running app a launch joins.
+    crate::game_settings::adopt(h);
     let _started = h.launch_started(&request.client.uuid);
     let attempt = crate::continue_here::Attempt::new(h, &request.client.uuid, true);
     let outcome = (|| -> Result<Launch> {

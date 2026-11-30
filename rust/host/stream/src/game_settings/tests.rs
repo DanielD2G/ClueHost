@@ -114,11 +114,31 @@ fn a_game_that_outlives_its_app_keeps_the_files_until_it_closes() {
         "tv",
         "the PC's file waits for the game to close"
     );
-    assert!(retry(&f.host), "still left");
+    assert!(
+        !retry(&f.host),
+        "the running game is adopted, not a failure to retry"
+    );
     assert_eq!(read(&file), "tv");
+    let running = f
+        .host
+        .current_app
+        .lock()
+        .unwrap()
+        .as_mut()
+        .is_some_and(|app| app.exited(None).unwrap());
+    assert!(!running, "the adopted game still runs");
+    // The game writes its settings as it exits, then closes.
     std::fs::write(&file, "tv-exit").unwrap();
     locked(&RUNNING).remove(&(4242, 99));
-    assert!(!retry(&f.host));
+    let finished = f
+        .host
+        .current_app
+        .lock()
+        .unwrap()
+        .as_mut()
+        .is_some_and(|app| app.exited(None).unwrap());
+    assert!(finished, "the adopted game is noticed when it closes");
+    f.host.stop_app(crate::state::AppStop::Test);
     assert_eq!(read(&file), "pc");
     let key = game_settings::app_key(&app);
     let copy = store(&f.host.directory).device_copy(
@@ -274,4 +294,150 @@ fn what_a_crash_left_is_put_back_by_the_retry() {
     assert_eq!(read(&file), "pc");
     let key = game_settings::app_key(&app);
     assert!(store(&f.host.directory).saved(&key, "tv", "%GameDir%\\Settings.ini"));
+}
+
+/// The journal as a host crash leaves it: the swap is not live, and the game's processes are
+/// recorded. The tests' process table says which of them run.
+fn crashed(mut swap: Swap, processes: &[Watched]) {
+    swap.watch(processes.iter().cloned());
+    flush(Some(&swap.id));
+    locked(&LIVE).remove(&swap.id);
+    std::mem::forget(swap);
+}
+
+fn watched(pid: u32, started: u64) -> Watched {
+    Watched {
+        pid,
+        started,
+        program: "C:\\Games\\Game\\Game.exe".into(),
+    }
+}
+
+#[test]
+fn a_game_settings_swap_left_by_a_crash_is_adopted_while_its_game_runs() {
+    let f = Fixture::new();
+    let (app, file, environment) = game(&f);
+    let swap = launching(&f.host, &app, &args("tv"), &environment)
+        .unwrap()
+        .unwrap();
+    let id = swap.id.clone();
+    locked(&RUNNING).insert((7181, 71));
+    crashed(swap, &[watched(7181, 71)]);
+    std::fs::write(&file, "tv").unwrap();
+    assert!(!retry(&f.host), "an adopted game is no failure to retry");
+    assert_eq!(read(&file), "tv", "the running game's file stays");
+    // The orphan is the running app without a stream: a client lists it and can quit it.
+    let owner = f
+        .host
+        .current_app
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|app| app.owner.clone());
+    assert_eq!(owner.as_deref(), Some("tv"), "the device that had it");
+    assert!(
+        f.host
+            .current_app
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|app| app.name == "Game"),
+        "the orphaned game is the running app"
+    );
+    assert!(
+        f.host.sessions.lock().unwrap().active.is_empty(),
+        "no stream is needed to quit it"
+    );
+    let shown = status(&f.host, "game-1").unwrap();
+    assert_eq!(shown["pending"][0]["id"], id.as_str());
+    assert_eq!(
+        shown["pending"][0]["running"], true,
+        "the console shows the adopted game as running"
+    );
+    // A client quits it: the game is closed, and the files go back.
+    locked(&RUNNING).remove(&(7181, 71));
+    f.host.stop_app(crate::state::AppStop::Test);
+    assert!(f.host.current_app.lock().unwrap().is_none());
+    assert_eq!(read(&file), "pc");
+    assert!(
+        store(&f.host.directory).journal().unwrap().swaps.is_empty(),
+        "the journal is cleared"
+    );
+    let key = game_settings::app_key(&app);
+    assert!(
+        store(&f.host.directory).saved(&key, "tv", "%GameDir%\\Settings.ini"),
+        "what the game held is saved for the device"
+    );
+}
+
+#[test]
+fn a_game_settings_orphan_can_be_put_back_from_the_console_while_it_runs() {
+    let f = Fixture::new();
+    let (app, file, environment) = game(&f);
+    let swap = launching(&f.host, &app, &args("tv"), &environment)
+        .unwrap()
+        .unwrap();
+    let id = swap.id.clone();
+    locked(&RUNNING).insert((7184, 84));
+    crashed(swap, &[watched(7184, 84)]);
+    std::fs::write(&file, "tv").unwrap();
+    assert!(!retry(&f.host));
+    let report = release(&f.host, &id).unwrap();
+    assert_eq!(
+        report.restored,
+        std::slice::from_ref(&"%GameDir%\\Settings.ini".to_string())
+    );
+    assert_eq!(read(&file), "pc");
+    assert!(store(&f.host.directory).journal().unwrap().swaps.is_empty());
+    // The game still runs and can be quit; the released swap is not finished again.
+    assert!(f.host.current_app.lock().unwrap().is_some());
+    locked(&RUNNING).remove(&(7184, 84));
+    f.host.stop_app(crate::state::AppStop::Test);
+    assert!(f.host.current_app.lock().unwrap().is_none());
+    assert_eq!(read(&file), "pc");
+}
+
+#[test]
+fn a_game_settings_swap_whose_game_died_is_put_back_not_adopted() {
+    let f = Fixture::new();
+    let (app, file, environment) = game(&f);
+    let swap = launching(&f.host, &app, &args("tv"), &environment)
+        .unwrap()
+        .unwrap();
+    crashed(swap, &[watched(7182, 72)]);
+    std::fs::write(&file, "tv").unwrap();
+    assert!(!retry(&f.host));
+    assert_eq!(read(&file), "pc", "the dead game's file goes back");
+    assert!(
+        f.host.current_app.lock().unwrap().is_none(),
+        "a dead game is not adopted"
+    );
+    assert!(store(&f.host.directory).journal().unwrap().swaps.is_empty());
+    let key = game_settings::app_key(&app);
+    assert!(store(&f.host.directory).saved(&key, "tv", "%GameDir%\\Settings.ini"));
+}
+
+#[test]
+fn a_game_settings_swap_is_not_adopted_for_a_reused_process_id() {
+    let f = Fixture::new();
+    let (app, file, environment) = game(&f);
+    let swap = launching(&f.host, &app, &args("tv"), &environment)
+        .unwrap()
+        .unwrap();
+    // The recorded game is gone; its id now belongs to another process.
+    locked(&RUNNING).insert((7183, 74));
+    crashed(swap, &[watched(7183, 73)]);
+    std::fs::write(&file, "tv").unwrap();
+    assert!(!retry(&f.host));
+    assert!(
+        f.host.current_app.lock().unwrap().is_none(),
+        "another process with the same id is not taken for the game"
+    );
+    assert_eq!(read(&file), "pc");
+    assert!(store(&f.host.directory).journal().unwrap().swaps.is_empty());
+    assert!(
+        locked(&RUNNING).contains(&(7183, 74)),
+        "the new process is left alone"
+    );
+    locked(&RUNNING).remove(&(7183, 74));
 }

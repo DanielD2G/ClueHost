@@ -20,13 +20,23 @@
 //! that crashed), nothing is saved or put back until it closes. A game the host never saw at
 //! all is not waited for.
 //!
+//! A journaled swap whose game verifiably still runs when the host starts (or before a launch)
+//! is adopted: the game becomes the running app, so a client lists it and can quit it, and its
+//! next launch joins or replaces it instead of every launch failing to put the files back first
+//! (issue #187). Only a recorded process whose id still has its recorded creation time counts;
+//! a reused id is not taken for the game, and the journal is cleared as for a game that died.
+//!
 //! What a crash or a failure left is finished by a thread of its own: at host start, then every
 //! 30 seconds while something is left, as the Windows user once someone is signed in. While
-//! anything is left, the console shows a warning with the reason.
+//! anything is left, the console shows a warning with the reason. An adopted game's files stay
+//! until it is quit or closes.
 //!
 //! The devices' copies stay in the host's config folder when a device is unpaired or the app
 //! is removed; pairing the device again, or adding the app back with the same uuid, finds them.
-use crate::state::{Host, Shared};
+use crate::{
+    process::RunningApp,
+    state::{Host, Shared},
+};
 use butterpollo_session::{
     game_files,
     game_settings::{self, Report, Store, Watched},
@@ -69,6 +79,12 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// The swaps of apps running in this run: the retries leave them alone.
 static LIVE: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+/// The swaps adopted from the journal, whose games run since an earlier host run (issue #187):
+/// the running app owns their put-back, so the retries leave them alone too.
+static ADOPTED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+/// Serializes adoption with the retry's recovery: a swap must not be adopted as a launch and
+/// put back by the retry at the same time.
+static ADOPT: Mutex<()> = Mutex::new(());
 /// Wakes the retry thread early, after a swap failed to finish.
 static NUDGE: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
 
@@ -112,7 +128,7 @@ fn flush(only: Option<&str>) {
 /// The first of `processes` that still runs: the same id with the same creation time, so a
 /// later process of the same program is not taken for the game. When that cannot be told,
 /// it is said instead, so nothing goes back under a game that might still run.
-fn still_running(processes: &[Watched]) -> Option<String> {
+pub(crate) fn still_running(processes: &[Watched]) -> Option<String> {
     #[cfg(test)]
     {
         let running = locked(&RUNNING);
@@ -153,6 +169,26 @@ fn alive(watched: &Watched, started: u64, listed: impl FnOnce() -> bool) -> bool
     watched.started != 0 && (started == watched.started || (started == 0 && listed()))
 }
 
+/// Whether one of `processes` is verifiably the recorded process itself: its id still has the
+/// creation time recorded with it. Unlike [`still_running`], a process that cannot be opened is
+/// not taken for it: adoption lets a client quit that process, so only a certain identity counts.
+fn verified_running(processes: &[Watched]) -> bool {
+    #[cfg(test)]
+    {
+        let running = locked(&RUNNING);
+        processes
+            .iter()
+            .any(|process| running.contains(&(process.pid, process.started)))
+    }
+    #[cfg(not(test))]
+    {
+        use butterpollo_win_io::process;
+        processes.iter().any(|process| {
+            process.started != 0 && process::creation_time(process.pid) == process.started
+        })
+    }
+}
+
 /// A running app's swap: finished when it drops.
 pub struct Swap {
     id: String,
@@ -165,6 +201,8 @@ pub struct Swap {
     watched: BTreeSet<(u32, u64)>,
     /// The launch failed before the game ran: only the originals go back.
     cancelled: bool,
+    /// The console put the files back while the game ran: nothing is left to finish.
+    finished: bool,
 }
 
 impl Swap {
@@ -186,9 +224,18 @@ impl Swap {
     pub fn files(&self) -> &[PathBuf] {
         &self.files
     }
+    /// The swap's journal id.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
     /// The launch failed after the files went in, before the game ran.
     pub fn cancel(mut self) {
         self.cancelled = true;
+    }
+    /// The console put the files back while the game ran ([`Store::release`], [`release`]): the
+    /// journal no longer has the swap, so dropping it must not try to finish it again.
+    pub fn released(mut self) {
+        self.finished = true;
     }
     /// What [`hand_over`] needs, taken under the app's lock and used after it.
     pub fn handle(&self) -> Handle {
@@ -231,6 +278,11 @@ pub fn hand_over(handle: &Handle, device: &str, name: &str) {
 impl Drop for Swap {
     fn drop(&mut self) {
         flush(Some(&self.id));
+        if self.finished {
+            locked(&LIVE).remove(&self.id);
+            locked(&ADOPTED).remove(&self.id);
+            return;
+        }
         let store = store(&self.directory);
         let result = if self.cancelled {
             store.cancel(&self.id)
@@ -238,6 +290,7 @@ impl Drop for Swap {
             store.finish(&self.id)
         };
         locked(&LIVE).remove(&self.id);
+        locked(&ADOPTED).remove(&self.id);
         match result {
             Ok(report) => {
                 log_finished(&self.app, &report);
@@ -345,6 +398,7 @@ pub fn launching(
                 files,
                 watched: BTreeSet::new(),
                 cancelled: false,
+                finished: false,
             }))
         }
         Err(error) => {
@@ -366,11 +420,104 @@ fn nobody_signed_in() -> bool {
     process::is_system() && !process::user_signed_in()
 }
 
+/// Adopt a swap an earlier host run left with its game verifiably still running (issue #187):
+/// the game becomes the running app, so a client sees it, can quit it, and its next launch
+/// joins it instead of every launch failing to put the files back first. Only a recorded
+/// process whose id still has its recorded creation time counts: a reused id, or one that
+/// cannot be opened, is not adopted, so a client never quits a stranger.
+pub fn adopt(h: &Shared) {
+    if nobody_signed_in() || h.current_app.lock().unwrap().is_some() {
+        return;
+    }
+    let _adopting = locked(&ADOPT);
+    adopt_locked(h);
+}
+
+/// [`adopt`] with [`ADOPT`] held, for the retry, which also reads the journal under it.
+fn adopt_locked(h: &Shared) -> bool {
+    if h.current_app.lock().unwrap().is_some() {
+        return false;
+    }
+    let journal = match store(&h.directory).journal() {
+        Ok(journal) => journal,
+        // The retry says why; nothing is adopted from a journal that cannot be read.
+        Err(_) => return false,
+    };
+    let live = locked(&LIVE).clone();
+    let adopted = locked(&ADOPTED).clone();
+    let Some(swap) = journal.swaps.iter().find(|swap| {
+        !live.contains(&swap.id) && !adopted.contains(&swap.id) && verified_running(&swap.processes)
+    }) else {
+        return false;
+    };
+    // The app is listed to clients by its uuid: a swap whose app was removed has no client to
+    // join or quit it, and its files go back when the game closes as before.
+    let Some(app) = h
+        .apps
+        .read()
+        .unwrap()
+        .iter()
+        .find(|app| game_settings::app_key(app) == swap.app)
+        .cloned()
+    else {
+        return false;
+    };
+    let processes: BTreeMap<u32, u64> = swap
+        .processes
+        .iter()
+        .map(|process| (process.pid, process.started))
+        .collect();
+    let files = swap.files.iter().map(|file| file.path.clone()).collect();
+    let watched = processes
+        .iter()
+        .map(|(&pid, &started)| (pid, started))
+        .collect();
+    let app_name = if swap.app_name.is_empty() {
+        app.name.clone()
+    } else {
+        swap.app_name.clone()
+    };
+    let mut current = h.current_app.lock().unwrap();
+    if current.is_some() {
+        return false;
+    }
+    let orphan = Swap {
+        id: swap.id.clone(),
+        app: app_name,
+        directory: h.directory.clone(),
+        host: std::sync::Arc::downgrade(h),
+        files,
+        watched,
+        cancelled: false,
+        finished: false,
+    };
+    *current = Some(RunningApp::adopted(
+        &app,
+        swap.device.clone(),
+        processes,
+        orphan,
+    ));
+    drop(current);
+    locked(&ADOPTED).insert(swap.id.clone());
+    tracing::info!(
+        app = %app.name,
+        device = %swap.device_name,
+        processes = ?swap.processes.iter().map(|process| process.pid).collect::<Vec<_>>(),
+        "a game an earlier host run left running with its settings files swapped in is the running app: a client can quit it, and its next launch joins it"
+    );
+    true
+}
+
 /// Finish what earlier runs or failed finishes left, and show what is still left. True while
-/// something is.
-fn retry(h: &Host) -> bool {
+/// something is. A swap whose game verifiably still runs is adopted first ([`adopt`]).
+fn retry(h: &Shared) -> bool {
+    // One adoption or recovery of the journal at a time: a launch may adopt too.
+    let _adopting = locked(&ADOPT);
+    adopt_locked(h);
+    let mut live = locked(&LIVE).clone();
+    live.extend(locked(&ADOPTED).iter().cloned());
     let store = store(&h.directory);
-    let results = match store.recover(&|| locked(&LIVE).clone()) {
+    let results = match store.recover(&|| live.clone()) {
         Ok(results) => results,
         Err(error) => {
             let error = format!("{error:#}");
@@ -399,8 +546,8 @@ fn retry(h: &Host) -> bool {
     }
 }
 
-/// Start the retry thread; its first pass finishes what a crashed run left. At host start,
-/// before any stream.
+/// Start the retry thread; its first pass finishes what a crashed run left, or adopts a game
+/// the crash left running ([`adopt`]). At host start, before any stream.
 pub fn start(h: &Shared) {
     let host = std::sync::Arc::downgrade(h);
     if let Err(error) = std::thread::Builder::new()
@@ -436,13 +583,19 @@ fn retrier(host: &Weak<Host>) {
 
 /// The console's Put back now for swap `id`, which waits for a game that may not be its own:
 /// the files are saved for the device and the PC's put back without waiting. Refused while
-/// the swap's app runs in this host.
-pub fn release(h: &Host, id: &str) -> anyhow::Result<Report> {
+/// the swap's app runs in this host, except an adopted game, whose files the console may force
+/// back (the app then only keeps running until it is quit).
+pub fn release(h: &Shared, id: &str) -> anyhow::Result<Report> {
     if locked(&LIVE).contains(id) {
         anyhow::bail!("the game is still streaming; end its session first");
     }
     flush(Some(id));
     let report = store(&h.directory).release(id)?;
+    // An adopted game is no longer the files' owner: its stop must not finish them again.
+    if let Some(app) = h.current_app.lock().unwrap().as_mut() {
+        app.released_settings(id);
+    }
+    locked(&ADOPTED).remove(id);
     log_finished("(put back from the console)", &report);
     retry(h);
     Ok(report)
@@ -508,6 +661,7 @@ pub fn status(h: &Host, uuid: &str) -> anyhow::Result<Value> {
         })
         .collect();
     let live = locked(&LIVE).clone();
+    let adopted = locked(&ADOPTED).clone();
     let pending: Vec<Value> = store
         .journal()?
         .swaps
@@ -518,7 +672,7 @@ pub fn status(h: &Host, uuid: &str) -> anyhow::Result<Value> {
                 "id": swap.id,
                 "device": swap.device,
                 "deviceName": swap.device_name,
-                "running": live.contains(&swap.id),
+                "running": live.contains(&swap.id) || adopted.contains(&swap.id),
                 "error": swap.error,
             })
         })

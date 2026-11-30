@@ -97,6 +97,11 @@ pub struct RunningApp {
     /// as a store client, started after the launch (pid → creation time).
     /// Quitting closes them like the app's own processes.
     foreign: BTreeMap<u32, u64>,
+    /// An orphaned game an earlier host run left running with its settings files still swapped
+    /// in (issue #187): this host did not start it, so it only records it, closes it when a
+    /// client or the console asks, and has its files put back once it is gone. Its processes
+    /// are [`Self::foreign`].
+    adopted: bool,
     /// Fullscreen programs on that display found not to be such a game (pid →
     /// program), such as one the desktop started: never closed, and not
     /// looked at again.
@@ -132,10 +137,10 @@ impl RunningApp {
         self.display = placeholder.display.take();
     }
     /// Id, name and owner for `app.started`, or none for a placeholder that
-    /// waits for a sign-in to start.
+    /// waits for a sign-in to start, or a game adopted from an earlier host run (it never
+    /// raised `app.started` after this host started).
     pub fn started_event(&self) -> Option<(u32, String, String)> {
-        self.deferred
-            .is_none()
+        (self.deferred.is_none() && !self.adopted)
             .then(|| (self.id, self.name.clone(), self.owner.clone()))
     }
     /// Only established launch ownership can choose a game-audio target. In
@@ -181,6 +186,18 @@ impl RunningApp {
         self.settings_swap
             .as_ref()
             .map(crate::game_settings::Swap::handle)
+    }
+    /// The console put swap `id`'s files back while its adopted game still runs: the swap is
+    /// gone from the journal, so stopping the app must not try to finish it again.
+    pub(crate) fn released_settings(&mut self, id: &str) {
+        if self
+            .settings_swap
+            .as_ref()
+            .is_some_and(|swap| swap.id() == id)
+            && let Some(swap) = self.settings_swap.take()
+        {
+            swap.released();
+        }
     }
     /// Whether the app is the desktop: it starts nothing, so every stream of it
     /// shows its own display.
@@ -268,19 +285,10 @@ impl RunningApp {
         };
         Ok(owned)
     }
-    pub fn with_environment(app: &App, environment: BTreeMap<String, String>) -> Result<Self> {
-        Self::with_environment_cancellable(app, environment, None)
-    }
-    /// As `with_environment`; `cancel` ends a running preparation command and fails the
-    /// launch with [`LAUNCH_STOPPED`] before the next one or the app starts. The commands that
-    /// finished are undone, as on any failed launch.
-    pub fn with_environment_cancellable(
-        app: &App,
-        environment: BTreeMap<String, String>,
-        cancel: Option<&CommandCancellation>,
-    ) -> Result<Self> {
-        let stopped = || cancel.is_some_and(CommandCancellation::requested);
-        let mut running = Self {
+    /// The app's fields as a launch starts with them, before its preparation and start: a game
+    /// this host starts, or one it adopts because a crash left it running ([`Self::adopted`]).
+    fn base(app: &App, environment: BTreeMap<String, String>) -> Self {
+        Self {
             id: app.id(),
             name: app.name.clone(),
             child: None,
@@ -332,6 +340,7 @@ impl RunningApp {
                     .is_some_and(|commands| !commands.is_empty()),
             launched_at: butterpollo_win_io::process::now(),
             foreign: BTreeMap::new(),
+            adopted: false,
             not_foreign: BTreeMap::new(),
             foreground_check: None,
             game_seen: false,
@@ -343,7 +352,38 @@ impl RunningApp {
             processes_stopped: None,
             #[cfg(test)]
             stop_delay: None,
-        };
+        }
+    }
+    pub fn with_environment(app: &App, environment: BTreeMap<String, String>) -> Result<Self> {
+        Self::with_environment_cancellable(app, environment, None)
+    }
+    /// A game an earlier host run left running with its settings files still swapped in (issue
+    /// #187): `processes` are its verified processes (id → creation time), closed as a store
+    /// client's game is, and `swap` is the journaled swap to finish once it is gone. Nothing is
+    /// prepared or undone: this host did not start it.
+    pub fn adopted(
+        app: &App,
+        owner: String,
+        processes: BTreeMap<u32, u64>,
+        swap: crate::game_settings::Swap,
+    ) -> Self {
+        let mut running = Self::base(app, BTreeMap::new());
+        running.owner = owner;
+        running.foreign = processes;
+        running.settings_swap = Some(swap);
+        running.adopted = true;
+        running
+    }
+    /// As `with_environment`; `cancel` ends a running preparation command and fails the
+    /// launch with [`LAUNCH_STOPPED`] before the next one or the app starts. The commands that
+    /// finished are undone, as on any failed launch.
+    pub fn with_environment_cancellable(
+        app: &App,
+        environment: BTreeMap<String, String>,
+        cancel: Option<&CommandCancellation>,
+    ) -> Result<Self> {
+        let stopped = || cancel.is_some_and(CommandCancellation::requested);
+        let mut running = Self::base(app, environment);
         let commands: Vec<PrepCommand> = serde_json::from_value(
             app.extra
                 .get("state-cmd")

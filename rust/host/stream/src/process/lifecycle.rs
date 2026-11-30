@@ -60,6 +60,23 @@ impl RunningApp {
             swap.watch(processes);
         }
     }
+    /// Whether a game adopted from an earlier host run still runs. Its recorded processes are
+    /// its identity (id and creation time, as for its settings files), so a later process with a
+    /// reused id is not taken for it.
+    fn adopted_running(&self) -> bool {
+        let processes: Vec<_> = self
+            .foreign
+            .iter()
+            .map(
+                |(&pid, &started)| butterpollo_session::game_settings::Watched {
+                    pid,
+                    started,
+                    program: String::new(),
+                },
+            )
+            .collect();
+        crate::game_settings::still_running(&processes).is_some()
+    }
     /// Tell `stopped` once this app's processes have stopped, before its undo
     /// commands run. Used at shutdown to release the game's audio route right
     /// after it closes without waiting for slow undos.
@@ -203,6 +220,11 @@ impl RunningApp {
     /// `scan` is read for a [`Self::wants_processes`] that said yes; without
     /// one, a Steam game is looked for next time.
     pub fn exited(&mut self, scan: Option<&ProcessScan>) -> Result<bool> {
+        if self.adopted {
+            // Not started by this host: it is gone once none of its recorded processes runs,
+            // and then its settings files go back.
+            return Ok(!self.adopted_running());
+        }
         if self.settings_swap.is_some() && self.settings_watch.elapsed() >= SETTINGS_WATCH {
             self.watch_game();
         }

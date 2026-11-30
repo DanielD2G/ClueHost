@@ -145,6 +145,10 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
                 .find(|a| a.extra.get("uuid").and_then(Value::as_str) == Some(uuid))
                 .cloned()
                 .ok_or_else(|| anyhow::anyhow!("application not found"))?;
+            // A game an earlier host run left running with its settings files swapped in is the
+            // running app: the console shows it and closes it, instead of starting a second copy
+            // beside it (issue #187).
+            butterpollo_stream::game_settings::adopt(h);
             if h.current_app.lock().unwrap().is_some() {
                 anyhow::bail!("application already running");
             }
