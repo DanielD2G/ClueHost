@@ -441,3 +441,150 @@ fn a_game_settings_swap_is_not_adopted_for_a_reused_process_id() {
     );
     locked(&RUNNING).remove(&(7183, 74));
 }
+
+/// Pause the next adoption of swap `id` at `at`, until the returned sender says to go on.
+fn pause_adoption_at(
+    id: &str,
+    at: AdoptPause,
+) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (go_tx, go_rx) = std::sync::mpsc::channel();
+    *ADOPT_PAUSE.lock().unwrap() = Some((
+        id.to_owned(),
+        at,
+        Box::new(move || {
+            started_tx.send(()).unwrap();
+            go_rx.recv().unwrap();
+        }),
+    ));
+    (started_rx, go_tx)
+}
+
+/// The console's Put back now must not run between an adoption's journal read and its
+/// publication: it would finish the swap, and the adopted app's stop would finish it again.
+#[test]
+fn a_console_put_back_waits_for_an_adoption_in_flight() {
+    let _paused = locked(&ADOPT_PAUSE_LOCK);
+    let f = Fixture::new();
+    let (app, file, environment) = game(&f);
+    let swap = launching(&f.host, &app, &args("tv"), &environment)
+        .unwrap()
+        .unwrap();
+    let id = swap.id.clone();
+    locked(&RUNNING).insert((7191, 91));
+    crashed(swap, &[watched(7191, 91)]);
+    std::fs::write(&file, "tv").unwrap();
+    let (started, go) = pause_adoption_at(&id, AdoptPause::BeforePublishing);
+    let host = f.host.clone();
+    let adoption = std::thread::spawn(move || adopt(&host));
+    started
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
+    let host = f.host.clone();
+    let released = id.clone();
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let putting_back = std::thread::spawn(move || {
+        done_tx.send(release(&host, &released).is_ok()).unwrap();
+    });
+    // Checked after the adoption is let go, so a failure leaves no paused thread behind.
+    let released_early = done_rx
+        .recv_timeout(std::time::Duration::from_millis(200))
+        .is_ok();
+    go.send(()).unwrap();
+    adoption.join().unwrap();
+    let released = released_early
+        || done_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+    putting_back.join().unwrap();
+    assert!(
+        !released_early,
+        "Put back now waits for the adoption in flight"
+    );
+    assert!(released, "the put-back succeeded");
+    assert!(
+        f.host.current_app.lock().unwrap().is_some(),
+        "the game still runs"
+    );
+    assert!(store(&f.host.directory).journal().unwrap().swaps.is_empty());
+    assert_eq!(read(&file), "pc");
+    assert!(!locked(&ADOPTED).contains(&id));
+    // The adopted app was told its files are back: stopping it does not finish them again.
+    locked(&RUNNING).remove(&(7191, 91));
+    f.host.stop_app(crate::state::AppStop::Test);
+    assert!(f.host.current_app.lock().unwrap().is_none());
+    assert!(
+        !f.host
+            .warnings
+            .snapshot()
+            .iter()
+            .any(|warning| warning.code == WARNING),
+        "no second put-back: {:?}",
+        f.host.warnings.snapshot()
+    );
+}
+
+/// An adoption is one state transition: a stopper cannot take the app before its id is
+/// recorded, and cannot leave the id behind after the app is gone.
+#[test]
+fn an_adoption_is_published_whole_so_a_stop_cannot_half_record_it() {
+    let _paused = locked(&ADOPT_PAUSE_LOCK);
+    let f = Fixture::new();
+    let (app, file, environment) = game(&f);
+    let swap = launching(&f.host, &app, &args("tv"), &environment)
+        .unwrap()
+        .unwrap();
+    let id = swap.id.clone();
+    locked(&RUNNING).insert((7192, 92));
+    crashed(swap, &[watched(7192, 92)]);
+    std::fs::write(&file, "tv").unwrap();
+    let (started, go) = pause_adoption_at(&id, AdoptPause::Publishing);
+    let host = f.host.clone();
+    let adoption = std::thread::spawn(move || adopt(&host));
+    started
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
+    let recorded = locked(&ADOPTED).contains(&id);
+    // The stop's own close ends the game, which the put-back then finds gone.
+    locked(&RUNNING).remove(&(7192, 92));
+    let host = f.host.clone();
+    let (took_tx, took_rx) = std::sync::mpsc::channel();
+    let stopper = std::thread::spawn(move || {
+        let app = host.current_app.lock().unwrap().take();
+        took_tx.send(()).unwrap();
+        drop(app);
+    });
+    // Checked after the adoption is let go, so a failure leaves no paused thread behind.
+    let took_early = took_rx
+        .recv_timeout(std::time::Duration::from_millis(200))
+        .is_ok();
+    go.send(()).unwrap();
+    adoption.join().unwrap();
+    if !took_early {
+        took_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+    }
+    stopper.join().unwrap();
+    assert!(recorded, "the id is recorded before the app is visible");
+    assert!(
+        !took_early,
+        "the app is not visible until the whole adoption is published"
+    );
+    assert!(f.host.current_app.lock().unwrap().is_none());
+    assert!(
+        !locked(&ADOPTED).contains(&id),
+        "the stop took the adoption with the app"
+    );
+    assert!(store(&f.host.directory).journal().unwrap().swaps.is_empty());
+    assert_eq!(read(&file), "pc");
+    assert!(
+        !f.host
+            .warnings
+            .snapshot()
+            .iter()
+            .any(|warning| warning.code == WARNING),
+        "no put-back failed: {:?}",
+        f.host.warnings.snapshot()
+    );
+}

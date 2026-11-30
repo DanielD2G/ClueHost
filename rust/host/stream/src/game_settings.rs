@@ -85,6 +85,36 @@ static ADOPTED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 /// Serializes adoption with the retry's recovery: a swap must not be adopted as a launch and
 /// put back by the retry at the same time.
 static ADOPT: Mutex<()> = Mutex::new(());
+/// A test's deterministic pause in [`adopt_locked`], to interleave it with a stop or the
+/// console's Put back now.
+#[cfg(test)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AdoptPause {
+    /// The journal is read and the app found; nothing is published yet.
+    BeforePublishing,
+    /// `ADOPTED` is recorded and the app is about to become the running app, under its lock.
+    Publishing,
+}
+#[cfg(test)]
+type AdoptionPause = Box<dyn FnOnce() + Send>;
+#[cfg(test)]
+static ADOPT_PAUSE: Mutex<Option<(String, AdoptPause, AdoptionPause)>> = Mutex::new(None);
+/// The interleaving tests use the one pause slot in turn.
+#[cfg(test)]
+static ADOPT_PAUSE_LOCK: Mutex<()> = Mutex::new(());
+#[cfg(test)]
+fn pause_adoption(id: &str, at: AdoptPause) {
+    let pause = {
+        let mut slot = ADOPT_PAUSE.lock().unwrap_or_else(PoisonError::into_inner);
+        match slot.as_ref() {
+            Some((paused, phase, _)) if paused == id && *phase == at => slot.take(),
+            _ => None,
+        }
+    };
+    if let Some((_, _, pause)) = pause {
+        pause();
+    }
+}
 /// Wakes the retry thread early, after a swap failed to finish.
 static NUDGE: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
 
@@ -477,6 +507,8 @@ fn adopt_locked(h: &Shared) -> bool {
     } else {
         swap.app_name.clone()
     };
+    #[cfg(test)]
+    pause_adoption(&swap.id, AdoptPause::BeforePublishing);
     let mut current = h.current_app.lock().unwrap();
     if current.is_some() {
         return false;
@@ -491,6 +523,11 @@ fn adopt_locked(h: &Shared) -> bool {
         cancelled: false,
         finished: false,
     };
+    // One transition: the id is recorded before the app can be seen, so a stop that takes the
+    // app also takes the id away with it, and a stop that sees no app leaves no id behind.
+    locked(&ADOPTED).insert(swap.id.clone());
+    #[cfg(test)]
+    pause_adoption(&swap.id, AdoptPause::Publishing);
     *current = Some(RunningApp::adopted(
         &app,
         swap.device.clone(),
@@ -498,7 +535,6 @@ fn adopt_locked(h: &Shared) -> bool {
         orphan,
     ));
     drop(current);
-    locked(&ADOPTED).insert(swap.id.clone());
     tracing::info!(
         app = %app.name,
         device = %swap.device_name,
@@ -511,8 +547,13 @@ fn adopt_locked(h: &Shared) -> bool {
 /// Finish what earlier runs or failed finishes left, and show what is still left. True while
 /// something is. A swap whose game verifiably still runs is adopted first ([`adopt`]).
 fn retry(h: &Shared) -> bool {
-    // One adoption or recovery of the journal at a time: a launch may adopt too.
+    // One adoption or recovery of the journal at a time: a launch or the console may adopt too.
     let _adopting = locked(&ADOPT);
+    retry_locked(h)
+}
+
+/// [`retry`] with [`ADOPT`] held: one adoption and recovery pass over the journal.
+fn retry_locked(h: &Shared) -> bool {
     adopt_locked(h);
     let mut live = locked(&LIVE).clone();
     live.extend(locked(&ADOPTED).iter().cloned());
@@ -586,6 +627,10 @@ fn retrier(host: &Weak<Host>) {
 /// the swap's app runs in this host, except an adopted game, whose files the console may force
 /// back (the app then only keeps running until it is quit).
 pub fn release(h: &Shared, id: &str) -> anyhow::Result<Report> {
+    // Serialized with adoption and the retry: a swap cannot be adopted between the journal
+    // read and this put-back, and the adopted app's swap is marked released before the lock
+    // goes, so its stop cannot finish it a second time.
+    let _adopting = locked(&ADOPT);
     if locked(&LIVE).contains(id) {
         anyhow::bail!("the game is still streaming; end its session first");
     }
@@ -597,7 +642,7 @@ pub fn release(h: &Shared, id: &str) -> anyhow::Result<Report> {
     }
     locked(&ADOPTED).remove(id);
     log_finished("(put back from the console)", &report);
-    retry(h);
+    retry_locked(h);
     Ok(report)
 }
 
