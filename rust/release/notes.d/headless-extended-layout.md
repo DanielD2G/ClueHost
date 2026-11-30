@@ -1,0 +1,1 @@
+- **No false layout warnings on a PC without a monitor.** Starting an extended-layout stream on a headless host logged "Windows did not apply the extended display layout" on every start, even though being the only display is that layout's planned outcome. The warning now appears only when Windows genuinely left out displays that were on before the stream.
