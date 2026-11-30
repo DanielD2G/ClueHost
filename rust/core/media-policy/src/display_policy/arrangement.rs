@@ -396,7 +396,7 @@ pub fn chosen_layout(
     stream_display: &str,
     active: &[(String, bool)],
 ) -> Option<&'static str> {
-    let shown = layout_mismatch(planned, stream_display, active)?;
+    let shown = layout_mismatch(planned, stream_display, active, None)?;
     // A demotion from `extended_primary` is never learned: Windows or a game moved the
     // primary, which the stream puts back itself.
     if planned == "extended_primary" && shown == "extended" {
@@ -407,13 +407,17 @@ pub fn chosen_layout(
 
 /// The layout Windows shows for a stream that planned `planned`, when it differs from it:
 /// `active` lists the displays on now and whether each is primary, and only the stream's
-/// display on is `exclusive`. None when the stream's display is off or the plan is not an
-/// extended layout, or when Windows shows the planned one. This is the start-of-stream check
-/// of what Windows took; [`chosen_layout`] adds the rule for what may be learned.
+/// display on is `exclusive`. `before` is the layout from before the stream's display was
+/// created, when it could be read: with no display on then (a headless host, or every
+/// monitor off), the stream's display alone is the extended layout's expected outcome and
+/// not a mismatch. None when the stream's display is off or the plan is not an extended
+/// layout, or when Windows shows the planned one. This is the start-of-stream check of
+/// what Windows took; [`chosen_layout`] adds the rule for what may be learned.
 pub fn layout_mismatch(
     planned: &str,
     stream_display: &str,
     active: &[(String, bool)],
+    before: Option<&[Node]>,
 ) -> Option<&'static str> {
     if !matches!(planned, "extended" | "extended_primary") {
         return None;
@@ -423,6 +427,12 @@ pub fn layout_mismatch(
         .find(|(name, _)| name.eq_ignore_ascii_case(stream_display))
         .map(|(_, primary)| *primary)?;
     let shown = if active.len() == 1 {
+        // Issue #193: a host with nothing on before the stream (headless, or every
+        // monitor off) shows only the stream's display once it arrives, which is the
+        // extended layout taken as asked, not Windows switching the others off.
+        if before.is_some_and(|nodes| nodes.iter().all(|node| !node.active)) {
+            return None;
+        }
         "exclusive"
     } else if primary {
         "extended_primary"

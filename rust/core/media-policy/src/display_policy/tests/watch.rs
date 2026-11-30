@@ -10,7 +10,7 @@ fn an_extended_primary_start_without_primary_is_reported_and_watched() {
     // The start-of-stream check sees a layout Windows did not take, even though learning
     // must not keep that demotion for the device.
     assert_eq!(
-        layout_mismatch("extended_primary", vd, &active),
+        layout_mismatch("extended_primary", vd, &active, None),
         Some("extended")
     );
     assert_eq!(chosen_layout("extended_primary", vd, &active), None);

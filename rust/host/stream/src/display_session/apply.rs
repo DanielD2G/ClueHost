@@ -527,7 +527,7 @@ impl Prepared {
             mode: stream_mode(stream),
             layout_owner: layout_owner(
                 launch,
-                virtual_mode && !background && client_display.is_none() && layout.layout_took,
+                virtual_mode && !background && client_display.is_none() && layout.learnable,
                 layout.monitors_kept,
                 layout.parsed,
                 in_force,

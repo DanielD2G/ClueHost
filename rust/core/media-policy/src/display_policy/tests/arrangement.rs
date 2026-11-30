@@ -64,6 +64,38 @@ fn a_layout_chosen_during_the_stream_is_kept_for_the_device() {
 }
 
 #[test]
+fn an_extended_start_on_a_host_with_no_display_before_is_not_a_mismatch() {
+    use super::{chosen_layout, layout_mismatch};
+    let vd = r"\\.\DISPLAY9";
+    let alone = [(vd.to_string(), true)];
+    // Issue #193: nothing was on before the stream (a headless host, or every
+    // monitor off), so the stream's display alone is the extended layout taken.
+    assert_eq!(layout_mismatch("extended", vd, &alone, Some(&[])), None);
+    assert_eq!(
+        layout_mismatch("extended_primary", vd, &alone, Some(&[])),
+        None
+    );
+    let mut off = node("monitor", 0);
+    off.active = false;
+    assert_eq!(layout_mismatch("extended", vd, &alone, Some(&[off])), None);
+    // A display was on before the stream: Windows leaving only the stream's display
+    // on is a real mismatch and warns exactly as before.
+    let before = [node("monitor", 0)];
+    assert_eq!(
+        layout_mismatch("extended", vd, &alone, Some(&before)),
+        Some("exclusive")
+    );
+    // A layout Windows would not read from before the stream says nothing about
+    // what Windows did with it, so the warning stays.
+    assert_eq!(
+        layout_mismatch("extended", vd, &alone, None),
+        Some("exclusive")
+    );
+    // Learning at the end of the stream keeps seeing the user's own choice.
+    assert_eq!(chosen_layout("extended", vd, &alone), Some("exclusive"));
+}
+
+#[test]
 fn a_recalled_layout_is_seen_in_a_display_off_at_another_mode_or_no_longer_primary() {
     let names = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     let connected = names(&["monitor", "vdd"]);

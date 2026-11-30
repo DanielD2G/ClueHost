@@ -211,7 +211,10 @@ pub(super) struct LayoutResult<'a> {
     pub(super) monitors_kept: bool,
     pub(super) parsed: Option<Arrangement>,
     pub(super) arrangement: Option<display_arrangement::Lease>,
-    pub(super) layout_took: bool,
+    /// Whether the device may learn the layout the stream ends with. A stream on
+    /// a host with nothing on before it is alone because there was nothing else,
+    /// not because the user chose it (issue #193).
+    pub(super) learnable: bool,
     pub(super) start_primary_mismatch: bool,
 }
 
@@ -286,6 +289,13 @@ pub(super) fn acquire_and_verify_layout<'a>(
                 }
             })
     };
+    // The layout from before the stream's display was created, for telling a host
+    // that had no display on (headless, or every monitor off) from one where Windows
+    // switched the user's displays off (issue #193).
+    let before_stream = original.as_ref().map(|snapshot| snapshot.nodes.clone());
+    let began_alone = before_stream
+        .as_deref()
+        .is_some_and(|nodes| nodes.iter().all(|node| !node.active));
     let arrangement = match parsed {
         Some(parsed) => {
             let retained = crate::remote_display::outputs(h);
@@ -335,7 +345,10 @@ pub(super) fn acquire_and_verify_layout<'a>(
                     .map(|m| (m.display_name, m.primary))
                     .collect();
                 match butterpollo_media_policy::display_policy::layout_mismatch(
-                    expected, output, &active,
+                    expected,
+                    output,
+                    &active,
+                    before_stream.as_deref(),
                 ) {
                     None => true,
                     Some(actual) => {
@@ -367,7 +380,7 @@ pub(super) fn acquire_and_verify_layout<'a>(
         monitors_kept,
         parsed,
         arrangement,
-        layout_took,
+        learnable: layout_took && !began_alone,
         start_primary_mismatch,
     })
 }
