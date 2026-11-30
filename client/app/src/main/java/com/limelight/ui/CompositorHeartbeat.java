@@ -9,6 +9,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
+import android.view.Choreographer;
 import android.view.Gravity;
 import android.view.Surface;
 import android.view.SurfaceControl;
@@ -60,6 +61,7 @@ public final class CompositorHeartbeat {
     private Mode mode;
     private boolean surfaceControlFailed;
     private final long intervalMs;
+    private final boolean useChoreographer;
 
     private View dot;
     private final ColorDrawable color;
@@ -90,9 +92,31 @@ public final class CompositorHeartbeat {
         }
     };
 
+    private final Choreographer.FrameCallback choreographerHeartbeat = new Choreographer.FrameCallback() {
+        @Override
+        public void doFrame(long frameTimeNanos) {
+            if (!running) {
+                return;
+            }
+            color.setColor(alternatePhase ? phaseTwoColor : phaseOneColor);
+            alternatePhase = !alternatePhase;
+            Choreographer.getInstance().postFrameCallback(this);
+        }
+    };
+
     /** Refresh-drop recovery heartbeat (View-based so API 35+ View.setRequestedFrameRate applies). Main thread only. */
     public CompositorHeartbeat(ViewGroup holder) {
-        this(holder, null, Mode.VIEW_BLACK, INTERVAL_MS);
+        this(holder, null, Mode.VIEW_BLACK, INTERVAL_MS, false);
+    }
+
+    /**
+     * Refresh-drop recovery heartbeat: on API 35+ (Android 15), ticks on {@link Choreographer}
+     * frames so {@code View.setRequestedFrameRate} stays classified as an active high-rate layer
+     * on LTPO/OEM governors (nightjar#168) instead of looking idle between 100 ms timer ticks.
+     */
+    public static CompositorHeartbeat forRefreshRecovery(ViewGroup holder) {
+        boolean choreographer = Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM;
+        return new CompositorHeartbeat(holder, null, Mode.VIEW_BLACK, INTERVAL_MS, choreographer);
     }
 
     /**
@@ -107,7 +131,7 @@ public final class CompositorHeartbeat {
     /** {@link #forStream(ViewGroup, SurfaceView)} with an explicit tick interval in milliseconds. Main thread only. */
     public static CompositorHeartbeat forStream(ViewGroup holder, SurfaceView surfaceView, long intervalMs) {
         long resolvedInterval = intervalMs > 0 ? intervalMs : STREAM_INTERVAL_MS;
-        return new CompositorHeartbeat(holder, surfaceView, resolveStreamMode(surfaceView), resolvedInterval);
+        return new CompositorHeartbeat(holder, surfaceView, resolveStreamMode(surfaceView), resolvedInterval, false);
     }
 
     /**
@@ -120,10 +144,10 @@ public final class CompositorHeartbeat {
      * TV Streamer 4K. Main thread only.
      */
     public static CompositorHeartbeat forManualStream(ViewGroup holder) {
-        return new CompositorHeartbeat(holder, null, Mode.VIEW_BLACK, INTERVAL_MS);
+        return new CompositorHeartbeat(holder, null, Mode.VIEW_BLACK, INTERVAL_MS, false);
     }
 
-    private CompositorHeartbeat(ViewGroup holder, SurfaceView surfaceView, Mode mode, long intervalMs) {
+    private CompositorHeartbeat(ViewGroup holder, SurfaceView surfaceView, Mode mode, long intervalMs, boolean useChoreographer) {
         if (holder == null) {
             throw new IllegalArgumentException("holder must not be null");
         }
@@ -131,6 +155,7 @@ public final class CompositorHeartbeat {
         this.targetSurfaceView = surfaceView;
         this.mode = mode;
         this.intervalMs = intervalMs;
+        this.useChoreographer = useChoreographer;
 
         boolean black = mode == Mode.VIEW_BLACK;
         this.phaseOneColor = black ? COLOR_PHASE_ONE : FALLBACK_ALPHA_ONE;
@@ -261,8 +286,12 @@ public final class CompositorHeartbeat {
             holder.addView(dot, new FrameLayout.LayoutParams(size, size, Gravity.TOP | Gravity.LEFT));
         }
         LimeLog.info("Compositor keepalive started: " + mode.name().toLowerCase(java.util.Locale.ROOT)
-                + " (" + intervalMs + " ms)");
-        viewHeartbeat.run();
+                + (useChoreographer ? " (choreographer)" : " (" + intervalMs + " ms)"));
+        if (useChoreographer) {
+            choreographerHeartbeat.doFrame(0L);
+        } else {
+            viewHeartbeat.run();
+        }
     }
 
     /** Stops the keepalive and releases any child {@link SurfaceControl} or fallback {@link View}. */
@@ -274,6 +303,9 @@ public final class CompositorHeartbeat {
             return;
         }
         uiHandler.removeCallbacks(viewHeartbeat);
+        if (useChoreographer) {
+            Choreographer.getInstance().removeFrameCallback(choreographerHeartbeat);
+        }
         if (dot != null) {
             dot.setVisibility(View.GONE);
             if (dot.getParent() == holder) {

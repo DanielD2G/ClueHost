@@ -67,6 +67,20 @@ public class GpuDriverStoreTest {
     }
 
     @Test
+    public void acceptsEmptyDriverVersionInQualcommMetadata() throws Exception {
+        String qualcommMeta = "{\"schemaVersion\":1,\"name\":\"886.6\",\"description\":\"\",\"author\":\"Qualcomm\","
+                + "\"packageVersion\":\"1\",\"vendor\":\"Qualcomm\",\"driverVersion\":\"\",\"minApi\":29,"
+                + "\"libraryName\":\"vulkan.adr886.so\"}";
+        Map<String, byte[]> files = new LinkedHashMap<>();
+        files.put("meta.json", qualcommMeta.getBytes(StandardCharsets.UTF_8));
+        files.put("vulkan.adr886.so", elf());
+        GpuDriverStore.Driver driver = install(files);
+        assertEquals("886.6", driver.name);
+        assertEquals("Qualcomm", driver.vendor);
+        assertEquals("vulkan.adr886.so", driver.libraryName);
+    }
+
+    @Test
     public void rejectsTraversalAbsoluteAndNestedPathsAndLeavesExistingSelection() throws Exception {
         GpuDriverStore.Driver existing = install(packageFiles());
         GpuDriverStore.select(context, existing);

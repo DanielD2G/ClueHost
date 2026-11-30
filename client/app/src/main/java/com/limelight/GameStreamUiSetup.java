@@ -231,6 +231,9 @@ final class GameStreamUiSetup {
         game.performanceOverlayScroll = game.findViewById(R.id.performanceOverlayScroll);
         game.overlays.applyPassiveFrameRateCategory();
         StreamGlass.dressHud(game.performanceOverlayScroll, game.streamMenuHint, game.notificationOverlayView);
+        // AdaptiveLayout disables clipChildren on android.R.id.content while streaming; clipToOutline keeps
+        // the ScrollView's HWUI RenderNode clipped to its rounded GlassPanelDrawable bounds (nightjar#238).
+        game.performanceOverlayScroll.setClipToOutline(true);
         game.performanceOverlayScroll.setOnTouchListener((view, event) ->
                 !game.overlays.isDebugOverlay() && game.touchInput.onOverlayTouch(view, event));
         game.overlayMode = PerformanceOverlay.normalizeMode(PreferenceManager.getDefaultSharedPreferences(game)

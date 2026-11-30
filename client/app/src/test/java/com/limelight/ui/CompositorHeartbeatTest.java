@@ -116,6 +116,28 @@ public class CompositorHeartbeatTest {
     }
 
     @Test
+    @Config(sdk = 35)
+    public void forRefreshRecoveryUsesChoreographerOnApi35AndStopsCleanly() {
+        FrameLayout window = new FrameLayout(RuntimeEnvironment.getApplication());
+        CompositorHeartbeat heartbeat = CompositorHeartbeat.forRefreshRecovery(window);
+        heartbeat.setRequestedFrameRate(120f);
+        heartbeat.start();
+        assertSame(window, heartbeat.dot().getParent());
+        assertEquals(CompositorHeartbeat.COLOR_PHASE_ONE, color(heartbeat.dot()));
+
+        shadowOf(Looper.getMainLooper()).runOneTask();
+        assertEquals(CompositorHeartbeat.COLOR_PHASE_TWO, color(heartbeat.dot()));
+
+        heartbeat.stop();
+        assertFalse(heartbeat.running());
+        shadowOf(Looper.getMainLooper()).idle();
+        assertNull(heartbeat.dot().getParent());
+        int stopped = color(heartbeat.dot());
+        idle(50);
+        assertEquals(stopped, color(heartbeat.dot()));
+    }
+
+    @Test
     public void theDotTakesNoFocusTouchOrAccessibility() {
         FrameLayout window = new FrameLayout(RuntimeEnvironment.getApplication());
         CompositorHeartbeat heartbeat = new CompositorHeartbeat(window);

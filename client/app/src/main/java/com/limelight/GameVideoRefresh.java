@@ -256,6 +256,10 @@ final class GameVideoRefresh {
         if (refreshSwitchMonitor == null) {
             refreshSwitchMonitor = new RefreshSwitchMonitor(game);
         }
+        if (game.videoSurface != null && game.videoSurface.isValid() && !game.prefConfig.useTextureView) {
+            // Re-apply the surface frame-rate vote after Vulkan/PyroWave swapchain creation binds the ANativeWindow (nightjar#168).
+            voteSurfaceFrameRate(game.videoSurface);
+        }
         game.bitrateHandler.removeCallbacks(output.pollRefreshSwitch);
         game.bitrateHandler.postDelayed(output.pollRefreshSwitch, 1000);
     }
@@ -377,7 +381,7 @@ final class GameVideoRefresh {
         }
         if (refreshHeartbeat == null) {
             output.updateCompositorHeartbeat();
-            refreshHeartbeat = new CompositorHeartbeat(holder);
+            refreshHeartbeat = CompositorHeartbeat.forRefreshRecovery(holder);
             refreshHeartbeat.setRequestedFrameRate(voteHz);
             refreshHeartbeat.start();
             output.updateCompositorHeartbeat();

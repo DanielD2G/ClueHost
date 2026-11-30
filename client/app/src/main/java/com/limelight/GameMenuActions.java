@@ -74,6 +74,9 @@ final class GameMenuActions {
             return;
         }
         game.keyboardInput.hidePcKeyboard();
+        if (game.streamMenu == null) {
+            game.restoreInputAfterMenu = game.grabbedInput;
+        }
         game.touchInput.setInputGrabState(false);
         android.app.Dialog previous = game.streamMenu;
         game.streamMenuAction = null;

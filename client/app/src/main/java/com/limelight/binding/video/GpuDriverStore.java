@@ -47,9 +47,9 @@ public final class GpuDriverStore {
             int minApi = integerField(metadata, "minApi");
             if (minApi < 21 || minApi > Build.VERSION.SDK_INT) throw new IOException("Driver requires a different Android version");
             name = field(metadata, "name", 120);
-            field(metadata, "author", 120);
-            field(metadata, "packageVersion", 120);
-            field(metadata, "driverVersion", 120);
+            optionalField(metadata, "author", 120);
+            optionalField(metadata, "packageVersion", 120);
+            optionalField(metadata, "driverVersion", 120);
             vendor = field(metadata, "vendor", 120);
             validateVendor(vendor, PyroWaveDecoderRenderer.hasAdrenoGpu(), PyroWaveDecoderRenderer.hasMaliGpu());
             libraryName = field(metadata, "libraryName", 128);
@@ -94,6 +94,17 @@ public final class GpuDriverStore {
     private static String field(JSONObject metadata, String key, int limit) throws JSONException, IOException {
         Object value = metadata.get(key);
         if (!(value instanceof String) || ((String) value).trim().isEmpty() || ((String) value).length() > limit) {
+            throw new IOException("Invalid driver metadata: " + key);
+        }
+        return (String) value;
+    }
+
+    private static String optionalField(JSONObject metadata, String key, int limit) throws IOException {
+        Object value = metadata.opt(key);
+        if (value == null || value == JSONObject.NULL) {
+            return "";
+        }
+        if (!(value instanceof String) || ((String) value).length() > limit) {
             throw new IOException("Invalid driver metadata: " + key);
         }
         return (String) value;

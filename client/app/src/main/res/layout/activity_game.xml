@@ -47,6 +47,8 @@
         android:layout_height="wrap_content"
         android:layout_margin="8dp"
         android:layout_gravity="top|start"
+        android:paddingVertical="4dp"
+        android:clipToPadding="true"
         android:background="@drawable/bg_stream_overlay"
         android:focusable="false"
         android:descendantFocusability="blocksDescendants"
@@ -69,8 +71,7 @@
                 android:shadowRadius="2"
                 android:lineSpacingExtra="1dp"
                 android:maxWidth="@dimen/stream_overlay_column"
-                android:paddingHorizontal="8dp"
-                android:paddingVertical="4dp" />
+                android:paddingHorizontal="8dp" />
 
             <!-- Where nothing can scroll the overlay (a TV's remote goes to the PC), the rest of its text. -->
             <TextView
@@ -85,7 +86,6 @@
                 android:lineSpacingExtra="1dp"
                 android:maxWidth="@dimen/stream_overlay_column"
                 android:paddingHorizontal="8dp"
-                android:paddingVertical="4dp"
                 android:visibility="gone" />
         </LinearLayout>
     </ScrollView>
