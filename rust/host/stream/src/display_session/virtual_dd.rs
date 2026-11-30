@@ -218,6 +218,52 @@ pub(super) struct LayoutResult<'a> {
     pub(super) start_primary_mismatch: bool,
 }
 
+/// Compute the pre-stream display nodes used to distinguish a headless host
+/// (no other displays active before the stream) from one where Windows switched
+/// the user's displays off (issue #193).
+///
+/// For `Role::Stream` virtual displays, `original` is captured before the virtual
+/// display is created. For `Role::RemoteMonitor` (where `retained.is_some()` and
+/// `original` is `None`), `remote_before` is captured before `remote_display::activate`;
+/// if the remote monitor was already active (`!created_remote`), its own node is
+/// excluded so a headless host reconnecting to its retained monitor still sees no
+/// other active displays.
+pub(super) fn before_stream_nodes(
+    original: Option<&display::Snapshot>,
+    remote_before: Option<&display::Snapshot>,
+    created_remote: bool,
+    output: &str,
+) -> Option<Vec<butterpollo_media_policy::topology::Node>> {
+    if let Some(snapshot) = original {
+        return Some(snapshot.nodes.clone());
+    }
+    let snapshot = remote_before?;
+    if created_remote {
+        return Some(snapshot.nodes.clone());
+    }
+    let target_id = display::monitors().ok().and_then(|monitors| {
+        monitors
+            .into_iter()
+            .find(|m| m.matches(output))
+            .map(|m| m.device_id)
+    });
+    Some(exclude_device(&snapshot.nodes, target_id.as_deref()))
+}
+
+fn exclude_device(
+    nodes: &[butterpollo_media_policy::topology::Node],
+    device_id: Option<&str>,
+) -> Vec<butterpollo_media_policy::topology::Node> {
+    match device_id {
+        Some(id) => nodes
+            .iter()
+            .filter(|node| !node.device_id.eq_ignore_ascii_case(id))
+            .cloned()
+            .collect(),
+        None => nodes.to_vec(),
+    }
+}
+
 /// Select, parse, acquire, apply virtual mode after layout, and verify whether
 /// Windows took the requested display arrangement.
 #[allow(clippy::too_many_arguments)]
@@ -233,6 +279,7 @@ pub(super) fn acquire_and_verify_layout<'a>(
     display: Option<&display::Guard>,
     reapply_mode: bool,
     original: Option<display::Snapshot>,
+    before_stream: Option<Vec<butterpollo_media_policy::topology::Node>>,
 ) -> Result<LayoutResult<'a>> {
     // The client's choice for this stream comes before the device, app
     // and host layouts.
@@ -289,10 +336,10 @@ pub(super) fn acquire_and_verify_layout<'a>(
                 }
             })
     };
-    // The layout from before the stream's display was created, for telling a host
-    // that had no display on (headless, or every monitor off) from one where Windows
-    // switched the user's displays off (issue #193).
-    let before_stream = original.as_ref().map(|snapshot| snapshot.nodes.clone());
+    // The layout from before the stream's display was created (or the other displays
+    // before a retained remote monitor reconnected), for telling a host that had no
+    // display on (headless, or every monitor off) from one where Windows switched the
+    // user's displays off (issue #193).
     let began_alone = before_stream
         .as_deref()
         .is_some_and(|nodes| nodes.iter().all(|node| !node.active));
@@ -383,4 +430,51 @@ pub(super) fn acquire_and_verify_layout<'a>(
         learnable: layout_took && !began_alone,
         start_primary_mismatch,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use butterpollo_media_policy::display_policy::layout_mismatch;
+    use butterpollo_media_policy::topology::{Kind, Mode, Node, Position};
+
+    fn node(device_id: &str, active: bool) -> Node {
+        Node {
+            id: device_id.into(),
+            device_id: device_id.into(),
+            label: device_id.into(),
+            kind: Kind::Physical,
+            active,
+            primary: active,
+            mode: Mode {
+                width: 1920,
+                height: 1080,
+                refresh_hz: 60.0,
+            },
+            desired_position: Position { x: 0, y: 0 },
+        }
+    }
+
+    #[test]
+    fn headless_remote_monitor_reconnect_does_not_report_layout_mismatch() {
+        // Reconnecting to an already-active retained remote monitor on a headless host:
+        // excluding the remote monitor itself leaves no other active displays.
+        let before = exclude_device(&[node("remote-1", true)], Some("remote-1"));
+        let active = vec![(r"\\.\DISPLAY2".to_string(), true)];
+        assert_eq!(
+            layout_mismatch("extended", r"\\.\DISPLAY2", &active, Some(&before)),
+            None
+        );
+
+        // With a physical display active before reconnect, Windows switching it off
+        // is still detected as a mismatch.
+        let with_physical = exclude_device(
+            &[node("phys-1", true), node("remote-1", true)],
+            Some("remote-1"),
+        );
+        assert_eq!(
+            layout_mismatch("extended", r"\\.\DISPLAY2", &active, Some(&with_physical)),
+            Some("exclusive")
+        );
+    }
 }

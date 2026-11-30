@@ -123,7 +123,9 @@ impl CursorShape {
         let version = data[0];
         let id = u32::from_le_bytes([data[4], data[5], data[6], data[7]]);
         let simple = |shape: Self| {
-            if version != 1 || data.len() != CURSOR_SHAPE_HEADER_BYTES {
+            if version != 1 {
+                Err("unknown version")
+            } else if data.len() != CURSOR_SHAPE_HEADER_BYTES {
                 Err("wrong length")
             } else {
                 Ok(shape)

@@ -83,9 +83,25 @@ pub fn open_url(url: &str) -> Result<(), String> {
     }
 }
 
+/// Whether SDL's active video driver has a system clipboard that outlives this process.
+/// Drivers without a desktop session (`kmsdrm`, `offscreen`, `dummy`) keep text only in SDL's
+/// in-process fallback clipboard, where `SDL_SetClipboardText` still returns `true`.
+fn driver_has_system_clipboard(driver: Option<&str>) -> bool {
+    !matches!(driver, None | Some("" | "kmsdrm" | "offscreen" | "dummy"))
+}
+
 /// Puts `text` on the system clipboard, and says whether it got there: a tty session (KMSDRM)
-/// has no clipboard, so SDL refuses the copy there.
+/// or headless driver has no system clipboard, so this returns `false` even though SDL's
+/// in-process fallback would succeed.
 pub fn copy_text(text: &str) -> bool {
+    // SAFETY: SDL returns a static string or null.
+    let driver = unsafe {
+        let ptr = SDL_GetCurrentVideoDriver();
+        (!ptr.is_null()).then(|| CStr::from_ptr(ptr).to_string_lossy())
+    };
+    if !driver_has_system_clipboard(driver.as_deref()) {
+        return false;
+    }
     let Ok(text) = std::ffi::CString::new(text) else {
         return false;
     };

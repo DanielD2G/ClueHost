@@ -82,9 +82,18 @@ static LIVE: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 /// The swaps adopted from the journal, whose games run since an earlier host run (issue #187):
 /// the running app owns their put-back, so the retries leave them alone too.
 static ADOPTED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+/// Adopted swaps the console already put back while their app was stopping (taken out of
+/// `current_app` before `release` ran, so `released_settings` could not mark the `Swap` in time).
+static RELEASED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 /// Serializes adoption with the retry's recovery: a swap must not be adopted as a launch and
 /// put back by the retry at the same time.
 static ADOPT: Mutex<()> = Mutex::new(());
+
+fn active_swaps() -> BTreeSet<String> {
+    let mut active = locked(&LIVE).clone();
+    active.extend(locked(&ADOPTED).iter().cloned());
+    active
+}
 /// A test's deterministic pause in [`adopt_locked`], to interleave it with a stop or the
 /// console's Put back now.
 #[cfg(test)]
@@ -199,24 +208,24 @@ fn alive(watched: &Watched, started: u64, listed: impl FnOnce() -> bool) -> bool
     watched.started != 0 && (started == watched.started || (started == 0 && listed()))
 }
 
-/// Whether one of `processes` is verifiably the recorded process itself: its id still has the
+/// Whether `process` is verifiably the recorded process itself: its id still has the
 /// creation time recorded with it. Unlike [`still_running`], a process that cannot be opened is
 /// not taken for it: adoption lets a client quit that process, so only a certain identity counts.
-fn verified_running(processes: &[Watched]) -> bool {
+fn process_verified_running(process: &Watched) -> bool {
     #[cfg(test)]
     {
-        let running = locked(&RUNNING);
-        processes
-            .iter()
-            .any(|process| running.contains(&(process.pid, process.started)))
+        process.started != 0 && locked(&RUNNING).contains(&(process.pid, process.started))
     }
     #[cfg(not(test))]
     {
         use butterpollo_win_io::process;
-        processes.iter().any(|process| {
-            process.started != 0 && process::creation_time(process.pid) == process.started
-        })
+        process.started != 0 && process::creation_time(process.pid) == process.started
     }
+}
+
+/// Whether one of `processes` is verifiably the recorded process itself.
+pub(crate) fn verified_running(processes: &[Watched]) -> bool {
+    processes.iter().any(process_verified_running)
 }
 
 /// A running app's swap: finished when it drops.
@@ -311,6 +320,15 @@ impl Drop for Swap {
         if self.finished {
             locked(&LIVE).remove(&self.id);
             locked(&ADOPTED).remove(&self.id);
+            locked(&RELEASED).remove(&self.id);
+            return;
+        }
+        // Serialize with console `release()` so a concurrent Put back now cannot
+        // release the swap between our check and `store.finish()`.
+        let _adopting = locked(&ADOPT);
+        if locked(&RELEASED).remove(&self.id) {
+            locked(&LIVE).remove(&self.id);
+            locked(&ADOPTED).remove(&self.id);
             return;
         }
         let store = store(&self.directory);
@@ -321,6 +339,7 @@ impl Drop for Swap {
         };
         locked(&LIVE).remove(&self.id);
         locked(&ADOPTED).remove(&self.id);
+        drop(_adopting);
         match result {
             Ok(report) => {
                 log_finished(&self.app, &report);
@@ -412,7 +431,7 @@ pub fn launching(
                 device,
                 device_name,
                 &files,
-                &|| locked(&LIVE).clone(),
+                &active_swaps,
             )
             .map(|begun| (begun, files.into_iter().map(|(_, path)| path).collect()))
     })();
@@ -495,12 +514,17 @@ fn adopt_locked(h: &Shared) -> bool {
     let processes: BTreeMap<u32, u64> = swap
         .processes
         .iter()
+        .filter(|process| process_verified_running(process))
         .map(|process| (process.pid, process.started))
         .collect();
+    if processes.is_empty() {
+        return false;
+    }
     let files = swap.files.iter().map(|file| file.path.clone()).collect();
-    let watched = processes
+    let watched = swap
+        .processes
         .iter()
-        .map(|(&pid, &started)| (pid, started))
+        .map(|process| (process.pid, process.started))
         .collect();
     let app_name = if swap.app_name.is_empty() {
         app.name.clone()
@@ -528,6 +552,7 @@ fn adopt_locked(h: &Shared) -> bool {
     locked(&ADOPTED).insert(swap.id.clone());
     #[cfg(test)]
     pause_adoption(&swap.id, AdoptPause::Publishing);
+    let adopted_pids: Vec<u32> = processes.keys().copied().collect();
     *current = Some(RunningApp::adopted(
         &app,
         swap.device.clone(),
@@ -538,7 +563,7 @@ fn adopt_locked(h: &Shared) -> bool {
     tracing::info!(
         app = %app.name,
         device = %swap.device_name,
-        processes = ?swap.processes.iter().map(|process| process.pid).collect::<Vec<_>>(),
+        processes = ?adopted_pids,
         "a game an earlier host run left running with its settings files swapped in is the running app: a client can quit it, and its next launch joins it"
     );
     true
@@ -555,8 +580,7 @@ fn retry(h: &Shared) -> bool {
 /// [`retry`] with [`ADOPT`] held: one adoption and recovery pass over the journal.
 fn retry_locked(h: &Shared) -> bool {
     adopt_locked(h);
-    let mut live = locked(&LIVE).clone();
-    live.extend(locked(&ADOPTED).iter().cloned());
+    let live = active_swaps();
     let store = store(&h.directory);
     let results = match store.recover(&|| live.clone()) {
         Ok(results) => results,
@@ -636,11 +660,17 @@ pub fn release(h: &Shared, id: &str) -> anyhow::Result<Report> {
     }
     flush(Some(id));
     let report = store(&h.directory).release(id)?;
-    // An adopted game is no longer the files' owner: its stop must not finish them again.
+    // Record before calling `released_settings`: if the adopted app is still in
+    // `current_app`, `released_settings` drops its `Swap` immediately (which
+    // removes `id` from `RELEASED`); if a concurrent stop already took the app
+    // out of `current_app`, its `Swap::drop` sees `id` in `RELEASED` and skips
+    // finishing it again without raising a spurious warning.
+    if locked(&ADOPTED).remove(id) {
+        locked(&RELEASED).insert(id.to_owned());
+    }
     if let Some(app) = h.current_app.lock().unwrap().as_mut() {
         app.released_settings(id);
     }
-    locked(&ADOPTED).remove(id);
     log_finished("(put back from the console)", &report);
     retry_locked(h);
     Ok(report)

@@ -25,20 +25,34 @@ fn premultiply_rgba(rgba: &mut [u8]) {
 /// One cached cursor image for overlay sprite rendering in Captured mouse (relative) mode,
 /// where SDL hides the OS cursor during `SDL_SetWindowRelativeMouseMode(true)`.
 struct OverlaySprite {
+    /// Compact pixel buffer dimensions (at most 127x127) uploaded to the GPU texture.
     width: u32,
     height: u32,
+    /// Logical extent in stream pixels (`original_width` x `original_height` when shrunk).
+    logical_size: (u32, u32),
+    /// Hotspot in logical stream pixels.
     hotspot: (f32, f32),
+    /// Built-in fallback arrow keeps a minimum scale of 1.0 so it does not shrink below 12x18.
+    min_scale_one: bool,
     rgba: Vec<u8>,
     texture: *mut SDL_Texture,
 }
 
 impl OverlaySprite {
-    fn new(width: u32, height: u32, hotspot: (f32, f32), mut rgba: Vec<u8>) -> Self {
+    fn new(
+        width: u32,
+        height: u32,
+        logical_size: (u32, u32),
+        hotspot: (f32, f32),
+        mut rgba: Vec<u8>,
+    ) -> Self {
         premultiply_rgba(&mut rgba);
         Self {
             width,
             height,
+            logical_size,
             hotspot,
+            min_scale_one: false,
             rgba,
             texture: std::ptr::null_mut(),
         }
@@ -48,12 +62,16 @@ impl OverlaySprite {
     /// streamed picture's scale (displayed size / stream size), so the pointer keeps the
     /// size the host drew it relative to the picture rather than either display's scale.
     fn draw_rect(&self, wx: f32, wy: f32, factor: f32) -> SDL_FRect {
-        let factor = factor.max(f32::MIN_POSITIVE);
+        let factor = if self.min_scale_one {
+            factor.max(1.0)
+        } else {
+            factor.max(f32::MIN_POSITIVE)
+        };
         SDL_FRect {
             x: wx - self.hotspot.0 * factor,
             y: wy - self.hotspot.1 * factor,
-            w: self.width as f32 * factor,
-            h: self.height as f32 * factor,
+            w: self.logical_size.0 as f32 * factor,
+            h: self.logical_size.1 as f32 * factor,
         }
     }
 
@@ -118,32 +136,31 @@ fn os_cursor_scale(dst_w: f32, stream_w: i32, pixel_density: f32) -> f32 {
     }
 }
 
-/// One cached OS cursor (`SDL_CreateColorCursor`) with the full-resolution image it was made
-/// from, so a resize, fullscreen change or another video scale can make it again at the size
-/// the picture draws it.
+/// One cached OS cursor (`SDL_CreateColorCursor`) with the compact received image it was made
+/// from, so a resize, fullscreen change or another video scale can make it again in a single
+/// resample pass at the size the picture draws it.
 struct OsSprite {
-    width: u32,
-    height: u32,
+    /// Logical extent in stream pixels (`original_width` x `original_height` when shrunk).
+    logical_size: (u32, u32),
+    /// Hotspot in logical stream pixels.
     hotspot: (u16, u16),
+    /// Compact received RGBA pixels (at most 127x127).
     source: RgbaImage,
     cursor: *mut SDL_Cursor,
     /// The surface size and hotspot the shown cursor was made at.
     made: (u32, u32, u32, u32),
+    /// Target surface size that last failed to create, so `set_picture` does not retry every frame.
+    failed_target: Option<(u32, u32, u32, u32)>,
 }
 
 impl OsSprite {
     fn size_at(&self, factor: f32) -> (u32, u32, u32, u32) {
         // A stream far smaller than the window would make an enormous surface; keep the
         // allocation bounded while still scaling with the picture.
-        let edge = self.width.max(self.height).max(1) as f32;
+        let (lw, lh) = self.logical_size;
+        let edge = lw.max(lh).max(1) as f32;
         let factor = factor.min(1024.0 / edge);
-        geometry(
-            self.width,
-            self.height,
-            self.hotspot.0,
-            self.hotspot.1,
-            factor,
-        )
+        geometry(lw, lh, self.hotspot.0, self.hotspot.1, factor)
     }
 
     fn destroy(&mut self) {
@@ -155,31 +172,84 @@ impl OsSprite {
     }
 }
 
-/// Makes `sprite` an SDL cursor at `factor` (surface pixels per stream pixel), replacing the
-/// old cursor only once the new one exists.
-fn remake_os(sprite: &mut OsSprite, factor: f32) -> Result<(), String> {
-    let (w, h, x, y) = sprite.size_at(factor);
-    let mut pixels = scale(sprite.source.clone(), w, h);
-    let surface = unsafe {
-        SDL_CreateSurfaceFrom(
-            w as i32,
-            h as i32,
-            SDL_PIXELFORMAT_RGBA32,
-            pixels.as_mut_ptr().cast(),
-            (w * 4) as i32,
-        )
-    };
-    if surface.is_null() {
-        return Err(crate::sdl::error());
+/// Low-level OS cursor lifecycle operations, abstracted so unit tests can verify ordering
+/// (new cursor set before old cursor destroyed) and failure retry suppression deterministically.
+trait OsOps {
+    fn create_cursor(
+        &mut self,
+        pixels: &mut [u8],
+        w: u32,
+        h: u32,
+        x: u32,
+        y: u32,
+    ) -> Result<*mut SDL_Cursor, String>;
+    fn set_cursor(&mut self, cursor: *mut SDL_Cursor);
+    fn destroy_cursor(&mut self, cursor: *mut SDL_Cursor);
+}
+
+struct SdlOsOps;
+
+impl OsOps for SdlOsOps {
+    fn create_cursor(
+        &mut self,
+        pixels: &mut [u8],
+        w: u32,
+        h: u32,
+        x: u32,
+        y: u32,
+    ) -> Result<*mut SDL_Cursor, String> {
+        let surface = unsafe {
+            SDL_CreateSurfaceFrom(
+                w as i32,
+                h as i32,
+                SDL_PIXELFORMAT_RGBA32,
+                pixels.as_mut_ptr().cast(),
+                (w * 4) as i32,
+            )
+        };
+        if surface.is_null() {
+            return Err(crate::sdl::error());
+        }
+        let cursor = unsafe { SDL_CreateColorCursor(surface, x as i32, y as i32) };
+        unsafe { SDL_DestroySurface(surface) };
+        if cursor.is_null() {
+            return Err(crate::sdl::error());
+        }
+        Ok(cursor)
     }
-    let cursor = unsafe { SDL_CreateColorCursor(surface, x as i32, y as i32) };
-    unsafe { SDL_DestroySurface(surface) };
-    if cursor.is_null() {
-        return Err(crate::sdl::error());
+
+    fn set_cursor(&mut self, cursor: *mut SDL_Cursor) {
+        // SAFETY: the cursor was made by SDL.
+        unsafe { SDL_SetCursor(cursor) };
     }
-    sprite.destroy();
-    sprite.cursor = cursor;
-    sprite.made = (w, h, x, y);
+
+    fn destroy_cursor(&mut self, cursor: *mut SDL_Cursor) {
+        // SAFETY: the cursor was created by SDL_CreateColorCursor.
+        unsafe { SDL_DestroyCursor(cursor) };
+    }
+}
+
+/// Makes `sprite` an SDL cursor at `factor` (surface pixels per stream pixel), scaling once
+/// directly from the compact source pixels. When `activate` is true, installs the new cursor
+/// before destroying the old one so SDL does not briefly revert to the default OS cursor.
+fn remake_os_with(
+    sprite: &mut OsSprite,
+    factor: f32,
+    activate: bool,
+    ops: &mut impl OsOps,
+) -> Result<(), String> {
+    let target @ (w, h, x, y) = sprite.size_at(factor);
+    let mut pixels = scale(&sprite.source, w, h);
+    let cursor = ops.create_cursor(pixels.as_mut(), w, h, x, y)?;
+    let old = std::mem::replace(&mut sprite.cursor, cursor);
+    sprite.made = target;
+    sprite.failed_target = None;
+    if activate {
+        ops.set_cursor(cursor);
+    }
+    if !old.is_null() {
+        ops.destroy_cursor(old);
+    }
     Ok(())
 }
 
@@ -197,43 +267,43 @@ fn geometry(width: u32, height: u32, x: u16, y: u16, factor: f32) -> (u32, u32, 
     )
 }
 
-/// The image at the host's full extent when it had to shrink the cursor to the client's edge:
-/// the sent pixels upscaled by the ratio the host sent, and the hotspot with them.
-fn restore(
+/// Logical cursor extent and hotspot in stream pixels: when the host shrank a large cursor to
+/// fit the wire limit, scales the hotspot to the original extent without upscaling the pixel
+/// buffer (which would amplify RAM/VRAM up to 128 MB across 32 cached entries and double-resample).
+fn logical_geometry(
     width: u16,
     height: u16,
     hotspot_x: u16,
     hotspot_y: u16,
     original_width: u16,
     original_height: u16,
-    rgba: Vec<u8>,
-) -> (u16, u16, u16, u16, Vec<u8>) {
+) -> (u32, u32, u16, u16) {
     if original_width == 0 || original_height == 0 {
-        return (width, height, hotspot_x, hotspot_y, rgba);
+        return (
+            u32::from(width),
+            u32::from(height),
+            hotspot_x.min(width.saturating_sub(1)),
+            hotspot_y.min(height.saturating_sub(1)),
+        );
     }
-    let source = RgbaImage::from_raw(u32::from(width), u32::from(height), rgba)
-        .expect("validated cursor image");
-    let pixels = scale(
-        source,
-        u32::from(original_width),
-        u32::from(original_height),
-    );
     let at = |point: u16, from: u16, to: u16| {
+        if from == 0 {
+            return 0;
+        }
         ((u32::from(point) * u32::from(to) + u32::from(from) / 2) / u32::from(from))
-            .min(u32::from(to) - 1) as u16
+            .min(u32::from(to).saturating_sub(1)) as u16
     };
     (
-        original_width,
-        original_height,
+        u32::from(original_width),
+        u32::from(original_height),
         at(hotspot_x, width, original_width),
         at(hotspot_y, height, original_height),
-        pixels.into_raw(),
     )
 }
 
 /// Crisp built-in 12x18 white arrow with black outline, used in overlay mode when the host
-/// asks for `Default` or before the first `Image` arrives. It is a 100%-scale host cursor
-/// image, drawn at the picture's scale like any other shape.
+/// asks for `Default` or before the first `Image` arrives. Keeps a minimum scale of 1.0 so a
+/// 4K stream in a 1080p window does not shrink the fallback arrow to 6x9 px.
 fn default_arrow_sprite() -> OverlaySprite {
     const ROWS: [&str; 18] = [
         "B...........",
@@ -266,7 +336,9 @@ fn default_arrow_sprite() -> OverlaySprite {
             }
         }
     }
-    OverlaySprite::new(w, h, (0.0, 0.0), rgba)
+    let mut sprite = OverlaySprite::new(w, h, (w, h), (0.0, 0.0), rgba);
+    sprite.min_scale_one = true;
+    sprite
 }
 
 #[derive(Default)]
@@ -338,8 +410,11 @@ impl Cursor {
                 };
                 let factor = self.picture_scale.unwrap_or(1.0);
                 let mut entry = self.cache.remove(index).unwrap();
-                if entry.1.made != entry.1.size_at(factor)
-                    && let Err(error) = remake_os(&mut entry.1, factor)
+                let target = entry.1.size_at(factor);
+                let active = self.os_current == Some(id);
+                if entry.1.made != target
+                    && entry.1.failed_target != Some(target)
+                    && let Err(error) = remake_os_with(&mut entry.1, factor, active, &mut SdlOsOps)
                 {
                     entry.1.destroy();
                     self.failed.insert(id);
@@ -365,28 +440,30 @@ impl Cursor {
                 original_height,
                 rgba,
             } => {
-                let (width, height, hotspot_x, hotspot_y, rgba) = restore(
+                let (logical_w, logical_h, hx, hy) = logical_geometry(
                     width,
                     height,
                     hotspot_x,
                     hotspot_y,
                     original_width,
                     original_height,
-                    rgba,
                 );
-                let width = u32::from(width);
-                let height = u32::from(height);
-                let source =
-                    RgbaImage::from_raw(width, height, rgba).expect("validated cursor image");
+                let source = RgbaImage::from_raw(u32::from(width), u32::from(height), rgba)
+                    .expect("validated cursor image");
                 let mut sprite = OsSprite {
-                    width,
-                    height,
-                    hotspot: (hotspot_x, hotspot_y),
+                    logical_size: (logical_w, logical_h),
+                    hotspot: (hx, hy),
                     source,
                     cursor: std::ptr::null_mut(),
                     made: (0, 0, 0, 0),
+                    failed_target: None,
                 };
-                if let Err(error) = remake_os(&mut sprite, self.picture_scale.unwrap_or(1.0)) {
+                if let Err(error) = remake_os_with(
+                    &mut sprite,
+                    self.picture_scale.unwrap_or(1.0),
+                    false,
+                    &mut SdlOsOps,
+                ) {
                     self.failed.insert(id);
                     self.default_cursor();
                     return Err(error);
@@ -451,26 +528,29 @@ impl Cursor {
                 rgba,
             } => {
                 self.overlay_hidden = false;
-                let (width, height, hotspot_x, hotspot_y, rgba) = restore(
+                let (logical_w, logical_h, hx, hy) = logical_geometry(
                     width,
                     height,
                     hotspot_x,
                     hotspot_y,
                     original_width,
                     original_height,
-                    rgba,
                 );
-                let width = u32::from(width);
-                let height = u32::from(height);
-                let hx = f32::from(hotspot_x).min(width.saturating_sub(1) as f32);
-                let hy = f32::from(hotspot_y).min(height.saturating_sub(1) as f32);
                 if let Some(index) = self.overlay_cache.iter().position(|(key, _)| *key == id) {
                     let (_, mut old) = self.overlay_cache.remove(index).unwrap();
                     old.destroy();
                 }
                 self.failed.remove(&id);
-                self.overlay_cache
-                    .push_back((id, OverlaySprite::new(width, height, (hx, hy), rgba)));
+                self.overlay_cache.push_back((
+                    id,
+                    OverlaySprite::new(
+                        u32::from(width),
+                        u32::from(height),
+                        (logical_w, logical_h),
+                        (f32::from(hx), f32::from(hy)),
+                        rgba,
+                    ),
+                ));
                 if self.overlay_cache.len() > 32 {
                     let (_, mut old) = self.overlay_cache.pop_front().unwrap();
                     old.destroy();
@@ -504,6 +584,16 @@ impl Cursor {
     /// render pixels per point. An OS cursor is made at the picture's surface scale and made
     /// again when a resize or scaling change moves it.
     pub fn set_picture(&mut self, dst: &SDL_FRect, stream: (i32, i32), pixel_density: f32) {
+        self.set_picture_with(dst, stream, pixel_density, &mut SdlOsOps);
+    }
+
+    fn set_picture_with(
+        &mut self,
+        dst: &SDL_FRect,
+        stream: (i32, i32),
+        pixel_density: f32,
+        ops: &mut impl OsOps,
+    ) {
         if stream.0 <= 0 || stream.1 <= 0 || dst.w <= 0.0 || !dst.w.is_finite() {
             return;
         }
@@ -515,20 +605,17 @@ impl Cursor {
         let Some(id) = self.os_current else {
             return;
         };
-        let Some(index) = self.cache.iter().position(|(key, _)| *key == id) else {
+        let Some((_, sprite)) = self.cache.iter_mut().find(|(key, _)| *key == id) else {
             return;
         };
-        let mut entry = self.cache.remove(index).unwrap();
-        if entry.1.made != entry.1.size_at(factor) {
-            match remake_os(&mut entry.1, factor) {
-                // SAFETY: the cursor was made by SDL.
-                Ok(()) => unsafe {
-                    SDL_SetCursor(entry.1.cursor);
-                },
-                Err(error) => eprintln!("nightjar: host cursor at the new picture scale: {error}"),
-            }
+        let target = sprite.size_at(factor);
+        if sprite.made == target || sprite.failed_target == Some(target) {
+            return;
         }
-        self.cache.push_back(entry);
+        if let Err(error) = remake_os_with(sprite, factor, true, ops) {
+            sprite.failed_target = Some(target);
+            eprintln!("nightjar: host cursor at the new picture scale: {error}");
+        }
     }
 
     /// Whether [`Self::draw_overlay`] will issue a texture draw this frame.
@@ -677,9 +764,9 @@ impl Drop for Cursor {
 /// `source` at `w` by `h`. The colours are premultiplied by their alpha for the filter, so the
 /// colour of fully transparent pixels (black, mostly) does not bleed into the edges and darken
 /// them; SDL takes straight alpha again. Moonlight V+'s scaling of host cursors.
-fn scale(source: RgbaImage, w: u32, h: u32) -> RgbaImage {
+fn scale(source: &RgbaImage, w: u32, h: u32) -> RgbaImage {
     if source.dimensions() == (w, h) {
-        return source;
+        return source.clone();
     }
     let premultiplied = image::Rgba32FImage::from_fn(source.width(), source.height(), |x, y| {
         let [r, g, b, a] = source.get_pixel(x, y).0.map(|c| f32::from(c) / 255.0);
@@ -701,6 +788,65 @@ fn scale(source: RgbaImage, w: u32, h: u32) -> RgbaImage {
 mod tests {
     use super::*;
 
+    #[derive(Debug, PartialEq, Eq)]
+    enum Op {
+        Create { w: u32, h: u32, x: u32, y: u32, ptr: usize },
+        Set(usize),
+        Destroy(usize),
+    }
+
+    struct MockOsOps {
+        next_ptr: usize,
+        fail: bool,
+        log: Vec<Op>,
+    }
+
+    impl MockOsOps {
+        fn new() -> Self {
+            Self {
+                next_ptr: 0x1000,
+                fail: false,
+                log: Vec::new(),
+            }
+        }
+    }
+
+    impl OsOps for MockOsOps {
+        fn create_cursor(
+            &mut self,
+            _pixels: &mut [u8],
+            w: u32,
+            h: u32,
+            x: u32,
+            y: u32,
+        ) -> Result<*mut SDL_Cursor, String> {
+            if self.fail {
+                self.log.push(Op::Create { w, h, x, y, ptr: 0 });
+                return Err("mock create failed".into());
+            }
+            let ptr = self.next_ptr;
+            self.next_ptr += 0x10;
+            self.log.push(Op::Create { w, h, x, y, ptr });
+            Ok(ptr as *mut SDL_Cursor)
+        }
+
+        fn set_cursor(&mut self, cursor: *mut SDL_Cursor) {
+            self.log.push(Op::Set(cursor as usize));
+        }
+
+        fn destroy_cursor(&mut self, cursor: *mut SDL_Cursor) {
+            self.log.push(Op::Destroy(cursor as usize));
+        }
+    }
+
+    fn clear_mock_cursors(cursor: &mut Cursor) {
+        for (_, sprite) in &mut cursor.cache {
+            sprite.cursor = std::ptr::null_mut();
+        }
+        cursor.os_current = None;
+        cursor.enabled = false;
+    }
+
     #[test]
     fn a_shrunk_host_cursor_is_drawn_at_its_original_extent() {
         let mut cursor = Cursor::default();
@@ -721,11 +867,150 @@ mod tests {
             })
             .unwrap();
         let sprite = &cursor.overlay_cache[0].1;
-        assert_eq!((sprite.width, sprite.height), (256, 256));
+        // Compact texture pixels are stored without eager 4 MB upscaling; logical_size holds the
+        // host's original extent for GPU scaling.
+        assert_eq!((sprite.width, sprite.height), (127, 127));
+        assert_eq!(sprite.logical_size, (256, 256));
+        assert_eq!(sprite.rgba.len(), 127 * 127 * 4);
         assert_eq!(sprite.hotspot, (101.0, 81.0));
         // Half the picture's size: the original 256 px, not the 127 the host shrank it to.
         let rect = sprite.draw_rect(0.0, 0.0, 0.5);
         assert_eq!((rect.w, rect.h), (128.0, 128.0));
+    }
+
+    #[test]
+    fn asymmetric_shrunk_cursor_keeps_compact_pixels_and_clamps_hotspot() {
+        // 127x1 shrunk from 1024x1: hotspot_x scales to 1016 (<= 1023), hotspot_y stays 0.
+        let (lw, lh, hx, hy) = logical_geometry(127, 1, 126, 0, 1024, 1);
+        assert_eq!((lw, lh, hx, hy), (1024, 1, 1016, 0));
+        // Hotspot at the very edge clamps to original - 1 even if rounding reaches original.
+        let (lw, lh, hx, hy) = logical_geometry(2, 1, 2, 0, 1024, 1);
+        assert_eq!((lw, lh, hx, hy), (1024, 1, 1023, 0));
+
+        // Verify OverlaySprite stores compact 127x1 pixels (508 B, not 1024*1*4) and draws at 1024x1.
+        let mut cursor = Cursor::default();
+        cursor.enabled = true;
+        cursor.overlay_mode = true;
+        cursor
+            .apply(CursorShape::Image {
+                id: 1,
+                width: 127,
+                height: 1,
+                hotspot_x: 126,
+                hotspot_y: 0,
+                scale_percent: 100,
+                original_width: 1024,
+                original_height: 1,
+                rgba: [255, 255, 255, 255].repeat(127),
+            })
+            .unwrap();
+        let sprite = &cursor.overlay_cache[0].1;
+        assert_eq!((sprite.width, sprite.height), (127, 1));
+        assert_eq!(sprite.rgba.len(), 127 * 4);
+        assert_eq!(sprite.logical_size, (1024, 1));
+        assert_eq!(sprite.hotspot, (1016.0, 0.0));
+        let rect = sprite.draw_rect(1016.0, 10.0, 1.0);
+        assert_eq!((rect.x, rect.y, rect.w, rect.h), (0.0, 10.0, 1024.0, 1.0));
+    }
+
+    #[test]
+    fn set_picture_sets_new_active_cursor_before_destroying_old_and_skips_unchanged() {
+        let mut ops = MockOsOps::new();
+        let mut cursor = Cursor::default();
+        cursor.enabled = true;
+        let old_ptr = 0x0800 as *mut SDL_Cursor;
+        cursor.cache.push_back((
+            1,
+            OsSprite {
+                logical_size: (64, 64),
+                hotspot: (4, 8),
+                source: RgbaImage::from_pixel(64, 64, Rgba([255, 255, 255, 255])),
+                cursor: old_ptr,
+                made: (64, 64, 4, 8),
+                failed_target: None,
+            },
+        ));
+        // Second entry to verify cache order is not churned when size is unchanged.
+        cursor.cache.push_back((
+            2,
+            OsSprite {
+                logical_size: (32, 32),
+                hotspot: (0, 0),
+                source: RgbaImage::from_pixel(32, 32, Rgba([255, 255, 255, 255])),
+                cursor: std::ptr::null_mut(),
+                made: (32, 32, 0, 0),
+                failed_target: None,
+            },
+        ));
+        cursor.os_current = Some(1);
+
+        // Same scale as `made`: no remake and no cache reordering.
+        let same = SDL_FRect { x: 0.0, y: 0.0, w: 1920.0, h: 1080.0 };
+        cursor.set_picture_with(&same, (1920, 1080), 1.0, &mut ops);
+        assert!(ops.log.is_empty(), "unchanged target size must not remake");
+        assert_eq!(cursor.cache[0].0, 1, "unchanged target size must not churn cache order");
+
+        // Half scale: creates new cursor, sets it active BEFORE destroying old_ptr.
+        let half = SDL_FRect { x: 0.0, y: 0.0, w: 960.0, h: 540.0 };
+        cursor.set_picture_with(&half, (1920, 1080), 1.0, &mut ops);
+        assert_eq!(
+            ops.log,
+            vec![
+                Op::Create { w: 32, h: 32, x: 2, y: 4, ptr: 0x1000 },
+                Op::Set(0x1000),
+                Op::Destroy(0x0800),
+            ]
+        );
+        assert_eq!(cursor.cache[0].1.cursor as usize, 0x1000);
+        assert_eq!(cursor.cache[0].1.made, (32, 32, 2, 4));
+        clear_mock_cursors(&mut cursor);
+    }
+
+    #[test]
+    fn set_picture_failure_does_not_retry_until_target_size_changes() {
+        let mut ops = MockOsOps::new();
+        ops.fail = true;
+        let mut cursor = Cursor::default();
+        cursor.enabled = true;
+        let old_ptr = 0x0800 as *mut SDL_Cursor;
+        cursor.cache.push_back((
+            1,
+            OsSprite {
+                logical_size: (64, 64),
+                hotspot: (4, 8),
+                source: RgbaImage::from_pixel(64, 64, Rgba([255, 255, 255, 255])),
+                cursor: old_ptr,
+                made: (64, 64, 4, 8),
+                failed_target: None,
+            },
+        ));
+        cursor.os_current = Some(1);
+
+        let half = SDL_FRect { x: 0.0, y: 0.0, w: 960.0, h: 540.0 };
+        cursor.set_picture_with(&half, (1920, 1080), 1.0, &mut ops);
+        assert_eq!(ops.log.len(), 1, "first failure attempts once");
+        assert_eq!(cursor.cache[0].1.cursor, old_ptr, "old cursor stays intact on failure");
+        assert_eq!(cursor.cache[0].1.failed_target, Some((32, 32, 2, 4)));
+
+        // Repeated frames at the same target size must NOT retry.
+        cursor.set_picture_with(&half, (1920, 1080), 1.0, &mut ops);
+        cursor.set_picture_with(&half, (1920, 1080), 1.0, &mut ops);
+        assert_eq!(ops.log.len(), 1, "same failed target size must not retry per frame");
+
+        // Resizing to a different target size retries and succeeds when SDL recovers.
+        ops.fail = false;
+        let quarter = SDL_FRect { x: 0.0, y: 0.0, w: 480.0, h: 270.0 };
+        cursor.set_picture_with(&quarter, (1920, 1080), 1.0, &mut ops);
+        assert_eq!(
+            ops.log[1..],
+            [
+                Op::Create { w: 16, h: 16, x: 1, y: 2, ptr: 0x1000 },
+                Op::Set(0x1000),
+                Op::Destroy(0x0800),
+            ]
+        );
+        assert_eq!(cursor.cache[0].1.failed_target, None);
+        clear_mock_cursors(&mut cursor);
     }
 
     #[test]
@@ -771,20 +1056,24 @@ mod tests {
     }
 
     #[test]
-    fn the_fallback_arrow_is_drawn_at_the_picture_scale() {
+    fn the_fallback_arrow_keeps_a_minimum_scale_of_one() {
         let arrow = default_arrow_sprite();
+        // A 4K stream in a 1080p window (factor 0.5) must not shrink the 12x18 fallback arrow to 6x9.
         let at_half = arrow.draw_rect(100.0, 200.0, 0.5);
         assert_eq!(
             (at_half.x, at_half.y, at_half.w, at_half.h),
-            (100.0, 200.0, 6.0, 9.0)
+            (100.0, 200.0, 12.0, 18.0)
         );
-        // A host image of the same bitmap at the same picture scale lands in the same place.
-        let image = OverlaySprite::new(12, 18, (0.0, 0.0), vec![0; 12 * 18 * 4]);
-        let rect = image.draw_rect(100.0, 200.0, 0.5);
+        // Above 1.0, the fallback arrow scales up with the picture.
+        let at_double = arrow.draw_rect(100.0, 200.0, 2.0);
         assert_eq!(
-            (rect.x, rect.y, rect.w, rect.h),
-            (at_half.x, at_half.y, at_half.w, at_half.h)
+            (at_double.x, at_double.y, at_double.w, at_double.h),
+            (100.0, 200.0, 24.0, 36.0)
         );
+        // A host-sent image still scales down with the picture.
+        let image = OverlaySprite::new(12, 18, (12, 18), (0.0, 0.0), vec![0; 12 * 18 * 4]);
+        let rect = image.draw_rect(100.0, 200.0, 0.5);
+        assert_eq!((rect.x, rect.y, rect.w, rect.h), (100.0, 200.0, 6.0, 9.0));
     }
 
     #[test]
@@ -797,7 +1086,7 @@ mod tests {
                 Rgba([0, 0, 0, 0])
             }
         });
-        let scaled = scale(source, 4, 4);
+        let scaled = scale(&source, 4, 4);
         for pixel in scaled.pixels() {
             if pixel[3] > 0 {
                 assert_eq!(&pixel.0[..3], &[255, 255, 255], "{pixel:?}");
@@ -807,7 +1096,7 @@ mod tests {
         assert!(edge[3] > 0 && edge[3] < 255, "{edge:?}");
         // A cursor at its size stays as it came.
         let same = RgbaImage::from_fn(3, 2, |x, y| Rgba([x as u8, y as u8, 9, 100]));
-        assert_eq!(scale(same.clone(), 3, 2), same);
+        assert_eq!(scale(&same, 3, 2), same);
     }
 
     #[test]

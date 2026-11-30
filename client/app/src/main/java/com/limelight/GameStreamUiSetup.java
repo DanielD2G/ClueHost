@@ -167,7 +167,7 @@ final class GameStreamUiSetup {
         LimeLog.info(LaunchSource.describe(game.getIntent()));
         LimeLog.info("Stream request: " + game.prefConfig.width + "x" + game.prefConfig.height + " at "
                 + game.prefConfig.fps + " fps (resolution " + game.prefConfig.resolutionSource()
-                + (game.prefConfig.vrr ? ", VRR at the panel's " + game.panelMaxRefreshRate + " Hz" : "") + ")");
+                + (game.prefConfig.vrr ? ", VRR at the panel's " + game.vrrRefreshRate + " Hz" : "") + ")");
         LimeLog.info("PC's own stream values: "
                 + (game.prefConfig.pcSettings == null ? "none" : game.prefConfig.pcSettings));
         if (game.prefConfig.layers != null) LimeLog.info("Stream settings layers: " + StreamLayers.describe(game.prefConfig.layers));

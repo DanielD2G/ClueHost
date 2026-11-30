@@ -568,6 +568,27 @@ fn restore_install_defaults(
     Ok(switched)
 }
 
+/// Run `restore` only when no live audio route is active (and hold `active`
+/// across the restore so a stream cannot acquire and redirect defaults mid-way).
+fn restore_if_idle(active: &Mutex<Option<Active>>, restore: impl FnOnce() -> bool) -> bool {
+    let Ok(guard) = active.try_lock() else {
+        return false;
+    };
+    if guard.is_some() {
+        return false;
+    }
+    restore()
+}
+
+/// Put back the defaults a Steam speakers install moved, only when no live
+/// audio route is active (for background warm-up, which does not hold `ACTIVE`).
+fn restore_install_moved_when_idle(
+    before: &[Option<String>; 3],
+    available: &mut Vec<Endpoint>,
+) -> bool {
+    restore_if_idle(&ACTIVE, || restore_install_moved(before, available))
+}
+
 /// Put back the defaults a Steam speakers install moved: a launch must never
 /// journal the endpoint an install moved Windows to as the user's choice.
 /// Returns whether they are back (or were never moved).
@@ -669,14 +690,29 @@ fn steam_speakers_with(
             return Ok((available, false));
         }
         let mut last = STEAM_INSTALL.lock().unwrap();
-        *last = if appeared {
-            None
-        } else {
-            Some(SteamInstall::Futile {
-                directory: directory.into(),
-                inf: left_inf,
-            })
-        };
+        // Only update the state if it is still the same `Unrestored` entry we
+        // retried; a concurrent install may have replaced it with `Installing`.
+        if matches!(
+            last.as_ref(),
+            Some(SteamInstall::Unrestored {
+                directory: left_dir,
+                before: left_before,
+                inf: stored_inf,
+                appeared: stored_appeared,
+            }) if left_dir == directory
+                && left_before == &left
+                && stored_inf == &left_inf
+                && *stored_appeared == appeared
+        ) {
+            *last = if appeared {
+                None
+            } else {
+                Some(SteamInstall::Futile {
+                    directory: directory.into(),
+                    inf: left_inf,
+                })
+            };
+        }
     }
     if available.iter().any(|endpoint| endpoint.virtual_sink) {
         // The endpoint is back: an install that found none is no longer futile.
@@ -712,7 +748,14 @@ fn steam_speakers_with(
                 }
             }
             Err(error) => {
-                guard.abandon();
+                // `install` already ran and may have moved Windows' defaults:
+                // restore them or preserve `before` in `Unrestored` rather than
+                // abandoning it.
+                if restore(before, &mut available) {
+                    guard.abandon();
+                } else {
+                    guard.unrestored(inf.cloned(), true);
+                }
                 return Err(error);
             }
         }
@@ -755,10 +798,17 @@ pub fn warm_steam_speakers(config: &Config, directory: &Path) {
     if !config.boolean("install_steam_audio_drivers", true) || !wants_virtual_speakers(config) {
         return;
     }
+    let Ok(_com) = crate::os_helpers::ComGuard::new() else {
+        tracing::warn!("Steam Streaming Speakers warm-up could not initialize COM");
+        return;
+    };
     // Do not start beside a live route: the install moves machine-wide defaults.
     let Ok(active) = ACTIVE.try_lock() else {
         return;
     };
+    if active.is_some() {
+        return;
+    }
     drop(active);
     let Ok(available) = endpoints() else {
         return;
@@ -774,7 +824,16 @@ pub fn warm_steam_speakers(config: &Config, directory: &Path) {
         };
         snapshot_defaults(current, pending.as_ref(), &all, install.as_ref())
     };
-    if let Err(error) = steam_speakers(directory, config, &before, available) {
+    if let Err(error) = steam_speakers_with(
+        directory,
+        steam_inf_id().as_ref(),
+        &before,
+        available,
+        |available| install_steam(config, available),
+        endpoints,
+        STEAM_ENDPOINT_WAIT,
+        restore_install_moved_when_idle,
+    ) {
         tracing::warn!(error = %format!("{error:#}"), "Steam Streaming Speakers warm-up failed");
     }
 }

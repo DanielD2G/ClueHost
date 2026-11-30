@@ -281,6 +281,46 @@ public class GameWindowRefreshModeTest {
 
     @Test
     @Config(sdk = 35, shadows = {GameFrameRateTest.FrameRateSurface.class, RefreshSwitchMonitorTest.FakePanel.class})
+    public void foldingFrom120HzTo60HzWithVrrLowersVrrRefreshRateAndVote() {
+        Display.Mode inner60 = RefreshSwitchMonitorTest.mode(1, 60f, 120f);
+        Display.Mode inner120 = RefreshSwitchMonitorTest.mode(2, 120f, 60f);
+        RefreshSwitchMonitorTest.FakePanel.set(inner120, inner60, inner120);
+        Game activity = Robolectric.buildActivity(Game.class).get();
+        PreferenceConfiguration prefs = new PreferenceConfiguration();
+        prefs.width = 1920;
+        prefs.height = 1080;
+        prefs.fps = 120;
+        prefs.vrr = true;
+        ReflectionHelpers.setField(activity, "prefConfig", prefs);
+        ReflectionHelpers.setField(activity, "requestedFrameRate", 120);
+        ReflectionHelpers.setField(activity, "panelMaxRefreshRate", 120f);
+        giveStreamView(activity);
+        ReflectionHelpers.callInstanceMethod(activity.videoOutput, "prepareDisplayForRendering");
+        SurfaceTexture texture = new SurfaceTexture(0);
+        Surface surface = new Surface(texture);
+        try {
+            ReflectionHelpers.setField(activity, "videoSurface", surface);
+            ReflectionHelpers.setField(activity, "surfaceCreated", true);
+            GameFrameRateTest.FrameRateSurface vote = Shadow.extract(surface);
+            vote(activity, surface);
+            assertEquals(120f, (float) ReflectionHelpers.getField(activity, "vrrRefreshRate"), 0f);
+            assertEquals(120f, vote.frameRate, 0f);
+
+            // Fold to a 60 Hz-only cover screen: vrrRefreshRate must drop to 60 Hz, not stay pinned at 120 Hz.
+            Display.Mode cover60 = RefreshSwitchMonitorTest.mode(1, 60f);
+            RefreshSwitchMonitorTest.FakePanel.set(cover60, cover60);
+            ReflectionHelpers.callInstanceMethod(activity.videoOutput, "onDisplayModesChanged");
+            assertEquals(60f, (float) ReflectionHelpers.getField(activity, "vrrRefreshRate"), 0f);
+            assertEquals(60f, vote.frameRate, 0f);
+        } finally {
+            RefreshSwitchMonitorTest.FakePanel.clear();
+            surface.release();
+            texture.release();
+        }
+    }
+
+    @Test
+    @Config(sdk = 35, shadows = {GameFrameRateTest.FrameRateSurface.class, RefreshSwitchMonitorTest.FakePanel.class})
     public void pinnedPhoneRefreshDropReappliesPinThenStartsFallbackHeartbeatAndStopsOnTeardown() {
         // Issue #168: OriginOS AMOLED (e.g. iQOO 11s, 60/144 Hz without seamless alternatives) drops
         // to 60 Hz after UI views go idle; stage 1 re-applies the pin, stage 2 starts a UI heartbeat.
@@ -529,18 +569,41 @@ public class GameWindowRefreshModeTest {
             ReflectionHelpers.callInstanceMethod(activity.videoOutput, "startRefreshSwitchPolling");
             ShadowDialog.reset();
 
-            // The panel drops to 60 Hz: nothing to prompt before the diagnosis settles.
+            // The panel drops to 60 Hz: nothing to prompt before the diagnosis settles or while automatic recovery tries.
             RefreshSwitchMonitorTest.FakePanel.set(m60, m60, m144);
             activity.videoOutput.refresh.pollRefreshSwitchTick();
             assertNull("nothing to say before the diagnosis settles", ShadowDialog.getLatestDialog());
 
+            // 1st settle: stage 1 re-applies the pinned mode silently without interrupting with a modal dialog.
             ShadowSystemClock.advanceBy(Duration.ofMillis(RefreshSwitchDiagnosis.Watcher.SETTLE_MS));
             activity.videoOutput.refresh.pollRefreshSwitchTick();
+            assertNull("stage 1 recovery runs silently before prompting", ShadowDialog.getLatestDialog());
+
+            // 2nd settle: stage 2 starts the UI compositor heartbeat silently before prompting.
+            ShadowSystemClock.advanceBy(Duration.ofMillis(RefreshSwitchDiagnosis.Watcher.SETTLE_MS));
+            activity.videoOutput.refresh.pollRefreshSwitchTick();
+            assertNotNull("stage 2 heartbeat started", activity.videoOutput.refresh.refreshHeartbeat);
+            assertNull("stage 2 recovery gets a settle window before prompting", ShadowDialog.getLatestDialog());
+
+            // 3rd settle while stream menu is open: must not show a dialog or permanently consume the prompt.
+            android.app.Dialog fakeMenu = new android.app.Dialog(activity);
+            ReflectionHelpers.setField(activity, "streamMenu", fakeMenu);
+            ShadowSystemClock.advanceBy(Duration.ofMillis(RefreshSwitchDiagnosis.Watcher.SETTLE_MS));
+            activity.videoOutput.refresh.pollRefreshSwitchTick();
+            assertNull("an open stream menu defers the prompt without consuming it", ShadowDialog.getLatestDialog());
+
+            // Closing the stream menu allows the deferred prompt to appear once recovery has failed.
+            ReflectionHelpers.setField(activity, "streamMenu", null);
+            ShadowSystemClock.advanceBy(Duration.ofSeconds(1));
+            activity.videoOutput.refresh.pollRefreshSwitchTick();
             android.app.Dialog prompt = ShadowDialog.getLatestDialog();
-            assertNotNull("the Stream Doctor prompts for the diagnosed drop", prompt);
+            assertNotNull("the Stream Doctor prompts once recovery fails", prompt);
             String message = ((android.widget.TextView) prompt.findViewById(android.R.id.message)).getText().toString();
             assertTrue("the diagnosis's own evidence is in the prompt", message.contains("144") && message.contains("60"));
-            assertNotNull("the prompt leads to the doctor", prompt.findViewById(android.R.id.button1));
+            android.widget.Button positive = prompt.findViewById(android.R.id.button1);
+            assertNotNull("the prompt leads to the doctor", positive);
+            assertEquals("positive button uses Details rather than repeating the title",
+                    activity.getString(R.string.title_details), positive.getText().toString());
 
             // The panel keeps falling back: the same drop is not announced every second.
             ShadowSystemClock.advanceBy(Duration.ofSeconds(1));
@@ -552,6 +615,64 @@ public class GameWindowRefreshModeTest {
             ShadowSystemClock.advanceBy(Duration.ofSeconds(1));
             activity.videoOutput.refresh.pollRefreshSwitchTick();
             assertSame("a stable screen never prompts", prompt, ShadowDialog.getLatestDialog());
+        } finally {
+            ReflectionHelpers.callInstanceMethod(activity.videoOutput, "stopRefreshSwitchPolling");
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            if (ShadowDialog.getLatestDialog() != null) ShadowDialog.getLatestDialog().dismiss();
+            RefreshSwitchMonitorTest.FakePanel.clear();
+            surface.release();
+            texture.release();
+        }
+    }
+
+    @Test
+    @Config(sdk = 35, shadows = {GameFrameRateTest.FrameRateSurface.class, RefreshSwitchMonitorTest.FakePanel.class})
+    public void pinnedRefreshAutoRecoverySuppressesTheStreamDoctorPrompt() {
+        Display.Mode m60 = RefreshSwitchMonitorTest.mode(1, 60f);
+        Display.Mode m144 = RefreshSwitchMonitorTest.mode(2, 144f);
+        RefreshSwitchMonitorTest.FakePanel.set(m144, m60, m144);
+        Game activity = Robolectric.buildActivity(Game.class).get();
+        PreferenceConfiguration prefs = new PreferenceConfiguration();
+        prefs.width = 2400;
+        prefs.height = 1080;
+        prefs.fps = 120;
+        android.widget.FrameLayout holder = new android.widget.FrameLayout(activity);
+        StreamView view = new StreamView(activity);
+        view.initializeSurface(false);
+        holder.addView(view);
+        attachOverlayViews(activity, holder);
+        ReflectionHelpers.setField(activity, "prefConfig", prefs);
+        ReflectionHelpers.setField(activity, "streamView", view);
+        ReflectionHelpers.setField(activity, "renderView", view);
+        ReflectionHelpers.setField(activity, "connected", true);
+        ReflectionHelpers.setField(activity, "foreground", true);
+        ReflectionHelpers.setField(activity, "panelMaxRefreshRate", 144f);
+        ReflectionHelpers.callInstanceMethod(activity.videoOutput, "prepareDisplayForRendering");
+
+        SurfaceTexture texture = new SurfaceTexture(0);
+        Surface surface = new Surface(texture);
+        try {
+            ReflectionHelpers.setField(activity, "videoSurface", surface);
+            ReflectionHelpers.setField(activity, "surfaceCreated", true);
+            vote(activity, surface);
+            ReflectionHelpers.callInstanceMethod(activity.videoOutput, "startRefreshSwitchPolling");
+            ShadowDialog.reset();
+
+            // Panel drops to 60 Hz -> stage 1 re-applies pin, then stage 2 starts heartbeat.
+            RefreshSwitchMonitorTest.FakePanel.set(m60, m60, m144);
+            activity.videoOutput.refresh.pollRefreshSwitchTick();
+            ShadowSystemClock.advanceBy(Duration.ofMillis(RefreshSwitchDiagnosis.Watcher.SETTLE_MS));
+            activity.videoOutput.refresh.pollRefreshSwitchTick();
+            ShadowSystemClock.advanceBy(Duration.ofMillis(RefreshSwitchDiagnosis.Watcher.SETTLE_MS));
+            activity.videoOutput.refresh.pollRefreshSwitchTick();
+            assertNotNull(activity.videoOutput.refresh.refreshHeartbeat);
+            assertNull("no prompt while heartbeat is recovering", ShadowDialog.getLatestDialog());
+
+            // Heartbeat restores 144 Hz before the settle window expires: no modal dialog ever interrupts gameplay.
+            RefreshSwitchMonitorTest.FakePanel.set(m144, m60, m144);
+            ShadowSystemClock.advanceBy(Duration.ofSeconds(1));
+            activity.videoOutput.refresh.pollRefreshSwitchTick();
+            assertNull("silent recovery never prompts", ShadowDialog.getLatestDialog());
         } finally {
             ReflectionHelpers.callInstanceMethod(activity.videoOutput, "stopRefreshSwitchPolling");
             Shadows.shadowOf(Looper.getMainLooper()).idle();

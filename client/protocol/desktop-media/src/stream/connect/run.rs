@@ -557,7 +557,6 @@ pub(crate) fn connect(
             && outcome
                 .host_control_messages
                 .contains(&rubylight_protocol::cursor_shape::CURSOR_POSITION_MESSAGE_TYPE),
-        cursor_shape_large: plan.info.capabilities.cursor_shape_large(),
         text_input: plan.info.capabilities.has(Feature::TextInput)
             && outcome
                 .host_control_messages

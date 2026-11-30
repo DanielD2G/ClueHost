@@ -122,6 +122,31 @@ fn the_screen_is_kept_awake_only_while_streaming() {
 }
 
 #[test]
+fn clipboard_is_rejected_on_clipboardless_video_drivers() {
+    assert!(!driver_has_system_clipboard(None));
+    assert!(!driver_has_system_clipboard(Some("")));
+    assert!(!driver_has_system_clipboard(Some("kmsdrm")));
+    assert!(!driver_has_system_clipboard(Some("offscreen")));
+    assert!(!driver_has_system_clipboard(Some("dummy")));
+    assert!(driver_has_system_clipboard(Some("windows")));
+    assert!(driver_has_system_clipboard(Some("cocoa")));
+    assert!(driver_has_system_clipboard(Some("wayland")));
+    assert!(driver_has_system_clipboard(Some("x11")));
+
+    let _sdl = TEST_LOCK.lock().unwrap();
+    // SAFETY: on one thread under the lock; the dummy driver opens no device or window.
+    unsafe {
+        SDL_SetHint(SDL_HINT_VIDEO_DRIVER, c"dummy".as_ptr());
+        assert!(SDL_InitSubSystem(SDL_INIT_VIDEO), "{}", error());
+        // SDL3's in-process fallback clipboard returns true for SDL_SetClipboardText on dummy,
+        // but copy_text must still report false so callers fall back to saving a file.
+        assert!(!copy_text("latency results"), "dummy driver has no system clipboard");
+        SDL_QuitSubSystem(SDL_INIT_VIDEO);
+        SDL_ResetHint(SDL_HINT_VIDEO_DRIVER);
+    }
+}
+
+#[test]
 fn alt_f4_reaches_the_game_only_while_streaming() {
     let _sdl = TEST_LOCK.lock().unwrap();
     alt_f4_to_host(true);

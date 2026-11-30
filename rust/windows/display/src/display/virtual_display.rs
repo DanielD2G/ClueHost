@@ -150,6 +150,7 @@ impl VirtualDisplay {
             dpi_baseline,
         };
         display.resolve(&result)?;
+        ensure_applied_mode_offered(&mut display);
         display.check_hotplug("created")?;
         if let Err(error) =
             crate::display_arrangement::display_arrived(&display.hotplug_monitor()?.device_id)
@@ -663,6 +664,7 @@ impl VirtualDisplay {
         }
         // Retain a resolved recovery even if protection needs a retry, so
         // Guard::feed still completes HDR/startup validation next time.
+        ensure_applied_mode_offered(self);
         self.generation = self.generation.wrapping_add(1);
         self.check_hotplug("recreated")?;
         tracing::info!(output=%self.name, "owned virtual display recovered");
@@ -685,6 +687,113 @@ impl Drop for VirtualDisplay {
     fn drop(&mut self) {
         DisplayProvider::remove(&self.driver, self.id);
         rubylight_vdd::unregister_registration(self.registration);
+    }
+}
+
+/// Ensure a display created at a higher advertised refresh (`created.2`) also
+/// offers its applied mode (`mode`, e.g. a non-standard configured rate like
+/// 90 Hz / 75 Hz / 72 Hz / 144 Hz below `mode_list_mhz`) so Windows lists it
+/// before `apply_mode`.
+fn ensure_applied_mode_offered(display: &mut impl lease::SharedDisplay) -> bool {
+    let (_, mode) = display.modes();
+    if display.offered().contains(&mode) {
+        return true;
+    }
+    if lists_rate(&display.listed_rates(), mode.2) {
+        display.offered().push(mode);
+        return true;
+    }
+    if !display.offer_mode() {
+        return false;
+    }
+    display.offered().push(mode);
+    wait_listed(
+        || lists_rate(&display.listed_rates(), mode.2),
+        MODE_LIST_WAIT,
+    )
+    .is_some()
+}
+
+#[cfg(test)]
+mod offered_mode_tests {
+    use super::*;
+    use std::cell::{Cell, RefCell};
+
+    struct MockDisplay {
+        created: Timing,
+        mode: Timing,
+        offered: Vec<Timing>,
+        listed: RefCell<Vec<u32>>,
+        offers: Cell<u32>,
+    }
+
+    impl lease::SharedDisplay for MockDisplay {
+        fn modes(&self) -> (Timing, Timing) {
+            (self.created, self.mode)
+        }
+        fn set_mode(&mut self, mode: Timing) {
+            self.mode = mode;
+        }
+        fn offer_mode(&self) -> bool {
+            self.offers.set(self.offers.get() + 1);
+            self.listed.borrow_mut().push(self.mode.2 / 1000);
+            true
+        }
+        fn offered(&mut self) -> &mut Vec<Timing> {
+            &mut self.offered
+        }
+        fn listed_rates(&self) -> Vec<u32> {
+            self.listed.borrow().clone()
+        }
+        fn apply(&self, _stage: &str) -> bool {
+            true
+        }
+        fn applied_size(&self) -> Option<(u32, u32)> {
+            Some((self.mode.0, self.mode.1))
+        }
+        fn switch_on(&mut self) -> Result<Monitor> {
+            unreachable!()
+        }
+    }
+
+    #[test]
+    fn non_standard_applied_rate_below_advertised_rate_is_offered() {
+        // Configured 90 Hz on a 20:9 client whose stream rate advertised 120 Hz:
+        // Windows initially lists only [60, 120], so 90 Hz must be offered explicitly.
+        let mut display = MockDisplay {
+            created: (2400, 1080, 120_000),
+            mode: (2400, 1080, 90_000),
+            offered: vec![(2400, 1080, 120_000)],
+            listed: RefCell::new(vec![60, 120]),
+            offers: Cell::new(0),
+        };
+        assert!(ensure_applied_mode_offered(&mut display));
+        assert_eq!(display.offers.get(), 1);
+        assert!(display.offered.contains(&(2400, 1080, 90_000)));
+        assert!(display.listed.borrow().contains(&90));
+
+        // Standard rate already listed (60 Hz below 120 Hz): no extra offer IOCTL.
+        let mut standard = MockDisplay {
+            created: (2400, 1080, 120_000),
+            mode: (2400, 1080, 60_000),
+            offered: vec![(2400, 1080, 120_000)],
+            listed: RefCell::new(vec![60, 120]),
+            offers: Cell::new(0),
+        };
+        assert!(ensure_applied_mode_offered(&mut standard));
+        assert_eq!(standard.offers.get(), 0);
+        assert!(standard.offered.contains(&(2400, 1080, 60_000)));
+
+        // Applied rate equals advertised rate: already in `offered`, no-op.
+        let mut matching = MockDisplay {
+            created: (2400, 1080, 120_000),
+            mode: (2400, 1080, 120_000),
+            offered: vec![(2400, 1080, 120_000)],
+            listed: RefCell::new(vec![60, 120]),
+            offers: Cell::new(0),
+        };
+        assert!(ensure_applied_mode_offered(&mut matching));
+        assert_eq!(matching.offers.get(), 0);
     }
 }
 

@@ -212,12 +212,23 @@ impl Media {
         // Before the wait below begins: the capture's tries end within it.
         let started = Instant::now();
         let thread = thread::Builder::new().name("capture".into()).spawn(move || {
-            // A reopen that fails keeps its lost capture here until it may
-            // drop, outside the closure that reports the failure, so an
-            // unhealthy recovery cannot free a helper its streams still use.
+            let _com = match ComGuard::new() {
+                Ok(com) => com,
+                Err(e) => {
+                    let _ = started_tx.send(Err(format!("{e:#}")));
+                    let _ = worker.fail(format!("{e:#}"));
+                    tracing::error!(error = %format!("{e:#}"), "capture worker stopped");
+                    return;
+                }
+            };
+            // The active capture and any lost capture from a failed reopen stay
+            // outside the closure that reports the failure, so every exit (a `?`
+            // error, normal stop, or failed recovery) notifies consumers and
+            // waits for them to release lent textures before dropping the
+            // capture, while `_com` is still alive.
             let mut lost_cleanup: Option<Capture> = None;
+            let mut active_capture: Option<Capture> = None;
             let result = (|| -> Result<()> {
-                let _com = ComGuard::new()?;
                 let _priority = Priority::new();
                 let _display_awake = butterpollo_win_graphics::timing::DisplayAwake::enter()
                     .inspect_err(
@@ -244,20 +255,24 @@ impl Media {
                         wait_to_open_again(started, &worker_stop, replaced)
                     },
                 );
-                let (mut capture, mut target) = match opened {
+                let (opened_capture, mut target) = match opened {
                     Ok(opened) => opened,
                     Err(e) => {
                         let _ = started_tx.send(Err(format!("{e:#}")));
                         return Ok(());
                     }
                 };
+                active_capture = Some(opened_capture);
                 // The stream's display (and its revision) when the capture last opened on a
                 // new device: a window target switches on that device only while it stays.
                 let mut opened_display = worker_targets.display_target();
                 *worker_active_output.write().unwrap() = target.0.clone();
-                capture.set_claim_grid(worker_grid.clone(), aligned);
-                *worker_backend.lock().unwrap() = capture.backend();
-                tracing::info!(requested=%kind, backend=capture.backend(), output=%target.0, constant_rate = constant_rate, "capture backend opened");
+                {
+                    let capture = active_capture.as_mut().expect("active capture");
+                    capture.set_claim_grid(worker_grid.clone(), aligned);
+                    *worker_backend.lock().unwrap() = capture.backend();
+                    tracing::info!(requested=%kind, backend=capture.backend(), output=%target.0, constant_rate = constant_rate, "capture backend opened");
+                }
                 // Re-create the capture on a new device. Windows keeps handing
                 // out the stale adapter while anything holds the old device, so
                 // every duplication made then loses access at once (a display
@@ -499,17 +514,21 @@ impl Media {
                         let next = worker_targets.capture_target();
                         let available = kind == "wgc"
                             && butterpollo_win_graphics::capture::wgc_desktop_available();
+                        let current_backend = active_capture
+                            .as_ref()
+                            .expect("active capture")
+                            .backend();
                         let return_to_wgc = returns_to_wgc(
                             available,
                             user_desktop,
-                            capture.backend(),
+                            current_backend,
                             &kind,
                             switched_to_duplication,
                         );
                         user_desktop = available;
                         let now = Instant::now();
                         let exit_duplication_to_wgc = if switched_to_duplication
-                            && capture.backend() == "ddx"
+                            && current_backend == "ddx"
                             && !matches!(kind.as_str(), "ddx" | "dxgi")
                             && fullscreen_probe_due(now, &mut exit_probe)
                         {
@@ -527,7 +546,7 @@ impl Media {
                                 let since = *fullscreen_exited_since.get_or_insert(now);
                                 butterpollo_media_policy::capture_policy::return_to_wgc_from_duplication(
                                     switched_to_duplication,
-                                    capture.backend(),
+                                    current_backend,
                                     &kind,
                                     exclusive,
                                     in_front,
@@ -567,7 +586,7 @@ impl Media {
                             && worker_targets.display_target() == opened_display;
                         if in_place
                             && let Some(switched) = wb::switch_capture(
-                                &mut capture,
+                                active_capture.as_mut().expect("active capture"),
                                 &next.0,
                                 &kind,
                                 hdr,
@@ -577,7 +596,8 @@ impl Media {
                         {
                             match switched {
                                 Ok(switched) => {
-                                    drop(std::mem::replace(&mut capture, switched));
+                                    drop(active_capture.replace(switched));
+                                    let capture = active_capture.as_mut().expect("active capture");
                                     tracing::info!(from = %target.0, to = %next.0, "capture switched target on its device");
                                     target = next.clone();
                                     *worker_active_output.write().unwrap() = next.0.clone();
@@ -599,10 +619,10 @@ impl Media {
                             let previous_output = target.0.clone();
                             let want_duplication =
                                 switched_to_duplication && next.0 == previous_output;
-                            let lost = std::mem::replace(&mut capture, Capture::Closed);
+                            let lost = active_capture.take().expect("active capture");
                             progress.mark(crate::stall_watch::Phase::Reopen);
-                            let reopened_rev;
-                            (capture, on_primary, target, reopened_rev) = match reopen(
+                            let (reopened, reopened_rev);
+                            (reopened, on_primary, target, reopened_rev) = match reopen(
                                 lost,
                                 &next,
                                 &previous_output,
@@ -617,6 +637,7 @@ impl Media {
                                 Err(_) if worker_stop.load(Ordering::Acquire) => return Ok(()),
                                 Err(error) => return Err(error),
                             };
+                            let capture = active_capture.insert(reopened);
                             if target.0 != previous_output {
                                 switched_to_duplication = false;
                                 duplication_tried = false;
@@ -640,7 +661,11 @@ impl Media {
                     }
                     // Reset before the helper's announcements are read: one
                     // that comes after them ends the wait below.
-                    if let Some(signal) = capture.frame_signal() {
+                    if let Some(signal) = active_capture
+                        .as_ref()
+                        .expect("active capture")
+                        .frame_signal()
+                    {
                         signal.reset()?;
                     }
                     progress.mark(crate::stall_watch::Phase::Capture);
@@ -654,7 +679,10 @@ impl Media {
                     let captured = (|| {
                         #[cfg(debug_assertions)]
                         crate::soak_fault::check("DXGI_ERROR_ACCESS_LOST")?;
-                        capture.next_gpu(publication)
+                        active_capture
+                            .as_mut()
+                            .expect("active capture")
+                            .next_gpu(publication)
                     })();
                     match captured {
                         Ok(Some(image)) => {
@@ -689,9 +717,13 @@ impl Media {
                             // the windows and the displays behind it is the expensive part of
                             // the probe, and most still pictures have no exclusive-fullscreen
                             // app.
+                            let current_backend = active_capture
+                                .as_ref()
+                                .expect("active capture")
+                                .backend();
                             if automatic
                                 && !duplication_tried
-                                && capture.backend() == "wgc"
+                                && current_backend == "wgc"
                                 && display
                                 && idle
                                     >= butterpollo_media_policy::capture_policy::FULLSCREEN_STALL
@@ -705,7 +737,7 @@ impl Media {
                                     butterpollo_win_graphics::foreground::in_front(&target.0);
                                 if butterpollo_media_policy::capture_policy::duplication_for_fullscreen(
                                     automatic,
-                                    capture.backend(),
+                                    current_backend,
                                     display,
                                     idle,
                                     in_front,
@@ -714,9 +746,10 @@ impl Media {
                                     duplication_tried = true;
                                     tracing::info!(idle_ms = idle.as_millis(), output = %target.0, "an exclusive-fullscreen app is in front and no picture came; capturing the display with Desktop Duplication");
                                     let previous_output = target.0.clone();
-                                    let lost = std::mem::replace(&mut capture, Capture::Closed);
+                                    let lost = active_capture.take().expect("active capture");
                                     progress.mark(crate::stall_watch::Phase::Reopen);
-                                    (capture, on_primary, target, target_rev) =
+                                    let reopened;
+                                    (reopened, on_primary, target, target_rev) =
                                         match reopen(lost, &target, &previous_output, "ddx") {
                                             Ok(capture) => capture,
                                             Err(_) if worker_stop.load(Ordering::Acquire) => {
@@ -724,6 +757,7 @@ impl Media {
                                             }
                                             Err(error) => return Err(error),
                                         };
+                                    let capture = active_capture.insert(reopened);
                                     if target.0 != previous_output {
                                         switched_to_duplication = false;
                                         duplication_tried = false;
@@ -785,6 +819,7 @@ impl Media {
                                     }
                                 }
                             }
+                            let capture = active_capture.as_ref().expect("active capture");
                             let interval = if config::capture_predictive_poll(&capture_config)
                                 && capture.backend() == "ddx"
                             {
@@ -849,13 +884,17 @@ impl Media {
                                 capture_warnings.set("capture_recovery", format!("Capture interrupted ({e:#}); reopening capture, with a frozen picture until frames resume. If this repeats, keep the display mode stable and check the WGC helper and graphics driver."));
                             }
                             if switched_to_duplication {
+                                let current_backend = active_capture
+                                    .as_ref()
+                                    .expect("active capture")
+                                    .backend();
                                 let exclusive =
                                     butterpollo_win_graphics::foreground::exclusive_fullscreen();
                                 let in_front =
                                     butterpollo_win_graphics::foreground::in_front(&target.0);
                                 if butterpollo_media_policy::capture_policy::return_to_wgc_from_duplication(
                                     switched_to_duplication,
-                                    capture.backend(),
+                                    current_backend,
                                     &kind,
                                     exclusive,
                                     in_front,
@@ -873,9 +912,10 @@ impl Media {
                                 }
                             }
                             let previous_output = target.0.clone();
-                            let lost = std::mem::replace(&mut capture, Capture::Closed);
+                            let lost = active_capture.take().expect("active capture");
                             progress.mark(crate::stall_watch::Phase::Reopen);
-                            (capture, on_primary, target, target_rev) = match reopen(
+                            let reopened;
+                            (reopened, on_primary, target, target_rev) = match reopen(
                                 lost,
                                 &target,
                                 &previous_output,
@@ -885,6 +925,7 @@ impl Media {
                                 Err(_) if worker_stop.load(Ordering::Acquire) => return Ok(()),
                                 Err(error) => return Err(error),
                             };
+                            let capture = active_capture.insert(reopened);
                             if target.0 != previous_output {
                                 switched_to_duplication = false;
                                 duplication_tried = false;
@@ -913,14 +954,14 @@ impl Media {
                 let _ = worker.fail(format!("{e:#}"));
                 tracing::error!(error=%format!("{e:#}"),"capture worker stopped");
             }
-            // A failed recovery's capture outlives the streams it was reporting
-            // to: `Source::drop` runs after its last session's teardown dropped
-            // that session's encoder, so a lent helper texture never goes back
-            // to a process that has gone. The stopped path returns `Ok` above,
-            // so this must run on every exit.
+            // A failed recovery's or error exit's capture outlives the streams it
+            // was reporting to: `Source::drop` runs after its last session's
+            // teardown dropped that session's encoder, so a lent helper texture
+            // never goes back to a process that has gone. The stopped path returns
+            // `Ok` above, so this must run on every exit while `_com` is still alive.
             release_deferred_capture(
                 || worker_stop.load(Ordering::Acquire),
-                lost_cleanup.take(),
+                lost_cleanup.take().or_else(|| active_capture.take()),
             );
         })?;
         let latest = Arc::new(Source {

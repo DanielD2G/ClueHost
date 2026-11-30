@@ -299,25 +299,37 @@ final class GameVideoRefresh {
         String text = refreshSwitchMonitor.poll(nowMs, display, voteHz, output.appSurfaceSeamlessOnly);
         if (game.messages.status("refresh", text)) game.overlays.updatePerformanceOverlay();
         RefreshSwitchDiagnosis.Result settled = refreshSwitchMonitor.lastSettled();
-        promptRefreshDrop(settled, output.appSurfaceSeamlessOnly);
         recoverPinnedRefresh(nowMs, display, voteHz, settled);
+        promptRefreshDrop(nowMs, settled, output.appSurfaceSeamlessOnly);
     }
 
     // The Stream Doctor's prompt, from the same settled result the status line and the doctor's evidence use: a screen
     // that fell below the stream's vote is announced once, so its OEM steps can be read while the stream still runs.
-    private void promptRefreshDrop(RefreshSwitchDiagnosis.Result settled, boolean seamlessOnly) {
-        if (game.isHidingOverlays || !game.foreground || !refreshDropPrompt.fires(settled)) return;
-        // The player is already in the stream's own menu, where the doctor is one row away.
-        if (game.streamMenu != null) return;
+    private void promptRefreshDrop(long nowMs, RefreshSwitchDiagnosis.Result settled, boolean seamlessOnly) {
+        if (game.isHidingOverlays || !game.foreground || game.isFinishing() || game.isDestroyed()
+                || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && game.isInPictureInPictureMode())
+                || game.streamMenu != null) {
+            return;
+        }
+        // Let automatic pinned-refresh recovery (mode re-apply + UI compositor heartbeat) try to restore the rate
+        // silently before interrupting gameplay with a modal prompt.
+        if (isPinnedRefreshRecoveryPending(nowMs, settled)) return;
+        if (!refreshDropPrompt.fires(settled)) return;
         LimeLog.warning("Stream Doctor: prompting for the refresh drop: " + settled.logLine(seamlessOnly));
         game.menuActions.showStreamDialog(new NavigationDialogBuilder(game)
                 .setTitle(R.string.health_title)
                 .setMessage(RefreshDropPrompt.message(game, settled, Build.VERSION.SDK_INT,
                         Build.MANUFACTURER, Build.BRAND))
                 .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(R.string.health_title,
+                .setPositiveButton(R.string.title_details,
                         (dialog, which) -> game.streamMenuAction = game.menuActions::openStreamDoctor)
                 .create());
+    }
+
+    private boolean isPinnedRefreshRecoveryPending(long nowMs, RefreshSwitchDiagnosis.Result settled) {
+        if (!canRecoverPinnedRefresh(settled)) return false;
+        // Stage 1 (mode re-apply) and Stage 2 (UI compositor heartbeat) each get a settle window to recover.
+        return refreshRecoveryStage < 2 || nowMs - refreshRecoveryAtMs < RefreshSwitchDiagnosis.Watcher.SETTLE_MS;
     }
 
     boolean canKeepRefreshHeartbeat() {

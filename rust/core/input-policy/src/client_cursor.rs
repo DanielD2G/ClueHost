@@ -548,7 +548,8 @@ fn image(noted: &Noted, max_edge: u16, display_scale: u16, keep_original: bool) 
             },
         )
     };
-    let at = |point: usize, from: usize, to: usize| (point * to / from).min(to - 1) as u16;
+    let at =
+        |point: usize, from: usize, to: usize| ((point * to + from / 2) / from).min(to - 1) as u16;
     Converted::Image(CursorImage {
         width: image_width as u16,
         height: image_height as u16,

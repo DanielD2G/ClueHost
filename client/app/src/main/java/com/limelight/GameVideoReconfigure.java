@@ -330,15 +330,9 @@ final class GameVideoReconfigure {
         output.configureStreamWindow();
         game.panelMaxRefreshRate = DisplayFrameRatePolicy.maxRefreshRate(
                 output.getVideoDisplay(), game.prefConfig.width, game.prefConfig.height);
-        float previousVrrRate = game.vrrRefreshRate;
         game.vrrRefreshRate = DisplayFrameRatePolicy.vrrRefreshRate(game.prefConfig.vrr, game.useArr,
                 game.requestedFrameRate, game.panelMaxRefreshRate,
                 DisplayFrameRatePolicy.maxRefreshRate(output.getVideoDisplay()));
-        if (game.prefConfig.vrr && !game.useArr) {
-            // A mode list read during or just after a switch can omit the rate it is moving to:
-            // never lower the vote that is already asking for it (nightjar#231).
-            game.vrrRefreshRate = Math.max(game.vrrRefreshRate, previousVrrRate);
-        }
         if (!game.useArr && game.appSurfaceFrameRateVote != null) {
             if (game.prefConfig.vrr) {
                 // The new mode list may offer a rate the old vote was anchored away from: vote the

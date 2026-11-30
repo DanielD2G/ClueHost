@@ -399,6 +399,53 @@ fn an_inverted_scheme_cursor_is_outlined_around_its_black_border() {
     }
 }
 
+/// Windows Black scheme cursors are masked (`logic = true`) with an opaque black body and an
+/// opaque white border, and no inverting pixels: `outline` must leave them untouched.
+#[test]
+fn windows_black_scheme_without_inverting_pixels_is_not_outlined() {
+    let mut pixels = vec![0u8; 5 * 5 * 4];
+    for y in 1..=3 {
+        for x in 1..=3 {
+            let at = y * 5 + x;
+            let pixel = if (x, y) == (2, 2) {
+                [0, 0, 0, 255]
+            } else {
+                [255, 255, 255, 255]
+            };
+            pixels[at * 4..at * 4 + 4].copy_from_slice(&pixel);
+        }
+    }
+    let image = converted(noted(5, 5, true, pixels), 127, 100);
+    let at = |x: usize, y: usize| &image.pixels[(y * 5 + x) * 4..][..4];
+    assert_eq!(at(2, 2), [0, 0, 0, 255]);
+    assert_eq!(at(1, 1), [255, 255, 255, 255]);
+    for (x, y) in [(0, 0), (2, 0), (4, 0), (0, 2), (4, 2), (0, 4), (4, 4)] {
+        assert_eq!(at(x, y), [0, 0, 0, 0], "{x},{y}");
+    }
+}
+
+/// Opaque colored pixels touching an inverting pixel keep their color and are not expanded
+/// into the white outline's black-glyph flood fill.
+#[test]
+fn masked_colored_pixels_touching_an_inverting_pixel_are_not_outlined() {
+    let mut pixels = vec![0u8; 5 * 5 * 4];
+    // Center pixel is inverting; its right neighbor is opaque red.
+    pixels[(2 * 5 + 2) * 4..(2 * 5 + 2) * 4 + 4].copy_from_slice(&[255, 255, 255, 128]);
+    pixels[(2 * 5 + 3) * 4..(2 * 5 + 3) * 4 + 4].copy_from_slice(&[255, 0, 0, 255]);
+    let image = converted(noted(5, 5, true, pixels), 127, 100);
+    let at = |x: usize, y: usize| &image.pixels[(y * 5 + x) * 4..][..4];
+    assert_eq!(at(2, 2), [0, 0, 0, 255]);
+    assert_eq!(at(3, 2), [255, 0, 0, 255]);
+    // Transparent neighbors of the inverting pixel get the white outline.
+    for (x, y) in [(1, 1), (2, 1), (3, 1), (1, 2), (1, 3), (2, 3), (3, 3)] {
+        assert_eq!(at(x, y), [255, 255, 255, 255], "{x},{y}");
+    }
+    // Transparent neighbors of only the red pixel stay transparent.
+    for (x, y) in [(4, 1), (4, 2), (4, 3)] {
+        assert_eq!(at(x, y), [0, 0, 0, 0], "{x},{y}");
+    }
+}
+
 /// A shape past the device's edge is shrunk with its hotspot and scale; an invisible one
 /// hides the pointer and a malformed one is not sent.
 #[test]
@@ -472,7 +519,7 @@ fn a_cursor_past_127_keeps_its_original_extent_for_a_v2_client() {
     assert_eq!((shrunk.width, shrunk.height), (127, 127));
     assert_eq!((shrunk.original_width, shrunk.original_height), (256, 256));
     assert_eq!(shrunk.scale, 198, "400% shrunk by 127/256");
-    assert_eq!((shrunk.hotspot_x, shrunk.hotspot_y), (99, 49));
+    assert_eq!((shrunk.hotspot_x, shrunk.hotspot_y), (99, 50));
     // A version 1 client gets the legacy edge and no original extent.
     let Converted::Image(old) = image(&big, 96, 400, false) else {
         panic!("not an image");

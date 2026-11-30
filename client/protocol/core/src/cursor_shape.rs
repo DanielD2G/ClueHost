@@ -295,6 +295,8 @@ impl CursorShape {
     pub fn decode(data: &[u8]) -> Option<Self> {
         if data.len() < CURSOR_SHAPE_HEADER_BYTES
             || !matches!(data[0], VERSION | VERSION_WITH_ORIGINAL)
+            || data[2] != 0
+            || data[3] != 0
         {
             return None;
         }
@@ -302,9 +304,15 @@ impl CursorShape {
         let id = u32::from_le_bytes([data[4], data[5], data[6], data[7]]);
         let mut image_header = CURSOR_SHAPE_IMAGE_HEADER_BYTES;
         match data[1] {
-            HIDE if data[0] == VERSION && id == 0 => Some(Self::Hide),
-            DEFAULT if data[0] == VERSION && id == 0 => Some(Self::Default),
-            SHOW if data[0] == VERSION && id != 0 => Some(Self::Show { id }),
+            HIDE if data[0] == VERSION && id == 0 && data.len() == CURSOR_SHAPE_HEADER_BYTES => {
+                Some(Self::Hide)
+            }
+            DEFAULT if data[0] == VERSION && id == 0 && data.len() == CURSOR_SHAPE_HEADER_BYTES => {
+                Some(Self::Default)
+            }
+            SHOW if data[0] == VERSION && id != 0 && data.len() == CURSOR_SHAPE_HEADER_BYTES => {
+                Some(Self::Show { id })
+            }
             IMAGE if id != 0 => {
                 let original = data[0] == VERSION_WITH_ORIGINAL;
                 if original {
@@ -596,6 +604,51 @@ mod tests {
             CursorShape::decode(&[2, 0, 0, 0, 0, 0, 0, 0]),
             None,
             "version 2 only for IMAGE"
+        );
+        // Non-zero reserved header bytes data[2..4] are rejected across all kinds.
+        assert_eq!(
+            CursorShape::decode(&[1, 0, 1, 0, 0, 0, 0, 0]),
+            None,
+            "reserved header byte 2 on HIDE"
+        );
+        assert_eq!(
+            CursorShape::decode(&[1, 1, 0, 1, 0, 0, 0, 0]),
+            None,
+            "reserved header byte 3 on DEFAULT"
+        );
+        let mut reserved_image = wire.clone();
+        reserved_image[2] = 0xFF;
+        assert_eq!(
+            CursorShape::decode(&reserved_image),
+            None,
+            "reserved header byte on IMAGE"
+        );
+        // Trailing bytes on HIDE/DEFAULT/SHOW are rejected.
+        assert_eq!(
+            CursorShape::decode(&[1, 0, 0, 0, 0, 0, 0, 0, 0]),
+            None,
+            "trailing byte on HIDE"
+        );
+        assert_eq!(
+            CursorShape::decode(&[1, 1, 0, 0, 0, 0, 0, 0, 0]),
+            None,
+            "trailing byte on DEFAULT"
+        );
+        assert_eq!(
+            CursorShape::decode(&[1, 2, 0, 0, 5, 0, 0, 0, 0]),
+            None,
+            "trailing byte on SHOW"
+        );
+        // Version 2 IMAGE with original_width == 0 && original_height == 0 (unshrunk) is valid.
+        let mut v2_unshrunk = alloc::vec![2, 3, 0, 0, 7, 0, 0, 0];
+        v2_unshrunk.extend_from_slice(&[2, 0, 3, 0, 1, 0, 2, 0, 1, 0, 150, 0, 0, 0, 0, 0]);
+        v2_unshrunk.extend_from_slice(&image().pixels);
+        assert_eq!(
+            CursorShape::decode(&v2_unshrunk),
+            Some(CursorShape::Image {
+                id: 7,
+                image: image(),
+            })
         );
         let mut unknown = wire.clone();
         unknown[0] = 3;

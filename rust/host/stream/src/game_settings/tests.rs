@@ -588,3 +588,123 @@ fn an_adoption_is_published_whole_so_a_stop_cannot_half_record_it() {
         f.host.warnings.snapshot()
     );
 }
+
+/// If a stop already took the adopted app out of `current_app` before console Put back now
+/// releases its swap, dropping the taken app's `Swap` must not finish it a second time or
+/// raise a spurious console warning.
+#[test]
+fn console_release_after_stop_took_adopted_app_does_not_warn_on_swap_drop() {
+    let f = Fixture::new();
+    let (app, file, environment) = game(&f);
+    let swap = launching(&f.host, &app, &args("tv"), &environment)
+        .unwrap()
+        .unwrap();
+    let id = swap.id.clone();
+    locked(&RUNNING).insert((7193, 93));
+    crashed(swap, &[watched(7193, 93)]);
+    std::fs::write(&file, "tv").unwrap();
+    assert!(!retry(&f.host));
+    // Stop takes the adopted app out of `current_app`, then console Put back now runs
+    // before the taken app finishes stopping and drops its `Swap`.
+    let mut taken = f.host.current_app.lock().unwrap().take().unwrap();
+    release(&f.host, &id).unwrap();
+    assert_eq!(read(&file), "pc");
+    assert!(store(&f.host.directory).journal().unwrap().swaps.is_empty());
+    locked(&RUNNING).remove(&(7193, 93));
+    taken.stop();
+    drop(taken);
+    assert!(
+        !locked(&RELEASED).contains(&id),
+        "released id is cleaned up when the stopping swap drops"
+    );
+    assert!(
+        !f.host
+            .warnings
+            .snapshot()
+            .iter()
+            .any(|warning| warning.code == WARNING),
+        "spurious warning on stopping swap drop after console release: {:?}",
+        f.host.warnings.snapshot()
+    );
+}
+
+/// `adopt_locked` only copies verified-running PIDs into the adopted app's `foreign` set,
+/// so a dead or reused PID recorded alongside the live process cannot keep `exited()` false.
+#[test]
+fn adopt_filters_out_dead_and_reused_pids_from_adopted_app() {
+    let f = Fixture::new();
+    let (app, file, environment) = game(&f);
+    let swap = launching(&f.host, &app, &args("tv"), &environment)
+        .unwrap()
+        .unwrap();
+    // 7194 is live with its recorded creation time; 7195 is dead; 7196 has a reused PID
+    // (different creation time).
+    locked(&RUNNING).insert((7194, 94));
+    locked(&RUNNING).insert((7196, 999));
+    crashed(
+        swap,
+        &[watched(7194, 94), watched(7195, 95), watched(7196, 96)],
+    );
+    std::fs::write(&file, "tv").unwrap();
+    assert!(!retry(&f.host));
+    {
+        let mut current = f.host.current_app.lock().unwrap();
+        let adopted = current.as_mut().expect("adopted app");
+        assert!(!adopted.exited(None).unwrap());
+    }
+    // Once the one verified-running PID exits, the adopted app reports exited even though
+    // the reused PID (7196, 999) is still running.
+    locked(&RUNNING).remove(&(7194, 94));
+    {
+        let mut current = f.host.current_app.lock().unwrap();
+        let adopted = current.as_mut().expect("adopted app");
+        assert!(adopted.exited(None).unwrap());
+    }
+    f.host.stop_app(crate::state::AppStop::Test);
+    locked(&RUNNING).remove(&(7196, 999));
+    assert_eq!(read(&file), "pc");
+}
+
+/// `launching` passes `LIVE ∪ ADOPTED` to `store.begin()` so an adopted swap is treated as
+/// active rather than an abandoned crash swap to recover.
+#[test]
+fn launching_treats_adopted_swaps_as_active() {
+    let f = Fixture::new();
+    let (app, file, environment) = game(&f);
+    let swap = launching(&f.host, &app, &args("tv"), &environment)
+        .unwrap()
+        .unwrap();
+    let id = swap.id.clone();
+    locked(&RUNNING).insert((7197, 97));
+    crashed(swap, &[watched(7197, 97)]);
+    std::fs::write(&file, "tv").unwrap();
+    assert!(!retry(&f.host));
+    assert!(locked(&ADOPTED).contains(&id));
+    // Even if the adopted game's process has just exited (so `still_running` would not block
+    // recovery on its own), `launching` still treats the adopted swap as active because it is
+    // in `ADOPTED`, refusing to recover it out from under the running app.
+    locked(&RUNNING).remove(&(7197, 97));
+    let other_file = file.parent().unwrap().join("Other.ini");
+    std::fs::write(&other_file, "pc-other").unwrap();
+    let mut other = app.clone();
+    other.name = "Other".into();
+    other.extra.insert("uuid".into(), json!("game-2"));
+    other
+        .extra
+        .insert("game-settings".into(), json!(["%GameDir%\\Other.ini"]));
+    let error = launching(&f.host, &other, &args("phone"), &environment)
+        .err()
+        .expect("launching must refuse while an adopted swap is active");
+    assert!(
+        format!("{error:#}").contains("still running"),
+        "expected adopted swap to be treated as active, got: {error:#}"
+    );
+    assert_eq!(
+        read(&file),
+        "tv",
+        "adopted game's settings file was not recovered out from under the adopted app"
+    );
+    assert_eq!(store(&f.host.directory).journal().unwrap().swaps.len(), 1);
+    f.host.stop_app(crate::state::AppStop::Test);
+    assert_eq!(read(&file), "pc");
+}

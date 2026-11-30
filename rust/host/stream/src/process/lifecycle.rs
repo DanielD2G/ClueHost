@@ -75,7 +75,7 @@ impl RunningApp {
                 },
             )
             .collect();
-        crate::game_settings::still_running(&processes).is_some()
+        crate::game_settings::verified_running(&processes)
     }
     /// Tell `stopped` once this app's processes have stopped, before its undo
     /// commands run. Used at shutdown to release the game's audio route right

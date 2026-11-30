@@ -1210,3 +1210,155 @@ fn a_snapshot_taken_during_an_install_keeps_the_users_defaults() {
         [None, None, None]
     );
 }
+
+#[test]
+fn refresh_error_after_install_restores_or_preserves_unrestored_defaults() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let users = [
+        Some("{physical}".to_owned()),
+        Some("{physical}".to_owned()),
+        None,
+    ];
+    let driver = SteamInf {
+        len: 3,
+        modified: None,
+    };
+
+    // Case 1: restore fails after refresh() errors -> `before` is preserved in `Unrestored`.
+    *STEAM_INSTALL.lock().unwrap() = None;
+    let mut restored_calls = 0;
+    let err = steam_speakers_with(
+        directory.path(),
+        Some(&driver),
+        &users,
+        Vec::new(),
+        |_| true,
+        || bail!("endpoint enumeration failed"),
+        Duration::ZERO,
+        |before, _| {
+            restored_calls += 1;
+            assert_eq!(before, &users);
+            false
+        },
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("endpoint enumeration failed"));
+    assert_eq!(restored_calls, 1);
+    assert_eq!(
+        *STEAM_INSTALL.lock().unwrap(),
+        Some(SteamInstall::Unrestored {
+            directory: directory.path().into(),
+            before: users.clone(),
+            inf: Some(driver.clone()),
+            appeared: true,
+        })
+    );
+
+    // Case 2: restore succeeds after refresh() errors -> state is abandoned cleanly.
+    *STEAM_INSTALL.lock().unwrap() = None;
+    let mut restored_calls = 0;
+    let err = steam_speakers_with(
+        directory.path(),
+        Some(&driver),
+        &users,
+        Vec::new(),
+        |_| true,
+        || bail!("endpoint enumeration failed"),
+        Duration::ZERO,
+        |before, _| {
+            restored_calls += 1;
+            assert_eq!(before, &users);
+            true
+        },
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("endpoint enumeration failed"));
+    assert_eq!(restored_calls, 1);
+    assert!(STEAM_INSTALL.lock().unwrap().is_none());
+    Ok(())
+}
+
+#[test]
+fn concurrent_unrestored_retry_does_not_clobber_active_installing_state() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let users = [Some("{physical}".to_owned()), None, None];
+    let driver = SteamInf {
+        len: 4,
+        modified: None,
+    };
+    *STEAM_INSTALL.lock().unwrap() = Some(SteamInstall::Unrestored {
+        directory: directory.path().into(),
+        before: users.clone(),
+        inf: Some(driver.clone()),
+        appeared: false,
+    });
+    let concurrent = SteamInstall::Installing {
+        directory: directory.path().into(),
+        before: [Some("{other}".to_owned()), None, None],
+        inf: Some(driver.clone()),
+    };
+    let concurrent_expected = concurrent.clone();
+    let (_, installed) = steam_speakers_with(
+        directory.path(),
+        Some(&driver),
+        &users,
+        Vec::new(),
+        |_| panic!("must not install while another thread is Installing"),
+        || unreachable!(),
+        Duration::ZERO,
+        |_, _| {
+            // Simulate another thread transitioning STEAM_INSTALL to Installing
+            // while our unrestored retry was restoring defaults.
+            *STEAM_INSTALL.lock().unwrap() = Some(concurrent.clone());
+            true
+        },
+    )?;
+    assert!(!installed);
+    assert_eq!(
+        *STEAM_INSTALL.lock().unwrap(),
+        Some(concurrent_expected),
+        "retried Unrestored must not overwrite a concurrent Installing state"
+    );
+    *STEAM_INSTALL.lock().unwrap() = None;
+    Ok(())
+}
+
+#[test]
+fn restore_if_idle_skips_when_stream_is_active_and_runs_when_idle() {
+    let idle: Mutex<Option<Active>> = Mutex::new(None);
+    let mut ran = false;
+    assert!(restore_if_idle(&idle, || {
+        ran = true;
+        true
+    }));
+    assert!(ran);
+
+    let active = Mutex::new(Some(Active {
+        directory: PathBuf::from("C:/profile"),
+        sink: "{steam}".into(),
+        virtual_sink: true,
+        host_audio: false,
+        requested_sink: String::new(),
+        owns_journal: true,
+        users: 1,
+        channels: BTreeMap::new(),
+    }));
+    let mut ran = false;
+    assert!(!restore_if_idle(&active, || {
+        ran = true;
+        true
+    }));
+    assert!(
+        !ran,
+        "warm-up must not revert defaults while a stream is active"
+    );
+
+    // Also skips when the mutex is currently held by another thread.
+    let _held = idle.lock().unwrap();
+    let mut ran = false;
+    assert!(!restore_if_idle(&idle, || {
+        ran = true;
+        true
+    }));
+    assert!(!ran);
+}

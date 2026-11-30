@@ -4,7 +4,7 @@
 //! it when the page is left. Copy results uses the clipboard where this session has one, and
 //! otherwise writes the text to the config directory and says where.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use super::*;
 use crate::latency_bench::{Codec, Metric};
@@ -26,15 +26,20 @@ enum Copied {
 }
 
 /// Where Copy results leaves `text`: the clipboard when this session has one (the platform says
-/// so in `clipboard`), else [`RESULTS_FILE`] under `dir`, so a tty session with no clipboard can
-/// still share the results. Returns the file it wrote.
-fn copy_results(text: &str, clipboard: bool, dir: &Path) -> std::io::Result<Copied> {
+/// so in `clipboard`), else [`RESULTS_FILE`] under the directory returned by `config_dir`, so a
+/// tty session with no clipboard can still share the results. `config_dir` is only queried when
+/// the clipboard did not take the text.
+fn copy_results<F>(text: &str, clipboard: bool, config_dir: F) -> Result<Copied, String>
+where
+    F: FnOnce() -> Result<PathBuf, String>,
+{
     if clipboard {
         return Ok(Copied::Clipboard);
     }
-    std::fs::create_dir_all(dir)?;
+    let dir = config_dir()?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = dir.join(RESULTS_FILE);
-    crate::config::write_private(&path, text.as_bytes())?;
+    crate::config::write_private(&path, text.as_bytes()).map_err(|e| e.to_string())?;
     Ok(Copied::File(path))
 }
 
@@ -96,9 +101,9 @@ impl Launcher {
             // SDL, not egui's copy command: its answer says whether this session has a clipboard at
             // all (a tty has none), so a copy that goes nowhere leaves the text in a file instead.
             let clipboard = (crate::platform_hooks::hooks().copy_text)(&text);
-            let copied = crate::config::config_dir()
-                .map_err(|e| e.to_string())
-                .and_then(|dir| copy_results(&text, clipboard, &dir).map_err(|e| e.to_string()));
+            let copied = copy_results(&text, clipboard, || {
+                crate::config::config_dir().map_err(|e| e.to_string())
+            });
             match copied {
                 Ok(Copied::Clipboard) => self.toast(tr("Results copied")),
                 Ok(Copied::File(path)) => {
@@ -126,7 +131,13 @@ mod tests {
     fn with_a_clipboard_the_results_are_not_written_to_a_file() {
         let dir = scratch("clipboard");
         let text = crate::latency_bench::Bench::fixture().json("test");
-        assert_eq!(copy_results(&text, true, &dir).unwrap(), Copied::Clipboard);
+        let mut queried_dir = false;
+        let result = copy_results(&text, true, || {
+            queried_dir = true;
+            Err("HOME is not set".into())
+        });
+        assert_eq!(result, Ok(Copied::Clipboard));
+        assert!(!queried_dir, "config_dir must not be queried when clipboard copy succeeded");
         assert!(!dir.exists(), "nothing is written when the clipboard took the text");
     }
 
@@ -134,11 +145,20 @@ mod tests {
     fn without_a_clipboard_the_results_are_written_under_the_config_dir() {
         let dir = scratch("file");
         let text = crate::latency_bench::Bench::fixture().json("test");
-        let Copied::File(path) = copy_results(&text, false, &dir).unwrap() else {
+        let Copied::File(path) = copy_results(&text, false, || Ok(dir.clone())).unwrap() else {
             panic!("a file without a clipboard");
         };
         assert_eq!(path, dir.join(RESULTS_FILE));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "the file is the results text");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn without_a_clipboard_a_missing_config_dir_reports_the_error() {
+        let text = crate::latency_bench::Bench::fixture().json("test");
+        assert_eq!(
+            copy_results(&text, false, || Err("HOME is not set".into())),
+            Err("HOME is not set".into())
+        );
     }
 }

@@ -299,6 +299,15 @@ impl Prepared {
                 }
             }
         }
+        let remote_before = if launch.role == Role::RemoteMonitor {
+            display::Snapshot::capture()
+                .inspect_err(|error| {
+                    tracing::warn!(error = %format!("{error:#}"), "display layout before the remote monitor could not be read")
+                })
+                .ok()
+        } else {
+            None
+        };
         let (retained, created_remote) = if launch.role == Role::RemoteMonitor {
             let (lease, created) =
                 crate::remote_display::activate(h, &launch.client.uuid, stream, &launch.warnings)?;
@@ -433,6 +442,12 @@ impl Prepared {
             Some(warning) => launch.warnings.set("display_scale", warning),
             None => launch.warnings.clear("display_scale"),
         }
+        let before_stream = super::virtual_dd::before_stream_nodes(
+            original.as_ref(),
+            remote_before.as_ref(),
+            created_remote,
+            &output,
+        );
         let layout = acquire_and_verify_layout(
             h,
             launch,
@@ -445,6 +460,7 @@ impl Prepared {
             display.as_ref(),
             changes.mode,
             original,
+            before_stream,
         )?;
         let in_force = layout
             .arrangement

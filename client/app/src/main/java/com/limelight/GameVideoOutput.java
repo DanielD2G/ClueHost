@@ -229,6 +229,9 @@ final class GameVideoOutput {
     private void updateDisplayRefreshConfig(Display display) {
         game.panelMaxRefreshRate = DisplayFrameRatePolicy.maxRefreshRate(display,
                 game.prefConfig.width, game.prefConfig.height);
+        boolean arrSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA && display.hasArrSupport();
+        game.useArr = DisplayFrameRatePolicy.useAdaptiveRefreshRate(
+                Build.VERSION.SDK_INT, game.prefConfig.vrr, arrSupported);
         game.vrrRefreshRate = DisplayFrameRatePolicy.vrrRefreshRate(game.prefConfig.vrr, game.useArr,
                 game.requestedFrameRate, game.panelMaxRefreshRate,
                 DisplayFrameRatePolicy.maxRefreshRate(display));

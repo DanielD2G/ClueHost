@@ -114,7 +114,34 @@ fn cursor_shapes_follow_the_spec() {
     );
     assert!(CursorShape::decode(&[1, 2, 0, 0, 0, 0, 0, 0]).is_err());
     assert!(CursorShape::decode(&[1, 0, 0, 0, 1, 0, 0, 0]).is_err());
-    assert!(CursorShape::decode(&[2, 0, 0, 0, 0, 0, 0, 0]).is_err());
+    assert_eq!(
+        CursorShape::decode(&[2, 0, 0, 0, 0, 0, 0, 0]),
+        Err("unknown version")
+    );
+    assert_eq!(
+        CursorShape::decode(&[2, 1, 0, 0, 0, 0, 0, 0]),
+        Err("unknown version")
+    );
+    assert_eq!(
+        CursorShape::decode(&[2, 2, 0, 0, 5, 0, 0, 0]),
+        Err("unknown version")
+    );
+    assert_eq!(
+        CursorShape::decode(&[1, 0, 1, 0, 0, 0, 0, 0]),
+        Err("reserved header bytes set")
+    );
+    assert_eq!(
+        CursorShape::decode(&[1, 0, 0, 0, 0, 0, 0, 0, 0]),
+        Err("wrong length")
+    );
+    assert_eq!(
+        CursorShape::decode(&[1, 1, 0, 0, 0, 0, 0, 0, 0]),
+        Err("wrong length")
+    );
+    assert_eq!(
+        CursorShape::decode(&[1, 2, 0, 0, 5, 0, 0, 0, 0]),
+        Err("wrong length")
+    );
     assert!(CursorShape::decode(&[1, 4, 0, 0, 0, 0, 0, 0]).is_err());
 
     let mut image = vec![1, 3, 0, 0, 9, 0, 0, 0];
@@ -169,6 +196,24 @@ fn cursor_shapes_follow_the_spec() {
     assert_eq!(
         CursorShape::decode(&short_original),
         Err("original extent out of range")
+    );
+    // Version 2 IMAGE with original_width == 0 && original_height == 0 (unshrunk) is valid.
+    let mut v2_unshrunk = vec![2, 3, 0, 0, 9, 0, 0, 0];
+    v2_unshrunk.extend_from_slice(&[2, 0, 1, 0, 1, 0, 0, 0, 1, 0, 150, 0, 0, 0, 0, 0]);
+    v2_unshrunk.extend_from_slice(&[0xab; 8]);
+    assert_eq!(
+        CursorShape::decode(&v2_unshrunk),
+        Ok(CursorShape::Image {
+            id: 9,
+            width: 2,
+            height: 1,
+            hotspot_x: 1,
+            hotspot_y: 0,
+            scale_percent: 150,
+            original_width: 0,
+            original_height: 0,
+            rgba: vec![0xab; 8],
+        })
     );
     assert!(matches!(cursor_shape(&image), ControlEvent::CursorShape(_)));
     assert!(matches!(
