@@ -71,15 +71,15 @@ Rather than tuning one benchmark in isolation, Rubylight removes hidden queues a
 
 #### Measured on real hardware
 
-| What was measured | Result | Setup |
-| --- | --- | --- |
-| **p95 picture age under GPU load** vs. Vibepollo 2.0 | **43–48% lower** (21.56 vs. 37.62 ms HEVC; 18.96 vs. 36.77 ms AV1) | RX 7900 XT, 1968×2184 120 fps HDR 80 Mbps, matched DDX, loopback |
-| **Direct virtual-display capture &amp; 4K HDR compute** | **0.22 ms** capture; **0.19 ms** 4K HDR conversion (−39% in 6.3.3) | RX 7900 XT, `rubylight-vdisplay` direct push, 3840×2160 linear-light compute |
-| **Capped-game pacing &amp; VRR capture freshness** | **0.04%** off-cadence frames at 1000 Hz vs. 2.22% at 240 Hz; **0.25 ms** median encoder age | RX 7900 XT → Radeon 780M laptop (HEVC 1080p60 capped); 120 Hz game in 60 fps VRR stream |
-| **End-to-end Wi-Fi age &amp; host mouse input** | **6.92 ms** median picture age (0.92 ms decode, 0 lost frames at 5% loss); **0.14 ms** mouse injection | RX 7900 XT → Snapdragon handheld on 5 GHz Wi-Fi (Nightjar Rust engine, HEVC 1080p60 40 Mbps); loopback mouse probe |
-| **4K slices, scene cuts &amp; 4K120 PyroWave** | **1.2–1.4 ms** earlier 4K60 HEVC arrival; **0 freezes** on oversize scene cuts (down from 15); **2.7 ms** PyroWave 4K120 decode, 0 lost frames | RX 7900 XT → 780M laptop over Wi-Fi 6E (80 Mbps slices) and LAN (1.4 Gbps PyroWave); 1440p60 250 Mbps at 0.3% loss (scene cuts) |
+| What was measured | Result |
+| --- | --- |
+| **p95 picture age under GPU load** vs. Vibepollo 2.0 | **43–48% lower** (21.56 vs. 37.62 ms HEVC; 18.96 vs. 36.77 ms AV1) |
+| **Direct virtual-display capture &amp; 4K HDR compute** | **0.22 ms** capture; **0.19 ms** 4K HDR conversion (−39% in 6.3.3) |
+| **Capped-game pacing &amp; VRR capture freshness** | **0.04%** off-cadence frames at 1000 Hz vs. 2.22% at 240 Hz; **0.25 ms** median encoder age |
+| **End-to-end Wi-Fi age &amp; host mouse input** | **6.92 ms** median picture age (0.92 ms decode, 0 lost frames at 5% loss); **0.14 ms** mouse injection |
+| **4K slices, scene cuts &amp; 4K120 PyroWave** | **1.2–1.4 ms** earlier 4K60 HEVC arrival; **0 freezes** on oversize scene cuts (down from 15); **2.7 ms** PyroWave 4K120 decode, 0 lost frames |
 
-<sub>Radeon RX 7900 XT lab runs (inspect your own PC live on Home's stage or with [Timing record](docs/timing-record.md)); NVIDIA NVENC, NVAPI and RTX paths are verified against vendor headers and fake-driver tests. Full methods and runs are in [Performance](docs/performance.md).</sub>
+<sub>Full methods and runs are in [Performance](docs/performance.md), and you can inspect your own PC live on Home's stage or with [Timing record](docs/timing-record.md).</sub>
 
 <p align="center">
   <picture>

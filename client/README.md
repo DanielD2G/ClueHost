@@ -119,10 +119,10 @@ Every Nightjar client runs the same Rust streaming engine (`nightjar-core`) with
 
 **Measured on real hardware** ([measurements](docs/measurements.md) · [Rust engine record](docs/PARITY-MATRIX.md#october-23-rust-engine-against-the-c-engine-on-android-b8)):
 
-- **6.92 ms median end-to-end picture age** (0.92 ms decode, 0.12 ms assembly) at HEVC 1080p60 40 Mbps over 5 GHz Wi-Fi on a Retroid Pocket 6, **0 dropped frames** at 1% and 5% injected packet loss, and a flat 154 MB memory footprint across a 30-minute soak.
+- **6.92 ms median end-to-end picture age** (0.92 ms decode, 0.12 ms assembly) at HEVC 1080p60 40 Mbps over 5 GHz Wi-Fi on Android, **0 dropped frames** at 1% and 5% injected packet loss, and a flat 154 MB memory footprint across a 30-minute soak.
 - **Real VRR** cuts off-rhythm frames (>1 ms off game timing) from **10.2–19.4% to 2.5–3.1%** on a clean local link (1080p120 uneven cadence across PyroWave, HEVC and AV1, adding 1.3–1.5 ms median) and cuts Windows 240 Hz VRR tearing on uneven cadence from **34.3% to 0.2%** (120 fps **1.9% to 0.0%**, HEVC over Wi-Fi).
-- **Balanced phase-lock** on 120 Hz Android cuts off-cadence display intervals from **7.73% to 0.10%** at 120 fps; the **zero-dot TV keepalive** lifts Android TV rendered callbacks from **0% to 97.7%** on a TCL Smart TV Pro (MediaTek MT9689, Android 14, 4K60).
-- **PyroWave** GPU decode handles **4K120 at 1.4 Gbps in 2.6–2.7 ms** on a Radeon 780M laptop (Windows 11, 0 dropped frames), and **beam racing** puts the middle row on screen **1.4 ms sooner** at 1080p60 on a 240 Hz VRR display (5.32 to 3.93 ms median mid-row age).
+- **Balanced phase-lock** on 120 Hz Android cuts off-cadence display intervals from **7.73% to 0.10%** at 120 fps; the **zero-dot TV keepalive** lifts Android TV rendered callbacks from **0% to 97.7%** at 4K60.
+- **PyroWave** GPU decode handles **4K120 at 1.4 Gbps in 2.6–2.7 ms** (0 dropped frames), and **beam racing** puts the middle row on screen **1.4 ms sooner** at 1080p60 on a 240 Hz VRR display (5.32 to 3.93 ms median mid-row age).
 
 ### The picture and sound your setup can play
 
