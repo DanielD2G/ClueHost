@@ -259,6 +259,7 @@ pub fn activate(
         render_adapter: crate::win_bridge::configured_render_adapter(&device_config),
         render_resolver: Some(crate::win_bridge::render_resolver(&device_config, None)),
         joins: false,
+        mode_list_mhz: config.fps_millihz(),
     };
     // Read while the display is not there yet: Windows can recall a saved layout
     // over the others when it arrives.

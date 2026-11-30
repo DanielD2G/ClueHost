@@ -210,6 +210,23 @@ fn virtual_opt_in_preserves_host_policy_and_device_force_overrides_physical_outp
     )));
 }
 #[test]
+fn a_virtual_display_offers_the_streams_rate_at_the_clients_resolution() {
+    use super::advertised_virtual_rate as offered;
+    // A fixed 60 Hz refresh under a 120 fps stream must not hide the stream's
+    // rate from the mode list: the client's 20:9 mode has to be offered at 120.
+    assert_eq!(offered(60_000, 120_000), 120_000);
+    // The mode the host applies is already faster: nothing changes.
+    assert_eq!(offered(240_000, 120_000), 240_000);
+    assert_eq!(offered(1_000_000, 240_000), 1_000_000);
+    // A slower stream keeps the configured mode.
+    assert_eq!(offered(60_000, 60_000), 60_000);
+    assert_eq!(offered(120_000, 59_940), 120_000);
+    // Without a stream rate the applied mode stands.
+    assert_eq!(offered(60_000, 0), 60_000);
+    assert_eq!(offered(0, 120_000), 120_000);
+}
+
+#[test]
 fn a_requested_virtual_display_without_its_driver_streams_the_physical_display() {
     use super::VirtualDisplayRequest;
     let client = VirtualDisplayRequest {

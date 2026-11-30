@@ -370,6 +370,35 @@ mod tests {
     }
 
     #[test]
+    fn a_20by9_resolution_is_offered_at_the_streams_rate() {
+        // A 2400x1080 client at 120 fps: the host creates the display at the
+        // stream's rate even when its fixed refresh is slower, so the table
+        // offers the client's own mode at 120 and Windows can list it (#197).
+        let list = advertised_modes(mode(2400, 1080, &[120_000]), &[]);
+        assert_eq!(list[0], mode(2400, 1080, &[120_000, 60_000]));
+        let flat: Vec<_> = flatten(&list)
+            .map(|m| (m.width, m.height, m.refresh_mhz))
+            .collect();
+        assert!(flat.contains(&(2400, 1080, 120_000)));
+        assert!(flat.contains(&(2400, 1080, 60_000)));
+        // The 16:9 fallbacks keep the rates a 120 request has always offered.
+        assert!(flat.contains(&(2560, 1440, 120_000)));
+        assert!(flat.contains(&(1920, 1080, 120_000)));
+        assert!(flat.contains(&(1280, 720, 60_000)));
+        assert!(
+            !flat
+                .iter()
+                .any(|&(w, h, r)| (w, h) == (1280, 720) && r > 60_000)
+        );
+        // Without the stream's rate (a 60 Hz display), nothing is offered above it.
+        let quiet = advertised_modes(mode(2400, 1080, &[60_000]), &[]);
+        assert!(
+            flatten(&quiet).all(|m| m.refresh_mhz <= 60_000),
+            "{quiet:?}"
+        );
+    }
+
+    #[test]
     fn a_4k_60hz_stream_caps_1440p_and_1080p_fallbacks_to_60hz() {
         let list = advertised_modes(mode(3840, 2160, &[60_000]), &[]);
         assert_eq!(list[0], mode(3840, 2160, &[60_000]));

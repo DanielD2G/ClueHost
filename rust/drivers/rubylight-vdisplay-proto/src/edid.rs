@@ -231,6 +231,22 @@ mod tests {
     }
 
     #[test]
+    fn a_20by9_mode_keeps_its_high_refresh_as_the_preferred_timing() {
+        // 2400x1080 at 120 Hz is a 33.48 MHz detailed timing: the 20:9
+        // client's preferred mode stays at its stream's rate instead of
+        // falling back to 60, which Windows used to take at arrival (#197).
+        let timing = dtd(2400, 1080, 120_000).expect("2400x1080@120 fits");
+        assert_eq!(timing[0..2], 33_480u16.to_le_bytes());
+        let e = generate(1, ClientLuminance::default(), Some((2400, 1080, 120_000)));
+        assert_eq!(e[54..72], timing);
+        // The 16:9 timings are unchanged: 1080p120 still fits at 27 MHz.
+        assert_eq!(
+            dtd(1920, 1080, 120_000).unwrap()[0..2],
+            27_000u16.to_le_bytes()
+        );
+    }
+
+    #[test]
     fn the_identity_is_rubylights() {
         let e = generate(3, ClientLuminance::default(), None);
         assert_eq!(&manufacturer(&e), b"RBY");

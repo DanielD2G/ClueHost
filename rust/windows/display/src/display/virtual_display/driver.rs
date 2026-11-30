@@ -112,6 +112,12 @@ pub struct VirtualOptions {
     /// The stream joins a running game's display and takes it as it is
     /// ([`super::joinable_mode`]).
     pub joins: bool,
+    /// The stream's frame rate in millihertz. The monitor's mode list always
+    /// offers the client's resolution at least this fast
+    /// ([`butterpollo_media_policy::display_policy::advertised_virtual_rate`]),
+    /// so a fixed refresh below the stream does not hide the client's own mode
+    /// from Windows. 0 keeps the applied mode alone.
+    pub mode_list_mhz: u32,
 }
 impl Default for VirtualOptions {
     fn default() -> Self {
@@ -120,6 +126,7 @@ impl Default for VirtualOptions {
             render_adapter: None,
             render_resolver: None,
             joins: false,
+            mode_list_mhz: 0,
         }
     }
 }

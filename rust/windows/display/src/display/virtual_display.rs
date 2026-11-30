@@ -92,6 +92,15 @@ impl VirtualDisplay {
         {
             bail!("virtual display mode is outside the driver limits");
         }
+        // Windows lists a monitor's modes from the list it arrived with, so the
+        // client's own resolution must be offered at the stream's rate too: a
+        // fixed refresh below the stream would otherwise hide 2400x1080@120 on
+        // a 20:9 client. The mode the host applies stays `fps`.
+        let listed = butterpollo_media_policy::display_policy::advertised_virtual_rate(
+            fps,
+            options.mode_list_mhz,
+        )
+        .min(1_000_000);
         let driver = Control::open_recovering()?;
         // Before the display joins the desktop and Windows rescales the others.
         let mut dpi_baseline = crate::display_recovery::DpiBaseline::acquire();
@@ -113,7 +122,7 @@ impl VirtualDisplay {
                 };
                 let result = driver.add_bytes(&rubylight_vdd::add_request(
                     id,
-                    (width, height, fps),
+                    (width, height, listed),
                     options.peak_nits,
                 ))?;
                 Ok((result, protection))
@@ -129,8 +138,8 @@ impl VirtualDisplay {
             last_feed: Instant::now(),
             last_renew: Instant::now(),
             mode: (width, height, fps),
-            created: (width, height, fps),
-            offered: vec![(width, height, fps)],
+            created: (width, height, listed),
+            offered: vec![(width, height, listed)],
             size_applied: std::sync::atomic::AtomicBool::new(false),
             options,
             generation: 0,
@@ -622,13 +631,22 @@ impl VirtualDisplay {
                 hotplug::Protection::empty()
             }
         };
+        // A new display list starts at the mode it is created with: keep the
+        // stream's rate in it (`created`) as well as the mode the host applies
+        // now, which a game or the user may have raised.
+        let listed = butterpollo_media_policy::display_policy::advertised_virtual_rate(
+            self.mode.2,
+            self.options.mode_list_mhz,
+        )
+        .min(1_000_000);
+        let recreated = (self.mode.0, self.mode.1, listed);
         let response = self.driver.add_bytes(&rubylight_vdd::add_request(
             self.id,
-            self.mode,
+            recreated,
             self.options.peak_nits,
         ))?;
         // A new display: its driver list starts again from the mode it is created with.
-        let previous_offered = std::mem::replace(&mut self.offered, vec![self.mode]);
+        let previous_offered = std::mem::replace(&mut self.offered, vec![recreated]);
         let previous_protection = self.startup_protection.replace(protection);
         let previous_route = self.driver_route;
         let previous_registration = self.registration;
