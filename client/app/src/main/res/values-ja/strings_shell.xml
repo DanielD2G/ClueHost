@@ -77,4 +77,6 @@
     <string name="ui_mode_auto">自動</string>
     <string name="ui_mode_tv">TV</string>
     <string name="ui_mode_handheld">携帯機</string>
+    <string name="title_control_center_scale">コントロールセンターのサイズ</string>
+    <string name="summary_control_center_scale">ストリームを拡大・縮小せずに、ストリーム内のコントロールセンターのサイズを変更します。自動は「テキストとボタンのサイズ」に従います。</string>
 </resources>

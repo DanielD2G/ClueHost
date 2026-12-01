@@ -40,6 +40,23 @@ pub fn zoom_percent(ui_zoom: u32, height_points: Option<f32>, os_scale: f32) -> 
     }
 }
 
+/// The stream overlay's zoom in percent: when the Control Center is visible and its own size is
+/// chosen (non-zero), that size applies without scaling the stream or launcher; otherwise it
+/// follows `ui_zoom` (and Auto).
+pub fn overlay_zoom_percent(
+    menu_visible: bool,
+    ui_zoom: u32,
+    control_center_scale: u32,
+    height_points: Option<f32>,
+    os_scale: f32,
+) -> u32 {
+    if menu_visible && control_center_scale != 0 {
+        crate::config::nearest_control_center_scale(control_center_scale)
+    } else {
+        zoom_percent(ui_zoom, height_points, os_scale)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -72,5 +89,15 @@ mod tests {
         assert_eq!(zoom_percent(125, Some(2160.0), 1.0), 130, "a hand-written size snaps to its step, as before");
         assert_eq!(zoom_percent(100, Some(2160.0), 1.0), 100, "a chosen 100 % is not Auto");
         assert_eq!(zoom_percent(85, Some(800.0), 1.0), 85);
+    }
+
+    #[test]
+    fn control_center_scale_applies_only_while_menu_is_open() {
+        assert_eq!(overlay_zoom_percent(false, 0, 75, Some(1080.0), 1.0), 100, "closed menu follows launcher Auto");
+        assert_eq!(overlay_zoom_percent(false, 130, 75, Some(1080.0), 1.0), 130, "closed menu follows launcher ui_zoom");
+        assert_eq!(overlay_zoom_percent(true, 130, 0, Some(1080.0), 1.0), 130, "Auto Control Center follows ui_zoom");
+        assert_eq!(overlay_zoom_percent(true, 0, 0, Some(2160.0), 1.0), 200, "Auto Control Center follows Auto 4K");
+        assert_eq!(overlay_zoom_percent(true, 130, 75, Some(1080.0), 1.0), 75, "explicit 75 % overrides ui_zoom");
+        assert_eq!(overlay_zoom_percent(true, 0, 145, Some(2160.0), 1.0), 150, "hand-written step snaps to nearest Control Center step");
     }
 }

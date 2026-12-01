@@ -78,6 +78,8 @@
     <string name="reduce_motion_full">Full</string>
     <string-array name="ui_scale_names" translatable="false"><item>85%</item><item>100%</item><item>115%</item><item>130%</item><item>150%</item></string-array>
     <string-array name="ui_scale_values" translatable="false"><item>85</item><item>100</item><item>115</item><item>130</item><item>150</item></string-array>
+    <string-array name="control_center_scale_names" translatable="false"><item>@string/ui_mode_auto</item><item>75%</item><item>85%</item><item>100%</item><item>115%</item><item>130%</item><item>150%</item></string-array>
+    <string-array name="control_center_scale_values" translatable="false"><item>auto</item><item>75</item><item>85</item><item>100</item><item>115</item><item>130</item><item>150</item></string-array>
     <string-array name="reduce_motion_names"><item>@string/reduce_motion_system</item><item>@string/reduce_motion_reduce</item><item>@string/reduce_motion_full</item></string-array>
     <string-array name="reduce_motion_values" translatable="false"><item>system</item><item>reduce</item><item>full</item></string-array>
     <!-- tv-mode-toggle -->
@@ -88,4 +90,6 @@
     <string name="ui_mode_handheld">Handheld</string>
     <string-array name="ui_mode_names"><item>@string/ui_mode_auto</item><item>@string/ui_mode_tv</item><item>@string/ui_mode_handheld</item></string-array>
     <string-array name="ui_mode_values" translatable="false"><item>auto</item><item>tv</item><item>handheld</item></string-array>
+    <string name="title_control_center_scale">Control Center size</string>
+    <string name="summary_control_center_scale">Makes the in-stream Control Center smaller or larger without scaling the stream. Automatic follows Text and button size.</string>
 </resources>

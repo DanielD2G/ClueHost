@@ -1997,3 +1997,6 @@
 ["Mouse & keyboard", "Souris et clavier"]
 ["Results saved to {}", "Résultats enregistrés dans {}"]
 ["Could not save the results", "Impossible d’enregistrer les résultats"]
+["Control Center size", "Taille du Centre de contrôle"]
+["Makes the in-stream Control Center smaller or larger without scaling the stream. Auto follows Text and button size.", "Réduit ou agrandit le Centre de contrôle dans le flux sans redimensionner le flux. Auto suit la Taille du texte et des boutons."]
+["Auto (follows Text and button size)", "Auto (suit Taille du texte et des boutons)"]

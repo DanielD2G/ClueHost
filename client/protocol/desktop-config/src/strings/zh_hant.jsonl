@@ -1997,3 +1997,6 @@
 ["Mouse & keyboard", "滑鼠與鍵盤"]
 ["Results saved to {}", "結果已儲存到 {}"]
 ["Could not save the results", "無法儲存結果"]
+["Control Center size", "控制中心大小"]
+["Makes the in-stream Control Center smaller or larger without scaling the stream. Auto follows Text and button size.", "在不縮放畫面的情況下縮小或放大串流中的控制中心。自動會跟隨「文字和按鈕大小」。"]
+["Auto (follows Text and button size)", "自動（跟隨文字和按鈕大小）"]

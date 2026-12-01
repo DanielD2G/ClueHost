@@ -449,11 +449,11 @@ fn the_controller_editor_keeps_every_key_and_default() {
     let keys: Vec<&str> = SECTION_KEYS[at].iter().flat_map(|row| row.iter().copied()).collect();
     assert_eq!(keys, ["controllers", "multi_controller", "deadzone", "trigger_deadzone", "disable_rumble", "rumble_feel",
         "stick_outer_deadzone", "controller_motion", "swap_face_buttons", "gamepad_quit_combo", "controller_mouse", "analog_scrolling", "mouse_fixed_step",
-        "gamepad_touchpad_as_mouse", "background_controllers", "guide_hold_ms", "back_opens_menu", "back_as_guide",
+        "gamepad_touchpad_as_mouse", "background_controllers", "control_center_scale", "guide_hold_ms", "back_opens_menu", "back_as_guide",
         "stream_menu_buttons", "controller_audio", "usb_forwarding"]);
     let d = Settings::default();
     assert!(d.controllers && d.multi_controller && d.controller_motion && d.controller_mouse);
-    assert_eq!((d.deadzone, d.stick_outer_deadzone, d.trigger_deadzone, d.guide_hold_ms), (0, 0, 0, 1000));
+    assert_eq!((d.deadzone, d.stick_outer_deadzone, d.trigger_deadzone, d.control_center_scale, d.guide_hold_ms), (0, 0, 0, 0, 1000));
     assert!(!d.disable_rumble && !d.swap_face_buttons && !d.mouse_fixed_step && !d.gamepad_touchpad_as_mouse);
     assert!(!d.background_controllers && !d.back_opens_menu && !d.back_as_guide && !d.controller_audio && !d.usb_forwarding);
     assert_eq!(d.rumble_feel, nightjar_policy::rumble::RumbleFeel::Standard);

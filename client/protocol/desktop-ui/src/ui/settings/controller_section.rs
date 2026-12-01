@@ -122,6 +122,22 @@ pub(super) fn draw_controller_section(
     // How the stream menu opens and what it holds, as Android's Stream menu group. Android's
     // floating menu button has no desktop row: a window has a pointer and keys to open the menu.
     rows.group(en("Control Center"));
+    setting_row(ui, s, rows, &["control_center_scale"], "Control Center size", "Makes the in-stream Control Center smaller or larger without scaling the stream. Auto follows Text and button size.", |ui, s| {
+        let name = |scale: u32| if scale == 0 {
+            tr("Auto (follows Text and button size)").to_owned()
+        } else {
+            format!("{}%", crate::config::nearest_control_center_scale(scale))
+        };
+        Combo::from_id_salt("control-center-scale")
+            .selected_text(name(s.control_center_scale))
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut s.control_center_scale, 0, name(0));
+                for step in CONTROL_CENTER_SCALE_STEPS {
+                    ui.selectable_value(&mut s.control_center_scale, step, name(step));
+                }
+            })
+            .response
+    });
     rows.when(s.controllers);
     setting_row(ui, s, rows, &["guide_hold_ms"], "Hold Guide to open the Control Center", "How long Guide is held to open the Control Center; a shorter press goes to the PC. Choose Off if a game or the PC needs a long Guide press.", |ui, s| {
         Combo::from_id_salt("guide-hold").selected_text(guide_hold_name(s.guide_hold_ms)).show_ui(ui, |ui| {

@@ -77,4 +77,6 @@
     <string name="ui_mode_auto">Automatisch</string>
     <string name="ui_mode_tv">TV</string>
     <string name="ui_mode_handheld">Handheld</string>
+    <string name="title_control_center_scale">Größe des Kontrollzentrums</string>
+    <string name="summary_control_center_scale">Verkleinert oder vergrößert das Kontrollzentrum im Stream, ohne den Stream zu skalieren. Automatisch folgt der Text- und Schaltflächengröße.</string>
 </resources>

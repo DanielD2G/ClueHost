@@ -10,8 +10,8 @@ use super::{
 };
 
 pub use nightjar_policy::settings_catalog_gen::{
-    DEADZONE, DISPLAY_SCALES, GUIDE_HOLD_MS, MIC_GAIN, MIC_GAIN_STEP, RENDER_SCALE,
-    SHARP_COLOR_DESKTOP_KEYS as SHARP_COLOR_KEYS, UI_ZOOM_STEPS,
+    CONTROL_CENTER_SCALE_STEPS, DEADZONE, DISPLAY_SCALES, GUIDE_HOLD_MS, MIC_GAIN,
+    MIC_GAIN_STEP, RENDER_SCALE, SHARP_COLOR_DESKTOP_KEYS as SHARP_COLOR_KEYS, UI_ZOOM_STEPS,
 };
 
 /// All Desktop `Settings` field names in canonical catalog order.
@@ -154,6 +154,7 @@ pub const DESKTOP_SETTING_KEYS: &[&str] = &[
     "setup_card_host",
     "setup_card_seen",
     "ui_zoom",
+    "control_center_scale",
     "ui_zoom_auto_migrated",
     "high_contrast",
     "show_debug_settings",
@@ -417,6 +418,7 @@ pub(super) fn default_settings() -> Settings {
         setup_card_host: None,
         setup_card_seen: false,
         ui_zoom: 0,
+        control_center_scale: 0,
         ui_zoom_auto_migrated: true,
         high_contrast: false,
         show_debug_settings: false,

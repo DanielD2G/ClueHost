@@ -1997,3 +1997,6 @@
 ["Mouse & keyboard", "Chuột & bàn phím"]
 ["Results saved to {}", "Đã lưu kết quả vào {}"]
 ["Could not save the results", "Không thể lưu kết quả"]
+["Control Center size", "Cỡ Trung tâm điều khiển"]
+["Makes the in-stream Control Center smaller or larger without scaling the stream. Auto follows Text and button size.", "Thu nhỏ hoặc phóng to Trung tâm điều khiển trong luồng mà không đổi tỉ lệ hình ảnh. Tự động theo Cỡ chữ và nút."]
+["Auto (follows Text and button size)", "Tự động (theo Cỡ chữ và nút)"]

@@ -262,7 +262,7 @@ public class SettingsCatalogGen {
     static final int[] QUALITY_MIN_SHORT_EDGES = {360, 540, 720, 1080, 1440};
     static final int[] QUALITY_MIN_FPS = {30, 45, 60, 90, 120};
     static final String[] LOW_LATENCY_DECODING_KEYS = {
-            "checkbox_codec_low_latency", "checkbox_vendor_low_latency", "checkbox_phone_performance_hints",
+            "checkbox_codec_low_latency", "checkbox_vendor_low_latency",
     };
     static final String[][] RENAMED_PREFS = {
             {"checkbox_auto_bitrate", "adaptive_bitrate"},

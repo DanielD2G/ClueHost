@@ -105,6 +105,7 @@ public class SettingsKeysTest {
             com.limelight.ui.AppTheme.HIGH_CONTRAST,
             com.limelight.binding.input.GyroDiagnosticOverlay.PREF_SHOW_DIAGNOSTICS,
             com.limelight.ui.AppTheme.UI_SCALE,
+            com.limelight.ui.AppTheme.CONTROL_CENTER_SCALE,
             com.limelight.ui.AppTheme.UI_MODE,
             com.limelight.ui.Motion.REDUCE_MOTION,
             com.limelight.update.UpdatePrefs.AUTO_CHECK_PREF_STRING,
@@ -218,11 +219,13 @@ public class SettingsKeysTest {
     @Test
     public void accessibilityKeysAreSettingsWithTheirDefaults() throws Exception {
         Map<String, String> keys = keysInXml();
-        for (String key : new String[] {com.limelight.ui.AppTheme.UI_SCALE, com.limelight.ui.AppTheme.UI_MODE, com.limelight.ui.AppTheme.HIGH_CONTRAST,
+        for (String key : new String[] {com.limelight.ui.AppTheme.UI_SCALE, com.limelight.ui.AppTheme.CONTROL_CENTER_SCALE,
+                com.limelight.ui.AppTheme.UI_MODE, com.limelight.ui.AppTheme.HIGH_CONTRAST,
                 com.limelight.ui.Motion.REDUCE_MOTION}) {
             assertTrue("Missing: " + key, keys.containsKey(key));
         }
         assertEquals("list_ui_scale", com.limelight.ui.AppTheme.UI_SCALE);
+        assertEquals("list_control_center_scale", com.limelight.ui.AppTheme.CONTROL_CENTER_SCALE);
         assertEquals("list_ui_mode", com.limelight.ui.AppTheme.UI_MODE);
         assertEquals("checkbox_high_contrast", com.limelight.ui.AppTheme.HIGH_CONTRAST);
         assertEquals("list_reduce_motion", com.limelight.ui.Motion.REDUCE_MOTION);

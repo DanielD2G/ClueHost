@@ -77,4 +77,6 @@
     <string name="ui_mode_auto">Automatyczny</string>
     <string name="ui_mode_tv">TV</string>
     <string name="ui_mode_handheld">Przenośny</string>
+    <string name="title_control_center_scale">Rozmiar Centrum sterowania</string>
+    <string name="summary_control_center_scale">Zmniejsza lub powiększa Centrum sterowania podczas strumienia bez skalowania obrazu. Automatycznie podąża za ustawieniem Rozmiar tekstu i przycisków.</string>
 </resources>

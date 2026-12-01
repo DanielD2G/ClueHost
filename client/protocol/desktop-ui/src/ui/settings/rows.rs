@@ -184,6 +184,11 @@ pub(in crate::ui) fn value_text(key: &str, s: &Settings, display: &Display, styl
         } else {
             format!("{}%", crate::config::nearest_zoom(s.ui_zoom))
         },
+        "control_center_scale" => if s.control_center_scale == 0 {
+            tr("Auto (follows Text and button size)").to_owned()
+        } else {
+            format!("{}%", crate::config::nearest_control_center_scale(s.control_center_scale))
+        },
         "reduce_motion" => reduce_motion_name(s.reduce_motion).to_owned(),
         "theme" => tr(s.theme.label()).to_owned(),
         "home_card_size" => tr(s.home_card_size.label()).to_owned(),
@@ -207,7 +212,7 @@ pub(in crate::ui) const MAIN_KEYS: [(&str, &[&str]); SECTION_COUNT] = [
     ("audio", &["list_audio_config", "checkbox_host_audio", "checkbox_enable_mic", "checkbox_mic_button"]),
     ("streaming", &["checkbox_enable_perf_overlay", "performance_overlay_position", "network_tests"]),
     ("app", &["theme", "list_languages", "list_open_on_start", "help", "report_problem", "check_updates_now"]),
-    ("advanced", &["low_latency_decoding", "low_latency_customize", "gpu_driver"]),
+    ("advanced", &["low_latency_decoding", "low_latency_customize", "checkbox_phone_performance_hints", "gpu_driver"]),
     ("debug", &["list_fec_choice", "checkbox_tell_host_wireless", "checkbox_network_priority", "checkbox_unbatched_input"]),
 ];
 
@@ -244,6 +249,7 @@ pub(in crate::ui) const ANDROID_KEYS: &[(&str, &str)] = &[
     ("controller_motion", "checkbox_gamepad_motion_sensors"), ("disable_rumble", "list_rumble_feel"), ("rumble_feel", "list_rumble_feel"),
     ("controller_mouse", "checkbox_mouse_emulation"), ("analog_scrolling", "analog_scrolling"),
     ("mouse_fixed_step", "checkbox_mouse_emulation_fixed_step"), ("gamepad_touchpad_as_mouse", "checkbox_gamepad_touchpad_as_mouse"),
+    ("control_center_scale", "list_control_center_scale"),
     ("guide_hold_ms", "list_guide_menu_hold"), ("back_opens_menu", "back_button"),
     ("stream_menu_buttons", "list_stream_menu_button_y"), ("keyboard_shortcuts", "keyboard_shortcuts_editor"),
     ("mouse_speed", "seekbar_mouse_speed"), ("mouse_nav_buttons", "checkbox_mouse_nav_buttons"), ("stream_hotkeys", "stream_hotkeys"),

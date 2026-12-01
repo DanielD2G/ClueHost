@@ -148,11 +148,72 @@ pub(in crate::ui) fn facts_ink() -> Color32 {
     if look() == Look::Day { *ON_SURFACE } else { *ON_SURFACE_VARIANT }
 }
 
-/// The store and when the game was last played, as its List line says it.
-fn played_line(entry: Option<&console::Entry>, sources: &[Source<'_>], recents: &[crate::config::Recent]) -> String {
-    let Some(entry) = entry else { return String::new() };
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    console::list_line(entry, console::last_played(entry, sources, recents), now)
+/// Formats a positive play time in minutes concisely using existing localized units ("45 min", "2.5 h", "42 h").
+pub(in crate::ui) fn format_playtime(minutes: u64) -> Option<String> {
+    if minutes == 0 {
+        return None;
+    }
+    if minutes < 60 {
+        return Some(trf("{} min", &[&minutes.to_string()]));
+    }
+    let hours = if minutes >= 600 || minutes % 60 == 0 {
+        ((minutes + 30) / 60).to_string()
+    } else {
+        let rounded = ((minutes as f64 / 60.0) * 10.0).round() / 10.0;
+        if (rounded - rounded.round()).abs() < 0.05 {
+            (rounded.round() as u64).to_string()
+        } else {
+            format!("{rounded:.1}")
+        }
+    };
+    Some(trf("{} h", &[&hours]))
+}
+
+/// The store, cached genres (up to two), play time and when the game was last played.
+fn played_line(
+    entry: Option<&console::Entry>,
+    sources: &[Source<'_>],
+    recents: &[crate::config::Recent],
+    game: Option<&rubylight_native_api::library::Game>,
+    source: Option<&Source<'_>>,
+    hosts: &crate::hosts_model::Hosts,
+) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let played = entry.map(|e| {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        console::list_line(e, console::last_played(e, sources, recents), now)
+    }).unwrap_or_default();
+    if !played.is_empty() {
+        parts.push(played);
+    }
+    if let Some(game) = game {
+        let looked_up = crate::hosts::game_of(&game.title, game.game_id.as_deref(), None);
+        let facts_key = nightjar_policy::game_info::names::key(&looked_up.name, looked_up.steam);
+        if let Some(facts) = hosts.facts(&facts_key) {
+            for genre in facts.genres.iter().take(2).filter(|g| !g.is_empty()) {
+                parts.push(genre.clone());
+            }
+        }
+        let minutes = source
+            .and_then(|s| s.playtime_minutes)
+            .and_then(|m| m.get(&game.install_id).copied())
+            .filter(|&m| m > 0)
+            .or_else(|| {
+                entry.and_then(|e| {
+                    e.copies.iter().filter_map(|c| {
+                        sources
+                            .iter()
+                            .find(|s| s.id == c.host)
+                            .and_then(|s| s.playtime_minutes)
+                            .and_then(|m| m.get(&c.install_id).copied())
+                    }).max()
+                })
+            });
+        if let Some(text) = minutes.and_then(format_playtime) {
+            parts.push(text);
+        }
+    }
+    parts.join(" · ")
 }
 
 /// The title on one line, cut with "…" when it does not fit.
@@ -228,7 +289,7 @@ impl Launcher {
         let cover_slot = ui.painter().add(Shape::Noop);
         let source = sources.iter().find(|s| s.id == hero.host);
         let game = source.and_then(|s| s.library).and_then(|l| l.games.iter().find(|g| g.app_id == hero.app));
-        let played = played_line(entry, sources, &self.recents);
+        let played = played_line(entry, sources, &self.recents, game, source, view.hosts);
         match (view.hosts.get(hero.host), source, game) {
             (Some(host), Some(source), Some(game)) => self.hero_words(ui, host, source, game, &played, &at, first, commands),
             // A game the library no longer lists: its title and PC, and its page says the rest.
@@ -511,3 +572,19 @@ pub(in crate::ui) fn art_drawn(ctx: &egui::Context) -> Option<bool> {
 
 #[cfg(test)]
 pub(in crate::ui) use art::{day_wash, held, luminance, night_hold};
+
+#[cfg(test)]
+mod playtime_tests {
+    use super::format_playtime;
+
+    #[test]
+    fn format_playtime_covers_minutes_tenths_and_whole_hours() {
+        assert_eq!(format_playtime(0), None);
+        assert_eq!(format_playtime(45).as_deref(), Some("45 min"));
+        assert_eq!(format_playtime(60).as_deref(), Some("1 h"));
+        assert_eq!(format_playtime(90).as_deref(), Some("1.5 h"));
+        assert_eq!(format_playtime(150).as_deref(), Some("2.5 h"));
+        assert_eq!(format_playtime(600).as_deref(), Some("10 h"));
+        assert_eq!(format_playtime(2520).as_deref(), Some("42 h"));
+    }
+}

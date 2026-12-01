@@ -418,18 +418,21 @@ public class SettingsMigrationsAndChoicesTest {
     }
 
     @Test
-    public void lowLatencyDecodingMovesItsThreeSwitchesTogether() {
+    public void lowLatencyDecodingMovesItsTwoSwitchesWithoutChangingPhoneHints() {
         SharedPreferences prefs = prefs();
         PreferenceConfiguration.readPreferences(RuntimeEnvironment.getApplication());
-        assertEquals(3, PreferenceConfiguration.lowLatencyDecodingCount(prefs));
+        assertEquals(2, PreferenceConfiguration.lowLatencyDecodingCount(prefs));
         PreferenceConfiguration.setLowLatencyDecoding(prefs, false);
         PreferenceConfiguration config = PreferenceConfiguration.readPreferences(RuntimeEnvironment.getApplication());
         assertFalse(config.codecLowLatency);
         assertFalse(config.vendorLowLatency);
-        assertFalse(config.phonePerformanceHints);
+        assertTrue("Phone performance hints stay independent of Low-latency decoding", config.phonePerformanceHints);
         assertTrue(config.dropLateFrames && config.unbatchedInput && config.networkPriority && config.codecPerformance);
+        prefs.edit().putBoolean("checkbox_phone_performance_hints", false).commit();
         PreferenceConfiguration.setLowLatencyDecoding(prefs, true);
-        assertEquals(3, PreferenceConfiguration.lowLatencyDecodingCount(prefs));
+        assertEquals(2, PreferenceConfiguration.lowLatencyDecodingCount(prefs));
+        assertFalse("Enabling Low-latency decoding does not re-enable Phone performance hints",
+                PreferenceConfiguration.readPreferences(RuntimeEnvironment.getApplication()).phonePerformanceHints);
         for (String key : PreferenceConfiguration.LOW_LATENCY_DECODING_KEYS) {
             assertTrue(Arrays.asList(StreamPreset.LATENCY_SWITCHES).contains(key));
         }

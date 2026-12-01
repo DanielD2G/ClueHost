@@ -253,23 +253,28 @@ fn holds(ui: &egui::Ui, response: &egui::Response) -> bool {
     content.x_range().contains(rect.center().x) && rect.center().y >= content.top()
 }
 
-/// Whether Text and button size is Auto, kept in egui's memory by the launcher for the passes that
-/// run without it (keyed by type, as `CoversUsed` is).
-#[derive(Clone, Copy, Default)]
-pub(crate) struct AutoZoom(pub bool);
-
 impl Gui {
-    /// While the size is Auto, sizes the next pass for the screen the window is on now: an Exclusive
-    /// fullscreen stream switches the display to the stream's mode, and the overlay drawn over it must
-    /// follow that mode, not the desktop's the launcher last saw.
-    pub(crate) fn follow_auto_zoom(&self, window: *mut SDL_Window) {
-        let auto = self.ctx.data(|d| d.get_temp::<AutoZoom>(egui::Id::NULL)).unwrap_or_default();
-        if !auto.0 {
-            return;
-        }
+    /// Sizes the stream overlay pass for the current window and Control Center scale: while the
+    /// Control Center is open with its own scale (`control_center_scale != 0`), that scale applies
+    /// without resizing the stream or launcher; otherwise `ui_zoom` (including Auto for the active
+    /// display mode) applies.
+    pub(crate) fn follow_overlay_zoom(
+        &self,
+        window: *mut SDL_Window,
+        menu_visible: bool,
+        ui_zoom: u32,
+        control_center_scale: u32,
+    ) {
         let scale = Scale::of(window);
         let height = monitor_size(window, &scale).map(|size| size.y);
-        let zoom = nightjar_desktop_ui::ui::viewport_scale::auto_percent(height, scale.pixels_per_point) as f32 / 100.0;
+        let zoom = nightjar_desktop_ui::ui::viewport_scale::overlay_zoom_percent(
+            menu_visible,
+            ui_zoom,
+            control_center_scale,
+            height,
+            scale.pixels_per_point,
+        ) as f32
+            / 100.0;
         if (self.ctx.zoom_factor() - zoom).abs() > f32::EPSILON {
             self.ctx.set_zoom_factor(zoom);
         }

@@ -1997,3 +1997,6 @@
 ["Mouse & keyboard", "Mysz i klawiatura"]
 ["Results saved to {}", "Zapisano wyniki w {}"]
 ["Could not save the results", "Nie udało się zapisać wyników"]
+["Control Center size", "Rozmiar Centrum sterowania"]
+["Makes the in-stream Control Center smaller or larger without scaling the stream. Auto follows Text and button size.", "Zmniejsza lub powiększa Centrum sterowania podczas strumienia bez skalowania obrazu. Auto podąża za ustawieniem Rozmiar tekstu i przycisków."]
+["Auto (follows Text and button size)", "Auto (według Rozmiaru tekstu i przycisków)"]

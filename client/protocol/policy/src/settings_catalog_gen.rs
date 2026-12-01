@@ -4,9 +4,9 @@
 use std::ops::RangeInclusive;
 
 /// Total Android settings rows documented in `settings.toml`.
-pub const ANDROID_SETTING_COUNT: usize = 195;
+pub const ANDROID_SETTING_COUNT: usize = 196;
 /// Total Desktop `Settings` fields declared in `settings.toml`.
-pub const DESKTOP_SETTING_COUNT: usize = 147;
+pub const DESKTOP_SETTING_COUNT: usize = 148;
 
 /// Default Hold Guide to open the Control Center duration in milliseconds.
 pub const DEFAULT_GUIDE_MENU_HOLD_MS: u32 = 1000;
@@ -30,6 +30,8 @@ pub const DISPLAY_SCALES: [u32; 13] = [
 ];
 /// Desktop launcher UI zoom steps in percent (0 is Auto).
 pub const UI_ZOOM_STEPS: [u32; 7] = [85, 100, 115, 130, 150, 200, 250];
+/// Control Center scale steps in percent (0 is Auto / follows UI scale).
+pub const CONTROL_CENTER_SCALE_STEPS: [u32; 6] = [75, 85, 100, 115, 130, 150];
 /// Fixed video FEC percentages offered in settings.
 pub const ERROR_CORRECTION_PERCENTAGES: [u8; 4] = [10, 20, 30, 50];
 /// Default decode unit queue bound in frames.
@@ -355,6 +357,12 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
     SharedSetting {
         android_key: "checkbox_gamepad_touchpad_as_mouse",
         desktop_key: "gamepad_touchpad_as_mouse",
+        tier: "more",
+        scope: "global",
+    },
+    SharedSetting {
+        android_key: "list_control_center_scale",
+        desktop_key: "control_center_scale",
         tier: "more",
         scope: "global",
     },

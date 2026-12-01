@@ -115,6 +115,11 @@ def render_policy_rs(cat):
             c["ui_zoom_steps"],
             "Desktop launcher UI zoom steps in percent (0 is Auto).",
         ),
+        *fmt_u32_array(
+            "CONTROL_CENTER_SCALE_STEPS",
+            c["control_center_scale_steps"],
+            "Control Center scale steps in percent (0 is Auto / follows UI scale).",
+        ),
         "/// Fixed video FEC percentages offered in settings.",
         f"pub const ERROR_CORRECTION_PERCENTAGES: [u8; {len(c['error_correction_percentages'])}] = "
         f"[{', '.join(str(v) for v in c['error_correction_percentages'])}];",
@@ -243,8 +248,8 @@ def render_desktop_defaults_rs(cat):
         "};",
         "",
         "pub use nightjar_policy::settings_catalog_gen::{",
-        "    DEADZONE, DISPLAY_SCALES, GUIDE_HOLD_MS, MIC_GAIN, MIC_GAIN_STEP, RENDER_SCALE,",
-        "    SHARP_COLOR_DESKTOP_KEYS as SHARP_COLOR_KEYS, UI_ZOOM_STEPS,",
+        "    CONTROL_CENTER_SCALE_STEPS, DEADZONE, DISPLAY_SCALES, GUIDE_HOLD_MS, MIC_GAIN,",
+        "    MIC_GAIN_STEP, RENDER_SCALE, SHARP_COLOR_DESKTOP_KEYS as SHARP_COLOR_KEYS, UI_ZOOM_STEPS,",
         "};",
         "",
         "/// All Desktop `Settings` field names in canonical catalog order.",

@@ -77,4 +77,6 @@
     <string name="ui_mode_auto">자동</string>
     <string name="ui_mode_tv">TV</string>
     <string name="ui_mode_handheld">휴대용</string>
+    <string name="title_control_center_scale">제어 센터 크기</string>
+    <string name="summary_control_center_scale">스트림 크기를 바꾸지 않고 스트림 내 제어 센터를 작거나 크게 조절합니다. 자동은 텍스트 및 버튼 크기를 따릅니다.</string>
 </resources>

@@ -228,7 +228,7 @@ public class SettingsStructureTest {
                     Arrays.asList(StreamSettings.SECTIONS.get(StreamSettings.CONTROLLER_SECTION)));
             // How the menu opens and what it holds, in one place; the keyboard's shortcuts sit with the keyboard.
             PreferenceGroup menu = (PreferenceGroup) open(screen, "controller").findPreference("category_stream_menu");
-            assertEquals(Arrays.asList("list_guide_menu_hold", "back_button",
+            assertEquals(Arrays.asList("list_control_center_scale", "list_guide_menu_hold", "back_button",
                     "checkbox_floating_menu_button", "list_stream_menu_button_y", "list_stream_menu_button_x",
                     "list_stream_menu_button_lb", "list_stream_menu_button_rb"), keys(menu));
             PreferenceGroup keyboard = (PreferenceGroup) open(screen, "input").findPreference("category_keyboard_shortcuts");
@@ -246,9 +246,9 @@ public class SettingsStructureTest {
             assertTrue(keys(video).contains(StreamSettings.SHARP_COLOR_KEY));
             assertNull(open(screen, "display").findPreference("checkbox_yuv444"));
             PreferenceScreen advanced = open(screen, "advanced").getPreferenceScreen();
-            // The decoding switches lead Advanced's main rows; the GPU driver row shows only on a GPU that has it.
+            // The decoding switches lead Advanced's main rows; Phone performance hints sits independently below them.
             assertEquals(Arrays.asList(StreamSettings.LOW_LATENCY_DECODING_KEY,
-                    StreamSettings.LOW_LATENCY_CUSTOMIZE_KEY),
+                    StreamSettings.LOW_LATENCY_CUSTOMIZE_KEY, "checkbox_phone_performance_hints"),
                     keys((PreferenceGroup) advanced.getPreference(0)));
         }
     }

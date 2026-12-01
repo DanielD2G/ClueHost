@@ -24,8 +24,9 @@ use crate::strings::en;
 use art::art_app;
 pub use art::ArtFiles;
 pub use defaults_gen::{
-    DEADZONE, DESKTOP_OVERRIDE_KEYS, DESKTOP_SETTING_KEYS, DISPLAY_SCALES, GUIDE_HOLD_MS, MIC_GAIN,
-    MIC_GAIN_STEP, RENDER_SCALE, SHARP_COLOR_KEYS, UI_ZOOM_STEPS,
+    CONTROL_CENTER_SCALE_STEPS, DEADZONE, DESKTOP_OVERRIDE_KEYS, DESKTOP_SETTING_KEYS,
+    DISPLAY_SCALES, GUIDE_HOLD_MS, MIC_GAIN, MIC_GAIN_STEP, RENDER_SCALE, SHARP_COLOR_KEYS,
+    UI_ZOOM_STEPS,
 };
 pub use enums::*;
 pub use host::*;
@@ -396,6 +397,10 @@ pub struct Settings {
     /// The launcher's size in percent: one of [`UI_ZOOM_STEPS`], or 0 for Auto, which follows the
     /// screen's height (`nightjar-desktop-ui`'s `ui::viewport_scale`). Not a per-PC or per-game override.
     pub ui_zoom: u32,
+    /// The in-stream Control Center's size in percent: one of [`CONTROL_CENTER_SCALE_STEPS`], or 0
+    /// for Auto, which follows `ui_zoom`. Does not scale the stream or launcher. Not a per-PC or
+    /// per-game override.
+    pub control_center_scale: u32,
     /// The once-only move of the old default 100 % to Auto has run ([`Settings::migrate`]).
     /// Present from new installs; missing from files written before Auto, so those move their old
     /// default 100 % once, and a 100 % chosen after that is kept.
@@ -436,6 +441,18 @@ pub fn nearest_zoom(percent: u32) -> u32 {
         return 0;
     }
     UI_ZOOM_STEPS
+        .into_iter()
+        .min_by_key(|step| step.abs_diff(percent))
+        .unwrap_or(100)
+}
+
+/// The step to use for a stored Control Center size: the nearest step in
+/// [`CONTROL_CENTER_SCALE_STEPS`], or 0 for Auto (follows `ui_zoom`).
+pub fn nearest_control_center_scale(percent: u32) -> u32 {
+    if percent == 0 {
+        return 0;
+    }
+    CONTROL_CENTER_SCALE_STEPS
         .into_iter()
         .min_by_key(|step| step.abs_diff(percent))
         .unwrap_or(100)

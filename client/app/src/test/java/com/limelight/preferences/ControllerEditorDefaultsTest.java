@@ -39,6 +39,7 @@ public class ControllerEditorDefaultsTest {
             {"seekbar_vibrate_fallback_strength", "100"}, {"checkbox_mouse_emulation", "true"}, {"analog_scrolling", "right"},
             {"checkbox_mouse_emulation_fixed_step", "false"}, {"seekbar_mouse_emulation_sensitivity", "100"},
             {"checkbox_gamepad_touchpad_as_mouse", "false"},
+            {"list_control_center_scale", "auto"},
             {"list_guide_menu_hold", "1000"}, {"checkbox_floating_menu_button", "false"},
             {"list_stream_menu_button_y", "default"}, {"list_stream_menu_button_x", "default"},
             {"list_stream_menu_button_lb", "default"}, {"list_stream_menu_button_rb", "default"},

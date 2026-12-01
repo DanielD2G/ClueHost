@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.preference.PreferenceManager;
+import android.view.ContextThemeWrapper;
 
 import androidx.appcompat.app.AppCompatDelegate;
 
@@ -25,8 +26,13 @@ public final class AppTheme {
     /** The app's interface size in percent, stored as a string like the other list settings. */
     public static final String UI_SCALE = "list_ui_scale";
     public static final int DEFAULT_UI_SCALE = 100;
-    /** The steps of the Interface size setting; arrays.xml lists the same values. */
+    /** The steps of the Interface size setting; strings_shell.xml lists the same values. */
     static final int[] UI_SCALES = {85, 100, 115, 130, 150};
+    /** Independent in-stream Control Center scale ("auto" follows {@link #UI_SCALE}). */
+    public static final String CONTROL_CENTER_SCALE = "list_control_center_scale";
+    public static final String CONTROL_CENTER_SCALE_AUTO = "auto";
+    /** The steps of the Control Center size setting; strings_shell.xml lists the same values. */
+    static final int[] CONTROL_CENTER_SCALES = {75, 85, 100, 115, 130, 150};
     /**
      * Settings' screens on a TV, in percent of the interface size: at the size of Home's and the library's tiles they
      * looked oversized (nightjar#7, a Shield TV). The shell bar stays at the full size; see NightjarActivity.
@@ -81,6 +87,16 @@ public final class AppTheme {
     /** The chosen interface size in percent; a value that is not one of the steps counts as the default. */
     public static int uiScalePercent(Context context) {
         return parseScale(PreferenceManager.getDefaultSharedPreferences(context).getString(UI_SCALE, null));
+    }
+
+    /**
+     * The effective in-stream Control Center size in percent: the Control Center's own scale if chosen,
+     * otherwise {@link #uiScalePercent(Context)}.
+     */
+    public static int controlCenterScalePercent(Context context) {
+        int explicit = parseControlCenterScale(
+                PreferenceManager.getDefaultSharedPreferences(context).getString(CONTROL_CENTER_SCALE, null));
+        return explicit != 0 ? explicit : uiScalePercent(context);
     }
 
     /** The chosen interface: automatic, tv or handheld; anything else counts as automatic. */
@@ -142,6 +158,20 @@ public final class AppTheme {
         return DEFAULT_UI_SCALE;
     }
 
+    /** Returns an explicit Control Center scale step, or 0 for Auto / unknown. */
+    static int parseControlCenterScale(String value) {
+        if (value == null) return 0;
+        String trimmed = value.trim();
+        if (trimmed.isEmpty() || CONTROL_CENTER_SCALE_AUTO.equals(trimmed)) return 0;
+        try {
+            int percent = Integer.parseInt(trimmed);
+            for (int step : CONTROL_CENTER_SCALES) if (step == percent) return percent;
+        } catch (NumberFormatException ignored) {
+            // Falls through to Auto.
+        }
+        return 0;
+    }
+
     /**
      * The context with the interface type and size applied. The density is multiplied by the interface size, so a
      * screen's layout scales as a whole and not only its text; the system font size still applies on top. The width
@@ -159,7 +189,24 @@ public final class AppTheme {
      * 960x540 dp is normalised to it first ({@link ViewportScaler#factor}).
      */
     public static Context scaled(Context context, boolean compactOnTelevision) {
-        int percent = uiScalePercent(context);
+        Configuration override = scaledConfig(context, uiScalePercent(context), compactOnTelevision);
+        return override == null ? context : context.createConfigurationContext(override);
+    }
+
+    /**
+     * Wraps a streaming Activity for {@link ControlCenterDock} with the Control Center's scale and interface layout,
+     * preserving the Activity's token-bound {@link android.view.WindowManager} so the dialog attaches cleanly without
+     * scaling the stream activity itself.
+     */
+    public static Context wrapControlCenter(Activity owner, int themeResId) {
+        Configuration override = scaledConfig(owner, controlCenterScalePercent(owner), false);
+        if (override == null) return owner;
+        ContextThemeWrapper wrapped = new ContextThemeWrapper(owner, themeResId);
+        wrapped.applyOverrideConfiguration(override);
+        return wrapped;
+    }
+
+    private static Configuration scaledConfig(Context context, int percent, boolean compactOnTelevision) {
         String mode = uiMode(context);
         int own = context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK;
         int type = UI_MODE_TV.equals(mode) ? Configuration.UI_MODE_TYPE_TELEVISION :
@@ -170,10 +217,10 @@ public final class AppTheme {
         float factor = ViewportScaler.factor(context.getResources().getConfiguration(),
                 own == Configuration.UI_MODE_TYPE_TELEVISION, type == Configuration.UI_MODE_TYPE_TELEVISION,
                 percent, compactOnTelevision);
-        if (Math.abs(factor - 1f) < 0.001f && !retype) return context;
+        if (Math.abs(factor - 1f) < 0.001f && !retype) return null;
         Configuration config = new Configuration(context.getResources().getConfiguration());
         if (retype) config.uiMode = (config.uiMode & ~Configuration.UI_MODE_TYPE_MASK) | type;
-        if (factor != 1f) {
+        if (Math.abs(factor - 1f) >= 0.001f) {
             if (config.densityDpi == Configuration.DENSITY_DPI_UNDEFINED) {
                 config.densityDpi = context.getResources().getDisplayMetrics().densityDpi;
             }
@@ -184,7 +231,7 @@ public final class AppTheme {
                 config.smallestScreenWidthDp = Math.round(config.smallestScreenWidthDp / factor);
             }
         }
-        return context.createConfigurationContext(config);
+        return config;
     }
 
     /** Everything that changes a screen's look and needs it recreated; compared before and after a settings change. */

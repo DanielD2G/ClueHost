@@ -77,4 +77,6 @@
     <string name="ui_mode_auto">Automatico</string>
     <string name="ui_mode_tv">TV</string>
     <string name="ui_mode_handheld">Portatile</string>
+    <string name="title_control_center_scale">Dimensione del Centro di controllo</string>
+    <string name="summary_control_center_scale">Rimpicciolisce o ingrandisce il Centro di controllo nello stream senza ridimensionare lo stream. Automatico segue Dimensione di testo e pulsanti.</string>
 </resources>

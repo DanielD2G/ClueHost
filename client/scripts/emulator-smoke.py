@@ -1273,7 +1273,7 @@ def main():
             navigate_up()
             tap("Advanced", scroll=True)
             decoding = "Low-latency decoding"
-            parts = ("checkbox_codec_low_latency", "checkbox_vendor_low_latency", "checkbox_phone_performance_hints")
+            parts = ("checkbox_codec_low_latency", "checkbox_vendor_low_latency")
             tap(decoding, scroll=True)
             prefs(f"{PACKAGE}_preferences", lambda root: all(pref_value(root, key) == "false" for key in parts),
                   "Low-latency decoding was not on by default or did not turn its parts off")

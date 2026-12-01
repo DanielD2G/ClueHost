@@ -1997,3 +1997,6 @@
 ["Mouse & keyboard", "マウスとキーボード"]
 ["Results saved to {}", "結果を {} に保存しました"]
 ["Could not save the results", "結果を保存できませんでした"]
+["Control Center size", "コントロールセンターのサイズ"]
+["Makes the in-stream Control Center smaller or larger without scaling the stream. Auto follows Text and button size.", "ストリームを拡大・縮小せずに、ストリーム内のコントロールセンターのサイズを変更します。自動は「テキストとボタンのサイズ」に従います。"]
+["Auto (follows Text and button size)", "自動（テキストとボタンのサイズに合わせる）"]

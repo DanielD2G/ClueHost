@@ -1997,3 +1997,6 @@
 ["Mouse & keyboard", "Мышь и клавиатура"]
 ["Results saved to {}", "Результаты сохранены в {}"]
 ["Could not save the results", "Не удалось сохранить результаты"]
+["Control Center size", "Размер Центра управления"]
+["Makes the in-stream Control Center smaller or larger without scaling the stream. Auto follows Text and button size.", "Уменьшает или увеличивает Центр управления во время трансляции без масштабирования видео. Авто следует за настройкой «Размер текста и кнопок»."]
+["Auto (follows Text and button size)", "Авто (как «Размер текста и кнопок»)"]

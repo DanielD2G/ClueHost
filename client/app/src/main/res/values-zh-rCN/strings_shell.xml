@@ -77,4 +77,6 @@
     <string name="ui_mode_auto">自动</string>
     <string name="ui_mode_tv">电视</string>
     <string name="ui_mode_handheld">手持</string>
+    <string name="title_control_center_scale">控制中心大小</string>
+    <string name="summary_control_center_scale">在不缩放画面的情况下缩小或放大串流中的控制中心。自动将跟随“文字和按钮大小”。</string>
 </resources>

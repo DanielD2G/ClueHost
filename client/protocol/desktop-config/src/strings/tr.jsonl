@@ -1997,3 +1997,6 @@
 ["Mouse & keyboard", "Fare ve klavye"]
 ["Results saved to {}", "Sonuçlar {} konumuna kaydedildi"]
 ["Could not save the results", "Sonuçlar kaydedilemedi"]
+["Control Center size", "Kontrol Merkezi boyutu"]
+["Makes the in-stream Control Center smaller or larger without scaling the stream. Auto follows Text and button size.", "Yayını ölçeklemeden yayın içi Kontrol Merkezi’ni küçültür veya büyütür. Otomatik, Metin ve düğme boyutunu izler."]
+["Auto (follows Text and button size)", "Otomatik (Metin ve düğme boyutunu izler)"]

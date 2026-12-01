@@ -200,6 +200,7 @@ settings_fields!(
     plain setup_card_host,
     plain setup_card_seen,
     plain ui_zoom,
+    plain control_center_scale,
     plain ui_zoom_auto_migrated,
     plain high_contrast,
     plain show_debug_settings,

@@ -77,7 +77,7 @@ public final class ControlCenterDock extends Dialog implements ControlCenterFram
     private final Boolean[] triggerAxis = new Boolean[2];
 
     public ControlCenterDock(Activity owner, CharSequence title) {
-        super(owner, R.style.ControlCenterWindow);
+        super(AppTheme.wrapControlCenter(owner, R.style.ControlCenterWindow), R.style.ControlCenterWindow);
         this.owner = owner;
         setOwnerActivity(owner);
         context = getContext();

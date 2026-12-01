@@ -1997,3 +1997,6 @@
 ["Mouse & keyboard", "마우스 및 키보드"]
 ["Results saved to {}", "결과를 {}에 저장했습니다"]
 ["Could not save the results", "결과를 저장할 수 없습니다"]
+["Control Center size", "제어 센터 크기"]
+["Makes the in-stream Control Center smaller or larger without scaling the stream. Auto follows Text and button size.", "스트림 크기를 바꾸지 않고 스트림 내 제어 센터를 작거나 크게 조절합니다. 자동은 텍스트 및 버튼 크기를 따릅니다."]
+["Auto (follows Text and button size)", "자동(텍스트 및 버튼 크기에 맞춤)"]

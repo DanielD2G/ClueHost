@@ -18,6 +18,7 @@ mic_gain_min = 25
 mic_gain_max = 400
 mic_gain_step = 5
 ui_zoom_steps = [85, 100, 115, 130, 150, 200, 250]
+control_center_scale_steps = [75, 85, 100, 115, 130, 150]
 error_correction_percentages = [10, 20, 30, 50]
 decode_queue_frames_default = 15
 quality_min_short_edges = [360, 540, 720, 1080, 1440]
@@ -25,7 +26,7 @@ quality_min_fps = [30, 45, 60, 90, 120]
 network_grace_choices_s = [0, 15, 20, 30, 60]
 sharp_color_desktop_keys = ["prefer_yuv444", "experimental_packed_444"]
 sharp_color_android_keys = ["checkbox_yuv444", "experimental_packed_444"]
-low_latency_decoding_android_keys = ["checkbox_codec_low_latency", "checkbox_vendor_low_latency", "checkbox_phone_performance_hints"]
+low_latency_decoding_android_keys = ["checkbox_codec_low_latency", "checkbox_vendor_low_latency"]
 removed_auto_bitrate_limit_android_keys = ["list_auto_bitrate_min_kbps", "list_auto_bitrate_max_kbps"]
 
 [android]
@@ -2333,6 +2334,16 @@ desktop_key = "gamepad_touchpad_as_mouse"
 advice = "Enable to always move the host pointer with the controller touchpad instead of forwarding native touchpad input."
 
 [[android_setting]]
+key = "list_control_center_scale"
+category = "category_stream_menu"
+tier = "more"
+kind = "list"
+xml_default = "auto"
+scope = "global"
+desktop_key = "control_center_scale"
+advice = "Auto follows Text and button size (with TV viewport scaling on TVs). Pick 75% to 150% to scale the in-stream Control Center independently without scaling the stream or the launcher."
+
+[[android_setting]]
 key = "list_guide_menu_hold"
 category = "category_stream_menu"
 tier = "more"
@@ -3272,7 +3283,7 @@ category = "category_advanced_settings"
 tier = "main"
 kind = "bool"
 scope = "global"
-advice = "Leave on. Sets Android low-latency mode, Chipset low-latency mode and Phone performance hints together; turn off only to test a decoding problem. The individual switches are behind Customize; the row says when one is off."
+advice = "Leave on. Sets Android low-latency mode and Chipset low-latency mode together; turn off only to test a decoding problem. Performance hints stay independent below. The individual decoder flags are behind Customize; the row says when one is off."
 
 [[android_setting]]
 key = "low_latency_customize"
@@ -3280,7 +3291,7 @@ category = "category_advanced_settings"
 tier = "main"
 kind = "action"
 scope = "global"
-advice = "Opens or closes the individual switches under Low-latency decoding: Android low-latency mode, Chipset low-latency mode, Phone performance hints, Decoder performance hints and HEVC low-latency flags. Settings search finds them while it is closed."
+advice = "Opens or closes the individual decoder flags under Low-latency decoding: Android low-latency mode, Chipset low-latency mode, Decoder performance hints and HEVC low-latency flags. Settings search finds them while it is closed."
 
 [[android_setting]]
 key = "checkbox_codec_low_latency"
@@ -3301,15 +3312,6 @@ scope = "global"
 advice = "Leave on for supported chipset decoder keys. Disable to isolate vendor-specific instability."
 
 [[android_setting]]
-key = "checkbox_phone_performance_hints"
-category = "category_advanced_settings"
-tier = "more"
-kind = "bool"
-xml_default = "true"
-scope = "global"
-advice = "On by default. On Android 12 and later, reports the decoder thread's work time against the frame time, so Android can raise CPU performance when decoding falls behind. Turn it off only to compare decode times with and without it."
-
-[[android_setting]]
 key = "checkbox_codec_performance"
 category = "category_advanced_settings"
 tier = "more"
@@ -3326,6 +3328,15 @@ kind = "list"
 xml_default = "auto"
 scope = "global"
 advice = "Auto by default: every HEVC decoder gets the Android and vendor low-latency flags except non-Fire-TV Codec2 Amlogic decoders (`c2.amlogic`), where Auto omits those flags and disables HEVC reference-frame invalidation (notifying once on stream start) to avoid ~1 FPS display stalls; Fire TV and older `omx.amlogic` decoders keep the flags. On forces the flags on `c2.amlogic` decoders too (and restores HEVC RFI outside Fire TV), with a warning in the log. Off omits them on any device and disables HEVC reference-frame invalidation; choose Off if HEVC video stutters or freezes. H.264, AV1 and decoder performance hints keep their own settings. Off is stored in the older switch's key `checkbox_disable_hevc_low_latency` as true, so older saved values and profiles keep their meaning; this key only tells Auto from On. Applies to the next stream and decoder benchmark; changing it invalidates previous benchmark results."
+
+[[android_setting]]
+key = "checkbox_phone_performance_hints"
+category = "category_advanced_settings"
+tier = "main"
+kind = "bool"
+xml_default = "true"
+scope = "global"
+advice = "On by default, independent of Low-latency decoding. On Android 12 and later, reports the decoder thread's work time against the frame time, so Android can raise CPU performance when decoding falls behind. Turn it off only to compare decode times with and without it."
 
 [[android_setting]]
 key = "gpu_driver"
@@ -4612,6 +4623,14 @@ default_expr = "0"
 scope = "global"
 override_allowed = false
 android_key = "list_ui_scale"
+
+[[desktop_setting]]
+key = "control_center_scale"
+rust_type = "u32"
+default_expr = "0"
+scope = "global"
+override_allowed = false
+android_key = "list_control_center_scale"
 
 [[desktop_setting]]
 key = "ui_zoom_auto_migrated"

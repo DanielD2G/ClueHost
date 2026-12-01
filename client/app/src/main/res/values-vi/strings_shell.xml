@@ -77,4 +77,6 @@
     <string name="ui_mode_auto">Tự động</string>
     <string name="ui_mode_tv">TV</string>
     <string name="ui_mode_handheld">Cầm tay</string>
+    <string name="title_control_center_scale">Cỡ Trung tâm điều khiển</string>
+    <string name="summary_control_center_scale">Thu nhỏ hoặc phóng to Trung tâm điều khiển trong luồng mà không đổi tỉ lệ hình ảnh. Tự động theo Cỡ chữ và nút.</string>
 </resources>

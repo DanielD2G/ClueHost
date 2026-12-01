@@ -77,4 +77,6 @@
     <string name="ui_mode_auto">Otomatik</string>
     <string name="ui_mode_tv">TV</string>
     <string name="ui_mode_handheld">El cihazı</string>
+    <string name="title_control_center_scale">Kontrol Merkezi boyutu</string>
+    <string name="summary_control_center_scale">Yayını ölçeklemeden yayın içi Kontrol Merkezi’ni küçültür veya büyütür. Otomatik, Metin ve düğme boyutunu izler.</string>
 </resources>

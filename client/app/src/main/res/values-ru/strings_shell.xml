@@ -77,4 +77,6 @@
     <string name="ui_mode_auto">Автоматически</string>
     <string name="ui_mode_tv">ТВ</string>
     <string name="ui_mode_handheld">Портативный</string>
+    <string name="title_control_center_scale">Размер Центра управления</string>
+    <string name="summary_control_center_scale">Уменьшает или увеличивает Центр управления во время трансляции без масштабирования видео. Автоматически следует за настройкой «Размер текста и кнопок».</string>
 </resources>

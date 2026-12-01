@@ -169,6 +169,22 @@ public class LibraryCardsTest {
         assertEquals("Steam · " + context.getString(R.string.console_badge_running), HomeAmbience.factsOf(context, named(model(), "Portal")));
     }
 
+    @Test
+    public void theHerosLineIncludesGenresPlaytimeAndLastPlayed() throws Exception {
+        long nowMs = 1_700_000_000_000L;
+        long twoHoursAgoSec = (nowMs / 1000L) - 7_200L;
+        tower(Collections.emptyList(),
+                "{\"install_id\":\"i1\",\"app_id\":1,\"title\":\"Hades\",\"game_id\":\"g1\","
+                        + "\"store\":{\"source\":\"steam\",\"name\":\"Steam\"},\"installed\":true,\"running\":false,"
+                        + "\"playtime_minutes\":150,\"last_played\":" + twoHoursAgoSec + "}");
+        HomeModel.GameCard card = named(model(), "Hades");
+        String line = HomeAmbience.factsOf(context, card, Arrays.asList("Action", "Roguelike", "Indie"), nowMs);
+        assertEquals("Steam · Action · Roguelike · 2.5 h · " + PlayedWhen.of(context, twoHoursAgoSec * 1000L, nowMs), line);
+        assertEquals("45 min", HomeAmbience.formatPlaytime(context, 45L));
+        assertEquals("42 h", HomeAmbience.formatPlaytime(context, 2520L));
+        assertNull(HomeAmbience.formatPlaytime(context, 0L));
+    }
+
     /** "Steam 10", as the target has it: a TV's headings count their games too. */
     @Test
     public void aShelfOnATvCountsItsGames() throws Exception {

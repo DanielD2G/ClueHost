@@ -1997,3 +1997,6 @@
 ["Mouse & keyboard", "Миша і клавіатура"]
 ["Results saved to {}", "Результати збережено в {}"]
 ["Could not save the results", "Не вдалося зберегти результати"]
+["Control Center size", "Розмір Центру керування"]
+["Makes the in-stream Control Center smaller or larger without scaling the stream. Auto follows Text and button size.", "Зменшує або збільшує Центр керування під час трансляції без масштабування відео. Авто слідує за параметром «Розмір тексту й кнопок»."]
+["Auto (follows Text and button size)", "Авто (як «Розмір тексту й кнопок»)"]
