@@ -585,6 +585,8 @@ impl Actor {
             height: settings.height,
             fps: settings.fps,
             hdr: settings.hdr,
+            guest_room: false,
+            output: None,
         };
         let h = self.h.clone();
         let launched =

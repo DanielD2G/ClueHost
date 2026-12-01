@@ -360,8 +360,12 @@ fn launch_back_half(
         let mut sessions = h.sessions.lock().unwrap();
         let mut canceled = sessions.supersede(&launch.client.uuid, role);
         // A Moonlight stream and a WebRTC stream never run together: the newer one ends the older.
+        // Any normal stream also ends an open PC-owned browser guest room.
         if !in_nucleus {
             canceled.extend(sessions.supersede_other_transport(role, launch.transport));
+            if role == Role::Stream && !launch.is_guest_room() {
+                canceled.extend(sessions.supersede_guest_rooms());
+            }
         }
         let stopping: Vec<_> = sessions
             .active
@@ -386,11 +390,14 @@ fn launch_back_half(
     }
     // The state machine follows non-guest stream launches; a failure before the
     // reply returns it to what it was.
-    let mut session =
-        (role == Role::Stream && !in_nucleus && launch.guest().is_none()).then(|| {
-            h.moves.forget(&launch.client.uuid);
-            h.session_begin(&launch.client.uuid, app.as_ref())
-        });
+    let mut session = (role == Role::Stream
+        && !in_nucleus
+        && launch.guest().is_none()
+        && !launch.is_guest_room())
+    .then(|| {
+        h.moves.forget(&launch.client.uuid);
+        h.session_begin(&launch.client.uuid, app.as_ref())
+    });
     let game = match (&coop, launch.background == Some(true)) {
         (Some(coop), _) => Some(crate::nucleus::Game::Coop(coop)),
         // A background stream runs only in Nucleus Co-op: an app it can't
@@ -502,8 +509,11 @@ fn launch_back_half(
         session.app_starting();
     }
     // Before the game starts: it reads Vertical sync then.
-    let vsync = (role == Role::Stream && launch.guest().is_none() && launch.nucleus.is_none())
-        .then(|| force_vsync(h, args, app.as_ref(), &launch));
+    let vsync = (role == Role::Stream
+        && launch.guest().is_none()
+        && launch.nucleus.is_none()
+        && !launch.is_guest_room())
+    .then(|| force_vsync(h, args, app.as_ref(), &launch));
     let prepared_app = if launch.nucleus.is_some() {
         // Nucleus Co-op started the game when it admitted the launch.
         Ok(None)
@@ -552,10 +562,12 @@ fn launch_back_half(
         Some(pending) => pending.created = Instant::now(),
         None => bail!("the launch was replaced by a newer one from this device"),
     }
-    if launch.nucleus.is_none() {
+    if launch.nucleus.is_none() && !launch.is_guest_room() {
         retain_launch_app(h, &launch, prepared_app);
     }
-    crate::launch_curtain::begin_for(h, &launch, resume);
+    if !launch.is_guest_room() {
+        crate::launch_curtain::begin_for(h, &launch, resume);
+    }
     if let Some(vsync) = vsync {
         vsync.keep();
     }
@@ -623,6 +635,11 @@ pub struct WebRtcLaunch {
     pub height: u32,
     pub fps: u32,
     pub hdr: bool,
+    /// Opens this PC directly to browser guests with no local browser-tab receiver, leaving
+    /// physical displays, audio playback, and running apps untouched.
+    pub guest_room: bool,
+    /// Optional physical monitor override when `guest_room` is true.
+    pub output: Option<String>,
 }
 /// Why a WebRTC launch did not happen.
 #[derive(Debug, PartialEq, Eq)]
@@ -657,7 +674,7 @@ pub fn launch_webrtc(
             )
             .into());
         }
-        let args = Args::from([
+        let mut args = Args::from([
             ("appid".to_owned(), request.app_id.to_string()),
             (
                 "mode".to_owned(),
@@ -668,38 +685,53 @@ pub fn launch_webrtc(
                 if request.hdr { "1" } else { "0" }.to_owned(),
             ),
         ]);
+        if request.guest_room {
+            args.insert("localAudioPlayMode".to_owned(), "1".to_owned());
+        }
         let owner = remote_owner(h, &request.client.uuid);
-        let (role, app, app_id, coop) = resolve_launch_app(
-            h,
-            &args,
-            &request.client,
-            request.app_id,
-            None,
-            owner,
-            false,
-        )
-        .map_err(launch_app_error)?;
-        // A co-op game runs beside the host's app, as on a Moonlight launch.
-        if coop.is_none()
-            && h.current_app
-                .lock()
-                .unwrap()
-                .as_ref()
-                .is_some_and(|running| running.id != app_id)
-        {
-            return Err(LaunchFailure(
-                409,
-                "Another app is running; switch to this one or stop the host session first",
+        let (role, app, app_id, coop) = if request.guest_room {
+            if h.sessions.lock().unwrap().has_stream_session() {
+                return Err(LaunchFailure(
+                    409,
+                    "A stream is already active; stop it before opening this PC to guests",
+                )
+                .into());
+            }
+            (Role::Stream, None, 0, None)
+        } else {
+            let resolved = resolve_launch_app(
+                h,
+                &args,
+                &request.client,
+                request.app_id,
+                None,
+                owner,
+                false,
             )
-            .into());
-        }
-        if h.sessions.lock().unwrap().held_by_other(
-            Role::Stream,
-            Transport::WebRtc,
-            &request.client.uuid,
-        ) {
-            return Err(LaunchFailure(409, "Another device is streaming over WebRTC").into());
-        }
+            .map_err(launch_app_error)?;
+            // A co-op game runs beside the host's app, as on a Moonlight launch.
+            if resolved.3.is_none()
+                && h.current_app
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .is_some_and(|running| running.id != resolved.2)
+            {
+                return Err(LaunchFailure(
+                    409,
+                    "Another app is running; switch to this one or stop the host session first",
+                )
+                .into());
+            }
+            if h.sessions.lock().unwrap().held_by_other(
+                Role::Stream,
+                Transport::WebRtc,
+                &request.client.uuid,
+            ) {
+                return Err(LaunchFailure(409, "Another device is streaming over WebRTC").into());
+            }
+            resolved
+        };
         h.wait_for_startup_codecs_blocking(STARTUP_CODEC_WAIT);
         if h.codecs.load(std::sync::atomic::Ordering::Acquire) & 0x0783_0301 == 0 {
             return Err(no_encoder(h, &request.client.uuid));
@@ -721,7 +753,26 @@ pub fn launch_webrtc(
                 "1".into(),
             );
         }
-        launch.background = Some(coop.is_none() && validate_background_launch(h, &launch)?);
+        if request.guest_room {
+            launch.options.insert(
+                butterpollo_session::session::GUEST_ROOM_OPTION.into(),
+                "1".into(),
+            );
+            if let Some(output) = request
+                .output
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                launch.options.insert(
+                    butterpollo_session::session::GUEST_ROOM_OUTPUT_OPTION.into(),
+                    output.to_owned(),
+                );
+            }
+            launch.background = Some(false);
+        } else {
+            launch.background = Some(coop.is_none() && validate_background_launch(h, &launch)?);
+        }
         launch_back_half(h, &args, launch, app, coop, false, owner, None)
     })();
     if outcome.is_ok() {

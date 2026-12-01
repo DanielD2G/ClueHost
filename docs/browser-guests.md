@@ -2,13 +2,13 @@
 
 [Rubylight docs](README.md) › [Play together](README.md#play-together) · [WebRTC server](webrtc.md) · [Configuration](configuration.md)
 
-While you stream a game in the console's **Stream** page, up to four friends can watch it in their own browsers, and play along with a controller or a keyboard and mouse if you let them. They get a link, open it, type a name and see and hear your stream. They need no app, no account and no pairing. There are no relay servers in between: every guest connects straight to your PC.
+While you stream a game in the console's **Stream** page, or when you open this PC directly to guests from **Guests → Open this PC**, up to four friends can watch it in their own browsers, and play along with a controller or a keyboard and mouse if you let them. They get a link, open it, type a name and see and hear your stream. They need no app, no account and no pairing. There are no relay servers in between: every guest connects straight to your PC.
 
 To have a paired Nightjar or Moonlight device join the game another device plays, see [Guests from other devices](multiclient.md).
 
 ## Invite someone
 
-1. Turn on the WebRTC server and stream from the console's **Stream** page ([Stream in the console](webrtc.md#stream-in-the-console)).
+1. Turn on the WebRTC server ([Stream in the console](webrtc.md#stream-in-the-console)). Then either start a stream on the console's **Stream** page, or if you are playing locally at this PC, click **Open this PC** under **Guests** to share your physical screen straight to guests without a local browser-tab stream (your monitor mode, layout, running apps and PC speakers stay untouched, and starting a normal Moonlight or WebRTC stream ends it).
 2. Under **Guests**, click **Invite**. Pick what guests can do and how long the link works, then **Create link**:
    - **View only**: picture and sound. Whatever their browser sends is dropped on the PC.
    - **Controller** (the default): their gamepads, each on a virtual pad of its own.
@@ -76,7 +76,9 @@ The owner's API, behind the console sign-in (`rust/host/src/web/guests.rs`):
 
 | Request | Body | Answer |
 | --- | --- | --- |
-| `GET /api/guests` | | `{"streaming", "max_guests", "port", "media_ports", "invites": [{"id", "permission", "created", "expires", "internet"}], "guests": [{"id", "name", "permission", "invite", "since"}]}`; `invites` includes expired links a guest still watches with |
+| `GET /api/guests` | | `{"streaming", "max_guests", "port", "media_ports", "room", "room_options", "invites": [{"id", "permission", "created", "expires", "internet"}], "guests": [{"id", "name", "permission", "invite", "since"}]}`; `invites` includes expired links a guest still watches with, `room` describes an active PC-owned guest room (or `null`), and `room_options` lists host video capabilities for opening one |
+| `POST /api/guests/room/start` | `{"codec": "h264" \| "hevc" \| "av1", "width": 1280..3840, "height": 720..2160, "fps": 30..120, "bitrate_kbps": 10000..100000, "output": "<display>"}` (`bitrate_kbps` and `output` optional) | `{"room": {...}}`; 409 when another stream is active or WebRTC server is off |
+| `POST /api/guests/room/stop` | `{}` | `{"stopped": true \| false}`; ends an open PC-owned guest room without stopping any running app |
 | `GET /api/guests/addresses` | | `{"addresses": [...]}`: this PC's LAN addresses |
 | `GET /api/guests/internet` | | What a link for the internet can use: `{"checking", "runs", "method", "error", "ports": [{"protocol", "port", "external", "reason"}], "publicIpv4", "routerIpv4", "ipv6", "address", "notes", "internetPlay", "ipv6Listening", "guestJoin"}`. `address` is the public address (or `[IPv6]`) with the guest port, null when nothing on the internet reaches the guest ports; `checking` is true until the router was asked after the last request; `ipv6Listening` says the host listens on IPv6, so the router can open the guest ports to it; `guestJoin` is the When another device joins the running game setting, whose values other than `off` let a paired friend join as a guest |
 | `POST /api/guests/internet` | `{}` | Forwards the guest ports for two minutes, before a link holds them, and answers like `GET` |

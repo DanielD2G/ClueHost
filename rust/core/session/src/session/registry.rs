@@ -231,10 +231,13 @@ impl<P, A> Sessions<P, A> {
         canceled
     }
     /// Whether another device has a live session of this transport and role: pending, or running
-    /// and not stopping.
+    /// and not stopping. A PC-owned guest room never blocks a normal stream, which ends it.
     pub fn held_by_other(&self, role: Role, transport: Transport, client: &str) -> bool {
         let other = |l: &Launch<P, A>| {
-            l.role == role && l.transport == transport && l.client.uuid != client
+            l.role == role
+                && l.transport == transport
+                && l.client.uuid != client
+                && !l.is_guest_room()
         };
         self.pending.values().any(|p| p.live() && other(p))
             || self
@@ -242,12 +245,40 @@ impl<P, A> Sessions<P, A> {
                 .values()
                 .any(|s| !s.stopping() && other(&s.launch))
     }
+    /// Stops any open PC-owned browser guest room (`Launch::is_guest_room`) when a normal stream
+    /// starts on either transport.
+    #[must_use = "drop canceled launches after releasing the sessions lock"]
+    pub fn supersede_guest_rooms(&mut self) -> Vec<Launch<P, A>> {
+        let is_room = |l: &Launch<P, A>| l.is_guest_room();
+        let canceled = self.remove_pending(&is_room);
+        for s in self.active.values() {
+            if is_room(&s.launch) {
+                s.stop();
+            }
+        }
+        canceled
+    }
+    /// Whether any live (non-stopping) or pending `Role::Stream` session currently exists.
+    pub fn has_stream_session(&self) -> bool {
+        self.pending
+            .values()
+            .any(|p| p.live() && p.role == Role::Stream)
+            || self
+                .active
+                .values()
+                .any(|s| !s.stopping() && s.launch.role == Role::Stream)
+    }
     /// The devices with a running plain stream, by name: `Role::Stream` and not Nucleus Co-op's
     /// or a background one. These are the streams Continue here moves.
     pub fn plain_streams(&self) -> BTreeMap<String, String> {
         self.active
             .values()
-            .filter(|s| !s.stopping() && s.launch.plain_stream() && s.launch.guest().is_none())
+            .filter(|s| {
+                !s.stopping()
+                    && s.launch.plain_stream()
+                    && s.launch.guest().is_none()
+                    && !s.launch.is_guest_room()
+            })
             .map(|s| (s.launch.client.uuid.clone(), s.launch.client.name.clone()))
             .collect()
     }
@@ -255,7 +286,7 @@ impl<P, A> Sessions<P, A> {
     pub fn plain_launches(&self) -> BTreeMap<String, String> {
         self.pending
             .values()
-            .filter(|p| p.live() && p.plain_stream() && p.guest().is_none())
+            .filter(|p| p.live() && p.plain_stream() && p.guest().is_none() && !p.is_guest_room())
             .map(|p| (p.client.uuid.clone(), p.client.name.clone()))
             .collect()
     }
@@ -264,6 +295,7 @@ impl<P, A> Sessions<P, A> {
         self.active.values().any(|s| {
             !s.stopping()
                 && s.launch.plain_stream()
+                && !s.launch.is_guest_room()
                 && s.launch.transport == Transport::WebRtc
                 && s.launch.client.uuid != client
         })
@@ -275,6 +307,7 @@ impl<P, A> Sessions<P, A> {
             || self.pending.values().any(|p| {
                 p.live()
                     && p.plain_stream()
+                    && !p.is_guest_room()
                     && p.transport == Transport::WebRtc
                     && p.client.uuid != client
             })

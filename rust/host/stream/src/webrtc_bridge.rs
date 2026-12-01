@@ -301,6 +301,38 @@ pub fn default_status_json(config: &Config) -> Value {
     })
 }
 
+/// Request to open this PC directly to browser guests with no local browser-tab stream.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GuestRoomRequest {
+    pub codec: String,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub bitrate_kbps: Option<u32>,
+    pub output: Option<String>,
+}
+
+/// Active PC-owned browser guest room settings shown in the console's Guests panel.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct GuestRoomInfo {
+    pub codec: String,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub bitrate_kbps: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+}
+
+/// Why opening a PC-owned browser guest room was refused or failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GuestRoomError {
+    BadRequest(String),
+    Conflict(String),
+    Unavailable(String),
+    Failed(String),
+}
+
 /// WebRTC services exposed to `butterpollo-web` without depending on `butterpollo-webrtc`.
 pub trait WebRtcWebService: Send + Sync {
     fn as_any(&self) -> &dyn Any;
@@ -327,6 +359,22 @@ pub trait WebRtcWebService: Send + Sync {
         local: SocketAddr,
     ) -> Response;
     fn guests_status(&self) -> Value;
+    fn guests_room_options(&self, _h: &Shared) -> Value {
+        Value::Null
+    }
+    fn guests_start_room(
+        &self,
+        _h: &Shared,
+        _username: &str,
+        _request: GuestRoomRequest,
+    ) -> std::result::Result<GuestRoomInfo, GuestRoomError> {
+        Err(GuestRoomError::Unavailable(
+            "WebRTC streaming is unavailable".into(),
+        ))
+    }
+    fn guests_stop_room(&self) -> bool {
+        false
+    }
     fn guests_prepare_internet(&self);
     fn guests_create(
         &self,

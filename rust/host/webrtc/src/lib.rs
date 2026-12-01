@@ -27,7 +27,10 @@ use butterpollo_session::{
 use butterpollo_stream::{
     state::Shared,
     stream::Media,
-    webrtc_bridge::{ConsoleSignIn, InviteInfo, WebRtcWebService},
+    webrtc_bridge::{
+        ConsoleSignIn, GuestRoomError, GuestRoomInfo, GuestRoomRequest, InviteInfo,
+        WebRtcWebService,
+    },
 };
 use serde_json::Value;
 use std::{
@@ -43,6 +46,7 @@ pub struct WebRtcRuntime {
     pub clients: Arc<clients::Registry>,
     pub guests: Arc<guests::Guests>,
     media: Arc<Mutex<Option<Arc<Media>>>>,
+    pub(crate) room: Arc<guests::room::RoomSlot>,
 }
 
 impl WebRtcRuntime {
@@ -53,6 +57,7 @@ impl WebRtcRuntime {
             )),
             guests: Arc::new(guests::Guests::with_network(h.guest_net.clone())),
             media: Arc::new(Mutex::new(media)),
+            room: Arc::new(guests::room::RoomSlot::default()),
         }
     }
 
@@ -118,7 +123,26 @@ impl WebRtcWebService for WebRtcRuntime {
     }
 
     fn guests_status(&self) -> Value {
-        serde_json::to_value(self.guests.status()).unwrap_or_default()
+        let mut status = serde_json::to_value(self.guests.status()).unwrap_or_default();
+        status["room"] = serde_json::to_value(self.room.info()).unwrap_or(Value::Null);
+        status
+    }
+
+    fn guests_room_options(&self, h: &Shared) -> Value {
+        guests::room::capabilities_json(h)
+    }
+
+    fn guests_start_room(
+        &self,
+        h: &Shared,
+        username: &str,
+        request: GuestRoomRequest,
+    ) -> Result<GuestRoomInfo, GuestRoomError> {
+        guests::room::start(self, h, username, request)
+    }
+
+    fn guests_stop_room(&self) -> bool {
+        self.room.stop()
     }
 
     fn guests_prepare_internet(&self) {

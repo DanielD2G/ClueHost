@@ -1,4 +1,5 @@
 // Guests, internet play, health, updates, logs, power, pairing and webhook API types.
+import type { Capabilities, Codec } from '../webrtc/client';
 
 /** What a guest of the Stream page may do besides watching and listening. */
 export type GuestPermission = 'view' | 'controller' | 'controller-keyboard-mouse';
@@ -118,9 +119,35 @@ export interface SessionGuestsStatus {
   waiting: JoinWaiting[];
 }
 
+/** Active PC-owned browser guest room (no local browser-tab stream). */
+export interface GuestRoomInfo {
+  codec: Codec;
+  width: number;
+  height: number;
+  fps: number;
+  bitrate_kbps: number;
+  output?: string | null;
+}
+
+/** Host capabilities available when opening this PC directly to browser guests. */
+export interface GuestRoomOptions {
+  enabled: boolean;
+  capabilities: Capabilities | null;
+}
+
+/** Parameters for `POST /api/guests/room/start`. */
+export interface GuestRoomRequest {
+  codec: Codec;
+  width: number;
+  height: number;
+  fps: number;
+  bitrate_kbps?: number;
+  output?: string;
+}
+
 /** `GET /api/guests`: the Stream page's invite links and the guests watching. */
 export interface GuestsStatus {
-  /** Whether the console's stream runs, which guests join. */
+  /** Whether the console's stream or a PC-owned guest room runs, which guests join. */
   streaming: boolean;
   max_guests: number;
   /** Links still working, and expired ones a guest still watches with. */
@@ -130,6 +157,10 @@ export interface GuestsStatus {
   port: number | null;
   /** Each guest seat's UDP media port. */
   media_ports?: number[];
+  /** Present while this PC is open directly to browser guests with no local stream. */
+  room?: GuestRoomInfo | null;
+  /** Host video options for opening this PC directly to browser guests. */
+  room_options?: GuestRoomOptions | null;
 }
 
 /** `POST /api/guests/invite`: the new link's token, shown once. */

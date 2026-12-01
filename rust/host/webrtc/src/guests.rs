@@ -650,6 +650,7 @@ mod guards;
 pub use guards::OwnerGuard;
 
 pub mod keyframe_backoff;
+pub mod room;
 
 mod signal;
 #[cfg(test)]

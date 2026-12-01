@@ -320,10 +320,17 @@ pub fn build_launch(
             })
             .map_or(0, |rate| rate.0),
         audio_preparation: Default::default(),
-        // A guest's id is the host's to set (`multiclient`), never the client's.
+        // A guest's id and PC-owned guest room options are the host's to set, never the client's.
         options: args
             .iter()
-            .filter(|(k, _)| k.as_str() != butterpollo_session::multiclient::LAUNCH_OPTION)
+            .filter(|(k, _)| {
+                !matches!(
+                    k.as_str(),
+                    butterpollo_session::multiclient::LAUNCH_OPTION
+                        | butterpollo_session::session::GUEST_ROOM_OPTION
+                        | butterpollo_session::session::GUEST_ROOM_OUTPUT_OPTION
+                )
+            })
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect(),
         preparing: Default::default(),
@@ -341,6 +348,9 @@ pub(super) fn replace_launch_app(
     resume: bool,
     owner: remote::Owner,
 ) -> Result<()> {
+    if launch.is_guest_room() {
+        return Ok(());
+    }
     let mut current = h.current_app.lock().unwrap();
     if launch.role == Role::Stream
         && !resume
@@ -642,8 +652,11 @@ pub(super) fn prepare_launch_app(
     // Prep commands can run for minutes: the app starts without the lock
     // that every serverinfo, app list and asset request takes. Launches
     // and stops stay serialized by launch_transition, so no other app is
-    // installed meanwhile.
-    if launch.role == Role::Stream && h.current_app.lock().unwrap().is_none() {
+    // installed meanwhile. A PC-owned guest room never launches an app.
+    if launch.role == Role::Stream
+        && !launch.is_guest_room()
+        && h.current_app.lock().unwrap().is_none()
+    {
         let mut process_args = args.clone();
         process_args.insert("clientName".into(), launch.client.name.clone());
         process_args.insert("clientUuid".into(), launch.client.uuid.clone());
@@ -675,6 +688,9 @@ pub(super) fn retain_launch_app(
     launch: &Launch,
     prepared_app: Option<crate::process::RunningApp>,
 ) {
+    if launch.is_guest_room() {
+        return;
+    }
     if let Some(running) = prepared_app {
         let mut current = h.current_app.lock().unwrap();
         if current.is_none() {

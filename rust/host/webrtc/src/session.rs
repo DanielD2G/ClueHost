@@ -55,13 +55,13 @@ const WATCH: Duration = Duration::from_millis(100);
 /// Capture instants of consecutive frames differ by at least one 90 kHz tick (11.1 us).
 const MIN_STEP: Duration = Duration::from_micros(12);
 
-fn micros(duration: Duration) -> u64 {
+pub(crate) fn micros(duration: Duration) -> u64 {
     duration.as_micros().min(u128::from(u64::MAX)) as u64
 }
 
 /// A capture instant no earlier than one RTP tick after the last one: the transport maps the
 /// instant to the 90 kHz timestamp and does not repair a frame that steps back or repeats.
-fn monotonic(last: &Cell<Option<Instant>>, capture: Instant) -> Instant {
+pub(crate) fn monotonic(last: &Cell<Option<Instant>>, capture: Instant) -> Instant {
     let capture = match last.get() {
         Some(previous) => capture.max(previous + MIN_STEP),
         None => capture,

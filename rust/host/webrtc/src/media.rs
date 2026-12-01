@@ -211,7 +211,7 @@ impl FrameData {
     }
 
     /// The buffer every transport sends from, ready for `codec`.
-    pub(super) fn share(self, codec: VideoCodec) -> Result<Arc<[u8]>> {
+    pub(crate) fn share(self, codec: VideoCodec) -> Result<Arc<[u8]>> {
         Ok(match (self, codec) {
             (Self::Owned(data), VideoCodec::Av1) => strip_av1_temporal_delimiters(data)?.into(),
             (Self::Owned(data), _) => data.into(),

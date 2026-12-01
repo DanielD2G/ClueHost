@@ -341,8 +341,27 @@ pub(crate) async fn api(
     if path == "/api/coop" || path.starts_with("/api/coop/") {
         return coop::handle(&h, &method, path, &data).await;
     }
+    if path == "/api/guests/room/start" || path == "/api/guests/room/stop" {
+        let (h, method, path, headers, data) = (
+            h.clone(),
+            method.clone(),
+            path.to_owned(),
+            headers.clone(),
+            data.clone(),
+        );
+        return tokio::task::spawn_blocking(move || {
+            guests::handle(&h, &method, &path, &headers, &data)
+        })
+        .await
+        .unwrap_or_else(|_| {
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "the guest room action failed",
+            )
+        });
+    }
     if path == "/api/guests" || path.starts_with("/api/guests/") {
-        return guests::handle(&h, &method, path, &data);
+        return guests::handle(&h, &method, path, &headers, &data);
     }
     if path.starts_with("/api/session-guests/invites") {
         // Making an invite can start the rendezvous and taking one back saves the paired devices:

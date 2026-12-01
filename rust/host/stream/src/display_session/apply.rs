@@ -166,11 +166,15 @@ impl Prepared {
         physical_only: bool,
     ) -> Result<(Self, limiter::Lease)> {
         butterpollo_win_io::wake::wake_console_if_idle("launch");
+        let guest_room = launch.is_guest_room();
         let app = crate::stream::launch_app(h, launch);
-        let output_override = app
-            .as_ref()
-            .and_then(|a| a.extra.get("display-output"))
-            .and_then(serde_json::Value::as_str)
+        let output_override = launch
+            .guest_room_output()
+            .or_else(|| {
+                app.as_ref()
+                    .and_then(|a| a.extra.get("display-output"))
+                    .and_then(serde_json::Value::as_str)
+            })
             .or_else(|| {
                 launch
                     .client
@@ -183,6 +187,7 @@ impl Prepared {
             .unwrap_or(config.get("output_name", ""))
             .trim();
         let golden = if launch.role == Role::Stream
+            && !guest_room
             && config.boolean("dd_always_restore_from_golden", false)
         {
             crate::maintenance::baseline(h)?
@@ -200,7 +205,8 @@ impl Prepared {
         };
         let client_display = client_display(launch);
         let background = butterpollo_session::background::enabled(config);
-        let joining_physical = joining_physical_game(h, launch, app.as_ref(), background);
+        let joining_physical =
+            guest_room || joining_physical_game(h, launch, app.as_ref(), background);
         let selection = select_virtual_mode(
             launch,
             app.as_ref(),
@@ -217,8 +223,11 @@ impl Prepared {
             h.refresh_vdisplay_hardware_cursor();
         }
         let output = selection.output.as_str();
-        let (framegen, device_mode) =
+        let (mut framegen, device_mode) =
             frame_policy(app.as_ref(), launch, stream, config, virtual_mode)?;
+        if guest_room {
+            framegen.enabled = false;
+        }
         let limiter = limiter::Lease::acquire(&h.directory, config, &framegen)?;
         let vulkan = if stream.hdr && config.boolean("vulkan_hdr_layer", true) {
             Some(vulkan::Lease::acquire()?)

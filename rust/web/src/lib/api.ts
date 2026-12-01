@@ -47,6 +47,8 @@ import type {
   GuestInvites,
   GuestPermission,
   GuestReach,
+  GuestRoomInfo,
+  GuestRoomRequest,
   GuestsStatus,
   InternetPlayStatus,
   InviteCreated,
@@ -446,6 +448,11 @@ export const api = {
     revoke: (id: string) => post<Record<string, never>>('/api/guests/revoke', { id }),
     /** Disconnects the guest; its link still works. */
     kick: (id: number) => post<Record<string, never>>('/api/guests/kick', { id }),
+    /** Opens this PC's physical screen directly to browser guests with no local tab stream. */
+    startRoom: (request: GuestRoomRequest) =>
+      post<{ room: GuestRoomInfo }>('/api/guests/room/start', request, ACTION_TIMEOUT_MS),
+    /** Closes an open PC-owned browser guest room without stopping any app. */
+    stopRoom: () => post<{ stopped: boolean }>('/api/guests/room/stop', {}, ACTION_TIMEOUT_MS),
   },
   sessionGuests: {
     status: () => get<SessionGuestsStatus>('/api/session-guests'),

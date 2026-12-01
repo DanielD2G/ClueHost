@@ -39,10 +39,18 @@ pub(super) fn select_virtual_mode<'a>(
         .get("virtualDisplay")
         .map(|value| value != "0");
     if joining_physical_game {
-        tracing::info!(
-            client = %launch.client.name,
-            "guest is joining a game running on the physical display; streaming the physical display without creating a virtual display"
-        );
+        if launch.is_guest_room() {
+            tracing::info!(
+                client = %launch.client.name,
+                output = %output,
+                "opening this PC to browser guests; streaming the physical display without changing its mode or creating a virtual display"
+            );
+        } else {
+            tracing::info!(
+                client = %launch.client.name,
+                "guest is joining a game running on the physical display; streaming the physical display without creating a virtual display"
+            );
+        }
         launch.warnings.clear("display_virtual");
         return Ok(VirtualSelection {
             mode,

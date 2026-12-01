@@ -112,7 +112,7 @@ impl Feed {
     }
 
     /// Nothing this transport holds can be decoded without a keyframe.
-    fn missed_frame(&self) {
+    pub(crate) fn missed_frame(&self) {
         self.shared.drop_video(IdrReason::WriteFailed);
     }
 }
@@ -164,7 +164,7 @@ impl Followers {
 
     /// The followers now; a list taken under the lock and read outside it. None, without the
     /// lock, while nobody follows.
-    fn snapshot(&self) -> Option<Arc<[(u64, Feed)]>> {
+    pub(crate) fn snapshot(&self) -> Option<Arc<[(u64, Feed)]>> {
         if self.is_empty() {
             return None;
         }

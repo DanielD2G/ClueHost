@@ -478,7 +478,7 @@
   </section>
 
   {#if phase !== 'checking' && phase !== 'off' && phase !== 'failed'}
-    <GuestPanel />
+    <GuestPanel localStreaming={live} />
   {/if}
 </div>
 

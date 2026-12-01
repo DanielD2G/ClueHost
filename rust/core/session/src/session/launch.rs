@@ -116,7 +116,36 @@ impl<P, A> Clone for Launch<P, A> {
         }
     }
 }
+/// Set on a WebRTC launch that opens this PC directly to browser guests with no local tab stream.
+/// Set only by the host; stripped from client query parameters.
+pub const GUEST_ROOM_OPTION: &str = "rlGuestRoom";
+/// Optional physical display name/ID chosen for a guest room stream.
+/// Set only by the host; stripped from client query parameters.
+pub const GUEST_ROOM_OUTPUT_OPTION: &str = "rlGuestRoomOutput";
+
 impl<P, A> Launch<P, A> {
+    /// Whether this launch is a PC-owned browser guest room (`rlGuestRoom=1`): streams a physical
+    /// display directly to browser guests without a local browser-tab receiver or display changes.
+    pub fn is_guest_room(&self) -> bool {
+        self.role == Role::Stream
+            && self.transport == Transport::WebRtc
+            && self
+                .options
+                .get(GUEST_ROOM_OPTION)
+                .is_some_and(|v| v == "1")
+    }
+    /// The physical display override chosen when opening a browser guest room, if any.
+    pub fn guest_room_output(&self) -> Option<&str> {
+        self.is_guest_room()
+            .then(|| {
+                self.options
+                    .get(GUEST_ROOM_OUTPUT_OPTION)
+                    .map(String::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            })
+            .flatten()
+    }
     /// Whether a 10-bit format negotiated by RTSP is 10-bit SDR. The protocol
     /// has no flag for it, so a client says so with `hdrMode=0` on /launch or
     /// /resume. Without `hdrMode` the format stays HDR, as older and
