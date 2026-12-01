@@ -63,6 +63,9 @@ final class GameMouseInput {
     }
 
     void handleMouseOrStylusEvent(View view, MotionEvent event, int eventSource, GamePhysicalTouchpad touchpad) {
+        if (game.isSteamControllerLizardEvent(event.getDevice())) {
+            return;
+        }
         int buttonState = event.getButtonState();
         int changedButtons = buttonState ^ lastButtonState;
 

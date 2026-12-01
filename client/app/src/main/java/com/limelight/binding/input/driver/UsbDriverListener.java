@@ -13,6 +13,9 @@ public interface UsbDriverListener {
     void reportControllerMotion(int controllerId, byte motionType, float x, float y, float z);
     void reportControllerBattery(int controllerId, byte state, byte percentage);
 
+    /** Delivers an asynchronously queried 84-byte {@code 0x5500_0008} Steam Controller attributes packet. */
+    default void reportSteamAttributes(int controllerId, byte[] packet) {}
+
     void deviceRemoved(AbstractController controller);
     void deviceAdded(AbstractController controller);
 

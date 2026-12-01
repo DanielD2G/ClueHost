@@ -601,7 +601,7 @@ final class ControllerContextLifecycle {
         }
         byte type = context.arrivalType();
         if (!handler.prefConfig.sendControllers) return;
-        boolean isSc26 = context.device instanceof com.limelight.binding.input.driver.SteamController2026Driver;
+        boolean isSc26 = com.limelight.binding.input.driver.SteamController2026Driver.isSc26Controller(context.device);
         if (isSc26) {
             capabilities = com.limelight.binding.input.driver.SteamController2026Driver.scopeDriverCapabilities(type, capabilities);
         }

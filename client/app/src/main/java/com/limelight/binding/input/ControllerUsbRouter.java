@@ -302,7 +302,7 @@ final class ControllerUsbRouter {
                     context.rightStickY = (short) context.usbAxesOut[3];
                     context.leftTrigger = (byte) context.usbAxesOut[4];
                     context.rightTrigger = (byte) context.usbAxesOut[5];
-                    if (context.device instanceof com.limelight.binding.input.driver.SteamController2026Driver) {
+                    if (com.limelight.binding.input.driver.SteamController2026Driver.isSc26Controller(context.device)) {
                         byte type = context.arrivalType();
                         short scopedCaps = com.limelight.binding.input.driver.SteamController2026Driver.scopeDriverCapabilities(
                                 type, context.capabilities());
@@ -456,6 +456,30 @@ final class ControllerUsbRouter {
             context.reportedOwnBattery = true;
             handler.conn.sendControllerBatteryEvent((byte) context.controllerNumber, state, percentage);
         }
+    }
+
+    void reportSteamAttributes(int controllerId, byte[] packet) {
+        if (handler.stopped || !handler.prefConfig.sendControllers || packet == null
+                || packet.length != com.limelight.binding.input.driver.SteamController2026Driver.STEAM_ATTRIBUTES_BYTES
+                || !handler.conn.canSendControllerInput()) {
+            return;
+        }
+        ControllerHandler.UsbDeviceContext context = handler.usbDeviceContexts.get(controllerId);
+        if (context == null || !context.assignedControllerNumber) {
+            return;
+        }
+        byte type = context.arrivalType();
+        if (type != MoonBridge.LI_CTYPE_STEAM) {
+            return;
+        }
+        short caps = com.limelight.binding.input.driver.SteamController2026Driver.scopeDriverCapabilities(
+                type, context.capabilities());
+        if ((caps & com.limelight.binding.input.driver.SteamController2026Driver.LI_CCAP_STEAM_ATTRIBUTES) == 0) {
+            return;
+        }
+        byte[] copy = packet.clone();
+        copy[8] = (byte) context.controllerNumber;
+        handler.conn.sendSteamAttributesEvent((byte) context.controllerNumber, copy);
     }
 
     void deviceRemoved(AbstractController controller) {

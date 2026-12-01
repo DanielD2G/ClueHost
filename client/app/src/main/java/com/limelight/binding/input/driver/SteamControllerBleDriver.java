@@ -1,0 +1,1469 @@
+/**
+ * Direct Android Bluetooth LE ({@link android.bluetooth.BluetoothGatt}) driver for the physical
+ * Steam Controller (2026, "Ibex"/"Triton", VID {@code 0x28DE}, PID {@code 0x1303}).
+ *
+ * <p>Android claims the standard HOGP HID service and only exposes the controller's lizard-mode
+ * keyboard and mouse, but Valve's vendor GATT service ({@code 100f6c32-1735-4313-b402-38567131e5f3})
+ * remains open to apps. This driver negotiates an MTU of at least 48 bytes, subscribes to state
+ * ({@code 0x45}/{@code 0x47}) and battery ({@code 0x43}) notifications, clears digital mappings and
+ * disables lizard mode and the Steam watchdog via feature command characteristic {@code 0x100f6c34},
+ * queries firmware attributes ({@code 0x5500_0008}, transport {@code LI_SCATTR_TRANSPORT_BLE}),
+ * forwards host {@code 0x5504} haptics to writable output characteristics {@code 0x100f6cb5..0x100f6cbe}
+ * (without the leading report ID byte), filters link-owned registers out of host {@code 0x5505}
+ * settings, and restores lizard mode on stop.
+ *
+ * <p>GATT service/characteristic layout, serialized single-in-flight queue, MTU negotiation,
+ * ID-less report framing, keep-alive, and reserved-setting filtering follow
+ * {@code jlobue10/moonlight-android} ({@code SteamControllerBle.java}, GPL-3.0), Linux
+ * {@code hid-steam} (GPL-2.0+), SDL's {@code SDL_hidapi_steam_triton.c} (zlib), and
+ * {@code SteamController-Android} (MIT).
+ */
+package com.limelight.binding.input.driver;
+
+import android.annotation.SuppressLint;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothGatt;
+import android.bluetooth.BluetoothGattCallback;
+import android.bluetooth.BluetoothGattCharacteristic;
+import android.bluetooth.BluetoothGattDescriptor;
+import android.bluetooth.BluetoothGattService;
+import android.bluetooth.BluetoothProfile;
+import android.content.Context;
+import android.os.Build;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.Process;
+import android.os.SystemClock;
+
+import com.limelight.LimeLog;
+import com.limelight.nvstream.jni.MoonBridge;
+
+import java.util.ArrayDeque;
+import java.util.Arrays;
+import java.util.UUID;
+
+public class SteamControllerBleDriver extends AbstractController {
+
+    static final UUID VALVE_SERVICE = UUID.fromString("100f6c32-1735-4313-b402-38567131e5f3");
+    private static final long VALVE_UUID_MSB_TAIL = 0x17354313L;
+    private static final long VALVE_UUID_LSB = 0xb40238567131e5f3L;
+
+    static final long FEATURE_SHORT = 0x100f6c34L;
+    static final long STATE_45_SHORT = 0x100f6c7aL;
+    static final long STATE_47_SHORT = 0x100f6c7cL;
+    static final long NOTIFY_SHORT_LOW = 0x100f6c75L;
+    static final long NOTIFY_SHORT_HIGH = 0x100f6c7cL;
+    static final long BATTERY_SHORT = 0x100f6c78L;
+    static final long PING_SHORT = 0x100f6c79L;
+    static final long WRITE_SHORT_LOW = 0x100f6cb5L;
+    static final long WRITE_SHORT_HIGH = 0x100f6cbeL;
+
+    static final int OUTPUT_REPORT_FIRST = 0x80;
+    static final int OUTPUT_REPORT_COUNT = (int) (WRITE_SHORT_HIGH - WRITE_SHORT_LOW + 1);
+
+    private static final UUID CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
+    private static final int DESIRED_MTU = 100;
+    private static final int STATE_REPORT_MTU = 48;
+
+    private static final long KEEPALIVE_INTERVAL_MS = 1000L;
+    private static final long BATTERY_READ_DELAY_MS = 500L;
+    private static final long ATTRIBUTE_QUERY_DELAY_MS = 750L;
+    private static final long RECONNECT_DELAY_MS = 2000L;
+    private static final int MAX_RECONNECT_ATTEMPTS = 2;
+    private static final long WRITE_WATCHDOG_MS = 2000L;
+    private static final long SETUP_WATCHDOG_MS = 10_000L;
+    private static final long CONNECT_WATCHDOG_MS = 40_000L;
+    private static final long WRITE_RETRY_MS = 50L;
+    private static final long CLOSE_FALLBACK_MS = 400L;
+    private static final long RUMBLE_RESEND_MS = 40L;
+    private static final long RUMBLE_HOLD_MS = 500L;
+    private static final int MAX_PENDING_WRITES = 32;
+    private static final int MAX_PENDING_HOST_SETTINGS = 16;
+
+    private final Context context;
+    private final BluetoothDevice device;
+    private final boolean motionAllowed;
+    private final HandlerThread handlerThread;
+    private final Handler handler;
+
+    private volatile BluetoothGatt gatt;
+    private boolean connecting;
+    private BluetoothGatt earlyLost;
+    private BluetoothGatt earlyConnected;
+    private boolean linkConnected;
+    private boolean mtuRequested;
+    private boolean mtuRetried;
+    private boolean stateSubscribed;
+    private boolean linkReady;
+    private boolean announced;
+    private volatile boolean closing;
+    private volatile boolean stopped;
+    private boolean everConnected;
+    private int reconnectAttempts;
+    private int shortReportsLogged;
+
+    private volatile BluetoothGattCharacteristic writeChar;
+    private BluetoothGattCharacteristic batteryChar;
+    private volatile BluetoothGattCharacteristic stateChar;
+    private final ArrayDeque<BluetoothGattCharacteristic> pendingSubscriptions = new ArrayDeque<>();
+    private final BluetoothGattCharacteristic[] outputChars = new BluetoothGattCharacteristic[OUTPUT_REPORT_COUNT];
+    private final boolean[] outputProbed = new boolean[OUTPUT_REPORT_COUNT];
+    private final boolean[] outputRetried = new boolean[OUTPUT_REPORT_COUNT];
+    private final long[] outputRefusedMs = new long[OUTPUT_REPORT_COUNT];
+
+    private final ArrayDeque<Pending> writeQueue = new ArrayDeque<>();
+    private boolean writeBusy;
+    private long writeAttempt;
+    private long writeRejectedSinceMs = -1L;
+    private boolean forceNoResponse;
+    private Pending inFlight;
+    private boolean inFlightWithResponse;
+
+    private Runnable setupWatchdog;
+    private Runnable connectWatchdog;
+    private Runnable writeWatchdog;
+
+    // Firmware attribute query accumulator (guarded by this).
+    private int attributeReadsLeft;
+    private byte[] attrReply;
+    private byte[] devInfoReply;
+    private byte[] unitSerialReply;
+    private byte[] boardSerialReply;
+    private volatile byte[] cachedAttributes;
+
+    // Input, trackpad, motion, battery, and rumble state.
+    private final boolean[] padActive = new boolean[2];
+    private final float[] lastPadX = new float[2];
+    private final float[] lastPadY = new float[2];
+    private final float[] lastPadP = new float[2];
+    private byte lastBatteryState = MoonBridge.LI_BATTERY_STATE_UNKNOWN;
+    private byte lastBatteryPercent = MoonBridge.LI_BATTERY_PERCENTAGE_UNKNOWN;
+    private volatile long accelIntervalNs;
+    private volatile long gyroIntervalNs;
+    private long lastAccelNs;
+    private long lastGyroNs;
+    private volatile boolean imuActive;
+
+    private volatile boolean steamHapticActive;
+    private byte[] activeRumbleReport;
+    private long rumbleDeadlineMs;
+    private int batteryReadRetries;
+
+    private static final class Pending {
+        final BluetoothGattCharacteristic ch;
+        final byte[] bytes;
+        final boolean output;
+        final boolean hostSettings;
+        final boolean read;
+
+        Pending(BluetoothGattCharacteristic ch, byte[] bytes, boolean output, boolean hostSettings, boolean read) {
+            this.ch = ch;
+            this.bytes = bytes;
+            this.output = output;
+            this.hostSettings = hostSettings;
+            this.read = read;
+        }
+
+        int id() {
+            return bytes.length > 0 ? (bytes[0] & 0xFF) : -1;
+        }
+    }
+
+    public SteamControllerBleDriver(int deviceId, UsbDriverListener listener, Context context,
+                                    BluetoothDevice device, boolean motionAllowed) {
+        super(deviceId, listener, SteamController2026Driver.VALVE_VENDOR_ID,
+                SteamController2026Driver.PRODUCT_ID_BLE, device != null ? device.getAddress() : null);
+        this.context = context != null ? context.getApplicationContext() : null;
+        this.device = device;
+        this.motionAllowed = motionAllowed;
+        this.type = MoonBridge.LI_CTYPE_STEAM;
+        this.capabilities = motionAllowed
+                ? SteamController2026Driver.FULL_CAPABILITIES
+                : (short) (SteamController2026Driver.FULL_CAPABILITIES
+                & ~(MoonBridge.LI_CCAP_ACCEL | MoonBridge.LI_CCAP_GYRO));
+        this.supportedButtonFlags = SteamController2026Driver.SUPPORTED_BUTTONS;
+        if (context != null && device != null) {
+            this.handlerThread = new HandlerThread("SteamControllerBle-" + deviceId,
+                    Process.THREAD_PRIORITY_URGENT_DISPLAY);
+            this.handlerThread.start();
+            this.handler = new Handler(this.handlerThread.getLooper());
+        } else {
+            this.handlerThread = null;
+            this.handler = null;
+        }
+    }
+
+    /** Extracts the 32-bit Valve short UUID if {@code uuid} shares Valve's 128-bit base, else -1. */
+    static long shortUuid(UUID uuid) {
+        if (uuid == null || uuid.getLeastSignificantBits() != VALVE_UUID_LSB) {
+            return -1L;
+        }
+        long msb = uuid.getMostSignificantBits();
+        if ((msb & 0xFFFFFFFFL) != VALVE_UUID_MSB_TAIL) {
+            return -1L;
+        }
+        return (msb >>> 32) & 0xFFFFFFFFL;
+    }
+
+    /** Maps HID output report ID ({@code 0x80..0x89}) to {@link #outputChars} index, or -1. */
+    static int outputCharIndex(int reportId) {
+        int idx = reportId - OUTPUT_REPORT_FIRST;
+        return (idx >= 0 && idx < OUTPUT_REPORT_COUNT) ? idx : -1;
+    }
+
+    /** Strips the leading HID report ID byte from an output report before BLE GATT write. */
+    static byte[] stripOutputReportId(byte[] report) {
+        if (report == null || report.length <= 1) {
+            return new byte[0];
+        }
+        return Arrays.copyOfRange(report, 1, report.length);
+    }
+
+    /** Builds the ID-less BLE GATT {@code 0x87} link setup/keep-alive command. */
+    static byte[] buildLinkSettingsCommand(boolean active, boolean imuEnabled) {
+        int lizard = active ? 0 : 1;
+        int imu = (active && imuEnabled) ? SteamController2026Driver.IMU_MODE_GYRO_ACCEL : 0;
+        return new byte[] {
+                SteamController2026Driver.CMD_SET_SETTINGS_VALUES,
+                9,
+                SteamController2026Driver.SETTING_LIZARD_MODE,
+                (byte) lizard,
+                0,
+                SteamController2026Driver.SETTING_IMU_MODE,
+                (byte) (imu & 0xFF),
+                (byte) ((imu >> 8) & 0xFF),
+                SteamController2026Driver.SETTING_STEAM_WATCHDOG_ENABLE,
+                0,
+                0,
+        };
+    }
+
+    /** Builds the ID-less BLE GATT {@code 0xAE} string attribute query padded to {@code 0x15} payload bytes. */
+    static byte[] buildStringAttributeQuery(int tag) {
+        byte[] cmd = new byte[2 + SteamController2026Driver.STRING_ATTRIBUTE_REQUEST_LENGTH];
+        cmd[0] = SteamController2026Driver.CMD_GET_STRING_ATTRIBUTE;
+        cmd[1] = (byte) SteamController2026Driver.STRING_ATTRIBUTE_REQUEST_LENGTH;
+        cmd[2] = (byte) tag;
+        return cmd;
+    }
+
+    /** Classifies stop commands so they are never evicted from the bounded BLE write queue. */
+    static int stopKey(byte[] b, boolean output) {
+        if (b == null || b.length == 0 || !output) {
+            return -1;
+        }
+        int id = b[0] & 0xFF;
+        switch (id) {
+            case 0x80:
+                return b.length >= 10 && b[4] == 0 && b[5] == 0 && b[7] == 0 && b[8] == 0 ? 0x8000 : -1;
+            case 0x81:
+                return b.length >= 8 && ((b[2] == 0 && b[3] == 0) || (b[6] == 0 && b[7] == 0))
+                        ? (0x8100 | (b[1] & 0xFF)) : -1;
+            case 0x82:
+                return b.length >= 4 && b[2] == 0 ? (0x8200 | (b[1] & 0xFF)) : -1;
+            default:
+                return -1;
+        }
+    }
+
+    public String getAddress() {
+        return device != null ? device.getAddress() : "";
+    }
+
+    public boolean isLinkUp() {
+        return gatt != null;
+    }
+
+    public synchronized boolean isLinkReady() {
+        return linkReady && !stopped;
+    }
+
+    @Override
+    public byte[] readSteamAttributesPacket(byte controllerNumber) {
+        byte[] attrs = cachedAttributes;
+        if (!SteamController2026Driver.hasValidAttributes(attrs)) {
+            return null;
+        }
+        byte[] copy = attrs.clone();
+        copy[8] = controllerNumber;
+        return copy;
+    }
+
+    @SuppressLint("MissingPermission")
+    @Override
+    public boolean start() {
+        if (device == null || context == null || handler == null) {
+            return false;
+        }
+        synchronized (this) {
+            if (stopped) return false;
+            if (connecting || gatt != null) return true;
+            connecting = true;
+            closing = false;
+        }
+        LimeLog.info("SteamControllerBle: connecting to " + device.getAddress());
+        BluetoothGatt connected = null;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                connected = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE);
+            } else {
+                connected = device.connectGatt(context, false, gattCallback);
+            }
+        } catch (SecurityException e) {
+            LimeLog.warning("SteamControllerBle: no Bluetooth permission: " + e.getMessage());
+        }
+        BluetoothGatt lost = null;
+        BluetoothGatt reached = null;
+        boolean published = false;
+        synchronized (this) {
+            connecting = false;
+            if (!stopped) {
+                gatt = connected;
+                published = true;
+                if (connected != null) {
+                    if (earlyLost == connected) {
+                        lost = connected;
+                    } else if (earlyConnected == connected) {
+                        reached = connected;
+                    } else {
+                        armConnectWatchdog(connected);
+                    }
+                }
+                earlyLost = null;
+                earlyConnected = null;
+            }
+        }
+        if (published) {
+            if (lost != null) {
+                onLinkLost(lost);
+                return false;
+            }
+            if (reached != null) {
+                onConnected(reached);
+            }
+            return connected != null;
+        }
+        if (connected != null) {
+            try {
+                connected.disconnect();
+                connected.close();
+            } catch (SecurityException | IllegalStateException ignored) {
+            }
+        }
+        return false;
+    }
+
+    @SuppressLint("MissingPermission")
+    @Override
+    public void stop() {
+        BluetoothGatt g;
+        boolean restore;
+        boolean wasAnnounced;
+        synchronized (this) {
+            if (stopped) return;
+            stopped = true;
+            g = gatt;
+            restore = g != null && writeChar != null && handler != null;
+            closing = restore;
+            if (restore) {
+                writeQueue.clear();
+                BluetoothGattCharacteristic rumbleCh = outputChar(SteamController2026Driver.HAPTIC_RUMBLE_ID & 0xFF);
+                if (rumbleCh != null) {
+                    writeQueue.add(new Pending(rumbleCh,
+                            SteamController2026Driver.buildRumbleReport((short) 0, (short) 0), true, false, false));
+                }
+                writeQueue.add(new Pending(writeChar,
+                        new byte[] {SteamController2026Driver.CMD_SET_DEFAULT_DIGITAL_MAPPINGS, 0}, false, false, false));
+                writeQueue.add(new Pending(writeChar,
+                        new byte[] {SteamController2026Driver.CMD_LOAD_DEFAULT_SETTINGS, 0}, false, false, false));
+            }
+            wasAnnounced = announced;
+            announced = false;
+            linkReady = false;
+        }
+        if (handler != null) {
+            handler.removeCallbacksAndMessages(null);
+        }
+        if (restore) {
+            flushWrites();
+            handler.postDelayed(closeLink, CLOSE_FALLBACK_MS);
+        } else {
+            closeLink.run();
+        }
+        if (wasAnnounced) {
+            releaseTouches();
+            notifyDeviceRemoved();
+        }
+    }
+
+    private final Runnable closeLink = new Runnable() {
+        @SuppressLint("MissingPermission")
+        @Override
+        public void run() {
+            if (handler != null) {
+                handler.removeCallbacks(this);
+            }
+            BluetoothGatt g = gatt;
+            gatt = null;
+            try {
+                if (g != null) {
+                    g.disconnect();
+                    g.close();
+                }
+            } catch (SecurityException | IllegalStateException ignored) {
+            }
+            if (stopped && handlerThread != null) {
+                handlerThread.quitSafely();
+            }
+        }
+    };
+
+    private void armSetupWatchdog(BluetoothGatt armed) {
+        disarmSetupWatchdog();
+        setupWatchdog = () -> {
+            BluetoothGatt g = gatt;
+            if (g == armed && g != null && !announced && !stopped) {
+                LimeLog.warning("SteamControllerBle: setup timed out; recycling link");
+                onLinkLost(g);
+            }
+        };
+        handler.postDelayed(setupWatchdog, SETUP_WATCHDOG_MS);
+    }
+
+    private void disarmSetupWatchdog() {
+        if (handler != null && setupWatchdog != null) {
+            handler.removeCallbacks(setupWatchdog);
+        }
+    }
+
+    private void armConnectWatchdog(BluetoothGatt armed) {
+        disarmConnectWatchdog();
+        connectWatchdog = () -> {
+            BluetoothGatt g = gatt;
+            boolean pending;
+            synchronized (this) {
+                pending = g == armed && g != null && !linkConnected && !stopped;
+            }
+            if (pending) {
+                LimeLog.warning("SteamControllerBle: connect timed out; recycling link");
+                onLinkLost(g);
+            }
+        };
+        handler.postDelayed(connectWatchdog, CONNECT_WATCHDOG_MS);
+    }
+
+    private void disarmConnectWatchdog() {
+        if (handler != null && connectWatchdog != null) {
+            handler.removeCallbacks(connectWatchdog);
+        }
+    }
+
+    private void armWriteWatchdog(long attempt) {
+        disarmWriteWatchdog();
+        writeWatchdog = () -> {
+            BluetoothGatt expired;
+            synchronized (this) {
+                if (!writeBusy || writeAttempt != attempt) {
+                    return;
+                }
+                expired = gatt;
+            }
+            LimeLog.warning("SteamControllerBle: GATT write timed out; recycling link");
+            if (closing) {
+                closeLink.run();
+            } else if (expired != null) {
+                onLinkLost(expired);
+            }
+        };
+        handler.postDelayed(writeWatchdog, WRITE_WATCHDOG_MS);
+    }
+
+    private void disarmWriteWatchdog() {
+        if (handler != null && writeWatchdog != null) {
+            handler.removeCallbacks(writeWatchdog);
+        }
+    }
+
+    private final Runnable keepAlive = new Runnable() {
+        @Override
+        public void run() {
+            if (stopped || gatt == null || writeChar == null) {
+                return;
+            }
+            enqueueWrite(new byte[] {SteamController2026Driver.CMD_CLEAR_DIGITAL_MAPPINGS, 0});
+            enqueueWrite(buildLinkSettingsCommand(true, imuActive));
+            handler.postDelayed(this, KEEPALIVE_INTERVAL_MS);
+        }
+    };
+
+    private final Runnable batteryRead = new Runnable() {
+        @SuppressLint("MissingPermission")
+        @Override
+        public void run() {
+            BluetoothGatt current = gatt;
+            BluetoothGattCharacteristic ch = batteryChar;
+            if (current == null || ch == null || stopped) {
+                return;
+            }
+            boolean accepted = false;
+            try {
+                accepted = current.readCharacteristic(ch);
+            } catch (SecurityException | IllegalStateException ignored) {
+            }
+            if (!accepted && batteryReadRetries++ < 4) {
+                handler.postDelayed(this, 250L);
+            }
+        }
+    };
+
+    private final Runnable attributeQuery = new Runnable() {
+        @Override
+        public void run() {
+            BluetoothGattCharacteristic ch = writeChar;
+            if (stopped || gatt == null || ch == null) {
+                return;
+            }
+            if ((ch.getProperties() & BluetoothGattCharacteristic.PROPERTY_READ) == 0) {
+                return;
+            }
+            synchronized (SteamControllerBleDriver.this) {
+                attributeReadsLeft = 4;
+                attrReply = null;
+                devInfoReply = null;
+                unitSerialReply = null;
+                boardSerialReply = null;
+            }
+            enqueueQuery(ch, new byte[] {SteamController2026Driver.CMD_GET_ATTRIBUTES_VALUES, 0});
+            enqueueQuery(ch, new byte[] {SteamController2026Driver.CMD_GET_DEVICE_INFO, 1, 0});
+            enqueueQuery(ch, buildStringAttributeQuery(SteamController2026Driver.STRING_ATTR_UNIT_SERIAL));
+            enqueueQuery(ch, buildStringAttributeQuery(SteamController2026Driver.STRING_ATTR_BOARD_SERIAL));
+        }
+
+        private void enqueueQuery(BluetoothGattCharacteristic ch, byte[] cmd) {
+            enqueue(new Pending(ch, cmd, false, false, false));
+            enqueue(new Pending(ch, cmd, false, false, true));
+        }
+    };
+
+    private final Runnable retryFlush = this::flushWrites;
+
+    private final Runnable rumbleRefresh = new Runnable() {
+        @Override
+        public void run() {
+            if (stopped || gatt == null || writeChar == null || activeRumbleReport == null) {
+                return;
+            }
+            long now = SystemClock.uptimeMillis();
+            if (now >= rumbleDeadlineMs) {
+                activeRumbleReport = null;
+                enqueueOutput(SteamController2026Driver.buildRumbleReport((short) 0, (short) 0));
+                return;
+            }
+            enqueueOutput(activeRumbleReport);
+            long remaining = Math.max(1L, rumbleDeadlineMs - now);
+            handler.postDelayed(this, Math.min(RUMBLE_RESEND_MS, remaining));
+        }
+    };
+
+    private final BluetoothGattCallback gattCallback = new BluetoothGattCallback() {
+        @SuppressLint("MissingPermission")
+        @Override
+        public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
+            if (stopped) {
+                return;
+            }
+            if (g != gatt) {
+                synchronized (SteamControllerBleDriver.this) {
+                    if (connecting && gatt == null) {
+                        if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
+                            earlyConnected = g;
+                        } else {
+                            earlyLost = g;
+                            if (earlyConnected == g) earlyConnected = null;
+                        }
+                    }
+                }
+                return;
+            }
+            if (newState == BluetoothProfile.STATE_CONNECTED) {
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    onLinkLost(g);
+                    return;
+                }
+                onConnected(g);
+            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                LimeLog.info("SteamControllerBle: disconnected (status=" + status + ")");
+                onLinkLost(g);
+            }
+        }
+
+        @SuppressLint("MissingPermission")
+        @Override
+        public void onMtuChanged(BluetoothGatt g, int mtu, int status) {
+            boolean retryMtu;
+            synchronized (SteamControllerBleDriver.this) {
+                if (stopped || g != gatt || !mtuRequested) {
+                    return;
+                }
+                mtuRequested = false;
+                retryMtu = mtu < STATE_REPORT_MTU && !mtuRetried;
+                if (retryMtu) {
+                    mtuRetried = true;
+                    mtuRequested = true;
+                }
+            }
+            LimeLog.info("SteamControllerBle: MTU " + mtu);
+            if (mtu < STATE_REPORT_MTU) {
+                if (retryMtu) {
+                    if (!g.requestMtu(DESIRED_MTU)) {
+                        onLinkLost(g);
+                    }
+                } else {
+                    LimeLog.warning("SteamControllerBle: MTU " + mtu + " too small for 45-byte state reports");
+                    onLinkLost(g);
+                }
+                return;
+            }
+            if (!g.discoverServices()) {
+                onLinkLost(g);
+            }
+        }
+
+        @SuppressLint("MissingPermission")
+        @Override
+        public void onServicesDiscovered(BluetoothGatt g, int status) {
+            if (stopped || g != gatt) {
+                return;
+            }
+            BluetoothGattService service = g.getService(VALVE_SERVICE);
+            if (status != BluetoothGatt.GATT_SUCCESS || service == null) {
+                LimeLog.warning("SteamControllerBle: Valve GATT service not found (status=" + status + ")");
+                onLinkLost(g);
+                return;
+            }
+            synchronized (SteamControllerBleDriver.this) {
+                pendingSubscriptions.clear();
+                stateSubscribed = false;
+                stateChar = null;
+                writeChar = null;
+                batteryChar = null;
+                Arrays.fill(outputChars, null);
+                Arrays.fill(outputProbed, false);
+                Arrays.fill(outputRetried, false);
+                Arrays.fill(outputRefusedMs, 0L);
+
+                BluetoothGattCharacteristic legacyWrite = null;
+                BluetoothGattCharacteristic previousState = null;
+                ArrayDeque<BluetoothGattCharacteristic> otherNotify = new ArrayDeque<>();
+                for (BluetoothGattCharacteristic ch : service.getCharacteristics()) {
+                    long shortId = shortUuid(ch.getUuid());
+                    int props = ch.getProperties();
+                    boolean notify = (props & BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0;
+                    boolean writable = (props & (BluetoothGattCharacteristic.PROPERTY_WRITE
+                            | BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE)) != 0;
+                    if ((shortId == STATE_45_SHORT || shortId == STATE_47_SHORT) && notify
+                            && (stateChar == null || shortId == STATE_47_SHORT)) {
+                        previousState = stateChar;
+                        stateChar = ch;
+                    } else if (notify && shortId >= NOTIFY_SHORT_LOW && shortId <= NOTIFY_SHORT_HIGH) {
+                        otherNotify.add(ch);
+                    }
+                    if (shortId == BATTERY_SHORT) {
+                        batteryChar = ch;
+                    }
+                    if (shortId == FEATURE_SHORT && writable) {
+                        writeChar = ch;
+                    } else if (writable && shortId >= WRITE_SHORT_LOW && shortId <= WRITE_SHORT_HIGH) {
+                        outputChars[(int) (shortId - WRITE_SHORT_LOW)] = ch;
+                        if (legacyWrite == null) {
+                            legacyWrite = ch;
+                        }
+                    }
+                }
+                if (previousState != null) {
+                    otherNotify.add(previousState);
+                }
+                if (writeChar == null && legacyWrite != null) {
+                    writeChar = legacyWrite;
+                }
+                if (stateChar != null) {
+                    pendingSubscriptions.add(stateChar);
+                }
+                if (batteryChar != null && (batteryChar.getProperties()
+                        & BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0) {
+                    otherNotify.remove(batteryChar);
+                    pendingSubscriptions.add(batteryChar);
+                }
+                pendingSubscriptions.addAll(otherNotify);
+            }
+
+            boolean anyStateSource;
+            synchronized (SteamControllerBleDriver.this) {
+                anyStateSource = stateChar != null;
+                for (BluetoothGattCharacteristic ch : pendingSubscriptions) {
+                    anyStateSource |= carriesState(ch);
+                }
+            }
+            if (writeChar == null || !anyStateSource) {
+                onLinkLost(g);
+                return;
+            }
+            if (!subscribeNext(g)) {
+                onReady(g);
+            }
+        }
+
+        @Override
+        public void onDescriptorWrite(BluetoothGatt g, BluetoothGattDescriptor descriptor, int status) {
+            if (stopped || g != gatt) {
+                return;
+            }
+            if (status == BluetoothGatt.GATT_SUCCESS && carriesState(descriptor.getCharacteristic())) {
+                stateSubscribed = true;
+            }
+            if (!subscribeNext(g)) {
+                onReady(g);
+            }
+        }
+
+        @Override
+        public void onCharacteristicWrite(BluetoothGatt g, BluetoothGattCharacteristic ch, int status) {
+            if (g != gatt) {
+                return;
+            }
+            Pending failed;
+            boolean withResponse;
+            int index = -1;
+            synchronized (SteamControllerBleDriver.this) {
+                if (g != gatt) {
+                    return;
+                }
+                if (stopped && !closing) {
+                    writeBusy = false;
+                    return;
+                }
+                failed = inFlight;
+                inFlight = null;
+                writeRejectedSinceMs = -1L;
+                withResponse = inFlightWithResponse;
+                if (failed != null && failed.output) {
+                    index = outputCharIndex(failed.id());
+                    if (index >= 0 && withResponse && !outputProbed[index]) {
+                        outputProbed[index] = true;
+                    }
+                }
+            }
+            boolean retryWithoutResponse = false;
+            boolean retryLater = false;
+            if (status != BluetoothGatt.GATT_SUCCESS && failed != null) {
+                boolean peerRefusal = status > 0 && status < 0x80;
+                if (failed.output && peerRefusal && index >= 0) {
+                    long now = SystemClock.uptimeMillis();
+                    synchronized (SteamControllerBleDriver.this) {
+                        if (g != gatt) return;
+                        boolean again = outputRetried[index] && now - outputRefusedMs[index] < WRITE_WATCHDOG_MS;
+                        if (!again) {
+                            outputRetried[index] = true;
+                            outputRefusedMs[index] = now;
+                            outputProbed[index] = false;
+                            retryLater = true;
+                        }
+                    }
+                } else if (withResponse && !peerRefusal
+                        && (ch.getProperties() & BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0) {
+                    retryWithoutResponse = true;
+                }
+            }
+            boolean drained;
+            synchronized (SteamControllerBleDriver.this) {
+                if (g != gatt) {
+                    return;
+                }
+                disarmWriteWatchdog();
+                writeBusy = false;
+                if (retryWithoutResponse || retryLater) {
+                    forceNoResponse |= retryWithoutResponse;
+                    writeQueue.addFirst(failed);
+                }
+                drained = closing && writeQueue.isEmpty();
+            }
+            if (drained) {
+                handler.post(closeLink);
+                return;
+            }
+            if (retryLater) {
+                handler.removeCallbacks(retryFlush);
+                handler.postDelayed(retryFlush, WRITE_RETRY_MS);
+                return;
+            }
+            flushWrites();
+        }
+
+        @SuppressWarnings("deprecation")
+        @Override
+        public void onCharacteristicRead(BluetoothGatt g, BluetoothGattCharacteristic ch, int status) {
+            handleCharacteristicRead(g, ch, ch.getValue(), status);
+        }
+
+        @Override
+        public void onCharacteristicRead(BluetoothGatt g, BluetoothGattCharacteristic ch, byte[] value, int status) {
+            handleCharacteristicRead(g, ch, value, status);
+        }
+
+        @SuppressWarnings("deprecation")
+        @Override
+        public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic ch) {
+            handleCharacteristicChanged(g, ch, ch.getValue());
+        }
+
+        @Override
+        public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic ch, byte[] value) {
+            handleCharacteristicChanged(g, ch, value);
+        }
+    };
+
+    private void handleCharacteristicRead(BluetoothGatt g, BluetoothGattCharacteristic ch, byte[] value, int status) {
+        if (g != gatt) {
+            return;
+        }
+        Pending query = null;
+        byte[] readyPacket = null;
+        boolean drained = false;
+        synchronized (this) {
+            if (g != gatt) {
+                return;
+            }
+            if (inFlight != null && inFlight.read && inFlight.ch == ch) {
+                query = inFlight;
+                inFlight = null;
+                writeRejectedSinceMs = -1L;
+                disarmWriteWatchdog();
+                writeBusy = false;
+                if (stopped && !closing) {
+                    return;
+                }
+                noteAttributeReplyLocked(query, value, status);
+                readyPacket = finishAttributeReadLocked();
+                drained = closing && writeQueue.isEmpty();
+            }
+        }
+        if (query == null) {
+            if (!stopped && status == BluetoothGatt.GATT_SUCCESS && shortUuid(ch.getUuid()) == BATTERY_SHORT) {
+                handleBatteryPayload(value);
+            }
+            return;
+        }
+        if (readyPacket != null) {
+            listener.reportSteamAttributes(getControllerId(), readyPacket);
+        }
+        if (drained) {
+            handler.post(closeLink);
+            return;
+        }
+        flushWrites();
+    }
+
+    private void noteAttributeReplyLocked(Pending query, byte[] value, int status) {
+        if (status != BluetoothGatt.GATT_SUCCESS || value == null || value.length < 2) {
+            return;
+        }
+        int expectedId = query.id();
+        if ((value[0] & 0xFF) != expectedId) {
+            return;
+        }
+        byte[] copy = value.clone();
+        if (expectedId == (SteamController2026Driver.CMD_GET_ATTRIBUTES_VALUES & 0xFF)) {
+            attrReply = copy;
+        } else if (expectedId == (SteamController2026Driver.CMD_GET_DEVICE_INFO & 0xFF)) {
+            devInfoReply = copy;
+        } else if (expectedId == (SteamController2026Driver.CMD_GET_STRING_ATTRIBUTE & 0xFF) && query.bytes.length >= 3) {
+            if (query.bytes[2] == SteamController2026Driver.STRING_ATTR_UNIT_SERIAL) {
+                unitSerialReply = copy;
+            } else if (query.bytes[2] == SteamController2026Driver.STRING_ATTR_BOARD_SERIAL) {
+                boardSerialReply = copy;
+            }
+        }
+    }
+
+    private byte[] finishAttributeReadLocked() {
+        if (attributeReadsLeft <= 0 || --attributeReadsLeft > 0) {
+            return null;
+        }
+        if (stopped) {
+            return null;
+        }
+        byte[] pkt = SteamController2026Driver.buildAttributesPacketFromBleReplies(
+                (byte) 0, attrReply, devInfoReply, unitSerialReply, boardSerialReply);
+        if (!SteamController2026Driver.hasValidAttributes(pkt)) {
+            return null;
+        }
+        cachedAttributes = pkt;
+        return pkt.clone();
+    }
+
+    private void handleCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic ch, byte[] data) {
+        if (stopped || g != gatt || data == null) {
+            return;
+        }
+        long shortId = shortUuid(ch.getUuid());
+        if (shortId == BATTERY_SHORT) {
+            handleBatteryPayload(data);
+        } else if (shortId == PING_SHORT) {
+            // Haptic acknowledgement (report 0x44); ignored.
+        } else if (data.length >= SteamController2026Driver.INPUT_PAYLOAD_WIRELESS_SIZE && carriesState(ch)) {
+            handleStatePayloadAt(data, shortId == STATE_47_SHORT, SystemClock.elapsedRealtimeNanos());
+        } else if (shortReportsLogged < 5) {
+            shortReportsLogged++;
+            LimeLog.warning("SteamControllerBle: short " + data.length + "-byte report on 0x" + Long.toHexString(shortId));
+        }
+    }
+
+    /** Decodes one ID-less 45-byte BLE state notification ({@code 0x45} or timestamped {@code 0x47}). */
+    void handleStatePayloadAt(byte[] payload, boolean timestamped, long nowNs) {
+        if (payload == null || payload.length < SteamController2026Driver.INPUT_PAYLOAD_WIRELESS_SIZE) {
+            return;
+        }
+        int padShift = timestamped ? 2 : 0;
+        int rawButtons = SteamController2026Driver.readLeInt(payload, 1);
+        buttonFlags = SteamController2026Driver.decodeButtons(rawButtons);
+        leftTrigger = SteamController2026Driver.triggerToFloat(SteamController2026Driver.readLeShort(payload, 5));
+        rightTrigger = SteamController2026Driver.triggerToFloat(SteamController2026Driver.readLeShort(payload, 7));
+        leftStickX = SteamController2026Driver.stickToFloat(SteamController2026Driver.readLeShort(payload, 9));
+        leftStickY = -SteamController2026Driver.stickToFloat(SteamController2026Driver.readLeShort(payload, 11));
+        rightStickX = SteamController2026Driver.stickToFloat(SteamController2026Driver.readLeShort(payload, 13));
+        rightStickY = -SteamController2026Driver.stickToFloat(SteamController2026Driver.readLeShort(payload, 15));
+        reportInput();
+
+        stepTrackpad((byte) 0, (rawButtons & SteamController2026Driver.SC26_BTN_LEFT_PAD_TOUCH) != 0,
+                SteamController2026Driver.readLeShort(payload, 17 + padShift),
+                SteamController2026Driver.readLeShort(payload, 19 + padShift),
+                SteamController2026Driver.readLeU16(payload, 21 + padShift));
+        stepTrackpad((byte) 1, (rawButtons & SteamController2026Driver.SC26_BTN_RIGHT_PAD_TOUCH) != 0,
+                SteamController2026Driver.readLeShort(payload, 23 + padShift),
+                SteamController2026Driver.readLeShort(payload, 25 + padShift),
+                SteamController2026Driver.readLeU16(payload, 27 + padShift));
+
+        long aInt = accelIntervalNs;
+        if (aInt != 0L && (lastAccelNs == 0L || nowNs - lastAccelNs >= aInt)) {
+            float ax = SteamController2026Driver.readLeShort(payload, 33) * SteamController2026Driver.ACCEL_SCALE;
+            float ay = SteamController2026Driver.readLeShort(payload, 35) * SteamController2026Driver.ACCEL_SCALE;
+            float az = SteamController2026Driver.readLeShort(payload, 37) * SteamController2026Driver.ACCEL_SCALE;
+            listener.reportControllerMotion(getControllerId(), MoonBridge.LI_MOTION_TYPE_ACCEL, ax, az, -ay);
+            lastAccelNs = SteamController2026Driver.advanceMotionTimestamp(lastAccelNs, nowNs, aInt);
+        }
+        long gInt = gyroIntervalNs;
+        if (gInt != 0L && (lastGyroNs == 0L || nowNs - lastGyroNs >= gInt)) {
+            float gx = SteamController2026Driver.readLeShort(payload, 39) * SteamController2026Driver.GYRO_SCALE;
+            float gy = SteamController2026Driver.readLeShort(payload, 41) * SteamController2026Driver.GYRO_SCALE;
+            float gz = SteamController2026Driver.readLeShort(payload, 43) * SteamController2026Driver.GYRO_SCALE;
+            listener.reportControllerMotion(getControllerId(), MoonBridge.LI_MOTION_TYPE_GYRO, gx, gz, -gy);
+            lastGyroNs = SteamController2026Driver.advanceMotionTimestamp(lastGyroNs, nowNs, gInt);
+        }
+    }
+
+    /** Decodes an ID-less BLE battery payload ({@code [chargeState, percent, ...]}). */
+    void handleBatteryPayload(byte[] payload) {
+        if (payload == null || payload.length < 2) {
+            return;
+        }
+        byte state = SteamController2026Driver.decodeBatteryState(payload[0] & 0xFF);
+        byte pct = (byte) Math.min(100, payload[1] & 0xFF);
+        if (state != lastBatteryState || pct != lastBatteryPercent) {
+            lastBatteryState = state;
+            lastBatteryPercent = pct;
+            listener.reportControllerBattery(getControllerId(), state, pct);
+        }
+    }
+
+    private void stepTrackpad(byte pad, boolean touched, short rawX, short rawY, int rawPressure) {
+        int idx = pad & 1;
+        if (touched) {
+            float x = SteamController2026Driver.clampUnit((rawX + 32768) / 65535.0f);
+            float y = SteamController2026Driver.clampUnit((32768 - rawY) / 65535.0f);
+            float p = SteamController2026Driver.clampUnit(Math.min(65535, rawPressure << 1) / 65535.0f);
+            byte event;
+            if (!padActive[idx]) {
+                padActive[idx] = true;
+                event = MoonBridge.LI_TOUCH_EVENT_DOWN;
+            } else if (lastPadX[idx] != x || lastPadY[idx] != y || lastPadP[idx] != p) {
+                event = MoonBridge.LI_TOUCH_EVENT_MOVE;
+            } else {
+                return;
+            }
+            lastPadX[idx] = x;
+            lastPadY[idx] = y;
+            lastPadP[idx] = p;
+            listener.reportControllerTouch(getControllerId(), event, pad, idx, x, y, p);
+        } else if (padActive[idx]) {
+            padActive[idx] = false;
+            lastPadP[idx] = 0.0f;
+            listener.reportControllerTouch(
+                    getControllerId(), MoonBridge.LI_TOUCH_EVENT_UP, pad, idx, lastPadX[idx], lastPadY[idx], 0.0f);
+        }
+    }
+
+    private void releaseTouches() {
+        for (int idx = 0; idx < 2; idx++) {
+            if (padActive[idx]) {
+                padActive[idx] = false;
+                lastPadP[idx] = 0.0f;
+                listener.reportControllerTouch(
+                        getControllerId(), MoonBridge.LI_TOUCH_EVENT_UP, (byte) idx, idx, lastPadX[idx], lastPadY[idx], 0.0f);
+            }
+        }
+    }
+
+    private void forgetTouches() {
+        padActive[0] = false;
+        padActive[1] = false;
+    }
+
+    @SuppressLint("MissingPermission")
+    @SuppressWarnings("deprecation")
+    private boolean subscribeNext(BluetoothGatt g) {
+        BluetoothGattCharacteristic ch;
+        synchronized (this) {
+            ch = pendingSubscriptions.poll();
+        }
+        if (ch == null) {
+            return false;
+        }
+        if (!g.setCharacteristicNotification(ch, true)) {
+            onLinkLost(g);
+            return true;
+        }
+        BluetoothGattDescriptor cccd = ch.getDescriptor(CCCD);
+        if (cccd == null) {
+            if (carriesState(ch)) {
+                stateSubscribed = true;
+            }
+            return subscribeNext(g);
+        }
+        cccd.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+        if (!g.writeDescriptor(cccd)) {
+            onLinkLost(g);
+        }
+        return true;
+    }
+
+    private boolean carriesState(BluetoothGattCharacteristic ch) {
+        BluetoothGattCharacteristic selected = stateChar;
+        if (selected != null) {
+            return ch == selected;
+        }
+        long shortId = shortUuid(ch.getUuid());
+        return shortId >= NOTIFY_SHORT_LOW && shortId <= NOTIFY_SHORT_HIGH
+                && shortId != BATTERY_SHORT && shortId != PING_SHORT;
+    }
+
+    @SuppressLint("MissingPermission")
+    private void onConnected(BluetoothGatt g) {
+        synchronized (this) {
+            if (stopped || g != gatt || linkConnected) {
+                return;
+            }
+            everConnected = true;
+            linkConnected = true;
+            mtuRetried = false;
+            mtuRequested = true;
+            disarmConnectWatchdog();
+            armSetupWatchdog(g);
+        }
+        LimeLog.info("SteamControllerBle: connected, negotiating MTU");
+        g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH);
+        if (!g.requestMtu(DESIRED_MTU)) {
+            synchronized (this) {
+                if (stopped || g != gatt) {
+                    return;
+                }
+                mtuRequested = false;
+            }
+            if (!g.discoverServices()) {
+                onLinkLost(g);
+            }
+        }
+    }
+
+    private void onReady(BluetoothGatt g) {
+        if (stopped || g != gatt) {
+            return;
+        }
+        if (!stateSubscribed) {
+            LimeLog.warning("SteamControllerBle: state subscription failed");
+            onLinkLost(g);
+            return;
+        }
+        synchronized (this) {
+            if (linkReady) {
+                return;
+            }
+            linkReady = true;
+        }
+        reconnectAttempts = 0;
+        disarmSetupWatchdog();
+        enqueueWrite(new byte[] {SteamController2026Driver.CMD_CLEAR_DIGITAL_MAPPINGS, 0});
+        enqueueWrite(buildLinkSettingsCommand(true, imuActive));
+        if (batteryChar != null) {
+            batteryReadRetries = 0;
+            handler.removeCallbacks(batteryRead);
+            handler.postDelayed(batteryRead, BATTERY_READ_DELAY_MS);
+        }
+        handler.removeCallbacks(attributeQuery);
+        handler.postDelayed(attributeQuery, ATTRIBUTE_QUERY_DELAY_MS);
+        handler.removeCallbacks(keepAlive);
+        handler.postDelayed(keepAlive, KEEPALIVE_INTERVAL_MS);
+        synchronized (this) {
+            if (stopped || announced) {
+                return;
+            }
+            announced = true;
+            forgetTouches();
+            LimeLog.info("SteamControllerBle: ready, reporting as LI_CTYPE_STEAM");
+            notifyDeviceAdded();
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private void onLinkLost(BluetoothGatt g) {
+        boolean wasAnnounced;
+        synchronized (this) {
+            if (g == null || g != gatt) {
+                return;
+            }
+            gatt = null;
+            linkConnected = false;
+            mtuRequested = false;
+            earlyLost = null;
+            earlyConnected = null;
+            disarmConnectWatchdog();
+            disarmSetupWatchdog();
+            disarmWriteWatchdog();
+            if (handler != null) {
+                handler.removeCallbacks(keepAlive);
+                handler.removeCallbacks(rumbleRefresh);
+                handler.removeCallbacks(retryFlush);
+                handler.removeCallbacks(batteryRead);
+                handler.removeCallbacks(attributeQuery);
+            }
+            attributeReadsLeft = 0;
+            cachedAttributes = null;
+            writeQueue.clear();
+            writeBusy = false;
+            writeRejectedSinceMs = -1L;
+            writeChar = null;
+            batteryChar = null;
+            stateChar = null;
+            pendingSubscriptions.clear();
+            stateSubscribed = false;
+            Arrays.fill(outputChars, null);
+            Arrays.fill(outputProbed, false);
+            Arrays.fill(outputRetried, false);
+            Arrays.fill(outputRefusedMs, 0L);
+            activeRumbleReport = null;
+            shortReportsLogged = 0;
+            forceNoResponse = false;
+            inFlight = null;
+            wasAnnounced = announced;
+            announced = false;
+            linkReady = false;
+        }
+        if (wasAnnounced) {
+            releaseTouches();
+            notifyDeviceRemoved();
+        }
+        try {
+            g.close();
+        } catch (SecurityException | IllegalStateException ignored) {
+        }
+        if (!stopped && !everConnected) {
+            LimeLog.info("SteamControllerBle: " + getAddress() + " unreachable; waiting for ACL connect");
+            return;
+        }
+        if (!stopped && handler != null && reconnectAttempts++ < MAX_RECONNECT_ATTEMPTS) {
+            handler.postDelayed(() -> {
+                if (!stopped && gatt == null) {
+                    start();
+                }
+            }, RECONNECT_DELAY_MS);
+        }
+    }
+
+    private synchronized BluetoothGattCharacteristic outputChar(int reportId) {
+        int index = outputCharIndex(reportId);
+        return index >= 0 ? outputChars[index] : null;
+    }
+
+    private void enqueueWrite(byte[] cmd) {
+        BluetoothGattCharacteristic ch = writeChar;
+        if (ch != null) {
+            enqueue(new Pending(ch, cmd, false, false, false));
+        }
+    }
+
+    private boolean enqueueOutput(byte[] report) {
+        if (report == null || report.length == 0) {
+            return false;
+        }
+        BluetoothGattCharacteristic ch = outputChar(report[0] & 0xFF);
+        if (ch == null) {
+            return false;
+        }
+        enqueue(new Pending(ch, report, true, false, false));
+        return true;
+    }
+
+    private void enqueue(Pending p) {
+        byte[] readyPacket = null;
+        synchronized (this) {
+            if (closing || stopped || gatt == null || writeChar == null) {
+                return;
+            }
+            int stop = stopKey(p.bytes, p.output);
+            if (stop >= 0) {
+                writeQueue.removeIf(q -> stopKey(q.bytes, q.output) == stop);
+            } else if (p.output && p.id() == (SteamController2026Driver.HAPTIC_RUMBLE_ID & 0xFF)) {
+                writeQueue.removeIf(q -> q.output && q.id() == (SteamController2026Driver.HAPTIC_RUMBLE_ID & 0xFF));
+            }
+            if (!p.output && !p.hostSettings && !p.read
+                    && (p.bytes[0] == SteamController2026Driver.CMD_SET_SETTINGS_VALUES
+                    || p.bytes[0] == SteamController2026Driver.CMD_CLEAR_DIGITAL_MAPPINGS)) {
+                for (Pending q : writeQueue) {
+                    if (!q.output && !q.hostSettings && !q.read && q.bytes[0] == p.bytes[0]) {
+                        return;
+                    }
+                }
+            }
+            if (p.hostSettings) {
+                int count = 0;
+                Pending oldest = null;
+                for (Pending q : writeQueue) {
+                    if (q.hostSettings) {
+                        if (oldest == null) oldest = q;
+                        count++;
+                    }
+                }
+                if (count >= MAX_PENDING_HOST_SETTINGS && oldest != null) {
+                    writeQueue.remove(oldest);
+                }
+            }
+            if (writeQueue.size() >= MAX_PENDING_WRITES) {
+                Pending victim = null;
+                for (Pending q : writeQueue) {
+                    if (!q.hostSettings && stopKey(q.bytes, q.output) < 0) {
+                        victim = q;
+                        break;
+                    }
+                }
+                if (victim != null) {
+                    writeQueue.remove(victim);
+                    if (victim.read) {
+                        readyPacket = finishAttributeReadLocked();
+                    }
+                } else {
+                    if (p.read) {
+                        readyPacket = finishAttributeReadLocked();
+                    }
+                    p = null;
+                }
+            }
+            if (p != null) {
+                writeQueue.add(p);
+            }
+        }
+        if (readyPacket != null) {
+            listener.reportSteamAttributes(getControllerId(), readyPacket);
+        }
+        flushWrites();
+    }
+
+    @SuppressLint("MissingPermission")
+    @SuppressWarnings("deprecation")
+    private void flushWrites() {
+        BluetoothGatt g;
+        Pending p;
+        byte[] value;
+        boolean noResponse;
+        long attempt;
+        synchronized (this) {
+            g = gatt;
+            if (writeBusy || g == null || writeChar == null || (stopped && !closing)) {
+                return;
+            }
+            p = writeQueue.poll();
+            if (p == null) {
+                return;
+            }
+            writeBusy = true;
+            attempt = ++writeAttempt;
+            boolean probe = false;
+            if (p.read) {
+                value = null;
+            } else if (p.output) {
+                int index = outputCharIndex(p.id());
+                value = stripOutputReportId(p.bytes);
+                probe = index >= 0 && !outputProbed[index]
+                        && (p.ch.getProperties() & BluetoothGattCharacteristic.PROPERTY_WRITE) != 0;
+            } else {
+                value = p.bytes;
+            }
+            noResponse = !p.read && (p.output || forceNoResponse) && !probe
+                    && (p.ch.getProperties() & BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0;
+            inFlight = p;
+            inFlightWithResponse = !noResponse;
+        }
+        boolean accepted = false;
+        try {
+            if (p.read) {
+                accepted = g.readCharacteristic(p.ch);
+            } else {
+                p.ch.setWriteType(noResponse
+                        ? BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                        : BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
+                p.ch.setValue(value);
+                accepted = g.writeCharacteristic(p.ch);
+            }
+        } catch (SecurityException | IllegalStateException ignored) {
+        }
+        if (accepted) {
+            synchronized (this) {
+                if (g != gatt || writeChar == null || writeAttempt != attempt || inFlight != p) {
+                    return;
+                }
+                writeRejectedSinceMs = -1L;
+                armWriteWatchdog(attempt);
+            }
+            return;
+        }
+        boolean expired;
+        synchronized (this) {
+            if (g != gatt || writeChar == null || writeAttempt != attempt || inFlight != p || (stopped && !closing)) {
+                return;
+            }
+            inFlight = null;
+            writeBusy = false;
+            long now = SystemClock.uptimeMillis();
+            if (writeRejectedSinceMs < 0L) writeRejectedSinceMs = now;
+            expired = now - writeRejectedSinceMs >= WRITE_WATCHDOG_MS;
+            writeQueue.addFirst(p);
+        }
+        handler.removeCallbacks(retryFlush);
+        if (expired) {
+            if (closing) closeLink.run();
+            else onLinkLost(g);
+        } else {
+            handler.postDelayed(retryFlush, WRITE_RETRY_MS);
+        }
+    }
+
+    @Override
+    public void steamHaptic(byte[] report) {
+        if (stopped || handler == null || report == null || report.length == 0) {
+            return;
+        }
+        int expected = SteamController2026Driver.hapticReportSize(report[0]);
+        if (expected == 0 || report.length != expected) {
+            return;
+        }
+        final byte[] copy = report.clone();
+        steamHapticActive = true;
+        handler.post(() -> {
+            if (stopped || gatt == null || writeChar == null) {
+                return;
+            }
+            if (copy[0] == SteamController2026Driver.HAPTIC_RUMBLE_ID) {
+                handler.removeCallbacks(rumbleRefresh);
+                if (stopKey(copy, true) >= 0) {
+                    activeRumbleReport = null;
+                    enqueueOutput(copy);
+                } else {
+                    activeRumbleReport = copy;
+                    rumbleDeadlineMs = SystemClock.uptimeMillis() + RUMBLE_HOLD_MS;
+                    rumbleRefresh.run();
+                }
+                return;
+            }
+            enqueueOutput(copy);
+        });
+    }
+
+    @Override
+    public void steamSettings(byte command, byte[] triples) {
+        if (stopped || handler == null) {
+            return;
+        }
+        final byte[] copy = triples == null ? new byte[0] : triples.clone();
+        handler.post(() -> {
+            if (stopped || gatt == null || writeChar == null) {
+                return;
+            }
+            if (command == SteamController2026Driver.CMD_LOAD_DEFAULT_SETTINGS) {
+                enqueue(new Pending(writeChar,
+                        new byte[] {SteamController2026Driver.CMD_LOAD_DEFAULT_SETTINGS, 0}, false, true, false));
+                enqueue(new Pending(writeChar, buildLinkSettingsCommand(true, imuActive), false, true, false));
+                return;
+            }
+            if (command != SteamController2026Driver.CMD_SET_SETTINGS_VALUES) {
+                return;
+            }
+            byte[] filtered = SteamController2026Driver.filterBleSettingsTriples(copy);
+            if (filtered.length == 0) {
+                return;
+            }
+            byte[] cmd = new byte[2 + filtered.length];
+            cmd[0] = SteamController2026Driver.CMD_SET_SETTINGS_VALUES;
+            cmd[1] = (byte) filtered.length;
+            System.arraycopy(filtered, 0, cmd, 2, filtered.length);
+            enqueue(new Pending(writeChar, cmd, false, true, false));
+        });
+    }
+
+    @Override
+    public void setMotionEventState(byte motionType, short reportRateHz) {
+        int rate = motionAllowed ? (reportRateHz & 0xFFFF) : 0;
+        long intervalNs = rate > 0 ? 1_000_000_000L / rate : 0L;
+        if (motionType == MoonBridge.LI_MOTION_TYPE_ACCEL) {
+            accelIntervalNs = intervalNs;
+            lastAccelNs = 0L;
+        } else if (motionType == MoonBridge.LI_MOTION_TYPE_GYRO) {
+            gyroIntervalNs = intervalNs;
+            lastGyroNs = 0L;
+        } else {
+            return;
+        }
+        boolean wantImu = accelIntervalNs != 0L || gyroIntervalNs != 0L;
+        if (wantImu != imuActive) {
+            imuActive = wantImu;
+            if (handler != null && !stopped) {
+                handler.post(() -> enqueueWrite(buildLinkSettingsCommand(true, imuActive)));
+            }
+        }
+    }
+
+    @Override
+    public void rumble(short lowFreqMotor, short highFreqMotor) {
+        if (stopped || steamHapticActive || handler == null) {
+            return;
+        }
+        handler.post(() -> {
+            if (stopped || steamHapticActive || gatt == null || writeChar == null) {
+                return;
+            }
+            handler.removeCallbacks(rumbleRefresh);
+            if (lowFreqMotor == 0 && highFreqMotor == 0) {
+                if (activeRumbleReport != null) {
+                    activeRumbleReport = null;
+                    enqueueOutput(SteamController2026Driver.buildRumbleReport((short) 0, (short) 0));
+                }
+                return;
+            }
+            activeRumbleReport = SteamController2026Driver.buildRumbleReport(lowFreqMotor, highFreqMotor);
+            rumbleDeadlineMs = SystemClock.uptimeMillis() + RUMBLE_HOLD_MS;
+            rumbleRefresh.run();
+        });
+    }
+
+    @Override
+    public void rumbleTriggers(short leftTrigger, short rightTrigger) {
+        // SC26 has no separate trigger motors.
+    }
+}

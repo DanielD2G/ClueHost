@@ -1,11 +1,17 @@
-//! Direct `SDL_hid_*` driver for the physical Steam Controller (2026) over USB (`28de:1302`)
-//! and its wireless puck (`28de:1304`) across Windows, Linux, and macOS.
+//! Direct `SDL_hid_*` driver for the physical Steam Controller (2026) over USB (`28de:1302`),
+//! Bluetooth LE (`28de:1303`, HID-over-GATT), and its wireless puck (`28de:1304`) across Windows,
+//! Linux, and macOS.
 //!
 //! Claims the vendor HID interface (`usage_page == 0xFF00` on Windows/macOS, or the controller
 //! hidraw node on Linux), reads hardware firmware attributes (`0x5500_0008`), announces
 //! `LI_CTYPE_STEAM` with full SC26 capabilities, streams buttons/sticks/triggers/dual-trackpad/
-//! motion/battery reports, forwards host `0x5504` (`SteamHaptic`) and `0x5505` (`SteamSettings`)
-//! directly back to hardware, and yields/resumes cleanly under [`crate::usb_arbitration`].
+//! motion/battery reports (`0x42`, `0x45`, `0x47`), forwards host `0x5504` (`SteamHaptic`) and
+//! `0x5505` (`SteamSettings`, filtering link-owned registers on BLE) directly back to hardware,
+//! maintains the BLE lizard/watchdog keep-alive, and yields/resumes cleanly under
+//! [`crate::usb_arbitration`].
+//!
+//! Bluetooth LE HID-over-GATT enumeration, `0x45`/`0x47` state handling, keep-alive, and reserved
+//! settings filtering follow `jlobue10/moonlight-qt` (`steamcontrollerlink.cpp`, GPL-3.0).
 
 use std::ffi::{CStr, CString};
 use std::sync::Arc;
@@ -16,11 +22,12 @@ use nightjar_core::input::packets::motion_type;
 use nightjar_policy::sc26_hid::{
     self, AttributesBuilder, BATTERY_REPORT_ID, BATTERY_REPORT_SIZE, CMD_GET_ATTRIBUTES_VALUES,
     CMD_GET_DEVICE_INFO, CMD_GET_STRING_ATTRIBUTE, FEATURE_REPORT_SIZE, FEATURES_REPORT_ID,
-    HID_VENDOR_USAGE_PAGE, INPUT_REPORT_ID, INPUT_REPORT_SIZE, InputReport,
-    STRING_ATTR_BOARD_SERIAL, STRING_ATTR_UNIT_SERIAL, SUPPORTED_BUTTON_FLAGS, TrackpadTracker,
-    VALVE_VENDOR_ID,
+    HID_VENDOR_USAGE_PAGE, InputReport, STRING_ATTR_BOARD_SERIAL, STRING_ATTR_UNIT_SERIAL,
+    SUPPORTED_BUTTON_FLAGS, TrackpadTracker, VALVE_VENDOR_ID, WirelessEvent,
 };
-use rubylight_protocol::steam_controller::{LI_CTYPE_STEAM, SteamHaptic, SteamSettings};
+use rubylight_protocol::steam_controller::{
+    LI_CTYPE_STEAM, STEAM_SETTINGS_LOAD_DEFAULTS, SteamHaptic, SteamSettings,
+};
 use sdl3_sys::everything::*;
 
 use crate::gamepad::pad::Guide;
@@ -111,6 +118,8 @@ pub(crate) struct Sc26ChordState {
 
 /// How often the manager rescans for hotplugged physical SC26 HID endpoints.
 const RESCAN_INTERVAL: Duration = Duration::from_secs(1);
+/// How often a Bluetooth LE SC26 link refreshes lizard-off / watchdog-off / IMU settings.
+const BLE_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(1);
 /// Upper bound on HID reports drained per tick so a flood never starves the event loop.
 const MAX_REPORTS_PER_TICK: usize = 32;
 
@@ -131,14 +140,33 @@ pub fn is_sc26_hid_interface(info: &HidDeviceInfo) -> bool {
     if !sc26_hid::is_sc26(info.vid, info.pid) {
         return false;
     }
-    info.usage_page == HID_VENDOR_USAGE_PAGE || (info.usage_page == 0 && info.interface_number >= 2)
+    if info.usage_page == HID_VENDOR_USAGE_PAGE {
+        return true;
+    }
+    if info.usage_page == 0 {
+        if sc26_hid::is_sc26_ble(info.vid, info.pid) {
+            // Linux hidraw/uhid exposes a BLE HID-over-GATT device with interface -1 or 0.
+            return info.interface_number <= 0;
+        }
+        return info.interface_number >= 2;
+    }
+    false
 }
 
 /// Filters enumerated HID entries to SC26 vendor interfaces and collapses duplicate interfaces
-/// belonging to the same physical device (e.g. Linux hidraw nodes lacking parsed usage pages).
+/// belonging to the same physical device (e.g. Linux hidraw nodes lacking parsed usage pages or
+/// listing multiple collections on the same hidraw path).
 pub fn select_sc26_interfaces(devices: Vec<HidDeviceInfo>) -> Vec<HidDeviceInfo> {
     let mut selected: Vec<HidDeviceInfo> = Vec::new();
     for info in devices.into_iter().filter(is_sc26_hid_interface) {
+        if let Some(existing) = selected.iter_mut().find(|d| d.path == info.path) {
+            if info.usage_page == HID_VENDOR_USAGE_PAGE
+                && existing.usage_page != HID_VENDOR_USAGE_PAGE
+            {
+                *existing = info;
+            }
+            continue;
+        }
         if let Some(busid) = info.busid.as_deref()
             && let Some(existing) = selected.iter_mut().find(|d| {
                 d.vid == info.vid && d.pid == info.pid && d.busid.as_deref() == Some(busid)
@@ -301,11 +329,11 @@ fn query_feature_reply(
     None
 }
 
-/// Initializes a freshly opened SC26 HID handle (disabling lizard mode) and queries firmware
-/// attributes (`0x83`, `0xF2`, `0xAE`) for `0x5500_0008`.
+/// Initializes a freshly opened SC26 HID handle (disabling lizard mode and the Steam watchdog)
+/// and queries firmware attributes (`0x83`, `0xF2`, `0xAE`) for `0x5500_0008`.
 fn init_and_probe(dev: &mut dyn HidDevice, pid: u16) -> AttributesBuilder {
     let _ = dev.send_feature_report(&sc26_hid::build_clear_digital_mappings_request());
-    let _ = dev.send_feature_report(&sc26_hid::build_disable_lizard_mode_request());
+    let _ = dev.send_feature_report(&sc26_hid::build_link_settings_request(true, false));
 
     let mut builder = AttributesBuilder::for_pid(0, pid).unwrap_or_default();
     if let Some(reply) = query_feature_reply(
@@ -351,10 +379,27 @@ pub(crate) struct Sc26Controller {
     gyro_rate_hz: u16,
     last_accel_at: Option<Instant>,
     last_gyro_at: Option<Instant>,
+    last_keepalive_at: Instant,
     imu_enabled: bool,
     prev_local_buttons: u32,
     prev_local_axes: [i16; 4],
     pub(crate) chord: Sc26ChordState,
+}
+
+impl Drop for Sc26Controller {
+    fn drop(&mut self) {
+        if self.is_ble() {
+            // Stop rumble and restore keyboard/mouse lizard mode when releasing a BLE link so
+            // the controller stays usable on the desktop after Nightjar exits or releases it.
+            let _ = self.device.write_output(&[0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            let _ = self
+                .device
+                .send_feature_report(&sc26_hid::build_set_default_digital_mappings_request());
+            let _ = self
+                .device
+                .send_feature_report(&sc26_hid::build_link_settings_request(false, false));
+        }
+    }
 }
 
 /// Decoded SC26 host event captured off-lock during non-blocking HID draining.
@@ -385,9 +430,7 @@ pub struct Sc26Drained {
 
 impl Sc26Drained {
     pub fn is_empty(&self) -> bool {
-        self.removed_slots.is_empty()
-            && self.cancelled_touches.is_empty()
-            && self.events.is_empty()
+        self.removed_slots.is_empty() && self.cancelled_touches.is_empty() && self.events.is_empty()
     }
 
     /// True when flushing to `InputQueue` has work given whether live stream input is active.
@@ -421,6 +464,10 @@ fn motion_due(last: &mut Option<Instant>, rate_hz: u16, now: Instant) -> bool {
 }
 
 impl Sc26Controller {
+    fn is_ble(&self) -> bool {
+        sc26_hid::is_sc26_ble(self.info.vid, self.info.pid)
+    }
+
     fn pad_identity(&self) -> PadIdentity {
         PadIdentity {
             vid: self.info.vid,
@@ -431,7 +478,11 @@ impl Sc26Controller {
     }
 
     fn key(&self) -> String {
-        format!("usb:{:04x}:{:04x}", self.info.vid, self.info.pid)
+        if self.is_ble() {
+            format!("ble:{:04x}:{:04x}", self.info.vid, self.info.pid)
+        } else {
+            format!("usb:{:04x}:{:04x}", self.info.vid, self.info.pid)
+        }
     }
 
     fn name(&self) -> String {
@@ -496,6 +547,20 @@ impl Sc26Controller {
         out: &mut Vec<Sc26QueuedEvent>,
         local_events: &mut Vec<SDL_Event>,
     ) -> bool {
+        if self.is_ble()
+            && now.saturating_duration_since(self.last_keepalive_at) >= BLE_KEEPALIVE_INTERVAL
+        {
+            self.last_keepalive_at = now;
+            let _ = self
+                .device
+                .send_feature_report(&sc26_hid::build_clear_digital_mappings_request());
+            let _ = self
+                .device
+                .send_feature_report(&sc26_hid::build_link_settings_request(
+                    true,
+                    self.imu_enabled,
+                ));
+        }
         let mut buf = [0u8; FEATURE_REPORT_SIZE];
         let which = sc26_joystick_id(self.index);
         for _ in 0..MAX_REPORTS_PER_TICK {
@@ -505,53 +570,54 @@ impl Sc26Controller {
                 Err(_) => return false,
             };
             let report = &buf[..len];
-            if len >= INPUT_REPORT_SIZE && report[0] == INPUT_REPORT_ID {
-                if let Some(decoded) = sc26_hid::decode_input_report(report) {
-                    self.last_input = decoded;
-                    let sdl_buttons = moonlight_buttons_to_sdl_mask(decoded.buttons);
-                    let changed = sdl_buttons ^ self.prev_local_buttons;
-                    if changed != 0 {
-                        for bit in 0..BUTTON_MAP.len() {
-                            if changed & (1u32 << bit) != 0 {
-                                let down = sdl_buttons & (1u32 << bit) != 0;
-                                local_events.push(synth_button_event(which, bit as u8, down));
-                            }
-                        }
-                        self.prev_local_buttons = sdl_buttons;
-                    }
-                    let axes = [
-                        decoded.left_stick.0,
-                        invert(decoded.left_stick.1),
-                        trigger_u8_to_sdl_i16(decoded.left_trigger),
-                        trigger_u8_to_sdl_i16(decoded.right_trigger),
-                    ];
-                    const LOCAL_AXES: [SDL_GamepadAxis; 4] = [
-                        SDL_GAMEPAD_AXIS_LEFTX,
-                        SDL_GAMEPAD_AXIS_LEFTY,
-                        SDL_GAMEPAD_AXIS_LEFT_TRIGGER,
-                        SDL_GAMEPAD_AXIS_RIGHT_TRIGGER,
-                    ];
-                    for (idx, axis) in LOCAL_AXES.into_iter().enumerate() {
-                        if axes[idx] != self.prev_local_axes[idx] {
-                            local_events.push(synth_axis_event(which, axis, axes[idx]));
-                            self.prev_local_axes[idx] = axes[idx];
+            if let Some(WirelessEvent::Disconnected) = sc26_hid::decode_wireless_event(report) {
+                return false;
+            }
+            if let Some(decoded) = sc26_hid::decode_input_report(report) {
+                self.last_input = decoded;
+                let sdl_buttons = moonlight_buttons_to_sdl_mask(decoded.buttons);
+                let changed = sdl_buttons ^ self.prev_local_buttons;
+                if changed != 0 {
+                    for bit in 0..BUTTON_MAP.len() {
+                        if changed & (1u32 << bit) != 0 {
+                            let down = sdl_buttons & (1u32 << bit) != 0;
+                            local_events.push(synth_button_event(which, bit as u8, down));
                         }
                     }
-                    if !self.refused && self.announced {
-                        let touches = self.trackpads.update(decoded.left_pad, decoded.right_pad);
-                        let send_accel =
-                            motion && motion_due(&mut self.last_accel_at, self.accel_rate_hz, now);
-                        let send_gyro =
-                            motion && motion_due(&mut self.last_gyro_at, self.gyro_rate_hz, now);
-                        out.push(Sc26QueuedEvent::Input {
-                            index: self.index,
-                            slot: self.sent_as,
-                            decoded,
-                            touches,
-                            send_accel,
-                            send_gyro,
-                        });
+                    self.prev_local_buttons = sdl_buttons;
+                }
+                let axes = [
+                    decoded.left_stick.0,
+                    invert(decoded.left_stick.1),
+                    trigger_u8_to_sdl_i16(decoded.left_trigger),
+                    trigger_u8_to_sdl_i16(decoded.right_trigger),
+                ];
+                const LOCAL_AXES: [SDL_GamepadAxis; 4] = [
+                    SDL_GAMEPAD_AXIS_LEFTX,
+                    SDL_GAMEPAD_AXIS_LEFTY,
+                    SDL_GAMEPAD_AXIS_LEFT_TRIGGER,
+                    SDL_GAMEPAD_AXIS_RIGHT_TRIGGER,
+                ];
+                for (idx, axis) in LOCAL_AXES.into_iter().enumerate() {
+                    if axes[idx] != self.prev_local_axes[idx] {
+                        local_events.push(synth_axis_event(which, axis, axes[idx]));
+                        self.prev_local_axes[idx] = axes[idx];
                     }
+                }
+                if !self.refused && self.announced {
+                    let touches = self.trackpads.update(decoded.left_pad, decoded.right_pad);
+                    let send_accel =
+                        motion && motion_due(&mut self.last_accel_at, self.accel_rate_hz, now);
+                    let send_gyro =
+                        motion && motion_due(&mut self.last_gyro_at, self.gyro_rate_hz, now);
+                    out.push(Sc26QueuedEvent::Input {
+                        index: self.index,
+                        slot: self.sent_as,
+                        decoded,
+                        touches,
+                        send_accel,
+                        send_gyro,
+                    });
                 }
             } else if len >= BATTERY_REPORT_SIZE
                 && report[0] == BATTERY_REPORT_ID
@@ -772,6 +838,7 @@ impl Sc26Manager {
                 gyro_rate_hz: 0,
                 last_accel_at: None,
                 last_gyro_at: None,
+                last_keepalive_at: now,
                 imu_enabled: false,
                 prev_local_buttons: 0,
                 prev_local_axes: [0; 4],
@@ -1049,17 +1116,34 @@ impl Sc26Manager {
         delivered
     }
 
-    /// Routes host `0x5505` (`SteamSettings`) directly to matching SC26 hardware via HID feature report.
+    /// Routes host `0x5505` (`SteamSettings`) directly to matching SC26 hardware via HID feature
+    /// report, filtering link-owned registers on Bluetooth LE and restoring link settings after
+    /// `LOAD_DEFAULT_SETTINGS` (`0x8E`).
     pub fn handle_settings(&mut self, settings: &SteamSettings) -> bool {
-        let Some(report) = sc26_hid::encode_settings_feature_report(settings) else {
+        let Some(raw_report) = sc26_hid::encode_settings_feature_report(settings) else {
             return false;
         };
+        let filtered_report = sc26_hid::encode_filtered_settings_feature_report(settings);
         let mut delivered = false;
         for c in &mut self.controllers {
-            if !c.refused
-                && u16::from(c.sent_as) == settings.controller
-                && c.device.send_feature_report(&report).is_ok()
-            {
+            if c.refused || u16::from(c.sent_as) != settings.controller {
+                continue;
+            }
+            if c.is_ble() {
+                if let Some(report) = filtered_report.as_ref() {
+                    if c.device.send_feature_report(report).is_ok() {
+                        delivered = true;
+                        if settings.command == STEAM_SETTINGS_LOAD_DEFAULTS {
+                            let _ = c.device.send_feature_report(
+                                &sc26_hid::build_link_settings_request(true, c.imu_enabled),
+                            );
+                        }
+                    }
+                } else {
+                    // All triples in 0x87 were BLE-reserved; cleanly absorbed without hardware write.
+                    delivered = true;
+                }
+            } else if c.device.send_feature_report(&raw_report).is_ok() {
                 delivered = true;
             }
         }
@@ -1146,7 +1230,10 @@ impl Sc26Manager {
 
     pub(crate) fn nav_button_held(&self, id: SDL_JoystickID, button: u8) -> Option<bool> {
         let c = self.find_by_synthetic_id(id)?;
-        Some(usize::from(button) < BUTTON_MAP.len() && (c.prev_local_buttons & (1u32 << button)) != 0)
+        Some(
+            usize::from(button) < BUTTON_MAP.len()
+                && (c.prev_local_buttons & (1u32 << button)) != 0,
+        )
     }
 
     pub(crate) fn nav_axis_value(&self, id: SDL_JoystickID, axis: u8) -> Option<i16> {
@@ -1843,5 +1930,179 @@ mod tests {
             gyro_count, 2,
             "100 Hz pacing must throttle 4 ms HID cadence"
         );
+    }
+
+    #[test]
+    fn ble_enumerates_streams_0x45_0x47_keepalive_filters_settings_and_restores_lizard_on_close() {
+        use nightjar_policy::sc26_hid::{
+            CMD_CLEAR_DIGITAL_MAPPINGS, CMD_SET_DEFAULT_DIGITAL_MAPPINGS,
+            INPUT_REPORT_TIMESTAMPED_ID, INPUT_REPORT_WIRELESS_ID, INPUT_REPORT_WIRELESS_SIZE,
+            SC26_BLE_PRODUCT_ID, SETTING_STEAM_WATCHDOG_ENABLE, WIRELESS_EVENT_DISCONNECT,
+            WIRELESS_EVENT_REPORT_ID,
+        };
+        use rubylight_protocol::steam_controller::{
+            LI_SCATTR_TRANSPORT_BLE, STEAM_SETTINGS_LOAD_DEFAULTS,
+        };
+
+        let state = Arc::new(Mutex::new(MockState {
+            devices: vec![
+                // Lizard keyboard/mouse collection on Windows/macOS must be ignored.
+                HidDeviceInfo {
+                    path: "ble://kbd".into(),
+                    vid: VALVE_VENDOR_ID,
+                    pid: SC26_BLE_PRODUCT_ID,
+                    usage_page: 0x0001,
+                    interface_number: -1,
+                    busid: None,
+                },
+                // Duplicate collection on Linux hidraw path collapses to the 0xFF00 entry.
+                HidDeviceInfo {
+                    path: "/dev/hidraw-ble0".into(),
+                    vid: VALVE_VENDOR_ID,
+                    pid: SC26_BLE_PRODUCT_ID,
+                    usage_page: 0,
+                    interface_number: -1,
+                    busid: None,
+                },
+                HidDeviceInfo {
+                    path: "/dev/hidraw-ble0".into(),
+                    vid: VALVE_VENDOR_ID,
+                    pid: SC26_BLE_PRODUCT_ID,
+                    usage_page: HID_VENDOR_USAGE_PAGE,
+                    interface_number: -1,
+                    busid: None,
+                },
+            ],
+            fw_build_time: 0x6A4D_85E3,
+            unit_serial: "BLE001",
+            ..Default::default()
+        }));
+        let registry = Registry::new();
+        let mut mgr = Sc26Manager::with_backend(Arc::new(MockBackend(state.clone())));
+        let mut q = sunshine_queue();
+
+        assert!(mgr.scan(&registry, &[], false, 16, true).is_empty());
+        assert_eq!(
+            mgr.count(),
+            1,
+            "BLE collections on one path collapse to one slot"
+        );
+        mgr.announce_all(mgr.active_mask(), true, &mut q);
+        let init_pkts = drain(&mut q);
+        let id = ControllerIdentity::decode(&init_pkts[0]).expect("BLE identity");
+        assert_eq!(
+            (id.vendor, id.product),
+            (VALVE_VENDOR_ID, SC26_BLE_PRODUCT_ID)
+        );
+        let attrs = SteamAttributes::decode(&init_pkts[1]).expect("BLE 0x5500_0008");
+        assert_eq!(attrs.transport, LI_SCATTR_TRANSPORT_BLE);
+        assert_eq!(&attrs.unit_serial[..6], b"BLE001");
+
+        // Feed a 46-byte 0x45 report and a 46-byte 0x47 timestamped report.
+        let mut r45 = vec![0u8; INPUT_REPORT_WIRELESS_SIZE];
+        r45[0] = INPUT_REPORT_WIRELESS_ID;
+        r45[2..6].copy_from_slice(&(sc26_btn::A | sc26_btn::LEFT_PAD_TOUCH).to_le_bytes());
+        r45[22..24].copy_from_slice(&20000u16.to_le_bytes());
+        let mut r47 = vec![0u8; INPUT_REPORT_WIRELESS_SIZE];
+        r47[0] = INPUT_REPORT_TIMESTAMPED_ID;
+        r47[2..6].copy_from_slice(&(sc26_btn::B | sc26_btn::RIGHT_PAD_TOUCH).to_le_bytes());
+        r47[30..32].copy_from_slice(&22000u16.to_le_bytes());
+        {
+            let mut st = state.lock().unwrap();
+            st.in_reports.push_back(r45);
+            st.in_reports.push_back(r47);
+        }
+        let t0 = Instant::now();
+        let drained = mgr.drain_reports_at(true, t0);
+        assert_eq!(drained.events.len(), 2);
+        Sc26Manager::flush_drained(drained, mgr.active_mask(), true, &mut q);
+        let pkts = drain(&mut q);
+        assert!(
+            pkts.iter()
+                .any(|p| pkt_magic(p) == magic::CONTROLLER_TOUCH && p[11] == 0)
+        );
+        assert!(
+            pkts.iter()
+                .any(|p| pkt_magic(p) == magic::CONTROLLER_TOUCH && p[11] == 1)
+        );
+
+        // 1 s later, keep-alive refreshes clear-mappings + lizard=0 + watchdog=0.
+        let before_ka = state.lock().unwrap().sent_features.len();
+        let _ = mgr.drain_reports_at(true, t0 + Duration::from_secs(2));
+        {
+            let st = state.lock().unwrap();
+            let added = &st.sent_features[before_ka..];
+            assert!(added.iter().any(|f| f[1] == CMD_CLEAR_DIGITAL_MAPPINGS));
+            assert!(added.iter().any(|f| {
+                f[1] == STEAM_SETTINGS_SET_VALUES
+                    && f[2] == 9
+                    && f[3] == SETTING_LIZARD_MODE
+                    && f[4] == 0
+                    && f[9] == SETTING_STEAM_WATCHDOG_ENABLE
+                    && f[10] == 0
+            }));
+        }
+
+        // Host 0x5505 with only reserved IDs is absorbed without touching hardware.
+        let before_res = state.lock().unwrap().sent_features.len();
+        let reserved_only = SteamSettings::new(
+            0,
+            STEAM_SETTINGS_SET_VALUES,
+            &[
+                [SETTING_LIZARD_MODE, 1, 0],
+                [SETTING_STEAM_WATCHDOG_ENABLE, 1, 0],
+            ],
+        )
+        .unwrap();
+        assert!(mgr.handle_settings(&reserved_only));
+        assert_eq!(state.lock().unwrap().sent_features.len(), before_res);
+
+        // Host 0x5505 with mixed reserved + non-reserved forwards only the non-reserved triple.
+        let mixed = SteamSettings::new(
+            0,
+            STEAM_SETTINGS_SET_VALUES,
+            &[[SETTING_LIZARD_MODE, 1, 0], [45, 0x34, 0x12]],
+        )
+        .unwrap();
+        assert!(mgr.handle_settings(&mixed));
+        assert!(
+            state
+                .lock()
+                .unwrap()
+                .sent_features
+                .last()
+                .is_some_and(|f| f[1] == STEAM_SETTINGS_SET_VALUES && f[2] == 3 && f[3] == 45)
+        );
+
+        // Host 0x8E (load defaults) sends 0x8E then immediately re-applies link settings.
+        let defaults = SteamSettings::new(0, STEAM_SETTINGS_LOAD_DEFAULTS, &[]).unwrap();
+        assert!(mgr.handle_settings(&defaults));
+        {
+            let st = state.lock().unwrap();
+            let n = st.sent_features.len();
+            assert_eq!(st.sent_features[n - 2][1], STEAM_SETTINGS_LOAD_DEFAULTS);
+            assert_eq!(st.sent_features[n - 1][1], STEAM_SETTINGS_SET_VALUES);
+            assert_eq!(st.sent_features[n - 1][3], SETTING_LIZARD_MODE);
+            assert_eq!(st.sent_features[n - 1][4], 0);
+        }
+
+        // Wireless disconnect event (0x46, 1) drops the controller and restores lizard mode on Drop.
+        state
+            .lock()
+            .unwrap()
+            .in_reports
+            .push_back(vec![WIRELESS_EVENT_REPORT_ID, WIRELESS_EVENT_DISCONNECT]);
+        let drained = mgr.drain_reports_at(true, t0 + Duration::from_secs(2));
+        assert_eq!(drained.removed_slots, vec![0]);
+        assert_eq!(mgr.count(), 0);
+        let st = state.lock().unwrap();
+        assert!(
+            st.sent_features
+                .iter()
+                .any(|f| f[1] == CMD_SET_DEFAULT_DIGITAL_MAPPINGS)
+        );
+        assert!(st.sent_features.last().is_some_and(|f| {
+            f[1] == STEAM_SETTINGS_SET_VALUES && f[3] == SETTING_LIZARD_MODE && f[4] == 1
+        }));
     }
 }

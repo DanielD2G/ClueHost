@@ -1,0 +1,273 @@
+/**
+ * Unit tests for {@link SteamControllerBleDriver} and {@link SteamControllerBleManager}:
+ * Valve GATT UUID mapping, ID-less {@code 0x45}/{@code 0x47} state and {@code 0x43} battery
+ * decoding, {@code 0x5500_0008} BLE attributes assembly, {@code 0x5504} ID-less output framing,
+ * {@code 0x5505} reserved-setting filtering, and lizard-mode name matching.
+ */
+package com.limelight.binding.input.driver;
+
+import com.limelight.nvstream.input.ControllerPacket;
+import com.limelight.nvstream.jni.MoonBridge;
+
+import org.junit.Test;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+
+public class SteamControllerBleDriverTest {
+
+    private static final class RecordingListener implements UsbDriverListener {
+        int lastButtons;
+        float lastLsX, lastLsY, lastRsX, lastRsY, lastLt, lastRt;
+        final List<String> touches = new ArrayList<>();
+        final List<String> motions = new ArrayList<>();
+        final List<String> batteries = new ArrayList<>();
+
+        @Override
+        public void reportControllerState(int controllerId, int buttonFlags,
+                                          float leftStickX, float leftStickY,
+                                          float rightStickX, float rightStickY,
+                                          float leftTrigger, float rightTrigger) {
+            this.lastButtons = buttonFlags;
+            this.lastLsX = leftStickX;
+            this.lastLsY = leftStickY;
+            this.lastRsX = rightStickX;
+            this.lastRsY = rightStickY;
+            this.lastLt = leftTrigger;
+            this.lastRt = rightTrigger;
+        }
+
+        @Override
+        public void reportControllerTouch(int controllerId, byte eventType, int pointerId,
+                                          float x, float y, float pressure) {
+            reportControllerTouch(controllerId, eventType, (byte) 0, pointerId, x, y, pressure);
+        }
+
+        @Override
+        public void reportControllerTouch(int controllerId, byte eventType, byte touchpad,
+                                          int pointerId, float x, float y, float pressure) {
+            touches.add(touchpad + ":" + eventType + ":" + Math.round(x * 100) + ":" + Math.round(y * 100));
+        }
+
+        @Override
+        public void reportControllerMotion(int controllerId, byte motionType, float x, float y, float z) {
+            motions.add(motionType + ":" + Math.round(x) + ":" + Math.round(y) + ":" + Math.round(z));
+        }
+
+        @Override
+        public void reportControllerBattery(int controllerId, byte state, byte percentage) {
+            batteries.add(state + ":" + percentage);
+        }
+
+        @Override public void deviceRemoved(AbstractController controller) {}
+        @Override public void deviceAdded(AbstractController controller) {}
+    }
+
+    private static void putLeInt(byte[] buf, int off, int value) {
+        buf[off] = (byte) (value & 0xFF);
+        buf[off + 1] = (byte) ((value >> 8) & 0xFF);
+        buf[off + 2] = (byte) ((value >> 16) & 0xFF);
+        buf[off + 3] = (byte) ((value >> 24) & 0xFF);
+    }
+
+    private static void putLeShort(byte[] buf, int off, int value) {
+        buf[off] = (byte) (value & 0xFF);
+        buf[off + 1] = (byte) ((value >> 8) & 0xFF);
+    }
+
+    @Test
+    public void mapsValveGattUuidsAndOutputReportIndices() {
+        assertEquals(SteamControllerBleDriver.FEATURE_SHORT,
+                SteamControllerBleDriver.shortUuid(UUID.fromString("100f6c34-1735-4313-b402-38567131e5f3")));
+        assertEquals(SteamControllerBleDriver.STATE_45_SHORT,
+                SteamControllerBleDriver.shortUuid(UUID.fromString("100f6c7a-1735-4313-b402-38567131e5f3")));
+        assertEquals(SteamControllerBleDriver.STATE_47_SHORT,
+                SteamControllerBleDriver.shortUuid(UUID.fromString("100f6c7c-1735-4313-b402-38567131e5f3")));
+        assertEquals(SteamControllerBleDriver.BATTERY_SHORT,
+                SteamControllerBleDriver.shortUuid(UUID.fromString("100f6c78-1735-4313-b402-38567131e5f3")));
+        assertEquals(SteamControllerBleDriver.WRITE_SHORT_LOW,
+                SteamControllerBleDriver.shortUuid(UUID.fromString("100f6cb5-1735-4313-b402-38567131e5f3")));
+        assertEquals(-1L, SteamControllerBleDriver.shortUuid(UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")));
+        assertEquals(-1L, SteamControllerBleDriver.shortUuid(null));
+
+        assertEquals(0, SteamControllerBleDriver.outputCharIndex(0x80));
+        assertEquals(2, SteamControllerBleDriver.outputCharIndex(0x82));
+        assertEquals(5, SteamControllerBleDriver.outputCharIndex(0x85));
+        assertEquals(9, SteamControllerBleDriver.outputCharIndex(0x89));
+        assertEquals(-1, SteamControllerBleDriver.outputCharIndex(0x7F));
+        assertEquals(-1, SteamControllerBleDriver.outputCharIndex(0x8A));
+
+        byte[] hapticCmd = new byte[] {(byte) 0x82, 0x01, 0x02, (byte) 0xFA};
+        assertArrayEquals(new byte[] {0x01, 0x02, (byte) 0xFA},
+                SteamControllerBleDriver.stripOutputReportId(hapticCmd));
+    }
+
+    @Test
+    public void recognizesBleProductIdTransportAndControllerInstance() {
+        assertTrue(SteamController2026Driver.isSc26Device(
+                SteamController2026Driver.VALVE_VENDOR_ID, SteamController2026Driver.PRODUCT_ID_BLE));
+        assertEquals(SteamController2026Driver.LI_SCATTR_TRANSPORT_BLE,
+                SteamController2026Driver.transportForProductId(SteamController2026Driver.PRODUCT_ID_BLE));
+
+        RecordingListener listener = new RecordingListener();
+        SteamControllerBleDriver driver = new SteamControllerBleDriver(0x5C00, listener, null, null, true);
+        assertTrue(SteamController2026Driver.isSc26Controller(driver));
+        assertEquals(MoonBridge.LI_CTYPE_STEAM, driver.getType());
+        assertEquals(SteamController2026Driver.PRODUCT_ID_BLE, driver.getProductId());
+    }
+
+    @Test
+    public void decodesIdLess0x45AndTimestamped0x47StateAndBatteryPayloads() {
+        RecordingListener listener = new RecordingListener();
+        SteamControllerBleDriver driver = new SteamControllerBleDriver(0x5C00, listener, null, null, true);
+        driver.setMotionEventState(MoonBridge.LI_MOTION_TYPE_ACCEL, (short) 250);
+        driver.setMotionEventState(MoonBridge.LI_MOTION_TYPE_GYRO, (short) 250);
+
+        // 45-byte ID-less 0x45 payload.
+        byte[] p45 = new byte[SteamController2026Driver.INPUT_PAYLOAD_WIRELESS_SIZE];
+        int bits45 = SteamController2026Driver.SC26_BTN_A
+                | SteamController2026Driver.SC26_BTN_LEFT_GRIP_TOUCH
+                | SteamController2026Driver.SC26_BTN_LEFT_PAD_TOUCH;
+        putLeInt(p45, 1, bits45);
+        putLeShort(p45, 5, 32767);   // LT full
+        putLeShort(p45, 9, 16384);   // LS X +0.5
+        putLeShort(p45, 11, 32767);  // LS Y up -> Android down-positive -1.0
+        putLeShort(p45, 17, -16384); // left pad X ~0.25
+        putLeShort(p45, 19, 32767);  // left pad Y ~0.0
+        putLeShort(p45, 21, 16384);  // left pad pressure ~0.5
+        putLeShort(p45, 37, 16384);  // accel Z -> Moonlight +Y ~9.81 m/s^2
+        putLeShort(p45, 39, 16384);  // gyro X -> Moonlight +X 1000 dps
+
+        driver.handleStatePayloadAt(p45, false, 10_000_000L);
+        assertEquals(ControllerPacket.A_FLAG | SteamController2026Driver.LEFT_GRIP_TOUCH_FLAG, listener.lastButtons);
+        assertEquals(1.0f, listener.lastLt, 0.01f);
+        assertEquals(0.5f, listener.lastLsX, 0.01f);
+        assertEquals(-1.0f, listener.lastLsY, 0.01f);
+        assertEquals(1, listener.touches.size());
+        assertEquals("0:" + MoonBridge.LI_TOUCH_EVENT_DOWN + ":25:0", listener.touches.get(0));
+        assertEquals(2, listener.motions.size());
+        assertEquals(MoonBridge.LI_MOTION_TYPE_ACCEL + ":0:10:0", listener.motions.get(0));
+        assertEquals(MoonBridge.LI_MOTION_TYPE_GYRO + ":1000:0:0", listener.motions.get(1));
+
+        // 45-byte ID-less 0x47 payload (pads shifted +2 bytes), lifting left pad and touching right pad.
+        byte[] p47 = new byte[SteamController2026Driver.INPUT_PAYLOAD_WIRELESS_SIZE];
+        int bits47 = SteamController2026Driver.SC26_BTN_Y | SteamController2026Driver.SC26_BTN_RIGHT_PAD_TOUCH;
+        putLeInt(p47, 1, bits47);
+        putLeShort(p47, 25, 32767);  // right pad X = 1.0 (offset 23 + 2)
+        putLeShort(p47, 27, -32768); // right pad Y = 1.0 (offset 25 + 2)
+        putLeShort(p47, 29, 32767);  // right pad pressure = 1.0 (offset 27 + 2)
+        driver.handleStatePayloadAt(p47, true, 20_000_000L);
+        assertEquals(ControllerPacket.Y_FLAG, listener.lastButtons);
+        assertEquals(3, listener.touches.size());
+        assertEquals("0:" + MoonBridge.LI_TOUCH_EVENT_UP + ":25:0", listener.touches.get(1));
+        assertEquals("1:" + MoonBridge.LI_TOUCH_EVENT_DOWN + ":100:100", listener.touches.get(2));
+
+        // ID-less battery payload deduplicates identical reports.
+        driver.handleBatteryPayload(new byte[] {1, 72});
+        driver.handleBatteryPayload(new byte[] {1, 72});
+        driver.handleBatteryPayload(new byte[] {2, 75});
+        assertEquals(2, listener.batteries.size());
+        assertEquals(MoonBridge.LI_BATTERY_STATE_DISCHARGING + ":72", listener.batteries.get(0));
+        assertEquals(MoonBridge.LI_BATTERY_STATE_CHARGING + ":75", listener.batteries.get(1));
+    }
+
+    @Test
+    public void buildsBleSteamAttributesPacketFromIdLessFeatureReplies() {
+        byte[] attrReply = new byte[12];
+        attrReply[0] = SteamController2026Driver.CMD_GET_ATTRIBUTES_VALUES;
+        attrReply[1] = 10;
+        attrReply[2] = SteamController2026Driver.ATTR_FIRMWARE_BUILD_TIME;
+        putLeInt(attrReply, 3, 0x6A4D_85E3);
+        attrReply[7] = SteamController2026Driver.ATTR_BOARD_REVISION;
+        putLeInt(attrReply, 8, 74);
+
+        byte[] devInfoReply = new byte[44];
+        devInfoReply[0] = SteamController2026Driver.CMD_GET_DEVICE_INFO;
+        devInfoReply[1] = 41;
+        devInfoReply[2] = 0;
+        byte[] buildId = "26e1f7ef1955".getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(buildId, 0, devInfoReply, 11, buildId.length);
+
+        byte[] unitReply = new byte[10];
+        unitReply[0] = SteamController2026Driver.CMD_GET_STRING_ATTRIBUTE;
+        unitReply[1] = 7;
+        unitReply[2] = SteamController2026Driver.STRING_ATTR_UNIT_SERIAL;
+        byte[] unit = "BLE123".getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(unit, 0, unitReply, 3, unit.length);
+
+        byte[] packet = SteamController2026Driver.buildAttributesPacketFromBleReplies(
+                (byte) 1, attrReply, devInfoReply, unitReply, null);
+        assertNotNull(packet);
+        assertEquals(SteamController2026Driver.STEAM_ATTRIBUTES_BYTES, packet.length);
+        assertTrue(SteamController2026Driver.hasValidAttributes(packet));
+
+        ByteBuffer bb = ByteBuffer.wrap(packet).order(ByteOrder.LITTLE_ENDIAN);
+        assertEquals(SteamController2026Driver.STEAM_ATTRIBUTES_MAGIC, bb.getInt(4));
+        assertEquals((byte) 1, packet[8]);
+        assertEquals(SteamController2026Driver.LI_SCATTR_TRANSPORT_BLE, packet[9]);
+        assertEquals(0x6A4D_85E3, bb.getInt(12));
+        assertEquals(74, bb.getInt(20));
+        assertEquals("26e1f7ef1955", new String(packet, 36, 12, StandardCharsets.US_ASCII));
+        assertEquals("BLE123", new String(packet, 52, 6, StandardCharsets.US_ASCII));
+    }
+
+    @Test
+    public void filtersReservedBleSettingsAndClassifiesStopCommands() {
+        assertTrue(SteamController2026Driver.isHostSettingReserved(SteamController2026Driver.SETTING_LIZARD_MODE));
+        assertTrue(SteamController2026Driver.isHostSettingReserved(SteamController2026Driver.SETTING_IMU_MODE));
+        assertTrue(SteamController2026Driver.isHostSettingReserved(SteamController2026Driver.SETTING_STEAM_WATCHDOG_ENABLE));
+        assertTrue(SteamController2026Driver.isHostSettingReserved(SteamController2026Driver.SETTING_WIRELESS_PACKET_VERSION));
+        assertTrue(SteamController2026Driver.isHostSettingReserved(SteamController2026Driver.SETTING_LEFT_TRACKPAD_CLICK_PRESSURE));
+        assertTrue(SteamController2026Driver.isHostSettingReserved(SteamController2026Driver.SETTING_RIGHT_TRACKPAD_CLICK_PRESSURE));
+        assertFalse(SteamController2026Driver.isHostSettingReserved(45));
+
+        byte[] mixed = new byte[] {
+                SteamController2026Driver.SETTING_LIZARD_MODE, 1, 0,
+                45, 0x34, 0x12,
+                SteamController2026Driver.SETTING_STEAM_WATCHDOG_ENABLE, 1, 0,
+        };
+        assertArrayEquals(new byte[] {45, 0x34, 0x12},
+                SteamController2026Driver.filterBleSettingsTriples(mixed));
+
+        byte[] linkSetup = SteamControllerBleDriver.buildLinkSettingsCommand(true, true);
+        assertArrayEquals(new byte[] {
+                SteamController2026Driver.CMD_SET_SETTINGS_VALUES, 9,
+                SteamController2026Driver.SETTING_LIZARD_MODE, 0, 0,
+                SteamController2026Driver.SETTING_IMU_MODE, 0x18, 0,
+                SteamController2026Driver.SETTING_STEAM_WATCHDOG_ENABLE, 0, 0,
+        }, linkSetup);
+
+        byte[] strQuery = SteamControllerBleDriver.buildStringAttributeQuery(
+                SteamController2026Driver.STRING_ATTR_UNIT_SERIAL);
+        assertEquals(2 + SteamController2026Driver.STRING_ATTRIBUTE_REQUEST_LENGTH, strQuery.length);
+        assertEquals(SteamController2026Driver.CMD_GET_STRING_ATTRIBUTE, strQuery[0]);
+        assertEquals((byte) SteamController2026Driver.STRING_ATTRIBUTE_REQUEST_LENGTH, strQuery[1]);
+        assertEquals(SteamController2026Driver.STRING_ATTR_UNIT_SERIAL, strQuery[2]);
+
+        assertEquals(0x8000, SteamControllerBleDriver.stopKey(
+                SteamController2026Driver.buildRumbleReport((short) 0, (short) 0), true));
+        assertEquals(-1, SteamControllerBleDriver.stopKey(
+                SteamController2026Driver.buildRumbleReport((short) 0x4000, (short) 0), true));
+        assertEquals(0x8201, SteamControllerBleDriver.stopKey(new byte[] {(byte) 0x82, 1, 0, 0}, true));
+    }
+
+    @Test
+    public void matchesSteamControllerBluetoothNames() {
+        assertTrue(SteamControllerBleManager.looksLikeSteamControllerName("Steam Controller"));
+        assertTrue(SteamControllerBleManager.looksLikeSteamControllerName("VALVE STEAM CTRL"));
+        assertTrue(SteamControllerBleManager.looksLikeSteamControllerName("SteamController BLE"));
+        assertFalse(SteamControllerBleManager.looksLikeSteamControllerName("Xbox Wireless Controller"));
+        assertFalse(SteamControllerBleManager.looksLikeSteamControllerName("DualSense Wireless Controller"));
+        assertFalse(SteamControllerBleManager.looksLikeSteamControllerName(null));
+    }
+}

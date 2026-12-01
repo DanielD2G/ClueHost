@@ -398,6 +398,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     @Override public void reportControllerTouch(int controllerId, byte eventType, byte touchpad, int pointerId, float x, float y, float pressure) { usb.reportControllerTouch(controllerId, eventType, touchpad, pointerId, x, y, pressure); }
     @Override public void reportControllerMotion(int controllerId, byte motionType, float x, float y, float z) { usb.reportControllerMotion(controllerId, motionType, x, y, z); }
     @Override public void reportControllerBattery(int controllerId, byte state, byte percentage) { usb.reportControllerBattery(controllerId, state, percentage); }
+    @Override public void reportSteamAttributes(int controllerId, byte[] packet) { usb.reportSteamAttributes(controllerId, packet); }
     @Override public void deviceStartFailed(int usbDeviceId) { failedUsbDevices.add(usbDeviceId); }
     @Override public synchronized void deviceRemoved(AbstractController controller) { usb.deviceRemoved(controller); }
     @Override public synchronized void deviceAdded(AbstractController controller) { usb.deviceAdded(controller); }

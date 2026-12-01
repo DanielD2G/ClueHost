@@ -3,6 +3,7 @@ package com.limelight;
 import com.limelight.binding.input.ControllerHandler;
 import com.limelight.binding.input.KeyboardTranslator;
 import com.limelight.binding.input.capture.InputCaptureProvider;
+import com.limelight.binding.input.driver.SteamControllerBleManager;
 import com.limelight.binding.input.driver.UsbDriverService;
 import com.limelight.binding.input.evdev.EvdevListener;
 import com.limelight.binding.input.pad.PointerMove;
@@ -342,6 +343,8 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
     boolean usbDriverServiceBound;
     boolean usbDriverReleased;
     UsbDriverService.UsbDriverBinder usbDriverBinder;
+    SteamControllerBleManager steamControllerBleManager;
+    static final int REQUEST_BLUETOOTH_CONNECT = 0x5C26;
     ServiceConnection usbDriverServiceConnection = streamLoops.usbDriverServiceConnection();
     java.util.concurrent.ScheduledExecutorService nativeMenuThread;
     final Runnable hideSystemUi = streamLoops::runHideSystemUi;
@@ -583,6 +586,30 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
             }
         }
         return super.dispatchKeyEvent(event);
+    }
+
+    boolean isSteamControllerLizardEvent(InputDevice device) {
+        return device != null
+                && steamControllerBleManager != null
+                && steamControllerBleManager.hasLiveLink()
+                && ((device.getVendorId() == com.limelight.binding.input.driver.SteamController2026Driver.VALVE_VENDOR_ID
+                        && device.getProductId() == com.limelight.binding.input.driver.SteamController2026Driver.PRODUCT_ID_BLE)
+                    || SteamControllerBleManager.looksLikeSteamControllerName(device.getName()));
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQUEST_BLUETOOTH_CONNECT
+                && grantResults != null
+                && grantResults.length > 0
+                && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED
+                && steamControllerBleManager != null
+                && !usbDriverReleased
+                && !isFinishing()
+                && !isDestroyed()) {
+            steamControllerBleManager.start();
+        }
     }
 
     @Override public boolean onKeyDown(int keyCode, KeyEvent event) { return handleKeyDown(event) || super.onKeyDown(keyCode, event); }

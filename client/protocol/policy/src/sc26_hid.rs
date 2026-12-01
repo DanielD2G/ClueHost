@@ -1,12 +1,14 @@
-//! Platform-independent Steam Controller (2026) (`28de:1302` USB and `28de:1304` wireless puck)
-//! HID input/battery report decoder, `0x5500_0008` (`SteamAttributes`) feature-report builder,
-//! `0x5504`/`0x5505` HID output/feature report encoder, and explicit `0x40_0000` / `0x4000`
-//! flag isolation guards.
+//! Platform-independent Steam Controller (2026) (`28de:1302` USB, `28de:1303` Bluetooth LE, and
+//! `28de:1304` wireless puck) HID input/battery report decoder, `0x5500_0008` (`SteamAttributes`)
+//! feature-report builder, `0x5504`/`0x5505` HID output/feature report encoder, and explicit
+//! `0x40_0000` / `0x4000` flag isolation guards.
 //!
-//! Report layouts, button masks, IMU scaling, and feature commands follow Valve's Steam
-//! Controller (2026) HID protocol as captured in `Nonary/libvirtualgamepad`
-//! (`include/libvirtualgamepad/sc26_usb.h`, MIT) and `Nonary/Vibepollo`
-//! (`src/steam_controller_protocol.h`, GPL-3.0).
+//! Report layouts, button masks, IMU scaling, Bluetooth LE `0x45`/`0x47` state reports, reserved
+//! settings filtering, and feature commands follow Valve's Steam Controller (2026) HID protocol as
+//! documented in `Nonary/libvirtualgamepad` (`include/libvirtualgamepad/sc26_usb.h`, MIT),
+//! `Nonary/Vibepollo` (`src/steam_controller_protocol.h`, GPL-3.0), `jlobue10/moonlight-qt`
+//! (`steamcontrollerprotocol.h`/`steamcontrollerlink.cpp`, GPL-3.0), Linux `hid-steam` (GPL-2.0+),
+//! and SDL's `SDL_hidapi_steam_triton.c` (zlib).
 
 use rubylight_protocol::controller_identity::BUTTON_C;
 use rubylight_protocol::ps_speaker_pcm::{CTYPE_PS, PS_SPEAKER_CAPABILITY};
@@ -15,10 +17,10 @@ use rubylight_protocol::steam_controller::{
     LI_CCAP_STEAM_HAPTIC, LI_CCAP_STEAM_SETTINGS, LI_CCAP_STICK_TOUCH, LI_CTYPE_STEAM,
     LI_SCATTR_BOARD_REVISION, LI_SCATTR_BOOTLOADER_BUILD_TIME, LI_SCATTR_BUILD_ID,
     LI_SCATTR_CAPABILITIES, LI_SCATTR_DONGLE_FW_BUILD_TIME, LI_SCATTR_FIRMWARE_BUILD_TIME,
-    LI_SCATTR_RADIO_FW_BUILD_TIME, LI_SCATTR_SERIALS, LI_SCATTR_TRANSPORT_PUCK,
-    LI_SCATTR_TRANSPORT_USB, STEAM_ATTRIBUTES_BYTES, STEAM_HAPTIC_REPORT_MAX,
-    STEAM_SETTINGS_LOAD_DEFAULTS, STEAM_SETTINGS_SET_VALUES, SteamAttributes, SteamHaptic,
-    SteamSettings,
+    LI_SCATTR_RADIO_FW_BUILD_TIME, LI_SCATTR_SERIALS, LI_SCATTR_TRANSPORT_BLE,
+    LI_SCATTR_TRANSPORT_PUCK, LI_SCATTR_TRANSPORT_USB, STEAM_ATTRIBUTES_BYTES,
+    STEAM_HAPTIC_REPORT_MAX, STEAM_SETTINGS_LOAD_DEFAULTS, STEAM_SETTINGS_SET_VALUES,
+    SteamAttributes, SteamHaptic, SteamSettings,
 };
 
 use crate::controller::controller_type;
@@ -28,6 +30,8 @@ use crate::gamepad_constants::{button, capability};
 pub const VALVE_VENDOR_ID: u16 = 0x28DE;
 /// Wired Steam Controller (2026, "Ibex") USB product ID.
 pub const SC26_USB_PRODUCT_ID: u16 = 0x1302;
+/// Steam Controller (2026) Bluetooth LE (HID-over-GATT) product ID.
+pub const SC26_BLE_PRODUCT_ID: u16 = 0x1303;
 /// Steam Controller (2026) wireless puck ("Proteus") USB product ID.
 pub const SC26_PUCK_PRODUCT_ID: u16 = 0x1304;
 /// Vendor-defined HID usage page carrying the controller input/output/feature reports.
@@ -38,8 +42,19 @@ pub const FEATURES_REPORT_ID: u8 = 0x01;
 pub const FEATURE_REPORT_SIZE: usize = 64;
 pub const INPUT_REPORT_ID: u8 = 0x42;
 pub const INPUT_REPORT_SIZE: usize = 54;
+/// Wireless puck and Bluetooth LE input report (`0x45`, 46 bytes including report ID; 45 ID-less).
+pub const INPUT_REPORT_WIRELESS_ID: u8 = 0x45;
+/// Wireless/BLE timestamped-pads input report (`0x47`, 46 bytes including report ID; pads +2 bytes).
+pub const INPUT_REPORT_TIMESTAMPED_ID: u8 = 0x47;
+pub const INPUT_REPORT_WIRELESS_SIZE: usize = 46;
+pub const INPUT_PAYLOAD_WIRELESS_SIZE: usize = 45;
 pub const BATTERY_REPORT_ID: u8 = 0x43;
 pub const BATTERY_REPORT_SIZE: usize = 15;
+pub const HAPTIC_ACK_REPORT_ID: u8 = 0x44;
+pub const WIRELESS_EVENT_REPORT_ID: u8 = 0x46;
+pub const WIRELESS_EVENT_ALT_REPORT_ID: u8 = 0x79;
+pub const WIRELESS_EVENT_DISCONNECT: u8 = 1;
+pub const WIRELESS_EVENT_CONNECT: u8 = 2;
 
 pub const HAPTIC_RUMBLE_ID: u8 = 0x80;
 pub const HAPTIC_PULSE_ID: u8 = 0x81;
@@ -51,10 +66,13 @@ pub const HAPTIC_SCRIPT_ID: u8 = 0x85;
 /// HID feature command IDs carried in report `0x01` byte `[1]`.
 pub const CMD_CLEAR_DIGITAL_MAPPINGS: u8 = 0x81;
 pub const CMD_GET_ATTRIBUTES_VALUES: u8 = 0x83;
+pub const CMD_SET_DEFAULT_DIGITAL_MAPPINGS: u8 = 0x85;
 pub const CMD_SET_SETTINGS_VALUES: u8 = 0x87;
 pub const CMD_LOAD_DEFAULT_SETTINGS: u8 = 0x8E;
 pub const CMD_GET_STRING_ATTRIBUTE: u8 = 0xAE;
 pub const CMD_GET_DEVICE_INFO: u8 = 0xF2;
+/// Steam's wire length byte for `CMD_GET_STRING_ATTRIBUTE` (`0xAE`) requests.
+pub const STRING_ATTRIBUTE_REQUEST_LEN: usize = 0x15;
 
 /// Attribute tags returned in `CMD_GET_ATTRIBUTES_VALUES` (`0x83`) 5-byte entries.
 pub const ATTR_PRODUCT_ID: u8 = 1;
@@ -71,6 +89,31 @@ pub const STRING_ATTR_UNIT_SERIAL: u8 = 0x01;
 /// Firmware settings register IDs written by `CMD_SET_SETTINGS_VALUES` (`0x87`).
 pub const SETTING_LIZARD_MODE: u8 = 9;
 pub const SETTING_IMU_MODE: u8 = 48;
+pub const SETTING_WIRELESS_PACKET_VERSION: u8 = 49;
+pub const SETTING_LEFT_TRACKPAD_CLICK_PRESSURE: u8 = 52;
+pub const SETTING_RIGHT_TRACKPAD_CLICK_PRESSURE: u8 = 53;
+pub const SETTING_STEAM_WATCHDOG_ENABLE: u8 = 71;
+/// Setting IDs owned by the BLE link (keep-alive / report framing / click bits); host `0x5505`
+/// writes must not overwrite these over Bluetooth LE.
+pub const HOST_SETTINGS_RESERVED: [u8; 6] = [
+    SETTING_LIZARD_MODE,
+    SETTING_IMU_MODE,
+    SETTING_STEAM_WATCHDOG_ENABLE,
+    SETTING_WIRELESS_PACKET_VERSION,
+    SETTING_LEFT_TRACKPAD_CLICK_PRESSURE,
+    SETTING_RIGHT_TRACKPAD_CLICK_PRESSURE,
+];
+/// Returns whether `setting_id` is reserved for the BLE link and filtered from host `0x5505` writes.
+pub const fn is_host_setting_reserved(setting_id: u8) -> bool {
+    let mut i = 0;
+    while i < HOST_SETTINGS_RESERVED.len() {
+        if HOST_SETTINGS_RESERVED[i] == setting_id {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
 /// IMU register value enabling both gyroscope and accelerometer streaming.
 pub const IMU_MODE_GYRO_ACCEL: u16 = 0x0018;
 /// IMU register value disabling IMU streaming.
@@ -169,15 +212,23 @@ pub const SUPPORTED_BUTTON_FLAGS: u32 = button::A
     | sc::LEFT_TRIGGER_CLICK_FLAG
     | sc::RIGHT_TRIGGER_CLICK_FLAG;
 
-/// Returns whether `(vid, pid)` is a physical Steam Controller (2026) over USB or its wireless puck.
+/// Returns whether `(vid, pid)` is a physical Steam Controller (2026) over USB, Bluetooth LE,
+/// or its wireless puck.
 pub const fn is_sc26(vid: u16, pid: u16) -> bool {
-    vid == VALVE_VENDOR_ID && (pid == SC26_USB_PRODUCT_ID || pid == SC26_PUCK_PRODUCT_ID)
+    vid == VALVE_VENDOR_ID
+        && (pid == SC26_USB_PRODUCT_ID || pid == SC26_BLE_PRODUCT_ID || pid == SC26_PUCK_PRODUCT_ID)
 }
 
-/// Maps a physical SC26 USB product ID to its `LI_SCATTR_TRANSPORT_*` wire value.
+/// Returns whether `(vid, pid)` is a physical Steam Controller (2026) over Bluetooth LE.
+pub const fn is_sc26_ble(vid: u16, pid: u16) -> bool {
+    vid == VALVE_VENDOR_ID && pid == SC26_BLE_PRODUCT_ID
+}
+
+/// Maps a physical SC26 product ID to its `LI_SCATTR_TRANSPORT_*` wire value.
 pub const fn transport_for_pid(pid: u16) -> Option<u8> {
     match pid {
         SC26_USB_PRODUCT_ID => Some(LI_SCATTR_TRANSPORT_USB),
+        SC26_BLE_PRODUCT_ID => Some(LI_SCATTR_TRANSPORT_BLE),
         SC26_PUCK_PRODUCT_ID => Some(LI_SCATTR_TRANSPORT_PUCK),
         _ => None,
     }
@@ -186,6 +237,7 @@ pub const fn transport_for_pid(pid: u16) -> Option<u8> {
 /// Human-readable controller name for UI and logging.
 pub const fn product_name(pid: u16) -> &'static str {
     match pid {
+        SC26_BLE_PRODUCT_ID => "Steam Controller (Bluetooth)",
         SC26_PUCK_PRODUCT_ID => "Steam Controller (Wireless Puck)",
         _ => "Steam Controller",
     }
@@ -492,36 +544,62 @@ pub const fn decode_buttons(raw: u32) -> u32 {
     out
 }
 
-/// Decodes a physical SC26 HID input report (`0x42`, at least 54 bytes).
-pub fn decode_input_report(report: &[u8]) -> Option<InputReport> {
-    if report.len() < INPUT_REPORT_SIZE || report[0] != INPUT_REPORT_ID {
+/// Wireless link connection state event carried in HID reports `0x46` and `0x79`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WirelessEvent {
+    Disconnected,
+    Connected,
+}
+
+/// Decodes a wireless event report (`0x46` or `0x79`, at least 2 bytes).
+pub const fn decode_wireless_event(report: &[u8]) -> Option<WirelessEvent> {
+    if report.len() < 2
+        || (report[0] != WIRELESS_EVENT_REPORT_ID && report[0] != WIRELESS_EVENT_ALT_REPORT_ID)
+    {
         return None;
     }
-    let sequence = report[1];
-    let raw_buttons = le_u32(report, 2);
+    match report[1] {
+        WIRELESS_EVENT_DISCONNECT => Some(WirelessEvent::Disconnected),
+        WIRELESS_EVENT_CONNECT => Some(WirelessEvent::Connected),
+        _ => None,
+    }
+}
+
+/// Decodes an ID-less SC26 input payload (at least 45 bytes, as delivered by BLE GATT
+/// notifications or after stripping the leading report ID byte from `0x42`, `0x45`, or `0x47`).
+///
+/// When `timestamped` is `true` (`0x47`), a 2-byte pad timestamp precedes the trackpad fields
+/// (shifting both pads by +2 bytes) and the IMU timestamp occupies 2 bytes (`[31..33]`).
+pub fn decode_input_payload(payload: &[u8], timestamped: bool) -> Option<InputReport> {
+    if payload.len() < INPUT_PAYLOAD_WIRELESS_SIZE {
+        return None;
+    }
+    let sequence = payload[0];
+    let raw_buttons = le_u32(payload, 1);
     let buttons = decode_buttons(raw_buttons);
 
-    let left_trigger = trigger_i16_to_u8(le_i16(report, 6));
-    let right_trigger = trigger_i16_to_u8(le_i16(report, 8));
-    let left_stick = (le_i16(report, 10), le_i16(report, 12));
-    let right_stick = (le_i16(report, 14), le_i16(report, 16));
+    let left_trigger = trigger_i16_to_u8(le_i16(payload, 5));
+    let right_trigger = trigger_i16_to_u8(le_i16(payload, 7));
+    let left_stick = (le_i16(payload, 9), le_i16(payload, 11));
+    let right_stick = (le_i16(payload, 13), le_i16(payload, 15));
 
+    let pad_shift = if timestamped { 2 } else { 0 };
     let left_touched = (raw_buttons & sc26_btn::LEFT_PAD_TOUCH) != 0;
     let right_touched = (raw_buttons & sc26_btn::RIGHT_PAD_TOUCH) != 0;
     let left_pad = TrackpadState {
         touched: left_touched,
         x: if left_touched {
-            pad_x_to_unit(le_i16(report, 18))
+            pad_x_to_unit(le_i16(payload, 17 + pad_shift))
         } else {
             0.0
         },
         y: if left_touched {
-            pad_y_to_unit(le_i16(report, 20))
+            pad_y_to_unit(le_i16(payload, 19 + pad_shift))
         } else {
             0.0
         },
         pressure: if left_touched {
-            pad_pressure_to_unit(le_u16(report, 22))
+            pad_pressure_to_unit(le_u16(payload, 21 + pad_shift))
         } else {
             0.0
         },
@@ -529,32 +607,36 @@ pub fn decode_input_report(report: &[u8]) -> Option<InputReport> {
     let right_pad = TrackpadState {
         touched: right_touched,
         x: if right_touched {
-            pad_x_to_unit(le_i16(report, 24))
+            pad_x_to_unit(le_i16(payload, 23 + pad_shift))
         } else {
             0.0
         },
         y: if right_touched {
-            pad_y_to_unit(le_i16(report, 26))
+            pad_y_to_unit(le_i16(payload, 25 + pad_shift))
         } else {
             0.0
         },
         pressure: if right_touched {
-            pad_pressure_to_unit(le_u16(report, 28))
+            pad_pressure_to_unit(le_u16(payload, 27 + pad_shift))
         } else {
             0.0
         },
     };
 
-    let imu_timestamp = le_u32(report, 30);
+    let imu_timestamp = if timestamped {
+        u32::from(le_u16(payload, 31))
+    } else {
+        le_u32(payload, 29)
+    };
     let (ax, ay, az) = (
-        f32::from(le_i16(report, 34)),
-        f32::from(le_i16(report, 36)),
-        f32::from(le_i16(report, 38)),
+        f32::from(le_i16(payload, 33)),
+        f32::from(le_i16(payload, 35)),
+        f32::from(le_i16(payload, 37)),
     );
     let (gx, gy, gz) = (
-        f32::from(le_i16(report, 40)),
-        f32::from(le_i16(report, 42)),
-        f32::from(le_i16(report, 44)),
+        f32::from(le_i16(payload, 39)),
+        f32::from(le_i16(payload, 41)),
+        f32::from(le_i16(payload, 43)),
     );
     let accel_scale = GRAVITY_MS2 / ACCEL_COUNTS_PER_G;
     let gyro_scale = 1000.0 / GYRO_COUNTS_PER_1000_DPS;
@@ -575,12 +657,30 @@ pub fn decode_input_report(report: &[u8]) -> Option<InputReport> {
     })
 }
 
-/// Decodes a physical SC26 HID battery report (`0x43`, at least 15 bytes).
-pub fn decode_battery_report(report: &[u8]) -> Option<BatteryReport> {
-    if report.len() < BATTERY_REPORT_SIZE || report[0] != BATTERY_REPORT_ID {
+/// Decodes a physical SC26 HID input report (`0x42` wired 54B, `0x45` wireless/BLE 46B, or
+/// `0x47` wireless/BLE timestamped-pads 46B).
+pub fn decode_input_report(report: &[u8]) -> Option<InputReport> {
+    let &id = report.first()?;
+    match id {
+        INPUT_REPORT_ID if report.len() >= INPUT_REPORT_SIZE => {
+            decode_input_payload(&report[1..], false)
+        }
+        INPUT_REPORT_WIRELESS_ID if report.len() >= INPUT_REPORT_WIRELESS_SIZE => {
+            decode_input_payload(&report[1..], false)
+        }
+        INPUT_REPORT_TIMESTAMPED_ID if report.len() >= INPUT_REPORT_WIRELESS_SIZE => {
+            decode_input_payload(&report[1..], true)
+        }
+        _ => None,
+    }
+}
+
+/// Decodes an ID-less SC26 battery payload (at least 2 bytes, as delivered over BLE GATT).
+pub fn decode_battery_payload(payload: &[u8]) -> Option<BatteryReport> {
+    if payload.len() < 2 {
         return None;
     }
-    let state = match report[1] {
+    let state = match payload[0] {
         CHARGE_DISCHARGING => battery_state::DISCHARGING,
         CHARGE_CHARGING => battery_state::CHARGING,
         CHARGE_SRC_VALIDATE => battery_state::NOT_CHARGING,
@@ -589,8 +689,16 @@ pub fn decode_battery_report(report: &[u8]) -> Option<BatteryReport> {
     };
     Some(BatteryReport {
         state,
-        percentage: report[2].min(100),
+        percentage: payload[1].min(100),
     })
+}
+
+/// Decodes a physical SC26 HID battery report (`0x43`, at least 15 bytes).
+pub fn decode_battery_report(report: &[u8]) -> Option<BatteryReport> {
+    if report.len() < BATTERY_REPORT_SIZE || report[0] != BATTERY_REPORT_ID {
+        return None;
+    }
+    decode_battery_payload(&report[1..])
 }
 
 /// Expected HID output report length for an SC26 haptic report ID (`0x80..=0x85`).
@@ -650,6 +758,44 @@ pub fn encode_settings_feature_report(
     }
 }
 
+/// Encodes a host `0x5505` (`SteamSettings`) message into a 64-byte SC26 HID feature report
+/// (`0x01`), stripping [`HOST_SETTINGS_RESERVED`] triples owned by a Bluetooth LE link.
+/// Returns `None` if `STEAM_SETTINGS_SET_VALUES` leaves zero non-reserved triples to write.
+pub fn encode_filtered_settings_feature_report(
+    settings: &SteamSettings,
+) -> Option<[u8; FEATURE_REPORT_SIZE]> {
+    let triples = settings.triples();
+    let mut out = [0u8; FEATURE_REPORT_SIZE];
+    out[0] = FEATURES_REPORT_ID;
+    out[1] = settings.command;
+    match settings.command {
+        STEAM_SETTINGS_SET_VALUES => {
+            let mut kept = 0usize;
+            for triple in triples {
+                if is_host_setting_reserved(triple[0]) {
+                    continue;
+                }
+                let at = 3 + kept * 3;
+                if at + 3 > FEATURE_REPORT_SIZE {
+                    break;
+                }
+                out[at..at + 3].copy_from_slice(triple);
+                kept += 1;
+            }
+            if kept == 0 {
+                return None;
+            }
+            out[2] = (kept * 3) as u8;
+            Some(out)
+        }
+        STEAM_SETTINGS_LOAD_DEFAULTS if triples.is_empty() => {
+            out[2] = 0;
+            Some(out)
+        }
+        _ => None,
+    }
+}
+
 /// Builds a 64-byte HID feature report (`0x01`) for any feature command and payload.
 pub fn build_feature_request(command: u8, payload: &[u8]) -> [u8; FEATURE_REPORT_SIZE] {
     let mut out = [0u8; FEATURE_REPORT_SIZE];
@@ -666,7 +812,9 @@ pub fn build_get_attributes_request() -> [u8; FEATURE_REPORT_SIZE] {
 }
 
 pub fn build_get_string_attribute_request(tag: u8) -> [u8; FEATURE_REPORT_SIZE] {
-    build_feature_request(CMD_GET_STRING_ATTRIBUTE, &[tag])
+    let mut payload = [0u8; STRING_ATTRIBUTE_REQUEST_LEN];
+    payload[0] = tag;
+    build_feature_request(CMD_GET_STRING_ATTRIBUTE, &payload)
 }
 
 pub fn build_get_device_info_request(subcommand: u8) -> [u8; FEATURE_REPORT_SIZE] {
@@ -677,8 +825,39 @@ pub fn build_clear_digital_mappings_request() -> [u8; FEATURE_REPORT_SIZE] {
     build_feature_request(CMD_CLEAR_DIGITAL_MAPPINGS, &[])
 }
 
+pub fn build_set_default_digital_mappings_request() -> [u8; FEATURE_REPORT_SIZE] {
+    build_feature_request(CMD_SET_DEFAULT_DIGITAL_MAPPINGS, &[])
+}
+
 pub fn build_disable_lizard_mode_request() -> [u8; FEATURE_REPORT_SIZE] {
     build_feature_request(CMD_SET_SETTINGS_VALUES, &[SETTING_LIZARD_MODE, 0, 0])
+}
+
+/// Builds the combined SC26 link setup / keep-alive feature report (`0x87`): lizard mode
+/// (`0` while active, `1` on stop), IMU mode (`0x18` when active & enabled, else `0`), and
+/// Steam watchdog disabled (`0`) so firmware never reverts settings between keep-alives.
+pub fn build_link_settings_request(active: bool, imu_enabled: bool) -> [u8; FEATURE_REPORT_SIZE] {
+    let lizard = u8::from(!active);
+    let imu = if active && imu_enabled {
+        IMU_MODE_GYRO_ACCEL
+    } else {
+        IMU_MODE_OFF
+    }
+    .to_le_bytes();
+    build_feature_request(
+        CMD_SET_SETTINGS_VALUES,
+        &[
+            SETTING_LIZARD_MODE,
+            lizard,
+            0,
+            SETTING_IMU_MODE,
+            imu[0],
+            imu[1],
+            SETTING_STEAM_WATCHDOG_ENABLE,
+            0,
+            0,
+        ],
+    )
 }
 
 pub fn build_set_imu_mode_request(enabled: bool) -> [u8; FEATURE_REPORT_SIZE] {
@@ -1241,5 +1420,134 @@ mod tests {
         builder.apply_device_info_reply(&bad_info);
         assert_eq!(&builder.build().unit_serial[..6], b"GOOD01");
         assert_ne!(builder.build().valid_mask & LI_SCATTR_SERIALS, 0);
+    }
+
+    #[test]
+    fn detects_ble_product_id_and_decodes_wireless_0x45_and_timestamped_0x47_reports() {
+        assert!(is_sc26(0x28DE, 0x1303));
+        assert!(is_sc26_ble(0x28DE, 0x1303));
+        assert!(!is_sc26_ble(0x28DE, 0x1302));
+        assert_eq!(transport_for_pid(0x1303), Some(LI_SCATTR_TRANSPORT_BLE));
+        assert_eq!(product_name(0x1303), "Steam Controller (Bluetooth)");
+
+        // 46-byte wireless/BLE 0x45 input report.
+        let mut r45 = [0u8; INPUT_REPORT_WIRELESS_SIZE];
+        r45[0] = INPUT_REPORT_WIRELESS_ID;
+        r45[1] = 7;
+        let bits = sc26_btn::B | sc26_btn::LEFT_PAD_TOUCH | sc26_btn::RIGHT_GRIP_TOUCH;
+        r45[2..6].copy_from_slice(&bits.to_le_bytes());
+        r45[6..8].copy_from_slice(&32767i16.to_le_bytes());
+        r45[18..20].copy_from_slice(&16384i16.to_le_bytes());
+        r45[20..22].copy_from_slice(&(-16384i16).to_le_bytes());
+        r45[22..24].copy_from_slice(&16384u16.to_le_bytes());
+        r45[40..42].copy_from_slice(&16384i16.to_le_bytes()); // +1000 dps gyro X
+
+        let d45 = decode_input_report(&r45).expect("0x45 decoded");
+        assert_eq!(d45.sequence, 7);
+        assert_eq!(d45.buttons, button::B | sc::RIGHT_GRIP_TOUCH_FLAG);
+        assert_eq!(d45.left_trigger, 255);
+        assert!(d45.left_pad.touched);
+        assert!((d45.left_pad.x - 0.75).abs() < 0.001);
+        assert!((d45.left_pad.y - 0.75).abs() < 0.001);
+        assert!((d45.gyro_dps[0] - 1000.0).abs() < 0.1);
+        // ID-less 45-byte payload matches identical decoding.
+        assert_eq!(decode_input_payload(&r45[1..], false), Some(d45));
+        assert!(decode_input_report(&r45[..45]).is_none());
+
+        // 46-byte timestamped 0x47 report: pads shifted by +2 bytes.
+        let mut r47 = [0u8; INPUT_REPORT_WIRELESS_SIZE];
+        r47[0] = INPUT_REPORT_TIMESTAMPED_ID;
+        r47[1] = 8;
+        let bits47 = sc26_btn::Y | sc26_btn::RIGHT_PAD_TOUCH;
+        r47[2..6].copy_from_slice(&bits47.to_le_bytes());
+        // Pad timestamp at [18..20], left pad at [20..26], right pad at [26..32], imu_ts at [32..34].
+        r47[26..28].copy_from_slice(&(-32768i16).to_le_bytes()); // right pad x = 0.0
+        r47[28..30].copy_from_slice(&32767i16.to_le_bytes()); // right pad y = 0.0
+        r47[30..32].copy_from_slice(&32767u16.to_le_bytes()); // right pad p = 1.0
+        r47[32..34].copy_from_slice(&0x1234u16.to_le_bytes());
+        r47[38..40].copy_from_slice(&16384i16.to_le_bytes()); // accel +1g on Moonlight Y
+        let d47 = decode_input_report(&r47).expect("0x47 decoded");
+        assert_eq!(d47.buttons, button::Y);
+        assert!(d47.right_pad.touched);
+        assert!(d47.right_pad.x < 0.001);
+        assert!(d47.right_pad.y < 0.001);
+        assert!((d47.right_pad.pressure - 1.0).abs() < 0.001);
+        assert_eq!(d47.imu_timestamp, 0x1234);
+        assert!((d47.accel_ms2[1] - 9.807).abs() < 0.01);
+
+        // Wireless connect/disconnect events and ID-less BLE battery.
+        assert_eq!(
+            decode_wireless_event(&[WIRELESS_EVENT_REPORT_ID, WIRELESS_EVENT_DISCONNECT]),
+            Some(WirelessEvent::Disconnected)
+        );
+        assert_eq!(
+            decode_wireless_event(&[WIRELESS_EVENT_ALT_REPORT_ID, WIRELESS_EVENT_CONNECT]),
+            Some(WirelessEvent::Connected)
+        );
+        assert_eq!(
+            decode_battery_payload(&[CHARGE_DISCHARGING, 64]),
+            Some(BatteryReport {
+                state: battery_state::DISCHARGING,
+                percentage: 64
+            })
+        );
+    }
+
+    #[test]
+    fn filters_reserved_ble_settings_and_builds_link_keepalive() {
+        for id in HOST_SETTINGS_RESERVED {
+            assert!(is_host_setting_reserved(id));
+        }
+        assert!(!is_host_setting_reserved(10)); // non-reserved host setting
+
+        let all_reserved = SteamSettings::new(
+            0,
+            STEAM_SETTINGS_SET_VALUES,
+            &[
+                [SETTING_LIZARD_MODE, 1, 0],
+                [SETTING_IMU_MODE, 0, 0],
+                [SETTING_STEAM_WATCHDOG_ENABLE, 1, 0],
+                [SETTING_WIRELESS_PACKET_VERSION, 2, 0],
+                [SETTING_LEFT_TRACKPAD_CLICK_PRESSURE, 0xFF, 0xFF],
+                [SETTING_RIGHT_TRACKPAD_CLICK_PRESSURE, 0xFF, 0xFF],
+            ],
+        )
+        .unwrap();
+        assert!(encode_filtered_settings_feature_report(&all_reserved).is_none());
+
+        let mixed = SteamSettings::new(
+            0,
+            STEAM_SETTINGS_SET_VALUES,
+            &[
+                [SETTING_LIZARD_MODE, 1, 0],
+                [45, 0x34, 0x12], // e.g. LED / haptic setting kept
+                [SETTING_STEAM_WATCHDOG_ENABLE, 1, 0],
+            ],
+        )
+        .unwrap();
+        let feat = encode_filtered_settings_feature_report(&mixed).expect("one triple kept");
+        assert_eq!(feat[0], FEATURES_REPORT_ID);
+        assert_eq!(feat[1], STEAM_SETTINGS_SET_VALUES);
+        assert_eq!(feat[2], 3);
+        assert_eq!(&feat[3..6], &[45, 0x34, 0x12]);
+
+        let keepalive = build_link_settings_request(true, true);
+        assert_eq!(keepalive[0], FEATURES_REPORT_ID);
+        assert_eq!(keepalive[1], CMD_SET_SETTINGS_VALUES);
+        assert_eq!(keepalive[2], 9);
+        assert_eq!(
+            &keepalive[3..12],
+            &[
+                SETTING_LIZARD_MODE,
+                0,
+                0,
+                SETTING_IMU_MODE,
+                0x18,
+                0,
+                SETTING_STEAM_WATCHDOG_ENABLE,
+                0,
+                0
+            ]
+        );
     }
 }

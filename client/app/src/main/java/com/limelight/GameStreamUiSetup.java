@@ -31,6 +31,7 @@ import com.limelight.binding.input.KeyboardTranslator;
 import com.limelight.binding.input.TouchLayout;
 import com.limelight.binding.input.UnbufferedInputDispatch;
 import com.limelight.binding.input.capture.InputCaptureManager;
+import com.limelight.binding.input.driver.SteamControllerBleManager;
 import com.limelight.binding.input.driver.UsbDriverService;
 import com.limelight.binding.video.CrashAccounting;
 import com.limelight.binding.video.CrashListener;
@@ -548,6 +549,18 @@ final class GameStreamUiSetup {
             game.usbDriverReleased = false;
             game.usbDriverServiceBound = game.bindService(
                     new Intent(game, UsbDriverService.class), game.usbDriverServiceConnection, Service.BIND_AUTO_CREATE);
+            if (game.prefConfig.sendControllers) {
+                game.steamControllerBleManager = new SteamControllerBleManager(
+                        game, game.controllerHandler, game.prefConfig.gamepadMotionSensors);
+                if (SteamControllerBleManager.hasPermission(game)) {
+                    game.steamControllerBleManager.start();
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                        && SteamControllerBleManager.hasConnectedSteamControllerInputDevice()) {
+                    game.requestPermissions(
+                            new String[] {SteamControllerBleManager.requiredPermission()},
+                            Game.REQUEST_BLUETOOTH_CONNECT);
+                }
+            }
         }
         if (mediaStream && !game.decoderRenderer.isAvcSupported()) {
             if (game.spinner != null) { game.spinner.dismiss(); game.spinner = null; }

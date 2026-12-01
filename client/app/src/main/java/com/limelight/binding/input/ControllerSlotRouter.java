@@ -515,7 +515,7 @@ final class ControllerSlotRouter {
                 byte type = context.arrivalType();
                 short caps = context.capabilities();
                 if (!handler.prefConfig.gamepadMotionSensors) caps &= ~(MoonBridge.LI_CCAP_ACCEL | MoonBridge.LI_CCAP_GYRO);
-                boolean isSc26 = context.device instanceof com.limelight.binding.input.driver.SteamController2026Driver;
+                boolean isSc26 = com.limelight.binding.input.driver.SteamController2026Driver.isSc26Controller(context.device);
                 if (isSc26) {
                     caps = com.limelight.binding.input.driver.SteamController2026Driver.scopeDriverCapabilities(type, caps);
                 }

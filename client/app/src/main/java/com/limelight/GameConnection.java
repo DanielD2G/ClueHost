@@ -332,6 +332,10 @@ final class GameConnection {
 
     void releaseUsbDriverBinder() {
         game.usbDriverReleased = true;
+        if (game.steamControllerBleManager != null) {
+            game.steamControllerBleManager.stop();
+            game.steamControllerBleManager = null;
+        }
         if (game.usbDriverBinder != null) {
             game.usbDriverBinder.setListener(null);
             game.usbDriverBinder.setStateListener(null);

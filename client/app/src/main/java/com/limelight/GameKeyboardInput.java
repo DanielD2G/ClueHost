@@ -323,6 +323,7 @@ final class GameKeyboardInput {
     }
 
     boolean handleKeyDown(KeyEvent event) {
+        if (game.isSteamControllerLizardEvent(event.getDevice())) return true;
         if (handleRemoteMenuKey(event)) return true;
         // A key the keyboard took keeps being the keyboard's after it closed, so its repeats stay away from the game.
         if ((isPcKeyboardVisible() || pcKeyboardKeys.get(event.getKeyCode())) && handlePcKeyboardKey(event)) return true;
@@ -409,6 +410,7 @@ final class GameKeyboardInput {
     }
 
     boolean handleKeyUp(KeyEvent event) {
+        if (game.isSteamControllerLizardEvent(event.getDevice())) return true;
         if (handleRemoteMenuKey(event)) return true;
         if ((pcKeyboardKeys.size() > 0 || isPcKeyboardVisible()) && handlePcKeyboardKey(event)) return true;
         // Pass-through virtual navigation keys

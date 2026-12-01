@@ -34,6 +34,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class SteamController2026Driver extends AbstractController {
     public static final int VALVE_VENDOR_ID = 0x28DE;
     public static final int PRODUCT_ID_USB = 0x1302;
+    public static final int PRODUCT_ID_BLE = 0x1303;
     public static final int PRODUCT_ID_PUCK = 0x1304;
 
     // Arrival capabilities scoped to LI_CTYPE_STEAM (0x04).
@@ -95,6 +96,10 @@ public class SteamController2026Driver extends AbstractController {
     public static final int FEATURE_REPORT_SIZE = 64;
     public static final byte INPUT_REPORT_ID = 0x42;
     public static final int INPUT_REPORT_SIZE = 54;
+    public static final byte INPUT_REPORT_WIRELESS_ID = 0x45;
+    public static final byte INPUT_REPORT_TIMESTAMPED_ID = 0x47;
+    public static final int INPUT_REPORT_WIRELESS_SIZE = 46;
+    public static final int INPUT_PAYLOAD_WIRELESS_SIZE = 45;
     public static final byte BATTERY_REPORT_ID = 0x43;
     public static final int BATTERY_REPORT_SIZE = 15;
     public static final byte HAPTIC_RUMBLE_ID = (byte) 0x80;
@@ -103,10 +108,12 @@ public class SteamController2026Driver extends AbstractController {
 
     public static final byte CMD_CLEAR_DIGITAL_MAPPINGS = (byte) 0x81;
     public static final byte CMD_GET_ATTRIBUTES_VALUES = (byte) 0x83;
+    public static final byte CMD_SET_DEFAULT_DIGITAL_MAPPINGS = (byte) 0x85;
     public static final byte CMD_SET_SETTINGS_VALUES = (byte) 0x87;
     public static final byte CMD_LOAD_DEFAULT_SETTINGS = (byte) 0x8E;
     public static final byte CMD_GET_STRING_ATTRIBUTE = (byte) 0xAE;
     public static final byte CMD_GET_DEVICE_INFO = (byte) 0xF2;
+    public static final int STRING_ATTRIBUTE_REQUEST_LENGTH = 0x15;
 
     public static final byte ATTR_CAPABILITIES = 2;
     public static final byte ATTR_FIRMWARE_BUILD_TIME = 4;
@@ -118,7 +125,20 @@ public class SteamController2026Driver extends AbstractController {
 
     public static final byte SETTING_LIZARD_MODE = 9;
     public static final byte SETTING_IMU_MODE = 48;
+    public static final byte SETTING_WIRELESS_PACKET_VERSION = 49;
+    public static final byte SETTING_LEFT_TRACKPAD_CLICK_PRESSURE = 52;
+    public static final byte SETTING_RIGHT_TRACKPAD_CLICK_PRESSURE = 53;
+    public static final byte SETTING_STEAM_WATCHDOG_ENABLE = 71;
     public static final int IMU_MODE_GYRO_ACCEL = 0x0018;
+
+    private static final int[] HOST_SETTINGS_RESERVED = {
+            SETTING_LIZARD_MODE,
+            SETTING_IMU_MODE,
+            SETTING_STEAM_WATCHDOG_ENABLE,
+            SETTING_WIRELESS_PACKET_VERSION,
+            SETTING_LEFT_TRACKPAD_CLICK_PRESSURE,
+            SETTING_RIGHT_TRACKPAD_CLICK_PRESSURE,
+    };
 
     public static final int STEAM_ATTRIBUTES_MAGIC = 0x5500_0008;
     public static final int STEAM_ATTRIBUTES_BYTES = 84;
@@ -129,6 +149,7 @@ public class SteamController2026Driver extends AbstractController {
     public static final byte LI_SCATTR_BUILD_ID = 0x40;
     public static final byte LI_SCATTR_SERIALS = (byte) 0x80;
     public static final byte LI_SCATTR_TRANSPORT_USB = 0;
+    public static final byte LI_SCATTR_TRANSPORT_BLE = 1;
     public static final byte LI_SCATTR_TRANSPORT_PUCK = 2;
 
     public static final short SC26_ONLY_CAPABILITIES = (short) (
@@ -178,8 +199,8 @@ public class SteamController2026Driver extends AbstractController {
     private static final long FAST_FAIL_THRESHOLD_MS = 500L;
     private static final int MAX_OUTPUT_QUEUE = 32;
 
-    private static final float ACCEL_SCALE = 9.807f / 16384.0f;
-    private static final float GYRO_SCALE = 1000.0f / 16384.0f;
+    static final float ACCEL_SCALE = 9.807f / 16384.0f;
+    static final float GYRO_SCALE = 1000.0f / 16384.0f;
 
     private final UsbDevice device;
     private final UsbDeviceConnection connection;
@@ -234,11 +255,57 @@ public class SteamController2026Driver extends AbstractController {
 
     public static boolean isSc26Device(int vendorId, int productId) {
         return vendorId == VALVE_VENDOR_ID
-                && (productId == PRODUCT_ID_USB || productId == PRODUCT_ID_PUCK);
+                && (productId == PRODUCT_ID_USB
+                || productId == PRODUCT_ID_BLE
+                || productId == PRODUCT_ID_PUCK);
+    }
+
+    /** Returns whether {@code controller} is a direct SC26 driver (USB/Puck or Bluetooth LE). */
+    public static boolean isSc26Controller(AbstractController controller) {
+        return controller instanceof SteamController2026Driver
+                || controller instanceof SteamControllerBleDriver;
     }
 
     public static byte transportForProductId(int productId) {
-        return productId == PRODUCT_ID_PUCK ? LI_SCATTR_TRANSPORT_PUCK : LI_SCATTR_TRANSPORT_USB;
+        if (productId == PRODUCT_ID_BLE) return LI_SCATTR_TRANSPORT_BLE;
+        if (productId == PRODUCT_ID_PUCK) return LI_SCATTR_TRANSPORT_PUCK;
+        return LI_SCATTR_TRANSPORT_USB;
+    }
+
+    /** Returns whether {@code settingId} is owned by a BLE link and filtered from host {@code 0x5505} writes. */
+    public static boolean isHostSettingReserved(int settingId) {
+        for (int reserved : HOST_SETTINGS_RESERVED) {
+            if (reserved == settingId) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Filters {@link #HOST_SETTINGS_RESERVED} triples out of a host {@code 0x5505} payload. */
+    public static byte[] filterBleSettingsTriples(byte[] triples) {
+        if (triples == null || triples.length < 3) {
+            return new byte[0];
+        }
+        int count = triples.length / 3;
+        byte[] out = new byte[count * 3];
+        int kept = 0;
+        for (int i = 0; i < count; i++) {
+            int id = triples[3 * i] & 0xFF;
+            if (isHostSettingReserved(id)) {
+                continue;
+            }
+            out[3 * kept] = triples[3 * i];
+            out[3 * kept + 1] = triples[3 * i + 1];
+            out[3 * kept + 2] = triples[3 * i + 2];
+            kept++;
+        }
+        if (kept == count) {
+            return out;
+        }
+        byte[] trimmed = new byte[kept * 3];
+        System.arraycopy(out, 0, trimmed, 0, trimmed.length);
+        return trimmed;
     }
 
     public static boolean canClaimDevice(UsbDevice device) {
@@ -548,30 +615,66 @@ public class SteamController2026Driver extends AbstractController {
         return true;
     }
 
-    private static int readLeInt(byte[] b, int off) {
+    /**
+     * Assembles an 84-byte {@code 0x5500_0008} attributes packet for Bluetooth LE from ID-less
+     * GATT feature replies ({@code [cmd][len][payload...]}).
+     */
+    public static byte[] buildAttributesPacketFromBleReplies(byte controllerNumber,
+                                                             byte[] attrReply, byte[] devInfoReply,
+                                                             byte[] unitSerialReply, byte[] boardSerialReply) {
+        return buildAttributesPacket(
+                controllerNumber,
+                LI_SCATTR_TRANSPORT_BLE,
+                prefixFeatureReportId(attrReply),
+                prefixFeatureReportId(devInfoReply),
+                prefixFeatureReportId(unitSerialReply),
+                prefixFeatureReportId(boardSerialReply));
+    }
+
+    private static byte[] prefixFeatureReportId(byte[] bleReply) {
+        if (bleReply == null || bleReply.length < 2) {
+            return null;
+        }
+        byte[] prefixed = new byte[bleReply.length + 1];
+        prefixed[0] = FEATURES_REPORT_ID;
+        System.arraycopy(bleReply, 0, prefixed, 1, bleReply.length);
+        return prefixed;
+    }
+
+    static byte decodeBatteryState(int chargeState) {
+        switch (chargeState) {
+            case 1: return MoonBridge.LI_BATTERY_STATE_DISCHARGING;
+            case 2: return MoonBridge.LI_BATTERY_STATE_CHARGING;
+            case 3: return MoonBridge.LI_BATTERY_STATE_NOT_CHARGING;
+            case 4: return MoonBridge.LI_BATTERY_STATE_FULL;
+            default: return MoonBridge.LI_BATTERY_STATE_UNKNOWN;
+        }
+    }
+
+    static int readLeInt(byte[] b, int off) {
         return (b[off] & 0xFF)
                 | ((b[off + 1] & 0xFF) << 8)
                 | ((b[off + 2] & 0xFF) << 16)
                 | ((b[off + 3] & 0xFF) << 24);
     }
 
-    private static short readLeShort(byte[] b, int off) {
+    static short readLeShort(byte[] b, int off) {
         return (short) ((b[off] & 0xFF) | ((b[off + 1] & 0xFF) << 8));
     }
 
-    private static int readLeU16(byte[] b, int off) {
+    static int readLeU16(byte[] b, int off) {
         return (b[off] & 0xFF) | ((b[off + 1] & 0xFF) << 8);
     }
 
-    private static float clampUnit(float v) {
+    static float clampUnit(float v) {
         return v < 0.0f ? 0.0f : (Math.min(v, 1.0f));
     }
 
-    private static float stickToFloat(short raw) {
+    static float stickToFloat(short raw) {
         return raw < 0 ? raw / 32768.0f : raw / 32767.0f;
     }
 
-    private static float triggerToFloat(short raw) {
+    static float triggerToFloat(short raw) {
         return raw <= 0 ? 0.0f : clampUnit(raw / 32767.0f);
     }
 
@@ -1016,7 +1119,15 @@ public class SteamController2026Driver extends AbstractController {
     }
 
     void handleReportAt(byte[] report, int len, long nowNs) {
-        if (len >= INPUT_REPORT_SIZE && report[0] == INPUT_REPORT_ID) {
+        if (len <= 0) {
+            return;
+        }
+        byte reportId = report[0];
+        boolean isWiredInput = reportId == INPUT_REPORT_ID && len >= INPUT_REPORT_SIZE;
+        boolean isWirelessInput = (reportId == INPUT_REPORT_WIRELESS_ID || reportId == INPUT_REPORT_TIMESTAMPED_ID)
+                && len >= INPUT_REPORT_WIRELESS_SIZE;
+        if (isWiredInput || isWirelessInput) {
+            int padShift = reportId == INPUT_REPORT_TIMESTAMPED_ID ? 2 : 0;
             int rawButtons = readLeInt(report, 2);
             buttonFlags = decodeButtons(rawButtons);
             leftTrigger = triggerToFloat(readLeShort(report, 6));
@@ -1029,9 +1140,9 @@ public class SteamController2026Driver extends AbstractController {
             reportInput();
 
             stepTrackpad((byte) 0, (rawButtons & SC26_BTN_LEFT_PAD_TOUCH) != 0,
-                    readLeShort(report, 18), readLeShort(report, 20), readLeU16(report, 22));
+                    readLeShort(report, 18 + padShift), readLeShort(report, 20 + padShift), readLeU16(report, 22 + padShift));
             stepTrackpad((byte) 1, (rawButtons & SC26_BTN_RIGHT_PAD_TOUCH) != 0,
-                    readLeShort(report, 24), readLeShort(report, 26), readLeU16(report, 28));
+                    readLeShort(report, 24 + padShift), readLeShort(report, 26 + padShift), readLeU16(report, 28 + padShift));
 
             long aInt = accelIntervalNs;
             if (aInt != 0L && (lastAccelNs == 0L || nowNs - lastAccelNs >= aInt)) {
@@ -1049,15 +1160,8 @@ public class SteamController2026Driver extends AbstractController {
                 listener.reportControllerMotion(getControllerId(), MoonBridge.LI_MOTION_TYPE_GYRO, gx, gz, -gy);
                 lastGyroNs = advanceMotionTimestamp(lastGyroNs, nowNs, gInt);
             }
-        } else if (len >= BATTERY_REPORT_SIZE && report[0] == BATTERY_REPORT_ID) {
-            byte state;
-            switch (report[1] & 0xFF) {
-                case 1: state = MoonBridge.LI_BATTERY_STATE_DISCHARGING; break;
-                case 2: state = MoonBridge.LI_BATTERY_STATE_CHARGING; break;
-                case 3: state = MoonBridge.LI_BATTERY_STATE_NOT_CHARGING; break;
-                case 4: state = MoonBridge.LI_BATTERY_STATE_FULL; break;
-                default: state = MoonBridge.LI_BATTERY_STATE_UNKNOWN; break;
-            }
+        } else if (len >= BATTERY_REPORT_SIZE && reportId == BATTERY_REPORT_ID) {
+            byte state = decodeBatteryState(report[1] & 0xFF);
             byte pct = (byte) Math.min(100, report[2] & 0xFF);
             if (state != lastBatteryState || pct != lastBatteryPercent) {
                 lastBatteryState = state;
