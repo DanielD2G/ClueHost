@@ -73,8 +73,8 @@ export function signedOut() {
   session.state = 'signed-out';
   session.metadata = null;
   session.pending = [];
-  session.guestStatus = null;
   session.live = null;
+  session.guestStatus = null;
   lastStatusAt = 0;
   statusFlight = null;
   if (route.path !== '/login') {
