@@ -467,9 +467,11 @@ fn exclusive_retains_remote_monitors_and_isolation_keeps_physical_geometry() {
     );
 }
 #[test]
-fn remote_monitors_follow_which_displays_stay_on_but_keep_their_place() {
+fn remote_monitors_keep_pc_displays_on_and_honor_primary_only() {
     let layout = |value| Arrangement::parse(value).unwrap().for_remote_monitor();
-    assert_eq!(layout("exclusive"), Some(Arrangement::Exclusive));
+    // Exclusive is for full-screen streams; a Remote Monitor is an extra screen
+    // beside the PC's monitors and must not switch the PC's monitors off.
+    assert_eq!(layout("exclusive"), None);
     assert_eq!(layout("extended_primary"), Some(Arrangement::Primary));
     assert_eq!(
         layout("extended_primary_isolated"),
@@ -477,19 +479,4 @@ fn remote_monitors_follow_which_displays_stay_on_but_keep_their_place() {
     );
     assert_eq!(layout("extended"), None);
     assert_eq!(layout("extended_isolated"), None);
-    // Exclusive on the remote monitor: the physical display goes off and
-    // the remote monitor becomes primary, with another device's remote
-    // monitor kept on beside it.
-    let nodes = vec![
-        node("physical", 0),
-        node("remote", 1920),
-        node("other", 3840),
-    ];
-    let exclusive = Arrangement::Exclusive
-        .compose(&nodes, "remote", &["other".into()])
-        .unwrap();
-    assert!(!exclusive[0].active && !exclusive[0].primary);
-    assert!(exclusive[1].active && exclusive[1].primary);
-    assert_eq!(exclusive[1].desired_position, Position { x: 0, y: 0 });
-    assert!(exclusive[2].active);
 }

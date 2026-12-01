@@ -2,13 +2,13 @@
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     Physical,
     Client,
 }
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Edge {
     Left,
@@ -16,14 +16,14 @@ pub enum Edge {
     Above,
     Below,
 }
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Alignment {
     Start,
     Center,
     End,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Placement {
     pub anchor_kind: Kind,
     pub anchor_id: String,
@@ -32,6 +32,10 @@ pub struct Placement {
     pub gap_px: u32,
     #[serde(default)]
     pub primary: bool,
+    /// Exact pixel offset along the shared edge (from the anchor's top-left corner),
+    /// preserved when a placement is remembered from Windows Display Settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset_px: Option<i32>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Layout {
@@ -75,7 +79,12 @@ impl Layout {
         }
         let mut primary = 0;
         for (id, p) in &self.placements {
-            if !clients.contains(id) || p.gap_px > 16384 || p.anchor_id.is_empty() {
+            if !clients.contains(id)
+                || p.gap_px > 16384
+                || p.offset_px
+                    .is_some_and(|off| off.unsigned_abs() > 1_000_000)
+                || p.anchor_id.is_empty()
+            {
                 bail!("invalid display placement");
             }
             let known = if p.anchor_kind == Kind::Client {
@@ -178,10 +187,13 @@ impl Layout {
             let nw = i64::from(node.mode.width);
             let nh = i64::from(node.mode.height);
             let gap = i64::from(p.gap_px);
-            let align = |size: i64, new: i64| match p.alignment {
-                Alignment::Start => 0,
-                Alignment::Center => (size - new) / 2,
-                Alignment::End => size - new,
+            let align = |size: i64, new: i64| match p.offset_px {
+                Some(offset) => i64::from(offset),
+                None => match p.alignment {
+                    Alignment::Start => 0,
+                    Alignment::Center => (size - new) / 2,
+                    Alignment::End => size - new,
+                },
             };
             match p.edge {
                 Edge::Left => checked(x - nw - gap, y + align(h, nh))?,
@@ -202,6 +214,99 @@ impl Layout {
         visiting.remove(id);
         placed.insert(id.into(), node);
         Ok(())
+    }
+
+    /// Infer a [`Placement`] for active client node `client_id` from its current
+    /// Windows desktop coordinates relative to the active physical monitors.
+    /// Returns `None` if `client_id` is inactive or no active physical monitor is present.
+    pub fn infer_placement(nodes: &[Node], client_id: &str) -> Option<Placement> {
+        let target = nodes
+            .iter()
+            .find(|n| n.active && n.kind == Kind::Client && n.id == client_id)?;
+        let physical: Vec<&Node> = nodes
+            .iter()
+            .filter(|n| n.active && n.kind == Kind::Physical)
+            .collect();
+        if physical.is_empty() {
+            return None;
+        }
+        let tx = i64::from(target.desired_position.x);
+        let ty = i64::from(target.desired_position.y);
+        let tw = i64::from(target.mode.width);
+        let th = i64::from(target.mode.height);
+
+        let mut best: Option<(i64, i64, Placement)> = None;
+        for anchor in physical {
+            let ax = i64::from(anchor.desired_position.x);
+            let ay = i64::from(anchor.desired_position.y);
+            let aw = i64::from(anchor.mode.width);
+            let ah = i64::from(anchor.mode.height);
+
+            // Candidate edges where `target` lies outside `anchor` along that axis.
+            let candidates = [
+                (
+                    Edge::Below,
+                    ty - (ay + ah),
+                    tx - ax,
+                    (tx + tw).min(ax + aw) - tx.max(ax),
+                    aw,
+                    tw,
+                ),
+                (
+                    Edge::Above,
+                    ay - (ty + th),
+                    tx - ax,
+                    (tx + tw).min(ax + aw) - tx.max(ax),
+                    aw,
+                    tw,
+                ),
+                (
+                    Edge::Right,
+                    tx - (ax + aw),
+                    ty - ay,
+                    (ty + th).min(ay + ah) - ty.max(ay),
+                    ah,
+                    th,
+                ),
+                (
+                    Edge::Left,
+                    ax - (tx + tw),
+                    ty - ay,
+                    (ty + th).min(ay + ah) - ty.max(ay),
+                    ah,
+                    th,
+                ),
+            ];
+            for (edge, gap, offset, overlap, anchor_span, target_span) in candidates {
+                if !(0..=16384).contains(&gap) || offset.abs() > 1_000_000 {
+                    continue;
+                }
+                let alignment = if offset == 0 {
+                    Alignment::Start
+                } else if offset == (anchor_span - target_span) / 2 {
+                    Alignment::Center
+                } else if offset == anchor_span - target_span {
+                    Alignment::End
+                } else {
+                    Alignment::Start
+                };
+                let placement = Placement {
+                    anchor_kind: Kind::Physical,
+                    anchor_id: anchor.id.clone(),
+                    edge,
+                    alignment,
+                    gap_px: gap as u32,
+                    primary: target.primary,
+                    offset_px: Some(offset as i32),
+                };
+                // Prefer smallest gap, then largest shared-edge overlap.
+                let score = (gap, -overlap);
+                if best.as_ref().is_none_or(|b| score < (b.0, b.1)) {
+                    best = Some((score.0, score.1, placement));
+                }
+            }
+        }
+        best.map(|(_, _, p)| p)
     }
 }
 fn checked(x: i64, y: i64) -> Result<Position> {
@@ -240,7 +345,77 @@ mod tests {
             alignment: Alignment::Center,
             gap_px: 0,
             primary: false,
+            offset_px: None,
         }
+    }
+    #[test]
+    fn infer_placement_round_trips_ipad_underneath_primary_display_at_exact_offset() {
+        let m1 = Node {
+            id: "mon1".into(),
+            label: "Display 1".into(),
+            kind: Kind::Physical,
+            active: true,
+            primary: true,
+            desired_position: Position { x: 0, y: 0 },
+            mode: Mode {
+                width: 2560,
+                height: 1440,
+                refresh_hz: 144.0,
+            },
+            device_id: "mon1".into(),
+        };
+        let m2 = Node {
+            id: "mon2".into(),
+            label: "Display 2".into(),
+            kind: Kind::Physical,
+            active: true,
+            primary: false,
+            desired_position: Position { x: 2560, y: 0 },
+            mode: Mode {
+                width: 2560,
+                height: 1440,
+                refresh_hz: 144.0,
+            },
+            device_id: "mon2".into(),
+        };
+        let ipad = Node {
+            id: "ipad".into(),
+            label: "iPad".into(),
+            kind: Kind::Client,
+            active: true,
+            primary: false,
+            desired_position: Position { x: 320, y: 1440 },
+            mode: Mode {
+                width: 1920,
+                height: 1440,
+                refresh_hz: 120.0,
+            },
+            device_id: "ipad".into(),
+        };
+        let inferred = Layout::infer_placement(&[m1.clone(), m2.clone(), ipad.clone()], "ipad")
+            .expect("should infer placement below monitor 1");
+        assert_eq!(inferred.anchor_id, "mon1");
+        assert_eq!(inferred.edge, Edge::Below);
+        assert_eq!(inferred.gap_px, 0);
+        assert_eq!(inferred.offset_px, Some(320));
+        assert!(!inferred.primary);
+
+        let mut layout = Layout::default();
+        layout.placements.insert("ipad".into(), inferred);
+        layout
+            .validate(&["ipad".into()], &["mon1".into(), "mon2".into()])
+            .unwrap();
+        // Even if Windows starts iPad off to the far right (5120, 0), compose restores (320, 1440).
+        let mut ipad_reset = ipad;
+        ipad_reset.desired_position = Position { x: 5120, y: 0 };
+        let composed = layout.compose(&[m1, m2, ipad_reset]).unwrap();
+        let placed_ipad = composed.iter().find(|n| n.id == "ipad").unwrap();
+        assert_eq!(placed_ipad.desired_position, Position { x: 320, y: 1440 });
+
+        // Exclusive (no active physical monitors): infer_placement returns None so it never clobbers.
+        let mut solo_ipad = placed_ipad.clone();
+        solo_ipad.desired_position = Position { x: 0, y: 0 };
+        assert!(Layout::infer_placement(&[solo_ipad], "ipad").is_none());
     }
     #[test]
     fn dependencies_and_primary_origin_preserve_relative_geometry() {

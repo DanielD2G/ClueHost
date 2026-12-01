@@ -506,9 +506,10 @@ fn a_streamed_frame_lost_in_its_first_block_stops_and_is_not_stamped() {
         .unwrap();
     assert_eq!(sender.next_wire_frame().unwrap(), 2);
     let stats = &session.stats;
-    // Only block 0 was offered to the socket, and it was refused.
-    let offered = stats.packets.load(Ordering::Relaxed) as usize;
-    assert!(offered > 0 && offered <= block0, "{offered} of {block0}");
+    // Only block 0 was offered to the socket, and 100% of it was refused, so
+    // stats.packets records zero actually-sent packets (matching link_sent).
+    assert!(block0 > 0);
+    assert_eq!(stats.packets.load(Ordering::Relaxed), 0);
     let mut buffer = [0; 2048];
     assert!(
         receiver.recv(&mut buffer).is_err(),

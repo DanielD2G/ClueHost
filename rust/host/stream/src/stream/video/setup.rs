@@ -121,7 +121,47 @@ impl SessionThread<'_> {
                 .context("input display unavailable")?;
             *s.output.write().unwrap() = monitor.display_name.clone();
             workers.client_commands = Some(crate::process::ClientCommands::start(&h, &s)?);
+            let mut dummy_video = (s.launch.transport
+                != butterpollo_session::session::Transport::WebRtc)
+                .then(|| {
+                    crate::stream::input_only_video::InputOnlyVideo::new(
+                        s.config.codec,
+                        s.config.ten_bit(),
+                        s.config.packet_size,
+                        s.config.min_fec,
+                        (s.config.encryption & 2 != 0).then_some(s.launch.key),
+                        Instant::now(),
+                    )
+                })
+                .flatten();
             while !s.stopping() && !h.stop.load(Ordering::Acquire) {
+                if let Some(video) = dummy_video.as_mut() {
+                    let peer = self.m.peers.lock().unwrap().get(&s.launch.id, false);
+                    let idr_requested = peer.is_some() && s.idr.swap(false, Ordering::AcqRel);
+                    match video.poll(Instant::now(), peer, idr_requested) {
+                        Ok(Some((dest, packets))) => {
+                            let mut sent_packets = 0u64;
+                            let mut sent_bytes = 0u64;
+                            for packet in &packets {
+                                if let Err(error) = self.m.video.send_to(packet, dest) {
+                                    tracing::debug!(%error, %dest, "input-only black keyframe send failed");
+                                    break;
+                                }
+                                sent_packets += 1;
+                                sent_bytes += packet.len() as u64;
+                            }
+                            if sent_packets > 0 {
+                                s.stats.frames.fetch_add(1, Ordering::Relaxed);
+                                s.stats.packets.fetch_add(sent_packets, Ordering::Relaxed);
+                                s.stats.bytes.fetch_add(sent_bytes, Ordering::Relaxed);
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(error) => {
+                            tracing::debug!(%error, "input-only black keyframe packetization failed");
+                        }
+                    }
+                }
                 thread::sleep(Duration::from_millis(10));
             }
             return Ok(None);

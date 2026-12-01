@@ -34,16 +34,14 @@ impl Arrangement {
             },
         )
     }
-    /// The layout a remote monitor's stream applies. Its position on the
-    /// desktop comes from the remote monitor layout, so it takes only which
-    /// displays stay on and which is primary: exclusive turns the others off,
-    /// the primary layouts make it primary, and the extended and isolated
-    /// placements leave it where the remote monitor layout put it.
+    /// The layout a remote monitor's stream applies. A remote monitor is an extra
+    /// screen beside the PC's monitors, so Exclusive keeps the PC's monitors on
+    /// at the remote monitor's saved placement; only explicit primary layouts
+    /// move the main desktop onto it.
     pub const fn for_remote_monitor(self) -> Option<Self> {
         match self {
-            Self::Exclusive => Some(Self::Exclusive),
             Self::Primary | Self::PrimaryIsolated => Some(Self::Primary),
-            Self::Extended | Self::Isolated => None,
+            Self::Exclusive | Self::Extended | Self::Isolated => None,
         }
     }
     /// Apply the first stream's virtual-display layout after hotplug. Windows

@@ -581,3 +581,42 @@ fn a_layout_read_while_a_departure_is_unsettled_is_not_learned() {
         Some(serde_json::json!("exclusive"))
     );
 }
+
+#[test]
+fn an_explicit_app_layout_beats_a_learned_device_layout_even_when_matching_learned_over() {
+    let exclusive = Config::parse("virtual_display_layout=exclusive").unwrap();
+    let mut client: butterpollo_session::state::Client =
+        serde_json::from_value(serde_json::json!({"name":"Voidlink","uuid":"ipad","cert":""}))
+            .unwrap();
+    client
+        .extra
+        .insert("virtual_display_layout".into(), "extended".into());
+    client.extra.insert(LEARNED_OVER.into(), "exclusive".into());
+
+    let desktop_default: butterpollo_session::state::App =
+        serde_json::from_value(serde_json::json!({"name":"Desktop"})).unwrap();
+    let desktop_exclusive: butterpollo_session::state::App = serde_json::from_value(
+        serde_json::json!({"name":"Desktop","virtual-display-layout":"exclusive"}),
+    )
+    .unwrap();
+
+    // Without an explicit app override, the learned layout still stands in for the host default.
+    assert_eq!(
+        virtual_display_layout(&exclusive, &client, Some(&desktop_default), None),
+        "extended"
+    );
+    // Once the user explicitly picks Exclusive on Desktop, the learned override must yield.
+    assert_eq!(
+        virtual_display_layout(&exclusive, &client, Some(&desktop_exclusive), None),
+        "exclusive"
+    );
+    // An explicit user-picked per-device override (no LEARNED_OVER) still wins over the app.
+    client.extra.remove(LEARNED_OVER);
+    client
+        .extra
+        .insert(SET_BY_USER.into(), serde_json::json!(true));
+    assert_eq!(
+        virtual_display_layout(&exclusive, &client, Some(&desktop_exclusive), None),
+        "extended"
+    );
+}

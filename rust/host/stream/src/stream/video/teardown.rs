@@ -109,13 +109,18 @@ impl SessionThread<'_> {
         // The encoders' reused frame buffers go with the last stream that used them; this
         // session's streaming scope ended above, after the encoder, capture and display leases.
         butterpollo_win_graphics::frame_pool::clear_after_stream();
-        if s.launch.role == Role::RemoteMonitor
-            && h.config
+        if s.launch.role == Role::RemoteMonitor {
+            if h.config
                 .read()
                 .unwrap_or_else(PoisonError::into_inner)
                 .removes_remote_monitor_at_stream_end()
-        {
-            crate::remote_display::disconnect(&h, Some(&s.launch.client.uuid));
+            {
+                crate::remote_display::disconnect(&h, Some(&s.launch.client.uuid));
+            } else {
+                // Keep any Windows Display Settings move the user made while the
+                // remote monitor stays attached for resume.
+                crate::remote_display::remember_placement(&h, &s.launch.client.uuid);
+            }
         }
         h.monitor_targets
             .lock()

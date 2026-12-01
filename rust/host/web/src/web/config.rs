@@ -141,6 +141,38 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
             let before = std::mem::replace(&mut *h.config.write().unwrap(), next);
             h.config_version
                 .fetch_add(1, std::sync::atomic::Ordering::Release);
+            // Saving the host virtual display layout explicitly clears stale
+            // auto-learned per-device layouts so the setting just saved takes
+            // effect immediately (explicit user-picked device overrides stay).
+            if object.contains_key("virtual_display_layout") {
+                let snapshot = {
+                    let mut paired = h.paired.write().unwrap();
+                    let mut cleared = false;
+                    for client in &mut paired.clients {
+                        let learned = client
+                            .extra
+                            .contains_key(butterpollo_stream::display_session::LEARNED_OVER);
+                        let set_by_user = client
+                            .extra
+                            .get(butterpollo_stream::display_session::SET_BY_USER)
+                            .and_then(Value::as_bool)
+                            == Some(true);
+                        if learned && !set_by_user {
+                            client.extra.remove("virtual_display_layout");
+                            client
+                                .extra
+                                .remove(butterpollo_stream::display_session::LEARNED_OVER);
+                            cleared = true;
+                        }
+                    }
+                    cleared.then(|| paired.snapshot())
+                };
+                if let Some(snapshot) = snapshot
+                    && let Err(error) = snapshot.save(&h.paired_path)
+                {
+                    tracing::warn!(%error, "clearing learned device display layouts failed");
+                }
+            }
             ended_usb(h);
             h.packed_settings_saved(&before);
             // Stream DVR turned on during a stream arms it now.

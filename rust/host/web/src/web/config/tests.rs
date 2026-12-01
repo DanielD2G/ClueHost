@@ -365,6 +365,78 @@ fn saving_full_chroma_off_withdraws_its_modes_at_once() {
 }
 
 #[test]
+fn saving_virtual_display_layout_clears_learned_device_overrides_but_keeps_user_picked_ones() {
+    let fixture = Fixture::new();
+    let host = &fixture.host;
+    let learned_uuid = fixture.client(u32::MAX).uuid;
+    let manual_uuid = "manual-device".to_owned();
+    {
+        let mut paired = host.paired.write().unwrap();
+        let learned = paired
+            .clients
+            .iter_mut()
+            .find(|c| c.uuid == learned_uuid)
+            .unwrap();
+        learned
+            .extra
+            .insert("virtual_display_layout".into(), json!("extended"));
+        learned.extra.insert(
+            butterpollo_stream::display_session::LEARNED_OVER.into(),
+            json!("exclusive"),
+        );
+
+        let mut manual = learned.clone();
+        manual.uuid = manual_uuid.clone();
+        manual.name = "Manual".into();
+        manual
+            .extra
+            .remove(butterpollo_stream::display_session::LEARNED_OVER);
+        manual
+            .extra
+            .insert("virtual_display_layout".into(), json!("extended"));
+        manual.extra.insert(
+            butterpollo_stream::display_session::SET_BY_USER.into(),
+            json!(true),
+        );
+        paired.clients.push(manual);
+    }
+
+    handle(
+        host,
+        "PATCH",
+        "/api/config",
+        &json!({"virtual_display_layout": "exclusive"}),
+    )
+    .unwrap();
+
+    let paired = host.paired.read().unwrap();
+    let learned = paired
+        .clients
+        .iter()
+        .find(|c| c.uuid == learned_uuid)
+        .unwrap();
+    assert!(
+        !learned.extra.contains_key("virtual_display_layout"),
+        "stale learned layout must clear when user saves global virtual_display_layout"
+    );
+    assert!(
+        !learned
+            .extra
+            .contains_key(butterpollo_stream::display_session::LEARNED_OVER)
+    );
+    let manual = paired
+        .clients
+        .iter()
+        .find(|c| c.uuid == manual_uuid)
+        .unwrap();
+    assert_eq!(
+        manual.extra.get("virtual_display_layout"),
+        Some(&json!("extended")),
+        "explicit user-picked per-device layout must stay"
+    );
+}
+
+#[test]
 fn saving_a_library_setting_scans_the_launchers_again() {
     use butterpollo_session::native::Scan;
     let fixture = Fixture::new();

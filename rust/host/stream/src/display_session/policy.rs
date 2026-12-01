@@ -324,20 +324,29 @@ pub(crate) fn virtual_display_layout<'a>(
     if let Some(HostDisplay::Virtual(arrangement)) = requested {
         return arrangement.name();
     }
+    let app_explicit = app.is_some_and(|app| {
+        app.extra
+            .get("virtual-display-layout")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|s| !s.is_empty() && s != "global")
+    });
+    let learned_over = client
+        .extra
+        .get(LEARNED_OVER)
+        .and_then(serde_json::Value::as_str);
     let inherited = inherited_layout(config, app);
     client
         .extra
         .get("virtual_display_layout")
         .and_then(serde_json::Value::as_str)
         .filter(|s| !s.is_empty() && *s != "global")
-        // A layout learned at the end of a stream stands in for the app or host
-        // layout it replaced, until that layout changes (issue #40).
-        .filter(|_| {
-            client
-                .extra
-                .get(LEARNED_OVER)
-                .and_then(serde_json::Value::as_str)
-                .is_none_or(|over| over == inherited)
+        // A layout learned at the end of a stream stands in for the host layout
+        // it replaced until that layout changes (issue #40), and yields to an
+        // explicit per-app layout (such as Desktop set to Exclusive).
+        .filter(|_| match learned_over {
+            Some(_) if app_explicit => false,
+            Some(over) => over == inherited,
+            None => true,
         })
         .unwrap_or(inherited)
 }

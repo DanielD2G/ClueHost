@@ -282,8 +282,11 @@ pub fn activate(
         Some(Box::new(move || {
             if let Some(h) = host.upgrade() {
                 let _layout = layout_turn();
-                let desired = layout(&h)?.compose(&nodes(&h)?)?;
-                display::apply_layout(&desired)?;
+                let saved = layout(&h)?;
+                if !saved.placements.is_empty() {
+                    let desired = saved.compose(&nodes(&h)?)?;
+                    display::apply_layout(&desired)?;
+                }
             }
             Ok(())
         })),
@@ -298,7 +301,15 @@ pub fn activate(
     let result = {
         // Released before the disconnect below, which takes its own turn.
         let _layout = layout_turn();
-        (|| -> Result<()> { display::apply_layout(&layout(h)?.compose(&nodes(h)?)?) })()
+        (|| -> Result<()> {
+            let saved = layout(h)?;
+            // Only apply an explicit or previously remembered placement for this client;
+            // otherwise let Windows keep the position the user dragged it to in Display Settings.
+            if saved.placements.contains_key(client) {
+                display::apply_layout(&saved.compose(&nodes(h)?)?)?;
+            }
+            Ok(())
+        })()
     };
     if let Err(error) = result {
         disconnect(h, Some(client));
@@ -335,7 +346,75 @@ fn layout_turn() -> std::sync::MutexGuard<'static, ()> {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
+/// Remember the current Windows desktop position of `client`'s active remote monitor
+/// relative to the active physical monitors so later activations restore it (even if
+/// Windows recalled an Exclusive layout in between).
+pub fn remember_placement(h: &Shared, client: &str) {
+    remember_placements(h, &[client.to_owned()]);
+}
+
+fn remember_placements(h: &Shared, clients: &[String]) {
+    if clients.is_empty() {
+        return;
+    }
+    let current = match nodes(h) {
+        Ok(nodes) => nodes,
+        Err(error) => {
+            tracing::debug!(%error, "could not read active displays to remember remote monitor placement");
+            return;
+        }
+    };
+    let mut next = match layout(h) {
+        Ok(layout) => layout,
+        Err(error) => {
+            tracing::debug!(%error, "could not read saved remote monitor layout");
+            return;
+        }
+    };
+    let mut changed = false;
+    for client in clients {
+        if let Some(inferred) = Layout::infer_placement(&current, client)
+            && next.placements.get(client) != Some(&inferred)
+        {
+            tracing::info!(
+                client = %client,
+                anchor = %inferred.anchor_id,
+                edge = ?inferred.edge,
+                offset_px = ?inferred.offset_px,
+                "remembering remote monitor desktop placement"
+            );
+            next.placements.insert(client.clone(), inferred);
+            changed = true;
+        }
+    }
+    if !changed {
+        return;
+    }
+    let Ok(serialized) = serde_json::to_string(&next) else {
+        return;
+    };
+    let snapshot = {
+        let mut paired = h.paired.write().unwrap_or_else(PoisonError::into_inner);
+        paired.document["root"]["remote_display_layout"] = json!(serialized);
+        paired.snapshot()
+    };
+    if let Err(error) = snapshot.save(&h.paired_path) {
+        tracing::warn!(%error, "saving remembered remote monitor placement failed");
+    }
+}
+
 pub fn disconnect(h: &Shared, client: Option<&str>) {
+    let removed_ids: Vec<String> = {
+        let monitors = h.monitors.lock().unwrap_or_else(PoisonError::into_inner);
+        monitors
+            .keys()
+            .filter(|id| client.is_none_or(|c| c == id.as_str()))
+            .cloned()
+            .collect()
+    };
+    // Capture where the user dragged the remote monitor in Windows Display Settings
+    // before its virtual display is torn down.
+    remember_placements(h, &removed_ids);
     let canceled = h
         .sessions
         .lock()
@@ -367,9 +446,13 @@ pub fn disconnect(h: &Shared, client: Option<&str>) {
     let result = if empty {
         display::restore_positions()
     } else {
-        layout(h)
-            .and_then(|layout| layout.compose(&nodes(h)?))
-            .and_then(|nodes| display::apply_layout(&nodes))
+        layout(h).and_then(|saved| {
+            if saved.placements.is_empty() {
+                Ok(())
+            } else {
+                display::apply_layout(&saved.compose(&nodes(h)?)?)
+            }
+        })
     };
     if let Err(error) = result {
         tracing::warn!(%error,"remote display topology restoration failed");
