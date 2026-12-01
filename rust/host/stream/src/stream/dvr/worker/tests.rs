@@ -28,6 +28,12 @@ fn h264_idr(pts_us: u64, with_params: bool) -> VideoFrame {
     VideoFrame::new(pts_us, true, data)
 }
 
+fn h264_p(pts_us: u64, tag: u8) -> VideoFrame {
+    let mut data = Vec::new();
+    data.extend_from_slice(&[0, 0, 0, 1, 0x41, 0x9a, 0x22, tag]);
+    VideoFrame::new(pts_us, false, data)
+}
+
 struct ScratchDir(PathBuf);
 
 impl ScratchDir {
@@ -267,4 +273,387 @@ fn buffered_recording_audio_counts_toward_live_quota_and_enforces_limit_when_vid
     assert!(worker.tick(Instant::now()));
     assert!(worker.recording.is_none());
     assert_eq!(worker.state(), (State::Error, Reason::QuotaExceeded));
+}
+
+#[test]
+fn in_band_drop_within_single_batch_blocks_post_drop_p_frames_in_ring_and_recording() {
+    let f = crate::state::test_support::Fixture::new();
+    let root = ScratchDir::new("in-band-drop");
+    let dir = root.0.join("clips");
+    let shared = Shared::new("dvr-in-band", "Game".into(), 60, dir.clone(), 1 << 30);
+    let limits = Limits {
+        max_us: 60_000_000,
+        max_bytes: 1 << 20,
+    };
+    let mut worker = Worker::new(f.host.clone(), Weak::new(), shared, limits);
+    assert_eq!(worker.start_recording(), Ok(()));
+
+    let t0 = worker.origin + Duration::from_millis(1_000);
+    let at = |ms: u64| t0 + Duration::from_millis(ms);
+
+    // Single batch: IDR@0 (seq 0), P@33 (seq 1), [DROPPED P@66 (seq 2)], P@100 (seq 3),
+    // P@133 (seq 4), IDR@166 (seq 5), P@200 (seq 6).
+    let batch = vec![
+        TapItem::Video {
+            seq: 0,
+            bytes: (*h264_idr(0, true).data).clone(),
+            unit: TapUnit::Whole,
+            idr: true,
+            at: at(0),
+            hdr: false,
+        },
+        TapItem::Video {
+            seq: 1,
+            bytes: (*h264_p(0, 1).data).clone(),
+            unit: TapUnit::Whole,
+            idr: false,
+            at: at(33),
+            hdr: false,
+        },
+        // seq 2 dropped due to channel overflow
+        TapItem::Video {
+            seq: 3,
+            bytes: (*h264_p(0, 3).data).clone(),
+            unit: TapUnit::Whole,
+            idr: false,
+            at: at(100),
+            hdr: false,
+        },
+        TapItem::Video {
+            seq: 4,
+            bytes: (*h264_p(0, 4).data).clone(),
+            unit: TapUnit::Whole,
+            idr: false,
+            at: at(133),
+            hdr: false,
+        },
+        TapItem::Video {
+            seq: 5,
+            bytes: (*h264_idr(0, true).data).clone(),
+            unit: TapUnit::Whole,
+            idr: true,
+            at: at(166),
+            hdr: false,
+        },
+        TapItem::Video {
+            seq: 6,
+            bytes: (*h264_p(0, 6).data).clone(),
+            unit: TapUnit::Whole,
+            idr: false,
+            at: at(200),
+            hdr: false,
+        },
+    ];
+    for item in batch {
+        worker.take(item);
+    }
+
+    // Ring must contain ONLY [IDR@0, P@33, IDR@166, P@200] — never post-drop P@100 or P@133.
+    let clip = worker.ring.snapshot(60_000_000).unwrap();
+    let pts: Vec<u64> = clip.video.iter().map(|f| f.pts_us).collect();
+    assert_eq!(pts, [1_000_000, 1_033_000, 1_166_000, 1_200_000]);
+    assert!(clip.video[0].idr);
+    assert!(!clip.video[1].idr);
+    assert!(clip.video[2].idr);
+    assert!(!clip.video[3].idr);
+
+    // Finish the recording and verify the written MP4 holds exactly the same 4 valid frames
+    // (no post-drop P@100 or P@133 leaked into the recorder).
+    let (tx, rx) = sync_channel(1);
+    worker.stop_recording(Some(Reply::Api(tx)));
+    let summary = match rx.recv().unwrap() {
+        Answer::Saved(summary) => summary,
+        other => panic!("expected saved recording, got {other:?}"),
+    };
+    let mp4_path = crate::dvr_store::video_path(&dir, &summary.id);
+    let mp4 = std::fs::read(&mp4_path).unwrap();
+    let found = butterpollo_media_policy::dvr::salvage(&mut std::io::Cursor::new(&mp4)).unwrap();
+    assert_eq!(found.valid_len, mp4.len() as u64);
+    assert_eq!(found.fragments, 1);
+    // Video ends at 200ms + last frame duration (~34ms) = ~234ms; verify 4 samples via box scan.
+    let mut sample_count = 0usize;
+    for pos in 0..mp4.len().saturating_sub(16) {
+        if &mp4[pos + 4..pos + 8] == b"trun" {
+            sample_count +=
+                u32::from_be_bytes(mp4[pos + 12..pos + 16].try_into().unwrap()) as usize;
+        }
+    }
+    assert_eq!(sample_count, 4, "post-drop P-frames must not enter MP4");
+}
+
+#[test]
+fn in_band_drop_after_earlier_buffered_idr_keeps_pre_drop_gop_and_rejects_post_drop_p() {
+    let f = crate::state::test_support::Fixture::new();
+    let s = f.session(f.client(u32::MAX), Role::Stream);
+    let receiver = s.dvr.arm().unwrap();
+    let root = ScratchDir::new("earlier-idr-drop");
+    let dir = root.0.join("clips");
+    let shared = Shared::new("dvr-earlier-idr", "Game".into(), 60, dir, 1 << 30);
+    let limits = Limits {
+        max_us: 60_000_000,
+        max_bytes: 1 << 20,
+    };
+    let mut worker = Worker::new(f.host.clone(), Arc::downgrade(&s), shared, limits);
+    assert_eq!(worker.start_recording(), Ok(()));
+
+    let t0 = worker.origin + Duration::from_millis(1_000);
+    let at = |ms: u64| t0 + Duration::from_millis(ms);
+
+    // Fill the tap channel so an earlier IDR@80 sits inside the channel before overflow:
+    // seq 0: IDR@0, seq 1: P@10, seq 2: IDR@80, seq 3: P@90, seq 4..255: P-frames.
+    s.dvr.video(
+        (*h264_idr(0, true).data).clone(),
+        TapUnit::Whole,
+        true,
+        at(0),
+        false,
+    );
+    s.dvr.video(
+        (*h264_p(0, 1).data).clone(),
+        TapUnit::Whole,
+        false,
+        at(10),
+        false,
+    );
+    s.dvr.video(
+        (*h264_idr(0, true).data).clone(),
+        TapUnit::Whole,
+        true,
+        at(80),
+        false,
+    );
+    for i in 3..butterpollo_session::session::dvr_tap::CAPACITY {
+        s.dvr.video(
+            (*h264_p(0, i as u8).data).clone(),
+            TapUnit::Whole,
+            false,
+            at(80 + (i as u64 - 2) * 10),
+            false,
+        );
+    }
+    // Channel is now full: next P-frame (seq 256) is dropped!
+    s.dvr.video(
+        (*h264_p(0, 0xee).data).clone(),
+        TapUnit::Whole,
+        false,
+        at(3_000),
+        false,
+    );
+    assert_eq!(s.dvr.video_drops(), 1);
+
+    // Drain the channel and enqueue post-drop P@3010 (seq 257), post-drop IDR@3020 (seq 258),
+    // and post-drop P@3030 (seq 259) — all processed before `check_drops(true)`.
+    let mut items: Vec<TapItem> = receiver.try_iter().collect();
+    s.dvr.video(
+        (*h264_p(0, 0xf1).data).clone(),
+        TapUnit::Whole,
+        false,
+        at(3_010),
+        false,
+    );
+    s.dvr.video(
+        (*h264_idr(0, true).data).clone(),
+        TapUnit::Whole,
+        true,
+        at(3_020),
+        false,
+    );
+    s.dvr.video(
+        (*h264_p(0, 0xf2).data).clone(),
+        TapUnit::Whole,
+        false,
+        at(3_030),
+        false,
+    );
+    items.extend(receiver.try_iter());
+
+    for item in items {
+        worker.take(item);
+    }
+    // check_drops(true) must NOT inject a spurious discontinuity after IDR@3020 + P@3030.
+    worker.check_drops(true);
+    // Subsequent P@3040 (seq 260) must be accepted cleanly!
+    s.dvr.video(
+        (*h264_p(0, 0xf3).data).clone(),
+        TapUnit::Whole,
+        false,
+        at(3_040),
+        false,
+    );
+    for item in receiver.try_iter() {
+        worker.take(item);
+    }
+
+    let clip = worker.ring.snapshot(60_000_000).unwrap();
+    // Pre-drop frames: 256 frames (seq 0..=255). Post-drop: P@3010 dropped; IDR@3020, P@3030, P@3040 kept!
+    assert_eq!(clip.video.len(), 256 + 3);
+    let tail_pts: Vec<u64> = clip.video[255..].iter().map(|f| f.pts_us).collect();
+    assert_eq!(
+        tail_pts,
+        [
+            1_000_000 + (80 + 253 * 10) * 1_000,
+            1_000_000 + 3_020_000,
+            1_000_000 + 3_030_000,
+            1_000_000 + 3_040_000,
+        ]
+    );
+    assert!(clip.video[256].idr, "post-drop recovery starts on IDR@3020");
+    worker.stop_recording(None);
+}
+
+#[test]
+fn in_band_drop_mid_slice_discards_partial_frame_and_blocks_post_drop_p() {
+    let f = crate::state::test_support::Fixture::new();
+    let shared = Shared::new(
+        "dvr-slice-drop",
+        "Game".into(),
+        60,
+        std::env::temp_dir(),
+        1 << 30,
+    );
+    let limits = Limits {
+        max_us: 60_000_000,
+        max_bytes: 1 << 20,
+    };
+    let mut worker = Worker::new(f.host.clone(), Weak::new(), shared, limits);
+    let t0 = worker.origin + Duration::from_millis(1_000);
+    let at = |ms: u64| t0 + Duration::from_millis(ms);
+
+    worker.take(TapItem::Video {
+        seq: 0,
+        bytes: (*h264_idr(0, true).data).clone(),
+        unit: TapUnit::Whole,
+        idr: true,
+        at: at(0),
+        hdr: false,
+    });
+    // Start a sliced frame (seq 1), drop its Last slice (seq 2), then deliver a Whole P-frame (seq 3).
+    worker.take(TapItem::Video {
+        seq: 1,
+        bytes: vec![0, 0, 0, 1, 0x41],
+        unit: TapUnit::Slice(0),
+        idr: false,
+        at: at(33),
+        hdr: false,
+    });
+    worker.take(TapItem::Video {
+        seq: 3,
+        bytes: (*h264_p(0, 3).data).clone(),
+        unit: TapUnit::Whole,
+        idr: false,
+        at: at(66),
+        hdr: false,
+    });
+    // Partial slice must be discarded and post-drop P-frame@66 must be rejected.
+    let clip = worker.ring.snapshot(60_000_000).unwrap();
+    assert_eq!(clip.video.len(), 1);
+    assert_eq!(clip.video[0].pts_us, 1_000_000);
+
+    // Next IDR (seq 4) recovers cleanly.
+    worker.take(TapItem::Video {
+        seq: 4,
+        bytes: (*h264_idr(0, true).data).clone(),
+        unit: TapUnit::Whole,
+        idr: true,
+        at: at(100),
+        hdr: false,
+    });
+    let clip = worker.ring.snapshot(60_000_000).unwrap();
+    assert_eq!(clip.video.len(), 2);
+    assert_eq!(clip.video[1].pts_us, 1_100_000);
+}
+
+#[test]
+fn background_recording_writer_writes_multiple_fragments_and_finalizes_cleanly() {
+    let f = crate::state::test_support::Fixture::new();
+    let root = ScratchDir::new("bg-rec-writer");
+    let dir = root.0.join("clips");
+    let shared = Shared::new("dvr-bg-rec", "Game".into(), 60, dir.clone(), 1 << 30);
+    let limits = Limits {
+        max_us: 60_000_000,
+        max_bytes: 1 << 20,
+    };
+    let mut worker = Worker::new(f.host.clone(), Weak::new(), shared, limits);
+    assert_eq!(worker.start_recording(), Ok(()));
+
+    // Push 5 seconds of 30 fps video (2 full 2 s fragments + 1 s tail).
+    for i in 0..150u64 {
+        let pts_us = i * 33_333;
+        let frame = if i % 30 == 0 {
+            h264_idr(pts_us, true)
+        } else {
+            h264_p(pts_us, (i % 255) as u8)
+        };
+        worker.video(frame, false);
+    }
+
+    let (tx, rx) = sync_channel(1);
+    worker.stop_recording(Some(Reply::Api(tx)));
+    let summary = match rx.recv().unwrap() {
+        Answer::Saved(summary) => summary,
+        other => panic!("expected saved recording, got {other:?}"),
+    };
+    let mp4_path = crate::dvr_store::video_path(&dir, &summary.id);
+    let mp4 = std::fs::read(&mp4_path).unwrap();
+    assert_eq!(summary.size_bytes, mp4.len() as u64);
+    assert!(summary.duration_ms >= 4_900 && summary.duration_ms <= 5_100);
+    let found = butterpollo_media_policy::dvr::salvage(&mut std::io::Cursor::new(&mp4)).unwrap();
+    assert_eq!(found.valid_len, mp4.len() as u64);
+    assert_eq!(found.fragments, 3);
+}
+
+#[test]
+fn background_recording_writer_quota_failure_preserves_prior_fragment_and_reports_error() {
+    let f = crate::state::test_support::Fixture::new();
+    let root = ScratchDir::new("bg-rec-quota");
+    let dir = root.0.join("clips");
+    // Allow init (~1 KB) + first fragment (~2.5 KB) while tripping on the second fragment.
+    let quota_limit = 4_096;
+    let shared = Shared::new("dvr-bg-quota", "Game".into(), 60, dir.clone(), quota_limit);
+    let limits = Limits {
+        max_us: 60_000_000,
+        max_bytes: 1 << 20,
+    };
+    let mut worker = Worker::new(f.host.clone(), Weak::new(), shared, limits);
+    assert_eq!(worker.start_recording(), Ok(()));
+
+    // Push ~100 frames with ~60 B payload each across 5 seconds so fragment 1 fits (< 4 KiB)
+    // and fragment 2 exceeds quota_limit.
+    for i in 0..150u64 {
+        let pts_us = i * 33_333;
+        let frame = if i == 0 {
+            h264_idr(pts_us, true)
+        } else {
+            let mut data = vec![0, 0, 0, 1, 0x41, 0x9a];
+            data.resize(40, (i % 251) as u8);
+            VideoFrame::new(pts_us, false, data)
+        };
+        worker.video(frame, false);
+        // Let the background writer process fragment writes promptly.
+        if i == 62 || i == 125 {
+            std::thread::sleep(Duration::from_millis(50));
+            worker.tick(Instant::now());
+        }
+    }
+    // Poll briefly until the background writer reports QuotaExceeded and stops the recording.
+    for _ in 0..40 {
+        if worker.recording.is_none() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        worker.tick(Instant::now());
+    }
+    assert!(
+        worker.recording.is_none(),
+        "recording should stop on quota error"
+    );
+    assert_eq!(worker.state(), (State::Error, Reason::QuotaExceeded));
+
+    // Verify the first written fragment was cleanly preserved as a playable MP4 clip.
+    let saved = crate::dvr_store::list(&dir);
+    assert_eq!(saved.len(), 1, "first fragment must be salvaged cleanly");
+    let mp4 = std::fs::read(crate::dvr_store::video_path(&dir, &saved[0].id)).unwrap();
+    let found = butterpollo_media_policy::dvr::salvage(&mut std::io::Cursor::new(&mp4)).unwrap();
+    assert_eq!(found.valid_len, mp4.len() as u64);
+    assert_eq!(found.fragments, 1);
 }

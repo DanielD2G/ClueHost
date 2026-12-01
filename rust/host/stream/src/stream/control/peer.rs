@@ -79,6 +79,8 @@ pub(in crate::stream) struct ControlPeer {
     pub(super) pre_active_packets: std::collections::VecDeque<Vec<u8>>,
     /// Per-peer detector for live `Ctrl + Alt + Shift + F1`–`F12` monitor switches.
     pub(super) monitor_switch: butterpollo_input_policy::monitor_switch::Matcher,
+    /// Cached Couch Party Audio (`0x554C`) opt-in/registration state for the 1000 Hz fast path.
+    pub(in crate::stream) party_audio: super::super::party_audio::PeerPartyAudio,
 }
 
 impl Drop for ControlPeer {
@@ -145,6 +147,7 @@ impl ControlPeer {
             cursor_scale: Default::default(),
             pre_active_packets: std::collections::VecDeque::new(),
             monitor_switch: Default::default(),
+            party_audio: super::super::party_audio::PeerPartyAudio::from_launch(launch),
         }
     }
 

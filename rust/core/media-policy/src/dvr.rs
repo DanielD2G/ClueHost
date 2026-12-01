@@ -22,12 +22,12 @@ pub mod slices;
 
 pub use cadence::{GOP_SECS, KeyframeCadence, gop};
 pub use colour::Colour;
-pub use fmp4::{ClipInfo, MuxError, write_clip};
+pub use fmp4::{ClipInfo, Fragment, MuxError, mux_fragment, mux_fragment_into, write_clip};
 pub use params::ParamSets;
 pub use quota::{
     ClipKind, DEFAULT_QUOTA_BYTES, DISK_FLOOR_BYTES, Refusal, StoredClip, plan, valid_clip_id,
 };
-pub use recorder::{FRAGMENT_US, Finished, RecPush, Recorder};
+pub use recorder::{FRAGMENT_US, Finished, FinishedFragment, RecPush, RecPushFragment, Recorder};
 pub use recover::{Salvage, salvage};
 pub use ring::{Clip, Limits, Pushed, Ring, SnapshotError};
 pub use slices::{Reassembler, UnitKind};

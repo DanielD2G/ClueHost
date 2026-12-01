@@ -372,6 +372,56 @@ fn salvage_ignores_truncated_or_unknown_version_mehd() {
     assert_eq!(patch, 5000u32.to_be_bytes());
 }
 
+#[test]
+fn streaming_recorder_output_is_byte_identical_to_buffered_recorder() {
+    use crate::dvr::RecPushFragment;
+
+    for codec in [VideoCodec::H264, VideoCodec::Hevc, VideoCodec::Av1] {
+        let expected = record(codec);
+        let stream_info = info(codec);
+        let video = frames(codec, 0, 150 * FRAME_US, FRAME_US, 30 * FRAME_US);
+        let mut iter = video.into_iter();
+        let (mut recorder, mut file) = Recorder::start(&stream_info, iter.next().unwrap()).unwrap();
+        let mut next_audio = 0;
+        let mut fragments = 0;
+        for frame in iter {
+            while next_audio <= frame.pts_us {
+                recorder.push_audio(audio(next_audio));
+                next_audio += 10_000;
+            }
+            match recorder.push_video_fragment(&stream_info, frame) {
+                RecPushFragment::Buffered => {}
+                RecPushFragment::Fragment {
+                    fragment,
+                    checkpoint,
+                } => {
+                    let written = fragment.write_to(&mut file).unwrap();
+                    assert_eq!(written, fragment.byte_len());
+                    assert_eq!(checkpoint.bytes, file.len() as u64);
+                    fragments += 1;
+                }
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        let finished = recorder.finish_fragment();
+        if let Some(tail) = finished.tail {
+            let written = tail.write_to(&mut file).unwrap();
+            assert_eq!(written, tail.byte_len());
+        }
+        assert_eq!(fragments, expected.fragments);
+        assert_eq!(file, expected.file, "{codec:?}");
+        assert_eq!(finished.info, expected.info, "{codec:?}");
+        assert_eq!(
+            (
+                finished.mehd_at,
+                finished.info.duration_ms.to_be_bytes().to_vec()
+            ),
+            expected.patch,
+            "{codec:?}"
+        );
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(512))]
 

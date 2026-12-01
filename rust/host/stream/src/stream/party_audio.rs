@@ -7,7 +7,11 @@ use crate::{
     stream::control::{ControlPeer, ControlSocket},
 };
 use butterpollo_media_policy::audio_dsp::party::{MAX_SLOTS, PartyControls, PartyVoiceBus};
-use butterpollo_session::{session::Role, session_state::Refusal, state::Client};
+use butterpollo_session::{
+    session::{Launch, Role},
+    session_state::Refusal,
+    state::Client,
+};
 use butterpollo_win_io::audio_party_route::{self, CouchMirror, CouchMirrorRing, MirrorEndpoint};
 use rubylight_native_api::{
     error::ErrorCode,
@@ -29,9 +33,10 @@ use std::{
     net::UdpSocket,
     path::Path,
     sync::{
-        Arc, Mutex, PoisonError, RwLock,
-        atomic::{AtomicBool, Ordering},
+        Arc, Condvar, Mutex, PoisonError, RwLock, Weak,
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
@@ -86,16 +91,193 @@ struct HubInner {
     last_vad_broadcast: Option<Instant>,
 }
 
+/// Per-peer Couch Party Audio (`0x554C`) opt-in/registration state cached on `ControlPeer`
+/// so 1000 Hz control-loop passes for stock or idle clients avoid `BTreeMap` lookups and
+/// `PartyHub::inner` mutex acquisitions.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::stream) enum PeerPartyAudio {
+    /// Client did not opt in via `rlPartyAudio=1` (or stream is not `Role::Stream`) and has
+    /// not sent a `0x554C` control packet.
+    #[default]
+    Ignored,
+    /// Opted-in `Role::Stream` peer that still needs one-time stream registration and
+    /// `control_wake` attachment.
+    NeedsWake,
+    /// Opted-in peer registered in `PartyHub` with `control_wake` attached.
+    Active,
+}
+
+impl PeerPartyAudio {
+    pub(in crate::stream) fn from_launch<P, A>(launch: &Launch<P, A>) -> Self {
+        if launch.role == Role::Stream
+            && party_audio::requested(
+                launch
+                    .options
+                    .get(party_audio::LAUNCH_PARAMETER)
+                    .map(String::as_str),
+            )
+        {
+            Self::NeedsWake
+        } else {
+            Self::Ignored
+        }
+    }
+}
+
+enum ControlTask {
+    SetHostOutput {
+        host: Weak<crate::state::Host>,
+        session: Weak<Session>,
+        mode: HostOutputMode,
+        epoch: u64,
+    },
+    UnregisterStream {
+        host: Weak<crate::state::Host>,
+        launch_id: String,
+    },
+}
+
+struct WorkerState {
+    queue: VecDeque<ControlTask>,
+    closed: bool,
+}
+
+struct ControlWorker {
+    state: Arc<(Mutex<WorkerState>, Condvar)>,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl ControlWorker {
+    fn spawn() -> std::io::Result<Self> {
+        let state = Arc::new((
+            Mutex::new(WorkerState {
+                queue: VecDeque::new(),
+                closed: false,
+            }),
+            Condvar::new(),
+        ));
+        let worker_state = state.clone();
+        let handle = thread::Builder::new()
+            .name("party-audio-ctl".into())
+            .spawn(move || run_control_worker(worker_state))?;
+        Ok(Self {
+            state,
+            handle: Some(handle),
+        })
+    }
+
+    fn push(&self, task: ControlTask) {
+        let mut state = self.state.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.closed {
+            return;
+        }
+        match &task {
+            ControlTask::SetHostOutput { .. } => {
+                // Coalesce consecutive pending SetHostOutput transitions while preserving
+                // exact FIFO order relative to any intervening UnregisterStream tasks.
+                if let Some(last @ ControlTask::SetHostOutput { .. }) = state.queue.back_mut() {
+                    *last = task;
+                } else {
+                    state.queue.push_back(task);
+                }
+            }
+            ControlTask::UnregisterStream { .. } => {
+                state.queue.push_back(task);
+            }
+        }
+        self.state.1.notify_one();
+    }
+}
+
+impl Drop for ControlWorker {
+    fn drop(&mut self) {
+        {
+            let mut state = self.state.0.lock().unwrap_or_else(PoisonError::into_inner);
+            state.closed = true;
+            state.queue.clear();
+        }
+        self.state.1.notify_all();
+        if let Some(handle) = self.handle.take()
+            && handle.thread().id() != thread::current().id()
+        {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn run_control_worker(state: Arc<(Mutex<WorkerState>, Condvar)>) {
+    loop {
+        let task = {
+            let mut guard = state.0.lock().unwrap_or_else(PoisonError::into_inner);
+            while guard.queue.is_empty() && !guard.closed {
+                guard = state.1.wait(guard).unwrap_or_else(PoisonError::into_inner);
+            }
+            if guard.closed && guard.queue.is_empty() {
+                return;
+            }
+            guard.queue.pop_front()
+        };
+        if let Some(task) = task {
+            run_control_task(task);
+        }
+    }
+}
+
+fn run_control_task(task: ControlTask) {
+    match task {
+        ControlTask::SetHostOutput {
+            host,
+            session,
+            mode,
+            epoch,
+        } => {
+            let Some(host) = host.upgrade() else {
+                return;
+            };
+            let hub = &host.party_audio;
+            if hub.teardown_epoch.load(Ordering::Acquire) != epoch
+                || host.stop.load(Ordering::Acquire)
+            {
+                return;
+            }
+            if mode == HostOutputMode::CouchMirror && session.upgrade().is_none_or(|s| s.stopping())
+            {
+                let mut inner = hub.inner.lock().unwrap_or_else(PoisonError::into_inner);
+                queue_broadcast(&mut inner, &hub.voice_bus, &hub.outgoing_pending);
+                return;
+            }
+            let _ = hub.set_host_output_mode(&host, mode);
+            let mut inner = hub.inner.lock().unwrap_or_else(PoisonError::into_inner);
+            queue_broadcast(&mut inner, &hub.voice_bus, &hub.outgoing_pending);
+        }
+        ControlTask::UnregisterStream { host, launch_id } => {
+            let Some(host) = host.upgrade() else {
+                return;
+            };
+            host.party_audio
+                .unregister_stream(&launch_id, &host.directory);
+        }
+    }
+}
+
 /// Host-wide coordinator for Couch Party Audio slots, mix controls, and PC speaker mirroring.
 ///
 /// Lock order (outermost to innermost): `mirror_lifecycle` -> `inner` -> `mirror_ring`.
+/// `worker` is disjoint from the mirror/hub locks and is only held long enough to lazily spawn
+/// and enqueue onto the serialized `party-audio-ctl` background worker.
 pub struct PartyHub {
     voice_bus: Arc<PartyVoiceBus>,
     mirror_active: AtomicBool,
     vad_broadcast_dirty: AtomicBool,
+    outgoing_pending: AtomicBool,
+    participant_count: AtomicUsize,
+    teardown_epoch: AtomicU64,
+    #[cfg(test)]
+    logical_mirror_only: AtomicBool,
     mirror_ring: RwLock<Option<MirrorTap>>,
     mirror_lifecycle: Mutex<()>,
     inner: Mutex<HubInner>,
+    worker: Mutex<Option<ControlWorker>>,
 }
 
 impl Default for PartyHub {
@@ -110,10 +292,64 @@ impl PartyHub {
             voice_bus: Arc::new(PartyVoiceBus::new()),
             mirror_active: AtomicBool::new(false),
             vad_broadcast_dirty: AtomicBool::new(false),
+            outgoing_pending: AtomicBool::new(false),
+            participant_count: AtomicUsize::new(0),
+            teardown_epoch: AtomicU64::new(0),
+            #[cfg(test)]
+            logical_mirror_only: AtomicBool::new(false),
             mirror_ring: RwLock::new(None),
             mirror_lifecycle: Mutex::new(()),
             inner: Mutex::new(HubInner::default()),
+            worker: Mutex::new(None),
         }
+    }
+
+    #[inline]
+    fn has_outgoing(&self) -> bool {
+        self.outgoing_pending.load(Ordering::Acquire)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn logical_mirror_only_for_test(&self) -> bool {
+        #[cfg(test)]
+        {
+            self.logical_mirror_only.load(Ordering::Relaxed)
+        }
+        #[cfg(not(test))]
+        {
+            false
+        }
+    }
+
+    fn enqueue_control_task(&self, task: ControlTask) {
+        let mut guard = self.worker.lock().unwrap_or_else(PoisonError::into_inner);
+        if guard.is_none() {
+            match ControlWorker::spawn() {
+                Ok(worker) => *guard = Some(worker),
+                Err(error) => {
+                    drop(guard);
+                    tracing::warn!(%error, "party-audio-ctl worker did not start; running inline");
+                    run_control_task(task);
+                    return;
+                }
+            }
+        }
+        if let Some(worker) = guard.as_ref() {
+            worker.push(task);
+        }
+    }
+
+    /// Non-blocking stream unregistration for the shared ENet control thread.
+    /// Offloads `mirror_lifecycle`, `CouchMirror` thread join, and WASAPI COM recovery onto
+    /// the serialized `party-audio-ctl` worker while preserving FIFO order with `SetHostOutput`.
+    pub(crate) fn unregister_stream_async(&self, h: &Shared, launch_id: &str) {
+        if self.participant_count.load(Ordering::Acquire) == 0 {
+            return;
+        }
+        self.enqueue_control_task(ControlTask::UnregisterStream {
+            host: Arc::downgrade(h),
+            launch_id: launch_id.to_owned(),
+        });
     }
 
     pub fn voice_bus(&self) -> &Arc<PartyVoiceBus> {
@@ -207,13 +443,15 @@ impl PartyHub {
             outgoing: VecDeque::new(),
             wake: None,
         });
+        self.participant_count
+            .store(inner.participants.len(), Ordering::Release);
         if is_owner {
             inner.owner_launch_id = Some(s.launch.id.clone());
             self.sync_mirror_owner(&inner.owner_launch_id);
         }
         inner.revision = inner.revision.wrapping_add(1);
         recompute_active(&mut inner);
-        queue_broadcast(&mut inner, &self.voice_bus);
+        queue_broadcast(&mut inner, &self.voice_bus, &self.outgoing_pending);
         (slot_id, controls)
     }
 
@@ -234,6 +472,8 @@ impl PartyHub {
                 return;
             };
             let removed = inner.participants.remove(pos);
+            self.participant_count
+                .store(inner.participants.len(), Ordering::Release);
             if let Some(slot) = self.voice_bus.slot(removed.bus_index) {
                 slot.assign(0);
             }
@@ -258,24 +498,31 @@ impl PartyHub {
                 inner.mirror_fault = None;
                 inner.mirror_generation = inner.mirror_generation.wrapping_add(1);
                 self.mirror_active.store(false, Ordering::Release);
+                self.outgoing_pending.store(false, Ordering::Release);
                 *self
                     .mirror_ring
                     .write()
                     .unwrap_or_else(PoisonError::into_inner) = None;
                 (inner.mirror.take(), true)
             } else {
-                queue_broadcast(&mut inner, &self.voice_bus);
+                queue_broadcast(&mut inner, &self.voice_bus, &self.outgoing_pending);
+                refresh_outgoing_pending(&inner, &self.outgoing_pending);
                 (None, false)
             }
         };
         drop(dropped_mirror);
         if became_empty {
+            #[cfg(any(test, feature = "test-support"))]
+            if self.logical_mirror_only_for_test() {
+                return;
+            }
             let _ = audio_party_route::recover(directory);
         }
     }
 
     /// Stops any active mirror thread and runs crash-safe speaker recovery on app stop / shutdown.
     pub fn teardown(&self, directory: &Path) {
+        self.teardown_epoch.fetch_add(1, Ordering::AcqRel);
         let _lifecycle = self
             .mirror_lifecycle
             .lock()
@@ -354,7 +601,7 @@ impl PartyHub {
         self.vad_broadcast_dirty.store(false, Ordering::Release);
         inner.last_vad_broadcast = Some(now);
         inner.revision = inner.revision.wrapping_add(1);
-        queue_broadcast(&mut inner, &self.voice_bus);
+        queue_broadcast(&mut inner, &self.voice_bus, &self.outgoing_pending);
     }
 
     /// Flushes any rate-limited `(mic_active, speaking)` edge transition once the cooldown window
@@ -376,7 +623,7 @@ impl PartyHub {
         self.vad_broadcast_dirty.store(false, Ordering::Release);
         inner.last_vad_broadcast = Some(now);
         inner.revision = inner.revision.wrapping_add(1);
-        queue_broadcast(&mut inner, &self.voice_bus);
+        queue_broadcast(&mut inner, &self.voice_bus, &self.outgoing_pending);
     }
 
     /// Ensures all live `Role::Stream` sessions are synced into the participant table.
@@ -410,31 +657,44 @@ impl PartyHub {
 
     /// Builds the Native API v1 `PartyAudioState` snapshot for `client`.
     pub fn api_state(&self, h: &Shared, client: &Client) -> ApiState {
+        self.api_state_with_probe(h, client, || probe_mirror_availability(h))
+    }
+
+    fn api_state_with_probe(
+        &self,
+        h: &Shared,
+        client: &Client,
+        probe_endpoint: impl FnOnce() -> MirrorAvailability,
+    ) -> ApiState {
         self.sync_from_sessions(h);
-        let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(caller) = inner
-            .participants
-            .iter()
-            .find(|p| p.client_uuid == client.uuid)
-        else {
-            return ApiState {
-                revision: inner.revision,
-                active: false,
-                reason: Some(api_reason::NO_SESSION.to_owned()),
-                caller_slot_id: 0,
-                caller_is_owner: false,
-                host_output: HostOutputState {
-                    mode: inner.host_output_mode,
-                    configurable: false,
-                    endpoint_name: None,
+        let snapshot = {
+            let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some(caller) = inner
+                .participants
+                .iter()
+                .find(|p| p.client_uuid == client.uuid)
+            else {
+                return ApiState {
+                    revision: inner.revision,
+                    active: false,
                     reason: Some(api_reason::NO_SESSION.to_owned()),
-                    message: None,
-                },
-                own_mix: OwnMix::default(),
-                slots: Vec::new(),
+                    caller_slot_id: 0,
+                    caller_is_owner: false,
+                    host_output: HostOutputState {
+                        mode: inner.host_output_mode,
+                        configurable: false,
+                        endpoint_name: None,
+                        reason: Some(api_reason::NO_SESSION.to_owned()),
+                        message: None,
+                    },
+                    own_mix: OwnMix::default(),
+                    slots: Vec::new(),
+                };
             };
+            snapshot_api_state(&inner, caller, &self.voice_bus, client)
         };
-        build_api_state(h, &inner, caller, &self.voice_bus, client)
+        // Probe WASAPI/disk endpoint availability strictly outside `self.inner`.
+        finish_api_state(snapshot, probe_endpoint)
     }
 
     /// Applies a `POST /api/native/v1/audio/party` write from `client`.
@@ -443,6 +703,16 @@ impl PartyHub {
         h: &Shared,
         client: &Client,
         write: &PartyAudioWrite,
+    ) -> Result<ApiState, Failure> {
+        self.apply_api_write_with_probe(h, client, write, || probe_mirror_availability(h))
+    }
+
+    fn apply_api_write_with_probe(
+        &self,
+        h: &Shared,
+        client: &Client,
+        write: &PartyAudioWrite,
+        probe_endpoint: impl FnOnce() -> MirrorAvailability,
     ) -> Result<ApiState, Failure> {
         self.sync_from_sessions(h);
         let caller_launch = {
@@ -510,7 +780,7 @@ impl PartyHub {
             self.set_host_output_mode(h, mode)?;
         }
 
-        {
+        let snapshot = {
             let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
             let target_indices: Vec<(u32, usize)> = inner
                 .participants
@@ -582,14 +852,16 @@ impl PartyHub {
             }
             inner.revision = inner.revision.wrapping_add(1);
             recompute_active(&mut inner);
-            queue_broadcast(&mut inner, &self.voice_bus);
+            queue_broadcast(&mut inner, &self.voice_bus, &self.outgoing_pending);
             let caller = inner
                 .participants
                 .iter()
                 .find(|p| p.launch_id == launch_id)
                 .ok_or(Failure::from(Refusal::NoSession))?;
-            Ok(build_api_state(h, &inner, caller, &self.voice_bus, client))
-        }
+            snapshot_api_state(&inner, caller, &self.voice_bus, client)
+        };
+        // Probe WASAPI/disk endpoint availability strictly outside `self.inner`.
+        Ok(finish_api_state(snapshot, probe_endpoint))
     }
 
     fn set_host_output_mode(&self, h: &Shared, mode: HostOutputMode) -> Result<(), Failure> {
@@ -624,20 +896,38 @@ impl PartyHub {
                     inner.mirror.take()
                 };
                 drop(dropped);
-                let _ = audio_party_route::recover(&h.directory);
+                #[cfg(any(test, feature = "test-support"))]
+                let skip_recover = self.logical_mirror_only_for_test();
+                #[cfg(not(any(test, feature = "test-support")))]
+                let skip_recover = false;
+                if !skip_recover {
+                    let _ = audio_party_route::recover(&h.directory);
+                }
                 h.warnings.clear(WARNING_MIRROR);
                 Ok(())
             }
             HostOutputMode::CouchMirror => {
                 #[cfg(any(test, feature = "test-support"))]
-                if h.reconnect_fixture.is_some() {
+                if h.reconnect_fixture.is_some() || self.logical_mirror_only_for_test() {
                     // GPU-free test harness: toggle logical state without opening real WASAPI.
                     let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+                    if inner.participants.is_empty() {
+                        return Err(Failure::from(Refusal::NoSession));
+                    }
                     inner.host_output_mode = HostOutputMode::CouchMirror;
                     inner.mirror_fault = None;
                     inner.revision = inner.revision.wrapping_add(1);
                     recompute_active(&mut inner);
                     return Ok(());
+                }
+                if self
+                    .inner
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .participants
+                    .is_empty()
+                {
+                    return Err(Failure::from(Refusal::NoSession));
                 }
                 if matches!(
                     audio_party_route::mirror_endpoint(&h.directory),
@@ -745,11 +1035,75 @@ impl PartyHub {
             inner.mirror_fault = Some(reason.clone());
             inner.revision = inner.revision.wrapping_add(1);
             recompute_active(&mut inner);
-            queue_broadcast(&mut inner, &self.voice_bus);
+            queue_broadcast(&mut inner, &self.voice_bus, &self.outgoing_pending);
             inner.mirror.take()
         };
         drop(dropped);
         h.warnings.set(WARNING_MIRROR, &reason);
+    }
+
+    fn take_outgoing_for_peer(
+        &self,
+        control_wake: &Arc<UdpSocket>,
+        peer_state: &mut PeerPartyAudio,
+        s: &Arc<Session>,
+    ) -> Vec<Vec<u8>> {
+        match *peer_state {
+            PeerPartyAudio::Ignored => return Vec::new(),
+            PeerPartyAudio::Active if !self.has_outgoing() => return Vec::new(),
+            PeerPartyAudio::NeedsWake | PeerPartyAudio::Active => {}
+        }
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        let maybe_idx = inner
+            .participants
+            .iter()
+            .position(|part| part.launch_id == s.launch.id);
+        let idx = match maybe_idx {
+            Some(idx) => idx,
+            None if *peer_state == PeerPartyAudio::NeedsWake
+                && s.launch.role == Role::Stream
+                && !s.stopping() =>
+            {
+                drop(inner);
+                let (slot_id, _) = self.register_stream(s);
+                if slot_id == 0 {
+                    *peer_state = PeerPartyAudio::Ignored;
+                    return Vec::new();
+                }
+                inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+                match inner
+                    .participants
+                    .iter()
+                    .position(|part| part.launch_id == s.launch.id)
+                {
+                    Some(idx) => idx,
+                    None => {
+                        refresh_outgoing_pending(&inner, &self.outgoing_pending);
+                        return Vec::new();
+                    }
+                }
+            }
+            None => {
+                refresh_outgoing_pending(&inner, &self.outgoing_pending);
+                return Vec::new();
+            }
+        };
+        let part = &mut inner.participants[idx];
+        if !part.opted_in {
+            *peer_state = PeerPartyAudio::Ignored;
+            return Vec::new();
+        }
+        if part.wake.is_none() {
+            part.wake = Some(control_wake.clone());
+        }
+        *peer_state = PeerPartyAudio::Active;
+        let frames = if part.outgoing.is_empty() {
+            Vec::new()
+        } else {
+            part.outgoing.drain(..).collect()
+        };
+        refresh_outgoing_pending(&inner, &self.outgoing_pending);
+        frames
     }
 }
 
@@ -759,9 +1113,10 @@ pub(crate) fn sync_slots(h: &Shared) {
 }
 
 /// Called from `stream/control/extensions.rs` on incoming `0x554C` frames.
-pub(crate) fn handle_control(
+pub(super) fn handle_control(
     h: &Shared,
     control_wake: &Arc<UdpSocket>,
+    p: &mut ControlPeer,
     s: &Arc<Session>,
     payload: &[u8],
     encrypted: bool,
@@ -777,11 +1132,26 @@ pub(crate) fn handle_control(
         tracing::debug!(len = payload.len(), "invalid 0x554C party audio command");
         return;
     };
-    let _ = h.party_audio.register_stream(s);
+    let (slot_id, _) = h.party_audio.register_stream(s);
     match cmd.opcode {
-        Opcode::SetOwnMix => apply_wire_own_mix(&h.party_audio, control_wake, s, &cmd),
-        Opcode::SetGuestSlot => apply_wire_guest_slot(&h.party_audio, control_wake, s, &cmd),
-        Opcode::SetHostOutput => apply_wire_host_output(h, control_wake, s, &cmd),
+        Opcode::SetOwnMix => {
+            if slot_id != 0 {
+                p.party_audio = PeerPartyAudio::Active;
+            }
+            apply_wire_own_mix(&h.party_audio, control_wake, s, &cmd);
+        }
+        Opcode::SetGuestSlot => {
+            if slot_id != 0 {
+                p.party_audio = PeerPartyAudio::Active;
+            }
+            apply_wire_guest_slot(&h.party_audio, control_wake, s, &cmd);
+        }
+        Opcode::SetHostOutput => {
+            if slot_id != 0 {
+                p.party_audio = PeerPartyAudio::Active;
+            }
+            apply_wire_host_output(h, control_wake, s, &cmd);
+        }
         Opcode::StateSync => {}
     }
 }
@@ -796,55 +1166,9 @@ pub(super) fn send_outgoing(
     p: &mut ControlPeer,
     s: &Arc<Session>,
 ) {
-    let opted_in = party_audio::requested(
-        s.launch
-            .options
-            .get(party_audio::LAUNCH_PARAMETER)
-            .map(String::as_str),
-    );
-    let frames: Vec<Vec<u8>> = {
-        let mut inner = h
-            .party_audio
-            .inner
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let maybe_idx = inner
-            .participants
-            .iter()
-            .position(|part| part.launch_id == s.launch.id);
-        let idx = match maybe_idx {
-            Some(idx) => idx,
-            None if opted_in && s.launch.role == Role::Stream && !s.stopping() => {
-                drop(inner);
-                let _ = h.party_audio.register_stream(s);
-                inner = h
-                    .party_audio
-                    .inner
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner);
-                match inner
-                    .participants
-                    .iter()
-                    .position(|part| part.launch_id == s.launch.id)
-                {
-                    Some(idx) => idx,
-                    None => return,
-                }
-            }
-            None => return,
-        };
-        let part = &mut inner.participants[idx];
-        if !part.opted_in {
-            return;
-        }
-        if part.wake.is_none() {
-            part.wake = Some(control_wake.clone());
-        }
-        if part.outgoing.is_empty() {
-            return;
-        }
-        part.outgoing.drain(..).collect()
-    };
+    let frames = h
+        .party_audio
+        .take_outgoing_for_peer(control_wake, &mut p.party_audio, s);
     for frame in frames {
         match p.encrypt(s, PARTY_AUDIO_CONTROL_MESSAGE_TYPE, &frame) {
             Ok(message) => {
@@ -905,7 +1229,12 @@ fn apply_wire_own_mix(
     }
     inner.revision = inner.revision.wrapping_add(1);
     recompute_active(&mut inner);
-    queue_state_for_launch(&mut inner, &hub.voice_bus, &s.launch.id);
+    queue_state_for_launch(
+        &mut inner,
+        &hub.voice_bus,
+        &hub.outgoing_pending,
+        &s.launch.id,
+    );
 }
 
 fn apply_wire_guest_slot(
@@ -945,7 +1274,12 @@ fn apply_wire_guest_slot(
         inner.revision = inner.revision.wrapping_add(1);
         recompute_active(&mut inner);
     }
-    queue_state_for_launch(&mut inner, &hub.voice_bus, &s.launch.id);
+    queue_state_for_launch(
+        &mut inner,
+        &hub.voice_bus,
+        &hub.outgoing_pending,
+        &s.launch.id,
+    );
 }
 
 fn apply_wire_host_output(
@@ -964,6 +1298,7 @@ fn apply_wire_host_output(
         .iter()
         .find(|c| c.uuid == s.launch.client.uuid)
         .is_some_and(Client::allows_host_control);
+    let allowed = is_owner || host_control;
     {
         let mut inner = hub.inner.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(p) = inner
@@ -974,24 +1309,32 @@ fn apply_wire_host_output(
             p.opted_in = true;
             p.wake = Some(control_wake.clone());
         }
-    }
-    if !(is_owner || host_control) {
-        tracing::warn!(
-            client = %s.launch.client.name,
-            "party audio: non-owner guest refused SetHostOutput; resyncing authoritative state"
-        );
-        let mut inner = hub.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        queue_state_for_launch(&mut inner, &hub.voice_bus, &s.launch.id);
-        return;
+        if !allowed {
+            tracing::warn!(
+                client = %s.launch.client.name,
+                "party audio: non-owner guest refused SetHostOutput; resyncing authoritative state"
+            );
+            queue_state_for_launch(
+                &mut inner,
+                &hub.voice_bus,
+                &hub.outgoing_pending,
+                &s.launch.id,
+            );
+            return;
+        }
     }
     let desired = if cmd.flags & wire_flags::HOST_COUCH_MIRROR != 0 {
         HostOutputMode::CouchMirror
     } else {
         HostOutputMode::RemoteOnly
     };
-    let _ = hub.set_host_output_mode(h, desired);
-    let mut inner = hub.inner.lock().unwrap_or_else(PoisonError::into_inner);
-    queue_broadcast(&mut inner, &hub.voice_bus);
+    let epoch = hub.teardown_epoch.load(Ordering::Acquire);
+    hub.enqueue_control_task(ControlTask::SetHostOutput {
+        host: Arc::downgrade(h),
+        session: Arc::downgrade(s),
+        mode: desired,
+        epoch,
+    });
 }
 
 fn recompute_active(inner: &mut HubInner) {
@@ -1066,7 +1409,15 @@ fn build_wire_state(inner: &HubInner, caller: &Participant, bus: &PartyVoiceBus)
     }
 }
 
-fn queue_broadcast(inner: &mut HubInner, bus: &PartyVoiceBus) {
+fn refresh_outgoing_pending(inner: &HubInner, outgoing_pending: &AtomicBool) {
+    let any_pending = inner
+        .participants
+        .iter()
+        .any(|part| !part.outgoing.is_empty());
+    outgoing_pending.store(any_pending, Ordering::Release);
+}
+
+fn queue_broadcast(inner: &mut HubInner, bus: &PartyVoiceBus, outgoing_pending: &AtomicBool) {
     let encoded: Vec<(usize, Vec<u8>)> = inner
         .participants
         .iter()
@@ -1077,6 +1428,10 @@ fn queue_broadcast(inner: &mut HubInner, bus: &PartyVoiceBus) {
             wire.encode().map(|bytes| (i, bytes))
         })
         .collect();
+    if encoded.is_empty() {
+        return;
+    }
+    outgoing_pending.store(true, Ordering::Release);
     for (i, bytes) in encoded {
         let p = &mut inner.participants[i];
         if p.outgoing.len() >= 8 {
@@ -1089,7 +1444,12 @@ fn queue_broadcast(inner: &mut HubInner, bus: &PartyVoiceBus) {
     }
 }
 
-fn queue_state_for_launch(inner: &mut HubInner, bus: &PartyVoiceBus, launch_id: &str) {
+fn queue_state_for_launch(
+    inner: &mut HubInner,
+    bus: &PartyVoiceBus,
+    outgoing_pending: &AtomicBool,
+    launch_id: &str,
+) {
     let Some(idx) = inner
         .participants
         .iter()
@@ -1108,6 +1468,7 @@ fn queue_state_for_launch(inner: &mut HubInner, bus: &PartyVoiceBus, launch_id: 
         p.outgoing.pop_front();
     }
     p.outgoing.push_back(bytes);
+    outgoing_pending.store(true, Ordering::Release);
     if let Some(wake) = &p.wake {
         let _ = wake.send(&[1]);
     }
@@ -1195,33 +1556,33 @@ fn resolve_host_output_state(
     }
 }
 
-fn build_api_state(
-    h: &Shared,
+fn probe_mirror_availability(h: &Shared) -> MirrorAvailability {
+    #[cfg(any(test, feature = "test-support"))]
+    if h.reconnect_fixture.is_some() {
+        return MirrorAvailability::Available("Speakers (Test Fixture)".to_owned());
+    }
+    mirror_availability_from_endpoint(audio_party_route::mirror_endpoint(&h.directory))
+}
+
+struct ApiSnapshot {
+    revision: u64,
+    caller_slot_id: u32,
+    caller_is_owner: bool,
+    can_toggle_host: bool,
+    host_output_mode: HostOutputMode,
+    active_mirror_endpoint: Option<String>,
+    mirror_fault: Option<String>,
+    own_mix: OwnMix,
+    slots: Vec<SlotMix>,
+}
+
+fn snapshot_api_state(
     inner: &HubInner,
     caller: &Participant,
     bus: &PartyVoiceBus,
     client: &Client,
-) -> ApiState {
+) -> ApiSnapshot {
     let can_toggle_host = caller.is_owner || client.allows_host_control();
-    let availability = if let Some(mirror) = &inner.mirror {
-        MirrorAvailability::Available(mirror.endpoint_name().to_owned())
-    } else {
-        #[cfg(any(test, feature = "test-support"))]
-        let fixture = h.reconnect_fixture.is_some();
-        #[cfg(not(any(test, feature = "test-support")))]
-        let fixture = false;
-        if fixture {
-            MirrorAvailability::Available("Speakers (Test Fixture)".to_owned())
-        } else {
-            mirror_availability_from_endpoint(audio_party_route::mirror_endpoint(&h.directory))
-        }
-    };
-    let host_output = resolve_host_output_state(
-        inner.host_output_mode,
-        can_toggle_host,
-        availability,
-        inner.mirror_fault.as_deref(),
-    );
     let slots = inner
         .participants
         .iter()
@@ -1250,13 +1611,17 @@ fn build_api_state(
             }
         })
         .collect();
-    ApiState {
+    ApiSnapshot {
         revision: inner.revision,
-        active: true,
-        reason: None,
         caller_slot_id: caller.slot_id,
         caller_is_owner: caller.is_owner,
-        host_output,
+        can_toggle_host,
+        host_output_mode: inner.host_output_mode,
+        active_mirror_endpoint: inner
+            .mirror
+            .as_ref()
+            .map(|mirror| mirror.endpoint_name().to_owned()),
+        mirror_fault: inner.mirror_fault.clone(),
         own_mix: OwnMix {
             game_volume_pct: gain_q15_to_pct(caller.controls.game_gain_q15()),
             voice_volume_pct: gain_q15_to_pct(caller.controls.voice_gain_q15()),
@@ -1267,6 +1632,32 @@ fn build_api_state(
             muted: caller.controls.muted(),
         },
         slots,
+    }
+}
+
+fn finish_api_state(
+    snapshot: ApiSnapshot,
+    probe_endpoint: impl FnOnce() -> MirrorAvailability,
+) -> ApiState {
+    let availability = match snapshot.active_mirror_endpoint {
+        Some(name) => MirrorAvailability::Available(name),
+        None => probe_endpoint(),
+    };
+    let host_output = resolve_host_output_state(
+        snapshot.host_output_mode,
+        snapshot.can_toggle_host,
+        availability,
+        snapshot.mirror_fault.as_deref(),
+    );
+    ApiState {
+        revision: snapshot.revision,
+        active: true,
+        reason: None,
+        caller_slot_id: snapshot.caller_slot_id,
+        caller_is_owner: snapshot.caller_is_owner,
+        host_output,
+        own_mix: snapshot.own_mix,
+        slots: snapshot.slots,
     }
 }
 
@@ -1438,5 +1829,327 @@ mod tests {
             Some("real device loss")
         );
         assert!(!hub.mirror_active.load(Ordering::Acquire));
+    }
+
+    fn loopback_wake_pair() -> (Arc<UdpSocket>, UdpSocket) {
+        let rx = UdpSocket::bind("127.0.0.1:0").unwrap();
+        rx.set_read_timeout(Some(Duration::from_millis(50)))
+            .unwrap();
+        let tx = UdpSocket::bind("127.0.0.1:0").unwrap();
+        tx.connect(rx.local_addr().unwrap()).unwrap();
+        (Arc::new(tx), rx)
+    }
+
+    fn opted_in_session(f: &Fixture, uuid: &str, guest: bool) -> Arc<Session> {
+        let mut client = f.client(0);
+        client.uuid = uuid.into();
+        client.name = uuid.into();
+        f.host.paired.write().unwrap().clients.push(client.clone());
+        let mut launch = f.launch(client, Role::Stream);
+        launch
+            .options
+            .insert(party_audio::LAUNCH_PARAMETER.into(), "1".into());
+        if guest {
+            launch.options.insert(
+                butterpollo_session::multiclient::LAUNCH_OPTION.into(),
+                "1".into(),
+            );
+        }
+        Session::new(launch, Negotiated::default())
+    }
+
+    #[test]
+    fn send_outgoing_fast_path_skips_inner_lock_when_idle_or_not_opted_in() {
+        let f = Fixture::new();
+        let hub = Arc::new(PartyHub::new());
+        let (wake, _wake_rx) = loopback_wake_pair();
+
+        // 1) Stock (non-opted-in) peer never touches `PartyHub::inner`.
+        let stock_session =
+            Session::new(f.launch(f.client(0), Role::Stream), Negotiated::default());
+        let stock_state = PeerPartyAudio::from_launch(&stock_session.launch);
+        assert_eq!(stock_state, PeerPartyAudio::Ignored);
+        {
+            let _held_inner = hub.inner.lock().unwrap();
+            let hub_bg = hub.clone();
+            let wake_bg = wake.clone();
+            let stock_bg = stock_session.clone();
+            let (done_tx, done_rx) = mpsc::channel();
+            let t = thread::spawn(move || {
+                let mut state = stock_state;
+                let frames = hub_bg.take_outgoing_for_peer(&wake_bg, &mut state, &stock_bg);
+                done_tx.send((state, frames)).unwrap();
+            });
+            let (state, frames) = done_rx
+                .recv_timeout(Duration::from_millis(500))
+                .expect("stock peer fast path must not touch PartyHub::inner");
+            t.join().unwrap();
+            assert_eq!(state, PeerPartyAudio::Ignored);
+            assert!(frames.is_empty());
+        }
+
+        // 2) Opted-in peers settle once via NeedsWake -> Active, drain initial StateSync, and then
+        //    skip `PartyHub::inner` completely while `outgoing_pending` is false.
+        let peer_a = opted_in_session(&f, "peer-a", false);
+        let peer_b = opted_in_session(&f, "peer-b", true);
+        let mut state_a = PeerPartyAudio::from_launch(&peer_a.launch);
+        let mut state_b = PeerPartyAudio::from_launch(&peer_b.launch);
+        assert_eq!(state_a, PeerPartyAudio::NeedsWake);
+        assert_eq!(state_b, PeerPartyAudio::NeedsWake);
+
+        let initial_a = hub.take_outgoing_for_peer(&wake, &mut state_a, &peer_a);
+        assert_eq!(state_a, PeerPartyAudio::Active);
+        assert_eq!(initial_a.len(), 1);
+        assert!(!hub.has_outgoing());
+
+        let initial_b = hub.take_outgoing_for_peer(&wake, &mut state_b, &peer_b);
+        assert_eq!(state_b, PeerPartyAudio::Active);
+        assert_eq!(initial_b.len(), 1);
+        // Joining B also broadcast an update to A, so `outgoing_pending` stays true until A drains.
+        assert!(hub.has_outgoing());
+        let join_a = hub.take_outgoing_for_peer(&wake, &mut state_a, &peer_a);
+        assert_eq!(join_a.len(), 1);
+        assert!(!hub.has_outgoing());
+
+        // Hold `hub.inner` and prove idle Active peers return immediately without locking `inner`.
+        {
+            let _held_inner = hub.inner.lock().unwrap();
+            let hub_bg = hub.clone();
+            let wake_bg = wake.clone();
+            let a_bg = peer_a.clone();
+            let b_bg = peer_b.clone();
+            let (done_tx, done_rx) = mpsc::channel();
+            let t = thread::spawn(move || {
+                let mut sa = state_a;
+                let mut sb = state_b;
+                let fa = hub_bg.take_outgoing_for_peer(&wake_bg, &mut sa, &a_bg);
+                let fb = hub_bg.take_outgoing_for_peer(&wake_bg, &mut sb, &b_bg);
+                done_tx.send((fa, fb)).unwrap();
+            });
+            let (fa, fb) = done_rx
+                .recv_timeout(Duration::from_millis(500))
+                .expect("idle Active peers must not lock PartyHub::inner");
+            t.join().unwrap();
+            assert!(fa.is_empty());
+            assert!(fb.is_empty());
+        }
+
+        // 3) Queueing a frame for A only must keep `outgoing_pending` true when B drains first.
+        apply_wire_own_mix(
+            &hub,
+            &wake,
+            &peer_a,
+            &PartyAudioCommand {
+                opcode: Opcode::SetOwnMix,
+                flags: 0,
+                revision: 0,
+                game_gain_q15: pct_to_gain_q15(80, 100),
+                voice_gain_q15: UNITY_GAIN_Q15,
+                duck_depth_q15: DUCK_OFF_Q15,
+                target_pan_q15: 0,
+                target_slot_id: 0,
+            },
+        );
+        assert!(hub.has_outgoing());
+        assert!(
+            hub.take_outgoing_for_peer(&wake, &mut state_b, &peer_b)
+                .is_empty()
+        );
+        assert!(
+            hub.has_outgoing(),
+            "draining peer B must not clear outgoing_pending while peer A still has a frame"
+        );
+        let updated_a = hub.take_outgoing_for_peer(&wake, &mut state_a, &peer_a);
+        assert_eq!(updated_a.len(), 1);
+        assert!(!hub.has_outgoing());
+    }
+
+    #[test]
+    fn api_state_and_apply_api_write_probe_endpoint_without_holding_inner() {
+        let f = Fixture::new();
+        let client = f.client(u32::MAX);
+        let session = Session::new(
+            f.launch(client.clone(), Role::Stream),
+            Negotiated::default(),
+        );
+        f.host
+            .sessions
+            .lock()
+            .unwrap()
+            .active
+            .insert(session.launch.id.clone(), session.clone());
+
+        let mut read_probed = false;
+        let state = f
+            .host
+            .party_audio
+            .api_state_with_probe(&f.host, &client, || {
+                assert!(
+                    f.host.party_audio.inner.try_lock().is_ok(),
+                    "api_state must not hold PartyHub::inner during mirror_endpoint probe"
+                );
+                read_probed = true;
+                MirrorAvailability::Available("Speakers (Probe)".into())
+            });
+        assert!(read_probed);
+        assert!(state.active);
+        assert!(state.host_output.configurable);
+        assert_eq!(
+            state.host_output.endpoint_name.as_deref(),
+            Some("Speakers (Probe)")
+        );
+
+        let write = PartyAudioWrite {
+            own_mix: Some(rubylight_native_api::party_audio::OwnMixWrite {
+                game_volume_pct: Some(75),
+                voice_volume_pct: None,
+                ducking: None,
+                muted: None,
+            }),
+            slot_updates: Vec::new(),
+            host_output_mode: None,
+        };
+        let mut write_probed = false;
+        let updated = f
+            .host
+            .party_audio
+            .apply_api_write_with_probe(&f.host, &client, &write, || {
+                assert!(
+                    f.host.party_audio.inner.try_lock().is_ok(),
+                    "apply_api_write must not hold PartyHub::inner during mirror_endpoint probe"
+                );
+                write_probed = true;
+                MirrorAvailability::AlreadyPlayingOnHost("Speakers (Direct)".into())
+            })
+            .expect("valid write succeeds");
+        assert!(write_probed);
+        assert_eq!(updated.own_mix.game_volume_pct, 75);
+        assert!(!updated.host_output.configurable);
+        assert_eq!(
+            updated.host_output.reason.as_deref(),
+            Some(api_reason::DISABLED)
+        );
+    }
+
+    #[test]
+    fn offloaded_host_output_and_unregister_preserve_fifo_order_and_emit_state_sync() {
+        let f = Fixture::new();
+        let hub = f.host.party_audio.clone();
+        hub.logical_mirror_only.store(true, Ordering::Release);
+
+        let owner = opted_in_session(&f, "owner-fifo", false);
+        let guest = opted_in_session(&f, "guest-fifo", true);
+        let (owner_wake, _owner_wake_rx) = loopback_wake_pair();
+        let (guest_wake, guest_wake_rx) = loopback_wake_pair();
+        let mut owner_state = PeerPartyAudio::from_launch(&owner.launch);
+        let mut guest_state = PeerPartyAudio::from_launch(&guest.launch);
+
+        let _ = hub.take_outgoing_for_peer(&owner_wake, &mut owner_state, &owner);
+        let _ = hub.take_outgoing_for_peer(&guest_wake, &mut guest_state, &guest);
+        let _ = hub.take_outgoing_for_peer(&owner_wake, &mut owner_state, &owner);
+        let mut drain_buf = [0u8; 16];
+        while guest_wake_rx.recv(&mut drain_buf).is_ok() {}
+
+        // Hold `mirror_lifecycle` to simulate a slow CouchMirror::start / WASAPI recovery.
+        // Both wire SetHostOutput and async unregister must return immediately without blocking.
+        let lifecycle_guard = hub.mirror_lifecycle.lock().unwrap();
+        let started = Instant::now();
+        apply_wire_host_output(
+            &f.host,
+            &owner_wake,
+            &owner,
+            &PartyAudioCommand {
+                opcode: Opcode::SetHostOutput,
+                flags: wire_flags::HOST_COUCH_MIRROR,
+                revision: 0,
+                game_gain_q15: UNITY_GAIN_Q15,
+                voice_gain_q15: UNITY_GAIN_Q15,
+                duck_depth_q15: DUCK_OFF_Q15,
+                target_pan_q15: 0,
+                target_slot_id: 0,
+            },
+        );
+        hub.unregister_stream_async(&f.host, &owner.launch.id);
+        assert!(
+            started.elapsed() < Duration::from_millis(100),
+            "wire SetHostOutput and async unregister must never block on mirror_lifecycle"
+        );
+        assert_eq!(
+            hub.inner.lock().unwrap().participants.len(),
+            2,
+            "tasks remain serialized behind mirror_lifecycle until it releases"
+        );
+        drop(lifecycle_guard);
+
+        // Wait for the serialized worker to run SetHostOutput(CouchMirror) then Unregister(owner).
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut guest_frames = Vec::new();
+        while Instant::now() < deadline {
+            let _ = guest_wake_rx.recv(&mut drain_buf);
+            guest_frames.extend(hub.take_outgoing_for_peer(&guest_wake, &mut guest_state, &guest));
+            if guest_frames.len() >= 2 && hub.inner.lock().unwrap().participants.len() == 1 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(hub.inner.lock().unwrap().participants.len(), 1);
+        assert!(
+            guest_frames.len() >= 2,
+            "expected StateSync for SetHostOutput followed by StateSync for owner unregister, got {}",
+            guest_frames.len()
+        );
+        let decoded: Vec<WireState> = guest_frames
+            .iter()
+            .map(|b| WireState::decode(b).expect("valid WireState"))
+            .collect();
+        // FIFO order: first broadcast had 2 slots with CouchMirror enabled; second had 1 slot.
+        assert_eq!(decoded[0].slots.len(), 2);
+        assert_ne!(decoded[0].flags & wire_flags::HOST_COUCH_MIRROR, 0);
+        assert_eq!(decoded.last().unwrap().slots.len(), 1);
+
+        // Last-stream FIFO check: enqueue SetHostOutput(CouchMirror) then unregister the last stream
+        // while holding `mirror_lifecycle`; unregister must win after SetHostOutput finishes.
+        let lifecycle_guard = hub.mirror_lifecycle.lock().unwrap();
+        {
+            hub.inner.lock().unwrap().host_output_mode = HostOutputMode::RemoteOnly;
+        }
+        // Grant guest host_control so its SetHostOutput is admitted.
+        f.host
+            .paired
+            .write()
+            .unwrap()
+            .clients
+            .iter_mut()
+            .find(|c| c.uuid == guest.launch.client.uuid)
+            .unwrap()
+            .perm = u32::MAX;
+        apply_wire_host_output(
+            &f.host,
+            &guest_wake,
+            &guest,
+            &PartyAudioCommand {
+                opcode: Opcode::SetHostOutput,
+                flags: wire_flags::HOST_COUCH_MIRROR,
+                revision: 0,
+                game_gain_q15: UNITY_GAIN_Q15,
+                voice_gain_q15: UNITY_GAIN_Q15,
+                duck_depth_q15: DUCK_OFF_Q15,
+                target_pan_q15: 0,
+                target_slot_id: 0,
+            },
+        );
+        hub.unregister_stream_async(&f.host, &guest.launch.id);
+        drop(lifecycle_guard);
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline && !hub.is_empty() {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(hub.is_empty());
+        assert_eq!(
+            hub.inner.lock().unwrap().host_output_mode,
+            HostOutputMode::RemoteOnly,
+            "FIFO unregister after SetHostOutput must leave host output reset to RemoteOnly"
+        );
     }
 }

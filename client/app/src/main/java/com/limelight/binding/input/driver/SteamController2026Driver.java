@@ -196,6 +196,7 @@ public class SteamController2026Driver extends AbstractController {
     private static final int USB_REQ_TYPE_CLASS_IF_IN = 0xA1;
     private static final int USB_TIMEOUT_MS = 1000;
     private static final int READ_TIMEOUT_MS = 1000;
+    private static final long STOP_JOIN_TIMEOUT_MS = READ_TIMEOUT_MS + 500L;
     private static final long FAST_FAIL_THRESHOLD_MS = 500L;
     private static final int MAX_OUTPUT_QUEUE = 32;
 
@@ -219,6 +220,8 @@ public class SteamController2026Driver extends AbstractController {
     private boolean started;
     private boolean closed;
     private boolean added;
+    private boolean readLoopActive;
+    private boolean closeOnReadExit;
     private volatile long accelIntervalNs;
     private volatile long gyroIntervalNs;
     private long lastAccelNs;
@@ -229,6 +232,7 @@ public class SteamController2026Driver extends AbstractController {
     private short rumbleHigh;
     private boolean rumblePending;
     long rumbleRefreshMs = RUMBLE_REFRESH_MS;
+    long stopJoinTimeoutMs = STOP_JOIN_TIMEOUT_MS;
 
     private final boolean[] padActive = new boolean[2];
     private final float[] lastPadX = new float[2];
@@ -392,7 +396,7 @@ public class SteamController2026Driver extends AbstractController {
     static boolean hasValidAttributes(byte[] packet) {
         return packet != null
                 && packet.length == STEAM_ATTRIBUTES_BYTES
-                && readLeInt(packet, 12) != 0;
+                && (packet[10] & 0xFF) != 0;
     }
 
     /** Maps raw SC26 HID input report button bits into Moonlight 32-bit button flags. */
@@ -499,6 +503,13 @@ public class SteamController2026Driver extends AbstractController {
             System.arraycopy(payload, 0, out, 3, len);
         }
         return out;
+    }
+
+    /** Builds a 64-byte SC26 HID {@code 0xAE} string attribute request padded to {@code 0x15} payload bytes. */
+    public static byte[] buildStringAttributeRequest(byte tag) {
+        byte[] payload = new byte[STRING_ATTRIBUTE_REQUEST_LENGTH];
+        payload[0] = tag;
+        return buildFeatureRequest(CMD_GET_STRING_ATTRIBUTE, payload);
     }
 
     /** Assembles an 84-byte {@code 0x5500_0008} ({@code SteamAttributes}) packet from feature replies. */
@@ -734,6 +745,7 @@ public class SteamController2026Driver extends AbstractController {
             }
             started = true;
             added = true;
+            readLoopActive = true;
             outputThread = new Thread(this::outputLoop, "SC26-OUT-" + getControllerId());
             inputThread = new Thread(this::readLoop, "SC26-HID-" + getControllerId());
             outputThread.start();
@@ -776,24 +788,36 @@ public class SteamController2026Driver extends AbstractController {
             writer.interrupt();
         }
         runOnUsbWorker(() -> {
-            joinQuietly(writer);
-            joinQuietly(reader);
-            if (sendStopRumble) {
-                sendHapticReport(buildRumbleReport((short) 0, (short) 0), true);
+            long joinTimeoutMs = stopJoinTimeoutMs;
+            joinQuietly(writer, joinTimeoutMs);
+            joinQuietly(reader, joinTimeoutMs);
+            boolean closeNow;
+            synchronized (stateLock) {
+                if (readLoopActive) {
+                    closeOnReadExit = true;
+                    closeNow = false;
+                } else {
+                    closeNow = true;
+                }
             }
-            closeUsbConnection();
+            if (closeNow) {
+                if (sendStopRumble) {
+                    sendHapticReport(buildRumbleReport((short) 0, (short) 0), true);
+                }
+                closeUsbConnection();
+            }
             if (wasAdded) {
                 notifyDeviceRemoved();
             }
         });
     }
 
-    private static void joinQuietly(Thread t) {
+    private static void joinQuietly(Thread t, long timeoutMs) {
         if (t == null || t == Thread.currentThread()) {
             return;
         }
         try {
-            t.join(500);
+            t.join(Math.max(1L, timeoutMs));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
@@ -915,8 +939,8 @@ public class SteamController2026Driver extends AbstractController {
     private byte[] queryAttributes(byte controllerNumber) {
         byte[] attrReply = queryFeatureReply(buildFeatureRequest(CMD_GET_ATTRIBUTES_VALUES), CMD_GET_ATTRIBUTES_VALUES);
         byte[] devInfoReply = queryFeatureReply(buildFeatureRequest(CMD_GET_DEVICE_INFO, (byte) 0), CMD_GET_DEVICE_INFO);
-        byte[] unitReply = queryFeatureReply(buildFeatureRequest(CMD_GET_STRING_ATTRIBUTE, STRING_ATTR_UNIT_SERIAL), CMD_GET_STRING_ATTRIBUTE);
-        byte[] boardReply = queryFeatureReply(buildFeatureRequest(CMD_GET_STRING_ATTRIBUTE, STRING_ATTR_BOARD_SERIAL), CMD_GET_STRING_ATTRIBUTE);
+        byte[] unitReply = queryFeatureReply(buildStringAttributeRequest(STRING_ATTR_UNIT_SERIAL), CMD_GET_STRING_ATTRIBUTE);
+        byte[] boardReply = queryFeatureReply(buildStringAttributeRequest(STRING_ATTR_BOARD_SERIAL), CMD_GET_STRING_ATTRIBUTE);
         byte[] pkt = buildAttributesPacket(
                 controllerNumber,
                 transportForProductId(getProductId()),
@@ -1102,6 +1126,14 @@ public class SteamController2026Driver extends AbstractController {
                 handleReport(buffer, len);
             }
         } finally {
+            boolean shouldClose;
+            synchronized (stateLock) {
+                readLoopActive = false;
+                shouldClose = closeOnReadExit;
+            }
+            if (shouldClose) {
+                closeUsbConnection();
+            }
             stop();
         }
     }

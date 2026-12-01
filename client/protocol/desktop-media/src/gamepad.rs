@@ -109,6 +109,11 @@ pub struct Gamepads {
     /// Synthetic SDL gamepad events emitted from physical SC26 button/stick/trigger transitions
     /// (and unplugs) for Launcher, Control Center, and Launch Curtain routing.
     sc26_events: Vec<SDL_Event>,
+    /// Backoff state for failed Steam Deck `hidraw` IMU probes so repeated `assign_slots()` calls
+    /// never rescan `/sys/class/hidraw` or stall in `/dev/hidraw*` `poll()`.
+    deck_imu_probe: steam_deck_imu::DeckImuProbeBackoff,
+    #[cfg(test)]
+    assign_slots_calls: usize,
     /// Windows only: `SDL_INIT_GAMEPAD` temporarily shut down while a USB forwarding open/import
     /// runs so SDL HIDAPI/DirectInput handles cannot block `usbipd-win` (`#213`), alongside
     /// bystander pads to restore silently once opening finishes.
@@ -459,6 +464,10 @@ impl Gamepads {
     /// host has no slot for it. A refused pad moves into the first slot an in-limit controller
     /// leaves, so unplugging one starts a controller the host refused for the rest of the stream.
     fn assign_slots(&mut self) {
+        #[cfg(test)]
+        {
+            self.assign_slots_calls += 1;
+        }
         let limit = u16::from(self.controller_limit());
         if self.one_player {
             // Every controller is player 1: none is refused and every index stays.

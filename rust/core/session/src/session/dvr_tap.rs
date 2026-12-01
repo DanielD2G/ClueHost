@@ -38,6 +38,9 @@ pub enum TapUnit {
 pub enum TapItem {
     /// An encoded picture (or slice) as the encoder returned it.
     Video {
+        /// Monotonic per-video-unit sequence number assigned by [`DvrTap`] before `try_send`.
+        /// Any gap seen by the worker marks the exact boundary where a video unit was dropped.
+        seq: u64,
         bytes: Vec<u8>,
         unit: TapUnit,
         idr: bool,
@@ -71,6 +74,8 @@ pub struct DvrTap {
     armed: AtomicBool,
     sender: OnceLock<SyncSender<TapItem>>,
     drops: AtomicU64,
+    video_drops: AtomicU64,
+    next_video_seq: AtomicU64,
     outgoing: Mutex<VecDeque<Vec<u8>>>,
     outgoing_pending: AtomicBool,
     wake: Mutex<Option<Wake>>,
@@ -108,18 +113,50 @@ impl DvrTap {
         self.drops.load(Ordering::Relaxed)
     }
 
+    /// Video units dropped because the worker was behind.
+    pub fn video_drops(&self) -> u64 {
+        self.video_drops.load(Ordering::Relaxed)
+    }
+
     /// Sends `item` without waiting; a full channel drops it and counts the drop, a closed one
     /// (the worker ended) disarms the tap.
-    pub fn send(&self, item: TapItem) {
+    ///
+    /// Video items receive a monotonic `seq` before `try_send` so the worker observes channel
+    /// overflows in-band at the exact dropped-unit boundary.
+    pub fn send(&self, mut item: TapItem) {
         let Some(sender) = self.sender.get() else {
             return;
+        };
+        let is_video = if let TapItem::Video { seq, .. } = &mut item {
+            *seq = self.next_video_seq.fetch_add(1, Ordering::Relaxed);
+            true
+        } else {
+            false
         };
         match sender.try_send(item) {
             Ok(()) => {}
             Err(TrySendError::Full(_)) => {
+                if is_video {
+                    self.video_drops.fetch_add(1, Ordering::Relaxed);
+                }
                 self.drops.fetch_add(1, Ordering::Relaxed);
             }
             Err(TrySendError::Disconnected(_)) => self.disarm(),
+        }
+    }
+
+    /// Sends one encoded picture (or slice) while armed.
+    #[inline]
+    pub fn video(&self, bytes: Vec<u8>, unit: TapUnit, idr: bool, at: Instant, hdr: bool) {
+        if self.is_armed() {
+            self.send(TapItem::Video {
+                seq: 0,
+                bytes,
+                unit,
+                idr,
+                at,
+                hdr,
+            });
         }
     }
 
@@ -282,5 +319,39 @@ mod tests {
         assert_eq!(frames[0], vec![2]);
         assert!(!tap.has_outgoing());
         assert_eq!(woken.load(Ordering::Relaxed), OUTGOING as u64 + 2);
+    }
+
+    #[test]
+    fn video_sequence_numbers_expose_exact_drop_boundaries_in_band() {
+        let tap = DvrTap::default();
+        let receiver = tap.arm().unwrap();
+        let now = Instant::now();
+        // Fill the channel with CAPACITY video units (seq 0..CAPACITY).
+        for idx in 0..CAPACITY {
+            tap.video(vec![idx as u8], TapUnit::Whole, idx == 0, now, false);
+        }
+        // Two video drops (seq CAPACITY, CAPACITY + 1) and one audio drop while full.
+        tap.video(vec![0xAA], TapUnit::Whole, false, now, false);
+        tap.video(vec![0xBB], TapUnit::Whole, false, now, false);
+        tap.audio(&[0xFC], now, 960, 1920);
+        assert_eq!(tap.video_drops(), 2);
+        assert_eq!(tap.drops(), 3);
+
+        // Drain one item to make room, then send another video unit: its seq jumps by 2.
+        let first = receiver.recv().unwrap();
+        assert!(matches!(first, TapItem::Video { seq: 0, .. }));
+        tap.video(vec![0xCC], TapUnit::Whole, false, now, false);
+
+        let seqs: Vec<u64> = receiver
+            .try_iter()
+            .filter_map(|item| match item {
+                TapItem::Video { seq, .. } => Some(seq),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(seqs.len(), CAPACITY);
+        assert_eq!(seqs[0], 1);
+        assert_eq!(seqs[CAPACITY - 2], (CAPACITY - 1) as u64);
+        assert_eq!(seqs[CAPACITY - 1], (CAPACITY + 2) as u64);
     }
 }

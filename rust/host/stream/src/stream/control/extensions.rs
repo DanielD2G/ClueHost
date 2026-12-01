@@ -164,7 +164,7 @@ pub(super) fn handle_extension_packet(
         }
         // Couch Party Audio (0x554C): mix controls, per-guest overrides, and PC speaker mirror.
         rubylight_protocol::party_audio::PARTY_AUDIO_CONTROL_MESSAGE_TYPE => {
-            crate::stream::party_audio::handle_control(h, control_wake, s, payload, encrypted);
+            crate::stream::party_audio::handle_control(h, control_wake, p, s, payload, encrypted);
         }
         _ => return false,
     }

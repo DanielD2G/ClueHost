@@ -297,3 +297,102 @@ fn deck_imu_stop_and_drop_join_worker_cleanly() {
     #[cfg(target_os = "linux")]
     assert_eq!(std::mem::size_of::<HidrawDevinfo>(), 8);
 }
+
+#[test]
+fn refresh_deck_imu_backs_off_failed_probes_until_cooldown_or_change() {
+    let _sdl = crate::sdl::TEST_LOCK.lock().unwrap();
+    // SAFETY: SDL calls serialized under `TEST_LOCK` on the test thread.
+    unsafe {
+        assert!(SDL_Init(SDL_INIT_GAMEPAD), "{}", crate::sdl::error());
+        let attach = |name: &'static std::ffi::CStr| {
+            let mut desc: SDL_VirtualJoystickDesc = std::mem::zeroed();
+            desc.version = std::mem::size_of::<SDL_VirtualJoystickDesc>() as u32;
+            desc.r#type = SDL_JOYSTICK_TYPE_GAMEPAD.0 as u16;
+            desc.naxes = SDL_GAMEPAD_AXIS_COUNT.0 as u16;
+            desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT.0 as u16;
+            desc.button_mask = (1u32 << SDL_GAMEPAD_BUTTON_COUNT.0) - 1;
+            desc.axis_mask = (1u32 << SDL_GAMEPAD_AXIS_COUNT.0) - 1;
+            desc.name = name.as_ptr();
+            let id = SDL_AttachVirtualJoystick(&desc);
+            assert!(id.0 != 0, "{}", crate::sdl::error());
+            id
+        };
+
+        let deck_id = attach(c"Steam Virtual Gamepad");
+        let mut pads = Gamepads::default();
+        pads.added(deck_id).unwrap();
+        let key = pads.pads[0].key.clone();
+        pads.pads[0].mapping.connect_as = CTYPE_PS;
+        pads.deck_imu_probe.reset();
+
+        let t0 = Instant::now();
+        let mut probes = 0usize;
+        pads.refresh_deck_imu_with(t0, || {
+            probes += 1;
+            None
+        });
+        assert_eq!(probes, 1, "first probe runs immediately");
+
+        // Repeated refreshes within the cooldown window must not re-probe hidraw.
+        for ms in [16u64, 1_000, 4_999] {
+            pads.refresh_deck_imu_with(t0 + Duration::from_millis(ms), || {
+                probes += 1;
+                None
+            });
+        }
+        assert_eq!(
+            probes, 1,
+            "failed probe must stay backed off for {DECK_IMU_PROBE_BACKOFF:?}"
+        );
+
+        // Once the cooldown expires, one retry runs and resets the backoff window.
+        let t1 = t0 + DECK_IMU_PROBE_BACKOFF;
+        pads.refresh_deck_imu_with(t1, || {
+            probes += 1;
+            None
+        });
+        assert_eq!(probes, 2, "probe retries once cooldown elapses");
+        pads.refresh_deck_imu_with(t1 + Duration::from_secs(1), || {
+            probes += 1;
+            None
+        });
+        assert_eq!(probes, 2, "second failed probe re-arms cooldown");
+
+        // Adding another pad invalidates the backoff immediately.
+        let second_id = attach(c"Nightjar bystander pad");
+        pads.added(second_id).unwrap();
+        pads.refresh_deck_imu_with(t1 + Duration::from_secs(1), || {
+            probes += 1;
+            None
+        });
+        assert_eq!(probes, 3, "new pad invalidates failed probe backoff");
+
+        // Changing a pad mapping via `apply_pad_mapping` also clears backoff immediately.
+        pads.apply_pad_mapping(
+            &key,
+            &Mapping {
+                connect_as: CTYPE_NINTENDO,
+                ..Mapping::default()
+            },
+        );
+        // `apply_pad_mapping` invokes `refresh_deck_imu()` with the real OS probe; clear the
+        // recorded timestamp only indirectly by checking a fresh mapping transition:
+        pads.deck_imu_probe.note_failed(
+            t1 + Duration::from_secs(2),
+            pads.pads.iter().map(|p| p.id).collect(),
+            (deck_id, CTYPE_NINTENDO),
+        );
+        pads.pads[0].mapping.connect_as = CTYPE_PS;
+        pads.refresh_deck_imu_with(t1 + Duration::from_secs(2), || {
+            probes += 1;
+            Some(PathBuf::from("test-deck-hidraw"))
+        });
+        assert_eq!(probes, 4, "connect_as change invalidates backoff");
+        assert!(pads.pads[0].has_deck_imu());
+
+        pads.close_all();
+        SDL_DetachVirtualJoystick(second_id);
+        SDL_DetachVirtualJoystick(deck_id);
+        SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+    }
+}

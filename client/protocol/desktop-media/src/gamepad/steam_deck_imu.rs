@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 use nightjar_core::input::InputQueue;
@@ -278,12 +279,66 @@ fn pad_has_sdl_sensors(pad: &Pad) -> bool {
         }
 }
 
+/// Minimum cooldown between failed Steam Deck `hidraw` IMU probes when neither the attached pad
+/// set nor the candidate pad's `connect_as` mapping changed.
+pub(super) const DECK_IMU_PROBE_BACKOFF: Duration = Duration::from_secs(5);
+
+#[derive(Default)]
+pub(super) struct DeckImuProbeBackoff {
+    last_failed_at: Option<Instant>,
+    last_pad_ids: Vec<SDL_JoystickID>,
+    last_candidate: Option<(SDL_JoystickID, u8)>,
+}
+
+impl DeckImuProbeBackoff {
+    pub(super) fn reset(&mut self) {
+        self.last_failed_at = None;
+        self.last_pad_ids.clear();
+        self.last_candidate = None;
+    }
+
+    pub(super) fn should_probe(
+        &self,
+        now: Instant,
+        pad_ids: &[SDL_JoystickID],
+        candidate: (SDL_JoystickID, u8),
+    ) -> bool {
+        let Some(failed_at) = self.last_failed_at else {
+            return true;
+        };
+        if self.last_candidate != Some(candidate) || self.last_pad_ids.as_slice() != pad_ids {
+            return true;
+        }
+        now.saturating_duration_since(failed_at) >= DECK_IMU_PROBE_BACKOFF
+    }
+
+    pub(super) fn note_failed(
+        &mut self,
+        now: Instant,
+        pad_ids: Vec<SDL_JoystickID>,
+        candidate: (SDL_JoystickID, u8),
+    ) {
+        self.last_failed_at = Some(now);
+        self.last_pad_ids = pad_ids;
+        self.last_candidate = Some(candidate);
+    }
+}
+
 impl Gamepads {
     pub(super) fn refresh_deck_imu(&mut self) {
+        self.refresh_deck_imu_with(Instant::now(), find_steam_deck_hidraw);
+    }
+
+    pub(super) fn refresh_deck_imu_with(
+        &mut self,
+        now: Instant,
+        probe: impl FnOnce() -> Option<PathBuf>,
+    ) {
         let native = self.pads.iter().any(|p| {
             p.usb_id == (VALVE_VENDOR_ID, STEAM_DECK_PRODUCT_ID) && pad_has_sdl_sensors(p)
         });
         if native {
+            self.deck_imu_probe.reset();
             for pad in &mut self.pads {
                 if pad.deck_imu.take().is_some() {
                     pad.motion_rates[0].set(0);
@@ -300,21 +355,32 @@ impl Gamepads {
                 pad.announced = false;
             }
         }
-        if !self.pads.iter().any(|p| p.deck_imu.is_some())
-            && let Some(idx) = self.pads.iter().position(|p| {
+        if !self.pads.iter().any(|p| p.deck_imu.is_some()) {
+            let candidate_idx = self.pads.iter().position(|p| {
                 wants_steam_deck_motion(p.mapping.connect_as)
                     && is_deck_imu_candidate(p.usb_id, &p.name, pad_has_sdl_sensors(p))
-            })
-            && let Some(path) = find_steam_deck_hidraw()
-        {
-            eprintln!(
-                "nightjar: controller {} ({}): reading Steam Deck IMU directly from {}",
-                self.pads[idx].sent_as,
-                self.pads[idx].name,
-                path.display()
-            );
-            self.pads[idx].deck_imu = Some(DeckImu::new(path));
-            self.pads[idx].announced = false;
+            });
+            if let Some(idx) = candidate_idx {
+                let pad_ids: Vec<SDL_JoystickID> = self.pads.iter().map(|p| p.id).collect();
+                let candidate = (self.pads[idx].id, self.pads[idx].mapping.connect_as);
+                if self.deck_imu_probe.should_probe(now, &pad_ids, candidate) {
+                    if let Some(path) = probe() {
+                        self.deck_imu_probe.reset();
+                        eprintln!(
+                            "nightjar: controller {} ({}): reading Steam Deck IMU directly from {}",
+                            self.pads[idx].sent_as,
+                            self.pads[idx].name,
+                            path.display()
+                        );
+                        self.pads[idx].deck_imu = Some(DeckImu::new(path));
+                        self.pads[idx].announced = false;
+                    } else {
+                        self.deck_imu_probe.note_failed(now, pad_ids, candidate);
+                    }
+                }
+            } else {
+                self.deck_imu_probe.reset();
+            }
         }
         for pad in &self.pads {
             if let Some(imu) = &pad.deck_imu {
@@ -338,6 +404,7 @@ impl Gamepads {
             }
         }
         self.mappings.insert(key.to_owned(), mapping.clone());
+        self.deck_imu_probe.reset();
         self.refresh_deck_imu();
     }
 }

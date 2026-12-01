@@ -36,24 +36,28 @@ impl Reassembler {
         kind: UnitKind,
         idr: bool,
         pts_us: u64,
-        bytes: &[u8],
+        bytes: Vec<u8>,
     ) -> Option<VideoFrame> {
         let (index, last) = match kind {
             UnitKind::Whole => {
                 self.drop_partial();
-                return Some(VideoFrame::new(pts_us, idr, bytes.to_vec()));
+                return Some(VideoFrame::new(pts_us, idr, bytes));
             }
             UnitKind::Slice { index } => (index, false),
             UnitKind::Last { index } => (index, true),
         };
         if index == 0 {
             self.drop_partial();
+            if last {
+                return Some(VideoFrame::new(pts_us, idr, bytes));
+            }
             self.partial = Some(Partial {
-                next: 0,
+                next: 1,
                 idr,
                 pts_us,
-                data: Vec::with_capacity(bytes.len()),
+                data: bytes,
             });
+            return None;
         }
         let Some(partial) = self.partial.as_mut() else {
             // A slice from the middle of a frame whose start was lost.
@@ -65,7 +69,7 @@ impl Reassembler {
             self.discontinuity = true;
             return None;
         }
-        partial.data.extend_from_slice(bytes);
+        partial.data.extend_from_slice(&bytes);
         partial.idr |= idr;
         partial.next = index.saturating_add(1);
         if !last {

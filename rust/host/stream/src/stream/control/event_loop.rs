@@ -489,7 +489,7 @@ fn handle_disconnect(
     // Its forwarded USB devices detach; the client is gone, so nobody
     // hears.
     drop(h.usb.end_session(&p.id));
-    h.party_audio.unregister_stream(&p.id, &h.directory);
+    h.party_audio.unregister_stream_async(h, &p.id);
     if let Some(session) = session
         && session.launch.role == Role::RemoteMonitor
         && h.config.read().unwrap().remove_remote_monitor()

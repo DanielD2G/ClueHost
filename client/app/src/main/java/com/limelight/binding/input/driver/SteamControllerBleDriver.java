@@ -147,7 +147,6 @@ public class SteamControllerBleDriver extends AbstractController {
     private volatile boolean steamHapticActive;
     private byte[] activeRumbleReport;
     private long rumbleDeadlineMs;
-    private int batteryReadRetries;
 
     private static final class Pending {
         final BluetoothGattCharacteristic ch;
@@ -155,13 +154,28 @@ public class SteamControllerBleDriver extends AbstractController {
         final boolean output;
         final boolean hostSettings;
         final boolean read;
+        final boolean batteryRead;
 
         Pending(BluetoothGattCharacteristic ch, byte[] bytes, boolean output, boolean hostSettings, boolean read) {
+            this(ch, bytes, output, hostSettings, read, false);
+        }
+
+        private Pending(BluetoothGattCharacteristic ch, byte[] bytes, boolean output,
+                        boolean hostSettings, boolean read, boolean batteryRead) {
             this.ch = ch;
             this.bytes = bytes;
             this.output = output;
             this.hostSettings = hostSettings;
             this.read = read;
+            this.batteryRead = batteryRead;
+        }
+
+        static Pending batteryRead(BluetoothGattCharacteristic ch) {
+            return new Pending(ch, new byte[0], false, false, true, true);
+        }
+
+        boolean isAttributeRead() {
+            return read && !batteryRead;
         }
 
         int id() {
@@ -396,23 +410,35 @@ public class SteamControllerBleDriver extends AbstractController {
         }
     }
 
-    private final Runnable closeLink = new Runnable() {
+    final Runnable closeLink = new Runnable() {
         @SuppressLint("MissingPermission")
         @Override
         public void run() {
             if (handler != null) {
                 handler.removeCallbacks(this);
             }
-            BluetoothGatt g = gatt;
-            gatt = null;
+            BluetoothGatt toClose;
+            boolean quitThread;
+            synchronized (SteamControllerBleDriver.this) {
+                toClose = gatt;
+                gatt = null;
+                closing = false;
+                writeBusy = false;
+                inFlight = null;
+                writeQueue.clear();
+                disarmConnectWatchdog();
+                disarmSetupWatchdog();
+                disarmWriteWatchdog();
+                quitThread = stopped && handlerThread != null;
+            }
             try {
-                if (g != null) {
-                    g.disconnect();
-                    g.close();
+                if (toClose != null) {
+                    toClose.disconnect();
+                    toClose.close();
                 }
             } catch (SecurityException | IllegalStateException ignored) {
             }
-            if (stopped && handlerThread != null) {
+            if (quitThread) {
                 handlerThread.quitSafely();
             }
         }
@@ -460,6 +486,9 @@ public class SteamControllerBleDriver extends AbstractController {
 
     private void armWriteWatchdog(long attempt) {
         disarmWriteWatchdog();
+        if (handler == null) {
+            return;
+        }
         writeWatchdog = () -> {
             BluetoothGatt expired;
             synchronized (this) {
@@ -496,22 +525,18 @@ public class SteamControllerBleDriver extends AbstractController {
         }
     };
 
-    private final Runnable batteryRead = new Runnable() {
-        @SuppressLint("MissingPermission")
+    final Runnable batteryRead = new Runnable() {
         @Override
         public void run() {
-            BluetoothGatt current = gatt;
-            BluetoothGattCharacteristic ch = batteryChar;
-            if (current == null || ch == null || stopped) {
-                return;
+            BluetoothGattCharacteristic ch;
+            synchronized (SteamControllerBleDriver.this) {
+                if (stopped || gatt == null) {
+                    return;
+                }
+                ch = batteryChar;
             }
-            boolean accepted = false;
-            try {
-                accepted = current.readCharacteristic(ch);
-            } catch (SecurityException | IllegalStateException ignored) {
-            }
-            if (!accepted && batteryReadRetries++ < 4) {
-                handler.postDelayed(this, 250L);
+            if (ch != null) {
+                enqueue(Pending.batteryRead(ch));
             }
         }
     };
@@ -565,7 +590,7 @@ public class SteamControllerBleDriver extends AbstractController {
         }
     };
 
-    private final BluetoothGattCallback gattCallback = new BluetoothGattCallback() {
+    final BluetoothGattCallback gattCallback = new BluetoothGattCallback() {
         @SuppressLint("MissingPermission")
         @Override
         public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
@@ -788,12 +813,18 @@ public class SteamControllerBleDriver extends AbstractController {
                 drained = closing && writeQueue.isEmpty();
             }
             if (drained) {
-                handler.post(closeLink);
+                if (handler != null) {
+                    handler.post(closeLink);
+                } else {
+                    closeLink.run();
+                }
                 return;
             }
             if (retryLater) {
-                handler.removeCallbacks(retryFlush);
-                handler.postDelayed(retryFlush, WRITE_RETRY_MS);
+                if (handler != null) {
+                    handler.removeCallbacks(retryFlush);
+                    handler.postDelayed(retryFlush, WRITE_RETRY_MS);
+                }
                 return;
             }
             flushWrites();
@@ -842,8 +873,10 @@ public class SteamControllerBleDriver extends AbstractController {
                 if (stopped && !closing) {
                     return;
                 }
-                noteAttributeReplyLocked(query, value, status);
-                readyPacket = finishAttributeReadLocked();
+                if (query.isAttributeRead()) {
+                    noteAttributeReplyLocked(query, value, status);
+                    readyPacket = finishAttributeReadLocked();
+                }
                 drained = closing && writeQueue.isEmpty();
             }
         }
@@ -853,11 +886,19 @@ public class SteamControllerBleDriver extends AbstractController {
             }
             return;
         }
-        if (readyPacket != null) {
+        if (query.batteryRead) {
+            if (!stopped && status == BluetoothGatt.GATT_SUCCESS) {
+                handleBatteryPayload(value);
+            }
+        } else if (readyPacket != null) {
             listener.reportSteamAttributes(getControllerId(), readyPacket);
         }
         if (drained) {
-            handler.post(closeLink);
+            if (handler != null) {
+                handler.post(closeLink);
+            } else {
+                closeLink.run();
+            }
             return;
         }
         flushWrites();
@@ -1104,7 +1145,6 @@ public class SteamControllerBleDriver extends AbstractController {
         enqueueWrite(new byte[] {SteamController2026Driver.CMD_CLEAR_DIGITAL_MAPPINGS, 0});
         enqueueWrite(buildLinkSettingsCommand(true, imuActive));
         if (batteryChar != null) {
-            batteryReadRetries = 0;
             handler.removeCallbacks(batteryRead);
             handler.postDelayed(batteryRead, BATTERY_READ_DELAY_MS);
         }
@@ -1193,7 +1233,7 @@ public class SteamControllerBleDriver extends AbstractController {
         return index >= 0 ? outputChars[index] : null;
     }
 
-    private void enqueueWrite(byte[] cmd) {
+    void enqueueWrite(byte[] cmd) {
         BluetoothGattCharacteristic ch = writeChar;
         if (ch != null) {
             enqueue(new Pending(ch, cmd, false, false, false));
@@ -1223,13 +1263,21 @@ public class SteamControllerBleDriver extends AbstractController {
                 writeQueue.removeIf(q -> stopKey(q.bytes, q.output) == stop);
             } else if (p.output && p.id() == (SteamController2026Driver.HAPTIC_RUMBLE_ID & 0xFF)) {
                 writeQueue.removeIf(q -> q.output && q.id() == (SteamController2026Driver.HAPTIC_RUMBLE_ID & 0xFF));
+            } else if (p.batteryRead) {
+                writeQueue.removeIf(q -> q.batteryRead);
             }
-            if (!p.output && !p.hostSettings && !p.read
-                    && (p.bytes[0] == SteamController2026Driver.CMD_SET_SETTINGS_VALUES
-                    || p.bytes[0] == SteamController2026Driver.CMD_CLEAR_DIGITAL_MAPPINGS)) {
-                for (Pending q : writeQueue) {
-                    if (!q.output && !q.hostSettings && !q.read && q.bytes[0] == p.bytes[0]) {
-                        return;
+            if (!p.output && !p.hostSettings && !p.read && p.bytes.length > 0) {
+                if (p.bytes[0] == SteamController2026Driver.CMD_SET_SETTINGS_VALUES) {
+                    writeQueue.removeIf(q -> !q.output && !q.hostSettings && !q.read
+                            && q.bytes.length > 0
+                            && q.bytes[0] == SteamController2026Driver.CMD_SET_SETTINGS_VALUES);
+                } else if (p.bytes[0] == SteamController2026Driver.CMD_CLEAR_DIGITAL_MAPPINGS) {
+                    for (Pending q : writeQueue) {
+                        if (!q.output && !q.hostSettings && !q.read
+                                && q.bytes.length > 0
+                                && q.bytes[0] == SteamController2026Driver.CMD_CLEAR_DIGITAL_MAPPINGS) {
+                            return;
+                        }
                     }
                 }
             }
@@ -1256,11 +1304,11 @@ public class SteamControllerBleDriver extends AbstractController {
                 }
                 if (victim != null) {
                     writeQueue.remove(victim);
-                    if (victim.read) {
+                    if (victim.isAttributeRead()) {
                         readyPacket = finishAttributeReadLocked();
                     }
                 } else {
-                    if (p.read) {
+                    if (p.isAttributeRead()) {
                         readyPacket = finishAttributeReadLocked();
                     }
                     p = null;
@@ -1346,11 +1394,13 @@ public class SteamControllerBleDriver extends AbstractController {
             expired = now - writeRejectedSinceMs >= WRITE_WATCHDOG_MS;
             writeQueue.addFirst(p);
         }
-        handler.removeCallbacks(retryFlush);
+        if (handler != null) {
+            handler.removeCallbacks(retryFlush);
+        }
         if (expired) {
             if (closing) closeLink.run();
             else onLinkLost(g);
-        } else {
+        } else if (handler != null) {
             handler.postDelayed(retryFlush, WRITE_RETRY_MS);
         }
     }

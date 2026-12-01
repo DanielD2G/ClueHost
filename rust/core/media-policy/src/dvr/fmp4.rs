@@ -11,7 +11,7 @@ pub(crate) mod boxes;
 pub(crate) mod codec;
 
 use super::{AudioPacket, Clip, ParamSets, StreamInfo, VideoCodec, VideoFrame, av1, nal, ticks};
-use boxes::{Bmff, Run, SampleMeta, TrackBox};
+use boxes::{Bmff, RunHeader, SampleMeta, TrackBox};
 use std::io::{self, Write};
 
 pub const VIDEO_TIMESCALE: u32 = 90_000;
@@ -192,16 +192,48 @@ pub(crate) fn init_segment(
     (b.buf, mehd)
 }
 
-/// Appends one access unit as an MP4 sample.
-pub(crate) fn append_sample(codec: VideoCodec, data: &[u8], out: &mut Vec<u8>) {
+/// Exact byte length that [`write_sample`] writes for one access unit.
+pub(crate) fn sample_len(codec: VideoCodec, data: &[u8]) -> usize {
+    match codec {
+        VideoCodec::H264 | VideoCodec::Hevc => {
+            let mut len = 0usize;
+            for unit in nal::units(data) {
+                if keep_nal(codec, unit) {
+                    len += 4 + unit.len();
+                }
+            }
+            len
+        }
+        VideoCodec::Av1 => {
+            let mut len = 0usize;
+            for obu in av1::obus(data) {
+                if !matches!(
+                    obu.kind,
+                    av1::OBU_TEMPORAL_DELIMITER | av1::OBU_TILE_LIST | av1::OBU_PADDING
+                ) {
+                    len += obu.sized_len();
+                }
+            }
+            len
+        }
+    }
+}
+
+/// Streams one access unit as an MP4 sample directly into `out`.
+pub(crate) fn write_sample<W: Write>(
+    codec: VideoCodec,
+    data: &[u8],
+    out: &mut W,
+) -> io::Result<()> {
     match codec {
         VideoCodec::H264 | VideoCodec::Hevc => {
             for unit in nal::units(data) {
                 if keep_nal(codec, unit) {
-                    out.extend_from_slice(&(unit.len() as u32).to_be_bytes());
-                    out.extend_from_slice(unit);
+                    out.write_all(&(unit.len() as u32).to_be_bytes())?;
+                    out.write_all(unit)?;
                 }
             }
+            Ok(())
         }
         VideoCodec::Av1 => {
             for obu in av1::obus(data) {
@@ -209,11 +241,18 @@ pub(crate) fn append_sample(codec: VideoCodec, data: &[u8], out: &mut Vec<u8>) {
                     obu.kind,
                     av1::OBU_TEMPORAL_DELIMITER | av1::OBU_TILE_LIST | av1::OBU_PADDING
                 ) {
-                    obu.write_sized(out);
+                    obu.write_sized_to(out)?;
                 }
             }
+            Ok(())
         }
     }
+}
+
+/// Appends one access unit as an MP4 sample.
+#[cfg(test)]
+pub(crate) fn append_sample(codec: VideoCodec, data: &[u8], out: &mut Vec<u8>) {
+    let _ = write_sample(codec, data, out);
 }
 
 /// Parameter sets live in the sample entry (`avc1`/`hvc1`); AUD and filler carry nothing.
@@ -365,78 +404,201 @@ impl AudioTimeline {
     }
 }
 
-/// Converts `frames` into one video run's samples and payload.
-pub(crate) fn video_samples(
+/// Computes `SampleMeta` and exact total payload byte length for one video run without
+/// allocating an intermediate payload buffer.
+fn video_sample_meta(
     codec: VideoCodec,
     frames: &[VideoFrame],
     durations: &[u32],
-) -> (Vec<SampleMeta>, Vec<u8>) {
-    let mut payload = Vec::with_capacity(frames.iter().map(|frame| frame.data.len()).sum());
+) -> (Vec<SampleMeta>, u64) {
+    let mut payload_len = 0u64;
     let samples = frames
         .iter()
         .zip(durations)
         .map(|(frame, &duration)| {
-            let before = payload.len();
-            append_sample(codec, &frame.data, &mut payload);
+            let size = sample_len(codec, &frame.data);
+            payload_len += size as u64;
             SampleMeta {
-                size: clamp_u32((payload.len() - before) as u64),
+                size: clamp_u32(size as u64),
                 duration,
                 sync: frame.idr,
             }
         })
         .collect();
-    (samples, payload)
+    (samples, payload_len)
 }
 
-/// Converts Opus `packets` into one audio run's samples and payload.
-pub(crate) fn audio_samples(
-    packets: &[AudioPacket],
-    durations: &[u32],
-) -> (Vec<SampleMeta>, Vec<u8>) {
-    let mut payload = Vec::with_capacity(packets.iter().map(|packet| packet.data.len()).sum());
+/// Computes `SampleMeta` and exact total payload byte length for one audio run without
+/// allocating an intermediate payload buffer.
+fn audio_sample_meta(packets: &[AudioPacket], durations: &[u32]) -> (Vec<SampleMeta>, u64) {
+    let mut payload_len = 0u64;
     let samples = packets
         .iter()
         .zip(durations)
         .map(|(packet, &duration)| {
-            payload.extend_from_slice(&packet.data);
+            let size = packet.data.len();
+            payload_len += size as u64;
             SampleMeta {
-                size: clamp_u32(packet.data.len() as u64),
+                size: clamp_u32(size as u64),
                 duration,
                 sync: true,
             }
         })
         .collect();
-    (samples, payload)
+    (samples, payload_len)
+}
+
+/// A laid-out `moof` + `mdat` fragment ready to be streamed directly into any [`Write`] sink
+/// without copying frame or packet payloads into an intermediate combined buffer.
+#[derive(Debug)]
+pub struct Fragment {
+    header: Vec<u8>,
+    codec: VideoCodec,
+    video_frames: Vec<VideoFrame>,
+    video_count: usize,
+    audio_packets: Vec<AudioPacket>,
+    audio_count: usize,
+    byte_len: u64,
+}
+
+impl Fragment {
+    /// Exact total byte length of the serialized `moof` + `mdat` fragment.
+    pub fn byte_len(&self) -> u64 {
+        self.byte_len
+    }
+
+    /// Whether the fragment carries no bytes.
+    pub fn is_empty(&self) -> bool {
+        self.byte_len == 0
+    }
+
+    /// Streams `moof` + `mdat` header + converted video samples + Opus packets directly into
+    /// `out`, returning the exact byte count written.
+    pub fn write_to<W: Write>(&self, out: &mut W) -> io::Result<u64> {
+        if self.byte_len == 0 {
+            return Ok(0);
+        }
+        out.write_all(&self.header)?;
+        for frame in self.video_frames.iter().take(self.video_count) {
+            write_sample(self.codec, &frame.data, out)?;
+        }
+        for packet in self.audio_packets.iter().take(self.audio_count) {
+            out.write_all(&packet.data)?;
+        }
+        Ok(self.byte_len)
+    }
+
+    /// Materializes the fragment into a single contiguous `Vec<u8>`.
+    pub fn to_vec(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(usize::try_from(self.byte_len).unwrap_or(0));
+        let _ = self.write_to(&mut out);
+        out
+    }
+}
+
+/// Prepares a [`Fragment`] owning the frame and audio `Arc`s so a background writer thread
+/// can stream it directly to disk without double-buffering on the caller thread.
+pub(crate) fn prepare_fragment(
+    sequence: u32,
+    codec: VideoCodec,
+    video: (u64, Vec<VideoFrame>, &[u32]),
+    audio: (u64, Vec<AudioPacket>, &[u32]),
+) -> Fragment {
+    let (video_samples, video_payload_len) = video_sample_meta(codec, &video.1, video.2);
+    let (audio_samples, audio_payload_len) = audio_sample_meta(&audio.1, audio.2);
+    let video_count = video_samples.len();
+    let audio_count = audio_samples.len();
+    let header = boxes::fragment_header(
+        sequence,
+        &[
+            RunHeader {
+                track_id: VIDEO_TRACK,
+                base_time: video.0,
+                samples: &video_samples,
+                payload_len: video_payload_len,
+                sample_flags: true,
+            },
+            RunHeader {
+                track_id: AUDIO_TRACK,
+                base_time: audio.0,
+                samples: &audio_samples,
+                payload_len: audio_payload_len,
+                sample_flags: false,
+            },
+        ],
+    );
+    let byte_len = header.len() as u64 + video_payload_len + audio_payload_len;
+    Fragment {
+        header,
+        codec,
+        video_frames: video.1,
+        video_count,
+        audio_packets: audio.1,
+        audio_count,
+        byte_len,
+    }
+}
+
+/// Streams one fragment of video frames and the audio packets beside them directly into
+/// `out`, returning the exact byte count written without allocating a combined output buffer.
+pub fn mux_fragment_into<W: Write>(
+    out: &mut W,
+    sequence: u32,
+    codec: VideoCodec,
+    video: (u64, &[VideoFrame], &[u32]),
+    audio: (u64, &[AudioPacket], &[u32]),
+) -> io::Result<u64> {
+    let (video_samples, video_payload_len) = video_sample_meta(codec, video.1, video.2);
+    let (audio_samples, audio_payload_len) = audio_sample_meta(audio.1, audio.2);
+    let video_count = video_samples.len();
+    let audio_count = audio_samples.len();
+    boxes::write_fragment(
+        out,
+        sequence,
+        &[
+            RunHeader {
+                track_id: VIDEO_TRACK,
+                base_time: video.0,
+                samples: &video_samples,
+                payload_len: video_payload_len,
+                sample_flags: true,
+            },
+            RunHeader {
+                track_id: AUDIO_TRACK,
+                base_time: audio.0,
+                samples: &audio_samples,
+                payload_len: audio_payload_len,
+                sample_flags: false,
+            },
+        ],
+        |run_index, writer| match run_index {
+            0 => {
+                for frame in video.1.iter().take(video_count) {
+                    write_sample(codec, &frame.data, writer)?;
+                }
+                Ok(())
+            }
+            1 => {
+                for packet in audio.1.iter().take(audio_count) {
+                    writer.write_all(&packet.data)?;
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        },
+    )
 }
 
 /// One fragment of video frames and the audio packets beside them.
-pub(crate) fn mux_fragment(
+pub fn mux_fragment(
     sequence: u32,
     codec: VideoCodec,
     video: (u64, &[VideoFrame], &[u32]),
     audio: (u64, &[AudioPacket], &[u32]),
 ) -> Vec<u8> {
-    let (video_samples, video_payload) = video_samples(codec, video.1, video.2);
-    let (audio_samples, audio_payload) = audio_samples(audio.1, audio.2);
-    boxes::fragment(
-        sequence,
-        &[
-            Run {
-                track_id: VIDEO_TRACK,
-                base_time: video.0,
-                samples: &video_samples,
-                payload: &video_payload,
-                sample_flags: true,
-            },
-            Run {
-                track_id: AUDIO_TRACK,
-                base_time: audio.0,
-                samples: &audio_samples,
-                payload: &audio_payload,
-                sample_flags: false,
-            },
-        ],
-    )
+    let mut out = Vec::new();
+    let _ = mux_fragment_into(&mut out, sequence, codec, video, audio);
+    out
 }
 
 /// Writes `clip` as a complete fragmented MP4: init segment, then one fragment per GOP.
@@ -481,14 +643,13 @@ pub fn write_clip<W: Write>(out: &mut W, clip: &Clip) -> Result<ClipInfo, MuxErr
         let (audio_base, audio_durations) =
             audio_clock.layout(packets, rest.first().map(|packet| packet.pts_us));
         audio_rest = rest;
-        let fragment = mux_fragment(
+        written += mux_fragment_into(
+            out,
             sequence,
             track.codec,
             (video_base, frames, &video_durations),
             (audio_base, packets, &audio_durations),
-        );
-        out.write_all(&fragment)?;
-        written += fragment.len() as u64;
+        )?;
     }
     Ok(ClipInfo {
         bytes: written,

@@ -29,6 +29,41 @@ impl Obu<'_> {
         }
     }
 
+    /// Exact byte length written by [`Self::write_sized`] and [`Self::write_sized_to`].
+    pub fn sized_len(&self) -> usize {
+        if self.header.is_empty() {
+            return 0;
+        }
+        self.header.len() + leb128_len(self.payload.len() as u64) + self.payload.len()
+    }
+
+    /// Streams the OBU with `obu_has_size_field` set directly into `out`.
+    pub fn write_sized_to<W: std::io::Write>(&self, out: &mut W) -> std::io::Result<()> {
+        if let Some((&first, extension)) = self.header.split_first() {
+            out.write_all(&[first | 0x02])?;
+            if !extension.is_empty() {
+                out.write_all(extension)?;
+            }
+            let mut leb = [0u8; 10];
+            let mut n = 0;
+            let mut value = self.payload.len() as u64;
+            loop {
+                let byte = (value & 0x7F) as u8;
+                value >>= 7;
+                if value == 0 {
+                    leb[n] = byte;
+                    n += 1;
+                    break;
+                }
+                leb[n] = byte | 0x80;
+                n += 1;
+            }
+            out.write_all(&leb[..n])?;
+            out.write_all(self.payload)?;
+        }
+        Ok(())
+    }
+
     pub fn sized(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.header.len() + 8 + self.payload.len());
         self.write_sized(&mut out);
@@ -99,6 +134,16 @@ pub fn leb128(data: &[u8]) -> Option<(u64, usize)> {
         }
     }
     None
+}
+
+pub fn leb128_len(mut value: u64) -> usize {
+    let mut len = 1;
+    value >>= 7;
+    while value != 0 {
+        len += 1;
+        value >>= 7;
+    }
+    len
 }
 
 pub fn write_leb128(out: &mut Vec<u8>, mut value: u64) {

@@ -334,22 +334,22 @@ pub(crate) fn tap_video(s: &Session, output: &[butterpollo_win_graphics::encoder
 
 #[cold]
 fn tap_video_armed(s: &Session, output: &[butterpollo_win_graphics::encoder::Encoded]) {
-    use butterpollo_session::session::dvr_tap::{TapItem, TapUnit};
+    use butterpollo_session::session::dvr_tap::TapUnit;
     use butterpollo_win_graphics::encoder::Unit;
     let hdr = s.hdr_active.load(Ordering::Relaxed);
     let now = Instant::now();
     for frame in output {
-        s.dvr.send(TapItem::Video {
-            bytes: frame.bytes.clone(),
-            unit: match frame.unit {
+        s.dvr.video(
+            frame.bytes.clone(),
+            match frame.unit {
                 Unit::Whole => TapUnit::Whole,
                 Unit::Slice { index } => TapUnit::Slice(index),
                 Unit::Last { index } => TapUnit::Last(index),
             },
-            idr: frame.idr,
-            at: frame.presentation.unwrap_or(now),
+            frame.idr,
+            frame.presentation.unwrap_or(now),
             hdr,
-        });
+        );
     }
 }
 

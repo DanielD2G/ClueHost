@@ -276,6 +276,92 @@ public class SteamController2026DriverTest {
     }
 
     @Test
+    public void hasValidAttributesChecksValidMaskNotFirmwareBuildTime() {
+        // valid_mask != 0 with firmware_build_time == 0 (e.g. only board serial or board revision present) must be valid.
+        byte[] boardReply = new byte[SteamController2026Driver.FEATURE_REPORT_SIZE];
+        boardReply[0] = SteamController2026Driver.FEATURES_REPORT_ID;
+        boardReply[1] = SteamController2026Driver.CMD_GET_STRING_ATTRIBUTE;
+        boardReply[2] = 20;
+        boardReply[3] = SteamController2026Driver.STRING_ATTR_BOARD_SERIAL;
+        byte[] board = "BX2026".getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(board, 0, boardReply, 4, board.length);
+
+        byte[] serialOnly = SteamController2026Driver.buildAttributesPacket(
+                (byte) 0, SteamController2026Driver.LI_SCATTR_TRANSPORT_USB,
+                null, null, null, boardReply);
+        assertEquals(0, ByteBuffer.wrap(serialOnly).order(ByteOrder.LITTLE_ENDIAN).getInt(12));
+        assertEquals(SteamController2026Driver.LI_SCATTR_SERIALS, serialOnly[10]);
+        assertTrue("valid_mask != 0 with fwBuildTime == 0 must be valid",
+                SteamController2026Driver.hasValidAttributes(serialOnly));
+
+        // valid_mask == 0 must be invalid even if firmware_build_time bytes were non-zero.
+        byte[] empty = SteamController2026Driver.buildAttributesPacket(
+                (byte) 0, SteamController2026Driver.LI_SCATTR_TRANSPORT_USB,
+                null, null, null, null);
+        assertEquals(0, empty[10]);
+        assertFalse(SteamController2026Driver.hasValidAttributes(empty));
+        ByteBuffer.wrap(empty).order(ByteOrder.LITTLE_ENDIAN).putInt(12, 0x12345678);
+        assertFalse("valid_mask == 0 must be invalid regardless of fwBuildTime",
+                SteamController2026Driver.hasValidAttributes(empty));
+        assertFalse(SteamController2026Driver.hasValidAttributes(null));
+        assertFalse(SteamController2026Driver.hasValidAttributes(new byte[16]));
+    }
+
+    @Test
+    public void buildStringAttributeRequestSetsWireLength0x15AndTag() {
+        byte[] unitReq = SteamController2026Driver.buildStringAttributeRequest(
+                SteamController2026Driver.STRING_ATTR_UNIT_SERIAL);
+        assertEquals(SteamController2026Driver.FEATURE_REPORT_SIZE, unitReq.length);
+        assertEquals(SteamController2026Driver.FEATURES_REPORT_ID, unitReq[0]);
+        assertEquals(SteamController2026Driver.CMD_GET_STRING_ATTRIBUTE, unitReq[1]);
+        assertEquals((byte) SteamController2026Driver.STRING_ATTRIBUTE_REQUEST_LENGTH, unitReq[2]);
+        assertEquals((byte) 0x15, unitReq[2]);
+        assertEquals(SteamController2026Driver.STRING_ATTR_UNIT_SERIAL, unitReq[3]);
+        for (int i = 4; i < unitReq.length; i++) {
+            assertEquals("Padding byte " + i + " must be zero", 0, unitReq[i]);
+        }
+
+        byte[] boardReq = SteamController2026Driver.buildStringAttributeRequest(
+                SteamController2026Driver.STRING_ATTR_BOARD_SERIAL);
+        assertEquals((byte) 0x15, boardReq[2]);
+        assertEquals(SteamController2026Driver.STRING_ATTR_BOARD_SERIAL, boardReq[3]);
+    }
+
+    @Test
+    public void stopDoesNotCloseConnectionWhileReadLoopIsBlocked() throws Exception {
+        UsbPads.Connection.inputReport = buildInputReport(
+                0, (short) 0, (short) 0, (short) 0, (short) 0, (short) 0, (short) 0,
+                (short) 0, (short) 0, 0, (short) 0, (short) 0, 0, (short) 0, (short) 0, (short) 0);
+        UsbDevice usb = sc26Device("/dev/bus/usb/001/030", SteamController2026Driver.PRODUCT_ID_USB);
+        UsbDeviceConnection conn = Shadow.newInstanceOf(UsbDeviceConnection.class);
+        SteamController2026Driver driver = new SteamController2026Driver(usb, conn, 5, listener);
+        assertTrue("Default stop join timeout must exceed READ_TIMEOUT_MS",
+                driver.stopJoinTimeoutMs >= 1500L);
+        driver.stopJoinTimeoutMs = 50L;
+
+        assertTrue(driver.start());
+        UsbPads.await(() -> listener.has("added") && listener.has("state"));
+        UsbPads.holdReads();
+
+        driver.stop();
+        // Wait for stop()'s USB worker to finish after the join timeout expires.
+        UsbPads.await(() -> listener.has("removed"));
+        assertTrue("readLoop must still be blocked in bulkTransfer", UsbPads.Connection.readHeld.get());
+        assertEquals("Connection must not be closed while bulkTransfer is active",
+                0, UsbPads.Connection.closes.get());
+        assertEquals("Interface must not be released while bulkTransfer is active",
+                0, UsbPads.Connection.releases.get());
+        assertFalse("Connection was closed under a USB read", UsbPads.Connection.closedDuringRead);
+
+        // Once bulkTransfer returns, readLoop's finally closes the connection cleanly.
+        UsbPads.releaseReads();
+        UsbPads.await(() -> UsbPads.Connection.closes.get() == 1);
+        assertFalse("Connection was closed under a USB read", UsbPads.Connection.closedDuringRead);
+        assertEquals(1, UsbPads.Connection.releases.get());
+        assertEquals(1, UsbPads.Connection.closes.get());
+    }
+
+    @Test
     public void routes0x5504And0x5505ThroughMoonBridgeToDriver() throws Exception {
         UsbPads.Connection.inputReport = buildInputReport(
                 0, (short) 0, (short) 0, (short) 0, (short) 0, (short) 0, (short) 0,

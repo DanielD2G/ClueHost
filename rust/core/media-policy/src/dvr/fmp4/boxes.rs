@@ -3,6 +3,7 @@
 //! `moof` + `mdat` fragments with `tfdt` and per-sample `trun` entries.
 
 use super::{AUDIO_TIMESCALE, MOVIE_TIMESCALE, VIDEO_TIMESCALE};
+use std::io::{self, Write};
 
 /// `trun` sample flags of a sync sample: depends on no other sample.
 pub const SYNC_SAMPLE: u32 = 0x0200_0000;
@@ -220,19 +221,22 @@ pub struct SampleMeta {
     pub sync: bool,
 }
 
-/// One track's samples in a fragment, with their bytes in sample order.
-pub struct Run<'a> {
+/// One track's sample metadata in a fragment, used to build `moof` + `mdat` headers
+/// before streaming sample payloads directly into a [`Write`] sink.
+pub struct RunHeader<'a> {
     pub track_id: u32,
     pub base_time: u64,
     pub samples: &'a [SampleMeta],
-    pub payload: &'a [u8],
+    pub payload_len: u64,
     /// Writes per-sample sync flags (video); audio samples are all sync.
     pub sample_flags: bool,
 }
 
-/// One `moof` + `mdat`; runs without samples are left out.
-pub fn fragment(sequence: u32, runs: &[Run<'_>]) -> Vec<u8> {
-    let runs: Vec<&Run<'_>> = runs.iter().filter(|run| !run.samples.is_empty()).collect();
+/// Builds the `moof` box plus the 8- or 16-byte `mdat` box header for `runs`, with every
+/// `trun` `data_offset` patched to point into the streamed `mdat` payload that follows; runs
+/// without samples are left out.
+pub fn fragment_header(sequence: u32, runs: &[RunHeader<'_>]) -> Vec<u8> {
+    let runs: Vec<&RunHeader<'_>> = runs.iter().filter(|run| !run.samples.is_empty()).collect();
     let mut b = Bmff::new();
     b.begin(b"moof");
     b.begin_full(b"mfhd", 0, 0);
@@ -267,16 +271,16 @@ pub fn fragment(sequence: u32, runs: &[Run<'_>]) -> Vec<u8> {
         b.end();
     }
     b.end();
-    let payload: u64 = runs.iter().map(|run| run.payload.len() as u64).sum();
+    let payload: u64 = runs.iter().map(|run| run.payload_len).sum();
     let large = payload + 8 > u64::from(u32::MAX);
-    let header = if large { 16 } else { 8 };
-    let mut at = b.len() + header;
+    let header: u64 = if large { 16 } else { 8 };
+    let mut at = b.len() as u64 + header;
     for (slot, run) in offsets.into_iter().zip(&runs) {
         b.patch_u32(slot, u32::try_from(at).unwrap_or(u32::MAX));
-        at += run.payload.len();
+        at += run.payload_len;
     }
     let mut out = b.buf;
-    out.reserve(header + usize::try_from(payload).unwrap_or(0));
+    out.reserve(header as usize);
     if large {
         out.extend_from_slice(&1u32.to_be_bytes());
         out.extend_from_slice(b"mdat");
@@ -285,8 +289,29 @@ pub fn fragment(sequence: u32, runs: &[Run<'_>]) -> Vec<u8> {
         out.extend_from_slice(&(payload as u32 + 8).to_be_bytes());
         out.extend_from_slice(b"mdat");
     }
-    for run in &runs {
-        out.extend_from_slice(run.payload);
-    }
     out
+}
+
+/// Streams one `moof` + `mdat` directly into `out`, invoking `write_payload(run_index, out)`
+/// for each non-empty run without allocating an intermediate combined payload buffer.
+/// Returns total bytes written.
+pub fn write_fragment<W: Write, F>(
+    out: &mut W,
+    sequence: u32,
+    runs: &[RunHeader<'_>],
+    mut write_payload: F,
+) -> io::Result<u64>
+where
+    F: FnMut(usize, &mut W) -> io::Result<()>,
+{
+    let header = fragment_header(sequence, runs);
+    out.write_all(&header)?;
+    let mut written = header.len() as u64;
+    for (index, run) in runs.iter().enumerate() {
+        if !run.samples.is_empty() {
+            write_payload(index, out)?;
+            written += run.payload_len;
+        }
+    }
+    Ok(written)
 }

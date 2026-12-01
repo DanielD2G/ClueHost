@@ -51,6 +51,8 @@ pub(super) struct Worker {
     /// The first Opus packet's sample position and time; later packets follow its clock.
     audio_anchor: Option<(u64, u64)>,
     channels: u32,
+    expected_video_seq: u64,
+    video_drops_seen: u64,
     drops_seen: u64,
     recording: Option<Recording>,
     /// A recording asked for, which opens at the next keyframe: its id and when it was asked.
@@ -104,6 +106,8 @@ impl Worker {
             cadence: KeyframeCadence::new(cadence::gop(cadence::GOP_SECS)),
             audio_anchor: None,
             channels,
+            expected_video_seq: 0,
+            video_drops_seen: 0,
             drops_seen: 0,
             recording: None,
             pending_recording: None,
@@ -121,20 +125,23 @@ impl Worker {
         butterpollo_win_io::background_write::lower_current_thread();
         self.refresh_quota();
         loop {
-            match receiver.recv_timeout(TICK) {
+            let drained = match receiver.recv_timeout(TICK) {
                 Ok(item) => {
                     self.take(item);
+                    let mut taken = 0usize;
                     for item in receiver.try_iter().take(BURST) {
                         self.take(item);
+                        taken += 1;
                     }
+                    taken < BURST
                 }
-                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Timeout) => true,
                 Err(RecvTimeoutError::Disconnected) => break,
-            }
+            };
             if self.shared.stopping() || self.session.upgrade().is_none_or(|s| s.stopping()) {
                 break;
             }
-            self.check_drops();
+            self.check_drops(drained);
             for command in self.shared.take_commands() {
                 self.command(command);
             }
@@ -153,19 +160,30 @@ impl Worker {
     fn take(&mut self, item: TapItem) {
         match item {
             TapItem::Video {
+                seq,
                 bytes,
                 unit,
                 idr,
                 at,
                 hdr,
             } => {
+                if seq != self.expected_video_seq {
+                    if let Some(gap) = seq.checked_sub(self.expected_video_seq) {
+                        self.video_drops_seen = self.video_drops_seen.saturating_add(gap);
+                    }
+                    self.expected_video_seq = seq.wrapping_add(1);
+                    self.slices.reset();
+                    self.discontinuity(Instant::now());
+                } else {
+                    self.expected_video_seq = seq.wrapping_add(1);
+                }
                 let kind = match unit {
                     TapUnit::Whole => UnitKind::Whole,
                     TapUnit::Slice(index) => UnitKind::Slice { index },
                     TapUnit::Last(index) => UnitKind::Last { index },
                 };
                 let pts_us = self.pts(at);
-                let frame = self.slices.push(kind, idr, pts_us, &bytes);
+                let frame = self.slices.push(kind, idr, pts_us, bytes);
                 if self.slices.take_discontinuity() {
                     self.discontinuity(Instant::now());
                 }
@@ -247,6 +265,7 @@ impl Worker {
                 if has_params {
                     let (id, asked) = self.pending_recording.take().unwrap();
                     match Recording::start(
+                        self.h.clone(),
                         &self.shared.clips_dir,
                         &id,
                         1,
@@ -274,7 +293,7 @@ impl Worker {
             }
         }
         if let Some(recording) = self.recording.as_mut().filter(|_| !opened) {
-            match recording.video(&self.h.dvr, self.shared.quota_limit, &self.info, &frame) {
+            match recording.video(self.shared.quota_limit, &self.info, &frame) {
                 Ok(RecordingStep::Continue) => {}
                 Ok(RecordingStep::AwaitKeyframe) => self.keyframe_due(now),
                 Ok(RecordingStep::Restart(first)) => self.next_part(first),
@@ -304,6 +323,7 @@ impl Worker {
             self.fail(reason);
         }
         match Recording::start(
+            self.h.clone(),
             &self.shared.clips_dir,
             &base,
             part,
@@ -345,7 +365,7 @@ impl Worker {
         }
     }
 
-    fn check_drops(&mut self) {
+    fn check_drops(&mut self, channel_drained: bool) {
         let Some(s) = self.session.upgrade() else {
             return;
         };
@@ -358,7 +378,18 @@ impl Worker {
             }
             self.drops_seen = drops;
             self.shared.tap_drops.store(drops, Ordering::Relaxed);
-            self.discontinuity(Instant::now());
+        }
+        // In-band `seq` gaps in `take` already trigger `discontinuity()` at the exact dropped
+        // video unit boundary. Only when the channel is drained and `video_drops` still exceeds
+        // in-band gaps observed so far was a video unit dropped at the tail with no later item yet.
+        if s.dvr.video_drops() > self.video_drops_seen {
+            let now = Instant::now();
+            if channel_drained {
+                self.slices.reset();
+                self.discontinuity(now);
+            } else {
+                self.keyframe_due(now);
+            }
         }
     }
 
@@ -701,6 +732,11 @@ impl Worker {
                 tracing::info!("stream dvr: turned off during the stream");
                 return false;
             }
+        }
+        if let Some(reason) = self.recording.as_ref().and_then(Recording::error) {
+            tracing::warn!(reason = reason.as_str(), "stream dvr: recording stopped");
+            self.stop_recording(None);
+            self.fail(reason);
         }
         self.enforce_buffered_quota();
         self.update_live();

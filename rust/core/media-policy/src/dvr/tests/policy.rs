@@ -10,58 +10,76 @@ use std::time::{Duration, Instant};
 #[test]
 fn whole_units_pass_through() {
     let mut slices = Reassembler::new();
-    let frame = slices.push(UnitKind::Whole, true, 5, &[1, 2, 3]).unwrap();
+    let buf = vec![1, 2, 3];
+    let ptr = buf.as_ptr();
+    let frame = slices.push(UnitKind::Whole, true, 5, buf).unwrap();
     assert_eq!(
         (frame.pts_us, frame.idr, frame.data.as_slice()),
         (5, true, &[1, 2, 3][..])
     );
+    assert_eq!(frame.data.as_ptr(), ptr, "Whole unit moved without copying");
     assert!(!slices.take_discontinuity());
 }
 
 #[test]
 fn slices_join_in_order() {
     let mut slices = Reassembler::default();
+    let mut first = Vec::with_capacity(8);
+    first.push(1);
+    let first_ptr = first.as_ptr();
     assert!(
         slices
-            .push(UnitKind::Slice { index: 0 }, true, 9, &[1])
+            .push(UnitKind::Slice { index: 0 }, true, 9, first)
             .is_none()
     );
     assert!(
         slices
-            .push(UnitKind::Slice { index: 1 }, false, 9, &[2, 3])
+            .push(UnitKind::Slice { index: 1 }, false, 9, vec![2, 3])
             .is_none()
     );
     let frame = slices
-        .push(UnitKind::Last { index: 2 }, false, 9, &[4])
+        .push(UnitKind::Last { index: 2 }, false, 9, vec![4])
         .unwrap();
     assert_eq!(frame.data.as_slice(), [1, 2, 3, 4]);
+    assert_eq!(
+        frame.data.as_ptr(),
+        first_ptr,
+        "Slice 0 buffer reused without copying"
+    );
     assert!(frame.idr);
+    let single_buf = vec![7];
+    let single_ptr = single_buf.as_ptr();
     let single = slices
-        .push(UnitKind::Last { index: 0 }, false, 10, &[7])
+        .push(UnitKind::Last { index: 0 }, false, 10, single_buf)
         .unwrap();
     assert_eq!(single.data.as_slice(), [7]);
+    assert_eq!(
+        single.data.as_ptr(),
+        single_ptr,
+        "Single-slice Last(0) moved without copying"
+    );
     assert!(!slices.take_discontinuity());
 }
 
 #[test]
 fn out_of_order_slices_drop_the_frame() {
     let mut slices = Reassembler::new();
-    slices.push(UnitKind::Slice { index: 0 }, false, 1, &[1]);
+    slices.push(UnitKind::Slice { index: 0 }, false, 1, vec![1]);
     assert!(
         slices
-            .push(UnitKind::Slice { index: 2 }, false, 1, &[3])
+            .push(UnitKind::Slice { index: 2 }, false, 1, vec![3])
             .is_none()
     );
     assert!(slices.take_discontinuity());
     assert!(!slices.take_discontinuity(), "taking clears it");
     assert!(
         slices
-            .push(UnitKind::Last { index: 3 }, false, 1, &[4])
+            .push(UnitKind::Last { index: 3 }, false, 1, vec![4])
             .is_none()
     );
     assert!(slices.take_discontinuity());
     let next = slices
-        .push(UnitKind::Last { index: 0 }, true, 2, &[5])
+        .push(UnitKind::Last { index: 0 }, true, 2, vec![5])
         .unwrap();
     assert_eq!(next.pts_us, 2);
 }
@@ -69,28 +87,28 @@ fn out_of_order_slices_drop_the_frame() {
 #[test]
 fn a_new_frame_while_one_is_partial_reports_the_loss() {
     let mut slices = Reassembler::new();
-    slices.push(UnitKind::Slice { index: 0 }, false, 1, &[1]);
-    let whole = slices.push(UnitKind::Whole, false, 2, &[2]).unwrap();
+    slices.push(UnitKind::Slice { index: 0 }, false, 1, vec![1]);
+    let whole = slices.push(UnitKind::Whole, false, 2, vec![2]).unwrap();
     assert_eq!(whole.data.as_slice(), [2]);
     assert!(slices.take_discontinuity());
 
-    slices.push(UnitKind::Slice { index: 0 }, false, 3, &[1]);
-    slices.push(UnitKind::Slice { index: 0 }, false, 4, &[9]);
+    slices.push(UnitKind::Slice { index: 0 }, false, 3, vec![1]);
+    slices.push(UnitKind::Slice { index: 0 }, false, 4, vec![9]);
     assert!(slices.take_discontinuity());
     let frame = slices
-        .push(UnitKind::Last { index: 1 }, false, 4, &[8])
+        .push(UnitKind::Last { index: 1 }, false, 4, vec![8])
         .unwrap();
     assert_eq!(frame.data.as_slice(), [9, 8]);
 
-    slices.push(UnitKind::Slice { index: 0 }, false, 5, &[1]);
+    slices.push(UnitKind::Slice { index: 0 }, false, 5, vec![1]);
     assert!(
         slices
-            .push(UnitKind::Last { index: 1 }, false, 6, &[2])
+            .push(UnitKind::Last { index: 1 }, false, 6, vec![2])
             .is_none()
     );
     assert!(slices.take_discontinuity(), "a slice of another frame");
 
-    slices.push(UnitKind::Slice { index: 0 }, false, 7, &[1]);
+    slices.push(UnitKind::Slice { index: 0 }, false, 7, vec![1]);
     slices.reset();
     assert!(!slices.take_discontinuity());
 }

@@ -491,3 +491,64 @@ fn snapshot_from_bare_keyframe_muxes_with_rings_parameter_sets() {
             .is_empty()
     );
 }
+
+#[test]
+fn streaming_fragment_muxer_is_byte_identical_to_mux_fragment() {
+    use crate::dvr::fmp4::{mux_fragment, mux_fragment_into, prepare_fragment};
+    use std::io::BufWriter;
+
+    for codec in [VideoCodec::H264, VideoCodec::Hevc, VideoCodec::Av1] {
+        for with_audio in [false, true] {
+            let video = frames(codec, 0, 10 * FRAME_US, FRAME_US, 10 * FRAME_US);
+            let audio_packets: Vec<AudioPacket> = if with_audio {
+                (0..100_000).step_by(10_000).map(audio).collect()
+            } else {
+                Vec::new()
+            };
+            let mut vclock = VideoTimeline::new(0);
+            let (vbase, vdurs) = vclock.layout(&video, None);
+            let mut aclock = AudioTimeline::new(0);
+            let (abase, adurs) = aclock.layout(&audio_packets, None);
+
+            let expected = mux_fragment(
+                7,
+                codec,
+                (vbase, &video, &vdurs),
+                (abase, &audio_packets, &adurs),
+            );
+
+            // Stream directly into a small BufWriter via mux_fragment_into.
+            let mut streamed = Vec::new();
+            let written = {
+                let mut writer = BufWriter::with_capacity(64, &mut streamed);
+                mux_fragment_into(
+                    &mut writer,
+                    7,
+                    codec,
+                    (vbase, &video, &vdurs),
+                    (abase, &audio_packets, &adurs),
+                )
+                .unwrap()
+            };
+            assert_eq!(
+                written,
+                expected.len() as u64,
+                "{codec:?} audio={with_audio}"
+            );
+            assert_eq!(streamed, expected, "{codec:?} audio={with_audio}");
+
+            // Stream via prepared Fragment::write_to.
+            let fragment = prepare_fragment(
+                7,
+                codec,
+                (vbase, video, &vdurs),
+                (abase, audio_packets, &adurs),
+            );
+            assert_eq!(fragment.byte_len(), expected.len() as u64);
+            let mut prepared_out = Vec::new();
+            let prepared_written = fragment.write_to(&mut prepared_out).unwrap();
+            assert_eq!(prepared_written, expected.len() as u64);
+            assert_eq!(prepared_out, expected, "{codec:?} audio={with_audio}");
+        }
+    }
+}
