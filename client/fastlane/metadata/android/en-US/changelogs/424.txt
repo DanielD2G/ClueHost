@@ -1,0 +1,5 @@
+• Steam Controller (2026) over Bluetooth LE with dual trackpads, gyro, haptics, and battery state.
+• PC app lists follow Home's chosen sort (last played, play time, or Z–A).
+• Independent Control Center size (75%–150%) and richer Home header game facts.
+• Optional Android device battery reporting for controllers without their own battery.
+• External/foldable display sizing, duplicable on-screen layout buttons, and fixed key hint badge clipping.
