@@ -169,8 +169,18 @@ impl Actor {
                     self.stop();
                     Flow::Done
                 }
-                Command::Answer { session_id, .. } => {
-                    tracing::debug!(session_id, "WebRTC answer without an offer ignored");
+                Command::Answer { session_id, sdp } => {
+                    if let Some(live) = &self.live
+                        && live.id == session_id
+                    {
+                        tracing::info!(
+                            session = session_id,
+                            "forwarding WebRTC ICE restart answer"
+                        );
+                        live.candidates.send_answer(sdp);
+                    } else {
+                        tracing::debug!(session_id, "WebRTC answer without an offer ignored");
+                    }
                     Flow::Done
                 }
                 Command::Candidate {
@@ -212,6 +222,11 @@ impl Actor {
                     return;
                 }
                 self.announce_streaming();
+            }
+            Event::IceRestartOffer(sdp) => {
+                let session_id = live.id;
+                tracing::info!(session = session_id, "sending WebRTC ICE restart offer");
+                self.say(ServerMessage::offer(session_id, sdp));
             }
         }
     }

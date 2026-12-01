@@ -229,13 +229,17 @@ fn a_path_back_after_five_seconds_resumes_with_one_keyframe() {
     ice(&mut link, IceConnectionState::Completed);
     link.collect_host();
     assert!(!link.host.is_disconnected() && !link.host.is_closed());
-    assert_eq!(
-        link.host_events,
-        [
-            TransportEvent::Disconnected,
-            TransportEvent::IceRestartNeeded,
-            TransportEvent::Reconnected,
-        ]
+    assert!(
+        matches!(
+            link.host_events.as_slice(),
+            [
+                TransportEvent::Disconnected,
+                TransportEvent::IceRestartNeeded { offer_sdp },
+                TransportEvent::Reconnected,
+            ] if offer_sdp.contains("a=ice-ufrag:")
+        ),
+        "unexpected host events: {:?}",
+        link.host_events
     );
     assert_eq!(link.idr, [IdrReason::Reconnected]);
 }

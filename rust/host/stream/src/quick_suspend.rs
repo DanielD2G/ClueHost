@@ -241,6 +241,20 @@ pub(crate) fn status_with_revision(h: &Host) -> (Status, u64) {
 /// device with Host control, or the device that owns the session and may
 /// launch apps.
 fn permitted(h: &Host, who: Who<'_>) -> Result<String, Reason> {
+    let owner = session_owner_for(h, who);
+    permitted_for_owner(who, owner.as_deref())
+}
+
+fn session_owner_for(h: &Host, who: Who<'_>) -> Option<String> {
+    match who {
+        Who::Device(client) if !butterpollo_session::native::host_control(client) => {
+            h.with_session(|machine, _, _| machine.owner().map(str::to_owned))
+        }
+        _ => None,
+    }
+}
+
+fn permitted_for_owner(who: Who<'_>, owner: Option<&str>) -> Result<String, Reason> {
     let client = match who {
         Who::Console => return Ok("the console".into()),
         Who::Device(client) => client,
@@ -248,8 +262,7 @@ fn permitted(h: &Host, who: Who<'_>) -> Result<String, Reason> {
     if butterpollo_session::native::host_control(client) {
         return Ok(client.name.clone());
     }
-    let owner = h.with_session(|machine, _, _| machine.owner().map(str::to_owned));
-    let owns = owner.is_some_and(|owner| crate::nvhttp::same_device(&owner, &client.uuid));
+    let owns = owner.is_some_and(|owner| crate::nvhttp::same_device(owner, &client.uuid));
     if owns && client.allows(butterpollo_session::native::LAUNCH) {
         Ok(client.name.clone())
     } else {
@@ -257,17 +270,46 @@ fn permitted(h: &Host, who: Who<'_>) -> Result<String, Reason> {
     }
 }
 
+/// Whether a pending launch is still waiting for its client (matches `Launch::live`).
+fn pending_live(launch: &crate::state::Launch) -> bool {
+    if launch.preparing.load(Ordering::Acquire) {
+        return true;
+    }
+    let age = launch.created.elapsed();
+    let leased = launch.claimed_until.is_some_and(|until| {
+        std::time::Instant::now() < until && age < butterpollo_session::session::CLAIM_LIMIT
+    });
+    age < butterpollo_session::session::LAUNCH_WAIT || leased
+}
+
 /// Guests or a co-op session share the game: pausing it would pause theirs.
 fn shared(h: &Host) -> Option<Reason> {
-    let sessions = h.sessions.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut streams = sessions.active.values().map(|session| &session.launch);
-    if streams.clone().any(|launch| launch.nucleus.is_some()) {
-        Some(Reason::CoopSession)
-    } else if streams.any(|launch| launch.guest().is_some()) {
-        Some(Reason::GuestsActive)
-    } else {
-        None
+    let session_reason = {
+        let sessions = h.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        let active = sessions.active.values().map(|session| &session.launch);
+        let pending = sessions
+            .pending
+            .values()
+            .filter(|launch| pending_live(launch));
+        let mut launches = active.chain(pending);
+        if launches.clone().any(|launch| launch.nucleus.is_some()) {
+            Some(Reason::CoopSession)
+        } else if launches.any(|launch| launch.guest().is_some()) {
+            Some(Reason::GuestsActive)
+        } else {
+            None
+        }
+    };
+    if session_reason.is_some() {
+        return session_reason;
     }
+    let browser_guests = h.webrtc_service().is_some_and(|svc| {
+        svc.guests_status()
+            .get("guests")
+            .and_then(|v| v.as_array())
+            .is_some_and(|a| !a.is_empty())
+    });
+    browser_guests.then_some(Reason::GuestsActive)
 }
 
 fn refusal(reason: Reason) -> Refused {
@@ -525,22 +567,33 @@ fn resume_with(h: &Host, who: Who<'_>, thaw: &mut impl Thaw) -> Status {
     resume_with_rev(h, who, thaw).0
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum ThawError {
+    Denied(Reason),
+    Failed(String),
+}
+
 fn resume_with_rev(h: &Host, who: Who<'_>, thaw: &mut impl Thaw) -> (Status, u64) {
     let revision_before = h.quick_suspend.revision();
     let title = || running_game(h).map(|(title, _)| title);
-    if h.quick_suspend.suspended()
-        && let Err(reason) = permitted(h, who)
-    {
-        return (Status::refused(&refusal(reason), title()), revision_before);
+    // Read the session owner before locking `quick_suspend` (lock order:
+    // `session` before `quick_suspend`), then check permission inside
+    // `thaw_with` while holding `quick_suspend` so a concurrent suspend cannot
+    // race between a `suspended()` check and thawing.
+    let owner = session_owner_for(h, who);
+    match thaw_with(h, "resumed", Some((who, owner.as_deref())), thaw) {
+        Ok(()) => status_with_revision(h),
+        Err(ThawError::Denied(reason)) => {
+            (Status::refused(&refusal(reason), title()), revision_before)
+        }
+        Err(ThawError::Failed(failed)) => {
+            let refused = Refused {
+                reason: Reason::IoOrOsError,
+                program: Some(failed),
+            };
+            (Status::refused(&refused, title()), revision_before)
+        }
     }
-    if let Err(failed) = thaw_with(h, "resumed", thaw) {
-        let refused = Refused {
-            reason: Reason::IoOrOsError,
-            program: Some(failed),
-        };
-        return (Status::refused(&refused, title()), revision_before);
-    }
-    status_with_revision(h)
 }
 
 /// Resume the suspended game because `why` (the session ends, the game stops,
@@ -550,14 +603,27 @@ pub fn resume_for(h: &Host, why: &str) {
 }
 
 fn thaw(h: &Host, why: &str) {
-    let _ = thaw_with(h, why, &mut suspend::Thaw);
+    let _ = thaw_with(h, why, None, &mut suspend::Thaw);
 }
 
-/// Resume the suspended game, if any. Err names a process that stays
-/// suspended, kept in the journal for the watchdog and the next start, and
-/// still shown as suspended so a resume or the end of the session tries again.
-fn thaw_with(h: &Host, why: &str, thaw: &mut impl Thaw) -> Result<(), String> {
+/// Resume the suspended game, if any. `Err(ThawError::Denied(_))` leaves the
+/// suspended state untouched when `caller` may not resume it;
+/// `Err(ThawError::Failed(_))` names a process that stays suspended, kept in
+/// the journal for the watchdog and the next start, and still shown as
+/// suspended so a resume or the end of the session tries again.
+fn thaw_with(
+    h: &Host,
+    why: &str,
+    caller: Option<(Who<'_>, Option<&str>)>,
+    thaw: &mut impl Thaw,
+) -> Result<(), ThawError> {
     let mut slot = h.quick_suspend.lock();
+    if slot.is_none() {
+        return Ok(());
+    }
+    if let Some((who, owner)) = caller {
+        permitted_for_owner(who, owner).map_err(ThawError::Denied)?;
+    }
     let Some(mut suspended) = slot.take() else {
         return Ok(());
     };
@@ -583,7 +649,7 @@ fn thaw_with(h: &Host, why: &str, thaw: &mut impl Thaw) -> Result<(), String> {
             .collect();
         suspended.count = suspended.journal.processes.len();
         *slot = Some(suspended);
-        Err(failed)
+        Err(ThawError::Failed(failed))
     };
     let _ = h.quick_suspend.changed();
     drop(slot);

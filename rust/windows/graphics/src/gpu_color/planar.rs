@@ -6,6 +6,20 @@
 
 use super::*;
 
+/// Planar conversion (`pyro_cs`) processes 2×2 pixel blocks (`targetSize / 2`)
+/// for both 4:2:0 and 4:4:4 streams, so odd dimensions would silently truncate
+/// the last column or row.
+fn validate_planar_dimensions(config: &butterpollo_media_policy::rtsp::Negotiated) -> Result<()> {
+    if config.width == 0
+        || config.height == 0
+        || !config.width.is_multiple_of(2)
+        || !config.height.is_multiple_of(2)
+    {
+        bail!("planar GPU conversion requires nonzero even dimensions");
+    }
+    Ok(())
+}
+
 /// Dimensions and DXGI format of PyroWave's three shared plane textures.
 fn planar_plane_layout(
     config: &butterpollo_media_policy::rtsp::Negotiated,
@@ -27,7 +41,7 @@ pub(crate) fn planar_textures(
     gpu: &Device,
     config: &butterpollo_media_policy::rtsp::Negotiated,
 ) -> Result<[Arc<ID3D11Texture2D>; 3]> {
-    validate_dimensions(config)?;
+    validate_planar_dimensions(config)?;
     let (sizes, format) = planar_plane_layout(config);
     let mut textures = Vec::with_capacity(3);
     // SAFETY: `gpu.device` is a live D3D11 device and each descriptor outlives
@@ -113,7 +127,7 @@ impl PlanarConverter {
         source: (u32, u32, Pixel),
         textures: [Arc<ID3D11Texture2D>; 3],
     ) -> Result<Self> {
-        validate_dimensions(config)?;
+        validate_planar_dimensions(config)?;
         validate_source(config, source)?;
         let mut values = constants(config, source, [100., 1.], None);
         values[11] = u32::from(config.yuv444);
@@ -397,6 +411,7 @@ mod tests {
             ..Default::default()
         };
         assert!(validate_dimensions(&hdr_420).is_ok());
+        assert!(validate_planar_dimensions(&hdr_420).is_ok());
         assert_eq!(
             planar_plane_layout(&hdr_420),
             (
@@ -413,6 +428,7 @@ mod tests {
             ..Default::default()
         };
         assert!(validate_dimensions(&sdr_444).is_ok());
+        assert!(validate_planar_dimensions(&sdr_444).is_ok());
         assert_eq!(
             planar_plane_layout(&sdr_444),
             (
@@ -433,32 +449,42 @@ mod tests {
             ([(1280, 720), (640, 360), (640, 360)], DXGI_FORMAT_R16_UNORM)
         );
 
-        // Zero or odd 4:2:0 dimensions are rejected; odd 4:4:4 dimensions pass.
-        assert!(
-            validate_dimensions(&butterpollo_media_policy::rtsp::Negotiated {
-                width: 0,
-                height: 1080,
-                ..Default::default()
-            })
-            .is_err()
-        );
-        assert!(
-            validate_dimensions(&butterpollo_media_policy::rtsp::Negotiated {
-                width: 1921,
-                height: 1080,
-                ..Default::default()
-            })
-            .is_err()
-        );
-        assert!(
-            validate_dimensions(&butterpollo_media_policy::rtsp::Negotiated {
-                width: 1921,
-                height: 1080,
-                yuv444: true,
-                ..Default::default()
-            })
-            .is_ok()
-        );
+        // Zero or odd 4:2:0 dimensions are rejected; odd non-planar 4:4:4 passes
+        // (`yuv444_ayuv` / `yuv444_planes_cs`), while planar `pyro_cs` processes
+        // 2×2 blocks (`targetSize / 2`) and must reject odd 4:4:4 width or height.
+        let zero = butterpollo_media_policy::rtsp::Negotiated {
+            width: 0,
+            height: 1080,
+            ..Default::default()
+        };
+        assert!(validate_dimensions(&zero).is_err());
+        assert!(validate_planar_dimensions(&zero).is_err());
+
+        let odd_420 = butterpollo_media_policy::rtsp::Negotiated {
+            width: 1921,
+            height: 1080,
+            ..Default::default()
+        };
+        assert!(validate_dimensions(&odd_420).is_err());
+        assert!(validate_planar_dimensions(&odd_420).is_err());
+
+        let odd_width_444 = butterpollo_media_policy::rtsp::Negotiated {
+            width: 1921,
+            height: 1080,
+            yuv444: true,
+            ..Default::default()
+        };
+        assert!(validate_dimensions(&odd_width_444).is_ok());
+        assert!(validate_planar_dimensions(&odd_width_444).is_err());
+
+        let odd_height_444 = butterpollo_media_policy::rtsp::Negotiated {
+            width: 1920,
+            height: 1081,
+            yuv444: true,
+            ..Default::default()
+        };
+        assert!(validate_dimensions(&odd_height_444).is_ok());
+        assert!(validate_planar_dimensions(&odd_height_444).is_err());
 
         // SDR accepts BGRA8 and scRGB FP16, and PQ10 only tone-mapped.
         assert!(validate_source(&sdr_444, (1920, 1080, Pixel::Bgra8)).is_ok());

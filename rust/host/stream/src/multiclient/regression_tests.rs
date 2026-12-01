@@ -154,3 +154,195 @@ fn expired_guests_are_evicted_before_approve_and_stopped_by_guest_live() {
     assert_eq!(guests.approve(waiter_id, Permission::View, None), Ok(()));
     assert_eq!(locked(&guests.state).guests().len(), 1);
 }
+
+#[test]
+fn admits_denies_removed_and_expired_guests_even_when_streaming_is_false() {
+    let f = crate::state::test_support::Fixture::new();
+    let guests = &f.host.device_guests;
+    let owner_session = f.session(f.client(u32::MAX), Role::Stream);
+
+    let gamepad_perm = 1 << 8;
+    let kbm_perm = butterpollo_input_policy::input::required_permission(
+        &butterpollo_input_policy::input::Input::Relative { x: 1, y: 1 },
+    );
+
+    // A removed/unknown guest session must be denied even when `guests.streaming` is false.
+    let mut removed_client = f.client(u32::MAX);
+    removed_client.uuid = "removed-guest".into();
+    let mut removed_launch = f.launch(removed_client, Role::Stream);
+    removed_launch
+        .options
+        .insert(policy::LAUNCH_OPTION.into(), "999".into());
+    let removed_session = Session::new(removed_launch, Default::default());
+    assert!(!guests.streaming.load(Ordering::Acquire));
+    assert!(!guests.admits(&removed_session, gamepad_perm));
+    assert!(!guests.admits(&removed_session, kbm_perm));
+    assert!(guests.admits(&owner_session, gamepad_perm));
+    assert!(guests.admits(&owner_session, kbm_perm));
+
+    // An expired guest still present in `state` before `sweep` must also be denied.
+    let old_unix = 1_000_000;
+    let expired_id = {
+        let mut state = locked(&guests.state);
+        let _ = state.follow_game(Some(("gen-exp", "owner")));
+        let Admission::Waiting { id } = state.admit(
+            "expired-guest",
+            "Expired",
+            JoinPolicy::Ask,
+            Permission::ControllerKeyboardMouse,
+            old_unix,
+            Instant::now(),
+        ) else {
+            panic!("expected waiting");
+        };
+        assert!(state.approve(
+            id,
+            Permission::ControllerKeyboardMouse,
+            Some(policy::MIN_LIFETIME),
+            old_unix,
+        ));
+        let _ = state.outcome(id, Instant::now());
+        id
+    };
+    let mut exp_client = f.client(u32::MAX);
+    exp_client.uuid = "expired-guest".into();
+    let mut exp_launch = f.launch(exp_client, Role::Stream);
+    exp_launch
+        .options
+        .insert(policy::LAUNCH_OPTION.into(), expired_id.to_string());
+    let exp_session = Session::new(exp_launch, Default::default());
+    assert!(!guests.admits(&exp_session, gamepad_perm));
+    assert!(!guests.admits(&exp_session, kbm_perm));
+    assert!(!guests.full_access(&exp_session));
+    assert!(!guests.gamepads_allowed(&exp_session.launch));
+}
+
+#[test]
+fn kick_revoke_and_sweep_stop_guest_streams_before_clearing_streaming_flag() {
+    let f = crate::state::test_support::Fixture::new();
+    let guests = &f.host.device_guests;
+    let gamepad_perm = 1 << 8;
+
+    let spawn_guest = |device: &str, game_gen: &str| {
+        let mut client = f.client(u32::MAX);
+        client.uuid = device.into();
+        let mut launch = f.launch(client, Role::Stream);
+        let Admission::Granted { id, .. } = ({
+            let mut state = locked(&guests.state);
+            let _ = state.follow_game(Some((game_gen, "owner")));
+            state.admit(
+                device,
+                device,
+                JoinPolicy::Allow,
+                Permission::Controller,
+                unix_now(),
+                Instant::now(),
+            )
+        }) else {
+            panic!("expected immediate grant");
+        };
+        launch
+            .options
+            .insert(policy::LAUNCH_OPTION.into(), id.to_string());
+        assert!(guests.joined(id, &launch));
+        let canceled = f
+            .host
+            .sessions
+            .lock()
+            .unwrap()
+            .queue(launch.clone())
+            .unwrap();
+        drop(canceled);
+        let session = f
+            .host
+            .sessions
+            .lock()
+            .unwrap()
+            .start(launch, Default::default())
+            .unwrap();
+        (id, session)
+    };
+
+    let (kick_id, kick_session) = spawn_guest("guest-kick", "gen-1");
+    assert!(guests.streaming.load(Ordering::Acquire));
+    assert!(guests.admits(&kick_session, gamepad_perm));
+    guests.kick(&f.host, kick_id).unwrap();
+    assert!(kick_session.stopping());
+    assert!(!guests.streaming.load(Ordering::Acquire));
+    assert!(!guests.admits(&kick_session, gamepad_perm));
+
+    let (revoke_id, revoke_session) = spawn_guest("guest-revoke", "gen-1");
+    assert!(guests.streaming.load(Ordering::Acquire));
+    guests.revoke(&f.host, revoke_id).unwrap();
+    assert!(revoke_session.stopping());
+    assert!(!guests.streaming.load(Ordering::Acquire));
+    assert!(!guests.admits(&revoke_session, gamepad_perm));
+
+    let (_sweep_id, sweep_session) = spawn_guest("guest-sweep", "gen-1");
+    assert!(guests.streaming.load(Ordering::Acquire));
+    // No running game in `h.current_app`, so `sweep` ends the guest stream and clears `streaming`.
+    sweep(&f.host);
+    assert!(sweep_session.stopping());
+    assert!(!guests.streaming.load(Ordering::Acquire));
+    assert!(!guests.admits(&sweep_session, gamepad_perm));
+}
+
+#[test]
+fn gate_does_not_let_third_device_bypass_via_continue_here_claim() {
+    let f = crate::state::test_support::Fixture::new();
+    f.host
+        .config
+        .write()
+        .unwrap()
+        .values
+        .insert(policy::JOIN_SETTING.into(), "allow".into());
+    let app = serde_json::from_value(serde_json::json!({"name": "Desktop"})).unwrap();
+    let mut running = crate::process::launch(&f.host, &app, &Default::default()).unwrap();
+    let mut device_a = f.client(u32::MAX);
+    device_a.uuid = "device-a".into();
+    device_a.name = "Device A".into();
+    running.owner = device_a.uuid.clone();
+    *f.host.current_app.lock().unwrap() = Some(running);
+    let _stream_a = f.session(device_a.clone(), Role::Stream);
+
+    let mut device_b = device_a.clone();
+    device_b.uuid = "device-b".into();
+    device_b.name = "Device B".into();
+    let mut device_c = device_a.clone();
+    device_c.uuid = "device-c".into();
+    device_c.name = "Device C".into();
+
+    // Device B presses Continue here: claim is live for Device B only.
+    f.host.continue_here(&device_b).unwrap();
+    assert!(f.host.claim_live());
+    assert!(f.host.claimed_by(&device_b.uuid));
+    assert!(!f.host.claimed_by(&device_c.uuid));
+    assert!(f.host.claimed_by_other(&device_c.uuid));
+    assert!(!f.host.claimed_by_other(&device_b.uuid));
+
+    // Device B itself is not a guest; Device C must be gated as a guest and never bypass.
+    let gate_b = f.host.device_guests.gate(
+        &f.host,
+        &Join {
+            client: &device_b,
+            joins_game: true,
+            plain: true,
+        },
+    );
+    assert_eq!(gate_b, Ok(Gate::NotGuest));
+    assert!(!f.host.device_guests.requires_guest_gate(&f.host, &device_b));
+
+    assert!(f.host.device_guests.requires_guest_gate(&f.host, &device_c));
+    let gate_c = f.host.device_guests.gate(
+        &f.host,
+        &Join {
+            client: &device_c,
+            joins_game: true,
+            plain: true,
+        },
+    );
+    assert!(
+        matches!(gate_c, Ok(Gate::Guest { .. })),
+        "third device must be gated as a guest during another device's Continue Here claim, got {gate_c:?}"
+    );
+}

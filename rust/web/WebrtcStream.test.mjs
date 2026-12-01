@@ -451,3 +451,30 @@ test('browser stream pages gate pointer moves and wheel events on surface focus 
     assert.match(src, /function wheel\(event: WheelEvent\)\s*\{[\s\S]*?document\.activeElement !== surface/, `${file} ignores wheel events when surface is unfocused`);
   }
 });
+
+test('ConsoleStream answers host-initiated ICE restart offers on the existing peer connection', async () => {
+  const { stream, socket } = await openStream();
+  const remoteOffers = [];
+  const fakePc = {
+    localDescription: null,
+    async setRemoteDescription(desc) {
+      remoteOffers.push(desc);
+    },
+    async createAnswer() {
+      return { type: 'answer', sdp: ANSWER };
+    },
+    async setLocalDescription(desc) {
+      this.localDescription = desc;
+    },
+    close() {},
+  };
+  Object.assign(stream, { pc: fakePc, sessionId: 42 });
+  await stream.renegotiate(fakePc, 42, 'v=0\r\na=ice-ufrag:newufrag\r\na=imageattr:96 send [x=[1920:1920]]\r\n');
+  assert.equal(remoteOffers.length, 1);
+  assert.doesNotMatch(remoteOffers[0].sdp, /imageattr/);
+  assert.match(remoteOffers[0].sdp, /a=ice-ufrag:newufrag/);
+  const sent = socket.sent.at(-1);
+  assert.equal(sent.type, 'answer');
+  assert.equal(sent.sessionId, 42);
+  assert.match(sent.sdp, /stereo=1;sprop-stereo=1/);
+});

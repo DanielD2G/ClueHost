@@ -171,16 +171,11 @@ pub fn update_library(
     h: &Shared,
     change: impl FnOnce(&mut Vec<Value>, &mut Value) -> bool,
 ) -> Result<bool> {
-    static SAVE_SERIALIZER: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _serialize = SAVE_SERIALIZER
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
     // A sync changes the library as it is on disk, not one another program has since replaced.
     h.reload_apps();
-    let (document, previous_apps, previous_doc, dropped) = {
+    let dropped = {
         let mut apps = h.apps.write().unwrap();
-        let previous_doc = h.app_document.read().unwrap().clone();
-        let mut document = previous_doc.clone();
+        let mut document = h.app_document.read().unwrap().clone();
         let mut values = match serde_json::to_value(&*apps)? {
             Value::Array(values) => values,
             _ => vec![],
@@ -192,19 +187,15 @@ pub fn update_library(
         h.assign_apps(&mut next)?;
         document["apps"] = serde_json::to_value(&next)?;
         let dropped = crate::neural::dropped(&apps, &next);
-        let previous_apps = std::mem::replace(&mut *apps, next);
-        *h.app_document.write().unwrap() = document.clone();
+        // Persist while `apps` is write-locked (honoring `Host::save_apps`'s locking contract)
+        // and before swapping in-memory state so a save failure leaves memory untouched.
+        h.save_apps(&document)?;
+        *apps = next;
+        *h.app_document.write().unwrap() = document;
         h.config_version
             .fetch_add(1, std::sync::atomic::Ordering::Release);
-        (document, previous_apps, previous_doc, dropped)
+        dropped
     };
-    if let Err(error) = h.save_apps(&document) {
-        *h.apps.write().unwrap() = previous_apps;
-        *h.app_document.write().unwrap() = previous_doc;
-        h.config_version
-            .fetch_add(1, std::sync::atomic::Ordering::Release);
-        return Err(error);
-    }
     // An uninstalled game the sync dropped loses the mod as a deleted one
     // does, after the apps are unlocked: the removal runs a helper process.
     crate::neural::remove_dropped(h, &dropped);

@@ -266,3 +266,76 @@ fn a_device_loss_never_counts_towards_compute_demotion() {
     ));
     assert!(demotion.demoted() && demotion.sticky());
 }
+
+#[test]
+fn collect_preserves_compute_fell_back_after_dropping_encoder() -> Result<()> {
+    let start = Instant::now();
+    let mut recovery = EncoderRecovery::default();
+    let mut encoder = Some(MockEncoder {
+        poll_failure: true,
+        compute_fell_back: true,
+        ..Default::default()
+    });
+    let output = recovery.collect(&mut encoder, &Default::default(), || start)?;
+    assert!(output.is_empty());
+    assert!(encoder.is_none(), "poll error must drop the failed encoder");
+    // The latch survives `*encoder = None` so rebuild_encoder_now demotes stickily
+    // on the very first failure instead of retrying D3D12 compute.
+    assert!(recovery.take_compute_fell_back());
+    assert!(!recovery.take_compute_fell_back());
+    let mut demotion = ComputeDemotion::default();
+    demotion.demote_sticky(start);
+    assert!(demotion.demoted() && demotion.sticky());
+
+    // Device-loss path inside collect() also latches compute_fell_back.
+    let mut recovery = EncoderRecovery::default();
+    let mut encoder = Some(MockEncoder {
+        poll_failure: true,
+        removed: Some(DeviceLost(0x887a0005_u32 as i32)),
+        compute_fell_back: true,
+        ..Default::default()
+    });
+    let output = recovery.collect(&mut encoder, &Default::default(), || start)?;
+    assert!(output.is_empty());
+    assert!(recovery.device_loss.is_some());
+    assert!(recovery.take_compute_fell_back());
+    assert!(!recovery.take_compute_fell_back());
+    Ok(())
+}
+
+#[test]
+fn poll_full_preserves_compute_fell_back_on_stall_and_device_loss() -> Result<()> {
+    let start = Instant::now();
+    let limit = butterpollo_media_policy::stream_policy::encoder_stall_limit(0);
+    // Stall recreation drops `*encoder = None` after latching `compute_fell_back`.
+    let mut recovery = EncoderRecovery {
+        backlog_since: Some(start),
+        ..Default::default()
+    };
+    let mut encoder = Some(MockEncoder {
+        compute_fell_back: true,
+        ..Default::default()
+    });
+    let result = recovery.poll_full(&mut encoder, &Default::default(), || start + limit)?;
+    assert!(result.is_none());
+    assert!(encoder.is_none());
+    assert!(recovery.take_compute_fell_back());
+    assert!(!recovery.take_compute_fell_back());
+
+    // Device-loss branch in poll_full() also latches `compute_fell_back`.
+    let mut recovery = EncoderRecovery {
+        backlog_since: Some(start),
+        ..Default::default()
+    };
+    let mut encoder = Some(MockEncoder {
+        removed: Some(DeviceLost(0x887a0005_u32 as i32)),
+        compute_fell_back: true,
+        ..Default::default()
+    });
+    let result = recovery.poll_full(&mut encoder, &Default::default(), || start + limit)?;
+    assert!(result.is_none());
+    assert!(recovery.device_loss.is_some());
+    assert!(recovery.take_compute_fell_back());
+    assert!(!recovery.take_compute_fell_back());
+    Ok(())
+}

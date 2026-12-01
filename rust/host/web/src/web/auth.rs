@@ -142,6 +142,25 @@ async fn sign_in(h: &Shared, peer: std::net::IpAddr, user: &str, pass: &str) -> 
     true
 }
 
+/// Persists the live browser session map after a `last_seen` update while holding
+/// [`Host::web_sessions`] (preserving the `web_sessions` -> `aliases` lock order used by
+/// `logout`, `delete_session`, `revoke_sign_ins`, and `new_web_session`). Skips the write if the
+/// session was concurrently removed or updated, and reverts `last_seen` if persistence fails.
+fn persist_last_seen(host: &Shared, key: &str, previous: u64, wall: u64) -> anyhow::Result<()> {
+    let mut sessions = host.web_sessions.lock().unwrap();
+    if !sessions.get(key).is_some_and(|s| s.last_seen == wall) {
+        return Ok(());
+    }
+    let result = host.save_web_sessions(&sessions);
+    if result.is_err()
+        && let Some(session) = sessions.get_mut(key)
+        && session.last_seen == wall
+    {
+        session.last_seen = previous;
+    }
+    result
+}
+
 /// Whether the request is signed in: a browser session, or Basic
 /// credentials from `peer`, which count against its sign-in attempts.
 pub(crate) async fn authenticated(
@@ -165,22 +184,26 @@ pub(crate) async fn authenticated(
             if wall.saturating_sub(session.last_seen) >= 300 {
                 let previous = session.last_seen;
                 session.last_seen = wall;
-                Some((key, previous, wall, sessions.clone()))
+                Some((key, previous, wall))
             } else {
                 None
             }
         };
-        if let Some((key, previous, wall, snapshot)) = save {
+        if let Some((key, previous, wall)) = save {
             let host = h.clone();
-            let saved = tokio::task::spawn_blocking(move || host.save_web_sessions(&snapshot))
-                .await
-                .unwrap_or_else(|e| Err(e.into()));
+            let revert_key = key.clone();
+            let saved =
+                tokio::task::spawn_blocking(move || persist_last_seen(&host, &key, previous, wall))
+                    .await
+                    .unwrap_or_else(|e| {
+                        if let Some(session) = h.web_sessions.lock().unwrap().get_mut(&revert_key)
+                            && session.last_seen == wall
+                        {
+                            session.last_seen = previous;
+                        }
+                        Err(e.into())
+                    });
             if let Err(error) = saved {
-                if let Some(session) = h.web_sessions.lock().unwrap().get_mut(&key)
-                    && session.last_seen == wall
-                {
-                    session.last_seen = previous;
-                }
                 tracing::debug!(%error, "browser session activity could not be saved");
             }
         }
@@ -700,4 +723,166 @@ pub(super) fn change_password(h: &Shared, data: &Value) -> anyhow::Result<Value>
         BASIC_CACHE.lock().unwrap().forget(previous);
     }
     Ok(json!({"status":true}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use butterpollo_stream::state::test_support::Fixture;
+
+    fn bearer_headers(token: &str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::AUTHORIZATION,
+            format!("Bearer {token}").parse().unwrap(),
+        );
+        headers
+    }
+
+    fn saved_session_hashes(f: &Fixture) -> Vec<String> {
+        let doc = butterpollo_session::state::load_json(&f.host.aliases_path, json!({})).unwrap();
+        doc["root"]["session_tokens"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row["hash"].as_str().map(str::to_owned))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn web_session_last_seen_flush_does_not_resurrect_logged_out_session() {
+        let f = Fixture::new();
+        let (access_1, _, _, _) = f
+            .host
+            .new_web_session(
+                "admin".into(),
+                false,
+                "UA1".into(),
+                "127.0.0.1".into(),
+                None,
+            )
+            .unwrap();
+        let (access_2, _, _, _) = f
+            .host
+            .new_web_session(
+                "admin".into(),
+                false,
+                "UA2".into(),
+                "127.0.0.1".into(),
+                None,
+            )
+            .unwrap();
+        let hash_1 = web_sessions::hash(&access_1);
+        let hash_2 = web_sessions::hash(&access_2);
+
+        // Simulate step 1 of `authenticated` updating `last_seen` for session 1 before releasing
+        // `web_sessions`, followed by a concurrent logout of session 1 before step 2 persists.
+        let wall = web_sessions::now();
+        let previous = wall.saturating_sub(600);
+        {
+            let mut sessions = f.host.web_sessions.lock().unwrap();
+            sessions.get_mut(&hash_1).unwrap().last_seen = wall;
+        }
+        let res = logout(&f.host, &Method::POST, &bearer_headers(&access_1)).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert!(!f.host.web_sessions.lock().unwrap().contains_key(&hash_1));
+
+        // Now the deferred `last_seen` flush runs: it must NOT resurrect session 1 on disk.
+        persist_last_seen(&f.host, &hash_1, previous, wall).unwrap();
+        let on_disk = saved_session_hashes(&f);
+        assert!(
+            !on_disk.contains(&hash_1),
+            "logged-out session was resurrected on disk: {on_disk:?}"
+        );
+        assert!(on_disk.contains(&hash_2));
+
+        // Conversely, if session 3 is created concurrently before session 2's `last_seen` flush
+        // runs, persisting the live map keeps session 3 on disk too.
+        {
+            let mut sessions = f.host.web_sessions.lock().unwrap();
+            sessions.get_mut(&hash_2).unwrap().last_seen = wall;
+        }
+        let (access_3, _, _, _) = f
+            .host
+            .new_web_session(
+                "admin".into(),
+                false,
+                "UA3".into(),
+                "127.0.0.1".into(),
+                None,
+            )
+            .unwrap();
+        let hash_3 = web_sessions::hash(&access_3);
+        persist_last_seen(&f.host, &hash_2, previous, wall).unwrap();
+        let on_disk = saved_session_hashes(&f);
+        assert!(on_disk.contains(&hash_2));
+        assert!(
+            on_disk.contains(&hash_3),
+            "concurrently created session was clobbered on disk: {on_disk:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn web_session_authenticated_reverts_last_seen_on_save_error() {
+        let f = Fixture::new();
+        let (access, _, _, _) = f
+            .host
+            .new_web_session("admin".into(), false, "UA".into(), "127.0.0.1".into(), None)
+            .unwrap();
+        let hash = web_sessions::hash(&access);
+        let stale = web_sessions::now().saturating_sub(600);
+        f.host
+            .web_sessions
+            .lock()
+            .unwrap()
+            .get_mut(&hash)
+            .unwrap()
+            .last_seen = stale;
+
+        // Replace `aliases_path` with a directory so `save_web_sessions` fails cleanly.
+        let _ = std::fs::remove_file(&f.host.aliases_path);
+        std::fs::create_dir(&f.host.aliases_path).unwrap();
+
+        assert!(authenticated(&f.host, &bearer_headers(&access), None).await);
+        assert_eq!(
+            f.host.web_sessions.lock().unwrap()[&hash].last_seen,
+            stale,
+            "failed last_seen persistence must revert last_seen so a later request retries"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn web_session_concurrent_authenticated_and_logout_never_resurrects() {
+        let f = Fixture::new();
+        for _ in 0..10 {
+            let (access, _, _, _) = f
+                .host
+                .new_web_session("admin".into(), false, "UA".into(), "127.0.0.1".into(), None)
+                .unwrap();
+            let hash = web_sessions::hash(&access);
+            f.host
+                .web_sessions
+                .lock()
+                .unwrap()
+                .get_mut(&hash)
+                .unwrap()
+                .last_seen = web_sessions::now().saturating_sub(600);
+
+            let h1 = f.host.clone();
+            let h2 = f.host.clone();
+            let headers_auth = bearer_headers(&access);
+            let headers_logout = bearer_headers(&access);
+            let (auth_task, logout_task) = tokio::join!(
+                tokio::spawn(async move { authenticated(&h1, &headers_auth, None).await }),
+                tokio::spawn(async move { logout(&h2, &Method::POST, &headers_logout).await }),
+            );
+            auth_task.unwrap();
+            assert_eq!(logout_task.unwrap().status(), StatusCode::OK);
+            assert!(!f.host.web_sessions.lock().unwrap().contains_key(&hash));
+            assert!(
+                !saved_session_hashes(&f).contains(&hash),
+                "logged-out session must never reappear on disk after concurrent authenticated()"
+            );
+        }
+    }
 }

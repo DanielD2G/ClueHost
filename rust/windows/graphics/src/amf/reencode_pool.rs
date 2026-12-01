@@ -105,6 +105,7 @@ impl ReencodePool {
             lock.Enter();
             gpu.context
                 .CopySubresourceRegion(&*copy, 0, 0, 0, 0, texture, subresource, None);
+            gpu.context.Flush();
             lock.Leave();
             Ok(copy)
         }

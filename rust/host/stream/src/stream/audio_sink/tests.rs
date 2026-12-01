@@ -736,3 +736,58 @@ fn passthrough_32ms_frames_scale_idle_silence_threshold() {
     assert_eq!(pace.stamp(at(74), &mut packets, &silence), [1536 + 74 * 48]);
     assert_eq!(packets.len(), 1);
 }
+
+#[test]
+fn webrtc_audio_ready_tracks_sink_receivers_and_guest_room_never_times_out_ping() {
+    struct ToggleSink {
+        layout: butterpollo_media_policy::audio::OpusLayout,
+        receivers: std::sync::Arc<AtomicBool>,
+    }
+    impl WebRtcAudioSink for ToggleSink {
+        fn layout(&self) -> &butterpollo_media_policy::audio::OpusLayout {
+            &self.layout
+        }
+        fn submit(&self, _packet: AudioPacket) -> Submit {
+            Submit::Queued
+        }
+        fn has_receivers(&self) -> bool {
+            self.receivers.load(Ordering::Acquire)
+        }
+    }
+
+    let receivers = std::sync::Arc::new(AtomicBool::new(false));
+    let layout = butterpollo_media_policy::audio::OpusLayout::select(2, false, None).unwrap();
+    let mut audio = WebRtcAudio(Box::new(ToggleSink {
+        layout,
+        receivers: receivers.clone(),
+    }));
+    assert!(!audio.ready());
+    receivers.store(true, Ordering::Release);
+    assert!(audio.ready());
+    receivers.store(false, Ordering::Release);
+    assert!(!audio.ready());
+
+    // A PC-owned guest room with 0 viewers stays unready without tripping audio ping timeout.
+    let fixture = crate::state::test_support::Fixture::new();
+    let mut launch = fixture.launch(
+        fixture.client(0),
+        butterpollo_session::session::Role::Stream,
+    );
+    launch.transport = butterpollo_session::session::Transport::WebRtc;
+    launch.options.insert(
+        butterpollo_session::session::GUEST_ROOM_OPTION.into(),
+        "1".into(),
+    );
+    let session = Session::new(
+        launch,
+        butterpollo_media_policy::rtsp::Negotiated::default(),
+    );
+    let host_stop = AtomicBool::new(false);
+    let long_ago = Instant::now() - Duration::from_secs(70);
+    assert!(!ping_timed_out(
+        &session,
+        &host_stop,
+        long_ago,
+        Duration::from_secs(10),
+    ));
+}

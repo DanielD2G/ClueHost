@@ -602,3 +602,42 @@ fn same_rtp_timestamp_video_frames_are_measured_independently() {
         "expected single-frame wire size despite equal RTP timestamps, got {max_frame_wire}"
     );
 }
+
+#[test]
+fn ice_disconnect_triggers_restart_offer_and_accepts_client_answer() {
+    let mut link = Link::connected(spec(VideoCodec::H264, false));
+    link.host_events.clear();
+    let initial_ufrag = link.host_ufrag.clone();
+
+    // Unsolicited answer with no pending restart is a clean no-op.
+    assert!(!link.host.accept_ice_restart_answer("v=0\r\n").unwrap());
+
+    // Simulate ICE path drop past ICE_RESTART_DELAY.
+    ice(&mut link, IceConnectionState::Disconnected);
+    link.now += crate::ice_resilience::ICE_RESTART_DELAY;
+    let _ = link.host.advance(link.now).unwrap();
+    let events = link.host.take_events();
+    let offer_sdp = events
+        .into_iter()
+        .find_map(|event| match event {
+            TransportEvent::IceRestartNeeded { offer_sdp } => Some(offer_sdp),
+            _ => None,
+        })
+        .expect("expected TransportEvent::IceRestartNeeded with SDP offer");
+
+    let new_ufrag = offer_sdp
+        .lines()
+        .find_map(|l| l.strip_prefix("a=ice-ufrag:"))
+        .expect("restart offer carries a=ice-ufrag")
+        .to_owned();
+    assert_ne!(
+        new_ufrag, initial_ufrag,
+        "ICE restart offer must rotate ICE ufrag credentials"
+    );
+
+    // Client answers the restart offer and host accepts it cleanly on the live Engine.
+    let answer_sdp = answer(&mut link.client, &offer_sdp);
+    assert!(link.host.accept_ice_restart_answer(&answer_sdp).unwrap());
+    // Pending offer is consumed after acceptance.
+    assert!(!link.host.accept_ice_restart_answer(&answer_sdp).unwrap());
+}

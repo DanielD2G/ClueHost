@@ -356,3 +356,105 @@ fn incomplete_steam_warning_logs_on_change_and_not_every_five_minutes() {
         &empty_apps
     ));
 }
+
+#[test]
+fn update_library_keeps_apps_and_document_unchanged_on_save_error() {
+    let f = Fixture::new();
+    let apps_before = serde_json::to_value(&*f.host.apps.read().unwrap()).unwrap();
+    let doc_before = f.host.app_document.read().unwrap().clone();
+    let version_before = f
+        .host
+        .config_version
+        .load(std::sync::atomic::Ordering::Acquire);
+
+    // Replace `apps_path` with a directory so `Host::save_apps` fails cleanly.
+    let _ = std::fs::remove_file(&f.host.apps_path);
+    std::fs::create_dir(&f.host.apps_path).unwrap();
+
+    let result = update_library(&f.host, |apps, document| {
+        apps.push(json!({"name": "Should Not Persist"}));
+        document["custom-marker"] = json!("should-not-persist");
+        true
+    });
+    assert!(result.is_err());
+    assert_eq!(
+        serde_json::to_value(&*f.host.apps.read().unwrap()).unwrap(),
+        apps_before
+    );
+    assert_eq!(*f.host.app_document.read().unwrap(), doc_before);
+    assert_eq!(
+        f.host
+            .config_version
+            .load(std::sync::atomic::Ordering::Acquire),
+        version_before
+    );
+}
+
+#[test]
+fn update_library_serializes_with_concurrent_apps_writers() {
+    let f = Fixture::new();
+    let host_sync = f.host.clone();
+    let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+
+    // Thread 1 mimics `web/apps.rs`: holds `h.apps.write()` across `save_apps` and memory swap.
+    let writer = std::thread::spawn({
+        let h = f.host.clone();
+        move || {
+            let mut apps = h.apps.write().unwrap();
+            locked_tx.send(()).unwrap();
+            started_rx.recv().unwrap();
+            std::thread::sleep(Duration::from_millis(25));
+            let mut next = apps.clone();
+            let custom: App =
+                serde_json::from_value(json!({"name": "Custom App", "uuid": "custom-1"})).unwrap();
+            next.push(custom);
+            h.assign_apps(&mut next).unwrap();
+            let mut doc = h.app_document.read().unwrap().clone();
+            doc["apps"] = serde_json::to_value(&next).unwrap();
+            h.save_apps(&doc).unwrap();
+            *apps = next;
+            *h.app_document.write().unwrap() = doc;
+        }
+    });
+
+    locked_rx.recv().unwrap();
+    let syncer = std::thread::spawn(move || {
+        started_tx.send(()).unwrap();
+        update_library(&host_sync, |apps, _| {
+            apps.push(json!({"name": "Synced App", "uuid": "synced-1"}));
+            true
+        })
+        .unwrap()
+    });
+
+    writer.join().unwrap();
+    assert!(syncer.join().unwrap());
+
+    let in_memory: Vec<String> = f
+        .host
+        .apps
+        .read()
+        .unwrap()
+        .iter()
+        .map(|a| a.name.clone())
+        .collect();
+    assert!(in_memory.contains(&"Custom App".to_owned()));
+    assert!(in_memory.contains(&"Synced App".to_owned()));
+
+    let on_disk = butterpollo_session::state::load_json(&f.host.apps_path, json!({})).unwrap();
+    let disk_names: Vec<&str> = on_disk["apps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|a| a["name"].as_str())
+        .collect();
+    assert!(
+        disk_names.contains(&"Custom App"),
+        "concurrent writer's app was clobbered on disk: {disk_names:?}"
+    );
+    assert!(
+        disk_names.contains(&"Synced App"),
+        "synced app missing on disk: {disk_names:?}"
+    );
+}

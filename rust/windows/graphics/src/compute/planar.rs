@@ -44,6 +44,15 @@ pub struct Planes {
     pub done: u64,
 }
 
+/// `pyro_cs` processes 2×2 pixel blocks (`targetSize / 2`) for both 4:2:0 and
+/// 4:4:4 planar outputs, so dimensions must be nonzero and even.
+fn validate_planar_size(width: u32, height: u32) -> Result<()> {
+    if width == 0 || height == 0 || !width.is_multiple_of(2) || !height.is_multiple_of(2) {
+        bail!("planar compute conversion requires nonzero even dimensions");
+    }
+    Ok(())
+}
+
 impl Converter {
     /// A compute converter for PyroWave's three separate planes: compiles only
     /// `pyro_cs` upfront instead of compiling the unused `yuv420_cs` pipeline
@@ -54,6 +63,7 @@ impl Converter {
         height: u32,
         ten_bit: bool,
     ) -> Result<Self> {
+        validate_planar_size(width, height)?;
         Self::new_with_pipeline(
             compute,
             width,
@@ -91,6 +101,7 @@ impl Converter {
     ) -> Result<()> {
         self.compute.ensure_active()?;
         self.release_completed();
+        validate_planar_size(self.width, self.height)?;
         validate_colour_input(&self.values)?;
         let (root, planar) = match &self.planar {
             Some(planar) => planar.clone(),
@@ -229,5 +240,21 @@ impl Converter {
         unsafe { self.compute.queue.Signal(&target.fence, target.done) }
             .inspect_err(|_| self.compute.retire())?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod planar_size_tests {
+    use super::validate_planar_size;
+
+    #[test]
+    fn planar_compute_rejects_zero_and_odd_dimensions() {
+        assert!(validate_planar_size(1920, 1080).is_ok());
+        assert!(validate_planar_size(2, 2).is_ok());
+        assert!(validate_planar_size(0, 1080).is_err());
+        assert!(validate_planar_size(1920, 0).is_err());
+        assert!(validate_planar_size(1921, 1080).is_err());
+        assert!(validate_planar_size(1920, 1081).is_err());
+        assert!(validate_planar_size(1921, 1081).is_err());
     }
 }

@@ -233,3 +233,209 @@ fn protected_roots_report_protected_process_not_no_owned_process() {
     let refused = plan_for_roots(&BTreeMap::from([(4200, 0)]), &[recycled], 900).unwrap_err();
     assert_eq!(refused.reason, Reason::NoOwnedProcess);
 }
+
+struct FakeWebRtcService {
+    guests: std::sync::atomic::AtomicUsize,
+}
+
+impl crate::webrtc_bridge::WebRtcWebService for FakeWebRtcService {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn console_device(
+        &self,
+        _h: &crate::state::Shared,
+        _username: &str,
+    ) -> Result<Client, butterpollo_session::webrtc::protocol::ErrorCode> {
+        unimplemented!()
+    }
+    fn console_upgrade(
+        &self,
+        _h: crate::state::Shared,
+        _upgrade: axum::extract::WebSocketUpgrade,
+        _sign_in: crate::webrtc_bridge::ConsoleSignIn,
+    ) -> axum::response::Response {
+        unimplemented!()
+    }
+    fn play_upgrade(
+        &self,
+        _h: crate::state::Shared,
+        _upgrade: axum::extract::WebSocketUpgrade,
+        _peer: std::net::SocketAddr,
+        _local: std::net::SocketAddr,
+        _headers: &axum::http::HeaderMap,
+    ) -> axum::response::Response {
+        unimplemented!()
+    }
+    fn guest_upgrade(
+        &self,
+        _h: crate::state::Shared,
+        _upgrade: axum::extract::WebSocketUpgrade,
+        _peer: std::net::SocketAddr,
+        _local: std::net::SocketAddr,
+    ) -> axum::response::Response {
+        unimplemented!()
+    }
+    fn guests_status(&self) -> serde_json::Value {
+        let count = self.guests.load(Ordering::Acquire);
+        let guests: Vec<_> = (0..count)
+            .map(|id| serde_json::json!({ "id": id + 1 }))
+            .collect();
+        serde_json::json!({ "guests": guests })
+    }
+    fn guests_prepare_internet(&self) {}
+    fn guests_create(
+        &self,
+        _permission: butterpollo_session::webrtc::guests::Permission,
+        _duration: std::time::Duration,
+        _address: Option<String>,
+        _internet: bool,
+    ) -> Result<
+        (crate::webrtc_bridge::InviteInfo, String),
+        butterpollo_session::webrtc::guests::InviteError,
+    > {
+        unimplemented!()
+    }
+    fn guests_revoke(&self, _id: &str) -> bool {
+        false
+    }
+    fn guests_kick(&self, _id: u64) -> bool {
+        false
+    }
+    fn status_json(&self, _config: &butterpollo_config::config::Config) -> serde_json::Value {
+        serde_json::json!({})
+    }
+}
+
+#[test]
+fn shared_detects_pending_guest_coop_and_browser_guests() {
+    use butterpollo_session::session::{LAUNCH_WAIT, Role, Seat};
+    use std::sync::{Arc, atomic::AtomicUsize};
+    use std::time::{Duration, Instant};
+
+    let f = Fixture::new();
+    assert_eq!(shared(&f.host), None);
+
+    // Live pending device guest launch blocks Quick Suspend with GuestsActive.
+    let mut guest_launch = f.launch(f.client(LAUNCH_APPS), Role::Stream);
+    guest_launch.options.insert(
+        butterpollo_session::multiclient::LAUNCH_OPTION.into(),
+        "1".into(),
+    );
+    let guest_id = guest_launch.id.clone();
+    f.host
+        .sessions
+        .lock()
+        .unwrap()
+        .pending
+        .insert(guest_id.clone(), guest_launch);
+    assert_eq!(shared(&f.host), Some(Reason::GuestsActive));
+
+    // Expired pending guest launches are ignored.
+    f.host
+        .sessions
+        .lock()
+        .unwrap()
+        .pending
+        .get_mut(&guest_id)
+        .unwrap()
+        .created = Instant::now() - LAUNCH_WAIT - Duration::from_secs(1);
+    assert_eq!(shared(&f.host), None);
+    f.host.sessions.lock().unwrap().pending.clear();
+
+    // Live pending Nucleus Co-op launch blocks Quick Suspend with CoopSession.
+    let mut coop_launch = f.launch(f.client(LAUNCH_APPS), Role::Stream);
+    coop_launch.nucleus = Some(Seat {
+        session: 1,
+        slot: 0,
+    });
+    f.host
+        .sessions
+        .lock()
+        .unwrap()
+        .pending
+        .insert(coop_launch.id.clone(), coop_launch);
+    assert_eq!(shared(&f.host), Some(Reason::CoopSession));
+    f.host.sessions.lock().unwrap().pending.clear();
+
+    // Active WebRTC browser guests block Quick Suspend with GuestsActive.
+    let webrtc = Arc::new(FakeWebRtcService {
+        guests: AtomicUsize::new(0),
+    });
+    let svc: Arc<dyn crate::webrtc_bridge::WebRtcWebService> = webrtc.clone();
+    f.host.get_or_init_webrtc_service(|| svc);
+    assert_eq!(shared(&f.host), None);
+    webrtc.guests.store(1, Ordering::Release);
+    assert_eq!(shared(&f.host), Some(Reason::GuestsActive));
+    webrtc.guests.store(0, Ordering::Release);
+    assert_eq!(shared(&f.host), None);
+}
+
+#[test]
+fn resume_with_rev_rejects_unauthorized_caller_concurrent_with_suspend() {
+    use butterpollo_session::session::Role;
+
+    let f = Fixture::new();
+    turn_on(&f);
+    let owner = f.client(LAUNCH_APPS);
+    let _session = f.session(owner.clone(), Role::Stream);
+    let mut non_owner = owner.clone();
+    non_owner.uuid = "intruder-device".into();
+    non_owner.name = "Intruder".into();
+
+    // Simulate an in-flight suspend holding `quick_suspend` while the slot is
+    // still empty: a concurrent non-owner resume must still verify permission
+    // under the lock once the suspend completes, instead of observing
+    // `suspended() == false`, skipping authorization, and thawing the game.
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let host = f.host.clone();
+    let intruder = non_owner.clone();
+    let mut slot = f.host.quick_suspend.lock();
+    let worker = std::thread::spawn(move || {
+        entered_tx.send(()).unwrap();
+        resume_with_rev(&host, Who::Device(&intruder), &mut Fake { fails: false })
+    });
+    entered_rx.recv().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+
+    let mut paused = Journal::new(suspend_watch::me(), "Arena", 1_763_772_200_000);
+    paused.processes.push(Record {
+        pid: 0x7fff_fff1,
+        started: 9,
+        name: "arena.exe".into(),
+    });
+    *slot = Some(Suspended {
+        journal: paused,
+        count: 1,
+        by: owner.name.clone(),
+    });
+    let _ = f.host.quick_suspend.changed();
+    drop(slot);
+
+    let (status, _) = worker.join().unwrap();
+    assert_eq!(
+        (status.state, status.reason),
+        (State::Refused, Reason::NotOwner)
+    );
+    assert!(
+        f.host.quick_suspend.suspended(),
+        "unauthorized concurrent resume must not thaw the newly suspended game"
+    );
+
+    // Direct `thaw_with` check under lock also rejects a non-owner and keeps it suspended.
+    assert_eq!(
+        thaw_with(
+            &f.host,
+            "resumed",
+            Some((Who::Device(&non_owner), Some(owner.uuid.as_str()))),
+            &mut Fake { fails: false },
+        ),
+        Err(ThawError::Denied(Reason::NotOwner))
+    );
+    assert!(f.host.quick_suspend.suspended());
+
+    // The legitimate owner can still resume it.
+    let resumed = resume_with(&f.host, Who::Device(&owner), &mut Fake { fails: false });
+    assert_ne!(resumed.state, State::Refused);
+    assert!(!f.host.quick_suspend.suspended());
+}

@@ -523,7 +523,7 @@ impl Encoder {
     fn convert_vpe(
         &mut self,
         image: &GpuImage,
-        source: (u32, u32, crate::capture::Pixel),
+        constants: [u32; 20],
     ) -> Result<Option<vpe::Converted>> {
         let Some(converter) = self.vpe.as_deref_mut() else {
             return Ok(None);
@@ -536,17 +536,11 @@ impl Encoder {
         };
         match converter.convert(image, input, &mut self.ownership) {
             Ok(converted) => {
-                // HDR dynamic metadata reads the capture, as on the shader path.
+                // HDR dynamic metadata reads the capture directly via HdrStats's own
+                // constant buffer, avoiding constructing an unused shader converter or
+                // reading stale constants from a prior shader-fallback frame.
                 if let Some(stats) = self.graphics_stats.as_deref_mut() {
-                    if self
-                        .gpu_convert
-                        .as_ref()
-                        .is_none_or(|converter| converter.source != source)
-                    {
-                        self.gpu_convert =
-                            Some(gpu::Converter::new(&self._device, &self.config, source)?);
-                    }
-                    stats.queue(image, &self.gpu_convert.as_ref().unwrap().color);
+                    stats.queue_values(image, constants);
                 }
                 Ok(Some(converted))
             }
@@ -656,7 +650,7 @@ impl Encoder {
                 let kept = (self.cut_limit.is_some() && self.slice_blocks == 0 && !idr)
                     .then(|| converted.texture.clone());
                 (surface, (None, kept), Some(converted.conversion))
-            } else if let Some(converted) = self.convert_vpe(image, source)? {
+            } else if let Some(converted) = self.convert_vpe(image, constants)? {
                 vpe_used = Some(true);
                 // HLG's `held` prepass texture is RGB/FP16 input to VPE (already
                 // held by `self.ownership`), not the NV12/P010 output for re-encoding.
@@ -691,7 +685,7 @@ impl Encoder {
                 }
                 // Submitted with `sample_dynamic`, once the frame went to the encoder.
                 if let Some(stats) = self.graphics_stats.as_deref_mut() {
-                    stats.queue(image, &self.gpu_convert.as_ref().unwrap().color);
+                    stats.queue_values(image, constants);
                 }
                 (surface, (Some(texture), None), None)
             }

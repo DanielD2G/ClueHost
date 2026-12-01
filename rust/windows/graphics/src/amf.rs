@@ -197,6 +197,9 @@ pub(crate) fn over_cap_target(bytes: u64, target: Option<u64>) -> bool {
 pub struct Encoder {
     pub(crate) warnings: std::sync::Arc<dyn WarningSink>,
     component: *mut AMFComponent,
+    /// True once `component.Init(...)` succeeded; `Drop` skips `Drain` and
+    /// `Terminate` otherwise while still calling `Release`.
+    initialized: bool,
     context: *mut AMFContext,
     config: butterpollo_media_policy::rtsp::Negotiated,
     codec: u8,
@@ -557,7 +560,7 @@ impl Drop for Encoder {
         self.vpe_kept = None;
         let in_flight = self.in_flight.len();
         let lost = self.device_removed();
-        if !self.component.is_null() {
+        if !self.component.is_null() && self.initialized {
             if lost.is_some() {
                 tracing::info!(
                     in_flight,
@@ -593,9 +596,11 @@ impl Drop for Encoder {
         // boxed surface observer remain alive through termination and each final Release.
         unsafe {
             if !self.component.is_null() {
-                timed("AMF Terminate", || {
-                    ((*(*self.component).pVtbl).Terminate.unwrap())(self.component)
-                });
+                if self.initialized {
+                    timed("AMF Terminate", || {
+                        ((*(*self.component).pVtbl).Terminate.unwrap())(self.component)
+                    });
+                }
                 ((*(*self.component).pVtbl).Release.unwrap())(self.component);
             }
             // After the encoder has released the converter's output surfaces.

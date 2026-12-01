@@ -67,6 +67,7 @@ export class GuestStream {
   /** Binary host cursor frames (`0x5541` shapes, `0x5542` positions) fanned out from the owner's stream. */
   oncursor: ((data: ArrayBuffer) => void) | null = null;
   private pc: RTCPeerConnection | null = null;
+  private renegotiating: Promise<void> = Promise.resolve();
   private input: RTCDataChannel | null = null;
   private control: RTCDataChannel | null = null;
   private pad: RTCDataChannel | null = null;
@@ -125,9 +126,13 @@ export class GuestStream {
         return;
       }
       if (message.type === 'offer') {
-        stream.answer(message, media).catch((error: unknown) => {
-          stream.end({ code: 'browser', message: `This browser could not play the stream: ${error instanceof Error ? error.message : String(error)}`, wait: false, final: false });
-        });
+        if (stream.pc) {
+          void stream.renegotiate(String(message.sdp ?? ''));
+        } else {
+          stream.answer(message, media).catch((error: unknown) => {
+            stream.end({ code: 'browser', message: `This browser could not play the stream: ${error instanceof Error ? error.message : String(error)}`, wait: false, final: false });
+          });
+        }
       } else if (message.type === 'streaming') {
         void stream.streaming().then(
           () => !stream.over && onstreaming(stream),
@@ -233,9 +238,33 @@ export class GuestStream {
     for (const message of this.pads.release() as PadMessage[]) this.control.send(JSON.stringify(message));
   }
 
+  /** Answers a host-initiated ICE-restart offer on the live guest peer connection. */
+  private renegotiate(sdp: string): Promise<void> {
+    const pc = this.pc;
+    if (!pc || this.over || !sdp) return Promise.resolve();
+    const next = this.renegotiating.then(async () => {
+      if (this.pc !== pc || this.over) return;
+      try {
+        await pc.setRemoteDescription({ type: 'offer', sdp: browserOffer(sdp) });
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription({ type: 'answer', sdp: stereoAnswer(answer.sdp ?? '') });
+        if (this.pc === pc && !this.over) {
+          this.ws.send(JSON.stringify({ type: 'answer', sdp: pc.localDescription?.sdp }));
+        }
+      } catch (error) {
+        if (this.pc === pc && !this.over) {
+          console.warn('Guest WebRTC ICE restart renegotiation failed:', error);
+        }
+      }
+    });
+    this.renegotiating = next.catch(() => {});
+    return next;
+  }
+
   private end(why: Ending) {
     if (this.over) return;
     this.over = true;
+    this.renegotiating = Promise.resolve();
     this.ws.onclose = null;
     this.ws.close();
     if (this.input) this.input.onclose = null;

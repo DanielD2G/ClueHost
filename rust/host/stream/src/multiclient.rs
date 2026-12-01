@@ -185,7 +185,9 @@ pub(crate) fn sweep(h: &Shared) {
                 .collect()
         };
         let streaming = state.streaming();
-        guests.streaming.store(streaming, Ordering::Release);
+        if streaming {
+            guests.streaming.store(true, Ordering::Release);
+        }
         let live_guests: BTreeSet<u32> = state
             .guests()
             .iter()
@@ -216,6 +218,10 @@ pub(crate) fn sweep(h: &Shared) {
     }
     for launch in &expired {
         end_stream(h, launch, Ended::Expired);
+    }
+    if !streaming {
+        let still_streaming = locked(&guests.state).streaming();
+        guests.streaming.store(still_streaming, Ordering::Release);
     }
     // A holder that left or may no longer use them gives them back.
     {
@@ -312,8 +318,8 @@ impl DeviceGuests {
                 None => Ok(Gate::NotGuest),
             };
         };
-        // The device's own game, and a press of Continue here under way, are no guest's.
-        if owner == device || h.claim_live() {
+        // The device's own game, and a press of Continue here by this device, are no guest's.
+        if owner == device || h.claimed_by(device) {
             return match invited {
                 Some(_) => Err(Refusal::InvitedJoinsOnly),
                 None => Ok(Gate::NotGuest),
@@ -445,34 +451,62 @@ impl DeviceGuests {
         }
     }
 
+    /// Whether `client` joining the running game right now must go through [`Self::gate`] rather
+    /// than proceeding as an un-gated non-guest (used to close the TOCTOU window between `gate`
+    /// and acquiring `launch_transition`, e.g. if another device pressed Continue here meanwhile).
+    pub(crate) fn requires_guest_gate(&self, h: &Shared, client: &Client) -> bool {
+        let invited = crate::invites::invited(client);
+        let join_policy = if invited.is_some() {
+            JoinPolicy::Ask
+        } else {
+            JoinPolicy::from_config(&h.config_snapshot())
+        };
+        if join_policy == JoinPolicy::Off {
+            return false;
+        }
+        let Some((_, owner)) = running_game(h) else {
+            return invited.is_some();
+        };
+        let device = device_uuid(&client.uuid);
+        owner != device && !h.claimed_by(device)
+    }
+
     /// Whether `launch` may have controllers on the PC: any stream but a view-only guest's,
     /// which gets none plugged in at launch.
     pub fn gamepads_allowed(&self, launch: &Launch) -> bool {
         launch.guest().is_none_or(|id| {
+            let now = unix_now();
             locked(&self.state)
                 .get(id)
+                .filter(|g| !g.expired(now))
                 .is_some_and(|g| g.permission.gamepads())
         })
     }
 
     /// Whether `event` from session `s` reaches the PC: a guest's only with its permission, and
-    /// keyboard and mouse input only from their holder. Without guests streaming it costs one
-    /// atomic load.
+    /// keyboard and mouse input only from their holder. Without guests streaming, non-guest
+    /// sessions cost one atomic load; guest sessions always check `self.state`.
     pub fn admits(&self, s: &Session, required: u32) -> bool {
-        if !self.streaming.load(Ordering::Acquire) {
-            return true;
-        }
         let source = match s.launch.guest() {
             Some(id) => {
-                let permission = locked(&self.state).get(id).map(|g| g.permission);
+                let now = unix_now();
+                let permission = locked(&self.state)
+                    .get(id)
+                    .filter(|g| !g.expired(now))
+                    .map(|g| g.permission);
                 match permission {
                     Some(permission) if policy::guest_allows(permission, required) => {}
-                    // Kicked, revoked, or not allowed this kind of input.
+                    // Kicked, revoked, expired, or not allowed this kind of input.
                     _ => return false,
                 }
                 Source::Guest(id)
             }
-            None => Source::Owner,
+            None => {
+                if !self.streaming.load(Ordering::Acquire) {
+                    return true;
+                }
+                Source::Owner
+            }
         };
         if !policy::is_keyboard_mouse(required) {
             return true;
@@ -494,8 +528,10 @@ impl DeviceGuests {
     /// device may.
     pub fn full_access(&self, s: &Session) -> bool {
         s.launch.guest().is_none_or(|id| {
+            let now = unix_now();
             locked(&self.state)
                 .get(id)
+                .filter(|g| !g.expired(now))
                 .is_some_and(|g| g.permission.keyboard_mouse())
         })
     }
@@ -685,6 +721,8 @@ impl DeviceGuests {
         if let Some(launch) = launch {
             end_stream(h, &launch, Ended::Kicked);
         }
+        let still_streaming = locked(&self.state).streaming();
+        self.streaming.store(still_streaming, Ordering::Release);
         Ok(())
     }
 
@@ -698,6 +736,8 @@ impl DeviceGuests {
         if let Some(launch) = launch {
             end_stream(h, &launch, Ended::Revoked);
         }
+        let still_streaming = locked(&self.state).streaming();
+        self.streaming.store(still_streaming, Ordering::Release);
         Ok(())
     }
 

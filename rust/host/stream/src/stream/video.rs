@@ -331,6 +331,10 @@ pub(super) trait EncoderOutput {
     fn poll_blocks(&self) -> bool {
         true
     }
+    /// Whether NVENC fell back from its D3D12 compute path to the graphics queue.
+    fn compute_fell_back(&self) -> bool {
+        false
+    }
 }
 
 impl EncoderOutput for Encoder {
@@ -361,6 +365,9 @@ impl EncoderOutput for Encoder {
     fn poll_blocks(&self) -> bool {
         self.poll_blocks()
     }
+    fn compute_fell_back(&self) -> bool {
+        self.compute_fell_back()
+    }
 }
 
 #[derive(Default)]
@@ -372,6 +379,9 @@ pub(super) struct EncoderRecovery {
     pub(super) backlog_since: Option<Instant>,
     pub(super) recreations: u32,
     pub(super) device_loss: Option<DeviceLost>,
+    /// Latch set when a failed or device-lost encoder had already fallen back
+    /// from NVENC's D3D12 compute path before `*encoder = None` dropped it.
+    pub(super) compute_fell_back: bool,
     pub(super) progress: Option<Arc<crate::stall_watch::Progress>>,
     /// TRACE only: when each output poll since the last claim began and
     /// ended ([`QueryTrace`]).
@@ -420,6 +430,11 @@ impl EncoderRecovery {
         let since = *self.failing.get_or_insert(now);
         self.failure_epoch = self.failure_epoch.wrapping_add(1);
         since
+    }
+    /// Consumes the latched NVENC compute-fallback flag captured before a
+    /// failing or device-lost encoder was dropped.
+    pub(super) fn take_compute_fell_back(&mut self) -> bool {
+        std::mem::take(&mut self.compute_fell_back)
     }
     pub(super) fn pending(&self, encoder: &impl EncoderOutput) -> bool {
         if self.device_loss.is_some() {
@@ -477,6 +492,7 @@ impl EncoderRecovery {
         match polled {
             Ok(output) => self.output(output, now),
             Err(error) => {
+                self.compute_fell_back |= active.compute_fell_back();
                 if let Some(loss) = active
                     .device_removed()
                     .or_else(|| DeviceLost::from_error(&error))
@@ -523,7 +539,9 @@ impl EncoderRecovery {
         }
         if now().duration_since(backlog_since) >= limit {
             self.backlog_since = None;
-            if let Some(loss) = encoder.as_ref().unwrap().device_removed() {
+            let active = encoder.as_ref().unwrap();
+            self.compute_fell_back |= active.compute_fell_back();
+            if let Some(loss) = active.device_removed() {
                 self.device_loss = Some(loss);
                 self.record_failure(now());
                 return Ok(None);
@@ -539,7 +557,7 @@ impl EncoderRecovery {
                 recovery_ms = now().duration_since(since).as_millis(),
                 "encoder stall recovery"
             );
-            encoder.as_ref().unwrap().log_stall();
+            active.log_stall();
             self.recreations += 1;
             *encoder = None;
             return Ok(None);

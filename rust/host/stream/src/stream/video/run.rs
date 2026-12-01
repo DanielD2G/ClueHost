@@ -390,9 +390,24 @@ impl SessionThread<'_> {
                 );
                 continue;
             }
+            if let Some(sender) = webrtc_sender
+                && !sender.has_receivers()
+            {
+                // Park GPU conversion and hardware encode while a PC-owned guest room has zero
+                // viewers, waking immediately when the first guest attaches or every 20 ms to
+                // stay responsive to session stop/teardown and stall watch progress marks.
+                sender.wait_for_receivers(Duration::from_millis(20));
+                continue;
+            }
             // A WebRTC client has no video ping: its address is the pair ICE chose.
+            // A PC-owned guest room fans out directly to follower transports with no owner UDP
+            // peer, so once at least one follower is attached it proceeds immediately.
             let peer = match webrtc_sender {
-                Some(sender) => sender.peer(),
+                Some(sender) => sender.peer().or_else(|| {
+                    s.launch
+                        .is_guest_room()
+                        .then_some(SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 0)))
+                }),
                 None => m.peers.lock().unwrap().get(&s.launch.id, false),
             };
             let Some(peer) = peer else {

@@ -163,7 +163,8 @@ pub(super) fn rebuild_encoder_now(
     image: &Arc<GpuImage>,
 ) -> Result<RebuildOutcome> {
     let s = thread.s;
-    let fell_back_from_compute = encoder.as_ref().is_some_and(Encoder::compute_fell_back);
+    let fell_back_from_compute = recovery.take_compute_fell_back()
+        || encoder.as_ref().is_some_and(Encoder::compute_fell_back);
     *encoder = None;
     if apply_runtime_compute_fallback(fell_back_from_compute, compute_demotion, Instant::now()) {
         tracing::warn!(
@@ -531,6 +532,10 @@ mod runtime_config_tests {
         assert!(
             fell_back_pos < drop_pos,
             "compute_fell_back must be read before *encoder = None drops the active encoder"
+        );
+        assert!(
+            fn_body.contains("recovery.take_compute_fell_back()"),
+            "rebuild_encoder_now must consume recovery's latched compute_fell_back flag when *encoder is already None"
         );
     }
 }

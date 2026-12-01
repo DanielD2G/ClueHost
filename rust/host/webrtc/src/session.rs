@@ -208,8 +208,10 @@ impl WebRtcMediaLink for MediaHandle {
 }
 
 /// What the actor learns from the transport.
+#[derive(Debug, PartialEq, Eq)]
 enum Event {
     Connected,
+    IceRestartOffer(String),
 }
 
 /// The transport's hooks run on its threads and know the session only through this: the session
@@ -314,10 +316,11 @@ impl Bridge {
             TransportEvent::Disconnected => {
                 tracing::warn!("WebRTC path down; the session ends if it does not come back")
             }
-            TransportEvent::IceRestartNeeded => {
+            TransportEvent::IceRestartNeeded { offer_sdp } => {
                 tracing::warn!(
-                    "WebRTC ICE path stayed down past fast-recovery threshold; holding session open within disconnect grace"
-                )
+                    "WebRTC ICE path stayed down past fast-recovery threshold; sending ICE restart offer"
+                );
+                let _ = self.events.send(Event::IceRestartOffer(offer_sdp));
             }
             TransportEvent::Reconnected => tracing::info!("WebRTC path restored"),
             TransportEvent::BitrateEstimate { target_kbps } => {

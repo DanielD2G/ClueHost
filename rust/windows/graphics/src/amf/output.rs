@@ -86,29 +86,96 @@ impl RepairDrop {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn retire_unreturned_state(
+    stale_pts: i64,
+    units: &mut units::Sequencer,
+    frame_bytes: &mut usize,
+    references: &mut butterpollo_media_policy::ltr::References,
+    warnings: &dyn WarningSink,
+    probe: bool,
+    recover: &mut bool,
+    release_vpe_kept: impl FnOnce(i64),
+) {
+    if units.forget(stale_pts) {
+        *frame_bytes = 0;
+    }
+    release_vpe_kept(stale_pts);
+    references.disable();
+    match unreturned_notice(probe, Some(stale_pts)) {
+        Unreturned::Warning(message) => warnings.event(
+            "encoder_dropped",
+            &message,
+            butterpollo_media_policy::EVENT_PERIOD,
+        ),
+        Unreturned::Probe(message) => tracing::info!("{message}"),
+    }
+    *recover = true;
+}
+
+/// Matches an output buffer's `pts` against `in_flight`.
+///
+/// AMF runs with `BPicturesPattern = 0` (strict submission order), so a match at
+/// `position > 0` means entries `0..position` were skipped by the driver and will
+/// never arrive: each is popped from the front and passed to `retire` before
+/// reading or removing the matched frame now at index `0`.
+///
+/// Returns `(submitted, finished, newest)` where `newest` is true iff the
+/// completed submission had no later frames still in `in_flight` behind it.
+fn match_in_flight(
+    in_flight: &mut std::collections::VecDeque<Submission>,
+    pts: i64,
+    last: bool,
+    mut retire: impl FnMut(Submission),
+) -> (Option<Submitted>, Option<Submission>, bool) {
+    let Some(position) = in_flight.iter().position(|s| s.pts == pts) else {
+        return (None, None, false);
+    };
+    for _ in 0..position {
+        if let Some(stale) = in_flight.pop_front() {
+            retire(stale);
+        }
+    }
+    let s = &in_flight[0];
+    let submitted = Submitted {
+        started: s.started,
+        accepted: s.accepted,
+        presentation: s.presentation,
+        idr: s.idr,
+        after_invalidation: s.after_invalidation,
+        frame_cap_bytes: s.frame_cap_bytes,
+        frame_cap_target: s.frame_cap_target,
+        reencoded: s.reencoded,
+        skipped: s.skipped,
+    };
+    let finished = last.then(|| in_flight.pop_front()).flatten();
+    // Nothing submitted after it references the frame yet.
+    let newest = finished.is_some() && in_flight.is_empty();
+    (Some(submitted), finished, newest)
+}
+
 impl Encoder {
     fn expire_unreturned(&mut self) {
         // A submission the driver never answers would otherwise keep every
         // later query waiting for its timeout.
         let now = Instant::now();
         while self.in_flight.front().is_some_and(|s| s.unreturned(now)) {
-            let stale = self.in_flight.pop_front();
-            if let Some(stale) = &stale {
-                if self.units.forget(stale.pts) {
-                    self.frame_bytes = 0;
-                }
-                self.release_vpe_kept(stale.pts);
-                self.references.disable();
+            if let Some(stale) = self.in_flight.pop_front() {
+                retire_unreturned_state(
+                    stale.pts,
+                    &mut self.units,
+                    &mut self.frame_bytes,
+                    &mut self.references,
+                    self.warnings.as_ref(),
+                    self.probe,
+                    &mut self.recover,
+                    |pts| {
+                        if self.vpe_kept.as_ref().is_some_and(|(kept, _)| *kept == pts) {
+                            self.vpe_kept = None;
+                        }
+                    },
+                );
             }
-            match unreturned_notice(self.probe, stale.map(|s| s.pts)) {
-                Unreturned::Warning(message) => self.warnings.event(
-                    "encoder_dropped",
-                    &message,
-                    butterpollo_media_policy::EVENT_PERIOD,
-                ),
-                Unreturned::Probe(message) => tracing::info!("{message}"),
-            }
-            self.recover = true;
         }
     }
     /// Finished output. With `amd_output_prediction` a query the oldest frame
@@ -244,26 +311,36 @@ impl Encoder {
                 None
             };
             let last = kind != Some(1);
-            let position = self.in_flight.iter().position(|s| s.pts == pts);
-            let submission = position.map(|position| {
-                let s = &self.in_flight[position];
-                Submitted {
-                    started: s.started,
-                    accepted: s.accepted,
-                    presentation: s.presentation,
-                    idr: s.idr,
-                    after_invalidation: s.after_invalidation,
-                    frame_cap_bytes: s.frame_cap_bytes,
-                    frame_cap_target: s.frame_cap_target,
-                    reencoded: s.reencoded,
-                    skipped: s.skipped,
-                }
-            });
-            let finished = position
-                .filter(|_| last)
-                .and_then(|position| self.in_flight.remove(position));
-            // Nothing submitted after it references the frame yet.
-            let newest = finished.is_some() && position == Some(self.in_flight.len());
+            let (submission, finished, newest) = match_in_flight(
+                &mut self.in_flight,
+                pts,
+                last,
+                |stale| {
+                    tracing::warn!(
+                        dropped_pts = stale.pts,
+                        returned_pts = pts,
+                        "AMF skipped an earlier in-flight frame; retiring it and requesting a keyframe"
+                    );
+                    retire_unreturned_state(
+                        stale.pts,
+                        &mut self.units,
+                        &mut self.frame_bytes,
+                        &mut self.references,
+                        self.warnings.as_ref(),
+                        self.probe,
+                        &mut self.recover,
+                        |stale_pts| {
+                            if self
+                                .vpe_kept
+                                .as_ref()
+                                .is_some_and(|(kept, _)| *kept == stale_pts)
+                            {
+                                self.vpe_kept = None;
+                            }
+                        },
+                    );
+                },
+            );
             let latency = submission.as_ref().map(|s| s.started.elapsed());
             let presentation = submission.as_ref().map(|s| s.presentation);
             let timing = submission
@@ -755,5 +832,152 @@ mod prediction_tests {
         // Remaining slices of pts 13 pass through normally.
         assert!(drop_gate.allow(13, true));
         assert!(drop_gate.allow(14, false));
+    }
+
+    fn test_submission(pts: i64, idr: bool) -> Submission {
+        let now = Instant::now();
+        Submission {
+            pts,
+            started: now,
+            accepted: now,
+            presentation: now,
+            idr,
+            after_invalidation: false,
+            frame_cap_bytes: Some(100_000),
+            frame_cap_target: Some(100_000),
+            skipped: 0,
+            cut_limit: None,
+            reencoded: false,
+            _capture: None,
+            _converted: None,
+            _converted12: None,
+        }
+    }
+
+    #[test]
+    fn skipped_earlier_in_flight_frames_are_retired_immediately_on_newer_pts() {
+        let mut in_flight = std::collections::VecDeque::from([
+            test_submission(10, false),
+            test_submission(11, false),
+            test_submission(12, true),
+            test_submission(13, false),
+        ]);
+        let mut units = units::Sequencer::default();
+        // Open an unfinished slice belonging to dropped pts 10 so `units.forget`
+        // must clear it and reset `frame_bytes`.
+        let _ = units.push_with_headroom(
+            10,
+            Some(1),
+            std::borrow::Cow::Borrowed(&[1, 2, 3, 4]),
+            0,
+            || units::Meta {
+                streamed: false,
+                idr: false,
+            },
+        );
+        let mut frame_bytes = 4usize;
+        let mut references = butterpollo_media_policy::ltr::References::new(
+            2,
+            butterpollo_media_policy::ltr::Counter::Explicit,
+        );
+        assert!(references.enabled());
+        let warnings = butterpollo_media_policy::RecordedWarnings::default();
+        let mut recover = false;
+        let mut released_vpe = Vec::new();
+        let mut retired_pts = Vec::new();
+
+        // AMF skips pts 10 and 11 and returns whole frame pts 12 (position = 2).
+        let (submitted, finished, newest) = match_in_flight(&mut in_flight, 12, true, |stale| {
+            retired_pts.push(stale.pts);
+            retire_unreturned_state(
+                stale.pts,
+                &mut units,
+                &mut frame_bytes,
+                &mut references,
+                &warnings,
+                false,
+                &mut recover,
+                |pts| released_vpe.push(pts),
+            );
+        });
+
+        assert_eq!(retired_pts, vec![10, 11]);
+        assert_eq!(released_vpe, vec![10, 11]);
+        assert_eq!(frame_bytes, 0, "forgetting open pts 10 resets frame_bytes");
+        assert!(units.open_pts().is_none());
+        assert!(
+            !references.enabled(),
+            "dropping an earlier frame disables LTR references"
+        );
+        assert!(recover, "dropping an earlier frame requests a keyframe");
+        assert!(
+            warnings
+                .snapshot()
+                .iter()
+                .any(|w| w.code == "encoder_dropped"),
+            "stream warning must be recorded for dropped frames"
+        );
+        assert!(submitted.is_some_and(|s| s.idr));
+        assert_eq!(finished.as_ref().map(|s| s.pts), Some(12));
+        assert!(!newest, "pts 13 is still in flight behind pts 12");
+        assert_eq!(
+            in_flight.iter().map(|s| s.pts).collect::<Vec<_>>(),
+            vec![13],
+            "pts 10 and 11 must not stay stranded at in_flight[0]"
+        );
+
+        // Next output matches pts 13 at index 0: no further retirements, newest is true.
+        retired_pts.clear();
+        let (submitted, finished, newest) = match_in_flight(&mut in_flight, 13, true, |stale| {
+            retired_pts.push(stale.pts);
+        });
+        assert!(retired_pts.is_empty());
+        assert!(submitted.is_some());
+        assert_eq!(finished.as_ref().map(|s| s.pts), Some(13));
+        assert!(newest);
+        assert!(in_flight.is_empty());
+    }
+
+    #[test]
+    fn skipped_frame_retirement_in_slice_mode_keeps_matched_frame_at_front_until_last_unit() {
+        let mut in_flight = std::collections::VecDeque::from([
+            test_submission(20, false),
+            test_submission(21, false),
+        ]);
+        let mut retired = Vec::new();
+
+        // First slice of pts 21 (`last == false`) retires dropped pts 20 immediately
+        // and leaves pts 21 at index 0.
+        let (submitted, finished, newest) = match_in_flight(&mut in_flight, 21, false, |stale| {
+            retired.push(stale.pts);
+        });
+        assert_eq!(retired, vec![20]);
+        assert!(submitted.is_some());
+        assert!(finished.is_none());
+        assert!(!newest);
+        assert_eq!(
+            in_flight.iter().map(|s| s.pts).collect::<Vec<_>>(),
+            vec![21]
+        );
+
+        // Last slice of pts 21 (`last == true`) pops index 0 with no extra retirements.
+        retired.clear();
+        let (submitted, finished, newest) = match_in_flight(&mut in_flight, 21, true, |stale| {
+            retired.push(stale.pts);
+        });
+        assert!(retired.is_empty());
+        assert!(submitted.is_some());
+        assert_eq!(finished.as_ref().map(|s| s.pts), Some(21));
+        assert!(newest);
+        assert!(in_flight.is_empty());
+
+        // Unknown PTS leaves queue untouched.
+        let (submitted, finished, newest) = match_in_flight(&mut in_flight, 99, true, |stale| {
+            retired.push(stale.pts);
+        });
+        assert!(retired.is_empty());
+        assert!(submitted.is_none());
+        assert!(finished.is_none());
+        assert!(!newest);
     }
 }

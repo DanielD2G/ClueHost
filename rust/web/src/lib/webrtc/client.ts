@@ -166,6 +166,8 @@ export function closedMessage(reason: string): string {
 export class ConsoleStream {
   capabilities: Capabilities = {};
   private pc: RTCPeerConnection | null = null;
+  private sessionId: unknown = null;
+  private renegotiating: Promise<void> = Promise.resolve();
   private input: RTCDataChannel | null = null;
   protected control: RTCDataChannel | null = null;
   private cursorRequested: { enabled: boolean; wantPosition: boolean } | null = null;
@@ -314,6 +316,8 @@ export class ConsoleStream {
           this.end(`The host ended the stream${text}.`, false);
         } else if (message.state === 'idle' && this.input) this.end(`The stream ended${text}.`, false);
         else status(`Host: ${String(message.state)}${text}`);
+      } else if (message.type === 'offer' && this.pc && this.sessionId !== null && message.sessionId === this.sessionId && typeof message.sdp === 'string') {
+        void this.renegotiate(this.pc, this.sessionId, message.sdp);
       }
     });
     const { width, height, fps, codec, bitrateKbps } = choice;
@@ -343,6 +347,7 @@ export class ConsoleStream {
         this.end(message, true);
       });
     });
+    this.sessionId = sessionId;
     this.sig.send('answer', { sessionId, sdp: pc.localDescription?.sdp });
     await Promise.race([connected, failed, timeout(CONNECT_TIMEOUT_MS, 'The peer connection')]);
     const input = pc.createDataChannel(INPUT_LABEL, INPUT_OPTIONS);
@@ -425,8 +430,31 @@ export class ConsoleStream {
     this.onended?.(reason, this.sig.closed);
   }
 
+  /** Answers a host-initiated ICE-restart offer on the live peer connection without tearing down the stream. */
+  private renegotiate(pc: RTCPeerConnection, sessionId: unknown, sdp: string): Promise<void> {
+    const next = this.renegotiating.then(async () => {
+      if (this.pc !== pc || this.sig.closed) return;
+      try {
+        await pc.setRemoteDescription({ type: 'offer', sdp: browserOffer(sdp) });
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription({ type: 'answer', sdp: stereoAnswer(answer.sdp ?? '') });
+        if (this.pc === pc && !this.sig.closed) {
+          this.sig.send('answer', { sessionId, sdp: pc.localDescription?.sdp });
+        }
+      } catch (error) {
+        if (this.pc === pc && !this.sig.closed) {
+          console.warn('WebRTC ICE restart renegotiation failed:', error);
+        }
+      }
+    });
+    this.renegotiating = next.catch(() => {});
+    return next;
+  }
+
   private teardown() {
     this.run = null;
+    this.sessionId = null;
+    this.renegotiating = Promise.resolve();
     this.stopListening?.();
     this.stopListening = null;
     if (this.input) this.input.onclose = null;

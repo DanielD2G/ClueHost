@@ -282,6 +282,11 @@ pub(super) fn handle_command(engine: &mut Engine, shared: &Shared, command: Comm
         Command::RemoteCandidate(candidate) => {
             engine.add_remote_candidate(&candidate);
         }
+        Command::IceRestartAnswer(sdp) => {
+            if let Err(error) = engine.accept_ice_restart_answer(&sdp) {
+                tracing::warn!("webrtc: ignoring ICE restart answer: {error:#}");
+            }
+        }
         Command::Stop => {}
     }
 }

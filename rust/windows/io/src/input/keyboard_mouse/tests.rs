@@ -338,3 +338,108 @@ fn new_extended_modifier_preserves_legacy_navigation_and_right_modifier_identity
         );
     }
 }
+fn held_is_unlocked() -> bool {
+    for _ in 0..1000 {
+        if HELD.try_lock().is_ok() {
+            return true;
+        }
+        std::thread::yield_now();
+    }
+    false
+}
+#[test]
+fn release_owned_locked_drops_held_before_send_and_retries_under_send_order() {
+    thread_local! {
+        static ATTEMPTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        static SUCCEED_ON: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        static HELD_UNLOCKED: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+        static ORDER_HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    }
+    fn probe_send(inputs: &[INPUT]) -> usize {
+        let attempt = ATTEMPTS.get() + 1;
+        ATTEMPTS.set(attempt);
+        if !held_is_unlocked() {
+            HELD_UNLOCKED.set(false);
+        }
+        if !matches!(
+            SEND_ORDER.try_lock(),
+            Err(std::sync::TryLockError::WouldBlock)
+        ) {
+            ORDER_HELD.set(false);
+        }
+        if SUCCEED_ON.get() == attempt {
+            inputs.len()
+        } else {
+            0
+        }
+    }
+
+    let key = keyboard_identity(0x7e, 0);
+    let mut injector = Injector::new(r"\\.\DISPLAY99", "vhf").unwrap();
+    injector.inject = probe_send;
+
+    for (succeed_on, expect_ok) in [(2, true), (0, false)] {
+        ATTEMPTS.set(0);
+        SUCCEED_ON.set(succeed_on);
+        HELD_UNLOCKED.set(true);
+        ORDER_HELD.set(true);
+        let order = SEND_ORDER.lock().unwrap();
+        HELD.lock().unwrap().insert((true, key), 1);
+        let result = injector.release_owned_locked(
+            &order,
+            true,
+            key,
+            Injector::keyboard_input(key, false, 0, false, None),
+        );
+        drop(order);
+        assert_eq!(result.is_ok(), expect_ok);
+        assert_eq!(ATTEMPTS.get(), 2);
+        assert!(
+            HELD_UNLOCKED.get(),
+            "HELD must not be locked during SendInput"
+        );
+        assert!(
+            ORDER_HELD.get(),
+            "SEND_ORDER must remain held across release and retry"
+        );
+        assert!(
+            !HELD.lock().unwrap().contains_key(&(true, key)),
+            "exhausted or succeeded release must leave the key unheld"
+        );
+    }
+}
+#[test]
+fn due_repeat_acquires_send_order_and_drops_held_before_send() {
+    thread_local! {
+        static CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        static ORDER_HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        static HELD_UNLOCKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    fn probe_repeat_send(inputs: &[INPUT]) -> usize {
+        CALLS.set(CALLS.get() + 1);
+        ORDER_HELD.set(matches!(
+            SEND_ORDER.try_lock(),
+            Err(std::sync::TryLockError::WouldBlock)
+        ));
+        HELD_UNLOCKED.set(held_is_unlocked());
+        inputs.len()
+    }
+
+    CALLS.set(0);
+    ORDER_HELD.set(false);
+    HELD_UNLOCKED.set(false);
+    let mut injector = Injector::new(r"\\.\DISPLAY99", "vhf").unwrap();
+    injector.inject = probe_repeat_send;
+    let key = keyboard_identity(0x41, 0);
+    injector.repeat = Some((key, 0, 0, Instant::now() - Duration::from_millis(1)));
+    injector.due().unwrap();
+    assert_eq!(CALLS.get(), 1);
+    assert!(
+        ORDER_HELD.get(),
+        "Injector::due() must hold SEND_ORDER across repeat SendInput"
+    );
+    assert!(
+        HELD_UNLOCKED.get(),
+        "Injector::due() must drop HELD before SendInput"
+    );
+}

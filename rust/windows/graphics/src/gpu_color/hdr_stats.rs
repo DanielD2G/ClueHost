@@ -1,12 +1,13 @@
 //! HDR dynamic metadata statistics behind the D3D11 conversion
 //! (`butterpollo_media_policy::hdr_dynamic`): the compute conversion's pass
 //! (`compute_hdr_stats.rs`), the same shaders on the graphics context. A
-//! conversion leaves its source and constants with [`HdrStats::queue`]; once
-//! the frame went to the encoder, [`HdrStats::submit`] histograms PQ(maxRGB)
-//! of that source and copies the words into one of a ring of staging
-//! buffers. Nothing waits for it on the CPU: [`HdrStats::latest`] maps the
-//! newest copy the GPU has finished, so a late pass only keeps the previous
-//! one current.
+//! conversion leaves its source and `Config` constants with [`HdrStats::queue`]
+//! or [`HdrStats::queue_values`]; once the frame went to the encoder,
+//! [`HdrStats::submit`] uploads any changed `Config` words into its own 80-byte
+//! constant buffer, histograms PQ(maxRGB) of that source, and copies the words
+//! into one of a ring of staging buffers. Nothing waits for it on the CPU:
+//! [`HdrStats::latest`] maps the newest copy the GPU has finished, so a late
+//! pass only keeps the previous one current.
 use super::*;
 use crate::compute::hdr_stats::{HdrStatsReadout, WORDS, grid};
 
@@ -15,13 +16,42 @@ use crate::compute::hdr_stats::{HdrStatsReadout, WORDS, grid};
 const RING: usize = 4;
 const BYTES: u32 = 4 * WORDS as u32;
 
+/// Tracks the last `[u32; 20]` uploaded into `HdrStats`'s owned 80-byte
+/// `Config` constant buffer so redundant `UpdateSubresource` calls are skipped
+/// while any change (`sourceSize`, `sdrWhiteScale`, `hdrScale`, `pointerMode`,
+/// etc.) triggers a fresh upload.
+#[derive(Default)]
+struct ConfigCache {
+    uploaded: Option<[u32; 20]>,
+}
+impl ConfigCache {
+    fn should_upload(&mut self, next: [u32; 20]) -> bool {
+        if self.uploaded == Some(next) {
+            false
+        } else {
+            self.uploaded = Some(next);
+            true
+        }
+    }
+}
+
+/// Ensures `cbuffer Config`'s pointer words (`12..17`, including `pointerMode`)
+/// are cleared whenever the queued frame has no pointer SRV bound to `t1`.
+fn sanitize_stats_constants(mut values: [u32; 20], has_pointer: bool) -> [u32; 20] {
+    if !has_pointer {
+        values[12..17].fill(0);
+    }
+    values
+}
+
 /// A conversion's pass, left for [`HdrStats::submit`].
 struct Queued {
     /// The capture, held until the pass is on the context behind the
     /// conversion that read it.
     image: GpuImage,
-    /// The conversion's `cbuffer Config`, unchanged until it converts again.
-    constants: ID3D11Buffer,
+    /// Snapshot of `cbuffer Config` for this frame, uploaded into
+    /// [`Passes::config`] whenever it changes.
+    values: [u32; 20],
     grid: (u32, u32),
     conversion: u64,
 }
@@ -37,6 +67,9 @@ struct Passes {
     /// The words the pass accumulates into (u7).
     words: ID3D11Buffer,
     view: ID3D11UnorderedAccessView,
+    /// Owned 80-byte `cbuffer Config` (b0) and cache of the last uploaded words.
+    config: ID3D11Buffer,
+    config_cache: ConfigCache,
     /// `cbuffer Stats` (b3) and the grid it holds.
     grid: (ID3D11Buffer, (u32, u32)),
     ring: Vec<Readback>,
@@ -118,6 +151,21 @@ impl HdrStats {
                 }),
                 Some(&mut view),
             )?;
+            let initial_config = [0u32; 20];
+            let mut config = None;
+            device.CreateBuffer(
+                &D3D11_BUFFER_DESC {
+                    ByteWidth: 80,
+                    Usage: D3D11_USAGE_DEFAULT,
+                    BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
+                    ..Default::default()
+                },
+                Some(&D3D11_SUBRESOURCE_DATA {
+                    pSysMem: initial_config.as_ptr().cast(),
+                    ..Default::default()
+                }),
+                Some(&mut config),
+            )?;
             let initial = [0u32; 4];
             let mut constants = None;
             device.CreateBuffer(
@@ -156,6 +204,8 @@ impl HdrStats {
                 pass,
                 words,
                 view: view.context("no HDR statistics view")?,
+                config: config.context("no HDR statistics config buffer")?,
+                config_cache: ConfigCache::default(),
                 grid: (constants.context("no HDR statistics constants")?, (0, 0)),
                 ring,
             });
@@ -169,22 +219,29 @@ impl HdrStats {
         self.queued = None;
         self.sources = Default::default();
     }
+    /// Queue a statistics pass for `image` with explicit `cbuffer Config`
+    /// constants (from [`frame_constants`] or a converter's snapshot), when
+    /// enabled and the stream is HDR. A pass still queued is dropped.
+    pub(crate) fn queue_values(&mut self, image: &GpuImage, values: [u32; 20]) {
+        // cbuffer Config: sourceSize=0..2, hdr=5.
+        if self.passes.is_none() || self.stopped || values[5] == 0 {
+            self.queued = None;
+            return;
+        }
+        let values = sanitize_stats_constants(values, image.cursor.is_some());
+        self.conversions += 1;
+        self.queued = Some(Queued {
+            image: image.clone(),
+            values,
+            grid: grid(values[0], values[1]),
+            conversion: self.conversions,
+        });
+    }
     /// After `converter` converted `image`: leave the pass over its source for
     /// [`HdrStats::submit`], when enabled and the stream is HDR. A pass still
     /// queued is dropped.
     pub(crate) fn queue(&mut self, image: &GpuImage, converter: &Converter) {
-        // cbuffer Config: sourceSize=0..2, hdr=5.
-        if self.passes.is_none() || self.stopped || converter.values[5] == 0 {
-            self.queued = None;
-            return;
-        }
-        self.conversions += 1;
-        self.queued = Some(Queued {
-            image: image.clone(),
-            constants: converter.constants.clone(),
-            grid: grid(converter.values[0], converter.values[1]),
-            conversion: self.conversions,
-        });
+        self.queue_values(image, converter.values);
     }
     /// Run the pass the last conversion left. Call it once the frame went to
     /// the encoder: nothing in the conversion's path records, submits or
@@ -210,17 +267,28 @@ impl HdrStats {
         let lock = self.lock.as_ref().context("no D3D11 multithread lock")?;
         let grid = queued.grid;
         // SAFETY: The context is held from Enter to Leave with no early return between, every
-        // bound object is on this device, and the grid's 16 bytes outlive the update.
+        // bound object is on this device, and the 80-byte Config and 16-byte Stats arrays
+        // outlive their UpdateSubresource calls.
         unsafe {
             let context = &self.gpu.context;
             lock.Enter();
+            if passes.config_cache.should_upload(queued.values) {
+                context.UpdateSubresource(
+                    &passes.config,
+                    0,
+                    None,
+                    queued.values.as_ptr().cast(),
+                    0,
+                    0,
+                );
+            }
             if passes.grid.1 != grid {
                 let values = [grid.0, grid.1, 0, 0];
                 context.UpdateSubresource(&passes.grid.0, 0, None, values.as_ptr().cast(), 0, 0);
                 passes.grid.1 = grid;
             }
             context.CSSetShaderResources(0, Some(&views));
-            context.CSSetConstantBuffers(0, Some(&[Some(queued.constants.clone())]));
+            context.CSSetConstantBuffers(0, Some(&[Some(passes.config.clone())]));
             context.CSSetConstantBuffers(3, Some(&[Some(passes.grid.0.clone())]));
             context.CSSetUnorderedAccessViews(
                 7,
@@ -310,5 +378,67 @@ impl HdrStats {
             return Ok(None);
         };
         HdrStatsReadout::parse(conversion, samples, &words).map(Some)
+    }
+}
+
+#[cfg(test)]
+mod hdr_stats_config_tests {
+    use super::*;
+
+    #[test]
+    fn config_cache_uploads_on_first_use_and_every_constant_change() {
+        let config = butterpollo_media_policy::rtsp::Negotiated {
+            width: 1920,
+            height: 1080,
+            codec: 1,
+            hdr: true,
+            ..Default::default()
+        };
+        let mut cache = ConfigCache::default();
+
+        // Simulate a prior shader-fallback frame with non-unit hdrScale and a cursor.
+        let mut fallback = constants(&config, (1920, 1080, Pixel::RgbaF16), [240., 1.5], None);
+        fallback[12..17].copy_from_slice(&[100, 200, 32, 32, pack_pointer_mode(false, Some(240.))]);
+        assert!(cache.should_upload(fallback));
+        assert!(!cache.should_upload(fallback));
+
+        // Next frame runs through AMF VPE (no cursor, clean hdrScale = 1.0):
+        // HdrStats owns its own Config buffer and must upload the fresh constants
+        // with pointerMode = 0 and hdrScale = 1.0 instead of reusing stale values.
+        let vpe = constants(&config, (1920, 1080, Pixel::RgbaF16), [240., 1.0], None);
+        assert_eq!(vpe[10], 1.0f32.to_bits());
+        assert_eq!(vpe[16], 0);
+        assert!(cache.should_upload(vpe));
+        assert!(!cache.should_upload(vpe));
+
+        // Changing SDR white brightness or source size triggers an upload again.
+        let brighter = constants(&config, (1920, 1080, Pixel::RgbaF16), [320., 1.0], None);
+        assert!(cache.should_upload(brighter));
+        let resized = constants(&config, (2560, 1440, Pixel::RgbaF16), [320., 1.0], None);
+        assert!(cache.should_upload(resized));
+    }
+
+    #[test]
+    fn sanitize_stats_constants_clears_pointer_words_when_no_pointer_bound() {
+        let config = butterpollo_media_policy::rtsp::Negotiated {
+            width: 1920,
+            height: 1080,
+            codec: 1,
+            hdr: true,
+            ..Default::default()
+        };
+        let mut values = constants(&config, (1920, 1080, Pixel::RgbaF16), [200., 1.0], None);
+        values[12..17].copy_from_slice(&[50, 60, 32, 32, pack_pointer_mode(true, Some(200.))]);
+        values[17] = 1;
+        values[18] = 1;
+        values[19] = tone_map_peak(1000);
+
+        let with_pointer = sanitize_stats_constants(values, true);
+        assert_eq!(with_pointer, values);
+
+        let without_pointer = sanitize_stats_constants(values, false);
+        assert_eq!(without_pointer[12..17], [0; 5]);
+        assert_eq!(without_pointer[..12], values[..12]);
+        assert_eq!(without_pointer[17..], values[17..]);
     }
 }

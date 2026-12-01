@@ -85,12 +85,16 @@ enum End {
     Gone,
 }
 
+/// How often an active guest connection checks whether the WebRTC server was turned off.
+const SERVER_CHECK: Duration = Duration::from_millis(250);
+
 /// What the media threads report to the guest's socket.
 #[derive(Debug, PartialEq, Eq)]
 enum Link {
     Connected,
     ControlOpen,
     ControlClosed,
+    IceRestartOffer(String),
     Closed,
 }
 
@@ -160,8 +164,13 @@ impl Bridge {
                     input.channel_closed(&label);
                 }
             }
+            TransportEvent::IceRestartNeeded { offer_sdp } => {
+                tracing::warn!(
+                    "guest WebRTC ICE path stayed down past fast-recovery threshold; sending ICE restart offer"
+                );
+                let _ = self.link.send(Link::IceRestartOffer(offer_sdp));
+            }
             TransportEvent::Disconnected
-            | TransportEvent::IceRestartNeeded
             | TransportEvent::Reconnected
             | TransportEvent::BitrateEstimate { .. }
             | TransportEvent::ChannelOpen(_)
@@ -263,6 +272,18 @@ async fn connection(
 /// The page's end of a failure whose detail stays in the host's log.
 const COULD_NOT_START: &str = "The host could not start your stream.";
 
+/// Resolves once `webrtc_server` is turned off or the host begins shutting down.
+async fn webrtc_server_off(h: &Shared, check: &mut tokio::time::Interval) {
+    loop {
+        check.tick().await;
+        if !h.config.read().unwrap().webrtc_server()
+            || h.stop.load(std::sync::atomic::Ordering::Acquire)
+        {
+            return;
+        }
+    }
+}
+
 /// One guest, from its token to the end of its stream.
 async fn guest(
     h: &Shared,
@@ -273,6 +294,11 @@ async fn guest(
     slot: &mut SocketSlot,
 ) -> End {
     let refused = |code, message: &str| End::Refused(code, message.into());
+    if !h.config.read().unwrap().webrtc_server()
+        || h.stop.load(std::sync::atomic::Ordering::Acquire)
+    {
+        return refused("disabled", "The host turned off the WebRTC server.");
+    }
     let (token, name) = match tokio::time::timeout(JOIN_TIMEOUT, receive(socket)).await {
         Ok(Some(Ok(In::Join { token, name }))) => (token, name),
         Ok(Some(_)) => {
@@ -307,6 +333,16 @@ async fn guest(
         id,
     };
     tracing::info!(guest = id, %name, permission = permission.as_str(), %peer, "guest joined the console stream");
+    if h.quick_suspend.suspended() {
+        let h_resume = h.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            butterpollo_stream::quick_suspend::resume_for(
+                &h_resume,
+                "a browser guest joined the stream",
+            );
+        })
+        .await;
+    }
 
     let media = media_address(local.ip(), owner.bind, this_pc_address);
     let prepared = match prepare(h, &owner.spec, media, seat, address.as_deref()).await {
@@ -334,12 +370,18 @@ async fn guest(
     if !send(socket, offer).await {
         return End::Gone;
     }
+    let mut server_check = tokio::time::interval(SERVER_CHECK);
+    server_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut early_candidates = Vec::new();
     let answer_deadline = tokio::time::Instant::now() + ANSWER_TIMEOUT;
     let answer = loop {
         tokio::select! {
             biased;
             Some(why) = leave.recv() => return End::Left(why),
+            () = webrtc_server_off(h, &mut server_check) => {
+                tracing::info!(guest = id, "guest disconnected: WebRTC server turned off");
+                return refused("disabled", "The host turned off the WebRTC server.");
+            }
             answer = tokio::time::timeout_at(answer_deadline, receive(socket)) => match answer {
                 Ok(Some(Ok(In::Answer { sdp }))) => break sdp,
                 Ok(Some(Ok(In::Candidate { candidate }))) => {
@@ -412,6 +454,10 @@ async fn guest(
                 tracing::info!(guest = id, ?why, "guest disconnected by the host");
                 return End::Left(why);
             }
+            () = webrtc_server_off(h, &mut server_check) => {
+                tracing::info!(guest = id, "guest disconnected: WebRTC server turned off");
+                return refused("disabled", "The host turned off the WebRTC server.");
+            }
             event = linked.recv() => match event {
                 Some(Link::Connected) if !connected => {
                     connected = true;
@@ -427,6 +473,12 @@ async fn guest(
                 Some(Link::ControlClosed) => {
                     owner.input.cursor_unwatch(id);
                 }
+                Some(Link::IceRestartOffer(sdp)) => {
+                    tracing::info!(guest = id, "sending guest WebRTC ICE restart offer");
+                    if !send(socket, json!({"type": "offer", "sdp": sdp})).await {
+                        return End::Gone;
+                    }
+                }
                 Some(Link::Closed) | None => {
                     return refused("connection-lost", "The connection to the host was lost.");
                 }
@@ -436,6 +488,10 @@ async fn guest(
                 return End::Refused("timeout", format!("The stream did not connect. The host's UDP port {} must reach this device.", prepared_port(h, seat)));
             }
             message = receive(socket) => match message {
+                Some(Ok(In::Answer { sdp })) => {
+                    tracing::info!(guest = id, "forwarding guest WebRTC ICE restart answer");
+                    candidates.send_answer(sdp);
+                }
                 Some(Ok(In::Candidate { candidate })) => {
                     candidates.send(candidate);
                 }
@@ -661,5 +717,47 @@ mod tests {
             label: sdp::CONTROL_LABEL.into(),
         });
         assert_eq!(linked.try_recv().ok(), Some(Link::ControlClosed));
+    }
+
+    #[test]
+    fn guest_bridge_forwards_ice_restart_offer() {
+        let (link, mut linked) = unbounded_channel();
+        let bridge = Bridge {
+            guests: Arc::new(Guests::default()),
+            input: None,
+            session: Weak::new(),
+            link,
+            backoff: Mutex::default(),
+        };
+        bridge.event(TransportEvent::IceRestartNeeded {
+            offer_sdp: "v=0\r\n".into(),
+        });
+        assert_eq!(
+            linked.try_recv().ok(),
+            Some(Link::IceRestartOffer("v=0\r\n".into()))
+        );
+    }
+
+    #[tokio::test]
+    async fn webrtc_server_off_resolves_when_server_disabled() {
+        let f = butterpollo_stream::state::test_support::Fixture::new();
+        *f.host.config.write().unwrap() =
+            butterpollo_config::config::Config::parse("webrtc_server = true\n").unwrap();
+        let mut check = tokio::time::interval(Duration::from_millis(20));
+        check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
+        let h = f.host.clone();
+        let task = tokio::spawn(async move {
+            webrtc_server_off(&h, &mut check).await;
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!task.is_finished(), "must stay pending while server is on");
+
+        *f.host.config.write().unwrap() =
+            butterpollo_config::config::Config::parse("webrtc_server = false\n").unwrap();
+        tokio::time::timeout(Duration::from_secs(1), task)
+            .await
+            .expect("must resolve once webrtc_server is disabled")
+            .unwrap();
     }
 }

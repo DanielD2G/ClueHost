@@ -339,9 +339,19 @@ impl Host {
     pub fn claim_live(&self) -> bool {
         self.live_claim().is_some()
     }
+    /// Whether `device` pressed Continue here and its stream has not started yet.
+    pub fn claimed_by(&self, device: &str) -> bool {
+        self.live_claim().is_some_and(|claim| {
+            butterpollo_session::state::device_uuid(&claim.to)
+                == butterpollo_session::state::device_uuid(device)
+        })
+    }
     /// Whether another device than `device` pressed and its stream has not started yet.
     pub(crate) fn claimed_by_other(&self, device: &str) -> bool {
-        self.live_claim().is_some_and(|claim| claim.to != device)
+        self.live_claim().is_some_and(|claim| {
+            butterpollo_session::state::device_uuid(&claim.to)
+                != butterpollo_session::state::device_uuid(device)
+        })
     }
     /// Whether the game must outlive having no stream (`streaming` says if it has one): a press
     /// waits for its stream, or the device a failed press took it from may still come back.

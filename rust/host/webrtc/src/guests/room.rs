@@ -61,6 +61,10 @@ impl WebRtcAudioSink for FanoutAudioSink {
         &self.layout
     }
 
+    fn has_receivers(&self) -> bool {
+        self.followers.has_any()
+    }
+
     fn submit(&self, packet: AudioPacket) -> Submit {
         let Some(feeds) = self.followers.snapshot() else {
             return Submit::Queued;
@@ -82,8 +86,8 @@ impl WebRtcAudioSink for FanoutAudioSink {
 }
 
 /// Video sink that fans encoded access units out to joined guest [`Followers`] with no owner UDP
-/// transport. When no guests are attached, sharing/OBU conversion is skipped while session stats
-/// continue updating cleanly.
+/// transport. When no guests are attached, capture/encode is parked via [`Self::has_receivers`]
+/// and woken immediately via [`Self::wait_for_receivers`] on the first follower attach.
 struct FanoutVideoSink {
     codec: VideoCodec,
     followers: Arc<Followers>,
@@ -97,6 +101,14 @@ impl WebRtcVideoSink for FanoutVideoSink {
 
     fn simulated_losses(&self) -> Option<u64> {
         None
+    }
+
+    fn has_receivers(&self) -> bool {
+        self.followers.has_any()
+    }
+
+    fn wait_for_receivers(&self, timeout: Duration) {
+        let _ = self.followers.wait_for_any(timeout);
     }
 
     fn submit(
@@ -223,29 +235,181 @@ impl Drop for GuestRoom {
     }
 }
 
-/// Shared registry holding at most one live PC-owned guest room.
+#[derive(Default)]
+struct RoomState {
+    live: Option<GuestRoom>,
+    /// Monotonic generation of an in-flight [`start`], if one is running.
+    starting: Option<u64>,
+    next_gen: u64,
+    /// Every generation `<= cancelled_through` has been cancelled by [`RoomSlot::stop`].
+    cancelled_through: u64,
+}
+
+/// Shared registry holding at most one live PC-owned guest room and tracking in-flight starts so
+/// a concurrent [`Self::stop`] cancels an in-progress [`start`] instead of installing a zombie room.
 #[derive(Default)]
 pub(crate) struct RoomSlot {
-    live: Mutex<Option<GuestRoom>>,
+    state: Mutex<RoomState>,
+}
+
+/// RAII token for an in-flight [`start`]; clears `starting` automatically on early return or panic.
+struct StartGuard<'a> {
+    slot: &'a RoomSlot,
+    generation: u64,
+    finished: bool,
+}
+
+impl StartGuard<'_> {
+    fn is_cancelled(&self) -> bool {
+        let state = self.slot.state.lock().unwrap();
+        state.cancelled_through >= self.generation || state.starting != Some(self.generation)
+    }
+
+    /// Atomically install `room` if this start was not cancelled and `still_allowed()` holds.
+    /// Returns `Err(room)` when cancelled so the caller rolls back the started session cleanly.
+    fn install(
+        mut self,
+        room: GuestRoom,
+        still_allowed: impl FnOnce() -> bool,
+    ) -> std::result::Result<(), GuestRoom> {
+        let mut state = self.slot.state.lock().unwrap();
+        let cancelled = state.cancelled_through >= self.generation
+            || state.starting != Some(self.generation)
+            || !still_allowed();
+        if cancelled {
+            if state.starting == Some(self.generation) {
+                state.starting = None;
+            }
+            self.finished = true;
+            drop(state);
+            return Err(room);
+        }
+        state.starting = None;
+        let replaced = state.live.replace(room);
+        self.finished = true;
+        drop(state);
+        drop(replaced);
+        Ok(())
+    }
+}
+
+impl Drop for StartGuard<'_> {
+    fn drop(&mut self) {
+        if self.finished {
+            return;
+        }
+        let mut state = self.slot.state.lock().unwrap();
+        if state.starting == Some(self.generation) {
+            state.starting = None;
+        }
+    }
 }
 
 impl RoomSlot {
+    /// Claim the slot for a new in-flight [`start`]. Rejects if a room is already open or opening.
+    fn begin_start(&self) -> std::result::Result<StartGuard<'_>, GuestRoomError> {
+        let stale = {
+            let mut state = self.state.lock().unwrap();
+            let stale = if state
+                .live
+                .as_ref()
+                .is_some_and(|room| room.session.stopping())
+            {
+                state.live.take()
+            } else {
+                None
+            };
+            if state.live.is_some() {
+                drop(state);
+                drop(stale);
+                return Err(GuestRoomError::Conflict(
+                    "This PC is already open to guests.".into(),
+                ));
+            }
+            if state.starting.is_some() {
+                drop(state);
+                drop(stale);
+                return Err(GuestRoomError::Conflict(
+                    "This PC is already opening to guests.".into(),
+                ));
+            }
+            state.next_gen += 1;
+            let generation = state.next_gen;
+            state.starting = Some(generation);
+            (stale, generation)
+        };
+        drop(stale.0);
+        Ok(StartGuard {
+            slot: self,
+            generation: stale.1,
+            finished: false,
+        })
+    }
+
     /// Current guest room info if a room is open and its session is still running.
     pub(crate) fn info(&self) -> Option<GuestRoomInfo> {
-        let mut slot = self.live.lock().unwrap();
-        if slot.as_ref().is_some_and(|room| room.session.stopping()) {
-            let ended = slot.take();
-            drop(slot);
+        let mut state = self.state.lock().unwrap();
+        if state
+            .live
+            .as_ref()
+            .is_some_and(|room| room.session.stopping())
+        {
+            let ended = state.live.take();
+            drop(state);
             drop(ended);
             return None;
         }
-        slot.as_ref().map(|room| room.info.clone())
+        state.live.as_ref().map(|room| room.info.clone())
     }
 
-    /// Stops the open guest room, disconnecting guests and ending capture without touching any
-    /// running app. Returns `true` if a room was open.
+    /// Stops the open guest room (or cancels an in-flight [`start`]), disconnecting guests and
+    /// ending capture without touching any running app. Returns `true` if a room was open or
+    /// starting.
     pub(crate) fn stop(&self) -> bool {
-        let room = self.live.lock().unwrap().take();
+        let (room, cancelled_start) = {
+            let mut state = self.state.lock().unwrap();
+            let room = state.live.take();
+            let cancelled_start = if let Some(generation) = state.starting.take() {
+                state.cancelled_through = state.cancelled_through.max(generation);
+                true
+            } else {
+                false
+            };
+            (room, cancelled_start)
+        };
+        if let Some(room) = room {
+            tracing::info!(
+                codec = %room.info.codec,
+                width = room.info.width,
+                height = room.info.height,
+                fps = room.info.fps,
+                "closing PC-owned browser guest room"
+            );
+            room.session.stop();
+            drop(room);
+            return true;
+        }
+        if cancelled_start {
+            tracing::info!("cancelling in-flight PC-owned browser guest room start");
+            return true;
+        }
+        false
+    }
+
+    /// Stops the open guest room only if its `launch_id` matches. Returns `true` if stopped.
+    fn stop_if_matches(&self, launch_id: &str) -> bool {
+        let room = {
+            let mut state = self.state.lock().unwrap();
+            if state
+                .live
+                .as_ref()
+                .is_some_and(|room| room.launch_id == launch_id)
+            {
+                state.live.take()
+            } else {
+                None
+            }
+        };
         let Some(room) = room else {
             return false;
         };
@@ -263,18 +427,47 @@ impl RoomSlot {
 
     fn clear_if_matches(&self, launch_id: &str) {
         let ended = {
-            let mut slot = self.live.lock().unwrap();
-            if slot
+            let mut state = self.state.lock().unwrap();
+            if state
+                .live
                 .as_ref()
                 .is_some_and(|room| room.launch_id == launch_id)
             {
-                slot.take()
+                state.live.take()
             } else {
                 None
             }
         };
         drop(ended);
     }
+}
+
+/// Watch a live PC-owned guest room, clearing it when its session stops externally and stopping it
+/// cleanly when `webrtc_server` is turned off or the host shuts down.
+fn spawn_watcher(
+    room_slot: Arc<RoomSlot>,
+    h: Shared,
+    watched: Arc<Session>,
+    watched_id: String,
+) -> Option<tokio::task::JoinHandle<()>> {
+    tokio::runtime::Handle::try_current().ok().map(|handle| {
+        handle.spawn(async move {
+            let mut tick = tokio::time::interval(WATCH);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tick.tick().await;
+                if watched.stopping() {
+                    room_slot.clear_if_matches(&watched_id);
+                    break;
+                }
+                if !h.config.read().unwrap().webrtc_server() || h.stop.load(Ordering::Acquire) {
+                    tracing::info!("WebRTC server turned off; closing PC-owned browser guest room");
+                    room_slot.stop_if_matches(&watched_id);
+                    break;
+                }
+            }
+        })
+    })
 }
 
 /// Capabilities JSON for the guest room picker (`GET /api/guests`).
@@ -311,11 +504,11 @@ pub(crate) fn start(
             "WebRTC streaming is unavailable.".into(),
         ));
     };
-    if rt.room.info().is_some() {
-        return Err(GuestRoomError::Conflict(
-            "This PC is already open to guests.".into(),
-        ));
-    }
+    let start_guard = rt.room.begin_start()?;
+    let cancelled_err =
+        || GuestRoomError::Conflict("Opening this PC to guests was cancelled.".into());
+    let server_still_on =
+        || h.config.read().unwrap().webrtc_server() && !h.stop.load(Ordering::Acquire);
     let client = rt.clients.console_device(h, username).map_err(|code| {
         if code == ErrorCode::NotAuthenticated {
             GuestRoomError::Conflict(
@@ -333,6 +526,9 @@ pub(crate) fn start(
     }
     h.request_codec_probe();
     h.wait_for_startup_codecs_blocking(CODEC_PROBE_WAIT);
+    if start_guard.is_cancelled() || !server_still_on() {
+        return Err(cancelled_err());
+    }
 
     let default_bitrate = ModeSpec::find(request.width, request.height)
         .map_or(20_000, |mode| mode.default_bitrate_kbps);
@@ -411,6 +607,10 @@ pub(crate) fn start(
         let canceled = h.sessions.lock().unwrap().request_stop(Some(&launch.id));
         drop(canceled);
     };
+    if start_guard.is_cancelled() || !server_still_on() {
+        cancel(h, &launch);
+        return Err(cancelled_err());
+    }
 
     let video_codec = match settings.codec {
         Codec::H264 => VideoCodec::H264,
@@ -462,6 +662,10 @@ pub(crate) fn start(
         2,
     );
     cap_stream_resolution(&mut negotiated, &h.config.read().unwrap(), &launch.warnings);
+    if start_guard.is_cancelled() || !server_still_on() {
+        cancel(h, &launch);
+        return Err(cancelled_err());
+    }
 
     let session = match h.sessions.lock().unwrap().start(launch.clone(), negotiated) {
         Ok(session) => session,
@@ -472,6 +676,19 @@ pub(crate) fn start(
             )));
         }
     };
+    {
+        let weak_session = Arc::downgrade(&session);
+        followers.set_on_first_attach(move || {
+            if let Some(session) = weak_session.upgrade() {
+                session.request_idr();
+            }
+        });
+    }
+    if start_guard.is_cancelled() || !server_still_on() {
+        h.webrtc_links.discard(&launch.id);
+        session.stop();
+        return Err(cancelled_err());
+    }
     input.bind(session.clone());
     media.start(h.clone(), session.clone());
 
@@ -497,22 +714,26 @@ pub(crate) fn start(
     };
 
     let launch_id = launch.id.clone();
-    let watcher = tokio::runtime::Handle::try_current().ok().map(|handle| {
-        let room_slot = rt.room.clone();
-        let watched = session.clone();
-        let watched_id = launch_id.clone();
-        handle.spawn(async move {
-            let mut tick = tokio::time::interval(WATCH);
-            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            loop {
-                tick.tick().await;
-                if watched.stopping() {
-                    room_slot.clear_if_matches(&watched_id);
-                    break;
-                }
-            }
-        })
-    });
+    let watcher = spawn_watcher(
+        rt.room.clone(),
+        h.clone(),
+        session.clone(),
+        launch_id.clone(),
+    );
+
+    let guest_room = GuestRoom {
+        launch_id,
+        session,
+        _owner: owner,
+        info: info.clone(),
+        watcher,
+    };
+    if let Err(room) = start_guard.install(guest_room, server_still_on) {
+        tracing::info!("rolling back cancelled PC-owned browser guest room start");
+        room.session.stop();
+        drop(room);
+        return Err(cancelled_err());
+    }
 
     tracing::info!(
         codec = %info.codec,
@@ -524,14 +745,6 @@ pub(crate) fn start(
         "opened PC-owned browser guest room"
     );
 
-    let replaced = rt.room.live.lock().unwrap().replace(GuestRoom {
-        launch_id,
-        session,
-        _owner: owner,
-        info: info.clone(),
-        watcher,
-    });
-    drop(replaced);
     Ok(info)
 }
 
@@ -626,5 +839,183 @@ mod tests {
         let video = link.into_video_sink();
         assert!(video.peer().is_none());
         assert!(video.simulated_losses().is_none());
+        assert!(!audio.has_receivers());
+        assert!(!video.has_receivers());
+    }
+
+    fn test_room(
+        f: &butterpollo_stream::state::test_support::Fixture,
+        launch_id: &str,
+        watcher: Option<tokio::task::JoinHandle<()>>,
+    ) -> (GuestRoom, Arc<butterpollo_stream::state::Session>) {
+        let mut launch = f.launch(f.client(u32::MAX), Role::Stream);
+        launch.id = launch_id.into();
+        let session = butterpollo_stream::state::Session::new(launch, Negotiated::default());
+        let owner = OwnerGuard::new(
+            &f.host,
+            Owner {
+                spec: crate::sdp::testing::spec(VideoCodec::H264, false),
+                audio_layout: None,
+                followers: Arc::default(),
+                input: input::InputHandle::probe().0,
+                session: Arc::downgrade(&session),
+                bind: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            },
+        );
+        let room = GuestRoom {
+            launch_id: launch_id.into(),
+            session: session.clone(),
+            _owner: owner,
+            info: GuestRoomInfo {
+                codec: "h264".into(),
+                width: 1920,
+                height: 1080,
+                fps: 60,
+                bitrate_kbps: 20_000,
+                output: None,
+            },
+            watcher,
+        };
+        (room, session)
+    }
+
+    #[test]
+    fn room_slot_start_stop_cancellation_race() {
+        let f = butterpollo_stream::state::test_support::Fixture::new();
+        let slot = RoomSlot::default();
+        assert!(!slot.stop());
+
+        let guard = slot.begin_start().expect("first start claims slot");
+        assert!(
+            matches!(slot.begin_start(), Err(GuestRoomError::Conflict(_))),
+            "concurrent second start must be rejected while starting"
+        );
+        assert!(!guard.is_cancelled());
+
+        // `stop()` during an in-flight start cancels it and reports `true`.
+        assert!(slot.stop());
+        assert!(guard.is_cancelled());
+
+        // Attempting to install after cancellation must refuse and return the room for rollback.
+        let (room, session) = test_room(&f, "cancelled-launch", None);
+        let rejected = guard
+            .install(room, || true)
+            .expect_err("cancelled start must not install a zombie room");
+        rejected.session.stop();
+        drop(rejected);
+        assert!(session.stopping());
+        assert!(slot.info().is_none());
+
+        // Dropping an unfinished StartGuard frees the slot for a fresh start.
+        {
+            let _abandoned = slot.begin_start().expect("slot free after cancellation");
+        }
+        let guard2 = slot.begin_start().expect("slot free after guard drop");
+        let (room2, session2) = test_room(&f, "live-launch", None);
+        assert!(guard2.install(room2, || true).is_ok());
+        assert!(slot.info().is_some());
+        assert!(slot.stop());
+        assert!(session2.stopping());
+        assert!(slot.info().is_none());
+    }
+
+    #[test]
+    fn fanout_sinks_park_at_zero_followers_and_request_idr_on_first_attach() {
+        let f = butterpollo_stream::state::test_support::Fixture::new();
+        let session = f.session(f.client(u32::MAX), Role::Stream);
+        // Clear the initial session IDR so we observe the first-attach trigger directly.
+        assert!(session.idr.swap(false, Ordering::AcqRel));
+
+        let followers = Arc::new(Followers::default());
+        {
+            let weak = Arc::downgrade(&session);
+            followers.set_on_first_attach(move || {
+                if let Some(s) = weak.upgrade() {
+                    s.request_idr();
+                }
+            });
+        }
+        let mut layout = OpusLayout::select(2, false, None).unwrap();
+        layout.bitrate = 128_000;
+        let link = Box::new(FanoutLink::new(VideoCodec::H264, followers.clone(), layout));
+        let audio = link.audio_sender().unwrap();
+        let video = link.into_video_sink();
+
+        assert!(!audio.has_receivers());
+        assert!(!video.has_receivers());
+        assert!(!session.idr.load(Ordering::Acquire));
+
+        let (handle1, _addr1) = crate::media::real_handle(Arc::default());
+        let (handle2, _addr2) = crate::media::real_handle(Arc::default());
+        let feed1 = handle1.feed();
+        let feed2 = handle2.feed();
+
+        // A parked video thread wakes promptly when the first follower attaches.
+        let waiter_followers = followers.clone();
+        let waiter = std::thread::spawn(move || {
+            let started = Instant::now();
+            let woke = waiter_followers.wait_for_any(Duration::from_secs(2));
+            (woke, started.elapsed())
+        });
+        std::thread::sleep(Duration::from_millis(20));
+
+        assert!(followers.add(1, feed1));
+        let (woke, elapsed) = waiter.join().unwrap();
+        assert!(woke);
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "parked waiter took too long to wake: {elapsed:?}"
+        );
+        assert!(audio.has_receivers());
+        assert!(video.has_receivers());
+        assert!(
+            session.idr.swap(false, Ordering::AcqRel),
+            "0 -> 1 attach must request an IDR keyframe"
+        );
+
+        // Second follower attach does not re-trigger the 0 -> 1 hook.
+        assert!(!followers.add(2, feed2));
+        assert!(!session.idr.load(Ordering::Acquire));
+
+        // Removing one follower keeps receivers active; removing the last parks again.
+        assert!(followers.remove(1));
+        assert!(audio.has_receivers());
+        assert!(video.has_receivers());
+        assert!(followers.remove(2));
+        assert!(!audio.has_receivers());
+        assert!(!video.has_receivers());
+    }
+
+    #[tokio::test]
+    async fn webrtc_server_disabled_closes_active_guest_room() {
+        let f = butterpollo_stream::state::test_support::Fixture::new();
+        *f.host.config.write().unwrap() =
+            butterpollo_config::config::Config::parse("webrtc_server = true\n").unwrap();
+        let slot = Arc::new(RoomSlot::default());
+        let guard = slot.begin_start().unwrap();
+        let (mut room, session) = test_room(&f, "watched-room", None);
+        room.watcher = spawn_watcher(
+            slot.clone(),
+            f.host.clone(),
+            session.clone(),
+            "watched-room".into(),
+        );
+        assert!(guard.install(room, || true).is_ok());
+        assert!(slot.info().is_some());
+        assert!(!session.stopping());
+
+        // Turning off `webrtc_server` must stop the active guest room via its watcher.
+        *f.host.config.write().unwrap() =
+            butterpollo_config::config::Config::parse("webrtc_server = false\n").unwrap();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while slot.info().is_some() || !session.stopping() {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "guest room did not close after webrtc_server = false"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(session.stopping());
+        assert!(slot.info().is_none());
     }
 }

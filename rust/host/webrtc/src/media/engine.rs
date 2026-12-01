@@ -94,7 +94,9 @@ enum Role {
 pub struct Engine {
     rtc: Rtc,
     ids: SessionIds,
+    spec: OfferSpec,
     codec: VideoCodec,
+    pending_ice_restart: Option<str0m::change::SdpPendingOffer>,
     /// The advertised host candidate, which incoming datagrams are addressed to.
     pub(super) local: SocketAddr,
     start: Instant,
@@ -156,7 +158,9 @@ impl Engine {
         Self {
             rtc,
             ids,
+            spec: spec.clone(),
             codec: spec.video.codec,
+            pending_ice_restart: None,
             local,
             start,
             authenticated,
@@ -222,6 +226,35 @@ impl Engine {
 
     pub fn take_idr_requests(&mut self) -> Vec<IdrReason> {
         std::mem::take(&mut self.idr)
+    }
+
+    /// Initiate a host-side ICE restart on the existing `Rtc` while keeping our bound UDP socket's
+    /// local host candidates. Returns the SDP offer text to send over signalling.
+    pub fn begin_ice_restart(&mut self) -> Result<Option<String>> {
+        let mut api = self.rtc.sdp_api();
+        api.ice_restart(true);
+        let Some((offer, pending)) = api.apply() else {
+            return Ok(None);
+        };
+        self.pending_ice_restart = Some(pending);
+        Ok(Some(offer.to_sdp_string()))
+    }
+
+    /// Apply the client's SDP answer to the most recent host-initiated ICE restart offer.
+    /// Returns `Ok(false)` when no ICE restart offer is currently pending.
+    pub fn accept_ice_restart_answer(&mut self, answer_sdp: &str) -> Result<bool> {
+        if self.pending_ice_restart.is_none() {
+            return Ok(false);
+        }
+        let (text, _info) = crate::sdp::check_answer(answer_sdp, &self.spec)?;
+        let answer = str0m::change::SdpAnswer::from_sdp_string(&text)
+            .map_err(|e| anyhow!("unparsable ICE restart answer: {e}"))?;
+        let pending = self.pending_ice_restart.take().unwrap();
+        self.rtc
+            .sdp_api()
+            .accept_answer(pending, answer)
+            .map_err(|e| anyhow!("ICE restart answer rejected: {e}"))?;
+        Ok(true)
     }
 
     /// Add a client trickle ICE candidate to `str0m`. Invalid or end-of-candidates markers are
@@ -300,12 +333,21 @@ impl Engine {
         let wake = self.poll(now)?;
         match self.ice.poll(now) {
             IceAction::None => {}
-            IceAction::TriggerRestart => {
-                tracing::warn!(
-                    "webrtc: ICE path stayed down past fast-recovery threshold; holding session open within disconnect grace"
-                );
-                self.events.push(TransportEvent::IceRestartNeeded);
-            }
+            IceAction::TriggerRestart => match self.begin_ice_restart() {
+                Ok(Some(offer_sdp)) => {
+                    tracing::warn!(
+                        "webrtc: ICE path stayed down past fast-recovery threshold; generated ICE restart offer"
+                    );
+                    self.events
+                        .push(TransportEvent::IceRestartNeeded { offer_sdp });
+                }
+                Ok(None) => {
+                    tracing::debug!("webrtc: ICE restart requested but produced no SDP changes");
+                }
+                Err(error) => {
+                    tracing::warn!("webrtc: failed to generate ICE restart offer: {error:#}");
+                }
+            },
             IceAction::GraceExpired => {
                 if !self.closed {
                     tracing::warn!(
@@ -388,6 +430,7 @@ impl Engine {
                         if self.ice.on_reconnected() =>
                     {
                         self.disconnected_since = None;
+                        self.pending_ice_restart = None;
                         self.bwe.on_ice_reconnected();
                         tracing::info!("webrtc: the ICE path is back");
                         self.events.push(TransportEvent::Reconnected);

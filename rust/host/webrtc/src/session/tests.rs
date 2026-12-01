@@ -642,3 +642,15 @@ async fn late_stop_streams_refusal_emits_failed_host_session_status() {
     drop(commands);
     f.host.stop.store(true, Ordering::Release);
 }
+
+#[test]
+fn ice_restart_needed_emits_offer_event_for_session_actor() {
+    let (bridge, mut events) = bridge();
+    bridge.event(TransportEvent::IceRestartNeeded {
+        offer_sdp: "v=0\r\n".into(),
+    });
+    assert_eq!(
+        events.try_recv().ok(),
+        Some(Event::IceRestartOffer("v=0\r\n".into()))
+    );
+}

@@ -125,6 +125,8 @@ fn set_stream_kbps(shared: &Shared, bitrate_kbps: u32) {
     }
 }
 
+type FirstAttachHook = Arc<dyn Fn() + Send + Sync>;
+
 /// The transports that are sent whatever a session's own transport is given, after it: the
 /// guests watching the owner's stream (docs/browser-guests.md). Each has its own queues, pacer
 /// and keyframe state, so a slow one drops frames alone. Empty for every other session, whose
@@ -134,15 +136,44 @@ pub struct Followers {
     feeds: std::sync::Mutex<Arc<[(u64, Feed)]>>,
     /// `feeds`' length, read without the lock: with nobody following, a frame takes no lock.
     count: AtomicUsize,
+    /// Wakes parked video threads immediately when the first follower attaches (`0 -> 1`).
+    wake: std::sync::Condvar,
+    /// Optional hook fired outside the lock on a `0 -> 1` follower transition (e.g. requesting
+    /// an IDR keyframe for a PC-owned guest room waking from 0-viewer park).
+    on_first_attach: std::sync::Mutex<Option<FirstAttachHook>>,
 }
 
 impl Followers {
-    pub fn add(&self, id: u64, feed: Feed) {
-        let mut feeds = self.feeds.lock().unwrap();
-        let mut list: Vec<(u64, Feed)> = feeds.iter().filter(|(i, _)| *i != id).cloned().collect();
-        list.push((id, feed));
-        *feeds = list.into();
-        self.count.store(feeds.len(), Ordering::Release);
+    /// Register a callback invoked whenever follower count transitions from `0` to `1`.
+    pub fn set_on_first_attach(&self, hook: impl Fn() + Send + Sync + 'static) {
+        *self.on_first_attach.lock().unwrap() = Some(Arc::new(hook));
+    }
+
+    /// Attach `feed` for guest `id`. Returns `true` when this transitions follower count from `0`
+    /// to `1`, waking any parked video thread and invoking the first-attach hook.
+    pub fn add(&self, id: u64, feed: Feed) -> bool {
+        let first = {
+            let mut feeds = self.feeds.lock().unwrap();
+            let before = feeds.len();
+            let mut list: Vec<(u64, Feed)> =
+                feeds.iter().filter(|(i, _)| *i != id).cloned().collect();
+            list.push((id, feed));
+            *feeds = list.into();
+            let after = feeds.len();
+            self.count.store(after, Ordering::Release);
+            let first = before == 0 && after > 0;
+            if first {
+                self.wake.notify_all();
+            }
+            first
+        };
+        if first {
+            let hook = self.on_first_attach.lock().unwrap().clone();
+            if let Some(hook) = hook {
+                hook();
+            }
+        }
+        first
     }
 
     /// False when `id` was not following.
@@ -160,6 +191,24 @@ impl Followers {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    pub fn has_any(&self) -> bool {
+        !self.is_empty()
+    }
+
+    /// Wait up to `timeout` for at least one follower to attach. Returns `true` if a follower is
+    /// now present.
+    pub fn wait_for_any(&self, timeout: Duration) -> bool {
+        if self.has_any() {
+            return true;
+        }
+        let feeds = self.feeds.lock().unwrap();
+        let (feeds, _) = self
+            .wake
+            .wait_timeout_while(feeds, timeout, |list| list.is_empty())
+            .unwrap();
+        !feeds.is_empty()
     }
 
     /// The followers now; a list taken under the lock and read outside it. None, without the
@@ -189,6 +238,7 @@ pub(super) enum Command {
         binary: bool,
     },
     RemoteCandidate(String),
+    IceRestartAnswer(String),
     Stop,
 }
 
@@ -336,7 +386,8 @@ impl ControlSender {
     }
 }
 
-/// Non-owning handle for forwarding trickle ICE candidates into a running [`MediaHandle`].
+/// Non-owning handle for forwarding trickle ICE candidates and ICE-restart answers into a running
+/// [`MediaHandle`].
 #[derive(Clone)]
 pub struct CandidateSender {
     tx: Sender<Command>,
@@ -347,6 +398,18 @@ impl CandidateSender {
     /// Never blocks. False when the transport is gone.
     pub fn send(&self, candidate: String) -> bool {
         if self.tx.send(Command::RemoteCandidate(candidate)).is_err() {
+            return false;
+        }
+        if let Some(shared) = self.shared.upgrade() {
+            shared.notify();
+        }
+        true
+    }
+
+    /// Forward a client's SDP answer to a host-initiated ICE restart offer.
+    /// Never blocks. False when the transport is gone.
+    pub fn send_answer(&self, sdp: String) -> bool {
+        if self.tx.send(Command::IceRestartAnswer(sdp)).is_err() {
             return false;
         }
         if let Some(shared) = self.shared.upgrade() {

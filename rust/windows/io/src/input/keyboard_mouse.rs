@@ -206,15 +206,19 @@ impl Injector {
             && now >= due
         {
             self.repeat = Some((key, flags, modifiers, now + self.policy.repeat_period));
-            let inputs = Self::repeat_inputs(
-                key,
-                flags,
-                modifiers,
-                &self.keys,
-                &HELD.lock().unwrap(),
-                self.policy.always_send_scancodes,
-                self.layout.as_ref(),
-            );
+            let _order = SEND_ORDER.lock().unwrap();
+            let inputs = {
+                let held = HELD.lock().unwrap();
+                Self::repeat_inputs(
+                    key,
+                    flags,
+                    modifiers,
+                    &self.keys,
+                    &held,
+                    self.policy.always_send_scancodes,
+                    self.layout.as_ref(),
+                )
+            };
             if let Err(error) = self.send(&inputs) {
                 first.get_or_insert(error);
             }
@@ -334,22 +338,40 @@ impl Injector {
         }
         sent
     }
-    /// Teardown gets one extra release attempt while ownership remains
+    /// Update `held` for releasing an owned key/button and return the release
+    /// `INPUT` when this was the last owner.
+    fn take_held_release(
+        held: &mut BTreeMap<(bool, u32), usize>,
+        identity: (bool, u32),
+        input: INPUT,
+    ) -> Option<INPUT> {
+        let mut pending = None;
+        let _ = Self::update_held(held, identity, false, true, input, |inputs| {
+            pending = Some(inputs[0]);
+            Ok(())
+        });
+        pending
+    }
+    /// Teardown gets one extra release attempt while `SEND_ORDER` remains
     /// locked. A new client cannot press between the failed up and its retry.
+    #[cfg(test)]
     pub(super) fn release_held(
         held: &mut BTreeMap<(bool, u32), usize>,
         identity: (bool, u32),
         input: INPUT,
         mut send: impl FnMut(&[INPUT]) -> Result<()>,
     ) -> Result<()> {
-        Self::update_held(held, identity, false, true, input, |inputs| {
-            send(inputs).or_else(|_| send(inputs))
-        })
+        let Some(input) = Self::take_held_release(held, identity, input) else {
+            return Ok(());
+        };
+        send(&[input]).or_else(|_| send(&[input]))
     }
     pub(super) fn release_owned(&self, keyboard: bool, id: u32, input: INPUT) -> Result<()> {
         let order = SEND_ORDER.lock().unwrap();
         self.release_owned_locked(&order, keyboard, id, input)
     }
+    /// Teardown releases an owned key or button with one retry under
+    /// `SEND_ORDER` without holding `HELD` across `SendInput`.
     pub(super) fn release_owned_locked(
         &self,
         _order: &std::sync::MutexGuard<'_, ()>,
@@ -357,9 +379,14 @@ impl Injector {
         id: u32,
         input: INPUT,
     ) -> Result<()> {
-        Self::release_held(&mut HELD.lock().unwrap(), (keyboard, id), input, |inputs| {
-            self.send(inputs)
-        })
+        let pending = {
+            let mut held = HELD.lock().unwrap();
+            Self::take_held_release(&mut held, (keyboard, id), input)
+        };
+        let Some(input) = pending else {
+            return Ok(());
+        };
+        self.send(&[input]).or_else(|_| self.send(&[input]))
     }
     pub(super) fn update_held(
         held: &mut BTreeMap<(bool, u32), usize>,

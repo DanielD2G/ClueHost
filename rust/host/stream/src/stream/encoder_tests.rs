@@ -19,6 +19,7 @@ pub(super) struct MockEncoder {
     pub(super) due: Option<Instant>,
     pub(super) event: Option<butterpollo_win_graphics::timing::Signal>,
     pub(super) immediate: bool,
+    pub(super) compute_fell_back: bool,
 }
 pub(super) fn frame(idr: bool) -> Encoded {
     Encoded {
@@ -67,6 +68,9 @@ impl EncoderOutput for MockEncoder {
     }
     fn poll_blocks(&self) -> bool {
         !self.immediate
+    }
+    fn compute_fell_back(&self) -> bool {
+        self.compute_fell_back
     }
 }
 
@@ -481,6 +485,7 @@ fn output_resets_the_stall_even_if_the_encoder_backlog_stays_full() -> Result<()
         backlog_since: Some(start),
         recreations: 3,
         device_loss: None,
+        compute_fell_back: false,
         progress: None,
         queries: None,
         stall: crate::soak_fault::EncoderStall::new(None),

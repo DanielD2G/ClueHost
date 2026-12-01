@@ -59,6 +59,9 @@ pub(super) fn ping_timed_out(
     start: Instant,
     timeout: Duration,
 ) -> bool {
+    if session.launch.is_guest_room() {
+        return false;
+    }
     let stopping = session.stopping() || host_stop.load(Ordering::Acquire);
     !stopping && session.media_wait_start(start).elapsed() > timeout
 }
@@ -731,7 +734,7 @@ pub(super) struct WebRtcAudio(pub(super) Box<dyn WebRtcAudioSink>);
 
 impl AudioSink for WebRtcAudio {
     fn ready(&mut self) -> bool {
-        true
+        self.0.has_receivers()
     }
 
     fn send(&mut self, opus: &[u8], captured: Instant, position: u64) -> Result<AudioSendLoss> {

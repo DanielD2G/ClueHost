@@ -350,6 +350,7 @@ impl Encoder {
             let mut e = Self {
                 warnings: std::sync::Arc::new(butterpollo_media_policy::RecordedWarnings::default()),
                 component,
+                initialized: false,
                 context,
                 config: display_config,
                 codec: config.codec,
@@ -633,6 +634,7 @@ impl Encoder {
                     error
                 });
             }
+            e.initialized = true;
             range.validate(e.read(range.name))?;
             if hevc_intra_refresh.is_some() {
                 intra_refresh::validate(

@@ -108,40 +108,67 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
     // A device joining another device's game becomes its guest when `guest_join` lets it
     // (`multiclient`), and may wait for the owner's answer: before the launch lock, so other
     // launches, the owner's among them, go on meanwhile. Otherwise it streams as it always did.
-    let joins_game = resume
-        || matches!(control, Some(Control::Resume | Control::RunningGame))
-        || (control.is_none()
-            && requested != 0
-            && active.as_ref().is_some_and(|game| game.app.id == requested));
     let plain = matches!(control, None | Some(Control::Resume | Control::RunningGame))
         && !args.get("input_only").is_some_and(|v| v == "1")
         && !args.get("remote_monitor").is_some_and(|v| v == "1");
-    let guest = match h.device_guests.gate(
-        &h,
-        &crate::multiclient::Join {
-            client: &client,
-            joins_game,
-            plain,
-        },
-    ) {
-        Ok(crate::multiclient::Gate::Guest { id, .. }) => Some(id),
-        Ok(crate::multiclient::Gate::NotGuest) => None,
-        Err(refusal) => {
-            return launch_response(
-                Err(LaunchFailure(refusal.status(), refusal.message()).into()),
-                requested,
-                if resume { "resume" } else { "gamesession" },
-                resume,
-                false,
-            );
+    let mut gate_attempts = 0u8;
+    let (guest, _transition) = loop {
+        let active_now = remote_game(&h);
+        let joins_game = resume
+            || matches!(control, Some(Control::Resume | Control::RunningGame))
+            || (control.is_none()
+                && requested != 0
+                && active_now
+                    .as_ref()
+                    .is_some_and(|game| game.app.id == requested));
+        let guest = match h.device_guests.gate(
+            &h,
+            &crate::multiclient::Join {
+                client: &client,
+                joins_game,
+                plain,
+            },
+        ) {
+            Ok(crate::multiclient::Gate::Guest { id, .. }) => Some(id),
+            Ok(crate::multiclient::Gate::NotGuest) => None,
+            Err(refusal) => {
+                return launch_response(
+                    Err(LaunchFailure(refusal.status(), refusal.message()).into()),
+                    requested,
+                    if resume { "resume" } else { "gamesession" },
+                    resume,
+                    false,
+                );
+            }
+        };
+        // The device's earlier launch that still prepares is given up for this one, as its
+        // queued launch is (`Sessions::supersede`), rather than waited for.
+        if plain {
+            h.stop_launch(|device| device == client.uuid);
         }
+        let transition = h.launch_transition.lock().unwrap();
+        let joins_now = resume
+            || matches!(control, Some(Control::Resume | Control::RunningGame))
+            || (control.is_none()
+                && requested != 0
+                && remote_game(&h).is_some_and(|game| game.app.id == requested));
+        if guest.is_none() && plain && joins_now && h.device_guests.requires_guest_gate(&h, &client)
+        {
+            drop(transition);
+            gate_attempts += 1;
+            if gate_attempts >= 3 {
+                return launch_response(
+                    Err(LaunchFailure(503, STILL_CLOSING).into()),
+                    requested,
+                    if resume { "resume" } else { "gamesession" },
+                    resume,
+                    false,
+                );
+            }
+            continue;
+        }
+        break (guest, transition);
     };
-    // The device's earlier launch that still prepares is given up for this one, as its
-    // queued launch is (`Sessions::supersede`), rather than waited for.
-    if plain {
-        h.stop_launch(|device| device == client.uuid);
-    }
-    let _transition = h.launch_transition.lock().unwrap();
     let _started = h.launch_started(&client.uuid);
     // Whatever refuses this launch below, a press of Continue here it was for ends with it.
     let attempt = crate::continue_here::Attempt::new(

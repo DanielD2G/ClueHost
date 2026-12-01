@@ -291,8 +291,13 @@ impl RestoreHotkey {
         {
             tracing::info!("restore hotkey pressed; ending streams and restoring the displays");
             let h = h.clone();
-            // Restoring the layout waits on Windows.
-            tokio::task::spawn_blocking(move || release_displays(&h));
+            // Restoring the layout waits on Windows; cancel and wait for any
+            // in-flight launch first so it cannot re-apply the virtual display.
+            tokio::task::spawn_blocking(move || {
+                h.stop_launch(|_| true);
+                let _guard = h.launch_transition.lock().unwrap();
+                release_displays(&h);
+            });
         }
         let revision = h.config_version.load(Ordering::Acquire);
         if self.checked == Some(revision) {

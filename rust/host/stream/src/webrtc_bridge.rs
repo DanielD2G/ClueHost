@@ -62,12 +62,28 @@ pub trait WebRtcAudioSink: Send {
     fn layout(&self) -> &OpusLayout;
     /// Never blocks; a full queue drops the packet.
     fn submit(&self, packet: AudioPacket) -> Submit;
+    /// Whether at least one receiver is attached to consume encoded audio. Defaults to `true` for
+    /// single-owner sessions; PC-owned guest rooms return `false` while zero guests are watching
+    /// so WASAPI capture drains without running Opus encoding.
+    fn has_receivers(&self) -> bool {
+        true
+    }
 }
 
 /// Video sink abstraction implemented by `butterpollo_webrtc::session::Sender`.
 pub trait WebRtcVideoSink: Send {
     fn peer(&self) -> Option<SocketAddr>;
     fn simulated_losses(&self) -> Option<u64>;
+    /// Whether at least one receiver is attached to consume encoded video. Defaults to `true` for
+    /// single-owner sessions; PC-owned guest rooms return `false` while zero guests are watching
+    /// so capture/conversion/encode work is parked.
+    fn has_receivers(&self) -> bool {
+        true
+    }
+    /// Wait up to `timeout` for a receiver to attach (returns early on attach when supported).
+    fn wait_for_receivers(&self, timeout: Duration) {
+        std::thread::sleep(timeout);
+    }
     fn submit(
         &self,
         session: &Session,

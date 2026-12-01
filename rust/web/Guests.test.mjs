@@ -486,3 +486,35 @@ test('Guest.svelte closes any prior stream and ignores duplicate joins while joi
   assert.match(joinBody, /if \(!token \|\| !video \|\| phase === 'joining'\) return;/);
   assert.match(joinBody, /prior\?\.leave\(\)/);
 });
+
+test('GuestStream answers host-initiated ICE restart offers without replacing the peer connection', async () => {
+  const { stream, socket, endings } = joining();
+  socket.open();
+  const remoteOffers = [];
+  const fakePc = {
+    localDescription: null,
+    async setRemoteDescription(desc) {
+      remoteOffers.push(desc);
+    },
+    async createAnswer() {
+      return {
+        type: 'answer',
+        sdp: ['v=0', 'm=audio 9 UDP/TLS/RTP/SAVPF 111', 'a=rtpmap:111 opus/48000/2', ''].join('\r\n'),
+      };
+    },
+    async setLocalDescription(desc) {
+      this.localDescription = desc;
+    },
+    close() {},
+  };
+  Object.assign(stream, { pc: fakePc });
+  socket.say({ type: 'offer', sdp: 'v=0\r\na=ice-ufrag:guestrestart\r\n' });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(endings.length, 0);
+  assert.equal(stream.pc, fakePc);
+  assert.equal(remoteOffers.length, 1);
+  assert.match(remoteOffers[0].sdp, /a=ice-ufrag:guestrestart/);
+  const sent = socket.sent.at(-1);
+  assert.equal(sent.type, 'answer');
+  assert.match(sent.sdp, /stereo=1;sprop-stereo=1/);
+});

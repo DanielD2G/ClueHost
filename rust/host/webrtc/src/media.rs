@@ -132,8 +132,11 @@ pub enum TransportEvent {
     Disconnected,
     /// The ICE path came back; a keyframe has been requested.
     Reconnected,
-    /// The ICE path stayed down past the fast restart delay inside the 12 s grace window.
-    IceRestartNeeded,
+    /// The ICE path stayed down past the fast restart delay inside the 12 s grace window;
+    /// carries the host's ICE-restart SDP offer for the signalling layer to send to the peer.
+    IceRestartNeeded {
+        offer_sdp: String,
+    },
     /// TWCC BWE or congestion feedback selected a new bounded video bitrate target (kbps).
     BitrateEstimate {
         target_kbps: u32,
