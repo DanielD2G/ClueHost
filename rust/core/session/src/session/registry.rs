@@ -185,19 +185,13 @@ impl<P, A> Sessions<P, A> {
             && self.teardown.is_empty()
             && !self.pending.values().any(Launch::live)
     }
-    /// A non-guest, non-guest-room, non-Nucleus stream launch waits for its client, or is still
-    /// being prepared.
+    /// A non-guest, non-guest-room stream launch waits for its client, or is still being prepared.
     pub fn stream_pending(&self) -> bool {
         self.pending.values().any(|p| {
-            p.role == Role::Stream
-                && p.live()
-                && p.guest().is_none()
-                && !p.is_guest_room()
-                && p.nucleus.is_none()
+            p.role == Role::Stream && p.live() && p.guest().is_none() && !p.is_guest_room()
         })
     }
-    /// The devices with a running (not stopping) non-guest, non-guest-room, non-Nucleus stream
-    /// session.
+    /// The devices with a running (not stopping) non-guest, non-guest-room stream session.
     pub fn streaming_devices(&self) -> std::collections::BTreeSet<String> {
         self.active
             .values()
@@ -206,23 +200,17 @@ impl<P, A> Sessions<P, A> {
                     && !s.stopping()
                     && s.launch.guest().is_none()
                     && !s.launch.is_guest_room()
-                    && s.launch.nucleus.is_none()
             })
             .map(|s| s.launch.client.uuid.clone())
             .collect()
     }
-    /// The devices whose non-guest, non-guest-room, non-Nucleus stream launch waits for its
-    /// client or is still being prepared. [`Sessions::start`] moves one to the streaming devices
-    /// under the same lock.
+    /// The devices whose non-guest, non-guest-room stream launch waits for its client or is still
+    /// being prepared. [`Sessions::start`] moves one to the streaming devices under the same lock.
     pub fn launching_devices(&self) -> std::collections::BTreeSet<String> {
         self.pending
             .values()
             .filter(|p| {
-                p.role == Role::Stream
-                    && p.live()
-                    && p.guest().is_none()
-                    && !p.is_guest_room()
-                    && p.nucleus.is_none()
+                p.role == Role::Stream && p.live() && p.guest().is_none() && !p.is_guest_room()
             })
             .map(|p| p.client.uuid.clone())
             .collect()
@@ -464,7 +452,7 @@ mod tests {
     }
 
     #[test]
-    fn streaming_launching_and_pending_exclude_guest_rooms_and_nucleus() {
+    fn streaming_launching_and_pending_exclude_guests_and_guest_rooms() {
         let mut sessions = Sessions::default();
         let peer = IpAddr::V4(Ipv4Addr::LOCALHOST);
 
@@ -479,22 +467,14 @@ mod tests {
             .options
             .insert(super::super::GUEST_ROOM_OPTION.into(), "1".into());
 
-        let mut nucleus = test_launch("coop-s", "coop-player", peer);
-        nucleus.nucleus = Some(super::super::Seat {
-            session: 1,
-            slot: 0,
-        });
-
         let _ = sessions.queue(guest.clone()).unwrap();
         let _ = sessions.queue(guest_room.clone()).unwrap();
-        let _ = sessions.queue(nucleus.clone()).unwrap();
 
         assert!(!sessions.stream_pending());
         assert!(sessions.launching_devices().is_empty());
 
         let _guest_session = sessions.start(guest, Negotiated::default()).unwrap();
         let _room_session = sessions.start(guest_room, Negotiated::default()).unwrap();
-        let _nucleus_session = sessions.start(nucleus, Negotiated::default()).unwrap();
 
         assert!(sessions.streaming_devices().is_empty());
 
