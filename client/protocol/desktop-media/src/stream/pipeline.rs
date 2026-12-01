@@ -3,8 +3,22 @@
 //! the UI thread through [`Shared`].
 
 use std::collections::VecDeque;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+
+/// Monotonic generation bumped whenever a video decoder (or `DecodeBridge`) is rebuilt or
+/// replaced so presentation passes (`Direct`, `PlanesPass`) drop stale COM texture caches at once.
+static DECODER_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// Current decoder rebuild generation.
+pub fn decoder_generation() -> u64 {
+    DECODER_GENERATION.load(Ordering::Acquire)
+}
+
+/// Advances [`decoder_generation`] after a decoder rebuild or backend replacement.
+pub(crate) fn bump_decoder_generation() -> u64 {
+    DECODER_GENERATION.fetch_add(1, Ordering::AcqRel) + 1
+}
 
 mod audio;
 mod audio_list;
@@ -199,6 +213,7 @@ impl Decoder {
     /// that fails.
     fn rebuild(&mut self, setup: &VideoSetup) {
         self.decoder = None;
+        bump_decoder_generation();
         if self.setup_with_notice(setup, false).is_err() || self.decoder.is_none() {
             self.failing.given_up = true;
             self.shared.notify(Notice::DecoderFailed(crate::strings::tr("The video decoder stopped working and could not be opened again.").to_owned()));
@@ -235,6 +250,7 @@ impl Decoder {
         if removed == media::D3d11Removal::RendererLost || self._device.is_removed() {
             eprintln!("nightjar: D3D11 device was lost; stopping decoder for renderer recovery");
             self.decoder = None;
+            bump_decoder_generation();
             self.in_flight.clear();
             self.failing.given_up = true;
             self.shared.notify(Notice::RenderDeviceLost(
@@ -418,6 +434,7 @@ impl Decoder {
             }
         };
         self.decoder = None;
+        bump_decoder_generation();
         match opened {
             Ok(decoder) => {
                 self.shared.notify(Notice::DecoderFallback(now));

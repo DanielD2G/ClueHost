@@ -106,6 +106,80 @@ fn fec_split_kbps(budget: u32, fec: u32) -> u32 {
     }
     (u64::from(budget) * 100 / (100 + u64::from(fec))).max(1) as u32
 }
+/// The stream's output display name alongside a monotonic revision counter so
+/// 1000 Hz control-loop input passes can skip `RwLock::read` while the display
+/// is unchanged. Every write through [`Self::write`] automatically bumps
+/// `revision` after releasing the write guard when the string is mutably accessed.
+pub struct OutputSlot {
+    value: std::sync::RwLock<String>,
+    revision: AtomicU64,
+}
+
+impl OutputSlot {
+    fn new() -> Self {
+        Self {
+            value: std::sync::RwLock::new(String::new()),
+            // Starts above a new peer's zero so its first pass reads the output.
+            revision: AtomicU64::new(1),
+        }
+    }
+
+    pub fn read(&self) -> std::sync::LockResult<std::sync::RwLockReadGuard<'_, String>> {
+        self.value.read()
+    }
+
+    pub fn write(&self) -> std::sync::LockResult<OutputWriteGuard<'_>> {
+        match self.value.write() {
+            Ok(guard) => Ok(OutputWriteGuard {
+                guard: Some(guard),
+                revision: &self.revision,
+                dirty: false,
+            }),
+            Err(poisoned) => Err(std::sync::PoisonError::new(OutputWriteGuard {
+                guard: Some(poisoned.into_inner()),
+                revision: &self.revision,
+                dirty: false,
+            })),
+        }
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
+    }
+}
+
+/// Write guard for [`OutputSlot`] that bumps the revision counter after
+/// releasing the inner write lock whenever the display name was mutably accessed.
+pub struct OutputWriteGuard<'a> {
+    guard: Option<std::sync::RwLockWriteGuard<'a, String>>,
+    revision: &'a AtomicU64,
+    dirty: bool,
+}
+
+impl std::ops::Deref for OutputWriteGuard<'_> {
+    type Target = String;
+
+    fn deref(&self) -> &Self::Target {
+        self.guard.as_deref().expect("output guard live")
+    }
+}
+
+impl std::ops::DerefMut for OutputWriteGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.dirty = true;
+        self.guard.as_deref_mut().expect("output guard live")
+    }
+}
+
+impl Drop for OutputWriteGuard<'_> {
+    fn drop(&mut self) {
+        drop(self.guard.take());
+        if self.dirty {
+            self.revision.fetch_add(1, Ordering::Release);
+        }
+    }
+}
+
 pub struct Session<P = (), A = ()> {
     pub encoder: std::sync::RwLock<String>,
     pub capture_warnings: std::sync::RwLock<Arc<Warnings>>,
@@ -205,7 +279,7 @@ pub struct Session<P = (), A = ()> {
     /// The stream doctor's session-only remedies (`native::doctor`), which end with the stream.
     pub doctor: std::sync::Mutex<crate::native::doctor::Trials>,
     pub started: Instant,
-    pub output: std::sync::RwLock<String>,
+    pub output: OutputSlot,
     /// Whether the stream is currently sending HDR; starts at `config.hdr`,
     /// drops to `false` if a GameStream display leaves HDR, and returns to
     /// `true` once display HDR becomes active again so the encoder, `0x010e`
@@ -334,7 +408,7 @@ impl<P, A> Session<P, A> {
             stats: Stats::default(),
             doctor: Default::default(),
             started,
-            output: std::sync::RwLock::new(String::new()),
+            output: OutputSlot::new(),
             hdr_active: AtomicBool::new(hdr),
             hdr_metadata: Default::default(),
             hdr_revision: AtomicU64::new(1),
@@ -367,6 +441,10 @@ impl<P, A> Session<P, A> {
             )),
             dvr: Default::default(),
         })
+    }
+    /// Monotonic revision bumped whenever `self.output` is written.
+    pub fn output_revision(&self) -> u64 {
+        self.output.revision()
     }
     /// The client's IP: the launch's, or the one it last roamed to.
     pub fn client_ip(&self) -> IpAddr {

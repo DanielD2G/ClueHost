@@ -687,6 +687,11 @@ impl App {
         };
         let pads: Vec<&str> = self.pads.pads.iter().map(|pad| pad.name.as_str()).collect();
         eprintln!("nightjar: {}", controllers_line(&plan.settings, &plan.controllers_from, &pads, plan.gamepad_mask));
+        // Warm the asynchronous AI-enhancement probe while connecting so Frame 1 never stalls.
+        #[cfg(windows)]
+        if plan.settings.upscaling == config::Upscaling::Ai {
+            let _ = stream::enhance::settings_probe(self.renderer_device());
+        }
         // A stream that just ended may still be stopping: this launch's first request waits for it.
         let stopping = self.take_stopping();
         self.attempts.begin(Connecting::start(plan, self.waker.clone(), stopping));

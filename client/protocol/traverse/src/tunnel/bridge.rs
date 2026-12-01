@@ -77,6 +77,8 @@ impl Tunnel {
                 inner.reliable.reset(stream);
                 drop(inner);
                 self.flush();
+                drop(writes);
+                self.wake_by(0);
                 return;
             }
         } else {
@@ -85,10 +87,12 @@ impl Tunnel {
             inner.reliable.reset(stream);
             drop(inner);
             self.flush();
+            drop(writes);
+            self.wake_by(0);
             return;
         }
         let mut tcp = tcp;
-        for write in writes {
+        for write in &writes {
             match write {
                 Outgoing::Data(chunk) => {
                     let result = tcp.write_all(&chunk.data);
@@ -106,7 +110,7 @@ impl Tunnel {
                         inner.connections.remove(&stream);
                         drop(inner);
                         self.flush();
-                        return;
+                        break;
                     }
                 }
                 Outgoing::Finish => {
@@ -114,11 +118,13 @@ impl Tunnel {
                 }
                 Outgoing::Reset => {
                     let _ = tcp.shutdown(Shutdown::Both);
-                    self.wake_by(0);
-                    return;
+                    break;
                 }
             }
         }
+        // Drop remaining buffered chunks before waking `Tunnel::run` so it sees the
+        // decremented `self.shared.queued` byte count immediately instead of stalling.
+        drop(writes);
         self.wake_by(0);
     }
 
@@ -175,9 +181,10 @@ impl Tunnel {
 
     /// Media from this side's local sockets goes out to the peer.
     pub(super) fn forward_media(&self, channel: u8, end: Arc<MediaEnd>) {
-        let mut buffer = vec![0u8; 4096];
+        let mut buffer = vec![0u8; node::UDP_BUFFER_SIZE];
         // Kept for every datagram, so sealing allocates nothing.
         let mut sealed = Vec::with_capacity(buffer.len() + wire::OVERHEAD);
+        let mut last_client: Option<SocketAddr> = None;
         while !self.is_closed() {
             let Ok((length, from)) = end.socket.recv_from(&mut buffer) else {
                 continue;
@@ -187,15 +194,16 @@ impl Tunnel {
             }
             if let Bridge::Device { .. } = self.shared.bridge {
                 // Replies go back to wherever the client last sent from.
-                if *end.client.read().unwrap() != Some(from) {
-                    *end.client.write().unwrap() = Some(from);
+                if last_client != Some(from) {
+                    last_client = Some(from);
+                    end.client.store(Some(from));
                 }
-                self.shared
-                    .last_used
-                    .fetch_max(self.shared.node.now(), Ordering::Relaxed);
+                let now = self.shared.node.now();
+                if self.shared.last_used.load(Ordering::Relaxed) < now {
+                    self.shared.last_used.fetch_max(now, Ordering::Relaxed);
+                }
             }
-            let peer = *self.shared.connected.read().unwrap();
-            if let Some(peer) = peer {
+            if let Some(peer) = self.shared.connected.load() {
                 self.shared
                     .sealer
                     .seal_into(Kind::Media, channel, &buffer[..length], &mut sealed);
@@ -206,16 +214,15 @@ impl Tunnel {
 
     /// Media from the peer goes to this side's local end.
     pub(super) fn media_in(&self, channel: u8, payload: &[u8]) {
-        let Some(end) = self
-            .shared
-            .media
-            .get(channel as usize)
-            .and_then(|slot| slot.read().unwrap().clone())
-        else {
+        let Some(slot) = self.shared.media.get(channel as usize) else {
+            return;
+        };
+        let guard = slot.read().unwrap();
+        let Some(end) = guard.as_ref() else {
             return;
         };
         let to = match &self.shared.bridge {
-            Bridge::Device { .. } => *end.client.read().unwrap(),
+            Bridge::Device { .. } => end.client.load(),
             Bridge::Host { service, ports, .. } => {
                 media_port(ports, channel).map(|port| SocketAddr::new(*service, port))
             }

@@ -348,20 +348,239 @@ fn open_usbipd(_: &Local, _: bool) -> Result<Arc<dyn UsbDevice>, String> {
     Err(trf("The device could not be opened: {}", &[&"usbipd-win"]))
 }
 
+/// USB interface class triple (`bInterfaceClass`, `bInterfaceSubClass`, `bInterfaceProtocol`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct UsbInterfaceClass {
+    pub class: u8,
+    pub subclass: u8,
+    pub protocol: u8,
+}
+
+/// Device-level and interface-level USB class descriptors used to decide whether Windows USB
+/// forwarding must temporarily tear down SDL's gamepad subsystem (`claim_opening`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct UsbClassInfo {
+    pub device_class: u8,
+    pub interfaces: Vec<UsbInterfaceClass>,
+}
+
+const CLASS_AUDIO: u8 = 0x01;
+const CLASS_HID: u8 = 0x03;
+const CLASS_PRINTER: u8 = 0x07;
+const CLASS_MASS_STORAGE: u8 = 0x08;
+const CLASS_SMART_CARD: u8 = 0x0B;
+const CLASS_VIDEO: u8 = 0x0E;
+const CLASS_VENDOR_SPECIFIC: u8 = 0xFF;
+
+/// Vendors whose USB devices include gamepads/controllers (including composite pads that also
+/// expose USB Audio interfaces, such as DualSense / DualShock 4).
+pub(crate) fn is_known_controller_vendor(vid: u16) -> bool {
+    matches!(
+        vid,
+        0x0079 // DragonRise / Mayflash
+            | 0x044F // Thrustmaster
+            | 0x045E // Microsoft (Xbox)
+            | 0x054C // Sony (DualShock / DualSense)
+            | 0x057E // Nintendo
+            | 0x0C12 // Brook / Zeroplus
+            | 0x0E6F // PDP
+            | 0x0EB7 // Fanatec
+            | 0x0F0D // Hori
+            | 0x10F5 // Turtle Beach
+            | 0x146B // BigBen / Nacon
+            | 0x1532 // Razer
+            | 0x20D6 // PowerA
+            | 0x28DE // Valve (Steam Controller / Steam Deck)
+            | 0x2DC8 // 8BitDo
+            | 0x3285 // Nacon
+            | 0x3537 // GameSir
+    )
+}
+
+/// Whether opening `vid:pid` on Windows should trigger full SDL gamepad subsystem teardown
+/// (`claim_opening`) to release HIDAPI/DirectInput handles.
+///
+/// Flash drives, USB DACs, microphones, webcams, printers, and generic non-HID devices return
+/// `false` so bystander controllers stay connected uninterrupted.
+pub(crate) fn needs_gamepad_suspend(
+    vid: u16,
+    pid: u16,
+    info: &UsbClassInfo,
+    attached_controller: bool,
+) -> bool {
+    if attached_controller || nightjar_policy::sc26_hid::is_sc26(vid, pid) {
+        return true;
+    }
+    if info.interfaces.iter().any(|iface| {
+        iface.class == CLASS_VENDOR_SPECIFIC && matches!(iface.subclass, 0x5D | 0x47)
+    }) {
+        // Xbox 360 XInput (FF/5D) and Xbox One/Series GIP (FF/47).
+        return true;
+    }
+    if info.device_class == CLASS_HID {
+        return true;
+    }
+    if info.interfaces.is_empty() {
+        return info.device_class == 0 && is_known_controller_vendor(vid);
+    }
+    let has_non_boot_hid = info.interfaces.iter().any(|iface| {
+        iface.class == CLASS_HID && !(iface.subclass == 0x01 && matches!(iface.protocol, 0x01 | 0x02))
+    });
+    if !has_non_boot_hid {
+        return false;
+    }
+    // Composite media/storage devices (USB DACs, microphones, headsets, webcams) often expose an
+    // auxiliary HID interface for volume/mute buttons; only suspend SDL gamepads for them when
+    // they belong to a known controller vendor (e.g. DualSense / DualShock 4 audio + HID).
+    let has_media_or_storage = info.interfaces.iter().any(|iface| {
+        matches!(
+            iface.class,
+            CLASS_AUDIO | CLASS_VIDEO | CLASS_MASS_STORAGE | CLASS_PRINTER | CLASS_SMART_CARD
+        )
+    });
+    if has_media_or_storage {
+        return is_known_controller_vendor(vid);
+    }
+    true
+}
+
+/// Reads device- and interface-level USB classes of `local` without opening it.
+#[cfg(windows)]
+fn device_class_info(local: &Local) -> UsbClassInfo {
+    let Ok(context) = rusb::Context::new() else { return UsbClassInfo::default() };
+    let Ok(devices) = context.devices() else { return UsbClassInfo::default() };
+    let Some(device) = devices.iter().find(|d| {
+        busid(d.bus_number(), &d.port_numbers().unwrap_or_default()) == local.busid
+            && d.device_descriptor()
+                .is_ok_and(|desc| (desc.vendor_id(), desc.product_id()) == (local.vid, local.pid))
+    }) else {
+        return UsbClassInfo::default();
+    };
+    let device_class = device.device_descriptor().map_or(0, |d| d.class_code());
+    let interfaces = device
+        .active_config_descriptor()
+        .map(|config| {
+            config
+                .interfaces()
+                .flat_map(|iface| {
+                    iface.descriptors().map(|desc| UsbInterfaceClass {
+                        class: desc.class_code(),
+                        subclass: desc.sub_class_code(),
+                        protocol: desc.protocol_code(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    UsbClassInfo { device_class, interfaces }
+}
+
 /// bDeviceClass of `local`, or its first interface's class when that is 0, read from the
 /// descriptors libusb lists without opening it; 0 when it can't tell.
 #[cfg(windows)]
 fn device_class(local: &Local) -> u8 {
-    let Ok(context) = rusb::Context::new() else { return 0 };
-    let Ok(devices) = context.devices() else { return 0 };
-    let device = devices.iter().find(|d| busid(d.bus_number(), &d.port_numbers().unwrap_or_default()) == local.busid
-        && d.device_descriptor().is_ok_and(|desc| (desc.vendor_id(), desc.product_id()) == (local.vid, local.pid)));
-    device.map_or(0, |device| match device.device_descriptor().map(|d| d.class_code()) {
-        Ok(class) if class != 0 => class,
-        _ => device.active_config_descriptor().ok()
-            .and_then(|config| config.interfaces().next().and_then(|i| i.descriptors().next()).map(|s| s.class_code()))
-            .unwrap_or(0),
-    })
+    let info = device_class_info(local);
+    if info.device_class != 0 {
+        info.device_class
+    } else {
+        info.interfaces.first().map_or(0, |iface| iface.class)
+    }
+}
+
+/// Ownership of a `usbipd-win` bind created via UAC before suspending SDL gamepads.
+#[cfg(windows)]
+struct PreShared {
+    cli: Arc<crate::usb_windows::Cli>,
+    journal: crate::usb_windows::Journal,
+    instance_id: String,
+    guid: String,
+}
+
+#[cfg(windows)]
+impl PreShared {
+    fn undo_now(self) {
+        if let Err(e) = crate::usb_windows::unshare(&*self.cli, &self.journal, &self.instance_id, &self.guid) {
+            eprintln!("nightjar: USB: unsharing {} after failed open failed: {e}; the next start retries", self.instance_id);
+        }
+    }
+}
+
+/// Wraps a `usbipd-win` `UsbDevice` whose UAC `usbipd bind` ran ahead of SDL gamepad suspend, so
+/// detaching/closing still unbinds the share Nightjar created.
+#[cfg(windows)]
+struct PreSharedUsbDevice {
+    inner: Arc<dyn UsbDevice>,
+    shared: Mutex<Option<PreShared>>,
+}
+
+#[cfg(windows)]
+impl PreSharedUsbDevice {
+    fn release_share(&self) {
+        let Some(shared) = self.shared.lock().unwrap_or_else(PoisonError::into_inner).take() else {
+            return;
+        };
+        if let Err(e) = std::thread::Builder::new().name("usbipd-unbind".into()).spawn(move || {
+            if let Err(why) = crate::usb_windows::unshare(&*shared.cli, &shared.journal, &shared.instance_id, &shared.guid) {
+                eprintln!("nightjar: USB: {} stays shared through usbipd-win until the next start: {why}", shared.instance_id);
+            }
+        }) {
+            eprintln!("nightjar: USB: no thread to unshare the device ({e}); the next start does");
+        }
+    }
+}
+
+#[cfg(windows)]
+impl UsbDevice for PreSharedUsbDevice {
+    fn describe(&self) -> nightjar_core::usb::wire::Device { self.inner.describe() }
+    fn class(&self) -> u8 { self.inner.class() }
+    fn submit(&self, transfer: nightjar_core::usb::Transfer, done: nightjar_core::usb::Completion) { self.inner.submit(transfer, done); }
+    fn unlink(&self, seqnum: u32) { self.inner.unlink(seqnum); }
+    fn close(&self) {
+        self.inner.close();
+        self.release_share();
+    }
+    fn relay(&self) -> Option<std::io::Result<Arc<dyn nightjar_core::usb::Tunnel>>> { self.inner.relay() }
+}
+
+#[cfg(windows)]
+impl Drop for PreSharedUsbDevice {
+    fn drop(&mut self) {
+        self.release_share();
+    }
+}
+
+/// Runs `usbipd-win` pre-checks and any required UAC `usbipd bind` *before* suspending SDL
+/// gamepads, so waiting on or cancelling the UAC prompt never tears down controllers.
+#[cfg(windows)]
+fn pre_share_usbipd(local: &Local, by_hand: bool) -> Result<Option<PreShared>, String> {
+    use crate::usb_windows::Usbipd;
+    let cli = Arc::new(
+        crate::usb_windows::Cli::find()
+            .ok_or_else(|| tr("usbipd-win isn’t installed. Install it, then press Refresh.").to_owned())?,
+    );
+    let journal = crate::usb_windows::Journal::real()?;
+    let nodes = crate::usb_winusb::nodes()?;
+    let instance_id = match crate::usb_winusb::instance_ids(&nodes, local.vid, local.pid, &ports_of(&local.busid)).as_slice() {
+        [] => return Err(tr("The device was unplugged.").to_owned()),
+        [id] => id.clone(),
+        _ => return Err(tr("Two identical devices are on the same port number of different USB controllers, so Nightjar can’t tell them apart for usbipd-win. Plug one into another port, then press Refresh.").to_owned()),
+    };
+    let state = cli.state()?;
+    let device = crate::usb_windows::find(&state, &instance_id)
+        .ok_or_else(|| tr("usbipd-win doesn’t list this device. Press Refresh and attach again.").to_owned())?;
+    if device.busid().is_none() {
+        return Err(tr("usbipd-win doesn’t list this device. Press Refresh and attach again.").to_owned());
+    }
+    if !by_hand && !device.shared() && !device.attached() {
+        return Err(usbipd_unattended_refusal());
+    }
+    // Verify usbipd-win's service answers on loopback before triggering UAC or suspending pads.
+    std::net::TcpStream::connect_timeout(&crate::usb_windows::LOOPBACK, Duration::from_secs(3))
+        .map_err(|_| tr("usbipd-win isn’t running: start its service, then retry.").to_owned())?;
+    match crate::usb_windows::share_for(&*cli, &journal, device, by_hand)? {
+        crate::usb_windows::Share::Ours { instance_id, guid } => Ok(Some(PreShared { cli, journal, instance_id, guid })),
+        crate::usb_windows::Share::Theirs => Ok(None),
+    }
 }
 
 /// How a device is opened for an attachment.
@@ -733,8 +952,28 @@ fn attach_now(forwarder: &Forwarder, owner: u64, route: Route, by_hand: bool, lo
         return Err(why);
     }
     use crate::usb_arbitration::{Arbitrated, Forwarded, Registry};
+    #[cfg(windows)]
+    let pre_shared = if route == Route::Usbipd && by_hand && !local.usbipd.is_shared() {
+        match pre_share_usbipd(local, by_hand) {
+            Ok(shared) => shared,
+            Err(why) => {
+                eprintln!("nightjar: USB {}: attaching {} failed: {why}", local.busid, local.name);
+                return Err(why);
+            }
+        }
+    } else {
+        None
+    };
+    #[cfg(windows)]
+    let suspend_pads = {
+        let info = device_class_info(local);
+        let attached_pad = crate::gamepad::Gamepads::is_attached_usb_id(local.vid, local.pid);
+        needs_gamepad_suspend(local.vid, local.pid, &info, attached_pad)
+    };
+    #[cfg(not(windows))]
+    let suspend_pads = false;
     let device = Forwarded::new(local.vid, local.pid, &local.busid);
-    let claim = if cfg!(windows) {
+    let claim = if suspend_pads {
         Registry::global().claim_opening(owner, device)
     } else {
         Registry::global().claim(owner, device)
@@ -747,6 +986,16 @@ fn attach_now(forwarder: &Forwarder, owner: u64, route: Route, by_hand: bool, lo
         Route::Usbipd => open_usbipd(local, by_hand),
     };
     claim.finish_opening();
+    #[cfg(windows)]
+    let opened = match (opened, pre_shared) {
+        (Ok(device), Some(shared)) => Ok(Arc::new(PreSharedUsbDevice { inner: device, shared: Mutex::new(Some(shared)) }) as Arc<dyn UsbDevice>),
+        (Ok(device), None) => Ok(device),
+        (Err(e), Some(shared)) => {
+            shared.undo_now();
+            Err(e)
+        }
+        (Err(e), None) => Err(e),
+    };
     let attached = opened.and_then(|device| forwarder.attach(Arbitrated::wrap(device, claim), &local.name).map_err(|e| attach_error(&e)));
     match &attached {
         Ok(request_id) => eprintln!("nightjar: USB {}: asked the PC to attach {} ({:04x}:{:04x}), request {request_id}", local.busid, local.name, local.vid, local.pid),
@@ -815,5 +1064,39 @@ mod opening_tests {
         opening.lock().unwrap().finish("1-2");
         opening.lock().unwrap().finish("1-3");
         assert!(opening.lock().unwrap().busids.is_empty());
+    }
+
+    #[test]
+    fn windows_gamepad_suspend_skips_storage_dac_mic_webcam_and_matches_controllers() {
+        let iface = |class, subclass, protocol| UsbInterfaceClass { class, subclass, protocol };
+        // Flash drive (Mass Storage 0x08): never suspends SDL gamepads.
+        let flash = UsbClassInfo { device_class: 0, interfaces: vec![iface(0x08, 0x06, 0x50)] };
+        assert!(!needs_gamepad_suspend(0x0781, 0x5583, &flash, false));
+        // USB DAC / microphone with Audio (0x01) + auxiliary HID volume/mute buttons (0x03).
+        let dac = UsbClassInfo {
+            device_class: 0,
+            interfaces: vec![iface(0x01, 0x01, 0x00), iface(0x01, 0x02, 0x00), iface(0x03, 0x00, 0x00)],
+        };
+        assert!(!needs_gamepad_suspend(0x1235, 0x8210, &dac, false));
+        // Webcam with Video (0x0E) + Audio (0x01) + HID (0x03).
+        let webcam = UsbClassInfo {
+            device_class: 0xEF,
+            interfaces: vec![iface(0x0E, 0x01, 0x00), iface(0x01, 0x01, 0x00), iface(0x03, 0x00, 0x00)],
+        };
+        assert!(!needs_gamepad_suspend(0x046D, 0x085C, &webcam, false));
+        // Boot keyboard / mouse only: never suspends SDL gamepads.
+        let keyboard = UsbClassInfo { device_class: 0, interfaces: vec![iface(0x03, 0x01, 0x01)] };
+        assert!(!needs_gamepad_suspend(0x045E, 0x07B2, &keyboard, false));
+
+        // DualSense (Sony 0x054C:0x0CE6) with Audio + HID: MUST suspend.
+        assert!(needs_gamepad_suspend(0x054C, 0x0CE6, &dac, false));
+        // Xbox One/Series controller (vendor-specific GIP 0xFF/0x47): MUST suspend.
+        let xbox = UsbClassInfo { device_class: 0xFF, interfaces: vec![iface(0xFF, 0x47, 0xD0)] };
+        assert!(needs_gamepad_suspend(0x045E, 0x0B12, &xbox, false));
+        // Generic HID gamepad / fightstick from unknown vendor: MUST suspend.
+        let generic_pad = UsbClassInfo { device_class: 0, interfaces: vec![iface(0x03, 0x00, 0x00)] };
+        assert!(needs_gamepad_suspend(0x1234, 0x5678, &generic_pad, false));
+        // Any currently attached SDL gamepad (even if unknown class): MUST suspend.
+        assert!(needs_gamepad_suspend(0x9999, 0x0001, &flash, true));
     }
 }

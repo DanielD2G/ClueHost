@@ -4,7 +4,7 @@ use std::io;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rubylight_protocol::roaming::PROBE_FLAG_MEDIA_REBOUND;
 
@@ -147,6 +147,10 @@ pub enum Outcome {
 pub(super) struct Shared {
     pub(super) session: Mutex<ControlSession>,
     pub(super) input: Mutex<InputQueue>,
+    /// Lightweight queue for [`crate::video::VideoSignal`]s from `VideoRecv`/`VideoDec`,
+    /// drained by `ControlClient` before `session.poll()` so video threads never contend on
+    /// `session` during AES-GCM crypto.
+    pub(super) video_signals: Mutex<Vec<(Instant, crate::video::VideoSignal)>>,
     pub(super) stop: AtomicBool,
     /// A producer asked for a service after the last transmit: the control thread continues
     /// instead of waiting, even when its wake datagram was drained with the session's.
@@ -200,6 +204,26 @@ impl ControlHandle {
     /// its next service (at most `MAX_IDLE_WAIT`), such as per-frame connection quality.
     pub fn with_session_quiet<R>(&self, f: impl FnOnce(&mut ControlSession) -> R) -> R {
         f(&mut lock(&self.shared.session))
+    }
+
+    /// Enqueues video signals on a dedicated lightweight queue so `VideoRecv`/`VideoDec`
+    /// never contend on `ControlSession` during AES-GCM encryption or decryption.
+    pub fn push_video_signals(
+        &self,
+        now: Instant,
+        signals: &mut Vec<crate::video::VideoSignal>,
+        urgent: bool,
+    ) {
+        if signals.is_empty() {
+            return;
+        }
+        {
+            let mut pending = lock(&self.shared.video_signals);
+            pending.extend(signals.drain(..).map(|signal| (now, signal)));
+        }
+        if urgent && !self.shared.wake_pending.swap(true, Ordering::AcqRel) {
+            self.shared.waker.wake();
+        }
     }
 
     /// Runs `f` on the input queue and wakes the control thread.
@@ -314,7 +338,8 @@ impl ControlHandle {
         *lock(&self.shared.local) = address;
         // Woken on the old socket, the control thread moves; later wakes go to the new one.
         self.shared.waker.wake();
-        self.shared.waker.retarget(address)
+        self.shared.waker.retarget(address);
+        Ok(())
     }
 
     /// Ends the stream: queued input is sent, then the peer disconnects.

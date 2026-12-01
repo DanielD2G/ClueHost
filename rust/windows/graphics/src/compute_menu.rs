@@ -35,6 +35,9 @@ pub(super) struct Menu {
     ring: Vec<Image>,
     /// The ring texture holding the panel image, and its revision.
     current: Option<(usize, u64)>,
+    /// Per-slot cached menu SRV identity `(ring_index, overlay_revision)` so
+    /// steady-state menu frames skip recreating `at(VIEW)` every frame.
+    slot_srv: [Option<(usize, u64)>; SLOTS],
     upload: Option<Upload>,
     /// Images uploaded and passes recorded, for the tests.
     uploads: u64,
@@ -240,6 +243,11 @@ impl Converter {
                     }
                     Pick::Replace(index) => {
                         self.menu.ring[index] = menu_texture(&device, size)?;
+                        for cached in &mut self.menu.slot_srv {
+                            if cached.is_some_and(|(i, _)| i == index) {
+                                *cached = None;
+                            }
+                        }
                         index
                     }
                 };
@@ -250,16 +258,20 @@ impl Converter {
             }
         };
         let texture = self.menu.ring[index].texture.clone();
-        // SAFETY: The slot is idle, so its view may be rewritten, and `texture` is live.
-        unsafe {
-            device.CreateShaderResourceView(
-                &texture,
-                Some(&super::texture_srv(DXGI_FORMAT_R8G8B8A8_UNORM)),
-                D3D12_CPU_DESCRIPTOR_HANDLE {
-                    ptr: self.heap.GetCPUDescriptorHandleForHeapStart().ptr
-                        + (slot * VIEWS + VIEW) * self.increment as usize,
-                },
-            );
+        let srv_key = (index, overlay.revision);
+        if self.menu.slot_srv[slot] != Some(srv_key) {
+            // SAFETY: The slot is idle, so its view may be rewritten, and `texture` is live.
+            unsafe {
+                device.CreateShaderResourceView(
+                    &texture,
+                    Some(&super::texture_srv(DXGI_FORMAT_R8G8B8A8_UNORM)),
+                    D3D12_CPU_DESCRIPTOR_HANDLE {
+                        ptr: self.heap.GetCPUDescriptorHandleForHeapStart().ptr
+                            + (slot * VIEWS + VIEW) * self.increment as usize,
+                    },
+                );
+            }
+            self.menu.slot_srv[slot] = Some(srv_key);
         }
         let (_, root, pipeline) = self.menu.pipeline.as_ref().expect("made above");
         self.menu.passes += 1;

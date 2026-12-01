@@ -42,6 +42,50 @@ pub struct InputPacket {
     pub delivery: Delivery,
 }
 
+/// Reusable flat buffer of encoded input packets so the control driver encodes and seals input
+/// without allocating a `Vec<u8>` per event.
+#[derive(Default)]
+pub(crate) struct InputBatch {
+    bytes: Vec<u8>,
+    spans: Vec<(std::ops::Range<usize>, u8, Delivery)>,
+}
+
+impl InputBatch {
+    pub(crate) fn clear(&mut self) {
+        self.bytes.clear();
+        self.spans.clear();
+    }
+
+    pub(crate) fn for_each(&self, mut f: impl FnMut(&[u8], u8, Delivery)) {
+        for &(ref range, channel, delivery) in &self.spans {
+            f(&self.bytes[range.clone()], channel, delivery);
+        }
+    }
+}
+
+pub(super) trait InputSink {
+    fn push_event(&mut self, event: &InputEvent, sunshine: bool, channel: u8, delivery: Delivery);
+}
+
+impl InputSink for Vec<InputPacket> {
+    fn push_event(&mut self, event: &InputEvent, sunshine: bool, channel: u8, delivery: Delivery) {
+        self.push(InputPacket {
+            data: event.encode(sunshine),
+            channel,
+            delivery,
+        });
+    }
+}
+
+impl InputSink for InputBatch {
+    fn push_event(&mut self, event: &InputEvent, sunshine: bool, channel: u8, delivery: Delivery) {
+        let start = self.bytes.len();
+        event.append_encoded(sunshine, &mut self.bytes);
+        let end = self.bytes.len();
+        self.spans.push((start..end, channel, delivery));
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InputError {
     /// Input has stopped (`-2` in the C API).

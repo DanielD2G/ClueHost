@@ -80,17 +80,42 @@ fn rfi_batches_ranges_and_idr_supersedes_them() {
     s.poll(t0);
     host_reads(&mut s);
 
-    s.frame_loss(10, 12);
+    // Consecutive invalidations coalesce, while an LTR acknowledgement splits them so an
+    // invalidation never reorders past or swallows an acknowledged reference frame.
+    s.frame_loss(10, 11);
+    s.frame_loss(12, 12);
     s.frame_complete(13, true);
     s.frame_loss(14, 15);
+    s.frame_loss(16, 17);
     s.poll(t0);
     let sent = host_reads(&mut s);
-    assert_eq!(sent.len(), 2);
-    assert_eq!((sent[0].0, sent[0].2), (channel::URGENT, 0x0350));
-    assert_eq!(&sent[0].3[..4], &13u32.to_le_bytes());
-    assert_eq!(sent[1].2, 0x0301);
-    assert_eq!(&sent[1].3[..4], &10u32.to_le_bytes());
-    assert_eq!(&sent[1].3[8..12], &15u32.to_le_bytes());
+    assert_eq!(sent.len(), 3);
+    assert_eq!(sent[0].2, 0x0301);
+    assert_eq!(&sent[0].3[..4], &10u32.to_le_bytes());
+    assert_eq!(&sent[0].3[8..12], &12u32.to_le_bytes());
+    assert_eq!((sent[1].0, sent[1].2), (channel::URGENT, 0x0350));
+    assert_eq!(&sent[1].3[..4], &13u32.to_le_bytes());
+    assert_eq!(sent[2].2, 0x0301);
+    assert_eq!(&sent[2].3[..4], &14u32.to_le_bytes());
+    assert_eq!(&sent[2].3[8..12], &17u32.to_le_bytes());
+
+    // Wrap-safe u32 ordering: ranges crossing u32::MAX..=0 stay valid and coalesce cleanly.
+    s.frame_loss(u32::MAX - 1, u32::MAX);
+    s.frame_loss(0, 1);
+    s.poll(t0);
+    let sent = host_reads(&mut s);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].2, 0x0301);
+    assert_eq!(&sent[0].3[..4], &(u32::MAX - 1).to_le_bytes());
+    assert_eq!(&sent[0].3[8..12], &1u32.to_le_bytes());
+
+    // A genuinely reversed range still falls back to IDR.
+    s.frame_loss(5, 4);
+    s.poll(t0);
+    assert_eq!(
+        host_reads(&mut s).iter().map(|m| m.2).collect::<Vec<_>>(),
+        [0x0302]
+    );
 
     s.frame_loss(20, 21);
     s.request_idr_frame();

@@ -131,7 +131,7 @@ pub(super) struct AudioQueue {
     free_blocks: Vec<FecBlock>,
     rs: ReedSolomon,
     next_rtp_seq: u16,
-    oldest_rtp_base_seq: u16,
+    oldest_rtp_base_seq: Option<u16>,
     last_oos_seq: u16,
     received_oos_data: bool,
     synchronizing: bool,
@@ -151,7 +151,7 @@ impl AudioQueue {
             rs: ReedSolomon::with_parity_matrix(DATA_SHARDS, FEC_SHARDS, &AUDIO_PARITY_MATRIX)
                 .expect("4+2 code"),
             next_rtp_seq: 0,
-            oldest_rtp_base_seq: 0,
+            oldest_rtp_base_seq: None,
             last_oos_seq: 0,
             received_oos_data: false,
             synchronizing: true,
@@ -196,7 +196,7 @@ impl AudioQueue {
 
     fn free_block_head(&mut self) {
         let head = self.blocks.pop_front().expect("the head exists");
-        self.oldest_rtp_base_seq = head.base_seq.wrapping_add(DATA_SHARDS as u16);
+        self.oldest_rtp_base_seq = Some(head.base_seq.wrapping_add(DATA_SHARDS as u16));
         // Completing a block, recovered or not, means we are synchronized with the host.
         self.synchronizing = false;
         if self.free_blocks.len() < CACHED_FEC_BLOCK_LIMIT {
@@ -221,15 +221,15 @@ impl AudioQueue {
             self.stats.packet_count_audio += 1;
 
             // Recent out-of-sequence packets make us give up on blocks less eagerly.
-            if !self.synchronizing && is_before16(header.seq, self.oldest_rtp_base_seq) {
-                self.last_oos_seq = header.seq;
-                self.stats.packet_count_oos += 1;
-                self.received_oos_data = true;
-            } else if self.received_oos_data
-                && is_before16(self.oldest_rtp_base_seq, self.last_oos_seq)
-            {
-                // More than 32767 packets without reordering.
-                self.received_oos_data = false;
+            if let Some(oldest) = self.oldest_rtp_base_seq {
+                if !self.synchronizing && is_before16(header.seq, oldest) {
+                    self.last_oos_seq = header.seq;
+                    self.stats.packet_count_oos += 1;
+                    self.received_oos_data = true;
+                } else if self.received_oos_data && is_before16(oldest, self.last_oos_seq) {
+                    // More than 32767 packets without reordering.
+                    self.received_oos_data = false;
+                }
             }
 
             payload_type = header.packet_type;
@@ -272,14 +272,18 @@ impl AudioQueue {
         }
 
         // Start at the next block boundary, so a stream joined mid-block reports no loss.
-        if self.synchronizing && self.oldest_rtp_base_seq == 0 {
-            self.oldest_rtp_base_seq = base_seq.wrapping_add(DATA_SHARDS as u16);
-            self.next_rtp_seq = self.oldest_rtp_base_seq;
-            self.incompatible_streak = 0;
-            return None;
-        }
+        let oldest = match self.oldest_rtp_base_seq {
+            None => {
+                let start = base_seq.wrapping_add(DATA_SHARDS as u16);
+                self.oldest_rtp_base_seq = Some(start);
+                self.next_rtp_seq = start;
+                self.incompatible_streak = 0;
+                return None;
+            }
+            Some(oldest) => oldest,
+        };
 
-        if is_before16(base_seq, self.oldest_rtp_base_seq) {
+        if is_before16(base_seq, oldest) {
             return None;
         }
 
@@ -384,7 +388,7 @@ impl AudioQueue {
         // A whole block before the oldest one we have was lost: resynchronize on it.
         if is_before16(self.next_rtp_seq, head.base_seq) {
             self.next_rtp_seq = head.base_seq;
-            self.oldest_rtp_base_seq = head.base_seq;
+            self.oldest_rtp_base_seq = Some(head.base_seq);
             return;
         }
         // Wait for a second block before giving up on the first.

@@ -198,11 +198,21 @@ pub(crate) fn kms_display_hdr(_window: *mut SDL_Window) -> bool {
     false
 }
 
+/// Loads stream-overlay fonts while preserving every non-Latin fallback script already active in
+/// `ctx` (from the launcher) and unioning any scripts present in `app_name` / `host_name` so
+/// entering or leaving a stream never wipes fallback fonts or rebuilds the font atlas.
+pub(crate) fn ensure_overlay_fonts(ctx: &egui::Context, lang: strings::Lang, app_name: &str, host_name: &str) {
+    let mut scripts = theme::ScriptSet::current(ctx);
+    scripts.merge(theme::ScriptSet::from_text(app_name));
+    scripts.merge(theme::ScriptSet::from_text(host_name));
+    theme::fonts_for_scripts(ctx, lang, scripts);
+}
+
 pub(crate) fn draw_overlay(gui: &mut Gui, window: *mut SDL_Window, renderer: *mut SDL_Renderer, s: &mut Streaming, overlay: &mut StreamOverlay, pads: &mut Gamepads, shortcuts: &mut shortcuts::Shortcuts) -> bool {
     // Glass holds nothing while a stream plays, and draws no live blur over its video.
     gui.set_over_video(true);
     // A stream started from the command line never drew the launcher, which loads these too.
-    theme::fonts_for(&gui.ctx, strings::current());
+    ensure_overlay_fonts(&gui.ctx, strings::current(), &s.facts.app_name, &s.facts.host_name);
     gui.follow_overlay_zoom(window, s.menu_visible, overlay.ui_zoom, overlay.control_center_scale);
     let mut shortcuts_changed = false;
     // While the game is paused on the PC, its line shows where a toast does.
@@ -449,5 +459,54 @@ pub(crate) fn menu_step(action: Option<Action>, back: bool, repeat: bool, sheet:
         MenuStep::ClosePage
     } else {
         MenuStep::CloseMenu
+    }
+}
+
+#[cfg(test)]
+mod overlay_font_tests {
+    use super::*;
+
+    fn wait_for_scripts(ctx: &egui::Context, expected: theme::ScriptSet, mut poll: impl FnMut()) {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            poll();
+            if theme::ScriptSet::current(ctx) == expected {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for scripts {expected:?}, got {:?}",
+                theme::ScriptSet::current(ctx)
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn ensure_overlay_fonts_preserves_loaded_scripts_and_unions_stream_title() {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let initial = theme::ScriptSet::from_text("ゼルダの伝説");
+        wait_for_scripts(&ctx, initial, || {
+            theme::fonts_for_scripts(&ctx, strings::Lang::En, initial);
+        });
+        assert_eq!(theme::ScriptSet::current(&ctx), initial);
+
+        // Entering an ASCII stream must synchronously keep the launcher's already-loaded
+        // Japanese fallback scripts without resetting the font atlas.
+        ensure_overlay_fonts(&ctx, strings::Lang::En, "Desktop", "Gaming PC");
+        assert_eq!(
+            theme::ScriptSet::current(&ctx),
+            initial,
+            "entering an ASCII stream must not wipe previously loaded non-Latin fallback scripts"
+        );
+
+        // Entering a stream whose title introduces another script unions it without dropping prior scripts.
+        let mut expected = initial;
+        expected.merge(theme::ScriptSet::from_text("Ведьмак"));
+        wait_for_scripts(&ctx, expected, || {
+            ensure_overlay_fonts(&ctx, strings::Lang::En, "Ведьмак", "PC");
+        });
+        assert_eq!(theme::ScriptSet::current(&ctx), expected);
     }
 }

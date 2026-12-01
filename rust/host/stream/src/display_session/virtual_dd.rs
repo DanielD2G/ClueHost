@@ -287,6 +287,32 @@ fn exclude_device(
 }
 
 /// Select, parse, acquire, apply virtual mode after layout, and verify whether
+/// Whether a virtual display launch will acquire `Arrangement::Exclusive`
+/// immediately after creation, making `hotplug::Protection::settle()`'s 500 ms
+/// quiet-period wait redundant because `Lease::acquire` disables all physical
+/// monitors right afterward.
+pub(super) fn planned_exclusive_layout(
+    launch: &Launch,
+    app: Option<&butterpollo_session::state::App>,
+    config: &Config,
+    client_display: Option<HostDisplay>,
+) -> bool {
+    if launch.role != Role::Stream {
+        return false;
+    }
+    let configured = virtual_display_layout(config, &launch.client, app, client_display);
+    if browser_keeps_monitors(launch, configured, true)
+        || matches!(configured, "disabled" | "verify_only")
+    {
+        return false;
+    }
+    Arrangement::parse(configured)
+        .ok()
+        .unwrap_or(Arrangement::Exclusive)
+        == Arrangement::Exclusive
+}
+
+/// Acquire the display arrangement lease (if any) and verify that
 /// Windows took the requested display arrangement.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn acquire_and_verify_layout<'a>(

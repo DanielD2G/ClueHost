@@ -148,11 +148,17 @@ impl Timer {
         self.wait_paced(deadline, Some(signal))
     }
     fn wait_paced(&self, deadline: Instant, signal: Option<&Signal>) -> Result<bool> {
-        let lead = Duration::from_micros(u64::from(self.1.load(Ordering::Relaxed)));
+        let now = Instant::now();
+        let remaining = deadline.saturating_duration_since(now);
+        if remaining.is_zero() {
+            return Ok(false);
+        }
+        let lead_us = self.1.load(Ordering::Relaxed);
+        let lead = effective_paced_lead(lead_us, remaining);
         let Some(target) = deadline.checked_sub(lead) else {
             return Ok(false);
         };
-        if target <= Instant::now() {
+        if target <= now {
             return Ok(false);
         }
         if let Some(signal) = signal {
@@ -162,11 +168,11 @@ impl Timer {
         } else {
             self.until(target);
         }
-        let late = Instant::now().saturating_duration_since(target).as_micros() as u32;
-        self.1.store(
-            paced_lead(self.1.load(Ordering::Relaxed), late),
-            Ordering::Relaxed,
-        );
+        let late = Instant::now()
+            .saturating_duration_since(target)
+            .as_micros()
+            .min(u128::from(u32::MAX)) as u32;
+        self.1.store(paced_lead(lead_us, late), Ordering::Relaxed);
         Ok(false)
     }
     /// Frame claims remain interruptible throughout their timer wait.
@@ -254,6 +260,14 @@ impl Timer {
             // Recheck the monotonic deadline after an early timer or bounded timeout.
         }
     }
+}
+/// Effective wake lead for a paced wait with `remaining` left until its
+/// deadline: never more than half of `remaining`, so a transient scheduling
+/// spike that pushed the adaptive lead near [`PACED_LEAD_MAX_US`] cannot
+/// collapse short sub-millisecond intervals into unpaced bursts or starve
+/// its own decay.
+fn effective_paced_lead(lead_us: u32, remaining: Duration) -> Duration {
+    Duration::from_micros(u64::from(lead_us)).min(remaining / 2)
 }
 /// One-eighth exponential average of measured lateness. A single long stall
 /// moves the lead by at most 1/8 of the cap.

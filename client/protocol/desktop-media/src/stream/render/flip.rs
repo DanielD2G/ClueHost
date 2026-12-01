@@ -30,7 +30,8 @@ impl Streaming {
         if !self.enhancer.as_ref().is_some_and(|enhancer| enhancer.matches(&key)) {
             self.enhancer = None;
             let device = crate::render_device::live_renderer_pointer(renderer, SDL_PROP_RENDERER_D3D11_DEVICE_POINTER);
-            let made = enhance::stream_probe(device)
+            let probed = enhance::cached_probe(device)?;
+            let made = probed
                 .and_then(|capability| capability.ok_or_else(|| "this GPU has neither video super resolution nor RTX Video HDR".to_owned()))
                 .and_then(|capability| enhance::Enhancer::new(renderer, key, capability, self.facts.fps.max(1) as u32));
             match made {

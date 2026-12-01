@@ -174,58 +174,56 @@ impl HostManager {
         {
             if self.inner.vpn_active.load(Ordering::Acquire) {
                 needs_vpn_stun = true;
-            } else {
-                let resolver = self
-                    .inner
-                    .stun_resolver
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .clone();
-                if let Some(remote) = resolver(win.info.external_port) {
-                    candidate.remote_endpoint = Some(remote);
-                }
+            } else if let Some(remote) = self.resolve_external_ipv4(win.info.external_port, None) {
+                candidate.remote_endpoint = Some(remote);
             }
         }
         candidate.sync_shared_from_slots();
-        let _rem_guard = self.inner.removal_lock.lock().unwrap_or_else(|e| e.into_inner());
-        let mut snap = self.upsert_tuple(candidate);
         let uuid = win.info.unique_id.clone();
-        if let Some(arc) = self.get_tuple(&uuid) {
-            let mut t = arc.lock().unwrap_or_else(|e| e.into_inner());
-            if t.removal_tombstone {
-                return snap;
+        let mut stop_internet = false;
+        let snap = {
+            let _rem_guard = self.inner.removal_lock.lock().unwrap_or_else(|e| e.into_inner());
+            let mut snap = self.upsert_tuple(candidate);
+            if let Some(arc) = self.get_tuple(&uuid) {
+                let mut t = arc.lock().unwrap_or_else(|e| e.into_inner());
+                if t.removal_tombstone {
+                    return snap;
+                }
+                t.poll_state.record_poll_success(self.now_ms());
+                apply_server_info(&mut t.snapshot, &win.info, win.candidate.port, &win.candidate);
+                t.snapshot.state = HostReachState::Online;
+                t.snapshot.another_certificate = false;
+                t.snapshot.unreachable = None;
+                t.snapshot.needs_vpn_stun =
+                    needs_vpn_stun && t.snapshot.entry.remote_endpoint.is_none();
+                if win.should_clear_cert {
+                    t.snapshot.entry.shared.server_certificate = None;
+                    t.snapshot.entry.shared.internet_play = None;
+                    t.snapshot.paired = false;
+                    stop_internet = true;
+                } else {
+                    t.snapshot.paired = win.info.paired;
+                }
+                if let Some(caps_json) = win.info.capabilities.to_versioned_json() {
+                    let _ = self.inner.meta.save_capabilities(&uuid, &caps_json);
+                    t.snapshot.capabilities_json = Some(caps_json);
+                }
+                let reply = parse_internet_reply(t.snapshot.entry.shared.internet_play.as_deref());
+                t.snapshot.internet_path = compute_internet_path(
+                    t.snapshot.active_endpoint.as_ref(),
+                    t.snapshot.entry.local_endpoint.as_ref(),
+                    t.snapshot.entry.manual_endpoint.as_ref(),
+                    reply.as_ref(),
+                );
+                t.snapshot.entry.sync_shared_from_slots();
+                let _ = self.inner.store.replace_entry(t.snapshot.entry.clone());
+                snap = t.snapshot.clone();
             }
-            t.poll_state.record_poll_success(self.now_ms());
-            apply_server_info(&mut t.snapshot, &win.info, win.candidate.port, &win.candidate);
-            t.snapshot.state = HostReachState::Online;
-            t.snapshot.another_certificate = false;
-            t.snapshot.unreachable = None;
-            t.snapshot.needs_vpn_stun =
-                needs_vpn_stun && t.snapshot.entry.remote_endpoint.is_none();
-            if win.should_clear_cert {
-                t.snapshot.entry.shared.server_certificate = None;
-                t.snapshot.entry.shared.internet_play = None;
-                t.snapshot.paired = false;
-                internet::stop(&uuid);
-            } else {
-                t.snapshot.paired = win.info.paired;
-            }
-            if let Some(caps_json) = win.info.capabilities.to_versioned_json() {
-                let _ = self.inner.meta.save_capabilities(&uuid, &caps_json);
-                t.snapshot.capabilities_json = Some(caps_json);
-            }
-            let reply = parse_internet_reply(t.snapshot.entry.shared.internet_play.as_deref());
-            t.snapshot.internet_path = compute_internet_path(
-                t.snapshot.active_endpoint.as_ref(),
-                t.snapshot.entry.local_endpoint.as_ref(),
-                t.snapshot.entry.manual_endpoint.as_ref(),
-                reply.as_ref(),
-            );
-            t.snapshot.entry.sync_shared_from_slots();
-            let _ = self.inner.store.replace_entry(t.snapshot.entry.clone());
-            snap = t.snapshot.clone();
+            snap
+        };
+        if stop_internet {
+            internet::stop(&uuid);
         }
-        drop(_rem_guard);
         self.emit(&snap);
         snap
     }
@@ -295,9 +293,11 @@ impl HostManager {
                 stopping.push(h);
             }
         }
-        let _rem_guard = self.inner.removal_lock.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = self.inner.store.delete_by_uuid(uuid)?;
-        let _ = self.inner.meta.forget(uuid)?;
+        {
+            let _rem_guard = self.inner.removal_lock.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = self.inner.store.delete_by_uuid(uuid)?;
+            let _ = self.inner.meta.forget(uuid)?;
+        }
         internet::stop(uuid);
         Ok(())
     }
@@ -500,6 +500,7 @@ impl HostManager {
                     (uuid, Some(t.snapshot.clone()))
                 }
             };
+            drop(_net_guard);
             if let Some(snap) = snap {
                 internet::stop(&uuid);
                 self.emit(&snap);
@@ -719,6 +720,8 @@ pub(super) fn merge_entry_in_memory(dst: &mut HostEntry, src: HostEntry) {
 }
 
 impl HostManager {
+    /// Commits a poll outcome into `t`. Returns `(changed, stop_internet)` so the caller can
+    /// defer `internet::stop(uuid)` and `pool.clear()` until all locks are released.
     pub(super) fn commit_poll_outcome(
         &self,
         t: &mut ManagedTuple,
@@ -726,7 +729,7 @@ impl HostManager {
         now_ms: u64,
         initial_state: HostReachState,
         outcome: PollCommitOutcome,
-    ) -> bool {
+    ) -> (bool, bool) {
         match outcome.winner {
             Some(win) => {
                 t.poll_state.record_poll_success(now_ms);
@@ -736,15 +739,15 @@ impl HostManager {
                 t.snapshot.another_certificate = false;
                 t.snapshot.unreachable = None;
                 t.snapshot.needs_vpn_stun = outcome.needs_vpn_stun;
-                if win.should_clear_cert {
+                let stop_internet = if win.should_clear_cert {
                     t.snapshot.entry.shared.server_certificate = None;
                     t.snapshot.entry.shared.internet_play = None;
                     t.snapshot.paired = false;
-                    internet::stop(uuid);
-                    self.inner.pool.clear();
+                    true
                 } else {
                     t.snapshot.paired = win.info.paired;
-                }
+                    false
+                };
                 if let Some(remote) = outcome.resolved_stun_remote {
                     t.snapshot.entry.remote_endpoint = Some(remote);
                     t.snapshot.needs_vpn_stun = false;
@@ -768,7 +771,7 @@ impl HostManager {
                 );
                 t.snapshot.entry.sync_shared_from_slots();
                 let _ = self.inner.store.replace_entry(t.snapshot.entry.clone());
-                t.snapshot != prev
+                (t.snapshot != prev, stop_internet)
             }
             None => {
                 let offline_now =
@@ -789,11 +792,12 @@ impl HostManager {
                 if let Some(msg) = outcome.unreachable_msg {
                     t.snapshot.unreachable = Some(msg);
                 }
-                t.snapshot.state != prev_state
+                let changed = t.snapshot.state != prev_state
                     || t.snapshot.another_certificate != prev_cert_flag
                     || t.snapshot.unreachable != prev_unreach
                     || t.snapshot.internet_path != prev_path
-                    || t.snapshot.needs_vpn_stun != prev_vpn_stun
+                    || t.snapshot.needs_vpn_stun != prev_vpn_stun;
+                (changed, false)
             }
         }
     }

@@ -537,13 +537,15 @@ impl WakeRelayPeer {
             return;
         };
         let now = unix_now();
+        let mono_now = self.shared.node.now();
         let interfaces = self.shared.lan.interfaces();
-        let decision = self.shared.relay.lock().unwrap().handle(
+        let decision = self.shared.relay.lock().unwrap().handle_at(
             &enrollment,
             &request.device,
             request.from,
             &request.payload,
             now,
+            mono_now,
             &interfaces,
         );
         let reply = match decision {

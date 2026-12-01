@@ -32,24 +32,47 @@ pub(crate) struct Settled {
 /// back any that differ, and stop after two matching reads in a row. `read`
 /// lists the scales of the displays connected now; an error counts as a read
 /// that matched nothing. A display that is not connected is left alone.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn settle(
+    expected: &BTreeMap<String, u32>,
+    read: impl FnMut() -> Result<BTreeMap<String, u32>>,
+    set: impl FnMut(&str, u32) -> Result<()>,
+    sleep: impl FnMut(Duration),
+) -> Settled {
+    settle_until(expected, read, set, sleep, || false)
+}
+
+/// [`settle`] that stops immediately once `abort` returns `true` (for example
+/// when a new launch acquires a virtual display while a background restore is
+/// settling).
+pub(crate) fn settle_until(
     expected: &BTreeMap<String, u32>,
     mut read: impl FnMut() -> Result<BTreeMap<String, u32>>,
     mut set: impl FnMut(&str, u32) -> Result<()>,
     mut sleep: impl FnMut(Duration),
+    mut abort: impl FnMut() -> bool,
 ) -> Settled {
     let mut outcome = Settled::default();
     if expected.is_empty() {
         outcome.settled = true;
         return outcome;
     }
+    if abort() {
+        return outcome;
+    }
     let mut matched_in_a_row = 0;
     let mut waited = 0;
     let last = CHECKS_MS[CHECKS_MS.len() - 1];
     for at in CHECKS_MS {
+        if abort() {
+            break;
+        }
         if at > waited {
             sleep(Duration::from_millis(at - waited));
             waited = at;
+            if abort() {
+                break;
+            }
         }
         outcome.after_ms = at;
         let current = match read() {
@@ -87,6 +110,9 @@ pub(crate) fn settle(
             break;
         }
         for (id, want) in wrong {
+            if abort() {
+                return outcome;
+            }
             outcome.reapplied += 1;
             if let Err(error) = set(id, want) {
                 tracing::warn!(display = %id, scale = want, error = %format!("{error:#}"), "could not put a display's Windows scale back");
@@ -229,5 +255,44 @@ mod tests {
         assert!(!outcome.settled);
         assert_eq!(outcome.drifted, vec!["primary".to_owned()]);
         assert!(outcome.absent.is_empty());
+    }
+
+    #[test]
+    fn settle_until_aborts_immediately_before_and_during_checks() {
+        let expected = BTreeMap::from([("primary".to_owned(), 150)]);
+        let reads = RefCell::new(0usize);
+        let sets = RefCell::new(0usize);
+        let outcome = settle_until(
+            &expected,
+            || {
+                *reads.borrow_mut() += 1;
+                Ok(BTreeMap::from([("primary".to_owned(), 100)]))
+            },
+            |_, _| {
+                *sets.borrow_mut() += 1;
+                Ok(())
+            },
+            |_| {},
+            || true,
+        );
+        assert!(!outcome.settled);
+        assert_eq!(*reads.borrow(), 0);
+        assert_eq!(*sets.borrow(), 0);
+
+        // Abort triggered during the first sleep stops before the second read.
+        let aborted = std::cell::Cell::new(false);
+        let reads = RefCell::new(0usize);
+        let outcome = settle_until(
+            &expected,
+            || {
+                *reads.borrow_mut() += 1;
+                Ok(BTreeMap::from([("primary".to_owned(), 150)]))
+            },
+            |_, _| Ok(()),
+            |_| aborted.set(true),
+            || aborted.get(),
+        );
+        assert!(!outcome.settled);
+        assert_eq!(*reads.borrow(), 1);
     }
 }

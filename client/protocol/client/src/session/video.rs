@@ -22,7 +22,7 @@ pub use queue::{FrameQueue, Item, StagedChunks, Waited, DECODE_UNIT_QUEUE_BOUND}
 pub use queue::{decode_queue_bound, Chunk};
 use queue::{Backlog, FrameReturns, RETURN_BATCH};
 use refresh::KeyFrameRequests;
-use sink::{fec_status, Direct, Sink};
+use sink::{Direct, Sink};
 
 use super::net::{self, NextSocket, PingHandle, Pinger, REBIND_WAIT};
 use super::trace::{PacketTrace, Stream};
@@ -104,8 +104,9 @@ impl VideoShared {
 
 /// Hands the receiver's signals to the control stream: key frame requests, invalidations
 /// (RFI, or a key frame request without it), FEC reports (queued for Sunshine hosts only)
-/// and the per-frame quality and LTR feedback. Only signals that send something wake the
-/// control thread.
+/// and the per-frame quality and LTR feedback. Enqueues onto a dedicated lightweight queue so
+/// `VideoRecv` never contends on `ControlSession` during AES-GCM crypto; only signals that
+/// send something wake the control thread.
 pub fn route(control: &ControlHandle, signals: &mut Vec<VideoSignal>) {
     if signals.is_empty() {
         return;
@@ -119,25 +120,7 @@ pub fn route(control: &ControlHandle, signals: &mut Vec<VideoSignal>) {
                 | VideoSignal::TransportFeedback(_)
         )
     });
-    let now = Instant::now();
-    let apply = |session: &mut crate::control::ControlSession| {
-        for signal in signals.drain(..) {
-            match signal {
-                VideoSignal::RequestIdr => session.request_idr_frame(),
-                VideoSignal::InvalidateFrames { first, last } => session.frame_loss(first, last),
-                VideoSignal::FecStatus(status) => session.frame_fec_status(fec_status(status)),
-                VideoSignal::FecBlock(block) => session.fec_block(block, now),
-                VideoSignal::FrameReceived { frame, ltr } => session.frame_complete(frame, ltr),
-                VideoSignal::FrameSeen { frame } => session.frame_seen(frame, now),
-                VideoSignal::TransportFeedback(report) => session.transport_feedback(report),
-            }
-        }
-    };
-    if urgent {
-        control.with_session(apply);
-    } else {
-        control.with_session_quiet(apply);
-    }
+    control.push_video_signals(Instant::now(), signals, urgent);
 }
 
 /// What the video stream needs from the session to run.

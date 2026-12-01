@@ -32,6 +32,16 @@ impl ScriptSet {
         self.0 |= other.0;
     }
 
+    /// The extra script fallback faces currently active in `ctx` (empty before any were loaded).
+    pub fn current(ctx: &egui::Context) -> Self {
+        ctx.data(|d| d.get_temp::<Self>(extra_scripts_key())).unwrap_or_default()
+    }
+
+    /// Detects non-Latin-1 scripts in `text` (alias for [`scripts_for_text`]).
+    pub fn from_text(text: &str) -> Self {
+        scripts_for_text(text)
+    }
+
     pub fn without_primary(self, lang: Lang) -> Self {
         let covered = match lang {
             Lang::En | Lang::De | Lang::Es | Lang::Fr | Lang::It | Lang::PtBr => 0,

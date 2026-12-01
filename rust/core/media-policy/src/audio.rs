@@ -137,9 +137,14 @@ impl Resampler {
             bail!("unsupported audio rate or layout");
         }
         let polyphase = (rate != 48_000).then(|| build_polyphase_table(rate));
+        let tail_capacity = if polyphase.is_some() {
+            POLYPHASE_CENTER_TAP * channels
+        } else {
+            0
+        };
         Ok(Self {
             queue: VecDeque::new(),
-            tail: Vec::new(),
+            tail: Vec::with_capacity(tail_capacity),
             channels,
             rate,
             phase: 0.,
@@ -310,20 +315,28 @@ impl Resampler {
             let keep = POLYPHASE_CENTER_TAP;
             let available = tail_frames + whole;
             let kept = keep.min(available);
-            let mut next_tail = Vec::with_capacity(kept * self.channels);
             if kept > whole {
                 let from_old = kept - whole;
                 let old_start = (tail_frames - from_old) * self.channels;
-                next_tail.extend_from_slice(&self.tail[old_start..]);
+                self.tail.copy_within(old_start.., 0);
+                self.tail.truncate(from_old * self.channels);
+            } else {
+                self.tail.clear();
             }
             let from_queue = kept.min(whole);
             let queue_start = (whole - from_queue) * self.channels;
-            next_tail.extend(
-                self.queue
-                    .range(queue_start..whole * self.channels)
-                    .copied(),
-            );
-            self.tail = next_tail;
+            let queue_end = whole * self.channels;
+            let (first, second) = self.queue.as_slices();
+            if queue_start < first.len() {
+                let first_end = queue_end.min(first.len());
+                self.tail.extend_from_slice(&first[queue_start..first_end]);
+            }
+            if queue_end > first.len() {
+                let second_start = queue_start.saturating_sub(first.len());
+                let second_end = queue_end - first.len();
+                self.tail
+                    .extend_from_slice(&second[second_start..second_end]);
+            }
         }
         self.phase = consumed - whole as f64;
         self.queue.drain(..whole * self.channels);

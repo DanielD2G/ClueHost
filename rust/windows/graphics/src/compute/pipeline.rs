@@ -168,6 +168,9 @@ pub(super) struct Slot {
     pub(super) capture: Option<crate::capture::GpuImage>,
     pub(super) outputs: Vec<ID3D12Resource>,
     pub(super) waits: Vec<ID3D12Fence>,
+    /// Pointer textures uploaded inline on this slot's command list, kept alive
+    /// until the slot's fence completes even if later evicted from `pointers`.
+    pub(super) pointer_uploads: Vec<ID3D12Resource>,
     /// The HDR statistics pass reading the source after the conversion
     /// (`compute_hdr_stats.rs`): 0 for none, [`hdr_stats::QUEUED`] until it is
     /// submitted, `u64::MAX` while it is.
@@ -190,12 +193,25 @@ impl Slot {
         }
     }
 }
-pub(super) struct PointerUpload {
+/// Reusable upload buffer for cursor texture copies recorded directly into the
+/// active conversion slot's command list (matching `compute_menu::Upload`).
+pub(super) struct PointerUploadBuffer {
+    pub(super) buffer: ID3D12Resource,
+    pub(super) bytes: u64,
+    /// Fence of the conversion slot that last copied from `buffer`, or
+    /// `u64::MAX` while submitted/unknown.
     pub(super) fence: u64,
-    pub(super) _allocator: ID3D12CommandAllocator,
-    pub(super) _list: ID3D12GraphicsCommandList,
-    pub(super) _upload: ID3D12Resource,
-    pub(super) _texture: ID3D12Resource,
+}
+
+/// Newly created pointer texture still in `D3D12_RESOURCE_STATE_COPY_DEST`
+/// waiting for the next conversion slot to copy its pixels and transition it
+/// to `D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE`.
+pub(super) struct PendingPointerUpload {
+    pub(super) texture: ID3D12Resource,
+    pub(super) width: u32,
+    pub(super) height: u32,
+    pub(super) pitch: u32,
+    pub(super) pixels: Arc<[u8]>,
 }
 /// Target texture and UAV layout for [`Converter::convert`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

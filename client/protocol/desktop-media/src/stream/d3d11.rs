@@ -9,7 +9,6 @@ use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
 
 use crate::media;
 use super::gpu_planes::{Lease, Pin, Planes};
-use super::pyrowave_sdk::fence_ready_within;
 
 mod filter;
 mod packed;
@@ -53,6 +52,58 @@ unsafe fn write_cb<T>(context: &ID3D11DeviceContext, buffer: &ID3D11Buffer, valu
     Ok(())
 }
 
+/// Non-blocking watchdog tracking GPU decode-fence progress without stalling the CPU per frame.
+///
+/// Relying on GPU-side `ID3D11DeviceContext4::Wait` avoids blocking the presenting thread on every
+/// decoded frame while still detecting device removal (`GetCompletedValue() == u64::MAX`) or a
+/// hung Vulkan decoder whose fence stops advancing for longer than `deadline`.
+#[derive(Default)]
+struct DecodeFenceWatch {
+    last_completed: u64,
+    highest_submitted: u64,
+    stalled_since: Option<std::time::Instant>,
+}
+
+impl DecodeFenceWatch {
+    fn check(
+        &mut self,
+        completed: u64,
+        fence_value: u64,
+        deadline: std::time::Duration,
+        now: std::time::Instant,
+    ) -> Result<(), String> {
+        if completed == u64::MAX {
+            return Err("the PyroWave decode fence reported device removal".into());
+        }
+        if completed > self.last_completed {
+            self.last_completed = completed;
+            if completed >= self.highest_submitted {
+                self.stalled_since = None;
+            } else {
+                // Fence made forward progress while other work is still in flight: reset stall timer.
+                self.stalled_since = Some(now);
+            }
+        }
+        self.highest_submitted = self.highest_submitted.max(fence_value);
+        if completed < self.highest_submitted {
+            let since = *self.stalled_since.get_or_insert(now);
+            if now.saturating_duration_since(since) >= deadline {
+                return Err(format!(
+                    "the PyroWave decode did not advance past {completed} (waiting for {}) within {deadline:?}: the Vulkan device may be hung or lost",
+                    self.highest_submitted
+                ));
+            }
+        } else {
+            self.stalled_since = None;
+        }
+        Ok(())
+    }
+
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
 /// Converts the GPU PyroWave decoder's planes to linear RGB in the renderer's target texture.
 pub struct PlanesPass {
     context: ID3D11DeviceContext,
@@ -71,6 +122,8 @@ pub struct PlanesPass {
     /// Shader resource views of the plane sets seen so far, for the `Planes` they belong to.
     views: std::collections::HashMap<usize, [Option<ID3D11ShaderResourceView>; 3]>,
     owner: Option<std::sync::Arc<Planes>>,
+    /// Asynchronous non-blocking watchdog for the active `Planes` decode fence.
+    decode_watch: DecodeFenceWatch,
     /// The textures of software-decoded planar pictures (`draw_frame`).
     frame: Option<FramePlanes>,
     /// The copy of the last 4:4:4 decoder picture (`draw_surface`) and the entry that reads it,
@@ -79,12 +132,15 @@ pub struct PlanesPass {
     surface_fragment: Option<ID3D11PixelShader>,
     /// The shaders and constants of `draw_direct`, made with the first one.
     direct: Option<DirectShaders>,
-    /// SDL's back buffer as a render target, for `draw_direct`.
+    /// Transient back-buffer view helper for `draw_direct` (never caches RTVs across flushes).
     back_buffer: BackBuffer,
     /// The 4:4:4 surface `bind_surface` left, for `draw_direct` and `draw_bound_surface`.
     bound: Option<BoundSurface>,
     /// Ring caches for decoder texture descriptions and slice SRVs.
     surface_cache: SurfaceCache,
+    /// Last decoder generation and `DecodeBridge` id seen by `surface_cache`.
+    surface_generation: u64,
+    surface_bridge_id: Option<u64>,
     /// How often `check_surface` asked a texture (a test counts it).
     #[cfg(test)]
     surface_queries: u32,
@@ -139,8 +195,11 @@ impl PlanesPass {
                 DepthClipEnable: true.into(), ScissorEnable: true.into(), ..Default::default() }, Some(&mut raster))?;
             Ok(Self { context, context1, queue, deferred: deferred.unwrap(), device, target: [target_view],
                 vertex: vertex.unwrap(), fragment: fragment.unwrap(), constants: [constants], sampler: [sampler],
-                raster: raster.unwrap(), size: (desc.Width, desc.Height), views: Default::default(), owner: None, frame: None,
-                surface: None, surface_fragment: None, direct: None, back_buffer: BackBuffer::default(), bound: None, surface_cache: SurfaceCache::default(), #[cfg(test)] surface_queries: 0,
+                raster: raster.unwrap(), size: (desc.Width, desc.Height), views: Default::default(), owner: None,
+                decode_watch: DecodeFenceWatch::default(), frame: None,
+                surface: None, surface_fragment: None, direct: None, back_buffer: BackBuffer::default(), bound: None,
+                surface_cache: SurfaceCache::default(), surface_generation: super::pipeline::decoder_generation(),
+                surface_bridge_id: None, #[cfg(test)] surface_queries: 0,
                 mask: Default::default(), mask_view: None })
         }
     }
@@ -198,15 +257,26 @@ impl PlanesPass {
     pub fn release_surface(&mut self) {
         self.bound = None;
         self.surface_cache.clear();
+        self.surface_generation = super::pipeline::decoder_generation();
+        self.surface_bridge_id = None;
     }
 
-    /// Lets go of SDL's back buffer, for a frame the pass does not draw into it (SDL may resize then).
+    fn sync_surface_generation(&mut self, bridge_id: Option<u64>) {
+        let gen_now = super::pipeline::decoder_generation();
+        if self.surface_generation != gen_now || self.surface_bridge_id != bridge_id {
+            self.surface_generation = gen_now;
+            self.surface_bridge_id = bridge_id;
+            self.surface_cache.clear();
+        }
+    }
+
+    /// No-op: back-buffer views are acquired transiently and never cached across flushes.
     pub fn release_back_buffer(&mut self) {
         self.back_buffer.release();
     }
 
-    /// The view of SDL's back buffer to draw into, once SDL's queue has run (the caller flushed
-    /// the renderer); see `BackBuffer`.
+    /// Acquires a transient view of SDL's back buffer after SDL's queue has run (the caller
+    /// flushed the renderer); see `BackBuffer`.
     ///
     /// # Safety
     /// `swap_chain` is the live swap chain of the renderer this pass's device belongs to.
@@ -215,15 +285,11 @@ impl PlanesPass {
         unsafe { self.back_buffer.view(swap_chain, size) }
     }
 
-    /// Call before SDL runs its queue: a view for another swap chain or size goes.
-    pub fn keep_back_buffer_if(&mut self, swap_chain: usize, size: (i32, i32)) {
-        self.back_buffer.keep_if(swap_chain, size);
-    }
-
     /// Draws a 4:4:4 D3D11VA picture (`media::FRAME_D3D11_444`: AYUV, Y410 or Y416) into the
     /// target, converted as a planar picture is: its slice is copied under FFmpeg's device lock
     /// into a texture of the pass, which the surface entry reads.
     pub fn draw_surface(&mut self, frame: &media::Frame, info: &media::FrameInfo, parameters: &[u32; 8]) -> Result<(), String> {
+        self.sync_surface_generation(frame.d3d11_bridge_id());
         frame.wait_d3d11_ready()?;
         let surface = frame.d3d11_surface().ok_or("the picture is not a Direct3D 11 decoder surface")?;
         let raw = surface.texture;
@@ -300,6 +366,7 @@ impl PlanesPass {
     /// frame and draws under its lock): true. Otherwise, or when no view of it can be made, its
     /// slice is copied now into the pass's texture (under the decoder's lock): false.
     pub fn bind_surface(&mut self, frame: &media::Frame, info: &media::FrameInfo, parameters: &[u32; 8], in_place: bool) -> Result<bool, String> {
+        self.sync_surface_generation(frame.d3d11_bridge_id());
         frame.wait_d3d11_ready()?;
         let surface = frame.d3d11_surface().ok_or("the picture is not a Direct3D 11 decoder surface")?;
         let raw = surface.texture;
@@ -363,6 +430,7 @@ impl PlanesPass {
     pub fn retarget(&mut self, planes: &std::sync::Arc<Planes>) {
         if !self.owner.as_ref().is_some_and(|owner| std::sync::Arc::ptr_eq(owner, planes)) {
             self.views.clear();
+            self.decode_watch.reset();
             self.owner = Some(planes.clone());
         }
     }
@@ -414,11 +482,18 @@ impl PlanesPass {
         Ok(())
     }
 
+    fn check_decode_fence(&mut self, planes: &Planes, fence_value: u64, deadline: std::time::Duration) -> Result<(), String> {
+        // SAFETY: `planes.decode_fence()` is a live shared `ID3D11Fence` on `self.device`.
+        let completed = unsafe { planes.decode_fence().GetCompletedValue() };
+        self.decode_watch.check(completed, fence_value, deadline, std::time::Instant::now())
+    }
+
     fn record(&mut self, planes: &std::sync::Arc<Planes>, set: usize, fence_value: u64, parameters: &[u32; 8], deadline: std::time::Duration, rows: Option<(u32, u32)>) -> Result<(), String> {
         self.retarget(planes);
-        fence_ready_within(planes.decode_fence(), fence_value, deadline)?;
+        self.check_decode_fence(planes, fence_value, deadline)?;
         let views = self.views(planes, set).map_err(|e| format!("cannot read the PyroWave planes: {e}"))?;
-        // SAFETY: The immediate context belongs to this (the presenting) thread.
+        // SAFETY: The immediate context belongs to this (the presenting) thread; ordering is
+        // enforced GPU-side via `ID3D11DeviceContext4::Wait` without stalling the CPU per frame.
         unsafe {
             self.queue.Wait(planes.decode_fence(), fence_value).map_err(|e| format!("cannot order the picture after the PyroWave decode: {e}"))?;
         }
@@ -432,8 +507,9 @@ impl PlanesPass {
         let frame = self.frame.as_ref().unwrap();
         for (plane, texture) in frame.textures.iter().enumerate() {
             // SAFETY: The plane pointer and pitch come from the live AVFrame, whose plane holds
-            // the texture's rows; the deferred context copies the data when it records.
-            unsafe { self.deferred.UpdateSubresource(texture, 0, None, info.data[plane].cast_const().cast(), info.linesize[plane] as u32, 0) };
+            // the texture's rows; immediate-context `UpdateSubresource` avoids deferred command-list
+            // double-copying and touches no pipeline state.
+            unsafe { self.context.UpdateSubresource(texture, 0, None, info.data[plane].cast_const().cast(), info.linesize[plane] as u32, 0) };
         }
         let views = frame.views.clone();
         self.record_views(&views, parameters, None).map_err(|e| format!("cannot record the picture's plane pass: {e}"))
@@ -509,9 +585,10 @@ impl PlanesPass {
             DirectSource::Lease { lease, fence_value, deadline } => {
                 let planes = lease.planes().clone();
                 self.retarget(&planes);
-                fence_ready_within(planes.decode_fence(), *fence_value, *deadline)?;
+                self.check_decode_fence(&planes, *fence_value, *deadline)?;
                 let views = self.views(&planes, lease.set()).map_err(|e| format!("cannot read the PyroWave planes: {e}"))?;
-                // SAFETY: The immediate context belongs to this (the presenting) thread.
+                // SAFETY: The immediate context belongs to this (the presenting) thread; ordering
+                // is enforced GPU-side via `ID3D11DeviceContext4::Wait` without stalling the CPU.
                 unsafe { self.queue.Wait(planes.decode_fence(), *fence_value) }.map_err(|e| format!("cannot order the picture after the PyroWave decode: {e}"))?;
                 (planes_entry, 1, views, 3, *parameters)
             }
@@ -548,7 +625,10 @@ impl PlanesPass {
             c.PSSetConstantBuffers(0, Some(&[self.constants[0].clone(), Some(buffer.clone())]));
             c.Draw(3, 0);
             let mut commands = None;
-            c.FinishCommandList(false, Some(&mut commands)).map_err(|e| format!("cannot record the direct plane pass: {e}"))?;
+            if let Err(e) = c.FinishCommandList(false, Some(&mut commands)) {
+                c.ClearState();
+                return Err(format!("cannot record the direct plane pass: {e}"));
+            }
             let commands = commands.ok_or("no command list")?;
             lock(&mut || self.context.ExecuteCommandList(&commands, true));
         }
@@ -576,14 +656,9 @@ impl PlanesPass {
         let frame = self.frame.as_ref().unwrap();
         for (plane, texture) in frame.textures.iter().enumerate() {
             // SAFETY: The plane pointer and pitch come from the live AVFrame, whose plane holds
-            // the texture's rows; the deferred context copies the data when it records.
-            unsafe { self.deferred.UpdateSubresource(texture, 0, None, info.data[plane].cast_const().cast(), info.linesize[plane] as u32, 0) };
-        }
-        // SAFETY: The deferred context records the uploads; the immediate one runs them.
-        unsafe {
-            let mut commands = None;
-            self.deferred.FinishCommandList(false, Some(&mut commands)).map_err(|e| format!("cannot record the picture's plane upload: {e}"))?;
-            self.context.ExecuteCommandList(commands.as_ref().ok_or("no command list")?, true);
+            // the texture's rows; immediate-context `UpdateSubresource` avoids deferred command-list
+            // double-copying and touches no pipeline state.
+            unsafe { self.context.UpdateSubresource(texture, 0, None, info.data[plane].cast_const().cast(), info.linesize[plane] as u32, 0) };
         }
         Ok(())
     }

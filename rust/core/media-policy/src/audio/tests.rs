@@ -449,3 +449,77 @@ fn ninety_six_khz_polyphase_resampler_attenuates_ultrasonic_aliasing() {
         "40 kHz at 96 kHz should not alias into passband: {ultrasonic}"
     );
 }
+
+#[test]
+fn resampler_inplace_tail_matches_reference_and_never_reallocates() {
+    // Exercise whole < POLYPHASE_CENTER_TAP (e.g. 1-2 frames at 44.1 kHz / 8 kHz),
+    // whole == POLYPHASE_CENTER_TAP, and whole > POLYPHASE_CENTER_TAP (96 kHz),
+    // including VecDeque wraparound across many small reads.
+    for (rate, channels, read_frames) in [
+        (44_100, 2, 1),
+        (44_100, 2, 2),
+        (44_100, 6, 3),
+        (8_000, 2, 4),
+        (96_000, 2, 5),
+        (96_000, 8, 240),
+    ] {
+        let mut chunked = Resampler::new(rate, channels).unwrap();
+        let mut bulk = Resampler::new(rate, channels).unwrap();
+        let tail_ptr = chunked.tail.as_ptr();
+        let tail_cap = chunked.tail.capacity();
+        assert_eq!(tail_cap, POLYPHASE_CENTER_TAP * channels);
+
+        let total_in = (rate as usize / 20).max(400);
+        let mut input = Vec::with_capacity(total_in * channels);
+        for f in 0..total_in {
+            for ch in 0..channels {
+                let s = ((f * 13 + ch * 7) as f32 * 0.031).sin() * 0.8;
+                input.push(s);
+            }
+        }
+        bulk.push_slice_clamped(&input);
+
+        let mut chunked_out = Vec::new();
+        let mut scratch = Vec::new();
+        // Feed in uneven slices so `queue` wraps around its internal ring buffer.
+        let step_frames = 17;
+        for slice in input.chunks(step_frames * channels) {
+            chunked.push_slice_clamped(slice);
+            while chunked.read_into(read_frames, &mut scratch) {
+                chunked_out.extend_from_slice(&scratch);
+                assert_eq!(
+                    chunked.tail.as_ptr(),
+                    tail_ptr,
+                    "tail buffer reallocated for {rate} Hz {channels} ch"
+                );
+                assert_eq!(chunked.tail.capacity(), tail_cap);
+            }
+        }
+        let expected_frames = chunked_out.len() / channels;
+        assert!(expected_frames > 16, "{rate} Hz {channels} ch");
+        let bulk_out = bulk.read(expected_frames).unwrap();
+        assert_eq!(chunked_out.len(), bulk_out.len());
+        // After the initial pre-roll taps (first `POLYPHASE_CENTER_TAP` input frames,
+        // where missing negative taps fall back to `self.queue[ch]`), chunked and bulk
+        // resampling must match identically, proving the in-place `tail` ring preserves
+        // every tap across all `whole` counts and `VecDeque` wraps.
+        let skip_frames =
+            ((POLYPHASE_CENTER_TAP as f64) * 48_000.0 / f64::from(rate)).ceil() as usize + 1;
+        let skip = skip_frames * channels;
+        assert!(
+            chunked_out.len() > skip + 8 * channels,
+            "{rate} Hz {channels} ch"
+        );
+        for (idx, (a, b)) in chunked_out[skip..]
+            .iter()
+            .zip(&bulk_out[skip..])
+            .enumerate()
+        {
+            assert!(
+                (a - b).abs() <= 1e-6,
+                "{rate} Hz {channels} ch sample {}: chunked={a} bulk={b}",
+                idx + skip
+            );
+        }
+    }
+}

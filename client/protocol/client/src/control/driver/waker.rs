@@ -2,13 +2,15 @@
 
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
+use std::sync::{Mutex, PoisonError};
 
-/// Wakes the control thread with a datagram to the control socket; connected to it, so a
-/// moved control socket ([`super::ControlHandle::move_to`]) is a reconnect away. Bound to the
-/// unspecified address, so it still reaches the control socket after a roam took the old
-/// local address away.
+/// Wakes the control thread with a datagram to the control socket via `send_to`; the target
+/// lives behind a mutex so concurrent `wake()` and `retarget()` calls never race on a shared
+/// socket's `connect()` peer. Bound to the unspecified address, so it still reaches the control
+/// socket after a roam took the old local address away.
 pub(super) struct Waker {
     pub(super) socket: UdpSocket,
+    target: Mutex<SocketAddr>,
 }
 
 /// Where wakes for the control socket at `enet_local` go. A specific local address keeps its
@@ -37,15 +39,24 @@ impl Waker {
         let target = wake_target(enet_local);
         let socket = UdpSocket::bind(wake_bind(target))?;
         socket.set_nonblocking(true)?;
-        socket.connect(target)?;
-        Ok(Self { socket })
+        Ok(Self {
+            socket,
+            target: Mutex::new(target),
+        })
     }
 
-    pub(super) fn retarget(&self, enet_local: SocketAddr) -> io::Result<()> {
-        self.socket.connect(wake_target(enet_local))
+    pub(super) fn retarget(&self, enet_local: SocketAddr) {
+        let target = wake_target(enet_local);
+        *self.target.lock().unwrap_or_else(PoisonError::into_inner) = target;
     }
 
     pub(super) fn wake(&self) {
-        let _ = self.socket.send(&[0]);
+        let target = *self.target.lock().unwrap_or_else(PoisonError::into_inner);
+        let _ = self.socket.send_to(&[0], target);
+    }
+
+    #[cfg(test)]
+    pub(super) fn target(&self) -> SocketAddr {
+        *self.target.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

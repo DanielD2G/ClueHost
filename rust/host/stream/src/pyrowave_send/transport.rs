@@ -13,6 +13,7 @@ pub(super) fn run(
 ) -> Result<()> {
     let _priority =
         crate::video_send::send_priority(config.boolean("video_send_mmcss_only", false));
+    let pacing_config = crate::video_send::recovery::PacingConfig::from_config(&config, true);
     let timer = Timer::new()?;
     let mut batch = Batch::default();
     batch.dont_fragment = crate::stream::video_refuses_fragmentation();
@@ -48,7 +49,7 @@ pub(super) fn run(
         let report = route_check.due(Instant::now(), frame.peer);
         let route = link_watch.get(frame.peer);
         let client = client_path(&current);
-        let bps = pace(&current, &config, frame.kbps, frame.wire_frame, route);
+        let bps = pace_with(&current, pacing_config, frame.kbps, frame.wire_frame, route);
         send_buffer.fit(&socket, bps);
         if report {
             crate::video_send::check_route_mtu(
@@ -108,9 +109,11 @@ pub(super) fn run(
                 let send_at = Instant::now();
                 let bytes = batch.send(&socket, &remaining[..count], frame.peer)?;
                 let left = batch.sent_packets();
-                if left > 0 {
-                    current.transport_sent.record(
-                        &remaining[..left],
+                let sent_mask = batch.last_sent_mask();
+                if sent_mask != 0 {
+                    current.transport_sent.record_mask(
+                        &remaining[..count],
+                        sent_mask,
                         network_pacing::overhead(ipv6),
                         send_at,
                     );
@@ -330,7 +333,25 @@ fn client_path(current: &Session) -> ClientPath {
 }
 
 /// The pace for picture `wire_frame` of `kbps` on `route`.
+#[cfg(test)]
 fn pace(current: &Session, config: &Config, kbps: u32, wire_frame: u32, route: Link) -> u64 {
+    pace_with(
+        current,
+        crate::video_send::recovery::PacingConfig::from_config(config, true),
+        kbps,
+        wire_frame,
+        route,
+    )
+}
+
+/// [`pace`] using cached per-stream [`crate::video_send::recovery::PacingConfig`].
+fn pace_with(
+    current: &Session,
+    pacing: crate::video_send::recovery::PacingConfig,
+    kbps: u32,
+    wire_frame: u32,
+    route: Link,
+) -> u64 {
     let client = client_path(current);
     // Use a stable budget so different scene sizes cannot continually
     // reset the controller's feedback window. Warn on actual wire demand.
@@ -341,7 +362,7 @@ fn pace(current: &Session, config: &Config, kbps: u32, wire_frame: u32, route: L
         current.stream_mode().period(),
     );
     let base = network_pacing::pyrowave_route_rate_bps_following_client(
-        config.manual_pacing_kbps().unwrap_or(0),
+        pacing.manual_pacing_kbps,
         kbps,
         route.bps,
         network_pacing::route_is_wireless(
@@ -350,10 +371,7 @@ fn pace(current: &Session, config: &Config, kbps: u32, wire_frame: u32, route: L
         ),
         needed,
         client,
-        config.boolean(
-            "pacing_follow_client_link",
-            network_pacing::follow_client_link_default(true),
-        ),
+        pacing.follow_client_link,
     );
     let paced = current.video_pacing_bps(base, needed);
     let safe = network_pacing::pyrowave_route_rate_bps(

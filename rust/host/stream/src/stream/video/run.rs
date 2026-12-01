@@ -771,6 +771,7 @@ impl SessionThread<'_> {
                 fresh,
                 recovering,
                 &pacing,
+                raw_image.gpu.refresh_hz(),
             );
             last_image = Some(Arc::downgrade(&raw_image));
             // An allocation can later reuse this image's address;

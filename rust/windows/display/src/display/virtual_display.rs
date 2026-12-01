@@ -199,7 +199,7 @@ impl VirtualDisplay {
         let mut duplicated: Option<Monitor> = None;
         let others = rubylight_vdd::others(self.id);
         while Instant::now() < deadline {
-            if let Ok(monitors) = monitors()
+            if let Ok(monitors) = basic_monitors()
                 && let Some(m) = listed(&monitors, luid, target, &others)
             {
                 if !cloned_with_physical(&monitors, m) {
@@ -376,8 +376,9 @@ impl VirtualDisplay {
     pub(super) fn finish_hotplug(&mut self, stage: &str) -> Result<()> {
         if self.startup_protection.is_some() {
             let owned = self.hotplug_monitor()?.clone();
+            let skip_settle = self.options.skip_hotplug_settle;
             let protection = self.startup_protection.as_mut().unwrap();
-            if let Err(error) = protection.settle(&owned, stage) {
+            if let Err(error) = protection.settle(&owned, stage, skip_settle) {
                 // The guard covers startup only and is a courtesy to the other
                 // displays: end it and keep streaming rather than fail.
                 tracing::warn!(
@@ -577,7 +578,7 @@ impl VirtualDisplay {
             || Topology::query()?.shows(&routes, self.hotplug_monitor()?, device_info),
             || {
                 let path = &self.hotplug_monitor()?.monitor_device_path;
-                Ok(listed_by_path(monitors()?, path).is_some())
+                Ok(listed_by_path(basic_monitors()?, path).is_some())
             },
             || Topology::query_all()?.shows(&routes, self.hotplug_monitor()?, device_info),
         )? {

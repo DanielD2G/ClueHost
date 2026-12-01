@@ -643,3 +643,72 @@ fn a_full_queue_drops_new_transitions_but_still_merges() {
     assert_eq!(events.len(), QUEUE_LIMIT);
     assert_eq!(events.back(), Some(&state(0, 1, QUEUE_LIMIT as u32 - 1, 5)));
 }
+
+#[test]
+fn idle_reports_fast_path_skips_mutexes_and_audio_input_wakes_outside_poll_interval() {
+    let gate = Arc::new(Gate::default());
+    gate.open();
+    let log = Arc::new(Mutex::new(Vec::new()));
+    // Stretch the feedback poll interval to 5 seconds so audio input can only be
+    // delivered promptly if `GamepadThread::audio` wakes the worker and drains
+    // `audio_input` outside the feedback poll gate.
+    let pads = GamepadThread::spawn_polled(
+        {
+            let (gate, log) = (gate.clone(), log.clone());
+            move || {
+                Ok(Fake {
+                    gate: gate.clone(),
+                    log: log.clone(),
+                    plugged: false,
+                    feedback: vec![],
+                })
+            }
+        },
+        Default::default(),
+        Polling {
+            every: Duration::from_secs(5),
+            fast: false,
+            backoff: BACKOFF,
+            reopen: REOPEN,
+        },
+    )
+    .unwrap();
+
+    // When idle (`feedback_pending == false`), `reports()` must return empty without
+    // acquiring the haptics, reports, or speaker mutexes.
+    assert!(!pads.shared.feedback_pending.load(Ordering::Acquire));
+    {
+        let _h = pads.shared.haptics.lock().unwrap();
+        let _r = pads.reports.lock().unwrap();
+        let _s = pads.shared.speaker.lock().unwrap();
+        assert_eq!(pads.reports().count(), 0);
+    }
+
+    // Plug controller 0 so the worker enters its 5 s feedback sleep.
+    pads.send(Event::Arrival {
+        id: 0,
+        kind: 2,
+        capabilities: 0x30,
+        buttons: 0,
+    });
+    assert!(pads.wait_ready(1, Duration::from_secs(1)));
+    // Arrival emits a Motion report which must set `feedback_pending` and drain cleanly.
+    gate.wait_until(|| pads.shared.feedback_pending.load(Ordering::Acquire));
+    let reports: Vec<_> = pads.reports().collect();
+    assert!(
+        reports
+            .iter()
+            .any(|r| matches!(r, PadReport::Motion { id: 0, .. }))
+    );
+    assert!(!pads.shared.feedback_pending.load(Ordering::Acquire));
+
+    // Now push controller microphone PCM while the worker is sleeping for 5 seconds:
+    // it must wake and deliver to `pads.audio(...)` well under 500 ms.
+    let started = Instant::now();
+    pads.audio(0, controller_audio::MICROPHONE, &[9; 16]);
+    gate.wait_until(|| audio_count(&log) == 1);
+    assert!(
+        started.elapsed() < Duration::from_millis(500),
+        "audio input waited for the 5 s feedback poll instead of waking immediately"
+    );
+}

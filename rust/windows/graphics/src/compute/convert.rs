@@ -2,9 +2,19 @@
 
 use super::*;
 
+/// One staged cursor copy from the converter's reusable upload buffer into a
+/// newly created pointer texture, recorded on the active conversion slot.
+pub(super) struct PointerCopy {
+    pub(super) texture: ID3D12Resource,
+    pub(super) offset: u64,
+    pub(super) width: u32,
+    pub(super) height: u32,
+    pub(super) pitch: u32,
+}
+
 impl Converter {
-    /// The pointer shape as a texture on this device, uploaded when it
-    /// changes. The conversion follows the upload on the same queue.
+    /// The pointer shape as a texture on this device, staged for inline upload
+    /// on the next conversion slot's command list when it changes.
     pub(crate) fn pointer(&mut self, cursor: &crate::cursor::Cursor) -> Result<ID3D12Resource> {
         self.compute.ensure_active()?;
         self.release_completed();
@@ -14,8 +24,9 @@ impl Converter {
         {
             return Ok(texture);
         }
-        // SAFETY: `cursor.pixels` holds `width * height` RGBA pixels and `upload` `pitch * height`
-        // bytes, so each row copy stays in both; `uploads` retains the copy's objects to its fence.
+        // SAFETY: `self.compute.device` is a live D3D12 device and the texture
+        // starts in `COPY_DEST` until the active conversion slot records its
+        // `CopyTextureRegion` and transitions it to `NON_PIXEL_SHADER_RESOURCE`.
         unsafe {
             let device = &self.compute.device;
             let desc = D3D12_RESOURCE_DESC {
@@ -41,88 +52,12 @@ impl Converter {
                 },
                 D3D12_HEAP_FLAG_NONE,
                 &desc,
-                D3D12_RESOURCE_STATE_COMMON,
+                D3D12_RESOURCE_STATE_COPY_DEST,
                 None,
                 &mut texture,
             )?;
             let texture = texture.context("no pointer texture")?;
             let pitch = (cursor.width * 4).div_ceil(256) * 256;
-            let mut upload: Option<ID3D12Resource> = None;
-            device.CreateCommittedResource(
-                &D3D12_HEAP_PROPERTIES {
-                    Type: D3D12_HEAP_TYPE_UPLOAD,
-                    ..Default::default()
-                },
-                D3D12_HEAP_FLAG_NONE,
-                &buffer_desc(u64::from(pitch * cursor.height)),
-                D3D12_RESOURCE_STATE_GENERIC_READ,
-                None,
-                &mut upload,
-            )?;
-            let upload = upload.context("no pointer upload buffer")?;
-            let mut mapped = std::ptr::null_mut();
-            upload.Map(0, None, Some(&mut mapped))?;
-            let row = (cursor.width * 4) as usize;
-            for y in 0..cursor.height as usize {
-                std::ptr::copy_nonoverlapping(
-                    cursor.pixels.as_ptr().add(y * row),
-                    mapped.cast::<u8>().add(y * pitch as usize),
-                    row.min(cursor.pixels.len().saturating_sub(y * row)),
-                );
-            }
-            upload.Unmap(0, None);
-            let allocator: ID3D12CommandAllocator =
-                device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_COMPUTE)?;
-            let list: ID3D12GraphicsCommandList =
-                device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_COMPUTE, &allocator, None)?;
-            let destination = D3D12_TEXTURE_COPY_LOCATION {
-                pResource: std::mem::ManuallyDrop::new(Some(texture.clone())),
-                Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
-                    SubresourceIndex: 0,
-                },
-            };
-            let source = D3D12_TEXTURE_COPY_LOCATION {
-                pResource: std::mem::ManuallyDrop::new(Some(upload.clone())),
-                Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
-                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
-                    PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
-                        Offset: 0,
-                        Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
-                            Format: DXGI_FORMAT_R8G8B8A8_UNORM,
-                            Width: cursor.width,
-                            Height: cursor.height,
-                            Depth: 1,
-                            RowPitch: pitch,
-                        },
-                    },
-                },
-            };
-            list.CopyTextureRegion(&destination, 0, 0, 0, &source, None);
-            drop(std::mem::ManuallyDrop::into_inner(destination.pResource));
-            drop(std::mem::ManuallyDrop::into_inner(source.pResource));
-            // This plain texture was implicitly promoted to COPY_DEST on a compute
-            // queue, so it does not decay to COMMON after the upload. Every later
-            // use samples the cached cursor; transition once before its first read.
-            let mut barriers = [transition(
-                &texture,
-                D3D12_RESOURCE_STATE_COPY_DEST,
-                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-            )];
-            list.ResourceBarrier(&barriers);
-            drop_barriers(&mut barriers);
-            list.Close()?;
-            self.uploads.push(PointerUpload {
-                // Own every submitted object before ExecuteCommandLists: its
-                // following Signal may fail after work has already been queued.
-                fence: u64::MAX,
-                _allocator: allocator,
-                _list: list.clone(),
-                _upload: upload,
-                _texture: texture.clone(),
-            });
-            let done = self.compute.execute(&list)?;
-            self.uploads.last_mut().unwrap().fence = done;
             self.pointers.insert(
                 cursor.width,
                 cursor.height,
@@ -131,7 +66,142 @@ impl Converter {
                 texture.clone(),
             );
             self.pointer_epoch = self.pointer_epoch.wrapping_add(1);
+            self.pending_pointers.push(PendingPointerUpload {
+                texture: texture.clone(),
+                width: cursor.width,
+                height: cursor.height,
+                pitch,
+                pixels: cursor.pixels.clone(),
+            });
             Ok(texture)
+        }
+    }
+
+    /// Stage any pending pointer textures into the converter's reusable upload
+    /// buffer (matching `compute_menu::menu_upload`). `self.pending_pointers`
+    /// stays populated until `submit_slot` commits to executing the list so a
+    /// pre-submission error never drops an unexecuted upload.
+    pub(super) fn prepare_pointer_uploads(
+        &mut self,
+    ) -> Result<Option<(ID3D12Resource, Vec<PointerCopy>)>> {
+        if self.pending_pointers.is_empty() {
+            return Ok(None);
+        }
+        const PLACEMENT_ALIGN: u64 = 512;
+        let mut total_bytes = 0u64;
+        let mut copies = Vec::with_capacity(self.pending_pointers.len());
+        for pending in &self.pending_pointers {
+            let offset = total_bytes.div_ceil(PLACEMENT_ALIGN) * PLACEMENT_ALIGN;
+            let size = u64::from(pending.pitch) * u64::from(pending.height);
+            total_bytes = offset + size;
+            copies.push(PointerCopy {
+                texture: pending.texture.clone(),
+                offset,
+                width: pending.width,
+                height: pending.height,
+                pitch: pending.pitch,
+            });
+        }
+        if let Some(upload) = &self.pointer_upload {
+            self.compute.wait(upload.fence)?;
+        }
+        if self
+            .pointer_upload
+            .as_ref()
+            .is_none_or(|upload| upload.bytes < total_bytes)
+        {
+            let mut buffer: Option<ID3D12Resource> = None;
+            // SAFETY: The device is live and the descriptions outlive the call.
+            unsafe {
+                self.compute.device.CreateCommittedResource(
+                    &D3D12_HEAP_PROPERTIES {
+                        Type: D3D12_HEAP_TYPE_UPLOAD,
+                        ..Default::default()
+                    },
+                    D3D12_HEAP_FLAG_NONE,
+                    &buffer_desc(total_bytes),
+                    D3D12_RESOURCE_STATE_GENERIC_READ,
+                    None,
+                    &mut buffer,
+                )?;
+            }
+            self.pointer_upload = Some(PointerUploadBuffer {
+                buffer: buffer.context("no pointer upload buffer")?,
+                bytes: total_bytes,
+                fence: 0,
+            });
+        }
+        let upload = self.pointer_upload.as_mut().expect("made above");
+        // SAFETY: The buffer's last copy has finished (waited above), it holds
+        // `total_bytes`, and each staged copy's `offset + pitch * height` fits.
+        unsafe {
+            let mut mapped = std::ptr::null_mut();
+            upload.buffer.Map(0, None, Some(&mut mapped))?;
+            for (pending, copy) in self.pending_pointers.iter().zip(&copies) {
+                let row = (pending.width * 4) as usize;
+                let base = mapped.cast::<u8>().add(copy.offset as usize);
+                for y in 0..pending.height as usize {
+                    std::ptr::copy_nonoverlapping(
+                        pending.pixels.as_ptr().add(y * row),
+                        base.add(y * pending.pitch as usize),
+                        row.min(pending.pixels.len().saturating_sub(y * row)),
+                    );
+                }
+            }
+            upload.buffer.Unmap(0, None);
+        }
+        Ok(Some((upload.buffer.clone(), copies)))
+    }
+
+    /// Record staged pointer texture copies and `COPY_DEST -> NON_PIXEL_SHADER_RESOURCE`
+    /// transitions into the open conversion command list before `Dispatch`.
+    ///
+    /// # Safety
+    /// `list` is open on `self.compute.device` and `upload`/`copies` are live
+    /// resources prepared by [`Self::prepare_pointer_uploads`].
+    pub(super) unsafe fn record_pointer_uploads(
+        list: &ID3D12GraphicsCommandList,
+        upload: &ID3D12Resource,
+        copies: &[PointerCopy],
+    ) {
+        // SAFETY: Per contract; each `ManuallyDrop` resource ref is dropped immediately
+        // after `CopyTextureRegion`, and each texture starts in `COPY_DEST`.
+        unsafe {
+            for copy in copies {
+                let destination = D3D12_TEXTURE_COPY_LOCATION {
+                    pResource: std::mem::ManuallyDrop::new(Some(copy.texture.clone())),
+                    Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                        SubresourceIndex: 0,
+                    },
+                };
+                let source = D3D12_TEXTURE_COPY_LOCATION {
+                    pResource: std::mem::ManuallyDrop::new(Some(upload.clone())),
+                    Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                        PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+                            Offset: copy.offset,
+                            Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
+                                Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                                Width: copy.width,
+                                Height: copy.height,
+                                Depth: 1,
+                                RowPitch: copy.pitch,
+                            },
+                        },
+                    },
+                };
+                list.CopyTextureRegion(&destination, 0, 0, 0, &source, None);
+                drop(std::mem::ManuallyDrop::into_inner(destination.pResource));
+                drop(std::mem::ManuallyDrop::into_inner(source.pResource));
+                let mut barriers = [transition(
+                    &copy.texture,
+                    D3D12_RESOURCE_STATE_COPY_DEST,
+                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                )];
+                list.ResourceBarrier(&barriers);
+                drop_barriers(&mut barriers);
+            }
         }
     }
     /// Copy `values` into `slot`'s 256-byte part of the constant buffer.
@@ -318,6 +388,7 @@ impl Converter {
         self.reset_hdr_stats(slot);
         let (entry, block) = self.layout.menu_entry(self.packs_chroma, self.values[11]);
         let menu = self.menu_pass(slot, entry, 0, self.layout.uav_count(), block)?;
+        let pointer_uploads = self.prepare_pointer_uploads()?;
         let focus_active = self
             .focus
             .as_deref()
@@ -350,6 +421,9 @@ impl Converter {
             };
             allocator.Reset()?;
             list.Reset(allocator, convert)?;
+            if let Some((upload, copies)) = &pointer_uploads {
+                Self::record_pointer_uploads(list, upload, copies);
+            }
             if let Some(menu) = &menu {
                 menu.copy(list);
             }
@@ -414,20 +488,46 @@ impl Converter {
         ];
         self.slots[slot].capture = Some(image.clone());
         self.slots[slot].outputs.clear();
-        self.slots[slot].waits = ready.map(|ready| ready.fence.clone()).into_iter().collect();
+        self.slots[slot].waits.clear();
+        if let Some(ready) = ready {
+            self.slots[slot].waits.push(ready.fence.clone());
+        }
+        self.slots[slot].pointer_uploads.clear();
+        if let Some((_, copies)) = &pointer_uploads {
+            for copy in copies {
+                self.slots[slot].pointer_uploads.push(copy.texture.clone());
+            }
+        }
         // The capture's copy into `source` may still be waiting for DWM.
         let ordered = self
             .compute
             .ensure_active()
             .and_then(|()| self.wait_capture(ready));
         let Slot { fence, list, .. } = &mut self.slots[slot];
-        let (compute, overlay) = (&self.compute, &mut self.menu);
+        let (compute, overlay, pointer_upload, pending_pointers) = (
+            &self.compute,
+            &mut self.menu,
+            &mut self.pointer_upload,
+            &mut self.pending_pointers,
+        );
+        let has_pointer_uploads = pointer_uploads.is_some();
         let fence = submit_slot(
             fence,
             ordered,
-            || overlay.submitting(menu.as_ref()),
+            || {
+                overlay.submitting(menu.as_ref());
+                if has_pointer_uploads {
+                    if let Some(upload) = pointer_upload.as_mut() {
+                        upload.fence = u64::MAX;
+                    }
+                    pending_pointers.clear();
+                }
+            },
             || compute.execute(list).inspect_err(|_| compute.retire()),
         )?;
+        if has_pointer_uploads && let Some(upload) = self.pointer_upload.as_mut() {
+            upload.fence = fence;
+        }
         if let Some(menu) = &menu {
             self.menu_submitted(menu, fence);
         }

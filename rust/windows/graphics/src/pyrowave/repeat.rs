@@ -276,6 +276,9 @@ struct CachedFrame<K = RepeatKey> {
 /// Per-encoder repeat-frame cache and persistent 3-bit sequence offset.
 pub(super) struct RepeatCacheCore<K = RepeatKey> {
     cached: Option<CachedFrame<K>>,
+    /// Reusable payload buffer preserved across `clear()` and `store()` so
+    /// repeat-frame caching avoids allocating a fresh `Vec<u8>` every frame.
+    spare_bytes: Vec<u8>,
     seq_offset: u8,
 }
 
@@ -283,6 +286,7 @@ impl<K> Default for RepeatCacheCore<K> {
     fn default() -> Self {
         Self {
             cached: None,
+            spare_bytes: Vec::new(),
             seq_offset: 0,
         }
     }
@@ -291,10 +295,14 @@ impl<K> Default for RepeatCacheCore<K> {
 pub(super) type RepeatCache = RepeatCacheCore<RepeatKey>;
 
 impl<K> RepeatCacheCore<K> {
-    /// Drop the cached frame while preserving `seq_offset` so subsequent SDK
-    /// frames continue monotonically from the last emitted sequence number.
+    /// Drop the cached frame while preserving `seq_offset` (and retaining the
+    /// payload buffer's capacity for reuse) so subsequent SDK frames continue
+    /// monotonically from the last emitted sequence number.
     pub(super) fn clear(&mut self) {
-        self.cached = None;
+        if let Some(old) = self.cached.take() {
+            self.spare_bytes = old.bytes;
+            self.spare_bytes.clear();
+        }
     }
 
     pub(super) fn seq_offset(&self) -> u8 {
@@ -302,16 +310,29 @@ impl<K> RepeatCacheCore<K> {
     }
 
     /// Store the flat wire bytes emitted for a repeat frame whose raw SDK
-    /// bitstream was shifted by `flight_seq_offset`.
-    pub(super) fn store(&mut self, key: K, bytes: Vec<u8>, flight_seq_offset: u8) -> Result<()> {
-        let (wire_seq, seq_offsets) = scan_sequence_offsets(&bytes)?;
+    /// bitstream was shifted by `flight_seq_offset`, reusing any previously
+    /// allocated byte storage.
+    pub(super) fn store(
+        &mut self,
+        key: K,
+        payload: butterpollo_media_policy::pyrowave::Payload<'_>,
+        flight_seq_offset: u8,
+    ) -> Result<()> {
+        let len = payload.len();
+        self.spare_bytes.resize(len, 0);
+        payload.copy_to(0, &mut self.spare_bytes);
+        let (wire_seq, seq_offsets) = scan_sequence_offsets(&self.spare_bytes)?;
         let sdk_seq = (wire_seq + 8 - (flight_seq_offset & 7)) & 7;
-        self.cached = Some(CachedFrame {
+        let bytes = std::mem::take(&mut self.spare_bytes);
+        if let Some(old) = self.cached.replace(CachedFrame {
             key,
             bytes,
             sdk_seq,
             seq_offsets,
-        });
+        }) {
+            self.spare_bytes = old.bytes;
+            self.spare_bytes.clear();
+        }
         Ok(())
     }
 
@@ -476,8 +497,15 @@ mod tests {
         sdk_seq = (sdk_seq + 1) & 7;
         shift_sequence(&mut f1, flight_offset)?;
         emitted.push(scan_sequence_offsets(&f1)?.0);
-        cache.store(42, f1, flight_offset)?;
+        cache.store(42, f1.as_slice().into(), flight_offset)?;
         assert!(cache.matches_key(&42, limit));
+        let first_ptr = cache.cached.as_ref().unwrap().bytes.as_ptr();
+        let first_cap = cache.cached.as_ref().unwrap().bytes.capacity();
+        // Clearing then storing another payload of equal or smaller size reuses the buffer allocation.
+        cache.clear();
+        cache.store(42, f1.as_slice().into(), flight_offset)?;
+        assert_eq!(cache.cached.as_ref().unwrap().bytes.as_ptr(), first_ptr);
+        assert_eq!(cache.cached.as_ref().unwrap().bytes.capacity(), first_cap);
 
         // Frames 2..=10: 9 consecutive cached repeat hits through RepeatCacheCore::try_hit_key
         for _ in 0..9 {

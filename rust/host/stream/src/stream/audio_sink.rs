@@ -572,11 +572,13 @@ pub(super) fn collect_chunked_into<C: AudioCapture>(
 ) -> usize {
     packets.clear();
     let mut queued = 0;
+    let mut read_any = false;
     let waited = capture.as_mut().and_then(AudioCapture::since_drained);
     while let Some(capturing) = capture.as_mut() {
         assembler.scratch.clear();
         match capturing.read_into(assembler.chunk_frames, &mut assembler.scratch) {
             Ok(true) => {
+                read_any = true;
                 on_chunk(&mut assembler.scratch);
                 assembler.pending.extend_from_slice(&assembler.scratch);
                 while assembler.pending.len() >= assembler.target_samples {
@@ -605,8 +607,12 @@ pub(super) fn collect_chunked_into<C: AudioCapture>(
         pace.host_dropped(capturing.take_trimmed());
     }
     let at = now();
-    if capture.is_some() && !packets.samples.is_empty() {
+    if capture.is_some() && read_any {
         pace.capture_delivered(at);
+        if packets.samples.is_empty() {
+            pace.heard = at;
+            pace.counted = 0;
+        }
     }
     if packets.samples.is_empty() && !assembler.is_empty() && pace.silence_due(at) {
         pace.host_dropped(assembler.discard_frames());

@@ -354,7 +354,8 @@ pub fn video_frame_wire_rate_bps(
         return 0;
     }
     let packets: usize = packetizer
-        .block_layout(payload)
+        .conventional_plan(payload)
+        .layout
         .iter()
         .map(|(data, fec)| data + fec)
         .sum();
@@ -506,10 +507,10 @@ impl Pacer {
     pub fn due(&self) -> Instant {
         self.due
     }
-    /// Called immediately after a batch is sent. Up to `SEND_SLACK` of send
-    /// time and timer overshoot consumes the interval; beyond that, a stall or
-    /// idle gap earns no catch-up credit, so the next batch waits at least the
-    /// interval less `SEND_SLACK`.
+    /// Called immediately after a batch is sent. Up to `SEND_SLACK.min(interval / 2)`
+    /// of send time and timer overshoot consumes the interval; beyond that, a stall or
+    /// idle gap earns no catch-up credit, so the next batch preserves at least half its
+    /// wire interval even for sub-500 µs high-refresh batches.
     /// Account for bytes on the wire, including one header per datagram.
     pub fn sent(
         &mut self,
@@ -521,7 +522,8 @@ impl Pacer {
     ) {
         let bytes = payload.saturating_add(packets.saturating_mul(overhead(ipv6)));
         let interval = Duration::from_secs_f64(bytes as f64 * 8. / bps.max(1) as f64);
-        self.due = (self.due + interval).max(completed + interval.saturating_sub(SEND_SLACK));
+        let slack = SEND_SLACK.min(interval / 2);
+        self.due = (self.due + interval).max(completed + interval.saturating_sub(slack));
     }
 }
 

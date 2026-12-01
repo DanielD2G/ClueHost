@@ -67,6 +67,12 @@ pub struct SessionOptions {
     pub fec_summaries: bool,
 }
 
+/// Wrap-safe 32-bit sequence ordering: whether `a` precedes `b` modulo 2^32.
+#[inline]
+pub(super) fn is_before32(a: u32, b: u32) -> bool {
+    a.wrapping_sub(b) > 0x7FFF_FFFF
+}
+
 #[derive(Clone, Copy, Debug)]
 enum ReferenceFrameControl {
     Invalidate { first: u32, last: u32 },
@@ -287,25 +293,6 @@ impl ControlSession {
         }
     }
 
-    /// Queues an encoded input packet, sealing into the caller's existing `out` buffer so the
-    /// input packet's allocation is reused as the outgoing ENet datagram.
-    pub(super) fn send_input_into(
-        &mut self,
-        packet: &[u8],
-        out: Vec<u8>,
-        channel: u8,
-        delivery: Delivery,
-    ) -> Result<(), SendError> {
-        if self.is_stopped() {
-            return Err(SendError::Stopped);
-        }
-        if self.push_into(ptype::INPUT_DATA, packet, out, channel, delivery) {
-            Ok(())
-        } else {
-            Err(SendError::Invalid)
-        }
-    }
-
     fn queue(&mut self, message: &ClientMessage) -> bool {
         let mut payload = std::mem::take(&mut self.payload_buf);
         payload.clear();
@@ -408,11 +395,17 @@ impl ControlSession {
                 match control {
                     ReferenceFrameControl::Invalidate { first, last } => {
                         range = Some(match range {
-                            Some((start, end)) => (start, end.max(last)),
+                            Some((start, end)) => (
+                                if is_before32(first, start) { first } else { start },
+                                if is_before32(end, last) { last } else { end },
+                            ),
                             None => (first, last),
                         });
                     }
                     ReferenceFrameControl::Acknowledge(frame) => {
+                        if let Some((first, last)) = range.take() {
+                            self.queue(&ClientMessage::InvalidateReferenceFrames { first, last });
+                        }
                         self.queue(&ClientMessage::LtrFrameAck { frame });
                     }
                 }

@@ -30,56 +30,44 @@ pub(super) struct BoundSurface {
     pub(super) parameters: [u32; 8],
 }
 
-/// SDL's back buffer as a render target, made for the swap chain and output size it was made at.
-/// It is let go before SDL resizes the buffers (a size change, or a frame that is not drawn
-/// here): ResizeBuffers fails while a buffer is still referenced.
+/// Transient view helper for SDL's swapchain back buffer (buffer 0).
+///
+/// Never caches an `ID3D11RenderTargetView` across `Present` or `SDL_FlushRenderer`:
+/// DXGI `IDXGISwapChain::ResizeBuffers` fails if any outstanding COM reference to buffer 0
+/// remains alive when SDL3 handles a resize or mode change.
 #[derive(Default)]
 pub struct BackBuffer {
-    view: Option<(usize, (i32, i32), ID3D11RenderTargetView)>,
+    _private: (),
 }
 
 impl BackBuffer {
-    /// Lets go of the view when it is not for `swap_chain` at `size`. Call it before SDL runs its
-    /// queue (`SDL_FlushRenderer`), which is where SDL resizes.
-    pub fn keep_if(&mut self, swap_chain: usize, size: (i32, i32)) {
-        if !self.view.as_ref().is_some_and(|(chain, at, _)| *chain == swap_chain && *at == size) {
-            self.view = None;
-        }
-    }
+    /// No-op: back-buffer RTVs are acquired transiently after `SDL_FlushRenderer` and dropped
+    /// immediately after `ExecuteCommandList`, so nothing is retained across flushes.
+    pub fn keep_if(&mut self, _swap_chain: usize, _size: (i32, i32)) {}
 
-    /// Lets go of the view, for a frame that does not draw with it.
-    pub fn release(&mut self) {
-        self.view = None;
-    }
+    /// No-op: back-buffer RTVs are never retained between frames.
+    pub fn release(&mut self) {}
 
-    /// The view of buffer 0 of `swap_chain` (made if there is none for it), for the `size` the
-    /// output has.
+    /// Acquires a fresh `ID3D11RenderTargetView` for buffer 0 of `swap_chain` without caching it.
+    /// The caller must drop the returned RTV before the next `Present` or `SDL_FlushRenderer`.
     ///
     /// # Safety
-    /// `swap_chain` is the live `IDXGISwapChain` of the renderer.
-    pub unsafe fn view(&mut self, swap_chain: *mut c_void, size: (i32, i32)) -> Result<ID3D11RenderTargetView, String> {
-        if self.view.is_none() {
-            // SAFETY: caller guarantees `swap_chain` is the live `IDXGISwapChain` of the renderer.
-            unsafe {
-                let chain = IDXGISwapChain::from_raw_borrowed(&swap_chain).ok_or("the renderer has no swap chain")?;
-                let buffer = chain.GetBuffer::<ID3D11Texture2D>(0).map_err(|e| format!("the back buffer: {e}"))?;
-                let device = buffer.GetDevice().map_err(|e| format!("the back buffer's device: {e}"))?;
-                let mut target = None;
-                device.CreateRenderTargetView(&buffer, None, Some(&mut target)).map_err(|e| format!("the back buffer's view: {e}"))?;
-                self.view = Some((swap_chain as usize, size, target.ok_or("no back buffer view")?));
-            }
+    /// `swap_chain` is the live `IDXGISwapChain` of the renderer, called after `SDL_FlushRenderer`.
+    pub unsafe fn view(&mut self, swap_chain: *mut c_void, _size: (i32, i32)) -> Result<ID3D11RenderTargetView, String> {
+        // SAFETY: caller guarantees `swap_chain` is the live `IDXGISwapChain` of the renderer.
+        unsafe {
+            let chain = IDXGISwapChain::from_raw_borrowed(&swap_chain).ok_or("the renderer has no swap chain")?;
+            let buffer = chain.GetBuffer::<ID3D11Texture2D>(0).map_err(|e| format!("the back buffer: {e}"))?;
+            let device = buffer.GetDevice().map_err(|e| format!("the back buffer's device: {e}"))?;
+            let mut target = None;
+            device.CreateRenderTargetView(&buffer, None, Some(&mut target)).map_err(|e| format!("the back buffer's view: {e}"))?;
+            target.ok_or_else(|| "no back buffer view".to_owned())
         }
-        Ok(self.view.as_ref().expect("made above").2.clone())
     }
 
     #[cfg(test)]
     pub fn is_held(&self) -> bool {
-        self.view.is_some()
-    }
-
-    #[cfg(test)]
-    pub fn hold(&mut self, swap_chain: usize, size: (i32, i32), view: ID3D11RenderTargetView) {
-        self.view = Some((swap_chain, size, view));
+        false
     }
 }
 

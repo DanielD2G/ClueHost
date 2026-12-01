@@ -123,7 +123,7 @@ fn matches_connected(
 pub fn unchanged(applied: &[Node]) -> Result<bool> {
     let current = Topology::query()?.nodes()?;
     let connected = Topology::query_all()?
-        .monitors()
+        .basic_monitors()
         .into_iter()
         .map(|m| m.device_id)
         .collect();
@@ -156,7 +156,7 @@ pub fn retain(output: &str, on: bool) -> Result<()> {
     if !arranged && !activated {
         return Ok(());
     }
-    let id = crate::display::monitors()
+    let id = crate::display::basic_monitors()
         .ok()
         .and_then(|all| all.into_iter().find(|m| m.matches(output)))
         .map_or_else(|| output.to_owned(), |m| m.device_id);
@@ -262,7 +262,7 @@ fn first_baseline(
 }
 fn connected() -> Result<Vec<String>> {
     Ok(Topology::query_all()?
-        .monitors()
+        .basic_monitors()
         .into_iter()
         .map(|m| m.device_id)
         .collect())
@@ -442,7 +442,7 @@ fn lay_out(state: &State, mut desired: Vec<Node>, current: &[Node]) -> Result<Ve
 /// The connected displays known to be physical (see [`arriving_displays`]).
 fn physical_displays() -> Result<Vec<String>> {
     Ok(Topology::query_all()?
-        .monitors()
+        .basic_monitors()
         .into_iter()
         .filter(|m| m.is_known_physical())
         .map(|m| m.device_id)

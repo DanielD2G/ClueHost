@@ -6,7 +6,6 @@ use super::queue::StagedChunks;
 use super::refresh::KeyFrameRequests;
 use super::{lock, VideoShared};
 use super::super::{now_us, DecodeStatus, VideoDecoder};
-use crate::control::FrameFecStatus;
 use crate::video::{Frame, FrameType, VideoReceiver, VideoSignal, VideoSink};
 
 /// The decoder when it runs on the receive thread (`CAPABILITY_DIRECT_SUBMIT`): the frames the
@@ -164,21 +163,5 @@ impl VideoSink for Sink<'_> {
                 }
             }
         }
-    }
-}
-
-pub(super) fn fec_status(status: crate::video::FecStatus) -> FrameFecStatus {
-    FrameFecStatus {
-        frame_index: status.frame_index,
-        highest_received_sequence: status.highest_received_sequence,
-        next_contiguous_sequence: status.next_contiguous_sequence,
-        missing_before_highest_received: status.missing_before_highest,
-        total_data_packets: status.total_data_packets,
-        total_parity_packets: status.total_parity_packets,
-        received_data_packets: status.received_data_packets,
-        received_parity_packets: status.received_parity_packets,
-        fec_percentage: status.fec_percentage,
-        multi_fec_block_index: status.block_index,
-        multi_fec_block_count: status.block_count,
     }
 }

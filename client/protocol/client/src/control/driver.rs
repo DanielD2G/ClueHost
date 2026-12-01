@@ -45,13 +45,16 @@ use rusty_enet::{PacketReceived, MTU_MAX};
 use rusty_enet::{Event, Host, HostSettings, Packet, PacketKind, PeerID, PeerState};
 
 use super::events::ControlEvent;
+use super::messages::FrameFecStatus;
 use super::negotiation::HostCapabilities;
 use super::session::{ControlSession, SessionOptions};
 use super::wire::{channel, Delivery};
 use crate::crypto::Key;
-use crate::input::{InputPacket, InputQueue};
+use crate::input::queue::InputBatch;
+use crate::input::InputQueue;
 use crate::priority;
 use crate::roaming::{RoamEvent, RoamTrigger, Roaming};
+use crate::video::VideoSignal;
 
 /// The ENet peer timeout without a network grace period.
 pub const CONTROL_PEER_TIMEOUT: Duration = Duration::from_secs(10);
@@ -114,12 +117,12 @@ pub struct ControlClient {
     roaming: Option<Roaming>,
     roam_triggers: RoamTriggers,
     roam_events: Vec<RoamEvent>,
-    /// Taken input, kept so that each pass allocates nothing.
-    input: Vec<InputPacket>,
+    /// Taken input, kept in a reusable flat buffer so each pass allocates nothing per packet.
+    input: InputBatch,
+    /// Queued video signals swapped out of `shared.video_signals` before `session.poll()`.
+    video_signals: Vec<(Instant, VideoSignal)>,
     /// Queued control datagrams, kept for the same reason.
     outgoing: Vec<super::session::Outgoing>,
-    /// Reusable plaintext scratch so input packets seal in place into their existing `Vec<u8>`.
-    seal_buf: Vec<u8>,
     /// Input was left queued because ENet's reliable window was full.
     input_waits_for_window: bool,
 }
@@ -258,6 +261,7 @@ pub fn connect(
     input.set_ps_speaker(speaker_owners.clone());
     let shared = Arc::new(Shared {
         input: Mutex::new(input),
+        video_signals: Mutex::new(Vec::new()),
         session: Mutex::new({
             let mut session = ControlSession::new(caps, key, options);
             session.set_frame_warp(config.frame_warp.clone());
@@ -355,12 +359,36 @@ pub fn connect(
         disconnect_released_at: None,
         roam_triggers: RoamTriggers::default(),
         roam_events: Vec::new(),
-        input: Vec::new(),
+        input: InputBatch::default(),
+        video_signals: Vec::new(),
         outgoing: Vec::new(),
-        seal_buf: Vec::new(),
         input_waits_for_window: false,
     };
     Ok((client, handle))
+}
+
+fn apply_video_signal(session: &mut ControlSession, signal: VideoSignal, now: Instant) {
+    match signal {
+        VideoSignal::RequestIdr => session.request_idr_frame(),
+        VideoSignal::InvalidateFrames { first, last } => session.frame_loss(first, last),
+        VideoSignal::FecStatus(status) => session.frame_fec_status(FrameFecStatus {
+            frame_index: status.frame_index,
+            highest_received_sequence: status.highest_received_sequence,
+            next_contiguous_sequence: status.next_contiguous_sequence,
+            missing_before_highest_received: status.missing_before_highest,
+            total_data_packets: status.total_data_packets,
+            total_parity_packets: status.total_parity_packets,
+            received_data_packets: status.received_data_packets,
+            received_parity_packets: status.received_parity_packets,
+            fec_percentage: status.fec_percentage,
+            multi_fec_block_index: status.block_index,
+            multi_fec_block_count: status.block_count,
+        }),
+        VideoSignal::FecBlock(block) => session.fec_block(block, now),
+        VideoSignal::FrameReceived { frame, ltr } => session.frame_complete(frame, ltr),
+        VideoSignal::FrameSeen { frame } => session.frame_seen(frame, now),
+        VideoSignal::TransportFeedback(report) => session.transport_feedback(report),
+    }
 }
 
 fn packet(data: Vec<u8>, delivery: Delivery) -> Packet {
@@ -408,29 +436,32 @@ impl ControlClient {
             let mut queue = lock(&self.shared.input);
             self.input_waits_for_window = false;
             if drain_input {
-                queue.drain(now, contact_lost, &mut self.input);
+                queue.drain_batch(now, contact_lost, &mut self.input);
                 None
             } else if window_full && !contact_lost && queue.len() < INPUT_HOLD_LIMIT {
                 // The acknowledgement that opens the window wakes the loop (see `run`).
                 self.input_waits_for_window = !queue.is_empty();
                 None
             } else {
-                queue.poll(now, contact_lost, &mut self.input)
+                queue.poll_batch(now, contact_lost, &mut self.input)
             }
         };
+        self.video_signals.clear();
+        {
+            let mut pending = lock(&self.shared.video_signals);
+            if !pending.is_empty() {
+                std::mem::swap(&mut *pending, &mut self.video_signals);
+            }
+        }
         self.outgoing.clear();
         let session_wake = {
             let mut session = lock(&self.shared.session);
-            for InputPacket {
-                data,
-                channel,
-                delivery,
-            } in self.input.drain(..)
-            {
-                self.seal_buf.clear();
-                self.seal_buf.extend_from_slice(&data);
-                let _ = session.send_input_into(&self.seal_buf, data, channel, delivery);
+            for (at, signal) in self.video_signals.drain(..) {
+                apply_video_signal(&mut session, signal, at);
             }
+            self.input.for_each(|data, channel, delivery| {
+                let _ = session.send_input(data, channel, delivery);
+            });
             let wake = session.poll(now);
             self.outgoing
                 .extend(std::iter::from_fn(|| session.poll_transmit()));

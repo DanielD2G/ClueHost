@@ -92,6 +92,15 @@ pub const fn classify_flip_mode(c: FlipConditions) -> FlipMode {
     }
 }
 
+/// Whether DXGI waitable-swapchain waiting is permitted for this present.
+///
+/// Strictly gated to blocking V-Sync presents (`is_vsync && !no_wait && !blank_present`);
+/// `Immediate`, `HostTimes`, `BeamRace`, and `NoWait` (`DXGI_PRESENT_DO_NOT_WAIT`) modes must
+/// never wait on `GetFrameLatencyWaitableObject`.
+pub const fn waitable_wait_allowed(is_vsync: bool, no_wait: bool, blank_present: bool) -> bool {
+    is_vsync && !no_wait && !blank_present
+}
+
 /// Result of waiting on a DXGI frame-latency waitable object.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WaitOutcome {
@@ -105,7 +114,8 @@ pub enum WaitOutcome {
     Disabled,
 }
 
-/// State machine supervising DXGI waitable-object timeouts and clean fallback recovery.
+/// State machine supervising DXGI waitable-object timeouts, exact 1:1 wait-per-actual-`Present`
+/// credit accounting, and clean fallback recovery.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WaitableLatencyState {
     enabled: bool,
@@ -113,6 +123,12 @@ pub struct WaitableLatencyState {
     consecutive_timeouts: u32,
     total_timeouts: u64,
     total_waits: u64,
+    /// True once a `Signaled` wait has acquired a credit for the upcoming `Present` and no actual
+    /// `Present` has consumed it yet (prevents double-waiting after early exits or refused presents).
+    waited_for_next_present: bool,
+    /// Count of actual `Present`s executed without a preceding wait (e.g. while in `Immediate`,
+    /// `HostTimes`, `BeamRace`, or `NoWait` modes), drained non-blockingly when blocking V-Sync resumes.
+    unwaited_presents: u32,
 }
 
 impl Default for WaitableLatencyState {
@@ -130,6 +146,8 @@ impl WaitableLatencyState {
             consecutive_timeouts: 0,
             total_timeouts: 0,
             total_waits: 0,
+            waited_for_next_present: false,
+            unwaited_presents: 0,
         }
     }
 
@@ -142,6 +160,28 @@ impl WaitableLatencyState {
     /// Whether the presenter should wait on the waitable handle before drawing the next frame.
     pub const fn active(&self) -> bool {
         self.enabled
+    }
+
+    /// Whether a prior `Signaled` wait already holds a credit for the upcoming `Present`.
+    pub const fn has_wait_credit(&self) -> bool {
+        self.waited_for_next_present
+    }
+
+    /// Whether the presenter should perform a wait before this frame (requires `allowed` from
+    /// [`waitable_wait_allowed`], active waitable state, and no unconsumed wait credit).
+    pub const fn should_wait(&self, allowed: bool) -> bool {
+        allowed && self.enabled && !self.waited_for_next_present
+    }
+
+    /// Number of prior unwaited `Present`s whose semaphore signals should be drained with a 0 ms
+    /// non-blocking wait before the next blocking wait.
+    pub const fn drain_count(&self) -> u32 {
+        self.unwaited_presents
+    }
+
+    /// Clears the pending non-blocking drain count once drained.
+    pub fn clear_drain(&mut self) {
+        self.unwaited_presents = 0;
     }
 
     /// Configured maximum frame latency (defaults to `1`, honors `NIGHTJAR_D3D11_MAX_LATENCY`).
@@ -160,6 +200,7 @@ impl WaitableLatencyState {
         match outcome {
             WaitOutcome::Signaled => {
                 self.consecutive_timeouts = 0;
+                self.waited_for_next_present = true;
                 true
             }
             WaitOutcome::TimedOut => {
@@ -172,8 +213,21 @@ impl WaitableLatencyState {
             }
             WaitOutcome::Failed | WaitOutcome::Disabled => {
                 self.enabled = false;
+                self.waited_for_next_present = false;
+                self.unwaited_presents = 0;
                 false
             }
+        }
+    }
+
+    /// Records that an actual `Present` succeeded (not refused, not failed, not device-lost).
+    /// Consumes the pending 1:1 wait credit if we waited for this present, or records an unwaited
+    /// present so re-entering blocking V-Sync drains excess DXGI semaphore signals.
+    pub fn note_presented(&mut self) {
+        if self.waited_for_next_present {
+            self.waited_for_next_present = false;
+        } else if self.enabled {
+            self.unwaited_presents = self.unwaited_presents.saturating_add(1).min(1024);
         }
     }
 
@@ -181,6 +235,8 @@ impl WaitableLatencyState {
     pub fn reset(&mut self, enabled: bool) {
         self.enabled = enabled;
         self.consecutive_timeouts = 0;
+        self.waited_for_next_present = false;
+        self.unwaited_presents = 0;
     }
 
     /// Total `(waits, timeouts)` recorded.
@@ -348,10 +404,33 @@ pub mod native {
             !raw.is_null() && raw as usize == self.swapchain_ptr
         }
 
-        /// Waits up to `timeout_ms` for the swapchain's frame-latency waitable object to signal.
+        /// Whether this handle should wait before the upcoming present (`allowed` from
+        /// [`super::waitable_wait_allowed`]).
+        pub fn should_wait(&self, allowed: bool) -> bool {
+            !self.handle.is_invalid() && self.state.should_wait(allowed)
+        }
+
+        /// Waits up to `timeout_ms` for the swapchain's frame-latency waitable object to signal,
+        /// preserving exact 1:1 wait-per-actual-`Present` semantics (returns immediately if a
+        /// wait credit from an unpresented/refused frame is already held, and drains any excess
+        /// semaphore tokens from prior unwaited presents non-blockingly).
         pub fn wait(&mut self, timeout_ms: u32) -> WaitOutcome {
             if !self.state.active() || self.handle.is_invalid() {
                 return WaitOutcome::Disabled;
+            }
+            if self.state.has_wait_credit() {
+                return WaitOutcome::Signaled;
+            }
+            let drain = self.state.drain_count();
+            if drain > 0 {
+                for _ in 0..drain {
+                    // SAFETY: `self.handle` is a live waitable event handle owned by `self`.
+                    let rc = unsafe { WaitForSingleObject(self.handle, 0) };
+                    if rc != WAIT_OBJECT_0 {
+                        break;
+                    }
+                }
+                self.state.clear_drain();
             }
             // SAFETY: `self.handle` is a live waitable event handle owned by `self`.
             let rc = unsafe { WaitForSingleObject(self.handle, timeout_ms) };
@@ -369,6 +448,11 @@ pub mod native {
         /// Waits with [`DEFAULT_WAITABLE_TIMEOUT_MS`].
         pub fn wait_default(&mut self) -> WaitOutcome {
             self.wait(DEFAULT_WAITABLE_TIMEOUT_MS)
+        }
+
+        /// Records an actual completed `Present` (neither refused nor failed nor device-lost).
+        pub fn note_presented(&mut self) {
+            self.state.note_presented();
         }
     }
 
@@ -409,5 +493,45 @@ pub mod native {
             };
             output2.SupportsOverlays().as_bool()
         }
+    }
+}
+
+#[cfg(test)]
+mod credit_tests {
+    use super::*;
+
+    #[test]
+    fn waitable_latency_enforces_strict_1_to_1_vsync_credit_gating() {
+        // Gated strictly to blocking V-Sync presents.
+        assert!(waitable_wait_allowed(true, false, false));
+        assert!(!waitable_wait_allowed(false, false, false), "Immediate/HostTimes/BeamRace must not wait");
+        assert!(!waitable_wait_allowed(true, true, false), "NoWait mode must not wait");
+        assert!(!waitable_wait_allowed(true, false, true), "blank_present must not wait");
+
+        let mut state = WaitableLatencyState::new(true);
+        assert!(state.should_wait(true));
+        assert!(!state.should_wait(false));
+
+        // 1. Wait succeeds -> credit held; a second wait before Present is suppressed.
+        assert!(state.record(WaitOutcome::Signaled));
+        assert!(state.has_wait_credit());
+        assert!(!state.should_wait(true), "refused/aborted frame must not double-wait");
+
+        // 2. Actual Present completes -> credit consumed, next frame (or redraw) waits 1:1.
+        state.note_presented();
+        assert!(!state.has_wait_credit());
+        assert!(state.should_wait(true));
+
+        // 3. Timed-out wait does NOT acquire a semaphore credit (still needs to wait next frame).
+        assert!(!state.record(WaitOutcome::TimedOut));
+        assert!(!state.has_wait_credit());
+        assert!(state.should_wait(true));
+
+        // 4. Presents executed while in Immediate/NoWait mode accumulate drain credits.
+        state.note_presented();
+        state.note_presented();
+        assert_eq!(state.drain_count(), 2);
+        state.clear_drain();
+        assert_eq!(state.drain_count(), 0);
     }
 }

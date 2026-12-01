@@ -791,3 +791,77 @@ fn webrtc_audio_ready_tracks_sink_receivers_and_guest_room_never_times_out_ping(
         Duration::from_secs(10),
     ));
 }
+
+#[test]
+fn chunked_assembly_refreshes_audio_pace_heard_on_subchunks() {
+    struct ChunkCapture {
+        chunks: Vec<Vec<f32>>,
+    }
+    impl AudioCapture for ChunkCapture {
+        fn since_drained(&mut self) -> Option<Duration> {
+            Some(Duration::from_millis(10))
+        }
+        fn read_into(&mut self, _frames: usize, out: &mut Vec<f32>) -> Result<bool> {
+            out.clear();
+            if let Some(chunk) = self.chunks.pop() {
+                out.extend_from_slice(&chunk);
+                Ok(true)
+            } else {
+                Ok(false)
+            }
+        }
+        fn take_delivered(&mut self) -> Option<Duration> {
+            None
+        }
+        fn buffer(&self) -> Duration {
+            Duration::from_millis(22)
+        }
+        fn take_trimmed(&mut self) -> u64 {
+            0
+        }
+        fn take_discarded(&mut self) -> u64 {
+            0
+        }
+    }
+
+    let base = Instant::now();
+    let at = |ms| base + Duration::from_millis(ms);
+    let silence = vec![0.0f32; 1536 * 2];
+    let mut pace = AudioPace::new(base, Duration::from_millis(32), 1536);
+    let mut assembler = ChunkAssembler::new(HAPTICS_TAP_FRAMES, 1536, 2);
+    let mut loss = HostLoss::default();
+    let mut packets = Packets::default();
+    let mut capture = Some(ChunkCapture { chunks: Vec::new() });
+
+    // Deliver one 5 ms (240-frame) sub-chunk every 15 ms across >74 ms (past `pace.idle()`):
+    // each sub-chunk refreshes `pace.heard`, so `silence_due` never trips and the 32 ms
+    // (1536-frame) packet finishes intact on the 7th chunk (7 * 240 = 1680 >= 1536).
+    let mut emitted_captured = 0usize;
+    let mut emitted_silence = 0usize;
+    for step in 1..=7u64 {
+        capture
+            .as_mut()
+            .unwrap()
+            .chunks
+            .push(vec![0.25f32; HAPTICS_TAP_FRAMES * 2]);
+        let t = at(step * 15);
+        let captured = collect_chunked_into(
+            &mut capture,
+            &mut assembler,
+            &mut loss,
+            &mut pace,
+            &silence,
+            || t,
+            |_| {},
+            |_| {},
+            &mut packets,
+        );
+        emitted_captured += captured;
+        emitted_silence += packets.samples.len() - captured;
+    }
+    assert_eq!(emitted_captured, 1, "assembled 32 ms frame must be emitted");
+    assert_eq!(
+        emitted_silence, 0,
+        "sub-chunk arrival must refresh AudioPace::heard and not falsely emit silence"
+    );
+}

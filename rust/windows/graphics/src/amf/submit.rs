@@ -257,7 +257,7 @@ impl Encoder {
                 unsafe {
                     let result = check(((*(*component).pVtbl).SetProperty.unwrap())(
                         component,
-                        to_wide(name).as_ptr(),
+                        static_wide(name).as_ptr(),
                         int(bits),
                     ));
                     (result, Self::read_component(component, name))
@@ -297,14 +297,12 @@ impl Encoder {
                     let mut current = int(0);
                     let mut info = ptr::null();
                     let table = &*(*component).pVtbl;
-                    if (table.GetProperty.unwrap())(component, to_wide(name).as_ptr(), &mut current)
+                    let wide_name = static_wide(name).as_ptr();
+                    if (table.GetProperty.unwrap())(component, wide_name, &mut current)
                         != AMF_RESULT_AMF_OK
                         || current.type_ != AMF_VARIANT_TYPE_AMF_VARIANT_INT64
-                        || (table.GetPropertyInfo.unwrap())(
-                            component,
-                            to_wide(name).as_ptr(),
-                            &mut info,
-                        ) != AMF_RESULT_AMF_OK
+                        || (table.GetPropertyInfo.unwrap())(component, wide_name, &mut info)
+                            != AMF_RESULT_AMF_OK
                         || info.is_null()
                     {
                         return None;
@@ -324,7 +322,7 @@ impl Encoder {
                 unsafe {
                     check(((*(*component).pVtbl).SetProperty.unwrap())(
                         component,
-                        to_wide(name).as_ptr(),
+                        static_wide(name).as_ptr(),
                         int(value),
                     ))
                     .with_context(|| format!("AMF property {name}"))

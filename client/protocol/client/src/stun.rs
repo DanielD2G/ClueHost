@@ -5,6 +5,7 @@
 
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use ring::rand::{SecureRandom, SystemRandom};
@@ -22,6 +23,8 @@ const BINDING_SUCCESS: u16 = 0x0101;
 const MAPPED_ADDRESS: u16 = 0x0001;
 const XOR_MAPPED_ADDRESS: u16 = 0x0020;
 const RESEND: Duration = Duration::from_secs(1);
+/// Maximum recv slice so cancellation via an `AtomicBool` wakes promptly.
+const CANCEL_POLL_SLICE: Duration = Duration::from_millis(50);
 
 /// The 20-byte binding request for `transaction`.
 pub fn binding_request(transaction: &[u8; 12]) -> [u8; HEADER_BYTES] {
@@ -66,8 +69,25 @@ pub fn mapped_address(response: &[u8], transaction: &[u8; 12]) -> Option<Ipv4Add
 /// Asks `server` for this device's WAN IPv4 address: up to three of its IPv4 addresses, again
 /// every second, until one answers or `timeout` ends (`Ok(None)`).
 pub fn find_external_ipv4(server: &str, port: u16, timeout: Duration) -> io::Result<Option<Ipv4Addr>> {
-    let servers: Vec<SocketAddr> = (server, port).to_socket_addrs()?.filter(SocketAddr::is_ipv4).take(3).collect();
-    if servers.is_empty() {
+    find_external_ipv4_cancellable(server, port, timeout, &AtomicBool::new(false))
+}
+
+/// Like [`find_external_ipv4`], aborting promptly (`Ok(None)`) when `cancel` becomes `true`.
+pub fn find_external_ipv4_cancellable(
+    server: &str,
+    port: u16,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> io::Result<Option<Ipv4Addr>> {
+    if cancel.load(Ordering::Acquire) {
+        return Ok(None);
+    }
+    let servers: Vec<SocketAddr> = (server, port)
+        .to_socket_addrs()?
+        .filter(SocketAddr::is_ipv4)
+        .take(3)
+        .collect();
+    if servers.is_empty() || cancel.load(Ordering::Acquire) {
         return Ok(None);
     }
     let mut transaction = [0u8; 12];
@@ -80,6 +100,9 @@ pub fn find_external_ipv4(server: &str, port: u16, timeout: Duration) -> io::Res
     let mut next_send = Instant::now();
     let mut buffer = [0u8; 1024];
     loop {
+        if cancel.load(Ordering::Acquire) {
+            return Ok(None);
+        }
         let now = Instant::now();
         if now >= deadline {
             return Ok(None);
@@ -90,7 +113,11 @@ pub fn find_external_ipv4(server: &str, port: u16, timeout: Duration) -> io::Res
             }
             next_send = now + RESEND;
         }
-        socket.set_read_timeout(Some((deadline - now).min(next_send - now).max(Duration::from_millis(1))))?;
+        let wait = (deadline - now)
+            .min(next_send - now)
+            .min(CANCEL_POLL_SLICE)
+            .max(Duration::from_millis(1));
+        socket.set_read_timeout(Some(wait))?;
         match socket.recv_from(&mut buffer) {
             Ok((read, from)) if servers.contains(&from) => {
                 if let Some(address) = mapped_address(&buffer[..read], &transaction) {
@@ -172,5 +199,26 @@ mod tests {
         let port = silent.local_addr().unwrap().port();
         assert_eq!(find_external_ipv4("127.0.0.1", port, Duration::from_millis(300)).unwrap(), None);
         assert_eq!(find_external_ipv4("::1", port, Duration::from_millis(300)).unwrap(), None, "no IPv4 address");
+    }
+
+    #[test]
+    fn cancellable_query_aborts_promptly() {
+        let silent = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let port = silent.local_addr().unwrap().port();
+        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        let trigger = cancel.clone();
+        let handle = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            trigger.store(true, Ordering::Release);
+        });
+        let started = Instant::now();
+        let found = find_external_ipv4_cancellable("127.0.0.1", port, STUN_TIMEOUT, &cancel).unwrap();
+        handle.join().unwrap();
+        assert_eq!(found, None);
+        assert!(
+            started.elapsed() < Duration::from_millis(600),
+            "cancellable STUN waited {:?}",
+            started.elapsed()
+        );
     }
 }

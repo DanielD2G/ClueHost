@@ -781,3 +781,34 @@ fn post_loss_preserves_non_fast_routes_ignores_stale_roam_and_keeps_adaptive_on_
     );
     assert!(!warning.contains("paced like Wi-Fi"), "{warning}");
 }
+
+#[test]
+fn output_revision_bumps_only_on_write_and_disabled_video_pacing_skips_mutex() {
+    let s = Session::new(launch("fast-paths", Role::Stream), Negotiated::default());
+    let initial_rev = s.output_revision();
+    assert!(initial_rev >= 1);
+    assert_eq!(*s.output.read().unwrap(), "");
+    assert_eq!(s.output_revision(), initial_rev);
+
+    // Writing through `output.write()` automatically bumps the revision on guard drop.
+    *s.output.write().unwrap() = r"\\.\DISPLAY2".into();
+    let after_write = s.output_revision();
+    assert_eq!(after_write, initial_rev + 1);
+    assert_eq!(*s.output.read().unwrap(), r"\\.\DISPLAY2");
+
+    // Non-mutating write guard deref does not bump revision.
+    {
+        let guard = s.output.write().unwrap();
+        assert_eq!(guard.as_str(), r"\\.\DISPLAY2");
+    }
+    assert_eq!(s.output_revision(), after_write);
+
+    // Disabled automatic pacing fast-paths without acquiring `self.automatic_pacing`.
+    s.configure_automatic_pacing(false);
+    let _held = s.automatic_pacing.lock().unwrap();
+    assert_eq!(s.video_pacing_bps(800_000_000, 50_000_000), 800_000_000);
+    assert_eq!(
+        s.preview_video_pacing_bps(800_000_000, 50_000_000),
+        800_000_000
+    );
+}

@@ -87,6 +87,56 @@ fn enhancement_skips_no_op_and_native_amf_passes_to_preserve_direct_draw() {
     assert!(should_run(amd, true, true, true, (1920, 1080), (3840, 2160)));
 }
 
+#[test]
+fn async_probe_cache_returns_false_nonblocking_until_background_probe_finishes() {
+    use std::sync::{Arc, mpsc};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    let cache = Arc::new(ProbeCache::new());
+    let spawns = Arc::new(AtomicUsize::new(0));
+    let (release_tx, release_rx) = mpsc::channel();
+    let (done_tx, done_rx) = mpsc::channel();
+
+    let cap = Capability { engine: Engine::AmdAmf, super_resolution: true, sdr_to_hdr: false };
+    let key = 0x1234_5678usize;
+
+    // Frame 1 miss: kicks off background probe and returns None immediately -> passthrough (false).
+    let probed = cache.poll_or_start(key, {
+        let cache = cache.clone();
+        let spawns = spawns.clone();
+        move || {
+            spawns.fetch_add(1, Ordering::AcqRel);
+            std::thread::spawn(move || {
+                let _ = release_rx.recv();
+                cache.remember(key, Ok(Some(cap)));
+                let _ = done_tx.send(());
+            });
+        }
+    });
+    assert!(probed.is_none(), "must not block on Frame 1");
+    assert!(!decide_enhance_from_probe(probed.as_ref(), false, false, false, (1920, 1080), (3840, 2160)));
+    assert_eq!(spawns.load(Ordering::Acquire), 1);
+
+    // Frame 2 while probe still in flight: does not spawn a second probe and still passes through.
+    let probed2 = cache.poll_or_start(key, || { spawns.fetch_add(1, Ordering::AcqRel); });
+    assert!(probed2.is_none());
+    assert!(!decide_enhance_from_probe(probed2.as_ref(), false, false, false, (1920, 1080), (3840, 2160)));
+    assert_eq!(spawns.load(Ordering::Acquire), 1, "in-flight probe must be deduplicated");
+
+    // Background probe completes -> subsequent frames immediately enable enhancement.
+    release_tx.send(()).unwrap();
+    done_rx.recv_timeout(Duration::from_secs(2)).expect("background probe finished");
+    let ready = cache.poll_or_start(key, || { spawns.fetch_add(1, Ordering::AcqRel); });
+    assert_eq!(ready, Some(Ok(Some(cap))));
+    assert!(decide_enhance_from_probe(ready.as_ref(), false, false, false, (1920, 1080), (3840, 2160)));
+    assert!(!decide_enhance_from_probe(ready.as_ref(), false, false, false, (1920, 1080), (1920, 1080)), "native AMF stays skipped");
+
+    // Completed unsupported / error probe returns true so `enhanced()` reports the failure once.
+    assert!(decide_enhance_from_probe(Some(&Ok(None)), false, false, false, (1920, 1080), (3840, 2160)));
+    assert!(decide_enhance_from_probe(Some(&Err("no GPU".into())), false, false, false, (1920, 1080), (3840, 2160)));
+}
+
 #[cfg(windows)]
 mod gpu_tests {
     use super::super::super::amf_scaler::{self, HqScaler};

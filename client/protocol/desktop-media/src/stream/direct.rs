@@ -327,12 +327,12 @@ pub struct Direct {
     views: Option<(bool, Vec<TextureViews>)>,
     /// What the picture's texture was last asked for.
     facts: KeptDesc,
+    /// Last `pipeline::decoder_generation()` seen; advancing clears `views` and `facts`.
+    decoder_generation: u64,
+    /// Last `DecodeBridge` id seen; changing clears `views` and `facts`.
+    bridge_id: Option<u64>,
     tracker: PeakTracker,
     source: Option<PeakSource>,
-    /// The view of SDL's back buffer, for the swap chain and output size it was made at. It is
-    /// let go before SDL resizes the buffers (a size change, or a frame the pass does not draw):
-    /// ResizeBuffers fails while a buffer is still referenced.
-    back_buffer: Option<(usize, (i32, i32), ID3D11RenderTargetView)>,
     /// Frame Warp's HUD mask (`t2`).
     mask: super::frame_warp::D3d11Mask,
 }
@@ -397,9 +397,10 @@ impl Direct {
                 generation: 0,
                 views: None,
                 facts: KeptDesc::default(),
+                decoder_generation: super::pipeline::decoder_generation(),
+                bridge_id: None,
                 tracker: PeakTracker::default(),
                 source: None,
-                back_buffer: None,
                 mask: Default::default(),
             })
         }
@@ -412,13 +413,25 @@ impl Direct {
         self.source = None;
         self.views = None;
         self.facts.clear();
-        self.back_buffer = None;
+        self.decoder_generation = super::pipeline::decoder_generation();
+        self.bridge_id = None;
     }
 
-    /// Lets go of SDL's back buffer, for a frame the pass does not draw (SDL may resize then).
-    pub fn release_back_buffer(&mut self) {
-        self.back_buffer = None;
+    /// Clears cached decoder texture SRVs (`views`) and descriptions (`facts`) whenever the
+    /// decoder generation advances or the active `DecodeBridge` changes, releasing strong COM
+    /// references to textures from the replaced decoder/bridge immediately.
+    pub fn sync_decoder_generation(&mut self, generation: u64, bridge_id: Option<u64>) {
+        if self.decoder_generation != generation || self.bridge_id != bridge_id {
+            self.decoder_generation = generation;
+            self.bridge_id = bridge_id;
+            self.views = None;
+            self.facts.clear();
+        }
     }
+
+    /// No-op: back-buffer RTVs are acquired transiently after `SDL_FlushRenderer` and dropped
+    /// immediately after `ExecuteCommandList`, so nothing is retained across flushes or presents.
+    pub fn release_back_buffer(&mut self) {}
 
     /// Converts `picture` to RGB in `target` (its whole size), for what SDL draws or upscales
     /// instead of a picture its own shaders would decode wrongly: 10-bit SDR as gamma-coded RGB,
@@ -429,6 +442,12 @@ impl Direct {
     /// As `draw`.
     pub unsafe fn convert(&mut self, target: &ID3D11RenderTargetView, size: (u32, u32), picture: &Picture,
         white_nits: f32, headroom: f32, lock: impl FnMut(&mut dyn FnMut())) -> Result<(), String> {
+        let gen_now = super::pipeline::decoder_generation();
+        if self.decoder_generation != gen_now {
+            self.decoder_generation = gen_now;
+            self.views = None;
+            self.facts.clear();
+        }
         let hlg = picture.transfer == Transfer::Hlg;
         let output = Output { linear: hlg, color_scale: 1.0, headroom: if hlg { headroom } else { 1.0 } };
         let tone = Tone { white_nits, ..Tone::default() };
@@ -593,7 +612,10 @@ impl Direct {
             c.PSSetConstantBuffers(0, Some(&self.constants));
             c.Draw(3, 0);
             let mut commands = None;
-            c.FinishCommandList(false, Some(&mut commands)).map_err(|e| format!("FinishCommandList: {e}"))?;
+            if let Err(e) = c.FinishCommandList(false, Some(&mut commands)) {
+                c.ClearState();
+                return Err(format!("FinishCommandList: {e}"));
+            }
             let commands = commands.ok_or("no command list")?;
             let context = &self.context;
             let mut executed = false;
@@ -619,26 +641,26 @@ impl Direct {
         if crate::render_device::event_pending() {
             return Err("the render device was lost".into());
         }
+        let gen_now = super::pipeline::decoder_generation();
+        if self.decoder_generation != gen_now {
+            self.decoder_generation = gen_now;
+            self.views = None;
+            self.facts.clear();
+        }
         // SAFETY: caller guarantees `renderer` is the live D3D11 renderer on this thread.
         unsafe {
             let properties = SDL_GetRendererProperties(renderer);
             let swapchain_raw = SDL_GetPointerProperty(properties, SDL_PROP_RENDERER_D3D11_SWAPCHAIN_POINTER, std::ptr::null_mut());
-            let mut size = (0, 0);
-            SDL_GetCurrentRenderOutputSize(renderer, &mut size.0, &mut size.1);
-            // A new size is resized by SDL's next command run, the flush below: let go first.
-            if !self.back_buffer.as_ref().is_some_and(|(swapchain, at, _)| *swapchain == swapchain_raw as usize && *at == size) {
-                self.back_buffer = None;
-            }
-            // SDL's clear has to land before the picture (it runs SDL's queue; no GPU flush).
+            // SDL's clear has to land before the picture (it runs SDL's queue, including any
+            // ResizeBuffers). Acquire the back-buffer RTV only after SDL_FlushRenderer and drop it
+            // immediately after ExecuteCommandList so ResizeBuffers always sees zero references.
             if !SDL_FlushRenderer(renderer) { return Err(format!("SDL_FlushRenderer: {}", crate::sdl::error())); }
-            if self.back_buffer.is_none() {
-                let swapchain = windows::Win32::Graphics::Dxgi::IDXGISwapChain::from_raw_borrowed(&swapchain_raw).ok_or("the renderer has no swap chain")?;
-                let buffer = swapchain.GetBuffer::<ID3D11Texture2D>(0).map_err(|e| format!("the back buffer: {e}"))?;
-                let mut target = None;
-                self.device.CreateRenderTargetView(&buffer, None, Some(&mut target)).map_err(|e| format!("the back buffer's view: {e}"))?;
-                self.back_buffer = Some((swapchain_raw as usize, size, target.ok_or("no back buffer view")?));
-            }
-            let target = self.back_buffer.as_ref().unwrap().2.clone();
+            let swapchain = windows::Win32::Graphics::Dxgi::IDXGISwapChain::from_raw_borrowed(&swapchain_raw).ok_or("the renderer has no swap chain")?;
+            let buffer = swapchain.GetBuffer::<ID3D11Texture2D>(0).map_err(|e| format!("the back buffer: {e}"))?;
+            let mut target = None;
+            self.device.CreateRenderTargetView(&buffer, None, Some(&mut target)).map_err(|e| format!("the back buffer's view: {e}"))?;
+            drop(buffer);
+            let target = target.ok_or("no back buffer view")?;
             let mut scale = 1.0;
             SDL_GetRenderColorScale(renderer, &mut scale);
             let output = Output {
@@ -787,6 +809,77 @@ mod tests {
             metadata.params[0].maxscl = [AVRational { num: 4000, den: 100000 }, AVRational { num: 9000, den: 100000 }, AVRational { num: 2500, den: 100000 }];
         }
         assert_eq!(frame.hdr10_plus_peak(), Some(900.0));
+    }
+
+    #[test]
+    fn direct_clears_cached_views_and_facts_on_decoder_generation_or_bridge_bump() {
+        use windows::Win32::Foundation::HMODULE;
+        use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL_11_0};
+
+        // SAFETY: Plain D3D11 WARP calls on this thread.
+        unsafe {
+            let mut device = None;
+            D3D11CreateDevice(
+                None,
+                D3D_DRIVER_TYPE_WARP,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_FLAG(0),
+                Some(&[D3D_FEATURE_LEVEL_11_0]),
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                None,
+            )
+            .unwrap();
+            let device = device.unwrap();
+            let mut pass = Direct::new(&device).unwrap();
+
+            let mut tex = None;
+            device
+                .CreateTexture2D(
+                    &D3D11_TEXTURE2D_DESC {
+                        Width: 16,
+                        Height: 16,
+                        MipLevels: 1,
+                        ArraySize: 1,
+                        Format: DXGI_FORMAT_NV12,
+                        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                        Usage: D3D11_USAGE_DEFAULT,
+                        BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+                        ..Default::default()
+                    },
+                    None,
+                    Some(&mut tex),
+                )
+                .unwrap();
+            let tex = tex.unwrap();
+
+            // Populate both `facts` and `views` caches.
+            let _ = pass.facts.of(&tex);
+            pass.views = Some((false, vec![(tex.as_raw() as usize, tex.clone(), Default::default())]));
+            assert_eq!(pass.facts.queries, 1);
+            assert!(pass.views.is_some());
+
+            // Same generation & bridge id keeps caches warm (no re-query).
+            let gen0 = pass.decoder_generation;
+            pass.sync_decoder_generation(gen0, None);
+            let _ = pass.facts.of(&tex);
+            assert_eq!(pass.facts.queries, 1, "unchanged generation keeps facts cached");
+            assert!(pass.views.is_some());
+
+            // Advancing decoder_generation clears both `views` and `facts`.
+            pass.sync_decoder_generation(gen0 + 1, None);
+            assert!(pass.views.is_none(), "decoder generation bump clears cached views");
+            let _ = pass.facts.of(&tex);
+            assert_eq!(pass.facts.queries, 2, "decoder generation bump clears cached facts");
+
+            // Changing DecodeBridge id clears both `views` and `facts` too.
+            pass.views = Some((false, vec![(tex.as_raw() as usize, tex.clone(), Default::default())]));
+            pass.sync_decoder_generation(gen0 + 1, Some(42));
+            assert!(pass.views.is_none(), "bridge id change clears cached views");
+            let _ = pass.facts.of(&tex);
+            assert_eq!(pass.facts.queries, 3, "bridge id change clears cached facts");
+        }
     }
 }
 

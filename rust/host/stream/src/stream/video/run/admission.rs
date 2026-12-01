@@ -329,6 +329,7 @@ pub(super) fn advance_pacing(
     fresh: bool,
     recovering: bool,
     pacing: &capture::PacingSnapshot,
+    display_hz: Option<u32>,
 ) {
     // Repeat deadlines start at submission, so encoder work
     // does not extend the interval between static frames.
@@ -360,7 +361,9 @@ pub(super) fn advance_pacing(
             // displays follow each frame and need no lock.
             match (phase_lock_enabled && !vrr)
                 .then(|| {
-                    let display_hz = latest.published_refresh_hz().filter(|&hz| hz > 1);
+                    let display_hz = display_hz
+                        .or_else(|| latest.published_refresh_hz())
+                        .filter(|&hz| hz > 1);
                     phase_interval(
                         s,
                         begin,

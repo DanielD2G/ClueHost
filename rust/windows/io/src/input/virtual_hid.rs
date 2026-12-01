@@ -11,7 +11,10 @@ use butterpollo_input_policy::{
     virtual_hid::{self, HidMouse, POLL, PrecisionTouchpad},
 };
 use std::{
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 use windows::Win32::UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*};
@@ -69,6 +72,12 @@ pub struct Slot<D: Device> {
     inner: Mutex<Inner<D>>,
     /// Serializes USB/IP detach and a subsequent replug of the same device serial.
     unplug_lock: Mutex<()>,
+    /// True once `State::Plugged` is active so [`Self::ready`] can skip locking `inner`
+    /// whenever the device is unplugged, plugging, or failed.
+    plugged: AtomicBool,
+    /// Latched true once the plugged device's export has settled (`polled_for() >= SETTLE`),
+    /// so steady-state 1000 Hz `MOUSE.ready()` calls cost one atomic load and zero mutex locks.
+    ready_flag: AtomicBool,
 }
 
 pub static MOUSE: Slot<HidMouse> = Slot::new("virtual mouse");
@@ -83,6 +92,8 @@ impl<D: Device> Slot<D> {
                 users: 0,
             }),
             unplug_lock: Mutex::new(()),
+            plugged: AtomicBool::new(false),
+            ready_flag: AtomicBool::new(false),
         }
     }
     fn drop_off_thread(&'static self, pad: UsbPad<D>, reason: &'static str) {
@@ -112,6 +123,8 @@ impl<D: Device> Slot<D> {
         }
         match &inner.state {
             State::Plugged { .. } => {
+                self.ready_flag.store(false, Ordering::Release);
+                self.plugged.store(false, Ordering::Release);
                 let State::Plugged { pad, .. } =
                     std::mem::replace(&mut inner.state, State::Unplugged)
                 else {
@@ -123,7 +136,11 @@ impl<D: Device> Slot<D> {
             // Keep Plugging intact: when the plug thread finishes and sees users == 0,
             // it cleans up the pad itself outside the mutex.
             State::Plugging => {}
-            _ => inner.state = State::Unplugged,
+            _ => {
+                self.ready_flag.store(false, Ordering::Release);
+                self.plugged.store(false, Ordering::Release);
+                inner.state = State::Unplugged;
+            }
         }
     }
     /// Whether the device is plugged in and Windows reads it: its driver asked for a report
@@ -131,8 +148,21 @@ impl<D: Device> Slot<D> {
     /// 250 ms later and delivers its reports about 100 ms after that, and input routed to it
     /// before then waited and arrived merged, so until then it is injected.
     pub fn ready(&self) -> bool {
-        matches!(&self.inner.lock().unwrap().state, State::Plugged { pad, .. }
-            if pad.export.as_ref().and_then(|export| export.polled_for()).is_some_and(settled))
+        if self.ready_flag.load(Ordering::Acquire) {
+            return true;
+        }
+        if !self.plugged.load(Ordering::Acquire) {
+            return false;
+        }
+        let settled_now = matches!(
+            &self.inner.lock().unwrap().state,
+            State::Plugged { pad, .. }
+                if pad.export.as_ref().and_then(|export| export.polled_for()).is_some_and(settled)
+        );
+        if settled_now {
+            self.ready_flag.store(true, Ordering::Release);
+        }
+        settled_now
     }
     /// Plugs in the device `make` builds, on a thread of its own, unless it is plugged in,
     /// on its way, or failed less than [`RETRY`] ago. Returns where it stands.
@@ -152,6 +182,8 @@ impl<D: Device> Slot<D> {
                 if !*seen_imported && attached_at.elapsed() < Duration::from_secs(3) {
                     return Availability::Plugging;
                 }
+                self.ready_flag.store(false, Ordering::Release);
+                self.plugged.store(false, Ordering::Release);
                 let error = "the device disconnected from Windows".to_owned();
                 let State::Plugged { pad, .. } = std::mem::replace(
                     &mut inner.state,
@@ -192,23 +224,33 @@ impl<D: Device> Slot<D> {
             let prev = match result {
                 Ok(pad) if inner.users > 0 => {
                     let imported = pad.export.as_ref().is_some_and(|export| export.imported());
+                    let is_settled = pad
+                        .export
+                        .as_ref()
+                        .and_then(|export| export.polled_for())
+                        .is_some_and(settled);
                     tracing::info!(
                         device = name,
                         port = pad.port(),
                         ms = started.elapsed().as_millis() as u64,
                         "plugged in"
                     );
-                    std::mem::replace(
+                    let prev = std::mem::replace(
                         &mut inner.state,
                         State::Plugged {
                             pad,
                             attached_at: Instant::now(),
                             seen_imported: imported,
                         },
-                    )
+                    );
+                    self.ready_flag.store(is_settled, Ordering::Release);
+                    self.plugged.store(true, Ordering::Release);
+                    prev
                 }
                 Ok(pad) => {
                     // The streams that wanted it ended meanwhile.
+                    self.ready_flag.store(false, Ordering::Release);
+                    self.plugged.store(false, Ordering::Release);
                     let prev = std::mem::replace(&mut inner.state, State::Unplugged);
                     drop(inner);
                     drop(prev);
@@ -217,6 +259,8 @@ impl<D: Device> Slot<D> {
                     return;
                 }
                 Err(error) => {
+                    self.ready_flag.store(false, Ordering::Release);
+                    self.plugged.store(false, Ordering::Release);
                     let error = format!("{error:#}");
                     tracing::warn!(device = name, error, "could not be plugged in");
                     std::mem::replace(
@@ -238,6 +282,8 @@ impl<D: Device> Slot<D> {
             let error = format!("the plug thread did not start: {error}");
             let prev = {
                 let mut inner = self.inner.lock().unwrap();
+                self.ready_flag.store(false, Ordering::Release);
+                self.plugged.store(false, Ordering::Release);
                 std::mem::replace(
                     &mut inner.state,
                     State::Failed {
@@ -259,10 +305,15 @@ impl<D: Device> Slot<D> {
             pad, seen_imported, ..
         } = &mut inner.state
         else {
+            self.ready_flag.store(false, Ordering::Release);
             return None;
         };
-        let export = pad.export.as_ref()?;
+        let Some(export) = pad.export.as_ref() else {
+            self.ready_flag.store(false, Ordering::Release);
+            return None;
+        };
         if !export.imported() {
+            self.ready_flag.store(false, Ordering::Release);
             return None;
         }
         *seen_imported = true;
@@ -550,5 +601,24 @@ mod tests {
         assert_eq!(SLOT.plug(|| HidMouse::new("TEST")), Availability::NoDriver);
         SLOT.release();
         assert!(matches!(SLOT.inner.lock().unwrap().state, State::Unplugged));
+    }
+
+    #[test]
+    fn ready_fast_path_avoids_locking_inner_mutex() {
+        static SLOT: Slot<HidMouse> = Slot::new("test mouse");
+        // Unplugged (`plugged == false`, `ready_flag == false`): does not lock `inner`.
+        {
+            let _held = SLOT.inner.lock().unwrap();
+            assert!(!SLOT.ready());
+        }
+        // Steady-state settled (`ready_flag == true`): does not lock `inner`.
+        SLOT.ready_flag.store(true, Ordering::Release);
+        {
+            let _held = SLOT.inner.lock().unwrap();
+            assert!(SLOT.ready());
+        }
+        // Unplugging via `with` when not plugged clears `ready_flag`.
+        assert_eq!(SLOT.with(|_| ()), None);
+        assert!(!SLOT.ready());
     }
 }

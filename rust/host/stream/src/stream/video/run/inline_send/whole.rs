@@ -68,17 +68,18 @@ impl InlineSender {
             crate::video_send::recovery::warn_if_client_link_below_stream(ctx.s, route);
         }
         let bitrate = ctx.s.bitrate.load(Ordering::Relaxed);
-        let crate::video_send::recovery::Pace { bps, needed } = crate::video_send::recovery::pace(
-            ctx.s,
-            ctx.c,
-            &self.packetizer,
-            ctx.stream_period,
-            peer,
-            route,
-        );
+        let crate::video_send::recovery::Pace { bps, needed } =
+            crate::video_send::recovery::pace_with(
+                ctx.s,
+                self.pacing_config,
+                &self.packetizer,
+                ctx.stream_period,
+                peer,
+                route,
+            );
         let safe =
             butterpollo_media_policy::network_pacing::rate_bps(0, bitrate, route.bps, true, needed);
-        let configured_kbps = ctx.c.manual_pacing_kbps().unwrap_or(0);
+        let configured_kbps = self.pacing_config.manual_pacing_kbps;
         let bps = ctx.s.keyframe_loss_bps(bps, safe, wire_frame, frame.idr);
         if Instant::now() >= self.pacing_report_due {
             self.pacing_report_due = Instant::now() + Duration::from_secs(2);
@@ -215,35 +216,35 @@ impl InlineSender {
                 let count = butterpollo_win_io::net::Batch::count(remaining, budget);
                 let send_started = Instant::now();
                 let batch_before = self.batch.drops();
-                let (bytes, sent_count) = match self
+                let (bytes, sent_count, sent_mask) = match self
                     .send_outage
                     .filter(|outage| outage.active(self.start, Instant::now()))
                 {
                     // Lost after the socket: counted as sent, only the client sees it.
-                    Some(outage) if outage.in_air() => {
-                        (remaining[..count].iter().map(Vec::len).sum(), count)
-                    }
+                    Some(outage) if outage.in_air() => (
+                        remaining[..count].iter().map(Vec::len).sum(),
+                        count,
+                        crate::video_send::recovery::full_mask(count),
+                    ),
                     Some(_) => {
                         self.batch.refuse(count);
-                        (0, 0)
+                        (0, 0, 0)
                     }
                     None => match self.send_drop.as_mut() {
-                        Some(drop) => {
-                            let bytes = slices::send_lossy(
-                                &mut self.batch,
-                                &ctx.m.video,
-                                &remaining[..count],
-                                peer,
-                                drop,
-                            )?;
-                            let sent = count.saturating_sub(
-                                self.batch.drops_since(batch_before).dropped as usize,
-                            );
-                            (bytes, sent)
-                        }
+                        Some(drop) => crate::video_send::recovery::send_lossy_masked(
+                            &mut self.batch,
+                            &ctx.m.video,
+                            &remaining[..count],
+                            peer,
+                            drop,
+                        )?,
                         None => {
                             let bytes = self.batch.send(&ctx.m.video, &remaining[..count], peer)?;
-                            (bytes, self.batch.sent_packets().min(count))
+                            (
+                                bytes,
+                                self.batch.sent_packets().min(count),
+                                self.batch.last_sent_mask(),
+                            )
                         }
                     },
                 };
@@ -253,7 +254,7 @@ impl InlineSender {
                     ctx.s,
                     &mut self.network_pacer,
                     &remaining[..count],
-                    (bytes, sent_count),
+                    (bytes, sent_count, sent_mask),
                     ipv6,
                     bps,
                     send_started,
@@ -272,7 +273,7 @@ impl InlineSender {
                 ctx.s
                     .stats
                     .packets
-                    .fetch_add(count as u64, Ordering::Relaxed);
+                    .fetch_add(sent_count as u64, Ordering::Relaxed);
                 ctx.s.stats.bytes.fetch_add(bytes as u64, Ordering::Relaxed);
                 // The socket refused more of this frame than FEC
                 // repairs: the client cannot decode it. Stop

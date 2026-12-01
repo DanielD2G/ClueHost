@@ -590,6 +590,7 @@ impl Drop for Encoder {
         // Destroy the converter before its context and dynamically loaded runtime.
         self.gpu_convert.take();
         self.reencode_pool.clear();
+        self.focus.clear_roi_pool();
         self.graphics_stats.take();
         // SAFETY: Self owns each non-null interface reference. Terminating the component
         // releases its inputs before compute/context cleanup; the device, runtime and

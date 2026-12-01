@@ -53,6 +53,7 @@ pub(super) struct InlineSender {
     pub(super) slice_spare: Vec<Vec<u8>>,
     pub(super) send_drop: Option<butterpollo_media_policy::stream_policy::SendDrop>,
     pub(super) batch_kb: usize,
+    pub(super) pacing_config: crate::video_send::recovery::PacingConfig,
 }
 
 impl InlineSender {
@@ -136,6 +137,7 @@ impl InlineSender {
             slice_spare: Vec::new(),
             send_drop: butterpollo_media_policy::stream_policy::SendDrop::from_env(),
             batch_kb: config::video_max_batch_size_kb(c),
+            pacing_config: crate::video_send::recovery::PacingConfig::from_config(c, false),
         }
     }
 
@@ -223,14 +225,15 @@ impl InlineSender {
         self.link = Some(route);
         self.packetizer.fec_percent = ctx.s.fec_percent();
         let bitrate = ctx.s.bitrate.load(Ordering::Relaxed);
-        let crate::video_send::recovery::Pace { bps, needed } = crate::video_send::recovery::pace(
-            ctx.s,
-            ctx.c,
-            &self.packetizer,
-            ctx.stream_period,
-            peer,
-            route,
-        );
+        let crate::video_send::recovery::Pace { bps, needed } =
+            crate::video_send::recovery::pace_with(
+                ctx.s,
+                self.pacing_config,
+                &self.packetizer,
+                ctx.stream_period,
+                peer,
+                route,
+            );
         let mut frame_packetizer = self.packetizer.clone();
         let large_frame = output.iter().any(|frame| {
             frame_packetizer.fec_percent = ctx
@@ -362,24 +365,26 @@ pub(super) fn attempted_wire_bytes(
     (frame_bytes, frame_bytes.saturating_add(overhead))
 }
 
-/// Records only the `sent_count` packets that actually reached the socket
-/// (clamped to `packets.len()`) into congestion tracking (at pre-send `send_at`)
-/// and network pacing (at post-send `finished`), matching `video_send::transport`.
+/// Records only the packets that actually reached the socket (identified by
+/// `sent_mask` for congestion tracking at pre-send `send_at`, and `sent_count`
+/// clamped to `packets.len()` for network pacing at post-send `finished`),
+/// matching `video_send::transport`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn record_inline_sent(
     session: &Session,
     pacer: &mut butterpollo_media_policy::network_pacing::Pacer,
     packets: &[Vec<u8>],
-    (sent_bytes, sent_count): (usize, usize),
+    (sent_bytes, sent_count, sent_mask): (usize, usize, u64),
     ipv6: bool,
     bps: u64,
     send_at: Instant,
     finished: Instant,
 ) {
     let sent = sent_count.min(packets.len());
-    if sent > 0 && session.transport_sent.live() {
-        session.transport_sent.record(
-            &packets[..sent],
+    if sent_mask != 0 && session.transport_sent.live() {
+        session.transport_sent.record_mask(
+            packets,
+            sent_mask,
             butterpollo_media_policy::network_pacing::overhead(ipv6),
             send_at,
         );
@@ -397,6 +402,7 @@ mod tests {
     fn partial_batch_send_records_only_packets_that_reached_the_socket() {
         let f = Fixture::new();
         let session = f.session(f.client(u32::MAX), Role::Stream);
+        session.transport_sent.enable(false);
         let now = Instant::now();
         let mut pacer = butterpollo_media_policy::network_pacing::Pacer::new(now);
         // Construct 4 synthetic RTP-like packets with sequence numbers 1..=4.
@@ -408,17 +414,24 @@ mod tests {
                 p
             })
             .collect();
-        // Simulate a partial batch where only 2 of 4 packets left the socket.
+        // Simulate an interior drop where packets 0 and 2 left the socket (mask 0b0101),
+        // while packets 1 and 3 were dropped.
         record_inline_sent(
             &session,
             &mut pacer,
             &packets,
-            (2048, 2),
+            (2048, 2, 0b0101),
             false,
             80_000_000,
             now,
             now,
         );
+        // SendLedger must record exact packet ids 1 and 3 (indices 0 and 2), not 1 and 2.
+        let now_us = session.transport_sent.micros(now);
+        assert!(session.transport_sent.lookup(1, now_us).is_some());
+        assert!(session.transport_sent.lookup(2, now_us).is_none());
+        assert!(session.transport_sent.lookup(3, now_us).is_some());
+        assert!(session.transport_sent.lookup(4, now_us).is_none());
         // Pacer due time must reflect 2 packets' overhead, not 4.
         let expected_wire = 2048 + 2 * butterpollo_media_policy::network_pacing::overhead(false);
         let expected_ns = (expected_wire as f64 * 8.0 / 80_000_000.0 * 1e9) as u64;
@@ -433,7 +446,7 @@ mod tests {
             &session,
             &mut pacer,
             &packets,
-            (0, 0),
+            (0, 0, 0),
             false,
             80_000_000,
             now,

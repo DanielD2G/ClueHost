@@ -4,7 +4,10 @@
 //! https://learn.microsoft.com/windows/win32/api/dxgi1_6/nf-dxgi1_6-idxgioutput6-getdesc1
 
 use super::*;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{
+    Arc, Mutex, Weak,
+    atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering},
+};
 use std::thread;
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(1);
@@ -354,13 +357,44 @@ pub(super) type Snapshot = (
 /// With no read for this long the watcher stops; the next read checks at once.
 const IDLE: Duration = Duration::from_secs(5);
 
+/// Encodes `Option<bool>` for [`Watched::in_hdr_state`].
+const IN_HDR_NONE: u8 = 0;
+const IN_HDR_FALSE: u8 = 1;
+const IN_HDR_TRUE: u8 = 2;
+
+fn encode_in_hdr(value: Option<bool>) -> u8 {
+    match value {
+        None => IN_HDR_NONE,
+        Some(false) => IN_HDR_FALSE,
+        Some(true) => IN_HDR_TRUE,
+    }
+}
+
+fn decode_in_hdr(bits: u8) -> Option<bool> {
+    match bits {
+        IN_HDR_FALSE => Some(false),
+        IN_HDR_TRUE => Some(true),
+        _ => None,
+    }
+}
+
 /// One output's colour, checked on a thread of its own. The check (IsCurrent,
 /// GetDesc1 and, after a topology change, a new factory's enumeration) ran on
 /// the encode and capture threads, under the lock both take; they now read the
-/// last check.
+/// last check via lock-free atomic mirrors while the watcher is active.
 pub(super) struct Watched<S: Source> {
     cache: Mutex<Cache<S>>,
     published: Mutex<Published>,
+    /// True once `published.snapshot` is populated and a watcher thread keeps it fresh.
+    mirror_valid: AtomicBool,
+    /// Set by lock-free atomic reads so `tick()` keeps the watcher alive while active.
+    read_seen: AtomicBool,
+    /// Atomic mirror of `in_hdr(snapshot.0.ok().flatten())`.
+    in_hdr_state: AtomicU8,
+    /// Atomic mirror of `snapshot.2` (refresh rate in Hz, 0 when unknown).
+    refresh_hz_bits: AtomicU32,
+    /// Atomic mirror of `snapshot.3.to_bits()` (Windows SDR content brightness in nits).
+    sdr_white_nits_bits: AtomicU32,
 }
 
 #[derive(Default)]
@@ -376,10 +410,13 @@ struct Published {
 }
 
 impl Published {
-    fn publish(&mut self, snapshot: Snapshot, generation: u64) {
+    fn publish(&mut self, snapshot: Snapshot, generation: u64) -> bool {
         if self.watching && generation >= self.generation {
             self.snapshot = Some(snapshot);
             self.generation = generation;
+            true
+        } else {
+            false
         }
     }
 }
@@ -391,10 +428,61 @@ where
     S::Output: Send,
 {
     fn new(cache: Cache<S>) -> Self {
+        let initial_white = cache.sdr_white_nits.to_bits();
         Self {
             cache: Mutex::new(cache),
             published: Mutex::default(),
+            mirror_valid: AtomicBool::new(false),
+            read_seen: AtomicBool::new(false),
+            in_hdr_state: AtomicU8::new(IN_HDR_NONE),
+            refresh_hz_bits: AtomicU32::new(0),
+            sdr_white_nits_bits: AtomicU32::new(initial_white),
         }
+    }
+
+    fn publish_into(&self, published: &mut Published, snapshot: Snapshot, generation: u64) {
+        if published.publish(snapshot, generation)
+            && let Some(stored) = &published.snapshot
+        {
+            self.in_hdr_state.store(
+                encode_in_hdr(in_hdr(stored.0.as_ref().ok().copied().flatten())),
+                Ordering::Relaxed,
+            );
+            self.refresh_hz_bits.store(stored.2, Ordering::Relaxed);
+            self.sdr_white_nits_bits
+                .store(stored.3.to_bits(), Ordering::Relaxed);
+            self.mirror_valid.store(true, Ordering::Release);
+        }
+    }
+
+    /// Lock-free read of whether the output is currently in HDR10, falling back
+    /// to [`Self::read`] only on cold start or after idle watcher shutdown.
+    pub(super) fn display_in_hdr(self: &Arc<Self>) -> Option<bool> {
+        if self.mirror_valid.load(Ordering::Acquire) {
+            self.read_seen.store(true, Ordering::Relaxed);
+            return decode_in_hdr(self.in_hdr_state.load(Ordering::Relaxed));
+        }
+        in_hdr(self.read().0.ok().flatten())
+    }
+
+    /// Lock-free read of Windows "SDR content brightness" in nits, falling back
+    /// to [`Self::read`] only on cold start or after idle watcher shutdown.
+    pub(super) fn sdr_white_nits(self: &Arc<Self>) -> f32 {
+        if self.mirror_valid.load(Ordering::Acquire) {
+            self.read_seen.store(true, Ordering::Relaxed);
+            return f32::from_bits(self.sdr_white_nits_bits.load(Ordering::Relaxed));
+        }
+        self.read().3
+    }
+
+    /// Lock-free read of the output's refresh rate in Hz (0 when unknown),
+    /// falling back to [`Self::read`] only on cold start or after idle shutdown.
+    pub(super) fn refresh_hz_fast(self: &Arc<Self>) -> u32 {
+        if self.mirror_valid.load(Ordering::Acquire) {
+            self.read_seen.store(true, Ordering::Relaxed);
+            return self.refresh_hz_bits.load(Ordering::Relaxed);
+        }
+        self.read().2
     }
 
     /// The last check, or a check now when no watcher keeps one.
@@ -434,7 +522,7 @@ where
         };
         let mut published = self.published.lock().unwrap();
         published.last_read = Some(now);
-        published.publish(snapshot.clone(), generation);
+        self.publish_into(&mut published, snapshot.clone(), generation);
         snapshot
     }
 
@@ -462,7 +550,7 @@ where
                 }
             }
         }
-        published.publish(snapshot.clone(), generation);
+        self.publish_into(&mut published, snapshot.clone(), generation);
         snapshot
     }
 
@@ -488,18 +576,22 @@ where
     fn tick(&self, now: Instant) -> bool {
         {
             let mut published = self.published.lock().unwrap();
+            if self.read_seen.swap(false, Ordering::AcqRel) {
+                published.last_read = Some(now);
+            }
             if published
                 .last_read
                 .is_none_or(|at| now.saturating_duration_since(at) >= IDLE)
             {
                 published.snapshot = None;
                 published.watching = false;
+                self.mirror_valid.store(false, Ordering::Release);
                 return false;
             }
         }
         let (snapshot, generation) = self.check(now);
         let mut published = self.published.lock().unwrap();
-        published.publish(snapshot, generation);
+        self.publish_into(&mut published, snapshot, generation);
         true
     }
 }
@@ -534,7 +626,7 @@ where
     S::Output: Send,
 {
     fn refresh_hz(self: Arc<Self>) -> u32 {
-        self.read().2
+        self.refresh_hz_fast()
     }
 }
 

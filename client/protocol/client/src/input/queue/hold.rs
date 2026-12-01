@@ -2,7 +2,7 @@
 //! while the host is silent, then replays it once contact returns.
 
 use super::poll::note_sent;
-use super::{InputPacket, InputQueue, MAX_MOTION_TYPES, Pending};
+use super::{InputQueue, InputSink, MAX_MOTION_TYPES, Pending};
 use crate::control::negotiation::feature;
 use crate::control::wire::Delivery;
 use crate::input::packets::{InputEvent, MAX_CONTROLLERS, TouchpadContact, touch_event, touchpad};
@@ -228,18 +228,15 @@ impl InputQueue {
 
     /// Sends the latest held state: identities and arrivals, then releases before presses, then controller
     /// state, then touch and pen cancels.
-    pub(super) fn release_held(&mut self, out: &mut Vec<InputPacket>) {
+    pub(super) fn release_held<S: InputSink>(&mut self, out: &mut S) {
         let held = std::mem::take(&mut self.held);
         self.holding = false;
         let frame_warp = self.frame_warp.clone();
-        let send = |pending: &Option<Pending>, out: &mut Vec<InputPacket>| {
+        let sunshine = self.sunshine;
+        let send = |pending: &Option<Pending>, out: &mut S| {
             if let Some(p) = pending {
                 note_sent(frame_warp.as_deref(), &p.event);
-                out.push(InputPacket {
-                    data: p.event.encode(self.sunshine),
-                    channel: p.channel,
-                    delivery: p.delivery,
-                });
+                out.push_event(&p.event, sunshine, p.channel, p.delivery);
             }
         };
         let is_down = |p: &Option<Pending>| {

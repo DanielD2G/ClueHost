@@ -591,9 +591,7 @@ impl Encoder {
         }
         if let Some(key) = frame.cache_repeat
             && let Ok(payload) = encoded.payload()
-            && let Err(error) = self
-                .repeat_cache
-                .store(key, payload.to_vec(), frame.seq_offset)
+            && let Err(error) = self.repeat_cache.store(key, payload, frame.seq_offset)
         {
             tracing::debug!(%error, "PyroWave repeat cache skipped");
         }

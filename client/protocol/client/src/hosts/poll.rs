@@ -109,7 +109,10 @@ impl PollCancel {
     }
 
     /// Registers a non-blocking wake callback invoked once if this scope is cancelled.
-    fn register_wake(&self, wake: impl FnOnce() + Send + 'static) -> Option<PollCancelGuard> {
+    pub(super) fn register_wake(
+        &self,
+        wake: impl FnOnce() + Send + 'static,
+    ) -> Option<PollCancelGuard> {
         let mut state = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
         if self.0.cancelled.load(Ordering::Acquire) {
             drop(state);

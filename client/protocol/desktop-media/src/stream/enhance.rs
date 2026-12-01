@@ -92,6 +92,75 @@ pub fn describe(capability: Capability, plan: Plan) -> String {
     if parts.is_empty() { "AI enhancement (video processor only)".into() } else { format!("AI enhancement ({})", parts.join(", ")) }
 }
 
+/// Completed outcome of an asynchronous AI-enhancement probe.
+pub type ProbeOutcome = Result<Option<Capability>, String>;
+
+/// Non-blocking cache for asynchronous GPU AI-enhancement probes, keyed by device address.
+#[derive(Default)]
+pub(crate) struct ProbeCache {
+    entries: std::sync::Mutex<Vec<(usize, Option<ProbeOutcome>)>>,
+}
+
+impl ProbeCache {
+    pub(crate) const fn new() -> Self {
+        Self { entries: std::sync::Mutex::new(Vec::new()) }
+    }
+
+    /// Returns the cached probe outcome if complete (`Some`), or invokes `start` once to kick off
+    /// the background probe and returns `None` immediately without blocking.
+    pub(crate) fn poll_or_start(&self, key: usize, start: impl FnOnce()) -> Option<ProbeOutcome> {
+        let mut state = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, done)) = state.iter().find(|(k, _)| *k == key) {
+            return done.clone();
+        }
+        state.push((key, None));
+        drop(state);
+        start();
+        None
+    }
+
+    /// Returns the cached probe outcome if already finished, without starting a new probe.
+    pub(crate) fn get(&self, key: usize) -> Option<ProbeOutcome> {
+        self.entries
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|(k, _)| *k == key)
+            .and_then(|(_, done)| done.clone())
+    }
+
+    /// Stores a completed probe outcome for `key`.
+    pub(crate) fn remember(&self, key: usize, result: ProbeOutcome) {
+        let mut state = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        match state.iter_mut().find(|(k, _)| *k == key) {
+            Some(entry) => entry.1 = Some(result),
+            None => state.push((key, Some(result))),
+        }
+    }
+}
+
+/// Decides whether AI enhancement should run for this frame given an asynchronous probe state:
+/// - `None` (background probe still running): returns `false` (unenhanced passthrough, never stalls Frame 1).
+/// - `Some(Ok(Some(cap)))`: delegates to [`should_run`].
+/// - `Some(Ok(None))` or `Some(Err(_))`: returns `true` so `enhanced()` surfaces the failure visibly once.
+pub(crate) fn decide_enhance_from_probe(
+    probed: Option<&ProbeOutcome>,
+    hdr_picture: bool,
+    ten_bit: bool,
+    hdr_display: bool,
+    input: (i32, i32),
+    output: (i32, i32),
+) -> bool {
+    if output.0 <= 0 || output.1 <= 0 || output.0 > 16384 || output.1 > 16384 {
+        return false;
+    }
+    match probed {
+        None => false,
+        Some(Ok(Some(cap))) => should_run(*cap, hdr_picture, ten_bit, hdr_display, input, output),
+        Some(Ok(None)) | Some(Err(_)) => true,
+    }
+}
+
 #[cfg(windows)]
 pub use self::windows_impl::*;
 
@@ -235,64 +304,78 @@ mod windows_impl {
         }
     }
 
-    type ProbeState = std::sync::Mutex<Vec<(usize, Option<Option<Capability>>)>>;
-
-    fn probe_state() -> &'static ProbeState {
-        static STATE: ProbeState = std::sync::Mutex::new(Vec::new());
-        &STATE
+    fn probe_cache() -> &'static super::ProbeCache {
+        static CACHE: super::ProbeCache = super::ProbeCache::new();
+        &CACHE
     }
 
-    fn remember(device: usize, result: Option<Capability>) {
-        let mut state = probe_state().lock().unwrap_or_else(|e| e.into_inner());
-        match state.iter_mut().find(|(key, _)| *key == device) {
-            Some(entry) => entry.1 = Some(result),
-            None => state.push((device, Some(result))),
+    /// Returns the cached probe outcome for `device` if ready, or kicks off the probe on a
+    /// background thread and returns `None` immediately without blocking the calling thread.
+    fn start_probe(device: *mut c_void) -> Option<super::ProbeOutcome> {
+        struct Owned(ID3D11Device);
+        // SAFETY: D3D11 devices are free-threaded, and the probe thread holds its own reference,
+        // so the renderer releasing its device cannot free it under the probe.
+        unsafe impl Send for Owned {}
+        if device.is_null() {
+            return Some(Err("AI enhancement needs the Direct3D 11 renderer".into()));
         }
+        let key = device as usize;
+        // SAFETY: A live device pointer from the renderer, borrowed only for this clone if a new
+        // background probe must start.
+        let owned = unsafe { ID3D11Device::from_raw_borrowed(&device) }.cloned();
+        let Some(owned) = owned else {
+            return Some(Err("AI enhancement needs the Direct3D 11 renderer".into()));
+        };
+        probe_cache().poll_or_start(key, move || {
+            let raw = Owned(owned);
+            let spawned = std::thread::Builder::new().name("nightjar-enhance-probe".into()).spawn(move || {
+                let raw = raw;
+                let result = probe(raw.0.as_raw());
+                if let Err(e) = &result {
+                    eprintln!("nightjar: AI enhancement probe: {e}");
+                }
+                probe_cache().remember(key, result);
+            });
+            if let Err(e) = spawned {
+                let msg = format!("cannot start AI enhancement probe thread: {e}");
+                eprintln!("nightjar: AI enhancement probe: {msg}");
+                probe_cache().remember(key, Err(msg));
+            }
+        })
     }
 
     /// `probe` for settings screens: runs once per renderer device on a thread of its own (it loads
     /// the AMF runtime) and is remembered. None while it runs; Some(None) when nothing is offered.
     pub fn settings_probe(device: *mut c_void) -> Option<Option<Capability>> {
-        struct Owned(ID3D11Device);
-        // SAFETY: D3D11 devices are free-threaded, and the probe thread holds its own reference,
-        // so the renderer releasing its device cannot free it under the probe.
-        unsafe impl Send for Owned {}
         if device.is_null() { return Some(None); }
-        let mut state = probe_state().lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((_, done)) = state.iter().find(|(key, _)| *key == device as usize) { return *done; }
-        // SAFETY: A live device pointer from the renderer, borrowed only for this clone, which
-        // takes a reference of the probe thread's own: a device the renderer drops while the
-        // probe runs stays alive until the probe is done with it.
-        let Some(owned) = (unsafe { ID3D11Device::from_raw_borrowed(&device) }).cloned() else { return Some(None); };
-        state.push((device as usize, None));
-        let key = device as usize;
-        let raw = Owned(owned);
-        std::thread::spawn(move || {
-            let raw = raw;
-            let result = probe(raw.0.as_raw()).unwrap_or_else(|e| { eprintln!("nightjar: AI enhancement probe: {e}"); None });
-            remember(key, result);
-        });
-        None
+        start_probe(device).map(|res| res.ok().flatten())
     }
 
-    /// The stream's probe: the settings probe's result when there is one, else a probe now.
-    pub fn stream_probe(device: *mut c_void) -> Result<Option<Capability>, String> {
-        let known = probe_state().lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(key, _)| *key == device as usize).and_then(|(_, done)| *done);
-        if let Some(known) = known { return Ok(known); }
-        let result = probe(device)?;
-        remember(device as usize, result);
-        Ok(result)
+    /// Returns the already-completed probe outcome for `device`, or `None` if the background probe
+    /// has not finished yet (never blocks the presenting thread).
+    pub fn cached_probe(device: *mut c_void) -> Option<super::ProbeOutcome> {
+        if device.is_null() {
+            return Some(Err("AI enhancement needs the Direct3D 11 renderer".into()));
+        }
+        probe_cache().get(device as usize)
     }
 
-    /// Whether AI enhancement should run for `source` at `output` (true on probe failure so
-    /// `enhanced()` reports the failure visibly once).
+    /// Whether AI enhancement should run for `source` at `output`. Never blocks on Frame 1: kicks
+    /// off the asynchronous probe on first miss and returns `false` (unenhanced passthrough) until
+    /// the background probe completes; returns `true` on completed unsupported/error so `enhanced()`
+    /// reports the failure visibly once.
     pub fn should_enhance(renderer: *mut SDL_Renderer, source: Source, output: (i32, i32)) -> bool {
         if output.0 <= 0 || output.1 <= 0 || output.0 > 16384 || output.1 > 16384 { return false; }
         let device = crate::render_device::live_renderer_pointer(renderer, SDL_PROP_RENDERER_D3D11_DEVICE_POINTER);
-        match stream_probe(device) {
-            Ok(Some(cap)) => super::should_run(cap, source.hdr(), source.ten_bit, crate::sdl::hdr_available(renderer), source.picture, output),
-            _ => true,
-        }
+        let probed = start_probe(device);
+        super::decide_enhance_from_probe(
+            probed.as_ref(),
+            source.hdr(),
+            source.ten_bit,
+            crate::sdl::hdr_available(renderer),
+            source.picture,
+            output,
+        )
     }
 
     /// The part of a `texture`-sized video texture AMD's HQ Scaler reads: the picture, rounded up

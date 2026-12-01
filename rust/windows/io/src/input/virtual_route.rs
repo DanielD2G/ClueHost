@@ -107,49 +107,14 @@ impl Injector {
             );
             return sent;
         }
-        let single_display = virtual_hid::single_display();
-        // One mouse input's steps, on the stack and reused across the pass.
-        let mut ops = [virtual_hid::Op::Motion(0, 0); virtual_hid::MAX_OPS];
-        let mut sent = 0;
-        let mut start = 0;
-        for (i, input) in inputs.iter().enumerate() {
-            if input.r#type != INPUT_MOUSE {
-                continue;
-            }
-            let route = route_of(i);
-            if route == MouseRoute::Injection || (route == MouseRoute::Auto && !routed) {
-                continue;
-            }
-            // SAFETY: a mouse INPUT holds its MOUSEINPUT in the union.
-            let mi = unsafe { input.Anonymous.mi };
-            let Some(len) = virtual_hid::hid_ops(&mi, single_display, &mut ops) else {
-                continue;
-            };
-            // Keys and SendInput-routed mouse inputs before it go first, in order.
-            if start < i {
-                let n = (self.inject)(&inputs[start..i]);
-                sent += n;
-                if n < i - start {
-                    return sent;
-                }
-            }
-            let applied = if route == MouseRoute::Virtual {
-                virtual_hid::apply(&ops[..len])
-                    || ops[..len]
-                        .iter()
-                        .all(|op| matches!(op, virtual_hid::Op::Button(_, false)))
-            } else {
-                virtual_hid::apply(&ops[..len]) || (self.inject)(std::slice::from_ref(input)) == 1
-            };
-            if !applied {
-                return sent;
-            }
-            sent += 1;
-            start = i + 1;
-        }
-        if start < inputs.len() {
-            sent += (self.inject)(&inputs[start..]);
-        }
+        let sent = deliver_virtual(
+            inputs,
+            routed,
+            route_of,
+            self.inject,
+            virtual_hid::single_display,
+            virtual_hid::apply,
+        );
         tracing::trace!(
             target: "input_timing",
             qpc = virtual_hid::qpc(),
@@ -236,5 +201,263 @@ impl Injector {
                 "Touchpad gestures from this device do not reach Windows: {why}. Turn off touchpad gestures on the device to use its touchpad as a mouse."
             ),
         );
+    }
+}
+
+/// Routes a batch of `INPUT`s across `SendInput` (`inject`) and the virtual HID mouse
+/// (`apply_ops`), querying `single_display` lazily only when an absolute move is present
+/// and coalescing consecutive virtual-mouse `Op`s into a single `apply_ops` call.
+fn deliver_virtual(
+    inputs: &[INPUT],
+    routed: bool,
+    route_of: impl Fn(usize) -> MouseRoute,
+    mut inject: impl FnMut(&[INPUT]) -> usize,
+    mut single_display: impl FnMut() -> bool,
+    mut apply_ops: impl FnMut(&[virtual_hid::Op]) -> bool,
+) -> usize {
+    const BATCH_OPS: usize = 64;
+    let mut single: Option<bool> = None;
+    // One mouse input's steps, on the stack and reused across the pass.
+    let mut ops = [virtual_hid::Op::Motion(0, 0); virtual_hid::MAX_OPS];
+    // Contiguous virtual-mouse steps coalesced into one `MOUSE.with(...)` call.
+    let mut batch_ops = [virtual_hid::Op::Motion(0, 0); BATCH_OPS];
+    let mut run_items = [(0usize, MouseRoute::Auto, 0usize, 0usize); BATCH_OPS];
+    let mut batch_len = 0usize;
+    let mut run_len = 0usize;
+    let mut sent = 0usize;
+    let mut start = 0usize;
+
+    let flush_run = |batch_ops: &[virtual_hid::Op],
+                     batch_len: &mut usize,
+                     run_items: &[(usize, MouseRoute, usize, usize)],
+                     run_len: &mut usize,
+                     sent: &mut usize,
+                     inject: &mut dyn FnMut(&[INPUT]) -> usize,
+                     apply_ops: &mut dyn FnMut(&[virtual_hid::Op]) -> bool|
+     -> bool {
+        let items = *run_len;
+        if items == 0 {
+            return true;
+        }
+        let ops_slice = &batch_ops[..*batch_len];
+        let applied = apply_ops(ops_slice);
+        *batch_len = 0;
+        *run_len = 0;
+        if applied {
+            *sent += items;
+            return true;
+        }
+        for &(idx, route, op_start, op_end) in &run_items[..items] {
+            let ok = if route == MouseRoute::Virtual {
+                ops_slice[op_start..op_end]
+                    .iter()
+                    .all(|op| matches!(op, virtual_hid::Op::Button(_, false)))
+            } else {
+                inject(std::slice::from_ref(&inputs[idx])) == 1
+            };
+            if !ok {
+                return false;
+            }
+            *sent += 1;
+        }
+        true
+    };
+
+    for (i, input) in inputs.iter().enumerate() {
+        let mut virtual_entry = None;
+        if input.r#type == INPUT_MOUSE {
+            let route = route_of(i);
+            if route != MouseRoute::Injection && (route != MouseRoute::Auto || routed) {
+                // SAFETY: a mouse INPUT holds its MOUSEINPUT in the union.
+                let mi = unsafe { input.Anonymous.mi };
+                let is_single = if mi.dwFlags.contains(MOUSEEVENTF_MOVE)
+                    && mi.dwFlags.contains(MOUSEEVENTF_ABSOLUTE)
+                {
+                    *single.get_or_insert_with(&mut single_display)
+                } else {
+                    false
+                };
+                if let Some(len) = virtual_hid::hid_ops(&mi, is_single, &mut ops) {
+                    virtual_entry = Some((route, len));
+                }
+            }
+        }
+        let Some((route, len)) = virtual_entry else {
+            if run_len > 0 {
+                if !flush_run(
+                    &batch_ops,
+                    &mut batch_len,
+                    &run_items,
+                    &mut run_len,
+                    &mut sent,
+                    &mut inject,
+                    &mut apply_ops,
+                ) {
+                    return sent;
+                }
+                start = i;
+            }
+            continue;
+        };
+        // Keys and SendInput-routed mouse inputs before this virtual run go first, in order.
+        if run_len == 0 && start < i {
+            let n = inject(&inputs[start..i]);
+            sent += n;
+            if n < i - start {
+                return sent;
+            }
+        }
+        if (run_len == BATCH_OPS || batch_len + len > BATCH_OPS)
+            && !flush_run(
+                &batch_ops,
+                &mut batch_len,
+                &run_items,
+                &mut run_len,
+                &mut sent,
+                &mut inject,
+                &mut apply_ops,
+            )
+        {
+            return sent;
+        }
+        let op_start = batch_len;
+        batch_ops[batch_len..batch_len + len].copy_from_slice(&ops[..len]);
+        batch_len += len;
+        run_items[run_len] = (i, route, op_start, batch_len);
+        run_len += 1;
+        start = i + 1;
+    }
+    if run_len > 0
+        && !flush_run(
+            &batch_ops,
+            &mut batch_len,
+            &run_items,
+            &mut run_len,
+            &mut sent,
+            &mut inject,
+            &mut apply_ops,
+        )
+    {
+        return sent;
+    }
+    if start < inputs.len() {
+        sent += inject(&inputs[start..]);
+    }
+    sent
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mouse_input(flags: MOUSE_EVENT_FLAGS, dx: i32, dy: i32) -> INPUT {
+        INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dx,
+                    dy,
+                    mouseData: 0,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        }
+    }
+
+    fn key_input(vk: u16) -> INPUT {
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(vk),
+                    wScan: 0,
+                    dwFlags: KEYBD_EVENT_FLAGS(0),
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        }
+    }
+
+    #[test]
+    fn coalesces_consecutive_virtual_mouse_ops_and_skips_display_query_for_relative() {
+        let inputs = [
+            mouse_input(MOUSEEVENTF_MOVE, 3, -2),
+            mouse_input(MOUSEEVENTF_MOVE, 4, 5),
+            mouse_input(MOUSEEVENTF_LEFTDOWN, 0, 0),
+            key_input(0x41),
+            mouse_input(MOUSEEVENTF_LEFTUP, 0, 0),
+        ];
+        let mut display_queries = 0usize;
+        let mut injected_counts = Vec::new();
+        let mut applied_batches = Vec::new();
+        let sent = deliver_virtual(
+            &inputs,
+            true,
+            |_| MouseRoute::Auto,
+            |slice| {
+                injected_counts.push(slice.len());
+                slice.len()
+            },
+            || {
+                display_queries += 1;
+                true
+            },
+            |ops| {
+                applied_batches.push(ops.to_vec());
+                true
+            },
+        );
+        assert_eq!(sent, 5);
+        assert_eq!(
+            display_queries, 0,
+            "relative inputs must not query SM_CMONITORS"
+        );
+        assert_eq!(injected_counts, [1]);
+        assert_eq!(
+            applied_batches,
+            vec![
+                vec![
+                    virtual_hid::Op::Motion(3, -2),
+                    virtual_hid::Op::Motion(4, 5),
+                    virtual_hid::Op::Button(
+                        butterpollo_input_policy::virtual_hid::button::LEFT,
+                        true
+                    ),
+                ],
+                vec![virtual_hid::Op::Button(
+                    butterpollo_input_policy::virtual_hid::button::LEFT,
+                    false,
+                )],
+            ]
+        );
+    }
+
+    #[test]
+    fn absolute_mouse_queries_single_display_once_per_batch() {
+        let abs = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+        let inputs = [mouse_input(abs, 1000, 2000), mouse_input(abs, 3000, 4000)];
+        let mut display_queries = 0usize;
+        let mut applied_batches = Vec::new();
+        let sent = deliver_virtual(
+            &inputs,
+            true,
+            |_| MouseRoute::Auto,
+            |slice| slice.len(),
+            || {
+                display_queries += 1;
+                true
+            },
+            |ops| {
+                applied_batches.push(ops.to_vec());
+                true
+            },
+        );
+        assert_eq!(sent, 2);
+        assert_eq!(display_queries, 1);
+        assert_eq!(applied_batches.len(), 1);
+        assert_eq!(applied_batches[0].len(), 2);
     }
 }

@@ -20,6 +20,7 @@ impl Depacketizer {
         if self.data.len() > self.max_frame_bytes - added {
             return false;
         }
+        self.data.reserve(added);
         if first {
             self.data.extend_from_slice(&0u32.to_le_bytes());
         }

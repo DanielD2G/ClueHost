@@ -43,7 +43,7 @@ impl FrameCap {
         bytes: u64,
         target: u64,
         warnings: &dyn Warnings,
-        apply: impl FnMut(&str, i64) -> (Result<()>, Option<i64>),
+        apply: impl FnMut(&'static str, i64) -> (Result<()>, Option<i64>),
     ) -> Option<u64> {
         if std::mem::replace(&mut self.scaled, bytes < target) && bytes == target {
             self.requested = None;
@@ -71,7 +71,7 @@ impl FrameCap {
         codec: u8,
         bytes: u64,
         warnings: &dyn Warnings,
-        mut apply: impl FnMut(&str, i64) -> (Result<()>, Option<i64>),
+        mut apply: impl FnMut(&'static str, i64) -> (Result<()>, Option<i64>),
     ) -> Option<u64> {
         if !self.automatic || bytes == 0 {
             return self.effective;
@@ -251,8 +251,8 @@ impl State {
         codec: u8,
         bitrate: u32,
         warnings: &dyn Warnings,
-        mut read: impl FnMut(&str) -> Option<Limit>,
-        mut set: impl FnMut(&str, i64) -> Result<()>,
+        mut read: impl FnMut(&'static str) -> Option<Limit>,
+        mut set: impl FnMut(&'static str, i64) -> Result<()>,
     ) {
         if bitrate == self.requested {
             return;
@@ -273,27 +273,27 @@ impl State {
             warnings.clear("encoder_bitrate");
             return;
         }
-        let prefix = match codec {
-            0 => "",
-            1 => "Hevc",
-            _ => "Av1",
+        let target_name = match codec {
+            0 => "TargetBitrate",
+            1 => "HevcTargetBitrate",
+            _ => "Av1TargetBitrate",
         };
-        if let Err(error) = set(&format!("{prefix}TargetBitrate"), i64::from(bitrate) * 1000) {
+        if let Err(error) = set(target_name, i64::from(bitrate) * 1000) {
             warnings.set("encoder_bitrate", &format!("AMF rejected the requested bitrate {bitrate} Kbps ({error:#}); the driver kept its previous rate, so the displayed target is not the applied bitrate. Reconnect at the desired bitrate or update the AMD driver."));
             return;
         }
         warnings.clear("encoder_bitrate");
         self.applied = bitrate;
-        let suffixes = [
-            "PeakBitrate",
-            "VBVBufferSize",
-            if codec == 2 {
-                "MaxCompressedFrameSize"
-            } else {
-                "MaxAUSize"
-            },
-        ];
-        for (index, (limit, suffix)) in self.limits.iter_mut().zip(suffixes).enumerate() {
+        let names = match codec {
+            0 => ["PeakBitrate", "VBVBufferSize", "MaxAUSize"],
+            1 => ["HevcPeakBitrate", "HevcVBVBufferSize", "HevcMaxAUSize"],
+            _ => [
+                "Av1PeakBitrate",
+                "Av1VBVBufferSize",
+                "Av1MaxCompressedFrameSize",
+            ],
+        };
+        for (index, (limit, name)) in self.limits.iter_mut().zip(names).enumerate() {
             if index == 2 && !self.scale_frame_cap {
                 // The sender's pace can change independently of bitrate.
                 // Only set_frame_cap owns the automatic recovery budget.
@@ -301,8 +301,7 @@ impl State {
                 // driver's default happens to read as a nonzero bit limit.
                 continue;
             }
-            let name = format!("{prefix}{suffix}");
-            let Some(current) = read(&name).filter(|current| current.value > 0) else {
+            let Some(current) = read(name).filter(|current| current.value > 0) else {
                 // Unsupported/disabled optional properties remain nonfatal.
                 // A missing read after a failed write is not evidence that the
                 // prior problem healed, and must not erase its warning/basis.
@@ -331,7 +330,7 @@ impl State {
                     scaled = scaled.min(ceiling);
                 }
             }
-            match set(&name, scaled) {
+            match set(name, scaled) {
                 Ok(()) => {
                     limit.bitrate = bitrate;
                     limit.asked = (scaled != ranged).then_some(ranged);

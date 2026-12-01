@@ -343,8 +343,8 @@ impl Protection {
         Ok(true)
     }
 
-    pub(super) fn settle(&mut self, owned: &Monitor, stage: &str) -> Result<()> {
-        if self.dormant.is_empty() {
+    pub(super) fn settle(&mut self, owned: &Monitor, stage: &str, skip_settle: bool) -> Result<()> {
+        if self.dormant.is_empty() || skip_settle {
             return Ok(());
         }
         // A recovery retry cannot start a fresh enforcement window. Once this
@@ -525,5 +525,36 @@ mod tests {
         assert!(is_settled(start + Duration::from_millis(500), start, limit).unwrap());
         assert!(is_settled(limit, start, limit).is_err());
         assert!(is_settled(limit + Duration::from_secs(1), start, limit).is_err());
+    }
+
+    #[test]
+    fn exclusive_layout_skips_unconditional_hotplug_settle_wait() {
+        let mut protection = Protection {
+            dormant: names(&[(2, "disabled-tv")]),
+            deadline: None,
+        };
+        let owned = Monitor {
+            display_name: r"\\.\DISPLAY2".into(),
+            friendly_name: "Rubylight Virtual Display".into(),
+            device_id: "owned-vdd".into(),
+            monitor_device_path: "owned-vdd".into(),
+            adapter: LUID::default(),
+            source: 0,
+            target: 4,
+            primary: false,
+            hdr_supported: false,
+            hdr_enabled: false,
+            hdr_requested: false,
+        };
+        let started = Instant::now();
+        protection.settle(&owned, "after settings", true).unwrap();
+        assert!(
+            started.elapsed() < Duration::from_millis(100),
+            "skip_settle=true must bypass the 500 ms quiet-period wait"
+        );
+        assert!(
+            protection.deadline.is_none(),
+            "skip_settle=true must not arm an enforcement deadline"
+        );
     }
 }

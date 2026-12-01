@@ -440,3 +440,101 @@ fn device_secrets_depend_on_relay_pc_device_and_epoch() {
     // The debug form never shows the secret.
     assert!(!format!("{:?}", enrollment()).contains("42"));
 }
+
+#[test]
+fn backward_wall_clock_jump_does_not_wedge_or_panic_rate_limits_or_replay_expiry() {
+    let mut relay = Relay::new();
+    let enrolled = enrollment();
+    let dev = device();
+    let lan = lan();
+
+    // First burst at unix NOW, monotonic 0 ms.
+    let (_, first) = request(3, NOW);
+    assert!(matches!(
+        relay.handle_at(&enrolled, &dev, from(), &first, NOW, 0, &lan),
+        Decision::Wake { .. }
+    ));
+
+    // Wall clock jumps backward by 1 hour (NTP correction), while monotonic clock advances by
+    // BURST_GAP_SECONDS. A freshly signed request for the new wall-clock time must succeed
+    // instead of staying rate-limited for an hour.
+    let jumped_unix = NOW - 3_600;
+    let (_, after_jump) = request(3, jumped_unix);
+    let mono_after_gap = BURST_GAP_SECONDS * 1_000;
+    assert!(
+        matches!(
+            relay.handle_at(
+                &enrolled,
+                &dev,
+                from(),
+                &after_jump,
+                jumped_unix,
+                mono_after_gap,
+                &lan
+            ),
+            Decision::Wake { .. }
+        ),
+        "burst gap must track monotonic time, not wall clock"
+    );
+
+    // Fill the remaining per-device burst window after the backward jump, then verify window
+    // rate-limit does not panic and expires cleanly once monotonic time passes BURST_WINDOW_SECONDS.
+    let mut mono = mono_after_gap;
+    for _ in 3..=BURSTS_PER_WINDOW {
+        mono += BURST_GAP_SECONDS * 1_000;
+        let (_, req) = request(3, jumped_unix);
+        assert!(matches!(
+            relay.handle_at(&enrolled, &dev, from(), &req, jumped_unix, mono, &lan),
+            Decision::Wake { .. }
+        ));
+    }
+    mono += BURST_GAP_SECONDS * 1_000;
+    let (_, limited) = request(3, jumped_unix);
+    assert!(matches!(
+        relay.handle_at(&enrolled, &dev, from(), &limited, jumped_unix, mono, &lan),
+        Decision::Reply(status) if status.status == Status::RateLimited
+    ));
+
+    // Once monotonic time advances past BURST_WINDOW_SECONDS, even if wall clock jumped back
+    // again, the window clears and a fresh request succeeds.
+    let mono_after_window = BURST_WINDOW_SECONDS * 1_000 + 1_000;
+    let jumped_again = jumped_unix - 1_800;
+    let (_, fresh) = request(3, jumped_again);
+    assert!(matches!(
+        relay.handle_at(
+            &enrolled,
+            &dev,
+            from(),
+            &fresh,
+            jumped_again,
+            mono_after_window,
+            &lan
+        ),
+        Decision::Wake { .. }
+    ));
+
+    // Seen entries expire by monotonic time too: a nonce from before the clock jump is forgotten
+    // after CLOCK_SKEW_SECONDS + 1 of monotonic time even when wall clock moved backwards.
+    let (_, expired_nonce_check) = request(3, jumped_again);
+    let mut relay2 = Relay::new();
+    for i in 0..REPLAY_ENTRIES_PER_DEVICE {
+        let (_, req) = request(3, NOW);
+        let _ = relay2.handle_at(&enrolled, &dev, from(), &req, NOW, i as u64 * 100, &lan);
+    }
+    let after_ttl_mono = (CLOCK_SKEW_SECONDS + 2) * 1_000 + REPLAY_ENTRIES_PER_DEVICE as u64 * 100;
+    assert!(
+        matches!(
+            relay2.handle_at(
+                &enrolled,
+                &dev,
+                from(),
+                &expired_nonce_check,
+                jumped_again,
+                after_ttl_mono,
+                &lan
+            ),
+            Decision::Wake { .. }
+        ),
+        "replay table must expire by monotonic clock after backward wall-clock jump"
+    );
+}

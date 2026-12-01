@@ -302,3 +302,86 @@ mod pad_jitter_tests {
         assert!(act.last_axis.is_empty());
     }
 }
+
+#[test]
+fn poll_barrier_waits_for_inflight_update_and_blocks_reentry() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let state = Arc::new((Mutex::new(PollState { polling: true, quit: false }), Condvar::new()));
+    let last_pad_us = Arc::new(AtomicU64::new(0));
+    let barrier = Arc::new(PollBarrier::new());
+    let updates = Arc::new(AtomicU32::new(0));
+
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+
+    let t_state = state.clone();
+    let t_last = last_pad_us.clone();
+    let t_barrier = barrier.clone();
+    let t_updates = updates.clone();
+    let worker = std::thread::spawn(move || {
+        let mut first = true;
+        poll_loop(
+            &t_state,
+            &t_last,
+            &t_barrier,
+            || {
+                t_updates.fetch_add(1, Ordering::AcqRel);
+                if first {
+                    first = false;
+                    let _ = entered_tx.send(());
+                    let _ = release_rx.recv();
+                }
+            },
+            |_| std::thread::sleep(Duration::from_millis(1)),
+        );
+    });
+
+    // Wait until the poller thread is inside its update callback.
+    entered_rx.recv_timeout(Duration::from_secs(2)).expect("poller entered update");
+
+    // `begin_suspend()` must block until the in-flight update finishes.
+    let (paused_tx, paused_rx) = mpsc::channel();
+    let p_barrier = barrier.clone();
+    let pauser = std::thread::spawn(move || {
+        p_barrier.begin_suspend();
+        let _ = paused_tx.send(());
+    });
+    assert!(
+        paused_rx.recv_timeout(Duration::from_millis(50)).is_err(),
+        "suspend must wait while poller is inside update"
+    );
+
+    // Let the in-flight update return: suspend must now unblock immediately.
+    release_tx.send(()).unwrap();
+    paused_rx.recv_timeout(Duration::from_secs(2)).expect("suspend completed once update exited");
+    pauser.join().unwrap();
+
+    // While suspended, no further updates may run.
+    let count_while_suspended = updates.load(Ordering::Acquire);
+    std::thread::sleep(Duration::from_millis(25));
+    assert_eq!(updates.load(Ordering::Acquire), count_while_suspended, "no updates while suspended");
+
+    // Scoped `pause()` also holds updates out until dropped.
+    let pause_guard = barrier.pause();
+    barrier.end_suspend();
+    std::thread::sleep(Duration::from_millis(25));
+    assert_eq!(updates.load(Ordering::Acquire), count_while_suspended, "no updates while scoped pause guard held");
+
+    // Dropping the pause guard allows polling to resume.
+    drop(pause_guard);
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while updates.load(Ordering::Acquire) <= count_while_suspended && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(updates.load(Ordering::Acquire) > count_while_suspended, "updates resume after unpause");
+
+    // Clean shutdown.
+    {
+        let (m, cv) = &*state;
+        lock(m).quit = true;
+        cv.notify_one();
+    }
+    worker.join().unwrap();
+}

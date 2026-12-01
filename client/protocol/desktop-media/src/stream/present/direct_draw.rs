@@ -232,8 +232,8 @@ impl VideoTexture {
         let (look, flushed) = unsafe {
             SDL_GetCurrentRenderOutputSize(renderer, &mut output.0, &mut output.1);
             let look = super::super::direct_planes::Look::of(renderer, texture);
-            // A new output size is resized by SDL's next run of its queue, this flush: let go first.
-            if let Some(pass) = &mut self.planes { pass.keep_back_buffer_if(swap_chain as usize, output); }
+            // Flush SDL's clear/resize queue before acquiring a transient back-buffer RTV so
+            // `ResizeBuffers` always sees zero outstanding back-buffer references.
             (look, SDL_FlushRenderer(renderer))
         };
         let visible = self.size();
@@ -291,20 +291,9 @@ impl VideoTexture {
     #[cfg(windows)]
     pub fn draw_direct(&mut self, renderer: *mut SDL_Renderer, destination: &SDL_FRect, texture: *mut SDL_Texture) -> bool {
         if self.direct_planes.is_some() {
-            let drawn = self.draw_planes_direct(renderer, destination, texture);
-            if !drawn {
-                // SDL may resize the back buffer before the pass draws again.
-                if let Some(pass) = &mut self.planes { pass.release_back_buffer(); }
-            }
-            return drawn;
+            return self.draw_planes_direct(renderer, destination, texture);
         }
-        if let Some(pass) = &mut self.planes { pass.release_back_buffer(); }
-        let drawn = self.try_draw_direct(renderer, destination, texture);
-        if !drawn {
-            // SDL may resize the back buffer before the pass draws again.
-            if let Some((_, pass)) = &mut self.direct { pass.release_back_buffer(); }
-        }
-        drawn
+        self.try_draw_direct(renderer, destination, texture)
     }
 
     #[cfg(windows)]
@@ -338,6 +327,8 @@ impl VideoTexture {
         };
         let drawn = direct_pass(&mut self.direct, renderer).and_then(|pass| {
             let held = &self.held;
+            let bridge_id = held.as_ref().and_then(media::Frame::d3d11_bridge_id);
+            pass.sync_decoder_generation(super::super::pipeline::decoder_generation(), bridge_id);
             if let Some(frame) = held
                 && frame.d3d11_surface().is_some_and(|s| s.texture == picture.texture)
             {

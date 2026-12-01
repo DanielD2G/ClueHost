@@ -57,11 +57,24 @@ pub fn enabled() -> bool {
     ENABLED.load(Ordering::Acquire)
 }
 
+const INTERNET_PLAY_OFF: &str = "Play over the internet is off in Nightjar's settings";
+
 /// The tunnel to `host_id`, started from `info` unless one is already up or on its way.
 pub fn tunnel(host_id: &str, info: &InternetPlay) -> Result<ClientTunnel, String> {
+    tunnel_with(host_id, info, ClientTunnel::start)
+}
+
+fn tunnel_with(
+    host_id: &str,
+    info: &InternetPlay,
+    start: impl FnOnce(ClientConfig) -> ClientTunnel,
+) -> Result<ClientTunnel, String> {
     let secret = info.secret.ok_or_else(|| {
         "connect once on the PC's network with Play over the internet on".to_owned()
     })?;
+    if !enabled() {
+        return Err(INTERNET_PLAY_OFF.into());
+    }
     let expired = {
         let mut tunnels = TUNNELS.lock().unwrap();
         if let Some(entry) = tunnels.get(host_id) {
@@ -81,7 +94,7 @@ pub fn tunnel(host_id: &str, info: &InternetPlay) -> Result<ClientTunnel, String
     if let Some(entry) = expired {
         entry.tunnel.stop();
     }
-    let tunnel = ClientTunnel::start(ClientConfig {
+    let tunnel = start(ClientConfig {
         host_id: host_id.to_owned(),
         secret,
         known: Some(info.host_info()),
@@ -95,6 +108,11 @@ pub fn tunnel(host_id: &str, info: &InternetPlay) -> Result<ClientTunnel, String
             .collect(),
     });
     let mut tunnels = TUNNELS.lock().unwrap();
+    if !enabled() {
+        drop(tunnels);
+        tunnel.stop();
+        return Err(INTERNET_PLAY_OFF.into());
+    }
     if let Some(entry) = tunnels.get(host_id)
         && entry.tunnel.is_active()
     {
@@ -557,5 +575,54 @@ mod tests {
         assert!(words.contains("the local network: no answer"), "{words}");
         assert!(words.contains("IPv6: the PC has no public IPv6 address known"), "{words}");
         assert!(words.contains("a direct internet path: both routers change ports"), "{words}");
+    }
+
+    #[test]
+    fn tunnel_refuses_when_disabled_and_stops_tunnel_if_disabled_during_start() {
+        struct RestoreEnabled(bool);
+        impl Drop for RestoreEnabled {
+            fn drop(&mut self) {
+                set_enabled(self.0);
+            }
+        }
+        let _restore = RestoreEnabled(enabled());
+        let mut info = InternetPlay::parse(REPLY).unwrap();
+        info.secret = Some([0x42; 32]);
+
+        // Disabled before start: refuses immediately without calling start.
+        set_enabled(false);
+        let mut started_calls = 0usize;
+        let err = tunnel_with("disabled-before-start", &info, |cfg| {
+            started_calls += 1;
+            ClientTunnel::start(cfg)
+        })
+        .err()
+        .expect("disabled tunnel must error");
+        assert_eq!(err, INTERNET_PLAY_OFF);
+        assert_eq!(started_calls, 0);
+        assert!(!active("disabled-before-start"));
+
+        // Disabled concurrently while `ClientTunnel::start` runs (TOCTOU): the newly started
+        // tunnel must be stopped and never inserted into `TUNNELS`.
+        set_enabled(true);
+        let mut leaked_check: Option<ClientTunnel> = None;
+        let err = tunnel_with("disabled-mid-start", &info, |mut cfg| {
+            cfg.stun_servers.clear();
+            cfg.bootstrap.clear();
+            let started = ClientTunnel::start(cfg);
+            leaked_check = Some(started.clone());
+            set_enabled(false);
+            started
+        })
+        .err()
+        .expect("mid-start disable must error");
+        assert_eq!(err, INTERNET_PLAY_OFF);
+        assert!(!active("disabled-mid-start"));
+        let created = leaked_check.expect("tunnel was created before disable");
+        assert!(
+            !created.is_active(),
+            "tunnel created during disable race must be stopped, got {:?}",
+            created.status()
+        );
     }
 }

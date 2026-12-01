@@ -209,6 +209,115 @@ fn count(stats: &mut Stats, pick: Pick) {
     }
 }
 
+/// Bounded pool of host GRAY32 ROI surfaces: sized above [`AMF_SURFACE_LIMIT`]
+/// so frames in flight in AMF never force per-frame `AllocSurface` calls.
+pub(crate) const ROI_POOL_LIMIT: usize = AMF_SURFACE_LIMIT + 2;
+
+/// Outcome of acquiring a surface slot from [`RoiRing`].
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum RoiLease<S> {
+    /// Index into `RoiRing::slots`; the ring retains ownership.
+    Pooled(usize),
+    /// Overflow allocation when every pooled slot is still referenced by AMF;
+    /// the caller must release it after attaching.
+    Transient(S),
+}
+
+/// Dimension-keyed ring pool of host ROI map surfaces.
+pub(crate) struct RoiRing<S> {
+    size: Option<(u32, u32)>,
+    slots: Vec<S>,
+    cursor: usize,
+    limit: usize,
+}
+
+impl<S> RoiRing<S> {
+    pub(crate) fn new(limit: usize) -> Self {
+        Self {
+            size: None,
+            slots: Vec::new(),
+            cursor: 0,
+            limit: limit.max(1),
+        }
+    }
+
+    pub(crate) fn clear_with(&mut self, mut release: impl FnMut(S)) {
+        for slot in self.slots.drain(..) {
+            release(slot);
+        }
+        self.size = None;
+        self.cursor = 0;
+    }
+
+    pub(crate) fn acquire<E>(
+        &mut self,
+        width: u32,
+        height: u32,
+        mut is_free: impl FnMut(&S) -> bool,
+        mut alloc: impl FnMut(u32, u32) -> std::result::Result<S, E>,
+        mut release: impl FnMut(S),
+    ) -> std::result::Result<RoiLease<S>, E> {
+        if self.size != Some((width, height)) {
+            self.clear_with(&mut release);
+            self.size = Some((width, height));
+        }
+        let len = self.slots.len();
+        for offset in 0..len {
+            let index = (self.cursor + offset) % len;
+            if is_free(&self.slots[index]) {
+                self.cursor = (index + 1) % len;
+                return Ok(RoiLease::Pooled(index));
+            }
+        }
+        if len < self.limit {
+            let surface = alloc(width, height)?;
+            let index = self.slots.len();
+            self.slots.push(surface);
+            self.cursor = (index + 1) % self.slots.len();
+            return Ok(RoiLease::Pooled(index));
+        }
+        Ok(RoiLease::Transient(alloc(width, height)?))
+    }
+
+    pub(crate) fn get(&self, index: usize) -> &S {
+        &self.slots[index]
+    }
+}
+
+/// Owned pool of `AMF_MEMORY_HOST` `AMF_SURFACE_GRAY32` ROI map surfaces.
+pub(crate) struct RoiPool {
+    ring: RoiRing<*mut AMFSurface>,
+}
+
+// SAFETY: `RoiPool` is owned exclusively by `Encoder` (`&mut self`) and every
+// surface is released before `AMFContext` terminates in `Encoder::drop`.
+unsafe impl Send for RoiPool {}
+
+impl Default for RoiPool {
+    fn default() -> Self {
+        Self {
+            ring: RoiRing::new(ROI_POOL_LIMIT),
+        }
+    }
+}
+
+impl RoiPool {
+    pub(crate) fn clear(&mut self) {
+        self.ring.clear_with(|map| {
+            // SAFETY: Every pointer stored in `ring` is a live owned `AMFSurface`.
+            unsafe {
+                ((*(*map).pVtbl).Release.unwrap())(map);
+            }
+        });
+    }
+}
+
+impl Drop for RoiPool {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+
 /// A frame that asked AMF for its block QP map.
 struct Ask {
     pts: i64,
@@ -241,8 +350,14 @@ pub(crate) struct State {
     answers: Vec<std::result::Result<Option<Grid>, String>>,
     /// Why a map failed on a frame, until the stream takes it.
     pub(crate) failure: Option<anyhow::Error>,
+    /// Reusable host GRAY32 ROI map surfaces keyed by `(width, height)`.
+    pub(crate) roi_pool: RoiPool,
 }
 impl State {
+    /// Release all pooled ROI map surfaces while `AMFContext` is still alive.
+    pub(crate) fn clear_roi_pool(&mut self) {
+        self.roi_pool.clear();
+    }
     /// One frame at submission. Counts it towards the settle window, with
     /// focus off too so that turning it on just after a keyframe still
     /// waits. With focus on (`map` is `Some`, holding the newest finished map
@@ -300,12 +415,13 @@ unsafe fn set(surface: *mut AMFSurface, name: &'static str, value: AMFVariantStr
     }
 }
 /// Put `map` on `surface` as the codec's ROI map, as AMD's SimpleROI does: a
-/// host GRAY32 surface of the grid, filled row by row at its pitch.
+/// pooled host GRAY32 surface of the grid, filled row by row at its pitch.
 ///
 /// # Safety
 /// `context` and `surface` are this encoder's, live, and not yet submitted.
 pub(crate) unsafe fn attach(
     context: *mut AMFContext,
+    pool: &mut RoiPool,
     surface: *mut AMFSurface,
     codec: u8,
     rows: &[u32],
@@ -317,21 +433,40 @@ pub(crate) unsafe fn attach(
         "encoder focus map of {} values is not {width}x{height}",
         rows.len()
     );
-    // SAFETY: The context allocates an owned host surface; plane 0's native
-    // memory holds `height` rows of `pitch` bytes, checked to fit a row, until
-    // our reference is released after SetProperty took its own.
+    // SAFETY: Pooled surfaces are owned by `pool` (refcount >= 1), so Acquire+Release
+    // returning 1 proves no in-flight AMF submission still holds a reference. Plane 0's
+    // host memory holds `height` rows of `pitch` bytes until `SetProperty` acquires its own ref.
     unsafe {
-        let mut map = ptr::null_mut();
-        check(((*(*context).pVtbl).AllocSurface.unwrap())(
-            context,
-            AMF_MEMORY_TYPE_AMF_MEMORY_HOST,
-            AMF_SURFACE_FORMAT_AMF_SURFACE_GRAY32,
-            width as i32,
-            height as i32,
-            &mut map,
-        ))
-        .context("AMF ROI map surface")?;
-        anyhow::ensure!(!map.is_null(), "AMF returned no ROI map surface");
+        let lease = pool.ring.acquire(
+            width,
+            height,
+            |&map| {
+                let v = &*(*map).pVtbl;
+                let _ = (v.Acquire.unwrap())(map);
+                (v.Release.unwrap())(map) == 1
+            },
+            |w, h| -> Result<*mut AMFSurface> {
+                let mut map = ptr::null_mut();
+                check(((*(*context).pVtbl).AllocSurface.unwrap())(
+                    context,
+                    AMF_MEMORY_TYPE_AMF_MEMORY_HOST,
+                    AMF_SURFACE_FORMAT_AMF_SURFACE_GRAY32,
+                    w as i32,
+                    h as i32,
+                    &mut map,
+                ))
+                .context("AMF ROI map surface")?;
+                anyhow::ensure!(!map.is_null(), "AMF returned no ROI map surface");
+                Ok(map)
+            },
+            |map| {
+                ((*(*map).pVtbl).Release.unwrap())(map);
+            },
+        )?;
+        let (map, transient) = match lease {
+            RoiLease::Pooled(index) => (*pool.ring.get(index), false),
+            RoiLease::Transient(map) => (map, true),
+        };
         let filled = (|| -> Result<()> {
             let plane = ((*(*map).pVtbl).GetPlaneAt.unwrap())(map, 0);
             anyhow::ensure!(!plane.is_null(), "AMF ROI map surface has no plane");
@@ -360,7 +495,9 @@ pub(crate) unsafe fn attach(
                 },
             )
         })();
-        ((*(*map).pVtbl).Release.unwrap())(map);
+        if transient {
+            ((*(*map).pVtbl).Release.unwrap())(map);
+        }
         filled
     }
 }

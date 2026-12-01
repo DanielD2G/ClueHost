@@ -270,22 +270,13 @@ fn a_surface_read_in_place_is_also_drawn_into_the_texture_for_what_reads_it() {
 }
 
 #[test]
-fn the_back_buffer_view_is_kept_for_its_swap_chain_and_size_and_let_go_otherwise() {
-    let (device, context) = warp();
-    let (_back, view) = back_buffer(&device, &context, (4, 4), DXGI_FORMAT_R8G8B8A8_UNORM);
-    let mut held = BackBuffer::default();
-    held.hold(7, (1920, 1080), view);
-    held.keep_if(7, (1920, 1080));
-    assert!(held.is_held(), "the same swap chain at the same size keeps the view between frames");
-    held.keep_if(7, (1280, 720));
-    assert!(!held.is_held(), "SDL resizes the buffers at its next flush: the view goes first");
-    let (_back, view) = back_buffer(&device, &context, (4, 4), DXGI_FORMAT_R8G8B8A8_UNORM);
-    held.hold(7, (1920, 1080), view.clone());
-    held.keep_if(8, (1920, 1080));
-    assert!(!held.is_held(), "another swap chain");
-    held.hold(7, (1920, 1080), view);
-    held.release();
-    assert!(!held.is_held(), "a frame that does not draw with it lets it go");
+fn back_buffer_never_retains_cached_rtv_across_flushes() {
+    let mut back = BackBuffer::default();
+    assert!(!back.is_held(), "BackBuffer must not retain a strong RTV across flushes or presents");
+    back.keep_if(7, (1920, 1080));
+    assert!(!back.is_held());
+    back.release();
+    assert!(!back.is_held());
 }
 
 /// Times what a resume or reconnect used to pay for a decoder: opening one, and opening its

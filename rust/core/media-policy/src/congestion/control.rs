@@ -74,6 +74,42 @@ impl SendLedger {
         }
     }
 
+    /// Packets from `packets` whose index bit is set in `sent_mask` (up to 64 packets),
+    /// handed to the socket at `at`, each with `overhead` bytes of IP and UDP framing on top.
+    /// Preserves exact packet indices when interior datagrams were dropped (e.g. `WSAEMSGSIZE`
+    /// or lossy test injection). Call from one thread at a time.
+    pub fn record_mask<T: AsRef<[u8]>>(
+        &self,
+        packets: &[T],
+        sent_mask: u64,
+        overhead: usize,
+        at: Instant,
+    ) {
+        if sent_mask == 0 || !self.live.load(Ordering::Acquire) {
+            return;
+        }
+        let Some(slots) = self.slots.get() else {
+            return;
+        };
+        let encrypted = self.encrypted.load(Ordering::Relaxed);
+        let stamp = (self.micros(at) as u32).wrapping_add(1).max(1);
+        let mut mask = sent_mask;
+        while mask != 0 {
+            let index = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            let Some(packet) = packets.get(index) else {
+                break;
+            };
+            let packet = packet.as_ref();
+            let Some(id) = rubylight_protocol::transport_feedback::packet_id(packet, encrypted)
+            else {
+                continue;
+            };
+            let bytes = (packet.len() + overhead).min(u32::MAX as usize) as u64;
+            slots[usize::from(id)].store(u64::from(stamp) << 32 | bytes, Ordering::Relaxed);
+        }
+    }
+
     /// The send time (µs since started) and wire bytes of packet `id`, read at `now_us`; `None`
     /// when none was recorded or the record is older than [`STALE_US`] (an id from a wrap ago).
     pub fn lookup(&self, id: u16, now_us: u64) -> Option<(u64, u32)> {

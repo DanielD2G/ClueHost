@@ -474,3 +474,69 @@ fn closing_a_device_tunnel_releases_media_ports_promptly_and_reconnect_retries()
         "closing should wake media sockets before the 500 ms recv timeout ({elapsed:?})"
     );
 }
+
+/// Dropping buffered `QueuedData` on `Outgoing::Reset` must happen BEFORE `wake_by(0)` so
+/// `Tunnel::run` immediately observes the decremented `shared.queued` byte count instead of
+/// going back to sleep for up to `LONGEST_SLEEP` (10 s).
+#[test]
+fn bridge_connection_reset_releases_backpressure_before_waking_run_loop() {
+    use std::time::Instant;
+    let node = Node::bind("127.0.0.1:0".parse().unwrap(), Vec::new()).unwrap();
+    let keys = crate::record::Keys::new([0x33; 32]).path(&[1; 16], &[2; 16]);
+    let tunnel = Tunnel::start(
+        node.clone(),
+        Role::Host,
+        keys,
+        [2; 16],
+        Vec::new(),
+        Bridge::Host {
+            service: "127.0.0.1".parse().unwrap(),
+            source: "127.0.0.1".parse().unwrap(),
+            ports: Ports::default(),
+            device: "backpressure-test".into(),
+        },
+    )
+    .unwrap();
+    // Wait until Tunnel::run has entered its sleep loop.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while tunnel.shared.sleeping_until.load(Ordering::SeqCst) == u64::MAX
+        && Instant::now() < deadline
+    {
+        thread::sleep(Duration::from_millis(5));
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let client = TcpStream::connect(addr).unwrap();
+    let (_server, _) = listener.accept().unwrap();
+
+    let (tx, rx) = mpsc::channel();
+    // Queue Reset followed by >= MAX_RECEIVE_QUEUE bytes of buffered data that won't be read.
+    tx.send(Outgoing::Reset).unwrap();
+    let buffered = QueuedData::new(vec![0u8; MAX_RECEIVE_QUEUE], tunnel.shared.queued.clone());
+    tx.send(Outgoing::Data(buffered)).unwrap();
+    assert_eq!(
+        tunnel.shared.queued.load(Ordering::Acquire),
+        MAX_RECEIVE_QUEUE
+    );
+
+    let rounds_before = tunnel.shared.rounds.load(Ordering::Relaxed);
+    let started = Instant::now();
+    tunnel.bridge_connection(1, client, rx, None);
+    // `writes` must already be dropped when `bridge_connection` returns and before `wake_by(0)`.
+    assert_eq!(tunnel.shared.queued.load(Ordering::Acquire), 0);
+
+    let wake_deadline = Instant::now() + Duration::from_millis(500);
+    while tunnel.shared.rounds.load(Ordering::Relaxed) <= rounds_before
+        && Instant::now() < wake_deadline
+    {
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        tunnel.shared.rounds.load(Ordering::Relaxed) > rounds_before,
+        "Tunnel::run did not wake promptly after Reset released backpressure ({:?})",
+        started.elapsed()
+    );
+    tunnel.close("test done");
+    node.stop();
+}

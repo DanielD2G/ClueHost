@@ -410,3 +410,35 @@ fn fec_blocks_stay_bounded_under_future_sequence_flood() {
     assert_eq!(rest.len(), 4);
     assert!(rest.iter().all(Option::is_some));
 }
+
+#[test]
+fn startup_join_at_0xfffc_delivers_block_zero_without_dropping_it() {
+    let make_audio = |seq: u16, fill: u8| {
+        let mut p = vec![0x80, 97];
+        p.extend_from_slice(&seq.to_be_bytes());
+        p.extend_from_slice(&(u32::from(seq) * 5).to_be_bytes());
+        p.extend_from_slice(&[0; 4]);
+        p.extend_from_slice(&[fill; 40]);
+        p
+    };
+    let mut rx = AudioReceiver::new(config());
+    rx.packets_to_drop = 0;
+
+    // First packet lands in the 0xFFFC..=0xFFFF block: next block boundary wraps to 0x0000.
+    assert!(run(&mut rx, &[make_audio(0xFFFD, 0xAA)]).is_empty());
+    // Remaining packet in 0xFFFC..=0xFFFF is ignored before the wrap boundary.
+    assert!(run(&mut rx, &[make_audio(0xFFFF, 0xAB)]).is_empty());
+
+    // Block 0 (seq 0..=3) must play immediately instead of re-triggering startup sync.
+    let block0 = [
+        make_audio(0, 1),
+        make_audio(1, 2),
+        make_audio(2, 3),
+        make_audio(3, 4),
+    ];
+    let played = run(&mut rx, &block0);
+    assert_eq!(played.len(), 4);
+    for (i, out) in played.iter().enumerate() {
+        assert_eq!(out.as_deref(), Some(&[i as u8 + 1; 40][..]));
+    }
+}

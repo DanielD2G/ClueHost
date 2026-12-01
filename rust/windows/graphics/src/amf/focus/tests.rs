@@ -1,6 +1,132 @@
 use super::*;
 
 #[test]
+fn roi_ring_reuses_free_surfaces_handles_overflow_and_resets_on_resize() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct FakeSurface {
+        id: usize,
+        busy: Rc<Cell<bool>>,
+    }
+
+    let mut ring: RoiRing<FakeSurface> = RoiRing::new(3);
+    let mut next_id = 0usize;
+    let mut allocs = 0usize;
+    let mut released = Vec::new();
+    let busy_flags: Vec<Rc<Cell<bool>>> = (0..10).map(|_| Rc::new(Cell::new(false))).collect();
+
+    // First acquisition allocates slot 0; mark it busy (in flight in AMF).
+    let lease0 = ring
+        .acquire(
+            120,
+            68,
+            |s| !s.busy.get(),
+            |_, _| -> Result<FakeSurface> {
+                let id = next_id;
+                next_id += 1;
+                allocs += 1;
+                Ok(FakeSurface {
+                    id,
+                    busy: busy_flags[id].clone(),
+                })
+            },
+            |s| released.push(s.id),
+        )
+        .unwrap();
+    assert_eq!(lease0, RoiLease::Pooled(0));
+    busy_flags[0].set(true);
+
+    // Next two fill the ring (slots 1 and 2) while slot 0 is busy.
+    for expected in [1usize, 2] {
+        let lease = ring
+            .acquire(
+                120,
+                68,
+                |s| !s.busy.get(),
+                |_, _| -> Result<FakeSurface> {
+                    let id = next_id;
+                    next_id += 1;
+                    allocs += 1;
+                    Ok(FakeSurface {
+                        id,
+                        busy: busy_flags[id].clone(),
+                    })
+                },
+                |s| released.push(s.id),
+            )
+            .unwrap();
+        assert_eq!(lease, RoiLease::Pooled(expected));
+        busy_flags[expected].set(true);
+    }
+    assert_eq!(allocs, 3);
+
+    // All 3 slots busy -> overflow returns Transient without growing the ring.
+    let overflow = ring
+        .acquire(
+            120,
+            68,
+            |s| !s.busy.get(),
+            |_, _| -> Result<FakeSurface> {
+                let id = next_id;
+                next_id += 1;
+                allocs += 1;
+                Ok(FakeSurface {
+                    id,
+                    busy: busy_flags[id].clone(),
+                })
+            },
+            |s| released.push(s.id),
+        )
+        .unwrap();
+    assert!(matches!(overflow, RoiLease::Transient(ref s) if s.id == 3));
+    assert_eq!(allocs, 4);
+
+    // Releasing slot 0 makes the next acquire reuse slot 0 with zero new allocations.
+    busy_flags[0].set(false);
+    let reused = ring
+        .acquire(
+            120,
+            68,
+            |s| !s.busy.get(),
+            |_, _| -> Result<FakeSurface> {
+                allocs += 1;
+                unreachable!("must reuse free slot")
+            },
+            |s| released.push(s.id),
+        )
+        .unwrap();
+    assert_eq!(reused, RoiLease::Pooled(0));
+    assert_eq!(allocs, 4);
+
+    // Changing grid dimensions releases all old pooled surfaces (0, 1, 2) and starts fresh.
+    let resized = ring
+        .acquire(
+            60,
+            34,
+            |s| !s.busy.get(),
+            |_, _| -> Result<FakeSurface> {
+                let id = next_id;
+                next_id += 1;
+                allocs += 1;
+                Ok(FakeSurface {
+                    id,
+                    busy: busy_flags[id].clone(),
+                })
+            },
+            |s| released.push(s.id),
+        )
+        .unwrap();
+    assert_eq!(resized, RoiLease::Pooled(0));
+    assert_eq!(released, vec![0, 1, 2]);
+    assert_eq!(ring.get(0).id, 4);
+
+    ring.clear_with(|s| released.push(s.id));
+    assert_eq!(released, vec![0, 1, 2, 4]);
+}
+
+#[test]
 fn no_map_on_keyframes_recovery_pictures_or_the_first_frame() {
     let fresh = Some((7, false));
     assert_eq!(pick(true, false, false, false, fresh, 3), Pick::Skip);

@@ -118,6 +118,10 @@ pub struct VirtualOptions {
     /// so a fixed refresh below the stream does not hide the client's own mode
     /// from Windows. 0 keeps the applied mode alone.
     pub mode_list_mhz: u32,
+    /// Skip the unconditional 500 ms `hotplug::Protection::settle()` wait once
+    /// settings finish: the caller is about to apply `Arrangement::Exclusive`,
+    /// which disables every physical monitor immediately afterward.
+    pub skip_hotplug_settle: bool,
 }
 impl Default for VirtualOptions {
     fn default() -> Self {
@@ -127,6 +131,7 @@ impl Default for VirtualOptions {
             render_resolver: None,
             joins: false,
             mode_list_mhz: 0,
+            skip_hotplug_settle: false,
         }
     }
 }

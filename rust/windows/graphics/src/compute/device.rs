@@ -17,14 +17,89 @@ pub fn shareable(texture: &ID3D11Texture2D) -> bool {
         != 0
 }
 
+/// Maximum number of shared D3D11/D3D12 texture pairs retained in [`Compute::opened`].
+/// Sized above multi-stream capture pools + enhancers so active working sets never thrash,
+/// while single-entry LRU eviction keeps stale 4K HDR textures from pinning gigabytes of VRAM.
+pub(super) const OPENED_CACHE_CAPACITY: usize = 64;
+
+/// Bounded single-eviction LRU map keyed by raw COM pointer (`usize`).
+pub(super) struct OpenedCache<V> {
+    entries: HashMap<usize, (V, u64)>,
+    tick: u64,
+    capacity: usize,
+}
+
+impl<V> OpenedCache<V> {
+    pub(super) fn new(capacity: usize) -> Self {
+        Self {
+            entries: HashMap::with_capacity(capacity),
+            tick: 0,
+            capacity: capacity.max(1),
+        }
+    }
+
+    fn next_tick(&mut self) -> u64 {
+        self.tick = self.tick.wrapping_add(1);
+        self.tick
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[cfg(test)]
+    pub(super) fn contains_key(&self, key: &usize) -> bool {
+        self.entries.contains_key(key)
+    }
+
+    pub(super) fn get(&mut self, key: &usize) -> Option<&V> {
+        if !self.entries.contains_key(key) {
+            return None;
+        }
+        let used = self.next_tick();
+        let entry = self.entries.get_mut(key).expect("checked above");
+        entry.1 = used;
+        Some(&entry.0)
+    }
+
+    /// Insert `(key, value)`, evicting only the single least-recently-used entry
+    /// if the cache is already at capacity. Returns the evicted `(key, value)`
+    /// when an eviction occurred (or `None` when no existing entry was evicted).
+    pub(super) fn insert(&mut self, key: usize, value: V) -> Option<(usize, V)> {
+        let mut evicted = None;
+        if !self.entries.contains_key(&key)
+            && self.entries.len() >= self.capacity
+            && let Some((&oldest_key, _)) = self.entries.iter().min_by_key(|(_, (_, used))| *used)
+            && let Some((old_val, _)) = self.entries.remove(&oldest_key)
+        {
+            evicted = Some((oldest_key, old_val));
+        }
+        let used = self.next_tick();
+        self.entries.insert(key, (value, used));
+        evicted
+    }
+
+    pub(super) fn remove(&mut self, key: &usize) -> Option<V> {
+        self.entries.remove(key).map(|(v, _)| v)
+    }
+
+    pub(super) fn retain(&mut self, mut f: impl FnMut(&usize, &mut V) -> bool) {
+        self.entries.retain(|k, (v, _)| f(k, v));
+    }
+
+    pub(super) fn drain(&mut self) -> impl Iterator<Item = (usize, V)> + '_ {
+        self.entries.drain().map(|(k, (v, _))| (k, v))
+    }
+}
+
 /// A D3D12 device on the capture GPU with one compute queue and its fence.
 pub struct Compute {
     pub device: ID3D12Device,
     pub queue: ID3D12CommandQueue,
     pub fence: ID3D12Fence,
     pub(super) next: Mutex<u64>,
-    /// D3D11 textures already opened here, by their COM pointer.
-    pub(super) opened: Mutex<HashMap<usize, (ID3D11Texture2D, ID3D12Resource)>>,
+    /// D3D11 textures already opened here, by their COM pointer (bounded LRU).
+    pub(super) opened: Mutex<OpenedCache<(ID3D11Texture2D, ID3D12Resource)>>,
     /// Textures another process created and shared, opened from its handle
     /// (CreateSharedHandle cannot share them again); kept until forgotten.
     pub(super) foreign: Mutex<HashMap<usize, (ID3D11Texture2D, ID3D12Resource)>>,
@@ -196,7 +271,7 @@ impl Compute {
                 queue,
                 fence,
                 next: Mutex::new(0),
-                opened: Mutex::new(HashMap::new()),
+                opened: Mutex::new(OpenedCache::new(OPENED_CACHE_CAPACITY)),
                 foreign: Mutex::new(HashMap::new()),
                 has_foreign: std::sync::atomic::AtomicBool::new(false),
                 cache_epoch: AtomicU64::new(0),
@@ -323,15 +398,18 @@ impl Compute {
             let _ = CloseHandle(handle);
             result?;
             let resource = resource.context("no shared resource")?;
-            // Captures recycle a few textures; start over if many came and
-            // went. In-flight copies and conversions hold their own references,
-            // so this cannot free memory the GPU still uses; the bound keeps
-            // stale 4K HDR textures from pinning gigabytes of video memory.
-            if opened.len() >= 24 {
-                opened.clear();
+            // Captures recycle a pool of textures; evict only the single
+            // least-recently-used entry when full so active converters never
+            // thrash SRVs, while keeping stale 4K HDR textures from pinning
+            // gigabytes of video memory. Increment `cache_epoch` only when an
+            // entry is actually evicted so COM pointer reuse cannot alias an
+            // older cached SRV.
+            if opened
+                .insert(key, (texture.clone(), resource.clone()))
+                .is_some()
+            {
                 self.cache_epoch.fetch_add(1, Ordering::Release);
             }
-            opened.insert(key, (texture.clone(), resource.clone()));
             Ok(resource)
         }
     }
@@ -560,5 +638,45 @@ mod shared_cache_tests {
         .unwrap();
         assert!(Arc::ptr_eq(&got, &winner));
         assert!(loser_dropped.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn opened_lru_evicts_only_least_recently_used_entry_and_bumps_epoch_only_on_eviction() {
+        let mut cache = OpenedCache::new(3);
+        let mut epoch = 0u64;
+        for (key, val) in [(1, "a"), (2, "b"), (3, "c")] {
+            if cache.insert(key, val).is_some() {
+                epoch += 1;
+            }
+        }
+        assert_eq!(cache.len(), 3);
+        assert_eq!(epoch, 0, "filling up to capacity must not evict");
+
+        // Touch key 1 so key 2 becomes the single least-recently-used entry.
+        assert_eq!(cache.get(&1), Some(&"a"));
+
+        // Inserting key 4 must evict ONLY key 2, keeping keys 1 and 3 intact.
+        let evicted = cache.insert(4, "d");
+        assert_eq!(evicted, Some((2, "b")));
+        epoch += 1;
+        assert_eq!(epoch, 1);
+        assert_eq!(cache.len(), 3);
+        assert!(cache.contains_key(&1));
+        assert!(!cache.contains_key(&2));
+        assert!(cache.contains_key(&3));
+        assert!(cache.contains_key(&4));
+
+        // Touching key 3 then inserting key 5 evicts key 1 (next oldest), keeping 3 and 4.
+        assert_eq!(cache.get(&3), Some(&"c"));
+        let evicted = cache.insert(5, "e");
+        assert_eq!(evicted, Some((1, "a")));
+        assert!(cache.contains_key(&3));
+        assert!(cache.contains_key(&4));
+        assert!(cache.contains_key(&5));
+
+        // Removing an entry frees a slot so the next insert causes no eviction.
+        assert_eq!(cache.remove(&4), Some("d"));
+        assert_eq!(cache.insert(6, "f"), None);
+        assert_eq!(cache.len(), 3);
     }
 }

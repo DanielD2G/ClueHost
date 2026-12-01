@@ -10,7 +10,7 @@ use std::{
     collections::BTreeMap,
     sync::{
         Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -31,6 +31,10 @@ static RESTORE: Mutex<()> = Mutex::new(());
 /// Counts virtual displays acquired, so a restore can tell that one came and
 /// went while it ran.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
+/// Set when a drop deferred spawning a restore because an incoming launch was
+/// taking over from `wake-watch`; cleared on `acquire` or when the launch hold
+/// ends without acquiring a virtual display (`DpiBaseline::restore_if_owed`).
+static DEFERRED: AtomicBool = AtomicBool::new(false);
 
 /// Held by every virtual display for its lifetime. The first one records each
 /// physical display's scale before the virtual display is added; when the last
@@ -59,18 +63,23 @@ enum Stage {
 /// Where the last token's drop puts the scales back.
 #[derive(Debug, PartialEq, Eq)]
 enum Restore {
-    /// Here: the display ended after it was created.
-    InPlace,
-    /// On a thread of its own: the virtual display leases' lock is held, by a
-    /// failed creation or a lease that dropped the last stream's display,
-    /// which a restore would keep for seconds.
+    /// On a thread of its own, serialized by [`RESTORE`], so dropping a virtual
+    /// display never blocks session teardown, the virtual display leases' lock,
+    /// or `hold_off_wake_watch`.
     Aside,
+    /// Deferred while an incoming launch stops `wake-watch` and takes over the
+    /// baseline; [`DpiBaseline::restore_if_owed`] runs it if the launch ends
+    /// without acquiring a virtual display.
+    Deferred,
     No,
 }
 
 thread_local! {
     /// Whether this thread holds the virtual display leases' lock.
     static LEASING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Suppresses spawning a background restore while dropping a display for an
+    /// incoming launch ([`DpiBaseline::while_deferring_restore`]).
+    static DEFER_RESTORE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Run `f`, which holds the virtual display leases' lock: a token dropped
@@ -87,10 +96,40 @@ pub fn while_leasing<R>(f: impl FnOnce() -> R) -> R {
 }
 
 impl DpiBaseline {
+    /// Run `f` while deferring any `dpi-restore` spawn from dropping the last
+    /// [`DpiBaseline`]. Used when `hold_off_wake_watch` stops `wake-watch` for
+    /// an incoming launch so the old display's drop does not race the new
+    /// launch; [`Self::restore_if_owed`] runs the restore if no virtual display
+    /// is acquired before the launch hold ends.
+    pub(crate) fn while_deferring_restore<R>(f: impl FnOnce() -> R) -> R {
+        struct Reset(bool);
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                DEFER_RESTORE.set(self.0);
+            }
+        }
+        let _reset = Reset(DEFER_RESTORE.replace(true));
+        f()
+    }
+
+    /// Run a previously deferred background DPI restore if no virtual display
+    /// took ownership of the baseline.
+    pub(crate) fn restore_if_owed() {
+        let generation = {
+            let users = crate::lock_unpoisoned(&USERS);
+            if *users > 0 || !DEFERRED.swap(false, Ordering::AcqRel) {
+                return;
+            }
+            GENERATION.load(Ordering::Acquire)
+        };
+        spawn_restore(generation);
+    }
+
     pub fn acquire() -> Self {
         let (first, generation) = {
             let mut users = crate::lock_unpoisoned(&USERS);
             *users += 1;
+            DEFERRED.store(false, Ordering::Release);
             (*users == 1, GENERATION.fetch_add(1, Ordering::AcqRel) + 1)
         };
         let recorded = if first {
@@ -121,10 +160,10 @@ impl DpiBaseline {
 
 impl Drop for DpiBaseline {
     fn drop(&mut self) {
-        let last = {
+        let (last, drop_generation) = {
             let mut users = crate::lock_unpoisoned(&USERS);
             *users = users.saturating_sub(1);
-            *users == 0
+            (*users == 0, GENERATION.load(Ordering::Acquire))
         };
         if !last {
             return;
@@ -135,15 +174,10 @@ impl Drop for DpiBaseline {
                 false
             })
         };
-        match last_drop(self.stage, LEASING.get(), owed) {
-            Restore::InPlace => restore_logged(),
-            Restore::Aside => {
-                if let Err(error) = std::thread::Builder::new()
-                    .name("dpi-restore".into())
-                    .spawn(restore_logged)
-                {
-                    tracing::warn!(error = %error, "could not start putting the physical displays' Windows scale back");
-                }
+        match last_drop(self.stage, DEFER_RESTORE.get(), owed) {
+            Restore::Aside => spawn_restore(drop_generation),
+            Restore::Deferred => {
+                DEFERRED.store(true, Ordering::Release);
             }
             Restore::No => {}
         }
@@ -152,19 +186,35 @@ impl Drop for DpiBaseline {
 
 /// What the last token's drop does. A creation that failed before Windows had
 /// the display moved no scale: only a restore an earlier virtual display left
-/// owed (`owed`, which takes this one's record out) still runs. `leasing`
-/// when this thread holds the virtual display leases' lock.
-fn last_drop(stage: Stage, leasing: bool, owed: impl FnOnce() -> bool) -> Restore {
-    match stage {
-        Stage::Created if !leasing => Restore::InPlace,
-        Stage::Created | Stage::Added => Restore::Aside,
-        Stage::Recorded if owed() => Restore::Aside,
-        Stage::Recorded => Restore::No,
+/// owed (`owed`, which takes this one's record out) still runs. Drops always
+/// restore off-thread (`Restore::Aside`) so teardown, the leases lock, and
+/// `hold_off_wake_watch` never stall for up to 6.5 s waiting for Windows DPI
+/// settle; `defer` holds the spawn while an incoming launch takes over.
+fn last_drop(stage: Stage, defer: bool, owed: impl FnOnce() -> bool) -> Restore {
+    let needs_restore = match stage {
+        Stage::Created | Stage::Added => true,
+        Stage::Recorded => owed(),
+    };
+    if !needs_restore {
+        Restore::No
+    } else if defer {
+        Restore::Deferred
+    } else {
+        Restore::Aside
     }
 }
 
-fn restore_logged() {
-    if let Err(error) = restore() {
+fn spawn_restore(generation: u64) {
+    if let Err(error) = std::thread::Builder::new()
+        .name("dpi-restore".into())
+        .spawn(move || restore_logged(generation))
+    {
+        tracing::warn!(error = %error, "could not start putting the physical displays' Windows scale back");
+    }
+}
+
+fn restore_logged(generation: u64) {
+    if let Err(error) = restore(generation) {
         tracing::warn!(error = %format!("{error:#}"), "could not put the physical displays' Windows scale back");
     }
 }
@@ -256,13 +306,33 @@ pub(super) fn forget(journal: &mut Journal, id: &str) {
     }
 }
 
+/// Sleep for `duration`, waking early in short slices once `abort` becomes true.
+fn sleep_until_abort(duration: Duration, abort: &impl Fn() -> bool) {
+    const SLICE: Duration = Duration::from_millis(25);
+    let started = Instant::now();
+    while !abort() {
+        let remaining = duration.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            return;
+        }
+        std::thread::sleep(remaining.min(SLICE));
+    }
+}
+
 /// The last virtual display is gone: put the recorded scales back. A new
 /// virtual display that arrives meanwhile takes the baseline over, and a
 /// display a stream leases meanwhile is that stream's. A scale changed by hand
 /// during the stream is put back too: the host cannot tell it from one
 /// Windows moved, which is what this restore is for.
-fn restore() -> Result<()> {
+fn restore(expected_generation: u64) -> Result<()> {
+    let aborted = || in_use() || GENERATION.load(Ordering::Acquire) != expected_generation;
+    if aborted() {
+        return Ok(());
+    }
     let _serial = crate::lock_unpoisoned(&RESTORE);
+    if aborted() {
+        return Ok(());
+    }
     let Some(path) = PATH.get().filter(|p| p.exists()) else {
         return Ok(());
     };
@@ -274,21 +344,28 @@ fn restore() -> Result<()> {
             .and_then(|entry| entry.dpi_baseline.clone())
             .unwrap_or_default()
     };
-    if baseline.is_empty() {
+    if baseline.is_empty() || aborted() {
         return Ok(());
     }
-    let generation = GENERATION.load(Ordering::Acquire);
     let outcome = crate::desktop::on_input_desktop(|| {
-        wait_for_virtual_displays(LEAVE_AFTER_REMOVAL, in_use);
-        settle(&baseline, |id, set| {
-            while_journal(|journal| !in_use() && in_baseline(journal, id), set)
-        })
+        wait_for_virtual_displays(LEAVE_AFTER_REMOVAL, &aborted);
+        if aborted() {
+            return dpi_settle::Settled::default();
+        }
+        settle_abortable(
+            &baseline,
+            |id, set| while_journal(|journal| !aborted() && in_baseline(journal, id), set),
+            &aborted,
+        )
     });
+    if aborted() {
+        return Ok(());
+    }
     let mut drifted = Vec::new();
     super::change_journal(|journal| {
         // A virtual display that came (and maybe went) meanwhile holds the
         // baseline now; its own end restores and checks again.
-        if in_use() || GENERATION.load(Ordering::Acquire) != generation {
+        if aborted() {
             return;
         }
         // A display a stream leased meanwhile left the baseline: not a drift.
@@ -348,7 +425,7 @@ pub(super) fn wait_for_virtual_displays(bound: Duration, abort: impl Fn() -> boo
         if !listed {
             return;
         }
-        std::thread::sleep(Duration::from_millis(100));
+        sleep_until_abort(Duration::from_millis(100), &abort);
     }
     if !abort() {
         tracing::info!(
@@ -364,7 +441,16 @@ pub(super) fn settle(
     expected: &BTreeMap<String, u32>,
     check: impl Fn(&str, &mut dyn FnMut() -> Result<()>) -> Result<()>,
 ) -> dpi_settle::Settled {
-    let outcome = dpi_settle::settle(
+    settle_abortable(expected, check, || false)
+}
+
+/// [`settle`] that stops early when `abort` becomes `true`.
+fn settle_abortable(
+    expected: &BTreeMap<String, u32>,
+    check: impl Fn(&str, &mut dyn FnMut() -> Result<()>) -> Result<()>,
+    abort: impl Fn() -> bool,
+) -> dpi_settle::Settled {
+    let outcome = dpi_settle::settle_until(
         expected,
         physical_scales,
         |id, percent| {
@@ -378,9 +464,15 @@ pub(super) fn settle(
                 crate::display::set_dpi_scale(monitor, percent)
             })
         },
-        std::thread::sleep,
+        |duration| sleep_until_abort(duration, &abort),
+        &abort,
     );
-    if outcome.reapplied > 0 || !outcome.settled {
+    if abort() {
+        tracing::debug!(
+            dpi_settled_after_ms = outcome.after_ms,
+            "aborted background physical display scale check because a new virtual display was acquired"
+        );
+    } else if outcome.reapplied > 0 || !outcome.settled {
         tracing::info!(
             dpi_settled_after_ms = outcome.after_ms,
             settled = outcome.settled,
@@ -477,17 +569,59 @@ mod tests {
 
     #[test]
     fn a_failed_creation_never_restores_under_the_display_leases_lock() {
-        // The display ended after it was created, outside that lock.
-        let last = |stage, leasing| last_drop(stage, leasing, || unreachable!());
-        assert_eq!(last(Stage::Created, false), Restore::InPlace);
-        // A lease that dropped the last stream's display under the lock.
-        assert_eq!(last(Stage::Created, true), Restore::Aside);
+        // Every drop restores off-thread so neither teardown nor the leases lock blocks.
+        let last = |stage, defer| last_drop(stage, defer, || unreachable!());
+        assert_eq!(last(Stage::Created, false), Restore::Aside);
+        assert_eq!(last(Stage::Created, true), Restore::Deferred);
         // Windows had the display, which may have moved a scale.
-        assert_eq!(last(Stage::Added, true), Restore::Aside);
+        assert_eq!(last(Stage::Added, false), Restore::Aside);
+        assert_eq!(last(Stage::Added, true), Restore::Deferred);
         // Windows never had it: nothing to put back unless an earlier
         // virtual display left a restore owed.
-        assert_eq!(last_drop(Stage::Recorded, true, || false), Restore::No);
-        assert_eq!(last_drop(Stage::Recorded, true, || true), Restore::Aside);
+        assert_eq!(last_drop(Stage::Recorded, false, || false), Restore::No);
+        assert_eq!(last_drop(Stage::Recorded, false, || true), Restore::Aside);
+        assert_eq!(last_drop(Stage::Recorded, true, || true), Restore::Deferred);
+    }
+
+    #[test]
+    fn defer_restore_resets_even_on_panic() {
+        assert!(!DEFER_RESTORE.get());
+        let inside = DpiBaseline::while_deferring_restore(|| {
+            DpiBaseline::while_deferring_restore(|| DEFER_RESTORE.get()) && DEFER_RESTORE.get()
+        });
+        assert!(inside);
+        assert!(!DEFER_RESTORE.get());
+        let unwound = std::panic::catch_unwind(|| {
+            DpiBaseline::while_deferring_restore::<()>(|| panic!("defer"))
+        });
+        assert!(unwound.is_err());
+        assert!(!DEFER_RESTORE.get());
+    }
+
+    #[test]
+    fn background_restore_aborts_immediately_when_in_use_or_generation_changes() {
+        let started = Instant::now();
+        wait_for_virtual_displays(Duration::from_secs(5), || true);
+        assert!(
+            started.elapsed() < Duration::from_millis(100),
+            "abortable wait_for_virtual_displays should return immediately when aborted"
+        );
+
+        let started = Instant::now();
+        sleep_until_abort(Duration::from_secs(5), &|| true);
+        assert!(
+            started.elapsed() < Duration::from_millis(100),
+            "sleep_until_abort should return immediately when already aborted"
+        );
+
+        // Acquiring a newer generation makes `restore(stale_gen)` return immediately.
+        let stale_gen = GENERATION.load(Ordering::Acquire);
+        let token = DpiBaseline::acquire();
+        assert!(in_use());
+        let started = Instant::now();
+        restore(stale_gen).unwrap();
+        assert!(started.elapsed() < Duration::from_millis(100));
+        drop(token);
     }
 
     #[test]

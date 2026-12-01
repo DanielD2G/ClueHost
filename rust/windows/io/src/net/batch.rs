@@ -48,6 +48,8 @@ pub struct Batch {
     pub dropped: u64,
     /// Packets handed to Winsock in the last [`Batch::send`] call.
     pub(super) last_sent: usize,
+    /// Bitmask of packet indices (`0..64`) handed to Winsock in the last [`Batch::send`] call.
+    pub(super) last_sent_mask: u64,
     /// Datagrams the path refused because they are larger than its MTU with
     /// `IP_DONTFRAGMENT`/`IPV6_DONTFRAG` set; also counted in `dropped`.
     pub oversized: u64,
@@ -73,6 +75,9 @@ pub struct Batch {
     /// The control data and address of the last segmented send, rebuilt only
     /// when the peer, the first packet's size or the source changes.
     pub(super) segmented: Option<Segmented>,
+    /// Reusable high-resolution backoff timer borrowed into each congested batch's
+    /// [`WaitBudget`] instead of creating and closing a kernel timer per batch.
+    pub(super) backoff_timer: Option<crate::os_helpers::Timer>,
 }
 impl Default for Batch {
     fn default() -> Self {
@@ -81,6 +86,7 @@ impl Default for Batch {
             system_calls: 0,
             dropped: 0,
             last_sent: 0,
+            last_sent_mask: 0,
             oversized: 0,
             route_unavailable: 0,
             dont_fragment: false,
@@ -95,6 +101,7 @@ impl Default for Batch {
                 buf: windows::core::PSTR::null(),
             }; 64],
             segmented: None,
+            backoff_timer: None,
         }
     }
 }
@@ -253,11 +260,16 @@ impl Batch {
     /// for `BUTTERPOLLO_TEST_SEND_OUTAGE`.
     pub fn refuse(&mut self, count: usize) {
         self.last_sent = 0;
+        self.last_sent_mask = 0;
         self.dropped(count, WSAEWOULDBLOCK);
     }
     /// Number of packets sent in the last [`Batch::send`] call.
     pub fn sent_packets(&self) -> usize {
         self.last_sent
+    }
+    /// Bitmask of packet indices (`0..64`) sent in the last [`Batch::send`] call.
+    pub fn last_sent_mask(&self) -> u64 {
+        self.last_sent_mask
     }
     /// Count datagrams the path refused for their size with fragmentation
     /// refused: lost like a full buffer's, and reported once every 5 seconds as
@@ -292,24 +304,31 @@ impl Batch {
         peer: SocketAddr,
     ) -> Result<usize> {
         self.last_sent = 0;
+        self.last_sent_mask = 0;
         if packets.is_empty() {
             return Ok(0);
         }
         let mut source = socket.source(peer);
+        let mut backoff_timer = self.backoff_timer.take();
         let mut budget = WaitBudget::for_frame_with_enobufs(
             self.frame.map(|frame| frame.until),
             self.frame.and_then(|frame| frame.deadline),
             self.frame.and_then(|frame| frame.enobufs_until),
             self.frame.and_then(|frame| frame.enobufs_deadline),
+            Some(&mut backoff_timer),
         );
         let dropped = self.dropped;
         let result = self.send_within(socket, packets, peer, &mut source, &mut budget);
+        let budget_deadline = budget.deadline;
+        let budget_enobufs_deadline = budget.enobufs_deadline;
+        drop(budget);
+        self.backoff_timer = backoff_timer;
         if let Some(frame) = self.frame.as_mut() {
             // The shared deadline lasts only while the socket stays full: a
             // batch that dropped nothing ends that spell, and a later refusal
             // starts a new one with at least WRITABLE_WAIT.
-            frame.deadline = budget.deadline.filter(|_| self.dropped > dropped);
-            frame.enobufs_deadline = budget.enobufs_deadline.filter(|_| self.dropped > dropped);
+            frame.deadline = budget_deadline.filter(|_| self.dropped > dropped);
+            frame.enobufs_deadline = budget_enobufs_deadline.filter(|_| self.dropped > dropped);
         }
         result
     }
@@ -319,7 +338,7 @@ impl Batch {
         packets: &[Vec<u8>],
         peer: SocketAddr,
         source: &mut Option<IpAddr>,
-        budget: &mut WaitBudget,
+        budget: &mut WaitBudget<'_>,
     ) -> Result<usize> {
         if self.offload
             && packets.len() > 1
@@ -337,6 +356,11 @@ impl Batch {
             match result {
                 Ok(sent) => {
                     self.last_sent = packets.len();
+                    self.last_sent_mask = if packets.len() >= 64 {
+                        u64::MAX
+                    } else {
+                        (1u64 << packets.len()) - 1
+                    };
                     return Ok(sent);
                 }
                 Err(error) => match classify_segmented_error(error) {
@@ -376,6 +400,9 @@ impl Batch {
                 Ok(()) => {
                     sent += packet.len();
                     self.last_sent += 1;
+                    if index < 64 {
+                        self.last_sent_mask |= 1u64 << index;
+                    }
                 }
                 // A socket that refuses fragmentation reports a datagram larger than the
                 // path's MTU this way, as the PyroWave probe does on a jumbo path. Drop
@@ -402,7 +429,7 @@ impl Batch {
         packets: &[Vec<u8>],
         peer: SocketAddr,
         source: Option<IpAddr>,
-        budget: &mut WaitBudget,
+        budget: &mut WaitBudget<'_>,
     ) -> Result<std::result::Result<usize, WSA_ERROR>> {
         let size = u32::try_from(packets[0].len())?;
         // Rebuild the address and control data only when they changed, then

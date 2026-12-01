@@ -118,18 +118,26 @@ impl Converter {
         self.slots[slot].capture = None;
         self.reset_hdr_stats(slot);
         let menu = self.menu_pass(slot, b"pyro_menu_cs\0", 2, 3, [2, 2])?;
+        let pointer_uploads = self.prepare_pointer_uploads()?;
         self.slots[slot].inputs = [
             Some(source.clone()),
             pointer.cloned(),
             menu.as_ref().map(|menu| menu.texture.clone()),
         ];
         self.slots[slot].capture = image.cloned();
-        self.slots[slot].outputs = target.planes.to_vec();
-        self.slots[slot].waits = ready
-            .map(|ready| ready.fence.clone())
-            .into_iter()
-            .chain(std::iter::once(target.fence.clone()))
-            .collect();
+        self.slots[slot].outputs.clear();
+        self.slots[slot].outputs.extend_from_slice(&target.planes);
+        self.slots[slot].waits.clear();
+        if let Some(ready) = ready {
+            self.slots[slot].waits.push(ready.fence.clone());
+        }
+        self.slots[slot].waits.push(target.fence.clone());
+        self.slots[slot].pointer_uploads.clear();
+        if let Some((_, copies)) = &pointer_uploads {
+            for copy in copies {
+                self.slots[slot].pointer_uploads.push(copy.texture.clone());
+            }
+        }
         // The planes carry no map, so the slot's old one must not look like theirs.
         if let Some(focus) = self.focus.as_deref_mut() {
             focus.written[slot] = false;
@@ -170,6 +178,9 @@ impl Converter {
             } = &self.slots[slot];
             allocator.Reset()?;
             list.Reset(allocator, &planar)?;
+            if let Some((upload, copies)) = &pointer_uploads {
+                Self::record_pointer_uploads(list, upload, copies);
+            }
             if let Some(menu) = &menu {
                 menu.copy(list);
             }
@@ -223,18 +234,36 @@ impl Converter {
                     .map_err(Into::into)
             });
         let Slot { fence, list, .. } = &mut self.slots[slot];
-        let (compute, overlay) = (&self.compute, &mut self.menu);
+        let (compute, overlay, pointer_upload, pending_pointers) = (
+            &self.compute,
+            &mut self.menu,
+            &mut self.pointer_upload,
+            &mut self.pending_pointers,
+        );
+        let has_pointer_uploads = pointer_uploads.is_some();
         submit_slot(
             fence,
             ordered,
-            || overlay.submitting(menu.as_ref()),
+            || {
+                overlay.submitting(menu.as_ref());
+                if has_pointer_uploads {
+                    if let Some(upload) = pointer_upload.as_mut() {
+                        upload.fence = u64::MAX;
+                    }
+                    pending_pointers.clear();
+                }
+            },
             || compute.execute(list).inspect_err(|_| compute.retire()),
         )?;
+        let submitted_fence = self.slots[slot].fence;
+        if has_pointer_uploads && let Some(upload) = self.pointer_upload.as_mut() {
+            upload.fence = submitted_fence;
+        }
         if let Some(menu) = &menu {
-            self.menu_submitted(menu, self.slots[slot].fence);
+            self.menu_submitted(menu, submitted_fence);
         }
         if let Some(ready) = ready {
-            ready.read_by(&self.compute, self.slots[slot].fence)?;
+            ready.read_by(&self.compute, submitted_fence)?;
         }
         // SAFETY: `target.fence` is opened on this queue's device and outlives the call.
         unsafe { self.compute.queue.Signal(&target.fence, target.done) }

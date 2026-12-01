@@ -461,18 +461,21 @@ struct Seen {
     nonce: [u8; 16],
     device: DeviceId,
     from: SocketAddr,
-    /// The relay's unix time after which the request could no longer pass the clock check.
-    until: u64,
+    /// Monotonic time (ms) after which the request could no longer pass the clock check.
+    until_ms: crate::Millis,
     status: WakeStatus,
     resends: u8,
 }
+
+const BURST_GAP_MS: crate::Millis = BURST_GAP_SECONDS * 1_000;
+const BURST_WINDOW_MS: crate::Millis = BURST_WINDOW_SECONDS * 1_000;
 
 /// A relay's memory of requests and bursts.
 #[derive(Default)]
 pub struct Relay {
     seen: VecDeque<Seen>,
-    bursts: HashMap<(DeviceId, TargetHash), VecDeque<u64>>,
-    target_bursts: HashMap<TargetHash, VecDeque<u64>>,
+    bursts: HashMap<(DeviceId, TargetHash), VecDeque<crate::Millis>>,
+    target_bursts: HashMap<TargetHash, VecDeque<crate::Millis>>,
 }
 
 impl Relay {
@@ -491,6 +494,31 @@ impl Relay {
         now: u64,
         interfaces: &[Interface],
     ) -> Decision {
+        self.handle_at(
+            enrollment,
+            device,
+            from,
+            payload,
+            now,
+            now.saturating_mul(1_000),
+            interfaces,
+        )
+    }
+
+    /// Like [`Self::handle`], separating wall-clock `unix_now` (used strictly for
+    /// [`WakeRequest::time`] skew checks) from monotonic `mono_now_ms` (used for replay expiry
+    /// and burst rate-limit windows so backward NTP/wall-clock jumps never wedge or panic).
+    #[allow(clippy::too_many_arguments)]
+    pub fn handle_at(
+        &mut self,
+        enrollment: &Enrollment,
+        device: &DeviceId,
+        from: SocketAddr,
+        payload: &[u8],
+        unix_now: u64,
+        mono_now_ms: crate::Millis,
+        interfaces: &[Interface],
+    ) -> Decision {
         let Some(request) = WakeRequest::parse(payload) else {
             return Decision::Silent;
         };
@@ -503,10 +531,10 @@ impl Relay {
         if !authentic {
             return Decision::Reply(reply(Status::RejectedAuth));
         }
-        if now.abs_diff(request.time) > CLOCK_SKEW_SECONDS {
+        if unix_now.abs_diff(request.time) > CLOCK_SKEW_SECONDS {
             return Decision::Reply(reply(Status::RejectedReplay));
         }
-        self.forget(now);
+        self.forget(mono_now_ms);
         if let Some(seen) = self.seen.iter_mut().find(|seen| seen.nonce == request.nonce) {
             // The same device asking again from where it asked: its answer was lost. Anyone or
             // anywhere else: a replay.
@@ -523,28 +551,28 @@ impl Relay {
         // the device's own share first, then the whole.
         let own = self.seen.iter().filter(|seen| seen.device == *device);
         let full = if own.clone().count() >= REPLAY_ENTRIES_PER_DEVICE {
-            own.map(|seen| seen.until).min()
+            own.map(|seen| seen.until_ms).min()
         } else if self.seen.len() >= REPLAY_ENTRIES {
-            self.seen.iter().map(|seen| seen.until).min()
+            self.seen.iter().map(|seen| seen.until_ms).min()
         } else {
             None
         };
-        if let Some(wait) = full {
+        if let Some(wait_ms) = full {
             let mut status = reply(Status::RateLimited);
-            status.retry_after = retry(wait.saturating_sub(now));
+            status.retry_after = retry(wait_ms.saturating_sub(mono_now_ms).div_ceil(1_000));
             return Decision::Reply(status);
         }
         let key = (*device, request.target);
         let destinations = lan_destinations(&enrollment.broadcasts, interfaces);
         let burst = burst(&enrollment.macs, &destinations);
-        let decision = if let Some(wait) = self.limited(&key, now) {
+        let decision = if let Some(wait) = self.limited(&key, mono_now_ms) {
             let mut status = reply(Status::RateLimited);
             status.retry_after = wait;
             Decision::Reply(status)
         } else if burst.packets.is_empty() {
             Decision::Reply(reply(Status::TargetNotOnLan))
         } else {
-            self.take(&key, now);
+            self.take(&key, mono_now_ms);
             Decision::Wake {
                 reply: reply(Status::PacketSent),
                 burst,
@@ -554,21 +582,26 @@ impl Relay {
             Decision::Reply(status) | Decision::Wake { reply: status, .. } => *status,
             Decision::Silent => unreachable!("a decision above always answers"),
         };
+        let ttl_secs = request
+            .time
+            .saturating_add(CLOCK_SKEW_SECONDS + 1)
+            .saturating_sub(unix_now)
+            .max(1);
         self.seen.push_back(Seen {
             nonce: request.nonce,
             device: *device,
             from,
-            until: request.time.saturating_add(CLOCK_SKEW_SECONDS + 1),
+            until_ms: mono_now_ms.saturating_add(ttl_secs.saturating_mul(1_000)),
             status,
             resends: 0,
         });
         decision
     }
 
-    fn forget(&mut self, now: u64) {
-        self.seen.retain(|seen| now < seen.until);
-        let recent = |times: &mut VecDeque<u64>| {
-            times.retain(|at| now.saturating_sub(*at) < BURST_WINDOW_SECONDS);
+    fn forget(&mut self, mono_now_ms: crate::Millis) {
+        self.seen.retain(|seen| mono_now_ms < seen.until_ms);
+        let recent = |times: &mut VecDeque<crate::Millis>| {
+            times.retain(|at| mono_now_ms.saturating_sub(*at) < BURST_WINDOW_MS);
             !times.is_empty()
         };
         self.bursts.retain(|_, times| recent(times));
@@ -576,30 +609,37 @@ impl Relay {
     }
 
     /// Seconds until another burst for `key` may go, when one may not now.
-    fn limited(&self, key: &(DeviceId, TargetHash), now: u64) -> Option<u16> {
-        let wait = |times: Option<&VecDeque<u64>>, most: usize| -> Option<u64> {
+    fn limited(&self, key: &(DeviceId, TargetHash), mono_now_ms: crate::Millis) -> Option<u16> {
+        let wait = |times: Option<&VecDeque<crate::Millis>>, most: usize| -> Option<u64> {
             let times = times?;
             let last = *times.back()?;
-            // A clock that went back counts as no time passed.
-            let since = now.saturating_sub(last);
-            if since < BURST_GAP_SECONDS || now < last {
-                return Some(BURST_GAP_SECONDS - since.min(BURST_GAP_SECONDS));
+            // A non-monotonic caller counts as no time passed.
+            let since = mono_now_ms.saturating_sub(last);
+            if since < BURST_GAP_MS || mono_now_ms < last {
+                return Some(BURST_GAP_MS.saturating_sub(since).div_ceil(1_000));
             }
-            let recent: Vec<u64> = times
+            let recent: Vec<crate::Millis> = times
                 .iter()
                 .copied()
-                .filter(|at| now.saturating_sub(*at) < BURST_WINDOW_SECONDS)
+                .filter(|at| mono_now_ms.saturating_sub(*at) < BURST_WINDOW_MS)
                 .collect();
-            (recent.len() >= most).then(|| BURST_WINDOW_SECONDS - (now - recent[0]))
+            (recent.len() >= most).then(|| {
+                BURST_WINDOW_MS
+                    .saturating_sub(mono_now_ms.saturating_sub(recent[0]))
+                    .div_ceil(1_000)
+            })
         };
         wait(self.bursts.get(key), BURSTS_PER_WINDOW)
             .or_else(|| wait(self.target_bursts.get(&key.1), TARGET_BURSTS_PER_WINDOW))
             .map(retry)
     }
 
-    fn take(&mut self, key: &(DeviceId, TargetHash), now: u64) {
-        self.bursts.entry(*key).or_default().push_back(now);
-        self.target_bursts.entry(key.1).or_default().push_back(now);
+    fn take(&mut self, key: &(DeviceId, TargetHash), mono_now_ms: crate::Millis) {
+        self.bursts.entry(*key).or_default().push_back(mono_now_ms);
+        self.target_bursts
+            .entry(key.1)
+            .or_default()
+            .push_back(mono_now_ms);
     }
 }
 

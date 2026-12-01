@@ -1,6 +1,8 @@
 //! The launcher: its events, controller navigation and frame, the latency bench's frame, and the file
 //! dialogs of the shared folder browser.
 
+use std::cell::Cell;
+
 use super::*;
 use nightjar_desktop_media::shortcuts_runtime::ButtonSdlExt;
 
@@ -10,6 +12,58 @@ pub(crate) use helpers::{
     StickNav,
 };
 use helpers::decodes_on_device;
+
+thread_local! {
+    /// Monotonic counter bumped on the main thread whenever `handle_launcher_event` processes a
+    /// waking SDL event, letting `launcher_frame` tell a timeout wakeup from real input/wakeups.
+    static LAUNCHER_WAKE_EVENTS: Cell<u64> = const { Cell::new(0) };
+    /// True once the launcher UI has rendered at least one visible frame.
+    static LAUNCHER_DRAWN_ONCE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Inputs deciding whether the launcher should run egui layout/paint/present on this iteration
+/// after background draining (`pads.poll_sc26`, `hosts.drain`, workers) has already run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct LauncherUiGate {
+    /// Window is visible and not minimized (`animations_seen`).
+    pub seen: bool,
+    /// At least one visible launcher frame has already been rendered.
+    pub has_drawn_once: bool,
+    /// `wait_launcher_events` delivered at least one waking SDL event.
+    pub sdl_event: bool,
+    /// SC26 HID controller produced launcher events.
+    pub sc26_event: bool,
+    /// Host polling, workers, arbitration, update checks, or nav repeat changed state.
+    pub state_changed: bool,
+    /// Window geometry/visibility/theme flag (`self.window_changed`).
+    pub window_changed: bool,
+    /// Active spinner, connecting/waking/pairing/file op, screenshot, or latency bench.
+    pub busy_or_animating: bool,
+    /// egui's requested `repaint_in` delay has elapsed (`Some(Duration::ZERO)`).
+    pub repaint_due: bool,
+    /// Controller test screen continuously reads live stick/trigger values.
+    pub controller_test: bool,
+    /// egui already has queued input events waiting to be consumed.
+    pub gui_input_pending: bool,
+}
+
+/// Returns whether the launcher should execute its egui UI + tessellation + present pass.
+/// Minimized/hidden windows and idle timeout wakeups with no state changes or due repaints skip
+/// UI work completely while still having drained `pads.poll_sc26` and `hosts.drain`.
+pub(crate) const fn should_run_launcher_ui(g: LauncherUiGate) -> bool {
+    if !g.seen {
+        return false;
+    }
+    !g.has_drawn_once
+        || g.sdl_event
+        || g.sc26_event
+        || g.state_changed
+        || g.window_changed
+        || g.busy_or_animating
+        || g.repaint_due
+        || g.controller_test
+        || g.gui_input_pending
+}
 
 impl App {
     /// Gamepad buttons and the left stick become arrow keys, Enter and Escape for egui.
@@ -115,6 +169,11 @@ impl App {
     }
 
     pub(super) fn handle_launcher_event(&mut self, event: &SDL_Event) {
+        let controller_test =
+            self.launcher.screen == Screen::Controllers && self.launcher.controller_test;
+        if launcher_event_wakes_frame(event, controller_test, self.stick_nav.any_held()) {
+            LAUNCHER_WAKE_EVENTS.with(|n| n.set(n.get().wrapping_add(1)));
+        }
         #[cfg(target_os = "macos")]
         if self.take_pairing_url(event) { return; }
         log_window_hdr(event);
@@ -189,6 +248,7 @@ impl App {
     }
 
     pub(crate) fn launcher_frame(&mut self) {
+        let mut state_changed = false;
         // Ending attempts that their workers let go of since the last frame (a stuck one stays):
         // the settings below must see what is still in use, not what ended moments ago.
         self.attempts.reap();
@@ -197,15 +257,18 @@ impl App {
         }
         // A controller paused while it was forwarded over USB comes back after the stream.
         if self.pads.arbitration_due() {
+            state_changed = true;
             for why in self.pads.arbitrate(None, false) {
                 self.launcher.notify(tr("Controller not connected"), why.message());
             }
         }
         // Scan and drain physical SC26 HID pads only when controllers are enabled so Lizard Mode
         // stays untouched while Controllers is Off.
+        let mut sc26_event = false;
         if self.launcher.settings.controllers {
             let _ = self.pads.poll_sc26(None, false);
             let sc26_events = self.pads.take_sc26_events();
+            sc26_event = !sc26_events.is_empty();
             self.handle_sc26_launcher_events(&sc26_events);
         }
         // What Nightjar left shared in usbipd-win when it stopped: asked about once at start.
@@ -213,11 +276,18 @@ impl App {
         {
             use nightjar_desktop_media::usb_windows;
             if let Some(count) = usb_windows::take_start_notice() {
+                state_changed = true;
                 self.launcher.ask_after(Dialog::ConfirmUsbGiveBack { count });
             }
             match usb_windows::take_given_back() {
-                Some(Ok(count)) if count > 0 => self.launcher.toast(trf("USB devices given back to Windows: {}", &[&count])),
-                Some(Err(why)) => self.launcher.notify(tr("USB devices"), why),
+                Some(Ok(count)) if count > 0 => {
+                    state_changed = true;
+                    self.launcher.toast(trf("USB devices given back to Windows: {}", &[&count]));
+                }
+                Some(Err(why)) => {
+                    state_changed = true;
+                    self.launcher.notify(tr("USB devices"), why);
+                }
                 _ => {}
             }
         }
@@ -234,7 +304,10 @@ impl App {
             || matches!(self.launcher.dialog, Dialog::Pairing { .. })
             || self.identity.is_some() || self.autostream.is_some()
             || self.launcher.pin.as_ref().is_some_and(pin_ui::PinLock::busy);
-        let timeout = if busy || (self.launcher.settings.controllers && self.pads.has_sc26()) {
+        let frame = Duration::from_secs_f32(1.0 / display_of(self.window).refresh_hz.max(30.0));
+        // SAFETY: a live window, read on the main thread.
+        let seen = animations_seen(unsafe { SDL_GetWindowFlags(self.window) });
+        let timeout = if busy || (seen && self.launcher.settings.controllers && self.pads.has_sc26()) {
             16
         } else {
             250
@@ -245,11 +318,10 @@ impl App {
         // this, a scroll, a hover fade or an opening list moved only when the next input came.
         // Not while nobody can see it: minimized, hidden, covered or in the background, the loop
         // keeps its own wake for workers and input.
-        let frame = Duration::from_secs_f32(1.0 / display_of(self.window).refresh_hz.max(30.0));
-        // SAFETY: a live window, read on the main thread.
-        let seen = animations_seen(unsafe { SDL_GetWindowFlags(self.window) });
         let timeout = if self.is_renderer_lost() { 0 } else if seen { self.gui.repaint_in(frame).map_or(timeout, |wait| timeout.min(ceil_ms(wait))) } else { timeout };
+        let wake_before = LAUNCHER_WAKE_EVENTS.with(Cell::get);
         self.wait_launcher_events(timeout, seen);
+        let sdl_event = LAUNCHER_WAKE_EVENTS.with(Cell::get) != wake_before;
         if !self.running {
             return;
         }
@@ -258,13 +330,17 @@ impl App {
         // Before anything this frame launches or draws: SDL lost its device (`recover_renderer`).
         #[cfg(windows)]
         if self.is_renderer_lost() {
+            state_changed = true;
             self.recover_renderer();
         }
-        self.repeat_navigation();
+        state_changed |= self.repeat_navigation();
         self.open_waiting_link();
         #[cfg(feature = "demo-library")]
         self.demo_steps();
         let test_events: Vec<_> = self.network_test.as_ref().map(|test| test.events.try_iter().collect()).unwrap_or_default();
+        if !test_events.is_empty() {
+            state_changed = true;
+        }
         let calibrate = self.network_test.as_ref().is_some_and(|test| test.calibrate);
         for event in test_events {
             match event {
@@ -294,18 +370,23 @@ impl App {
         // Before a start's own read, which is the newer of the two when both are in.
         self.network_watch.pace(self.launcher.screen.network_pace());
         if let Some(network) = self.network_watch.latest() {
+            if network != self.launcher.network {
+                state_changed = true;
+            }
             self.launcher.network = network;
         }
         // A start's decoder checks, run on a worker since the last frame.
         self.probe_step();
         if let Some(receiver) = &self.network_query
             && let Ok(network) = receiver.try_recv() {
+                state_changed = true;
                 self.launcher.network = network;
                 self.network_query = None;
                 if let Some((host, app, resume, kind)) = self.network_launch.take() { self.launch_ready(host, app, resume, kind); }
             }
         if let Some((export, receiver)) = &self.shortcut_file
             && let Ok(result) = receiver.try_recv() {
+                state_changed = true;
                 let export = *export;
                 self.shortcut_file = None;
                 match result {
@@ -324,6 +405,7 @@ impl App {
                 }
             }
         if let Some(result) = self.latency_csv_file.as_ref().and_then(|receiver| receiver.try_recv().ok()) {
+            state_changed = true;
             self.latency_csv_file = None;
             let kept = self.store.dir().join("statistics").join(stream::LATENCY_CSV);
             match result.map(|chosen| chosen.map(|path| std::fs::copy(&kept, &path))) {
@@ -337,10 +419,12 @@ impl App {
             }
         }
         if let Some(offers) = self.power_probe.as_ref().and_then(|receiver| receiver.try_recv().ok()) {
+            state_changed = true;
             self.launcher.power = offers;
             self.power_probe = None;
         }
         if let Some((offer, result)) = self.power_request.as_ref().and_then(|(offer, receiver)| receiver.try_recv().ok().map(|r| (*offer, r))) {
+            state_changed = true;
             self.power_request = None;
             if let Err(why) = result {
                 eprintln!("nightjar: {:?} failed: {why}", offer.action);
@@ -350,10 +434,12 @@ impl App {
         if let Some(result) = self.folder_pick.as_ref().and_then(|(_, receiver)| receiver.try_recv().ok())
             && let Some((pick, _)) = self.folder_pick.take()
                 && let Some((title, body)) = finish_folder_pick(&mut self.launcher.folders, pick, result) {
+                    state_changed = true;
                     self.launcher.message(title, body);
                 }
         if let Some(receiver) = &self.identity
             && let Ok(result) = receiver.try_recv() {
+                state_changed = true;
                 self.identity = None;
                 match result {
                     Ok(identity) => {
@@ -387,10 +473,17 @@ impl App {
             self.hosts.poll(shown, self.waking.host());
         }
         let (events, changed) = self.hosts.drain(&self.gui.ctx);
+        if changed || !events.is_empty() {
+            state_changed = true;
+        }
         if changed {
             self.save_hosts();
         }
+        let had_pending_end = self.pending_end.is_some();
         self.show_pending_end();
+        if had_pending_end && self.pending_end.is_none() {
+            state_changed = true;
+        }
         self.save_host_caches();
         for event in events {
             match event {
@@ -533,10 +626,18 @@ impl App {
                     self.launch_ready(host, app, resume, kind);
                 }
         self.wake_step();
+        let had_replace = self.pending_replace.is_some();
         self.replace_step();
+        if had_replace && self.pending_replace.is_none() {
+            state_changed = true;
+        }
         self.autostream_step();
         self.cli_step();
+        let had_second_screen = self.second_screen.is_some();
         self.second_screen_step();
+        if had_second_screen != self.second_screen.is_some() {
+            state_changed = true;
+        }
         // A cancelled start's worker may still be inside a call that cannot be stopped; it ends on
         // its own, and a stream it makes late is stopped there.
         self.attempts.reap();
@@ -597,6 +698,7 @@ impl App {
             }
         }
         if !answered && self.attempts.overdue(Instant::now()) {
+            state_changed = true;
             // The worker stopped answering (a decoder made or a device created while the driver
             // resets): the screen ends the attempt and says so instead of waiting for ever.
             let connecting = self.attempts.take().expect("an overdue start");
@@ -608,6 +710,59 @@ impl App {
             self.attempts.end(connecting);
             self.start_failed(launch, Some(name), Some(mode), stream::connect_timeout_text());
         }
+        state_changed |= answered;
+
+        // Outside the frame: egui can run it twice, and the answer comes only once.
+        if let Some(part) = self.updates.step() {
+            state_changed = true;
+            self.save_for_next_run();
+            if self.updates.hand_over(&part) {
+                self.running = false;
+            } else if let Some(pin) = self.launcher.pin.as_mut() {
+                // Nightjar stays open after all, so it wasn't left.
+                pin.returned();
+            }
+        }
+        if let Some(toast) = self.updates.answer().and_then(update_check::Answer::toast) {
+            state_changed = true;
+            self.launcher.toast(toast);
+        }
+        self.latency_bench_frame();
+
+        // Skip egui layout/tessellation/present while minimized/hidden or when the wait woke
+        // solely from its polling timeout with no SDL, SC26, host, or worker state change and
+        // no due repaint (background `pads.poll_sc26` and `hosts.drain` already ran above).
+        // SAFETY: a live window, read on the main thread.
+        let seen_now = animations_seen(unsafe { SDL_GetWindowFlags(self.window) });
+        let controller_test =
+            self.launcher.screen == Screen::Controllers && self.launcher.controller_test;
+        let busy_or_animating = busy
+            || self.screenshot_requested
+            || self.latency_bench.timing()
+            || cfg!(feature = "demo-library");
+        let gui_input_pending = self.gui.input_pending();
+        if !seen_now {
+            if sdl_event || sc26_event || state_changed || busy_or_animating || gui_input_pending {
+                self.window_changed = true;
+            }
+            return;
+        }
+        let repaint_due = self.gui.repaint_in(frame).is_some_and(|wait| wait.is_zero());
+        if !should_run_launcher_ui(LauncherUiGate {
+            seen: seen_now,
+            has_drawn_once: LAUNCHER_DRAWN_ONCE.with(Cell::get),
+            sdl_event,
+            sc26_event,
+            state_changed,
+            window_changed: self.window_changed,
+            busy_or_animating,
+            repaint_due,
+            controller_test,
+            gui_input_pending,
+        }) {
+            return;
+        }
+        LAUNCHER_DRAWN_ONCE.with(|drawn| drawn.set(true));
 
         let connecting = self.attempts.current().map(|c| ConnectingView {
             app: c.app_name.clone(),
@@ -640,20 +795,6 @@ impl App {
             host: h.display_name().to_owned(),
             status: if self.away_wake.active { self.away_wake.status.clone() } else { String::new() },
         });
-        // Outside the frame: egui can run it twice, and the answer comes only once.
-        if let Some(part) = self.updates.step() {
-            self.save_for_next_run();
-            if self.updates.hand_over(&part) {
-                self.running = false;
-            } else if let Some(pin) = self.launcher.pin.as_mut() {
-                // Nightjar stays open after all, so it wasn't left.
-                pin.returned();
-            }
-        }
-        if let Some(toast) = self.updates.answer().and_then(update_check::Answer::toast) {
-            self.launcher.toast(toast);
-        }
-        self.latency_bench_frame();
         #[cfg(feature = "demo-library")]
         let demo_scrolling = self.demo_scrolling();
         let mut commands = Vec::new();
@@ -787,3 +928,55 @@ pub(crate) fn finish_folder_pick(
         )
     })
 }
+
+#[cfg(test)]
+mod idle_gate_tests {
+    use super::{LauncherUiGate, should_run_launcher_ui};
+
+    const IDLE_VISIBLE: LauncherUiGate = LauncherUiGate {
+        seen: true,
+        has_drawn_once: true,
+        sdl_event: false,
+        sc26_event: false,
+        state_changed: false,
+        window_changed: false,
+        busy_or_animating: false,
+        repaint_due: false,
+        controller_test: false,
+        gui_input_pending: false,
+    };
+
+    #[test]
+    fn launcher_ui_gate_skips_minimized_and_idle_timeout_frames() {
+        // Minimized or hidden windows skip UI work even when events or animations are active.
+        assert!(!should_run_launcher_ui(LauncherUiGate {
+            seen: false,
+            has_drawn_once: false,
+            sdl_event: true,
+            sc26_event: true,
+            state_changed: true,
+            window_changed: true,
+            busy_or_animating: true,
+            repaint_due: true,
+            controller_test: true,
+            gui_input_pending: true,
+        }));
+
+        // Pure polling-timeout wakeup with no state change or due repaint skips launcher_frame().
+        assert!(!should_run_launcher_ui(IDLE_VISIBLE));
+
+        // First visible frame draws immediately.
+        assert!(should_run_launcher_ui(LauncherUiGate { has_drawn_once: false, ..IDLE_VISIBLE }));
+
+        // Each real wakeup cause triggers a frame.
+        assert!(should_run_launcher_ui(LauncherUiGate { sdl_event: true, ..IDLE_VISIBLE }));
+        assert!(should_run_launcher_ui(LauncherUiGate { sc26_event: true, ..IDLE_VISIBLE }));
+        assert!(should_run_launcher_ui(LauncherUiGate { state_changed: true, ..IDLE_VISIBLE }));
+        assert!(should_run_launcher_ui(LauncherUiGate { window_changed: true, ..IDLE_VISIBLE }));
+        assert!(should_run_launcher_ui(LauncherUiGate { busy_or_animating: true, ..IDLE_VISIBLE }));
+        assert!(should_run_launcher_ui(LauncherUiGate { repaint_due: true, ..IDLE_VISIBLE }));
+        assert!(should_run_launcher_ui(LauncherUiGate { controller_test: true, ..IDLE_VISIBLE }));
+        assert!(should_run_launcher_ui(LauncherUiGate { gui_input_pending: true, ..IDLE_VISIBLE }));
+    }
+}
+

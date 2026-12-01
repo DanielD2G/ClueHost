@@ -164,6 +164,7 @@ pub(super) fn ensure_input_ready(
                 return false;
             }
         };
+        let output_rev = s.output_revision();
         let output = s.output.read().unwrap().clone();
         // Keys, clicks and moves need no controller: create the injector immediately and
         // acquire controllers off the control thread so a blocking unplug/join never stalls
@@ -183,6 +184,7 @@ pub(super) fn ensure_input_ready(
                 s.launch.warnings.clear("input_initialization");
                 i.set_stream_size(s.config.width, s.config.height);
                 p.injector = Some(i);
+                p.pads_wait.note_output_revision(output_rev);
                 p.keyboard_layout.refresh();
                 p.pads_wait.start_async(h, s, control_wake, Some(c));
             }
@@ -219,8 +221,12 @@ pub(super) fn follow_session(h: &Shared, p: &mut ControlPeer, s: &Session) {
     );
     if let Some(i) = &mut p.injector {
         // The stream's display can be created or renamed after
-        // input began; absolute input follows it.
-        i.set_output(&s.output.read().unwrap());
+        // input began; absolute input follows it, skipping the RwLock
+        // read on steady-state 1000 Hz passes while the revision stands.
+        let output_rev = s.output_revision();
+        if p.pads_wait.output_revision_changed(output_rev) {
+            i.set_output(&s.output.read().unwrap());
+        }
         // So does the stream's size, which the client can change (0x5532).
         let mode = s.stream_mode();
         i.set_stream_size(mode.width, mode.height);
@@ -425,9 +431,25 @@ pub struct PadsWait {
     pending: Option<PendingPads>,
     waiting: bool,
     warned: bool,
+    /// Last `Session::output_revision` synced into the peer's injector so
+    /// `follow_session` skips `s.output.read()` on steady-state 1000 Hz passes.
+    output_seen: u64,
 }
 
 impl PadsWait {
+    /// Records the `Session::output_revision` already applied to the injector.
+    pub(super) fn note_output_revision(&mut self, revision: u64) {
+        self.output_seen = revision;
+    }
+    /// Returns whether `revision` differs from the last synced output revision,
+    /// updating the cached revision when it changed.
+    pub(super) fn output_revision_changed(&mut self, revision: u64) -> bool {
+        if self.output_seen == revision {
+            return false;
+        }
+        self.output_seen = revision;
+        true
+    }
     /// When it next tries for them, while it waits.
     pub fn retry_at(&self) -> Option<Instant> {
         self.retry

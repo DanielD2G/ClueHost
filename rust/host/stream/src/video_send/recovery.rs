@@ -131,6 +131,89 @@ pub(crate) struct Pace {
     pub needed: u64,
 }
 
+/// Static per-stream pacing configuration read once at sender startup instead
+/// of looking up and parsing `Config` strings on every video frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PacingConfig {
+    pub manual_pacing_kbps: i64,
+    pub follow_client_link: bool,
+}
+
+impl PacingConfig {
+    pub(crate) fn from_config(config: &Config, pyrowave: bool) -> Self {
+        Self {
+            manual_pacing_kbps: config.manual_pacing_kbps().unwrap_or(0),
+            follow_client_link: config.boolean(
+                "pacing_follow_client_link",
+                network_pacing::follow_client_link_default(pyrowave),
+            ),
+        }
+    }
+}
+
+/// Bitmask covering the first `count` packets (clamped to 64) of a batch.
+pub(crate) fn full_mask(count: usize) -> u64 {
+    if count >= 64 {
+        u64::MAX
+    } else {
+        (1u64 << count) - 1
+    }
+}
+
+/// Send `packets` through `batch` while applying test `drop`, returning
+/// `(bytes_sent, sent_packets, sent_mask)` with exact batch indices in `0..64`
+/// so [`butterpollo_media_policy::congestion::SendLedger::record_mask`] records
+/// the exact packets that left the socket.
+pub(crate) fn send_lossy_masked(
+    batch: &mut butterpollo_win_io::net::Batch,
+    socket: &butterpollo_win_io::net::ReplySocket,
+    packets: &[Vec<u8>],
+    peer: SocketAddr,
+    drop: &mut butterpollo_media_policy::stream_policy::SendDrop,
+) -> anyhow::Result<(usize, usize, u64)> {
+    if packets.len() == 1 {
+        let drops_before = batch.dropped;
+        let bytes = crate::stream::slices::send_lossy(batch, socket, packets, peer, drop)?;
+        return if batch.dropped > drops_before {
+            Ok((bytes, 0, 0))
+        } else {
+            Ok((bytes, 1, 1))
+        };
+    }
+    let mut bytes = 0usize;
+    let mut sent_packets = 0usize;
+    let mut sent_mask = 0u64;
+    let mut run = 0usize;
+    let shift_mask =
+        |mask: u64, offset: usize| -> u64 { if offset < 64 { mask << offset } else { 0 } };
+    for (index, packet) in packets.iter().enumerate() {
+        if !drop.drops() {
+            continue;
+        }
+        if run < index {
+            bytes += batch.send(socket, &packets[run..index], peer)?;
+            sent_packets += batch.sent_packets();
+            sent_mask |= shift_mask(batch.last_sent_mask(), run);
+        }
+        run = index + 1;
+        if drop.in_air() {
+            bytes += packet.len();
+            sent_packets += 1;
+            if index < 64 {
+                sent_mask |= 1u64 << index;
+            }
+        } else {
+            batch.refuse(1);
+        }
+    }
+    if run < packets.len() {
+        bytes += batch.send(socket, &packets[run..], peer)?;
+        sent_packets += batch.sent_packets();
+        sent_mask |= shift_mask(batch.last_sent_mask(), run);
+    }
+    Ok((bytes, sent_packets, sent_mask))
+}
+
 /// Choose who paces this stream, once at its start. Returns whether
 /// keyframe-loss pacing applies. Adaptive packet pacing is opt-in, or automatic
 /// for a client that reports a wireless route; the two are mutually exclusive.
@@ -148,9 +231,29 @@ pub(crate) fn configure(session: &Session, config: &Config) -> bool {
 }
 
 /// This query never records a sent frame. Only the sender advances loss history.
+#[cfg(test)]
 pub(crate) fn pace(
     session: &Session,
     config: &Config,
+    packetizer: &VideoPacketizer,
+    period: Duration,
+    peer: SocketAddr,
+    route: Link,
+) -> Pace {
+    pace_with(
+        session,
+        PacingConfig::from_config(config, false),
+        packetizer,
+        period,
+        peer,
+        route,
+    )
+}
+
+/// [`pace`] using cached per-stream [`PacingConfig`].
+pub(crate) fn pace_with(
+    session: &Session,
+    pacing: PacingConfig,
     packetizer: &VideoPacketizer,
     period: Duration,
     peer: SocketAddr,
@@ -170,7 +273,7 @@ pub(crate) fn pace(
     };
     select(
         session,
-        config,
+        pacing,
         &steady,
         period,
         peer,
@@ -191,7 +294,7 @@ pub(crate) fn preview_pace(
 ) -> Pace {
     select(
         session,
-        config,
+        PacingConfig::from_config(config, false),
         packetizer,
         period,
         peer,
@@ -202,7 +305,7 @@ pub(crate) fn preview_pace(
 
 fn select(
     session: &Session,
-    config: &Config,
+    pacing: PacingConfig,
     packetizer: &VideoPacketizer,
     period: Duration,
     peer: SocketAddr,
@@ -219,7 +322,7 @@ fn select(
     // The client's own port, when it says so (Nightjar, for wired links).
     let client_link = u64::from(session.client_link_mbps()) * 1_000_000;
     let base = network_pacing::rate_bps_following_client(
-        config.manual_pacing_kbps().unwrap_or(0),
+        pacing.manual_pacing_kbps,
         bitrate,
         route.bps,
         network_pacing::route_is_wireless(
@@ -228,10 +331,7 @@ fn select(
         ),
         needed,
         client_link,
-        config.boolean(
-            "pacing_follow_client_link",
-            network_pacing::follow_client_link_default(false),
-        ),
+        pacing.follow_client_link,
     );
     let base = adapt(base, needed);
     let safe = network_pacing::rate_bps(0, bitrate, route.bps, true, needed);

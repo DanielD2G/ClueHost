@@ -13,7 +13,10 @@ use nightjar_policy::hosts::{EndpointSlot, HostReachState, PollTupleState, SERVE
 use serde::{Deserialize, Serialize};
 
 use crate::http::{ClientIdentity, ServerInfo};
-use crate::stun::{MOONLIGHT_STUN_PORT, MOONLIGHT_STUN_SERVER, STUN_TIMEOUT, find_external_ipv4};
+use crate::stun::{
+    MOONLIGHT_STUN_PORT, MOONLIGHT_STUN_SERVER, STUN_TIMEOUT, find_external_ipv4,
+    find_external_ipv4_cancellable,
+};
 
 use super::client_pool::HostClientPool;
 use super::identity::IdentityStore;
@@ -87,7 +90,7 @@ pub(super) struct Inner {
     wait_lock: Mutex<()>,
     pub(super) shutdown_cancel: PollCancel,
     listener: Mutex<Option<HostUpdateListener>>,
-    pub(super) stun_resolver: Mutex<ExternalIpv4Resolver>,
+    pub(super) stun_resolver: Mutex<Option<ExternalIpv4Resolver>>,
     #[cfg(test)]
     pub(super) allow_loopback_stun: AtomicBool,
 }
@@ -102,6 +105,29 @@ pub fn refresh_external_ipv4_direct(external_port: u16) -> Option<EndpointSlot> 
     let ip = find_external_ipv4(MOONLIGHT_STUN_SERVER, MOONLIGHT_STUN_PORT, STUN_TIMEOUT)
         .ok()
         .flatten()?;
+    Some(EndpointSlot {
+        address: ip.to_string(),
+        port,
+    })
+}
+
+fn refresh_external_ipv4_direct_cancellable(
+    external_port: u16,
+    cancel: &AtomicBool,
+) -> Option<EndpointSlot> {
+    let port = if external_port == 0 {
+        nightjar_policy::hosts::DEFAULT_HTTP_PORT
+    } else {
+        external_port
+    };
+    let ip = find_external_ipv4_cancellable(
+        MOONLIGHT_STUN_SERVER,
+        MOONLIGHT_STUN_PORT,
+        STUN_TIMEOUT,
+        cancel,
+    )
+    .ok()
+    .flatten()?;
     Some(EndpointSlot {
         address: ip.to_string(),
         port,
@@ -154,7 +180,7 @@ impl HostManager {
                 wait_lock: Mutex::new(()),
                 shutdown_cancel: PollCancel::new(),
                 listener: Mutex::new(None),
-                stun_resolver: Mutex::new(Arc::new(refresh_external_ipv4_direct)),
+                stun_resolver: Mutex::new(None),
                 #[cfg(test)]
                 allow_loopback_stun: AtomicBool::new(false),
             }),
@@ -184,7 +210,40 @@ impl HostManager {
             .inner
             .stun_resolver
             .lock()
-            .unwrap_or_else(|e| e.into_inner()) = resolver;
+            .unwrap_or_else(|e| e.into_inner()) = Some(resolver);
+    }
+
+    /// Resolves external IPv4 via any custom hook or the default cancellable direct STUN path.
+    /// Must be called without `network_lock` held so OS network transitions cancel promptly.
+    pub(super) fn resolve_external_ipv4(
+        &self,
+        external_port: u16,
+        pass_cancel: Option<&PollCancel>,
+    ) -> Option<EndpointSlot> {
+        let custom = self
+            .inner
+            .stun_resolver
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(resolver) = custom {
+            return resolver(external_port);
+        }
+        let stun_cancel = Arc::new(AtomicBool::new(false));
+        let wake_shutdown = Arc::clone(&stun_cancel);
+        let _g_shutdown = self.inner.shutdown_cancel.register_wake(move || {
+            wake_shutdown.store(true, Ordering::Release);
+        })?;
+        let _g_pass = if let Some(cancel) = pass_cancel {
+            let wake_pass = Arc::clone(&stun_cancel);
+            let guard = cancel.register_wake(move || {
+                wake_pass.store(true, Ordering::Release);
+            })?;
+            Some(guard)
+        } else {
+            None
+        };
+        refresh_external_ipv4_direct_cancellable(external_port, &stun_cancel)
     }
 
     /// Sets whether an OS VPN interface is active (suppressing direct UDP STUN in favor of Android's

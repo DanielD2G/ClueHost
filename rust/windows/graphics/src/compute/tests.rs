@@ -603,7 +603,7 @@ fn retired_queue_rejects_conversion_upload_and_capture_before_mutating_resources
     assert_eq!(converter.slot, slot);
     assert_eq!(converter.targets.len(), targets);
     assert!(converter.planar.is_none());
-    assert!(converter.uploads.is_empty());
+    assert!(converter.pending_pointers.is_empty());
     assert!(handoff.readers.is_empty());
     assert_eq!(returns.value, 0);
     let fresh = Compute::for_device(&gpu.device)?;
@@ -644,6 +644,28 @@ fn native_cursor_upload_is_shader_readable() -> Result<()> {
     let validation: ID3D12DebugCommandQueue = compute.queue.cast()?;
     eprintln!("cursor validation: creating converter");
     let mut converter = Converter::new(compute.clone(), 4, 4, false)?;
+    let image = crate::capture::GpuImage::upload_settled(
+        &gpu,
+        &crate::capture::Image {
+            width: 4,
+            height: 4,
+            stride: 16,
+            bytes: vec![128; 64],
+            captured: std::time::Instant::now(),
+            pixel: crate::capture::Pixel::Bgra8,
+        },
+    )?;
+    let source = compute.open(&image.texture)?;
+    converter.values = crate::gpu_color::constants(
+        &butterpollo_media_policy::rtsp::Negotiated {
+            width: 4,
+            height: 4,
+            ..Default::default()
+        },
+        (4, 4, crate::capture::Pixel::Bgra8),
+        [80.0, 1.0],
+        None,
+    );
     let shape = DXGI_OUTDUPL_POINTER_SHAPE_INFO {
         Type: DXGI_OUTDUPL_POINTER_SHAPE_TYPE_COLOR.0 as u32,
         Width: 9,
@@ -656,12 +678,18 @@ fn native_cursor_upload_is_shader_readable() -> Result<()> {
         let cursor = crate::cursor::Cursor::new(&gpu, &shape, &[colour; 9 * 5 * 4])?;
         eprintln!("cursor validation: uploading {colour}");
         let texture = converter.pointer(&cursor)?;
-        let upload = converter
-            .uploads
-            .last()
-            .context("cursor upload was not queued")?
-            .fence;
-        compute.wait(upload)?;
+        anyhow::ensure!(
+            !converter.pending_pointers.is_empty(),
+            "cursor upload was not staged"
+        );
+        converter
+            .convert(
+                &source,
+                format(crate::capture::Pixel::Bgra8),
+                Some(&texture),
+                &image,
+            )?
+            .wait()?;
         let cached = converter.pointer(&cursor)?;
         anyhow::ensure!(texture.as_raw() == cached.as_raw(), "cursor cache missed");
         eprintln!("cursor validation: checking {colour}");

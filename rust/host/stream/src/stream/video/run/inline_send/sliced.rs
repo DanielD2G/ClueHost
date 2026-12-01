@@ -49,9 +49,9 @@ impl InlineSender {
             self.link = Some(route);
             let bitrate = ctx.s.bitrate.load(Ordering::Relaxed);
             let crate::video_send::recovery::Pace { bps, needed } =
-                crate::video_send::recovery::pace(
+                crate::video_send::recovery::pace_with(
                     ctx.s,
-                    ctx.c,
+                    self.pacing_config,
                     &self.packetizer,
                     ctx.stream_period,
                     peer,
@@ -182,35 +182,37 @@ impl InlineSender {
                             .send_outage
                             .filter(|outage| outage.active(self.start, Instant::now()))
                         {
-                            Some(outage) if outage.in_air() => {
-                                Ok((remaining[..count].iter().map(Vec::len).sum(), count))
-                            }
+                            Some(outage) if outage.in_air() => Ok((
+                                remaining[..count].iter().map(Vec::len).sum(),
+                                count,
+                                crate::video_send::recovery::full_mask(count),
+                            )),
                             Some(_) => {
                                 self.batch.refuse(count);
-                                Ok((0, 0))
+                                Ok((0, 0, 0))
                             }
                             None => match self.send_drop.as_mut() {
-                                Some(drop) => slices::send_lossy(
+                                Some(drop) => crate::video_send::recovery::send_lossy_masked(
                                     &mut self.batch,
                                     &ctx.m.video,
                                     &remaining[..count],
                                     peer,
                                     drop,
-                                )
-                                .map(|bytes| {
-                                    let sent = count.saturating_sub(
-                                        self.batch.drops_since(batch_before).dropped as usize,
-                                    );
-                                    (bytes, sent)
-                                }),
+                                ),
                                 None => self
                                     .batch
                                     .send(&ctx.m.video, &remaining[..count], peer)
-                                    .map(|bytes| (bytes, self.batch.sent_packets().min(count))),
+                                    .map(|bytes| {
+                                        (
+                                            bytes,
+                                            self.batch.sent_packets().min(count),
+                                            self.batch.last_sent_mask(),
+                                        )
+                                    }),
                             },
                         };
-                        let (bytes, sent_count) = match result {
-                            Ok(pair) => pair,
+                        let (bytes, sent_count, sent_mask) = match result {
+                            Ok(triple) => triple,
                             Err(error) => {
                                 fatal = Some(error);
                                 return Ok(());
@@ -222,7 +224,7 @@ impl InlineSender {
                             ctx.s,
                             &mut self.network_pacer,
                             &remaining[..count],
-                            (bytes, sent_count),
+                            (bytes, sent_count, sent_mask),
                             ipv6,
                             bps,
                             send_started,
@@ -235,7 +237,7 @@ impl InlineSender {
                         ctx.s
                             .stats
                             .packets
-                            .fetch_add(count as u64, Ordering::Relaxed);
+                            .fetch_add(sent_count as u64, Ordering::Relaxed);
                         ctx.s.stats.bytes.fetch_add(bytes as u64, Ordering::Relaxed);
                         // As for a whole frame: once the socket refused more
                         // than FEC repairs, stop spending the link on it.

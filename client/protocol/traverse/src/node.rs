@@ -48,6 +48,9 @@ const BOOTSTRAP_RETRY: Millis = 10_000;
 pub const RECEIVE_BUFFER: usize = 8 << 20;
 const RECEIVE_BUFFER_MIN: usize = 32767;
 const RECEIVE_BUFFER_STEP: usize = 16384;
+/// Per-datagram scratch buffer size for UDP receives: covers AC-3/E-AC-3 (4160 B+), jumbo
+/// video packets, and any valid IPv4/IPv6 UDP payload without truncation or `WSAEMSGSIZE`.
+pub(crate) const UDP_BUFFER_SIZE: usize = 65_536;
 
 /// A UDP socket bound at `address`, with as much of [`RECEIVE_BUFFER`] as the OS grants.
 pub fn bind_udp(address: SocketAddr) -> io::Result<UdpSocket> {
@@ -392,8 +395,67 @@ impl Node {
     }
 }
 
+/// Transient per-datagram receive errors that should immediately continue without sleeping:
+/// timeouts, interrupts, ICMP unreachable/reset from NAT punches, oversized datagrams
+/// (`WSAEMSGSIZE`/`EMSGSIZE`), network/host transitions, and transient kernel buffer pressure.
+pub(crate) fn is_transient_recv_error(error: &io::Error) -> bool {
+    #[cfg(windows)]
+    const TRANSIENT_OS_ERRORS: &[i32] = &[
+        10040, // WSAEMSGSIZE
+        10050, // WSAENETDOWN
+        10051, // WSAENETUNREACH
+        10052, // WSAENETRESET
+        10055, // WSAENOBUFS
+        10064, // WSAEHOSTDOWN
+        10065, // WSAEHOSTUNREACH
+    ];
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    const TRANSIENT_OS_ERRORS: &[i32] = &[
+        90,  // EMSGSIZE
+        100, // ENETDOWN
+        101, // ENETUNREACH
+        102, // ENETRESET
+        105, // ENOBUFS
+        112, // EHOSTDOWN
+        113, // EHOSTUNREACH
+    ];
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    const TRANSIENT_OS_ERRORS: &[i32] = &[
+        40, // EMSGSIZE
+        50, // ENETDOWN
+        51, // ENETUNREACH
+        52, // ENETRESET
+        55, // ENOBUFS
+        64, // EHOSTDOWN
+        65, // EHOSTUNREACH
+    ];
+    #[cfg(not(any(
+        windows,
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "ios"
+    )))]
+    const TRANSIENT_OS_ERRORS: &[i32] = &[];
+
+    matches!(
+        error.kind(),
+        io::ErrorKind::WouldBlock
+            | io::ErrorKind::TimedOut
+            | io::ErrorKind::Interrupted
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::ConnectionRefused
+            | io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::NetworkDown
+            | io::ErrorKind::NetworkUnreachable
+            | io::ErrorKind::HostUnreachable
+    ) || error
+        .raw_os_error()
+        .is_some_and(|code| TRANSIENT_OS_ERRORS.contains(&code))
+}
+
 fn receive(shared: Arc<Shared>) {
-    let mut buffer = vec![0u8; 4096];
+    let mut buffer = vec![0u8; UDP_BUFFER_SIZE];
     let mut handler: Option<Arc<Handler>> = None;
     let mut version = 0;
     // Checked after every receive, timeouts included: a replaced handler (and the path it
@@ -410,17 +472,8 @@ fn receive(shared: Arc<Shared>) {
         refresh(&mut handler);
         let (length, from) = match received {
             Ok(received) => received,
-            // Timeouts, and on Windows the ICMP port-unreachable a punch can draw.
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::WouldBlock
-                        | io::ErrorKind::TimedOut
-                        | io::ErrorKind::Interrupted
-                        | io::ErrorKind::ConnectionReset
-                        | io::ErrorKind::ConnectionRefused
-                ) =>
-            {
+            // Timeouts, per-datagram ICMP/oversize errors, and transient network blips.
+            Err(e) if is_transient_recv_error(&e) => {
                 continue;
             }
             Err(_) => {
@@ -628,6 +681,67 @@ mod tests {
         assert!(
             elapsed < Duration::from_millis(1_500),
             "put waited {elapsed:?} after stop"
+        );
+    }
+
+    #[test]
+    fn large_wire_datagrams_are_received_without_truncation() {
+        let node = Node::bind("127.0.0.1:0".parse().unwrap(), Vec::new()).unwrap();
+        let target = node.local_addr().unwrap();
+        let (tx, rx) = mpsc::channel();
+        node.set_handler(Box::new(move |datagram, _from| {
+            let _ = tx.send(datagram.to_vec());
+        }));
+        let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
+        for size in [4200usize, 9000usize] {
+            let mut packet = vec![0u8; size];
+            packet[..3].copy_from_slice(&crate::wire::MAGIC);
+            packet[3] = crate::wire::VERSION;
+            for (i, b) in packet[4..].iter_mut().enumerate() {
+                *b = (i as u8).wrapping_mul(31).wrapping_add(7);
+            }
+            sender.send_to(&packet, target).unwrap();
+            let got = rx
+                .recv_timeout(Duration::from_secs(2))
+                .expect("large datagram received");
+            assert_eq!(got.len(), size);
+            assert_eq!(got, packet);
+        }
+        node.stop();
+    }
+
+    #[test]
+    fn transient_recv_errors_skip_sleep() {
+        #[cfg(windows)]
+        let transient_codes = [10040, 10051, 10052, 10055, 10065];
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        let transient_codes = [90, 101, 102, 105, 113];
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        let transient_codes = [40, 51, 52, 55, 65];
+        #[cfg(not(any(
+            windows,
+            target_os = "linux",
+            target_os = "android",
+            target_os = "macos",
+            target_os = "ios"
+        )))]
+        let transient_codes: [i32; 0] = [];
+
+        for code in transient_codes {
+            let err = io::Error::from_raw_os_error(code);
+            assert!(
+                is_transient_recv_error(&err),
+                "raw OS error {code} must be classified as transient (no 50 ms sleep)"
+            );
+        }
+        assert!(is_transient_recv_error(&io::Error::from(
+            io::ErrorKind::ConnectionReset
+        )));
+        assert!(is_transient_recv_error(&io::Error::from(
+            io::ErrorKind::WouldBlock
+        )));
+        assert!(
+            !is_transient_recv_error(&io::Error::new(io::ErrorKind::PermissionDenied, "fatal"))
         );
     }
 }

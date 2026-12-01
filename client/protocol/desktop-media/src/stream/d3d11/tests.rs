@@ -636,3 +636,29 @@ fn bridged_packed_reads_shared_textures_without_copy_and_matches_copy_fallback()
         assert_eq!(bridge.test_counters().2, 0, "dropping Packed releases held slot");
     }
 }
+
+#[test]
+fn decode_fence_watch_tracks_progress_stall_and_removal_without_blocking() {
+    use std::time::{Duration, Instant};
+
+    let mut watch = DecodeFenceWatch::default();
+    let t0 = Instant::now();
+    let deadline = Duration::from_millis(500);
+
+    // Frame 1 submitted while GPU hasn't finished yet (completed = 0): non-blocking Ok.
+    assert!(watch.check(0, 1, deadline, t0).is_ok());
+    // Frame 2 submitted 16ms later while Frame 1 finished (completed = 1): progress resets timer.
+    assert!(watch.check(1, 2, deadline, t0 + Duration::from_millis(16)).is_ok());
+    // Still healthy even 490ms after progress.
+    assert!(watch.check(1, 2, deadline, t0 + Duration::from_millis(500)).is_ok());
+    // Fence advances again at 505ms -> still healthy.
+    assert!(watch.check(2, 3, deadline, t0 + Duration::from_millis(505)).is_ok());
+    // Fence stops advancing for >= 500ms -> loud hung-device error.
+    let err = watch.check(2, 4, deadline, t0 + Duration::from_millis(1005)).unwrap_err();
+    assert!(err.contains("hung or lost"), "{err}");
+
+    // Device removal (u64::MAX) fails immediately even on the very first check.
+    watch.reset();
+    let removed = watch.check(u64::MAX, 1, deadline, t0).unwrap_err();
+    assert!(removed.contains("device removal"), "{removed}");
+}

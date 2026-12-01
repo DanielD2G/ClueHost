@@ -571,3 +571,52 @@ fn stale_watcher_snapshot_cannot_overwrite_newer_refresh_now() {
     assert_eq!(in_hdr(after.0.unwrap()), Some(true));
     assert_eq!(after.3, 400.0);
 }
+
+#[test]
+fn atomic_snapshot_mirror_serves_hot_reads_without_locking_published_and_tracks_updates() {
+    let now = Instant::now();
+    let sdr = description(false, 80.);
+    let hdr = description(true, 1000.);
+    let watched = watched(now, Some(sdr));
+    {
+        let mut cache = watched.cache.lock().unwrap();
+        cache.source.refresh = 120;
+        cache.source.sdr_white = 240.0;
+    }
+
+    // Prime the watcher and atomic mirror via the initial check.
+    let _ = watched.read_with(now, |_| Ok(()));
+    assert!(watched.mirror_valid.load(Ordering::Acquire));
+
+    // Lock `published` exclusively while verifying hot-path atomic reads never block on it.
+    {
+        let _hold = watched.published.lock().unwrap();
+        assert_eq!(watched.display_in_hdr(), Some(false));
+        assert_eq!(watched.refresh_hz_fast(), 120);
+        assert_eq!(watched.sdr_white_nits(), 240.0);
+    }
+
+    // Lock-free reads mark `read_seen`, keeping the watcher alive past `IDLE` when polled.
+    assert!(watched.tick(now + IDLE));
+
+    // A refresh updates the atomic mirror immediately.
+    {
+        let mut cache = watched.cache.lock().unwrap();
+        cache.source.current = false;
+        cache.source.candidates = vec![(identity(), Some(hdr))];
+        cache.source.refresh = 240;
+        cache.source.sdr_white = 480.0;
+    }
+    let _ = watched.refresh_now_with(now + IDLE + CHECK_INTERVAL);
+    {
+        let _hold = watched.published.lock().unwrap();
+        assert_eq!(watched.display_in_hdr(), Some(true));
+        assert_eq!(watched.refresh_hz_fast(), 240);
+        assert_eq!(watched.sdr_white_nits(), 480.0);
+    }
+
+    // Without further reads, `tick` stops after `IDLE` and clears `mirror_valid`.
+    assert!(watched.tick(now + IDLE + CHECK_INTERVAL * 2));
+    assert!(!watched.tick(now + IDLE * 2 + CHECK_INTERVAL * 2));
+    assert!(!watched.mirror_valid.load(Ordering::Acquire));
+}

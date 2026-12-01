@@ -286,6 +286,13 @@ impl InputEvent {
     /// for callers that reuse a buffer.
     pub fn encode_into(&self, sunshine: bool, out: &mut Vec<u8>) {
         out.clear();
+        self.append_encoded(sunshine, out);
+    }
+
+    /// Appends the encoded packet to `out`, letting callers batch multiple encoded packets into
+    /// one reusable flat buffer with zero per-packet heap allocations.
+    pub(crate) fn append_encoded(&self, sunshine: bool, out: &mut Vec<u8>) {
+        let start = out.len();
         out.reserve(64);
         out.extend_from_slice(&[0; 4]);
         out.extend_from_slice(&self.magic().to_le_bytes());
@@ -381,7 +388,7 @@ impl InputEvent {
                 out.extend_from_slice(&owner.to_le_bytes());
             }
             Self::SteamAttributes(attributes) => {
-                out.clear();
+                out.truncate(start);
                 out.extend_from_slice(&attributes.encode());
                 return;
             }
@@ -507,8 +514,8 @@ impl InputEvent {
                 }
             }
         }
-        let size = (out.len() - 4) as u32;
-        out[..4].copy_from_slice(&size.to_be_bytes());
+        let size = (out.len() - start - 4) as u32;
+        out[start..start + 4].copy_from_slice(&size.to_be_bytes());
     }
 
     /// The ENet channel the C sends it on.

@@ -2,12 +2,23 @@
 //! the host is closed here, so the host does not get it twice, and reopened as soon as the
 //! forwarding stops.
 
+use std::cell::RefCell;
+use std::sync::Mutex;
+
 use nightjar_core::input::InputQueue;
 use nightjar_core::session::InputHandle;
 use sdl3_sys::everything::*;
 
 use super::{Gamepads, NotOpened};
 use crate::usb_arbitration::{self, PadIdentity};
+
+/// Snapshot of currently known/attached SDL gamepad `(vid, pid)` pairs for USB arbitration
+/// classification on background threads (updated lazily on the main thread when pads change).
+static ATTACHED_PAD_IDS: Mutex<Vec<(u16, u16)>> = Mutex::new(Vec::new());
+
+thread_local! {
+    static LAST_ATTACHED_PAD_IDS: RefCell<Vec<(u16, u16)>> = const { RefCell::new(Vec::new()) };
+}
 
 #[cfg(windows)]
 pub(super) struct SuspendedPad {
@@ -224,9 +235,60 @@ impl Gamepads {
         true
     }
 
+    /// Whether `(vid, pid)` matches a gamepad currently known/attached to SDL on this client.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn is_attached_usb_id(vid: u16, pid: u16) -> bool {
+        if (vid, pid) == (0, 0) {
+            return false;
+        }
+        ATTACHED_PAD_IDS
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .contains(&(vid, pid))
+    }
+
+    fn sync_attached_usb_ids(&self) {
+        LAST_ATTACHED_PAD_IDS.with(|cache| {
+            let mut last = cache.borrow_mut();
+            let count = self.pads.len() + self.paused.len() + {
+                #[cfg(windows)]
+                { self.suspended_pads.len() }
+                #[cfg(not(windows))]
+                { 0 }
+            };
+            let matches = last.len() == count && {
+                let mut iter = last.iter().copied();
+                let pads_ok = self.pads.iter().all(|p| iter.next() == Some(p.usb_id));
+                let paused_ok = pads_ok && self.paused.iter().all(|(_, id)| iter.next() == Some((id.vid, id.pid)));
+                #[cfg(windows)]
+                let susp_ok = paused_ok && self.suspended_pads.iter().all(|sp| iter.next() == Some(sp.usb_id));
+                #[cfg(not(windows))]
+                let susp_ok = paused_ok;
+                susp_ok
+            };
+            if matches {
+                return;
+            }
+            last.clear();
+            last.reserve(count);
+            for p in &self.pads {
+                last.push(p.usb_id);
+            }
+            for (_, id) in &self.paused {
+                last.push((id.vid, id.pid));
+            }
+            #[cfg(windows)]
+            for sp in &self.suspended_pads {
+                last.push(sp.usb_id);
+            }
+            *ATTACHED_PAD_IDS.lock().unwrap_or_else(|p| p.into_inner()) = last.clone();
+        });
+    }
+
     /// Whether USB forwarding changed since [`Self::arbitrate`] last ran: an atomic load or two.
     /// Calling it each loop tells claims that the gamepads look ([`usb_arbitration::Registry::watch`]).
     pub fn arbitration_due(&self) -> bool {
+        self.sync_attached_usb_ids();
         self.arbitration.watch();
         self.arbitration.generation() != self.arbitrated
     }
@@ -351,6 +413,9 @@ impl Gamepads {
         if unsafe { SDL_WasInit(SDL_INIT_GAMEPAD).0 == 0 } {
             return;
         }
+        // Guarantee `DirectMotion`'s `nightjar-controllers` thread has exited
+        // `SDL_UpdateJoysticks()` and cannot re-enter while `SDL_INIT_GAMEPAD` is torn down.
+        crate::stream::direct_motion::begin_gamepad_subsystem_suspend();
         for mut pad in self.pads.drain(..) {
             sink.with(|q| {
                 pad.mouse.release(q);
@@ -406,6 +471,10 @@ impl Gamepads {
         audio: bool,
         failed: &mut Vec<NotOpened>,
     ) {
+        // Keep `nightjar-controllers` out of `SDL_UpdateJoysticks()` across `SDL_InitSubSystem`,
+        // initial enumeration, and event flush; the guard resumes polling on any return path.
+        crate::stream::direct_motion::begin_gamepad_subsystem_suspend();
+        let _resume_poller = crate::stream::direct_motion::ResumeGamepadPollerGuard;
         self.sdl_suspended = false;
         // `SDL_QuitSubSystem` invalidated every prior `SDL_JoystickID`; keep only their
         // `(vid, pid, busid, seen)` metadata to feed fallback arbitration for freshly issued IDs.

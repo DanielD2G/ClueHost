@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use super::{Entry, InputPacket, InputQueue, Pending, TEXT_SETTLE};
+use super::{Entry, InputBatch, InputPacket, InputQueue, InputSink, Pending, TEXT_SETTLE};
 use crate::control::wire::Delivery;
 use crate::input::packets::{motion_type, touch_event, InputEvent};
 
@@ -25,12 +25,27 @@ impl InputQueue {
         self.poll_inner(now, contact_lost, true, out);
     }
 
-    fn poll_inner(
+    /// Allocation-free poll into a reusable flat [`InputBatch`], for the control driver hot path.
+    pub(crate) fn poll_batch(
+        &mut self,
+        now: Instant,
+        contact_lost: bool,
+        out: &mut InputBatch,
+    ) -> Option<Instant> {
+        self.poll_inner(now, contact_lost, false, out)
+    }
+
+    /// Allocation-free drain into a reusable flat [`InputBatch`], for the control driver teardown.
+    pub(crate) fn drain_batch(&mut self, now: Instant, contact_lost: bool, out: &mut InputBatch) {
+        self.poll_inner(now, contact_lost, true, out);
+    }
+
+    fn poll_inner<S: InputSink>(
         &mut self,
         now: Instant,
         contact_lost: bool,
         force: bool,
-        out: &mut Vec<InputPacket>,
+        out: &mut S,
     ) -> Option<Instant> {
         if self.holding && !contact_lost {
             self.release_held(out);
@@ -248,17 +263,13 @@ impl InputQueue {
         pending
     }
 
-    fn emit(&mut self, pending: Pending, contact_lost: bool, out: &mut Vec<InputPacket>) {
+    fn emit<S: InputSink>(&mut self, pending: Pending, contact_lost: bool, out: &mut S) {
         if contact_lost {
             self.hold(pending);
             return;
         }
         note_sent(self.frame_warp.as_deref(), &pending.event);
-        out.push(InputPacket {
-            data: pending.event.encode(self.sunshine),
-            channel: pending.channel,
-            delivery: pending.delivery,
-        });
+        out.push_event(&pending.event, self.sunshine, pending.channel, pending.delivery);
     }
 }
 

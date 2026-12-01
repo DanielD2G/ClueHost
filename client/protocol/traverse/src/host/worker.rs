@@ -46,9 +46,14 @@ impl HostService {
                 .filter(|(_, (_, tunnel))| tunnel.is_closed())
                 .map(|(tag, _)| *tag)
                 .collect();
-            tags.iter()
+            let closed: Vec<_> = tags
+                .iter()
                 .filter_map(|tag| tunnels.remove(tag).map(|entry| (*tag, entry)))
-                .collect()
+                .collect();
+            if !closed.is_empty() {
+                self.shared.tunnels_version.fetch_add(1, Ordering::Release);
+            }
+            closed
         };
         for (tag, (session, tunnel)) in &closed {
             self.mark_ended(*tag, *session, tunnel.epoch());

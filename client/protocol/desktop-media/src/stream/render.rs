@@ -203,8 +203,9 @@ impl Streaming {
                     // pixels; the upscaled picture is drawn as it is.
                     let warp = std::mem::take(&mut self.texture.warp);
                     let mut refused = None;
-                    if !self.upscaler.as_ref().is_some_and(|u| u.matches(input, output, self.settings.upscaling)) {
-                        self.upscaler = upscale::Upscaler::new(renderer, input, output, self.settings.upscaling).map_err(|e| refused = Some(e)).ok();
+                    let high_bit_depth = !texture.is_null() && upscale::is_high_bit_depth_format((*texture).format);
+                    if !self.upscaler.as_ref().is_some_and(|u| u.matches(input, output, self.settings.upscaling, high_bit_depth)) {
+                        self.upscaler = upscale::Upscaler::new(renderer, input, output, self.settings.upscaling, high_bit_depth).map_err(|e| refused = Some(e)).ok();
                     }
                     let drawn = match self.upscaler.as_mut() {
                         Some(u) => u.draw_warped(renderer, texture, self.settings.upscale_sharpness, &warp, &mut self.texture.warp_mesh),
@@ -399,26 +400,44 @@ impl Streaming {
         if !has_picture && !self.needs_redraw && !kept && (sliced || !self.warp_repeat(now)) {
             return sliced;
         }
-        // Wait on DXGI's frame-latency object before upload, Frame Warp, and draw work so
-        // latency pacing never stalls after the frame is already rendered.
+        // Wait on DXGI's frame-latency object strictly for blocking V-Sync presents (never in
+        // Immediate / HostTimes / BeamRace / NoWait modes), with exact 1:1 wait-per-actual-Present
+        // credit tracking and DirectMotion armed across the blocking wait.
         #[cfg(windows)]
-        if has_picture && win_directflip::directflip_enabled() {
-            let needs_probe = !self.waitable_probed
-                || self
-                    .waitable_swapchain
-                    .as_ref()
-                    .is_some_and(|ws| !ws.matches(renderer));
-            if needs_probe {
-                self.waitable_probed = true;
-                // SAFETY: `renderer` is the live D3D11 renderer on the presenting thread.
-                self.waitable_swapchain = unsafe { win_directflip::native::WaitableSwapChain::attach(renderer) };
-                eprintln!(
-                    "nightjar: windows presentation: {}",
-                    direct::win_perf_mode_label(false, self.waitable_swapchain.is_some())
+        {
+            let no_wait = self.skip_over_waiting
+                && !self.skipped.must_wait()
+                && self.pacer.skips_instead_of_waiting(self.plan.display.refresh_hz);
+            let waitable_allowed = win_directflip::directflip_enabled()
+                && win_directflip::waitable_wait_allowed(
+                    self.pacer.mode == PacingMode::Vsync,
+                    no_wait,
+                    self.vrr.sync == present::VrrSync::Blank,
                 );
-            }
-            if let Some(ws) = self.waitable_swapchain.as_mut() {
-                ws.wait_default();
+            if waitable_allowed {
+                let needs_probe = !self.waitable_probed
+                    || self
+                        .waitable_swapchain
+                        .as_ref()
+                        .is_some_and(|ws| !ws.matches(renderer));
+                if needs_probe {
+                    self.waitable_probed = true;
+                    // SAFETY: `renderer` is the live D3D11 renderer on the presenting thread.
+                    self.waitable_swapchain = unsafe { win_directflip::native::WaitableSwapChain::attach(renderer) };
+                    eprintln!(
+                        "nightjar: windows presentation: {}",
+                        direct::win_perf_mode_label(false, self.waitable_swapchain.is_some())
+                    );
+                }
+                if self.waitable_swapchain.as_ref().is_some_and(|ws| ws.should_wait(true)) {
+                    // SAFETY: a live renderer.
+                    let wait_window = unsafe { SDL_GetRenderWindow(renderer) };
+                    self.direct_motion.presenting(Some(self.direct_rules(wait_window)));
+                    if let Some(ws) = self.waitable_swapchain.as_mut() {
+                        ws.wait_default();
+                    }
+                    self.direct_motion.presenting(None);
+                }
             }
         }
         let begin = session::now_us();
@@ -596,7 +615,15 @@ impl Streaming {
             }
         };
         if flipped.device_lost { return true; }
-        if !flipped.refused && !flipped.present_failed && let Some(frame) = picture.as_ref().and_then(|p| p.decoded.picture.frame()) { frame.mark_d3d11_flushed(); }
+        if !flipped.refused && !flipped.present_failed {
+            #[cfg(windows)]
+            if let Some(ws) = self.waitable_swapchain.as_mut() {
+                ws.note_presented();
+            }
+            if let Some(frame) = picture.as_ref().and_then(|p| p.decoded.picture.frame()) {
+                frame.mark_d3d11_flushed();
+            }
+        }
         #[cfg(target_os = "linux")]
         if by_kms && !flipped.refused { self.kms_last_flip_us = Some(flipped.returned_us); }
         // The draw after the hold, which the hold's margin has to leave time for.

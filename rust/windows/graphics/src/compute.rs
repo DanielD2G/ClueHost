@@ -82,7 +82,10 @@ pub struct Converter {
     pointers: crate::cursor::ShapeCache<ID3D12Resource>,
     /// Bumped whenever a new pointer shape is inserted (which may evict an older one).
     pointer_epoch: u64,
-    uploads: Vec<PointerUpload>,
+    /// Reusable upload buffer for inline pointer copies on the active slot.
+    pointer_upload: Option<PointerUploadBuffer>,
+    /// Newly created pointer textures waiting to be copied on the next conversion.
+    pending_pointers: Vec<PendingPointerUpload>,
     /// Encoder focus, once [`Converter::enable_focus`] made it.
     focus: Option<Box<Focus>>,
     /// `pack_chroma` replaced `convert`, which focus cannot follow.
@@ -232,6 +235,7 @@ impl Converter {
                     capture: None,
                     outputs: Vec::new(),
                     waits: Vec::new(),
+                    pointer_uploads: Vec::new(),
                     stats: 0,
                     source_srv: None,
                     pointer_srv: None,
@@ -255,7 +259,8 @@ impl Converter {
                 targets: vec![],
                 pointers: Default::default(),
                 pointer_epoch: 0,
-                uploads: Vec::new(),
+                pointer_upload: None,
+                pending_pointers: Vec::new(),
                 focus: None,
                 packs_chroma: false,
                 menu: Default::default(),
@@ -283,8 +288,6 @@ impl Converter {
             .collect()
     }
     pub(crate) fn release_completed(&mut self) {
-        self.uploads
-            .retain(|upload| !self.compute.completed(upload.fence));
         for slot in &mut self.slots {
             // A queued statistics pass still reads the capture once submitted.
             if slot.stats != hdr_stats::QUEUED && self.compute.completed(slot.last()) {
@@ -297,6 +300,7 @@ impl Converter {
                     slot.outputs.clear();
                 }
                 slot.waits.clear();
+                slot.pointer_uploads.clear();
             }
         }
     }
@@ -348,7 +352,13 @@ impl Drop for Converter {
         for slot in &mut self.slots {
             work.keep(&slot.allocator);
             work.keep(&slot.list);
-            for resource in slot.inputs.iter().flatten().chain(&slot.outputs) {
+            for resource in slot
+                .inputs
+                .iter()
+                .flatten()
+                .chain(&slot.outputs)
+                .chain(&slot.pointer_uploads)
+            {
                 work.keep(resource);
             }
             for fence in &slot.waits {
@@ -358,11 +368,11 @@ impl Drop for Converter {
                 work.captures.push(capture);
             }
         }
-        for upload in &self.uploads {
-            work.keep(&upload._allocator);
-            work.keep(&upload._list);
-            work.keep(&upload._upload);
-            work.keep(&upload._texture);
+        if let Some(upload) = &self.pointer_upload {
+            work.keep(&upload.buffer);
+        }
+        for pending in &self.pending_pointers {
+            work.keep(&pending.texture);
         }
         for target in &self.targets {
             work.keep(target.texture.as_ref());

@@ -27,7 +27,7 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 
 use nightjar_core::input::queue::FAST_MOUSE_FLOOR;
 use nightjar_core::session::InputHandle;
@@ -511,19 +511,148 @@ struct PollState {
     quit: bool,
 }
 
+#[derive(Default)]
+struct PollBarrierState {
+    /// Active scoped `pause()` guards.
+    paused: u32,
+    /// True while SDL's gamepad subsystem is torn down or being re-initialized on Windows USB open.
+    suspended: bool,
+    /// Number of poller threads currently inside `SDL_UpdateJoysticks()`.
+    in_update: u32,
+}
+
+/// Synchronization barrier guaranteeing that `nightjar-controllers` is never inside
+/// `SDL_UpdateJoysticks()` while the main thread calls `SDL_QuitSubSystem(SDL_INIT_GAMEPAD)` or
+/// `SDL_InitSubSystem(SDL_INIT_GAMEPAD)`.
+pub(crate) struct PollBarrier {
+    state: Mutex<PollBarrierState>,
+    changed: Condvar,
+}
+
+impl Default for PollBarrier {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PollBarrier {
+    pub(crate) const fn new() -> Self {
+        Self { state: Mutex::new(PollBarrierState { paused: 0, suspended: false, in_update: 0 }), changed: Condvar::new() }
+    }
+
+    /// Blocks until any in-flight joystick update completes and keeps new updates out until the
+    /// returned guard drops.
+    pub(crate) fn pause(&self) -> PollPauseGuard<'_> {
+        let mut state = lock(&self.state);
+        state.paused = state.paused.saturating_add(1);
+        while state.in_update > 0 {
+            state = self.changed.wait(state).unwrap_or_else(|p| p.into_inner());
+        }
+        PollPauseGuard { barrier: self }
+    }
+
+    /// Marks SDL's gamepad subsystem suspended and waits for any in-flight `SDL_UpdateJoysticks()`
+    /// call to return. Idempotent if already suspended.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn begin_suspend(&self) {
+        let mut state = lock(&self.state);
+        state.suspended = true;
+        while state.in_update > 0 {
+            state = self.changed.wait(state).unwrap_or_else(|p| p.into_inner());
+        }
+    }
+
+    /// Clears the gamepad subsystem suspend flag so polling may resume.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn end_suspend(&self) {
+        let mut state = lock(&self.state);
+        state.suspended = false;
+        self.changed.notify_all();
+    }
+
+    /// Enters a joystick update section if neither paused nor suspended; returns `None` otherwise.
+    fn try_enter_update(&self) -> Option<UpdateGuard<'_>> {
+        let mut state = lock(&self.state);
+        if state.paused > 0 || state.suspended {
+            return None;
+        }
+        state.in_update = state.in_update.saturating_add(1);
+        Some(UpdateGuard { barrier: self })
+    }
+}
+
+/// RAII guard returned by [`PollBarrier::pause`]; unpauses on drop.
+pub(crate) struct PollPauseGuard<'a> {
+    barrier: &'a PollBarrier,
+}
+
+impl Drop for PollPauseGuard<'_> {
+    fn drop(&mut self) {
+        let mut state = lock(&self.barrier.state);
+        state.paused = state.paused.saturating_sub(1);
+        self.barrier.changed.notify_all();
+    }
+}
+
+struct UpdateGuard<'a> {
+    barrier: &'a PollBarrier,
+}
+
+impl Drop for UpdateGuard<'_> {
+    fn drop(&mut self) {
+        let mut state = lock(&self.barrier.state);
+        state.in_update = state.in_update.saturating_sub(1);
+        if state.in_update == 0 {
+            self.barrier.changed.notify_all();
+        }
+    }
+}
+
+fn global_poll_barrier() -> &'static Arc<PollBarrier> {
+    static BARRIER: OnceLock<Arc<PollBarrier>> = OnceLock::new();
+    BARRIER.get_or_init(|| Arc::new(PollBarrier::new()))
+}
+
+/// Pauses `nightjar-controllers` and waits for any in-flight `SDL_UpdateJoysticks()` to finish
+/// before `SDL_QuitSubSystem(SDL_INIT_GAMEPAD)` tears down SDL's gamepad subsystem on Windows.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn begin_gamepad_subsystem_suspend() {
+    global_poll_barrier().begin_suspend();
+}
+
+/// Resumes `nightjar-controllers` after `SDL_InitSubSystem(SDL_INIT_GAMEPAD)` completes.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn end_gamepad_subsystem_suspend() {
+    global_poll_barrier().end_suspend();
+}
+
+/// RAII guard that ensures [`end_gamepad_subsystem_suspend`] runs when `resume_after_usb_open`
+/// returns (including early error returns).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) struct ResumeGamepadPollerGuard;
+
+impl Drop for ResumeGamepadPollerGuard {
+    fn drop(&mut self) {
+        end_gamepad_subsystem_suspend();
+    }
+}
+
 /// The thread that reads the controllers while the main loop waits in the present: their events
 /// go through the filter on it.
 struct Poller {
     state: Arc<(Mutex<PollState>, Condvar)>,
+    barrier: Arc<PollBarrier>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Poller {
     fn start(last_pad_us: Arc<AtomicU64>) -> Option<Self> {
         let state = Arc::new((Mutex::new(PollState::default()), Condvar::new()));
+        let barrier = global_poll_barrier().clone();
         let shared = state.clone();
-        match std::thread::Builder::new().name("nightjar-controllers".into()).spawn(move || poll_controllers(&shared, &last_pad_us)) {
-            Ok(thread) => Some(Self { state, thread: Some(thread) }),
+        let shared_barrier = barrier.clone();
+        match std::thread::Builder::new().name("nightjar-controllers".into()).spawn(move || poll_controllers(&shared, &last_pad_us, &shared_barrier)) {
+            Ok(thread) => Some(Self { state, barrier, thread: Some(thread) }),
             Err(e) => {
                 eprintln!("nightjar: controllers wait for the main loop: no thread to read them ({e})");
                 None
@@ -553,7 +682,35 @@ impl Drop for Poller {
     }
 }
 
-fn poll_controllers(state: &(Mutex<PollState>, Condvar), last_pad_us: &AtomicU64) {
+fn poll_loop(
+    state: &(Mutex<PollState>, Condvar),
+    last_pad_us: &AtomicU64,
+    barrier: &PollBarrier,
+    mut update: impl FnMut(),
+    mut sleep: impl FnMut(u64),
+) {
+    let (state, wake) = state;
+    loop {
+        {
+            let mut state = lock(state);
+            while !state.polling && !state.quit {
+                state = wake.wait(state).unwrap_or_else(|p| p.into_inner());
+            }
+            if state.quit {
+                return;
+            }
+        }
+        let sleep_ns = if let Some(_in_update) = barrier.try_enter_update() {
+            update();
+            poller_sleep_ns(nightjar_core::session::now_us(), last_pad_us.load(Ordering::Relaxed))
+        } else {
+            POLL_IDLE_NS
+        };
+        sleep(sleep_ns);
+    }
+}
+
+fn poll_controllers(state: &(Mutex<PollState>, Condvar), last_pad_us: &AtomicU64, barrier: &PollBarrier) {
     // SAFETY: sets this thread's priority.
     if !unsafe { SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_HIGH) } {
         let sdl = crate::sdl::error();
@@ -569,23 +726,17 @@ fn poll_controllers(state: &(Mutex<PollState>, Condvar), last_pad_us: &AtomicU64
         #[cfg(not(target_os = "linux"))]
         eprintln!("nightjar: the controller thread keeps normal priority: {sdl}");
     }
-    let (state, wake) = state;
-    loop {
-        {
-            let mut state = lock(state);
-            while !state.polling && !state.quit {
-                state = wake.wait(state).unwrap_or_else(|p| p.into_inner());
-            }
-            if state.quit {
-                return;
-            }
-        }
+    poll_loop(
+        state,
+        last_pad_us,
+        barrier,
         // SAFETY: SDL updates joysticks from any thread; their events go through the filter here.
-        unsafe { SDL_UpdateJoysticks() };
-        let sleep_ns = poller_sleep_ns(nightjar_core::session::now_us(), last_pad_us.load(Ordering::Relaxed));
+        // `PollBarrier` guarantees the main thread is not tearing down or re-initializing
+        // `SDL_INIT_GAMEPAD` concurrently.
+        || unsafe { SDL_UpdateJoysticks() },
         // SAFETY: plain high-resolution timer sleep (no CPU busy-spin).
-        unsafe { SDL_DelayNS(sleep_ns) };
-    }
+        |sleep_ns| unsafe { SDL_DelayNS(sleep_ns) },
+    );
 }
 
 /// Whether SDL's keyboard grab is on while this stream's hook runs: only when the grab is wanted
@@ -750,6 +901,13 @@ impl DirectMotion {
         if let Some(poller) = &self.poller {
             poller.set(poll);
         }
+    }
+
+    /// Pauses the controller poller thread and waits until any in-flight `SDL_UpdateJoysticks()`
+    /// call completes; resumes when the returned guard drops.
+    #[allow(dead_code)]
+    pub(crate) fn pause_poller(&self) -> Option<PollPauseGuard<'_>> {
+        self.poller.as_ref().map(|poller| poller.barrier.pause())
     }
 
     /// How many moves left from the filter and from the main loop.

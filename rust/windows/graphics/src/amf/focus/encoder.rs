@@ -76,10 +76,12 @@ impl Encoder {
         if let Some(fixed) = &self.focus.fixed
             && pick(idr, recover, first, false, Some((u64::MAX, false)), 0) == Pick::Attach
         {
+            let roi_pool = &mut self.focus.roi_pool;
             // SAFETY: Per this function's contract.
             unsafe {
                 attach(
                     context,
+                    roi_pool,
                     surface,
                     codec,
                     &fixed.values,
@@ -132,8 +134,19 @@ impl Encoder {
             return Ok(());
         };
         check_grid(codec, self.config.coded_size(), (view.width, view.height))?;
+        let roi_pool = &mut self.focus.roi_pool;
         // SAFETY: Per this function's contract.
-        unsafe { attach(context, surface, codec, view.rows, view.width, view.height)? };
+        unsafe {
+            attach(
+                context,
+                roi_pool,
+                surface,
+                codec,
+                view.rows,
+                view.width,
+                view.height,
+            )?
+        };
         let Some(every) = self.focus.verify else {
             return Ok(());
         };

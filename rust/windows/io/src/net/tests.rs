@@ -194,7 +194,7 @@ fn no_buffer_space_waits_even_when_the_socket_is_already_writable() -> Result<()
         Some(&mut waits)
     ));
     assert_eq!(waits.count, 1);
-    assert!(spent.backoff_timer.is_none());
+    assert!(!spent.has_timer());
     Ok(())
 }
 
@@ -533,8 +533,13 @@ fn enobufs_budget_gives_wider_recovery_window_without_changing_wouldblock_or_def
     );
 
     // Frame budget with separate enobufs_until widens WSAENOBUFS without moving WSAEWOULDBLOCK.
-    let mut frame_budget =
-        WaitBudget::for_frame_with_enobufs(Some(start + ms(7)), None, Some(start + ms(30)), None);
+    let mut frame_budget = WaitBudget::for_frame_with_enobufs(
+        Some(start + ms(7)),
+        None,
+        Some(start + ms(30)),
+        None,
+        None,
+    );
     assert_eq!(frame_budget.deadline_for(start, false), start + ms(7));
     assert_eq!(frame_budget.deadline_for(start, true), start + ms(30));
     assert!(frame_budget.backoff_for(start + ms(7), false).is_none());
@@ -556,12 +561,13 @@ fn datagram_pass_shares_enobufs_deadline_across_packets() -> Result<()> {
     assert!(send_datagram_pass(&sender, &[1, 2, 3], peer, &mut pass)?);
     assert!(pass.deadline.is_none());
     assert!(pass.enobufs_deadline.is_none());
+    assert!(pass.backoff_timer.is_none());
 
     // Once a pass exhausts its shared ENOBUFS deadline, subsequent packets retry
     // non-blockingly without sleeping again.
     let past = std::time::Instant::now() - std::time::Duration::from_millis(1);
     let mut expired =
-        WaitBudget::for_frame_with_enobufs(Some(past), Some(past), Some(past), Some(past));
+        WaitBudget::for_frame_with_enobufs(Some(past), Some(past), Some(past), Some(past), None);
     let socket = UdpSocket::bind("127.0.0.1:0")?;
     let mut waits = WritableWaits::default();
     assert!(!buffer_available(
@@ -571,6 +577,65 @@ fn datagram_pass_shares_enobufs_deadline_across_packets() -> Result<()> {
         Some(&mut waits)
     ));
     assert_eq!(waits.count, 0);
+    Ok(())
+}
+
+#[test]
+fn batch_tracks_sent_mask_and_wait_budget_reuses_caller_backoff_timer() -> Result<()> {
+    let sender = ReplySocket::bind("127.0.0.1:0")?;
+    let receiver = UdpSocket::bind("127.0.0.1:0")?;
+    let peer = receiver.local_addr()?;
+
+    let mut batch = Batch::default();
+    let packets = vec![vec![1u8; 64]; 5];
+    batch.send(&sender, &packets, peer)?;
+    assert_eq!(batch.sent_packets(), 5);
+    assert_eq!(batch.last_sent_mask(), 0b1_1111);
+    assert!(
+        batch.backoff_timer.is_none(),
+        "healthy sends allocate no timer"
+    );
+
+    // Refusing clears both sent_packets and last_sent_mask.
+    batch.refuse(3);
+    assert_eq!(batch.sent_packets(), 0);
+    assert_eq!(batch.last_sent_mask(), 0);
+
+    // A borrowed timer slot on Batch or DatagramPass is populated once on congestion
+    // and reused across subsequent WaitBudgets without recreating the kernel timer.
+    let mut pass = DatagramPass::new(AUDIO_ENOBUFS_WAIT);
+    assert!(pass.backoff_timer.is_none());
+    let socket = UdpSocket::bind("127.0.0.1:0")?;
+    {
+        let future = std::time::Instant::now() + std::time::Duration::from_millis(20);
+        let mut budget = WaitBudget::for_frame_with_enobufs(
+            Some(future),
+            None,
+            Some(future),
+            None,
+            Some(&mut pass.backoff_timer),
+        );
+        assert!(buffer_available(&socket, WSAENOBUFS, &mut budget, None));
+    }
+    let first_timer_ptr = pass
+        .backoff_timer
+        .as_ref()
+        .expect("congested pause populates reusable timer") as *const _;
+    {
+        let future = std::time::Instant::now() + std::time::Duration::from_millis(20);
+        let mut budget = WaitBudget::for_frame_with_enobufs(
+            Some(future),
+            None,
+            Some(future),
+            None,
+            Some(&mut pass.backoff_timer),
+        );
+        assert!(buffer_available(&socket, WSAENOBUFS, &mut budget, None));
+    }
+    assert_eq!(
+        pass.backoff_timer.as_ref().unwrap() as *const _,
+        first_timer_ptr
+    );
     Ok(())
 }
 

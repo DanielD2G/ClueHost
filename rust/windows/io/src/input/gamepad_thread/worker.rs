@@ -80,11 +80,11 @@ pub(super) fn run<P: Pads>(
     #[cfg(not(test))]
     let _priority = crate::os_helpers::InputPriority::enter();
     let report = |report| {
-        if !shared.parked.load(Ordering::Acquire)
-            && reports.send(report).is_ok()
-            && let Some(waker) = shared.feedback_waker.lock().unwrap().as_ref()
-        {
-            let _ = waker.send(&[1]);
+        if !shared.parked.load(Ordering::Acquire) && reports.send(report).is_ok() {
+            shared.feedback_pending.store(true, Ordering::SeqCst);
+            if let Some(waker) = shared.feedback_waker.lock().unwrap().as_ref() {
+                let _ = waker.send(&[1]);
+            }
         }
     };
     // Synthesized Steam Controller rumble, sent whenever a motor changes.
@@ -134,6 +134,7 @@ pub(super) fn run<P: Pads>(
         let newly_ready = audio_ready & !previous;
         if newly_ready != 0 {
             shared.audio_input.lock().unwrap().arrived_mask(newly_ready);
+            shared.audio_input_pending.store(true, Ordering::Release);
             return true;
         }
         false
@@ -146,7 +147,11 @@ pub(super) fn run<P: Pads>(
                     // Dropping the pads unplugs them.
                     return;
                 }
-                if queue.release || queue.policy.is_some() || !queue.events.is_empty() {
+                if queue.release
+                    || queue.policy.is_some()
+                    || !queue.events.is_empty()
+                    || (pads.is_some() && shared.audio_input_pending.load(Ordering::Acquire))
+                {
                     queued = queue.oldest.take();
                     let taken = queue.take_into(&mut events);
                     shared.release_pending.store(false, Ordering::Release);
@@ -202,7 +207,11 @@ pub(super) fn run<P: Pads>(
             let released = pads.release_all();
             // The old iteration may already have drained audio when release
             // was queued. Only replay after the device has been suspended.
-            shared.audio_input.lock().unwrap().replay_status();
+            {
+                let mut audio = shared.audio_input.lock().unwrap();
+                audio.replay_status();
+                shared.audio_input_pending.store(true, Ordering::Release);
+            }
             if let Err(error) = released
                 && !pads.lost()
             {
@@ -367,7 +376,11 @@ pub(super) fn run<P: Pads>(
                     match &event {
                         Event::Arrival { id, .. } if *id < 16 => {
                             known_controllers |= 1 << *id;
-                            shared.audio_input.lock().unwrap().arrived(u16::from(*id));
+                            {
+                                let mut audio = shared.audio_input.lock().unwrap();
+                                audio.arrived(u16::from(*id));
+                                shared.audio_input_pending.store(true, Ordering::Release);
+                            }
                             shared.ready.fetch_or(1 << *id, Ordering::Release);
                             drop(shared.queue.lock());
                             shared.wake.notify_all();
@@ -385,6 +398,7 @@ pub(super) fn run<P: Pads>(
                                 }
                                 if arrived {
                                     audio.arrived(*id);
+                                    shared.audio_input_pending.store(true, Ordering::Release);
                                 }
                                 known_controllers = (known_controllers | (bit & *active)) & *active;
                                 shared.ready.fetch_and(*active, Ordering::Release);
@@ -471,12 +485,6 @@ pub(super) fn run<P: Pads>(
                 steam.retain(0);
             }
             send_steam(&mut steam);
-            let audio_input = shared.audio_input.lock().unwrap().take(polled_at);
-            for input in audio_input {
-                if !shared.parked.load(Ordering::Acquire) {
-                    pads.audio(input.id, input.kind, &input.payload);
-                }
-            }
             let mut wake_feedback = false;
             let speaker = pads.speaker();
             if !speaker.is_empty() && !shared.parked.load(Ordering::Acquire) {
@@ -484,6 +492,7 @@ pub(super) fn run<P: Pads>(
                 for frame in speaker {
                     queue.push(frame, polled_at);
                 }
+                shared.feedback_pending.store(true, Ordering::SeqCst);
                 wake_feedback = true;
             }
             let pcm = pads.haptics();
@@ -492,6 +501,7 @@ pub(super) fn run<P: Pads>(
                 for frame in pcm {
                     queue.push(frame, polled_at);
                 }
+                shared.feedback_pending.store(true, Ordering::SeqCst);
                 wake_feedback = true;
             }
             if wake_feedback && let Some(waker) = shared.feedback_waker.lock().unwrap().as_ref() {
@@ -501,6 +511,22 @@ pub(super) fn run<P: Pads>(
             if !polling {
                 // The last pad left: the next line covers only the next pads.
                 stats = Stats::default();
+            }
+        }
+        // Drain controller audio input on every wake outside the 8 ms feedback poll gate
+        // so USB microphone PCM and audio status do not wait for the next poll tick.
+        if let Some(pads) = &mut pads
+            && shared.audio_input_pending.load(Ordering::Acquire)
+        {
+            let audio_input = {
+                let mut queue = shared.audio_input.lock().unwrap();
+                shared.audio_input_pending.store(false, Ordering::Release);
+                queue.take(Instant::now())
+            };
+            for input in audio_input {
+                if !shared.parked.load(Ordering::Acquire) {
+                    pads.audio(input.id, input.kind, &input.payload);
+                }
             }
         }
         // A feedback poll the driver refused: no more polls on that handle.

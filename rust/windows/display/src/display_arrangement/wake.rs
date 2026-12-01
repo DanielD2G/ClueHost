@@ -23,28 +23,45 @@ pub(super) enum Wake {
     /// A launch or the host's stop ended the watch first: nothing more is known.
     Stopped,
 }
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum StopReason {
+    #[default]
+    Running,
+    /// Stopped by host shutdown or a replacement watch.
+    Stopped,
+    /// Stopped by [`hold_off_wake_watch`] for an incoming launch.
+    ForLaunch,
+}
 /// Tells a watch to stop, and wakes it from its wait.
 #[derive(Default)]
 pub(super) struct WatchStop {
-    stopped: Mutex<bool>,
+    stopped: Mutex<StopReason>,
     changed: Condvar,
 }
 impl WatchStop {
     pub(super) fn stop(&self) {
-        *crate::lock_unpoisoned(&self.stopped) = true;
+        *crate::lock_unpoisoned(&self.stopped) = StopReason::Stopped;
+        self.changed.notify_all();
+    }
+    pub(super) fn stop_for_launch(&self) {
+        *crate::lock_unpoisoned(&self.stopped) = StopReason::ForLaunch;
         self.changed.notify_all();
     }
     pub(super) fn is_stopped(&self) -> bool {
-        *crate::lock_unpoisoned(&self.stopped)
+        *crate::lock_unpoisoned(&self.stopped) != StopReason::Running
+    }
+    pub(super) fn stopped_for_launch(&self) -> bool {
+        *crate::lock_unpoisoned(&self.stopped) == StopReason::ForLaunch
     }
     /// Wait out `time`. True when stopped, as soon as that happens.
     pub(super) fn wait(&self, time: std::time::Duration) -> bool {
         let stopped = crate::lock_unpoisoned(&self.stopped);
         *self
             .changed
-            .wait_timeout_while(stopped, time, |stopped| !*stopped)
+            .wait_timeout_while(stopped, time, |stopped| *stopped == StopReason::Running)
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .0
+            != StopReason::Running
     }
 }
 /// What a watch that did not finish leaves to the end of the holds ([`left_watch`]).
@@ -73,8 +90,16 @@ impl Watches {
     /// Stop the watch and wait for its thread, which then has dropped the stream's
     /// display and writes nothing more. A thread that panicked did not finish either.
     fn stop_running(&mut self) {
+        self.stop_running_with(WatchStop::stop);
+    }
+    /// [`Self::stop_running`] for an incoming launch: defers any background DPI
+    /// baseline restore on the dropped display until the launch hold finishes.
+    fn stop_running_for_launch(&mut self) {
+        self.stop_running_with(WatchStop::stop_for_launch);
+    }
+    fn stop_running_with(&mut self, signal: impl FnOnce(&WatchStop)) {
         if let Some(RunningWatch { stop, thread, left }) = self.running.take() {
-            stop.stop();
+            signal(&stop);
             if thread.join().unwrap_or(true) {
                 self.left = Some(left);
             }
@@ -154,17 +179,21 @@ impl WakeWatcher {
     pub(super) fn hold_off(&self) {
         let mut watches = crate::lock_unpoisoned(&self.0);
         watches.held_off += 1;
-        watches.stop_running();
+        watches.stop_running_for_launch();
     }
     /// For the last hold to end: what a watch held off or stopped left. No journal entry
     /// goes on that alone ([`left_watch`]).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn release(&self) -> Option<LeftWatch> {
+        self.release_with_status().1
+    }
+    fn release_with_status(&self) -> (bool, Option<LeftWatch>) {
         let mut watches = crate::lock_unpoisoned(&self.0);
         watches.held_off -= 1;
         if watches.held_off != 0 || watches.closed {
-            return None;
+            return (false, None);
         }
-        watches.left.take()
+        (true, watches.left.take())
     }
     /// For good: the host is stopping. What a stopped watch left stays in the journal,
     /// for the next start to put back.
@@ -195,8 +224,12 @@ pub fn hold_off_wake_watch() -> WakeWatchOff {
 }
 impl Drop for WakeWatchOff {
     fn drop(&mut self) {
-        if let Some(left) = WAKE_WATCHER.release() {
+        let (ended_hold, left) = WAKE_WATCHER.release_with_status();
+        if let Some(left) = left {
             start_left_watch(left);
+        }
+        if ended_hold {
+            crate::display_recovery::DpiBaseline::restore_if_owed();
         }
     }
 }
@@ -650,7 +683,11 @@ pub(super) fn start_wake_watch(
                 || connected().and_then(|c| present_layout(&before, &c).restore()),
                 || crate::display_recovery::arrangement(None),
             );
-            drop(remains);
+            if stop.stopped_for_launch() {
+                crate::display_recovery::DpiBaseline::while_deferring_restore(|| drop(remains));
+            } else {
+                drop(remains);
+            }
             // Issue #129: the stream's display is gone only now.
             crate::display::end_trace::settle_later(baseline);
             left

@@ -15,7 +15,7 @@ use std::{
     io,
     net::{IpAddr, SocketAddr},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex, RwLock,
     },
     thread,
@@ -163,6 +163,9 @@ struct Shared {
     devices: Mutex<Vec<DeviceState>>,
     /// Read for every datagram, written when a path starts or ends.
     tunnels: RwLock<Tunnels>,
+    /// Incremented under `tunnels.write()` on every mutation so the single receive thread
+    /// caches active tunnels without locking `tunnels` or cloning `Arc`s on the media hot path.
+    tunnels_version: AtomicU64,
     status: Mutex<Status>,
     path_errors: Mutex<PathErrors>,
     /// Paths a punch is starting (tag and device session), so repeated punches start one.
@@ -172,6 +175,36 @@ struct Shared {
     /// The records are being published.
     publishing: AtomicBool,
     stop: AtomicBool,
+}
+
+#[derive(Default)]
+struct ReceiveCache {
+    version: u64,
+    tunnels: Vec<([u8; 8], [u8; 16], Tunnel)>,
+}
+
+impl ReceiveCache {
+    fn refresh(&mut self, shared: &Shared) {
+        if shared.tunnels_version.load(Ordering::Acquire) == self.version {
+            return;
+        }
+        let tunnels = shared.tunnels.read().unwrap();
+        let current = shared.tunnels_version.load(Ordering::Acquire);
+        self.tunnels.clear();
+        self.tunnels.extend(
+            tunnels
+                .iter()
+                .map(|(tag, (session, tunnel))| (*tag, *session, tunnel.clone())),
+        );
+        self.version = current;
+    }
+
+    fn find(&self, tag: &[u8; 8]) -> Option<(&[u8; 16], &Tunnel)> {
+        self.tunnels
+            .iter()
+            .find(|(t, _, _)| t == tag)
+            .map(|(_, session, tunnel)| (session, tunnel))
+    }
 }
 
 #[derive(Clone)]
@@ -188,6 +221,7 @@ impl HostService {
             session: crate::crypto::random(),
             devices: Mutex::new(Vec::new()),
             tunnels: RwLock::new(HashMap::new()),
+            tunnels_version: AtomicU64::new(0),
             status: Mutex::new(Status::default()),
             path_errors: Mutex::new(HashMap::new()),
             starting: Mutex::new(HashSet::new()),
@@ -196,9 +230,12 @@ impl HostService {
             stop: AtomicBool::new(false),
         });
         let handling = Arc::downgrade(&shared);
+        // Exclusively used by the single `Node` receive thread (zero contention).
+        let cache = Mutex::new(ReceiveCache::default());
         node.set_handler(Box::new(move |datagram, from| {
             if let Some(shared) = handling.upgrade() {
-                HostService { shared }.receive(datagram, from);
+                let mut cache = cache.lock().unwrap();
+                HostService { shared }.receive_cached(&mut cache, datagram, from);
             }
         }));
         let service = Self { shared };
@@ -258,6 +295,9 @@ impl HostService {
                 }
                 keep
             });
+            if !ended_closed.is_empty() {
+                self.shared.tunnels_version.fetch_add(1, Ordering::Release);
+            }
         }
         for (tag, session, epoch) in ended_closed {
             self.mark_ended(tag, session, epoch);
@@ -317,7 +357,15 @@ impl HostService {
 
     pub fn stop(&self) {
         self.shared.stop.store(true, Ordering::Release);
-        for (_, (_, tunnel)) in self.shared.tunnels.write().unwrap().drain() {
+        let drained: Vec<_> = {
+            let mut tunnels = self.shared.tunnels.write().unwrap();
+            let drained: Vec<_> = tunnels.drain().collect();
+            if !drained.is_empty() {
+                self.shared.tunnels_version.fetch_add(1, Ordering::Release);
+            }
+            drained
+        };
+        for (_, (_, tunnel)) in drained {
             tunnel.close("the host stopped");
         }
         self.shared.node.stop();
@@ -461,6 +509,7 @@ impl HostService {
             return None;
         }
         let old = tunnels.insert(peer.tag, (client, tunnel.clone()));
+        self.shared.tunnels_version.fetch_add(1, Ordering::Release);
         drop(tunnels);
         if let Some((old_session, old)) = old {
             self.mark_ended(peer.tag, old_session, old.epoch());
@@ -470,7 +519,33 @@ impl HostService {
         Some(tunnel)
     }
 
+    /// Hot-path datagram dispatch using the receive thread's versioned tunnel snapshot so
+    /// media packets avoid locking `tunnels` or cloning `Arc<Tunnel>` on every packet.
+    fn receive_cached(&self, cache: &mut ReceiveCache, datagram: &mut [u8], from: SocketAddr) {
+        let Some(tag) = wire::tag(datagram) else {
+            return;
+        };
+        let punch_session = wire::punch_session(datagram);
+        cache.refresh(&self.shared);
+        let mut replacing: Option<u64> = None;
+        if let Some((session, tunnel)) = cache.find(&tag) {
+            if !tunnel.is_closed() && punch_session.is_none_or(|punched| punched == *session) {
+                tunnel.receive(datagram, from);
+                return;
+            }
+            if tunnel.is_closed() && punch_session == Some(*session) {
+                self.mark_ended(tag, *session, tunnel.epoch());
+                return;
+            }
+            if !tunnel.is_closed() && matches!(tunnel.state(), State::Connected(_)) {
+                replacing = Some(tunnel.epoch());
+            }
+        }
+        self.receive_punch(tag, punch_session, replacing, datagram, from);
+    }
+
     /// Takes a datagram for a path; an open path decrypts it in place.
+    #[cfg_attr(not(test), allow(dead_code))]
     fn receive(&self, datagram: &mut [u8], from: SocketAddr) {
         let Some(tag) = wire::tag(datagram) else {
             return;
@@ -504,6 +579,17 @@ impl HostService {
                 replacing = Some(tunnel.epoch());
             }
         }
+        self.receive_punch(tag, punch_session, replacing, datagram, from);
+    }
+
+    fn receive_punch(
+        &self,
+        tag: [u8; 8],
+        punch_session: Option<[u8; 16]>,
+        replacing: Option<u64>,
+        datagram: &mut [u8],
+        from: SocketAddr,
+    ) {
         let Some(client) = punch_session else { return };
         if self.is_ended(tag, client) {
             return;

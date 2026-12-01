@@ -179,13 +179,14 @@ struct Transport<'a> {
     send_drop: Option<SendDrop>,
     send_loss: SendLossRecovery,
     batch_kb: usize,
+    pacing_config: recovery::PacingConfig,
 }
 
 impl Transport<'_> {
     /// The frame a part belongs to begins: its pace and counters.
     fn begin(&mut self, frame: &Prepared) -> Sending {
         let dequeued = Instant::now();
-        let (s, c) = (&self.s, &self.c);
+        let s = &self.s;
         let period = s.stream_mode().period();
         let peer = frame.peer;
         // A client that roamed takes another route.
@@ -200,10 +201,16 @@ impl Transport<'_> {
         if first {
             recovery::warn_if_client_link_below_stream(s, route);
         }
-        let recovery::Pace { bps, needed } =
-            recovery::pace(s, c, &frame.packetizer, period, peer, route);
+        let recovery::Pace { bps, needed } = recovery::pace_with(
+            s,
+            self.pacing_config,
+            &frame.packetizer,
+            period,
+            peer,
+            route,
+        );
         let safe = network_pacing::rate_bps(0, bitrate, route.bps, true, needed);
-        let configured_kbps = c.manual_pacing_kbps().unwrap_or(0);
+        let configured_kbps = self.pacing_config.manual_pacing_kbps;
         let bps = s.keyframe_loss_bps(bps, safe, frame.wire_frame, frame.idr);
         if Instant::now() >= self.link_due {
             crate::video_send::check_route_mtu(s, s.config.packet_size, self.watch.mtu(peer));
@@ -274,15 +281,19 @@ impl Transport<'_> {
     }
 
     /// One batch to the socket, or to the test stall, outage or loss in its
-    /// place. A held batch counts as sent. Returns `(bytes, sent_packets)`.
-    fn send_batch(&mut self, packets: &[Vec<u8>], peer: SocketAddr) -> Result<(usize, usize)> {
+    /// place. A held batch counts as sent. Returns `(bytes, sent_packets, sent_mask)`.
+    fn send_batch(&mut self, packets: &[Vec<u8>], peer: SocketAddr) -> Result<(usize, usize, u64)> {
         self.release_held()?;
         let elapsed = Instant::now().saturating_duration_since(self.start);
         if let Some(line) = self.jitter.as_mut()
             && line.holds(elapsed)
         {
             line.hold((peer, packets.to_vec()));
-            return Ok((packets.iter().map(Vec::len).sum(), packets.len()));
+            return Ok((
+                packets.iter().map(Vec::len).sum(),
+                packets.len(),
+                recovery::full_mask(packets.len()),
+            ));
         }
         self.socket_batch(packets, peer)
     }
@@ -320,37 +331,40 @@ impl Transport<'_> {
     }
 
     /// One batch to the socket, or to the test outage or loss in its place.
-    fn socket_batch(&mut self, packets: &[Vec<u8>], peer: SocketAddr) -> Result<(usize, usize)> {
+    fn socket_batch(
+        &mut self,
+        packets: &[Vec<u8>],
+        peer: SocketAddr,
+    ) -> Result<(usize, usize, u64)> {
         Ok(
             match self
                 .outage
                 .filter(|outage| outage.active(self.start, Instant::now()))
             {
-                Some(outage) if outage.in_air() => {
-                    (packets.iter().map(Vec::len).sum(), packets.len())
-                }
+                Some(outage) if outage.in_air() => (
+                    packets.iter().map(Vec::len).sum(),
+                    packets.len(),
+                    recovery::full_mask(packets.len()),
+                ),
                 Some(_) => {
                     self.batch.refuse(packets.len());
-                    (0, 0)
+                    (0, 0, 0)
                 }
                 None => match self.send_drop.as_mut() {
-                    Some(drop) => {
-                        let dropped = self.batch.dropped;
-                        let bytes = crate::stream::slices::send_lossy(
-                            &mut self.batch,
-                            &self.socket,
-                            packets,
-                            peer,
-                            drop,
-                        )?;
-                        let sent_packets = packets
-                            .len()
-                            .saturating_sub((self.batch.dropped - dropped) as usize);
-                        (bytes, sent_packets)
-                    }
+                    Some(drop) => recovery::send_lossy_masked(
+                        &mut self.batch,
+                        &self.socket,
+                        packets,
+                        peer,
+                        drop,
+                    )?,
                     None => {
                         let bytes = self.batch.send(&self.socket, packets, peer)?;
-                        (bytes, self.batch.sent_packets())
+                        (
+                            bytes,
+                            self.batch.sent_packets(),
+                            self.batch.last_sent_mask(),
+                        )
                     }
                 },
             },
@@ -434,7 +448,7 @@ impl Transport<'_> {
                 let full_until = self.stall.as_mut().and_then(|stall| {
                     stall.full_until(remaining[..count].iter().map(Vec::len).sum(), send_started)
                 });
-                let (send_at, bytes, sent_packets) = match full_until {
+                let (send_at, bytes, sent_packets, sent_mask) = match full_until {
                     // The stalled adapter's socket is full: wait for room as a
                     // refused send does, then send if the stall is over.
                     Some(end) => {
@@ -445,23 +459,25 @@ impl Transport<'_> {
                         }
                         if Instant::now() >= end {
                             let send_at = Instant::now();
-                            let (bytes, sent_packets) =
+                            let (bytes, sent_packets, sent_mask) =
                                 self.send_batch(&remaining[..count], peer)?;
-                            (send_at, bytes, sent_packets)
+                            (send_at, bytes, sent_packets, sent_mask)
                         } else {
                             self.batch.refuse(count);
-                            (send_started, 0, 0)
+                            (send_started, 0, 0, 0)
                         }
                     }
                     None => {
-                        let (bytes, sent_packets) = self.send_batch(&remaining[..count], peer)?;
-                        (send_started, bytes, sent_packets)
+                        let (bytes, sent_packets, sent_mask) =
+                            self.send_batch(&remaining[..count], peer)?;
+                        (send_started, bytes, sent_packets, sent_mask)
                     }
                 };
-                if sent_packets > 0 {
+                if sent_mask != 0 {
                     // Send times for congestion control; nothing while no client reports.
-                    s.transport_sent.record(
-                        &remaining[..sent_packets],
+                    s.transport_sent.record_mask(
+                        &remaining[..count],
+                        sent_mask,
                         network_pacing::overhead(ipv6),
                         send_at,
                     );
@@ -495,7 +511,9 @@ impl Transport<'_> {
                             )
                         }));
                 }
-                s.stats.packets.fetch_add(count as u64, Ordering::Relaxed);
+                s.stats
+                    .packets
+                    .fetch_add(sent_packets as u64, Ordering::Relaxed);
                 s.stats.bytes.fetch_add(bytes as u64, Ordering::Relaxed);
                 let batch_drops = self.batch.drops_since(batch_before);
                 let non_route_unrecoverable = cur.lost.sent_with_route(
@@ -750,6 +768,7 @@ pub(super) fn run_with(
         32 => 32,
         _ => 64,
     };
+    let pacing_config = recovery::PacingConfig::from_config(&c, false);
     let outage = SendOutage::from_env();
     let mut transport = Transport {
         shared,
@@ -773,6 +792,7 @@ pub(super) fn run_with(
         send_drop,
         send_loss,
         batch_kb,
+        pacing_config,
     };
     let mut sending = None;
     shared.transmit(|frame| match frame {

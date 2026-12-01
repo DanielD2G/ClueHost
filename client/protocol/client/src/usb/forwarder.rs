@@ -208,6 +208,8 @@ struct Inner {
     send: Box<SendFn>,
     open: Box<OpenFn>,
     changed: Box<ChangedFn>,
+    /// Session-scoped cancel fired by [`Forwarder::end`] to abort in-flight `open(&token)` calls.
+    cancel: Arc<crate::http::transport::Cancel>,
     table: Mutex<Table>,
 }
 
@@ -294,11 +296,26 @@ impl Forwarder {
         open: impl Fn(&[u8; TOKEN_BYTES]) -> Result<Arc<dyn Tunnel>, String> + Send + Sync + 'static,
         changed: impl Fn() + Send + Sync + 'static,
     ) -> Self {
+        Self::with_cancel(
+            send,
+            open,
+            changed,
+            Arc::new(crate::http::transport::Cancel::default()),
+        )
+    }
+
+    fn with_cancel(
+        send: impl Fn(ClientMessage) -> Result<(), SendError> + Send + Sync + 'static,
+        open: impl Fn(&[u8; TOKEN_BYTES]) -> Result<Arc<dyn Tunnel>, String> + Send + Sync + 'static,
+        changed: impl Fn() + Send + Sync + 'static,
+        cancel: Arc<crate::http::transport::Cancel>,
+    ) -> Self {
         Self {
             inner: Arc::new(Inner {
                 send: Box::new(send),
                 open: Box::new(open),
                 changed: Box::new(changed),
+                cancel,
                 table: Mutex::new(Table::default()),
             }),
         }
@@ -310,12 +327,14 @@ impl Forwarder {
         send: impl Fn(ClientMessage) -> Result<(), SendError> + Send + Sync + 'static,
         changed: impl Fn() + Send + Sync + 'static,
     ) -> Self {
+        let cancel = Arc::new(crate::http::transport::Cancel::default());
+        let open_cancel = Arc::clone(&cancel);
         let open = move |token: &[u8; TOKEN_BYTES]| {
-            host.open_usb_tunnel(token)
+            host.open_usb_tunnel_cancellable(token, &open_cancel)
                 .map(|tunnel| Arc::new(tunnel) as Arc<dyn Tunnel>)
                 .map_err(|e| e.to_string())
         };
-        Self::new(send, open, changed)
+        Self::with_cancel(send, open, changed, cancel)
     }
 
     /// Asks the host to attach `device`, which the user picked, and returns its request id.
@@ -528,6 +547,8 @@ impl Forwarder {
                 .filter_map(|id| table.end(id, UsbState::Detached, UsbReason::SessionEnd, None))
                 .collect()
         };
+        // Abort any in-flight `open(&token)` TLS/HTTP upgrades promptly.
+        self.inner.cancel.cancel();
         for cleanup in cleanups {
             cleanup.run();
         }

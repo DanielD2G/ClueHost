@@ -190,6 +190,34 @@ impl GpuImage {
     pub fn leave_pointer_out(&mut self) {
         self.cursor = None;
     }
+    /// Clone this snapshot for encoding with an optional replacement `captured`
+    /// timestamp and without cloning `cursor` (COM SRV + pixel `Arc`) when
+    /// `keep_pointer` is `false`.
+    pub fn clone_for_encode(&self, captured: Option<Instant>, keep_pointer: bool) -> Self {
+        Self {
+            cursor: if keep_pointer {
+                self.cursor.clone()
+            } else {
+                None
+            },
+            separated_cursor: self.separated_cursor,
+            width: self.width,
+            height: self.height,
+            pixel: self.pixel,
+            captured: captured.unwrap_or(self.captured),
+            wgc_stamp: self.wgc_stamp,
+            acquired: self.acquired,
+            published: self.published,
+            gpu: self.gpu.clone(),
+            texture: self.texture.clone(),
+            ready: self.ready.clone(),
+            lease: self.lease.clone(),
+            focus: self.focus,
+            repeat: self.repeat,
+            origin: self.origin,
+            desktop_updated: self.desktop_updated,
+        }
+    }
     /// Order D3D11 work on `gpu` submitted after this call after the write
     /// `ready` waits for. Every D3D11 reader of `texture` calls it first; only
     /// a fence ring's texture lent in place needs it, which the compute

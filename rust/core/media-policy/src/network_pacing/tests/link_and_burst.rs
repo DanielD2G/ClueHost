@@ -569,3 +569,29 @@ fn wireless_unknown_link_ceiling_caps_without_exceeding_route() {
         150_000_000
     );
 }
+
+#[test]
+fn pacer_scales_send_slack_to_preserve_half_interval_for_sub_500us_batches() {
+    let start = Instant::now();
+    let mut pacer = Pacer::new(start);
+    // 1000 wire bytes (934 payload + 66 IPv4 overhead) at 32 Mbps = 250 µs wire interval.
+    let bps = 32_000_000;
+    let interval = Duration::from_micros(250);
+    let after_idle = start + Duration::from_millis(50);
+    pacer.sent(after_idle, 934, 1, false, bps);
+    assert_eq!(
+        pacer.due(),
+        after_idle + interval / 2,
+        "250 µs batch after idle gap must preserve at least half its wire interval (125 µs)"
+    );
+
+    // 2000 wire bytes at 32 Mbps = 500 µs wire interval -> slack capped at 250 µs (interval / 2).
+    let after_stall = after_idle + Duration::from_millis(10);
+    let interval_500 = Duration::from_micros(500);
+    pacer.sent(after_stall, 2 * 934, 2, false, bps);
+    assert_eq!(
+        pacer.due(),
+        after_stall + interval_500 / 2,
+        "500 µs batch after stall must preserve 250 µs instead of collapsing to 0 µs"
+    );
+}

@@ -210,7 +210,7 @@ impl HostManager {
             if t.removal_tombstone || t.snapshot.entry.server_certificate_der() != cert_der {
                 return false;
             }
-            let changed = self.commit_poll_outcome(
+            let (changed, stop_internet) = self.commit_poll_outcome(
                 &mut t,
                 uuid,
                 now_ms,
@@ -228,6 +228,10 @@ impl HostManager {
             drop(t);
             drop(_rem_guard);
             net_guard.take();
+            if stop_internet {
+                crate::internet::stop(uuid);
+                self.inner.pool.clear();
+            }
             if let Some(snap) = emitted {
                 self.emit(&snap);
             }
@@ -247,43 +251,42 @@ impl HostManager {
                     .unwrap_or_else(|e| e.into_inner())
                     .next_stun_retry_ms;
         if need_stun && !is_cancelled() {
-            let stun_net = Some(network_lock.lock().unwrap_or_else(|e| e.into_inner()));
-            let resolver = self
-                .inner
-                .stun_resolver
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .clone();
-            let resolved = resolver(win.info.external_port);
+            // Run DNS + STUN outside `network_lock` so OS network transitions are never blocked
+            // for up to 3 s, and re-lock only to commit if the pass was not cancelled.
+            let resolved = self.resolve_external_ipv4(win.info.external_port, Some(&pass_cancel));
             if !is_cancelled() {
-                let _rem_guard = self
-                    .inner
-                    .removal_lock
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner());
-                let mut t = arc.lock().unwrap_or_else(|e| e.into_inner());
-                if !t.removal_tombstone && t.snapshot.entry.server_certificate_der() == cert_der {
-                    if let Some(remote) = resolved {
-                        t.stun_backoff_ms = 0;
-                        t.next_stun_retry_ms = 0;
-                        t.snapshot.entry.remote_endpoint = Some(remote);
-                        t.snapshot.needs_vpn_stun = false;
-                        t.snapshot.entry.sync_shared_from_slots();
-                        let _ = self.inner.store.replace_entry(t.snapshot.entry.clone());
-                        let snap = t.snapshot.clone();
-                        drop(t);
-                        drop(_rem_guard);
-                        drop(stun_net);
-                        self.emit(&snap);
-                        changed_any = true;
-                    } else {
-                        let backoff = if t.stun_backoff_ms == 0 {
-                            15_000
+                let stun_net = network_lock.lock().unwrap_or_else(|e| e.into_inner());
+                if !is_cancelled() {
+                    let _rem_guard = self
+                        .inner
+                        .removal_lock
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    let mut t = arc.lock().unwrap_or_else(|e| e.into_inner());
+                    if !t.removal_tombstone && t.snapshot.entry.server_certificate_der() == cert_der
+                    {
+                        if let Some(remote) = resolved {
+                            t.stun_backoff_ms = 0;
+                            t.next_stun_retry_ms = 0;
+                            t.snapshot.entry.remote_endpoint = Some(remote);
+                            t.snapshot.needs_vpn_stun = false;
+                            t.snapshot.entry.sync_shared_from_slots();
+                            let _ = self.inner.store.replace_entry(t.snapshot.entry.clone());
+                            let snap = t.snapshot.clone();
+                            drop(t);
+                            drop(_rem_guard);
+                            drop(stun_net);
+                            self.emit(&snap);
+                            changed_any = true;
                         } else {
-                            (t.stun_backoff_ms * 2).min(300_000)
-                        };
-                        t.stun_backoff_ms = backoff;
-                        t.next_stun_retry_ms = now_ms.saturating_add(backoff);
+                            let backoff = if t.stun_backoff_ms == 0 {
+                                15_000
+                            } else {
+                                (t.stun_backoff_ms * 2).min(300_000)
+                            };
+                            t.stun_backoff_ms = backoff;
+                            t.next_stun_retry_ms = now_ms.saturating_add(backoff);
+                        }
                     }
                 }
             }

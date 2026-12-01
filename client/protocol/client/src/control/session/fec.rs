@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use rubylight_protocol::fec_report::{FecSummaryTally, FecTally, MIN_INTERVAL_MS};
 
-use super::{ControlSession, ReferenceFrameControl, TRANSPORT_FEEDBACK_BACKLOG};
+use super::{is_before32, ControlSession, ReferenceFrameControl, TRANSPORT_FEEDBACK_BACKLOG};
 use crate::control::events::{ConnectionStatus, ControlEvent};
 use crate::control::messages::{ClientMessage, FrameFecStatus};
 use crate::control::wire::ptype;
@@ -54,7 +54,7 @@ impl ControlSession {
 
     /// The video stream lost frames `first..=last`.
     pub fn frame_loss(&mut self, first: u32, last: u32) {
-        if !self.options.reference_frame_invalidation || first > last {
+        if !self.options.reference_frame_invalidation || is_before32(last, first) {
             self.request_idr_frame();
             return;
         }

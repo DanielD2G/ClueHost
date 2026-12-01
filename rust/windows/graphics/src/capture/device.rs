@@ -100,14 +100,24 @@ impl Device {
     /// Read the selected output's Windows "SDR content brightness" in nits
     /// (`DISPLAYCONFIG_SDR_WHITE_LEVEL`), defaulting to `100.0` when unavailable.
     pub fn sdr_white_nits(&self) -> f32 {
-        self.color.as_ref().map_or(100.0, |color| color.read().3)
+        self.color
+            .as_ref()
+            .map_or(100.0, |color| color.sdr_white_nits())
+    }
+    /// Read the selected output's published refresh rate in Hz (`None` when
+    /// no monitor colour watcher is attached or refresh is unknown).
+    pub fn refresh_hz(&self) -> Option<u32> {
+        self.color
+            .as_ref()
+            .map(|color| color.refresh_hz_fast())
+            .filter(|&hz| hz > 0)
     }
     /// Whether Windows composes the captured output as HDR10 (BT.2020 PQ) right now. The pixel
     /// format of a frame does not say: Desktop Duplication hands over FP16 for an SDR output
     /// under advanced colour or beside a virtual display, and WGC's pool is FP16 whenever HDR
     /// was requested. `None` when the output's colour space cannot be read.
     pub fn display_in_hdr(&self) -> Option<bool> {
-        output::in_hdr(self.color_description().ok().flatten())
+        self.color.as_ref().and_then(|color| color.display_in_hdr())
     }
     /// Raw DXGI colour space (`DXGI_OUTPUT_DESC1::ColorSpace`) from the latest check.
     pub fn color_space(&self) -> Option<DXGI_COLOR_SPACE_TYPE> {

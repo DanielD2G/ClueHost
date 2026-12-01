@@ -296,13 +296,8 @@ pub(super) fn encode_frame(
     }
     let mut modified_image = None;
     let presented_image = if !fresh || leave_pointer_out {
-        let copy = modified_image.insert(image.as_ref().clone());
-        if !fresh {
-            copy.captured = Instant::now();
-        }
-        if leave_pointer_out {
-            copy.leave_pointer_out();
-        }
+        let copy = modified_image
+            .insert(image.clone_for_encode((!fresh).then(Instant::now), !leave_pointer_out));
         &*copy
     } else {
         image.as_ref()

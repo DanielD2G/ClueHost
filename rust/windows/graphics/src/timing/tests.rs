@@ -305,3 +305,55 @@ fn disable_power_throttling_falls_back_to_execution_speed_on_win10() {
     assert_eq!(err, "unsupported");
     assert_eq!(attempts, 2);
 }
+
+#[test]
+fn effective_paced_lead_caps_at_half_remaining_and_wait_paced_decays_after_spike() -> Result<()> {
+    // A latched 1000 µs lead cannot swallow 250–520 µs high-refresh batch intervals.
+    assert_eq!(
+        effective_paced_lead(PACED_LEAD_MAX_US, Duration::from_micros(400)),
+        Duration::from_micros(200)
+    );
+    assert_eq!(
+        effective_paced_lead(PACED_LEAD_MAX_US, Duration::from_micros(250)),
+        Duration::from_micros(125)
+    );
+    assert_eq!(
+        effective_paced_lead(300, Duration::from_millis(2)),
+        Duration::from_micros(300)
+    );
+    assert_eq!(
+        effective_paced_lead(PACED_LEAD_MAX_US, Duration::from_millis(2)),
+        Duration::from_micros(u64::from(PACED_LEAD_MAX_US))
+    );
+
+    // Latch the timer's measured lead at PACED_LEAD_MAX_US (simulating an OS scheduling spike)
+    // and run short 400 µs paced waits: the timer must still sleep (not collapse to 0 µs)
+    // and its measured lead must decay rather than staying latched forever.
+    let timer = Timer::new()?;
+    timer.1.store(PACED_LEAD_MAX_US, Ordering::Relaxed);
+    let mut waited_at_least_200us = false;
+    for _ in 0..8 {
+        let start = Instant::now();
+        timer.until_paced(start + Duration::from_micros(400));
+        if start.elapsed() >= Duration::from_micros(200) {
+            waited_at_least_200us = true;
+        }
+    }
+    assert!(
+        waited_at_least_200us,
+        "sub-millisecond wait_paced collapsed into an unpaced burst"
+    );
+    // On a healthy machine lead decays below the 1000 µs cap; also confirm a single
+    // long-enough wait with small lateness drops the stored lead.
+    let timer2 = Timer::new()?;
+    timer2.1.store(PACED_LEAD_MAX_US, Ordering::Relaxed);
+    for _ in 0..10 {
+        timer2.until_paced(Instant::now() + Duration::from_millis(2));
+    }
+    assert!(
+        timer2.1.load(Ordering::Relaxed) < PACED_LEAD_MAX_US,
+        "lead remained latched at {}",
+        timer2.1.load(Ordering::Relaxed)
+    );
+    Ok(())
+}

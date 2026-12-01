@@ -287,9 +287,16 @@ struct Shared {
     /// [`GamepadThread::wait_ready`].
     wake_event: OwnedHandle,
     feedback_waker: Mutex<Option<Arc<std::net::UdpSocket>>>,
+    /// Set whenever the worker pushes feedback, motion, haptics or speaker frames
+    /// for [`GamepadThread::reports`], so idle 1 kHz passes cost one atomic load
+    /// instead of three mutex locks.
+    feedback_pending: AtomicBool,
     haptics: Mutex<haptics::Queue>,
     speaker: Mutex<haptics::Queue>,
     audio_input: Mutex<AudioQueue>,
+    /// Set whenever `audio_input` has pending status or PCM to deliver so the
+    /// worker wakes immediately and drains it outside the 8 ms feedback poll gate.
+    audio_input_pending: AtomicBool,
     wake: Condvar,
     stop: AtomicBool,
     parked: AtomicBool,
@@ -422,9 +429,11 @@ impl GamepadThread {
             release_pending: AtomicBool::new(false),
             wake_event,
             feedback_waker: Mutex::default(),
+            feedback_pending: AtomicBool::new(false),
             haptics: Mutex::default(),
             speaker: Mutex::default(),
             audio_input: Mutex::default(),
+            audio_input_pending: AtomicBool::new(false),
             wake: Condvar::new(),
             stop: AtomicBool::new(false),
             parked: AtomicBool::new(false),
@@ -523,21 +532,17 @@ impl GamepadThread {
     }
     /// Feedback and motion requests the thread has produced since the last call.
     pub fn reports(&self) -> impl Iterator<Item = PadReport> + '_ {
-        let pcm: Vec<_> = self
-            .shared
-            .haptics
-            .lock()
-            .unwrap()
-            .drain(Instant::now())
-            .collect();
+        if !self.shared.feedback_pending.load(Ordering::Acquire) {
+            return Vec::new()
+                .into_iter()
+                .chain(Vec::new().into_iter().map(PadReport::Haptics))
+                .chain(Vec::new().into_iter().map(PadReport::Speaker));
+        }
+        self.shared.feedback_pending.swap(false, Ordering::SeqCst);
+        let now = Instant::now();
+        let pcm: Vec<_> = self.shared.haptics.lock().unwrap().drain(now).collect();
         let reports: Vec<_> = self.reports.lock().unwrap().try_iter().collect();
-        let speaker: Vec<_> = self
-            .shared
-            .speaker
-            .lock()
-            .unwrap()
-            .drain(Instant::now())
-            .collect();
+        let speaker: Vec<_> = self.shared.speaker.lock().unwrap().drain(now).collect();
         reports
             .into_iter()
             .chain(pcm.into_iter().map(PadReport::Haptics))
@@ -570,6 +575,11 @@ impl GamepadThread {
         let mut queue = self.shared.audio_input.lock().unwrap();
         if !self.shared.parked.load(Ordering::Acquire) {
             queue.push(id, kind, payload, Instant::now());
+            self.shared
+                .audio_input_pending
+                .store(true, Ordering::Release);
+            drop(queue);
+            self.shared.wake();
         }
     }
     pub fn controller_audio_ready(&self, id: u16) -> bool {
@@ -580,16 +590,30 @@ impl GamepadThread {
     }
     pub fn park(&self) {
         self.shared.parked.store(true, Ordering::Release);
-        self.shared.audio_input.lock().unwrap().clear();
+        {
+            let mut audio = self.shared.audio_input.lock().unwrap();
+            audio.clear();
+            self.shared
+                .audio_input_pending
+                .store(false, Ordering::Release);
+        }
         *self.shared.feedback_waker.lock().unwrap() = None;
         self.release_all();
         self.reports.lock().unwrap().try_iter().for_each(drop);
+        self.shared.feedback_pending.store(false, Ordering::Release);
     }
     pub fn activate(&self) {
         self.reports.lock().unwrap().try_iter().for_each(drop);
         self.shared.haptics.lock().unwrap().retain_controllers(0);
         self.shared.speaker.lock().unwrap().retain_controllers(0);
-        self.shared.audio_input.lock().unwrap().clear();
+        self.shared.feedback_pending.store(false, Ordering::Release);
+        {
+            let mut audio = self.shared.audio_input.lock().unwrap();
+            audio.clear();
+            self.shared
+                .audio_input_pending
+                .store(false, Ordering::Release);
+        }
         // A new client starts with haptics on, as its injector does.
         self.shared.haptics_on.store(true, Ordering::Release);
         self.shared.fresh.store(true, Ordering::Release);

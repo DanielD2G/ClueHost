@@ -194,6 +194,9 @@ impl<P, A> Session<P, A> {
         self.automatic_pacing_on.load(Ordering::Acquire)
     }
     pub fn video_pacing_bps(&self, base: u64, needed: u64) -> u64 {
+        if !self.automatic_pacing_enabled() {
+            return self.adaptive_pacing_bps(base);
+        }
         let mut pacing = self.automatic_pacing.lock().unwrap();
         pacing.set_fec_percent(self.fec_percent());
         pacing.set_wireless_unknown_link(self.wireless_unknown_link());
@@ -207,6 +210,9 @@ impl<P, A> Session<P, A> {
     /// Encoder-side budget queries must not change the sender's feedback
     /// state when recovery parity differs from the current ordinary-frame FEC.
     pub fn preview_video_pacing_bps(&self, base: u64, needed: u64) -> u64 {
+        if !self.automatic_pacing_enabled() {
+            return self.adaptive_pacing_bps(base);
+        }
         let paced = self.automatic_pacing.lock().unwrap().preview_rate_for(
             base,
             needed,
