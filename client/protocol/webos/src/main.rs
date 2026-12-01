@@ -90,8 +90,10 @@ fn run() -> i32 {
     };
     if rc != 0 {
         logf!("SDL_Init failed: {}", sdl.error());
+        log::flush();
         return 1;
     }
+    sdl.enable_wake();
     // NDL starts once SDL's video is up and before the window, in moonlight-tv's order with this
     // same SDL-webOS: NDL drives the video plane through the SDL it links, and started before
     // SDL_Init it refuses every load later ("player is not loaded").
@@ -109,8 +111,10 @@ fn run() -> i32 {
             logf!(
                 "On webOS 24 and later a failed window usually means Developer Mode's jail lost its settings after a firmware update: turn Developer Mode off, restart the TV and turn it on again."
             );
+            sdl.disable_wake();
             // SAFETY: SDL was initialised above.
             unsafe { (sdl.quit)() };
+            log::flush();
             return 1;
         }
     };
@@ -119,13 +123,17 @@ fn run() -> i32 {
         Err(e) => {
             logf!("the PC list could not open: {e}");
             gfx.destroy(&sdl);
+            sdl.disable_wake();
             // SAFETY: as above.
             unsafe { (sdl.quit)() };
+            log::flush();
             return 1;
         }
     };
     while !app.quit {
-        if let Some(event) = sdl.wait(app.wait_ms()) {
+        let wait = app.wait_ms();
+        let first = if wait == 0 { sdl.poll() } else { sdl.wait(wait) };
+        if let Some(event) = first {
             app.sdl_event(&event);
             while let Some(event) = sdl.poll() {
                 app.sdl_event(&event);
@@ -139,14 +147,16 @@ fn run() -> i32 {
         if app.needs_frame() {
             let transparent = app.transparent();
             let events = app.take_input();
-            let text_field = gfx.frame(&sdl, transparent, events, |ui| app.draw(ui));
-            app.after_frame(text_field);
+            let outcome = gfx.frame(&sdl, transparent, events, |ui| app.draw(ui));
+            app.after_frame(outcome);
         }
     }
     logf!("exiting");
     app.shutdown();
     gfx.destroy(&sdl);
+    sdl.disable_wake();
     // SAFETY: last SDL call.
     unsafe { (sdl.quit)() };
+    log::flush();
     0
 }

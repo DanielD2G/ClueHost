@@ -7,7 +7,7 @@
 //! `NDL_DirectMediaInit`'s single argument). The library is opened at run time.
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::Instant;
 
 use libloading::Library;
@@ -99,7 +99,7 @@ const _: () = assert!(std::mem::size_of::<HdrInfo>() == 60);
 type LoadCallback = extern "C" fn(c_int, i64, *const c_char);
 
 struct Api {
-    _lib: Library,
+    _lib: Option<Library>,
     init: unsafe extern "C" fn(*const c_char) -> c_int,
     quit: Option<unsafe extern "C" fn() -> c_int>,
     get_error: unsafe extern "C" fn() -> *const c_char,
@@ -119,6 +119,9 @@ struct State {
     /// The app id NDL was started with, to start it again.
     app_id: CString,
     loaded: bool,
+    /// Monotonic generation incremented on every `load`, so an old stream's teardown cannot unload
+    /// a newer stream.
+    load_gen: u64,
     loaded_at: Instant,
     video: VideoInfo,
     channels: u8,
@@ -127,7 +130,7 @@ struct State {
 
 pub struct Ndl {
     api: Api,
-    state: Mutex<State>,
+    state: RwLock<State>,
 }
 
 static FORMAT_S16LE: &CStr = c"S16LE";
@@ -183,25 +186,30 @@ impl Ndl {
                     has_register_callback: lib
                         .get::<unsafe extern "C" fn()>(b"NDL_DirectAudioRegisterCallback\0")
                         .is_ok(),
-                    _lib: lib,
+                    _lib: Some(lib),
                 }
             };
-            return Ok(Self {
-                api,
-                state: Mutex::new(State {
-                    initialized: false,
-                    app_id: CString::default(),
-                    loaded: false,
-                    loaded_at: Instant::now(),
-                    video: VideoInfo::default(),
-                    channels: 2,
-                    hdr: None,
-                }),
-            });
+            return Ok(Self::from_api(api));
         }
         Err(format!(
             "The TV's media library (NDL DirectMedia) could not be opened: {last}"
         ))
+    }
+
+    fn from_api(api: Api) -> Self {
+        Self {
+            api,
+            state: RwLock::new(State {
+                initialized: false,
+                app_id: CString::default(),
+                loaded: false,
+                load_gen: 0,
+                loaded_at: Instant::now(),
+                video: VideoInfo::default(),
+                channels: 2,
+                hdr: None,
+            }),
+        }
     }
 
     fn error(&self) -> String {
@@ -215,13 +223,17 @@ impl Ndl {
         }
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(|p| p.into_inner())
+    fn read(&self) -> RwLockReadGuard<'_, State> {
+        self.state.read().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn write(&self) -> RwLockWriteGuard<'_, State> {
+        self.state.write().unwrap_or_else(|p| p.into_inner())
     }
 
     /// `NDL_DirectMediaInit` with the app id webOS gives the process (`APPID`).
     pub fn init(&self, app_id: &str) -> Result<(), String> {
-        let mut state = self.lock();
+        let mut state = self.write();
         if state.initialized {
             return Ok(());
         }
@@ -267,9 +279,11 @@ impl Ndl {
     }
 
     /// Loads (or reloads) the media for a picture of this size and codec and `channels` of 48 kHz
-    /// s16 PCM.
-    pub fn load(&self, width: i32, height: i32, codec: i32, channels: u8) -> Result<(), String> {
-        let mut state = self.lock();
+    /// s16 PCM. Returns the monotonic load generation for [`Self::unload_generation`].
+    pub fn load(&self, width: i32, height: i32, codec: i32, channels: u8) -> Result<u64, String> {
+        let mut state = self.write();
+        // Clear any HDR10 metadata left over from a previous stream before reloading.
+        state.hdr = None;
         state.video = VideoInfo {
             width,
             height,
@@ -277,7 +291,10 @@ impl Ndl {
             unknown1: 0,
         };
         state.channels = channels;
-        self.reload(&mut state)
+        state.load_gen = state.load_gen.wrapping_add(1).max(1);
+        let generation = state.load_gen;
+        self.reload(&mut state)?;
+        Ok(generation)
     }
 
     fn reload(&self, state: &mut State) -> Result<(), String> {
@@ -330,9 +347,12 @@ impl Ndl {
     }
 
     /// Reloads with another audio channel count when the stream's differs from the load's.
-    pub fn ensure_channels(&self, channels: u8) -> Result<bool, String> {
-        let mut state = self.lock();
-        if !state.loaded || state.channels == channels {
+    pub fn ensure_channels(&self, generation: u64, channels: u8) -> Result<bool, String> {
+        let mut state = self.write();
+        if !state.loaded
+            || (generation != 0 && state.load_gen != generation)
+            || state.channels == channels
+        {
             return Ok(false);
         }
         state.channels = channels;
@@ -344,12 +364,12 @@ impl Ndl {
     }
 
     pub fn play_video(&self, data: &[u8]) -> Result<(), String> {
-        let state = self.lock();
+        // Hold the read lock across NDL_DirectVideoPlay so unload/reload cannot tear down NDL mid-call.
+        let state = self.read();
         if !state.loaded {
             return Err("not loaded".into());
         }
         let pts = Self::pts(&state);
-        drop(state);
         // SAFETY: NDL reads `data.len()` bytes and copies them before returning.
         let rc = unsafe { (self.api.video_play)(data.as_ptr().cast_mut().cast(), data.len() as u32, pts) };
         if rc != 0 {
@@ -361,18 +381,22 @@ impl Ndl {
     /// The pictures waiting in NDL's render buffer, where this NDL tells.
     pub fn render_buffer(&self) -> Option<i32> {
         let get = self.api.render_buffer_length?;
+        let state = self.read();
+        if !state.loaded {
+            return None;
+        }
         let mut length: c_int = 0;
-        // SAFETY: NDL writes one int.
+        // SAFETY: NDL writes one int while the load stays pinned by the read lock.
         (unsafe { get(&mut length) } == 0).then_some(length.max(0))
     }
 
     pub fn play_audio(&self, pcm: &[i16]) -> Result<(), String> {
-        let state = self.lock();
+        // Hold the read lock across NDL_DirectAudioPlay so unload/reload cannot tear down NDL mid-call.
+        let state = self.read();
         if !state.loaded {
             return Err("not loaded".into());
         }
         let pts = Self::pts(&state);
-        drop(state);
         let bytes = std::mem::size_of_val(pcm) as u32;
         // SAFETY: as in `play_video`.
         let rc = unsafe { (self.api.audio_play)(pcm.as_ptr().cast_mut().cast(), bytes, pts) };
@@ -383,13 +407,14 @@ impl Ndl {
     }
 
     /// HDR10 metadata for the picture, or `None` when the stream leaves HDR (which reloads).
-    pub fn set_hdr(&self, hdr: Option<HdrInfo>) {
-        let mut state = self.lock();
-        let had = state.hdr.is_some();
-        state.hdr = hdr;
-        if !state.loaded {
+    /// Ignored if `generation` does not match the currently loaded stream generation.
+    pub fn set_hdr_generation(&self, generation: u64, hdr: Option<HdrInfo>) {
+        let mut state = self.write();
+        if !state.loaded || (generation != 0 && state.load_gen != generation) {
             return;
         }
+        let had = state.hdr.is_some();
+        state.hdr = hdr;
         match (hdr, self.api.set_hdr_info) {
             (Some(info), Some(set)) => {
                 // SAFETY: after a load.
@@ -406,13 +431,180 @@ impl Ndl {
         }
     }
 
-    pub fn unload(&self) {
-        let mut state = self.lock();
+    /// Unloads NDL only if `generation` is still the active load generation, so an older
+    /// session's teardown cannot unload a newly reconnected stream.
+    pub fn unload_generation(&self, generation: u64) -> bool {
+        let mut state = self.write();
+        if generation == 0 || state.load_gen != generation {
+            return false;
+        }
         state.hdr = None;
         if state.loaded {
             // SAFETY: plain call.
             unsafe { (self.api.unload)() };
             state.loaded = false;
+            return true;
         }
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Arc, Barrier};
+
+    static LOAD_CALLS: AtomicUsize = AtomicUsize::new(0);
+    static UNLOAD_CALLS: AtomicUsize = AtomicUsize::new(0);
+    static HDR_CALLS: AtomicUsize = AtomicUsize::new(0);
+    static VIDEO_IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
+    static UNLOAD_SAW_VIDEO_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+    static BLOCK_VIDEO: AtomicBool = AtomicBool::new(false);
+
+    // Serialize tests that touch the static fake-NDL counters.
+    static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    unsafe extern "C" fn fake_init(_id: *const c_char) -> c_int {
+        0
+    }
+    unsafe extern "C" fn fake_get_error() -> *const c_char {
+        c"fake error".as_ptr()
+    }
+    unsafe extern "C" fn fake_load(_info: *mut DataInfo, _cb: Option<LoadCallback>) -> c_int {
+        LOAD_CALLS.fetch_add(1, Ordering::SeqCst);
+        0
+    }
+    unsafe extern "C" fn fake_unload() -> c_int {
+        if VIDEO_IN_FLIGHT.load(Ordering::SeqCst) > 0 {
+            UNLOAD_SAW_VIDEO_IN_FLIGHT.store(true, Ordering::SeqCst);
+        }
+        UNLOAD_CALLS.fetch_add(1, Ordering::SeqCst);
+        0
+    }
+    unsafe extern "C" fn fake_video_play(_data: *mut c_void, _len: u32, _pts: i64) -> c_int {
+        VIDEO_IN_FLIGHT.fetch_add(1, Ordering::SeqCst);
+        while BLOCK_VIDEO.load(Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        VIDEO_IN_FLIGHT.fetch_sub(1, Ordering::SeqCst);
+        0
+    }
+    unsafe extern "C" fn fake_audio_play(_data: *mut c_void, _len: u32, _pts: i64) -> c_int {
+        0
+    }
+    unsafe extern "C" fn fake_set_hdr(_hdr: HdrInfo) -> c_int {
+        HDR_CALLS.fetch_add(1, Ordering::SeqCst);
+        0
+    }
+    unsafe extern "C" fn fake_render_buffer(out: *mut c_int) -> c_int {
+        // SAFETY: `out` points to a valid `c_int`.
+        unsafe { *out = 2 };
+        0
+    }
+
+    fn fake_ndl() -> Ndl {
+        LOAD_CALLS.store(0, Ordering::SeqCst);
+        UNLOAD_CALLS.store(0, Ordering::SeqCst);
+        HDR_CALLS.store(0, Ordering::SeqCst);
+        VIDEO_IN_FLIGHT.store(0, Ordering::SeqCst);
+        UNLOAD_SAW_VIDEO_IN_FLIGHT.store(false, Ordering::SeqCst);
+        BLOCK_VIDEO.store(false, Ordering::SeqCst);
+        Ndl::from_api(Api {
+            _lib: None,
+            init: fake_init,
+            quit: None,
+            get_error: fake_get_error,
+            load: fake_load,
+            unload: fake_unload,
+            video_play: fake_video_play,
+            audio_play: fake_audio_play,
+            set_hdr_info: Some(fake_set_hdr),
+            render_buffer_length: Some(fake_render_buffer),
+            audio_support_multichannel: None,
+            has_register_callback: false,
+        })
+    }
+
+    #[test]
+    fn unload_generation_is_noop_for_stale_stream_and_unloads_current() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let ndl = fake_ndl();
+
+        let gen1 = ndl.load(1920, 1080, VIDEO_H265, 2).expect("load gen1");
+        let gen2 = ndl.load(3840, 2160, VIDEO_H265, 2).expect("load gen2");
+        assert!(gen2 > gen1);
+
+        let unloads_before = UNLOAD_CALLS.load(Ordering::SeqCst);
+        // Stale session 1 teardown must NOT unload session 2.
+        assert!(!ndl.unload_generation(gen1));
+        assert_eq!(UNLOAD_CALLS.load(Ordering::SeqCst), unloads_before);
+        assert!(ndl.play_video(&[0u8; 8]).is_ok());
+
+        // Matching session 2 teardown unloads once.
+        assert!(ndl.unload_generation(gen2));
+        assert_eq!(UNLOAD_CALLS.load(Ordering::SeqCst), unloads_before + 1);
+        assert!(ndl.play_video(&[0u8; 8]).is_err());
+        assert_eq!(ndl.render_buffer(), None);
+    }
+
+    #[test]
+    fn load_resets_stale_hdr_metadata_before_new_sdr_stream() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let ndl = fake_ndl();
+
+        let gen1 = ndl.load(3840, 2160, VIDEO_H265, 2).expect("load HDR stream");
+        let hdr = HdrInfo {
+            max_display_mastering_luminance: 10_000_000,
+            transfer_characteristics: 16,
+            color_primaries: 9,
+            matrix_coeffs: 9,
+            ..Default::default()
+        };
+        ndl.set_hdr_generation(gen1, Some(hdr));
+        assert_eq!(HDR_CALLS.load(Ordering::SeqCst), 1);
+
+        // Next stream loads without explicit unload (e.g. interrupted stream) — must NOT re-apply HDR.
+        let gen2 = ndl.load(1920, 1080, VIDEO_H264, 2).expect("load SDR stream");
+        assert!(gen2 > gen1);
+        assert_eq!(HDR_CALLS.load(Ordering::SeqCst), 1, "stale HDR must not be re-applied on new load");
+        assert!(ndl.read().hdr.is_none());
+    }
+
+    #[test]
+    fn play_video_read_lock_blocks_concurrent_unload_while_allowing_audio_and_render_buffer() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let ndl = Arc::new(fake_ndl());
+        let generation = ndl.load(1920, 1080, VIDEO_H265, 2).expect("load");
+        BLOCK_VIDEO.store(true, Ordering::SeqCst);
+
+        let started = Arc::new(Barrier::new(2));
+        let ndl_video = Arc::clone(&ndl);
+        let started_video = Arc::clone(&started);
+        let video_thread = std::thread::spawn(move || {
+            started_video.wait();
+            ndl_video.play_video(&[1u8; 16]).expect("play_video");
+        });
+
+        started.wait();
+        while VIDEO_IN_FLIGHT.load(Ordering::SeqCst) == 0 {
+            std::thread::yield_now();
+        }
+
+        // Concurrent read-lock callers (play_audio and render_buffer) proceed without blocking on play_video.
+        assert!(ndl.play_audio(&[0i16; 8]).is_ok());
+        assert_eq!(ndl.render_buffer(), Some(2));
+
+        // Unload (write lock) must wait until play_video finishes.
+        let ndl_unload = Arc::clone(&ndl);
+        let unload_thread = std::thread::spawn(move || ndl_unload.unload_generation(generation));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert_eq!(UNLOAD_CALLS.load(Ordering::SeqCst), 0, "unload must wait for in-flight play_video");
+
+        BLOCK_VIDEO.store(false, Ordering::SeqCst);
+        video_thread.join().expect("video join");
+        assert!(unload_thread.join().expect("unload join"));
+        assert!(!UNLOAD_SAW_VIDEO_IN_FLIGHT.load(Ordering::SeqCst));
+        assert_eq!(UNLOAD_CALLS.load(Ordering::SeqCst), 1);
     }
 }

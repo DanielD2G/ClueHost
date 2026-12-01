@@ -4,8 +4,10 @@
 
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr};
+use std::path::Path;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
 use nightjar_core::hosts::manager::{HostManager, HostSnapshot};
 use nightjar_core::hosts::pairing::{PairSecret, execute_pair_checked};
@@ -15,8 +17,11 @@ use nightjar_policy::hosts::pairing::PairFailureKind;
 use nightjar_policy::hosts::DEFAULT_HTTP_PORT;
 use nightjar_policy::http::{App, ServerInfo};
 
-use crate::app::Event;
+use crate::app::{Event, send_event};
 use crate::logf;
+
+/// Disk budget for cached box-art thumbnails under `<data_dir>/covers/` (40 MiB).
+const COVER_DISK_BUDGET: u64 = 40 * 1024 * 1024;
 
 const MDNS_SERVICE: &str = "_nvstream._tcp.local.";
 
@@ -63,7 +68,7 @@ impl Hosts {
         manager.pool().set_device_name("LG TV (Nightjar)");
         let tx = events.clone();
         manager.set_listener(Some(Arc::new(move |_snapshot: &HostSnapshot| {
-            let _ = tx.send(Event::HostsChanged);
+            send_event(&tx, Event::HostsChanged);
         })));
         manager.start_polling();
         let covers = start_cover_worker(events.clone());
@@ -211,7 +216,7 @@ impl Hosts {
         if let Err(e) = self.manager.remove_computer(uuid) {
             logf!("remove {uuid}: {e}");
         }
-        let _ = self.events.send(Event::HostsChanged);
+        send_event(&self.events, Event::HostsChanged);
     }
 
     /// Pairs with `pin`, which the person types into the PC (Sunshine's PIN page).
@@ -240,7 +245,7 @@ impl Hosts {
             if let Err(e) = &result {
                 logf!("pairing failed: {e}");
             }
-            let _ = events.send(Event::Paired { uuid, result });
+            send_event(&events, Event::Paired { uuid, result });
         });
     }
 
@@ -261,7 +266,7 @@ impl Hosts {
                 apps.retain(|a| a.id > 0 || !a.uuid.is_empty());
                 Ok((apps, Box::new(info)))
             })();
-            let _ = events.send(Event::Apps { uuid, result });
+            send_event(&events, Event::Apps { uuid, result });
         });
     }
 
@@ -316,7 +321,7 @@ impl Hosts {
                 if let Err(e) = &result {
                     logf!("native API of {uuid} not read: {e}");
                 }
-                let _ = events.send(Event::Native { uuid, result });
+                send_event(&events, Event::Native { uuid, result });
             })
             .ok();
     }
@@ -339,7 +344,7 @@ impl Hosts {
         {
             logf!("rename {uuid}: {e}");
         }
-        let _ = self.events.send(Event::HostsChanged);
+        send_event(&self.events, Event::HostsChanged);
     }
 
     /// Unpairs on the PC where it answers, and forgets its certificate here either way.
@@ -358,7 +363,7 @@ impl Hosts {
                 logf!("forget certificate {uuid}: {e}");
             }
             manager.poll_host(&uuid, true);
-            let _ = events.send(Event::HostsChanged);
+            send_event(&events, Event::HostsChanged);
         });
     }
 
@@ -372,7 +377,7 @@ impl Hosts {
                 Ok(false) => Err("The PC did not close the game.".to_owned()),
                 Err(e) => Err(e.to_string()),
             });
-            let _ = events.send(Event::Quit { uuid, result });
+            send_event(&events, Event::Quit { uuid, result });
         });
     }
 
@@ -398,7 +403,7 @@ impl Hosts {
             };
             let result = nightjar_core::wol::plan(&host, &links)
                 .and_then(|plan| nightjar_core::wol::send_udp(&plan));
-            let _ = events.send(Event::Woke { result });
+            send_event(&events, Event::Woke { result });
         });
     }
 
@@ -445,9 +450,9 @@ fn add_in_background(
                 .ok_or_else(|| {
                     format!("No PC answered at {address}. Check that Sunshine (or another Moonlight host) runs on it and that the address is right.")
                 });
-            let _ = events.send(Event::Added { result });
+            send_event(&events, Event::Added { result });
         }
-        let _ = events.send(Event::HostsChanged);
+        send_event(&events, Event::HostsChanged);
     });
 }
 
@@ -457,24 +462,41 @@ fn start_cover_worker(events: Sender<Event>) -> Sender<CoverJob> {
     let (tx, rx) = std::sync::mpsc::channel::<CoverJob>();
     let root = crate::paths::data_dir().join("covers");
     let _ = std::thread::Builder::new().name("covers".into()).spawn(move || {
+        prune_cover_disk_cache(&root, COVER_DISK_BUDGET);
         while let Ok(job) = rx.recv() {
             let dir = root.join(safe_name(&job.uuid));
             let _ = std::fs::create_dir_all(&dir);
             let file = dir.join(format!("{}-{}.png", job.app_id, safe_name(&job.version)));
+            let mut wrote_cache = false;
             let cover = match std::fs::read(&file) {
                 Ok(cached) if cached.is_empty() => None,
                 Ok(cached) => image::load_from_memory(&cached).ok().map(|i| i.to_rgba8()),
                 Err(_) => match job.client.as_ref().map(|c| c.box_art(job.app_id)) {
                     Ok(Ok(bytes)) if nightjar_core::http::is_placeholder_box_art(&bytes) => {
-                        let _ = std::fs::write(&file, b"");
+                        if std::fs::write(&file, b"").is_ok() {
+                            remove_stale_cover_versions(&dir, job.app_id, &file);
+                            wrote_cache = true;
+                        }
                         None
                     }
                     Ok(Ok(bytes)) => {
                         let thumb = thumbnail(&bytes);
-                        if let Some(thumb) = &thumb
-                            && let Err(e) = thumb.save_with_format(&file, image::ImageFormat::Png)
-                        {
-                            logf!("cover {} not cached: {e}", job.app_id);
+                        if let Some(thumb) = &thumb {
+                            let part = file.with_extension("part");
+                            match thumb.save_with_format(&part, image::ImageFormat::Png) {
+                                Ok(()) => {
+                                    if std::fs::rename(&part, &file).is_ok() {
+                                        remove_stale_cover_versions(&dir, job.app_id, &file);
+                                        wrote_cache = true;
+                                    } else {
+                                        let _ = std::fs::remove_file(&part);
+                                    }
+                                }
+                                Err(e) => {
+                                    let _ = std::fs::remove_file(&part);
+                                    logf!("cover {} not cached: {e}", job.app_id);
+                                }
+                            }
                         }
                         thumb
                     }
@@ -488,18 +510,24 @@ fn start_cover_worker(events: Sender<Event>) -> Sender<CoverJob> {
                     }
                 },
             };
+            if wrote_cache {
+                prune_cover_disk_cache(&root, COVER_DISK_BUDGET);
+            }
             let event = match cover {
                 Some(cover) => {
                     let size = [cover.width() as usize, cover.height() as usize];
                     let image = egui::ColorImage::from_rgba_unmultiplied(size, cover.as_raw());
-                    // The backdrop Home tints in the cover's colours, baked here off the UI thread.
+                    // Both the ambient backdrop and the 97-tap Gaussian hero wash are baked here
+                    // off the ARM UI thread.
                     let ambient = nightjar_desktop_ui::ambient::bake(&image);
+                    let prepared = nightjar_desktop_ui::ambient::PreparedCover::from_cover(&image);
                     Event::Cover {
                         uuid: job.uuid,
                         app_id: job.app_id,
                         version: job.version,
                         image,
                         ambient,
+                        prepared,
                     }
                 }
                 None => Event::CoverMissing {
@@ -507,12 +535,79 @@ fn start_cover_worker(events: Sender<Event>) -> Sender<CoverJob> {
                     app_id: job.app_id,
                 },
             };
-            if events.send(event).is_err() {
+            if !send_event(&events, event) {
                 return;
             }
         }
     });
     tx
+}
+
+/// Removes stale cached `{app_id}-*.png` files for `app_id` in `dir` other than `keep`.
+fn remove_stale_cover_versions(dir: &Path, app_id: i32, keep: &Path) {
+    let prefix = format!("{app_id}-");
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path == keep {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if name.starts_with(&prefix) && name.ends_with(".png") {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
+/// Prunes cached cover files under `root` oldest-mtime-first until total disk usage fits within
+/// `budget` bytes.
+fn prune_cover_disk_cache(root: &Path, budget: u64) {
+    let Ok(hosts) = std::fs::read_dir(root) else {
+        return;
+    };
+    let mut files: Vec<(SystemTime, u64, std::path::PathBuf)> = Vec::new();
+    let mut total: u64 = 0;
+    let mut collect_file = |path: std::path::PathBuf, meta: std::fs::Metadata| {
+        if meta.is_file() {
+            let size = meta.len();
+            let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+            total = total.saturating_add(size);
+            files.push((modified, size, path));
+        }
+    };
+    for entry in hosts.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if meta.is_dir() {
+            if let Ok(inner) = std::fs::read_dir(&path) {
+                for item in inner.flatten() {
+                    if let Ok(m) = item.metadata() {
+                        collect_file(item.path(), m);
+                    }
+                }
+            }
+        } else {
+            collect_file(path, meta);
+        }
+    }
+    if total <= budget {
+        return;
+    }
+    files.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.2.cmp(&b.2)));
+    for (_, size, path) in files {
+        if total <= budget {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            total = total.saturating_sub(size);
+        }
+    }
 }
 
 /// A cover from the PC (PNG or JPEG) at a little over the size a tile draws it.
@@ -587,4 +682,67 @@ fn local_broadcasts() -> std::collections::BTreeSet<Ipv4Addr> {
         libc::freeifaddrs(list);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remove_stale_cover_versions_keeps_current_and_other_apps() {
+        let dir = std::env::temp_dir().join(format!(
+            "nightjar-webos-stale-covers-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create dir");
+
+        let old_v1 = dir.join("42-v1.png");
+        let old_v2 = dir.join("42-v2.png");
+        let current = dir.join("42-v3.png");
+        let other_app = dir.join("420-v1.png");
+        for p in [&old_v1, &old_v2, &current, &other_app] {
+            std::fs::write(p, b"png").expect("write cover");
+        }
+
+        remove_stale_cover_versions(&dir, 42, &current);
+
+        assert!(!old_v1.exists(), "stale v1 should be removed");
+        assert!(!old_v2.exists(), "stale v2 should be removed");
+        assert!(current.exists(), "current version must remain");
+        assert!(other_app.exists(), "other app_id with shared prefix must remain");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prune_cover_disk_cache_evicts_oldest_until_within_budget() {
+        let root = std::env::temp_dir().join(format!(
+            "nightjar-webos-prune-covers-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let host_a = root.join("host-a");
+        let host_b = root.join("host-b");
+        std::fs::create_dir_all(&host_a).expect("host a");
+        std::fs::create_dir_all(&host_b).expect("host b");
+
+        let f1 = host_a.join("1-v1.png");
+        let f2 = host_b.join("2-v1.png");
+        let f3 = host_a.join("3-v1.png");
+        std::fs::write(&f1, vec![1u8; 40]).expect("write f1");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&f2, vec![2u8; 40]).expect("write f2");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&f3, vec![3u8; 40]).expect("write f3");
+
+        // Total is 120 bytes; budget 80 bytes must evict the oldest file (f1).
+        prune_cover_disk_cache(&root, 80);
+
+        assert!(!f1.exists(), "oldest cover should be evicted");
+        assert!(f2.exists(), "newer cover f2 should stay");
+        assert!(f3.exists(), "newest cover f3 should stay");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

@@ -5,6 +5,7 @@
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::ptr::NonNull;
+use std::sync::Mutex;
 
 use libloading::Library;
 
@@ -49,6 +50,7 @@ pub const CONTROLLERTOUCHPADDOWN: u32 = 0x656;
 pub const CONTROLLERTOUCHPADMOTION: u32 = 0x657;
 pub const CONTROLLERTOUCHPADUP: u32 = 0x658;
 pub const CONTROLLERSENSORUPDATE: u32 = 0x659;
+pub const USEREVENT: u32 = 0x8000;
 
 // SDL_SensorType.
 pub const SENSOR_ACCEL: i32 = 1;
@@ -280,7 +282,32 @@ sdl_api! {
         start_text_input = b"SDL_StartTextInput\0": fn();
         stop_text_input = b"SDL_StopTextInput\0": fn();
         is_text_input_active = b"SDL_IsTextInputActive\0": fn() -> c_int;
+        push_event = b"SDL_PushEvent\0": fn(*mut Event) -> c_int;
     }
+}
+
+/// Active `SDL_PushEvent` hook used by background worker threads to wake `SDL_WaitEventTimeout`.
+/// Guarded by a mutex so [`disable_wake`] synchronises with any in-flight push before `SDL_Quit`.
+static WAKE_PUSH: Mutex<Option<unsafe extern "C" fn(*mut Event) -> c_int>> = Mutex::new(None);
+
+/// Wakes the main thread's `SDL_WaitEventTimeout` from any thread, if SDL is active.
+pub fn wake() {
+    let guard = WAKE_PUSH.lock().unwrap_or_else(|p| p.into_inner());
+    let Some(push) = *guard else {
+        return;
+    };
+    let mut event = Event::default();
+    event.bytes[0..4].copy_from_slice(&USEREVENT.to_ne_bytes());
+    // SAFETY: `SDL_PushEvent` is thread-safe while SDL is initialised, and `WAKE_PUSH` is cleared
+    // under this mutex before `SDL_Quit`.
+    unsafe {
+        push(&mut event);
+    }
+}
+
+/// Whether [`wake`] can wake `SDL_WaitEventTimeout` immediately on worker events.
+pub fn has_waker() -> bool {
+    WAKE_PUSH.lock().unwrap_or_else(|p| p.into_inner()).is_some()
 }
 
 impl Sdl {
@@ -392,6 +419,16 @@ impl Sdl {
         let mut event = Event::default();
         // SAFETY: as in `poll`.
         (unsafe { (self.wait_event_timeout)(&mut event, timeout_ms) } != 0).then_some(event)
+    }
+
+    /// Registers `SDL_PushEvent` for [`wake`] after `SDL_Init`.
+    pub fn enable_wake(&self) {
+        *WAKE_PUSH.lock().unwrap_or_else(|p| p.into_inner()) = self.push_event;
+    }
+
+    /// Clears the [`wake`] hook before `SDL_Quit` so no worker pushes after SDL tears down.
+    pub fn disable_wake(&self) {
+        *WAKE_PUSH.lock().unwrap_or_else(|p| p.into_inner()) = None;
     }
 }
 

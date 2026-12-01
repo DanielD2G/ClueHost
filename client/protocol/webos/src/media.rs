@@ -79,6 +79,7 @@ impl Timing {
 pub struct MediaShared {
     channels: u8,
     hdr_asked: bool,
+    load_gen: AtomicU64,
     error: Mutex<String>,
     codec: Mutex<&'static str>,
     hdr_active: AtomicBool,
@@ -101,6 +102,7 @@ impl MediaShared {
         Arc::new(Self {
             channels: audio.channel_count,
             hdr_asked,
+            load_gen: AtomicU64::new(0),
             error: Mutex::new(String::new()),
             codec: Mutex::new("?"),
             hdr_active: AtomicBool::new(false),
@@ -157,19 +159,21 @@ impl MediaShared {
         let Ok(ndl) = ndl::ndl() else {
             return;
         };
+        let generation = self.load_gen.load(Ordering::Acquire);
         let was = self.hdr_active.swap(enabled && self.hdr_asked, Ordering::Relaxed);
         if enabled && self.hdr_asked {
-            ndl.set_hdr(Some(hdr_info(metadata.as_ref())));
+            ndl.set_hdr_generation(generation, Some(hdr_info(metadata.as_ref())));
         } else if was {
-            ndl.set_hdr(None);
+            ndl.set_hdr_generation(generation, None);
             // Leaving HDR reloads the decoder: the next picture must be a key frame.
             self.need_idr.store(true, Ordering::Relaxed);
         }
     }
 
     pub fn unload(&self) {
-        if let Ok(ndl) = ndl::ndl() {
-            ndl.unload();
+        let generation = self.load_gen.load(Ordering::Acquire);
+        if generation != 0 && let Ok(ndl) = ndl::ndl() {
+            ndl.unload_generation(generation);
         }
     }
 }
@@ -243,11 +247,13 @@ impl VideoDecoder for NdlVideo {
             self.shared.fail(e);
             -1
         })?;
-        ndl.load(setup.width, setup.height, codec, self.shared.channels)
+        let generation = ndl
+            .load(setup.width, setup.height, codec, self.shared.channels)
             .map_err(|e| {
                 self.shared.fail(e);
                 -1
             })?;
+        self.shared.load_gen.store(generation, Ordering::Release);
         logf!(
             "video: {}x{} @ {} {name}, format 0x{:x}",
             setup.width,
@@ -331,7 +337,8 @@ impl AudioRenderer for NdlAudio {
         })?;
         let channels = setup.opus.channel_count;
         if let Ok(ndl) = ndl::ndl() {
-            match ndl.ensure_channels(channels) {
+            let generation = self.shared.load_gen.load(Ordering::Acquire);
+            match ndl.ensure_channels(generation, channels) {
                 Ok(true) => {
                     logf!("audio: reloaded for {channels} channels");
                     self.shared.need_idr.store(true, Ordering::Relaxed);

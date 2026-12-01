@@ -3,7 +3,8 @@
 //! stream and what the host asks of controllers reach the UI thread as [`Event`]s.
 
 use std::sync::mpsc::Sender;
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::Duration;
 
 use nightjar_core::connect::launch::{
     ConfirmChoice, ConfirmReplace, HostClientLaunch, LaunchFlowError, LaunchFlowOptions,
@@ -17,13 +18,64 @@ use nightjar_core::session::{
 };
 use nightjar_policy::http::{App, AppControl, AppRole, Feature, ServerInfo};
 
-use crate::app::Event;
+use crate::app::{Event, send_event};
 use crate::logf;
 use crate::media::{self, MediaShared};
 use crate::settings::{Codec, StreamOptions};
 
+/// Serialises detached [`stop`] media teardowns against a subsequent [`start`], so a reconnecting
+/// stream never calls `NDL_DirectMediaLoad` while the previous stream is still stopping/unloading.
+#[derive(Default)]
+struct StopGate {
+    pending: Mutex<usize>,
+    idle: Condvar,
+}
+
+struct StopGuard {
+    gate: &'static StopGate,
+}
+
+impl Drop for StopGuard {
+    fn drop(&mut self) {
+        let mut pending = self.gate.pending.lock().unwrap_or_else(|p| p.into_inner());
+        *pending = pending.saturating_sub(1);
+        if *pending == 0 {
+            self.gate.idle.notify_all();
+        }
+    }
+}
+
+impl StopGate {
+    fn begin_stop(&'static self) -> StopGuard {
+        let mut pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
+        *pending += 1;
+        StopGuard { gate: self }
+    }
+
+    fn wait_until_idle(&self, interrupt: &Interrupt) -> bool {
+        let mut pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
+        while *pending > 0 {
+            if interrupt.is_interrupted() {
+                return false;
+            }
+            let (guard, _) = self
+                .idle
+                .wait_timeout(pending, Duration::from_millis(25))
+                .unwrap_or_else(|p| p.into_inner());
+            pending = guard;
+        }
+        !interrupt.is_interrupted()
+    }
+}
+
+fn stop_gate() -> &'static StopGate {
+    static GATE: OnceLock<StopGate> = OnceLock::new();
+    GATE.get_or_init(StopGate::default)
+}
+
 /// What a stream needs to start.
 pub struct Request {
+    pub session_id: u64,
     pub uuid: String,
     pub address: String,
     pub app: App,
@@ -33,6 +85,7 @@ pub struct Request {
 
 /// A running stream, owned by the UI thread.
 pub struct Running {
+    pub session_id: u64,
     pub session: Session,
     pub uuid: String,
     pub app_name: String,
@@ -62,13 +115,20 @@ impl ConfirmReplace for AlwaysConfirm {
 }
 
 struct EventListener {
+    session_id: u64,
     events: Sender<Event>,
     media: Arc<MediaShared>,
 }
 
 impl Listener for EventListener {
     fn stage_starting(&self, stage: Stage) {
-        let _ = self.events.send(Event::Stage(stage_words(stage)));
+        send_event(
+            &self.events,
+            Event::Stage {
+                session_id: self.session_id,
+                stage: stage_words(stage),
+            },
+        );
     }
 
     fn host_control_messages(&self, messages: &[u16]) {
@@ -80,9 +140,13 @@ impl Listener for EventListener {
     }
 
     fn connection_terminated(&self, error: i32) {
-        let _ = self.events.send(Event::StreamEnded {
-            message: termination_text(error),
-        });
+        send_event(
+            &self.events,
+            Event::StreamEnded {
+                session_id: self.session_id,
+                message: termination_text(error),
+            },
+        );
     }
 
     fn control_event(&self, event: ControlEvent) {
@@ -92,41 +156,79 @@ impl Listener for EventListener {
                 low_frequency,
                 high_frequency,
             } => {
-                let _ = self.events.send(Event::Rumble {
-                    controller,
-                    low: low_frequency,
-                    high: high_frequency,
-                });
+                send_event(
+                    &self.events,
+                    Event::Rumble {
+                        session_id: self.session_id,
+                        controller,
+                        low: low_frequency,
+                        high: high_frequency,
+                    },
+                );
             }
             ControlEvent::SetMotionEventState {
                 controller,
                 motion_type,
                 report_rate_hz,
             } => {
-                let _ = self.events.send(Event::Motion {
-                    controller,
-                    kind: motion_type,
-                    rate_hz: report_rate_hz,
-                });
+                send_event(
+                    &self.events,
+                    Event::Motion {
+                        session_id: self.session_id,
+                        controller,
+                        kind: motion_type,
+                        rate_hz: report_rate_hz,
+                    },
+                );
             }
             ControlEvent::HdrMode { enabled, metadata } => {
                 logf!("host HDR mode: {enabled}");
                 self.media.set_hdr(enabled, metadata);
             }
             ControlEvent::LaunchCurtain(state) => {
-                let _ = self.events.send(Event::Curtain(state));
+                send_event(
+                    &self.events,
+                    Event::Curtain {
+                        session_id: self.session_id,
+                        state,
+                    },
+                );
             }
             ControlEvent::QuickSuspend(report) => {
-                let _ = self.events.send(Event::Suspend(report));
+                send_event(
+                    &self.events,
+                    Event::Suspend {
+                        session_id: self.session_id,
+                        report,
+                    },
+                );
             }
             ControlEvent::StreamDvrState(report) => {
-                let _ = self.events.send(Event::ReplayState(report));
+                send_event(
+                    &self.events,
+                    Event::ReplayState {
+                        session_id: self.session_id,
+                        report,
+                    },
+                );
             }
             ControlEvent::StreamDvrClip(clip) => {
-                let _ = self.events.send(Event::ReplayClip(clip));
+                send_event(
+                    &self.events,
+                    Event::ReplayClip {
+                        session_id: self.session_id,
+                        clip,
+                    },
+                );
             }
             ControlEvent::ConnectionStatus(status) => {
-                let _ = self.events.send(Event::ConnectionPoor(status == ConnectionStatus::Poor));
+                send_event(
+                    &self.events,
+                    Event::ConnectionPoor {
+                        session_id: self.session_id,
+                        poor: status == ConnectionStatus::Poor,
+                    },
+                );
             }
             _ => {}
         }
@@ -183,29 +285,25 @@ fn flow_error_text(e: LaunchFlowError) -> String {
     }
 }
 
-fn random_bytes<const N: usize>() -> [u8; N] {
+fn random_bytes<const N: usize>() -> Result<[u8; N], String> {
+    use std::io::Read;
     let mut out = [0u8; N];
-    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-        use std::io::Read;
-        let _ = f.read_exact(&mut out);
-    }
-    out
+    let mut f = std::fs::File::open("/dev/urandom")
+        .map_err(|e| format!("Could not read random bytes for stream encryption: {e}"))?;
+    f.read_exact(&mut out)
+        .map_err(|e| format!("Could not read random bytes for stream encryption: {e}"))?;
+    Ok(out)
 }
 
-/// The `VIDEO_FORMAT_*` this TV decodes for the settings, before the host's offer narrows them.
-fn offered_formats(options: &StreamOptions) -> u32 {
-    match options.codec {
+/// The `VIDEO_FORMAT_*` this TV decodes for `codec` and the negotiated `hdr` mode, before the
+/// host's offer narrows them.
+fn offered_formats(codec: Codec, hdr: bool) -> u32 {
+    match codec {
         Codec::H264 => VIDEO_FORMAT_H264,
-        Codec::Hevc => {
-            VIDEO_FORMAT_H265 | if options.hdr { VIDEO_FORMAT_H265_MAIN10 } else { 0 }
-        }
-        Codec::Av1 => {
-            VIDEO_FORMAT_AV1_MAIN8 | if options.hdr { VIDEO_FORMAT_AV1_MAIN10 } else { 0 }
-        }
+        Codec::Hevc => VIDEO_FORMAT_H265 | if hdr { VIDEO_FORMAT_H265_MAIN10 } else { 0 },
+        Codec::Av1 => VIDEO_FORMAT_AV1_MAIN8 | if hdr { VIDEO_FORMAT_AV1_MAIN10 } else { 0 },
         Codec::Auto => {
-            VIDEO_FORMAT_H264
-                | VIDEO_FORMAT_H265
-                | if options.hdr { VIDEO_FORMAT_H265_MAIN10 } else { 0 }
+            VIDEO_FORMAT_H264 | VIDEO_FORMAT_H265 | if hdr { VIDEO_FORMAT_H265_MAIN10 } else { 0 }
         }
     }
 }
@@ -213,14 +311,21 @@ fn offered_formats(options: &StreamOptions) -> u32 {
 /// Starts `request` on a worker thread; the result arrives as `Event::StreamStarted` or
 /// `Event::StreamFailed`.
 pub fn start(client: Result<HostClient, String>, request: Request, events: Sender<Event>, interrupt: Interrupt) {
+    let session_id = request.session_id;
     std::thread::Builder::new()
         .name("connect".into())
         .spawn(move || {
             let result = connect(client, request, &events, &interrupt);
-            let _ = events.send(match result {
-                Ok(running) => Event::StreamStarted(Box::new(running)),
-                Err(message) => Event::StreamFailed(message),
-            });
+            send_event(
+                &events,
+                match result {
+                    Ok(running) => Event::StreamStarted {
+                        session_id,
+                        running: Box::new(running),
+                    },
+                    Err(message) => Event::StreamFailed { session_id, message },
+                },
+            );
         })
         .expect("connect thread");
 }
@@ -231,9 +336,21 @@ fn connect(
     events: &Sender<Event>,
     interrupt: &Interrupt,
 ) -> Result<Running, String> {
+    let session_id = request.session_id;
     let client = client?;
     let settings = &request.options;
-    let _ = events.send(Event::Stage("Contacting the PC…".into()));
+    // Wait for any previous detached `stop()` to finish tearing down its session and unloading NDL
+    // before launching/loading the new stream.
+    if !stop_gate().wait_until_idle(interrupt) {
+        return Err("Cancelled.".into());
+    }
+    send_event(
+        events,
+        Event::Stage {
+            session_id,
+            stage: "Contacting the PC…".into(),
+        },
+    );
     let info: ServerInfo = client.server_info_https().map_err(|e| format!("The PC could not be reached: {e}"))?;
     if !info.paired {
         return Err("This TV is no longer paired with the PC. Pair it again.".into());
@@ -256,8 +373,8 @@ fn connect(
     } else {
         AudioConfiguration::STEREO
     };
-    let ri_key: [u8; 16] = random_bytes();
-    let ri_key_id = i32::from_be_bytes(random_bytes()) & 0x7FFF_FFFF;
+    let ri_key: [u8; 16] = random_bytes()?;
+    let ri_key_id = i32::from_be_bytes(random_bytes()?) & 0x7FFF_FFFF;
     let launch = LaunchRequest {
         app_id: request.app.id,
         app_uuid: request.app.uuid.clone(),
@@ -295,7 +412,13 @@ fn connect(
         never_replace: false,
         hdr,
     };
-    let _ = events.send(Event::Stage("Starting the game…".into()));
+    send_event(
+        events,
+        Event::Stage {
+            session_id,
+            stage: "Starting the game…".into(),
+        },
+    );
     let transport = HostClientLaunch {
         client: &client,
         request: launch,
@@ -314,11 +437,11 @@ fn connect(
         }
         LaunchOutcome::StoppedAutomaticStart => return Err("The game was not started.".into()),
     };
-    if interrupt.is_interrupted() {
+    if !stop_gate().wait_until_idle(interrupt) {
         return Err("Cancelled.".into());
     }
 
-    let formats = offered_formats(settings);
+    let formats = offered_formats(settings.codec, hdr);
     let mut iv = [0u8; 16];
     iv[..4].copy_from_slice(&ri_key_id.to_be_bytes());
     let stream = StreamConfig {
@@ -363,6 +486,7 @@ fn connect(
     };
     let shared = MediaShared::new(audio, hdr);
     let listener = Arc::new(EventListener {
+        session_id,
         events: events.clone(),
         media: shared.clone(),
     });
@@ -398,6 +522,7 @@ fn connect(
     let runtime_bitrate = info.capabilities.has(Feature::RuntimeBitrate);
     let one_byte_commands = info.capabilities.one_byte_server_commands();
     Ok(Running {
+        session_id,
         session,
         uuid: request.uuid,
         app_name: request.app.name,
@@ -414,16 +539,90 @@ fn connect(
     })
 }
 
-/// Ends a stream; with `quit`, also closes the game on the PC.
+/// Ends a stream; with `quit`, also closes the game on the PC. Registers with [`stop_gate`]
+/// before returning so an immediate reconnect waits for NDL teardown before loading again.
 pub fn stop(running: Running, quit: Option<HostClient>) {
+    let guard = stop_gate().begin_stop();
     std::thread::spawn(move || {
-        running.session.stop();
-        running.media.unload();
+        {
+            let _guard = guard;
+            running.session.stop();
+            running.media.unload();
+        }
         if let Some(client) = quit
             && let Err(e) = client.cancel()
         {
             logf!("quit after stream: {e}");
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn offered_formats_respects_negotiated_hdr_false() {
+        assert_eq!(offered_formats(Codec::Hevc, false), VIDEO_FORMAT_H265);
+        assert_eq!(
+            offered_formats(Codec::Hevc, true),
+            VIDEO_FORMAT_H265 | VIDEO_FORMAT_H265_MAIN10
+        );
+        assert_eq!(offered_formats(Codec::Av1, false), VIDEO_FORMAT_AV1_MAIN8);
+        assert_eq!(
+            offered_formats(Codec::Av1, true),
+            VIDEO_FORMAT_AV1_MAIN8 | VIDEO_FORMAT_AV1_MAIN10
+        );
+        assert_eq!(
+            offered_formats(Codec::Auto, false),
+            VIDEO_FORMAT_H264 | VIDEO_FORMAT_H265
+        );
+        assert_eq!(
+            offered_formats(Codec::Auto, true),
+            VIDEO_FORMAT_H264 | VIDEO_FORMAT_H265 | VIDEO_FORMAT_H265_MAIN10
+        );
+        assert_eq!(offered_formats(Codec::H264, true), VIDEO_FORMAT_H264);
+    }
+
+    #[test]
+    fn random_bytes_produces_non_zero_keys() {
+        let key: [u8; 16] = random_bytes().expect("urandom readable");
+        assert_ne!(key, [0u8; 16], "CSPRNG key must not be all-zero");
+        let key2: [u8; 16] = random_bytes().expect("urandom readable twice");
+        assert_ne!(key, key2);
+    }
+
+    #[test]
+    fn stop_gate_serializes_reconnect_until_stop_completes() {
+        let gate: &'static StopGate = Box::leak(Box::new(StopGate::default()));
+        let guard = gate.begin_stop();
+        let released = Arc::new(AtomicBool::new(false));
+        let released_waiter = Arc::clone(&released);
+        let interrupt = Interrupt::default();
+        let waiter = std::thread::spawn(move || {
+            let ok = gate.wait_until_idle(&interrupt);
+            assert!(ok);
+            assert!(released_waiter.load(Ordering::SeqCst));
+        });
+
+        std::thread::sleep(Duration::from_millis(20));
+        released.store(true, Ordering::SeqCst);
+        drop(guard);
+        waiter.join().expect("waiter join");
+    }
+
+    #[test]
+    fn stop_gate_returns_false_when_interrupted() {
+        let gate: &'static StopGate = Box::leak(Box::new(StopGate::default()));
+        let _guard = gate.begin_stop();
+        let interrupt = Interrupt::default();
+        let intr_clone = interrupt.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            intr_clone.interrupt();
+        });
+        assert!(!gate.wait_until_idle(&interrupt));
+    }
 }
 

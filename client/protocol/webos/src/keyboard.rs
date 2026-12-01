@@ -91,8 +91,25 @@ impl Keyboard {
         self.pending = Some(at);
     }
 
-    /// Ends the key text's wait for SDL's: called for every SDL event, before it is handled.
+    /// Consumes the pending key-text slot (called on `TEXTINPUT`, a new `KEYDOWN`, or at frame end
+    /// when the input queue is drained — never on unrelated pointer/controller/sensor events).
     pub fn take_pending(&mut self) -> Option<usize> {
         self.pending.take()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pending_key_text_is_preserved_until_consumed() {
+        let mut kb = Keyboard::default();
+        kb.key_text(3);
+        // Unrelated SDL events (e.g. pointer motion) do not call take_pending; arrowed/clicked do not clear it.
+        kb.arrowed();
+        kb.clicked(egui::pos2(10.0, 20.0));
+        assert_eq!(kb.take_pending(), Some(3));
+        assert_eq!(kb.take_pending(), None);
     }
 }
