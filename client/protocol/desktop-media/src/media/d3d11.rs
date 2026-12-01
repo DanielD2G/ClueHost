@@ -8,7 +8,7 @@
 
 use std::ffi::c_void;
 use std::ptr;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::ThreadId;
 
@@ -254,7 +254,7 @@ pub(super) unsafe fn copy_shared_device_frame(
 
 /// Returns the presenter-visible D3D11 surface for a bridged or shared-device frame.
 pub(super) unsafe fn surface_of(
-    frame: &AVFrame,
+    frame: Option<&AVFrame>,
     shared: Option<&SharedFrame>,
 ) -> Option<D3d11Surface> {
     if let Some(shared) = shared {
@@ -264,6 +264,7 @@ pub(super) unsafe fn surface_of(
             readable: true,
         });
     }
+    let frame = frame?;
     // SAFETY: Caller guarantees `frame` is a live `AVFrame`.
     unsafe {
         if frame.format != AV_PIX_FMT_D3D11 || frame.hw_frames_ctx.is_null() || frame.data[0].is_null() {
@@ -282,14 +283,14 @@ pub(super) unsafe fn surface_of(
 
 /// Runs `f` synchronized with either the cross-device monitored fence bridge or FFmpeg's lock.
 pub(super) unsafe fn with_lock(
-    frame: &AVFrame,
+    frame: Option<&AVFrame>,
     shared: Option<&SharedFrame>,
     f: &mut dyn FnMut(),
 ) {
     if let Some(shared) = shared {
         if let Err(why) = shared.wait_on_renderer() {
-            if shared.lease.bridge.check_removed() == D3d11Removal::None
-                || shared.lease.bridge.take_removal_log_once()
+            if shared.bridge.check_removed() == D3d11Removal::None
+                || shared.bridge.take_removal_log_once()
             {
                 eprintln!("nightjar: D3D11 decode bridge wait failed: {why}");
             }
@@ -299,23 +300,31 @@ pub(super) unsafe fn with_lock(
         shared.signal_read_on_renderer();
         return;
     }
-    // SAFETY: Caller guarantees `frame` is a live `AVFrame`.
-    unsafe { with_ffmpeg_lock(frame, f) };
+    if let Some(frame) = frame {
+        // SAFETY: Caller guarantees `frame` is a live `AVFrame`.
+        unsafe { with_ffmpeg_lock(frame, f) };
+    } else {
+        f();
+    }
 }
 
 /// Runs `f` under FFmpeg's `ID3D10Multithread` device lock only when decoding shares SDL3's
 /// renderer device (for `CreateShaderResourceView`, which needs no cross-device fence signal when
 /// the texture already lives on the renderer device via `DecodeBridge`).
 pub(super) unsafe fn with_shared_device_lock(
-    frame: &AVFrame,
+    frame: Option<&AVFrame>,
     shared: Option<&SharedFrame>,
     f: &mut dyn FnMut(),
 ) {
     if shared.is_some() {
         return f();
     }
-    // SAFETY: Caller guarantees `frame` is a live `AVFrame`.
-    unsafe { with_ffmpeg_lock(frame, f) };
+    if let Some(frame) = frame {
+        // SAFETY: Caller guarantees `frame` is a live `AVFrame`.
+        unsafe { with_ffmpeg_lock(frame, f) };
+    } else {
+        f();
+    }
 }
 
 unsafe fn with_ffmpeg_lock(frame: &AVFrame, f: &mut dyn FnMut()) {
@@ -361,6 +370,7 @@ struct SharedSlot {
     reuse_value: AtomicU64,
     waited_value: AtomicU64,
     in_use: AtomicBool,
+    leases: AtomicU32,
 }
 
 struct Pool {
@@ -561,12 +571,15 @@ impl DecodeBridge {
             return Err(self.device_error("shared reuse fence reported device removal", "u64::MAX"));
         }
         let flushed = self.flushed_reuse.load(Ordering::Acquire);
-        let snapshot: Vec<_> = pool.slots.iter()
-            .map(|s| (s.in_use.load(Ordering::Acquire), s.reuse_value.load(Ordering::Acquire)))
-            .collect();
-        match choose_reuse_slot(&snapshot, completed, flushed, self.max_slots, HARD_SLOT_CAP) {
+        let mut snapshot = [(false, 0u64); HARD_SLOT_CAP];
+        let count = pool.slots.len().min(HARD_SLOT_CAP);
+        for (dst, s) in snapshot.iter_mut().zip(pool.slots.iter()).take(count) {
+            *dst = (s.in_use.load(Ordering::Acquire), s.reuse_value.load(Ordering::Acquire));
+        }
+        match choose_reuse_slot(&snapshot[..count], completed, flushed, self.max_slots, HARD_SLOT_CAP) {
             SlotChoice::Reuse(idx) => {
                 let slot = pool.slots[idx].clone();
+                slot.leases.store(1, Ordering::Release);
                 slot.in_use.store(true, Ordering::Release);
                 Ok(slot)
             }
@@ -579,7 +592,7 @@ impl DecodeBridge {
         let (decode_tex, render_tex) = create_shared_texture_pair(&self.decode_device, &self.render_device1, format, width, height)?;
         let slot = Arc::new(SharedSlot {
             decode_tex, render_tex, reuse_value: AtomicU64::new(0),
-            waited_value: AtomicU64::new(0), in_use: AtomicBool::new(true),
+            waited_value: AtomicU64::new(0), in_use: AtomicBool::new(true), leases: AtomicU32::new(1),
         });
         pool.slots.push(slot.clone());
         Ok(slot)
@@ -604,9 +617,9 @@ impl DecodeBridge {
             let mut state = self.pool.lock().unwrap_or_else(|e| e.into_inner());
             self.acquire_slot(&mut state, desc.Format, desc.Width, desc.Height)?
         };
-        let lease = Arc::new(SlotLease { bridge: self.clone(), slot });
-        let need_reuse = lease.slot.reuse_value.load(Ordering::Acquire);
+        let need_reuse = slot.reuse_value.load(Ordering::Acquire);
         let decode_value = self.decode_counter.fetch_add(1, Ordering::AcqRel) + 1;
+        let frame = SharedFrame { bridge: self.clone(), slot, decode_value };
         let region = if raw_frame.width >= 2 && raw_frame.height >= 2 {
             let (w, h) = (raw_frame.width as u32, raw_frame.height as u32);
             let (cw, ch) = if matches!(desc.Format, DXGI_FORMAT_NV12 | DXGI_FORMAT_P010) {
@@ -635,20 +648,39 @@ impl DecodeBridge {
                     self.decode_queue.Wait(&self.reuse_fence_dec, need_reuse)
                         .map_err(|e| self.note_fence_error(true, "waiting on shared reuse fence", &e))?;
                 }
-                self.decode_context.CopySubresourceRegion(&lease.slot.decode_tex, 0, 0, 0, 0, source, slice, region.as_ref().map(ptr::from_ref));
+                self.decode_context.CopySubresourceRegion(&frame.slot.decode_tex, 0, 0, 0, 0, source, slice, region.as_ref().map(ptr::from_ref));
                 self.decode_queue.Signal(&self.decode_fence_dec, decode_value)
                     .map_err(|e| self.note_fence_error(true, "signaling shared decode fence", &e))?;
                 self.decode_context.Flush();
             }
         }
-        Ok(SharedFrame { lease, decode_value })
+        Ok(frame)
     }
 }
 
-struct SlotLease { bridge: Arc<DecodeBridge>, slot: Arc<SharedSlot> }
+/// A decoded picture exported into a renderer-visible NT-handle shared texture with monitored fence synchronization.
+pub(super) struct SharedFrame {
+    bridge: Arc<DecodeBridge>,
+    slot: Arc<SharedSlot>,
+    decode_value: u64,
+}
 
-impl Drop for SlotLease {
+impl Clone for SharedFrame {
+    fn clone(&self) -> Self {
+        self.slot.leases.fetch_add(1, Ordering::Relaxed);
+        Self {
+            bridge: self.bridge.clone(),
+            slot: self.slot.clone(),
+            decode_value: self.decode_value,
+        }
+    }
+}
+
+impl Drop for SharedFrame {
     fn drop(&mut self) {
+        if self.slot.leases.fetch_sub(1, Ordering::AcqRel) != 1 {
+            return;
+        }
         let val = self.slot.reuse_value.load(Ordering::Acquire);
         if val > 0 && val > self.bridge.flushed_reuse.load(Ordering::Acquire) {
             // SAFETY: `GetCompletedValue` is thread-safe; `Flush` runs only on the presenting thread
@@ -674,22 +706,18 @@ impl Drop for SlotLease {
     }
 }
 
-/// A decoded picture exported into a renderer-visible NT-handle shared texture with monitored fence synchronization.
-#[derive(Clone)]
-pub(super) struct SharedFrame { lease: Arc<SlotLease>, decode_value: u64 }
-
 impl SharedFrame {
-    pub(super) fn bridge_id(&self) -> u64 { self.lease.bridge.id }
-    pub(super) fn render_texture_raw(&self) -> *mut c_void { self.lease.slot.render_tex.as_raw() }
-    pub(super) fn mark_renderer_flushed(&self) { self.lease.bridge.mark_renderer_flushed(); }
+    pub(super) fn bridge_id(&self) -> u64 { self.bridge.id }
+    pub(super) fn render_texture_raw(&self) -> *mut c_void { self.slot.render_tex.as_raw() }
+    pub(super) fn mark_renderer_flushed(&self) { self.bridge.mark_renderer_flushed(); }
 
     pub(super) fn wait_on_renderer(&self) -> Result<(), String> {
-        let bridge = &self.lease.bridge;
+        let bridge = &self.bridge;
         if bridge.is_device_removed() {
             return Err(bridge.device_error("D3D11 decode bridge stopped", "device removed"));
         }
         bridge.flush_pending_on_renderer();
-        if self.lease.slot.waited_value.load(Ordering::Acquire) >= self.decode_value { return Ok(()); }
+        if self.slot.waited_value.load(Ordering::Acquire) >= self.decode_value { return Ok(()); }
         // SAFETY: `GetCompletedValue` is thread-safe; `Wait` runs on the presenting thread.
         unsafe {
             if fence_completed_ready(bridge.decode_fence_ren.GetCompletedValue(), self.decode_value)
@@ -698,18 +726,18 @@ impl SharedFrame {
                     bridge.device_error("shared decode fence", e)
                 })?
             {
-                self.lease.slot.waited_value.fetch_max(self.decode_value, Ordering::AcqRel);
+                self.slot.waited_value.fetch_max(self.decode_value, Ordering::AcqRel);
                 return Ok(());
             }
             bridge.render_queue.Wait(&bridge.decode_fence_ren, self.decode_value)
                 .map_err(|e| bridge.note_fence_error(false, "queuing shared decode fence wait on renderer", &e))?;
         }
-        self.lease.slot.waited_value.fetch_max(self.decode_value, Ordering::AcqRel);
+        self.slot.waited_value.fetch_max(self.decode_value, Ordering::AcqRel);
         Ok(())
     }
 
     pub(super) fn signal_read_on_renderer(&self) {
-        let bridge = &self.lease.bridge;
+        let bridge = &self.bridge;
         if bridge.is_device_removed() { return; }
         bridge.flush_pending_on_renderer();
         let val = bridge.reuse_counter.fetch_add(1, Ordering::AcqRel) + 1;
@@ -717,7 +745,7 @@ impl SharedFrame {
         match unsafe { bridge.render_queue.Signal(&bridge.reuse_fence_ren, val) } {
             Ok(()) => {
                 bridge.signaled_reuse.fetch_max(val, Ordering::AcqRel);
-                self.lease.slot.reuse_value.fetch_max(val, Ordering::AcqRel);
+                self.slot.reuse_value.fetch_max(val, Ordering::AcqRel);
             }
             Err(e) => {
                 let _ = bridge.note_fence_error(false, "signaling shared reuse fence", &e);
@@ -730,9 +758,9 @@ impl SharedFrame {
         // SAFETY: Caller guarantees `target` is a live `ID3D11Texture2D` on the renderer device.
         let Some(target) = (unsafe { ID3D11Texture2D::from_raw_borrowed(&target) }) else { return false };
         let region = D3D11_BOX { left: 0, top: 0, front: 0, right: (width & !1) as u32, bottom: (height & !1) as u32, back: 1 };
-        let bridge = &self.lease.bridge;
+        let bridge = &self.bridge;
         // SAFETY: Both textures live on `bridge.render_device`, ordered after decode by `wait_on_renderer`.
-        unsafe { copy_subresource_discard(&bridge.render_context, bridge.render_context1.as_ref(), target, &self.lease.slot.render_tex, 0, &region); }
+        unsafe { copy_subresource_discard(&bridge.render_context, bridge.render_context1.as_ref(), target, &self.slot.render_tex, 0, &region); }
         self.signal_read_on_renderer();
         true
     }

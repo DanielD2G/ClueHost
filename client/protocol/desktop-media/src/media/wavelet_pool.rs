@@ -79,7 +79,7 @@ fn alloc_from(pool: &mut Pool, width: usize, height: usize) -> Result<Frame, Str
         };
         let mut frame = Frame::new(raw_ptr);
         frame.wavelet = true;
-        let raw = frame.raw.as_mut();
+        let raw = frame.raw.expect("wavelet frame has AVFrame").as_mut();
         raw.width = width as i32;
         raw.height = height as i32;
         raw.format = AV_PIX_FMT_RGBA64LE;

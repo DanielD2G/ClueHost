@@ -323,6 +323,10 @@ impl VideoTexture {
         let texture = self.planes_target();
         let (Some(planes), Some(pass)) = (self.vulkan.as_mut(), self.planes.as_mut()) else { return false };
         let had_sampled = pass.is_sampling();
+        let Some(raw) = frame.raw_ptr() else {
+            self.fail(format!("drawing a {} failed: missing Vulkan frame", what()), "missing Vulkan frame".into());
+            return false;
+        };
         // SAFETY: A live Vulkan frame of the decoder on this renderer's device (`device_context`);
         // planes and pass made on this renderer for pictures shaped like it (a change of shape
         // changes the parameters, which destroys them).
@@ -330,7 +334,7 @@ impl VideoTexture {
             // A VA-API picture is sampled where VA-API wrote it when it can be (the route is logged
             // once); any other, or a surface the driver does not sample, is copied.
             #[cfg(target_os = "linux")]
-            let sampled = planes.sample(renderer, frame.raw.as_ptr());
+            let sampled = planes.sample(renderer, raw);
             #[cfg(not(target_os = "linux"))]
             let sampled: Result<Option<[*mut SDL_GPUTexture; 2]>, String> = Ok(None);
             #[cfg(target_os = "linux")]
@@ -343,7 +347,7 @@ impl VideoTexture {
             let sampled_hit = matches!(sampled, Ok(Some(_)));
             let drawn = match sampled {
                 Ok(Some(textures)) => pass.draw_sampled_textures(renderer, texture, textures, &parameters),
-                Ok(None) => planes.copy(renderer, frame.raw.as_ptr()).and_then(|()| {
+                Ok(None) => planes.copy(renderer, raw).and_then(|()| {
                     pass.use_copy();
                     pass.draw_bound(renderer, texture, &parameters)
                 }),
@@ -392,9 +396,13 @@ impl VideoTexture {
         }
         let texture = self.texture;
         let (Some(planes), Some(packed)) = (self.vulkan.as_mut(), self.packed.as_ref()) else { return false };
+        let Some(raw) = frame.raw_ptr() else {
+            self.fail(format!("drawing a {} failed: missing Vulkan frame", what()), "missing Vulkan frame".into());
+            return false;
+        };
         // SAFETY: A live Vulkan frame of the decoder on this renderer's device; planes made on this
         // renderer for pictures of its size (another size changes the parameters, which destroys them).
-        let drawn = unsafe { planes.copy(renderer, frame.raw.as_ptr()) }.and_then(|()| {
+        let drawn = unsafe { planes.copy(renderer, raw) }.and_then(|()| {
             if packed.draw_planes(renderer, texture, parameters) { Ok(()) } else { Err(crate::sdl::error()) }
         });
         match drawn {

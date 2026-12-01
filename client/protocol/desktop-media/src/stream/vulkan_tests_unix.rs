@@ -210,7 +210,7 @@ fn decode(
 fn tag(frame: &media::Frame, look: Look) {
     // SAFETY: The live frame, owned by `frame`; only its colour fields change.
     unsafe {
-        let raw = frame.raw.as_ptr();
+        let raw = frame.raw_ptr().expect("test frame has AVFrame");
         (*raw).color_range = look.range as _;
         (*raw).colorspace = look.space as _;
         (*raw).color_trc = look.trc as _;
@@ -387,7 +387,7 @@ fn picture(rig: &Rig, case: &Case, hardware: Hardware, look: Look) -> Result<Vec
             (true, true) => AV_PIX_FMT_P410LE,
         };
         // SAFETY: The live Vulkan frame.
-        let format = unsafe { crate::vulkan_video::sw_format(frame.raw.as_ptr()) };
+        let format = unsafe { crate::vulkan_video::sw_format(frame.raw_ptr().expect("test frame has AVFrame")) };
         assert_eq!(
             format, expected,
             "{}: the frames context is not in the two-plane format the device was checked for",

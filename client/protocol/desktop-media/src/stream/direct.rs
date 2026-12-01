@@ -799,7 +799,7 @@ mod tests {
         assert_eq!(frame.hdr10_plus_peak(), None, "no side data");
         // SAFETY: Side data of the right size on a live frame.
         unsafe {
-            let side = av_frame_new_side_data(frame.raw.as_ptr(), AV_FRAME_DATA_DYNAMIC_HDR_PLUS, std::mem::size_of::<AVDynamicHDRPlus>());
+            let side = av_frame_new_side_data(frame.raw.expect("wavelet frame has AVFrame").as_ptr(), AV_FRAME_DATA_DYNAMIC_HDR_PLUS, std::mem::size_of::<AVDynamicHDRPlus>());
             let metadata = &mut *(*side).data.cast::<AVDynamicHDRPlus>();
             std::ptr::write_bytes(metadata, 0, 1);
             assert_eq!(frame.hdr10_plus_peak(), None, "no processing window");

@@ -166,11 +166,12 @@ impl Drop for FramePool {
 }
 
 pub struct Frame {
-    pub(crate) raw: NonNull<AVFrame>,
+    /// Backing FFmpeg frame (`None` for native/bridged frames decoupled from `AVFrame`).
+    pub(crate) raw: Option<NonNull<AVFrame>>,
     pub(super) wavelet: bool,
     /// The decoder's empty frames: a picture made from one goes back there when it is let go, so
     /// the stream allocates no frame struct per picture. None for a frame made elsewhere (the
-    /// wavelet pass).
+    /// wavelet pass or a bridged/native frame).
     pool: Option<std::sync::Arc<FramePool>>,
     /// The VAAPI surface's DMA-BUFs, for a presenter that imports them.
     // Linux and macOS (unix): DMA-BUF export attached to VAAPI frames.
@@ -181,16 +182,16 @@ pub struct Frame {
     pub(super) shared: Option<d3d11::SharedFrame>,
     /// Picture metadata snapshotted before unreffing the decoder's `AVFrame` on bridge export.
     #[cfg(windows)]
-    pub(super) exported: Option<Box<ExportedMeta>>,
+    pub(super) exported: Option<ExportedMeta>,
 }
 
 #[cfg(windows)]
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 pub(super) struct ExportedMeta {
     pub(super) info: FrameInfo,
     pub(super) hdr10_plus: Option<f32>,
     pub(super) dolby_vision: Option<DolbyVision>,
-    pub(super) format_name: String,
+    pub(super) format_name: &'static str,
     pub(super) corrupt: bool,
 }
 
@@ -200,7 +201,7 @@ unsafe impl Send for Frame {}
 impl Frame {
     pub(super) fn new(raw: NonNull<AVFrame>) -> Self {
         Self {
-            raw,
+            raw: Some(raw),
             wavelet: false,
             pool: None,
             // Linux and macOS (unix): no DMA-BUF export by default.
@@ -216,7 +217,7 @@ impl Frame {
     /// An empty frame of `pool`, which takes its structure back when the picture is let go.
     pub(super) fn pooled(pool: &std::sync::Arc<FramePool>) -> Option<Self> {
         Some(Self {
-            raw: pool.take()?,
+            raw: Some(pool.take()?),
             wavelet: false,
             pool: Some(pool.clone()),
             // Linux and macOS (unix): no DMA-BUF export by default.
@@ -227,6 +228,24 @@ impl Frame {
             #[cfg(windows)]
             exported: None,
         })
+    }
+
+    /// Creates a bridged D3D11 frame decoupled from FFmpeg's `AVFrame` and `FramePool`.
+    #[cfg(windows)]
+    pub(super) fn from_shared(shared: d3d11::SharedFrame, exported: ExportedMeta) -> Self {
+        Self {
+            raw: None,
+            wavelet: false,
+            pool: None,
+            shared: Some(shared),
+            exported: Some(exported),
+        }
+    }
+
+    /// Raw FFmpeg `AVFrame` pointer, or `None` for frames decoupled from FFmpeg.
+    #[cfg_attr(windows, allow(dead_code))]
+    pub(crate) fn raw_ptr(&self) -> Option<*mut AVFrame> {
+        self.raw.map(NonNull::as_ptr)
     }
 
     /// An empty frame of this picture's pool, or a new one when it has none.
@@ -241,18 +260,22 @@ impl Frame {
     /// export: what keeps an imported surface from going back to the decoder while it is shown.
     pub fn reference(&self) -> Option<Self> {
         #[cfg(windows)]
-        if self.shared.is_some() {
-            // Bridged frames already released FFmpeg's `AVFrame`; carry only the shared surface
-            // lease and snapshotted metadata so callers hold no decoder surface across frames.
-            let mut frame = self.empty_like()?;
-            frame.wavelet = self.wavelet;
-            frame.shared = self.shared.clone();
-            frame.exported = self.exported.clone();
-            return Some(frame);
+        if let Some(shared) = &self.shared {
+            // Bridged frames already released FFmpeg's `AVFrame`; clone only the shared surface
+            // lease and snapshotted metadata with zero `FramePool` locking or heap allocation.
+            return Some(Self {
+                raw: None,
+                wavelet: self.wavelet,
+                pool: None,
+                shared: Some(shared.clone()),
+                exported: self.exported,
+            });
         }
+        let src = self.raw?;
         let mut frame = self.empty_like()?;
+        let dst = frame.raw?;
         // SAFETY: a live frame; the reference is a new one to its buffers, in a frame of the pool.
-        if unsafe { av_frame_ref(frame.raw.as_ptr(), self.raw.as_ptr()) } < 0 {
+        if unsafe { av_frame_ref(dst.as_ptr(), src.as_ptr()) } < 0 {
             return None;
         }
         frame.wavelet = self.wavelet;
@@ -261,23 +284,23 @@ impl Frame {
 
     #[cfg(all(windows, test))]
     pub(super) fn from_test_shared(shared: d3d11::SharedFrame, width: i32, height: i32, ten_bit: bool) -> Option<Self> {
-        let mut frame = Self::new(NonNull::new(unsafe { av_frame_alloc() })?);
-        frame.exported = Some(Box::new(ExportedMeta {
-            info: FrameInfo {
-                width, height, kind: FRAME_D3D11, ten_bit: i32::from(ten_bit), pts: 0,
-                data: [std::ptr::null_mut(); 3], linesize: [0; 3],
-                color_space: 1, color_range: 1, color_trc: 1, centred_chroma: false,
+        Some(Self::from_shared(
+            shared,
+            ExportedMeta {
+                info: FrameInfo {
+                    width, height, kind: FRAME_D3D11, ten_bit: i32::from(ten_bit), pts: 0,
+                    data: [std::ptr::null_mut(); 3], linesize: [0; 3],
+                    color_space: 1, color_range: 1, color_trc: 1, centred_chroma: false,
+                },
+                hdr10_plus: None,
+                dolby_vision: None,
+                format_name: if ten_bit { "p010le" } else { "nv12" },
+                corrupt: false,
             },
-            hdr10_plus: None,
-            dolby_vision: None,
-            format_name: if ten_bit { "p010le" } else { "nv12" }.into(),
-            corrupt: false,
-        }));
-        frame.shared = Some(shared);
-        Some(frame)
+        ))
     }
 
-    /// Notes that `Present` flushed the renderer queue, skipping a redundant `SlotLease::drop` flush.
+    /// Notes that `Present` flushed the renderer queue, skipping a redundant `Drop` flush.
     pub fn mark_d3d11_flushed(&self) {
         #[cfg(windows)]
         if let Some(shared) = &self.shared { shared.mark_renderer_flushed(); }
@@ -288,11 +311,13 @@ impl Frame {
     /// frame first. The mapping holds the surface until the picture is dropped, as a D3D11
     /// picture does.
     pub fn map_to_memory(&self) -> Option<Self> {
+        let src = self.raw?;
         // SAFETY: a live frame; the mapping is a new frame of its own.
         unsafe {
             let memory = self.empty_like()?;
-            (av_hwframe_map(memory.raw.as_ptr(), self.raw.as_ptr(), AV_HWFRAME_MAP_READ as c_int) >= 0
-                && av_frame_copy_props(memory.raw.as_ptr(), self.raw.as_ptr()) >= 0)
+            let dst = memory.raw?;
+            (av_hwframe_map(dst.as_ptr(), src.as_ptr(), AV_HWFRAME_MAP_READ as c_int) >= 0
+                && av_frame_copy_props(dst.as_ptr(), src.as_ptr()) >= 0)
                 .then_some(memory)
         }
     }
@@ -304,8 +329,11 @@ impl Frame {
         if let Some(meta) = &self.exported {
             return meta.corrupt;
         }
+        let Some(raw) = self.raw else {
+            return false;
+        };
         // SAFETY: a live frame.
-        let frame = unsafe { self.raw.as_ref() };
+        let frame = unsafe { raw.as_ref() };
         frame.flags & AV_FRAME_FLAG_CORRUPT as c_int != 0 || frame.decode_error_flags != 0
     }
 
@@ -325,8 +353,15 @@ impl Frame {
         if let Some(meta) = &self.exported {
             return meta.info;
         }
+        let Some(raw) = self.raw else {
+            return FrameInfo {
+                width: 0, height: 0, kind: 4, ten_bit: 0, pts: 0,
+                data: [std::ptr::null_mut(); 3], linesize: [0; 3],
+                color_space: 0, color_range: 0, color_trc: 0, centred_chroma: false,
+            };
+        };
         unsafe {
-            let frame = self.raw.as_ref();
+            let frame = raw.as_ref();
             let (kind, ten_bit) = if self.wavelet {
                 (FRAME_WAVELET, 0)
             } else {
@@ -358,10 +393,13 @@ impl Frame {
     pub fn format_name(&self) -> String {
         #[cfg(windows)]
         if let Some(meta) = &self.exported {
-            return meta.format_name.clone();
+            return meta.format_name.to_owned();
         }
+        let Some(raw) = self.raw else {
+            return "unknown".into();
+        };
         unsafe {
-            let name = av_get_pix_fmt_name(self.raw.as_ref().format as AVPixelFormat);
+            let name = av_get_pix_fmt_name(raw.as_ref().format as AVPixelFormat);
             if name.is_null() {
                 "unknown".into()
             } else {
@@ -376,8 +414,11 @@ impl Frame {
             // SAFETY: Caller guarantees `texture` is a live `ID3D11Texture2D` on the renderer device.
             return unsafe { shared.copy_to_renderer_texture(texture, width, height) };
         }
-        // SAFETY: Caller guarantees `texture` is a live `ID3D11Texture2D`; `self.raw` is live.
-        unsafe { d3d11::copy_shared_device_frame(self.raw.as_ref(), texture, width, height) }
+        let Some(raw) = self.raw else {
+            return false;
+        };
+        // SAFETY: Caller guarantees `texture` is a live `ID3D11Texture2D`; `raw` is live.
+        unsafe { d3d11::copy_shared_device_frame(raw.as_ref(), texture, width, height) }
     }
 }
 
@@ -389,8 +430,11 @@ impl Frame {
         if let Some(meta) = &self.exported {
             return meta.info.centred_chroma;
         }
+        let Some(raw) = self.raw else {
+            return false;
+        };
         // SAFETY: A plain field of the live AVFrame.
-        centred_chroma(unsafe { self.raw.as_ref() }.chroma_location)
+        centred_chroma(unsafe { raw.as_ref() }.chroma_location)
     }
 }
 
@@ -406,8 +450,8 @@ pub struct D3d11Surface {
 #[cfg(windows)]
 impl Frame {
     pub fn d3d11_surface(&self) -> Option<D3d11Surface> {
-        // SAFETY: `self.raw` is a live `AVFrame`.
-        unsafe { d3d11::surface_of(self.raw.as_ref(), self.shared.as_ref()) }
+        // SAFETY: `self.raw`, when present, is a live `AVFrame`.
+        unsafe { d3d11::surface_of(self.raw.map(|r| r.as_ref()), self.shared.as_ref()) }
     }
 
     pub fn wait_d3d11_ready(&self) -> Result<(), String> {
@@ -421,12 +465,12 @@ impl Frame {
     }
 
     pub fn with_decoder_lock(&self, f: &mut dyn FnMut()) {
-        // SAFETY: `self.raw` is a live `AVFrame`.
-        unsafe { d3d11::with_lock(self.raw.as_ref(), self.shared.as_ref(), f) }
+        // SAFETY: `self.raw`, when present, is a live `AVFrame`.
+        unsafe { d3d11::with_lock(self.raw.map(|r| r.as_ref()), self.shared.as_ref(), f) }
     }
     pub fn with_shared_device_lock(&self, f: &mut dyn FnMut()) {
-        // SAFETY: `self.raw` is a live `AVFrame`.
-        unsafe { d3d11::with_shared_device_lock(self.raw.as_ref(), self.shared.as_ref(), f) }
+        // SAFETY: `self.raw`, when present, is a live `AVFrame`.
+        unsafe { d3d11::with_shared_device_lock(self.raw.map(|r| r.as_ref()), self.shared.as_ref(), f) }
     }
 
     /// The frame's HDR10+ (SMPTE ST 2094-40) scene peak in nits: the largest MaxSCL of its first
@@ -437,9 +481,13 @@ impl Frame {
         if let Some(meta) = &self.exported {
             return meta.hdr10_plus;
         }
+        let raw = self.raw?;
         // SAFETY: Side data of the live AVFrame, sized as FFmpeg made it.
         unsafe {
-            let side = av_frame_get_side_data(self.raw.as_ptr(), AV_FRAME_DATA_DYNAMIC_HDR_PLUS);
+            if raw.as_ref().nb_side_data == 0 {
+                return None;
+            }
+            let side = av_frame_get_side_data(raw.as_ptr(), AV_FRAME_DATA_DYNAMIC_HDR_PLUS);
             if side.is_null() || (*side).size < std::mem::size_of::<AVDynamicHDRPlus>() {
                 return None;
             }
@@ -464,10 +512,14 @@ impl Frame {
         if let Some(meta) = &self.exported {
             return meta.dolby_vision;
         }
+        let raw = self.raw?;
         // SAFETY: Side data of the live AVFrame, sized as FFmpeg made it; the offsets are FFmpeg's
         // and checked against that size.
         unsafe {
-            let side = av_frame_get_side_data(self.raw.as_ptr(), AV_FRAME_DATA_DOVI_METADATA);
+            if raw.as_ref().nb_side_data == 0 {
+                return None;
+            }
+            let side = av_frame_get_side_data(raw.as_ptr(), AV_FRAME_DATA_DOVI_METADATA);
             if side.is_null() || (*side).size < std::mem::size_of::<AVDOVIMetadata>() {
                 return None;
             }
@@ -517,10 +569,12 @@ impl Drop for Frame {
         {
             self.dmabuf = None;
         }
-        match &self.pool {
-            // The presenter gave the picture back: its structure becomes the decoder's next one.
-            Some(pool) => pool.give(self.raw),
-            None => unsafe { av_frame_free(&mut self.raw.as_ptr()) },
+        if let Some(raw) = self.raw {
+            match &self.pool {
+                // The presenter gave the picture back: its structure becomes the decoder's next one.
+                Some(pool) => pool.give(raw),
+                None => unsafe { av_frame_free(&mut raw.as_ptr()) },
+            }
         }
     }
 }

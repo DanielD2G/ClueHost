@@ -13,12 +13,13 @@ fn a_dropped_frame_comes_back_empty_from_the_pool() {
     {
         // The pool gets the frame back when the picture is done with, and keeps it unreferenced.
         let frame = Frame::pooled(&pool).expect("pooled frame");
-        assert_ne!(frame.raw, raw);
+        let frame_raw = frame.raw.expect("pooled frame has AVFrame");
+        assert_ne!(frame_raw, raw);
         unsafe {
-            (*frame.raw.as_ptr()).format = AV_PIX_FMT_NV12;
-            (*frame.raw.as_ptr()).width = 64;
-            (*frame.raw.as_ptr()).height = 32;
-            assert!(av_frame_get_buffer(frame.raw.as_ptr(), 32) >= 0);
+            (*frame_raw.as_ptr()).format = AV_PIX_FMT_NV12;
+            (*frame_raw.as_ptr()).width = 64;
+            (*frame_raw.as_ptr()).height = 32;
+            assert!(av_frame_get_buffer(frame_raw.as_ptr(), 32) >= 0);
         }
     }
     assert_eq!(pool.idle(), 1, "the frame itself stays for reuse");

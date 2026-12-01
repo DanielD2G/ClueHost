@@ -719,7 +719,8 @@ impl VideoTexture {
         let frame = self.held.as_ref()?;
         let info = frame.info();
         if info.kind != media::FRAME_VIDEOTOOLBOX || self.is_hdr() { return None; }
-        let buffer: *mut c_void = unsafe { frame.raw.as_ref().data[3].cast() };
+        let raw = frame.raw_ptr()?;
+        let buffer: *mut c_void = unsafe { (*raw).data[3].cast() };
         (!buffer.is_null()).then_some((buffer, info))
     }
 }

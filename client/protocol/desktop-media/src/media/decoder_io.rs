@@ -406,7 +406,9 @@ impl VideoDecoder {
                     frame
                 }
             };
-            let raw = frame.raw;
+            let Some(raw) = frame.raw else {
+                return Received::Error;
+            };
             let status = avcodec_receive_frame(self.context, raw.as_ptr());
             if status < 0 {
                 // avcodec_receive_frame unreferences the frame first, so it is empty again.
@@ -443,7 +445,10 @@ impl VideoDecoder {
                     let Some(mapped) = Frame::pooled(&self.frames) else {
                         return Received::Error;
                     };
-                    match map.map(raw.as_ptr(), mapped.raw.as_ptr()) {
+                    let Some(mapped_raw) = mapped.raw else {
+                        return Received::Error;
+                    };
+                    match map.map(raw.as_ptr(), mapped_raw.as_ptr()) {
                         Ok(()) => {
                             // The mapped picture holds the surface; the decoded frame is empty
                             // again for the next `receive`.
@@ -469,8 +474,11 @@ impl VideoDecoder {
                     let Some(copied) = Frame::pooled(&self.frames) else {
                         return Received::Error;
                     };
+                    let Some(copied_raw) = copied.raw else {
+                        return Received::Error;
+                    };
                     let source = raw.as_ptr();
-                    let target = copied.raw.as_ptr();
+                    let target = copied_raw.as_ptr();
                     if copy_or_drop_map(&mut self.cuda_map, &mut self.cuda_fallback, |map| map.copy(source, target)) {
                         // The copy is queued on the decoder's CUDA stream, ahead of any later
                         // use of the CUDA picture; the decoded frame is empty again.
@@ -485,8 +493,13 @@ impl VideoDecoder {
                     self.spare = Some(frame);
                     return Received::Error;
                 };
-                let ok = av_hwframe_transfer_data(memory.raw.as_ptr(), raw.as_ptr(), 0) >= 0
-                    && av_frame_copy_props(memory.raw.as_ptr(), raw.as_ptr()) >= 0;
+                let Some(memory_raw) = memory.raw else {
+                    av_frame_unref(raw.as_ptr());
+                    self.spare = Some(frame);
+                    return Received::Error;
+                };
+                let ok = av_hwframe_transfer_data(memory_raw.as_ptr(), raw.as_ptr(), 0) >= 0
+                    && av_frame_copy_props(memory_raw.as_ptr(), raw.as_ptr()) >= 0;
                 av_frame_unref(raw.as_ptr());
                 self.spare = Some(frame);
                 return if ok { Received::Frame(memory) } else { Received::Error };
@@ -495,18 +508,19 @@ impl VideoDecoder {
             if format == AV_PIX_FMT_D3D11 && let Some(bridge) = &self.d3d11_bridge {
                 match bridge.export(raw.as_ref()) {
                     Ok(shared) => {
-                        // Snapshot side data/properties before releasing FFmpeg's D3D11VA surface.
-                        let exported = Box::new(ExportedMeta {
+                        // Snapshot side data/properties before releasing FFmpeg's D3D11VA surface,
+                        // then keep the empty `AVFrame` in `self.spare` so bridged frames carry
+                        // zero FFmpeg state (`raw: None`) and skip `FramePool` locking.
+                        let exported = ExportedMeta {
                             info: frame.info(),
                             hdr10_plus: frame.hdr10_plus_peak(),
                             dolby_vision: frame.dolby_vision(),
-                            format_name: frame.format_name(),
+                            format_name: "d3d11",
                             corrupt: frame.corrupt(),
-                        });
+                        };
                         av_frame_unref(raw.as_ptr());
-                        frame.exported = Some(exported);
-                        frame.shared = Some(shared);
-                        return Received::Frame(frame);
+                        self.spare = Some(frame);
+                        return Received::Frame(Frame::from_shared(shared, exported));
                     }
                     Err(why) => {
                         let removed = bridge.check_removed();

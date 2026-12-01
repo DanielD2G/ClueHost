@@ -238,7 +238,11 @@ fn ffmpeg_d3d11va_decodes_on_separate_device_and_renders_on_renderer_device() {
             "exported surface must belong to renderer device"
         );
         // Drop decoder BEFORE rendering to prove `Frame` / `SharedFrame` keeps bridge & textures alive.
+        assert!(frame.raw.is_none(), "bridged D3D11 frame must be decoupled from AVFrame");
+        assert_eq!(frame.format_name(), "d3d11");
+        assert_eq!(decoder.frame_allocations(), (1, 0), "bridged decode reuses spare AVFrame without FramePool churn");
         let held = frame.reference().expect("frame reference");
+        assert!(held.raw.is_none(), "bridged frame reference must stay decoupled from AVFrame");
         drop(frame);
         drop(decoder);
         held.wait_d3d11_ready().expect("wait_d3d11_ready");
@@ -681,8 +685,95 @@ fn decode_bridge_off_thread_drop_allocates_instead_of_stalling_and_removal_stops
     assert!(!bridge.take_removal_log_once(), "subsequent frames do not spam logs");
 
     let reuse_before = bridge.reuse_counter.load(Ordering::Acquire);
-    let shared3 = SharedFrame { lease: Arc::new(SlotLease { bridge: bridge.clone(), slot: bridge.pool.lock().unwrap().pool.as_ref().unwrap().slots[0].clone() }), decode_value: 1 };
+    let slot0 = bridge.pool.lock().unwrap().pool.as_ref().unwrap().slots[0].clone();
+    slot0.leases.store(1, Ordering::Release);
+    slot0.in_use.store(true, Ordering::Release);
+    let shared3 = SharedFrame { bridge: bridge.clone(), slot: slot0, decode_value: 1 };
     assert!(shared3.wait_on_renderer().is_err());
     shared3.signal_read_on_renderer();
     assert_eq!(bridge.reuse_counter.load(Ordering::Acquire), reuse_before);
+}
+
+#[test]
+#[ignore = "hardware benchmark: run manually in release mode with -- --ignored --nocapture"]
+fn bench_d3d11va_and_bridge_hot_path() {
+    use std::time::Instant;
+    let (renderer, render_ctx) = make_device(D3D_DRIVER_TYPE_HARDWARE).expect("hardware D3D11 device");
+    let hw = super::super::Hardware::D3d11(renderer.as_raw());
+    let clips = [
+        ("H.264", super::super::Codec::H264, crate::latency_bench::H264_CLIP),
+        ("HEVC", super::super::Codec::Hevc, crate::latency_bench::HEVC_CLIP),
+        ("AV1", super::super::Codec::Av1, crate::latency_bench::AV1_CLIP),
+    ];
+    for (label, codec, bytes) in clips {
+        let clip = crate::mp4::read(bytes).expect("parse clip");
+        let mut decoder = super::super::VideoDecoder::open_for(codec, Pictures::default(), hw, 1, false)
+            .expect("open D3D11VA decoder");
+        let mut samples = Vec::with_capacity(240);
+        let mut pts = 0i64;
+        for round in 0..11 {
+            for (idx, sample) in clip.samples.iter().enumerate() {
+                let t0 = Instant::now();
+                assert!(decoder.send(sample, pts) >= 0);
+                pts += 1;
+                let mut got = None;
+                while let super::super::Received::Frame(frame) = decoder.receive() {
+                    got = Some(frame);
+                }
+                let frame = got.expect("decoded frame");
+                let held = frame.reference().expect("frame reference");
+                let elapsed = t0.elapsed().as_nanos() as u64;
+                drop(frame);
+                held.mark_d3d11_flushed();
+                drop(held);
+                if round > 0 && idx > 0 {
+                    samples.push(elapsed);
+                }
+            }
+        }
+        samples.sort_unstable();
+        let p50 = samples[samples.len() / 2] as f64 / 1000.0;
+        let p95 = samples[(samples.len() * 95) / 100] as f64 / 1000.0;
+        let (made, reused) = decoder.frame_allocations();
+        eprintln!("BENCH_CLIP {label} 1080p60 D3D11VA+Bridge: p50={p50:.1}us p95={p95:.1}us (avframe made={made} reused={reused}, n={})", samples.len());
+    }
+    let bridge = DecodeBridge::new(&renderer, Pictures::default()).expect("DecodeBridge");
+    let mut src_tex = None;
+    unsafe {
+        bridge.decode_device().CreateTexture2D(
+            &D3D11_TEXTURE2D_DESC {
+                Width: 1920, Height: 1080, MipLevels: 1, ArraySize: 1, Format: DXGI_FORMAT_NV12,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+                ..Default::default()
+            },
+            None,
+            Some(&mut src_tex),
+        ).unwrap();
+    }
+    let src_tex = src_tex.unwrap();
+    let mut raw: AVFrame = unsafe { std::mem::zeroed() };
+    raw.data[0] = src_tex.as_raw().cast();
+    raw.width = 1920;
+    raw.height = 1080;
+    let mut times = Vec::with_capacity(1000);
+    for i in 0..1050 {
+        let t0 = Instant::now();
+        let shared = unsafe { bridge.export(&raw) }.expect("export");
+        shared.wait_on_renderer().expect("wait");
+        shared.signal_read_on_renderer();
+        unsafe { render_ctx.Flush() };
+        shared.mark_renderer_flushed();
+        let cloned = shared.clone();
+        drop(shared);
+        drop(cloned);
+        let ns = t0.elapsed().as_nanos() as u64;
+        if i >= 50 {
+            times.push(ns);
+        }
+    }
+    times.sort_unstable();
+    let p50 = times[times.len() / 2] as f64 / 1000.0;
+    let p95 = times[(times.len() * 95) / 100] as f64 / 1000.0;
+    eprintln!("BENCH_BRIDGE 1080p NV12 export+wait+signal+drop: p50={p50:.1}us p95={p95:.1}us (n={})", times.len());
 }

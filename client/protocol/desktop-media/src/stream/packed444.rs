@@ -229,7 +229,8 @@ unsafe fn draw_mapped(
         let mut planes = crate::vulkan_video::Planes::new(device.cast(), layout.width, layout.height, layout.ten_bit, layout.chroma444)
             .map_err(|error| format!("planes of the mapped picture: {error}"))?;
         let reconstruction = Reconstruction::for_planes(renderer, planes.textures())?;
-        planes.copy(renderer, frame.raw.as_ptr()).map_err(|error| format!("copying the mapped picture: {error}"))?;
+        let raw = frame.raw_ptr().ok_or("mapped picture has no FFmpeg frame")?;
+        planes.copy(renderer, raw).map_err(|error| format!("copying the mapped picture: {error}"))?;
         if !reconstruction.draw_planes(renderer, target, parameters) {
             return Err(format!("GPU reconstruction from planes: {}", crate::sdl::error()));
         }
