@@ -341,3 +341,46 @@ fn make_room_enforces_disk_floor_for_uncreated_clips_folder() {
         Err(quota::Refusal::DiskFull)
     );
 }
+
+#[test]
+fn used_bytes_fast_and_direct_find_match_full_list_without_scanning_sidecars() {
+    let scratch = Scratch::new("fast-quota-and-find");
+    let dir = &scratch.0;
+    let id1 = "20260101-100000-replay-0001";
+    let id2 = "20260101-110000-manual-0002";
+    save(dir, &clip(id1, 1_000, ClipKind::Replay), 123);
+    save(dir, &clip(id2, 2_000, ClipKind::Manual), 456);
+    // Orphan mp4 (no sidecar), orphan sidecar (no mp4), .mp4.tmp, and invalid IDs are excluded.
+    std::fs::write(
+        video_path(dir, "20260101-120000-replay-0003"),
+        vec![0u8; 999],
+    )
+    .unwrap();
+    write_sidecar(
+        dir,
+        &clip("20260101-130000-replay-0004", 3_000, ClipKind::Replay),
+    )
+    .unwrap();
+    std::fs::write(
+        temp_path(dir, "20260101-140000-replay-0005"),
+        vec![0u8; 777],
+    )
+    .unwrap();
+    std::fs::write(dir.join("stray.mp4"), vec![0u8; 888]).unwrap();
+    std::fs::write(dir.join("stray.json"), b"{}").unwrap();
+
+    let listed = list(dir);
+    assert_eq!(used_bytes_fast(dir), used_bytes(&listed));
+    assert_eq!(used_bytes_fast(dir), 123 + 456);
+
+    // Direct find returns exact summary with actual video length, and rejects orphans/invalid IDs.
+    let found = find(dir, id2).expect("saved clip found directly");
+    assert_eq!(found.id, id2);
+    assert_eq!(found.size_bytes, 456);
+    assert_eq!(found.kind, ClipKind::Manual);
+    assert_eq!(find(dir, "20260101-120000-replay-0003"), None);
+    assert_eq!(find(dir, "20260101-130000-replay-0004"), None);
+    assert_eq!(find(dir, "../escape"), None);
+    assert_eq!(used_bytes_fast(Path::new(r"\\server\share")), 0);
+    assert_eq!(find(Path::new(r"\\server\share"), id1), None);
+}

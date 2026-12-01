@@ -443,6 +443,9 @@ final class ControllerButtonRouter {
 
     // Like the menu combo, the stream ends once every button is up, so none stays held on the PC.
     void releaseQuitCombo(ControllerHandler.GenericControllerContext context, int buttons) {
+        if (!context.quitComboPending) {
+            return;
+        }
         int res = NightjarInputJni.releaseQuitComboStep(context.quitComboPending, buttons);
         context.quitComboPending = (res & 1) != 0;
         if ((res & 2) != 0 && handler.activityContext instanceof Game) {

@@ -637,21 +637,32 @@ impl PartyHub {
                 .cloned()
                 .collect()
         };
-        let live_ids: Vec<String> = live_streams.iter().map(|s| s.launch.id.clone()).collect();
+        self.sync_from_live_streams(h, &live_streams);
+    }
+
+    /// Syncs participant membership from an already-collected slice of live `Role::Stream`
+    /// sessions so callers that already locked `h.sessions` do not lock it twice.
+    pub fn sync_from_live_streams(&self, h: &Shared, live_streams: &[Arc<Session>]) {
         let stale: Vec<String> = {
             let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
             inner
                 .participants
                 .iter()
-                .filter(|p| !live_ids.contains(&p.launch_id))
+                .filter(|p| {
+                    !live_streams
+                        .iter()
+                        .any(|s| !s.stopping() && s.launch.id == p.launch_id)
+                })
                 .map(|p| p.launch_id.clone())
                 .collect()
         };
         for id in stale {
             self.unregister_stream(&id, &h.directory);
         }
-        for s in &live_streams {
-            let _ = self.register_stream(s);
+        for s in live_streams {
+            if !s.stopping() {
+                let _ = self.register_stream(s);
+            }
         }
     }
 
@@ -1107,9 +1118,9 @@ impl PartyHub {
     }
 }
 
-/// Syncs slot membership from `multiclient` when guests join, leave, or are swept.
-pub(crate) fn sync_slots(h: &Shared) {
-    h.party_audio.sync_from_sessions(h);
+/// Syncs slot membership from `multiclient` using already-collected live stream sessions.
+pub(crate) fn sync_slots_with_live(h: &Shared, live_streams: &[Arc<Session>]) {
+    h.party_audio.sync_from_live_streams(h, live_streams);
 }
 
 /// Called from `stream/control/extensions.rs` on incoming `0x554C` frames.

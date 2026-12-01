@@ -276,7 +276,7 @@ impl Host {
             control.machine.state(),
             State::Idle | State::Streaming | State::Suspended
         );
-        let present = || self.devices_present(&control.machine);
+        let present = || Self::devices_present(&facts, &control.machine);
         let mut seen = None;
         self.radeon.sync(
             || locked(&self.sessions).launching_devices(),
@@ -293,12 +293,11 @@ impl Host {
     }
     /// The devices that are part of the session now: those streaming, the owner and, while the
     /// game runs, those with a retained display.
-    fn devices_present(&self, machine: &Machine) -> BTreeSet<String> {
-        let now = self.session_facts();
-        let mut present = now.streaming;
+    fn devices_present(facts: &Facts, machine: &Machine) -> BTreeSet<String> {
+        let mut present = facts.streaming.clone();
         present.extend(machine.owner().map(str::to_owned));
-        if now.game_running {
-            present.extend(now.retained);
+        if facts.game_running {
+            present.extend(facts.retained.iter().cloned());
         }
         present
     }

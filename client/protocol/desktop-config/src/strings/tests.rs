@@ -27,7 +27,19 @@ fn placeholders_are_filled_in_order_or_by_index() {
     assert_eq!(fill("{{}} {}", &[&5]), "{} 5");
     assert_eq!(fill("no holes", &[&1]), "no holes");
     assert_eq!(fill("{}", &[]), "");
+    assert_eq!(fill("{10}", &[&0, &1, &2, &3, &4, &5, &6, &7, &8, &9, &"ten"]), "ten");
+    assert_eq!(fill("{bad} and {1a} and {}", &[&"first", &"second", &"third"]), "first and second and third");
+    assert_eq!(fill("{999999999999999999999999999999}", &[&"fallback"]), "fallback");
     with_lang(Lang::De, || assert_eq!(trf("Remove {}?", &[&"Büro"]), "Büro entfernen?"));
+}
+
+#[test]
+fn lang_index_matches_langs_table_in_constant_time() {
+    assert_eq!(Lang::all().count(), LANGS.len());
+    for (expected_idx, &(lang, ..)) in LANGS.iter().enumerate() {
+        assert_eq!(lang.index(), expected_idx, "{lang:?} discriminant must match LANGS order");
+        assert_eq!(LANGS[lang.index()].0, lang);
+    }
 }
 
 #[test]

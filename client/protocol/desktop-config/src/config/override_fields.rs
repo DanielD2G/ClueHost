@@ -7,6 +7,8 @@ macro_rules! settings_fields {
     (
         $(plain $field:ident),* $(,)?
         ;
+        $(bool $bool_field:ident),* $(,)?
+        ;
         $(retired $retired_key:literal => $retired_field:ident),* $(,)?
     ) => {
         pub(super) fn apply_field(
@@ -17,6 +19,9 @@ macro_rules! settings_fields {
             match key {
                 $(stringify!($field) => {
                     out.$field = serde_json::from_value(value.clone())?;
+                })*
+                $(stringify!($bool_field) => {
+                    out.$bool_field = serde_json::from_value(value.clone())?;
                 })*
                 "virtual_display_scale" => {
                     out.virtual_display_scale = migrate::render_scale(value)?;
@@ -39,6 +44,9 @@ macro_rules! settings_fields {
                 $(stringify!($field) => {
                     serde_json::to_value(&settings.$field).expect("setting serialize")
                 })*
+                $(stringify!($bool_field) => {
+                    serde_json::Value::Bool(settings.$bool_field)
+                })*
                 "virtual_display_scale" => {
                     serde_json::to_value(settings.virtual_display_scale).expect("setting serialize")
                 }
@@ -56,12 +64,23 @@ macro_rules! settings_fields {
         pub(super) fn field_differs(a: &Settings, b: &Settings, key: &str) -> Option<bool> {
             match key {
                 $(stringify!($field) => Some(a.$field != b.$field),)*
+                $(stringify!($bool_field) => Some(a.$bool_field != b.$bool_field),)*
                 "virtual_display_scale" => {
                     Some(a.virtual_display_scale != b.virtual_display_scale)
                 }
                 "virtual_display_dpi" => Some(a.virtual_display_dpi != b.virtual_display_dpi),
                 $($retired_key => Some(a.$retired_field != b.$retired_field),)*
                 _ => None,
+            }
+        }
+
+        impl Settings {
+            /// Reads a boolean setting by its JSON key without allocating or serializing the struct.
+            pub fn bool_field(&self, key: &str) -> Option<bool> {
+                match key {
+                    $(stringify!($bool_field) => Some(self.$bool_field),)*
+                    _ => None,
+                }
             }
         }
     };
@@ -78,140 +97,181 @@ settings_fields!(
     plain quality_min_short_edge,
     plain quality_min_fps,
     plain codec,
-    plain hdr,
-    plain hdr_desktop_brightness,
-    plain experimental_packed_444,
-    plain prefer_yuv444,
-    plain sdr_10bit,
     plain audio,
-    plain play_audio_on_host,
-    plain mute_audio,
-    plain audio_passthrough,
     plain window_mode,
-    plain windowed_launcher,
     plain video_scaling,
-    plain align_video_top,
-    plain vrr,
-    plain present_at_host_times,
-    plain vrr_tear_free,
     plain vrr_wait,
-    plain vsync,
     plain frame_pacing,
-    plain drop_late_frames,
-    plain host_frame_times,
-    plain fractional_vsync,
-    plain overlay,
     plain overlay_mode,
     plain overlay_position,
-    plain compact_overlay_device_info,
     plain mouse_mode,
     plain mouse_speed,
-    plain mouse_nav_buttons,
-    plain native_touchpad,
-    plain right_alt_as_meta,
-    plain capture_system_keys,
-    plain system_keys_fullscreen_only,
-    plain controllers,
-    plain multi_controller,
-    plain swap_face_buttons,
-    plain controller_motion,
-    plain controller_audio,
-    plain back_opens_menu,
-    plain back_as_guide,
     plain guide_hold_ms,
     plain gamepad_quit_combo,
     plain stream_menu_buttons,
-    plain controller_mouse,
     plain analog_scrolling,
-    plain mouse_fixed_step,
-    plain gamepad_touchpad_as_mouse,
     plain deadzone,
     plain stick_outer_deadzone,
     plain trigger_deadzone,
-    plain disable_rumble,
     plain rumble_feel,
-    plain background_controllers,
     plain decoder,
-    plain early_decode,
-    plain beam_race,
     plain beam_race_margin_ms,
     plain pyrowave_decoder,
     plain renderer,
     plain graphics_card,
     plain display_output,
-    plain video_planes,
-    plain high_performance_gpu_power,
-    plain microphone,
     plain mic_echo_cancel,
     plain mic_gain,
-    plain mic_noise_suppression,
-    plain mic_auto_gain,
-    plain cursor_shapes,
     plain network_grace_ms,
-    plain hide_connection_warnings,
-    plain client_roaming,
-    plain roaming_metered,
-    plain receive_coalescing,
-    plain jumbo_frames,
-    plain internet_play,
-    plain usb_forwarding,
     plain usb_auto,
-    plain clipboard_sync,
-    plain keyboard_follows_text_fields,
-    plain dual_screen,
     plain second_screen_width,
     plain second_screen_height,
-    plain tell_host_wireless,
-    plain tell_host_link_speed,
-    plain unbatched_input,
-    plain network_priority,
-    plain vulkan_video_first,
-    plain vulkan_rfi,
-    plain videotoolbox_rfi,
-    plain auto_reconnect,
-    plain auto_reconnect_default_on,
-    plain real_vrr_default_on,
-    plain kept_settings_checked,
-    plain virtual_display,
     plain host_display,
     plain error_correction,
     plain hdr_format,
     plain rtx_hdr,
     plain rtx_video,
-    plain sops,
     plain decode_queue_frames,
-    plain full_range,
     plain upscaling,
     plain upscale_sharpness,
-    plain frame_warp,
     plain open_on_start,
-    plain console_home,
     plain simple_smoothness,
     plain simple_picture,
     plain simple_hdr,
-    plain quick_resume,
-    plain input_only_any_host,
     plain home_layout,
     plain home_group,
     plain home_card_size,
     plain home_sort,
     plain home_order,
-    plain settings_more_open,
     plain setup_card_host,
-    plain setup_card_seen,
     plain ui_zoom,
     plain control_center_scale,
-    plain ui_zoom_auto_migrated,
-    plain high_contrast,
-    plain show_debug_settings,
     plain theme,
     plain reduce_motion,
     plain language,
-    plain check_updates,
-    plain post_stream_decode_time,
-    plain wake_relay,
+    ;
+    bool hdr,
+    bool hdr_desktop_brightness,
+    bool experimental_packed_444,
+    bool prefer_yuv444,
+    bool sdr_10bit,
+    bool play_audio_on_host,
+    bool mute_audio,
+    bool audio_passthrough,
+    bool windowed_launcher,
+    bool align_video_top,
+    bool vrr,
+    bool present_at_host_times,
+    bool vrr_tear_free,
+    bool vsync,
+    bool drop_late_frames,
+    bool host_frame_times,
+    bool fractional_vsync,
+    bool overlay,
+    bool compact_overlay_device_info,
+    bool mouse_nav_buttons,
+    bool native_touchpad,
+    bool right_alt_as_meta,
+    bool capture_system_keys,
+    bool system_keys_fullscreen_only,
+    bool controllers,
+    bool multi_controller,
+    bool swap_face_buttons,
+    bool controller_motion,
+    bool controller_audio,
+    bool back_opens_menu,
+    bool back_as_guide,
+    bool controller_mouse,
+    bool mouse_fixed_step,
+    bool gamepad_touchpad_as_mouse,
+    bool disable_rumble,
+    bool background_controllers,
+    bool early_decode,
+    bool beam_race,
+    bool video_planes,
+    bool high_performance_gpu_power,
+    bool microphone,
+    bool mic_noise_suppression,
+    bool mic_auto_gain,
+    bool cursor_shapes,
+    bool hide_connection_warnings,
+    bool client_roaming,
+    bool roaming_metered,
+    bool receive_coalescing,
+    bool jumbo_frames,
+    bool internet_play,
+    bool usb_forwarding,
+    bool clipboard_sync,
+    bool keyboard_follows_text_fields,
+    bool dual_screen,
+    bool tell_host_wireless,
+    bool tell_host_link_speed,
+    bool unbatched_input,
+    bool network_priority,
+    bool vulkan_video_first,
+    bool vulkan_rfi,
+    bool videotoolbox_rfi,
+    bool auto_reconnect,
+    bool auto_reconnect_default_on,
+    bool real_vrr_default_on,
+    bool kept_settings_checked,
+    bool virtual_display,
+    bool sops,
+    bool full_range,
+    bool frame_warp,
+    bool console_home,
+    bool quick_resume,
+    bool input_only_any_host,
+    bool settings_more_open,
+    bool setup_card_seen,
+    bool ui_zoom_auto_migrated,
+    bool high_contrast,
+    bool show_debug_settings,
+    bool check_updates,
+    bool post_stream_decode_time,
+    bool wake_relay,
     ;
     retired "adaptive_bitrate" => retired_busy_bitrate,
     retired "client_hint_bitrate" => retired_lost_bitrate,
     retired "keep_bitrate" => retired_keep_bitrate,
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bool_field_matches_every_serialized_bool_setting() {
+        let defaults = Settings::default();
+        let serialized = serde_json::to_value(&defaults).expect("serialize default Settings");
+        let object = serialized.as_object().expect("Settings serializes as JSON object");
+        let mut bool_count = 0;
+        for (key, value) in object {
+            match value.as_bool() {
+                Some(expected) => {
+                    bool_count += 1;
+                    assert_eq!(
+                        defaults.bool_field(key),
+                        Some(expected),
+                        "Settings::bool_field({key:?}) drifted from serde_json"
+                    );
+                }
+                None => {
+                    assert_eq!(
+                        defaults.bool_field(key),
+                        None,
+                        "non-bool field {key:?} must not return Some from bool_field"
+                    );
+                }
+            }
+        }
+        assert!(bool_count >= 75, "expected all boolean Settings fields, found {bool_count}");
+        assert_eq!(defaults.bool_field("unknown_setting_key"), None);
+
+        let mut flipped = defaults;
+        flipped.hdr = !flipped.hdr;
+        flipped.wake_relay = !flipped.wake_relay;
+        assert_eq!(flipped.bool_field("hdr"), Some(flipped.hdr));
+        assert_eq!(flipped.bool_field("wake_relay"), Some(flipped.wake_relay));
+    }
+}

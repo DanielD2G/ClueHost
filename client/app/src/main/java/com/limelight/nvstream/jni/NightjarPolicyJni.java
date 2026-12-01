@@ -318,6 +318,8 @@ public final class NightjarPolicyJni {
     public static native boolean decoderWatchesDisplayQueue(String decoderName);
 
     public static native long residencyOp(int op, long handle, long a, long b);
+    public static native long residencyOnOutputAndTrack(long handle, long inputToOutputNs, long nowNs,
+                                                        long contentIntervalNs);
     public static native long displayGateOp(int op, long handle, long a, long b, long c,
                                             boolean fa, boolean fb);
     public static native boolean displayGateStillHeld(long handle, int minBuckets, double maxSlope);

@@ -17,6 +17,7 @@ import org.robolectric.util.ReflectionHelpers;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /** PyroWave chosen on a device that cannot run it: the renderer keeps the reason for the stream's notice. */
@@ -107,6 +108,36 @@ public class PyroWaveDeviceRefusalTest {
                     new PreferenceConfiguration(), null, 0, false, false, "", null);
             assertFalse(renderer.isPyroWaveSupported());
             assertEquals(0, (int) ReflectionHelpers.getField(renderer, "pyroWaveUnavailableReason"));
+        }
+    }
+
+    @Test
+    public void isPyroWaveSupportedCachesVerdictPerSelectorAndInvalidatesOnFormatOrViewChange() {
+        ReflectionHelpers.setStaticField(MediaCodecHelper.class, "initialized", true);
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
+            PreferenceConfiguration prefs = new PreferenceConfiguration();
+            prefs.videoFormat = PreferenceConfiguration.FormatOption.FORCE_PYROWAVE;
+            prefs.useTextureView = false;
+            MediaCodecDecoderRenderer renderer = new MediaCodecDecoderRenderer(activity.get(),
+                    prefs, null, 0, false, false, "", null);
+            MediaCodecCodecSelector selector = ReflectionHelpers.getField(renderer, "codecSelector");
+
+            assertNull(ReflectionHelpers.getField(selector, "cachedPyroWaveSupported"));
+            assertFalse(renderer.isPyroWaveSupported());
+            assertEquals(Boolean.FALSE, ReflectionHelpers.getField(selector, "cachedPyroWaveSupported"));
+
+            // Overriding the cached verdict proves repeated calls return the cache without re-probing.
+            ReflectionHelpers.setField(selector, "cachedPyroWaveSupported", Boolean.TRUE);
+            assertTrue(renderer.isPyroWaveSupported());
+            assertTrue(renderer.isPyroWaveSupported());
+
+            // Switching to TextureView bypasses PyroWave immediately; clearing cache key re-probes.
+            prefs.useTextureView = true;
+            assertFalse(renderer.isPyroWaveSupported());
+            prefs.useTextureView = false;
+            ReflectionHelpers.setField(selector, "cachedPyroWaveFormat", PreferenceConfiguration.FormatOption.AUTO);
+            assertFalse(renderer.isPyroWaveSupported());
+            assertEquals(Boolean.FALSE, ReflectionHelpers.getField(selector, "cachedPyroWaveSupported"));
         }
     }
 }

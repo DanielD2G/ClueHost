@@ -22,6 +22,207 @@ const BARE_LEAST: f32 = 200.0;
 /// What a page's title keeps before the name of the running game gives way.
 const MIN_TITLE_ROOM: f32 = 160.0;
 
+/// Memoized base filter chips for All games, rebuilt only when `library` changes.
+struct AllGamesBaseChips {
+    library_gen: u64,
+    chips: Vec<console::FilterChip>,
+}
+
+/// Memoized search-narrowed filter chips for All games.
+struct AllGamesCountedChips {
+    library_gen: u64,
+    raw_query: String,
+    active_filter: console::LibraryFilter,
+    words: String,
+    chips: Vec<console::FilterChip>,
+}
+
+/// Memoized Genre/Length chip lists for All games, holding a clone of `Hosts::facts` so
+/// `Arc::make_mut` forces a new pointer whenever facts update.
+struct AllGamesFactsChips {
+    library_gen: u64,
+    facts: std::sync::Arc<std::collections::HashMap<String, nightjar_policy::game_info::cache::Facts>>,
+    genres: Vec<nightjar_policy::game_info::library::Choice<String>>,
+    lengths: Vec<nightjar_policy::game_info::library::Choice<nightjar_policy::game_info::library::Length>>,
+}
+
+/// Memoized All games filtered/sorted entry indices into `entries` (or `hidden` when Hidden).
+struct AllGamesShown {
+    library_gen: u64,
+    filter: console::LibraryFilter,
+    raw_query: String,
+    home_sort: crate::config::HomeSort,
+    home_order: HomeOrder,
+    recents: Vec<crate::config::Recent>,
+    genre: Option<String>,
+    length: Option<nightjar_policy::game_info::library::Length>,
+    facts: std::sync::Arc<std::collections::HashMap<String, nightjar_policy::game_info::cache::Facts>>,
+    indices: Vec<usize>,
+}
+
+/// Remembers that every game in `library_gen` is already present in `facts_asked`.
+struct AllGamesFactsAsked {
+    library_gen: u64,
+    facts_asked: std::sync::Arc<std::collections::HashSet<String>>,
+}
+
+fn cached_base_chips(ctx: &egui::Context, library: &console::Merged) -> std::sync::Arc<AllGamesBaseChips> {
+    let id = Id::unique("all-games-base-chips");
+    let lib_gen = library.generation();
+    if let Some(hit) = ctx.data(|d| d.get_temp::<std::sync::Arc<AllGamesBaseChips>>(id))
+        && hit.library_gen == lib_gen
+    {
+        return hit;
+    }
+    let mut chips = console::library_filters(library.shown());
+    if !library.hidden().is_empty() {
+        chips.push(console::FilterChip {
+            filter: console::LibraryFilter::Hidden,
+            store_name: None,
+            count: library.hidden().len(),
+        });
+    }
+    let fresh = std::sync::Arc::new(AllGamesBaseChips { library_gen: lib_gen, chips });
+    ctx.data_mut(|d| d.insert_temp(id, std::sync::Arc::clone(&fresh)));
+    fresh
+}
+
+fn cached_counted_chips(
+    ctx: &egui::Context,
+    library: &console::Merged,
+    base_chips: &[console::FilterChip],
+    raw_query: &str,
+    active_filter: &console::LibraryFilter,
+) -> std::sync::Arc<AllGamesCountedChips> {
+    let id = Id::unique("all-games-counted-chips");
+    let lib_gen = library.generation();
+    if let Some(hit) = ctx.data(|d| d.get_temp::<std::sync::Arc<AllGamesCountedChips>>(id))
+        && hit.library_gen == lib_gen
+        && hit.raw_query == raw_query
+        && hit.active_filter == *active_filter
+    {
+        return hit;
+    }
+    let words = raw_query.trim().to_lowercase();
+    let mut chips = base_chips.to_vec();
+    if !words.is_empty() {
+        count_chips(
+            &mut chips,
+            library.shown(),
+            library.shown_meta(),
+            library.hidden(),
+            library.hidden_meta(),
+            &words,
+        );
+        chips.retain(|c| c.count > 0 || c.filter == console::LibraryFilter::All || c.filter == *active_filter);
+    }
+    let fresh = std::sync::Arc::new(AllGamesCountedChips {
+        library_gen: lib_gen,
+        raw_query: raw_query.to_owned(),
+        active_filter: active_filter.clone(),
+        words,
+        chips,
+    });
+    ctx.data_mut(|d| d.insert_temp(id, std::sync::Arc::clone(&fresh)));
+    fresh
+}
+
+fn cached_facts_chips(
+    ctx: &egui::Context,
+    library: &console::Merged,
+    hosts: &Hosts,
+) -> std::sync::Arc<AllGamesFactsChips> {
+    let id = Id::unique("all-games-facts-chips");
+    let lib_gen = library.generation();
+    if let Some(hit) = ctx.data(|d| d.get_temp::<std::sync::Arc<AllGamesFactsChips>>(id))
+        && hit.library_gen == lib_gen
+        && std::sync::Arc::ptr_eq(&hit.facts, &hosts.facts)
+    {
+        return hit;
+    }
+    let pool_facts: Vec<_> = library
+        .shown_meta()
+        .iter()
+        .map(|meta| hosts.facts(&meta.facts_key))
+        .collect();
+    let genres = nightjar_policy::game_info::library::genres(&pool_facts);
+    let lengths = nightjar_policy::game_info::library::lengths(&pool_facts);
+    let fresh = std::sync::Arc::new(AllGamesFactsChips {
+        library_gen: lib_gen,
+        facts: std::sync::Arc::clone(&hosts.facts),
+        genres,
+        lengths,
+    });
+    ctx.data_mut(|d| d.insert_temp(id, std::sync::Arc::clone(&fresh)));
+    fresh
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cached_all_games_shown(
+    ctx: &egui::Context,
+    library: &console::Merged,
+    sources: &[Source<'_>],
+    hosts: &Hosts,
+    settings: &Settings,
+    recents: &[crate::config::Recent],
+    filter: &console::LibraryFilter,
+    raw_query: &str,
+    words: &str,
+    genre: Option<&str>,
+    length: Option<nightjar_policy::game_info::library::Length>,
+) -> std::sync::Arc<AllGamesShown> {
+    let id = Id::unique("all-games-shown");
+    let lib_gen = library.generation();
+    if let Some(hit) = ctx.data(|d| d.get_temp::<std::sync::Arc<AllGamesShown>>(id))
+        && hit.library_gen == lib_gen
+        && hit.filter == *filter
+        && hit.raw_query == raw_query
+        && hit.home_sort == settings.home_sort
+        && hit.home_order == settings.home_order
+        && hit.recents.as_slice() == recents
+        && hit.genre.as_deref() == genre
+        && hit.length == length
+        && std::sync::Arc::ptr_eq(&hit.facts, &hosts.facts)
+    {
+        return hit;
+    }
+    let entries = library.shown();
+    let (pool, pool_meta) = if *filter == console::LibraryFilter::Hidden {
+        (library.hidden(), library.hidden_meta())
+    } else {
+        (entries, library.shown_meta())
+    };
+    let played = console::Played { sources, recents };
+    let sorted = console::filtered(pool, filter, console::Sort::shown(settings, entries), played);
+    let has_facts_filter = genre.is_some() || length.is_some();
+    let mut indices = Vec::with_capacity(sorted.len());
+    for entry in sorted {
+        let idx = entry_index_in(pool, entry);
+        let meta = &pool_meta[idx];
+        if !words.is_empty() && !meta.title_lower.contains(words) {
+            continue;
+        }
+        if has_facts_filter && !nightjar_policy::game_info::library::shows(hosts.facts(&meta.facts_key), genre, length) {
+            continue;
+        }
+        indices.push(idx);
+    }
+    let fresh = std::sync::Arc::new(AllGamesShown {
+        library_gen: lib_gen,
+        filter: filter.clone(),
+        raw_query: raw_query.to_owned(),
+        home_sort: settings.home_sort,
+        home_order: settings.home_order,
+        recents: recents.to_vec(),
+        genre: genre.map(str::to_owned),
+        length,
+        facts: std::sync::Arc::clone(&hosts.facts),
+        indices,
+    });
+    ctx.data_mut(|d| d.insert_temp(id, std::sync::Arc::clone(&fresh)));
+    fresh
+}
+
 impl Launcher {
     /// Under an empty library, the way to games: wake a paired PC that can be woken, else go to the
     /// PCs, else add one.
@@ -295,18 +496,14 @@ impl Launcher {
         let sources: Vec<Source> = view.hosts.list.iter().map(Source::of).collect();
         let library = self.library.get(&sources, &self.hidden_games);
         let (entries, hidden) = (library.shown(), library.hidden());
-        let mut chips = console::library_filters(entries);
-        if !hidden.is_empty() {
-            chips.push(console::FilterChip { filter: console::LibraryFilter::Hidden, store_name: None, count: hidden.len() });
-        }
-        let words = self.library_query.trim().to_lowercase();
+        let base_chips = cached_base_chips(ui.ctx(), &library);
         // A filter whose games went away falls back to all of them (with only hidden ones left, to those).
-        if !chips.iter().any(|c| c.filter == self.library_filter) {
-            self.library_filter = chips.first().map_or(console::LibraryFilter::All, |c| c.filter.clone());
+        if !base_chips.chips.iter().any(|c| c.filter == self.library_filter) {
+            self.library_filter = base_chips.chips.first().map_or(console::LibraryFilter::All, |c| c.filter.clone());
         }
         // A chip exists only for games it shows: with none, the library itself is empty, or not
         // read yet.
-        if chips.is_empty() {
+        if base_chips.chips.is_empty() {
             if library_loading(view) {
                 ui.add_space(space::L);
                 loading_covers(ui, tr("Loading the games…"), LOADING_ROWS, true, self.cover_widest());
@@ -318,22 +515,54 @@ impl Launcher {
         }
         // While words narrow them each chip counts what it would show, and one that would show
         // nothing goes; All stays, and so does the chip chosen.
-        count_chips(&mut chips, entries, hidden, &words);
-        if !words.is_empty() {
-            chips.retain(|c| c.count > 0 || c.filter == console::LibraryFilter::All || c.filter == self.library_filter);
-        }
+        let counted = cached_counted_chips(
+            ui.ctx(),
+            &library,
+            &base_chips.chips,
+            &self.library_query,
+            &self.library_filter,
+        );
+        let chips = &counted.chips;
+        let words = counted.words.as_str();
         // IGDB's facts, with the player's keys: asked for once per game; the Genre and Length
         // chips come once some game has them.
         if view.hosts.facts_offered() {
-            let wanted: Vec<_> = entries.iter().chain(hidden).map(entry_game).filter(|(key, _)| !view.hosts.facts_asked(key)).map(|(_, game)| game).collect();
-            if !wanted.is_empty() {
-                commands.push(Command::WantFacts(wanted));
+            let asked_id = Id::unique("all-games-facts-asked");
+            let already_asked = ui.ctx().data(|d| {
+                d.get_temp::<std::sync::Arc<AllGamesFactsAsked>>(asked_id).is_some_and(|hit| {
+                    hit.library_gen == library.generation()
+                        && std::sync::Arc::ptr_eq(&hit.facts_asked, &view.hosts.facts_asked)
+                })
+            });
+            if !already_asked {
+                let wanted: Vec<_> = entries
+                    .iter()
+                    .zip(library.shown_meta())
+                    .chain(hidden.iter().zip(library.hidden_meta()))
+                    .filter(|(_, meta)| !view.hosts.facts_asked(&meta.facts_key))
+                    .map(|(entry, meta)| nightjar_policy::game_info::job::Game {
+                        name: entry.title.clone(),
+                        steam: meta.steam_id,
+                    })
+                    .collect();
+                if wanted.is_empty() {
+                    ui.ctx().data_mut(|d| {
+                        d.insert_temp(
+                            asked_id,
+                            std::sync::Arc::new(AllGamesFactsAsked {
+                                library_gen: library.generation(),
+                                facts_asked: std::sync::Arc::clone(&view.hosts.facts_asked),
+                            }),
+                        );
+                    });
+                } else {
+                    commands.push(Command::WantFacts(wanted));
+                }
             }
         }
-        let facts_of = |entry: &console::Entry| view.hosts.facts(&entry_game(entry).0);
-        let pool_facts: Vec<_> = entries.iter().map(facts_of).collect();
-        let genres = nightjar_policy::game_info::library::genres(&pool_facts);
-        let lengths = nightjar_policy::game_info::library::lengths(&pool_facts);
+        let facts_chips = cached_facts_chips(ui.ctx(), &library, view.hosts);
+        let genres = &facts_chips.genres;
+        let lengths = &facts_chips.lengths;
         // A choice whose games went away is dropped.
         if self.genre_filter.as_ref().is_some_and(|g| !genres.iter().any(|c| c.value.eq_ignore_ascii_case(g))) {
             self.genre_filter = None;
@@ -343,7 +572,7 @@ impl Launcher {
         }
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(space::S, space::S);
-            for chip in &chips {
+            for chip in chips {
                 let name = match &chip.filter {
                     console::LibraryFilter::All => tr("All").to_owned(),
                     console::LibraryFilter::Installed => tr("Installed").to_owned(),
@@ -377,7 +606,7 @@ impl Launcher {
                     if ui.selectable_label(self.genre_filter.is_none(), tr("Any genre")).clicked() {
                         picked = Some(None);
                     }
-                    for choice in &genres {
+                    for choice in genres {
                         let on = self.genre_filter.as_ref().is_some_and(|g| g.eq_ignore_ascii_case(&choice.value));
                         if ui.selectable_label(on, format!("{} ({})", choice.value, choice.count)).clicked() {
                             picked = Some(Some(choice.value.clone()));
@@ -398,7 +627,7 @@ impl Launcher {
                     if ui.selectable_label(self.length_filter.is_none(), tr("Any length")).clicked() {
                         picked = Some(None);
                     }
-                    for choice in &lengths {
+                    for choice in lengths {
                         if ui.selectable_label(self.length_filter == Some(choice.value), format!("{} ({})", tr(length_name(choice.value)), choice.count)).clicked() {
                             picked = Some(Some(choice.value));
                         }
@@ -412,10 +641,20 @@ impl Launcher {
         // The room a raised cover's ring needs at the top of the scroll comes out of the gap.
         ui.add_space(space::L - LIFT);
         let pool = if self.library_filter == console::LibraryFilter::Hidden { hidden } else { entries };
-        let played = console::Played { sources: &sources, recents: &self.recents };
-        let mut shown = matching(pool, &self.library_filter, &words, console::Sort::shown(&self.settings, entries), played);
-        let (genre, length) = (self.genre_filter.as_deref(), self.length_filter);
-        shown.retain(|entry| nightjar_policy::game_info::library::shows(facts_of(entry), genre, length));
+        let shown_cache = cached_all_games_shown(
+            ui.ctx(),
+            &library,
+            &sources,
+            view.hosts,
+            &self.settings,
+            &self.recents,
+            &self.library_filter,
+            &self.library_query,
+            words,
+            self.genre_filter.as_deref(),
+            self.length_filter,
+        );
+        let shown = &shown_cache.indices;
         // Installed is offered while anything is not, so with nothing installed it holds no game.
         if shown.is_empty() {
             ui.add_space(LIFT);
@@ -434,7 +673,7 @@ impl Launcher {
         }
         for wanted in [&self.restore_key, &self.focused_key].into_iter().flatten() {
             if let Some(game_key) = wanted.strip_prefix("game:")
-                && let Some(pos) = shown.iter().position(|e| e.key == game_key)
+                && let Some(pos) = shown.iter().position(|&idx| pool[idx].key == game_key)
             {
                 push_pinned_row(&mut pinned, Some(pos / columns));
             }
@@ -445,9 +684,9 @@ impl Launcher {
             let line = &shown[start..(start + columns).min(shown.len())];
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = POSTER_GAP;
-                for (col_idx, entry) in line.iter().enumerate() {
+                for (col_idx, &entry_idx) in line.iter().enumerate() {
                     let is_first = row_idx == 0 && col_idx == 0 && std::mem::take(&mut first);
-                    self.library_cover(ui, view, None, entry, width, is_first, commands);
+                    self.library_cover(ui, view, None, &pool[entry_idx], width, is_first, commands);
                 }
             });
         });
@@ -679,11 +918,11 @@ pub use helpers::{
     asked_start, at_sentence_start, join_target, playing_elsewhere, policy_role, running_name,
 };
 pub(super) use helpers::{
-    card_neighbour, entry_game, favourite_key, favourite_neighbour, head_refresh, host_clicked,
+    card_neighbour, entry_index_in, favourite_key, favourite_neighbour, head_refresh, host_clicked,
     length_name, library_loading, loading_covers, policy_control,
     resume_target, ring_clearance, running_app_id, running_entry, shown_art,
     small_stream_offer, summary_sources, PendingPlay, PlayState,
 };
 #[cfg(test)]
 pub(super) use helpers::plays_this_game;
-use helpers::{count_chips, matching};
+use helpers::count_chips;

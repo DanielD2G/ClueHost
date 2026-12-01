@@ -31,12 +31,17 @@ pub(super) fn rail_folded(section: &str) -> bool {
     !RAIL_MAIN.contains(&section)
 }
 
+/// Shared default [`Settings`] instance so per-frame settings rendering and diff checks never
+/// rebuild the 140-field struct.
+pub(super) fn default_settings() -> &'static Settings {
+    static DEFAULTS: std::sync::OnceLock<Settings> = std::sync::OnceLock::new();
+    DEFAULTS.get_or_init(Settings::default)
+}
+
 /// Whether a Debug setting is not at its default: the section then shows without "Show debug
 /// settings", so a changed diagnostic is never out of sight.
 pub(super) fn debug_changed(s: &Settings) -> bool {
-    // The defaults compared field-by-field once: this runs every frame.
-    static DEFAULTS: std::sync::OnceLock<Settings> = std::sync::OnceLock::new();
-    let defaults = DEFAULTS.get_or_init(Settings::default);
+    let defaults = default_settings();
     SECTION_KEYS[section_index(en("Debug"))].iter().flat_map(|keys| keys.iter()).any(|key| s.field_differs(defaults, key))
 }
 
@@ -616,7 +621,7 @@ impl Launcher {
             toggled: None,
             focus_first,
             reset_drawn: Vec::new(),
-            defaults: Settings::default(),
+            defaults: default_settings(),
             display,
             style,
             drawn: Vec::new(),

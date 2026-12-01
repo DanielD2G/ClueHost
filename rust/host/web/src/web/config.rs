@@ -292,6 +292,18 @@ fn ended_usb(h: &Shared) {
     }
 }
 
+const METADATA_TTL: Duration = Duration::from_secs(30);
+
+fn metadata_streaming(shared: &Shared) -> bool {
+    shared
+        .sessions
+        .lock()
+        .unwrap()
+        .active
+        .values()
+        .any(|session| !session.stopping())
+}
+
 fn metadata(
     shared: &Shared,
     gpu_inventory: impl FnOnce() -> anyhow::Result<Vec<butterpollo_win_graphics::capture::Gpu>>,
@@ -299,7 +311,7 @@ fn metadata(
 ) -> anyhow::Result<Value> {
     let mut cached = shared.metadata.lock().unwrap();
     if let Some((checked, value)) = cached.as_ref()
-        && checked.elapsed() < Duration::from_secs(5)
+        && (checked.elapsed() < METADATA_TTL || metadata_streaming(shared))
     {
         return Ok(value.clone());
     }

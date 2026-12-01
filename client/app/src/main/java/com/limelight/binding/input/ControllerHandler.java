@@ -471,19 +471,21 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
 
     static float applyTriggerDeadzone(float value, float deadzone) { return NightjarInputJni.applyTriggerDeadzone(value, deadzone); }
 
+    private static final ThreadLocal<float[]> STICK_DEADZONE_OUT = ThreadLocal.withInitial(() -> new float[2]);
+
     // Positive radius: inputs inside it are dropped. We're not normalizing here because we let the
     // computer handle the deadzones. Normalizing can make the deadzones larger than they should
     // be after the computer also evaluates the deadzone.
     // Zero or negative radius (anti-deadzone, as in Artemis): the magnitude is remapped from
     // [0.01, 1] to [|radius|, 1], so small movements jump past a controller's or game's own deadzone.
     static void applyStickDeadzone(Vector2d stickVector, float deadzoneRadius) {
-        float[] out = new float[2];
+        float[] out = STICK_DEADZONE_OUT.get();
         NightjarInputJni.applyStickDeadzone(stickVector.getX(), stickVector.getY(), deadzoneRadius, out);
         stickVector.initialize(out[0], out[1]);
     }
 
     static void applyStickDeadzone(Vector2d stickVector, float deadzoneRadius, float outerDeadzone) {
-        float[] out = new float[2];
+        float[] out = STICK_DEADZONE_OUT.get();
         NightjarInputJni.applyStickDeadzoneRange(stickVector.getX(), stickVector.getY(), deadzoneRadius, outerDeadzone, out);
         stickVector.initialize(out[0], out[1]);
     }
@@ -508,7 +510,8 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         public byte leftTrigger = 0x00, rightTrigger = 0x00;
         public short rightStickX = 0x0000, rightStickY = 0x0000, leftStickX = 0x0000, leftStickY = 0x0000;
         public volatile boolean mouseEmulationActive;
-        boolean quitComboPending, guideTapping;
+        volatile boolean quitComboPending;
+        boolean guideTapping;
         int quitButtons;
         final GuideHold guideHold = new GuideHold();
         final Runnable guideHoldRunnable = () -> {

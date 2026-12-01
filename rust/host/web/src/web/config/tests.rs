@@ -69,6 +69,57 @@ fn metadata_lists_render_only_gpus_independently_of_display_adapters() {
 }
 
 #[test]
+fn metadata_returns_populated_cache_without_hardware_enumeration_while_streaming() {
+    let fixture = Fixture::new();
+    let initial = metadata(
+        &fixture.host,
+        || Ok(hybrid_gpus()),
+        || Ok(integrated_display()),
+    )
+    .unwrap();
+
+    // Age the cache entry well past METADATA_TTL and start an active stream.
+    {
+        let mut cached = fixture.host.metadata.lock().unwrap();
+        let (_, value) = cached.take().unwrap();
+        let expired_at = Instant::now() - METADATA_TTL - Duration::from_secs(10);
+        *cached = Some((expired_at, value));
+    }
+    let session = fixture.session(
+        fixture.client(u32::MAX),
+        butterpollo_session::session::Role::Stream,
+    );
+
+    let during_stream = metadata(
+        &fixture.host,
+        || panic!("must not enumerate GPUs during an active stream when cache is populated"),
+        || panic!("must not enumerate displays during an active stream when cache is populated"),
+    )
+    .unwrap();
+    assert_eq!(during_stream, initial);
+
+    // Once the stream ends, an expired cache refreshes normally.
+    fixture
+        .host
+        .sessions
+        .lock()
+        .unwrap()
+        .active
+        .remove(&session.launch.id);
+    let mut refreshed = false;
+    let _ = metadata(
+        &fixture.host,
+        || {
+            refreshed = true;
+            Ok(hybrid_gpus())
+        },
+        || Ok(integrated_display()),
+    )
+    .unwrap();
+    assert!(refreshed, "expired cache should refresh once idle");
+}
+
+#[test]
 fn metadata_keeps_gpu_and_display_enumeration_failures_separate() {
     let fixture = Fixture::new();
     let missing_displays = metadata(

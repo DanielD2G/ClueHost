@@ -193,7 +193,7 @@ pub(in crate::ui) fn value_text(key: &str, s: &Settings, display: &Display, styl
         "theme" => tr(s.theme.label()).to_owned(),
         "home_card_size" => tr(s.home_card_size.label()).to_owned(),
         // The rest are switches.
-        _ => match serde_json::to_value(s).ok().and_then(|v| v.get(key).and_then(serde_json::Value::as_bool)) {
+        _ => match s.bool_field(key) {
             Some(true) => tr("On").to_owned(),
             Some(false) => tr("Off").to_owned(),
             None => String::new(),
@@ -347,7 +347,7 @@ pub(in crate::ui) struct Rows<'a> {
     /// The keys whose row was drawn: a second row of the same setting (Custom resolution,
     /// Bitrate) gets no Reset of its own.
     pub(super) reset_drawn: Vec<&'static str>,
-    pub(super) defaults: Settings,
+    pub(super) defaults: &'static Settings,
     pub(super) display: Display,
     pub(super) style: crate::glyphs::Style,
     /// The id of each row drawn, in order, with whether it sits behind its section's fold.
@@ -471,10 +471,16 @@ impl Rows<'_> {
         }
     }
 
+    /// Whether row `id` can possibly be shown or counted in this pass. Closed sections while
+    /// browsing and gated-out rows skip value formatting and `ctx.data` checks.
+    pub(super) fn accepts(&self, id: &'static str) -> bool {
+        self.shown && !(self.tv && super::tv::hides(id)) && (self.searching() || self.section == self.open)
+    }
+
     /// Whether the row `id` is drawn; draws the fold and the headings waiting for it. An `idle`
     /// row (`applies`) shows only in search.
     pub(super) fn shows(&mut self, ui: &mut Ui, id: &'static str, label: &str, description: &str, idle: bool) -> bool {
-        if !self.shown || (idle && !self.searching()) || (self.tv && super::tv::hides(id)) {
+        if !self.accepts(id) || (idle && !self.searching()) {
             return false;
         }
         let at = section_index(self.section);
@@ -547,6 +553,7 @@ impl Rows<'_> {
         if let Some(at) = self.fold_at.take() {
             self.fold_row(ui, at);
         }
+        flush_group_run(ui.ctx());
         let Some(fold) = self.fold.take() else { return };
         let name = tr(self.section);
         let words = if fold.open { trf("Fewer {} settings", &[&name]) } else { trf("More {} settings ({})", &[&name, &self.folded]) };

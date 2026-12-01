@@ -298,8 +298,13 @@ final class ControllerGamepadRouter {
                     rightStickX, rightStickY);
         }
         if (handler.conn.canSendControllerInput() && (activeControllerMask & (1 << controllerNumber)) != 0) {
-            NightjarInputJni.markSlotHasInput(handler.slotStateHandle, controllerNumber);
-            handler.controllerSlotsWithInput.set(controllerNumber, 1);
+            if (controllerNumber >= 0 && controllerNumber < ControllerHandler.MAX_GAMEPADS) {
+                if (handler.controllerSlotsWithInput.compareAndSet(controllerNumber, 0, 1)) {
+                    NightjarInputJni.markSlotHasInput(handler.slotStateHandle, controllerNumber);
+                }
+            } else {
+                NightjarInputJni.markSlotHasInput(handler.slotStateHandle, controllerNumber);
+            }
         }
     }
 

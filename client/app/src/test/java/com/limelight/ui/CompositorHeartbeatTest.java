@@ -206,4 +206,47 @@ public class CompositorHeartbeatTest {
         shadowOf(Looper.getMainLooper()).idle();
         assertNull(dot.getParent());
     }
+
+    @Test
+    public void fallbackToViewAlphaFreesSurfaceControlAndStartsDotWhenSurfaceControlInvalid() throws Exception {
+        FrameLayout window = new FrameLayout(RuntimeEnvironment.getApplication());
+        android.view.SurfaceView surfaceView = new android.view.SurfaceView(RuntimeEnvironment.getApplication());
+        CompositorHeartbeat heartbeat = CompositorHeartbeat.forStream(window, surfaceView);
+        android.os.HandlerThread fakeThread = new android.os.HandlerThread("fake-sc-heartbeat");
+        fakeThread.start();
+        try {
+            Class<?> modeClass = Class.forName("com.limelight.ui.CompositorHeartbeat$Mode");
+            Object scMode = org.robolectric.util.ReflectionHelpers.getStaticField(modeClass, "SURFACE_CONTROL_CLEAR");
+            org.robolectric.util.ReflectionHelpers.setField(heartbeat, "mode", scMode);
+            org.robolectric.util.ReflectionHelpers.setField(heartbeat, "running", true);
+            org.robolectric.util.ReflectionHelpers.setField(heartbeat, "scThread", fakeThread);
+
+            // SurfaceView is not attached, so hasValidSurfaceControl(surfaceView) is false.
+            // Fallback must still stop/free the SurfaceControl thread and start the View alpha dot.
+            org.robolectric.util.ReflectionHelpers.callInstanceMethod(
+                    heartbeat,
+                    "fallbackToViewAlphaOnMainThread",
+                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(android.view.Surface.class, null));
+            shadowOf(Looper.getMainLooper()).idle();
+
+            assertFalse("switched away from SurfaceControl mode", heartbeat.usesSurfaceControl());
+            assertNull("scThread was freed", org.robolectric.util.ReflectionHelpers.getField(heartbeat, "scThread"));
+            assertNull("scSurface was freed", org.robolectric.util.ReflectionHelpers.getField(heartbeat, "scSurface"));
+            assertNull("scLayer was freed", org.robolectric.util.ReflectionHelpers.getField(heartbeat, "scLayer"));
+            View dot = heartbeat.dot();
+            assertNotNull("fallback View alpha dot created", dot);
+            assertSame("fallback dot attached to window", window, dot.getParent());
+            assertEquals(View.VISIBLE, dot.getVisibility());
+            assertEquals(CompositorHeartbeat.FALLBACK_ALPHA_ONE, color(dot));
+
+            idle(CompositorHeartbeat.STREAM_INTERVAL_MS);
+            assertEquals(CompositorHeartbeat.FALLBACK_ALPHA_TWO, color(dot));
+
+            heartbeat.stop();
+            shadowOf(Looper.getMainLooper()).idle();
+            assertNull(dot.getParent());
+        } finally {
+            fakeThread.quit();
+        }
+    }
 }

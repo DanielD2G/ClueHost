@@ -118,16 +118,75 @@ pub(super) fn ambient_for(view: &View<'_>, host: u64, app: u32, title: &str) -> 
     }
 }
 
-/// Maps `(host, app_id)` to the first matching entry index once per frame so panel/shelf lookups
-/// stay O(1) instead of scanning all library entries per item.
-fn index_entries_by_copy(entries: &[console::Entry]) -> std::collections::HashMap<(u64, u32), usize> {
-    let mut index = std::collections::HashMap::with_capacity(entries.len());
-    for (idx, entry) in entries.iter().enumerate() {
-        for copy in &entry.copies {
-            index.entry((copy.host, copy.app_id)).or_insert(idx);
-        }
+/// Memoized Home shelf projection keyed on library generation, view settings, and recents.
+struct CachedHomeRow {
+    kind: console::RowKind,
+    filter: console::LibraryFilter,
+    key: String,
+    /// Indices into `library.shown()`.
+    game_indices: Vec<usize>,
+}
+
+struct HomeRowsCache {
+    library_gen: u64,
+    home_group: HomeGroup,
+    home_sort: crate::config::HomeSort,
+    home_order: HomeOrder,
+    recents: Vec<crate::config::Recent>,
+    shown_group: HomeGroup,
+    rows: Vec<CachedHomeRow>,
+}
+
+fn cached_home_rows(
+    ctx: &egui::Context,
+    library: &console::Merged,
+    sources: &[Source<'_>],
+    settings: &Settings,
+    recents: &[crate::config::Recent],
+) -> std::sync::Arc<HomeRowsCache> {
+    let cache_id = Id::unique("home-rows-cache");
+    let lib_gen = library.generation();
+    if let Some(hit) = ctx.data(|d| d.get_temp::<std::sync::Arc<HomeRowsCache>>(cache_id))
+        && hit.library_gen == lib_gen
+        && hit.home_group == settings.home_group
+        && hit.home_sort == settings.home_sort
+        && hit.home_order == settings.home_order
+        && hit.recents.as_slice() == recents
+    {
+        return hit;
     }
-    index
+    let entries = library.shown();
+    let shown_group = console::shown_group(settings.home_group, entries);
+    let played = console::Played { sources, recents };
+    let built = console::home_rows(entries, shown_group, console::Sort::shown(settings, entries), played);
+    let rows = built
+        .into_iter()
+        .map(|row| {
+            let key = row.key();
+            let game_indices = row
+                .games
+                .iter()
+                .map(|entry| entry_index_in(entries, entry))
+                .collect();
+            CachedHomeRow {
+                kind: row.kind,
+                filter: row.filter,
+                key,
+                game_indices,
+            }
+        })
+        .collect();
+    let fresh = std::sync::Arc::new(HomeRowsCache {
+        library_gen: lib_gen,
+        home_group: settings.home_group,
+        home_sort: settings.home_sort,
+        home_order: settings.home_order,
+        recents: recents.to_vec(),
+        shown_group,
+        rows,
+    });
+    ctx.data_mut(|d| d.insert_temp(cache_id, std::sync::Arc::clone(&fresh)));
+    fresh
 }
 
 /// When a recent game was last played, for its line: the store and the day if known.
@@ -169,13 +228,12 @@ impl Launcher {
             hero,
         } = data;
         let entries = library.shown();
-        let group = console::shown_group(self.settings.home_group, entries);
-        let played = console::Played { sources, recents: &self.recents };
-        let rows = console::home_rows(entries, group, console::Sort::shown(&self.settings, entries), played);
+        let home_rows = cached_home_rows(ui.ctx(), &library, sources, &self.settings, &self.recents);
+        let group = home_rows.shown_group;
+        let rows = &home_rows.rows;
         let loading = library_loading(view);
         // The rest of the running games and recents: the rail first, a shelf for what it cannot hold.
-        let entry_index = index_entries_by_copy(entries);
-        let entry_for = |host: u64, app: u32| entry_index.get(&(host, app)).map(|&idx| &entries[idx]);
+        let entry_for = |host: u64, app: u32| library.shown_entry_for(host, app);
         let has_cover = |host: u64, app: u32| entry_for(host, app).is_some_and(|e| e.cover().is_some());
         let is_hero = |host: u64, app: u32| {
             hero.as_ref()
@@ -264,7 +322,7 @@ impl Launcher {
                                     request_cover(ui, view, item.host, item.app_id, &response, commands);
                                 }
                                 let key = favourite_key(item);
-                                let game = console::entry_key_of(entries, item.host, item.app_id).unwrap_or(&key);
+                                let game = entry_for(item.host, item.app_id).map_or(key.as_str(), |e| e.key.as_str());
                                 this.focus_card(&response, &key, game, std::mem::take(&mut first));
                                 if response.clicked() {
                                     this.open(Screen::Game { host: item.host, app: item.app_id });
@@ -328,7 +386,7 @@ impl Launcher {
                     // One row per store (or one for the library), as many covers as fit and an All tile for
                     // the rest. The Grid view shows each row whole, as does a library of one kind by store.
                     let whole = this.settings.home_layout == HomeLayout::Grid || (rows.len() == 1 && group == HomeGroup::Store);
-                    for row in &rows {
+                    for row in rows {
                         let name = match &row.kind {
                             console::RowKind::Store { name, .. } => name.as_str(),
                             console::RowKind::Games => tr("Games"),
@@ -339,29 +397,29 @@ impl Launcher {
                             console::RowKind::Installed => tr("Installed"),
                             console::RowKind::NotInstalled => tr("Not installed"),
                         };
-                        this.shelf_head(ui, name, Some(row.games.len()), &mut actions_shown);
+                        this.shelf_head(ui, name, Some(row.game_indices.len()), &mut actions_shown);
                         // The List layout: every game of the row as a line, under each other.
                         if this.settings.home_layout == HomeLayout::List {
                             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-                            let row_key = row.key();
+                            let row_key = row.key.as_str();
                             let want_first = std::mem::take(&mut first);
                             let mut pinned = Vec::with_capacity(3);
-                            if want_first && this.focus_screen && this.restore_key.is_none() && !row.games.is_empty() {
+                            if want_first && this.focus_screen && this.restore_key.is_none() && !row.game_indices.is_empty() {
                                 push_pinned_row(&mut pinned, Some(0));
                             }
                             for wanted in [&this.restore_key, &this.focused_key].into_iter().flatten() {
-                                if let Some(rest) = wanted.strip_prefix(&row_key)
+                                if let Some(rest) = wanted.strip_prefix(row_key)
                                     && let Some(game_key) = rest.strip_prefix(":game:")
-                                    && let Some(pos) = row.games.iter().position(|e| e.key == game_key)
+                                    && let Some(pos) = row.game_indices.iter().position(|&idx| entries[idx].key == game_key)
                                 {
                                     push_pinned_row(&mut pinned, Some(pos));
                                 }
                             }
-                            ui.push_id(&row_key, |ui| {
-                                draw_culled_rows(ui, row.games.len(), LIST_ROW_H + space::XS, &pinned, |ui, idx| {
-                                    let entry = row.games[idx];
+                            ui.push_id(row_key, |ui| {
+                                draw_culled_rows(ui, row.game_indices.len(), LIST_ROW_H + space::XS, &pinned, |ui, idx| {
+                                    let entry = &entries[row.game_indices[idx]];
                                     let line = console::list_line(entry, console::last_played(entry, sources, &this.recents), now);
-                                    this.library_line(ui, view, &row_key, entry, &line, width.min(LIST_MAX_W), want_first && idx == 0, commands);
+                                    this.library_line(ui, view, row_key, entry, &line, width.min(LIST_MAX_W), want_first && idx == 0, commands);
                                     ui.add_space(space::XS);
                                 });
                             });
@@ -369,32 +427,37 @@ impl Launcher {
                         }
                         // The hero stands above its own shelf; the count and All still hold it.
                         let games: Vec<&console::Entry> = if whole {
-                            row.games.clone()
+                            row.game_indices.iter().map(|&idx| &entries[idx]).collect()
                         } else {
-                            row.games.iter().filter(|e| !e.copies.iter().any(|c| is_hero(c.host, c.app_id))).copied().collect()
+                            row.game_indices
+                                .iter()
+                                .map(|&idx| &entries[idx])
+                                .filter(|e| !e.copies.iter().any(|c| is_hero(c.host, c.app_id)))
+                                .collect()
                         };
                         let (shown, more) = if whole { (games.len(), false) } else { console::fit_row(games.len(), columns) };
                         // What a screen reader says for the tile: whose games it opens, and how many.
+                        let total_in_row = row.game_indices.len();
                         let said = match &row.kind {
-                            console::RowKind::Store { name, .. } | console::RowKind::Collection { name } => trf("All {} games, {}", &[name, &row.games.len()]),
-                            console::RowKind::Other => trf("All other apps, {}", &[&row.games.len()]),
+                            console::RowKind::Store { name, .. } | console::RowKind::Collection { name } => trf("All {} games, {}", &[name, &total_in_row]),
+                            console::RowKind::Other => trf("All other apps, {}", &[&total_in_row]),
                             console::RowKind::Games
                             | console::RowKind::Library
                             | console::RowKind::NoCollection
                             | console::RowKind::Installed
-                            | console::RowKind::NotInstalled => trf("All games, {}", &[&row.games.len()]),
+                            | console::RowKind::NotInstalled => trf("All games, {}", &[&total_in_row]),
                         };
                         let games = &games[..shown];
                         // At one column no cover fits beside the tile: the tile is the row.
                         let lines: Vec<&[&console::Entry]> = if games.is_empty() && more { vec![games] } else { games.chunks(columns).collect() };
-                        let row_key = row.key();
+                        let row_key = row.key.as_str();
                         let want_first = std::mem::take(&mut first);
                         let mut pinned = Vec::with_capacity(3);
                         if want_first && this.focus_screen && this.restore_key.is_none() && !lines.is_empty() {
                             push_pinned_row(&mut pinned, Some(0));
                         }
                         for wanted in [&this.restore_key, &this.focused_key].into_iter().flatten() {
-                            if let Some(rest) = wanted.strip_prefix(&row_key)
+                            if let Some(rest) = wanted.strip_prefix(row_key)
                                 && let Some(game_key) = rest.strip_prefix(":game:")
                                 && let Some(pos) = games.iter().position(|e| e.key == game_key)
                             {
@@ -406,16 +469,16 @@ impl Launcher {
                                 push_pinned_row(&mut pinned, Some(lines.len() - 1));
                             }
                         }
-                        ui.push_id(&row_key, |ui| {
+                        ui.push_id(row_key, |ui| {
                             draw_culled_rows(ui, lines.len(), cover_height(cover_w) + POSTER_CAPTION, &pinned, |ui, line_idx| {
                                 let line = lines[line_idx];
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = POSTER_GAP;
                                     for (col_idx, entry) in line.iter().enumerate() {
-                                        this.library_cover(ui, view, Some(&row_key), entry, cover_w, want_first && line_idx == 0 && col_idx == 0, commands);
+                                        this.library_cover(ui, view, Some(row_key), entry, cover_w, want_first && line_idx == 0 && col_idx == 0, commands);
                                     }
                                     if more && line.len() < columns {
-                                        let tile = all_tile(ui, row.games.len(), &said, cover_w);
+                                        let tile = all_tile(ui, total_in_row, &said, cover_w);
                                         this.focus_item(&tile, &format!("all:{row_key}"), want_first && line_idx == 0 && line.is_empty());
                                         if tile.clicked() {
                                             this.library_filter = row.filter.clone();

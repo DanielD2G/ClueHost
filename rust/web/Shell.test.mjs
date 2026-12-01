@@ -52,19 +52,41 @@ test('Search, the live badge and the theme sit in the command bar, and in the me
   assert.match(theme, /aria-pressed=\{theme === option\.value\}/);
 });
 
-test('Overview and the shell heartbeat share one /api/session/status poll', async () => {
-  const overview = source('pages/Overview.svelte');
-  assert.match(overview, /fetchSessionStatus\(\)/);
-  assert.doesNotMatch(overview, /api\.sessions\.status\(\)/);
+test('Overview, Sessions, Library and the shell heartbeat share one /api/session/status poll', async () => {
+  for (const page of ['pages/Overview.svelte', 'pages/Sessions.svelte', 'pages/Library.svelte']) {
+    const text = source(page);
+    assert.match(text, /fetchSessionStatus\(\)/, page);
+    assert.doesNotMatch(text, /api\.sessions\.status\(\)/, page);
+  }
   const mod = sessionMod;
+  const { route } = await server.ssrLoadModule('/src/lib/router.svelte.ts');
   const realFetch = globalThis.fetch;
+  const previousPath = route.path;
   let statusCalls = 0;
-  globalThis.fetch = async (url) => {
+  let guestCalls = 0;
+  let guestPollHeader = null;
+  let metadataCalls = 0;
+  globalThis.fetch = async (url, init) => {
     const path = String(url);
     if (path.endsWith('/api/session/status')) {
       statusCalls++;
       return new Response(
         JSON.stringify({ status: true, activeSessions: 1, appRunning: true, appName: 'Portal 2', appId: 1 }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (path.endsWith('/api/session-guests')) {
+      guestCalls++;
+      guestPollHeader = init?.headers?.['X-Rubylight-Poll'] ?? null;
+      return new Response(
+        JSON.stringify({ status: true, guests: [], waiting: [] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (path.endsWith('/api/metadata')) {
+      metadataCalls++;
+      return new Response(
+        JSON.stringify({ status: true, encoder_status: { state: 'ready', h264: true } }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       );
     }
@@ -75,15 +97,26 @@ test('Overview and the shell heartbeat share one /api/session/status poll', asyn
   };
   try {
     mod.session.state = 'signed-in';
+    route.path = '/';
     const [a, b] = await Promise.all([mod.fetchSessionStatus(), mod.fetchSessionStatus()]);
     assert.equal(a.appName, 'Portal 2');
     assert.equal(b.appName, 'Portal 2');
     assert.equal(statusCalls, 1, 'concurrent callers coalesce onto one request');
-    // Immediately afterwards, heartbeat skips a duplicate /api/session/status poll.
+    // Immediately afterwards on Home, heartbeat skips both duplicate /api/session/status and /api/session-guests.
     await mod.heartbeat();
-    assert.equal(statusCalls, 1, 'heartbeat reuses fresh Overview status');
+    assert.equal(statusCalls, 1, 'heartbeat reuses fresh status');
+    assert.equal(guestCalls, 0, 'heartbeat suppresses /api/session-guests on Home');
     assert.deepEqual(mod.session.live, { streams: 1, app: 'Portal 2' });
+    // Outside Home, heartbeat polls /api/session-guests marked as a background poll.
+    route.path = '/library';
+    await mod.heartbeat();
+    assert.equal(guestCalls, 1, 'heartbeat polls /api/session-guests outside Home');
+    assert.equal(guestPollHeader, '1');
+    // Concurrent metadata refreshes coalesce onto one request.
+    await Promise.all([mod.refreshMetadata(), mod.refreshMetadata()]);
+    assert.equal(metadataCalls, 1, 'concurrent metadata refreshes coalesce');
   } finally {
+    route.path = previousPath;
     globalThis.fetch = realFetch;
   }
 });

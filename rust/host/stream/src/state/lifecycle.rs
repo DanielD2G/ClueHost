@@ -135,6 +135,7 @@ impl Host {
                 self.end_app(None, why);
             }
             drop(teardown);
+            self.device_guests.wake_sweeper();
             return;
         }
         self.end_app(app, why);
@@ -142,6 +143,7 @@ impl Host {
         let displays = std::mem::take(&mut *self.app_display.lock().unwrap());
         drop((audio, displays));
         drop(teardown);
+        self.device_guests.wake_sweeper();
     }
 
     /// Releases the app's audio route once its processes have stopped, or at
@@ -228,12 +230,26 @@ impl Host {
             }
         };
         drop(audio);
-        if self.app_display.lock().unwrap().is_empty() {
-            return;
-        }
-        let config = self.config.read().unwrap().clone();
         // A stream that moved to another device, which runs now, gives its display up at once.
         let moved = self.moves.displays_to_release();
+        {
+            let mut displays = self.app_display.lock().unwrap();
+            if displays.is_empty() {
+                return;
+            }
+            let mut any_paused = false;
+            for (lease, paused) in displays.values_mut() {
+                if Arc::strong_count(lease) > 1 {
+                    *paused = None;
+                } else {
+                    any_paused = true;
+                }
+            }
+            if !any_paused && moved.is_empty() {
+                return;
+            }
+        }
+        let config = self.config_snapshot();
         // A press waiting for its stream keeps the displays it displaced; their grace starts
         // over if it fails.
         let held = self.moves.displays_held();
@@ -442,10 +458,16 @@ impl Host {
             tracing::warn!(%error, "party-audio startup speaker recovery failed");
         }
         let maintain_wake = Arc::new(tokio::sync::Notify::new());
-        // A launch or a stream that starts ends the maintenance loop's idle wait.
+        let device_guests = crate::multiclient::DeviceGuests::default();
+        // A launch or a stream that starts ends the maintenance loop's idle wait and wakes the
+        // parked guest sweeper thread.
         let sessions = Sessions::default().with_waker({
             let wake = maintain_wake.clone();
-            move || wake.notify_one()
+            let guest_wake = device_guests.sweeper_waker();
+            move || {
+                wake.notify_one();
+                guest_wake();
+            }
         });
         Ok(Arc::new(Self {
             #[cfg(any(test, feature = "test-support"))]
@@ -554,7 +576,7 @@ impl Host {
             nucleus: crate::nucleus::Registry::on_pc(),
             neural: Default::default(),
             nvidia_component: Default::default(),
-            device_guests: Default::default(),
+            device_guests,
         }))
     }
 }

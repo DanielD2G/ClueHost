@@ -130,3 +130,53 @@ fn kbm_transfer_away_from_owner_notifies_every_owner_session() {
     assert!(!guests.take_release(&owner_stream));
     assert!(!guests.take_release(&owner_input));
 }
+
+#[test]
+fn sweeper_parks_when_idle_wakes_on_signal_and_exits_promptly_on_stop() {
+    let f = Fixture::new();
+    assert!(!has_active_work(&f.host));
+
+    let weak = Arc::downgrade(&f.host);
+    let handle = std::thread::Builder::new()
+        .name("test-guests-sweeper".into())
+        .spawn(move || sweeper(&weak))
+        .unwrap();
+
+    // Let the sweeper complete its initial pass and park indefinitely on the condvar.
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(
+        !handle.is_finished(),
+        "sweeper should stay parked while idle"
+    );
+
+    // Stopping the host + waking the sweeper must exit far faster than SWEEP_EVERY (1 s).
+    let began = Instant::now();
+    f.host.stop.store(true, Ordering::Release);
+    f.host.device_guests.wake_sweeper();
+    handle.join().unwrap();
+    assert!(
+        began.elapsed() < Duration::from_millis(400),
+        "sweeper took {:?} to wake and exit on stop",
+        began.elapsed()
+    );
+}
+
+#[test]
+fn sweeper_exits_when_host_drops_without_stop_flag() {
+    let f = Fixture::new();
+    let weak = Arc::downgrade(&f.host);
+    let handle = std::thread::Builder::new()
+        .name("test-guests-sweeper-drop".into())
+        .spawn(move || sweeper(&weak))
+        .unwrap();
+
+    std::thread::sleep(Duration::from_millis(50));
+    let began = Instant::now();
+    drop(f);
+    handle.join().unwrap();
+    assert!(
+        began.elapsed() < Duration::from_millis(400),
+        "sweeper took {:?} to exit after Host drop",
+        began.elapsed()
+    );
+}

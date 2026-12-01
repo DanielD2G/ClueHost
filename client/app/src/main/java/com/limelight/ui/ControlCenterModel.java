@@ -111,6 +111,7 @@ public final class ControlCenterModel {
         public final Map<String, String> buttons;
         // What the dock was asked with: a step and a button's place are answers about the same offers.
         private final JSONObject request;
+        private List<String> cachedTabs;
 
         Dock(List<Page> pages, List<String> footer, Map<String, String> buttons, JSONObject request) {
             this.pages = Collections.unmodifiableList(pages);
@@ -144,6 +145,7 @@ public final class ControlCenterModel {
 
         /** Focused 4-tab drawer tabs that have at least one non-empty constituent page, in tab order. */
         public List<String> tabs() {
+            if (cachedTabs != null) return cachedTabs;
             List<String> shown = new ArrayList<>();
             for (String tab : TABS) {
                 for (String module : modulesOfTab(tab)) {
@@ -155,7 +157,8 @@ public final class ControlCenterModel {
                 }
             }
             if (shown.isEmpty()) shown.add(QUICK);
-            return shown;
+            cachedTabs = Collections.unmodifiableList(shown);
+            return cachedTabs;
         }
 
         /** The focused 4-tab drawer tab holding tile {@code id}, or null for footer actions. */
@@ -178,23 +181,17 @@ public final class ControlCenterModel {
         }
 
         /**
-         * Steps along the focused 4-tab drawer from {@code from}, stopping at both ends. Uses the Rust
-         * policy ({@code step_tab}) with a local mirror fallback if an older library lacks the op.
+         * Steps along the focused 4-tab drawer from {@code from}, stopping at both ends.
+         * Computed locally over {@link #tabs()} (which mirrors {@code control_center::Dock::step_tab})
+         * without re-serializing the dock request across JNI on every bumper press.
          */
         public String stepTab(String from, boolean forward) throws StreamMenuModel.Refused {
             String tab = tabOfModule(from);
-            try {
-                JSONObject ask = new JSONObject(request.toString()).put("op", "step_tab").put("from", tab).put("forward", forward);
-                return (String) ControlCenterModel.ask(ask);
-            } catch (StreamMenuModel.Refused e) {
-                List<String> shown = tabs();
-                int at = shown.indexOf(tab);
-                if (at < 0) return shown.get(0);
-                int to = forward ? Math.min(at + 1, shown.size() - 1) : Math.max(0, at - 1);
-                return shown.get(to);
-            } catch (JSONException | ClassCastException e) {
-                throw new StreamMenuModel.Refused("invalid", "unreadable tab step: " + e.getMessage());
-            }
+            List<String> shown = tabs();
+            int at = shown.indexOf(tab);
+            if (at < 0) return shown.get(0);
+            int to = forward ? Math.min(at + 1, shown.size() - 1) : Math.max(0, at - 1);
+            return shown.get(to);
         }
 
         /**

@@ -11,7 +11,7 @@
   import { api, type App, type SessionStatus } from '../lib/api';
   import { failed } from '../lib/feedback.svelte';
   import { poll } from '../lib/format';
-  import { refreshMetadata, session } from '../lib/session.svelte';
+  import { fetchSessionStatus, refreshMetadata, session } from '../lib/session.svelte';
   import { match, navigate } from '../lib/router.svelte';
 
   let apps = $state<App[] | null>(null);
@@ -43,7 +43,7 @@
 
   async function refreshStatus() {
     try {
-      status = await api.sessions.status();
+      status = await fetchSessionStatus();
     } catch {
       // The Running badge keeps its last state.
     }

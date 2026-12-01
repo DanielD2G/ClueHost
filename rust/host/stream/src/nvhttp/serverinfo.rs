@@ -228,7 +228,13 @@ pub fn serverinfo_response(
             sessions.pending.len().to_string(),
         );
         drop(sessions);
-        drop(expired);
+        if !expired.is_empty() {
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn_blocking(move || drop(expired));
+            } else {
+                drop(expired);
+            }
+        }
         counts
     } else {
         (String::new(), String::new())

@@ -9,6 +9,7 @@
   import LoadState from '../LoadState.svelte';
   import { api, type NvidiaComponent } from '../../lib/api';
   import { confirm, failed, notify } from '../../lib/feedback.svelte';
+  import { marked } from '../../lib/format';
   import { refreshMetadata, session } from '../../lib/session.svelte';
   import { reason } from './util';
 
@@ -33,7 +34,7 @@
   );
   const offered = $derived(session.metadata?.nvidia_enhancements);
 
-  async function load() {
+  async function load(asPoll = false) {
     clearTimeout(timer);
     const was = component?.state;
     try {
@@ -44,15 +45,16 @@
     } catch (error) {
       if (!alive) return;
       loadError = reason(error);
-      if (was && busyStates.includes(was)) timer = setTimeout(load, 2000);
+      // A poll, not someone at the console (sleep after idle).
+      if (was && busyStates.includes(was)) timer = setTimeout(() => void marked(() => load(true)), 2000);
       return;
     }
     if (busyStates.includes(component.state)) {
-      timer = setTimeout(load, 1000);
+      timer = setTimeout(() => void marked(() => load(true)), 1000);
     } else if (was && busyStates.includes(was)) {
       if (component.state === 'ready' && was !== 'remove') notify('NVIDIA components installed.', 'ok');
       // The settings and the app editor show what the GPU and driver offer now.
-      refreshMetadata().catch(() => {});
+      (asPoll ? marked(refreshMetadata) : refreshMetadata()).catch(() => {});
     }
   }
 
@@ -89,7 +91,9 @@
     }
   }
 
-  onMount(load);
+  onMount(() => {
+    void load();
+  });
   onDestroy(() => {
     alive = false;
     clearTimeout(timer);

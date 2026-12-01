@@ -76,11 +76,14 @@ export function poll(task: () => Promise<unknown> | void, interval: number): () 
         // The page shows its own error state.
       }
     }
-    timer = setTimeout(run, interval);
+    if (!stopped) timer = setTimeout(run, interval);
   };
   void run();
   return () => {
     stopped = true;
-    if (timer) clearTimeout(timer);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
   };
 }

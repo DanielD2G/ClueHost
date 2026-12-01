@@ -14,6 +14,7 @@ import type { LiveState } from './shell';
 const STATUS_FRESH_MS = 2500;
 let lastStatusAt = 0;
 let statusFlight: Promise<SessionStatus> | null = null;
+let metadataFlight: Promise<Metadata> | null = null;
 
 export const session = $state({
   state: 'checking' as 'checking' | 'unavailable' | 'signed-out' | 'needs-setup' | 'signed-in',
@@ -77,14 +78,26 @@ export function signedOut() {
   session.guestStatus = null;
   lastStatusAt = 0;
   statusFlight = null;
+  metadataFlight = null;
   if (route.path !== '/login') {
     const back = route.path === '/' ? '' : `?next=${encodeURIComponent(route.path + route.search)}`;
     navigate(`/login${back}`, { replace: true, force: true });
   }
 }
 
-export async function refreshMetadata() {
-  session.metadata = await api.metadata();
+export function refreshMetadata(): Promise<Metadata> {
+  if (metadataFlight) return metadataFlight;
+  const run = api
+    .metadata()
+    .then((metadata) => {
+      session.metadata = metadata;
+      return metadata;
+    })
+    .finally(() => {
+      if (metadataFlight === run) metadataFlight = null;
+    });
+  metadataFlight = run;
+  return run;
 }
 
 /** Pairing requests waiting for a PIN, shown on every page. */
@@ -94,8 +107,8 @@ export async function refreshPending() {
 }
 
 /**
- * Reads `/api/session/status` once for concurrent callers (Overview's 2 s poll and the shell
- * heartbeat) and keeps `session.live` fresh so the heartbeat skips redundant polls.
+ * Reads `/api/session/status` once for concurrent callers (Home, Sessions and Library polls
+ * alongside the shell heartbeat) and keeps `session.live` fresh so the heartbeat skips redundant polls.
  */
 export function fetchSessionStatus(): Promise<SessionStatus> {
   if (statusFlight) return statusFlight;
@@ -159,5 +172,6 @@ export async function heartbeat(): Promise<void> {
     return;
   }
   await refreshLive();
-  await refreshGuests();
+  // Home polls /api/session-guests itself; the shell banner only appears outside Home.
+  if (route.path !== '/') await refreshGuests();
 }

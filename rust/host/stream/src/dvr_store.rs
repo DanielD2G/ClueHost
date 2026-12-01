@@ -327,6 +327,40 @@ pub fn used_bytes(clips: &[ClipSummary]) -> u64 {
     clips.iter().map(|clip| clip.size_bytes).sum()
 }
 
+/// Fast quota scan for `dvr::status()` polling: sums valid `<id>.mp4` lengths that have a
+/// matching `<id>.json` sidecar in one directory pass without opening or JSON-parsing sidecars.
+pub fn used_bytes_fast(dir: &Path) -> u64 {
+    if refused(dir) {
+        return 0;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut sidecars = std::collections::HashSet::new();
+    let mut videos: Vec<(String, u64)> = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if let Some(id) = name.strip_suffix(".json") {
+            if quota::valid_clip_id(id) {
+                sidecars.insert(id.to_owned());
+            }
+        } else if let Some(id) = name.strip_suffix(".mp4")
+            && quota::valid_clip_id(id)
+            && let Ok(meta) = entry.metadata()
+            && meta.is_file()
+        {
+            videos.push((id.to_owned(), meta.len()));
+        }
+    }
+    videos
+        .into_iter()
+        .filter(|(id, _)| sidecars.contains(id))
+        .map(|(_, len)| len)
+        .sum()
+}
+
 /// Encodes a `(created_unix_ms, id)` pagination cursor using a URL-safe `.` separator so
 /// pagination remains monotonic even if the anchor clip is later deleted or evicted by quota.
 fn encode_cursor(clip: &ClipSummary) -> String {
@@ -390,12 +424,18 @@ pub fn delete(dir: &Path, id: &str) -> io::Result<bool> {
     Ok(found)
 }
 
-/// Clip `id`'s summary, when it is saved.
+/// Clip `id`'s summary, when it is saved. Reads its video metadata and sidecar directly without
+/// scanning the directory.
 pub fn find(dir: &Path, id: &str) -> Option<ClipSummary> {
-    if !quota::valid_clip_id(id) {
+    if refused(dir) || !quota::valid_clip_id(id) {
         return None;
     }
-    list(dir).into_iter().find(|clip| clip.id == id)
+    let size = std::fs::metadata(video_path(dir, id)).ok()?.len();
+    let text = std::fs::read(sidecar_path(dir, id)).ok()?;
+    let mut clip: ClipSummary = serde_json::from_slice(&text).ok()?;
+    clip.id = id.to_owned();
+    clip.size_bytes = size;
+    Some(clip)
 }
 
 #[cfg(test)]

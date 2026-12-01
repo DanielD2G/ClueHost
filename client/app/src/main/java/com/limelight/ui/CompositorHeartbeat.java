@@ -420,8 +420,7 @@ public final class CompositorHeartbeat {
 
     @RequiresApi(Build.VERSION_CODES.Q)
     void fallbackToViewAlphaOnMainThread(Surface failedSurface) {
-        if (!running || stopped || !isSurfaceControlMode(mode)
-                || scSurface != failedSurface || !hasValidSurfaceControl(targetSurfaceView)) {
+        if (!running || stopped || !isSurfaceControlMode(mode) || scSurface != failedSurface) {
             return;
         }
         stopSurfaceControl();

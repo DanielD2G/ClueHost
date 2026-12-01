@@ -295,6 +295,22 @@ static WATCH: Mutex<Watch> = Mutex::new(Watch {
     synced: None,
 });
 static RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// Panic-safe RAII guard ensuring `RUNNING` clears even if a Playnite sync panics.
+struct RunningGuard(&'static AtomicBool);
+
+impl RunningGuard {
+    fn acquire(flag: &'static AtomicBool) -> Option<Self> {
+        (!flag.swap(true, Ordering::AcqRel)).then_some(Self(flag))
+    }
+}
+
+impl Drop for RunningGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 fn sync_if_due(
     watch: &mut Watch,
     pid: u32,
@@ -320,11 +336,15 @@ fn sync_if_due(
 }
 /// The auto-sync check, every 30 seconds: keep the fullscreen entry as set,
 /// and sync when Playnite starts, the settings change, or every ten minutes.
+/// Deferred while streaming.
 pub fn watch(h: &Shared) {
-    let settings = Settings::from_config(&h.config.read().unwrap());
-    if RUNNING.swap(true, Ordering::AcqRel) {
+    if crate::updater::streaming(h) {
         return;
     }
+    let settings = Settings::from_config(&h.config.read().unwrap());
+    let Some(_running) = RunningGuard::acquire(&RUNNING) else {
+        return;
+    };
     let wanted = settings.enabled && settings.fullscreen_entry;
     // Compare before cloning: the entry step is skipped when it would change nothing, so the
     // tick does not take the app library's write lock and serialize it for the common case.
@@ -350,7 +370,6 @@ pub fn watch(h: &Shared) {
     {
         tracing::warn!(error = %format!("{error:#}"), "Playnite library sync failed; retrying on the next check");
     }
-    RUNNING.store(false, Ordering::Release);
 }
 
 /// `/api/playnite/status`.

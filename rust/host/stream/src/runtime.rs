@@ -595,7 +595,7 @@ pub async fn maintain(
             let h = h.clone();
             spawn_exclusive(&waking, move || crate::wake::tick(&h));
         }
-        if Instant::now() >= steam_at {
+        if Instant::now() >= steam_at && !crate::updater::streaming(&h) {
             steam_at = Instant::now() + Duration::from_secs(30);
             // SteamGridDB covers on a thread of their own: a slow answer never holds the library
             // checks.
@@ -632,21 +632,27 @@ pub async fn maintain(
             }
             removal_at = crate::neural::removal_due_at(&h);
         }
-        // An update in any active phase keeps the host on its busy tick,
-        // where `poll` runs as before. On a resting host only the updater's
-        // own tidy and report are due, and only then does a task start.
-        if !resting || crate::updater::housekeeping_due() {
+        // Poll the updater only when an update is in flight or its periodic
+        // tidy/report housekeeping is due, never on every 100 ms streaming tick.
+        if crate::updater::active(&h) || crate::updater::housekeeping_due() {
             // It hashes the downloaded installer, up to hundreds of megabytes.
             let h = h.clone();
             spawn_exclusive(&updating, move || crate::updater::poll(&h));
         }
         auto_lock.poll(&h);
         let recovery_pending = butterpollo_win_display::display_recovery::has_pending();
+        let session_ready = if display_recovery.needs_session_check(recovery_pending, resting) {
+            tokio::task::spawn_blocking(recovery_session_ready)
+                .await
+                .unwrap_or(false)
+        } else {
+            false
+        };
         display_recovery.poll(
             Instant::now(),
             recovery_pending,
             resting,
-            recovery_session_ready(),
+            || session_ready,
             |active, result| {
                 let wake = wake.clone();
                 spawn_exclusive(&active, move || {
@@ -701,6 +707,7 @@ pub async fn maintain(
             () = wake.notified() => {}
         }
     }
+    h.device_guests.wake_sweeper();
 }
 
 fn recovery_session_ready() -> bool {
@@ -756,12 +763,16 @@ impl DisplayRecoveryRetry {
         }
     }
 
+    fn needs_session_check(&self, pending: bool, resting: bool) -> bool {
+        pending && resting && !self.active.load(Ordering::Acquire)
+    }
+
     fn poll(
         &mut self,
         now: Instant,
         pending: bool,
         resting: bool,
-        session_ready: bool,
+        session_ready: impl FnOnce() -> bool,
         mut spawn: impl FnMut(
             Arc<AtomicBool>,
             Arc<std::sync::Mutex<Option<std::result::Result<bool, String>>>>,
@@ -776,7 +787,7 @@ impl DisplayRecoveryRetry {
         if !resting || self.active.load(Ordering::Acquire) {
             return;
         }
-        if !session_ready {
+        if !session_ready() {
             self.waiting_for_session = true;
             // Wake on a bounded backoff instead of leaving next_at None (delays
             // unlock recovery) or expired in the past (busy-spins maintain()).

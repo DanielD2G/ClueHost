@@ -18,7 +18,7 @@ use butterpollo_session::{
 use std::{
     collections::BTreeSet,
     sync::{
-        Condvar, Mutex, MutexGuard, PoisonError, Weak,
+        Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -48,6 +48,48 @@ struct OwnerRelease {
     seen: std::collections::HashMap<String, u64>,
 }
 
+/// Epoch-based condvar waker for the background `guests` sweeper thread so it parks with zero
+/// wakeups when idle and cannot lose a wakeup racing between state inspection and parking.
+#[derive(Default)]
+struct SweepWake {
+    epoch: Mutex<u64>,
+    condvar: Condvar,
+}
+
+impl SweepWake {
+    fn notify(&self) {
+        let mut epoch = locked(&self.epoch);
+        *epoch = epoch.wrapping_add(1);
+        self.condvar.notify_all();
+    }
+
+    fn epoch(&self) -> u64 {
+        *locked(&self.epoch)
+    }
+
+    fn wait_while_unchanged(&self, seen: u64, timeout: Option<Duration>) {
+        let mut epoch = locked(&self.epoch);
+        match timeout {
+            None => {
+                while *epoch == seen {
+                    epoch = self
+                        .condvar
+                        .wait(epoch)
+                        .unwrap_or_else(PoisonError::into_inner);
+                }
+            }
+            Some(dur) => {
+                if *epoch == seen {
+                    let _ = self
+                        .condvar
+                        .wait_timeout(epoch, dur)
+                        .unwrap_or_else(PoisonError::into_inner);
+                }
+            }
+        }
+    }
+}
+
 /// The host's guests, on [`Host::device_guests`].
 #[derive(Default)]
 pub struct DeviceGuests {
@@ -68,6 +110,14 @@ pub struct DeviceGuests {
     /// Each guest's controllers in the pool (`controller_sessions::key` of its launch), to
     /// unplug when it may no longer play.
     pads: Mutex<std::collections::BTreeMap<u32, String>>,
+    /// Wakes the parked `guests` sweeper thread when sessions, guests, or shutdown change.
+    sweep_wake: Arc<SweepWake>,
+}
+
+impl Drop for DeviceGuests {
+    fn drop(&mut self) {
+        self.sweep_wake.notify();
+    }
 }
 
 /// A join, as the launch request asks it.
@@ -102,14 +152,45 @@ pub fn start(h: &Shared) {
     }
 }
 
+/// Whether the sweeper has active sessions, guests, deadlines, or cleanup state that need
+/// periodic 1 s ticks; otherwise it parks indefinitely until woken by a state change or stop.
+fn has_active_work(h: &Host) -> bool {
+    let has_sessions = {
+        let sessions = locked(&h.sessions);
+        !sessions.active.is_empty() || !sessions.pending.is_empty()
+    };
+    if has_sessions {
+        return true;
+    }
+    let guests = &h.device_guests;
+    if guests.releasing.load(Ordering::Acquire)
+        || guests.streaming.load(Ordering::Acquire)
+        || !locked(&guests.pads).is_empty()
+        || locked(&guests.local).is_some()
+        || !h.party_audio.is_empty()
+    {
+        return true;
+    }
+    let state = locked(&guests.state);
+    !state.guests().is_empty() || state.waiting().next().is_some()
+}
+
 fn sweeper(host: &Weak<Host>) {
     loop {
-        std::thread::sleep(SWEEP_EVERY);
         let Some(h) = host.upgrade() else { return };
         if h.stop.load(Ordering::Acquire) {
             return;
         }
+        let seen = h.device_guests.sweep_wake.epoch();
         sweep(&h);
+        if h.stop.load(Ordering::Acquire) {
+            return;
+        }
+        let timeout = has_active_work(&h).then_some(SWEEP_EVERY);
+        let wake = h.device_guests.sweep_wake.clone();
+        // Release the strong Host reference before parking so dropping Host wakes and stops us.
+        drop(h);
+        wake.wait_while_unchanged(seen, timeout);
     }
 }
 
@@ -128,7 +209,7 @@ pub(crate) fn sweep(h: &Shared) {
     let guests = &h.device_guests;
     let owner_gen_before = locked(&guests.owner_release).generation;
     let game = running_game(h);
-    let (live, live_owners): (BTreeSet<String>, BTreeSet<String>) = {
+    let (live, live_owners, live_streams): (BTreeSet<String>, BTreeSet<String>, Vec<Arc<Session>>) = {
         let sessions = locked(&h.sessions);
         let live = sessions
             .pending
@@ -148,7 +229,15 @@ pub(crate) fn sweep(h: &Shared) {
             .filter(|s| !s.stopping() && s.launch.guest().is_none())
             .map(|s| s.launch.id.clone())
             .collect();
-        (live, live_owners)
+        let live_streams = sessions
+            .active
+            .values()
+            .filter(|s| {
+                !s.stopping() && s.launch.role == butterpollo_session::session::Role::Stream
+            })
+            .cloned()
+            .collect();
+        (live, live_owners, live_streams)
     };
     let (game_ended, expired, keyboard_mouse, live_guests, streaming, unplug_pads) = {
         let mut state = locked(&guests.state);
@@ -240,7 +329,7 @@ pub(crate) fn sweep(h: &Shared) {
             "a guest's controllers were unplugged with its stream"
         );
     }
-    crate::stream::party_audio::sync_slots(h);
+    crate::stream::party_audio::sync_slots_with_live(h, &live_streams);
 }
 
 /// Watches the PC's own keyboard and mouse while a guest may hold them, and only then.
@@ -288,6 +377,17 @@ fn end_stream(h: &Host, launch: &str, ended: Ended) {
 }
 
 impl DeviceGuests {
+    /// Wakes the background `guests` sweeper thread when parked idle.
+    pub fn wake_sweeper(&self) {
+        self.sweep_wake.notify();
+    }
+
+    /// Callback suitable for [`butterpollo_session::session::Sessions::with_waker`].
+    pub(crate) fn sweeper_waker(&self) -> Arc<dyn Fn() + Send + Sync> {
+        let wake = self.sweep_wake.clone();
+        Arc::new(move || wake.notify())
+    }
+
     /// Decides a join before the launch takes the launch lock: it may wait up to
     /// [`APPROVAL_WAIT`] for the owner's answer, and other launches, the owner's among them, go on
     /// meanwhile.
@@ -347,6 +447,7 @@ impl DeviceGuests {
         for launch in &expired {
             end_stream(h, launch, Ended::Expired);
         }
+        self.wake_sweeper();
         let id = match admission {
             Admission::Granted { id, permission } => {
                 tracing::info!(client = %join.client.name, guest = id, permission = permission.as_str(), "device joins as a guest");
@@ -444,6 +545,7 @@ impl DeviceGuests {
         if valid {
             locked(&self.pads).insert(id, crate::controller_sessions::key(launch));
             self.streaming.store(true, Ordering::Release);
+            self.wake_sweeper();
             true
         } else {
             locked(&self.pads).remove(&id);
@@ -695,6 +797,7 @@ impl DeviceGuests {
             return Err(ActionError::NotFound);
         }
         self.answered.notify_all();
+        self.wake_sweeper();
         tracing::info!(
             request = id,
             permission = permission.as_str(),
@@ -708,6 +811,7 @@ impl DeviceGuests {
             return Err(ActionError::NotFound);
         }
         self.answered.notify_all();
+        self.wake_sweeper();
         tracing::info!(request = id, "join denied");
         Ok(())
     }
@@ -723,6 +827,7 @@ impl DeviceGuests {
         }
         let still_streaming = locked(&self.state).streaming();
         self.streaming.store(still_streaming, Ordering::Release);
+        self.wake_sweeper();
         Ok(())
     }
 
@@ -738,6 +843,7 @@ impl DeviceGuests {
         }
         let still_streaming = locked(&self.state).streaming();
         self.streaming.store(still_streaming, Ordering::Release);
+        self.wake_sweeper();
         Ok(())
     }
 
@@ -761,6 +867,7 @@ impl DeviceGuests {
         {
             h.controller_sessions.unplug(&key);
         }
+        self.wake_sweeper();
         tracing::info!(
             guest = id,
             permission = permission.as_str(),

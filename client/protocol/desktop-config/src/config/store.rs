@@ -84,6 +84,23 @@ fn keep_readable_hosts(hosts: &mut serde_json::Value) {
     );
 }
 
+/// controllers.json with unreadable or invalid controller entries stripped, so one corrupted
+/// controller mapping never wipes every other controller's mapping.
+fn keep_readable_controller_mappings(value: &mut serde_json::Value) {
+    let Some(map) = value.as_object_mut() else {
+        *value = serde_json::Value::Object(serde_json::Map::new());
+        return;
+    };
+    map.retain(|key, entry| {
+        let readable = serde_json::from_value::<crate::gamepad_types::Mapping>(entry.clone())
+            .is_ok_and(|mapping| mapping.valid());
+        if !readable {
+            eprintln!("nightjar: leaving out controller mapping {key}: unreadable or invalid");
+        }
+        readable
+    });
+}
+
 pub(super) const HOTKEYS_FILE: &str = "stream_hotkeys.json";
 /// stream_hotkeys.json's format: `{"version": 1, "bindings": {"quit": "CTRL+F9", "overlay": "off"}}`.
 const HOTKEYS_VERSION: u64 = 1;
@@ -317,7 +334,7 @@ impl Store {
 
     pub fn controller_mappings(&self) -> BTreeMap<String, crate::gamepad_types::Mapping> {
         let mut mappings: BTreeMap<String, crate::gamepad_types::Mapping> =
-            self.read_or_keep_readable("controllers.json", |_| {});
+            self.read_or_keep_readable("controllers.json", keep_readable_controller_mappings);
         mappings.retain(|_, mapping| mapping.valid());
         mappings
     }
@@ -708,4 +725,42 @@ fn host_key(host: &str) -> Option<String> {
 
 fn host_path_segment(host: &str) -> String {
     host_key(host).unwrap_or_else(|| "h-empty".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn controller_mappings_keeps_valid_entries_when_one_entry_is_corrupted() {
+        let dir = std::env::temp_dir().join(format!(
+            "nightjar-controllers-partial-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::at(dir.clone()).unwrap();
+        let raw = r#"{
+            "usb:1532:0717": {"name": "Razer Kishi", "deadzone": 7, "connect_as": 1},
+            "usb:corrupt:type": {"name": "Broken", "deadzone": "not-a-number"},
+            "usb:corrupt:shape": "not-an-object",
+            "usb:045e:028e": {"name": "Xbox 360", "deadzone": 12, "connect_as": 2}
+        }"#;
+        std::fs::write(dir.join("controllers.json"), raw).unwrap();
+
+        let loaded = store.controller_mappings();
+        assert_eq!(loaded.len(), 2, "valid controller mappings must survive one corrupted entry");
+        assert_eq!(loaded["usb:1532:0717"].name, "Razer Kishi");
+        assert_eq!(loaded["usb:1532:0717"].deadzone, 7);
+        assert_eq!(loaded["usb:1532:0717"].connect_as, 1);
+        assert_eq!(loaded["usb:045e:028e"].name, "Xbox 360");
+        assert_eq!(loaded["usb:045e:028e"].deadzone, 12);
+        assert_eq!(loaded["usb:045e:028e"].connect_as, 2);
+        assert!(dir.join("controllers.json.bad").exists(), "original corrupt file is backed up");
+
+        // Non-object root becomes empty instead of panicking.
+        std::fs::write(dir.join("controllers.json"), "[1, 2, 3]").unwrap();
+        assert!(store.controller_mappings().is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

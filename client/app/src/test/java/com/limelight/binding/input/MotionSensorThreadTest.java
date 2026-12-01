@@ -57,10 +57,17 @@ public class MotionSensorThreadTest {
     public static class RecordingSensors extends ShadowSensorManager {
         final Map<SensorEventListener, Handler> handlers = new HashMap<>();
         final Map<SensorEventListener, Integer> periodsUs = new HashMap<>();
+        boolean rejectNextRegister;
+        SensorEventListener lastRejectedListener;
 
         @Implementation
         @Override
         protected boolean registerListener(SensorEventListener listener, Sensor sensor, int rate, Handler handler) {
+            if (rejectNextRegister) {
+                rejectNextRegister = false;
+                lastRejectedListener = listener;
+                return false;
+            }
             boolean registered = super.registerListener(listener, sensor, rate, handler);
             handlers.put(listener, handler);
             periodsUs.put(listener, rate);
@@ -71,6 +78,11 @@ public class MotionSensorThreadTest {
         @Implementation
         @Override
         protected boolean registerListener(SensorEventListener listener, Sensor sensor, int rate) {
+            if (rejectNextRegister) {
+                rejectNextRegister = false;
+                lastRejectedListener = listener;
+                return false;
+            }
             handlers.put(listener, null);
             periodsUs.put(listener, rate);
             return super.registerListener(listener, sensor, rate);
@@ -302,5 +314,31 @@ public class MotionSensorThreadTest {
         assertFalse(pad.recorded.hasListener(gyro));
         gyro.onSensorChanged(event(3f, 3f, 3f));
         assertTrue(pad.connection.motion.isEmpty());
+    }
+
+    @Test
+    public void failedSensorRegistrationClosesMotionListenerAndLeavesNoLeakedFilterHandle() {
+        Pad pad = new Pad();
+        try {
+            pad.recorded.rejectNextRegister = true;
+            pad.handler.handleSetMotionEventState((short) 0, MoonBridge.LI_MOTION_TYPE_GYRO, (short) 100);
+
+            SensorEventListener rejected = pad.recorded.lastRejectedListener;
+            assertNotNull("registerListener was attempted", rejected);
+            assertNull("context must not retain a listener whose registration failed", pad.context.gyroListener);
+            assertFalse("rejected listener is not active", pad.recorded.hasListener(rejected));
+            assertTrue("rejected listener was closed to free MOTION_FILTER_SLAB",
+                    (boolean) ReflectionHelpers.getField(rejected, "closed"));
+            assertEquals("rejected listener cleared native filterHandle",
+                    0L, (long) ReflectionHelpers.getField(rejected, "filterHandle"));
+
+            // A successful registration registers a HandleReaper token for leak safety.
+            pad.handler.handleSetMotionEventState((short) 0, MoonBridge.LI_MOTION_TYPE_GYRO, (short) 100);
+            assertNotNull(pad.context.gyroListener);
+            assertNotNull("live MotionListener registers a HandleReaper token",
+                    ReflectionHelpers.getField(pad.context.gyroListener, "reaper"));
+        } finally {
+            pad.handler.destroy();
+        }
     }
 }

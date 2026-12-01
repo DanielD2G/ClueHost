@@ -168,6 +168,25 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_residen
         .unwrap_or(0)
 }
 
+/// Consolidated per-frame residency update (`on_output` + `track`) under one JNI crossing and slab lock.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_residencyOnOutputAndTrack(
+    _: JNIEnv,
+    _: JClass,
+    handle: jlong,
+    input_to_output_ns: jlong,
+    now_ns: jlong,
+    content_interval_ns: jlong,
+) -> jlong {
+    RESIDENCY_SLAB
+        .with(handle, |r| {
+            let excess = r.on_output(input_to_output_ns, now_ns);
+            r.track(excess, content_interval_ns);
+            excess
+        })
+        .unwrap_or(0)
+}
+
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_displayGateOp(
@@ -642,5 +661,32 @@ mod tests {
         let got = (f(0, 60_000), f(h, 0), f(h, 60_000));
         assert_eq!(got, (None, Some(None), Some(Some(R::None))));
         assert!(RESIDENCY_SLAB.remove(h));
+    }
+
+    #[test]
+    fn residency_on_output_and_track_matches_separate_calls() {
+        use super::{RESIDENCY_SLAB, Residency};
+        let combined_h = RESIDENCY_SLAB.insert(Residency::new());
+        let mut separate = Residency::new();
+        let frame_ns = 16_666_667_i64;
+        for i in 0..120_i64 {
+            let io_ns = if i < 30 { 2_000_000 } else { 22_000_000 };
+            let now_ns = 1_000_000_000 + i * frame_ns;
+            let expected = separate.on_output(io_ns, now_ns);
+            separate.track(expected, frame_ns);
+            let actual = RESIDENCY_SLAB
+                .with(combined_h, |r| {
+                    let excess = r.on_output(io_ns, now_ns);
+                    r.track(excess, frame_ns);
+                    excess
+                })
+                .unwrap();
+            assert_eq!(actual, expected);
+            let drop_combined = RESIDENCY_SLAB
+                .with(combined_h, |r| r.should_drop(1))
+                .unwrap();
+            assert_eq!(drop_combined, separate.should_drop(1));
+        }
+        assert!(RESIDENCY_SLAB.remove(combined_h));
     }
 }

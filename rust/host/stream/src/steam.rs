@@ -521,18 +521,37 @@ static WATCH: Mutex<Watch> = Mutex::new(Watch {
     synced: None,
 });
 static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Panic-safe RAII guard ensuring `RUNNING` clears even if a sync panics.
+struct RunningGuard(&'static std::sync::atomic::AtomicBool);
+
+impl RunningGuard {
+    fn acquire(flag: &'static std::sync::atomic::AtomicBool) -> Option<Self> {
+        (!flag.swap(true, std::sync::atomic::Ordering::AcqRel)).then_some(Self(flag))
+    }
+}
+
+impl Drop for RunningGuard {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::Release);
+    }
+}
+
 /// Steam's install folders for one housekeeping tick, looked up when the first check asks.
 pub type Roots = std::cell::LazyCell<Vec<PathBuf>>;
 /// The auto-sync check: sync when the Steam files or settings changed, and
-/// at least every five minutes to retry artwork.
+/// at least every five minutes to retry artwork. Deferred while streaming.
 pub fn watch(h: &Shared, roots: &Roots) {
+    if crate::updater::streaming(h) {
+        return;
+    }
     let settings = Settings::from_config(&h.config.read().unwrap());
     if !settings.enabled || !settings.auto_sync {
         return;
     }
-    if RUNNING.swap(true, std::sync::atomic::Ordering::AcqRel) {
+    let Some(_running) = RunningGuard::acquire(&RUNNING) else {
         return;
-    }
+    };
     let current = butterpollo_win_io::library::in_background(|| fingerprint(&settings, roots));
     let due = {
         let watch = WATCH.lock().unwrap();
@@ -554,7 +573,6 @@ pub fn watch(h: &Shared, roots: &Roots) {
             }
         }
     }
-    RUNNING.store(false, std::sync::atomic::Ordering::Release);
 }
 /// `/api/steam/status`.
 pub fn status(h: &Shared) -> Value {

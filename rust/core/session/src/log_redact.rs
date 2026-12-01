@@ -12,8 +12,10 @@
 
 use regex::Regex;
 use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
-    sync::LazyLock,
+    sync::{LazyLock, OnceLock},
 };
 
 /// Shorter names are left alone: they would take ordinary words with them.
@@ -86,25 +88,38 @@ fn address_mark(address: IpAddr) -> Option<&'static str> {
 }
 
 /// `text` with each match of `pattern` that `replace` returns a replacement for, given the match
-/// and the characters just before and after it, replaced.
-fn replace_checked(
-    text: &str,
+/// and the characters just before and after it, replaced. Borrows when nothing changes.
+fn replace_checked<'a>(
+    text: &'a str,
     pattern: &Regex,
-    replace: impl Fn(&str, Option<char>, Option<char>) -> Option<String>,
-) -> String {
-    let mut output = String::with_capacity(text.len());
+    replace: impl Fn(&str, Option<char>, Option<char>) -> Option<&'static str>,
+) -> Cow<'a, str> {
+    let mut output: Option<String> = None;
     let mut last = 0;
     for found in pattern.find_iter(text) {
         let before = text[..found.start()].chars().next_back();
         let after = text[found.end()..].chars().next();
         if let Some(replacement) = replace(found.as_str(), before, after) {
-            output.push_str(&text[last..found.start()]);
-            output.push_str(&replacement);
+            let out = output.get_or_insert_with(|| String::with_capacity(text.len()));
+            out.push_str(&text[last..found.start()]);
+            out.push_str(replacement);
             last = found.end();
         }
     }
-    output.push_str(&text[last..]);
-    output
+    match output {
+        Some(mut out) => {
+            out.push_str(&text[last..]);
+            Cow::Owned(out)
+        }
+        None => Cow::Borrowed(text),
+    }
+}
+
+fn apply_cow<'a>(text: Cow<'a, str>, f: impl FnOnce(&str) -> Cow<'_, str>) -> Cow<'a, str> {
+    match f(text.as_ref()) {
+        Cow::Borrowed(_) => text,
+        Cow::Owned(owned) => Cow::Owned(owned),
+    }
 }
 
 fn word(c: Option<char>) -> bool {
@@ -119,14 +134,230 @@ struct Name {
     ignore_case: bool,
 }
 
+/// Fallback literal entry used only if a regex chunk cannot compile within bounds.
+struct FallbackName {
+    text: String,
+    lower: String,
+    mark: String,
+    ignore_case: bool,
+}
+
+/// Bounded per-chunk regex limits so huge libraries never panic or allocate hundreds of MiB.
+const CHUNK_MAX_NAMES: usize = 256;
+const CHUNK_MAX_PATTERN_BYTES: usize = 16 * 1024;
+const CHUNK_REGEX_SIZE_LIMIT: usize = 32 << 20;
+
+/// Lazily sorted, chunked name matcher with O(1) mark lookup and panic-free fallback.
+struct CompiledNames {
+    patterns: Vec<Regex>,
+    fallback: Vec<FallbackName>,
+    exact_marks: HashMap<String, String>,
+    folded_marks: HashMap<String, String>,
+}
+
+impl CompiledNames {
+    fn build(names: &[Name]) -> Self {
+        let mut order: Vec<&Name> = names.iter().collect();
+        // Longest first so a name inside a longer one does not leave the rest behind.
+        order.sort_by_key(|n| std::cmp::Reverse(n.text.chars().count()));
+
+        let mut exact_marks = HashMap::with_capacity(order.len());
+        let mut folded_marks = HashMap::new();
+        for n in &order {
+            exact_marks.insert(n.text.clone(), n.mark.clone());
+            if n.ignore_case {
+                folded_marks.insert(n.lower.clone(), n.mark.clone());
+            }
+        }
+
+        let mut patterns = Vec::new();
+        let mut fallback = Vec::new();
+        let mut chunk: Vec<&Name> = Vec::new();
+        let mut chunk_bytes = 0usize;
+        for name in order {
+            let escaped_len =
+                regex::escape(&name.text).len() + if name.ignore_case { 6 } else { 1 };
+            if !chunk.is_empty()
+                && (chunk.len() >= CHUNK_MAX_NAMES
+                    || chunk_bytes + escaped_len > CHUNK_MAX_PATTERN_BYTES)
+            {
+                compile_chunk(&chunk, &mut patterns, &mut fallback);
+                chunk.clear();
+                chunk_bytes = 0;
+            }
+            chunk.push(name);
+            chunk_bytes += escaped_len;
+        }
+        if !chunk.is_empty() {
+            compile_chunk(&chunk, &mut patterns, &mut fallback);
+        }
+
+        Self {
+            patterns,
+            fallback,
+            exact_marks,
+            folded_marks,
+        }
+    }
+
+    fn mark(&self, found: &str) -> &str {
+        if let Some(mark) = self.exact_marks.get(found) {
+            return mark.as_str();
+        }
+        let lower = found.to_lowercase();
+        self.folded_marks
+            .get(&lower)
+            .map_or("[redacted]", String::as_str)
+    }
+
+    fn redact<'a>(&self, mut text: Cow<'a, str>) -> Cow<'a, str> {
+        for pattern in &self.patterns {
+            let replaced = replace_name_pattern(text.as_ref(), pattern, self);
+            if let Cow::Owned(first) = replaced {
+                // Second pass only when the first pass matched: a match takes the separator after
+                // it, which an adjacent match may need as its leading separator.
+                text = match replace_name_pattern(&first, pattern, self) {
+                    Cow::Borrowed(_) => Cow::Owned(first),
+                    Cow::Owned(second) => Cow::Owned(second),
+                };
+            }
+        }
+        for name in &self.fallback {
+            text = apply_cow(text, |s| replace_fallback_name(s, name));
+        }
+        text
+    }
+}
+
+fn compile_chunk(chunk: &[&Name], patterns: &mut Vec<Regex>, fallback: &mut Vec<FallbackName>) {
+    let mut alts = String::new();
+    for (idx, n) in chunk.iter().enumerate() {
+        if idx > 0 {
+            alts.push('|');
+        }
+        if n.ignore_case {
+            alts.push_str("(?i:");
+            alts.push_str(&regex::escape(&n.text));
+            alts.push(')');
+        } else {
+            alts.push_str(&regex::escape(&n.text));
+        }
+    }
+    let expr = format!(r"(^|[^\p{{L}}\p{{N}}_])({alts})($|[^\p{{L}}\p{{N}}_])");
+    match regex::RegexBuilder::new(&expr)
+        .size_limit(CHUNK_REGEX_SIZE_LIMIT)
+        .build()
+    {
+        Ok(regex) => patterns.push(regex),
+        Err(_) if chunk.len() > 1 => {
+            let mid = chunk.len() / 2;
+            compile_chunk(&chunk[..mid], patterns, fallback);
+            compile_chunk(&chunk[mid..], patterns, fallback);
+        }
+        Err(_) => {
+            for n in chunk {
+                fallback.push(FallbackName {
+                    text: n.text.clone(),
+                    lower: n.lower.clone(),
+                    mark: n.mark.clone(),
+                    ignore_case: n.ignore_case,
+                });
+            }
+        }
+    }
+}
+
+fn replace_name_pattern<'a>(
+    text: &'a str,
+    pattern: &Regex,
+    compiled: &CompiledNames,
+) -> Cow<'a, str> {
+    pattern.replace_all(text, |c: &regex::Captures| {
+        format!("{}{}{}", &c[1], compiled.mark(&c[2]), &c[3])
+    })
+}
+
+fn replace_fallback_name<'a>(text: &'a str, name: &FallbackName) -> Cow<'a, str> {
+    if name.text.is_empty() {
+        return Cow::Borrowed(text);
+    }
+    if !name.ignore_case {
+        let mut output: Option<String> = None;
+        let mut last = 0;
+        let mut search = 0;
+        while let Some(rel) = text[search..].find(&name.text) {
+            let start = search + rel;
+            let end = start + name.text.len();
+            let before = text[..start].chars().next_back();
+            let after = text[end..].chars().next();
+            if !word(before) && !word(after) {
+                let out = output.get_or_insert_with(|| String::with_capacity(text.len()));
+                out.push_str(&text[last..start]);
+                out.push_str(&name.mark);
+                last = end;
+                search = end;
+            } else {
+                let step = text[start..].chars().next().map_or(1, char::len_utf8);
+                search = start + step;
+            }
+        }
+        return match output {
+            Some(mut out) => {
+                out.push_str(&text[last..]);
+                Cow::Owned(out)
+            }
+            None => Cow::Borrowed(text),
+        };
+    }
+    // Case-insensitive character-aligned scan when regex compilation fell back.
+    let needle: Vec<char> = name.lower.chars().collect();
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let lower_chars: Vec<char> = chars
+        .iter()
+        .map(|(_, c)| c.to_lowercase().next().unwrap_or(*c))
+        .collect();
+    if needle.is_empty() || lower_chars.len() < needle.len() {
+        return Cow::Borrowed(text);
+    }
+    let mut output: Option<String> = None;
+    let mut last_byte = 0;
+    let mut i = 0;
+    while i + needle.len() <= lower_chars.len() {
+        if lower_chars[i..i + needle.len()] == needle[..] {
+            let before = i.checked_sub(1).map(|idx| chars[idx].1);
+            let after = chars.get(i + needle.len()).map(|(_, c)| *c);
+            if !word(before) && !word(after) {
+                let start_byte = chars[i].0;
+                let end_byte = chars
+                    .get(i + needle.len())
+                    .map_or(text.len(), |(idx, _)| *idx);
+                let out = output.get_or_insert_with(|| String::with_capacity(text.len()));
+                out.push_str(&text[last_byte..start_byte]);
+                out.push_str(&name.mark);
+                last_byte = end_byte;
+                i += needle.len();
+                continue;
+            }
+        }
+        i += 1;
+    }
+    match output {
+        Some(mut out) => {
+            out.push_str(&text[last_byte..]);
+            Cow::Owned(out)
+        }
+        None => Cow::Borrowed(text),
+    }
+}
+
 /// Redacts lines with the names it was told and the patterns every line gets.
 #[derive(Default)]
 pub struct Redactor {
-    /// Longest name first, so a name inside a longer one does not leave the rest behind.
     names: Vec<Name>,
-    /// Every name in one pattern, so a line is searched once however long the library is; built
-    /// at the first line after a name was added.
-    pattern: std::sync::OnceLock<Regex>,
+    /// Lowercased names already added, for O(1) deduplication.
+    seen: HashSet<String>,
+    /// Lazily sorted & compiled matcher; built at the first line after names were added.
+    compiled: OnceLock<CompiledNames>,
     devices: usize,
     apps: usize,
 }
@@ -138,8 +369,11 @@ impl Redactor {
 
     fn add(&mut self, name: &str, mark: String, ignore_case: bool) -> bool {
         let name = name.trim();
+        if name.chars().count() < MIN_NAME {
+            return false;
+        }
         let lower = name.to_lowercase();
-        if name.chars().count() < MIN_NAME || self.names.iter().any(|known| known.lower == lower) {
+        if !self.seen.insert(lower.clone()) {
             return false;
         }
         self.names.push(Name {
@@ -148,48 +382,19 @@ impl Redactor {
             mark,
             ignore_case,
         });
-        self.names
-            .sort_by_key(|n| std::cmp::Reverse(n.text.chars().count()));
-        self.pattern = std::sync::OnceLock::new();
+        self.compiled = OnceLock::new();
         true
     }
 
-    /// The names, each not inside a longer word, longest first; `None` without names.
-    fn names_pattern(&self) -> Option<&Regex> {
+    /// Compiled chunked name matcher, built lazily once; `None` without names.
+    fn compiled_names(&self) -> Option<&CompiledNames> {
         if self.names.is_empty() {
             return None;
         }
-        Some(self.pattern.get_or_init(|| {
-            let names: Vec<String> = self
-                .names
-                .iter()
-                .map(|n| match n.ignore_case {
-                    true => format!("(?i:{})", regex::escape(&n.text)),
-                    false => regex::escape(&n.text),
-                })
-                .collect();
-            regex::RegexBuilder::new(&format!(
-                r"(^|[^\p{{L}}\p{{N}}_])({})($|[^\p{{L}}\p{{N}}_])",
-                names.join("|")
-            ))
-            .size_limit(256 << 20)
-            .build()
-            .expect("escaped names form a pattern")
-        }))
-    }
-
-    /// The mark of the name `found` matched.
-    fn mark(&self, found: &str) -> &str {
-        let lower = found.to_lowercase();
-        self.names
-            .iter()
-            .find(|n| n.text == found)
-            .or_else(|| {
-                self.names
-                    .iter()
-                    .find(|n| n.ignore_case && n.lower == lower)
-            })
-            .map_or("[redacted]", |n| n.mark.as_str())
+        Some(
+            self.compiled
+                .get_or_init(|| CompiledNames::build(&self.names)),
+        )
     }
 
     /// A Windows user name; a profile every PC has is left alone.
@@ -227,46 +432,47 @@ impl Redactor {
     /// One line (or any text) with every name and pattern redacted.
     pub fn line(&self, line: &str) -> String {
         // Secrets and e-mail first: a name inside one would otherwise leave the rest behind.
-        let mut text = EMAIL.replace_all(line, "[email]").into_owned();
-        text = BEARER.replace_all(&text, "$1 [redacted]").into_owned();
-        text = SECRET.replace_all(&text, "$1$2[redacted]").into_owned();
-        if let Some(pattern) = self.names_pattern() {
-            // Twice: a match takes the separator after it, which the next match may need.
-            for _ in 0..2 {
-                text = pattern
-                    .replace_all(&text, |c: &regex::Captures| {
-                        format!("{}{}{}", &c[1], self.mark(&c[2]), &c[3])
-                    })
-                    .into_owned();
-            }
+        let mut text = Cow::Borrowed(line);
+        text = apply_cow(text, |s| EMAIL.replace_all(s, "[email]"));
+        text = apply_cow(text, |s| BEARER.replace_all(s, "$1 [redacted]"));
+        text = apply_cow(text, |s| SECRET.replace_all(s, "$1$2[redacted]"));
+        if let Some(compiled) = self.compiled_names() {
+            text = compiled.redact(text);
         }
         // After the names: a known name with a space goes whole before the path takes a word.
-        text = USER_PATH.replace_all(&text, "${1}[user]${2}").into_owned();
-        text = MAC_COLONS.replace_all(&text, "[mac]").into_owned();
-        text = MAC_DASHES.replace_all(&text, "[mac]").into_owned();
-        text = MAPPED_V4
-            .replace_all(&text, |c: &regex::Captures| {
+        text = apply_cow(text, |s| USER_PATH.replace_all(s, "${1}[user]${2}"));
+        text = apply_cow(text, |s| MAC_COLONS.replace_all(s, "[mac]"));
+        text = apply_cow(text, |s| MAC_DASHES.replace_all(s, "[mac]"));
+        text = apply_cow(text, |s| {
+            MAPPED_V4.replace_all(s, |c: &regex::Captures| {
                 match c[1].parse::<Ipv4Addr>().ok().map(IpAddr::V4) {
-                    Some(address) => address_mark(address).map_or(c[0].to_owned(), str::to_owned),
+                    Some(address) => {
+                        address_mark(address).map_or_else(|| c[0].to_owned(), str::to_owned)
+                    }
                     None => c[0].to_owned(),
                 }
             })
-            .into_owned();
-        text = replace_checked(&text, &IPV4, |found, before, after| {
-            // Part of a longer dotted number, such as a version: not an address.
-            if word(before) || before == Some('.') || word(after) {
-                return None;
-            }
-            address_mark(IpAddr::V4(found.parse().ok()?)).map(str::to_owned)
         });
-        replace_checked(&text, &IPV6, |found, before, after| {
-            // `module::path` and `HH:MM:SS` sit next to letters or digits; an address doesn't.
-            if word(before) || word(after) || before == Some(':') || after == Some(':') {
-                return None;
-            }
-            let address = found.split('%').next()?.parse::<Ipv6Addr>().ok()?;
-            address_mark(IpAddr::V6(address)).map(str::to_owned)
-        })
+        text = apply_cow(text, |s| {
+            replace_checked(s, &IPV4, |found, before, after| {
+                // Part of a longer dotted number, such as a version: not an address.
+                if word(before) || before == Some('.') || word(after) {
+                    return None;
+                }
+                address_mark(IpAddr::V4(found.parse().ok()?))
+            })
+        });
+        text = apply_cow(text, |s| {
+            replace_checked(s, &IPV6, |found, before, after| {
+                // `module::path` and `HH:MM:SS` sit next to letters or digits; an address doesn't.
+                if word(before) || word(after) || before == Some(':') || after == Some(':') {
+                    return None;
+                }
+                let address = found.split('%').next()?.parse::<Ipv6Addr>().ok()?;
+                address_mark(IpAddr::V6(address))
+            })
+        });
+        text.into_owned()
     }
 }
 
@@ -396,6 +602,59 @@ mod tests {
         assert_eq!(
             r.line("peer=[::ffff:192.168.1.5]:5000 other=::ffff:8.8.8.8"),
             "peer=[[lan-ip]]:5000 other=[ip]"
+        );
+    }
+
+    #[test]
+    fn dedup_longest_first_adjacent_matches_and_large_library_never_panic() {
+        let mut r = Redactor::new();
+        // Duplicate additions (differing by case or whitespace) keep a single mark and index.
+        r.app("Cyberpunk");
+        r.app("  cyberpunk  ");
+        r.app("Cyberpunk 2077");
+        r.app("CYBERPUNK 2077");
+        r.device("Steam Deck");
+        r.device("steam deck");
+        assert_eq!(r.apps, 2);
+        assert_eq!(r.devices, 1);
+
+        // Longest name wins even though shorter was inserted first, and adjacent names both redact.
+        assert_eq!(
+            r.line("Cyberpunk 2077 Cyberpunk Steam Deck Steam Deck"),
+            "[app-2] [app-1] [device-1] [device-1]"
+        );
+
+        // Huge library across multiple chunks compiles cleanly without panicking.
+        let mut big = Redactor::new();
+        for n in 1..=5_000 {
+            big.app(&format!("Very Long Steam Game Title Number {n:04}"));
+        }
+        big.user("bob_smith");
+        assert_eq!(
+            big.line("app=\"Very Long Steam Game Title Number 4999\" user=BOB_SMITH"),
+            "app=\"[app-4999]\" user=[user]"
+        );
+
+        // Direct fallback literal matcher also respects word boundaries and case folding.
+        let fallback_exact = FallbackName {
+            text: "Max".into(),
+            lower: "max".into(),
+            mark: "[app-1]".into(),
+            ignore_case: false,
+        };
+        assert_eq!(
+            replace_fallback_name("Maximum Max Max.", &fallback_exact),
+            "Maximum [app-1] [app-1]."
+        );
+        let fallback_ci = FallbackName {
+            text: "Alice".into(),
+            lower: "alice".into(),
+            mark: "[user]".into(),
+            ignore_case: true,
+        };
+        assert_eq!(
+            replace_fallback_name("Malice ALICE alice!", &fallback_ci),
+            "Malice [user] [user]!"
         );
     }
 }

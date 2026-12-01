@@ -14,6 +14,7 @@
   import { confirm, failed, notify } from '../lib/feedback.svelte';
   import { ago, duration, marked, poll, when } from '../lib/format';
   import { isSuspended } from '../lib/quick-suspend';
+  import { fetchSessionStatus } from '../lib/session.svelte';
   import {
     aStreamEnded,
     bitrateText,
@@ -99,7 +100,7 @@
     const id = ++latest;
     const [reply, current, paused] = await Promise.allSettled([
       api.sessions.streams(),
-      api.sessions.status(),
+      fetchSessionStatus(),
       api.sessions.suspendStatus(),
     ]);
     if (id !== latest) return;

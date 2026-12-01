@@ -729,4 +729,38 @@ public class ControlCenterTest {
         assertTrue(what + " text >= 14sp on TV (got " + (view.getTextSize() / scaledDensity) + "sp)",
                 view.getTextSize() / scaledDensity >= TvAudit.MIN_TEXT_SP - 0.05f);
     }
+
+    @Test
+    public void dockStepTabStepsLocallyOverCachedTabsWithoutCrossingJni() throws Exception {
+        ControlCenterModel.Page quick = new ControlCenterModel.Page(
+                ControlCenterModel.QUICK,
+                Collections.singletonList(new StreamMenuModel.Cell(StreamMenuModel.Cell.Kind.TILE, "keyboard", null, null, -1)),
+                Collections.emptyList());
+        ControlCenterModel.Page audio = new ControlCenterModel.Page(
+                ControlCenterModel.AUDIO,
+                Collections.singletonList(new StreamMenuModel.Cell(StreamMenuModel.Cell.Kind.TILE, "mute", null, null, -1)),
+                Collections.emptyList());
+        ControlCenterModel.Page pc = new ControlCenterModel.Page(
+                ControlCenterModel.PC,
+                Collections.emptyList(),
+                Collections.singletonList("reconnect"));
+        // Null JSONObject request proves stepTab never touches request/JNI.
+        ControlCenterModel.Dock dock = new ControlCenterModel.Dock(
+                Arrays.asList(quick, audio, pc),
+                Collections.singletonList("disconnect"),
+                Collections.emptyMap(),
+                null);
+
+        List<String> shown = dock.tabs();
+        assertEquals(Arrays.asList(ControlCenterModel.QUICK, ControlCenterModel.AUDIO, ControlCenterModel.CONTROLS_PC), shown);
+        assertSame("tabs() caches its unmodifiable list", shown, dock.tabs());
+
+        assertEquals(ControlCenterModel.QUICK, dock.stepTab(ControlCenterModel.QUICK, false));
+        assertEquals(ControlCenterModel.AUDIO, dock.stepTab(ControlCenterModel.QUICK, true));
+        assertEquals(ControlCenterModel.CONTROLS_PC, dock.stepTab(ControlCenterModel.AUDIO, true));
+        assertEquals(ControlCenterModel.CONTROLS_PC, dock.stepTab(ControlCenterModel.CONTROLS_PC, true));
+        assertEquals(ControlCenterModel.AUDIO, dock.stepTab(ControlCenterModel.CONTROLS_PC, false));
+        assertEquals(ControlCenterModel.AUDIO, dock.stepTab(ControlCenterModel.PC, false));
+        assertEquals(ControlCenterModel.QUICK, dock.stepTab(ControlCenterModel.PICTURE, true));
+    }
 }

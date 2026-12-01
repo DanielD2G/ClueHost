@@ -434,14 +434,30 @@ fn display_recovery_retry_waits_for_session_ready_and_backs_off_on_failure() {
     let t0 = Instant::now();
     let mut launches = 0usize;
 
-    // Skips while no user session is unlocked or host is busy streaming, while
-    // keeping a future wake deadline instead of spinning or dropping due().
-    retry.poll(t0, true, true, false, |_, _| launches += 1);
+    // Skips without evaluating `session_ready` when no recovery is pending or host is busy.
+    retry.poll(
+        t0,
+        false,
+        true,
+        || panic!("must not check session_ready when nothing is pending"),
+        |_, _| launches += 1,
+    );
+    retry.poll(
+        t0,
+        true,
+        false,
+        || panic!("must not check session_ready while host is busy"),
+        |_, _| launches += 1,
+    );
+    assert_eq!(launches, 0);
+
+    // Skips while no user session is unlocked, while keeping a future wake deadline
+    // instead of spinning or dropping due().
+    retry.poll(t0, true, true, || false, |_, _| launches += 1);
     assert_eq!(
         retry.due(true),
         Some(t0 + DisplayRecoveryRetry::MIN_BACKOFF)
     );
-    retry.poll(t0, true, false, true, |_, _| launches += 1);
     assert_eq!(launches, 0);
 
     // Launches once idle and session_ready becomes true.
@@ -449,7 +465,7 @@ fn display_recovery_retry_waits_for_session_ready_and_backs_off_on_failure() {
         t0 + Duration::from_secs(1),
         true,
         true,
-        true,
+        || true,
         |_, result| {
             launches += 1;
             *result.lock().unwrap() = Some(Err("Access is denied. (os error 5)".into()));
@@ -462,7 +478,7 @@ fn display_recovery_retry_waits_for_session_ready_and_backs_off_on_failure() {
         t0 + Duration::from_millis(1500),
         true,
         true,
-        true,
+        || true,
         |_, _| {
             launches += 1;
         },
@@ -475,16 +491,22 @@ fn display_recovery_retry_waits_for_session_ready_and_backs_off_on_failure() {
         t0 + Duration::from_secs(4),
         true,
         true,
-        true,
+        || true,
         |_, result| {
             launches += 1;
             *result.lock().unwrap() = Some(Ok(true));
         },
     );
     assert_eq!(launches, 2);
-    retry.poll(t0 + Duration::from_secs(5), false, true, true, |_, _| {
-        launches += 1;
-    });
+    retry.poll(
+        t0 + Duration::from_secs(5),
+        false,
+        true,
+        || true,
+        |_, _| {
+            launches += 1;
+        },
+    );
     assert_eq!(launches, 2);
     assert_eq!(retry.due(false), None);
     assert_eq!(retry.due(true), None);
@@ -496,26 +518,38 @@ fn display_recovery_retry_runs_immediately_when_session_unlocks() {
     let t0 = Instant::now();
     let mut launches = 0usize;
 
-    retry.poll(t0, true, true, true, |_, result| {
-        launches += 1;
-        *result.lock().unwrap() = Some(Err("Access is denied. (os error 5)".into()));
-    });
+    retry.poll(
+        t0,
+        true,
+        true,
+        || true,
+        |_, result| {
+            launches += 1;
+            *result.lock().unwrap() = Some(Err("Access is denied. (os error 5)".into()));
+        },
+    );
     // Drain failure #1 -> 2 s backoff; then retry at +2 s.
-    retry.poll(t0, true, true, true, |_, _| launches += 1);
+    retry.poll(t0, true, true, || true, |_, _| launches += 1);
     retry.poll(
         t0 + Duration::from_secs(2),
         true,
         true,
-        true,
+        || true,
         |_, result| {
             launches += 1;
             *result.lock().unwrap() = Some(Err("Access is denied. (os error 5)".into()));
         },
     );
     // Drain failure #2 while session locks (sets MIN_BACKOFF wait from now).
-    retry.poll(t0 + Duration::from_secs(2), true, true, false, |_, _| {
-        launches += 1;
-    });
+    retry.poll(
+        t0 + Duration::from_secs(2),
+        true,
+        true,
+        || false,
+        |_, _| {
+            launches += 1;
+        },
+    );
     assert_eq!(launches, 2);
     assert_eq!(
         retry.due(true),
@@ -523,9 +557,15 @@ fn display_recovery_retry_runs_immediately_when_session_unlocks() {
     );
     // Once a prior deadline has passed while still locked, it advances to the future
     // instead of returning a past instant that would busy-spin maintain().
-    retry.poll(t0 + Duration::from_secs(5), true, true, false, |_, _| {
-        launches += 1;
-    });
+    retry.poll(
+        t0 + Duration::from_secs(5),
+        true,
+        true,
+        || false,
+        |_, _| {
+            launches += 1;
+        },
+    );
     assert_eq!(
         retry.due(true),
         Some(t0 + Duration::from_secs(5) + DisplayRecoveryRetry::MIN_BACKOFF)
@@ -536,11 +576,26 @@ fn display_recovery_retry_runs_immediately_when_session_unlocks() {
         t0 + Duration::from_secs(6),
         true,
         true,
-        true,
+        || true,
         |_, result| {
             launches += 1;
             *result.lock().unwrap() = Some(Ok(true));
         },
     );
     assert_eq!(launches, 3);
+}
+
+#[test]
+fn updater_active_is_false_when_unset_or_idle_and_true_for_active_phases() {
+    let f = Fixture::new();
+    assert!(!crate::updater::active(&f.host));
+    f.host.updates.lock().unwrap()["phase"] = serde_json::json!("idle");
+    assert!(!crate::updater::active(&f.host));
+    for phase in ["waiting", "downloading", "ready", "installing"] {
+        f.host.updates.lock().unwrap()["phase"] = serde_json::json!(phase);
+        assert!(
+            crate::updater::active(&f.host),
+            "expected active for {phase}"
+        );
+    }
 }

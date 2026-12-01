@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 /// Acquires a mutex without staying poisoned across a caught panic.
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -14,16 +14,25 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+fn read_lock<T>(rw: &RwLock<T>) -> RwLockReadGuard<'_, T> {
+    rw.read().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn write_lock<T>(rw: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+    rw.write().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// Concurrent handle table storing shared `Arc<T>` entries (no outer mutex on `T`).
+/// Uses an `RwLock` so hot-path lookups (`get`) do not serialize behind an exclusive lock.
 pub(crate) struct Slab<T> {
-    entries: Mutex<BTreeMap<i64, Arc<T>>>,
+    entries: RwLock<BTreeMap<i64, Arc<T>>>,
     next_handle: AtomicI64,
 }
 
 impl<T> Slab<T> {
     pub(crate) const fn new() -> Self {
         Self {
-            entries: Mutex::new(BTreeMap::new()),
+            entries: RwLock::new(BTreeMap::new()),
             next_handle: AtomicI64::new(1),
         }
     }
@@ -34,7 +43,7 @@ impl<T> Slab<T> {
 
     pub(crate) fn insert_arc(&self, value: Arc<T>) -> i64 {
         let handle = self.next_handle.fetch_add(1, Ordering::Relaxed);
-        lock(&self.entries).insert(handle, value);
+        write_lock(&self.entries).insert(handle, value);
         handle
     }
 
@@ -42,25 +51,25 @@ impl<T> Slab<T> {
         if handle <= 0 {
             return None;
         }
-        lock(&self.entries).get(&handle).cloned()
+        read_lock(&self.entries).get(&handle).cloned()
     }
 
     pub(crate) fn remove(&self, handle: i64) -> bool {
         if handle <= 0 {
             return false;
         }
-        lock(&self.entries).remove(&handle).is_some()
+        write_lock(&self.entries).remove(&handle).is_some()
     }
 
     pub(crate) fn take(&self, handle: i64) -> Option<Arc<T>> {
         if handle <= 0 {
             return None;
         }
-        lock(&self.entries).remove(&handle)
+        write_lock(&self.entries).remove(&handle)
     }
 
     pub(crate) fn drain_all(&self) -> Vec<Arc<T>> {
-        let mut map = lock(&self.entries);
+        let mut map = write_lock(&self.entries);
         let values: Vec<_> = map.values().cloned().collect();
         map.clear();
         values

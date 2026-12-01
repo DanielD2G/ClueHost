@@ -147,8 +147,12 @@ const ANALYSIS_BYTES: u64 = 8 * 1024 * 1024;
 
 /// The log analysis findings: what failed recently, in plain language.
 pub(super) async fn analysis(h: &Shared) -> Response {
-    let path = butterpollo_stream::maintenance::log_path(h);
-    let result = tokio::task::spawn_blocking(move || analyze_file(&path, ANALYSIS_BYTES)).await;
+    let h = h.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        let path = butterpollo_stream::maintenance::log_path(&h);
+        analyze_file(&path, ANALYSIS_BYTES)
+    })
+    .await;
     match result {
         Ok(Ok(value)) => axum::Json(value).into_response(),
         Ok(Err(err)) => error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),

@@ -458,3 +458,22 @@ fn update_library_serializes_with_concurrent_apps_writers() {
         "synced app missing on disk: {disk_names:?}"
     );
 }
+
+#[test]
+fn running_guard_releases_flag_even_after_panic() {
+    static TEST_FLAG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let outcome = std::panic::catch_unwind(|| {
+        let _guard = RunningGuard::acquire(&TEST_FLAG).expect("initial acquire succeeds");
+        assert!(
+            RunningGuard::acquire(&TEST_FLAG).is_none(),
+            "second acquire while held must be rejected"
+        );
+        panic!("simulated steam sync panic");
+    });
+    assert!(outcome.is_err());
+    assert!(
+        !TEST_FLAG.load(std::sync::atomic::Ordering::Acquire),
+        "RAII guard must clear RUNNING flag on unwind"
+    );
+    assert!(RunningGuard::acquire(&TEST_FLAG).is_some());
+}

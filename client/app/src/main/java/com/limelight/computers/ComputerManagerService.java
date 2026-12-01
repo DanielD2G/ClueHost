@@ -72,8 +72,11 @@ public class ComputerManagerService extends Service {
 
     private final ComputerManagerBinder binder = new ComputerManagerBinder();
 
-    private IdentityManager idManager;
-    private long hostManagerHandle;
+    private final Object hostManagerLock = new Object();
+    private volatile IdentityManager idManager;
+    private volatile long hostManagerHandle;
+    private volatile boolean hostManagerInitStarted;
+    private volatile boolean hostManagerInitDone;
     private Thread eventThread;
     private WakeTargetsPoll wakeTargets;
     private ExecutorService wakeRequests;
@@ -114,15 +117,53 @@ public class ComputerManagerService extends Service {
     public ComputerManagerService() {
     }
 
+    private long awaitHostManagerHandle() {
+        if (hostManagerInitDone || !hostManagerInitStarted || destroyed) {
+            return hostManagerHandle;
+        }
+        synchronized (hostManagerLock) {
+            while (!hostManagerInitDone && !destroyed) {
+                try {
+                    hostManagerLock.wait();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return hostManagerHandle;
+                }
+            }
+            return hostManagerHandle;
+        }
+    }
+
+    private long awaitHostManagerHandleInterruptibly() throws InterruptedException {
+        if (Thread.interrupted()) throw new InterruptedException();
+        if (hostManagerInitDone || !hostManagerInitStarted || destroyed) {
+            return hostManagerHandle;
+        }
+        synchronized (hostManagerLock) {
+            while (!hostManagerInitDone && !destroyed) {
+                hostManagerLock.wait();
+            }
+            return hostManagerHandle;
+        }
+    }
+
+    private IdentityManager awaitIdentityManager() {
+        IdentityManager ids = idManager;
+        if (ids != null) return ids;
+        awaitHostManagerHandle();
+        return idManager;
+    }
+
     @VisibleForTesting
     boolean pollComputer(ComputerDetails details) {
-        if (details == null || hostManagerHandle == 0) return false;
+        long handle = awaitHostManagerHandle();
+        if (details == null || handle == 0) return false;
         RedactedLog.addComputerSecrets(details);
         details.anotherCertificate = false;
         String activeAddr = details.activeAddress != null ? details.activeAddress.address : "";
         int activePort = details.activeAddress != null ? details.activeAddress.port : 0;
         String raw = NightjarHostsJni.hostManagerPollDetails(
-                hostManagerHandle,
+                handle,
                 detailsToDto(details, InternetPlay.reply(this, details.uuid)).toString(),
                 details.state.name(),
                 activeAddr,
@@ -152,29 +193,36 @@ public class ComputerManagerService extends Service {
 
         public void startPolling(ComputerManagerListener listener) {
             if (destroyed) return;
-            pollingActive = true;
             ComputerManagerService.this.listener = listener;
+            long handle;
+            synchronized (hostManagerLock) {
+                if (destroyed) return;
+                pollingActive = true;
+                handle = hostManagerHandle;
+            }
             DiscoveryService.DiscoveryBinder discovery = discoveryBinder;
             if (discovery != null) discovery.startDiscovery(MDNS_QUERY_PERIOD_MS);
-            if (hostManagerHandle != 0) NightjarHostsJni.hostManagerStartPolling(hostManagerHandle);
+            if (handle != 0) NightjarHostsJni.hostManagerStartPolling(handle);
         }
 
         public boolean waitForReady() {
             synchronized (discoveryServiceConnection) {
                 try {
-                    while (discoveryBinder == null && discoveryServiceBound && !destroyed) {
+                    while (((discoveryBinder == null && discoveryServiceBound)
+                            || (hostManagerInitStarted && !hostManagerInitDone)) && !destroyed) {
                         discoveryServiceConnection.wait(1000);
                     }
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     return false;
                 }
-                return discoveryBinder != null && !destroyed;
+                return discoveryBinder != null && (!hostManagerInitStarted || hostManagerInitDone) && !destroyed;
             }
         }
 
         public void waitForPollingStopped() {
-            if (hostManagerHandle != 0) NightjarHostsJni.hostManagerWaitForPollingStopped(hostManagerHandle);
+            long handle = awaitHostManagerHandle();
+            if (handle != 0) NightjarHostsJni.hostManagerWaitForPollingStopped(handle);
         }
 
         public boolean addComputerBlocking(ComputerDetails fakeDetails) throws InterruptedException {
@@ -210,22 +258,27 @@ public class ComputerManagerService extends Service {
         }
 
         public void setServerCertificate(String uuid, byte[] certDer) {
-            if (hostManagerHandle != 0 && uuid != null) {
-                NightjarHostsJni.hostManagerSetServerCertificate(hostManagerHandle, uuid, certDer);
+            long handle = awaitHostManagerHandle();
+            if (handle != 0 && uuid != null) {
+                NightjarHostsJni.hostManagerSetServerCertificate(handle, uuid, certDer);
             }
         }
 
-        public long hostManagerHandle() { return hostManagerHandle; }
+        public long hostManagerHandle() { return awaitHostManagerHandle(); }
 
         public void stopPolling() { ComputerManagerService.this.onUnbind(null); }
 
         public ApplistPoller createAppListPoller(ComputerDetails computer) { return new ApplistPoller(computer); }
 
-        public String getUniqueId() { return idManager.getUniqueId(); }
+        public String getUniqueId() {
+            IdentityManager ids = awaitIdentityManager();
+            return ids == null ? null : ids.getUniqueId();
+        }
 
         public ComputerDetails getComputer(String uuid) {
-            if (hostManagerHandle == 0 || uuid == null) return null;
-            String raw = NightjarHostsJni.hostManagerGetSnapshot(hostManagerHandle, uuid);
+            long handle = awaitHostManagerHandle();
+            if (handle == 0 || uuid == null) return null;
+            String raw = NightjarHostsJni.hostManagerGetSnapshot(handle, uuid);
             if (raw == null || raw.isEmpty()) return null;
             try {
                 return snapshotToDetails(Json.parseObject(raw));
@@ -236,7 +289,7 @@ public class ComputerManagerService extends Service {
 
         /** All saved PCs with their current in-memory snapshots (call off the UI thread). */
         public java.util.List<ComputerDetails> getSavedComputers() {
-            if (hostManagerHandle == 0) return java.util.Collections.emptyList();
+            if (awaitHostManagerHandle() == 0) return java.util.Collections.emptyList();
             ComputerDatabaseManager db = new ComputerDatabaseManager(ComputerManagerService.this);
             java.util.List<ComputerDetails> saved;
             try {
@@ -253,8 +306,9 @@ public class ComputerManagerService extends Service {
         }
 
         public void invalidateStateForComputer(String uuid) {
-            if (hostManagerHandle != 0 && uuid != null) {
-                NightjarHostsJni.hostManagerInvalidateState(hostManagerHandle, uuid);
+            long handle = awaitHostManagerHandle();
+            if (handle != 0 && uuid != null) {
+                NightjarHostsJni.hostManagerInvalidateState(handle, uuid);
             }
         }
     }
@@ -263,8 +317,12 @@ public class ComputerManagerService extends Service {
     public boolean onUnbind(Intent intent) {
         DiscoveryService.DiscoveryBinder discovery = discoveryBinder;
         if (discovery != null) discovery.stopDiscovery();
-        pollingActive = false;
-        if (hostManagerHandle != 0) NightjarHostsJni.hostManagerStopPolling(hostManagerHandle);
+        long handle;
+        synchronized (hostManagerLock) {
+            pollingActive = false;
+            handle = hostManagerHandle;
+        }
+        if (handle != 0) NightjarHostsJni.hostManagerStopPolling(handle);
         listener = null;
         return false;
     }
@@ -298,10 +356,10 @@ public class ComputerManagerService extends Service {
     }
 
     public boolean addComputerBlocking(ComputerDetails fakeDetails) throws InterruptedException {
-        if (Thread.interrupted()) throw new InterruptedException();
-        if (hostManagerHandle == 0 || fakeDetails == null) return false;
+        long handle = awaitHostManagerHandleInterruptibly();
+        if (handle == 0 || fakeDetails == null) return false;
         String raw = NightjarHostsJni.hostManagerAddComputerBlocking(
-                hostManagerHandle, detailsToDto(fakeDetails, null).toString());
+                handle, detailsToDto(fakeDetails, null).toString());
         if (Thread.interrupted()) throw new InterruptedException();
         if (raw == null || raw.isEmpty()) return false;
         try {
@@ -313,26 +371,28 @@ public class ComputerManagerService extends Service {
     }
 
     public boolean addInvitedComputer(ComputerDetails details, String reply) {
-        if (hostManagerHandle == 0 || details == null) return false;
+        long handle = awaitHostManagerHandle();
+        if (handle == 0 || details == null) return false;
         boolean added = NightjarHostsJni.hostManagerAddInvitedComputer(
-                hostManagerHandle, detailsToDto(details, reply).toString(), reply == null ? "" : reply);
+                handle, detailsToDto(details, reply).toString(), reply == null ? "" : reply);
         if (added && reply != null) InternetPlay.save(this, details.uuid, reply);
         return added;
     }
 
     public boolean inviteClaimsKnownPc(InviteLink invite) {
-        if (hostManagerHandle == 0 || invite == null || invite.uniqueId == null) return false;
+        long handle = awaitHostManagerHandle();
+        if (handle == 0 || invite == null || invite.uniqueId == null) return false;
         return NightjarHostsJni.hostManagerInviteClaimsKnownPc(
-                hostManagerHandle, invite.uniqueId, invite.certSha256Bytes());
+                handle, invite.uniqueId, invite.certSha256Bytes());
     }
 
     public enum LinkAdd { ADDED, UNREACHABLE, CERTIFICATE_MISMATCH }
 
     public LinkAdd addComputerForLink(ComputerDetails fakeDetails, PairingLink link) throws InterruptedException {
-        if (Thread.interrupted()) throw new InterruptedException();
-        if (hostManagerHandle == 0 || fakeDetails == null || link == null) return LinkAdd.UNREACHABLE;
+        long handle = awaitHostManagerHandleInterruptibly();
+        if (handle == 0 || fakeDetails == null || link == null) return LinkAdd.UNREACHABLE;
         String raw = NightjarHostsJni.hostManagerAddComputerForLink(
-                hostManagerHandle, detailsToDto(fakeDetails, null).toString(), link.certSha256());
+                handle, detailsToDto(fakeDetails, null).toString(), link.certSha256());
         if (Thread.interrupted()) throw new InterruptedException();
         if (raw == null || raw.isEmpty()) return LinkAdd.UNREACHABLE;
         try {
@@ -350,28 +410,32 @@ public class ComputerManagerService extends Service {
 
     public void pinAddress(String uuid, ComputerDetails.AddressTuple address) {
         if (getBaseContext() != null) PinnedAddresses.set(this, uuid, address);
-        if (hostManagerHandle != 0 && uuid != null) {
+        long handle = awaitHostManagerHandle();
+        if (handle != 0 && uuid != null) {
             NightjarHostsJni.hostManagerPinAddress(
-                    hostManagerHandle, uuid, address != null ? address.address : "", address != null ? address.port : 0);
+                    handle, uuid, address != null ? address.address : "", address != null ? address.port : 0);
         }
     }
 
     public void forgetCertificate(String uuid) {
         if (uuid == null) return;
-        if (hostManagerHandle != 0) NightjarHostsJni.hostManagerForgetCertificate(hostManagerHandle, uuid);
+        long handle = awaitHostManagerHandle();
+        if (handle != 0) NightjarHostsJni.hostManagerForgetCertificate(handle, uuid);
         if (getBaseContext() != null) { InternetPlay.forget(this, uuid); com.limelight.nativeapi.HubSyncController.forget(this, uuid); }
     }
 
     public void renameComputer(String uuid, String alias) {
         if (getBaseContext() != null) HostNames.set(this, uuid, alias);
-        if (hostManagerHandle != 0 && uuid != null) {
-            NightjarHostsJni.hostManagerRenameComputer(hostManagerHandle, uuid, alias == null ? "" : alias);
+        long handle = awaitHostManagerHandle();
+        if (handle != 0 && uuid != null) {
+            NightjarHostsJni.hostManagerRenameComputer(handle, uuid, alias == null ? "" : alias);
         }
     }
 
     public void removeComputer(ComputerDetails computer) {
         if (computer == null || computer.uuid == null) return;
-        if (hostManagerHandle != 0) NightjarHostsJni.hostManagerRemoveComputer(hostManagerHandle, computer.uuid);
+        long handle = awaitHostManagerHandle();
+        if (handle != 0) NightjarHostsJni.hostManagerRemoveComputer(handle, computer.uuid);
         wakeTargets.forget(computer.uuid);
         com.limelight.nativeapi.HubSyncController.forget(this, computer.uuid);
         HostStreamProfile.reset(this, computer.uuid);
@@ -406,7 +470,9 @@ public class ComputerManagerService extends Service {
     public IBinder onBind(Intent intent) { return binder; }
 
     NativeApiClient nativeClient(ComputerDetails computer) {
-        HostEndpoint endpoint = HostEndpoint.of(computer, idManager.getUniqueId(),
+        IdentityManager ids = awaitIdentityManager();
+        if (ids == null) return null;
+        HostEndpoint endpoint = HostEndpoint.of(computer, ids.getUniqueId(),
                 PlatformBinding.getCryptoProvider(this));
         return endpoint == null ? null : new NativeApiClient(new JniNativeApiTransport(), endpoint);
     }
@@ -416,28 +482,13 @@ public class ComputerManagerService extends Service {
         super.onCreate();
         discoveryServiceBound = bindService(new Intent(this, DiscoveryService.class),
                 discoveryServiceConnection, Service.BIND_AUTO_CREATE);
-        try {
-            new ComputerDatabaseManager(this).close();
-        } catch (Exception ignored) {
-        }
-        idManager = new IdentityManager(this);
-        String certPem = "";
-        String keyPem = "";
-        LimelightCryptoProvider crypto = PlatformBinding.getCryptoProvider(this);
-        if (crypto != null) {
-            try {
-                if (crypto.getClientCertificate() != null) certPem = pem("CERTIFICATE", crypto.getClientCertificate().getEncoded());
-                if (crypto.getClientPrivateKey() != null) keyPem = pem("PRIVATE KEY", crypto.getClientPrivateKey().getEncoded());
-            } catch (CertificateEncodingException ignored) {
-            }
-        }
-        hostManagerHandle = NightjarHostsJni.hostManagerOpen(
-                getFilesDir().getAbsolutePath(), idManager.getUniqueId(), certPem, keyPem);
-        InternetPlay.migrateLegacyToManager(this, hostManagerHandle);
 
         wakeRequests = Executors.newSingleThreadExecutor(task -> new Thread(task, "Wake targets"));
         wakeTargets = new WakeTargetsPoll(new WakeTargets(this), new WakeRelayKeys(this), this::nativeClient,
-                wakeRequests, () -> hostManagerHandle == 0 ? 0L : NightjarHostsJni.hostManagerNowMs(hostManagerHandle));
+                wakeRequests, () -> {
+                    long handle = hostManagerHandle;
+                    return handle == 0 ? 0L : NightjarHostsJni.hostManagerNowMs(handle);
+                });
         internetPlayCalls = Executors.newSingleThreadExecutor(task -> new Thread(task, "Internet play setting"));
         networkChanges = Executors.newSingleThreadExecutor(task -> new Thread(task, "Network changes"));
         vpnStunCalls = Executors.newSingleThreadExecutor(task -> new Thread(task, "VPN STUN"));
@@ -446,7 +497,11 @@ public class ComputerManagerService extends Service {
         preferences.registerOnSharedPreferenceChangeListener(internetPlaySetting);
         applyInternetPlay(preferences);
 
-        eventThread = new Thread(this::pumpHostEvents, "HostManager-events");
+        hostManagerInitStarted = true;
+        eventThread = new Thread(() -> {
+            initializeHostManager();
+            pumpHostEvents();
+        }, "HostManager-events");
         eventThread.start();
 
         ConnectivityManager connMgr = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
@@ -454,7 +509,8 @@ public class ComputerManagerService extends Service {
             networkCallback = new ConnectivityManager.NetworkCallback() {
                 @Override public void onAvailable(Network network) {
                     updateVpnState(connMgr, network, connMgr.getNetworkCapabilities(network));
-                    long atMs = hostManagerHandle == 0 ? 0L : NightjarHostsJni.hostManagerNowMs(hostManagerHandle);
+                    long handle = hostManagerHandle;
+                    long atMs = handle == 0 ? 0L : NightjarHostsJni.hostManagerNowMs(handle);
                     applyNetworkChange(true, atMs);
                 }
                 @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
@@ -463,9 +519,11 @@ public class ComputerManagerService extends Service {
                 @Override public void onLost(Network network) {
                     if (network != null && network.equals(vpnNetwork)) {
                         vpnNetwork = null;
-                        if (hostManagerHandle != 0) NightjarHostsJni.hostManagerSetVpnActive(hostManagerHandle, false);
+                        long handle = hostManagerHandle;
+                        if (handle != 0) NightjarHostsJni.hostManagerSetVpnActive(handle, false);
                     }
-                    long atMs = hostManagerHandle == 0 ? 0L : NightjarHostsJni.hostManagerNowMs(hostManagerHandle);
+                    long handle = hostManagerHandle;
+                    long atMs = handle == 0 ? 0L : NightjarHostsJni.hostManagerNowMs(handle);
                     applyNetworkChange(false, atMs);
                 }
             };
@@ -473,15 +531,82 @@ public class ComputerManagerService extends Service {
         }
     }
 
+    private void initializeHostManager() {
+        long opened = 0;
+        try {
+            if (destroyed) return;
+            try {
+                new ComputerDatabaseManager(this).close();
+            } catch (Exception ignored) {
+            }
+            if (destroyed) return;
+            IdentityManager ids = new IdentityManager(this);
+            idManager = ids;
+            String certPem = "";
+            String keyPem = "";
+            LimelightCryptoProvider crypto = PlatformBinding.getCryptoProvider(this);
+            if (crypto != null) {
+                try {
+                    if (crypto.getClientCertificate() != null) certPem = pem("CERTIFICATE", crypto.getClientCertificate().getEncoded());
+                    if (crypto.getClientPrivateKey() != null) keyPem = pem("PRIVATE KEY", crypto.getClientPrivateKey().getEncoded());
+                } catch (CertificateEncodingException ignored) {
+                }
+            }
+            if (destroyed) return;
+            opened = NightjarHostsJni.hostManagerOpen(
+                    getFilesDir().getAbsolutePath(), ids.getUniqueId(), certPem, keyPem);
+            if (opened != 0) {
+                if (destroyed) {
+                    NightjarHostsJni.hostManagerDestroy(opened);
+                    opened = 0;
+                    return;
+                }
+                InternetPlay.migrateLegacyToManager(this, opened);
+            }
+            boolean startPollingNow;
+            boolean vpnActiveNow;
+            synchronized (hostManagerLock) {
+                if (destroyed) {
+                    if (opened != 0) {
+                        NightjarHostsJni.hostManagerDestroy(opened);
+                        opened = 0;
+                    }
+                    return;
+                }
+                hostManagerHandle = opened;
+                opened = 0;
+                startPollingNow = pollingActive;
+                vpnActiveNow = vpnNetwork != null;
+            }
+            long handle = hostManagerHandle;
+            if (handle != 0) {
+                if (vpnActiveNow) NightjarHostsJni.hostManagerSetVpnActive(handle, true);
+                if (startPollingNow && !destroyed) NightjarHostsJni.hostManagerStartPolling(handle);
+            }
+        } finally {
+            if (opened != 0) NightjarHostsJni.hostManagerDestroy(opened);
+            synchronized (hostManagerLock) {
+                hostManagerInitDone = true;
+                hostManagerLock.notifyAll();
+            }
+            synchronized (discoveryServiceConnection) {
+                discoveryServiceConnection.notifyAll();
+            }
+        }
+    }
+
     private void updateVpnState(ConnectivityManager connMgr, Network network, NetworkCapabilities caps) {
         boolean isVpn = caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN);
         vpnNetwork = isVpn ? network : null;
-        if (hostManagerHandle != 0) NightjarHostsJni.hostManagerSetVpnActive(hostManagerHandle, isVpn);
+        long handle = hostManagerHandle;
+        if (handle != 0) NightjarHostsJni.hostManagerSetVpnActive(handle, isVpn);
     }
 
     private void pumpHostEvents() {
-        while (!destroyed && hostManagerHandle != 0) {
-            String raw = NightjarHostsJni.hostManagerNextEvent(hostManagerHandle, 250);
+        while (!destroyed) {
+            long handle = hostManagerHandle;
+            if (handle == 0) break;
+            String raw = NightjarHostsJni.hostManagerNextEvent(handle, 250);
             if (raw == null || destroyed) continue;
             try {
                 Json.Obj snap = Json.parseObject(raw);
@@ -579,13 +704,17 @@ public class ComputerManagerService extends Service {
         vpnStunCalls.shutdownNow();
         PreferenceManager.getDefaultSharedPreferences(this).unregisterOnSharedPreferenceChangeListener(internetPlaySetting);
         internetPlayCalls.shutdown();
-        long handle = hostManagerHandle;
-        hostManagerHandle = 0;
+        long handle;
+        synchronized (hostManagerLock) {
+            handle = hostManagerHandle;
+            hostManagerHandle = 0;
+            hostManagerLock.notifyAll();
+        }
         if (handle != 0) NightjarHostsJni.hostManagerDestroy(handle);
-        if (eventThread != null) {
-            eventThread.interrupt();
-            try { eventThread.join(1000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-            eventThread = null;
+        Thread events = eventThread;
+        eventThread = null;
+        if (events != null) {
+            events.interrupt();
         }
     }
 
@@ -731,7 +860,8 @@ public class ComputerManagerService extends Service {
         }
 
         public synchronized void start() {
-            if (thread != null || hostManagerHandle == 0) return;
+            long handle = awaitHostManagerHandle();
+            if (thread != null || handle == 0) return;
             ComputerDetails.AddressTuple addr;
             try {
                 addr = ServerHelper.getCurrentAddressFromComputer(computer);
@@ -749,7 +879,7 @@ public class ComputerManagerService extends Service {
             }
             startFailedNoEndpoint = false;
             final long h = NightjarHostsJni.applistPollerStart(
-                    hostManagerHandle, addr.address, addr.port, computer.httpsPort, cert);
+                    handle, addr.address, addr.port, computer.httpsPort, cert);
             if (h == 0) {
                 startFailedNoEndpoint = true;
                 return;

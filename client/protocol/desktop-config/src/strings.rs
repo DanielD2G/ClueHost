@@ -21,9 +21,10 @@ use std::sync::OnceLock;
 use crate::config::Language;
 
 /// A language Nightjar has. The order is [`LANGS`]'s.
+#[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Lang {
-    En,
+    En = 0,
     De,
     Es,
     Fr,
@@ -81,7 +82,7 @@ fn entries_slice(lang: Lang) -> &'static [(String, String)] {
 
 impl Lang {
     fn index(self) -> usize {
-        LANGS.iter().position(|l| l.0 == self).unwrap_or(0)
+        self as usize
     }
 
     /// Its name in itself ("Deutsch").
@@ -135,6 +136,7 @@ impl Lang {
 
 static CURRENT: AtomicU8 = AtomicU8::new(0);
 
+#[cfg(any(test, feature = "test-lang"))]
 thread_local! {
     /// A test's own language, so tests that look at German do not change English ones.
     static TEST_LANG: std::cell::Cell<Option<Lang>> = const { std::cell::Cell::new(None) };
@@ -142,6 +144,7 @@ thread_local! {
 
 /// The language in use.
 pub fn current() -> Lang {
+    #[cfg(any(test, feature = "test-lang"))]
     if let Some(lang) = TEST_LANG.with(std::cell::Cell::get) {
         return lang;
     }
@@ -248,16 +251,29 @@ pub fn fill(template: &str, args: &[&dyn Display]) -> String {
                 out.push('}');
             }
             '{' => {
-                let mut digits = String::new();
+                let mut acc: Option<usize> = None;
+                let mut invalid = false;
                 for d in chars.by_ref() {
                     if d == '}' {
                         break;
                     }
-                    digits.push(d);
+                    if !invalid
+                        && let Some(digit) = d.to_digit(10)
+                        && let Some(next_acc) = acc
+                            .unwrap_or(0)
+                            .checked_mul(10)
+                            .and_then(|v| v.checked_add(digit as usize))
+                    {
+                        acc = Some(next_acc);
+                    } else {
+                        invalid = true;
+                        acc = None;
+                    }
                 }
-                let index = digits.parse::<usize>().unwrap_or_else(|_| {
+                let index = acc.unwrap_or_else(|| {
+                    let current = next;
                     next += 1;
-                    next - 1
+                    current
                 });
                 if let Some(arg) = args.get(index) {
                     let _ = write!(out, "{arg}");
@@ -296,6 +312,7 @@ fn placeholders(template: &str) -> Vec<(usize, bool)> {
 }
 
 /// Runs `f` with the language override set for this test thread only.
+#[cfg(any(test, feature = "test-lang"))]
 pub fn with_lang<T>(lang: Lang, f: impl FnOnce() -> T) -> T {
     TEST_LANG.with(|l| l.set(Some(lang)));
     let out = f();

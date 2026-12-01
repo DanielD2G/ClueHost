@@ -4,6 +4,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use jni::objects::GlobalRef;
 use nightjar_core::control::clipboard_sync::{ClipboardItem, Received, Refused};
 use nightjar_core::control::{ConnectionStatus, ControlEvent, haptics};
 use nightjar_core::roaming::RoamEvent;
@@ -45,6 +46,58 @@ impl TerminationGate {
     }
 }
 
+#[derive(Default)]
+struct ScratchByteArray {
+    array: Option<GlobalRef>,
+    len: usize,
+}
+
+/// Target allocation size for a scratch `byte[]`, or `None` when the cached array can be reused.
+/// `exact` requires `current_len == needed` for receivers that inspect `array.length` directly;
+/// grow-only reuses any buffer with `current_len >= needed` for self-delimited payloads.
+fn scratch_alloc_size(
+    needed: usize,
+    current_len: usize,
+    has_array: bool,
+    exact: bool,
+) -> Option<usize> {
+    if exact {
+        if has_array && current_len == needed {
+            None
+        } else {
+            Some(needed.min(i32::MAX as usize))
+        }
+    } else if has_array && current_len >= needed {
+        None
+    } else {
+        Some(
+            needed
+                .max(current_len.saturating_add(current_len / 2))
+                .min(i32::MAX as usize),
+        )
+    }
+}
+
+impl ScratchByteArray {
+    fn fill<'a>(
+        &'a mut self,
+        env: &mut jni::JNIEnv,
+        bytes: &[u8],
+        exact: bool,
+    ) -> jni::errors::Result<&'a GlobalRef> {
+        if let Some(size) = scratch_alloc_size(bytes.len(), self.len, self.array.is_some(), exact) {
+            let array = env.new_byte_array(size as i32)?;
+            self.array = Some(env.new_global_ref(array)?);
+            self.len = size;
+        }
+        let array = self.array.as_ref().expect("allocated above");
+        if !bytes.is_empty() {
+            env.set_byte_array_region(bridge::byte_array(array), 0, bridge::jbytes(bytes))?;
+        }
+        Ok(array)
+    }
+}
+
 pub struct Events {
     bridge: Arc<Bridge>,
     session_id: u64,
@@ -54,6 +107,11 @@ pub struct Events {
     /// Holds any `connection_terminated` that fires before `ENGINE.session` is published and
     /// `connection_started` has posted, and gates late callbacks against `session_id`.
     termination: Mutex<TerminationGate>,
+    /// Reusable `byte[]` buffers for high-rate (200-250 Hz / per-frame) control callbacks whose
+    /// Java receivers copy or parse synchronously before returning.
+    haptics_scratch: Mutex<ScratchByteArray>,
+    speaker_scratch: Mutex<ScratchByteArray>,
+    host_timing_scratch: Mutex<ScratchByteArray>,
 }
 
 impl Events {
@@ -63,6 +121,9 @@ impl Events {
             session_id,
             started: AtomicBool::new(false),
             termination: Mutex::new(TerminationGate::new()),
+            haptics_scratch: Mutex::new(ScratchByteArray::default()),
+            speaker_scratch: Mutex::new(ScratchByteArray::default()),
+            host_timing_scratch: Mutex::new(ScratchByteArray::default()),
         }
     }
 
@@ -94,6 +155,26 @@ impl Events {
             let mut args = Vec::with_capacity(2);
             args.extend(lead);
             args.push(bridge::object(&array));
+            b.void(env, method, &args);
+            Ok(())
+        });
+    }
+
+    fn scratch_bytes_callback(
+        &self,
+        scratch: &Mutex<ScratchByteArray>,
+        exact: bool,
+        method: jni::objects::JStaticMethodID,
+        lead: &[jni::sys::jvalue],
+        bytes: &[u8],
+    ) {
+        let b = &self.bridge;
+        let mut guard = scratch.lock().unwrap_or_else(|e| e.into_inner());
+        b.with_env(|env| {
+            let array = guard.fill(env, bytes, exact)?;
+            let mut args = Vec::with_capacity(lead.len() + 1);
+            args.extend_from_slice(lead);
+            args.push(bridge::object(array.as_obj()));
             b.void(env, method, &args);
             Ok(())
         });
@@ -355,30 +436,40 @@ impl Listener for Events {
                 });
             }
             ControlEvent::ControllerHaptics(pcm) => {
-                b.with_env(|env| {
-                    let samples = env.byte_array_from_slice(&pcm.samples)?;
-                    b.void(
-                        env,
-                        m.controller_haptics,
-                        &[
-                            bridge::short(pcm.controller),
-                            bridge::int(pcm.sequence as i32),
-                            bridge::object(&samples),
-                        ],
-                    );
-                    Ok(())
-                });
+                self.scratch_bytes_callback(
+                    &self.haptics_scratch,
+                    true,
+                    m.controller_haptics,
+                    &[
+                        bridge::short(pcm.controller),
+                        bridge::int(pcm.sequence as i32),
+                    ],
+                    &pcm.samples,
+                );
             }
             ControlEvent::ControllerSpeaker(pcm) => {
                 if let Some(payload) = haptics::encode(pcm.controller, pcm.sequence, &pcm.samples) {
-                    self.bytes_callback(m.controller_audio, Some(bridge::int(0x5533)), &payload);
+                    self.scratch_bytes_callback(
+                        &self.speaker_scratch,
+                        true,
+                        m.controller_audio,
+                        &[bridge::int(0x5533)],
+                        &payload,
+                    );
                 }
             }
             ControlEvent::ControllerAudioControl(payload) => {
                 self.bytes_callback(m.controller_audio, Some(bridge::int(0x5535)), &payload);
             }
             ControlEvent::HostTiming(records) => {
-                self.bytes_callback(m.host_timing, None, &host_timing_payload(&records));
+                let payload = host_timing_payload(&records);
+                self.scratch_bytes_callback(
+                    &self.host_timing_scratch,
+                    false,
+                    m.host_timing,
+                    &[],
+                    &payload,
+                );
             }
             ControlEvent::LinkNotice(notice) => {
                 let (state, ceiling_kbps, current_kbps) = link_notice_args(&notice);
@@ -747,5 +838,21 @@ mod tests {
         // Without a published session in ENGINE, no session id is current (id 0 is never current).
         assert!(!engine::is_current_session(0));
         assert!(!engine::is_current_session(42));
+    }
+
+    #[test]
+    fn scratch_alloc_size_reuses_exact_for_haptics_and_grows_for_host_timing() {
+        // Exact mode: allocates initially, reuses when length matches, reallocates on size change.
+        assert_eq!(scratch_alloc_size(192, 0, false, true), Some(192));
+        assert_eq!(scratch_alloc_size(192, 192, true, true), None);
+        assert_eq!(scratch_alloc_size(384, 192, true, true), Some(384));
+        assert_eq!(scratch_alloc_size(192, 384, true, true), Some(192));
+
+        // Grow-only mode: reuses when capacity >= needed, grows by 1.5x when exceeded.
+        assert_eq!(scratch_alloc_size(40, 0, false, false), Some(40));
+        assert_eq!(scratch_alloc_size(24, 40, true, false), None);
+        assert_eq!(scratch_alloc_size(40, 40, true, false), None);
+        assert_eq!(scratch_alloc_size(44, 40, true, false), Some(60));
+        assert_eq!(scratch_alloc_size(200, 60, true, false), Some(200));
     }
 }

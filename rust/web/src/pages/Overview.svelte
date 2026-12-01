@@ -179,6 +179,44 @@
     }
   }
 
+  let mounted = false;
+  let stopMetadata: (() => void) | null = null;
+  const metadataNeedsPoll = () =>
+    Boolean(metadataError) || !session.metadata || session.metadata.encoder_status.state === 'checking';
+
+  function stopMetadataPoll() {
+    stopMetadata?.();
+    stopMetadata = null;
+  }
+
+  function startMetadataPoll() {
+    if (!mounted || stopMetadata) return;
+    let stop: (() => void) | null = null;
+    let cancelImmediately = false;
+    stop = poll(async () => {
+      await loadMetadata();
+      if (!metadataNeedsPoll()) {
+        if (stop) {
+          stop();
+          if (stopMetadata === stop) stopMetadata = null;
+        } else {
+          cancelImmediately = true;
+        }
+      }
+    }, 30_000);
+    if (cancelImmediately) {
+      stop();
+    } else {
+      stopMetadata = stop;
+    }
+  }
+
+  function syncMetadataPoll() {
+    if (!mounted) return;
+    if (metadataNeedsPoll()) startMetadataPoll();
+    else stopMetadataPoll();
+  }
+
   async function loadMetadata() {
     try {
       await refreshMetadata();
@@ -191,6 +229,7 @@
   async function recheck() {
     rechecking = true;
     await Promise.all([loadMetadata(), paired ? loadPower() : undefined]);
+    syncMetadataPoll();
     rechecking = false;
   }
 
@@ -245,7 +284,7 @@
   let wasReconnecting = false;
   $effect(() => {
     const reconnecting = session.reconnecting;
-    if (wasReconnecting && !reconnecting) void loadMetadata();
+    if (wasReconnecting && !reconnecting) void loadMetadata().then(syncMetadataPoll);
     wasReconnecting = reconnecting;
   });
 
@@ -256,14 +295,25 @@
   });
 
   onMount(() => {
+    mounted = true;
     void loadGames();
     const stopSessions = poll(refreshSessions, 2000);
-    const stopMetadata = poll(loadMetadata, 30_000);
+    // Only poll /api/metadata while encoder probing is pending; once finished, stop polling
+    // so Home does not trigger periodic DXGI/WASAPI/VDD enumeration during gaming.
+    if (metadataNeedsPoll() || !(session.live?.streams ?? 0)) startMetadataPoll();
     const stopCoop = poll(refreshCoop, 3000);
     const stopGuests = poll(refreshDeviceGuests, 2000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && !live && !stopMetadata) {
+        void marked(loadMetadata).then(syncMetadataPoll);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
+      mounted = false;
+      document.removeEventListener('visibilitychange', onVisibility);
       stopSessions();
-      stopMetadata();
+      stopMetadataPoll();
       stopCoop();
       stopGuests();
     };

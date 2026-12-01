@@ -450,6 +450,12 @@ VulkanRenderer::ImportedBuffer* VulkanRenderer::importBuffer(AHardwareBuffer* bu
         return nullptr;
     }
 
+    if (props.memoryTypeBits == 0) {
+        ALOGE("Hardware buffer reported no compatible Vulkan memory type");
+        vk_.vkDestroyImage(device_, imported.image, nullptr);
+        return nullptr;
+    }
+
     VkImportAndroidHardwareBufferInfoANDROID importInfo {VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID};
     importInfo.buffer = buffer;
     VkMemoryDedicatedAllocateInfo dedicated {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};

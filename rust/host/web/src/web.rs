@@ -341,7 +341,10 @@ pub(crate) async fn api(
     if path == "/api/coop" || path.starts_with("/api/coop/") {
         return coop::handle(&h, &method, path, &data).await;
     }
-    if path == "/api/guests/room/start" || path == "/api/guests/room/stop" {
+    if path == "/api/guests/room/start"
+        || path == "/api/guests/room/stop"
+        || path == "/api/guests/addresses"
+    {
         let (h, method, path, headers, data) = (
             h.clone(),
             method.clone(),
@@ -363,18 +366,18 @@ pub(crate) async fn api(
     if path == "/api/guests" || path.starts_with("/api/guests/") {
         return guests::handle(&h, &method, path, &headers, &data);
     }
-    if path.starts_with("/api/session-guests/invites") {
-        // Making an invite can start the rendezvous and taking one back saves the paired devices:
-        // both block.
+    if path == "/api/session-guests" || path.starts_with("/api/session-guests/") {
+        if method == Method::GET && path == "/api/session-guests" {
+            return session_guests::handle(&h, &method, path, &data);
+        }
+        // Invites can start rendezvous or save paired devices, and mutating guest actions
+        // (permission, kick, revoke) can unplug controllers or stop streams: run off Tokio.
         let (h, method, path, data) = (h.clone(), method.clone(), path.to_owned(), data.clone());
         return tokio::task::spawn_blocking(move || {
             session_guests::handle(&h, &method, &path, &data)
         })
         .await
-        .unwrap_or_else(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "the invite failed"));
-    }
-    if path == "/api/session-guests" || path.starts_with("/api/session-guests/") {
-        return session_guests::handle(&h, &method, path, &data);
+        .unwrap_or_else(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "the guest action failed"));
     }
     if path == "/api/neural" || path.starts_with("/api/neural/") {
         return neural::handle(&h, &method, path, &uri, &data).await;

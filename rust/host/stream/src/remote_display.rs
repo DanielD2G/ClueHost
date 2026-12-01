@@ -23,9 +23,9 @@ pub fn layout(h: &Shared) -> Result<Layout> {
 }
 fn nodes(h: &Shared) -> Result<Vec<Node>> {
     let monitors = display::monitors()?;
+    let mut nodes = display::baseline_nodes()?;
     let retained = h.monitors.lock().unwrap();
     let paired = h.paired.read().unwrap();
-    let mut nodes = display::baseline_nodes()?;
     for (id, lease) in retained.iter() {
         let monitor = monitors
             .iter()
@@ -90,11 +90,13 @@ pub fn save(h: &Shared, value: &Value) -> Result<Value> {
         .map(|n| n.id)
         .collect::<Vec<_>>();
     next.validate(&clients, &physical)?;
-    let mut state = h.paired.write().unwrap();
-    let mut document = state.clone();
-    document.document["root"]["remote_display_layout"] = json!(serde_json::to_string(&next)?);
-    document.save(&h.paired_path)?;
-    *state = document;
+    let serialized = serde_json::to_string(&next)?;
+    let snapshot = {
+        let mut paired = h.paired.write().unwrap();
+        paired.document["root"]["remote_display_layout"] = json!(serialized);
+        paired.snapshot()
+    };
+    snapshot.save(&h.paired_path)?;
     Ok(json!({"status":true,"applies_on_next_activation":true,"layout":next}))
 }
 /// What a remote monitor's arrival changed stays changed: the launch's card says so.

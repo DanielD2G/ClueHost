@@ -98,6 +98,15 @@ public final class PyroWaveDecoderRenderer {
     private static final int PROBE_FAILED = 9;
     private static final Object DRIVER_LOG_LOCK = new Object();
     private static String loggedDriverFailure;
+    // Mirrors the process-wide native readiness cache so repeated queries skip GpuDriverStore.beginUse/endUse commit() fsyncs.
+    private static final java.util.Map<String, Integer> CUSTOM_DRIVER_READINESS_CACHE = new java.util.HashMap<>();
+
+    static void clearCustomDriverReadinessCache() {
+        synchronized (DRIVER_LOG_LOCK) {
+            CUSTOM_DRIVER_READINESS_CACHE.clear();
+            loggedDriverFailure = null;
+        }
+    }
 
     /**
      * The custom driver's own readiness, 0 when it can decode PyroWave, else why not. The native side
@@ -105,6 +114,18 @@ public final class PyroWaveDecoderRenderer {
      * and logged once with the dynamic linker's message when the driver did not load.
      */
     private static int customDriverReadiness(Context context, GpuDriverStore.Driver driver, boolean hdr) {
+        String cacheKey = driver.id + ':' + (hdr ? '1' : '0');
+        Integer cached;
+        synchronized (DRIVER_LOG_LOCK) {
+            cached = CUSTOM_DRIVER_READINESS_CACHE.get(cacheKey);
+        }
+        if (cached != null) {
+            int result = cached;
+            if ((result == 0) == GpuDriverStore.usedFallback(context)) {
+                GpuDriverStore.syncCachedProbeFallback(context, result);
+            }
+            return result;
+        }
         if (!GpuDriverStore.beginUse(context, driver)) {
             LimeLog.warning("Custom GPU driver skipped: its in-use marker could not be saved");
             return PROBE_FAILED;
@@ -113,6 +134,9 @@ public final class PyroWaveDecoderRenderer {
         String directory = driver.directory.getAbsolutePath() + File.separator;
         int result = nativeGetReadiness(hdr, hooks, directory, driver.libraryName);
         GpuDriverStore.endUse(context, driver, result);
+        synchronized (DRIVER_LOG_LOCK) {
+            CUSTOM_DRIVER_READINESS_CACHE.put(cacheKey, result);
+        }
         if (result != 0) {
             String error = nativeGetCustomDriverError(hooks, directory, driver.libraryName);
             String failure = customDriverFailureLog(result, error);

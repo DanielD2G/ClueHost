@@ -310,7 +310,7 @@ final class ControllerUsbRouter {
                                 type, scopedCaps, buttons, false);
                     }
                     context.inputMap = context.clickpadButtons(buttons);
-                    if (NightjarInputJni.shouldArmMenuCombo(buttons)) {
+                    if (buttons != 0 && NightjarInputJni.shouldArmMenuCombo(buttons)) {
                         context.menuComboPending = true;
                     }
                     if (quitChanged) handler.buttons.holdQuitCombo(context, buttonFlags);
@@ -339,7 +339,9 @@ final class ControllerUsbRouter {
             Game game = (Game) handler.activityContext;
             runOnMainThread(game::showStreamMenuFromController);
         }
-        handler.buttons.releaseQuitCombo(context, buttonFlags);
+        if (context.quitComboPending) {
+            handler.buttons.releaseQuitCombo(context, buttonFlags);
+        }
     }
 
     private void runOnMainThread(Runnable action) {

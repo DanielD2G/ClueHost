@@ -437,67 +437,90 @@ fn image_tag(metadata: &std::fs::Metadata) -> Option<String> {
     ))
 }
 /// Whether the browser's `If-None-Match` names `tag`, so it holds the file as it is.
-fn has_image(headers: &HeaderMap, tag: &str) -> bool {
-    headers
-        .get(header::IF_NONE_MATCH)
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|sent| {
-            sent.split(',')
-                .any(|one| one.trim().trim_start_matches("W/") == tag)
-        })
+fn has_image_etag(if_none_match: Option<&str>, tag: &str) -> bool {
+    if_none_match.is_some_and(|sent| {
+        sent.split(',')
+            .any(|one| one.trim().trim_start_matches("W/") == tag)
+    })
 }
-/// A PNG of at most `most` bytes for the console, which the browser keeps and asks about on
-/// each use: it is sent again only when its size or time changed. Without this every visit to
-/// the library read and sent every cover in full (the console's default is `no-store`). `None`
-/// when there is no such file.
-async fn image(path: &std::path::Path, most: u64, headers: &HeaderMap) -> Option<Response> {
-    let metadata = tokio::fs::metadata(path).await.ok()?;
-    if metadata.len() > most {
+
+/// Reads an image file once inside a blocking task, honoring `If-None-Match` without reading
+/// the body when unchanged.
+fn read_image(path: &std::path::Path, most: u64, if_none_match: Option<&str>) -> Option<Response> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).ok()?;
+    let metadata = file.metadata().ok()?;
+    if !metadata.is_file() || metadata.len() > most {
         return None;
     }
     // The signed-in browser alone may keep it, and must ask before showing it again.
     let kept = "private, no-cache";
-    let Some(tag) = image_tag(&metadata) else {
-        let bytes = tokio::fs::read(path).await.ok()?;
-        return Some(([(header::CONTENT_TYPE, "image/png")], bytes).into_response());
-    };
-    if has_image(headers, &tag) {
+    let tag = image_tag(&metadata);
+    if let Some(tag) = tag.as_deref()
+        && has_image_etag(if_none_match, tag)
+    {
         return Some(
             (
                 StatusCode::NOT_MODIFIED,
-                [(header::CACHE_CONTROL, kept), (header::ETAG, tag.as_str())],
+                [(header::CACHE_CONTROL, kept), (header::ETAG, tag)],
             )
                 .into_response(),
         );
     }
-    let bytes = tokio::fs::read(path).await.ok()?;
-    Some(
-        (
-            [
-                (header::CONTENT_TYPE, "image/png"),
-                (header::CACHE_CONTROL, kept),
-                (header::ETAG, tag.as_str()),
-            ],
-            bytes,
-        )
-            .into_response(),
-    )
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    file.read_to_end(&mut bytes).ok()?;
+    match tag {
+        Some(tag) => Some(
+            (
+                [
+                    (header::CONTENT_TYPE, "image/png"),
+                    (header::CACHE_CONTROL, kept),
+                    (header::ETAG, tag.as_str()),
+                ],
+                bytes,
+            )
+                .into_response(),
+        ),
+        None => Some(([(header::CONTENT_TYPE, "image/png")], bytes).into_response()),
+    }
+}
+
+#[cfg(test)]
+async fn image(path: &std::path::Path, most: u64, headers: &HeaderMap) -> Option<Response> {
+    let path = path.to_path_buf();
+    let if_none_match = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    tokio::task::spawn_blocking(move || read_image(&path, most, if_none_match.as_deref()))
+        .await
+        .ok()
+        .flatten()
 }
 
 pub(super) async fn icon(h: &Shared, id: &str, headers: &HeaderMap) -> Response {
-    let icon = h
+    let app = h
         .apps
         .read()
         .unwrap()
         .iter()
         .find(|a| a.extra.get("uuid").and_then(Value::as_str) == Some(id))
-        .and_then(butterpollo_session::catalog::icon);
-    if let Some(icon) = icon
-        && let Some(response) = image(&icon, u64::MAX, headers).await
-    {
-        return response;
-    }
-    StatusCode::NOT_FOUND.into_response()
+        .cloned();
+    let Some(app) = app else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let if_none_match = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    tokio::task::spawn_blocking(move || {
+        let icon = butterpollo_session::catalog::icon(&app)?;
+        read_image(&icon, u64::MAX, if_none_match.as_deref())
+    })
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
 }
 
 /// Blocks a worker, not the web server: a game it drops loses Neural
@@ -536,11 +559,19 @@ pub(super) async fn cover(h: &Shared, path: &str, headers: &HeaderMap) -> Respon
     let Some(app) = app else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let path = butterpollo_session::catalog::artwork(&app, h.assets.parent().unwrap_or(&h.assets));
-    match image(&path, 16 * 1024 * 1024, headers).await {
-        Some(response) => response,
-        None => StatusCode::NOT_FOUND.into_response(),
-    }
+    let assets = h.assets.parent().unwrap_or(&h.assets).to_path_buf();
+    let if_none_match = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    tokio::task::spawn_blocking(move || {
+        let path = butterpollo_session::catalog::artwork(&app, &assets);
+        read_image(&path, 16 * 1024 * 1024, if_none_match.as_deref())
+    })
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
 }
 
 /// The most apps one delete takes.

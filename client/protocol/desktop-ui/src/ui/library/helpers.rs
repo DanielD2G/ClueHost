@@ -3,6 +3,7 @@
 use super::*;
 
 /// The games of `pool` under `filter` whose title holds the lowercase `words`, in `sort`'s order.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn matching<'a>(pool: &'a [console::Entry], filter: &console::LibraryFilter, words: &str, sort: console::Sort, played: console::Played<'_>) -> Vec<&'a console::Entry> {
     let mut shown = console::filtered(pool, filter, sort, played);
     if !words.is_empty() {
@@ -11,7 +12,17 @@ pub(super) fn matching<'a>(pool: &'a [console::Entry], filter: &console::Library
     shown
 }
 
+/// Safe O(1) index of `entry` within its owning slice `pool`.
+pub(in crate::ui) fn entry_index_in(pool: &[console::Entry], entry: &console::Entry) -> usize {
+    let base = pool.as_ptr() as usize;
+    let ptr = (entry as *const console::Entry) as usize;
+    let idx = (ptr - base) / std::mem::size_of::<console::Entry>();
+    debug_assert!(idx < pool.len() && std::ptr::eq(&pool[idx], entry));
+    idx
+}
+
 /// A library entry as a facts lookup takes it, with the key its facts are kept under.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(in crate::ui) fn entry_game(entry: &console::Entry) -> (String, nightjar_policy::game_info::job::Game) {
     let steam = nightjar_policy::game_info::names::steam_id(entry.key.strip_prefix("game:"));
     let game = nightjar_policy::game_info::job::Game { name: entry.title.clone(), steam };
@@ -29,14 +40,67 @@ pub(in crate::ui) fn length_name(length: nightjar_policy::game_info::library::Le
     }
 }
 
-/// What each chip would show for the words in the search.
-pub(super) fn count_chips(chips: &mut [console::FilterChip], entries: &[console::Entry], hidden: &[console::Entry], words: &str) {
+/// What each chip would show for the lowercase search `words`, computed in a single unsorted pass
+/// over `entries` and `hidden` using precomputed lowercase titles.
+pub(super) fn count_chips(
+    chips: &mut [console::FilterChip],
+    entries: &[console::Entry],
+    entry_meta: &[console::EntryMeta],
+    hidden: &[console::Entry],
+    hidden_meta: &[console::EntryMeta],
+    words: &str,
+) {
     if words.is_empty() {
         return;
     }
-    for chip in chips {
-        let pool = if chip.filter == console::LibraryFilter::Hidden { hidden } else { entries };
-        chip.count = matching(pool, &chip.filter, words, console::Sort::default(), console::Played::default()).len();
+    debug_assert_eq!(entries.len(), entry_meta.len());
+    debug_assert_eq!(hidden.len(), hidden_meta.len());
+    let mut has_hidden = false;
+    for chip in chips.iter_mut() {
+        chip.count = 0;
+        if chip.filter == console::LibraryFilter::Hidden {
+            has_hidden = true;
+        }
+    }
+    let hidden_count = if has_hidden {
+        hidden_meta.iter().filter(|meta| meta.title_lower.contains(words)).count()
+    } else {
+        0
+    };
+    for (entry, meta) in entries.iter().zip(entry_meta) {
+        if !meta.title_lower.contains(words) {
+            continue;
+        }
+        let installed = entry.installed();
+        let store = entry.store();
+        let mut collections: Option<Vec<String>> = None;
+        for chip in chips.iter_mut() {
+            let hit = match &chip.filter {
+                console::LibraryFilter::All => true,
+                console::LibraryFilter::Installed => installed,
+                console::LibraryFilter::NotInstalled => !installed,
+                console::LibraryFilter::Store(s) => store == Some(s.as_str()),
+                console::LibraryFilter::Games => store.is_some(),
+                console::LibraryFilter::Other => store.is_none(),
+                console::LibraryFilter::Collection(c) => {
+                    collections.get_or_insert_with(|| entry.collections()).iter().any(|col| col == c)
+                }
+                console::LibraryFilter::NoCollection => {
+                    collections.get_or_insert_with(|| entry.collections()).is_empty()
+                }
+                console::LibraryFilter::Hidden => false,
+            };
+            if hit {
+                chip.count += 1;
+            }
+        }
+    }
+    if has_hidden {
+        for chip in chips.iter_mut() {
+            if chip.filter == console::LibraryFilter::Hidden {
+                chip.count = hidden_count;
+            }
+        }
     }
 }
 
@@ -321,4 +385,109 @@ pub(in crate::ui) fn summary_sources(profile: Option<&crate::config::Profile>, p
             Layer::Profile(profile) => Some(trf("{} from profile {}", &[&tr(name), &profile])),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_entry(
+        key: &str,
+        title: &str,
+        store: Option<&str>,
+        installed: bool,
+        collections: &[&str],
+    ) -> console::Entry {
+        console::Entry {
+            key: key.to_owned(),
+            title: title.to_owned(),
+            copies: vec![console::Copy {
+                host: 1,
+                host_uid: "pc-1".to_owned(),
+                host_name: "PC".to_owned(),
+                title: title.to_owned(),
+                index: 0,
+                online: true,
+                app_id: 1,
+                install_id: key.to_owned(),
+                running: false,
+                installed,
+                installed_raw: Some(installed),
+                added: true,
+                launchable: Some(installed),
+                is_native: true,
+                store: store.map(str::to_owned),
+                store_name: store.map(str::to_owned),
+                store_id: store.map(str::to_owned),
+                game_id: None,
+                has_cover: false,
+                cover_path: None,
+                cover_version: String::new(),
+                hero_path: None,
+                logo_path: None,
+                landscape_path: None,
+                last_played: None,
+                playtime_minutes: None,
+                collections: collections.iter().map(|s| (*s).to_owned()).collect(),
+            }],
+        }
+    }
+
+    #[test]
+    fn count_chips_matches_exact_filtered_counts_without_sorting() {
+        let entries = vec![
+            test_entry("game:steam:1145360", "Hades", Some("steam"), true, &["Action", "Faves"]),
+            test_entry("game:steam:1145350", "Hades II", Some("steam"), false, &["Action"]),
+            test_entry("game:epic:hades-demo", "Hades Demo", Some("epic"), true, &[]),
+            test_entry("app:custom:1", "Hades Helper", None, true, &[]),
+            test_entry("game:gog:42", "Balatro", Some("gog"), false, &["Cards"]),
+        ];
+        let hidden = vec![
+            test_entry("game:steam:999", "Hades Test Build", Some("steam"), true, &[]),
+            test_entry("game:steam:888", "Other Hidden", Some("steam"), false, &[]),
+        ];
+        let entry_meta: Vec<_> = entries.iter().map(console::EntryMeta::of).collect();
+        let hidden_meta: Vec<_> = hidden.iter().map(console::EntryMeta::of).collect();
+
+        let make_chips = || {
+            vec![
+                console::FilterChip { filter: console::LibraryFilter::All, store_name: None, count: 0 },
+                console::FilterChip { filter: console::LibraryFilter::Installed, store_name: None, count: 0 },
+                console::FilterChip { filter: console::LibraryFilter::NotInstalled, store_name: None, count: 0 },
+                console::FilterChip { filter: console::LibraryFilter::Store("steam".into()), store_name: None, count: 0 },
+                console::FilterChip { filter: console::LibraryFilter::Store("epic".into()), store_name: None, count: 0 },
+                console::FilterChip { filter: console::LibraryFilter::Games, store_name: None, count: 0 },
+                console::FilterChip { filter: console::LibraryFilter::Other, store_name: None, count: 0 },
+                console::FilterChip { filter: console::LibraryFilter::Collection("Action".into()), store_name: None, count: 0 },
+                console::FilterChip { filter: console::LibraryFilter::Collection("Cards".into()), store_name: None, count: 0 },
+                console::FilterChip { filter: console::LibraryFilter::NoCollection, store_name: None, count: 0 },
+                console::FilterChip { filter: console::LibraryFilter::Hidden, store_name: None, count: 0 },
+            ]
+        };
+
+        for query in ["hades", "bal", "test", "nonexistent"] {
+            let mut fast = make_chips();
+            count_chips(&mut fast, &entries, &entry_meta, &hidden, &hidden_meta, query);
+            for chip in &fast {
+                let pool = if chip.filter == console::LibraryFilter::Hidden { &hidden } else { &entries };
+                let expected = matching(pool, &chip.filter, query, console::Sort::default(), console::Played::default()).len();
+                assert_eq!(chip.count, expected, "query={query:?} filter={:?}", chip.filter);
+            }
+        }
+    }
+
+    #[test]
+    fn entry_meta_matches_entry_game_normalization() {
+        for entry in [
+            test_entry("game:steam:1145360", "Hades", Some("steam"), true, &[]),
+            test_entry("game:epic:fortnite", "Fortnite", Some("epic"), true, &[]),
+            test_entry("app:custom:1", "Blender", None, true, &[]),
+        ] {
+            let meta = console::EntryMeta::of(&entry);
+            let (expected_key, expected_game) = entry_game(&entry);
+            assert_eq!(meta.facts_key, expected_key);
+            assert_eq!(meta.steam_id, expected_game.steam);
+            assert_eq!(meta.title_lower, entry.title.to_lowercase());
+        }
+    }
 }

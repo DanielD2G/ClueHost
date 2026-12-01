@@ -1,7 +1,7 @@
 <script lang="ts">
   // The Stream page's guests (docs/browser-guests.md): invite links, who watches, kick and
   // revoke. A link's token is shown once, right after it is made: the host keeps only its hash.
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import Badge from '../Badge.svelte';
   import Button from '../Button.svelte';
   import CopyButton from '../CopyButton.svelte';
@@ -22,7 +22,7 @@
     type GuestsStatus,
   } from '../../lib/api';
   import { failed, notify } from '../../lib/feedback.svelte';
-  import { poll } from '../../lib/format';
+  import { marked, poll } from '../../lib/format';
   import {
     CODECS,
     codecName,
@@ -149,6 +149,30 @@
   let typed = $state(false);
   /** Counts audience changes, so an answer for an earlier choice is dropped. */
   let asked = 0;
+  let alive = true;
+  let reachTimer: ReturnType<typeof setTimeout> | undefined;
+  let stopReachWait: (() => void) | null = null;
+
+  function clearReachWait() {
+    if (reachTimer !== undefined) {
+      clearTimeout(reachTimer);
+      reachTimer = undefined;
+    }
+    stopReachWait?.();
+    stopReachWait = null;
+  }
+
+  function waitReach(ms: number): Promise<void> {
+    clearReachWait();
+    return new Promise((resolve) => {
+      stopReachWait = resolve;
+      reachTimer = setTimeout(() => {
+        reachTimer = undefined;
+        stopReachWait = null;
+        resolve();
+      }, ms);
+    });
+  }
 
   /** The address and port the link was made for. */
   let linked = $state('');
@@ -215,8 +239,9 @@
     try {
       lan = (await api.guests.addresses()).addresses;
     } catch (cause) {
-      failed('Reading this PC\'s addresses failed', cause);
+      if (alive) failed('Reading this PC\'s addresses failed', cause);
     }
+    if (!alive || !open) return;
     suggested = linkAddress(location, lan, port);
     address = savedAddress() ?? suggested;
     if (audience === 'internet') void chooseAudience('internet');
@@ -228,6 +253,7 @@
   async function chooseAudience(value: string) {
     audience = value;
     const ask = ++asked;
+    clearReachWait();
     typed = false;
     if (value !== 'internet') {
       reach = null;
@@ -242,16 +268,17 @@
       let answer = await api.guests.prepareInternet();
       // A round can take a while (no UPnP router, several IPv6 addresses): keep asking every
       // second, then every three.
-      for (let tries = 0; answer.checking && ask === asked && open; tries++) {
-        await new Promise((resolve) => setTimeout(resolve, tries < 20 ? 1000 : 3000));
-        if (ask !== asked || !open) return;
-        answer = await api.guests.internet();
+      for (let tries = 0; answer.checking && alive && ask === asked && open; tries++) {
+        await waitReach(tries < 20 ? 1000 : 3000);
+        if (!alive || ask !== asked || !open) return;
+        // Background reachability checks carry X-Rubylight-Poll so an open dialog doesn't prevent idle sleep.
+        answer = await marked(() => api.guests.internet());
       }
-      if (ask !== asked) return;
+      if (!alive || ask !== asked || !open) return;
       reach = answer;
       if (!typed) address = suggestedAddress(value as Audience, suggested, answer);
     } catch (cause) {
-      if (ask === asked) failed('Asking the router failed', cause);
+      if (alive && ask === asked) failed('Asking the router failed', cause);
     }
   }
 
@@ -347,7 +374,17 @@
 
   const joinedWith = (invite: GuestInvite) => guests.filter((g) => g.invite === invite.id).length;
 
+  $effect(() => {
+    if (!open) clearReachWait();
+  });
+
   onMount(() => poll(load, 3000));
+  onDestroy(() => {
+    alive = false;
+    open = false;
+    asked++;
+    clearReachWait();
+  });
 </script>
 
 <Panel title="Guests" flush>

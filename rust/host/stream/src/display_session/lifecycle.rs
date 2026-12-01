@@ -157,21 +157,33 @@ impl Ready {
                 let mut heartbeat =
                     butterpollo_media_policy::display_policy::HeartbeatThrottle::default();
                 while !worker_stop.load(Ordering::Acquire) {
-                    butterpollo_win_io::input::keep_on_input_desktop();
-                    let mut prepared = worker_state.lock().unwrap();
-                    let active = worker_active.load(Ordering::Acquire) != 0;
-                    let result = prepared.feed(active);
                     let taken = worker_turned.lock().unwrap().take();
+                    let active = worker_active.load(Ordering::Acquire) != 0;
+                    let needs_work = {
+                        let prepared = worker_state.lock().unwrap();
+                        prepared.needs_heartbeat(active) || taken.is_some()
+                    };
+                    if needs_work {
+                        butterpollo_win_io::input::keep_on_input_desktop();
+                    }
+                    let mut prepared = worker_state.lock().unwrap();
+                    let result = if needs_work {
+                        prepared.feed(active)
+                    } else {
+                        Ok(())
+                    };
                     if let Some(to) = taken {
                         let followed = prepared.follow_shape(to);
                         prepared.mode_report.followed(&followed);
                     }
-                    let base_tick =
-                        if active || result.is_err() || prepared.machine.recovery.pending {
-                            Duration::from_millis(100)
-                        } else {
-                            Duration::from_millis(250)
-                        };
+                    let has_armed_work = prepared.needs_heartbeat(active);
+                    let base_tick = if !has_armed_work && result.is_ok() {
+                        Duration::from_secs(1)
+                    } else if active || result.is_err() || prepared.machine.recovery.pending {
+                        Duration::from_millis(100)
+                    } else {
+                        Duration::from_millis(250)
+                    };
                     let current = prepared.capture_target();
                     worker_target.publish(current);
                     drop(prepared);

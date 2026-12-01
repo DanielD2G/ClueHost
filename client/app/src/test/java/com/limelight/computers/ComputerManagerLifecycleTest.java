@@ -746,4 +746,43 @@ public class ComputerManagerLifecycleTest {
             act.pause().stop().destroy();
         }
     }
+
+    @Test
+    public void onDestroyDoesNotBlockMainThreadJoiningStuckEventThread() throws Exception {
+        ServiceController<Manager> controller = Robolectric.buildService(Manager.class).create();
+        Manager service = controller.get();
+        ComputerManagerService.ComputerManagerBinder binder =
+                (ComputerManagerService.ComputerManagerBinder) service.onBind(null);
+        // Ensure async init finishes cleanly and exposes a live handle.
+        assertTrue("async hostManagerOpen completed", binder.hostManagerHandle() != 0);
+
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch interrupted = new CountDownLatch(1);
+        Thread stuckEvents = new Thread(() -> {
+            started.countDown();
+            while (release.getCount() > 0) {
+                try {
+                    release.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    interrupted.countDown();
+                }
+            }
+        }, "stuck-event-thread-test");
+        stuckEvents.start();
+        assertTrue(started.await(2, TimeUnit.SECONDS));
+        ReflectionHelpers.setField(service, "eventThread", stuckEvents);
+
+        try {
+            long startNs = System.nanoTime();
+            controller.destroy();
+            long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs);
+            assertTrue("onDestroy must not join eventThread (took " + elapsedMs + "ms)", elapsedMs < 300);
+            assertTrue("onDestroy interrupted eventThread", interrupted.await(2, TimeUnit.SECONDS));
+            assertNull("onDestroy cleared eventThread reference", ReflectionHelpers.getField(service, "eventThread"));
+        } finally {
+            release.countDown();
+            stuckEvents.join(2000);
+        }
+    }
 }

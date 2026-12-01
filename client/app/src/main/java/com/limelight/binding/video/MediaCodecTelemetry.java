@@ -75,6 +75,7 @@ final class MediaCodecTelemetry {
     private volatile long videoReceiveBuffer = -1;
 
     private HandlerThread latencyThread;
+    private boolean latencyCsvFailed;
     final AtomicBoolean phaseFlushQueued = new AtomicBoolean();
     final Runnable flushPhaseLockReport = new Runnable() {
         @Override
@@ -90,6 +91,26 @@ final class MediaCodecTelemetry {
 
     MediaCodecTelemetry(MediaCodecDecoderRenderer renderer) {
         this.r = renderer;
+    }
+
+    /**
+     * Live 1 Hz flash CSV capture runs only when the user enabled the performance overlay or
+     * explicitly turned on {@code debug.nightjar.latency_csv}; ordinary streams keep recent frames
+     * in {@link FrameLatencyStats}'s bounded in-memory ring and write once at stream end.
+     */
+    boolean liveLatencyCsvEnabled() {
+        return r.prefs.enablePerfOverlay || MediaCodecHelper.debugSwitch("latency_csv", false);
+    }
+
+    private void ensureLatencyCsvOpen(boolean resetPrev) {
+        if (r.latencyCsv != null || latencyCsvFailed) return;
+        try {
+            openLatencyCsv(resetPrev);
+        } catch (IOException e) {
+            LimeLog.warning("Unable to open latency CSV: " + e);
+            latencyCsvFailed = true;
+            closeLatencyCsv();
+        }
     }
 
     void runLatencyTick(Runnable self) {
@@ -119,7 +140,10 @@ final class MediaCodecTelemetry {
         r.recovery.recordVendorKeyHang();
         r.vulkanHelper.logScanoutLatency(System.nanoTime());
         r.frameLatencyStats.expire(System.nanoTime());
-        flushLatencyCsv();
+        if (liveLatencyCsvEnabled()) {
+            ensureLatencyCsvOpen(true);
+            flushLatencyCsv();
+        }
         // The overlay can be toggled mid-stream; present intervals are recorded only while it shows.
         r.frameLatencyStats.setPresentJitterEnabled(r.prefs.enablePerfOverlay);
         if (r.prefs.enablePerfOverlay) {
@@ -145,11 +169,8 @@ final class MediaCodecTelemetry {
         r.latencyHandler.post(new Runnable() {
             @Override
             public void run() {
-                try {
-                    openLatencyCsv(true);
-                } catch (IOException e) {
-                    LimeLog.warning("Unable to open latency CSV: " + e);
-                    closeLatencyCsv();
+                if (liveLatencyCsvEnabled()) {
+                    ensureLatencyCsvOpen(true);
                 }
                 r.updateLatencyStats.run();
             }
@@ -165,6 +186,9 @@ final class MediaCodecTelemetry {
                 public void run() {
                     r.latencyHandler.removeCallbacks(r.updateLatencyStats);
                     r.frameLatencyStats.discardPending("stream_ended");
+                    if (r.latencyCsv == null && r.frameLatencyStats.hasCompletedFrames()) {
+                        ensureLatencyCsvOpen(true);
+                    }
                     flushLatencyCsv();
                     File dir = r.context.getFilesDir();
                     File tmp = new File(dir, MediaCodecDecoderRenderer.LATENCY_CSV_NAME + ".tmp");

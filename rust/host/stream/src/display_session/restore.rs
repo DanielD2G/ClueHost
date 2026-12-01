@@ -126,6 +126,15 @@ impl Prepared {
         Ok(())
     }
 
+    /// Whether the heartbeat worker has a virtual display, retained display, layout watch, or
+    /// pending recovery that requires desktop switching and periodic polling.
+    pub(super) fn needs_heartbeat(&self, active: bool) -> bool {
+        self.display.is_some()
+            || self._retained.is_some()
+            || self.machine.recovery.pending
+            || (self._arrangement.is_some() && (active || self.machine.hold_layout_while_paused))
+    }
+
     pub(super) fn feed(&mut self, active: bool) -> Result<()> {
         if !active {
             self.display.as_mut().map_or(Ok(()), Guard::keep_alive)?;
@@ -199,10 +208,24 @@ impl Prepared {
             return;
         };
         std::thread::spawn(move || {
-            let processes = match host.current_app.lock().unwrap().as_ref() {
-                Some(app) => app.departure_windows(),
-                None => return,
-            };
+            let needs_scan = host
+                .current_app
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|app| !app.background && app.has_game_process());
+            if !needs_scan {
+                return;
+            }
+            // Enumerate OS processes outside `current_app` so hot readers are never stalled.
+            let processes = crate::process::session_processes().and_then(|snapshot| {
+                match host.current_app.lock().unwrap().as_ref() {
+                    Some(app) if !app.background && app.has_game_process() => {
+                        app.window_processes_in(&snapshot)
+                    }
+                    _ => Ok(Default::default()),
+                }
+            });
             match processes {
                 Ok(processes) => {
                     for pid in processes {

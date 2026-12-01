@@ -547,8 +547,11 @@ fn steam_stamp(_: &crate::steam::Roots) -> u64 {
 /// The automatic launcher sync, from the 30-second housekeeping tick: at once when the launcher
 /// settings change or Steam's library does, else every five minutes like the cached scan. A game
 /// installed or removed in Steam, or a collection edited, reaches the next library request after
-/// one tick, whether or not the sync is on.
+/// one tick, whether or not the sync is on. Deferred while streaming.
 pub fn watch(h: &Shared, steam: &crate::steam::Roots) {
+    if crate::updater::streaming(h) {
+        return;
+    }
     watch_stamp(h, steam_stamp(steam));
 }
 fn watch_stamp(h: &Shared, stamp: u64) {

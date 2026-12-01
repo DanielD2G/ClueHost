@@ -221,26 +221,35 @@ pub(in crate::ui) fn setting_row(
         std::mem::take(&mut rows.defer_reset),
         rows.custom_reset.take(),
     );
+    let id = keys.first().copied().or(action).unwrap_or_default();
+    let has_reason = reason.is_some();
+    let kept_id = egui::Id::unique(("setting row in use", id));
+    if !rows.accepts(id) {
+        let _ = rows.preview.take();
+        if has_reason && ui.ctx().data(|d| d.get_temp::<egui::Id>(kept_id)).is_some() {
+            ui.ctx().data_mut(|d| d.remove::<egui::Id>(kept_id));
+        }
+        return None;
+    }
     // A row that does nothing now still shows while it holds another value than its default, or
     // the PC's, game's or profile's layer sets it, so the value can be seen and set back.
-    // Worked out only for a row that does nothing now: it formats both values.
-    let changed = reason.is_some()
+    // Worked out only for a row in the open section (not while searching) that does nothing now.
+    let need_idle = has_reason && !rows.searching();
+    let changed = need_idle
         && (held
             || custom_reset.is_some_and(|(_, differs)| differs)
             || (custom_reset.is_none()
                 && keys.first().is_some_and(|key| {
-                    value_text(key, settings, &rows.display, rows.style) != value_text(key, &rows.defaults, &rows.display, rows.style)
+                    value_text(key, settings, &rows.display, rows.style) != value_text(key, rows.defaults, &rows.display, rows.style)
                 }))
             || rows.layer.as_ref().is_some_and(|(_, overrides)| !keys.is_empty() && overrides.has(keys)));
-    let id = keys.first().copied().or(action).unwrap_or_default();
     // A row whose own control had focus or was dragged when last drawn stays while that control still
     // has it, so setting it back to its default does not take the row from under the slider or the focus.
-    let kept_id = egui::Id::unique(("setting row in use", id));
-    let in_use_id = ui.ctx().data(|d| d.get_temp::<egui::Id>(kept_id));
-    let kept = reason.is_some()
+    let in_use_id = has_reason.then(|| ui.ctx().data(|d| d.get_temp::<egui::Id>(kept_id))).flatten();
+    let kept = need_idle
+        && !changed
         && in_use_id.is_some_and(|c| ui.ctx().dragged_id() == Some(c) || ui.ctx().memory(|m| m.focused() == Some(c)));
-    let has_reason = reason.is_some();
-    let idle = has_reason && !changed && !kept;
+    let idle = need_idle && !changed && !kept;
     let shows = rows.shows(ui, id, label, description, idle);
     // The row's preview card: its picture and its value's name are read once the control has run,
     // so the card shows the value chosen this frame.
@@ -310,7 +319,7 @@ pub(in crate::ui) fn setting_row(
             let (default, differs) = match custom_reset {
                 Some((default, differs)) => (tr(default).to_owned(), differs),
                 None => {
-                    let default = value_text(key, &rows.defaults, &rows.display, rows.style);
+                    let default = value_text(key, rows.defaults, &rows.display, rows.style);
                     let differs = !second && value_text(key, settings, &rows.display, rows.style) != default;
                     (default, differs)
                 }
@@ -334,7 +343,7 @@ pub(in crate::ui) fn setting_row(
                     rows.reset_clicked = true;
                 } else {
                     let mut defaults = Overrides::default();
-                    defaults.capture(&rows.defaults, keys);
+                    defaults.capture(rows.defaults, keys);
                     *settings = defaults.apply(settings);
                 }
             }

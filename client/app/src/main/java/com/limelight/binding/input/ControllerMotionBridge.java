@@ -10,6 +10,7 @@ import android.os.Looper;
 import android.view.Display;
 
 import com.limelight.LimeLog;
+import com.limelight.nvstream.jni.HandleReaper;
 import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.nvstream.jni.NightjarInputJni;
 
@@ -53,7 +54,10 @@ final class ControllerMotionBridge {
         // Acquired before registering, so the first sample already finds the rotation read.
         if (listener.needsDeviceOrientationCorrection) displayRotation.acquire(listener);
         boolean registered = handler.motionSensorThread.register(sensors, sensor, listener, samplingPeriodUs);
-        if (!registered) displayRotation.release(listener);
+        if (!registered) {
+            listener.close();
+            displayRotation.release(listener);
+        }
         return registered;
     }
 
@@ -123,8 +127,10 @@ final class ControllerMotionBridge {
                 }
                 Sensor accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
                 if (handler.sensorsEnabled && reportRateHz != 0 && accel != null) {
-                    onscreenAccelListener = createSensorListener((short) 0, motionType, true, null);
-                    registerMotionListener(sm, accel, onscreenAccelListener, NightjarInputJni.motionSamplingPeriodUs(reportRateHz));
+                    MotionListener listener = createSensorListener((short) 0, motionType, true, null);
+                    if (registerMotionListener(sm, accel, listener, NightjarInputJni.motionSamplingPeriodUs(reportRateHz))) {
+                        onscreenAccelListener = listener;
+                    }
                 }
                 break;
             case MoonBridge.LI_MOTION_TYPE_GYRO:
@@ -135,8 +141,10 @@ final class ControllerMotionBridge {
                 }
                 Sensor gyro = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
                 if (handler.sensorsEnabled && reportRateHz != 0 && gyro != null) {
-                    onscreenGyroListener = createSensorListener((short) 0, motionType, true, null);
-                    registerMotionListener(sm, gyro, onscreenGyroListener, NightjarInputJni.motionSamplingPeriodUs(reportRateHz));
+                    MotionListener listener = createSensorListener((short) 0, motionType, true, null);
+                    if (registerMotionListener(sm, gyro, listener, NightjarInputJni.motionSamplingPeriodUs(reportRateHz))) {
+                        onscreenGyroListener = listener;
+                    }
                 }
                 break;
         }
@@ -250,8 +258,10 @@ final class ControllerMotionBridge {
                         // Enable the accelerometer if requested
                         Sensor accelSensor = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
                         if (handler.sensorsEnabled && reportRateHz != 0 && accelSensor != null) {
-                            deviceContext.accelListener = createSensorListener(controllerNumber, motionType, sm == handler.deviceSensorManager, null);
-                            registerMotionListener(sm, accelSensor, deviceContext.accelListener, NightjarInputJni.motionSamplingPeriodUs(reportRateHz));
+                            MotionListener listener = createSensorListener(controllerNumber, motionType, sm == handler.deviceSensorManager, null);
+                            if (registerMotionListener(sm, accelSensor, listener, NightjarInputJni.motionSamplingPeriodUs(reportRateHz))) {
+                                deviceContext.accelListener = listener;
+                            }
                         }
                         break;
                     case MoonBridge.LI_MOTION_TYPE_GYRO:
@@ -263,11 +273,13 @@ final class ControllerMotionBridge {
                         // Enable the gyroscope if requested
                         Sensor gyroSensor = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
                         if (handler.sensorsEnabled && reportRateHz != 0 && gyroSensor != null) {
-                            deviceContext.gyroListener = createSensorListener(controllerNumber, motionType, sm == handler.deviceSensorManager,
+                            MotionListener listener = createSensorListener(controllerNumber, motionType, sm == handler.deviceSensorManager,
                                     checksGyroLiveness(controllerNumber, sm) ? deviceContext : null,
                                     sm == handler.deviceSensorManager ? null
                                             : GyroMappingPreferences.transformer(handler.activityContext, deviceContext.inputDevice));
-                            registerMotionListener(sm, gyroSensor, deviceContext.gyroListener, NightjarInputJni.motionSamplingPeriodUs(reportRateHz));
+                            if (registerMotionListener(sm, gyroSensor, listener, NightjarInputJni.motionSamplingPeriodUs(reportRateHz))) {
+                                deviceContext.gyroListener = listener;
+                            }
                         }
                         break;
                 }
@@ -318,7 +330,9 @@ final class ControllerMotionBridge {
         Sensor sensor = context.deviceSensors.getDefaultSensor(gyro ? Sensor.TYPE_GYROSCOPE : Sensor.TYPE_ACCELEROMETER);
         if (!handler.stopped && handler.sensorsEnabled && rate != 0 && sensor != null) {
             listener = createSensorListener(context.controllerNumber, motionType, true, null);
-            registerMotionListener(context.deviceSensors, sensor, listener, NightjarInputJni.motionSamplingPeriodUs(rate));
+            if (!registerMotionListener(context.deviceSensors, sensor, listener, NightjarInputJni.motionSamplingPeriodUs(rate))) {
+                listener = null;
+            }
         }
         if (gyro) context.gyroListener = listener;
         else context.accelListener = listener;
@@ -398,6 +412,7 @@ final class ControllerMotionBridge {
         private final boolean needsDeviceOrientationCorrection;
         private final ControllerHandler.InputDeviceContext livenessContext;
         private final float[] motionOut = new float[3];
+        private final HandleReaper.Token reaper;
         private volatile long filterHandle;
         // Set by closeMotionListener() on the thread that unregisters this listener.
         volatile boolean closed;
@@ -416,15 +431,13 @@ final class ControllerMotionBridge {
                     gyroMapping != null, map.sourceAxes[0], map.sourceAxes[1], map.sourceAxes[2],
                     map.signs[0], map.signs[1], map.signs[2],
                     map.horizontalSensitivity, map.verticalSensitivity);
+            this.reaper = HandleReaper.register(this, filterHandle, NightjarInputJni::motionFilterDestroy);
         }
 
         void close() {
             closed = true;
-            long h = filterHandle;
             filterHandle = 0L;
-            if (h != 0L) {
-                NightjarInputJni.motionFilterDestroy(h);
-            }
+            reaper.close();
         }
 
         @Override

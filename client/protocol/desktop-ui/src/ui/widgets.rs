@@ -512,6 +512,7 @@ pub(crate) fn page_scroll_from(ui: &mut Ui, id: impl std::hash::Hash + std::fmt:
             ui.scope_builder(egui::UiBuilder::new().max_rect(inside), |ui| {
                 ui.add_space(top);
                 add(ui);
+                flush_group_run(ui.ctx());
                 ui.add_space(space::XXL);
             });
         })
@@ -538,6 +539,7 @@ pub(crate) fn column(ui: &mut Ui, width: f32, add: impl FnOnce(&mut Ui)) {
     ui.vertical(|ui| {
         ui.set_max_width(width.min(ui.available_width()));
         add(ui);
+        flush_group_run(ui.ctx());
     });
 }
 
@@ -606,16 +608,46 @@ pub(super) fn rows_fill() -> Color32 {
 const ROWS_ALPHA: f32 = 0.9;
 
 /// The run of rows being drawn: rows that follow each other share one rounded group, with a
-/// separator between them, whichever page or scope draws them.
+/// separator between them, whichever page or scope draws them. Its background mesh and tint note
+/// are deferred until the run ends ([`flush_group_run`]) so a K-row group builds its geometry once
+/// instead of K times.
 #[derive(Clone, Copy)]
 struct RowRun {
     pass: u64,
     layer: egui::LayerId,
+    clip_rect: Rect,
     background: egui::layers::ShapeIdx,
     top: f32,
     bottom: f32,
     left: f32,
     right: f32,
+}
+
+fn row_run_id() -> egui::Id {
+    egui::Id::unique("settings-row-run")
+}
+
+fn paint_row_run(ctx: &egui::Context, run: RowRun) {
+    let group = Rect::from_min_max(Pos2::new(run.left, run.top), Pos2::new(run.right, run.bottom));
+    let mut shapes = Vec::new();
+    glass::group(&mut shapes, ctx, group, f32::from(radius::PANEL), rows_fill());
+    ctx.layer_painter(run.layer)
+        .with_clip_rect(run.clip_rect)
+        .set(run.background, egui::Shape::Vec(shapes));
+}
+
+/// Paints any pending [`group_row`] card background for the current pass and clears the active run.
+pub(crate) fn flush_group_run(ctx: &egui::Context) {
+    let id = row_run_id();
+    let pass = ctx.cumulative_pass_nr();
+    let pending = ctx.data_mut(|d| {
+        let current = d.get_temp::<RowRun>(id)?;
+        d.remove::<RowRun>(id);
+        (current.pass == pass).then_some(current)
+    });
+    if let Some(run) = pending {
+        paint_row_run(ctx, run);
+    }
 }
 
 /// Tightened height for single-line settings and PC details rows (36 px inner + 2×6 px padding).
@@ -624,20 +656,35 @@ pub(crate) const GROUP_ROW_H: f32 = 48.0;
 /// One row of a settings group, as wide as the column up to [`SETTINGS_W`]. A row placed right
 /// after another joins its group. `add` draws what the row holds, inside its margins.
 pub(crate) fn group_row(ui: &mut Ui, add: impl FnOnce(&mut Ui)) -> Rect {
-    let run_id = egui::Id::unique("settings-row-run");
-    let pass = ui.ctx().cumulative_pass_nr();
+    let run_id = row_run_id();
+    let ctx = ui.ctx();
+    let pass = ctx.cumulative_pass_nr();
+    let hook_id = egui::Id::unique("settings-row-run-end-pass");
+    if !ctx.data(|d| d.get_temp::<bool>(hook_id)).unwrap_or(false) {
+        ctx.data_mut(|d| d.insert_temp(hook_id, true));
+        ctx.on_end_pass(
+            "nightjar-group-row-flush",
+            std::sync::Arc::new(|ui: &mut Ui| flush_group_run(ui.ctx())),
+        );
+    }
     let gap = ui.spacing().item_spacing.y;
     let width = ui.available_width().min(SETTINGS_W);
     let (left, top) = (ui.cursor().left(), ui.cursor().top());
-    let earlier = ui.data(|d| d.get_temp::<RowRun>(run_id)).filter(|run| {
-        run.pass == pass
-            && run.layer == ui.layer_id()
+    let prev = ui.data(|d| d.get_temp::<RowRun>(run_id)).filter(|run| run.pass == pass);
+    let earlier = prev.filter(|run| {
+        run.layer == ui.layer_id()
             && (run.bottom + gap - top).abs() < 0.5
             && (run.left - left).abs() < 0.5
             && (run.right - (left + width)).abs() < 0.5
     });
+    if earlier.is_none()
+        && let Some(finished) = prev
+    {
+        paint_row_run(ctx, finished);
+    }
     // Not this `ui`'s painter: a switched-off row would fade the whole group with it.
-    let painter = ui.ctx().layer_painter(ui.layer_id()).with_clip_rect(ui.clip_rect());
+    let clip_rect = ui.clip_rect();
+    let painter = ctx.layer_painter(ui.layer_id()).with_clip_rect(clip_rect);
     let run = match earlier {
         Some(run) => {
             ui.add_space(-gap);
@@ -648,6 +695,7 @@ pub(crate) fn group_row(ui: &mut Ui, add: impl FnOnce(&mut Ui)) -> Rect {
         None => RowRun {
             pass,
             layer: ui.layer_id(),
+            clip_rect,
             background: painter.add(egui::Shape::Noop),
             top,
             bottom: top,
@@ -666,10 +714,6 @@ pub(crate) fn group_row(ui: &mut Ui, add: impl FnOnce(&mut Ui)) -> Rect {
         .response
         .rect;
     let run = RowRun { bottom: rect.bottom(), ..run };
-    let group = Rect::from_min_max(Pos2::new(run.left, run.top), Pos2::new(run.right, run.bottom));
-    let mut shapes = Vec::new();
-    glass::group(&mut shapes, ui.ctx(), group, f32::from(radius::PANEL), rows_fill());
-    painter.set(run.background, egui::Shape::Vec(shapes));
     ui.data_mut(|d| d.insert_temp(run_id, run));
     rect
 }
@@ -791,4 +835,66 @@ pub(crate) fn name_for_readers(ui: &Ui, response: &Response, label: &str, descri
             node.set_description(tr(description));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn group_row_builds_background_and_tint_once_per_contiguous_run() {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+            ..Default::default()
+        };
+        let mut group1 = Rect::NOTHING;
+        let mut group2 = Rect::NOTHING;
+        let mut tinted_in_pass = Vec::new();
+        let mut output = ctx.run_ui(input, |ui| {
+            column(ui, SETTINGS_W, |ui| {
+                let a = group_row(ui, |ui| { ui.label("a"); });
+                let _b = group_row(ui, |ui| { ui.label("b"); });
+                let c = group_row(ui, |ui| { ui.label("c"); });
+                group1 = Rect::from_min_max(Pos2::new(a.left(), a.top()), Pos2::new(a.right(), c.bottom()));
+                ui.add_space(24.0);
+                let d = group_row(ui, |ui| { ui.label("d"); });
+                let e = group_row(ui, |ui| { ui.label("e"); });
+                group2 = Rect::from_min_max(Pos2::new(d.left(), d.top()), Pos2::new(d.right(), e.bottom()));
+            });
+            // column() flushed the final run before the pass ended, so ambient/tinted sees both cards.
+            tinted_in_pass = glass::tinted(ui.ctx());
+        });
+        output.textures_delta.clear();
+        assert_eq!(
+            tinted_in_pass.len(),
+            2,
+            "expected 1 tint per contiguous group (2 total), got {tinted_in_pass:?}"
+        );
+        assert!(
+            (tinted_in_pass[0].top() - group1.top()).abs() < 0.5
+                && (tinted_in_pass[0].bottom() - group1.bottom()).abs() < 0.5
+        );
+        assert!(
+            (tinted_in_pass[1].top() - group2.top()).abs() < 0.5
+                && (tinted_in_pass[1].bottom() - group2.bottom()).abs() < 0.5
+        );
+
+        // Standalone group_row outside column/page_scroll still flushes via on_end_pass.
+        let bare_ctx = egui::Context::default();
+        let bare_input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+            ..Default::default()
+        };
+        let mut bare_out = bare_ctx.run_ui(bare_input, |ui| {
+            group_row(ui, |ui| { ui.label("solo"); });
+        });
+        bare_out.textures_delta.clear();
+        let has_mesh = bare_out.shapes.iter().any(|s| match &s.shape {
+            egui::Shape::Mesh(_) => true,
+            egui::Shape::Vec(v) => v.iter().any(|inner| matches!(inner, egui::Shape::Mesh(_))),
+            _ => false,
+        });
+        assert!(has_mesh, "standalone group_row background must be flushed at end of pass");
+    }
 }

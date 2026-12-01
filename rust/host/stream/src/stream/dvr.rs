@@ -355,13 +355,9 @@ fn tap_video_armed(s: &Session, output: &[butterpollo_win_graphics::encoder::Enc
 
 /// The host's DVR state for the native API and the console.
 pub fn status(h: &HostShared) -> DvrStatus {
-    let config = h
-        .config
-        .read()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone();
+    let config = h.config_snapshot();
     let dir = crate::dvr_store::clips_dir(&h.config_path, &config);
-    let used = crate::dvr_store::used_bytes(&crate::dvr_store::list(&dir));
+    let used = crate::dvr_store::used_bytes_fast(&dir);
     let mut status = DvrStatus {
         ring_capacity_secs: u32::from(config.dvr_ring_seconds()),
         quota_used_bytes: used,

@@ -508,3 +508,36 @@ fn the_tick_keeps_the_fullscreen_entry_without_rewriting_the_library() {
         "the tick rewrote an unchanged library"
     );
 }
+
+#[test]
+fn running_guard_releases_flag_even_after_panic_and_watch_defers_while_streaming() {
+    static TEST_FLAG: AtomicBool = AtomicBool::new(false);
+    let outcome = std::panic::catch_unwind(|| {
+        let _guard = RunningGuard::acquire(&TEST_FLAG).expect("initial acquire succeeds");
+        assert!(
+            RunningGuard::acquire(&TEST_FLAG).is_none(),
+            "second acquire while held must be rejected"
+        );
+        panic!("simulated playnite sync panic");
+    });
+    assert!(outcome.is_err());
+    assert!(
+        !TEST_FLAG.load(Ordering::Acquire),
+        "RAII guard must clear RUNNING flag on unwind"
+    );
+    assert!(RunningGuard::acquire(&TEST_FLAG).is_some());
+
+    // While a stream is active, `playnite::watch` defers without modifying apps.
+    let f = crate::state::test_support::Fixture::new();
+    *f.host.config.write().unwrap() = butterpollo_config::config::Config::parse(
+        "playnite_fullscreen_entry_enabled=true\nplaynite_auto_sync=false",
+    )
+    .unwrap();
+    let _session = f.session(
+        f.client(u32::MAX),
+        butterpollo_session::session::Role::Stream,
+    );
+    let before = f.host.apps.read().unwrap().len();
+    watch(&f.host);
+    assert_eq!(f.host.apps.read().unwrap().len(), before);
+}

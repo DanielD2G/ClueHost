@@ -465,14 +465,15 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
         )
     };
     let coop = h.nucleus.unavailable().is_none();
-    let update = updater::install_supported(h);
-    // Frame generation only where one of the PC's GPUs is AMD's or NVIDIA's,
-    // by its DXGI vendor ID (no probe; GPUs that can't be listed keep it offered).
-    let neural = {
+    // Both `install_supported` (Win32 token + canonicalize, cached after first check) and
+    // `stream_neural::offered` (DXGI vendor check, cached) run off the Tokio worker.
+    let (update, neural) = {
         let h = h.clone();
-        tokio::task::spawn_blocking(move || stream_neural::offered(&h))
-            .await
-            .unwrap_or(true)
+        tokio::task::spawn_blocking(move || {
+            (updater::install_supported(&h), stream_neural::offered(&h))
+        })
+        .await
+        .unwrap_or((false, true))
     };
     Capabilities {
         api_version: native_api::API_VERSION,

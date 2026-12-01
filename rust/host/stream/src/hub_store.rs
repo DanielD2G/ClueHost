@@ -228,6 +228,17 @@ impl HubStore {
         let app = apps
             .iter()
             .find(|a| a.id() == app_id || a.aliases.contains(&app_id))?;
+        self.read_cover_for_app(app, assets, if_none_match)
+    }
+
+    /// Reads one resolved `App`'s cover, consulting `cover_cache` unconditionally on `(mtime, len)`
+    /// so initial sync reuses cached ETag/MIME metadata without re-hashing the cover bytes.
+    pub fn read_cover_for_app(
+        &self,
+        app: &App,
+        assets: &Path,
+        if_none_match: Option<&str>,
+    ) -> Option<CoverRead> {
         let path = catalog::artwork(app, assets);
         if path == assets.join("box.png") {
             return None;
@@ -238,20 +249,43 @@ impl HubStore {
         }
         let mtime_ns = modified_unix_ns(&meta);
         let len = meta.len();
-        if let Some(inm) = if_none_match {
+        let cached_hit = {
             let guard = self
                 .cover_cache
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            if let Some(cached) = guard.get(&path)
-                && cached.mtime_ns == mtime_ns
-                && cached.len == len
+            guard
+                .get(&path)
+                .filter(|cached| cached.mtime_ns == mtime_ns && cached.len == len)
+                .cloned()
+        };
+        if let Some(cached) = cached_hit {
+            if let Some(inm) = if_none_match
                 && butterpollo_session::hub_sync::etag_matches(inm, &cached.etag)
             {
-                return Some(CoverRead::NotModified {
-                    etag: cached.etag.clone(),
+                return Some(CoverRead::NotModified { etag: cached.etag });
+            }
+            let bytes = std::fs::read(&path).ok()?;
+            if bytes.len() as u64 == len {
+                return Some(CoverRead::Body {
+                    etag: cached.etag,
+                    mime: cached.mime,
+                    bytes,
                 });
             }
+            let fresh = build_cached_cover(mtime_ns, &bytes);
+            let etag = fresh.etag.clone();
+            let mime = fresh.mime.clone();
+            self.cover_cache
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(path, fresh);
+            if let Some(inm) = if_none_match
+                && butterpollo_session::hub_sync::etag_matches(inm, &etag)
+            {
+                return Some(CoverRead::NotModified { etag });
+            }
+            return Some(CoverRead::Body { etag, mime, bytes });
         }
         let bytes = std::fs::read(&path).ok()?;
         let cached = build_cached_cover(mtime_ns, &bytes);
@@ -541,6 +575,77 @@ mod tests {
             .unwrap();
         assert_eq!(p3.snapshot_revision, rev1);
         assert_eq!(p3.profiles.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_cover_reuses_cache_without_if_none_match_and_avoids_rehashing() {
+        let dir = std::env::temp_dir().join(format!(
+            "butterpollo-hub-cover-cache-{}-{}",
+            std::process::id(),
+            rand::random::<u32>()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let warnings = butterpollo_session::session::Warnings::default();
+
+        let cover_path = dir.join("cached.png");
+        let mut png = vec![0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
+        png.extend_from_slice(&13u32.to_be_bytes());
+        png.extend_from_slice(b"IHDR");
+        png.extend_from_slice(&600u32.to_be_bytes());
+        png.extend_from_slice(&900u32.to_be_bytes());
+        png.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+        std::fs::write(&cover_path, &png).unwrap();
+        let meta = std::fs::metadata(&cover_path).unwrap();
+
+        let mut extra = BTreeMap::new();
+        extra.insert(
+            "image-path".into(),
+            serde_json::Value::String(cover_path.to_string_lossy().into_owned()),
+        );
+        let app = App {
+            name: "Cached Game".into(),
+            cmd: String::new(),
+            working_dir: String::new(),
+            prep: Vec::new(),
+            computed_id: Some(2048),
+            aliases: Vec::new(),
+            extra,
+        };
+        let store = HubStore::load(&dir, &warnings);
+
+        // Seed cache with matching (mtime_ns, len) and a sentinel ETag/MIME to prove
+        // read_cover(..., None) hits the cache without re-hashing the cover bytes.
+        let sentinel_etag = "sha256:sentinel-cached-tag".to_owned();
+        store.cover_cache.lock().unwrap().insert(
+            cover_path.clone(),
+            CachedCover {
+                mtime_ns: modified_unix_ns(&meta),
+                len: meta.len(),
+                etag: sentinel_etag.clone(),
+                width: 600,
+                height: 900,
+                mime: "image/png".into(),
+                updated_unix_ms: 0,
+            },
+        );
+
+        let apps = [app];
+        match store.read_cover(&apps, &dir, 2048, None) {
+            Some(CoverRead::Body { etag, mime, bytes }) => {
+                assert_eq!(etag, sentinel_etag);
+                assert_eq!(mime, "image/png");
+                assert_eq!(bytes, png);
+            }
+            _ => panic!("expected cached cover body without rehashing"),
+        }
+
+        match store.read_cover(&apps, &dir, 2048, Some(&format!("\"{sentinel_etag}\""))) {
+            Some(CoverRead::NotModified { etag }) => assert_eq!(etag, sentinel_etag),
+            _ => panic!("expected 304 NotModified on matching If-None-Match"),
+        }
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

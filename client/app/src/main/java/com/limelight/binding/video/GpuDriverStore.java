@@ -312,6 +312,20 @@ public final class GpuDriverStore {
         edit.commit();
     }
 
+    /**
+     * Synchronizes cached readiness fallback flags asynchronously when the native probe already ran
+     * earlier in this process and cannot crash on re-query (avoids blocking UI-thread commit fsyncs).
+     */
+    static synchronized void syncCachedProbeFallback(Context context, int failure) {
+        SharedPreferences.Editor edit = preferences(context).edit();
+        if (failure == 0) {
+            edit.putBoolean("fallback", false).remove("fallbackReason");
+        } else {
+            edit.putBoolean("fallback", true).putInt("fallbackReason", failure);
+        }
+        edit.apply();
+    }
+
     public static Driver importDriver(Context context, InputStream source) throws IOException {
         if (list(context).size() >= MAX_DRIVERS) throw new IOException("Remove an unused driver before importing another");
         File base = root(context);
@@ -400,6 +414,7 @@ public final class GpuDriverStore {
     public static synchronized void remove(Context context, Driver driver) throws IOException {
         if (active.containsKey(driver.id)) throw new IOException("Stop the stream before removing its driver");
         if (driver.id.equals(preferences(context).getString("selected", ""))) select(context, null);
+        PyroWaveDecoderRenderer.clearCustomDriverReadinessCache();
         deleteInside(root(context), driver.directory);
     }
 

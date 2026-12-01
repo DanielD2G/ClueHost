@@ -236,14 +236,16 @@ pub(super) async fn cover(
 
     let read = tokio::task::spawn_blocking(move || {
         h.reload_apps();
-        let apps = h
+        let app = h
             .apps
             .read()
             .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+            .iter()
+            .find(|a| a.id() == app_id || a.aliases.contains(&app_id))
+            .cloned()?;
         let assets = h.assets.parent().unwrap_or(&h.assets);
         h.hub
-            .read_cover(&apps, assets, app_id, if_none_match.as_deref())
+            .read_cover_for_app(&app, assets, if_none_match.as_deref())
     })
     .await
     .map_err(|error| Failure::internal("read cover art", error))?;

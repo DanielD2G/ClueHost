@@ -6,8 +6,9 @@ use butterpollo_session::version::newer;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
-    sync::atomic::Ordering,
+    sync::{Mutex, OnceLock, PoisonError, atomic::Ordering},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -55,12 +56,30 @@ pub fn install_supported(h: &Shared) -> bool {
 }
 
 fn supported(h: &Shared) -> bool {
+    static IS_SYSTEM: OnceLock<bool> = OnceLock::new();
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, bool>>> = OnceLock::new();
+    if !*IS_SYSTEM.get_or_init(butterpollo_win_io::process::is_system) {
+        return false;
+    }
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(&supported) = cache
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&h.directory)
+    {
+        return supported;
+    }
     let profile = butterpollo_session::paths::installed_profile();
-    butterpollo_win_io::process::is_system()
-        && std::fs::canonicalize(&h.directory)
-            .ok()
-            .zip(std::fs::canonicalize(profile).ok())
-            .is_some_and(|(a, b)| a == b)
+    let supported = std::fs::canonicalize(&h.directory)
+        .ok()
+        .zip(std::fs::canonicalize(profile).ok())
+        .is_some_and(|(a, b)| a == b);
+    let mut guard = cache.lock().unwrap_or_else(PoisonError::into_inner);
+    if guard.len() >= 64 {
+        guard.clear();
+    }
+    guard.insert(h.directory.clone(), supported);
+    supported
 }
 
 pub fn status(h: &Shared) -> Value {
@@ -217,6 +236,13 @@ pub fn housekeeping_at() -> Instant {
         .load(Ordering::Relaxed)
         .min(NEXT_REPORT.load(Ordering::Relaxed));
     Instant::now() + Duration::from_secs(due.saturating_sub(now).min(86_400))
+}
+
+/// Whether an update is in an active phase (not `"idle"`).
+pub fn active(h: &Shared) -> bool {
+    h.updates.lock().unwrap()["phase"]
+        .as_str()
+        .is_some_and(|phase| phase != "idle")
 }
 
 pub fn installing(h: &Shared) -> bool {

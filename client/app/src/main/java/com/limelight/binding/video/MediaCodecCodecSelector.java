@@ -60,6 +60,10 @@ final class MediaCodecCodecSelector {
     private volatile boolean pyroWaveHlgRefused;
     volatile boolean pyroWaveHlgFramesStopped;
     private final AtomicBoolean pyroWaveHlgLostSaid = new AtomicBoolean();
+    // Cached per-instance PyroWave support verdict so GameStreamUiSetup / format queries avoid re-probing.
+    private Boolean cachedPyroWaveSupported;
+    private PreferenceConfiguration.FormatOption cachedPyroWaveFormat;
+    private boolean cachedPyroWaveTextureView;
 
     MediaCodecCodecSelector(MediaCodecDecoderRenderer renderer) {
         this.r = renderer;
@@ -299,15 +303,26 @@ final class MediaCodecCodecSelector {
     }
 
     boolean isPyroWaveSupported() {
-        if (r.prefs.videoFormat != PreferenceConfiguration.FormatOption.FORCE_PYROWAVE || r.prefs.useTextureView) {
+        PreferenceConfiguration.FormatOption format = r.prefs.videoFormat;
+        boolean useTextureView = r.prefs.useTextureView;
+        if (format != PreferenceConfiguration.FormatOption.FORCE_PYROWAVE || useTextureView) {
             return false;
+        }
+        if (cachedPyroWaveSupported != null
+                && cachedPyroWaveFormat == format
+                && cachedPyroWaveTextureView == useTextureView) {
+            return cachedPyroWaveSupported;
         }
         int reason = PyroWaveDecoderRenderer.unavailableReason(r.context);
         if (reason != 0 && r.pyroWaveUnavailableReason == 0) {
             LimeLog.warning("PyroWave was chosen, but this device cannot run it: " + r.context.getString(reason));
         }
         r.pyroWaveUnavailableReason = reason;
-        return reason == 0;
+        boolean supported = reason == 0;
+        cachedPyroWaveFormat = format;
+        cachedPyroWaveTextureView = useTextureView;
+        cachedPyroWaveSupported = supported;
+        return supported;
     }
 
     static int yuv444FallbackMessage(int format, boolean sdr10) {
