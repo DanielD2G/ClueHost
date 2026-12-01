@@ -228,7 +228,7 @@ fn benchmark_fixture(window: *mut SDL_Window) {
             let input = video.size();
             let output = (input.0 * 3 / 2, input.1 * 3 / 2);
             let mut native = (mode == crate::config::Upscaling::MetalFx).then(|| super::super::metalfx::Spatial::new(renderer, input, output).expect("MetalFX benchmark"));
-            let mut shader = mode.is_shader().then(|| upscale::Upscaler::new(renderer, input, output, mode).expect("shader benchmark"));
+            let mut shader = mode.is_shader().then(|| upscale::Upscaler::new(renderer, input, output, mode, false).expect("shader benchmark"));
             let target = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, output.0, output.1);
             assert!(!target.is_null());
             let mut times = Vec::new();

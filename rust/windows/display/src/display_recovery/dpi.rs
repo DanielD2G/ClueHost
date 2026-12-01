@@ -367,14 +367,14 @@ fn restore(expected_generation: u64) -> Result<()> {
         return Ok(());
     }
     let outcome = crate::desktop::on_input_desktop(|| {
-        wait_for_virtual_displays(LEAVE_AFTER_REMOVAL, &aborted);
+        wait_for_virtual_displays(LEAVE_AFTER_REMOVAL, aborted);
         if aborted() {
             return dpi_settle::Settled::default();
         }
         settle_abortable(
             &baseline,
             |id, set| while_journal(|journal| !aborted() && in_baseline(journal, id), set),
-            &aborted,
+            aborted,
         )
     });
     if aborted() {

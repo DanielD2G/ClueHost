@@ -243,6 +243,7 @@ public class MediaCodecPhaseReportTest {
                 }
                 try {
                     ReflectionHelpers.setField(renderer, "videoDecoder", codec);
+                    long beforeReleaseNs = System.nanoTime();
                     ReflectionHelpers.callInstanceMethod(renderer, "releaseNewestOutput",
                             ReflectionHelpers.ClassParameter.from(int.class, 0),
                             ReflectionHelpers.ClassParameter.from(long.class, 1L),
@@ -256,7 +257,9 @@ public class MediaCodecPhaseReportTest {
                         assertTrue("stamped " + dueNs, dueNs > 0);
                         assertEquals("half a refresh ahead of a refresh", 0,
                                 Math.floorMod(dueNs + interval / 2 - vsyncNs, interval));
-                        assertTrue("for a refresh to come", dueNs + interval / 2 > OneFrameCodec.releasedAtNs);
+                        // Compare against pre-call nanoTime so a >2 ms JVM/GC pause between
+                        // smoothDisplayNs(nowNs) and OneFrameCodec.releaseOutputBuffer cannot flake.
+                        assertTrue("for a refresh to come", dueNs + interval / 2 > beforeReleaseNs);
                     }
                 } finally {
                     ReflectionHelpers.setField(renderer, "stopping", true);

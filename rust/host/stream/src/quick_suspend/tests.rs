@@ -247,7 +247,7 @@ impl crate::webrtc_bridge::WebRtcWebService for FakeWebRtcService {
         _h: &crate::state::Shared,
         _username: &str,
     ) -> Result<Client, butterpollo_session::webrtc::protocol::ErrorCode> {
-        unimplemented!()
+        unreachable!("unused in quick_suspend tests")
     }
     fn console_upgrade(
         &self,
@@ -255,7 +255,7 @@ impl crate::webrtc_bridge::WebRtcWebService for FakeWebRtcService {
         _upgrade: axum::extract::WebSocketUpgrade,
         _sign_in: crate::webrtc_bridge::ConsoleSignIn,
     ) -> axum::response::Response {
-        unimplemented!()
+        unreachable!("unused in quick_suspend tests")
     }
     fn play_upgrade(
         &self,
@@ -265,7 +265,7 @@ impl crate::webrtc_bridge::WebRtcWebService for FakeWebRtcService {
         _local: std::net::SocketAddr,
         _headers: &axum::http::HeaderMap,
     ) -> axum::response::Response {
-        unimplemented!()
+        unreachable!("unused in quick_suspend tests")
     }
     fn guest_upgrade(
         &self,
@@ -274,7 +274,7 @@ impl crate::webrtc_bridge::WebRtcWebService for FakeWebRtcService {
         _peer: std::net::SocketAddr,
         _local: std::net::SocketAddr,
     ) -> axum::response::Response {
-        unimplemented!()
+        unreachable!("unused in quick_suspend tests")
     }
     fn guests_status(&self) -> serde_json::Value {
         let count = self.guests.load(Ordering::Acquire);
@@ -294,7 +294,7 @@ impl crate::webrtc_bridge::WebRtcWebService for FakeWebRtcService {
         (crate::webrtc_bridge::InviteInfo, String),
         butterpollo_session::webrtc::guests::InviteError,
     > {
-        unimplemented!()
+        unreachable!("unused in quick_suspend tests")
     }
     fn guests_revoke(&self, _id: &str) -> bool {
         false

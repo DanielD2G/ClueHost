@@ -675,8 +675,8 @@ mod tests {
         let popped = ring.pop_stereo_frames(&mut out);
         assert_eq!(popped, RING_SAMPLES / 4);
         assert_eq!(ring.read_pos.load(Ordering::Acquire) & 1, 0);
-        for frame in out[..popped * 2].chunks_exact(2) {
-            assert_eq!(frame, [0.5, -0.5]);
+        for frame in out[..popped * 2].as_chunks::<2>().0 {
+            assert_eq!(*frame, [0.5, -0.5]);
         }
     }
 
