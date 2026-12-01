@@ -680,3 +680,20 @@ fn large_cursor_requests_need_cursor_shape_version_2() {
     assert_eq!(v1.native_features() & 4, 0);
     assert!(v1.has(Feature::CursorShape), "version 1 still sends shapes");
 }
+
+#[test]
+fn one_byte_server_commands_match_rubylight_hosts() {
+    let xml =
+        include_str!("../../../../app/src/test/resources/protocol/rubylight-30-serverinfo.xml");
+    assert!(
+        HostCapabilities::from_server_info_xml(xml)
+            .unwrap()
+            .one_byte_server_commands()
+    );
+    let apollo = HostCapabilities::from_server_info_xml(
+        "<root status_code=\"200\"><Permission>255</Permission><ServerCmd>1</ServerCmd></root>",
+    )
+    .unwrap();
+    assert!(!apollo.one_byte_server_commands());
+    assert!(!HostCapabilities::UNKNOWN.one_byte_server_commands());
+}

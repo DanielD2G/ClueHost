@@ -263,6 +263,14 @@ impl HostCapabilities {
         self.evidence.as_ref().map_or(0, |e| e.max_video_packet)
     }
 
+    /// Whether the host takes a one-byte index for `0x5501` server commands (Rubylight)
+    /// rather than Apollo's four-byte little-endian payload.
+    pub fn one_byte_server_commands(&self) -> bool {
+        self.evidence
+            .as_ref()
+            .is_some_and(|e| e.rust_host_version.is_some())
+    }
+
     /// Supported or not known yet: for behavior that does no harm on a host without it.
     pub fn may_have(&self, feature: Feature) -> bool {
         !matches!(self.availability(feature), Availability::Unsupported(_))
