@@ -468,7 +468,12 @@ pub(crate) unsafe fn attach(
             RoiLease::Transient(map) => (map, true),
         };
         let filled = (|| -> Result<()> {
-            let plane = ((*(*map).pVtbl).GetPlaneAt.unwrap())(map, 0);
+            let sv = &*(*map).pVtbl;
+            if (sv.GetMemoryType.unwrap())(map) != AMF_MEMORY_TYPE_AMF_MEMORY_HOST {
+                check((sv.Convert.unwrap())(map, AMF_MEMORY_TYPE_AMF_MEMORY_HOST))
+                    .context("AMF ROI map surface to host memory")?;
+            }
+            let plane = (sv.GetPlaneAt.unwrap())(map, 0);
             anyhow::ensure!(!plane.is_null(), "AMF ROI map surface has no plane");
             let v = &*(*plane).pVtbl;
             let native = (v.GetNative.unwrap())(plane).cast::<u8>();

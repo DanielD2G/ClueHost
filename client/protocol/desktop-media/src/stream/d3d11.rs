@@ -9,6 +9,7 @@ use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
 
 use crate::media;
 use super::gpu_planes::{Lease, Pin, Planes};
+use super::pyrowave_sdk::fence_ready_within;
 
 mod filter;
 mod packed;
@@ -52,58 +53,6 @@ unsafe fn write_cb<T>(context: &ID3D11DeviceContext, buffer: &ID3D11Buffer, valu
     Ok(())
 }
 
-/// Non-blocking watchdog tracking GPU decode-fence progress without stalling the CPU per frame.
-///
-/// Relying on GPU-side `ID3D11DeviceContext4::Wait` avoids blocking the presenting thread on every
-/// decoded frame while still detecting device removal (`GetCompletedValue() == u64::MAX`) or a
-/// hung Vulkan decoder whose fence stops advancing for longer than `deadline`.
-#[derive(Default)]
-struct DecodeFenceWatch {
-    last_completed: u64,
-    highest_submitted: u64,
-    stalled_since: Option<std::time::Instant>,
-}
-
-impl DecodeFenceWatch {
-    fn check(
-        &mut self,
-        completed: u64,
-        fence_value: u64,
-        deadline: std::time::Duration,
-        now: std::time::Instant,
-    ) -> Result<(), String> {
-        if completed == u64::MAX {
-            return Err("the PyroWave decode fence reported device removal".into());
-        }
-        if completed > self.last_completed {
-            self.last_completed = completed;
-            if completed >= self.highest_submitted {
-                self.stalled_since = None;
-            } else {
-                // Fence made forward progress while other work is still in flight: reset stall timer.
-                self.stalled_since = Some(now);
-            }
-        }
-        self.highest_submitted = self.highest_submitted.max(fence_value);
-        if completed < self.highest_submitted {
-            let since = *self.stalled_since.get_or_insert(now);
-            if now.saturating_duration_since(since) >= deadline {
-                return Err(format!(
-                    "the PyroWave decode did not advance past {completed} (waiting for {}) within {deadline:?}: the Vulkan device may be hung or lost",
-                    self.highest_submitted
-                ));
-            }
-        } else {
-            self.stalled_since = None;
-        }
-        Ok(())
-    }
-
-    fn reset(&mut self) {
-        *self = Self::default();
-    }
-}
-
 /// Converts the GPU PyroWave decoder's planes to linear RGB in the renderer's target texture.
 pub struct PlanesPass {
     context: ID3D11DeviceContext,
@@ -122,8 +71,6 @@ pub struct PlanesPass {
     /// Shader resource views of the plane sets seen so far, for the `Planes` they belong to.
     views: std::collections::HashMap<usize, [Option<ID3D11ShaderResourceView>; 3]>,
     owner: Option<std::sync::Arc<Planes>>,
-    /// Asynchronous non-blocking watchdog for the active `Planes` decode fence.
-    decode_watch: DecodeFenceWatch,
     /// The textures of software-decoded planar pictures (`draw_frame`).
     frame: Option<FramePlanes>,
     /// The copy of the last 4:4:4 decoder picture (`draw_surface`) and the entry that reads it,
@@ -195,8 +142,7 @@ impl PlanesPass {
                 DepthClipEnable: true.into(), ScissorEnable: true.into(), ..Default::default() }, Some(&mut raster))?;
             Ok(Self { context, context1, queue, deferred: deferred.unwrap(), device, target: [target_view],
                 vertex: vertex.unwrap(), fragment: fragment.unwrap(), constants: [constants], sampler: [sampler],
-                raster: raster.unwrap(), size: (desc.Width, desc.Height), views: Default::default(), owner: None,
-                decode_watch: DecodeFenceWatch::default(), frame: None,
+                raster: raster.unwrap(), size: (desc.Width, desc.Height), views: Default::default(), owner: None, frame: None,
                 surface: None, surface_fragment: None, direct: None, back_buffer: BackBuffer::default(), bound: None,
                 surface_cache: SurfaceCache::default(), surface_generation: super::pipeline::decoder_generation(),
                 surface_bridge_id: None, #[cfg(test)] surface_queries: 0,
@@ -430,7 +376,6 @@ impl PlanesPass {
     pub fn retarget(&mut self, planes: &std::sync::Arc<Planes>) {
         if !self.owner.as_ref().is_some_and(|owner| std::sync::Arc::ptr_eq(owner, planes)) {
             self.views.clear();
-            self.decode_watch.reset();
             self.owner = Some(planes.clone());
         }
     }
@@ -482,18 +427,12 @@ impl PlanesPass {
         Ok(())
     }
 
-    fn check_decode_fence(&mut self, planes: &Planes, fence_value: u64, deadline: std::time::Duration) -> Result<(), String> {
-        // SAFETY: `planes.decode_fence()` is a live shared `ID3D11Fence` on `self.device`.
-        let completed = unsafe { planes.decode_fence().GetCompletedValue() };
-        self.decode_watch.check(completed, fence_value, deadline, std::time::Instant::now())
-    }
-
     fn record(&mut self, planes: &std::sync::Arc<Planes>, set: usize, fence_value: u64, parameters: &[u32; 8], deadline: std::time::Duration, rows: Option<(u32, u32)>) -> Result<(), String> {
         self.retarget(planes);
-        self.check_decode_fence(planes, fence_value, deadline)?;
+        fence_ready_within(planes.decode_fence(), fence_value, deadline)?;
         let views = self.views(planes, set).map_err(|e| format!("cannot read the PyroWave planes: {e}"))?;
-        // SAFETY: The immediate context belongs to this (the presenting) thread; ordering is
-        // enforced GPU-side via `ID3D11DeviceContext4::Wait` without stalling the CPU per frame.
+        // SAFETY: The immediate context belongs to this (the presenting) thread; `fence_ready_within`
+        // bounded the wait above so an un-signalled fence fails loudly instead of causing a D3D11 TDR.
         unsafe {
             self.queue.Wait(planes.decode_fence(), fence_value).map_err(|e| format!("cannot order the picture after the PyroWave decode: {e}"))?;
         }
@@ -585,10 +524,10 @@ impl PlanesPass {
             DirectSource::Lease { lease, fence_value, deadline } => {
                 let planes = lease.planes().clone();
                 self.retarget(&planes);
-                self.check_decode_fence(&planes, *fence_value, *deadline)?;
+                fence_ready_within(planes.decode_fence(), *fence_value, *deadline)?;
                 let views = self.views(&planes, lease.set()).map_err(|e| format!("cannot read the PyroWave planes: {e}"))?;
-                // SAFETY: The immediate context belongs to this (the presenting) thread; ordering
-                // is enforced GPU-side via `ID3D11DeviceContext4::Wait` without stalling the CPU.
+                // SAFETY: The immediate context belongs to this (the presenting) thread; `fence_ready_within`
+                // bounded the wait above so an un-signalled fence fails loudly instead of causing a D3D11 TDR.
                 unsafe { self.queue.Wait(planes.decode_fence(), *fence_value) }.map_err(|e| format!("cannot order the picture after the PyroWave decode: {e}"))?;
                 (planes_entry, 1, views, 3, *parameters)
             }
