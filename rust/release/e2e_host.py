@@ -19,9 +19,14 @@ def stage_fault_host(package, binary, directory):
 
 
 def installed_idle():
-    assert not active_clients(INSTALLED_LOG.read_text(errors='replace')), 'the installed host log has an active stream'
+    if INSTALLED_LOG.exists():
+        assert not active_clients(INSTALLED_LOG.read_text(errors='replace')), 'the installed host log has an active stream'
     plain = requests.Session(); plain.trust_env = False
-    info = ET.fromstring(plain.get('http://127.0.0.1:47989/serverinfo', timeout=3).text)
+    try:
+        info = ET.fromstring(plain.get('http://127.0.0.1:47989/serverinfo', timeout=3).text)
+    except requests.ConnectionError:
+        # Cleanly stopped installed host (matching tools/hw/run.py): no stream to interrupt.
+        return
     assert info.findtext('state') == 'SUNSHINE_SERVER_FREE', 'the installed host is streaming'
     assert info.findtext('RustHostSessionCount') in (None, '0'), 'the installed host has a session'
     assert info.findtext('RustHostPendingSessionCount') in (None, '0'), 'the installed host has a pending session'

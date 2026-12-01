@@ -1587,6 +1587,24 @@ class SinkVolume(unittest.TestCase):
         with self.assertRaises(OSError):
             self.host.endpoint_volume('{0.0.0.00000000}.{00000000-0000-0000-0000-000000000000}')
 
+    def test_stopped_installed_host_counts_as_idle_when_log_has_no_stream(self):
+        import types
+        from unittest import mock
+
+        class ConnectionError_(OSError):
+            pass
+
+        class DeadSession:
+            def get(self, *_args, **_kwargs):
+                raise ConnectionError_('connection refused')
+
+        with tempfile.TemporaryDirectory() as tmp:
+            log = pathlib.Path(tmp) / 'butterpollo.log'
+            log.write_text('2026-12-01T07:51:55Z INFO host exiting reason="tray_quit" exit_code=0\n')
+            fake_req = types.SimpleNamespace(Session=DeadSession, ConnectionError=ConnectionError_)
+            with mock.patch.object(self.host, 'INSTALLED_LOG', log), mock.patch.object(self.host, 'requests', fake_req):
+                self.host.installed_idle()
+
 
 class MachineLoad(unittest.TestCase):
     """check.ps1 and soak.ps1 wait for a quiet CPU: rc.4's check failed twice under other lanes' builds."""

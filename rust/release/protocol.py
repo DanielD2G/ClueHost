@@ -26,9 +26,9 @@ parser.add_argument('--work', required=True, type=pathlib.Path)
 args = parser.parse_args()
 build = args.package
 
+from e2e_host import installed_idle
+installed_idle()
 plain = requests.Session(); plain.trust_env = False
-info = ET.fromstring(plain.get('http://127.0.0.1:47989/serverinfo', timeout=3).text)
-assert info.findtext('state') == 'SUNSHINE_SERVER_FREE', 'the installed host is streaming'
 
 case = args.work / 'protocol'
 if case.exists():
