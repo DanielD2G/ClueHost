@@ -1,7 +1,9 @@
 //! Per-stream display settings guard for physical and virtual displays.
 
 use super::super::modes::supported_modes;
-use super::super::virtual_display::{DisplayLease, display_lease, joined_monitor, raise_lease};
+use super::super::virtual_display::{
+    DisplayLease, SharedDisplay, display_lease, joined_monitor, raise_lease,
+};
 use super::super::*;
 use super::{
     Plan, SETTINGS, adopt, choose, lease_hdr, lease_setting, plan, restore_mode_rate_with,
@@ -31,6 +33,7 @@ pub struct DisplayDiagnostics {
 pub struct Guard {
     pub output: String,
     virtual_display: Option<DisplayLease>,
+    attached_existing: bool,
     identity: String,
     pub(super) generation: u64,
     hdr: Option<bool>,
@@ -103,11 +106,12 @@ impl Guard {
         physical_refresh: Option<butterpollo_media_policy::framegen::Rate>,
         options: &VirtualOptions,
     ) -> Result<Self> {
-        let (virtual_display, needed) = if virtual_mode {
-            let (lease, needed) = display_lease(stable_id, width, height, rate.0, options)?;
-            (Some(lease), needed)
+        let (virtual_display, needed, attached_existing) = if virtual_mode {
+            let (lease, needed, attached_existing) =
+                display_lease(stable_id, width, height, rate.0, options)?;
+            (Some(lease), needed, attached_existing)
         } else {
-            (None, None)
+            (None, None, false)
         };
         let chosen = if let Some(v) = &virtual_display {
             joined_monitor(&mut *crate::lock_unpoisoned(v), needed)?
@@ -117,13 +121,17 @@ impl Guard {
                 .context("display unavailable")?
                 .clone()
         };
+        // Secondary streams attaching to an already-live shared virtual display keep
+        // the active display's HDR state untouched (including during later recovery).
+        let effective_hdr = (!attached_existing).then_some(hdr).flatten();
         let mut guard = Self {
             output: chosen.display_name.clone(),
             generation: virtual_display
                 .as_ref()
                 .map_or(0, |v| crate::lock_unpoisoned(v).generation),
-            hdr,
+            hdr: effective_hdr,
             virtual_display,
+            attached_existing,
             identity: chosen.device_id.clone(),
             restore_pending: false,
         };
@@ -237,7 +245,7 @@ impl Guard {
             lease_hdr(
                 settings,
                 &chosen,
-                hdr,
+                effective_hdr,
                 pending.hdr,
                 |before, applied| {
                     crate::display_recovery::hdr(&guard.identity, &guard.output, before, applied)
@@ -377,6 +385,18 @@ impl Guard {
             bail!("Windows did not show {width}x{height} on the virtual display");
         }
         Ok(())
+    }
+    /// Whether this guard attached to an already-live shared virtual display
+    /// instead of creating a fresh one (so DPI scale, HDR, ICC profile, and
+    /// active display resolution belong to the existing display).
+    pub fn attached_existing(&self) -> bool {
+        self.attached_existing
+    }
+    /// The virtual display's active mode size, even when shared by multiple streams.
+    pub fn virtual_current_size(&self) -> Option<(u32, u32)> {
+        let display = self.virtual_display.as_ref()?;
+        let (_, current) = crate::lock_unpoisoned(display).modes();
+        Some((current.0, current.1))
     }
     /// The resolution this guard sets on its own virtual display. None
     /// without one, when another stream shares it, or when Windows did not

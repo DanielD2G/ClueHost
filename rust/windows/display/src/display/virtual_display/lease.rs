@@ -8,16 +8,17 @@ pub(super) type Leases<D> =
     std::collections::BTreeMap<String, std::sync::Weak<std::sync::Mutex<D>>>;
 static DISPLAYS: std::sync::Mutex<Leases<VirtualDisplay>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
-/// The display `id` for a stream at this mode, and the refresh (millihertz)
-/// it still has to be raised to when the stream joins a slower shared one:
-/// [`joined_monitor`] does that once the display is on.
+/// The display `id` for a stream at this mode, the refresh (millihertz)
+/// it still has to be raised to when the stream joins a slower shared one
+/// ([`joined_monitor`] does that once the display is on), and whether this
+/// stream attached to an already-live shared display (`attached_existing`).
 pub(in crate::display) fn display_lease(
     id: &str,
     width: u32,
     height: u32,
     fps: u32,
     options: &VirtualOptions,
-) -> Result<(DisplayLease, Option<u32>)> {
+) -> Result<(DisplayLease, Option<u32>, bool)> {
     // A display dropped under the lock, by a failed creation or a refused join
     // that held the last stream's lease, puts the scales back elsewhere.
     crate::display_recovery::while_leasing(|| {
@@ -31,16 +32,17 @@ pub(in crate::display) fn display_lease(
     })
 }
 /// A stream's lease: one that `joins` takes the live display as it is, any other
-/// asks for its mode. A join with no live display left makes its own.
+/// attaches to a live shared display (raising its refresh when needed) or creates
+/// a new one. Returns `(display, needed_refresh_millihz, attached_existing)`.
 pub(super) fn lease_or_join<D: SharedDisplay>(
     displays: &mut Leases<D>,
     id: &str,
     joins: bool,
     requested: Timing,
     create: impl FnOnce() -> Result<D>,
-) -> Result<(std::sync::Arc<std::sync::Mutex<D>>, Option<u32>)> {
+) -> Result<(std::sync::Arc<std::sync::Mutex<D>>, Option<u32>, bool)> {
     if joins && let Some((display, _)) = joined_lease(displays, id) {
-        return Ok((display, None));
+        return Ok((display, None, true));
     }
     lease(displays, id, requested, create)
 }
@@ -132,16 +134,16 @@ pub(super) fn lease<D: SharedDisplay>(
     id: &str,
     requested: Timing,
     create: impl FnOnce() -> Result<D>,
-) -> Result<(std::sync::Arc<std::sync::Mutex<D>>, Option<u32>)> {
+) -> Result<(std::sync::Arc<std::sync::Mutex<D>>, Option<u32>, bool)> {
     displays.retain(|_, lease| lease.strong_count() != 0);
     if let Some(display) = displays.get(id).and_then(std::sync::Weak::upgrade) {
         let (created, current) = crate::lock_unpoisoned(&display).modes();
         let needed = join(created, current, requested)?;
-        return Ok((display, needed));
+        return Ok((display, needed, true));
     }
     let display = std::sync::Arc::new(std::sync::Mutex::new(create()?));
     displays.insert(id.into(), std::sync::Arc::downgrade(&display));
-    Ok((display, None))
+    Ok((display, None, false))
 }
 /// The monitor of a leased display, switched back on first (a paused shared
 /// display can be off), then raised to `needed`, the refresh a joining stream
@@ -274,22 +276,13 @@ fn offer_listed(display: &mut impl SharedDisplay, turn_from: Option<&[u32]>) -> 
         }
     }
 }
-/// A stream joins a shared virtual display that was created at the size it
-/// asks for, or that shows that size now: a turn or a size the user picked in
-/// Windows moves `current`, and the encoder scales as it does on a shared
-/// physical display. Any refresh at least the stream's serves it, since
-/// capture and encode are paced per stream: a VRR stream's 1000 Hz display
-/// serves a fixed 60 fps one. A stream that asks for more gets the refresh
-/// the display has to be raised to (for the streams on it, too, a faster
-/// refresh serves them). Another size fails with why.
-pub(super) fn join(created: Timing, current: Timing, requested: Timing) -> Result<Option<u32>> {
-    let (width, height, rate) = requested;
-    if (width, height) != (created.0, created.1) && (width, height) != (current.0, current.1) {
-        bail!(
-            "shared virtual display already uses a different mode: it is {}x{}, and this stream asks for {width}x{height}",
-            current.0,
-            current.1
-        );
-    }
+/// A stream joins an already-live shared virtual display at any requested
+/// resolution: the display keeps its active size for existing streams while
+/// each stream's encoder scales to its own requested resolution (issue #188),
+/// just as on a shared physical display. Any refresh at least the stream's
+/// serves it, since capture and encode are paced per stream; a stream that
+/// asks for a higher refresh returns the rate to raise the display to in place.
+pub(super) fn join(_created: Timing, current: Timing, requested: Timing) -> Result<Option<u32>> {
+    let (_width, _height, rate) = requested;
     Ok((rate > current.2).then_some(rate))
 }

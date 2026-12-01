@@ -388,19 +388,6 @@ impl Prepared {
         } else {
             None
         };
-        let changes = display_changes(joined_any, stream.hdr, virtual_mode || retained.is_some());
-        let recovery_profile = stream_profile(
-            changes.hdr_profile,
-            launch
-                .client
-                .extra
-                .get("hdr_profile")
-                .and_then(serde_json::Value::as_str),
-            virtual_mode
-                && retained.is_none()
-                && config.boolean("virtual_display_hdr_calibration", false),
-            physical_calibration,
-        );
         let mut display = if retained.is_none() {
             Some(Guard::new_virtual_options(
                 output,
@@ -417,6 +404,26 @@ impl Prepared {
         } else {
             None
         };
+        let attached_existing = display.as_ref().is_some_and(Guard::attached_existing);
+        let leaves_display = joined_any || attached_existing;
+        let changes = display_changes(
+            leaves_display,
+            stream.hdr,
+            virtual_mode || retained.is_some(),
+        );
+        let recovery_profile = stream_profile(
+            changes.hdr_profile,
+            launch
+                .client
+                .extra
+                .get("hdr_profile")
+                .and_then(serde_json::Value::as_str),
+            virtual_mode
+                && retained.is_none()
+                && !attached_existing
+                && config.boolean("virtual_display_hdr_calibration", false),
+            physical_calibration,
+        );
         if physical
             && !joining_physical
             && let Some(guard) = display.as_mut()
@@ -492,7 +499,7 @@ impl Prepared {
             limiter_enabled = framegen.enabled,
             "stream display selection"
         );
-        let requested = if joined_any {
+        let requested = if leaves_display {
             joined_report(own_rate, request.hdr)
         } else if virtual_mode {
             (
@@ -516,7 +523,7 @@ impl Prepared {
         }
         let applied = applied_mode(&output);
         if let Some(wanted) = joined_hdr_mismatch(
-            joined_any,
+            leaves_display,
             request.hdr,
             applied.as_ref().ok().map(|actual| actual.3),
         ) {
@@ -524,7 +531,7 @@ impl Prepared {
                 client = %launch.client.name,
                 output = %output,
                 wanted,
-                "this stream joined a running game's display, whose HDR stays as it is: an HDR stream carries the SDR picture without highlights, an SDR stream the HDR picture limited to SDR"
+                "this stream joined an existing display whose HDR stays as it is: an HDR stream carries the SDR picture without highlights, an SDR stream the HDR picture limited to SDR"
             );
         }
         mode_report.publish(applied);
@@ -537,6 +544,11 @@ impl Prepared {
                 .as_ref()
                 .is_some_and(display_arrangement::Lease::exclusive),
         );
+        let recovery_dimensions = display
+            .as_ref()
+            .filter(|d| d.attached_existing())
+            .and_then(Guard::virtual_current_size)
+            .unwrap_or((width, height));
         // Assemble `Prepared` before acquiring the HDR profile so an ICC failure
         // runs `Prepared::drop` (`lease.end((display, activation, golden))`)
         // instead of unwinding locals in reverse declaration order (T2-1).
@@ -585,7 +597,7 @@ impl Prepared {
             ),
             mode_report,
             recovery_scale: scale,
-            recovery_dimensions: (width, height),
+            recovery_dimensions,
             recovery_profile,
             virtual_mode,
             profile_choice: profile_choice(launch),

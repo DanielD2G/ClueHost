@@ -31,18 +31,36 @@ export interface Confirmation {
   danger: boolean;
   resolve: (value: boolean) => void;
 }
-export const dialog = $state<{ current: Confirmation | null }>({ current: null });
+
+// `$state.raw` avoids wrapping `Confirmation` in a Svelte 5 deep reactive Proxy
+// (where `dialog.current === entry` was always false in browsers, freezing
+// confirmation dialogs open, issue #204); the monotonic id also guards against
+// stale resolvers after a superseding confirmation.
+class DialogState {
+  current = $state.raw<Confirmation | null>(null);
+}
+export const dialog = new DialogState();
+let nextDialog = 1;
+let activeDialog = 0;
 
 export function confirm(options: { title: string; message: string; confirm?: string; danger?: boolean }): Promise<boolean> {
   dialog.current?.resolve(false);
   return new Promise((resolve) => {
-    const entry: NonNullable<typeof dialog.current> = {
+    const id = nextDialog++;
+    activeDialog = id;
+    let settled = false;
+    const entry: Confirmation = {
       title: options.title,
       message: options.message,
       confirm: options.confirm ?? 'Continue',
       danger: options.danger ?? false,
       resolve: (value) => {
-        if (dialog.current === entry) dialog.current = null;
+        if (settled) return;
+        settled = true;
+        if (activeDialog === id) {
+          activeDialog = 0;
+          dialog.current = null;
+        }
         resolve(value);
       },
     };

@@ -126,7 +126,7 @@ fn lease(
     displays: &mut crate::display::virtual_display::Leases<Fake>,
     requested: Timing,
     fresh: Option<Fake>,
-) -> anyhow::Result<(Arc<Mutex<Fake>>, Option<u32>)> {
+) -> anyhow::Result<(Arc<Mutex<Fake>>, Option<u32>, bool)> {
     crate::display::virtual_display::lease(displays, "shared", requested, || {
         Ok(fresh.expect("a display was created"))
     })
@@ -137,7 +137,7 @@ fn stream(
     requested: Timing,
     fresh: Option<Fake>,
 ) -> anyhow::Result<Arc<Mutex<Fake>>> {
-    let (display, needed) = lease(displays, requested, fresh)?;
+    let (display, needed, _attached) = lease(displays, requested, fresh)?;
     crate::display::virtual_display::joined_monitor(&mut *display.lock().unwrap(), needed)?;
     Ok(display)
 }
@@ -149,24 +149,26 @@ fn a_stream_beside_the_game_takes_its_display_as_it_is_at_any_size_or_refresh() 
     let first = stream(&mut displays, owner, Some(Fake::new(owner))).unwrap();
     let asked = (1280, 720, 120_000);
     let no_display = || -> anyhow::Result<Fake> { panic!("a display was created") };
-    // Asked for as a second stream, this size is refused and this refresh raises.
-    assert!(
-        crate::display::virtual_display::lease_or_join(
-            &mut displays,
-            "shared",
-            false,
-            asked,
-            no_display
-        )
-        .is_err()
-    );
+    // Asked for as a second shared stream, another size attaches and requests the higher refresh (#188).
+    let (shared, shared_needed, shared_attached) = crate::display::virtual_display::lease_or_join(
+        &mut displays,
+        "shared",
+        false,
+        asked,
+        no_display,
+    )
+    .unwrap();
+    assert!(Arc::ptr_eq(&first, &shared));
+    assert_eq!(shared_needed, Some(120_000));
+    assert!(shared_attached);
+    drop(shared);
     assert_eq!(
         crate::display::virtual_display::joined_lease(&displays, "shared")
             .unwrap()
             .1,
         owner
     );
-    let (joined, needed) = crate::display::virtual_display::lease_or_join(
+    let (joined, needed, joined_attached) = crate::display::virtual_display::lease_or_join(
         &mut displays,
         "shared",
         true,
@@ -175,6 +177,7 @@ fn a_stream_beside_the_game_takes_its_display_as_it_is_at_any_size_or_refresh() 
     )
     .unwrap();
     assert!(Arc::ptr_eq(&first, &joined));
+    assert!(joined_attached);
     first.lock().unwrap().log.borrow_mut().clear();
     // As a guard does with what a join's lease returns.
     crate::display::virtual_display::joined_monitor(&mut *joined.lock().unwrap(), needed).unwrap();
@@ -185,7 +188,7 @@ fn a_stream_beside_the_game_takes_its_display_as_it_is_at_any_size_or_refresh() 
     // Nothing to join once its last stream is gone: the stream makes its own.
     drop((first, joined));
     assert!(crate::display::virtual_display::joined_lease(&displays, "shared").is_none());
-    let (own, _) = crate::display::virtual_display::lease_or_join(
+    let (own, _, own_attached) = crate::display::virtual_display::lease_or_join(
         &mut displays,
         "shared",
         true,
@@ -193,17 +196,18 @@ fn a_stream_beside_the_game_takes_its_display_as_it_is_at_any_size_or_refresh() 
         || Ok(Fake::new(asked)),
     )
     .unwrap();
+    assert!(!own_attached);
     assert_eq!(own.lock().unwrap().modes(), (asked, asked));
 }
 
 #[test]
-fn a_second_stream_joins_a_shared_display_whose_mode_changed_in_place() {
-    let launched = (1920, 1080, 60_000);
-    // The first stream raised the rate, turned, or Windows took a size
-    // the user picked: the launch mode and the shown one both join.
+fn a_second_stream_joins_a_shared_display_at_any_resolution_and_raises_only_when_faster() {
+    let launched = (2880, 1800, 60_000);
+    // Issue #188: another client on a shared virtual display (e.g. 2560x1440 joining 2880x1800)
+    // attaches to the existing virtual display and scales per stream instead of failing with 503.
     for current in [
-        (1920, 1080, 120_000),
-        (1080, 1920, 60_000),
+        (2880, 1800, 120_000),
+        (1800, 2880, 60_000),
         (2560, 1440, 60_000),
     ] {
         assert_eq!(
@@ -214,10 +218,15 @@ fn a_second_stream_joins_a_shared_display_whose_mode_changed_in_place() {
             crate::display::virtual_display::join(launched, current, current).unwrap(),
             None
         );
-        let error = crate::display::virtual_display::join(launched, current, (1280, 720, 60_000))
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("asks for 1280x720"), "{error}");
+        assert_eq!(
+            crate::display::virtual_display::join(launched, current, (1280, 720, 60_000)).unwrap(),
+            None
+        );
+        assert_eq!(
+            crate::display::virtual_display::join(launched, current, (2560, 1440, 240_000))
+                .unwrap(),
+            Some(240_000)
+        );
     }
     assert_eq!(
         crate::display::virtual_display::join(launched, launched, launched).unwrap(),
@@ -255,21 +264,19 @@ fn a_vrr_stream_and_a_fixed_rate_stream_share_a_virtual_display_either_way() {
 }
 
 #[test]
-fn a_shared_virtual_display_that_cannot_serve_a_stream_refuses_it_with_why() {
-    let fixed = (1920, 1080, 120_000);
+fn a_shared_virtual_display_scales_another_resolution_and_refuses_an_unlisted_refresh() {
+    let fixed = (2880, 1800, 120_000);
     let mut displays = crate::display::virtual_display::Leases::new();
     let first = stream(&mut displays, fixed, Some(Fake::new(fixed))).unwrap();
-    // Another size, even at a rate the display serves.
-    let error = lease(&mut displays, (2560, 1440, 60_000), None)
-        .unwrap_err()
-        .to_string();
-    assert_eq!(
-        error,
-        "shared virtual display already uses a different mode: it is 1920x1080, and this stream asks for 2560x1440"
-    );
-    // A refresh Windows refuses to raise the display to.
+    // Another resolution shares the existing virtual display cleanly (#188).
+    let (second, needed, attached) = lease(&mut displays, (2560, 1440, 60_000), None).unwrap();
+    assert!(Arc::ptr_eq(&first, &second));
+    assert_eq!(needed, None);
+    assert!(attached);
+    drop(second);
+    // A refresh Windows refuses to raise the display to still fails with why.
     first.lock().unwrap().refuses.push(1_000_000);
-    let error = stream(&mut displays, (1920, 1080, 1_000_000), None)
+    let error = stream(&mut displays, (2880, 1800, 1_000_000), None)
         .unwrap_err()
         .to_string();
     assert_eq!(

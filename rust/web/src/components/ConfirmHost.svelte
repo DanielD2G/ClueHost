@@ -10,7 +10,15 @@
   });
 </script>
 
-<dialog bind:this={element} oncancel={() => dialog.current?.resolve(false)} aria-labelledby="confirm-title">
+<dialog
+  bind:this={element}
+  oncancel={(event) => {
+    event.preventDefault();
+    dialog.current?.resolve(false);
+  }}
+  onclose={() => dialog.current?.resolve(false)}
+  aria-labelledby="confirm-title"
+>
   {#if dialog.current}
     <h2 id="confirm-title">{dialog.current.title}</h2>
     <p>{dialog.current.message}</p>
