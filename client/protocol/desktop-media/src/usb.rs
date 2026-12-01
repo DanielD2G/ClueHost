@@ -349,6 +349,7 @@ fn open_usbipd(_: &Local, _: bool) -> Result<Arc<dyn UsbDevice>, String> {
 }
 
 /// USB interface class triple (`bInterfaceClass`, `bInterfaceSubClass`, `bInterfaceProtocol`).
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct UsbInterfaceClass {
     pub class: u8,
@@ -358,22 +359,31 @@ pub(crate) struct UsbInterfaceClass {
 
 /// Device-level and interface-level USB class descriptors used to decide whether Windows USB
 /// forwarding must temporarily tear down SDL's gamepad subsystem (`claim_opening`).
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct UsbClassInfo {
     pub device_class: u8,
     pub interfaces: Vec<UsbInterfaceClass>,
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 const CLASS_AUDIO: u8 = 0x01;
+#[cfg_attr(not(windows), allow(dead_code))]
 const CLASS_HID: u8 = 0x03;
+#[cfg_attr(not(windows), allow(dead_code))]
 const CLASS_PRINTER: u8 = 0x07;
+#[cfg_attr(not(windows), allow(dead_code))]
 const CLASS_MASS_STORAGE: u8 = 0x08;
+#[cfg_attr(not(windows), allow(dead_code))]
 const CLASS_SMART_CARD: u8 = 0x0B;
+#[cfg_attr(not(windows), allow(dead_code))]
 const CLASS_VIDEO: u8 = 0x0E;
+#[cfg_attr(not(windows), allow(dead_code))]
 const CLASS_VENDOR_SPECIFIC: u8 = 0xFF;
 
 /// Vendors whose USB devices include gamepads/controllers (including composite pads that also
 /// expose USB Audio interfaces, such as DualSense / DualShock 4).
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn is_known_controller_vendor(vid: u16) -> bool {
     matches!(
         vid,
@@ -402,6 +412,7 @@ pub(crate) fn is_known_controller_vendor(vid: u16) -> bool {
 ///
 /// Flash drives, USB DACs, microphones, webcams, printers, and generic non-HID devices return
 /// `false` so bystander controllers stay connected uninterrupted.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn needs_gamepad_suspend(
     vid: u16,
     pid: u16,

@@ -403,13 +403,14 @@ impl Compute {
             // thrash SRVs, while keeping stale 4K HDR textures from pinning
             // gigabytes of video memory. Increment `cache_epoch` only when an
             // entry is actually evicted so COM pointer reuse cannot alias an
-            // older cached SRV.
-            if opened
-                .insert(key, (texture.clone(), resource.clone()))
-                .is_some()
-            {
-                self.cache_epoch.fetch_add(1, Ordering::Release);
-            }
+            // older cached SRV, and release the evicted COM references strictly
+            // after advancing `cache_epoch` and unlocking `opened`.
+            insert_opened_and_release(
+                opened,
+                &self.cache_epoch,
+                key,
+                (texture.clone(), resource.clone()),
+            );
             Ok(resource)
         }
     }
@@ -495,6 +496,24 @@ impl Drop for Compute {
         }
         work.finish(self);
     }
+}
+
+/// Inserts `(key, value)` into a locked [`OpenedCache`], advances `cache_epoch`
+/// when an entry is evicted, drops the cache lock, and only then drops the
+/// evicted value so COM `Release` runs outside the lock and strictly after
+/// `cache_epoch` advances.
+fn insert_opened_and_release<V>(
+    mut opened: std::sync::MutexGuard<'_, OpenedCache<V>>,
+    cache_epoch: &AtomicU64,
+    key: usize,
+    value: V,
+) {
+    let evicted = opened.insert(key, value);
+    if evicted.is_some() {
+        cache_epoch.fetch_add(1, Ordering::Release);
+    }
+    drop(opened);
+    drop(evicted);
 }
 
 /// Look up a healthy cached adapter entry under `cache`, releasing both the
@@ -678,5 +697,63 @@ mod shared_cache_tests {
         assert_eq!(cache.remove(&4), Some("d"));
         assert_eq!(cache.insert(6, "f"), None);
         assert_eq!(cache.len(), 3);
+    }
+
+    #[test]
+    fn evicted_opened_entry_drops_outside_lock_and_after_cache_epoch_advances() {
+        struct DropOrderProbe {
+            cache: Arc<Mutex<OpenedCache<DropOrderProbe>>>,
+            cache_epoch: Arc<AtomicU64>,
+            expected_epoch: u64,
+            checked: Arc<AtomicBool>,
+        }
+        impl Drop for DropOrderProbe {
+            fn drop(&mut self) {
+                if self.expected_epoch > 0 {
+                    assert!(
+                        self.cache.try_lock().is_ok(),
+                        "evicted entry must be dropped after releasing opened mutex"
+                    );
+                    assert_eq!(
+                        self.cache_epoch.load(Ordering::Acquire),
+                        self.expected_epoch,
+                        "cache_epoch must advance before evicted COM resources are dropped"
+                    );
+                    self.checked.store(true, Ordering::Release);
+                }
+            }
+        }
+
+        let cache = Arc::new(Mutex::new(OpenedCache::new(1)));
+        let cache_epoch = Arc::new(AtomicU64::new(0));
+        let checked = Arc::new(AtomicBool::new(false));
+
+        insert_opened_and_release(
+            cache.lock().unwrap(),
+            &cache_epoch,
+            1,
+            DropOrderProbe {
+                cache: cache.clone(),
+                cache_epoch: cache_epoch.clone(),
+                expected_epoch: 1,
+                checked: checked.clone(),
+            },
+        );
+        assert_eq!(cache_epoch.load(Ordering::Acquire), 0);
+        assert!(!checked.load(Ordering::Acquire));
+
+        insert_opened_and_release(
+            cache.lock().unwrap(),
+            &cache_epoch,
+            2,
+            DropOrderProbe {
+                cache: cache.clone(),
+                cache_epoch: cache_epoch.clone(),
+                expected_epoch: 0,
+                checked: checked.clone(),
+            },
+        );
+        assert_eq!(cache_epoch.load(Ordering::Acquire), 1);
+        assert!(checked.load(Ordering::Acquire));
     }
 }

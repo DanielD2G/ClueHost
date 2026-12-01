@@ -106,6 +106,8 @@ final class MediaCodecTelemetry {
         if (r.latencyCsv != null || latencyCsvFailed) return;
         try {
             openLatencyCsv(resetPrev);
+            // Ring evictions that happened while live CSV capture was disabled are not backlog loss.
+            r.frameLatencyStats.resetCsvRowsLost();
         } catch (IOException e) {
             LimeLog.warning("Unable to open latency CSV: " + e);
             latencyCsvFailed = true;
@@ -139,10 +141,21 @@ final class MediaCodecTelemetry {
         r.vulkanHelper.pollVulkan();
         r.recovery.recordVendorKeyHang();
         r.vulkanHelper.logScanoutLatency(System.nanoTime());
+        String displayQueueEvent = r.framePresenter.displayQueue.takeEvent();
+        if (displayQueueEvent != null) LimeLog.info(displayQueueEvent);
         r.frameLatencyStats.expire(System.nanoTime());
-        if (liveLatencyCsvEnabled()) {
+        updateLatencyCsvAndOverlay();
+        r.latencyHandler.postDelayed(self, 1000);
+    }
+
+    void updateLatencyCsvAndOverlay() {
+        boolean liveCsv = liveLatencyCsvEnabled();
+        if (liveCsv) {
             ensureLatencyCsvOpen(true);
             flushLatencyCsv();
+            r.frameLatencyStats.setLiveCsvCaptureEnabled(true);
+        } else {
+            r.frameLatencyStats.setLiveCsvCaptureEnabled(false);
         }
         // The overlay can be toggled mid-stream; present intervals are recorded only while it shows.
         r.frameLatencyStats.setPresentJitterEnabled(r.prefs.enablePerfOverlay);
@@ -158,10 +171,10 @@ final class MediaCodecTelemetry {
             latencyOverlay = text.toString();
             MediaCodecOverlayReport.updatePerformanceOverlay(r);
         }
-        r.latencyHandler.postDelayed(self, 1000);
     }
 
     void startLatencyThread() {
+        r.frameLatencyStats.setLiveCsvCaptureEnabled(liveLatencyCsvEnabled());
         // Default, not background: the decode thread shares the timing lock with this one.
         latencyThread = new HandlerThread("Video - Latency", Process.THREAD_PRIORITY_DEFAULT);
         latencyThread.start();

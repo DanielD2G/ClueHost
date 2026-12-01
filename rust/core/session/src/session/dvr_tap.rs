@@ -115,7 +115,7 @@ impl DvrTap {
 
     /// Video units dropped because the worker was behind.
     pub fn video_drops(&self) -> u64 {
-        self.video_drops.load(Ordering::Relaxed)
+        self.video_drops.load(Ordering::Acquire)
     }
 
     /// Sends `item` without waiting; a full channel drops it and counts the drop, a closed one
@@ -137,7 +137,7 @@ impl DvrTap {
             Ok(()) => {}
             Err(TrySendError::Full(_)) => {
                 if is_video {
-                    self.video_drops.fetch_add(1, Ordering::Relaxed);
+                    self.video_drops.fetch_add(1, Ordering::Release);
                 }
                 self.drops.fetch_add(1, Ordering::Relaxed);
             }

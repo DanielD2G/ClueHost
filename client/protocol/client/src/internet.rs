@@ -191,12 +191,23 @@ pub fn is_tunnel(address: IpAddr) -> bool {
     }
 }
 
+/// Detaches `host_id`'s tunnel from the registry without blocking on teardown, so callers
+/// holding manager locks can remove the old tunnel atomically and stop it via [`stop_taken`]
+/// after releasing locks without racing a newly inserted tunnel.
+pub(crate) fn take(host_id: &str) -> Option<ClientTunnel> {
+    TUNNELS.lock().unwrap().remove(host_id).map(|e| e.tunnel)
+}
+
+/// Stops a tunnel previously detached via [`take`]. Call with no manager locks held.
+pub(crate) fn stop_taken(tunnel: Option<ClientTunnel>) {
+    if let Some(tunnel) = tunnel {
+        tunnel.stop();
+    }
+}
+
 /// Ends `host_id`'s tunnel.
 pub fn stop(host_id: &str) {
-    let removed = TUNNELS.lock().unwrap().remove(host_id);
-    if let Some(entry) = removed {
-        entry.tunnel.stop();
-    }
+    stop_taken(take(host_id));
 }
 
 /// Ends every tunnel (the app closes, or the user turned Play over the internet off).
@@ -624,5 +635,59 @@ mod tests {
             "tunnel created during disable race must be stopped, got {:?}",
             created.status()
         );
+    }
+
+    #[test]
+    fn deferred_stop_taken_does_not_kill_newly_inserted_tunnel() {
+        struct RestoreEnabled(bool);
+        impl Drop for RestoreEnabled {
+            fn drop(&mut self) {
+                set_enabled(self.0);
+            }
+        }
+        let _restore = RestoreEnabled(enabled());
+        set_enabled(true);
+
+        let host_id = "toctou-readded-tunnel";
+        stop(host_id);
+        let mut info = InternetPlay::parse(REPLY).unwrap();
+        info.secret = Some([0x77; 32]);
+
+        let start_offline = |mut cfg: ClientConfig| {
+            cfg.stun_servers.clear();
+            cfg.bootstrap.clear();
+            ClientTunnel::start(cfg)
+        };
+
+        // Start tunnel 1 and detach it under lock via `take()`, without stopping yet.
+        let t1 = tunnel_with(host_id, &info, start_offline).expect("tunnel 1 started");
+        let taken = take(host_id);
+        assert!(taken.is_some(), "take() must detach existing tunnel");
+        assert!(!active(host_id), "registry slot must be empty after take()");
+
+        // Before the caller invokes `stop_taken`, a concurrent re-add/reconnect inserts tunnel 2.
+        let t2 = tunnel_with(host_id, &info, start_offline).expect("tunnel 2 started");
+        assert!(active(host_id));
+        assert!(t2.is_active());
+
+        // Deferred teardown of the detached tunnel 1 must stop only tunnel 1, never tunnel 2.
+        stop_taken(taken);
+        assert!(
+            !t1.is_active(),
+            "detached tunnel 1 must be stopped, got {:?}",
+            t1.status()
+        );
+        assert!(
+            t2.is_active(),
+            "newly inserted tunnel 2 must stay active, got {:?}",
+            t2.status()
+        );
+        assert!(
+            active(host_id),
+            "newly inserted tunnel 2 must remain registered in TUNNELS"
+        );
+
+        stop(host_id);
+        assert!(!t2.is_active());
     }
 }

@@ -540,3 +540,67 @@ fn bridge_connection_reset_releases_backpressure_before_waking_run_loop() {
     tunnel.close("test done");
     node.stop();
 }
+
+#[test]
+fn atomic_addr_concurrent_v6_v4_transitions_never_return_phantom_none() {
+    let addr = Arc::new(AtomicAddr::new());
+    let v4_a: SocketAddr = "203.0.113.10:47998".parse().unwrap();
+    let v4_b: SocketAddr = "198.51.100.20:48000".parse().unwrap();
+    let v6_a: SocketAddr = "[2001:db8::1]:47998".parse().unwrap();
+    let v6_b: SocketAddr = "[2001:db8::2]:48000".parse().unwrap();
+
+    // Seed with a non-None address before launching concurrent readers/writers.
+    addr.store(Some(v6_a));
+    assert_eq!(addr.load(), Some(v6_a));
+
+    let done = Arc::new(AtomicBool::new(false));
+    let mut readers = Vec::new();
+    for _ in 0..4 {
+        let addr = Arc::clone(&addr);
+        let done = Arc::clone(&done);
+        readers.push(thread::spawn(move || {
+            let mut loads = 0usize;
+            while !done.load(Ordering::Acquire) {
+                let got = addr.load();
+                assert!(
+                    matches!(got, Some(a) if a == v4_a || a == v4_b || a == v6_a || a == v6_b),
+                    "concurrent v6<->v4 transitions produced invalid/phantom address: {got:?}"
+                );
+                loads += 1;
+            }
+            loads
+        }));
+    }
+
+    // Two concurrent writers rapidly alternating V6 <-> V4 to stress both phantom-None
+    // reads and concurrent-write tearing.
+    let w1_addr = Arc::clone(&addr);
+    let w1 = thread::spawn(move || {
+        for i in 0..20_000u32 {
+            w1_addr.store(Some(if i % 2 == 0 { v6_a } else { v4_a }));
+        }
+    });
+    let w2_addr = Arc::clone(&addr);
+    let w2 = thread::spawn(move || {
+        for i in 0..20_000u32 {
+            w2_addr.store(Some(if i % 2 == 0 { v4_b } else { v6_b }));
+        }
+    });
+
+    w1.join().unwrap();
+    w2.join().unwrap();
+    done.store(true, Ordering::Release);
+    for reader in readers {
+        let _ = reader.join().unwrap();
+    }
+
+    // Explicit None transition still clears cleanly, and subsequent V6/V4 stores work.
+    addr.store(None);
+    assert_eq!(addr.load(), None);
+    addr.store(Some(v6_b));
+    assert_eq!(addr.load(), Some(v6_b));
+    addr.store(Some(v4_a));
+    assert_eq!(addr.load(), Some(v4_a));
+    addr.store(None);
+    assert_eq!(addr.load(), None);
+}

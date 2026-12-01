@@ -270,7 +270,8 @@ impl Hosts {
         });
     }
 
-    /// Asks for one game's cover; it arrives as `Event::Cover` or `Event::CoverMissing`.
+    /// Asks for one game's cover; it arrives as `Event::Cover`, `Event::CoverMissing`, or
+    /// `Event::CoverFailed`.
     pub fn load_cover(&self, uuid: &str, app_id: i32, version: &str) {
         let _ = self.covers.send(CoverJob {
             uuid: uuid.to_owned(),
@@ -467,21 +468,31 @@ fn start_cover_worker(events: Sender<Event>) -> Sender<CoverJob> {
             let dir = root.join(safe_name(&job.uuid));
             let _ = std::fs::create_dir_all(&dir);
             let file = dir.join(format!("{}-{}.png", job.app_id, safe_name(&job.version)));
+            enum CoverOutcome {
+                Ready(image::RgbaImage),
+                Missing,
+                Transient,
+            }
             let mut wrote_cache = false;
             let cover = match std::fs::read(&file) {
-                Ok(cached) if cached.is_empty() => None,
-                Ok(cached) => image::load_from_memory(&cached).ok().map(|i| i.to_rgba8()),
+                Ok(cached) if cached.is_empty() => CoverOutcome::Missing,
+                Ok(cached) => match image::load_from_memory(&cached) {
+                    Ok(img) => CoverOutcome::Ready(img.to_rgba8()),
+                    Err(_) => {
+                        let _ = std::fs::remove_file(&file);
+                        CoverOutcome::Transient
+                    }
+                },
                 Err(_) => match job.client.as_ref().map(|c| c.box_art(job.app_id)) {
                     Ok(Ok(bytes)) if nightjar_core::http::is_placeholder_box_art(&bytes) => {
                         if std::fs::write(&file, b"").is_ok() {
                             remove_stale_cover_versions(&dir, job.app_id, &file);
                             wrote_cache = true;
                         }
-                        None
+                        CoverOutcome::Missing
                     }
-                    Ok(Ok(bytes)) => {
-                        let thumb = thumbnail(&bytes);
-                        if let Some(thumb) = &thumb {
+                    Ok(Ok(bytes)) => match thumbnail(&bytes) {
+                        Some(thumb) => {
                             let part = file.with_extension("part");
                             match thumb.save_with_format(&part, image::ImageFormat::Png) {
                                 Ok(()) => {
@@ -497,16 +508,17 @@ fn start_cover_worker(events: Sender<Event>) -> Sender<CoverJob> {
                                     logf!("cover {} not cached: {e}", job.app_id);
                                 }
                             }
+                            CoverOutcome::Ready(thumb)
                         }
-                        thumb
-                    }
+                        None => CoverOutcome::Missing,
+                    },
                     Ok(Err(e)) => {
                         logf!("cover {}: {e}", job.app_id);
-                        None
+                        CoverOutcome::Transient
                     }
                     Err(e) => {
                         logf!("cover {}: {e}", job.app_id);
-                        None
+                        CoverOutcome::Transient
                     }
                 },
             };
@@ -514,7 +526,7 @@ fn start_cover_worker(events: Sender<Event>) -> Sender<CoverJob> {
                 prune_cover_disk_cache(&root, COVER_DISK_BUDGET);
             }
             let event = match cover {
-                Some(cover) => {
+                CoverOutcome::Ready(cover) => {
                     let size = [cover.width() as usize, cover.height() as usize];
                     let image = egui::ColorImage::from_rgba_unmultiplied(size, cover.as_raw());
                     // Both the ambient backdrop and the 97-tap Gaussian hero wash are baked here
@@ -530,9 +542,15 @@ fn start_cover_worker(events: Sender<Event>) -> Sender<CoverJob> {
                         prepared,
                     }
                 }
-                None => Event::CoverMissing {
+                CoverOutcome::Missing => Event::CoverMissing {
                     uuid: job.uuid,
                     app_id: job.app_id,
+                    version: job.version,
+                },
+                CoverOutcome::Transient => Event::CoverFailed {
+                    uuid: job.uuid,
+                    app_id: job.app_id,
+                    version: job.version,
                 },
             };
             if !send_event(&events, event) {

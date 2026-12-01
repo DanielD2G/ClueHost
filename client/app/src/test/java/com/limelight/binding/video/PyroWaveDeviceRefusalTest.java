@@ -140,4 +140,45 @@ public class PyroWaveDeviceRefusalTest {
             assertEquals(Boolean.FALSE, ReflectionHelpers.getField(selector, "cachedPyroWaveSupported"));
         }
     }
+
+    @Test
+    public void customDriverReadinessSyncsChangedFallbackReasonFromCache() throws Exception {
+        PyroWaveDecoderRenderer.clearCustomDriverReadinessCache();
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
+            android.content.Context context = activity.get();
+            java.io.File driverDir = new java.io.File(context.getCacheDir(), "11111111-1111-1111-1111-111111111111");
+            org.json.JSONObject meta = new org.json.JSONObject()
+                    .put("schemaVersion", 1)
+                    .put("minApi", 26)
+                    .put("name", "Test Turnip")
+                    .put("vendor", "Mesa")
+                    .put("libraryName", "vulkan.adreno.so");
+            GpuDriverStore.Driver driver = ReflectionHelpers.callConstructor(
+                    GpuDriverStore.Driver.class,
+                    ReflectionHelpers.ClassParameter.from(java.io.File.class, driverDir),
+                    ReflectionHelpers.ClassParameter.from(org.json.JSONObject.class, meta));
+
+            @SuppressWarnings("unchecked")
+            java.util.Map<String, Integer> cache = ReflectionHelpers.getStaticField(
+                    PyroWaveDecoderRenderer.class, "CUSTOM_DRIVER_READINESS_CACHE");
+            cache.put(driver.id + ":1", 8);
+            cache.put(driver.id + ":0", PyroWaveDecoderRenderer.DRIVER_NOT_LOADED);
+
+            // Seed fallback=true with a different earlier reason (e.g. stream failure).
+            GpuDriverStore.syncCachedProbeFallback(context, PyroWaveDecoderRenderer.DRIVER_STREAM_FAILED);
+            assertTrue(GpuDriverStore.usedFallback(context));
+            assertEquals(R.string.gpu_driver_failed_stream, GpuDriverStore.fallbackSummary(context));
+
+            // Cached HDR failure (8) must still sync fallbackReason even though usedFallback is already true.
+            assertEquals(8, PyroWaveDecoderRenderer.customDriverReadiness(context, driver, true));
+            assertEquals(R.string.gpu_driver_failed_hdr, GpuDriverStore.fallbackSummary(context));
+
+            // Cached SDR failure (DRIVER_NOT_LOADED) must also update fallbackReason.
+            assertEquals(PyroWaveDecoderRenderer.DRIVER_NOT_LOADED,
+                    PyroWaveDecoderRenderer.customDriverReadiness(context, driver, false));
+            assertEquals(R.string.gpu_driver_failed_load, GpuDriverStore.fallbackSummary(context));
+        } finally {
+            PyroWaveDecoderRenderer.clearCustomDriverReadinessCache();
+        }
+    }
 }

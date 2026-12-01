@@ -396,6 +396,15 @@ impl SessionThread<'_> {
                 // Park GPU conversion and hardware encode while a PC-owned guest room has zero
                 // viewers, waking immediately when the first guest attaches or every 20 ms to
                 // stay responsive to session stop/teardown and stall watch progress marks.
+                // Clear stale stall timing and drain in-flight encoder outputs first so GPU
+                // surfaces and AMF's output thread go idle cleanly and the next viewer never
+                // hits a false encoder stall recreate.
+                if drain_encoder_before_park(encoder, &mut recovery, &s.launch.warnings, &claims)? {
+                    if recovery.device_loss.is_none() {
+                        sender.wait_for_receivers(Duration::from_millis(5));
+                    }
+                    continue;
+                }
                 sender.wait_for_receivers(Duration::from_millis(20));
                 continue;
             }
@@ -830,4 +839,117 @@ fn release_capture_resources<S>(
     pacer.reset_source_phase();
     latest.release_generation(capture_wake);
     *backend_due = true;
+}
+
+/// Clears stale encoder stall timing and drains one batch of completed in-flight
+/// encoder outputs before parking a PC-owned guest room with zero viewers.
+/// Returns `true` while more in-flight output or a newly detected device loss
+/// still needs another pass before sleeping the full park interval.
+fn drain_encoder_before_park<E: EncoderOutput>(
+    encoder: &mut Option<E>,
+    recovery: &mut EncoderRecovery,
+    warnings: &butterpollo_session::session::Warnings,
+    claims: &std::cell::RefCell<butterpollo_media_policy::performance::Claims>,
+) -> Result<bool> {
+    recovery.backlog_since = None;
+    if !encoder.as_ref().is_some_and(EncoderOutput::pending) {
+        return Ok(false);
+    }
+    let drained = recovery.collect(encoder, warnings, Instant::now)?;
+    for frame in drained {
+        let _ = claims.borrow_mut().take(frame.presentation);
+    }
+    Ok(recovery.device_loss.is_some() || encoder.as_ref().is_some_and(EncoderOutput::pending))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct FakePendingEncoder {
+        outputs: std::collections::VecDeque<Vec<butterpollo_win_graphics::encoder::Encoded>>,
+        pending_count: usize,
+    }
+
+    impl EncoderOutput for FakePendingEncoder {
+        fn poll(&mut self) -> Result<Vec<butterpollo_win_graphics::encoder::Encoded>> {
+            let batch = self.outputs.pop_front().unwrap_or_default();
+            self.pending_count = self.pending_count.saturating_sub(batch.len());
+            Ok(batch)
+        }
+        fn pending(&self) -> bool {
+            self.pending_count > 0
+        }
+        fn backlog(&self) -> usize {
+            self.pending_count
+        }
+        fn backlog_limit(&self) -> usize {
+            4
+        }
+        fn log_stall(&self) {}
+    }
+
+    #[test]
+    fn drain_encoder_before_park_clears_backlog_since_and_drains_in_flight_frames() {
+        let warnings = butterpollo_session::session::Warnings::default();
+        let claims =
+            std::cell::RefCell::new(butterpollo_media_policy::performance::Claims::default());
+        let stale_since = Instant::now() - Duration::from_secs(10);
+        let mut recovery = EncoderRecovery {
+            backlog_since: Some(stale_since),
+            ..Default::default()
+        };
+        let t1 = Instant::now();
+        let t2 = t1 + Duration::from_millis(16);
+        let mut encoder = Some(FakePendingEncoder {
+            outputs: std::collections::VecDeque::from([
+                vec![butterpollo_win_graphics::encoder::Encoded {
+                    bytes: vec![1, 2, 3],
+                    framing: None,
+                    unit: butterpollo_win_graphics::encoder::Unit::Whole,
+                    idr: true,
+                    after_invalidation: false,
+                    frame_cap_bytes: None,
+                    reencoded: false,
+                    frame_cap_target: None,
+                    latency: None,
+                    presentation: Some(t1),
+                }],
+                vec![butterpollo_win_graphics::encoder::Encoded {
+                    bytes: vec![4, 5, 6],
+                    framing: None,
+                    unit: butterpollo_win_graphics::encoder::Unit::Whole,
+                    idr: false,
+                    after_invalidation: false,
+                    frame_cap_bytes: None,
+                    reencoded: false,
+                    frame_cap_target: None,
+                    latency: None,
+                    presentation: Some(t2),
+                }],
+            ]),
+            pending_count: 2,
+        });
+
+        // First pass clears stale backlog_since, drains frame 1, and reports more pending.
+        assert!(
+            drain_encoder_before_park(&mut encoder, &mut recovery, &warnings, &claims).unwrap()
+        );
+        assert!(recovery.backlog_since.is_none());
+        assert_eq!(encoder.as_ref().unwrap().pending_count, 1);
+
+        // Second pass drains frame 2 and leaves the encoder completely idle.
+        assert!(
+            !drain_encoder_before_park(&mut encoder, &mut recovery, &warnings, &claims).unwrap()
+        );
+        assert!(recovery.backlog_since.is_none());
+        assert!(!encoder.as_ref().unwrap().pending());
+
+        // Even with nothing pending, a stale backlog_since is cleared before parking.
+        recovery.backlog_since = Some(stale_since);
+        assert!(
+            !drain_encoder_before_park(&mut encoder, &mut recovery, &warnings, &claims).unwrap()
+        );
+        assert!(recovery.backlog_since.is_none());
+    }
 }

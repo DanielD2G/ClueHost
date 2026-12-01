@@ -96,7 +96,15 @@ fn metadata_returns_populated_cache_without_hardware_enumeration_while_streaming
         || panic!("must not enumerate displays during an active stream when cache is populated"),
     )
     .unwrap();
-    assert_eq!(during_stream, initial);
+    assert_eq!(during_stream["gpus"], initial["gpus"]);
+    assert_eq!(
+        during_stream["capture_status"]["displays"],
+        initial["capture_status"]["displays"]
+    );
+    assert_eq!(
+        during_stream["paired_devices"], 1,
+        "paired_devices must stay fresh while reusing cached hardware inventory during streaming"
+    );
 
     // Once the stream ends, an expired cache refreshes normally.
     fixture
@@ -117,6 +125,111 @@ fn metadata_returns_populated_cache_without_hardware_enumeration_while_streaming
     )
     .unwrap();
     assert!(refreshed, "expired cache should refresh once idle");
+}
+
+#[test]
+fn metadata_refreshes_dynamic_fields_without_hardware_enumeration_while_streaming() {
+    let fixture = Fixture::new();
+    let initial = metadata(
+        &fixture.host,
+        || Ok(hybrid_gpus()),
+        || Ok(integrated_display()),
+    )
+    .unwrap();
+    assert_eq!(initial["paired_devices"], 0);
+    assert_eq!(initial["warnings"], json!([]));
+    assert_eq!(initial["credentials_exists"], false);
+
+    // Age the hardware inventory cache past METADATA_TTL and start an active stream.
+    {
+        let mut cached = fixture.host.metadata.lock().unwrap();
+        let (_, inventory) = cached.take().unwrap();
+        let expired_at = Instant::now() - METADATA_TTL - Duration::from_secs(10);
+        *cached = Some((expired_at, inventory));
+    }
+    let _session = fixture.session(
+        fixture.client(u32::MAX),
+        butterpollo_session::session::Role::Stream,
+    );
+
+    // Mutate cheap in-memory host state while streaming.
+    fixture
+        .host
+        .warnings
+        .set("stream_warn", "live warning during stream");
+    let mut second_device = fixture.client(u32::MAX);
+    second_device.uuid = "second-device".into();
+    fixture
+        .host
+        .paired
+        .write()
+        .unwrap()
+        .clients
+        .push(second_device);
+    fixture
+        .host
+        .codecs
+        .store(1 | 0x100, std::sync::atomic::Ordering::Release);
+    fixture
+        .host
+        .probing_codecs
+        .store(false, std::sync::atomic::Ordering::Release);
+    *fixture.host.credentials.write().unwrap() = Some(butterpollo_session::state::Credentials {
+        username: "admin".into(),
+        salt: "salt".into(),
+        password: "hash".into(),
+    });
+
+    // Metadata must reflect the fresh dynamic fields WITHOUT re-enumerating hardware.
+    let updated = metadata(
+        &fixture.host,
+        || panic!("must not enumerate GPUs while streaming"),
+        || panic!("must not enumerate displays while streaming"),
+    )
+    .unwrap();
+    assert_eq!(updated["gpus"], json!(hybrid_gpus()));
+    assert_eq!(
+        updated["capture_status"]["displays"],
+        json!(integrated_display())
+    );
+    assert_eq!(updated["paired_devices"], 2);
+    assert_eq!(updated["credentials_exists"], true);
+    assert_eq!(updated["encoder_status"]["state"], "ready");
+    assert_eq!(updated["encoder_status"]["h264"], true);
+    assert_eq!(updated["encoder_status"]["hevc"], true);
+    assert!(
+        updated["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w["code"] == "stream_warn"),
+        "expected fresh warning during stream: {}",
+        updated["warnings"]
+    );
+
+    // Dismissing a warning during a stream also updates immediately without hardware re-enum.
+    handle(
+        &fixture.host,
+        "POST",
+        "/api/warnings/dismiss",
+        &json!({"code": "stream_warn"}),
+    )
+    .unwrap();
+    let after_dismiss = metadata(
+        &fixture.host,
+        || panic!("dismissing a warning while streaming must not re-enumerate GPUs"),
+        || panic!("dismissing a warning while streaming must not re-enumerate displays"),
+    )
+    .unwrap();
+    assert!(
+        !after_dismiss["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w["code"] == "stream_warn"),
+        "dismissed warning must disappear immediately: {}",
+        after_dismiss["warnings"]
+    );
 }
 
 #[test]

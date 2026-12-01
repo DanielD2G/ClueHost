@@ -365,8 +365,9 @@ fn fmtp_params(line: &str) -> Vec<(&str, &str)> {
 }
 
 /// `a=imageattr` and the stereo fmtp, applied to str0m's offer text. The audio is the same for
-/// every channel count: standard `opus/48000/2`, which every client accepts.
-fn edit_offer(sdp: &str, spec: &OfferSpec) -> Result<String> {
+/// every channel count: standard `opus/48000/2`, which every client accepts. Idempotent so ICE
+/// restart offers can pass through the same edits without failing if `str0m` retained lines.
+pub(crate) fn edit_offer(sdp: &str, spec: &OfferSpec) -> Result<String> {
     let mut lines = lines(sdp);
     let audio = section(&lines, "audio").context("the offer has no audio section")?;
     let audio_pt = AUDIO_PT;
@@ -379,10 +380,11 @@ fn edit_offer(sdp: &str, spec: &OfferSpec) -> Result<String> {
         None => lines.insert(rtpmap + 1, fmtp_text),
     }
     let video = section(&lines, "video").context("the offer has no video section")?;
-    if attribute_line(&lines, &video, "a=imageattr:").is_some() {
-        bail!("the offer already has an imageattr line");
+    let imageattr = imageattr_line(&spec.video);
+    match attribute_line(&lines, &video, "a=imageattr:") {
+        Some(i) => lines[i] = imageattr,
+        None => lines.insert(video.end, imageattr),
     }
-    lines.insert(video.end, imageattr_line(&spec.video));
     if !spec.rtx {
         strip_rtx_ssrcs(&mut lines);
     }

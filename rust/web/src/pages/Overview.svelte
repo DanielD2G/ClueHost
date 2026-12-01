@@ -262,12 +262,16 @@
   let deviceGuests = $state<SessionGuestsStatus | null>(null);
   // Invites to play over the internet: the links waiting and the devices paired from one.
   let invites = $state<GuestInvites | null>(null);
+  function syncDeviceGuests(next: SessionGuestsStatus | null) {
+    deviceGuests = next;
+    session.guestStatus = next;
+  }
   async function refreshDeviceGuests() {
     try {
-      deviceGuests = await api.sessionGuests.status();
+      syncDeviceGuests(await api.sessionGuests.status());
     } catch {
       // A host without guests answers nothing to show.
-      deviceGuests = null;
+      syncDeviceGuests(null);
     }
     try {
       // Asked after the status's await, past the poll's own mark: unmarked, it would count as someone using the
@@ -416,7 +420,7 @@
   <CoopCard session={coopGame} clients={coopClients} clientsError={coopClientsError} at={coopAt} onchange={refreshCoop} />
 {/each}
 {#if deviceGuests && guestsShown(deviceGuests)}
-  <GuestsCard status={deviceGuests} onchange={(next) => (deviceGuests = next)} />
+  <GuestsCard status={deviceGuests} onchange={syncDeviceGuests} />
 {/if}
 {#if invites && paired}
   <InviteCard {invites} onchange={(next) => (invites = next)} />

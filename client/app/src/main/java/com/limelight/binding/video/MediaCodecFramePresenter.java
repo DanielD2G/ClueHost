@@ -27,14 +27,35 @@ final class MediaCodecFramePresenter {
     private String catchUpReason;
     private final FrameLatencyStats.OutputTimes debtTimes = new FrameLatencyStats.OutputTimes();
 
-    // Per-stream cached policy answers so the renderer hot path avoids redundant JNI crossings.
-    private boolean pacingPolicyCached;
-    private boolean cachedHostFrameTimes;
-    private int cachedFramePacing;
-    private boolean cachedSchedulesFrames;
-    private boolean cachedRecoversDebt;
-    private int cachedDropQueuedMode = Integer.MIN_VALUE;
-    private boolean cachedDropQueued;
+    // Immutable cached policy snapshots so decoder and Choreographer threads never observe torn state.
+    private static final class PacingPolicyCache {
+        final boolean hostFrameTimes;
+        final int framePacing;
+        final boolean schedulesFrames;
+        final boolean recoversDebt;
+
+        PacingPolicyCache(boolean hostFrameTimes, int framePacing, boolean schedulesFrames, boolean recoversDebt) {
+            this.hostFrameTimes = hostFrameTimes;
+            this.framePacing = framePacing;
+            this.schedulesFrames = schedulesFrames;
+            this.recoversDebt = recoversDebt;
+        }
+    }
+
+    private static final class DropQueuedCache {
+        final int mode;
+        final boolean dropQueued;
+
+        DropQueuedCache(int mode, boolean dropQueued) {
+            this.mode = mode;
+            this.dropQueued = dropQueued;
+        }
+    }
+
+    private volatile PacingPolicyCache pacingPolicyCache;
+    private volatile DropQueuedCache dropQueuedCache;
+
+    // Guarded by synchronized (displayQueue).
     private boolean displayQueueAppliesCached;
     private boolean cachedDqSettingOn, cachedDqLatencyOrBalanced, cachedDqScheduled, cachedDqRenderCallbacks, cachedDqVrr;
     private int cachedDqFpsMilliHz;
@@ -52,41 +73,48 @@ final class MediaCodecFramePresenter {
         return Math.max(0, framesIn - framesOut - base);
     }
 
-    private void ensurePacingPolicyCache() {
+    private PacingPolicyCache pacingPolicy() {
         boolean hostTimes = r.hostFrameTimes;
         int pacing = r.prefs.framePacing;
-        if (!pacingPolicyCached || hostTimes != cachedHostFrameTimes || pacing != cachedFramePacing) {
-            cachedHostFrameTimes = hostTimes;
-            cachedFramePacing = pacing;
-            cachedSchedulesFrames = FramePacingPolicy.schedulesFrames(hostTimes, pacing);
-            cachedRecoversDebt = FramePacingPolicy.recoversDecoderDebt(hostTimes, pacing);
-            pacingPolicyCached = true;
+        PacingPolicyCache cache = pacingPolicyCache;
+        if (cache != null && cache.hostFrameTimes == hostTimes && cache.framePacing == pacing) {
+            return cache;
         }
+        cache = new PacingPolicyCache(
+                hostTimes,
+                pacing,
+                FramePacingPolicy.schedulesFrames(hostTimes, pacing),
+                FramePacingPolicy.recoversDecoderDebt(hostTimes, pacing));
+        pacingPolicyCache = cache;
+        return cache;
     }
 
     private boolean cachedSchedulesFrames() {
-        ensurePacingPolicyCache();
-        return cachedSchedulesFrames;
+        return pacingPolicy().schedulesFrames;
     }
 
     private boolean cachedRecoversDebt() {
-        ensurePacingPolicyCache();
-        return cachedRecoversDebt;
+        return pacingPolicy().recoversDebt;
     }
 
     private boolean cachedDropQueuedFrames(int mode) {
-        if (mode != cachedDropQueuedMode) {
-            cachedDropQueued = FramePacingPolicy.dropQueuedFrames(mode);
-            cachedDropQueuedMode = mode;
+        DropQueuedCache cache = dropQueuedCache;
+        if (cache != null && cache.mode == mode) {
+            return cache.dropQueued;
         }
-        return cachedDropQueued;
+        boolean dropQueued = FramePacingPolicy.dropQueuedFrames(mode);
+        dropQueuedCache = new DropQueuedCache(mode, dropQueued);
+        return dropQueued;
     }
 
-    private void resetAccumulators() {
-        PacingCadenceGuard.resetAccumulators(r.debt, r.residency, displayQueue);
-        displayQueueConfigured = true;
-        lastDqConfiguredEnabled = false;
-        lastDqConfiguredRefreshNs = 0L;
+    void resetAccumulators() {
+        PacingCadenceGuard.resetAccumulators(r.debt, r.residency, null);
+        synchronized (displayQueue) {
+            PacingCadenceGuard.resetAccumulators(null, null, displayQueue);
+            displayQueueConfigured = true;
+            lastDqConfiguredEnabled = false;
+            lastDqConfiguredRefreshNs = 0L;
+        }
     }
 
     int handleDecodedOutput(int outIndex, long workStartNs, BufferInfo info, long outputDrainStartNs) {
@@ -389,41 +417,51 @@ final class MediaCodecFramePresenter {
         boolean renderCallbacks = r.session.frameRenderedListenerSet && r.upscaler == null && r.vulkanRenderer == null;
         boolean vrr = r.prefs.vrr || arr;
         int fpsMilliHz = r.streamFrameRateMilliHz;
-        boolean watched;
-        if (displayQueueAppliesCached
-                && settingOn == cachedDqSettingOn
-                && latencyOrBalanced == cachedDqLatencyOrBalanced
-                && scheduled == cachedDqScheduled
-                && renderCallbacks == cachedDqRenderCallbacks
-                && vrr == cachedDqVrr
-                && fpsMilliHz == cachedDqFpsMilliHz
-                && refreshNs == cachedDqRefreshNs) {
-            watched = cachedDqApplies;
-        } else {
-            watched = DisplayQueueWatch.applies(settingOn, latencyOrBalanced, scheduled, renderCallbacks,
-                    vrr, fpsMilliHz, refreshNs);
-            cachedDqSettingOn = settingOn;
-            cachedDqLatencyOrBalanced = latencyOrBalanced;
-            cachedDqScheduled = scheduled;
-            cachedDqRenderCallbacks = renderCallbacks;
-            cachedDqVrr = vrr;
-            cachedDqFpsMilliHz = fpsMilliHz;
-            cachedDqRefreshNs = refreshNs;
-            cachedDqApplies = watched;
-            displayQueueAppliesCached = true;
+        boolean drop;
+        String reconfigEvent = null;
+        String dropEvent = null;
+        synchronized (displayQueue) {
+            boolean watched;
+            if (displayQueueAppliesCached
+                    && settingOn == cachedDqSettingOn
+                    && latencyOrBalanced == cachedDqLatencyOrBalanced
+                    && scheduled == cachedDqScheduled
+                    && renderCallbacks == cachedDqRenderCallbacks
+                    && vrr == cachedDqVrr
+                    && fpsMilliHz == cachedDqFpsMilliHz
+                    && refreshNs == cachedDqRefreshNs) {
+                watched = cachedDqApplies;
+            } else {
+                watched = DisplayQueueWatch.applies(settingOn, latencyOrBalanced, scheduled, renderCallbacks,
+                        vrr, fpsMilliHz, refreshNs);
+                cachedDqSettingOn = settingOn;
+                cachedDqLatencyOrBalanced = latencyOrBalanced;
+                cachedDqScheduled = scheduled;
+                cachedDqRenderCallbacks = renderCallbacks;
+                cachedDqVrr = vrr;
+                cachedDqFpsMilliHz = fpsMilliHz;
+                cachedDqRefreshNs = refreshNs;
+                cachedDqApplies = watched;
+                displayQueueAppliesCached = true;
+            }
+            boolean reconfigured = !displayQueueConfigured
+                    || watched != lastDqConfiguredEnabled
+                    || refreshNs != lastDqConfiguredRefreshNs;
+            if (reconfigured) {
+                displayQueue.configure(watched, refreshNs);
+                displayQueueConfigured = true;
+                lastDqConfiguredEnabled = watched;
+                lastDqConfiguredRefreshNs = refreshNs;
+                reconfigEvent = displayQueue.takeEvent();
+            }
+            drop = watched && displayQueue.takeDrop(nowNs);
+            if (drop) {
+                dropEvent = displayQueue.takeEvent();
+            }
         }
-        boolean reconfigured = !displayQueueConfigured
-                || watched != lastDqConfiguredEnabled
-                || refreshNs != lastDqConfiguredRefreshNs;
-        if (reconfigured) {
-            displayQueue.configure(watched, refreshNs);
-            displayQueueConfigured = true;
-            lastDqConfiguredEnabled = watched;
-            lastDqConfiguredRefreshNs = refreshNs;
-            String event = displayQueue.takeEvent();
-            if (event != null) LimeLog.info(event);
-        }
-        return watched && displayQueue.takeDrop(nowNs);
+        if (reconfigEvent != null) LimeLog.info(reconfigEvent);
+        if (dropEvent != null) LimeLog.info(dropEvent);
+        return drop;
     }
 
     /** Releases the output without showing it: the screen keeps the previous frame one refresh longer. */

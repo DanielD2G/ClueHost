@@ -707,3 +707,93 @@ fn windows_resume_restores_bystander_slots_without_collision_or_silent_rebind() 
         vec![RestoredPadSlot { index: 1, announced: true, bt_audio_failed: false, motion_rates: [125, 250] }]
     );
 }
+
+#[test]
+fn arbitrate_syncs_sc26_worker_even_after_sc26_disabled_toggle() {
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+    use crate::steam_controller_2026::{HidBackend, HidDevice, HidDeviceInfo, Sc26Manager};
+    use nightjar_policy::sc26_hid::{HID_VENDOR_USAGE_PAGE, SC26_USB_PRODUCT_ID, VALVE_VENDOR_ID};
+
+    #[derive(Default)]
+    struct St {
+        opens: usize,
+        closes: usize,
+    }
+    struct Dev(Arc<Mutex<St>>);
+    impl HidDevice for Dev {
+        fn read_timeout(&mut self, _buf: &mut [u8], _timeout_ms: i32) -> Result<usize, String> {
+            Ok(0)
+        }
+        fn write_output(&mut self, report: &[u8]) -> Result<usize, String> {
+            Ok(report.len())
+        }
+        fn send_feature_report(&mut self, report: &[u8]) -> Result<usize, String> {
+            Ok(report.len())
+        }
+        fn get_feature_report(&mut self, _buf: &mut [u8]) -> Result<usize, String> {
+            Ok(0)
+        }
+    }
+    impl Drop for Dev {
+        fn drop(&mut self) {
+            self.0.lock().unwrap().closes += 1;
+        }
+    }
+    struct Backend(Arc<Mutex<St>>);
+    impl HidBackend for Backend {
+        fn enumerate_sc26(&self) -> Vec<HidDeviceInfo> {
+            vec![HidDeviceInfo {
+                path: "/dev/hidraw-sc26-disabled".into(),
+                vid: VALVE_VENDOR_ID,
+                pid: SC26_USB_PRODUCT_ID,
+                usage_page: HID_VENDOR_USAGE_PAGE,
+                interface_number: 2,
+                busid: Some("1-10".into()),
+            }]
+        }
+        fn open(&self, _path: &str) -> Result<Box<dyn HidDevice>, String> {
+            self.0.lock().unwrap().opens += 1;
+            Ok(Box::new(Dev(Arc::clone(&self.0))))
+        }
+    }
+
+    let st = Arc::new(Mutex::new(St::default()));
+    let registry = Registry::new();
+    let mut pads = Gamepads {
+        arbitration: registry.clone(),
+        sc26: Sc26Manager::with_worker_backend(Arc::new(Backend(Arc::clone(&st)))),
+        ..Default::default()
+    };
+
+    // Start the worker and wait until it has opened the SC26 handle.
+    let _ = pads.poll_sc26(None, false);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while st.lock().unwrap().opens < 1 {
+        assert!(Instant::now() < deadline, "SC26 worker did not open device");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(pads.sc26.has_worker());
+
+    // Toggle controllers OFF (sends async `CloseAll`, clears `sc26.controllers` -> `is_empty() == true`)
+    // and IMMEDIATELY claim the SC26 for USB forwarding + arbitrate.
+    pads.configure(&crate::config::Settings {
+        controllers: false,
+        ..Default::default()
+    });
+    assert!(pads.sc26_disabled);
+    assert!(pads.sc26.is_empty());
+    assert!(pads.sc26.has_worker());
+
+    let _claim = registry.claim(
+        registry.owner(),
+        Forwarded::new(VALVE_VENDOR_ID, SC26_USB_PRODUCT_ID, "1-10"),
+    );
+    let _ = pads.arbitrate(None, false);
+    assert_eq!(
+        st.lock().unwrap().closes,
+        1,
+        "Gamepads::arbitrate must wait for SC26 worker CloseAll/UpdateArbitration ack even when sc26_disabled"
+    );
+    pads.close_all();
+}

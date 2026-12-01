@@ -142,6 +142,12 @@ struct FallbackName {
     ignore_case: bool,
 }
 
+/// One longest-first matching step: either a compiled regex chunk or a single literal fallback.
+enum NameStep {
+    Regex(Regex),
+    Fallback(FallbackName),
+}
+
 /// Bounded per-chunk regex limits so huge libraries never panic or allocate hundreds of MiB.
 const CHUNK_MAX_NAMES: usize = 256;
 const CHUNK_MAX_PATTERN_BYTES: usize = 16 * 1024;
@@ -149,14 +155,17 @@ const CHUNK_REGEX_SIZE_LIMIT: usize = 32 << 20;
 
 /// Lazily sorted, chunked name matcher with O(1) mark lookup and panic-free fallback.
 struct CompiledNames {
-    patterns: Vec<Regex>,
-    fallback: Vec<FallbackName>,
+    steps: Vec<NameStep>,
     exact_marks: HashMap<String, String>,
     folded_marks: HashMap<String, String>,
 }
 
 impl CompiledNames {
     fn build(names: &[Name]) -> Self {
+        Self::build_with_limit(names, CHUNK_REGEX_SIZE_LIMIT)
+    }
+
+    fn build_with_limit(names: &[Name], size_limit: usize) -> Self {
         let mut order: Vec<&Name> = names.iter().collect();
         // Longest first so a name inside a longer one does not leave the rest behind.
         order.sort_by_key(|n| std::cmp::Reverse(n.text.chars().count()));
@@ -170,8 +179,7 @@ impl CompiledNames {
             }
         }
 
-        let mut patterns = Vec::new();
-        let mut fallback = Vec::new();
+        let mut steps = Vec::new();
         let mut chunk: Vec<&Name> = Vec::new();
         let mut chunk_bytes = 0usize;
         for name in order {
@@ -181,7 +189,7 @@ impl CompiledNames {
                 && (chunk.len() >= CHUNK_MAX_NAMES
                     || chunk_bytes + escaped_len > CHUNK_MAX_PATTERN_BYTES)
             {
-                compile_chunk(&chunk, &mut patterns, &mut fallback);
+                compile_chunk(&chunk, size_limit, &mut steps);
                 chunk.clear();
                 chunk_bytes = 0;
             }
@@ -189,12 +197,11 @@ impl CompiledNames {
             chunk_bytes += escaped_len;
         }
         if !chunk.is_empty() {
-            compile_chunk(&chunk, &mut patterns, &mut fallback);
+            compile_chunk(&chunk, size_limit, &mut steps);
         }
 
         Self {
-            patterns,
-            fallback,
+            steps,
             exact_marks,
             folded_marks,
         }
@@ -211,25 +218,29 @@ impl CompiledNames {
     }
 
     fn redact<'a>(&self, mut text: Cow<'a, str>) -> Cow<'a, str> {
-        for pattern in &self.patterns {
-            let replaced = replace_name_pattern(text.as_ref(), pattern, self);
-            if let Cow::Owned(first) = replaced {
-                // Second pass only when the first pass matched: a match takes the separator after
-                // it, which an adjacent match may need as its leading separator.
-                text = match replace_name_pattern(&first, pattern, self) {
-                    Cow::Borrowed(_) => Cow::Owned(first),
-                    Cow::Owned(second) => Cow::Owned(second),
-                };
+        for step in &self.steps {
+            match step {
+                NameStep::Regex(pattern) => {
+                    let replaced = replace_name_pattern(text.as_ref(), pattern, self);
+                    if let Cow::Owned(first) = replaced {
+                        // Second pass only when the first pass matched: a match takes the separator
+                        // after it, which an adjacent match may need as its leading separator.
+                        text = match replace_name_pattern(&first, pattern, self) {
+                            Cow::Borrowed(_) => Cow::Owned(first),
+                            Cow::Owned(second) => Cow::Owned(second),
+                        };
+                    }
+                }
+                NameStep::Fallback(name) => {
+                    text = apply_cow(text, |s| replace_fallback_name(s, name));
+                }
             }
-        }
-        for name in &self.fallback {
-            text = apply_cow(text, |s| replace_fallback_name(s, name));
         }
         text
     }
 }
 
-fn compile_chunk(chunk: &[&Name], patterns: &mut Vec<Regex>, fallback: &mut Vec<FallbackName>) {
+fn compile_chunk(chunk: &[&Name], size_limit: usize, steps: &mut Vec<NameStep>) {
     let mut alts = String::new();
     for (idx, n) in chunk.iter().enumerate() {
         if idx > 0 {
@@ -245,23 +256,23 @@ fn compile_chunk(chunk: &[&Name], patterns: &mut Vec<Regex>, fallback: &mut Vec<
     }
     let expr = format!(r"(^|[^\p{{L}}\p{{N}}_])({alts})($|[^\p{{L}}\p{{N}}_])");
     match regex::RegexBuilder::new(&expr)
-        .size_limit(CHUNK_REGEX_SIZE_LIMIT)
+        .size_limit(size_limit)
         .build()
     {
-        Ok(regex) => patterns.push(regex),
+        Ok(regex) => steps.push(NameStep::Regex(regex)),
         Err(_) if chunk.len() > 1 => {
             let mid = chunk.len() / 2;
-            compile_chunk(&chunk[..mid], patterns, fallback);
-            compile_chunk(&chunk[mid..], patterns, fallback);
+            compile_chunk(&chunk[..mid], size_limit, steps);
+            compile_chunk(&chunk[mid..], size_limit, steps);
         }
         Err(_) => {
             for n in chunk {
-                fallback.push(FallbackName {
+                steps.push(NameStep::Fallback(FallbackName {
                     text: n.text.clone(),
                     lower: n.lower.clone(),
                     mark: n.mark.clone(),
                     ignore_case: n.ignore_case,
-                });
+                }));
             }
         }
     }
@@ -310,32 +321,44 @@ fn replace_fallback_name<'a>(text: &'a str, name: &FallbackName) -> Cow<'a, str>
         };
     }
     // Case-insensitive character-aligned scan when regex compilation fell back.
+    // Flatten `c.to_lowercase()` with each source char's `(start_byte, end_byte)` span so
+    // multi-char lowercase expansions (e.g. Turkish 'İ' -> 'i' + '\u{0307}') match accurately.
     let needle: Vec<char> = name.lower.chars().collect();
-    let chars: Vec<(usize, char)> = text.char_indices().collect();
-    let lower_chars: Vec<char> = chars
-        .iter()
-        .map(|(_, c)| c.to_lowercase().next().unwrap_or(*c))
-        .collect();
-    if needle.is_empty() || lower_chars.len() < needle.len() {
+    let mut folded: Vec<(char, usize, usize)> = Vec::with_capacity(text.len());
+    for (start_byte, c) in text.char_indices() {
+        let end_byte = start_byte + c.len_utf8();
+        for lower in c.to_lowercase() {
+            folded.push((lower, start_byte, end_byte));
+        }
+    }
+    if needle.is_empty() || folded.len() < needle.len() {
         return Cow::Borrowed(text);
     }
     let mut output: Option<String> = None;
     let mut last_byte = 0;
     let mut i = 0;
-    while i + needle.len() <= lower_chars.len() {
-        if lower_chars[i..i + needle.len()] == needle[..] {
-            let before = i.checked_sub(1).map(|idx| chars[idx].1);
-            let after = chars.get(i + needle.len()).map(|(_, c)| *c);
+    while i + needle.len() <= folded.len() {
+        let end_idx = i + needle.len();
+        let starts_at_source_char = i == 0 || folded[i].1 != folded[i - 1].1;
+        let ends_at_source_char =
+            end_idx == folded.len() || folded[end_idx].1 != folded[end_idx - 1].1;
+        if starts_at_source_char
+            && ends_at_source_char
+            && folded[i..end_idx]
+                .iter()
+                .zip(needle.iter())
+                .all(|((c, _, _), want)| c == want)
+        {
+            let start_byte = folded[i].1;
+            let end_byte = folded[end_idx - 1].2;
+            let before = text[..start_byte].chars().next_back();
+            let after = text[end_byte..].chars().next();
             if !word(before) && !word(after) {
-                let start_byte = chars[i].0;
-                let end_byte = chars
-                    .get(i + needle.len())
-                    .map_or(text.len(), |(idx, _)| *idx);
                 let out = output.get_or_insert_with(|| String::with_capacity(text.len()));
                 out.push_str(&text[last_byte..start_byte]);
                 out.push_str(&name.mark);
                 last_byte = end_byte;
-                i += needle.len();
+                i = end_idx;
                 continue;
             }
         }
@@ -655,6 +678,93 @@ mod tests {
         assert_eq!(
             replace_fallback_name("Malice ALICE alice!", &fallback_ci),
             "Malice [user] [user]!"
+        );
+    }
+
+    #[test]
+    fn fallback_runs_in_longest_first_order_and_handles_multichar_unicode_folding() {
+        // 1) A long fallback name must still execute BEFORE a shorter regex substring so the
+        //    shorter regex cannot chew off part of the longer name and leak the remainder.
+        let long = Name {
+            text: "Cyberpunk 2077 Phantom Liberty Edition".into(),
+            lower: "cyberpunk 2077 phantom liberty edition".into(),
+            mark: "[app-long]".into(),
+            ignore_case: false,
+        };
+        let short = Name {
+            text: "Cyberpunk".into(),
+            lower: "cyberpunk".into(),
+            mark: "[app-short]".into(),
+            ignore_case: false,
+        };
+        let short_regex = Regex::new(r"(^|[^\p{L}\p{N}_])(Cyberpunk)($|[^\p{L}\p{N}_])").unwrap();
+        let mut exact_marks = HashMap::new();
+        exact_marks.insert(long.text.clone(), long.mark.clone());
+        exact_marks.insert(short.text.clone(), short.mark.clone());
+        let mixed = CompiledNames {
+            steps: vec![
+                NameStep::Fallback(FallbackName {
+                    text: long.text.clone(),
+                    lower: long.lower.clone(),
+                    mark: long.mark.clone(),
+                    ignore_case: long.ignore_case,
+                }),
+                NameStep::Regex(short_regex),
+            ],
+            exact_marks,
+            folded_marks: HashMap::new(),
+        };
+        assert_eq!(
+            mixed
+                .redact(Cow::Borrowed(
+                    "app=\"Cyberpunk 2077 Phantom Liberty Edition\" and Cyberpunk"
+                ))
+                .as_ref(),
+            "app=\"[app-long]\" and [app-short]"
+        );
+
+        // Also verify `build_with_limit` emits steps strictly in longest-first order when regex
+        // compilation hits the size limit on every chunk and falls back.
+        let names = [short, long];
+        let all_fallback = CompiledNames::build_with_limit(&names, 1);
+        assert!(
+            all_fallback
+                .steps
+                .iter()
+                .all(|s| matches!(s, NameStep::Fallback(_)))
+        );
+        assert_eq!(
+            all_fallback
+                .redact(Cow::Borrowed(
+                    "Cyberpunk 2077 Phantom Liberty Edition / Cyberpunk"
+                ))
+                .as_ref(),
+            "[app-long] / [app-short]"
+        );
+
+        // 2) Turkish 'İ' (U+0130) expands to two chars ('i' + '\u{0307}') on `to_lowercase()`.
+        //    Fallback matching must handle the multi-char expansion and exact UTF-8 byte spans.
+        let istanbul = FallbackName {
+            text: "İstanbul".into(),
+            lower: "İstanbul".to_lowercase(),
+            mark: "[pc]".into(),
+            ignore_case: true,
+        };
+        assert_eq!(
+            replace_fallback_name("host=İSTANBUL peer=i\u{0307}stanbul!", &istanbul),
+            "host=[pc] peer=[pc]!"
+        );
+        assert_eq!(replace_fallback_name("İSTANBUL", &istanbul), "[pc]");
+        // Must not partially match `'i'` inside `'İ'` when the needle doesn't include `'\u{0307}'`.
+        let ali = FallbackName {
+            text: "Ali".into(),
+            lower: "ali".into(),
+            mark: "[user]".into(),
+            ignore_case: true,
+        };
+        assert_eq!(
+            replace_fallback_name("user=ALİ user=ALI", &ali),
+            "user=ALİ user=[user]"
         );
     }
 }

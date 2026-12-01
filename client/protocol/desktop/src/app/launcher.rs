@@ -25,8 +25,11 @@ thread_local! {
 /// after background draining (`pads.poll_sc26`, `hosts.drain`, workers) has already run.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct LauncherUiGate {
-    /// Window is visible and not minimized (`animations_seen`).
-    pub seen: bool,
+    /// Window is on screen (not minimized or hidden: `window_shown`).
+    pub shown: bool,
+    /// Window is visible, unobstructed, and focused (`animations_seen`); continuous animations
+    /// (`busy_or_animating`, `repaint_due`, `controller_test`) only tick while this is true.
+    pub animations_seen: bool,
     /// At least one visible launcher frame has already been rendered.
     pub has_drawn_once: bool,
     /// `wait_launcher_events` delivered at least one waking SDL event.
@@ -48,21 +51,22 @@ pub(crate) struct LauncherUiGate {
 }
 
 /// Returns whether the launcher should execute its egui UI + tessellation + present pass.
-/// Minimized/hidden windows and idle timeout wakeups with no state changes or due repaints skip
-/// UI work completely while still having drained `pads.poll_sc26` and `hosts.drain`.
+/// Minimized/hidden windows skip UI work completely. Visible unfocused windows still paint on
+/// real updates (first frame, SDL/SC26 input, state/window changes, or queued egui input) while
+/// suppressing continuous animation ticks (`busy_or_animating`, `repaint_due`, `controller_test`).
 pub(crate) const fn should_run_launcher_ui(g: LauncherUiGate) -> bool {
-    if !g.seen {
+    if !g.shown {
         return false;
     }
-    !g.has_drawn_once
+    let real_update = !g.has_drawn_once
         || g.sdl_event
         || g.sc26_event
         || g.state_changed
         || g.window_changed
-        || g.busy_or_animating
-        || g.repaint_due
-        || g.controller_test
-        || g.gui_input_pending
+        || g.gui_input_pending;
+    let animation_tick =
+        g.animations_seen && (g.busy_or_animating || g.repaint_due || g.controller_test);
+    real_update || animation_tick
 }
 
 impl App {
@@ -334,7 +338,11 @@ impl App {
             self.recover_renderer();
         }
         state_changed |= self.repeat_navigation();
+        let had_dialog = !matches!(self.launcher.dialog, Dialog::None);
         self.open_waiting_link();
+        if !had_dialog && !matches!(self.launcher.dialog, Dialog::None) {
+            state_changed = true;
+        }
         #[cfg(feature = "demo-library")]
         self.demo_steps();
         let test_events: Vec<_> = self.network_test.as_ref().map(|test| test.events.try_iter().collect()).unwrap_or_default();
@@ -470,10 +478,10 @@ impl App {
         if !self.attempts.is_connecting() {
             // SAFETY: a live window, read on the main thread.
             let shown = window_shown(unsafe { SDL_GetWindowFlags(self.window) });
-            self.hosts.poll(shown, self.waking.host());
+            state_changed |= self.hosts.poll_tracked(shown, self.waking.host());
         }
-        let (events, changed) = self.hosts.drain(&self.gui.ctx);
-        if changed || !events.is_empty() {
+        let (events, changed, drained_any) = self.hosts.drain_tracked(&self.gui.ctx);
+        if changed || drained_any || !events.is_empty() {
             state_changed = true;
         }
         if changed {
@@ -732,8 +740,12 @@ impl App {
         // Skip egui layout/tessellation/present while minimized/hidden or when the wait woke
         // solely from its polling timeout with no SDL, SC26, host, or worker state change and
         // no due repaint (background `pads.poll_sc26` and `hosts.drain` already ran above).
+        // Visible unfocused windows still paint on real updates while suppressing continuous
+        // animation ticks (`animations_seen`).
         // SAFETY: a live window, read on the main thread.
-        let seen_now = animations_seen(unsafe { SDL_GetWindowFlags(self.window) });
+        let flags_now = unsafe { SDL_GetWindowFlags(self.window) };
+        let shown_now = window_shown(flags_now);
+        let animations_seen_now = animations_seen(flags_now);
         let controller_test =
             self.launcher.screen == Screen::Controllers && self.launcher.controller_test;
         let busy_or_animating = busy
@@ -741,15 +753,17 @@ impl App {
             || self.latency_bench.timing()
             || cfg!(feature = "demo-library");
         let gui_input_pending = self.gui.input_pending();
-        if !seen_now {
+        if !shown_now {
             if sdl_event || sc26_event || state_changed || busy_or_animating || gui_input_pending {
                 self.window_changed = true;
             }
             return;
         }
-        let repaint_due = self.gui.repaint_in(frame).is_some_and(|wait| wait.is_zero());
+        let repaint_due = animations_seen_now
+            && self.gui.repaint_in(frame).is_some_and(|wait| wait.is_zero());
         if !should_run_launcher_ui(LauncherUiGate {
-            seen: seen_now,
+            shown: shown_now,
+            animations_seen: animations_seen_now,
             has_drawn_once: LAUNCHER_DRAWN_ONCE.with(Cell::get),
             sdl_event,
             sc26_event,
@@ -933,8 +947,9 @@ pub(crate) fn finish_folder_pick(
 mod idle_gate_tests {
     use super::{LauncherUiGate, should_run_launcher_ui};
 
-    const IDLE_VISIBLE: LauncherUiGate = LauncherUiGate {
-        seen: true,
+    const IDLE_FOCUSED: LauncherUiGate = LauncherUiGate {
+        shown: true,
+        animations_seen: true,
         has_drawn_once: true,
         sdl_event: false,
         sc26_event: false,
@@ -946,11 +961,17 @@ mod idle_gate_tests {
         gui_input_pending: false,
     };
 
+    const IDLE_UNFOCUSED: LauncherUiGate = LauncherUiGate {
+        animations_seen: false,
+        ..IDLE_FOCUSED
+    };
+
     #[test]
     fn launcher_ui_gate_skips_minimized_and_idle_timeout_frames() {
         // Minimized or hidden windows skip UI work even when events or animations are active.
         assert!(!should_run_launcher_ui(LauncherUiGate {
-            seen: false,
+            shown: false,
+            animations_seen: false,
             has_drawn_once: false,
             sdl_event: true,
             sc26_event: true,
@@ -963,20 +984,38 @@ mod idle_gate_tests {
         }));
 
         // Pure polling-timeout wakeup with no state change or due repaint skips launcher_frame().
-        assert!(!should_run_launcher_ui(IDLE_VISIBLE));
+        assert!(!should_run_launcher_ui(IDLE_FOCUSED));
+        assert!(!should_run_launcher_ui(IDLE_UNFOCUSED));
 
-        // First visible frame draws immediately.
-        assert!(should_run_launcher_ui(LauncherUiGate { has_drawn_once: false, ..IDLE_VISIBLE }));
+        // First visible frame draws immediately (focused or unfocused).
+        assert!(should_run_launcher_ui(LauncherUiGate { has_drawn_once: false, ..IDLE_FOCUSED }));
+        assert!(should_run_launcher_ui(LauncherUiGate { has_drawn_once: false, ..IDLE_UNFOCUSED }));
 
-        // Each real wakeup cause triggers a frame.
-        assert!(should_run_launcher_ui(LauncherUiGate { sdl_event: true, ..IDLE_VISIBLE }));
-        assert!(should_run_launcher_ui(LauncherUiGate { sc26_event: true, ..IDLE_VISIBLE }));
-        assert!(should_run_launcher_ui(LauncherUiGate { state_changed: true, ..IDLE_VISIBLE }));
-        assert!(should_run_launcher_ui(LauncherUiGate { window_changed: true, ..IDLE_VISIBLE }));
-        assert!(should_run_launcher_ui(LauncherUiGate { busy_or_animating: true, ..IDLE_VISIBLE }));
-        assert!(should_run_launcher_ui(LauncherUiGate { repaint_due: true, ..IDLE_VISIBLE }));
-        assert!(should_run_launcher_ui(LauncherUiGate { controller_test: true, ..IDLE_VISIBLE }));
-        assert!(should_run_launcher_ui(LauncherUiGate { gui_input_pending: true, ..IDLE_VISIBLE }));
+        // Focused visible window wakes on both real updates and continuous animations.
+        assert!(should_run_launcher_ui(LauncherUiGate { sdl_event: true, ..IDLE_FOCUSED }));
+        assert!(should_run_launcher_ui(LauncherUiGate { sc26_event: true, ..IDLE_FOCUSED }));
+        assert!(should_run_launcher_ui(LauncherUiGate { state_changed: true, ..IDLE_FOCUSED }));
+        assert!(should_run_launcher_ui(LauncherUiGate { window_changed: true, ..IDLE_FOCUSED }));
+        assert!(should_run_launcher_ui(LauncherUiGate { gui_input_pending: true, ..IDLE_FOCUSED }));
+        assert!(should_run_launcher_ui(LauncherUiGate { busy_or_animating: true, ..IDLE_FOCUSED }));
+        assert!(should_run_launcher_ui(LauncherUiGate { repaint_due: true, ..IDLE_FOCUSED }));
+        assert!(should_run_launcher_ui(LauncherUiGate { controller_test: true, ..IDLE_FOCUSED }));
+    }
+
+    #[test]
+    fn launcher_ui_gate_paints_unfocused_visible_window_on_real_updates_only() {
+        // Visible unfocused windows MUST still paint on real updates (never freeze!).
+        assert!(should_run_launcher_ui(LauncherUiGate { has_drawn_once: false, ..IDLE_UNFOCUSED }));
+        assert!(should_run_launcher_ui(LauncherUiGate { sdl_event: true, ..IDLE_UNFOCUSED }));
+        assert!(should_run_launcher_ui(LauncherUiGate { sc26_event: true, ..IDLE_UNFOCUSED }));
+        assert!(should_run_launcher_ui(LauncherUiGate { state_changed: true, ..IDLE_UNFOCUSED }));
+        assert!(should_run_launcher_ui(LauncherUiGate { window_changed: true, ..IDLE_UNFOCUSED }));
+        assert!(should_run_launcher_ui(LauncherUiGate { gui_input_pending: true, ..IDLE_UNFOCUSED }));
+
+        // Continuous animation ticks are suppressed when unfocused (`animations_seen == false`).
+        assert!(!should_run_launcher_ui(LauncherUiGate { busy_or_animating: true, ..IDLE_UNFOCUSED }));
+        assert!(!should_run_launcher_ui(LauncherUiGate { repaint_due: true, ..IDLE_UNFOCUSED }));
+        assert!(!should_run_launcher_ui(LauncherUiGate { controller_test: true, ..IDLE_UNFOCUSED }));
     }
 }
 

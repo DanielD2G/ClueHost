@@ -587,13 +587,25 @@ impl Gamepads {
     }
 
     pub fn close_all(&mut self) {
+        self.close_all_with_resume(|| {
+            #[cfg(windows)]
+            crate::stream::direct_motion::end_gamepad_subsystem_suspend();
+        });
+    }
+
+    fn close_all_with_resume(&mut self, resume_suspend: impl FnOnce()) {
         self.forget_opened();
         self.sc26.shutdown();
         #[cfg(windows)]
         {
+            if self.sdl_suspended {
+                resume_suspend();
+            }
             self.suspended_pads.clear();
             self.sdl_suspended = false;
         }
+        #[cfg(not(windows))]
+        let _ = resume_suspend;
         for pad in self.pads.drain(..) {
             if let Some(audio) = &pad.audio {
                 audio.reset(pad.handle);
@@ -1036,5 +1048,31 @@ mod tests {
             after_connect + 1,
             "SC26 disconnect must invoke assign_slots() to promote any waiting pad"
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn close_all_resumes_poll_barrier_when_sdl_suspended() {
+        let mut pads = Gamepads::default();
+
+        // When not suspended, `close_all_with_resume` must not call `end_gamepad_subsystem_suspend`.
+        let mut resumed = 0usize;
+        pads.close_all_with_resume(|| resumed += 1);
+        assert_eq!(resumed, 0);
+        assert!(!pads.sdl_suspended);
+
+        // When `sdl_suspended == true`, `close_all_with_resume` must resume `PollBarrier` once and
+        // clear `sdl_suspended`.
+        pads.sdl_suspended = true;
+        pads.close_all_with_resume(|| resumed += 1);
+        assert_eq!(resumed, 1);
+        assert!(!pads.sdl_suspended);
+
+        // Exercise the real `close_all()` path paired with `begin_gamepad_subsystem_suspend()` so
+        // the global `PollBarrier` is cleanly resumed and never stranded suspended.
+        crate::stream::direct_motion::begin_gamepad_subsystem_suspend();
+        pads.sdl_suspended = true;
+        pads.close_all();
+        assert!(!pads.sdl_suspended);
     }
 }

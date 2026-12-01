@@ -5,10 +5,21 @@ use super::*;
 impl Hosts {
     /// Applies queued events. Returns those the UI reacts to (pairing, quit) after the list
     /// has taken them in, and whether the stored hosts changed.
+    #[cfg(test)]
     pub fn drain(&mut self, ctx: &egui::Context) -> (Vec<Event>, bool) {
+        let (out, changed, _) = self.drain_tracked(ctx);
+        (out, changed)
+    }
+
+    /// Like [`Self::drain`], also returning `drained_any` (`true` whenever any worker event was
+    /// processed, including non-persisted updates like `Info`, `Apps`, `Art`, `ArtSharper`,
+    /// `ArtFailed`, `ArtAway`, `GameInfo`, `Native`, and `FoundationProbe`).
+    pub fn drain_tracked(&mut self, ctx: &egui::Context) -> (Vec<Event>, bool, bool) {
         let mut out = Vec::new();
         let mut changed = false;
+        let mut drained_any = false;
         while let Ok(event) = self.events.try_recv() {
+            drained_any = true;
             match event {
                 Event::Info {
                     id,
@@ -428,7 +439,7 @@ impl Hosts {
                 }
             }
         }
-        (out, changed)
+        (out, changed, drained_any)
     }
 
     /// A PC that was just checked and has the native API: read it, and have the classic app
@@ -825,4 +836,73 @@ fn move_to(record: &mut HostRecord, address: &str) -> bool {
     let port = http_port(record.http_port);
     record.set_primary_endpoint(address, port);
     true
+}
+
+#[cfg(test)]
+mod drain_tracked_tests {
+    use super::*;
+
+    #[test]
+    fn drain_tracked_reports_non_persisted_worker_events_and_empty_polls() {
+        let ctx = egui::Context::default();
+        let mut hosts = Hosts::without_discovery(
+            vec![HostRecord {
+                unique_id: "uid-1".into(),
+                name: "TestPC".into(),
+                address: "127.0.0.1".into(),
+                http_port: 47989,
+                ..Default::default()
+            }],
+            Arc::new(|| {}),
+        );
+        let id = hosts.list[0].id;
+
+        // Nothing queued -> drained_any is false; no identity -> poll_tracked is false.
+        let (events, changed, drained_any) = hosts.drain_tracked(&ctx);
+        assert!(events.is_empty());
+        assert!(!changed);
+        assert!(!drained_any);
+        assert!(!hosts.poll_tracked(true, None));
+
+        // Non-persisted worker events (`Apps`, `FoundationProbe`, `ArtAway`) leave `events` empty
+        // and `changed == false`, yet MUST report `drained_any == true` so the launcher repaints.
+        hosts
+            .sender
+            .send(Event::Apps { id, result: Ok(vec![]) })
+            .unwrap();
+        let (events, changed, drained_any) = hosts.drain_tracked(&ctx);
+        assert!(events.is_empty());
+        assert!(!changed);
+        assert!(drained_any, "Apps event must set drained_any");
+
+        hosts
+            .sender
+            .send(Event::FoundationProbe {
+                id,
+                unique_id: "uid-1".into(),
+                found: Some(true),
+            })
+            .unwrap();
+        let (events, changed, drained_any) = hosts.drain_tracked(&ctx);
+        assert!(events.is_empty());
+        assert!(!changed);
+        assert!(drained_any, "FoundationProbe event must set drained_any");
+
+        hosts
+            .sender
+            .send(Event::ArtAway {
+                id,
+                app: 42,
+                version: "v1".into(),
+            })
+            .unwrap();
+        let (events, changed, drained_any) = hosts.drain_tracked(&ctx);
+        assert!(events.is_empty());
+        assert!(!changed);
+        assert!(drained_any, "ArtAway event must set drained_any");
+
+        // Next drain with empty channel reports drained_any == false again.
+        let (_, _, drained_any) = hosts.drain_tracked(&ctx);
+        assert!(!drained_any);
+    }
 }

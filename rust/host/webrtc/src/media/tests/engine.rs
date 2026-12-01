@@ -641,3 +641,79 @@ fn ice_disconnect_triggers_restart_offer_and_accepts_client_answer() {
     // Pending offer is consumed after acceptance.
     assert!(!link.host.accept_ice_restart_answer(&answer_sdp).unwrap());
 }
+
+#[test]
+fn ice_restart_edits_offer_prevents_overlap_and_survives_transient_connected_and_bad_answer() {
+    let mut link = Link::connected(spec(VideoCodec::H264, false));
+    link.host_events.clear();
+
+    // Trigger host ICE restart after disconnect grace threshold.
+    ice(&mut link, IceConnectionState::Disconnected);
+    link.now += crate::ice_resilience::ICE_RESTART_DELAY;
+    let _ = link.host.advance(link.now).unwrap();
+    let offer_sdp = link
+        .host
+        .take_events()
+        .into_iter()
+        .find_map(|event| match event {
+            TransportEvent::IceRestartNeeded { offer_sdp } => Some(offer_sdp),
+            _ => None,
+        })
+        .expect("expected ICE restart offer");
+
+    // `begin_ice_restart()` must pass the offer through `sdp::edit_offer` so Samsung `imageattr`,
+    // protocol stereo fmtp, and stripped RTX SSRCs (when `spec.rtx == false`) stay intact.
+    assert_eq!(
+        offer_sdp.matches("a=imageattr:").count(),
+        1,
+        "restart offer must carry exactly one imageattr line: {offer_sdp}"
+    );
+    assert!(
+        offer_sdp.contains("a=imageattr:96 send [x=[1920:1920],y=[1080:1080],fps=[60:60]]"),
+        "{offer_sdp}"
+    );
+    assert!(
+        offer_sdp.contains(
+            "a=fmtp:111 minptime=20;maxaveragebitrate=128000;stereo=1;sprop-stereo=1;useinbandfec=0"
+        ),
+        "{offer_sdp}"
+    );
+    assert!(
+        !offer_sdp.contains("a=ssrc-group:FID") && !offer_sdp.contains("rtx"),
+        "restart offer with rtx=false must strip RTX SSRCs: {offer_sdp}"
+    );
+
+    // A second ICE restart request while one is already in flight must be suppressed.
+    assert!(
+        link.host.begin_ice_restart().unwrap().is_none(),
+        "must not start a second ICE restart while pending_ice_restart is set"
+    );
+
+    // Transient ICE Connected before the browser's answer arrives must NOT clear pending_ice_restart.
+    ice(&mut link, IceConnectionState::Connected);
+
+    // A malformed or rejected answer must fail without destroying pending_ice_restart.
+    assert!(
+        link.host.accept_ice_restart_answer("v=0\r\n").is_err(),
+        "malformed answer must fail validation"
+    );
+
+    // The legitimate client answer still succeeds afterwards.
+    let answer_sdp = answer(&mut link.client, &offer_sdp);
+    assert!(
+        link.host.accept_ice_restart_answer(&answer_sdp).unwrap(),
+        "pending_ice_restart must remain intact after transient Connected and bad answer"
+    );
+    assert!(!link.host.accept_ice_restart_answer(&answer_sdp).unwrap());
+
+    // A subsequent ICE restart after the first completes runs `edit_offer` idempotently.
+    let second_offer = link
+        .host
+        .begin_ice_restart()
+        .unwrap()
+        .expect("subsequent ICE restart succeeds once previous answer was accepted");
+    assert_eq!(second_offer.matches("a=imageattr:").count(), 1);
+    assert!(!second_offer.contains("a=ssrc-group:FID"));
+    let second_answer = answer(&mut link.client, &second_offer);
+    assert!(link.host.accept_ice_restart_answer(&second_answer).unwrap());
+}

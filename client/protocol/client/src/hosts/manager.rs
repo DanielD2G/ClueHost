@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -84,6 +84,9 @@ pub(super) struct Inner {
     pub(super) removal_lock: Mutex<()>,
     pub(super) polling_active: AtomicBool,
     pub(super) vpn_active: AtomicBool,
+    /// Monotonic counter bumped on every [`HostManager::reset_network_state`] so stale
+    /// pre-roam STUN resolutions cannot commit after an OS network transition.
+    pub(super) network_epoch: AtomicU64,
     pub(super) active_polls: Mutex<usize>,
     pub(super) active_polls_cv: Condvar,
     pub(super) stopping_threads: Mutex<Vec<JoinHandle<()>>>,
@@ -174,6 +177,7 @@ impl HostManager {
                 removal_lock: Mutex::new(()),
                 polling_active: AtomicBool::new(false),
                 vpn_active: AtomicBool::new(false),
+                network_epoch: AtomicU64::new(0),
                 active_polls: Mutex::new(0),
                 active_polls_cv: Condvar::new(),
                 stopping_threads: Mutex::new(Vec::new()),

@@ -14,6 +14,11 @@ use anyhow::Result;
 use butterpollo_media_policy::display_policy::Arrangement;
 use std::sync::Mutex;
 
+/// Whether any stream currently holds a display arrangement lease.
+pub fn has_active_lease() -> bool {
+    crate::lock_unpoisoned(state()).users > 0
+}
+
 pub struct Lease {
     pub(super) arrangement: Arrangement,
     /// The streamed display; a recreated virtual display may change identity.

@@ -685,8 +685,7 @@ pub(crate) fn start(
         });
     }
     if start_guard.is_cancelled() || !server_still_on() {
-        h.webrtc_links.discard(&launch.id);
-        session.stop();
+        abort_unstarted_room_session(h, &session);
         return Err(cancelled_err());
     }
     input.bind(session.clone());
@@ -746,6 +745,16 @@ pub(crate) fn start(
     );
 
     Ok(info)
+}
+
+/// Rolls back a guest room session that was inserted into `h.sessions.active` via `sessions.start()`
+/// before `media.start()` took ownership of its teardown lifecycle.
+fn abort_unstarted_room_session(h: &Shared, session: &butterpollo_stream::state::Session) {
+    h.webrtc_links.discard(&session.launch.id);
+    {
+        let mut sessions = h.sessions.lock().unwrap();
+        sessions.fail_start(session, "Opening this PC to guests was cancelled.");
+    }
 }
 
 #[cfg(test)]
@@ -917,6 +926,56 @@ mod tests {
         assert!(slot.stop());
         assert!(session2.stopping());
         assert!(slot.info().is_none());
+    }
+
+    #[test]
+    fn room_slot_cancel_before_media_start_removes_session_via_fail_start() {
+        let f = butterpollo_stream::state::test_support::Fixture::new();
+        let mut launch = f.launch(f.client(u32::MAX), Role::Stream);
+        launch.options.insert(GUEST_ROOM_OPTION.into(), "1".into());
+        let session = {
+            let mut sessions = f.host.sessions.lock().unwrap();
+            sessions.queue(launch.clone()).unwrap();
+            sessions
+                .start(launch.clone(), Negotiated::default())
+                .unwrap()
+        };
+        let mut layout = OpusLayout::select(2, false, None).unwrap();
+        layout.bitrate = 128_000;
+        f.host.webrtc_links.put(
+            launch.id.clone(),
+            Box::new(FanoutLink::new(VideoCodec::H264, Arc::default(), layout)),
+        );
+        assert!(!f.host.sessions.lock().unwrap().idle());
+        assert!(
+            f.host
+                .sessions
+                .lock()
+                .unwrap()
+                .active
+                .contains_key(&session.launch.id)
+        );
+
+        abort_unstarted_room_session(&f.host, &session);
+
+        assert!(session.stopping());
+        assert!(
+            !f.host
+                .sessions
+                .lock()
+                .unwrap()
+                .active
+                .contains_key(&session.launch.id),
+            "cancelled unstarted guest room must be removed from Sessions::active"
+        );
+        assert!(
+            f.host.sessions.lock().unwrap().idle(),
+            "host must return to idle() after cancelling an unstarted guest room"
+        );
+        assert!(
+            f.host.webrtc_links.take(&session.launch.id).is_none(),
+            "fanout link must be discarded on cancel"
+        );
     }
 
     #[test]

@@ -154,8 +154,9 @@ impl<D: Device> Slot<D> {
         if !self.plugged.load(Ordering::Acquire) {
             return false;
         }
+        let inner = self.inner.lock().unwrap();
         let settled_now = matches!(
-            &self.inner.lock().unwrap().state,
+            &inner.state,
             State::Plugged { pad, .. }
                 if pad.export.as_ref().and_then(|export| export.polled_for()).is_some_and(settled)
         );
@@ -167,6 +168,13 @@ impl<D: Device> Slot<D> {
     /// Plugs in the device `make` builds, on a thread of its own, unless it is plugged in,
     /// on its way, or failed less than [`RETRY`] ago. Returns where it stands.
     pub fn plug(&'static self, make: impl FnOnce() -> D + Send + 'static) -> Availability {
+        self.plug_with_exe(make, usbip_exe)
+    }
+    fn plug_with_exe(
+        &'static self,
+        make: impl FnOnce() -> D + Send + 'static,
+        find_exe: impl FnOnce() -> Option<std::path::PathBuf>,
+    ) -> Availability {
         let mut inner = self.inner.lock().unwrap();
         match &mut inner.state {
             State::Plugged {
@@ -205,9 +213,11 @@ impl<D: Device> Slot<D> {
             }
             _ => {}
         }
+        self.ready_flag.store(false, Ordering::Release);
+        self.plugged.store(false, Ordering::Release);
         inner.state = State::Plugging;
         drop(inner);
-        let Some(exe) = usbip_exe() else {
+        let Some(exe) = find_exe() else {
             let mut inner = self.inner.lock().unwrap();
             if matches!(inner.state, State::Plugging) {
                 inner.state = State::NoDriver { at: Instant::now() };
@@ -620,5 +630,59 @@ mod tests {
         // Unplugging via `with` when not plugged clears `ready_flag`.
         assert_eq!(SLOT.with(|_| ()), None);
         assert!(!SLOT.ready());
+    }
+
+    #[test]
+    fn plug_clears_ready_flag_and_ready_serializes_against_inner_lock() {
+        use std::sync::mpsc;
+
+        static PLUG_SLOT: Slot<HidMouse> = Slot::new("test plug mouse");
+        PLUG_SLOT.ready_flag.store(true, Ordering::Release);
+        PLUG_SLOT.plugged.store(true, Ordering::Release);
+        let mut saw_clean_plugging = false;
+        let availability = PLUG_SLOT.plug_with_exe(
+            || HidMouse::new("TEST"),
+            || {
+                saw_clean_plugging = !PLUG_SLOT.ready_flag.load(Ordering::Acquire)
+                    && !PLUG_SLOT.plugged.load(Ordering::Acquire)
+                    && !PLUG_SLOT.ready()
+                    && matches!(PLUG_SLOT.inner.lock().unwrap().state, State::Plugging);
+                None
+            },
+        );
+        assert_eq!(availability, Availability::NoDriver);
+        assert!(
+            saw_clean_plugging,
+            "entering State::Plugging must clear ready_flag and plugged under inner lock"
+        );
+        assert!(!PLUG_SLOT.ready());
+
+        // When `plugged` is true and `ready_flag` is false, `ready()` must acquire `inner`
+        // (and hold it across any `ready_flag` update) instead of racing an unplug transition.
+        static RACE_SLOT: Slot<HidMouse> = Slot::new("test race mouse");
+        RACE_SLOT.plugged.store(true, Ordering::Release);
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let guard = RACE_SLOT.inner.lock().unwrap();
+        let worker = std::thread::spawn(move || {
+            entered_tx.send(()).unwrap();
+            let result = RACE_SLOT.ready();
+            done_tx.send(result).unwrap();
+        });
+        entered_rx.recv().unwrap();
+        assert!(
+            done_rx.recv_timeout(Duration::from_millis(30)).is_err(),
+            "ready() slow path must wait for inner lock"
+        );
+        // Simulate an unplug transition while holding `inner`.
+        RACE_SLOT.ready_flag.store(false, Ordering::Release);
+        RACE_SLOT.plugged.store(false, Ordering::Release);
+        drop(guard);
+        let result = done_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("ready() completes after inner lock releases");
+        worker.join().unwrap();
+        assert!(!result);
+        assert!(!RACE_SLOT.ready_flag.load(Ordering::Acquire));
     }
 }

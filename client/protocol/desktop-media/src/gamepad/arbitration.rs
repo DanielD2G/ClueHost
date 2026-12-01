@@ -346,20 +346,24 @@ impl Gamepads {
         let one_player = self.one_player;
         let limit = self.controller_limit();
         // Close yielded SC26 handles and rescan resumed ones completely outside InputQueue locks.
-        let (sc26_cancelled, sc26_removed) = if self.sc26_disabled && self.sc26.is_empty() {
-            (Vec::new(), Vec::new())
-        } else {
-            let res = self.sc26.arbitrate_hid(
-                &self.arbitration,
-                &sdl_used,
-                one_player,
-                limit,
-            );
-            if !opening && !self.sc26_disabled {
-                self.sc26.probe_needed();
-            }
-            res
-        };
+        // Keep arbitrating whenever the background SC26 worker is alive (even if `sc26_disabled`
+        // was just toggled or `Opened` events have not been drained yet) so `Registry::applied`
+        // never races with handles still open on `nightjar-sc26`.
+        let (sc26_cancelled, sc26_removed) =
+            if self.sc26_disabled && self.sc26.is_empty() && !self.sc26.has_worker() {
+                (Vec::new(), Vec::new())
+            } else {
+                let res = self.sc26.arbitrate_hid(
+                    &self.arbitration,
+                    &sdl_used,
+                    one_player,
+                    limit,
+                );
+                if !opening && !self.sc26_disabled {
+                    self.sc26.probe_needed();
+                }
+                res
+            };
         self.assign_slots();
         if !sc26_cancelled.is_empty() || !sc26_removed.is_empty() || (!opening && self.has_unannounced()) {
             sink.with(|q| {

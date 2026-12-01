@@ -113,7 +113,7 @@ public final class PyroWaveDecoderRenderer {
      * checks each driver once per process and format; a failure is recorded for the fallback notice
      * and logged once with the dynamic linker's message when the driver did not load.
      */
-    private static int customDriverReadiness(Context context, GpuDriverStore.Driver driver, boolean hdr) {
+    static int customDriverReadiness(Context context, GpuDriverStore.Driver driver, boolean hdr) {
         String cacheKey = driver.id + ':' + (hdr ? '1' : '0');
         Integer cached;
         synchronized (DRIVER_LOG_LOCK) {
@@ -121,7 +121,9 @@ public final class PyroWaveDecoderRenderer {
         }
         if (cached != null) {
             int result = cached;
-            if ((result == 0) == GpuDriverStore.usedFallback(context)) {
+            boolean usedFallback = GpuDriverStore.usedFallback(context);
+            if ((result == 0) == usedFallback
+                    || (result != 0 && GpuDriverStore.fallbackSummary(context) != customDriverFailureSummary(result))) {
                 GpuDriverStore.syncCachedProbeFallback(context, result);
             }
             return result;

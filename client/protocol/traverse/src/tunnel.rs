@@ -179,22 +179,25 @@ impl AtomicAddr {
     }
 
     fn store(&self, addr: Option<SocketAddr>) {
+        // Serialize all transitions under `v6.write()` (writes only happen on endpoint
+        // change/roam, never on steady-state packets) so concurrent stores cannot tear
+        // `packed` against `v6`. Keep `*v6` populated on V6 -> V4 so a lock-free `load()`
+        // that just observed `V6_SENTINEL` returns the previous V6 address instead of a
+        // phantom `None`.
+        let mut v6 = self.v6.write().unwrap();
         match addr {
             None => {
-                if self.packed.swap(0, Ordering::Release) == Self::V6_SENTINEL {
-                    *self.v6.write().unwrap() = None;
-                }
+                self.packed.store(0, Ordering::Release);
+                *v6 = None;
             }
             Some(SocketAddr::V4(v4)) => {
                 let bits = Self::V4_FLAG
                     | (u64::from(v4.port()) << 32)
                     | u64::from(u32::from(*v4.ip()));
-                if self.packed.swap(bits, Ordering::Release) == Self::V6_SENTINEL {
-                    *self.v6.write().unwrap() = None;
-                }
+                self.packed.store(bits, Ordering::Release);
             }
-            Some(v6 @ SocketAddr::V6(_)) => {
-                *self.v6.write().unwrap() = Some(v6);
+            Some(addr_v6 @ SocketAddr::V6(_)) => {
+                *v6 = Some(addr_v6);
                 self.packed.store(Self::V6_SENTINEL, Ordering::Release);
             }
         }

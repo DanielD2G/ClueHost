@@ -167,7 +167,6 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
         ("POST", "/api/warnings/dismiss") => {
             let code = data.get("code").and_then(Value::as_str).unwrap_or_default();
             butterpollo_stream::host_warnings::dismiss(&h.directory, &h.warnings, code)?;
-            h.metadata.lock().unwrap().take();
             json!({"status":true})
         }
         _ => return Err(anyhow::anyhow!("unknown API endpoint")),
@@ -304,27 +303,65 @@ fn metadata_streaming(shared: &Shared) -> bool {
         .any(|session| !session.stopping())
 }
 
+enum CachedMetadata {
+    Inventory(Value),
+    /// Pre-seeded full response (used by parity tests that stamp `Host::metadata` directly).
+    FullResponse(Value),
+}
+
+/// Expensive hardware/OS inventory cached in `Host::metadata` (30 s TTL while idle, reused
+/// without re-enumeration while a stream is active). Cheap in-memory fields are assembled fresh
+/// on every `GET /api/metadata` call.
+fn hardware_inventory(
+    shared: &Shared,
+    gpu_inventory: impl FnOnce() -> anyhow::Result<Vec<butterpollo_win_graphics::capture::Gpu>>,
+    display_inventory: impl FnOnce() -> anyhow::Result<Vec<butterpollo_win_graphics::capture::Display>>,
+) -> anyhow::Result<CachedMetadata> {
+    let mut cached = shared.metadata.lock().unwrap();
+    if let Some((checked, value)) = cached.as_ref()
+        && (checked.elapsed() < METADATA_TTL || metadata_streaming(shared))
+    {
+        if value.get("_hardware_inventory").is_some() {
+            return Ok(CachedMetadata::Inventory(value.clone()));
+        }
+        return Ok(CachedMetadata::FullResponse(value.clone()));
+    }
+    let _com = butterpollo_win_graphics::capture::ComGuard::new()?;
+    let virtual_display = butterpollo_win_display::display::virtual_display_status();
+    let audio = butterpollo_win_io::audio_route::endpoints();
+    let gpus = gpu_inventory();
+    let displays = display_inventory();
+    let lan_addresses = butterpollo_win_io::net::lan_addresses().unwrap_or_default();
+    let inventory = json!({
+        "_hardware_inventory": true,
+        "virtual_display": virtual_display,
+        "gpus": gpus.as_ref().ok(),
+        "gpu_error": gpus.as_ref().err().map(|e| e.to_string()),
+        "displays": displays.as_ref().ok(),
+        "display_error": displays.as_ref().err().map(|e| e.to_string()),
+        "audio_sinks": audio.as_ref().ok(),
+        "audio_error": audio.as_ref().err().map(|e| e.to_string()),
+        "lan_addresses": lan_addresses,
+    });
+    *cached = Some((Instant::now(), inventory.clone()));
+    Ok(CachedMetadata::Inventory(inventory))
+}
+
 fn metadata(
     shared: &Shared,
     gpu_inventory: impl FnOnce() -> anyhow::Result<Vec<butterpollo_win_graphics::capture::Gpu>>,
     display_inventory: impl FnOnce() -> anyhow::Result<Vec<butterpollo_win_graphics::capture::Display>>,
 ) -> anyhow::Result<Value> {
-    let mut cached = shared.metadata.lock().unwrap();
-    if let Some((checked, value)) = cached.as_ref()
-        && (checked.elapsed() < METADATA_TTL || metadata_streaming(shared))
-    {
-        return Ok(value.clone());
-    }
-    let _com = butterpollo_win_graphics::capture::ComGuard::new()?;
+    let inventory = match hardware_inventory(shared, gpu_inventory, display_inventory)? {
+        CachedMetadata::Inventory(inventory) => inventory,
+        CachedMetadata::FullResponse(response) => return Ok(response),
+    };
     let codecs = shared.codecs.load(std::sync::atomic::Ordering::Acquire);
     let probing = shared
         .probing_codecs
         .load(std::sync::atomic::Ordering::Acquire);
-    let virtual_display = butterpollo_win_display::display::virtual_display_status();
+    let virtual_display = &inventory["virtual_display"];
     let capable = virtual_display["capable"].as_bool().unwrap_or(false);
-    let audio = butterpollo_win_io::audio_route::endpoints();
-    let gpus = gpu_inventory();
-    let displays = display_inventory();
     let config = shared.config.read().unwrap().clone();
     let port = config.ports()?.http;
     let address = |host: String| {
@@ -334,11 +371,16 @@ fn metadata(
             format!("{host}:{port}")
         }
     };
-    let addresses = butterpollo_win_io::net::lan_addresses()
-        .unwrap_or_default()
-        .into_iter()
-        .map(address)
-        .collect::<Vec<_>>();
+    let addresses = inventory["lan_addresses"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|host| address(host.to_owned()))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
     let pc_address = addresses
         .first()
         .cloned()
@@ -349,9 +391,52 @@ fn metadata(
     );
     let enhancements = butterpollo_stream::nvidia_enhance::status(shared);
     butterpollo_stream::host_warnings::automatic_gpu(&shared.warnings, &config);
-    let value = json!({"status":true,"platform":"windows","version":env!("CARGO_PKG_VERSION"),"branch":"codex/butterpollo-rust","host_name":butterpollo_stream::network::host_name(&config),"pc_address":pc_address,"pc_addresses":addresses,"paired_devices":shared.paired.read().unwrap().clients.len(),"enable_pairing":config.boolean("enable_pairing",true),"qr_pairing":config.qr_pairing(),"warnings":butterpollo_stream::host_warnings::visible(&shared.directory,&shared.warnings),"encoder_status":{"state":if probing {"checking"} else if codecs == 0 {"failed"} else {"ready"},"h264":codecs&1!=0,"hevc":codecs&0x100!=0,"av1":codecs&0x10000!=0,"pyrowave":codecs&0x800000!=0,"yuv444":butterpollo_media_policy::codec_support::native_444_labels(codecs)},"capture_status":{"configured_backend":config.get("capture","auto"),"virtual_display_configured":config.virtual_display_mode(butterpollo_win_display::display::virtual_display_os())!="disabled","displays":displays.as_ref().ok(),"error":displays.as_ref().err().map(|e|e.to_string())},"virtual_display":virtual_display,"gpus":gpus.as_ref().ok(),"gpu_error":gpus.as_ref().err().map(|e|e.to_string()),"audio_sinks":audio.as_ref().ok(),"audio_error":audio.as_ref().err().map(|e|e.to_string()),"audio_enabled":config.boolean("stream_audio",true),"features":{"rust_host":true,"hdr":true,"pyrowave":codecs&0x800000!=0,"virtual_display":capable,"virtual_display_os":butterpollo_win_display::display::virtual_display_os(),"rtx_hdr":enhancements["rtx_hdr"]==true,"rtx_video":enhancements["rtx_video"]==true},"nvidia_enhancements":enhancements,"credentials_exists":shared.credentials.read().unwrap().is_some(),"webrtc":webrtc_status});
-    *cached = Some((Instant::now(), value.clone()));
-    Ok(value)
+    let virtual_display_os = butterpollo_win_display::display::virtual_display_os();
+    Ok(json!({
+        "status": true,
+        "platform": "windows",
+        "version": env!("CARGO_PKG_VERSION"),
+        "branch": "codex/butterpollo-rust",
+        "host_name": butterpollo_stream::network::host_name(&config),
+        "pc_address": pc_address,
+        "pc_addresses": addresses,
+        "paired_devices": shared.paired.read().unwrap().clients.len(),
+        "enable_pairing": config.boolean("enable_pairing", true),
+        "qr_pairing": config.qr_pairing(),
+        "warnings": butterpollo_stream::host_warnings::visible(&shared.directory, &shared.warnings),
+        "encoder_status": {
+            "state": if probing { "checking" } else if codecs == 0 { "failed" } else { "ready" },
+            "h264": codecs & 1 != 0,
+            "hevc": codecs & 0x100 != 0,
+            "av1": codecs & 0x10000 != 0,
+            "pyrowave": codecs & 0x800000 != 0,
+            "yuv444": butterpollo_media_policy::codec_support::native_444_labels(codecs),
+        },
+        "capture_status": {
+            "configured_backend": config.get("capture", "auto"),
+            "virtual_display_configured": config.virtual_display_mode(virtual_display_os) != "disabled",
+            "displays": inventory["displays"],
+            "error": inventory["display_error"],
+        },
+        "virtual_display": virtual_display,
+        "gpus": inventory["gpus"],
+        "gpu_error": inventory["gpu_error"],
+        "audio_sinks": inventory["audio_sinks"],
+        "audio_error": inventory["audio_error"],
+        "audio_enabled": config.boolean("stream_audio", true),
+        "features": {
+            "rust_host": true,
+            "hdr": true,
+            "pyrowave": codecs & 0x800000 != 0,
+            "virtual_display": capable,
+            "virtual_display_os": virtual_display_os,
+            "rtx_hdr": enhancements["rtx_hdr"] == true,
+            "rtx_video": enhancements["rtx_video"] == true,
+        },
+        "nvidia_enhancements": enhancements,
+        "credentials_exists": shared.credentials.read().unwrap().is_some(),
+        "webrtc": webrtc_status,
+    }))
 }
 
 #[cfg(test)]

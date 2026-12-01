@@ -16,7 +16,7 @@
 use std::collections::VecDeque;
 use std::ffi::{CStr, CString};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -758,11 +758,11 @@ enum WorkerCmd {
         arbitration: Registry,
         force_scan: bool,
     },
-    UpdateArbitration(Registry),
-    PausePaths {
-        paths: Vec<String>,
-        ack: Option<Arc<(Mutex<bool>, Condvar)>>,
+    UpdateArbitration {
+        arbitration: Registry,
+        ack: Option<mpsc::SyncSender<()>>,
     },
+    PausePaths(Vec<String>),
     ResumePaths {
         paths: Vec<String>,
         arbitration: Registry,
@@ -1132,10 +1132,72 @@ fn run_sc26_worker(
                         force_scan = true;
                     }
                 }
-                WorkerCmd::UpdateArbitration(reg) => {
+                WorkerCmd::UpdateArbitration {
+                    arbitration: reg,
+                    ack,
+                } => {
                     arbitration = reg;
+                    let forwarded = arbitration.forwarded();
+                    if !devices.is_empty() || !paused.is_empty() {
+                        let open: Vec<(usize, PadIdentity)> = devices
+                            .iter()
+                            .enumerate()
+                            .map(|(i, d)| (i, d.pad_identity()))
+                            .collect();
+                        let pause_base = open.len();
+                        let paused_ids: Vec<(usize, PadIdentity)> = paused
+                            .iter()
+                            .enumerate()
+                            .map(|(i, (_, id))| (pause_base + i, id.clone()))
+                            .collect();
+                        let plan = usb_arbitration::plan(&open, &paused_ids, &forwarded);
+                        let to_pause: Vec<String> = plan
+                            .pause
+                            .into_iter()
+                            .filter_map(|i| devices.get(i).map(|d| d.info.path.clone()))
+                            .collect();
+                        for path in to_pause {
+                            if let Some(pos) = devices.iter().position(|d| d.info.path == path) {
+                                let gone = devices.remove(pos);
+                                let identity = gone.pad_identity();
+                                drop(gone);
+                                if !paused.iter().any(|(p, _)| *p == path) {
+                                    paused.push((path.clone(), identity.clone()));
+                                }
+                                push_worker_event(
+                                    &shared,
+                                    WorkerEvent::Paused {
+                                        epoch,
+                                        path,
+                                        identity,
+                                    },
+                                );
+                            }
+                        }
+                        let to_resume: Vec<String> = plan
+                            .resume
+                            .into_iter()
+                            .filter_map(|i| {
+                                i.checked_sub(pause_base)
+                                    .and_then(|idx| paused.get(idx))
+                                    .map(|(p, _)| p.clone())
+                            })
+                            .collect();
+                        if !to_resume.is_empty() {
+                            for path in to_resume {
+                                paused.retain(|(p, _)| *p != path);
+                                push_worker_event(&shared, WorkerEvent::Unpaused { epoch, path });
+                            }
+                            if scanning {
+                                force_scan = true;
+                            }
+                        }
+                    }
+                    if let Some(ack) = ack {
+                        let _ = ack.try_send(());
+                    }
                 }
-                WorkerCmd::PausePaths { paths, ack } => {
+                WorkerCmd::PausePaths(paths) => {
                     for path in paths {
                         if let Some(pos) = devices.iter().position(|d| d.info.path == path) {
                             let gone = devices.remove(pos);
@@ -1145,12 +1207,6 @@ fn run_sc26_worker(
                                 paused.push((path, identity));
                             }
                         }
-                    }
-                    if let Some(ack) = ack {
-                        let (lock, cvar) = &*ack;
-                        let mut done = lock.lock().unwrap_or_else(|p| p.into_inner());
-                        *done = true;
-                        cvar.notify_all();
                     }
                 }
                 WorkerCmd::ResumePaths {
@@ -1495,6 +1551,11 @@ impl Sc26Manager {
         self.controllers.is_empty()
     }
 
+    /// True when the background `nightjar-sc26` HID worker thread is currently spawned.
+    pub fn has_worker(&self) -> bool {
+        matches!(&self.driver, Sc26Driver::Async { worker: Some(_), .. })
+    }
+
     pub fn count(&self) -> usize {
         self.controllers.len()
     }
@@ -1764,10 +1825,7 @@ impl Sc26Manager {
                         seen: seen_generation,
                     };
                     if self.paused.iter().any(|(p, _)| *p == info.path) {
-                        cmds_to_send.push(WorkerCmd::PausePaths {
-                            paths: vec![info.path],
-                            ack: None,
-                        });
+                        cmds_to_send.push(WorkerCmd::PausePaths(vec![info.path]));
                         continue;
                     }
                     if !forwarded.is_empty() {
@@ -1789,10 +1847,7 @@ impl Sc26Manager {
                             .pause
                             .contains(&candidate_key)
                         {
-                            cmds_to_send.push(WorkerCmd::PausePaths {
-                                paths: vec![info.path.clone()],
-                                ack: None,
-                            });
+                            cmds_to_send.push(WorkerCmd::PausePaths(vec![info.path.clone()]));
                             self.paused.push((info.path, identity));
                             continue;
                         }
@@ -1852,6 +1907,14 @@ impl Sc26Manager {
                     }
                 }
                 WorkerEvent::Paused { path, identity, .. } => {
+                    if let Some(pos) = self.controllers.iter().position(|c| c.info.path == path) {
+                        let mut gone = self.controllers.remove(pos);
+                        removed_indices.push(gone.index);
+                        if !gone.refused && gone.announced {
+                            cancelled_touches.extend(gone.take_cancelled_contacts());
+                            removed_slots.push(gone.sent_as);
+                        }
+                    }
                     if !self.paused.iter().any(|(p, _)| *p == path) {
                         self.paused.push((path, identity));
                     }
@@ -2553,28 +2616,9 @@ impl Sc26Manager {
 
         if let Sc26Driver::Async { worker, .. } = &self.driver {
             if let Some(w) = worker.as_ref() {
-                if !pause_paths.is_empty() {
-                    let ack = Arc::new((Mutex::new(false), Condvar::new()));
-                    w.send(WorkerCmd::PausePaths {
-                        paths: pause_paths,
-                        ack: Some(Arc::clone(&ack)),
-                    });
-                    // Wait briefly for the worker to close the USB HID handle(s) before
-                    // `Registry::applied` lets `usbipd-win` / `libusb` open the device.
-                    let (lock, cvar) = &*ack;
-                    let deadline = Instant::now() + WORKER_PAUSE_ACK_TIMEOUT;
-                    let mut done = lock.lock().unwrap_or_else(|p| p.into_inner());
-                    while !*done {
-                        let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
-                            break;
-                        };
-                        let (guard, timeout) =
-                            cvar.wait_timeout(done, rem).unwrap_or_else(|p| p.into_inner());
-                        done = guard;
-                        if timeout.timed_out() {
-                            break;
-                        }
-                    }
+                let had_pauses = !pause_paths.is_empty();
+                if had_pauses {
+                    w.send(WorkerCmd::PausePaths(pause_paths));
                 }
                 if !resume_paths.is_empty() {
                     for path in &resume_paths {
@@ -2584,8 +2628,24 @@ impl Sc26Manager {
                         paths: resume_paths,
                         arbitration: arbitration.clone(),
                     });
+                }
+                // Wait for the worker to apply arbitration against its own `devices` list (and
+                // finish any preceding `CloseAll` / `PausePaths`) before `Registry::applied` lets
+                // `usbipd-win` / `libusb` open the device, even when `self.controllers` has not
+                // yet drained `WorkerEvent::Opened` or `sc26_disabled` was just toggled.
+                let wait_ack = had_pauses || !forwarded.is_empty() || arbitration.any_opening();
+                if wait_ack {
+                    let (tx, rx) = mpsc::sync_channel(1);
+                    w.send(WorkerCmd::UpdateArbitration {
+                        arbitration: arbitration.clone(),
+                        ack: Some(tx),
+                    });
+                    let _ = rx.recv_timeout(WORKER_PAUSE_ACK_TIMEOUT);
                 } else {
-                    w.send(WorkerCmd::UpdateArbitration(arbitration.clone()));
+                    w.send(WorkerCmd::UpdateArbitration {
+                        arbitration: arbitration.clone(),
+                        ack: None,
+                    });
                 }
             } else if !resume_paths.is_empty() {
                 for path in &resume_paths {
@@ -3673,5 +3733,65 @@ mod tests {
                 .all(|(tid, name)| *tid != main_tid && name.as_deref() == Some("nightjar-sc26")),
             "every HID operation must execute exclusively on the `nightjar-sc26` worker thread"
         );
+    }
+
+    #[test]
+    fn worker_arbitrate_closes_undrained_opened_handle_synchronously_before_applied() {
+        let state = Arc::new(Mutex::new(MockState {
+            devices: vec![sc26_info(SC26_USB_PRODUCT_ID, "1-9")],
+            fw_build_time: 0x6A4D_85E3,
+            unit_serial: "FXA909",
+            ..Default::default()
+        }));
+        let registry = Registry::new();
+        let mut mgr = Sc26Manager::with_worker_backend_intervals(
+            Arc::new(MockBackend(Arc::clone(&state))),
+            Duration::from_millis(15),
+            Duration::from_secs(60),
+        );
+
+        // Spawn the worker with a single scan, then wait for the worker to open the HID handle
+        // WITHOUT draining `WorkerEvent::Opened` into `mgr.controllers` (`mgr.count() == 0`).
+        let _ = mgr.scan(&registry, &[], false, 16, false);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while state.lock().unwrap().open_count < 1 {
+            assert!(Instant::now() < deadline, "worker did not open SC26 handle in time");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(mgr.count(), 0, "Opened event must still be undrained on main thread");
+        assert_eq!(state.lock().unwrap().close_count, 0);
+
+        // Claim the SC26 for USB forwarding and run `arbitrate_hid`: the worker MUST close the
+        // undrained handle synchronously before `arbitrate_hid` returns (before `Registry::applied`).
+        let claim = registry.claim(
+            registry.owner(),
+            usb_arbitration::Forwarded::new(VALVE_VENDOR_ID, SC26_USB_PRODUCT_ID, "1-9"),
+        );
+        let _ = mgr.arbitrate_hid(&registry, &[], false, 16);
+        assert_eq!(
+            state.lock().unwrap().close_count,
+            1,
+            "UpdateArbitration ack must close undrained worker HID handle before Registry::applied"
+        );
+        assert_eq!(mgr.count(), 0);
+
+        // Release the claim BEFORE draining the earlier `Opened`/`Paused` events, arbitrate again,
+        // and ensure the worker cleanly unpauses & reopens with no zombie/duplicate controller.
+        drop(claim);
+        let _ = mgr.arbitrate_hid(&registry, &[], false, 16);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while mgr.count() != 1 || state.lock().unwrap().open_count < 2 {
+            assert!(
+                Instant::now() < deadline,
+                "worker did not reopen SC26 after releasing claim (count={}, opens={})",
+                mgr.count(),
+                state.lock().unwrap().open_count
+            );
+            let _ = mgr.scan(&registry, &[], false, 16, false);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(mgr.count(), 1);
+        assert_eq!(mgr.paused_count(), 0);
+        mgr.shutdown();
     }
 }

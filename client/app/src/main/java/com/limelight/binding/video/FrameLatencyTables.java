@@ -270,6 +270,7 @@ final class FrameLatencyTables {
         private final FrameLatencyStats.Frame[] byNumber = new FrameLatencyStats.Frame[BY_NUMBER_SIZE];
         private final ArrayDeque<FrameLatencyStats.Frame> completed = new ArrayDeque<>();
         private final LinkedHashMap<Integer, HostTimingReport.Record> earlyReports = new LinkedHashMap<>();
+        private boolean trackCsvRowsLost = true;
         private long csvRowsLost;
 
         FrameLatencyStats.Frame newFrame() {
@@ -321,10 +322,20 @@ final class FrameLatencyTables {
             FrameLatencyStats.Frame evicted = null;
             if (completed.size() == MAX_COMPLETED) {
                 evicted = completed.removeFirst();
-                csvRowsLost++;
+                if (trackCsvRowsLost) {
+                    csvRowsLost++;
+                }
             }
             completed.addLast(frame);
             return evicted;
+        }
+
+        void setTrackCsvRowsLost(boolean enabled) {
+            trackCsvRowsLost = enabled;
+        }
+
+        void resetCsvRowsLost() {
+            csvRowsLost = 0;
         }
 
         void recycle(FrameLatencyStats.Frame frame) {

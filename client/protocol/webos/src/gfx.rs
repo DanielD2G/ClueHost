@@ -382,34 +382,55 @@ fn ttc_face_count(bytes: &[u8]) -> Option<u32> {
 /// that egui cannot rasterize.
 pub(crate) fn is_usable_outline_face(data: &FontData) -> bool {
     let bytes: &[u8] = (*data.font).as_ref();
-    let offset = if bytes.starts_with(b"ttcf") {
+    let offset: u32 = if bytes.starts_with(b"ttcf") {
         let Some(count) = ttc_face_count(bytes) else {
             return false;
         };
         if data.index >= count {
             return false;
         }
-        let table_off = 12usize.saturating_add((data.index as usize).saturating_mul(4));
-        let Some(slice) = bytes.get(table_off..table_off + 4) else {
+        let Some(table_off_u32) = data.index.checked_mul(4).and_then(|o| o.checked_add(12)) else {
             return false;
         };
-        u32::from_be_bytes(slice.try_into().unwrap_or([0; 4])) as usize
+        let Some(table_end_u32) = table_off_u32.checked_add(4) else {
+            return false;
+        };
+        let (Ok(table_off), Ok(table_end)) = (usize::try_from(table_off_u32), usize::try_from(table_end_u32)) else {
+            return false;
+        };
+        let Some(slice) = bytes.get(table_off..table_end) else {
+            return false;
+        };
+        u32::from_be_bytes(slice.try_into().unwrap_or([0; 4]))
     } else if data.index == 0 {
         0
     } else {
         return false;
     };
-    let Some(header) = bytes.get(offset..offset + 12) else {
+    let Some(dir_start_u32) = offset.checked_add(12) else {
+        return false;
+    };
+    let (Ok(header_start), Ok(dir_start)) = (usize::try_from(offset), usize::try_from(dir_start_u32)) else {
+        return false;
+    };
+    let Some(header) = bytes.get(header_start..dir_start) else {
         return false;
     };
     let sfnt = &header[0..4];
     if sfnt != b"\x00\x01\x00\x00" && sfnt != b"OTTO" && sfnt != b"true" {
         return false;
     }
-    let num_tables = u16::from_be_bytes([header[4], header[5]]) as usize;
-    let dir_start = offset + 12;
-    let dir_len = num_tables.saturating_mul(16);
-    let Some(dir) = bytes.get(dir_start..dir_start + dir_len) else {
+    let num_tables = u16::from_be_bytes([header[4], header[5]]);
+    let Some(dir_len) = u32::from(num_tables).checked_mul(16) else {
+        return false;
+    };
+    let Some(dir_end) = dir_start_u32
+        .checked_add(dir_len)
+        .and_then(|end| usize::try_from(end).ok())
+    else {
+        return false;
+    };
+    let Some(dir) = bytes.get(dir_start..dir_end) else {
         return false;
     };
     dir.as_chunks::<16>()
@@ -450,6 +471,50 @@ mod tests {
         }
         let garbage = FontData::from_owned(b"wOF2not-sfnt".to_vec());
         assert!(!is_usable_outline_face(&garbage));
+    }
+
+    #[test]
+    fn outline_validator_rejects_overflowing_ttc_and_ttf_offsets() {
+        // TTC with face 0 offset near u32::MAX (would overflow offset + 12 on 32-bit ARMv7).
+        for bad_offset in [u32::MAX, u32::MAX - 4, u32::MAX - 11] {
+            let mut ttc = Vec::new();
+            ttc.extend_from_slice(b"ttcf");
+            ttc.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+            ttc.extend_from_slice(&1u32.to_be_bytes());
+            ttc.extend_from_slice(&bad_offset.to_be_bytes());
+            let data = FontData::from_owned(ttc);
+            assert!(
+                !is_usable_outline_face(&data),
+                "overflowing TTC offset {bad_offset:#x} must return false"
+            );
+        }
+
+        // TTC with huge index (would overflow 12 + index * 4 on 32-bit ARMv7).
+        let mut huge_idx = Vec::new();
+        huge_idx.extend_from_slice(b"ttcf");
+        huge_idx.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+        huge_idx.extend_from_slice(&u32::MAX.to_be_bytes());
+        huge_idx.extend_from_slice(&0u32.to_be_bytes());
+        let mut data = FontData::from_owned(huge_idx);
+        data.index = u32::MAX - 1;
+        assert!(!is_usable_outline_face(&data));
+
+        // TTC whose header fits before u32::MAX but whose table directory (num_tables * 16) overflows.
+        let mut ttc_dir_overflow = Vec::new();
+        ttc_dir_overflow.extend_from_slice(b"ttcf");
+        ttc_dir_overflow.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+        ttc_dir_overflow.extend_from_slice(&1u32.to_be_bytes());
+        ttc_dir_overflow.extend_from_slice(&(u32::MAX - 16).to_be_bytes());
+        let data = FontData::from_owned(ttc_dir_overflow);
+        assert!(!is_usable_outline_face(&data));
+
+        // Truncated TTF header claiming u16::MAX tables.
+        let mut ttf = Vec::new();
+        ttf.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+        ttf.extend_from_slice(&u16::MAX.to_be_bytes());
+        ttf.extend_from_slice(&[0u8; 6]);
+        let data = FontData::from_owned(ttf);
+        assert!(!is_usable_outline_face(&data));
     }
 
     #[test]

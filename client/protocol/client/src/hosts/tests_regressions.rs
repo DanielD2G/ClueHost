@@ -699,3 +699,81 @@ fn parallel_poll_direct_cancellable_wakes_and_exits_immediately_on_cancel() {
         "parallel_poll_direct_cancellable took too long after cancel: {wake_latency:?}"
     );
 }
+
+#[test]
+fn stale_pre_roam_stun_rejected_across_reset_network_state() {
+    let dir = temp_dir("stale-stun-roam");
+    let mgr = HostManager::open(&dir, Some(Arc::new(fixture()))).unwrap();
+    mgr.set_allow_loopback_stun_for_test(true);
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let srv = std::thread::spawn(move || {
+        let (mut sock, _) = listener.accept().unwrap();
+        reply_http_xml(
+            &mut sock,
+            r#"<root status_code="200"><hostname>RoamBox</hostname><uniqueid>pc-roam-stun</uniqueid><state>MJ_SERVER_FREE</state><PairStatus>0</PairStatus><HttpsPort>47984</HttpsPort><ExternalPort>47989</ExternalPort></root>"#,
+        );
+    });
+
+    let (stun_entered_tx, stun_entered_rx) = mpsc::channel();
+    let (stun_release_tx, stun_release_rx) = mpsc::channel();
+    let release_rx = Arc::new(std::sync::Mutex::new(stun_release_rx));
+    // Custom STUN resolver ignores cancellation (mirrors Android's bound-socket hook) and returns
+    // a stale pre-roam public IP after `reset_network_state` completes.
+    mgr.set_stun_resolver(Arc::new(move |ext_port| {
+        let _ = stun_entered_tx.send(());
+        let _ = release_rx
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(5));
+        Some(EndpointSlot {
+            address: "203.0.113.99".into(),
+            port: if ext_port == 0 { 47989 } else { ext_port },
+        })
+    }));
+
+    let mut entry = HostEntry::default();
+    entry.shared.unique_id = "pc-roam-stun".into();
+    entry.shared.name = "RoamBox".into();
+    entry.local_endpoint = EndpointSlot::new("127.0.0.1", port);
+    entry.sync_shared_from_slots();
+    mgr.store().upsert(entry.clone()).unwrap();
+    mgr.upsert_tuple(entry);
+
+    let poller_mgr = mgr.clone();
+    let poller = std::thread::spawn(move || poller_mgr.poll_host("pc-roam-stun", true));
+
+    stun_entered_rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("poll entered STUN resolution outside network_lock");
+
+    // Simulate OS network roam while pre-roam STUN is still in flight.
+    let reset_start = Instant::now();
+    mgr.reset_network_state(true, mgr.now_ms() + 10_000);
+    assert!(
+        reset_start.elapsed() < Duration::from_secs(1),
+        "reset_network_state must not block on in-flight STUN ({:?})",
+        reset_start.elapsed()
+    );
+
+    // Let the stale pre-roam STUN return its old IP.
+    let _ = stun_release_tx.send(());
+    let _ = poller.join();
+    let _ = srv.join();
+
+    let snap = mgr.get_snapshot("pc-roam-stun").expect("host exists");
+    assert_eq!(
+        snap.entry.remote_endpoint, None,
+        "stale pre-roam STUN result must not commit after reset_network_state"
+    );
+    assert_eq!(
+        mgr.store()
+            .get_by_uuid("pc-roam-stun")
+            .unwrap()
+            .remote_endpoint,
+        None,
+        "stale pre-roam STUN result must not persist to hosts.json"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

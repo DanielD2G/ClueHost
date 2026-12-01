@@ -387,3 +387,122 @@ fn stun_retry_backs_off_on_failure_and_resets_on_success() {
     assert_eq!(worker::stun_retry_delay(false, 10), (STUN_EVERY, 11));
     assert_eq!(worker::stun_retry_delay(true, 4), (STUN_EVERY, 0));
 }
+
+#[test]
+fn stop_drops_node_and_receive_cache_without_arc_cycle() {
+    let host = HostService::start(config()).unwrap();
+    let device = Device {
+        id: "cycle-dev".into(),
+        name: "Phone".into(),
+        secret: [0x5A; 32],
+    };
+    host.set_devices(vec![device.clone()]);
+    let session = [0x42; 16];
+    let path = Keys::new(device.secret).path(&host.session(), &session);
+    let sealer = wire::Sealer::new(&path.client_to_host, path.tag, session);
+
+    // Send a real UDP punch + media packet to the host's Node socket so the receive thread
+    // populates `ReceiveCache` with a strong `Tunnel` clone.
+    let sender = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let target = host.local_addr().unwrap();
+    let punch = sealer.seal(wire::Kind::Punch, 0, &wire::punch_stamp(unix_now()));
+    sender.send_to(&punch, target).unwrap();
+    assert_eq!(paths(&host, 1).len(), 1);
+
+    let media = sealer.seal(wire::Kind::Keepalive, 0, &[]);
+    sender.send_to(&media, target).unwrap();
+    let cache_deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while host.shared.receive_cache.lock().unwrap().tunnels.is_empty()
+        && std::time::Instant::now() < cache_deadline
+    {
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        !host.shared.receive_cache.lock().unwrap().tunnels.is_empty(),
+        "receive thread should populate ReceiveCache on wire traffic"
+    );
+
+    // `prune_closed` must immediately release cached tunnels without waiting for another packet.
+    for (_, tunnel) in host.shared.tunnels.read().unwrap().values() {
+        tunnel.close("closed for prune check");
+    }
+    host.prune_closed();
+    assert!(
+        host.shared.receive_cache.lock().unwrap().tunnels.is_empty(),
+        "prune_closed must clear ReceiveCache immediately"
+    );
+
+    // Reopen with a new session, repopulate cache, and verify `set_devices` clears it too.
+    let session2 = [0x43; 16];
+    let path2 = Keys::new(device.secret).path(&host.session(), &session2);
+    let sealer2 = wire::Sealer::new(&path2.client_to_host, path2.tag, session2);
+    sender
+        .send_to(
+            &sealer2.seal(wire::Kind::Punch, 0, &wire::punch_stamp(unix_now())),
+            target,
+        )
+        .unwrap();
+    assert_eq!(paths(&host, 1).len(), 1);
+    sender
+        .send_to(&sealer2.seal(wire::Kind::Keepalive, 0, &[]), target)
+        .unwrap();
+    let cache_deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while host.shared.receive_cache.lock().unwrap().tunnels.is_empty()
+        && std::time::Instant::now() < cache_deadline
+    {
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!host.shared.receive_cache.lock().unwrap().tunnels.is_empty());
+
+    let weak_host = Arc::downgrade(&host.shared);
+    let node_probe = host.shared.node.alive_probe();
+
+    host.set_devices(Vec::new());
+    assert!(
+        host.shared.receive_cache.lock().unwrap().tunnels.is_empty(),
+        "set_devices removing a paired device must clear ReceiveCache immediately"
+    );
+
+    // Re-add and open one more tunnel right before `stop()` to prove `stop()` drops everything
+    // with zero `Arc` cycle.
+    host.set_devices(vec![device.clone()]);
+    let session3 = [0x44; 16];
+    let path3 = Keys::new(device.secret).path(&host.session(), &session3);
+    let sealer3 = wire::Sealer::new(&path3.client_to_host, path3.tag, session3);
+    sender
+        .send_to(
+            &sealer3.seal(wire::Kind::Punch, 0, &wire::punch_stamp(unix_now())),
+            target,
+        )
+        .unwrap();
+    assert_eq!(paths(&host, 1).len(), 1);
+    sender
+        .send_to(&sealer3.seal(wire::Kind::Keepalive, 0, &[]), target)
+        .unwrap();
+    let cache_deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while host.shared.receive_cache.lock().unwrap().tunnels.is_empty()
+        && std::time::Instant::now() < cache_deadline
+    {
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!host.shared.receive_cache.lock().unwrap().tunnels.is_empty());
+
+    host.stop();
+    assert!(host.shared.receive_cache.lock().unwrap().tunnels.is_empty());
+    drop(host);
+
+    let drop_deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while (weak_host.upgrade().is_some() || node_probe.is_alive())
+        && std::time::Instant::now() < drop_deadline
+    {
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        weak_host.upgrade().is_none(),
+        "HostService::shared leaked after stop()"
+    );
+    assert!(
+        !node_probe.is_alive(),
+        "Node::shared leaked after HostService::stop() (Arc cycle through ReceiveCache)"
+    );
+}

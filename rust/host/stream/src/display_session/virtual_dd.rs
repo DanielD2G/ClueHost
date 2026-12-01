@@ -286,7 +286,6 @@ fn exclude_device(
     }
 }
 
-/// Select, parse, acquire, apply virtual mode after layout, and verify whether
 /// Whether a virtual display launch will acquire `Arrangement::Exclusive`
 /// immediately after creation, making `hotplug::Protection::settle()`'s 500 ms
 /// quiet-period wait redundant because `Lease::acquire` disables all physical
@@ -310,6 +309,29 @@ pub(super) fn planned_exclusive_layout(
         .ok()
         .unwrap_or(Arrangement::Exclusive)
         == Arrangement::Exclusive
+}
+
+/// Whether a virtual display launch may skip `hotplug::Protection::settle()`'s
+/// 500 ms quiet-period wait (while still running one immediate protection pass).
+/// Joined streams and launches arriving while another stream or remote monitor
+/// holds a display arrangement lease never skip settle, because `Lease::acquire`
+/// joins the active lease (which may keep physical monitors active).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn should_skip_hotplug_settle(
+    virtual_mode: bool,
+    has_retained: bool,
+    joined_any: bool,
+    has_active_lease: bool,
+    launch: &Launch,
+    app: Option<&butterpollo_session::state::App>,
+    config: &Config,
+    client_display: Option<HostDisplay>,
+) -> bool {
+    virtual_mode
+        && !has_retained
+        && !joined_any
+        && !has_active_lease
+        && planned_exclusive_layout(launch, app, config, client_display)
 }
 
 /// Acquire the display arrangement lease (if any) and verify that
@@ -524,5 +546,90 @@ mod tests {
             layout_mismatch("extended", r"\\.\DISPLAY2", &active, Some(&with_physical)),
             Some("exclusive")
         );
+    }
+
+    #[test]
+    fn planned_exclusive_layout_gates_skip_hotplug_settle() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let client = fixture.client(u32::MAX);
+        let config = Config::default();
+        let stream_launch = fixture.launch(client.clone(), Role::Stream);
+
+        // Standalone exclusive virtual stream skips the 500 ms quiet-period wait.
+        assert!(planned_exclusive_layout(
+            &stream_launch,
+            None,
+            &config,
+            None
+        ));
+        assert!(should_skip_hotplug_settle(
+            true,
+            false,
+            false,
+            false,
+            &stream_launch,
+            None,
+            &config,
+            None,
+        ));
+
+        // Multi-stream joins or any active arrangement lease (e.g. non-exclusive stream
+        // or Remote Monitor) must NEVER skip hotplug settle.
+        assert!(!should_skip_hotplug_settle(
+            true,
+            false,
+            true,
+            false,
+            &stream_launch,
+            None,
+            &config,
+            None,
+        ));
+        assert!(!should_skip_hotplug_settle(
+            true,
+            false,
+            false,
+            true,
+            &stream_launch,
+            None,
+            &config,
+            None,
+        ));
+        assert!(!should_skip_hotplug_settle(
+            false,
+            false,
+            false,
+            false,
+            &stream_launch,
+            None,
+            &config,
+            None,
+        ));
+        assert!(!should_skip_hotplug_settle(
+            true,
+            true,
+            false,
+            false,
+            &stream_launch,
+            None,
+            &config,
+            None,
+        ));
+
+        // Remote Monitor role or non-exclusive layouts never qualify.
+        let remote_launch = fixture.launch(client, Role::RemoteMonitor);
+        assert!(!planned_exclusive_layout(
+            &remote_launch,
+            None,
+            &config,
+            None
+        ));
+        for layout in ["extended", "extended_primary", "disabled", "verify_only"] {
+            let cfg = Config::parse(&format!("virtual_display_layout={layout}")).unwrap();
+            assert!(
+                !planned_exclusive_layout(&stream_launch, None, &cfg, None),
+                "{layout} must not qualify for skip_hotplug_settle"
+            );
+        }
     }
 }

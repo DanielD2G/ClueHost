@@ -120,3 +120,11 @@ test('Overview, Sessions, Library and the shell heartbeat share one /api/session
     globalThis.fetch = realFetch;
   }
 });
+
+test('Overview syncs session.guestStatus on poll and guest actions so the global banner stays fresh', () => {
+  const overview = source('pages/Overview.svelte');
+  assert.match(overview, /function syncDeviceGuests\(next: SessionGuestsStatus \| null\) \{\s*deviceGuests = next;\s*session\.guestStatus = next;\s*\}/);
+  assert.match(overview, /syncDeviceGuests\(await api\.sessionGuests\.status\(\)\)/);
+  assert.match(overview, /syncDeviceGuests\(null\)/);
+  assert.match(overview, /<GuestsCard status=\{deviceGuests\} onchange=\{syncDeviceGuests\} \/>/);
+});

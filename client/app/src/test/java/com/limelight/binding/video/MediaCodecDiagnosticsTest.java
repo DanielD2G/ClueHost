@@ -157,4 +157,122 @@ public class MediaCodecDiagnosticsTest {
             assertTrue(finalCsv.contains("1,2,3"));
         }
     }
+
+    @Test
+    public void codecRecoveryFlushResetsDisplayQueueConfiguredCacheSoWatchReenables() throws Exception {
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
+            ReflectionHelpers.setStaticField(MediaCodecHelper.class, "initialized", true);
+            PreferenceConfiguration prefs = new PreferenceConfiguration();
+            prefs.displayQueueRecovery = true;
+            prefs.framePacing = PreferenceConfiguration.FRAME_PACING_MIN_LATENCY;
+            prefs.vrr = false;
+            MediaCodecDecoderRenderer renderer = new MediaCodecDecoderRenderer(activity.get(), prefs,
+                    null, 0, false, false, "", null);
+            renderer.vsyncIntervalNs = 16_683_000L;
+            renderer.streamFrameRateMilliHz = 60_000;
+            renderer.session.frameRenderedListenerSet = true;
+            renderer.videoDecoder = android.media.MediaCodec.createByCodecName("c2.android.hevc.decoder");
+            renderer.videoDecoder.configure(
+                    android.media.MediaFormat.createVideoFormat("video/hevc", 1920, 1080),
+                    null, null, 0);
+            renderer.videoDecoder.start();
+
+            // Prime DisplayQueueWatch: enabled=true, refreshNs=16_683_000L.
+            assertFalse(renderer.framePresenter.displayQueueDropDue(100_000_000_000L));
+            assertTrue((boolean) ReflectionHelpers.getField(renderer.framePresenter, "displayQueueConfigured"));
+            assertTrue((boolean) ReflectionHelpers.getField(renderer.framePresenter, "lastDqConfiguredEnabled"));
+            assertEquals(16_683_000L,
+                    (long) ReflectionHelpers.getField(renderer.framePresenter, "lastDqConfiguredRefreshNs"));
+
+            // Trigger a codec flush via MediaCodecRecovery: must reset MediaCodecFramePresenter's cache too.
+            renderer.codecRecoveryType.set(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_FLUSH);
+            renderer.codecRecoveryThreadQuiescedFlags =
+                    MediaCodecDecoderRenderer.CR_FLAG_ALL & ~MediaCodecDecoderRenderer.CR_FLAG_INPUT_THREAD;
+            assertTrue(renderer.recovery.doCodecRecoveryIfRequired(MediaCodecDecoderRenderer.CR_FLAG_INPUT_THREAD));
+            assertFalse("flush must reset cached enabled flag so watch re-enables",
+                    (boolean) ReflectionHelpers.getField(renderer.framePresenter, "lastDqConfiguredEnabled"));
+            assertEquals(0L,
+                    (long) ReflectionHelpers.getField(renderer.framePresenter, "lastDqConfiguredRefreshNs"));
+
+            // After flush, displayQueueDropDue re-enables DisplayQueueWatch cleanly.
+            long renderNs = 200_000_000_000L;
+            long refreshNs = 16_683_000L;
+            long ms = 1_000_000L;
+            assertFalse(renderer.framePresenter.displayQueueDropDue(renderNs));
+            assertTrue((boolean) ReflectionHelpers.getField(renderer.framePresenter, "lastDqConfiguredEnabled"));
+            assertEquals(refreshNs,
+                    (long) ReflectionHelpers.getField(renderer.framePresenter, "lastDqConfiguredRefreshNs"));
+
+            // Verify the watch is actually enabled in native (a steady deep wait triggers a probe drop).
+            boolean dropped = false;
+            for (int i = 0; i < 60 * 15; i++) {
+                renderNs += refreshNs;
+                long handoffNs = renderNs - 60 * ms;
+                if (renderer.framePresenter.displayQueueDropDue(handoffNs)) {
+                    dropped = true;
+                    break;
+                }
+                renderer.framePresenter.displayQueue.onRendered(60 * ms, renderNs);
+            }
+            assertTrue("DisplayQueueWatch must be active after codec flush recovery", dropped);
+            renderer.videoDecoder.release();
+        }
+    }
+
+    @Test
+    public void enablingPerformanceOverlayMidStreamDoesNotReportFalseCsvRowsLost() {
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
+            ReflectionHelpers.setStaticField(MediaCodecHelper.class, "initialized", true);
+            PreferenceConfiguration prefs = new PreferenceConfiguration();
+            prefs.enablePerfOverlay = false;
+            MediaCodecDecoderRenderer renderer = new MediaCodecDecoderRenderer(activity.get(), prefs,
+                    null, 0, false, false, "", null);
+            renderer.telemetry.thermalMonitor = new ThermalMonitor(activity.get());
+            renderer.latencyHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+            try {
+                // Simulate >68 s of streaming at 60 FPS (>4096 completed frames) while live CSV is off.
+                renderer.frameLatencyStats.setLiveCsvCaptureEnabled(false);
+                for (int i = 0; i < 5000; i++) {
+                    long base = (i + 1L) * 16_000_000L;
+                    renderer.frameLatencyStats.onDecoderInput(i, i, base, base, base + 1_000_000L, (char) 0);
+                    renderer.frameLatencyStats.onDecoderOutput(0, i, base + 3_000_000L);
+                    renderer.frameLatencyStats.onOutputHandedOff(0, base + 4_000_000L, base + 4_000_000L, false);
+                }
+                assertEquals("evictions while live CSV is off must not count as backlog loss",
+                        0L, renderer.frameLatencyStats.getCsvRowsLost());
+
+                // Also verify that even if pre-enable evictions had accumulated before open, enabling
+                // the overlay mid-stream resets csvRowsLost and never shows a bogus backlog warning.
+                renderer.frameLatencyStats.setLiveCsvCaptureEnabled(true);
+                for (int i = 5000; i < 5200; i++) {
+                    long base = (i + 1L) * 16_000_000L;
+                    renderer.frameLatencyStats.onDecoderInput(i, i, base, base, base + 1_000_000L, (char) 0);
+                    renderer.frameLatencyStats.onDecoderOutput(0, i, base + 3_000_000L);
+                    renderer.frameLatencyStats.onOutputHandedOff(0, base + 4_000_000L, base + 4_000_000L, false);
+                }
+                assertTrue(renderer.frameLatencyStats.getCsvRowsLost() > 0L);
+
+                prefs.enablePerfOverlay = true;
+                renderer.telemetry.updateLatencyCsvAndOverlay();
+                assertNotNull(renderer.latencyCsv);
+                assertEquals("opening live CSV mid-stream must clear pre-enable ring eviction count",
+                        0L, renderer.frameLatencyStats.getCsvRowsLost());
+                assertFalse("overlay must not show false CSV backlog warning: " + renderer.telemetry.latencyOverlay,
+                        renderer.telemetry.latencyOverlay.contains("backlog"));
+
+                // Genuine backlog overflow AFTER live CSV is active must still be counted.
+                for (int i = 5200; i < 10_000; i++) {
+                    long base = (i + 1L) * 16_000_000L;
+                    renderer.frameLatencyStats.onDecoderInput(i, i, base, base, base + 1_000_000L, (char) 0);
+                    renderer.frameLatencyStats.onDecoderOutput(0, i, base + 3_000_000L);
+                    renderer.frameLatencyStats.onOutputHandedOff(0, base + 4_000_000L, base + 4_000_000L, false);
+                }
+                assertTrue("real backlog overflow while live CSV is active must still count",
+                        renderer.frameLatencyStats.getCsvRowsLost() > 0L);
+            } finally {
+                renderer.latencyHandler.removeCallbacksAndMessages(null);
+                renderer.telemetry.closeLatencyCsv();
+            }
+        }
+    }
 }

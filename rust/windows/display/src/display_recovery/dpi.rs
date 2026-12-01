@@ -160,12 +160,19 @@ impl DpiBaseline {
 
 impl Drop for DpiBaseline {
     fn drop(&mut self) {
-        let (last, drop_generation) = {
+        let defer = DEFER_RESTORE.get();
+        let (last, drop_generation, already_deferred) = {
             let mut users = crate::lock_unpoisoned(&USERS);
             *users = users.saturating_sub(1);
-            (*users == 0, GENERATION.load(Ordering::Acquire))
+            let last = *users == 0;
+            let drop_generation = GENERATION.load(Ordering::Acquire);
+            let deferred = last && defer && matches!(self.stage, Stage::Created | Stage::Added);
+            if deferred {
+                DEFERRED.store(true, Ordering::Release);
+            }
+            (last, drop_generation, deferred)
         };
-        if !last {
+        if !last || already_deferred {
             return;
         }
         let owed = || {
@@ -174,13 +181,25 @@ impl Drop for DpiBaseline {
                 false
             })
         };
-        match last_drop(self.stage, DEFER_RESTORE.get(), owed) {
+        match last_drop(self.stage, defer, owed) {
             Restore::Aside => spawn_restore(drop_generation),
             Restore::Deferred => {
-                DEFERRED.store(true, Ordering::Release);
+                mark_deferred(drop_generation);
             }
             Restore::No => {}
         }
+    }
+}
+
+/// Records a deferred restore for `drop_generation` only while holding [`USERS`]
+/// and confirming no newer [`DpiBaseline`] has been acquired since the drop.
+fn mark_deferred(drop_generation: u64) -> bool {
+    let users = crate::lock_unpoisoned(&USERS);
+    if *users == 0 && GENERATION.load(Ordering::Acquire) == drop_generation {
+        DEFERRED.store(true, Ordering::Release);
+        true
+    } else {
+        false
     }
 }
 
@@ -598,8 +617,12 @@ mod tests {
         assert!(!DEFER_RESTORE.get());
     }
 
+    /// Serializes unit tests that mutate the process-global `USERS`/`GENERATION`/`DEFERRED` statics.
+    static GLOBAL_STATE_LOCK: Mutex<()> = Mutex::new(());
+
     #[test]
     fn background_restore_aborts_immediately_when_in_use_or_generation_changes() {
+        let _guard = crate::lock_unpoisoned(&GLOBAL_STATE_LOCK);
         let started = Instant::now();
         wait_for_virtual_displays(Duration::from_secs(5), || true);
         assert!(
@@ -622,6 +645,42 @@ mod tests {
         restore(stale_gen).unwrap();
         assert!(started.elapsed() < Duration::from_millis(100));
         drop(token);
+    }
+
+    #[test]
+    fn deferred_drop_does_not_clobber_concurrent_acquire() {
+        let _guard = crate::lock_unpoisoned(&GLOBAL_STATE_LOCK);
+        DEFERRED.store(false, Ordering::Release);
+
+        // Dropping a Created token while deferring marks DEFERRED under USERS.
+        let mut first = DpiBaseline::acquire();
+        first.created();
+        let gen1 = first.generation;
+        DpiBaseline::while_deferring_restore(|| drop(first));
+        assert!(DEFERRED.load(Ordering::Acquire));
+
+        // A concurrent acquire() clears DEFERRED and advances GENERATION.
+        let second = DpiBaseline::acquire();
+        let gen2 = second.generation;
+        assert!(gen2 > gen1);
+        assert!(!DEFERRED.load(Ordering::Acquire));
+
+        // A delayed mark_deferred(gen1) from an earlier drop must NOT clobber
+        // DEFERRED while the newer token is active.
+        assert!(!mark_deferred(gen1));
+        assert!(!DEFERRED.load(Ordering::Acquire));
+
+        // Even after the newer token drops (users == 0), a stale drop_generation
+        // must still NOT set DEFERRED.
+        drop(second);
+        assert!(!in_use());
+        assert!(!mark_deferred(gen1));
+        assert!(!DEFERRED.load(Ordering::Acquire));
+
+        // Only the matching generation with users == 0 may set DEFERRED.
+        assert!(mark_deferred(gen2));
+        assert!(DEFERRED.load(Ordering::Acquire));
+        DEFERRED.store(false, Ordering::Release);
     }
 
     #[test]

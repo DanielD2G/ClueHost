@@ -54,33 +54,94 @@ final class MediaCodecVsyncPacer {
     private DisplayManager displayManager;
     private long heldPtsUs;
 
-    // Per-stream / per-display-mode cached FramePacingPolicy answers to avoid per-frame JNI churn.
-    private int cachedFrameIntervalFpsMilliHz = Integer.MIN_VALUE;
-    private long cachedFrameIntervalNs;
-    private int cachedExceedsFpsMilliHz = Integer.MIN_VALUE;
-    private long cachedExceedsIntervalNs = Long.MIN_VALUE;
-    private boolean cachedExceedsRefresh;
-    private boolean balancedPacesCached;
-    private boolean cachedBalancedPhaseLock;
-    private boolean cachedBalancedDropLate;
-    private int cachedBalancedFpsMilliHz;
-    private long cachedBalancedIntervalNs;
-    private boolean cachedBalancedPaces;
-    private boolean heldRefreshesCached;
-    private long cachedHeldIntervalNs;
-    private int cachedHeldFpsMilliHz;
-    private boolean cachedHeldVrr;
-    private boolean cachedHeldFractional;
-    private int cachedHeldRefreshes = 1;
-    private boolean schedulesCached;
-    private boolean cachedSchedulesHostTimes;
-    private int cachedSchedulesFramePacing;
-    private boolean cachedSchedulesFrames;
-    private boolean pyroClockCached;
-    private int cachedPyroClockPacing;
-    private boolean cachedPyroClockVrr;
-    private boolean cachedPyroClockLocal;
-    private boolean cachedPyroClockUses;
+    // Immutable cached FramePacingPolicy snapshots so Decoder, Choreographer, and Main threads never
+    // tear 64-bit longs or read mismatched key/value pairs.
+    private static final class FrameIntervalCache {
+        final int fpsMilliHz;
+        final long intervalNs;
+
+        FrameIntervalCache(int fpsMilliHz, long intervalNs) {
+            this.fpsMilliHz = fpsMilliHz;
+            this.intervalNs = intervalNs;
+        }
+    }
+
+    private static final class ExceedsRefreshCache {
+        final int fpsMilliHz;
+        final long intervalNs;
+        final boolean exceeds;
+
+        ExceedsRefreshCache(int fpsMilliHz, long intervalNs, boolean exceeds) {
+            this.fpsMilliHz = fpsMilliHz;
+            this.intervalNs = intervalNs;
+            this.exceeds = exceeds;
+        }
+    }
+
+    private static final class BalancedPacesCache {
+        final boolean phaseLock;
+        final boolean dropLate;
+        final int fpsMilliHz;
+        final long intervalNs;
+        final boolean paces;
+
+        BalancedPacesCache(boolean phaseLock, boolean dropLate, int fpsMilliHz, long intervalNs, boolean paces) {
+            this.phaseLock = phaseLock;
+            this.dropLate = dropLate;
+            this.fpsMilliHz = fpsMilliHz;
+            this.intervalNs = intervalNs;
+            this.paces = paces;
+        }
+    }
+
+    private static final class HeldRefreshesCache {
+        final long intervalNs;
+        final int fpsMilliHz;
+        final boolean vrr;
+        final boolean fractional;
+        final int refreshes;
+
+        HeldRefreshesCache(long intervalNs, int fpsMilliHz, boolean vrr, boolean fractional, int refreshes) {
+            this.intervalNs = intervalNs;
+            this.fpsMilliHz = fpsMilliHz;
+            this.vrr = vrr;
+            this.fractional = fractional;
+            this.refreshes = refreshes;
+        }
+    }
+
+    private static final class SchedulesCache {
+        final boolean hostFrameTimes;
+        final int framePacing;
+        final boolean schedules;
+
+        SchedulesCache(boolean hostFrameTimes, int framePacing, boolean schedules) {
+            this.hostFrameTimes = hostFrameTimes;
+            this.framePacing = framePacing;
+            this.schedules = schedules;
+        }
+    }
+
+    private static final class PyroClockCache {
+        final int framePacing;
+        final boolean vrr;
+        final boolean local;
+        final boolean uses;
+
+        PyroClockCache(int framePacing, boolean vrr, boolean local, boolean uses) {
+            this.framePacing = framePacing;
+            this.vrr = vrr;
+            this.local = local;
+            this.uses = uses;
+        }
+    }
+
+    private volatile FrameIntervalCache frameIntervalCache;
+    private volatile ExceedsRefreshCache exceedsRefreshCache;
+    private volatile BalancedPacesCache balancedPacesCache;
+    private volatile HeldRefreshesCache heldRefreshesCache;
+    private volatile SchedulesCache schedulesCache;
+    private volatile PyroClockCache pyroClockCache;
     // Tracks whether native HoldStamp currently holds non-default state so 1:1 refresh frames skip JNI reset.
     private boolean holdStampActive;
 
@@ -91,12 +152,13 @@ final class MediaCodecVsyncPacer {
     }
 
     long cachedFrameIntervalNs(int fpsMilliHz) {
-        if (fpsMilliHz != cachedFrameIntervalFpsMilliHz) {
-            long interval = FramePacingPolicy.frameIntervalNs(fpsMilliHz);
-            cachedFrameIntervalNs = interval;
-            cachedFrameIntervalFpsMilliHz = fpsMilliHz;
+        FrameIntervalCache cache = frameIntervalCache;
+        if (cache != null && cache.fpsMilliHz == fpsMilliHz) {
+            return cache.intervalNs;
         }
-        return cachedFrameIntervalNs;
+        long interval = FramePacingPolicy.frameIntervalNs(fpsMilliHz);
+        frameIntervalCache = new FrameIntervalCache(fpsMilliHz, interval);
+        return interval;
     }
 
     boolean hasOutputDrainTimeRemaining(long elapsedNs, int fpsMilliHz) {
@@ -107,27 +169,26 @@ final class MediaCodecVsyncPacer {
     private boolean cachedSchedulesFrames() {
         boolean hostTimes = r.hostFrameTimes;
         int pacing = r.prefs.framePacing;
-        if (!schedulesCached || hostTimes != cachedSchedulesHostTimes || pacing != cachedSchedulesFramePacing) {
-            cachedSchedulesHostTimes = hostTimes;
-            cachedSchedulesFramePacing = pacing;
-            cachedSchedulesFrames = FramePacingPolicy.schedulesFrames(hostTimes, pacing);
-            schedulesCached = true;
+        SchedulesCache cache = schedulesCache;
+        if (cache != null && cache.hostFrameTimes == hostTimes && cache.framePacing == pacing) {
+            return cache.schedules;
         }
-        return cachedSchedulesFrames;
+        boolean schedules = FramePacingPolicy.schedulesFrames(hostTimes, pacing);
+        schedulesCache = new SchedulesCache(hostTimes, pacing, schedules);
+        return schedules;
     }
 
     private boolean cachedUsesPyroWaveDisplayClock() {
         int pacing = r.prefs.framePacing;
         boolean vrr = r.prefs.vrr;
         boolean local = r.outputVsyncAvailable;
-        if (!pyroClockCached || pacing != cachedPyroClockPacing || vrr != cachedPyroClockVrr || local != cachedPyroClockLocal) {
-            cachedPyroClockPacing = pacing;
-            cachedPyroClockVrr = vrr;
-            cachedPyroClockLocal = local;
-            cachedPyroClockUses = FramePacingPolicy.usesPyroWaveDisplayClock(pacing, vrr, local);
-            pyroClockCached = true;
+        PyroClockCache cache = pyroClockCache;
+        if (cache != null && cache.framePacing == pacing && cache.vrr == vrr && cache.local == local) {
+            return cache.uses;
         }
-        return cachedPyroClockUses;
+        boolean uses = FramePacingPolicy.usesPyroWaveDisplayClock(pacing, vrr, local);
+        pyroClockCache = new PyroClockCache(pacing, vrr, local, uses);
+        return uses;
     }
 
     DisplayManager.DisplayListener createDisplayListener() {
@@ -515,21 +576,17 @@ final class MediaCodecVsyncPacer {
         if (intervalNs <= 0) return 1;
         boolean vrr = vrrForHolds(arr);
         int fpsMilliHz = r.streamFrameRateMilliHz;
-        if (heldRefreshesCached
-                && intervalNs == cachedHeldIntervalNs
-                && fpsMilliHz == cachedHeldFpsMilliHz
-                && vrr == cachedHeldVrr
-                && fractional == cachedHeldFractional) {
-            return cachedHeldRefreshes;
+        HeldRefreshesCache cache = heldRefreshesCache;
+        if (cache != null
+                && intervalNs == cache.intervalNs
+                && fpsMilliHz == cache.fpsMilliHz
+                && vrr == cache.vrr
+                && fractional == cache.fractional) {
+            return cache.refreshes;
         }
         int refreshes = FramePacingPolicy.refreshesPerFrame(1e9 / intervalNs, fpsMilliHz / 1000.0,
                 vrr, fractional);
-        cachedHeldIntervalNs = intervalNs;
-        cachedHeldFpsMilliHz = fpsMilliHz;
-        cachedHeldVrr = vrr;
-        cachedHeldFractional = fractional;
-        cachedHeldRefreshes = refreshes;
-        heldRefreshesCached = true;
+        heldRefreshesCache = new HeldRefreshesCache(intervalNs, fpsMilliHz, vrr, fractional, refreshes);
         return refreshes;
     }
 
@@ -656,13 +713,12 @@ final class MediaCodecVsyncPacer {
     }
 
     private boolean streamExceedsDisplayRefresh(int fpsMilliHz, long intervalNs) {
-        if (fpsMilliHz == cachedExceedsFpsMilliHz && intervalNs == cachedExceedsIntervalNs) {
-            return cachedExceedsRefresh;
+        ExceedsRefreshCache cache = exceedsRefreshCache;
+        if (cache != null && fpsMilliHz == cache.fpsMilliHz && intervalNs == cache.intervalNs) {
+            return cache.exceeds;
         }
         boolean exceeds = FramePacingPolicy.streamExceedsDisplayRefresh(fpsMilliHz, intervalNs);
-        cachedExceedsFpsMilliHz = fpsMilliHz;
-        cachedExceedsIntervalNs = intervalNs;
-        cachedExceedsRefresh = exceeds;
+        exceedsRefreshCache = new ExceedsRefreshCache(fpsMilliHz, intervalNs, exceeds);
         return exceeds;
     }
 
@@ -678,20 +734,16 @@ final class MediaCodecVsyncPacer {
         if (!r.outputVsyncAvailable) return true;
         boolean phaseLock = r.hostPhaseLock;
         boolean dropLate = r.prefs.dropLateFrames;
-        if (balancedPacesCached
-                && phaseLock == cachedBalancedPhaseLock
-                && dropLate == cachedBalancedDropLate
-                && fpsMilliHz == cachedBalancedFpsMilliHz
-                && intervalNs == cachedBalancedIntervalNs) {
-            return cachedBalancedPaces;
+        BalancedPacesCache cache = balancedPacesCache;
+        if (cache != null
+                && phaseLock == cache.phaseLock
+                && dropLate == cache.dropLate
+                && fpsMilliHz == cache.fpsMilliHz
+                && intervalNs == cache.intervalNs) {
+            return cache.paces;
         }
         boolean paces = FramePacingPolicy.balancedPacesOnVsync(phaseLock, dropLate, fpsMilliHz, intervalNs);
-        cachedBalancedPhaseLock = phaseLock;
-        cachedBalancedDropLate = dropLate;
-        cachedBalancedFpsMilliHz = fpsMilliHz;
-        cachedBalancedIntervalNs = intervalNs;
-        cachedBalancedPaces = paces;
-        balancedPacesCached = true;
+        balancedPacesCache = new BalancedPacesCache(phaseLock, dropLate, fpsMilliHz, intervalNs, paces);
         return paces;
     }
 

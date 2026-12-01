@@ -194,15 +194,15 @@ public class ComputerManagerService extends Service {
         public void startPolling(ComputerManagerListener listener) {
             if (destroyed) return;
             ComputerManagerService.this.listener = listener;
-            long handle;
             synchronized (hostManagerLock) {
                 if (destroyed) return;
                 pollingActive = true;
-                handle = hostManagerHandle;
+                if (hostManagerHandle != 0) {
+                    NightjarHostsJni.hostManagerStartPolling(hostManagerHandle);
+                }
             }
             DiscoveryService.DiscoveryBinder discovery = discoveryBinder;
             if (discovery != null) discovery.startDiscovery(MDNS_QUERY_PERIOD_MS);
-            if (handle != 0) NightjarHostsJni.hostManagerStartPolling(handle);
         }
 
         public boolean waitForReady() {
@@ -317,12 +317,12 @@ public class ComputerManagerService extends Service {
     public boolean onUnbind(Intent intent) {
         DiscoveryService.DiscoveryBinder discovery = discoveryBinder;
         if (discovery != null) discovery.stopDiscovery();
-        long handle;
         synchronized (hostManagerLock) {
             pollingActive = false;
-            handle = hostManagerHandle;
+            if (hostManagerHandle != 0) {
+                NightjarHostsJni.hostManagerStopPolling(hostManagerHandle);
+            }
         }
-        if (handle != 0) NightjarHostsJni.hostManagerStopPolling(handle);
         listener = null;
         return false;
     }
@@ -517,10 +517,13 @@ public class ComputerManagerService extends Service {
                     updateVpnState(connMgr, network, caps);
                 }
                 @Override public void onLost(Network network) {
-                    if (network != null && network.equals(vpnNetwork)) {
-                        vpnNetwork = null;
-                        long handle = hostManagerHandle;
-                        if (handle != 0) NightjarHostsJni.hostManagerSetVpnActive(handle, false);
+                    synchronized (hostManagerLock) {
+                        if (network != null && network.equals(vpnNetwork)) {
+                            vpnNetwork = null;
+                            if (hostManagerHandle != 0) {
+                                NightjarHostsJni.hostManagerSetVpnActive(hostManagerHandle, false);
+                            }
+                        }
                     }
                     long handle = hostManagerHandle;
                     long atMs = handle == 0 ? 0L : NightjarHostsJni.hostManagerNowMs(handle);
@@ -563,8 +566,6 @@ public class ComputerManagerService extends Service {
                 }
                 InternetPlay.migrateLegacyToManager(this, opened);
             }
-            boolean startPollingNow;
-            boolean vpnActiveNow;
             synchronized (hostManagerLock) {
                 if (destroyed) {
                     if (opened != 0) {
@@ -575,13 +576,10 @@ public class ComputerManagerService extends Service {
                 }
                 hostManagerHandle = opened;
                 opened = 0;
-                startPollingNow = pollingActive;
-                vpnActiveNow = vpnNetwork != null;
-            }
-            long handle = hostManagerHandle;
-            if (handle != 0) {
-                if (vpnActiveNow) NightjarHostsJni.hostManagerSetVpnActive(handle, true);
-                if (startPollingNow && !destroyed) NightjarHostsJni.hostManagerStartPolling(handle);
+                if (hostManagerHandle != 0) {
+                    if (vpnNetwork != null) NightjarHostsJni.hostManagerSetVpnActive(hostManagerHandle, true);
+                    if (pollingActive) NightjarHostsJni.hostManagerStartPolling(hostManagerHandle);
+                }
             }
         } finally {
             if (opened != 0) NightjarHostsJni.hostManagerDestroy(opened);
@@ -597,9 +595,12 @@ public class ComputerManagerService extends Service {
 
     private void updateVpnState(ConnectivityManager connMgr, Network network, NetworkCapabilities caps) {
         boolean isVpn = caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN);
-        vpnNetwork = isVpn ? network : null;
-        long handle = hostManagerHandle;
-        if (handle != 0) NightjarHostsJni.hostManagerSetVpnActive(handle, isVpn);
+        synchronized (hostManagerLock) {
+            vpnNetwork = isVpn ? network : null;
+            if (hostManagerHandle != 0) {
+                NightjarHostsJni.hostManagerSetVpnActive(hostManagerHandle, isVpn);
+            }
+        }
     }
 
     private void pumpHostEvents() {

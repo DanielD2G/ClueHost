@@ -349,10 +349,7 @@ impl Ndl {
     /// Reloads with another audio channel count when the stream's differs from the load's.
     pub fn ensure_channels(&self, generation: u64, channels: u8) -> Result<bool, String> {
         let mut state = self.write();
-        if !state.loaded
-            || (generation != 0 && state.load_gen != generation)
-            || state.channels == channels
-        {
+        if !state.loaded || generation == 0 || state.load_gen != generation || state.channels == channels {
             return Ok(false);
         }
         state.channels = channels;
@@ -410,7 +407,7 @@ impl Ndl {
     /// Ignored if `generation` does not match the currently loaded stream generation.
     pub fn set_hdr_generation(&self, generation: u64, hdr: Option<HdrInfo>) {
         let mut state = self.write();
-        if !state.loaded || (generation != 0 && state.load_gen != generation) {
+        if !state.loaded || generation == 0 || state.load_gen != generation {
             return;
         }
         let had = state.hdr.is_some();
@@ -606,5 +603,46 @@ mod tests {
         assert!(unload_thread.join().expect("unload join"));
         assert!(!UNLOAD_SAW_VIDEO_IN_FLIGHT.load(Ordering::SeqCst));
         assert_eq!(UNLOAD_CALLS.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn generation_zero_is_rejected_by_set_hdr_and_ensure_channels() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let ndl = fake_ndl();
+
+        let gen1 = ndl.load(3840, 2160, VIDEO_H265, 2).expect("load stream");
+        assert!(gen1 > 0);
+        let loads_after_open = LOAD_CALLS.load(Ordering::SeqCst);
+
+        let hdr = HdrInfo {
+            max_display_mastering_luminance: 10_000_000,
+            transfer_characteristics: 16,
+            color_primaries: 9,
+            matrix_coeffs: 9,
+            ..Default::default()
+        };
+
+        // generation == 0 must NOT act as a wildcard for HDR or channel reload.
+        ndl.set_hdr_generation(0, Some(hdr));
+        assert_eq!(HDR_CALLS.load(Ordering::SeqCst), 0);
+        assert!(ndl.read().hdr.is_none());
+
+        assert_eq!(ndl.ensure_channels(0, 6), Ok(false));
+        assert_eq!(LOAD_CALLS.load(Ordering::SeqCst), loads_after_open);
+        assert_eq!(ndl.read().channels, 2);
+
+        // Valid generation applies HDR; generation == 0 must not clear it or reload.
+        ndl.set_hdr_generation(gen1, Some(hdr));
+        assert_eq!(HDR_CALLS.load(Ordering::SeqCst), 1);
+        assert!(ndl.read().hdr.is_some());
+
+        ndl.set_hdr_generation(0, None);
+        assert!(ndl.read().hdr.is_some());
+        assert_eq!(LOAD_CALLS.load(Ordering::SeqCst), loads_after_open);
+
+        // Valid generation reloads audio channels as expected.
+        assert_eq!(ndl.ensure_channels(gen1, 6), Ok(true));
+        assert_eq!(ndl.read().channels, 6);
+        assert_eq!(LOAD_CALLS.load(Ordering::SeqCst), loads_after_open + 1);
     }
 }

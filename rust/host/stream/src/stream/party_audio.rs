@@ -246,9 +246,13 @@ fn run_control_task(task: ControlTask) {
                 queue_broadcast(&mut inner, &hub.voice_bus, &hub.outgoing_pending);
                 return;
             }
-            let _ = hub.set_host_output_mode(&host, mode);
-            let mut inner = hub.inner.lock().unwrap_or_else(PoisonError::into_inner);
-            queue_broadcast(&mut inner, &hub.voice_bus, &hub.outgoing_pending);
+            let _ = hub.set_host_output_mode(&host, mode, Some(epoch), Some(&session));
+            if hub.teardown_epoch.load(Ordering::Acquire) == epoch
+                && !host.stop.load(Ordering::Acquire)
+            {
+                let mut inner = hub.inner.lock().unwrap_or_else(PoisonError::into_inner);
+                queue_broadcast(&mut inner, &hub.voice_bus, &hub.outgoing_pending);
+            }
         }
         ControlTask::UnregisterStream { host, launch_id } => {
             let Some(host) = host.upgrade() else {
@@ -788,7 +792,7 @@ impl PartyHub {
         }
 
         if let Some(mode) = write.host_output_mode {
-            self.set_host_output_mode(h, mode)?;
+            self.set_host_output_mode(h, mode, None, None)?;
         }
 
         let snapshot = {
@@ -875,13 +879,41 @@ impl PartyHub {
         Ok(finish_api_state(snapshot, probe_endpoint))
     }
 
-    fn set_host_output_mode(&self, h: &Shared, mode: HostOutputMode) -> Result<(), Failure> {
+    fn host_output_cancelled(
+        &self,
+        h: &Shared,
+        mode: HostOutputMode,
+        expected_epoch: Option<u64>,
+        session: Option<&Weak<Session>>,
+    ) -> bool {
+        if let Some(expected) = expected_epoch
+            && self.teardown_epoch.load(Ordering::Acquire) != expected
+        {
+            return true;
+        }
+        if h.stop.load(Ordering::Acquire) {
+            return true;
+        }
+        mode == HostOutputMode::CouchMirror
+            && session.is_some_and(|weak| weak.upgrade().is_none_or(|s| s.stopping()))
+    }
+
+    fn set_host_output_mode(
+        &self,
+        h: &Shared,
+        mode: HostOutputMode,
+        expected_epoch: Option<u64>,
+        session: Option<&Weak<Session>>,
+    ) -> Result<(), Failure> {
         // Serialize all mirror start/stop/recover transitions so any prior mirror is stopped and
         // recovered before a new one snapshots speaker mute/volume and writes its recovery journal.
         let _lifecycle = self
             .mirror_lifecycle
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        if self.host_output_cancelled(h, mode, expected_epoch, session) {
+            return Err(Failure::from(Refusal::NoSession));
+        }
         let existing_mode = self
             .inner
             .lock()
@@ -922,7 +954,9 @@ impl PartyHub {
                 if h.reconnect_fixture.is_some() || self.logical_mirror_only_for_test() {
                     // GPU-free test harness: toggle logical state without opening real WASAPI.
                     let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-                    if inner.participants.is_empty() {
+                    if inner.participants.is_empty()
+                        || self.host_output_cancelled(h, mode, expected_epoch, session)
+                    {
                         return Err(Failure::from(Refusal::NoSession));
                     }
                     inner.host_output_mode = HostOutputMode::CouchMirror;
@@ -969,6 +1003,9 @@ impl PartyHub {
                     drop(old);
                     let _ = audio_party_route::recover(&h.directory);
                 }
+                if self.host_output_cancelled(h, mode, expected_epoch, session) {
+                    return Err(Failure::from(Refusal::NoSession));
+                }
                 let weak_host = Arc::downgrade(h);
                 let on_fault: Arc<dyn Fn(String) + Send + Sync> = Arc::new(move |reason| {
                     if let Some(host) = weak_host.upgrade() {
@@ -981,7 +1018,9 @@ impl PartyHub {
                         let stale_mirror = {
                             let mut inner =
                                 self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-                            if inner.participants.is_empty() {
+                            if inner.participants.is_empty()
+                                || self.host_output_cancelled(h, mode, expected_epoch, session)
+                            {
                                 Some(mirror)
                             } else {
                                 inner.host_output_mode = HostOutputMode::CouchMirror;
@@ -1008,6 +1047,9 @@ impl PartyHub {
                         Ok(())
                     }
                     Err(error) => {
+                        if self.host_output_cancelled(h, mode, expected_epoch, session) {
+                            return Err(Failure::from(Refusal::NoSession));
+                        }
                         tracing::warn!(%error, "party audio: couch mirror could not start");
                         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
                         inner.host_output_mode = HostOutputMode::RemoteOnly;
@@ -2161,6 +2203,93 @@ mod tests {
             hub.inner.lock().unwrap().host_output_mode,
             HostOutputMode::RemoteOnly,
             "FIFO unregister after SetHostOutput must leave host output reset to RemoteOnly"
+        );
+    }
+
+    #[test]
+    fn set_host_output_rejected_after_teardown_epoch_bump_under_mirror_lifecycle() {
+        let f = Fixture::new();
+        let hub = f.host.party_audio.clone();
+        hub.logical_mirror_only.store(true, Ordering::Release);
+
+        let owner = opted_in_session(&f, "owner-teardown-race", false);
+        let _ = hub.register_stream(&owner);
+        let initial_epoch = hub.teardown_epoch.load(Ordering::Acquire);
+
+        // Hold `mirror_lifecycle` to simulate `teardown()` running concurrently while an async
+        // `SetHostOutput(CouchMirror)` worker already passed its pre-lock check and waits on
+        // `mirror_lifecycle`.
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let guard = hub.mirror_lifecycle.lock().unwrap();
+        let host_bg = f.host.clone();
+        let owner_weak = Arc::downgrade(&owner);
+        let worker = thread::spawn(move || {
+            entered_tx.send(()).unwrap();
+            let result = host_bg.party_audio.set_host_output_mode(
+                &host_bg,
+                HostOutputMode::CouchMirror,
+                Some(initial_epoch),
+                Some(&owner_weak),
+            );
+            done_tx.send(result).unwrap();
+        });
+        entered_rx.recv().unwrap();
+        assert!(
+            done_rx.recv_timeout(Duration::from_millis(30)).is_err(),
+            "set_host_output_mode must wait on mirror_lifecycle"
+        );
+
+        // Teardown bumps `teardown_epoch` and completes while participants are still registered.
+        hub.teardown_epoch.fetch_add(1, Ordering::AcqRel);
+        drop(guard);
+
+        let result = done_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("worker finishes once mirror_lifecycle releases");
+        worker.join().unwrap();
+        assert!(
+            result.is_err(),
+            "SetHostOutput(CouchMirror) must be rejected after teardown_epoch bumped"
+        );
+        assert_eq!(
+            hub.inner.lock().unwrap().host_output_mode,
+            HostOutputMode::RemoteOnly
+        );
+
+        // A stopping session is also rejected under `mirror_lifecycle` even at the current epoch.
+        let current_epoch = hub.teardown_epoch.load(Ordering::Acquire);
+        owner.stop();
+        assert!(
+            hub.set_host_output_mode(
+                &f.host,
+                HostOutputMode::CouchMirror,
+                Some(current_epoch),
+                Some(&Arc::downgrade(&owner)),
+            )
+            .is_err()
+        );
+        assert_eq!(
+            hub.inner.lock().unwrap().host_output_mode,
+            HostOutputMode::RemoteOnly
+        );
+
+        // Host stop also blocks any new mirror start.
+        let fresh_owner = opted_in_session(&f, "owner-host-stop", false);
+        let _ = hub.register_stream(&fresh_owner);
+        f.host.stop.store(true, Ordering::Release);
+        assert!(
+            hub.set_host_output_mode(
+                &f.host,
+                HostOutputMode::CouchMirror,
+                Some(current_epoch),
+                Some(&Arc::downgrade(&fresh_owner)),
+            )
+            .is_err()
+        );
+        assert_eq!(
+            hub.inner.lock().unwrap().host_output_mode,
+            HostOutputMode::RemoteOnly
         );
     }
 }

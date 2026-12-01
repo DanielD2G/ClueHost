@@ -88,7 +88,7 @@ final class MediaCodecRecovery {
                 r.decoderDepthBase = r.numFramesIn - r.numFramesOut;
                 r.submitWork.reset();
                 r.framePresenter.cadenceGuard.onFlushOrReset();
-                PacingCadenceGuard.resetAccumulators(r.debt, r.residency, r.framePresenter.displayQueue);
+                r.framePresenter.resetAccumulators();
                 if (r.hostFrameTimes) {
                     r.hostFrameClock.reset();
                     r.presentScheduler.reset();

@@ -75,6 +75,16 @@ pub struct Node {
     shared: Arc<Shared>,
 }
 
+#[cfg(test)]
+pub(crate) struct NodeProbe(std::sync::Weak<Shared>);
+
+#[cfg(test)]
+impl NodeProbe {
+    pub(crate) fn is_alive(&self) -> bool {
+        self.0.upgrade().is_some()
+    }
+}
+
 struct Shared {
     socket: UdpSocket,
     clock: Instant,
@@ -142,18 +152,39 @@ impl Node {
     }
 
     pub fn set_handler(&self, handler: Handler) {
-        let mut state = self.shared.state.lock().unwrap();
-        state.handler = Some(Arc::new(handler));
-        self.shared.handler_version.fetch_add(1, Ordering::Release);
+        let old = {
+            let mut state = self.shared.state.lock().unwrap();
+            let old = state.handler.replace(Arc::new(handler));
+            self.shared.handler_version.fetch_add(1, Ordering::Release);
+            old
+        };
+        drop(old);
+    }
+
+    pub fn clear_handler(&self) {
+        let old = {
+            let mut state = self.shared.state.lock().unwrap();
+            let old = state.handler.take();
+            self.shared.handler_version.fetch_add(1, Ordering::Release);
+            old
+        };
+        drop(old);
     }
 
     pub fn is_stopped(&self) -> bool {
         self.shared.stop.load(Ordering::Acquire)
     }
 
-    /// Stops receiving; the socket closes once the last clone is gone.
+    /// Stops receiving and releases any installed handler; the socket closes once the last clone
+    /// is gone.
     pub fn stop(&self) {
         self.shared.stop.store(true, Ordering::Release);
+        self.clear_handler();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn alive_probe(&self) -> NodeProbe {
+        NodeProbe(Arc::downgrade(&self.shared))
     }
 
     fn resolve(&self, entry: &str) -> Vec<SocketAddr> {
@@ -395,14 +426,22 @@ impl Node {
     }
 }
 
-/// Transient per-datagram receive errors that should immediately continue without sleeping:
-/// timeouts, interrupts, ICMP unreachable/reset from NAT punches, oversized datagrams
-/// (`WSAEMSGSIZE`/`EMSGSIZE`), network/host transitions, and transient kernel buffer pressure.
+/// Maximum consecutive non-timeout transient receive errors allowed without backing off.
+/// Keeps brief per-datagram ICMP/oversize bursts zero-latency while guaranteeing that a
+/// persistent interface-down or kernel buffer error can never spin a CPU core at 100%.
+const MAX_IMMEDIATE_RECV_ERRORS: u32 = 16;
+const TRANSIENT_ERROR_BACKOFF: Duration = Duration::from_millis(20);
+const PERSISTENT_ERROR_BACKOFF: Duration = Duration::from_millis(50);
+
+/// Transient per-datagram receive errors that may immediately continue without sleeping up to
+/// [`MAX_IMMEDIATE_RECV_ERRORS`] consecutive times: timeouts, interrupts, ICMP
+/// unreachable/reset from NAT punches, oversized datagrams (`WSAEMSGSIZE`/`EMSGSIZE`), and
+/// transient kernel buffer/route blips. Interface-down errors (`NetworkDown`/`ENETDOWN`/
+/// `WSAENETDOWN`) are excluded so a downed interface backs off immediately.
 pub(crate) fn is_transient_recv_error(error: &io::Error) -> bool {
     #[cfg(windows)]
     const TRANSIENT_OS_ERRORS: &[i32] = &[
         10040, // WSAEMSGSIZE
-        10050, // WSAENETDOWN
         10051, // WSAENETUNREACH
         10052, // WSAENETRESET
         10055, // WSAENOBUFS
@@ -412,7 +451,6 @@ pub(crate) fn is_transient_recv_error(error: &io::Error) -> bool {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     const TRANSIENT_OS_ERRORS: &[i32] = &[
         90,  // EMSGSIZE
-        100, // ENETDOWN
         101, // ENETUNREACH
         102, // ENETRESET
         105, // ENOBUFS
@@ -422,7 +460,6 @@ pub(crate) fn is_transient_recv_error(error: &io::Error) -> bool {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     const TRANSIENT_OS_ERRORS: &[i32] = &[
         40, // EMSGSIZE
-        50, // ENETDOWN
         51, // ENETUNREACH
         52, // ENETRESET
         55, // ENOBUFS
@@ -446,7 +483,6 @@ pub(crate) fn is_transient_recv_error(error: &io::Error) -> bool {
             | io::ErrorKind::ConnectionReset
             | io::ErrorKind::ConnectionRefused
             | io::ErrorKind::ConnectionAborted
-            | io::ErrorKind::NetworkDown
             | io::ErrorKind::NetworkUnreachable
             | io::ErrorKind::HostUnreachable
     ) || error
@@ -454,10 +490,35 @@ pub(crate) fn is_transient_recv_error(error: &io::Error) -> bool {
         .is_some_and(|code| TRANSIENT_OS_ERRORS.contains(&code))
 }
 
+/// Returns how long [`receive`] should sleep after a `recv_from` error and updates
+/// `consecutive_errors`.
+pub(crate) fn recv_error_backoff(
+    error: &io::Error,
+    consecutive_errors: &mut u32,
+) -> Option<Duration> {
+    if matches!(
+        error.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+    ) {
+        *consecutive_errors = 0;
+        return None;
+    }
+    if is_transient_recv_error(error) {
+        *consecutive_errors = consecutive_errors.saturating_add(1);
+        if *consecutive_errors >= MAX_IMMEDIATE_RECV_ERRORS {
+            return Some(TRANSIENT_ERROR_BACKOFF);
+        }
+        return None;
+    }
+    *consecutive_errors = consecutive_errors.saturating_add(1);
+    Some(PERSISTENT_ERROR_BACKOFF)
+}
+
 fn receive(shared: Arc<Shared>) {
     let mut buffer = vec![0u8; UDP_BUFFER_SIZE];
     let mut handler: Option<Arc<Handler>> = None;
     let mut version = 0;
+    let mut consecutive_errors: u32 = 0;
     // Checked after every receive, timeouts included: a replaced handler (and the path it
     // holds) goes within a read timeout, and one set during a wait takes what ended it.
     let mut refresh = |handler: &mut Option<Arc<Handler>>| {
@@ -471,13 +532,14 @@ fn receive(shared: Arc<Shared>) {
         let received = shared.socket.recv_from(&mut buffer);
         refresh(&mut handler);
         let (length, from) = match received {
-            Ok(received) => received,
-            // Timeouts, per-datagram ICMP/oversize errors, and transient network blips.
-            Err(e) if is_transient_recv_error(&e) => {
-                continue;
+            Ok(received) => {
+                consecutive_errors = 0;
+                received
             }
-            Err(_) => {
-                thread::sleep(Duration::from_millis(50));
+            Err(e) => {
+                if let Some(delay) = recv_error_backoff(&e, &mut consecutive_errors) {
+                    thread::sleep(delay);
+                }
                 continue;
             }
         };
@@ -742,6 +804,98 @@ mod tests {
         )));
         assert!(
             !is_transient_recv_error(&io::Error::new(io::ErrorKind::PermissionDenied, "fatal"))
+        );
+    }
+
+    #[test]
+    fn recv_error_backoff_prevents_spin_on_netdown_and_repeated_enobufs() {
+        #[cfg(windows)]
+        let (netdown_code, enobufs_code) = (10050, 10055);
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        let (netdown_code, enobufs_code) = (100, 105);
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        let (netdown_code, enobufs_code) = (50, 55);
+        #[cfg(not(any(
+            windows,
+            target_os = "linux",
+            target_os = "android",
+            target_os = "macos",
+            target_os = "ios"
+        )))]
+        let (netdown_code, enobufs_code) = (0, 0);
+
+        // NetworkDown / ENETDOWN must back off immediately from the very first error.
+        let mut consecutive = 0;
+        let kind_netdown = io::Error::new(io::ErrorKind::NetworkDown, "interface down");
+        assert!(!is_transient_recv_error(&kind_netdown));
+        assert_eq!(
+            recv_error_backoff(&kind_netdown, &mut consecutive),
+            Some(PERSISTENT_ERROR_BACKOFF)
+        );
+        if netdown_code != 0 {
+            let mut c = 0;
+            let os_netdown = io::Error::from_raw_os_error(netdown_code);
+            assert!(!is_transient_recv_error(&os_netdown));
+            assert_eq!(
+                recv_error_backoff(&os_netdown, &mut c),
+                Some(PERSISTENT_ERROR_BACKOFF)
+            );
+        }
+
+        // Transient errors like ENOBUFS / ConnectionReset skip sleep for brief bursts, then
+        // back off once consecutive errors reach MAX_IMMEDIATE_RECV_ERRORS.
+        let repeated = if enobufs_code != 0 {
+            io::Error::from_raw_os_error(enobufs_code)
+        } else {
+            io::Error::from(io::ErrorKind::ConnectionReset)
+        };
+        let mut c = 0;
+        for i in 1..MAX_IMMEDIATE_RECV_ERRORS {
+            assert_eq!(
+                recv_error_backoff(&repeated, &mut c),
+                None,
+                "burst error #{i} should continue without sleep"
+            );
+        }
+        assert_eq!(
+            recv_error_backoff(&repeated, &mut c),
+            Some(TRANSIENT_ERROR_BACKOFF),
+            "sustained transient errors must back off to avoid 100% CPU spin"
+        );
+        assert_eq!(
+            recv_error_backoff(&repeated, &mut c),
+            Some(TRANSIENT_ERROR_BACKOFF)
+        );
+
+        // A read timeout resets the consecutive error streak.
+        assert_eq!(
+            recv_error_backoff(&io::Error::from(io::ErrorKind::TimedOut), &mut c),
+            None
+        );
+        assert_eq!(c, 0);
+        assert_eq!(recv_error_backoff(&repeated, &mut c), None);
+    }
+
+    #[test]
+    fn stop_clears_handler_and_breaks_self_reference() {
+        let node = Node::bind("127.0.0.1:0".parse().unwrap(), Vec::new()).unwrap();
+        let probe = node.alive_probe();
+        // Capture a strong clone of `node` inside its own handler: without `clear_handler()` in
+        // `Node::stop()`, this would form a permanent `Arc` cycle.
+        let captured = node.clone();
+        node.set_handler(Box::new(move |_datagram, _from| {
+            let _ = captured.now();
+        }));
+        node.stop();
+        drop(node);
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while probe.is_alive() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            !probe.is_alive(),
+            "Node::stop() must clear handler so Node::shared drops without an Arc cycle"
         );
     }
 }

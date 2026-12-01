@@ -13,8 +13,8 @@ use super::scale::{
 };
 use super::turn::{Follow, PhysicalTurn, adjust_physical, plan_physical_turn};
 use super::virtual_dd::{
-    acquire_and_verify_layout, planned_exclusive_layout, remembered_resolution,
-    resolve_virtual_identity, select_virtual_mode,
+    acquire_and_verify_layout, remembered_resolution, resolve_virtual_identity,
+    select_virtual_mode, should_skip_hotplug_settle,
 };
 use super::window_target::{configured_window, configured_window_open};
 use super::{AppliedMode, Prepared};
@@ -388,9 +388,16 @@ impl Prepared {
                 .then(|| crate::win_bridge::render_resolver(config, Some(launch.warnings.clone()))),
             joins: joined_mode.is_some(),
             mode_list_mhz: stream.fps_millihz(),
-            skip_hotplug_settle: virtual_mode
-                && retained.is_none()
-                && planned_exclusive_layout(launch, app.as_ref(), config, client_display),
+            skip_hotplug_settle: should_skip_hotplug_settle(
+                virtual_mode,
+                retained.is_some(),
+                joined_any,
+                display_arrangement::has_active_lease(),
+                launch,
+                app.as_ref(),
+                config,
+                client_display,
+            ),
         };
         let original = if virtual_mode && retained.is_none() && launch.role == Role::Stream {
             display::Snapshot::capture()

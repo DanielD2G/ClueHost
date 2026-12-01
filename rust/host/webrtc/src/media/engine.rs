@@ -229,15 +229,20 @@ impl Engine {
     }
 
     /// Initiate a host-side ICE restart on the existing `Rtc` while keeping our bound UDP socket's
-    /// local host candidates. Returns the SDP offer text to send over signalling.
+    /// local host candidates. Returns the edited SDP offer text to send over signalling, or
+    /// `Ok(None)` if an ICE restart offer is already in flight.
     pub fn begin_ice_restart(&mut self) -> Result<Option<String>> {
+        if self.pending_ice_restart.is_some() {
+            return Ok(None);
+        }
         let mut api = self.rtc.sdp_api();
         api.ice_restart(true);
         let Some((offer, pending)) = api.apply() else {
             return Ok(None);
         };
+        let sdp = crate::sdp::edit_offer(&offer.to_sdp_string(), &self.spec)?;
         self.pending_ice_restart = Some(pending);
-        Ok(Some(offer.to_sdp_string()))
+        Ok(Some(sdp))
     }
 
     /// Apply the client's SDP answer to the most recent host-initiated ICE restart offer.
@@ -430,7 +435,6 @@ impl Engine {
                         if self.ice.on_reconnected() =>
                     {
                         self.disconnected_since = None;
-                        self.pending_ice_restart = None;
                         self.bwe.on_ice_reconnected();
                         tracing::info!("webrtc: the ICE path is back");
                         self.events.push(TransportEvent::Reconnected);

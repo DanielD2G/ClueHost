@@ -180,7 +180,7 @@ impl HostManager {
         }
         candidate.sync_shared_from_slots();
         let uuid = win.info.unique_id.clone();
-        let mut stop_internet = false;
+        let mut taken_tunnel = None;
         let snap = {
             let _rem_guard = self.inner.removal_lock.lock().unwrap_or_else(|e| e.into_inner());
             let mut snap = self.upsert_tuple(candidate);
@@ -200,7 +200,7 @@ impl HostManager {
                     t.snapshot.entry.shared.server_certificate = None;
                     t.snapshot.entry.shared.internet_play = None;
                     t.snapshot.paired = false;
-                    stop_internet = true;
+                    taken_tunnel = internet::take(&uuid);
                 } else {
                     t.snapshot.paired = win.info.paired;
                 }
@@ -221,9 +221,7 @@ impl HostManager {
             }
             snap
         };
-        if stop_internet {
-            internet::stop(&uuid);
-        }
+        internet::stop_taken(taken_tunnel);
         self.emit(&snap);
         snap
     }
@@ -293,12 +291,13 @@ impl HostManager {
                 stopping.push(h);
             }
         }
-        {
+        let taken_tunnel = {
             let _rem_guard = self.inner.removal_lock.lock().unwrap_or_else(|e| e.into_inner());
             let _ = self.inner.store.delete_by_uuid(uuid)?;
             let _ = self.inner.meta.forget(uuid)?;
-        }
-        internet::stop(uuid);
+            internet::take(uuid)
+        };
+        internet::stop_taken(taken_tunnel);
         Ok(())
     }
 
@@ -341,7 +340,7 @@ impl HostManager {
     }
 
     pub fn forget_certificate(&self, uuid: &str) -> io::Result<()> {
-        let snap = {
+        let (snap, taken_tunnel) = {
             let _rem_guard = self.inner.removal_lock.lock().unwrap_or_else(|e| e.into_inner());
             let snap = if let Some(arc) = self.get_tuple(uuid) {
                 let mut t = arc.lock().unwrap_or_else(|e| e.into_inner());
@@ -361,12 +360,12 @@ impl HostManager {
             {
                 let _ = self.inner.store.replace_entry(saved)?;
             }
-            snap
+            (snap, internet::take(uuid))
         };
         if let Some(snap) = snap {
             self.emit(&snap);
         }
-        internet::stop(uuid);
+        internet::stop_taken(taken_tunnel);
         self.inner.pool.clear();
         Ok(())
     }
@@ -461,6 +460,7 @@ impl HostManager {
     /// Clears pooled clients and internet tunnels after an OS network transition, skipping any
     /// host that already succeeded polling at or after `at_ms`.
     pub fn reset_network_state(&self, available: bool, at_ms: u64) {
+        self.inner.network_epoch.fetch_add(1, Ordering::AcqRel);
         self.inner.pool.clear();
         let arcs: Vec<_> = self
             .inner
@@ -479,7 +479,7 @@ impl HostManager {
         for arc in arcs {
             let net_lock = Arc::clone(&arc.lock().unwrap_or_else(|e| e.into_inner()).network_lock);
             let _net_guard = net_lock.lock().unwrap_or_else(|e| e.into_inner());
-            let (uuid, snap) = {
+            let (snap, taken_tunnel) = {
                 let mut t = arc.lock().unwrap_or_else(|e| e.into_inner());
                 if t.removal_tombstone {
                     continue;
@@ -488,8 +488,9 @@ impl HostManager {
                 if t.poll_state.has_polled_successfully
                     && t.poll_state.last_successful_poll_ms >= at_ms
                 {
-                    (uuid, None)
+                    (None, None)
                 } else {
+                    self.inner.network_epoch.fetch_add(1, Ordering::AcqRel);
                     t.poll_state.has_polled_successfully = false;
                     t.snapshot.state = if available {
                         HostReachState::Unknown
@@ -497,12 +498,13 @@ impl HostManager {
                         HostReachState::Offline
                     };
                     t.snapshot.server_info = None;
-                    (uuid, Some(t.snapshot.clone()))
+                    let taken = internet::take(&uuid);
+                    (Some(t.snapshot.clone()), taken)
                 }
             };
             drop(_net_guard);
+            internet::stop_taken(taken_tunnel);
             if let Some(snap) = snap {
-                internet::stop(&uuid);
                 self.emit(&snap);
             }
         }
@@ -721,7 +723,8 @@ pub(super) fn merge_entry_in_memory(dst: &mut HostEntry, src: HostEntry) {
 
 impl HostManager {
     /// Commits a poll outcome into `t`. Returns `(changed, stop_internet)` so the caller can
-    /// defer `internet::stop(uuid)` and `pool.clear()` until all locks are released.
+    /// detach via `internet::take(uuid)` under lock and defer `internet::stop_taken` +
+    /// `pool.clear()` until all locks are released.
     pub(super) fn commit_poll_outcome(
         &self,
         t: &mut ManagedTuple,

@@ -683,6 +683,14 @@ class FrameLatencyStats {
         return FrameLatencyMetrics.summarizeSnapshot(snapshot, median);
     }
 
+    synchronized void setLiveCsvCaptureEnabled(boolean enabled) {
+        store.setTrackCsvRowsLost(enabled);
+    }
+
+    synchronized void resetCsvRowsLost() {
+        store.resetCsvRowsLost();
+    }
+
     synchronized long getCsvRowsLost() {
         return store.getCsvRowsLost();
     }

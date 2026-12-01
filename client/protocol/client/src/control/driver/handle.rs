@@ -334,6 +334,12 @@ impl ControlHandle {
     /// Moves the control socket to `socket`, from [`ControlHandle::bind_move`].
     pub fn move_to_socket(&self, socket: UdpSocket) -> io::Result<()> {
         let address = socket.local_addr()?;
+        if self.local_addr().is_ipv4() != address.is_ipv4() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the control socket cannot change address family",
+            ));
+        }
         *lock(&self.shared.next_socket) = Some(socket);
         *lock(&self.shared.local) = address;
         // Woken on the old socket, the control thread moves; later wakes go to the new one.
@@ -347,5 +353,84 @@ impl ControlHandle {
         self.shared.stop.store(true, Ordering::Release);
         lock(&self.shared.input).stop();
         self.shared.waker.wake();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::control::negotiation::{encryption, HostCapabilities};
+    use crate::control::session::SessionOptions;
+
+    fn test_handle(bind: &str) -> io::Result<ControlHandle> {
+        let socket = UdpSocket::bind(bind)?;
+        let bound = socket.local_addr()?;
+        let waker = Waker::new(bound)?;
+        let caps = HostCapabilities {
+            app_version: [7, 1, 431, -1],
+            feature_flags: 3,
+            encryption_enabled: encryption::CONTROL_V2,
+            control_messages: Vec::new(),
+            client_roaming: true,
+            cursor_shape_large: false,
+        };
+        let input = InputQueue::new(&caps);
+        let session = ControlSession::new(caps, &[0; 16], SessionOptions::default());
+        Ok(ControlHandle {
+            shared: Arc::new(Shared {
+                session: Mutex::new(session),
+                input: Mutex::new(input),
+                video_signals: Mutex::new(Vec::new()),
+                stop: AtomicBool::new(false),
+                wake_pending: AtomicBool::new(false),
+                contact_lost: AtomicBool::new(false),
+                rtt: Mutex::new(None),
+                goodbye: AtomicBool::new(false),
+                roaming: true,
+                roam_request: Mutex::new(None),
+                roam_held: AtomicBool::new(false),
+                next_socket: Mutex::new(None),
+                local: Mutex::new(bound),
+                waker,
+            }),
+        })
+    }
+
+    #[test]
+    fn move_to_socket_rejects_address_family_mismatch() {
+        let v4_handle = test_handle("127.0.0.1:0").expect("bind IPv4 loopback handle");
+        let orig_v4 = v4_handle.local_addr();
+
+        if let Ok(v6_sock) = UdpSocket::bind("[::1]:0") {
+            let err = v4_handle
+                .move_to_socket(v6_sock)
+                .expect_err("IPv4 handle must reject IPv6 socket");
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+            assert_eq!(v4_handle.local_addr(), orig_v4);
+            assert!(lock(&v4_handle.shared.next_socket).is_none());
+            assert_eq!(v4_handle.shared.waker.target(), orig_v4);
+        }
+
+        if let Ok(v6_handle) = test_handle("[::1]:0") {
+            let orig_v6 = v6_handle.local_addr();
+            let v4_sock = UdpSocket::bind("127.0.0.1:0").unwrap();
+            let err = v6_handle
+                .move_to_socket(v4_sock)
+                .expect_err("IPv6 handle must reject IPv4 socket");
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+            assert_eq!(v6_handle.local_addr(), orig_v6);
+            assert!(lock(&v6_handle.shared.next_socket).is_none());
+            assert_eq!(v6_handle.shared.waker.target(), orig_v6);
+        }
+
+        // Same-family move still succeeds and updates local_addr / next_socket / waker.
+        let v4_next = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let next_addr = v4_next.local_addr().unwrap();
+        v4_handle
+            .move_to_socket(v4_next)
+            .expect("same-family IPv4 move should succeed");
+        assert_eq!(v4_handle.local_addr(), next_addr);
+        assert!(lock(&v4_handle.shared.next_socket).is_some());
+        assert_eq!(v4_handle.shared.waker.target(), next_addr);
     }
 }

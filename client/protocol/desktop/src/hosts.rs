@@ -382,6 +382,22 @@ impl Hosts {
         id
     }
 
+    /// Starts polling every due host; returns `true` when at least one host started polling.
+    pub fn poll_tracked(&mut self, shown: bool, waking: Option<u64>) -> bool {
+        if self.identity.is_none() {
+            return false;
+        }
+        let due = self.due(Instant::now(), shown, waking);
+        let mut started = false;
+        for id in due {
+            if self.get(id).is_some() {
+                self.start_poll(id, Lane::Background);
+                started = true;
+            }
+        }
+        started
+    }
+
     pub fn get(&self, id: u64) -> Option<&Host> {
         self.list.iter().find(|h| h.id == id)
     }

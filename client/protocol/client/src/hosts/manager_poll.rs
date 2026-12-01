@@ -99,6 +99,7 @@ impl HostManager {
         };
 
         let mut net_guard = Some(network_lock.lock().unwrap_or_else(|e| e.into_inner()));
+        let epoch_before = self.inner.network_epoch.load(Ordering::Acquire);
         {
             let mut count = self
                 .inner
@@ -110,7 +111,7 @@ impl HostManager {
         let _active_guard = ActivePollGuard(&self.inner);
 
         let pass_cancel = PollCancel::new();
-        {
+        let displaced_cancel = {
             let mut t = arc.lock().unwrap_or_else(|e| e.into_inner());
             let bg_stopped = bg_stop.is_some_and(|sig| {
                 *sig.0.lock().unwrap_or_else(|e| e.into_inner())
@@ -119,7 +120,10 @@ impl HostManager {
             if t.removal_tombstone || bg_stopped || self.inner.shutdown_cancel.is_cancelled() {
                 return false;
             }
-            t.active_cancel = Some(pass_cancel.clone());
+            t.active_cancel.replace(pass_cancel.clone())
+        };
+        if let Some(prev) = displaced_cancel {
+            prev.cancel();
         }
         let _cancel_guard = ActiveCancelClearGuard {
             arc: Arc::clone(&arc),
@@ -224,12 +228,15 @@ impl HostManager {
                     unreachable_msg,
                 },
             );
+            let taken_tunnel = stop_internet
+                .then(|| crate::internet::take(uuid))
+                .flatten();
             let emitted = changed.then(|| t.snapshot.clone());
             drop(t);
             drop(_rem_guard);
             net_guard.take();
             if stop_internet {
-                crate::internet::stop(uuid);
+                crate::internet::stop_taken(taken_tunnel);
                 self.inner.pool.clear();
             }
             if let Some(snap) = emitted {
@@ -250,20 +257,30 @@ impl HostManager {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .next_stun_retry_ms;
-        if need_stun && !is_cancelled() {
+        if need_stun
+            && !is_cancelled()
+            && self.inner.network_epoch.load(Ordering::Acquire) == epoch_before
+        {
             // Run DNS + STUN outside `network_lock` so OS network transitions are never blocked
-            // for up to 3 s, and re-lock only to commit if the pass was not cancelled.
+            // for up to 3 s, and re-lock only to commit if the pass was not cancelled and the
+            // network epoch has not advanced.
             let resolved = self.resolve_external_ipv4(win.info.external_port, Some(&pass_cancel));
-            if !is_cancelled() {
+            if !is_cancelled()
+                && self.inner.network_epoch.load(Ordering::Acquire) == epoch_before
+            {
                 let stun_net = network_lock.lock().unwrap_or_else(|e| e.into_inner());
-                if !is_cancelled() {
+                if !is_cancelled()
+                    && self.inner.network_epoch.load(Ordering::Acquire) == epoch_before
+                {
                     let _rem_guard = self
                         .inner
                         .removal_lock
                         .lock()
                         .unwrap_or_else(|e| e.into_inner());
                     let mut t = arc.lock().unwrap_or_else(|e| e.into_inner());
-                    if !t.removal_tombstone && t.snapshot.entry.server_certificate_der() == cert_der
+                    if !t.removal_tombstone
+                        && t.snapshot.entry.server_certificate_der() == cert_der
+                        && t.snapshot.entry.remote_endpoint.is_none()
                     {
                         if let Some(remote) = resolved {
                             t.stun_backoff_ms = 0;

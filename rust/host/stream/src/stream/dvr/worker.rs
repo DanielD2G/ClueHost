@@ -53,6 +53,7 @@ pub(super) struct Worker {
     channels: u32,
     expected_video_seq: u64,
     video_drops_seen: u64,
+    tail_drops_handled: u64,
     drops_seen: u64,
     recording: Option<Recording>,
     /// A recording asked for, which opens at the next keyframe: its id and when it was asked.
@@ -108,6 +109,7 @@ impl Worker {
             channels,
             expected_video_seq: 0,
             video_drops_seen: 0,
+            tail_drops_handled: 0,
             drops_seen: 0,
             recording: None,
             pending_recording: None,
@@ -125,6 +127,7 @@ impl Worker {
         butterpollo_win_io::background_write::lower_current_thread();
         self.refresh_quota();
         loop {
+            let drops_before = self.session.upgrade().map_or(0, |s| s.dvr.video_drops());
             let drained = match receiver.recv_timeout(TICK) {
                 Ok(item) => {
                     self.take(item);
@@ -141,7 +144,7 @@ impl Worker {
             if self.shared.stopping() || self.session.upgrade().is_none_or(|s| s.stopping()) {
                 break;
             }
-            self.check_drops(drained);
+            self.check_drops(drained, drops_before);
             for command in self.shared.take_commands() {
                 self.command(command);
             }
@@ -365,7 +368,7 @@ impl Worker {
         }
     }
 
-    fn check_drops(&mut self, channel_drained: bool) {
+    fn check_drops(&mut self, channel_drained: bool, drops_before: u64) {
         let Some(s) = self.session.upgrade() else {
             return;
         };
@@ -380,16 +383,19 @@ impl Worker {
             self.shared.tap_drops.store(drops, Ordering::Relaxed);
         }
         // In-band `seq` gaps in `take` already trigger `discontinuity()` at the exact dropped
-        // video unit boundary. Only when the channel is drained and `video_drops` still exceeds
-        // in-band gaps observed so far was a video unit dropped at the tail with no later item yet.
-        if s.dvr.video_drops() > self.video_drops_seen {
+        // video unit boundary. Only when `drops_before` (read before draining) still exceeds
+        // both in-band gaps observed so far and previously handled tail drops — and the channel
+        // is now drained — was a video unit dropped at the tail with no later item yet.
+        if channel_drained
+            && drops_before > self.video_drops_seen
+            && drops_before > self.tail_drops_handled
+        {
             let now = Instant::now();
-            if channel_drained {
-                self.slices.reset();
-                self.discontinuity(now);
-            } else {
-                self.keyframe_due(now);
-            }
+            self.tail_drops_handled = drops_before;
+            self.slices.reset();
+            self.discontinuity(now);
+        } else if s.dvr.video_drops() > self.video_drops_seen {
+            self.keyframe_due(Instant::now());
         }
     }
 

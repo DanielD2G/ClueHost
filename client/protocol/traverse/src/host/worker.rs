@@ -58,6 +58,9 @@ impl HostService {
         for (tag, (session, tunnel)) in &closed {
             self.mark_ended(*tag, *session, tunnel.epoch());
         }
+        if !closed.is_empty() {
+            self.clear_receive_cache();
+        }
         drop(closed);
     }
 

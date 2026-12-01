@@ -46,6 +46,8 @@ use crate::stream::{self, Running};
 
 /// Maximum number of ready box-art GPU textures retained in VRAM on the TV before LRU eviction.
 const MAX_COVER_TEXTURES: usize = 56;
+/// Wait before retrying a cover whose fetch failed transiently (offline PC or network error).
+const ART_RETRY_INTERVAL: Duration = Duration::from_secs(30);
 
 /// Sends a worker event to the main thread and wakes `SDL_WaitEventTimeout` if active.
 pub fn send_event(tx: &Sender<Event>, event: Event) -> bool {
@@ -71,7 +73,8 @@ pub enum Event {
         ambient: egui::ColorImage,
         prepared: nightjar_desktop_ui::ambient::PreparedCover,
     },
-    CoverMissing { uuid: String, app_id: i32 },
+    CoverMissing { uuid: String, app_id: i32, version: String },
+    CoverFailed { uuid: String, app_id: i32, version: String },
     /// A host's native API read (Rubylight): its capabilities, library, session and more.
     Native { uuid: String, result: Result<Box<crate::hosts::NativeRead>, String> },
     Quit { uuid: String, result: Result<(), String> },
@@ -402,11 +405,18 @@ impl<'a> App<'a> {
             };
             host.record = record;
             if let Some(snapshot) = snapshots.get(&uuid) {
+                let was_reach = host.reach;
                 host.reach = match snapshot.state {
                     HostReachState::Online => Reach::Online,
                     HostReachState::Offline => Reach::Offline,
                     HostReachState::Unknown => Reach::Unknown,
                 };
+                if was_reach != Reach::Online && host.reach == Reach::Online && !host.art_retry.is_empty() {
+                    let now = Instant::now();
+                    for at in Arc::make_mut(&mut host.art_retry).values_mut() {
+                        *at = now;
+                    }
+                }
                 if let Some(info) = &snapshot.server_info {
                     let mut info = info.clone();
                     // What the native API added stays on the serverinfo the poll replaced.
@@ -1691,11 +1701,25 @@ impl<'a> App<'a> {
                     self.dirty = true;
                 }
             }
-            Event::CoverMissing { uuid, app_id } => {
+            Event::CoverMissing { uuid, app_id, version } => {
                 if let Some(id) = self.id_of(&uuid)
                     && let Some(host) = self.model.get_mut(id)
+                    && host.art_versions.get(&app_id) == Some(&version)
                 {
                     Arc::make_mut(&mut host.art).insert(app_id, Art::Missing);
+                    Arc::make_mut(&mut host.art_retry).remove(&app_id);
+                    self.dirty = true;
+                }
+            }
+            Event::CoverFailed { uuid, app_id, version } => {
+                if let Some(id) = self.id_of(&uuid)
+                    && let Some(host) = self.model.get_mut(id)
+                    && host.art_versions.get(&app_id) == Some(&version)
+                    && matches!(host.art.get(&app_id), Some(Art::Loading))
+                {
+                    Arc::make_mut(&mut host.art).insert(app_id, Art::Missing);
+                    Arc::make_mut(&mut host.art_retry)
+                        .insert(app_id, Instant::now() + ART_RETRY_INTERVAL);
                     self.dirty = true;
                 }
             }
@@ -1971,11 +1995,17 @@ impl<'a> App<'a> {
             return;
         };
         let now = Instant::now();
+        let before = c.view();
         if running.media.frames.load(std::sync::atomic::Ordering::Relaxed) > 0 {
             c.picture(now);
         }
         c.tick(now);
-        let Some(lift) = c.lifted().cloned() else {
+        let changed = c.view() != before;
+        let lift = c.lifted().cloned();
+        if changed {
+            self.dirty = true;
+        }
+        let Some(lift) = lift else {
             return;
         };
         self.overlay.curtain = None;
@@ -2580,6 +2610,19 @@ impl<'a> App<'a> {
                 }
             },
         );
+        let acted = slid
+            || kbps != self.overlay.bitrate_kbps
+            || doctor_action.is_some()
+            || audio_set.is_some()
+            || !guest_actions.is_empty()
+            || row_chosen.is_some()
+            || shown.scrim_clicked
+            || chosen.is_some()
+            || confirmed.is_some()
+            || leave.is_some()
+            || send.is_some()
+            || run.is_some()
+            || next.is_some();
         self.overlay.bitrate_kbps = kbps;
         if slid {
             self.set_bitrate(kbps);
@@ -2647,6 +2690,9 @@ impl<'a> App<'a> {
         if let Some(page) = next {
             self.overlay.page = page;
             self.overlay.focus_first = true;
+        }
+        if acted {
+            self.dirty = true;
         }
     }
 

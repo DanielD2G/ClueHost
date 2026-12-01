@@ -344,7 +344,21 @@ impl Protection {
     }
 
     pub(super) fn settle(&mut self, owned: &Monitor, stage: &str, skip_settle: bool) -> Result<()> {
-        if self.dormant.is_empty() || skip_settle {
+        self.settle_with(skip_settle, |this| this.check(owned, stage))
+    }
+
+    fn settle_with(
+        &mut self,
+        skip_settle: bool,
+        mut check: impl FnMut(&Self) -> Result<bool>,
+    ) -> Result<()> {
+        if self.dormant.is_empty() {
+            return Ok(());
+        }
+        if skip_settle {
+            // Still prune any dormant physical monitor Windows already reactivated
+            // before returning early without paying the 500 ms quiet-period wait.
+            check(self)?;
             return Ok(());
         }
         // A recovery retry cannot start a fresh enforcement window. Once this
@@ -354,7 +368,7 @@ impl Protection {
             .get_or_insert_with(|| Instant::now() + Duration::from_millis(1500));
         let mut quiet_since = Instant::now();
         loop {
-            if self.check(owned, stage)? {
+            if check(self)? {
                 quiet_since = Instant::now();
             }
             if is_settled(Instant::now(), quiet_since, limit)? {
@@ -528,26 +542,23 @@ mod tests {
     }
 
     #[test]
-    fn exclusive_layout_skips_unconditional_hotplug_settle_wait() {
+    fn exclusive_layout_runs_immediate_check_and_skips_hotplug_settle_wait() {
         let mut protection = Protection {
             dormant: names(&[(2, "disabled-tv")]),
             deadline: None,
         };
-        let owned = Monitor {
-            display_name: r"\\.\DISPLAY2".into(),
-            friendly_name: "Rubylight Virtual Display".into(),
-            device_id: "owned-vdd".into(),
-            monitor_device_path: "owned-vdd".into(),
-            adapter: LUID::default(),
-            source: 0,
-            target: 4,
-            primary: false,
-            hdr_supported: false,
-            hdr_enabled: false,
-            hdr_requested: false,
-        };
+        // Even when the immediate check finds and prunes a reactivated dormant monitor
+        // (returning Ok(true)), skip_settle=true runs that single check and returns
+        // immediately without paying the 500 ms quiet-period wait or arming a deadline.
+        let mut checks = 0usize;
         let started = Instant::now();
-        protection.settle(&owned, "after settings", true).unwrap();
+        protection
+            .settle_with(true, |_| {
+                checks += 1;
+                Ok(true)
+            })
+            .unwrap();
+        assert_eq!(checks, 1, "skip_settle=true must run one immediate check");
         assert!(
             started.elapsed() < Duration::from_millis(100),
             "skip_settle=true must bypass the 500 ms quiet-period wait"
@@ -556,5 +567,20 @@ mod tests {
             protection.deadline.is_none(),
             "skip_settle=true must not arm an enforcement deadline"
         );
+
+        // Errors from the immediate check propagate to the caller.
+        let err = protection.settle_with(true, |_| anyhow::bail!("prune failed"));
+        assert!(err.is_err());
+
+        // With no dormant targets, zero checks run.
+        let mut empty = Protection::empty();
+        let mut empty_checks = 0usize;
+        empty
+            .settle_with(true, |_| {
+                empty_checks += 1;
+                Ok(false)
+            })
+            .unwrap();
+        assert_eq!(empty_checks, 0);
     }
 }
