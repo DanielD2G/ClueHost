@@ -4,6 +4,7 @@
 //! [`end`] (the stream stopping) detaches everything. Java hears of every change through
 //! `MoonBridge.bridgeClUsbChanged` and reads [`list_json`].
 
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use jni::JNIEnv;
@@ -16,6 +17,33 @@ use nightjar_core::usb::{AttachError, Attachment, Forwarder, Phase, UsbDevice, U
 use nightjar_core::usb::{UsbReason, UsbState};
 
 use crate::platform;
+
+/// Bounded ring of recent USB forwarding diagnostics (non-PII usbfs open/URB failure lines)
+/// surfaced in Nightjar's Problem Report so Android TV users without ADB can report them (#242).
+const MAX_DIAGNOSTICS: usize = 64;
+static DIAGNOSTICS: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+
+fn record_diagnostic(message: &str) {
+    platform::warn(message);
+    let mut ring = DIAGNOSTICS.lock().unwrap_or_else(|p| p.into_inner());
+    if ring.len() >= MAX_DIAGNOSTICS {
+        ring.pop_front();
+    }
+    ring.push_back(message.to_owned());
+}
+
+/// Recent USB forwarding diagnostics joined by newlines, oldest first (empty when none).
+pub fn diagnostics_text() -> String {
+    let ring = DIAGNOSTICS.lock().unwrap_or_else(|p| p.into_inner());
+    let mut out = String::new();
+    for (i, line) in ring.iter().enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        out.push_str(line);
+    }
+    out
+}
 
 /// `RustBridge.USB_*`: what `usbAttach` returns instead of a request id.
 pub const NO_STREAM: i32 = -1;
@@ -130,7 +158,7 @@ pub fn attach(
     device: Arc<dyn UsbDevice>,
     name: &str,
 ) -> i32 {
-    nightjar_core::usb::warn_with(platform::warn);
+    nightjar_core::usb::warn_with(record_diagnostic);
     attach_in(&FORWARDER, crate::engine::session_id, make, device, name)
 }
 
@@ -294,9 +322,12 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_usbAttach(
         platform::error("USB: usbAttach without its host or device");
         return INVALID;
     };
+    // Register the diagnostic hook before opening usbfs so open/claim diagnostics are captured on the first attach.
+    nightjar_core::usb::warn_with(record_diagnostic);
     let device = match open(fd, &path) {
         Ok(device) => device,
         Err(e) => {
+            record_diagnostic(&format!("USB: {path} did not open: {e}"));
             platform::error(&format!("USB: {name} at {path} did not open: {e}"));
             return DEVICE_FAILED;
         }
@@ -340,6 +371,18 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_usbList(
 ) -> jstring {
     match env.new_string(list_json()) {
         Ok(list) => list.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// Recent USB forwarding usbfs/URB diagnostics (newline-separated, empty when none).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_usbDiagnostics(
+    env: JNIEnv,
+    _: JClass,
+) -> jstring {
+    match env.new_string(diagnostics_text()) {
+        Ok(text) => text.into_raw(),
         Err(_) => std::ptr::null_mut(),
     }
 }
@@ -570,5 +613,26 @@ mod tests {
     #[test]
     fn off_linux_a_descriptor_does_not_open() {
         assert!(open(3, "/dev/bus/usb/001/005").is_err());
+    }
+
+    #[test]
+    fn diagnostics_ring_caps_at_max_and_keeps_newest_lines() {
+        {
+            DIAGNOSTICS
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clear();
+        }
+        for i in 0..(MAX_DIAGNOSTICS + 5) {
+            record_diagnostic(&format!("usb usbfs diag {i}"));
+        }
+        let text = diagnostics_text();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), MAX_DIAGNOSTICS);
+        assert_eq!(lines[0], "usb usbfs diag 5");
+        assert_eq!(
+            lines[MAX_DIAGNOSTICS - 1],
+            format!("usb usbfs diag {}", MAX_DIAGNOSTICS + 4)
+        );
     }
 }

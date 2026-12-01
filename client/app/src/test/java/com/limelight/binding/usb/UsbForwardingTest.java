@@ -232,8 +232,18 @@ public class UsbForwardingTest {
         assertFalse(UsbForwarding.isAutoForwarded(context, pad));
         forwarding.setAuto(Collections.singletonList(pad), new boolean[] {true});
         assertTrue(UsbForwarding.isAutoForwarded(context, pad));
-        forwarding.setAuto(Collections.singletonList(pad), new boolean[] {false});
+        // When USB forwarding is enabled, UsbDriverService must not claim an auto-forwarded
+        // device even before UsbForwarding.startAuto() runs at stream connect (nightjar#242).
+        forwarding.stop();
+        assertFalse(UsbForwarding.isForwardingDevice(pad));
+        prefs.usbForwarding = true;
+        assertFalse(com.limelight.binding.input.driver.UsbDriverService.shouldClaimDevice(context, pad, prefs));
+        prefs.usbForwarding = false;
+        assertTrue(com.limelight.binding.input.driver.UsbDriverService.shouldClaimDevice(context, pad, prefs));
+        context.getSharedPreferences(UsbForwarding.AUTO_PREFS, Context.MODE_PRIVATE).edit().clear().commit();
         assertFalse(UsbForwarding.isAutoForwarded(context, pad));
+        prefs.usbForwarding = true;
+        assertTrue(com.limelight.binding.input.driver.UsbDriverService.shouldClaimDevice(context, pad, prefs));
     }
 
     @Test

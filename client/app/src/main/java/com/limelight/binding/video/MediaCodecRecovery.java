@@ -141,10 +141,16 @@ final class MediaCodecRecovery {
                             r.upscalingPolicy.fail(UpscalingPolicy.Reason.DISABLED);
                             r.vulkanHelper.closeUpscaler(true);
                         }
+                        boolean dvRuntimeFallback = r.dolbyVisionActive && r.recoveryAfterFailure && !withoutKeys
+                                && (r.numFramesOut == 0
+                                        || r.codecRecoveryType.get() == MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_RESET
+                                        || r.recoveryBackoff.recoveriesWithoutFrame() >= 2);
                         boolean recovered = withoutKeys ?
                                 CodecRecoverySteps.rebuild("it took no input with its vendor low-latency keys", r.recoveryCodec) :
                                 r.dolbyVisionActive && r.dolbyVisionFailed ?
                                         CodecRecoverySteps.rebuild("the stream lost its Dolby Vision metadata", r.recoveryCodec) :
+                                dvRuntimeFallback ?
+                                        CodecRecoverySteps.rebuild("the Dolby Vision decoder failed while streaming", r.recoveryCodec) :
                                 toVulkan ? CodecRecoverySteps.rebuild("full color range needs the Vulkan renderer", r.recoveryCodec) :
                                 CodecRecoverySteps.run(r.codecRecoveryType.get() == MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_RESTART,
                                         r.restartRecreates, r.restartReason, r.recoveryCodec);

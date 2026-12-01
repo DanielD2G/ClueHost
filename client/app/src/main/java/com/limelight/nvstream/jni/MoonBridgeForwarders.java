@@ -51,6 +51,17 @@ public abstract class MoonBridgeForwarders implements MoonBridgeConstants {
         return RustBridge.isAvailable() && RustBridge.usbDetach(requestId);
     }
 
+    /** Recent USB forwarding usbfs/URB diagnostics for problem reports, or empty when none. */
+    public static String usbDiagnostics() {
+        if (!RustBridge.isAvailable()) return "";
+        try {
+            String text = RustBridge.usbDiagnostics();
+            return text == null ? "" : text;
+        } catch (UnsatisfiedLinkError e) {
+            return "";
+        }
+    }
+
     /** This stream's attachments as JSON (src/usb.rs's list_json), "[]" without any. */
     public static String usbList() {
         // The USB screen asks with no stream too: without the engine there is nothing attached.

@@ -311,6 +311,16 @@ final class GameVideoRefresh {
     private boolean canRecoverPinnedRefresh(RefreshSwitchDiagnosis.Result settled) {
         if (settled == null || output.appSurfaceSeamlessOnly || !canKeepRefreshHeartbeat()) return false;
         if (settled.activeHz >= settled.voteHz - 0.5f) return false;
+        if (!game.prefConfig.vrr) {
+            int exactRate = game.decoderRenderer == null ? 0 : game.decoderRenderer.getStreamFrameRateMilliHz();
+            float streamHz = exactRate > 0 ? exactRate / 1000f : game.prefConfig.fps;
+            if (streamHz > 0f && settled.activeHz >= streamHz - 0.5f &&
+                    DisplayModeChoice.isRefreshRateGoodMatch(settled.activeHz, Math.round(streamHz))) {
+                // Already at a clean multiple of the stream rate (e.g. 60 Hz for 60 fps on a 120 Hz
+                // OEM panel): fighting the OS back to 120 Hz only causes 120<->60 Hz oscillation (#168).
+                return false;
+            }
+        }
         if (settled.cause != RefreshSwitchDiagnosis.Cause.UNEXPLAINED &&
                 settled.cause != RefreshSwitchDiagnosis.Cause.NEEDS_MATCH_SETTING) {
             return false;
@@ -328,6 +338,9 @@ final class GameVideoRefresh {
         if (refreshRecoveryVoteHz > 0f && Math.abs(voteHz - refreshRecoveryVoteHz) > 0.01f) {
             stopRefreshHeartbeat();
             resetRefreshRecovery();
+        }
+        if (refreshRecoveryStage == 3) {
+            return;
         }
         if (settled == null) {
             if (refreshRecoveryStage == 1 && display != null &&
@@ -348,6 +361,14 @@ final class GameVideoRefresh {
                 (refreshRecoveredAfterReapply || nowMs - refreshRecoveryAtMs >= RefreshSwitchDiagnosis.Watcher.SETTLE_MS)) ||
                 (refreshRecoveryStage == 2 && refreshHeartbeat == null)) {
             startRefreshHeartbeat(voteHz, nowMs);
+        } else if (refreshRecoveryStage == 2 && refreshHeartbeat != null &&
+                nowMs - refreshRecoveryAtMs >= RefreshSwitchDiagnosis.Watcher.SETTLE_MS) {
+            // The system policy ignored or overrode even the active Choreographer heartbeat (e.g.
+            // OriginOS LTPO 60 Hz lock without touch, nightjar#168): stop fighting it.
+            stopRefreshHeartbeat();
+            refreshRecoveryStage = 3;
+            LimeLog.info("Refresh drop recovery: stopping UI compositor heartbeat after the display remained at " +
+                    settled.activeHz + " Hz (vote " + voteHz + " Hz)");
         }
     }
 

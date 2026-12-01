@@ -274,4 +274,5 @@ final class RustBridge {
     }
     static boolean usbDetach(int requestId) { return NightjarJni.usbDetach(requestId); }
     static String usbList() { return NightjarJni.usbList(); }
+    static String usbDiagnostics() { return NightjarJni.usbDiagnostics(); }
 }

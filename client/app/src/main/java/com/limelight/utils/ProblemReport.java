@@ -40,6 +40,27 @@ public final class ProblemReport {
         return "Streaming engine for the last stream:\n" + StreamEngine.summary() + "\n\n";
     }
 
+    /** Recent USB forwarding usbfs/URB diagnostics (redacted line-by-line), or empty when unused. */
+    static String usbDiagnosticsSection() {
+        return formatUsbDiagnosticsSection(com.limelight.nvstream.jni.MoonBridgeForwarders.usbDiagnostics());
+    }
+
+    static String formatUsbDiagnosticsSection(String raw) {
+        if (raw == null || raw.trim().isEmpty()) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder("Last USB forwarding diagnostics:\n");
+        for (String line : raw.split("\n")) {
+            String trimmed = line.trim();
+            if (trimmed.isEmpty()) continue;
+            String safe = RedactedLog.redact(trimmed);
+            if (safe != null && !safe.isEmpty()) {
+                out.append(safe).append('\n');
+            }
+        }
+        return out.length() > "Last USB forwarding diagnostics:\n".length() ? out.append('\n').toString() : "";
+    }
+
     public static void show(Activity activity) {
         new NavigationDialogBuilder(activity)
                 .setTitle(R.string.report_problem)
@@ -121,6 +142,7 @@ public final class ProblemReport {
                 + engineSection()
                 + "Last decoder configuration:\n" + decoderDiagnostics + "\n\n"
                 + "Last audio configuration:\n" + audioDiagnostics + "\n\n"
+                + usbDiagnosticsSection()
                 + LimeLog.getRedactedLog() + "\n\nLast crash record:\n" + CrashCapture.lastReport(activity);
         try (FileOutputStream output = new FileOutputStream(report)) {
             output.write(text.getBytes(StandardCharsets.UTF_8));

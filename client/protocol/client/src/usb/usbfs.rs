@@ -42,6 +42,18 @@ const CLOSE_WAIT: Duration = Duration::from_secs(2);
 /// Cap per-device failed-URB diagnostic log lines so a misbehaving endpoint cannot spam logs.
 const MAX_ERROR_LOGS: u8 = 16;
 
+fn format_ifaces(ifaces: &[u8]) -> String {
+    let mut out = String::new();
+    for (i, iface) in ifaces.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        use std::fmt::Write as _;
+        let _ = write!(out, "{iface}");
+    }
+    out
+}
+
 fn log_urb_error(state: &mut State, stage: &str, endpoint: u8, setup: Option<[u8; 8]>, status: i32) {
     if status == 0 || status == wire::ENOENT || status == wire::ECONNRESET {
         return;
@@ -218,11 +230,29 @@ impl<K: Kernel> UsbfsDevice<K> {
                 });
                 let configuration = inner.state().device.configuration;
                 if let Err(e) = claim_all(&inner, configuration) {
+                    let (vendor, product) = {
+                        let state = inner.state();
+                        (state.device.vendor, state.device.product)
+                    };
+                    super::warn(&format!(
+                        "usb usbfs open failed: vid={vendor:#06x} pid={product:#06x} cfg={configuration}: {e}",
+                    ));
                     release_all(&inner);
                     reconnect_all(&inner);
                     inner.kernel.close();
                     return Err(e);
                 }
+                let open_line = {
+                    let state = inner.state();
+                    let dev = &state.device;
+                    let ifaces = format_ifaces(&state.claimed);
+                    let detached = format_ifaces(&state.disconnected);
+                    format!(
+                        "usb usbfs open: vid={:#06x} pid={:#06x} cfg={} speed={} ifaces=[{ifaces}] detached=[{detached}]",
+                        dev.vendor, dev.product, dev.configuration, dev.speed
+                    )
+                };
+                super::warn(&open_line);
                 let reaping = inner.clone();
                 let spawned = std::thread::Builder::new()
                     .name("usb-reaper".into())

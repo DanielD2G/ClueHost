@@ -325,6 +325,8 @@ public final class NightjarJni {
 
     public static native String usbList();
 
+    public static native String usbDiagnostics();
+
     // --- Native API (native_api.rs) ---
 
     public static native void nativeApiSetSecondScreen(boolean secondScreen);

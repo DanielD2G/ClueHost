@@ -586,17 +586,75 @@ public class GameWindowRefreshModeTest {
             assertNull("Keepalive should yield while #168 refreshHeartbeat owns the workaround",
                     activity.videoOutput.compositorHeartbeat);
 
-            ReflectionHelpers.callInstanceMethod(activity.videoOutput, "stopRefreshSwitchPolling");
+            // If the OS stays locked at 60 Hz for another settle window despite the heartbeat,
+            // recovery stops the heartbeat instead of burning CPU/oscillating forever (nightjar#168).
+            ShadowSystemClock.advanceBy(Duration.ofMillis(com.limelight.binding.video.RefreshSwitchDiagnosis.Watcher.SETTLE_MS));
+            activity.videoOutput.refresh.pollRefreshSwitchTick();
             Shadows.shadowOf(Looper.getMainLooper()).idle();
-            assertNull(activity.videoOutput.refresh.refreshHeartbeat);
+            assertNull("Ineffective #168 refreshHeartbeat should stop after another settle window",
+                    activity.videoOutput.refresh.refreshHeartbeat);
             assertNotNull("Keepalive should resume once #168 refreshHeartbeat stops",
                     activity.videoOutput.compositorHeartbeat);
             assertTrue(activity.videoOutput.compositorHeartbeat.running());
+
+            ReflectionHelpers.callInstanceMethod(activity.videoOutput, "stopRefreshSwitchPolling");
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertNull(activity.videoOutput.refresh.refreshHeartbeat);
         } finally {
             ReflectionHelpers.setField(activity, "connected", false);
             activity.videoOutput.updateCompositorHeartbeat();
             ReflectionHelpers.callInstanceMethod(activity.videoOutput, "stopRefreshSwitchPolling");
             Shadows.shadowOf(Looper.getMainLooper()).idle();
+            RefreshSwitchMonitorTest.FakePanel.clear();
+            surface.release();
+            texture.release();
+        }
+    }
+
+    @Test
+    @Config(sdk = 35, shadows = {GameFrameRateTest.FrameRateSurface.class, RefreshSwitchMonitorTest.FakePanel.class})
+    public void refreshRecoveryDoesNotFight60HzStepDownOn60FpsStream() {
+        // Issue #168 (vivo iQOO Z7): a 60 fps stream votes 120 Hz by default, and OriginOS steps
+        // the panel down to 60 Hz. Fighting it back to 120 Hz caused 120<->60 Hz oscillation.
+        Display.Mode m60 = RefreshSwitchMonitorTest.mode(3, 60f, 120.00001f);
+        Display.Mode m120 = RefreshSwitchMonitorTest.mode(1, 120.00001f, 60f);
+        RefreshSwitchMonitorTest.FakePanel.set(m120, m120, m60);
+        Game activity = Robolectric.buildActivity(Game.class).get();
+        PreferenceConfiguration prefs = new PreferenceConfiguration();
+        prefs.width = 2388;
+        prefs.height = 1080;
+        prefs.fps = 60;
+        android.widget.FrameLayout holder = new android.widget.FrameLayout(activity);
+        StreamView view = new StreamView(activity);
+        view.initializeSurface(false);
+        holder.addView(view);
+        attachOverlayViews(activity, holder);
+        ReflectionHelpers.setField(activity, "prefConfig", prefs);
+        ReflectionHelpers.setField(activity, "streamView", view);
+        ReflectionHelpers.setField(activity, "renderView", view);
+        ReflectionHelpers.setField(activity, "connected", true);
+        ReflectionHelpers.setField(activity, "foreground", true);
+        ReflectionHelpers.callInstanceMethod(activity.videoOutput, "prepareDisplayForRendering");
+
+        SurfaceTexture texture = new SurfaceTexture(0);
+        Surface surface = new Surface(texture);
+        try {
+            ReflectionHelpers.setField(activity, "videoSurface", surface);
+            ReflectionHelpers.setField(activity, "surfaceCreated", true);
+            vote(activity, surface);
+            ReflectionHelpers.callInstanceMethod(activity.videoOutput, "startRefreshSwitchPolling");
+            RefreshSwitchMonitorTest.FakePanel.set(m60, m120, m60);
+            activity.videoOutput.refresh.pollRefreshSwitchTick();
+            ShadowSystemClock.advanceBy(Duration.ofMillis(com.limelight.binding.video.RefreshSwitchDiagnosis.Watcher.SETTLE_MS * 2));
+            activity.videoOutput.refresh.pollRefreshSwitchTick();
+            ShadowSystemClock.advanceBy(Duration.ofMillis(com.limelight.binding.video.RefreshSwitchDiagnosis.Watcher.SETTLE_MS * 2));
+            activity.videoOutput.refresh.pollRefreshSwitchTick();
+
+            assertNull("60 Hz already matches a 60 fps stream; recovery must not start heartbeat",
+                    activity.videoOutput.refresh.refreshHeartbeat);
+            assertEquals(0, (int) ReflectionHelpers.getField(activity.videoOutput.refresh, "refreshRecoveryStage"));
+        } finally {
+            ReflectionHelpers.callInstanceMethod(activity.videoOutput, "stopRefreshSwitchPolling");
             RefreshSwitchMonitorTest.FakePanel.clear();
             surface.release();
             texture.release();

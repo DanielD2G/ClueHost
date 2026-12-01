@@ -137,4 +137,21 @@ public class RedactedLogTest {
                 RedactedLog.redact("PASSWORD=hunter2 Token=abcdef12 Secret=xyz999"));
         assertFalse(RedactedLog.redact("PassPhrase secretvalue").contains("secretvalue"));
     }
+
+    @Test
+    public void usbForwardingDiagnosticsPreserveUrbDetailsAndRedactSecrets() {
+        RedactedLog log = new RedactedLog();
+        log.add("INFO", "USB: forwarding /dev/bus/usb/002/003 automatically");
+        assertTrue(log.snapshot().contains("INFO USB: forwarding /dev/bus/usb/002/003 automatically"));
+
+        String raw = "usb usbfs open: vid=0x28de pid=0x1304 cfg=1 speed=2 ifaces=[0,1,2,3,4,5,6] detached=[2,3,4,5,6]\n"
+                + "usb usbfs reap failed: ep=0x80 bmReq=0x81 bReq=0x06 wVal=0x2200 wIdx=0x0002 wLen=256 status=-32\n"
+                + "USB: token=supersecret failed";
+        String section = ProblemReport.formatUsbDiagnosticsSection(raw);
+        assertTrue(section, section.startsWith("Last USB forwarding diagnostics:\n"));
+        assertTrue(section, section.contains("vid=0x28de pid=0x1304 cfg=1 speed=2 ifaces=[0,1,2,3,4,5,6] detached=[2,3,4,5,6]"));
+        assertTrue(section, section.contains("ep=0x80 bmReq=0x81 bReq=0x06 wVal=0x2200 wIdx=0x0002 wLen=256 status=-32"));
+        assertFalse(section, section.contains("supersecret"));
+        assertEquals("", ProblemReport.formatUsbDiagnosticsSection(""));
+    }
 }

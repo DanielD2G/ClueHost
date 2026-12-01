@@ -105,6 +105,19 @@ final class MediaCodecDecodeLoop {
         long startTime;
         boolean codecRecovered;
 
+        if (r.stopping) {
+            clearInputBuffersOnRecovery();
+            return false;
+        }
+
+        // Quiesce before touching any prefetched input buffer: on Codec2 (Android 15-17) a failing
+        // decoder (e.g. AV1 Dolby Vision, nightjar#249) can invalidate/unmap its input buffer once
+        // the codec enters ERROR, and copying into a stale DirectByteBuffer segfaults in memcpy.
+        if (r.codecRecoveryType.get() != MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE) {
+            r.recovery.doCodecRecoveryIfRequired(MediaCodecDecoderRenderer.CR_FLAG_INPUT_THREAD);
+            return false;
+        }
+
         if (nextInputBuffer != null) {
             return true;
         }
@@ -126,7 +139,11 @@ final class MediaCodecDecodeLoop {
                 attempts++;
             }
 
-            if (nextInputBufferIndex >= 0) {
+            // During prefetch only dequeue the buffer index; resolve the ByteBuffer on the real
+            // submit so a codec error between frames throws IllegalStateException cleanly in
+            // getInputBuffer() instead of writing through a stale DirectByteBuffer mapping.
+            if (!prefetch && nextInputBufferIndex >= 0 && !r.stopping &&
+                    r.codecRecoveryType.get() == MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE) {
                 nextInputBuffer = r.videoDecoder.getInputBuffer(nextInputBufferIndex);
                 if (nextInputBuffer == null) {
                     nextInputBufferIndex = -1;

@@ -67,7 +67,7 @@ public final class RedactedLog {
             "Stream request", "Connection terminated", "Selected ", "Decoder", "Reconfigure", "Stream now",
             "Display luminance", "Display modes changed", "Display refresh policy:", "Refresh drop recovery:", "Microphone", "PC stream profiles", "Present mode",
             "PyroWave", "Phase lock", "Low latency", "Automatic codec", "Streaming engine", "Device controls bitrate",
-            "DualSense USB ", "USB controller announcement ", "Audio output:", "Audio track configuration:",
+            "DualSense USB ", "USB controller announcement ", "USB: ", "Audio output:", "Audio track configuration:",
             "Video receive buffer", "Stream summary"};
 
     public RedactedLog() {
