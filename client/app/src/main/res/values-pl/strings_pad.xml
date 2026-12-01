@@ -124,4 +124,5 @@
     <string name="pad_zone_section_tap">Akcja stuknięcia</string>
     <string name="pad_kbm_section_shape">Kształt przycisku</string>
     <string name="pad_picker_no_matches">Brak pasujących klawiszy</string>
+    <string name="pad_picker_gamepad">Przyciski gamepada</string>
 </resources>

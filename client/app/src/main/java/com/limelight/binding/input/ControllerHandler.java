@@ -637,6 +637,12 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         SensorManager deviceSensors;
         ControllerMotionBridge.MotionListener gyroListener, accelListener;
         short gyroReportRateHz, accelReportRateHz;
+        boolean destroyed, reportedOwnBattery;
+        int lastReportedBatteryStatus;
+        float lastReportedBatteryCapacity;
+        final Runnable batteryStateUpdateRunnable = new Runnable() {
+            @Override public void run() { lifecycle.runUsbBatteryStateUpdate(UsbDeviceContext.this, this); }
+        };
 
         byte arrivalType() { return inputDeviceArrivalType(device.getType(), deviceSensors != null, buttonMap); }
 
@@ -657,6 +663,10 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
 
         @Override
         public void destroy() {
+            synchronized (this) {
+                destroyed = true;
+            }
+            backgroundThreadHandler.removeCallbacks(batteryStateUpdateRunnable);
             super.destroy();
             motion.unregisterUsbDeviceMotion(this);
             waveformControllers.remove((short) controllerNumber, device);

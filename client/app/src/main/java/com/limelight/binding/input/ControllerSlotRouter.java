@@ -393,7 +393,8 @@ final class ControllerSlotRouter {
                 }
             }
         }
-        if (onscreenDeviceMotionCapabilities() != 0
+        if ((onscreenDeviceMotionCapabilities() != 0
+                || (handler.prefConfig.reportDeviceBattery && handler.lifecycle.hasDeviceBattery()))
                 && handler.prefConfig.sendControllers
                 && (handler.prefConfig.onscreenController || handler.layoutGamepadUsed)
                 && !hasSlotZeroDevice) {
@@ -405,8 +406,13 @@ final class ControllerSlotRouter {
     }
 
     void sendOnscreenPadArrival() {
+        short caps = onscreenPadCapabilities();
         handler.conn.sendControllerArrivalEvent((byte) 0, handler.getActiveControllerMask(), onscreenPadType(),
-                onscreenPadButtons(), onscreenPadCapabilities());
+                onscreenPadButtons(), caps);
+        if ((caps & MoonBridge.LI_CCAP_BATTERY_STATE) != 0) {
+            handler.backgroundThreadHandler.removeCallbacks(handler.defaultContext.batteryStateUpdateRunnable);
+            handler.backgroundThreadHandler.post(handler.defaultContext.batteryStateUpdateRunnable);
+        }
     }
 
     /** Device motion capabilities available to the on-screen pad when fallback is on and no physical pad uses them (#235). */
@@ -428,8 +434,12 @@ final class ControllerSlotRouter {
     }
 
     short onscreenPadCapabilities() {
-        return (short) (ControllerHandler.onscreenPadCapabilities(handler.steamControlsSession)
+        short caps = (short) (ControllerHandler.onscreenPadCapabilities(handler.steamControlsSession)
                 | onscreenDeviceMotionCapabilities());
+        if (handler.prefConfig.reportDeviceBattery && handler.lifecycle.hasDeviceBattery()) {
+            caps |= MoonBridge.LI_CCAP_BATTERY_STATE;
+        }
+        return caps;
     }
 
     // Its own player without the Touchpad button or motion: the host's default pad, announced for its number.

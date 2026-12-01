@@ -650,4 +650,6 @@
     <string name="controller_studio_deadzone_readout_outer">%1$d%% · Außen %2$d%% · Trigger %3$d%%</string>
     <string name="title_checkbox_local_mouse_cursor">Lokaler Mauszeiger</string>
     <string name="summary_checkbox_local_mouse_cursor">Zeichnet den Zeiger einer Maus oder eines Touchpads direkt auf diesem Gerät mit Bildschirmfrequenz ohne Verzögerung. Spiele, die den Zeiger ausblenden, erhalten weiterhin direkte Relativbewegungen.</string>
+    <string name="title_checkbox_report_device_battery">Geräteakku melden</string>
+    <string name="summary_checkbox_report_device_battery">Meldet Akkustand und Ladestatus dieses Geräts für Controller ohne eigenen Akku (integrierte Handheld-Tasten, USB-C-Griffe und Bildschirmsteuerung), damit PC und Steam ihn anzeigen können.</string>
 </resources>

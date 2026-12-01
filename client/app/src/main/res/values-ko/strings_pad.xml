@@ -124,4 +124,5 @@
     <string name="pad_zone_section_tap">탭 동작</string>
     <string name="pad_kbm_section_shape">버튼 모양</string>
     <string name="pad_picker_no_matches">일치하는 키가 없습니다</string>
+    <string name="pad_picker_gamepad">게임패드 버튼</string>
 </resources>

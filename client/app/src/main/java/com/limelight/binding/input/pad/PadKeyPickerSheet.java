@@ -131,6 +131,12 @@ final class PadKeyPickerSheet {
         root.addView(quickWrap, marginParams(0, dp(density, 4), 0, gap));
         List<Entry> quickList = quickEntries(context);
 
+        root.addView(makeSectionTitle(context, density, context.getString(R.string.pad_picker_gamepad)));
+        LinearLayout gamepadWrap = new LinearLayout(context);
+        gamepadWrap.setOrientation(LinearLayout.VERTICAL);
+        root.addView(gamepadWrap, marginParams(0, dp(density, 4), 0, gap));
+        List<Entry> gamepadList = gamepadEntries();
+
         root.addView(makeSectionTitle(context, density, context.getString(R.string.pad_picker_mouse)));
         LinearLayout mouseWrap = new LinearLayout(context);
         mouseWrap.setOrientation(LinearLayout.VERTICAL);
@@ -180,6 +186,10 @@ final class PadKeyPickerSheet {
                     R.string.pad_picker_current, working.defaultBindingLabel()));
             labelInput.setHint(working.defaultBindingLabel());
             populateChips(context, quickWrap, density, quickList, working, entry -> {
+                applyEntry(working, entry, false);
+                refreshUi[0].run();
+            });
+            populateChips(context, gamepadWrap, density, gamepadList, working, entry -> {
                 applyEntry(working, entry, false);
                 refreshUi[0].run();
             });
@@ -233,6 +243,9 @@ final class PadKeyPickerSheet {
             case MOUSE_SCROLL:
                 target.setScrollDirection(entry.code);
                 return;
+            case GAMEPAD_BUTTON:
+                target.setGamepadInput(PadCustomButton.GamepadInput.fromOrdinal(entry.code));
+                return;
             case KEY:
             default:
                 if (!appendToChord) {
@@ -283,6 +296,15 @@ final class PadKeyPickerSheet {
         return out;
     }
 
+    private static List<Entry> gamepadEntries() {
+        List<Entry> out = new ArrayList<>();
+        for (PadCustomButton.GamepadInput input : PadCustomButton.GamepadInput.values()) {
+            out.add(new Entry(PadCustomButton.BindingKind.GAMEPAD_BUTTON, input.ordinal(),
+                    input.shortLabel, input.token + " gamepad controller"));
+        }
+        return out;
+    }
+
     private static List<Entry> mouseEntries(Context c) {
         List<Entry> out = new ArrayList<>();
         out.add(new Entry(PadCustomButton.BindingKind.MOUSE_BUTTON, MouseButtonPacket.BUTTON_LEFT, "LMB", "left"));
@@ -310,6 +332,10 @@ final class PadKeyPickerSheet {
             case MOUSE_SCROLL:
                 return working.bindingKind == PadCustomButton.BindingKind.MOUSE_SCROLL
                         && working.scrollDirection == entry.code;
+            case GAMEPAD_BUTTON:
+                return working.bindingKind == PadCustomButton.BindingKind.GAMEPAD_BUTTON
+                        && working.gamepadInput != null
+                        && working.gamepadInput.ordinal() == entry.code;
             case KEY:
             default:
                 if (working.bindingKind == PadCustomButton.BindingKind.KEY

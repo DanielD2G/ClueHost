@@ -23,8 +23,10 @@ pub struct DisplayMatcher {
 }
 
 impl DisplayMatcher {
-    /// Android's identity for the device's own screen (both panels of a foldable).
+    /// Android's identity for the device's own screen (and the fallback for foldable built-in panels).
     pub const BUILT_IN: &'static str = "builtin";
+    /// Android's prefix for a specific built-in foldable panel (`builtin:<w>x<h>`).
+    pub const BUILT_IN_PANEL: &'static str = "builtin:";
     /// Android's prefix for a connected display's identity.
     pub const EXTERNAL: &'static str = "external:";
 
@@ -45,14 +47,33 @@ impl DisplayMatcher {
         let (mine, theirs) = (self.id.trim(), screen.id.trim());
         !mine.is_empty() && mine.to_lowercase() == theirs.to_lowercase()
     }
+
+    /// True when this matcher is generic [`Self::BUILT_IN`] and `screen` is a specific foldable
+    /// built-in panel (`builtin:<w>x<h>`), so existing built-in profiles stay valid on foldables
+    /// unless a panel-specific profile matches first.
+    pub fn matches_builtin_fallback(&self, screen: &DisplayMatcher) -> bool {
+        let (mine, theirs) = (self.id.trim().to_ascii_lowercase(), screen.id.trim().to_ascii_lowercase());
+        mine == Self::BUILT_IN && theirs.starts_with(Self::BUILT_IN_PANEL) && theirs.len() > Self::BUILT_IN_PANEL.len()
+    }
 }
 
 /// The profile kept for `screen`: the first of `rules` (a profile and its matcher, if any) whose
-/// matcher matches. None when the screen is unknown or no profile is kept for it, so the network
-/// choice or the profile in use decides as before.
+/// matcher matches exactly, falling back to generic [`DisplayMatcher::BUILT_IN`] when `screen` is a
+/// specific foldable panel (`builtin:<w>x<h>`). None when the screen is unknown or no profile is
+/// kept for it, so the network choice or the profile in use decides as before.
 pub fn pick<'a, T>(rules: impl IntoIterator<Item = (T, Option<&'a DisplayMatcher>)>, screen: Option<&DisplayMatcher>) -> Option<T> {
     let screen = screen?;
-    rules.into_iter().find_map(|(id, matcher)| matcher.filter(|m| m.matches(screen)).map(|_| id))
+    let mut fallback: Option<T> = None;
+    for (id, matcher) in rules {
+        let Some(m) = matcher else { continue };
+        if m.matches(screen) {
+            return Some(id);
+        }
+        if fallback.is_none() && m.matches_builtin_fallback(screen) {
+            fallback = Some(id);
+        }
+    }
+    fallback
 }
 
 /// One JSON request in, one JSON answer out, for Android's `StreamLayers`.
@@ -123,5 +144,26 @@ mod tests {
         assert_eq!(json::call(r#"{"rules":[],"screen":{"id":"builtin"}}"#), r#"{"profile":null}"#);
         assert_eq!(json::call(r#"{"rules":[{"profile":"1","display":{"id":"builtin"}}]}"#), r#"{"profile":null}"#);
         assert!(json::call("not json").contains("\"error\":\"invalid\""));
+    }
+
+    #[test]
+    fn foldable_panels_match_specifically_and_fall_back_to_generic_builtin() {
+        let generic = screen("builtin");
+        let cover = screen("builtin:2376x968");
+        let inner = screen("builtin:2156x1968");
+        let hdmi = screen("external:HDMI");
+
+        // Generic builtin profile still matches either foldable panel.
+        assert_eq!(pick([(1u64, Some(&generic))], Some(&cover)), Some(1));
+        assert_eq!(pick([(1u64, Some(&generic))], Some(&inner)), Some(1));
+        // Generic builtin never matches an external display.
+        assert_eq!(pick([(1u64, Some(&generic))], Some(&hdmi)), None);
+        // Panel-specific profile wins over generic builtin regardless of list order.
+        assert_eq!(pick([(1u64, Some(&generic)), (2, Some(&inner))], Some(&inner)), Some(2));
+        assert_eq!(pick([(1u64, Some(&generic)), (2, Some(&inner))], Some(&cover)), Some(1));
+        // Distinct cover and inner profiles stay isolated from one another.
+        assert_eq!(pick([(1u64, Some(&cover)), (2, Some(&inner))], Some(&cover)), Some(1));
+        assert_eq!(pick([(1u64, Some(&cover)), (2, Some(&inner))], Some(&inner)), Some(2));
+        assert_eq!(pick([(1u64, Some(&cover))], Some(&screen("builtin"))), None);
     }
 }

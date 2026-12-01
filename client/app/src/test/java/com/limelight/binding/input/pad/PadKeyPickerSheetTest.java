@@ -38,5 +38,12 @@ public class PadKeyPickerSheetTest {
         PadKeyPickerSheet.applyEntry(button, scrollUp, false);
         assertTrue(PadKeyPickerSheet.isEntrySelected(button, scrollUp));
         assertFalse(PadKeyPickerSheet.isEntrySelected(button, fire));
+
+        PadKeyPickerSheet.Entry rb = new PadKeyPickerSheet.Entry(
+                PadCustomButton.BindingKind.GAMEPAD_BUTTON,
+                PadCustomButton.GamepadInput.RB.ordinal(), "RB", "rb");
+        PadKeyPickerSheet.applyEntry(button, rb, false);
+        assertTrue(PadKeyPickerSheet.isEntrySelected(button, rb));
+        assertFalse(PadKeyPickerSheet.isEntrySelected(button, scrollUp));
     }
 }

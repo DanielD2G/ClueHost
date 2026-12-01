@@ -650,4 +650,6 @@
     <string name="controller_studio_deadzone_readout_outer">%1$d%% · Est. %2$d%% · Grilletto %3$d%%</string>
     <string name="title_checkbox_local_mouse_cursor">Cursore mouse locale</string>
     <string name="summary_checkbox_local_mouse_cursor">Disegna il cursore di mouse o touchpad su questo dispositivo alla frequenza dello schermo senza ritardo di rete. I giochi che nascondono il cursore continuano a ricevere movimenti relativi diretti.</string>
+    <string name="title_checkbox_report_device_battery">Segnala batteria del dispositivo</string>
+    <string name="summary_checkbox_report_device_battery">Segnala il livello della batteria e lo stato di carica di questo dispositivo per i controller senza batteria propria (comandi integrati delle console portatili, controller USB-C e comandi su schermo), così PC e Steam possono mostrarlo.</string>
 </resources>

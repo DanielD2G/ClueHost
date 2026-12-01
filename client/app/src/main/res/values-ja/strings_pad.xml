@@ -124,4 +124,5 @@
     <string name="pad_zone_section_tap">タップ操作</string>
     <string name="pad_kbm_section_shape">ボタンの形</string>
     <string name="pad_picker_no_matches">一致するキーがありません</string>
+    <string name="pad_picker_gamepad">ゲームパッドボタン</string>
 </resources>

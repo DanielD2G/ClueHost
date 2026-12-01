@@ -453,6 +453,7 @@ final class ControllerUsbRouter {
     void reportControllerBattery(int controllerId, byte state, byte percentage) {
         ControllerHandler.UsbDeviceContext context = handler.usbDeviceContexts.get(controllerId);
         if (!handler.stopped && handler.prefConfig.sendControllers && context != null && context.assignedControllerNumber) {
+            context.reportedOwnBattery = true;
             handler.conn.sendControllerBatteryEvent((byte) context.controllerNumber, state, percentage);
         }
     }

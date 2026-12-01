@@ -650,4 +650,6 @@
     <string name="controller_studio_deadzone_readout_outer">%1$d%% · 외부 %2$d%% · 트리거 %3$d%%</string>
     <string name="title_checkbox_local_mouse_cursor">로컬 마우스 커서</string>
     <string name="summary_checkbox_local_mouse_cursor">물리 마우스나 터치패드 커서를 이 기기에서 화면 주사율에 맞춰 지연 없이 그립니다. 커서를 숨기는 게임은 기존처럼 상대 이동 입력을 그대로 받습니다.</string>
+    <string name="title_checkbox_report_device_battery">기기 배터리 보고</string>
+    <string name="summary_checkbox_report_device_battery">자체 배터리가 없는 컨트롤러(휴대용 기기 내장 컨트롤, USB-C 그립, 화면 컨트롤)에 이 기기의 배터리 잔량과 충전 상태를 보고해 PC와 Steam에서 표시할 수 있게 합니다.</string>
 </resources>

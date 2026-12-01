@@ -130,4 +130,5 @@
     <string name="pad_zone_section_tap">Tap action</string>
     <string name="pad_kbm_section_shape">Button shape</string>
     <string name="pad_picker_no_matches">No matching keys</string>
+    <string name="pad_picker_gamepad">Gamepad buttons</string>
 </resources>

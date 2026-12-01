@@ -62,6 +62,7 @@ Tier: Main rows show when a section opens; More rows fold behind the section's l
 | Precise controller mouse<br>`checkbox_mouse_emulation_fixed_step` | More | Off | On; Off | Enable for precise pointing in controller mouse mode: hold X while moving the stick to move a fixed step; Y doubles the step from 1 to 128 pixels, then wraps to 1. Shown while Controller mouse mode is On. |
 | Controller mouse sensitivity<br>`seekbar_mouse_emulation_sensitivity` | More | 100% | 25%–200%; step 5%; buttons 5% | Adjust how fast the sticks move the pointer in controller mouse mode; 100% is default sensitivity. Shown while Controller mouse mode is On. |
 | Controller touchpad as mouse<br>`checkbox_gamepad_touchpad_as_mouse` | More | Off | On; Off | Enable to always move the host pointer with the controller touchpad instead of forwarding native touchpad input. |
+| Report device battery<br>`checkbox_report_device_battery` | More | Off | On; Off | Off by default. Enable on handhelds, USB-C telescopic grips or on-screen controls to report this Android device's battery level and charging status as the controller's battery so Steam Big Picture and games can display it. Controllers that already report their own battery are unaffected. |
 
 #### Control Center
 

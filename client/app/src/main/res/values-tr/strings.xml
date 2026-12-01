@@ -650,4 +650,6 @@
     <string name="controller_studio_deadzone_readout_outer">%1$d%% · Dış %2$d%% · Tetik %3$d%%</string>
     <string name="title_checkbox_local_mouse_cursor">Yerel fare imleci</string>
     <string name="summary_checkbox_local_mouse_cursor">Fiziksel fare veya dokunmatik yüzey imlecini bu cihazda ekran yenileme hızında gecikmesiz çizer. İmleci gizleyen oyunlar ham göreli hareket almaya devam eder.</string>
+    <string name="title_checkbox_report_device_battery">Cihaz pilini bildir</string>
+    <string name="summary_checkbox_report_device_battery">Kendi pili olmayan kumandalar (el konsolu dahili kontrolleri, USB-C tutacaklar ve ekran kontrolleri) için bu cihazın pil seviyesini ve şarj durumunu bildirir; böylece PC ve Steam bunu gösterebilir.</string>
 </resources>

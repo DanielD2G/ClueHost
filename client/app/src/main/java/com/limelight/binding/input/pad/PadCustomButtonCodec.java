@@ -133,6 +133,8 @@ public final class PadCustomButtonCodec {
                 return Integer.toString(b.mouseButton);
             case MOUSE_SCROLL:
                 return b.scrollDirection >= 0 ? "up" : "down";
+            case GAMEPAD_BUTTON:
+                return b.gamepadInput != null ? b.gamepadInput.token : PadCustomButton.GamepadInput.LB.token;
             case KEY_CHORD: {
                 int[] vks = b.keys();
                 StringBuilder sb = new StringBuilder();
@@ -161,6 +163,12 @@ public final class PadCustomButtonCodec {
                 else if ("down".equalsIgnoreCase(spec) || "-1".equals(spec)) b.setScrollDirection(-1);
                 else return false;
                 return true;
+            case GAMEPAD_BUTTON: {
+                PadCustomButton.GamepadInput gi = PadCustomButton.GamepadInput.fromToken(spec);
+                if (gi == null) return false;
+                b.setGamepadInput(gi);
+                return true;
+            }
             case KEY_CHORD: {
                 String[] parts = spec.split("\\+", -1);
                 if (parts.length == 0 || parts.length > PadCustomButton.MAX_CHORD_KEYS) return false;
@@ -268,6 +276,7 @@ public final class PadCustomButtonCodec {
             sb.append("],");
             jsonInt(sb, "mouse_button", b.mouseButton).append(',');
             jsonInt(sb, "scroll_direction", b.scrollDirection).append(',');
+            jsonField(sb, "gamepad_button", (b.gamepadInput != null ? b.gamepadInput : PadCustomButton.GamepadInput.LB).token).append(',');
             jsonFloat(sb, "cx", b.cx).append(',');
             jsonFloat(sb, "cy", b.cy).append(',');
             jsonFloat(sb, "width_scale", b.widthScale).append(',');
@@ -361,6 +370,9 @@ public final class PadCustomButtonCodec {
                 b.setMouseButton(map.num("mouse_button", 1));
             } else if (kind == PadCustomButton.BindingKind.MOUSE_SCROLL) {
                 b.setScrollDirection(map.num("scroll_direction", 1));
+            } else if (kind == PadCustomButton.BindingKind.GAMEPAD_BUTTON) {
+                PadCustomButton.GamepadInput gi = PadCustomButton.GamepadInput.fromToken(map.str("gamepad_button", "lb"));
+                b.setGamepadInput(gi != null ? gi : PadCustomButton.GamepadInput.LB);
             } else if (kind == PadCustomButton.BindingKind.KEY_CHORD) {
                 b.setChord(vks);
             } else {

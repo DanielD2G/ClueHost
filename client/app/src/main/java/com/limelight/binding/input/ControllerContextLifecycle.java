@@ -2,12 +2,16 @@ package com.limelight.binding.input;
 
 import android.annotation.SuppressLint;
 import android.annotation.TargetApi;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.hardware.BatteryState;
 import android.hardware.Sensor;
 import android.hardware.lights.Light;
 import android.hardware.lights.LightState;
 import android.hardware.lights.LightsManager;
 import android.hardware.lights.LightsRequest;
+import android.os.BatteryManager;
 import android.os.Build;
 import android.view.InputDevice;
 import android.view.MotionEvent;
@@ -117,32 +121,86 @@ final class ControllerContextLifecycle {
         }
     }
 
+    /** Reads the Android host device's battery status and level, or null if no battery is present (e.g. Android TV). */
+    static ControllerHandler.BatteryReading readDeviceBattery(Context context) {
+        if (context == null) return null;
+        Intent battery = null;
+        try {
+            battery = context.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+        if (battery == null || !battery.getBooleanExtra(BatteryManager.EXTRA_PRESENT, true)) {
+            return null;
+        }
+        int level = battery.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+        int scale = battery.getIntExtra(BatteryManager.EXTRA_SCALE, -1);
+        if (level < 0 || scale <= 0) {
+            return null;
+        }
+        int status = battery.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN);
+        float capacity = Math.max(0f, Math.min(1f, level / (float) scale));
+        return new ControllerHandler.BatteryReading(status, capacity);
+    }
+
+    boolean hasDeviceBattery() {
+        return readDeviceBattery(handler.activityContext) != null;
+    }
+
     // A Binder call that can block for seconds (long enough for an ANR on a OnePlus Pad 2), so
     // never on the main thread and never holding a lock the main thread takes. Null: no battery.
     @SuppressLint("InlinedApi")
     ControllerHandler.BatteryReading readControllerBattery(ControllerHandler.InputDeviceContext context) {
-        // Use the BatteryState object introduced in Android S, if it's available and present.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            BatteryState batteryState = context.inputDevice.getBatteryState();
-            if (batteryState.isPresent()) {
-                return new ControllerHandler.BatteryReading(batteryState.getStatus(), batteryState.getCapacity());
+        if (context.inputDevice != null) {
+            // Use the BatteryState object introduced in Android S, if it's available and present.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                BatteryState batteryState = context.inputDevice.getBatteryState();
+                if (batteryState.isPresent()) {
+                    return new ControllerHandler.BatteryReading(batteryState.getStatus(), batteryState.getCapacity());
+                }
+            }
+
+            if (handler.sceManager.isRecognizedDevice(context.inputDevice)) {
+                // On the SHIELD Android TV, we can use a proprietary API to access battery/charge state.
+                int batteryPercentage = handler.sceManager.getBatteryPercentage(context.inputDevice);
+                SceConnectionType connectionType = handler.sceManager.getConnectionType(context.inputDevice);
+                SceChargingState chargingState = handler.sceManager.getChargingState(context.inputDevice);
+                int connType = connectionType == SceConnectionType.WIRED ? 1
+                        : connectionType == SceConnectionType.WIRELESS ? 2
+                        : connectionType == SceConnectionType.BOTH ? 3 : 0;
+                int chargeState = chargingState == SceChargingState.NOT_CHARGING ? 1
+                        : chargingState == SceChargingState.CHARGING ? 2 : 0;
+                int status = NightjarInputJni.sceBatteryReading(batteryPercentage, connType, chargeState, sceCapOut);
+                return new ControllerHandler.BatteryReading(status, sceCapOut[0]);
             }
         }
-
-        if (handler.sceManager.isRecognizedDevice(context.inputDevice)) {
-            // On the SHIELD Android TV, we can use a proprietary API to access battery/charge state.
-            int batteryPercentage = handler.sceManager.getBatteryPercentage(context.inputDevice);
-            SceConnectionType connectionType = handler.sceManager.getConnectionType(context.inputDevice);
-            SceChargingState chargingState = handler.sceManager.getChargingState(context.inputDevice);
-            int connType = connectionType == SceConnectionType.WIRED ? 1
-                    : connectionType == SceConnectionType.WIRELESS ? 2
-                    : connectionType == SceConnectionType.BOTH ? 3 : 0;
-            int chargeState = chargingState == SceChargingState.NOT_CHARGING ? 1
-                    : chargingState == SceChargingState.CHARGING ? 2 : 0;
-            int status = NightjarInputJni.sceBatteryReading(batteryPercentage, connType, chargeState, sceCapOut);
-            return new ControllerHandler.BatteryReading(status, sceCapOut[0]);
+        if (handler.prefConfig.reportDeviceBattery) {
+            return readDeviceBattery(handler.activityContext);
         }
         return null;
+    }
+
+    void runUsbBatteryStateUpdate(ControllerHandler.UsbDeviceContext context, Runnable self) {
+        synchronized (context) {
+            if (context.destroyed || handler.stopped || !context.assignedControllerNumber
+                    || context.reportedOwnBattery || !handler.prefConfig.reportDeviceBattery) {
+                return;
+            }
+        }
+        ControllerHandler.BatteryReading battery = readDeviceBattery(handler.activityContext);
+        synchronized (context) {
+            if (context.destroyed || handler.stopped || context.reportedOwnBattery) {
+                return;
+            }
+            if (battery != null && NightjarInputJni.evaluateBatteryUpdate(
+                    handler.prefConfig.sendControllers, battery.status, battery.capacity,
+                    context.lastReportedBatteryStatus, context.lastReportedBatteryCapacity, batteryOut)) {
+                handler.conn.sendControllerBatteryEvent((byte) context.controllerNumber, (byte) batteryOut[0], (byte) batteryOut[1]);
+                context.lastReportedBatteryStatus = battery.status;
+                context.lastReportedBatteryCapacity = battery.capacity;
+            }
+            handler.backgroundThreadHandler.postDelayed(self, ControllerHandler.BATTERY_RECHECK_INTERVAL_MS);
+        }
     }
 
     @SuppressLint("InlinedApi")
@@ -320,6 +378,9 @@ final class ControllerContextLifecycle {
         }
         if (handler.sceManager.isRecognizedDevice(context.inputDevice)) {
             capabilities |= MoonBridge.LI_CCAP_RUMBLE | MoonBridge.LI_CCAP_BATTERY_STATE;
+        }
+        if (handler.prefConfig.reportDeviceBattery && hasDeviceBattery()) {
+            capabilities |= MoonBridge.LI_CCAP_BATTERY_STATE;
         }
         if (hasTouchpadSource) {
             capabilities |= MoonBridge.LI_CCAP_TOUCHPAD;
@@ -515,6 +576,11 @@ final class ControllerContextLifecycle {
         if (context.deviceSensors != null && context.deviceSensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE) != null) {
             capabilities |= MoonBridge.LI_CCAP_GYRO;
         }
+        if (handler.prefConfig.reportDeviceBattery
+                && (capabilities & MoonBridge.LI_CCAP_BATTERY_STATE) == 0
+                && hasDeviceBattery()) {
+            capabilities |= MoonBridge.LI_CCAP_BATTERY_STATE;
+        }
         return capabilities;
     }
 
@@ -572,5 +638,11 @@ final class ControllerContextLifecycle {
                 ", type=" + type + ", capabilities=0x" + Integer.toHexString(capabilities & 0xffff));
         context.device.setPlayerNumber(context.controllerNumber);
         context.device.bindAudio(handler.conn, context.controllerNumber);
+        if (handler.prefConfig.reportDeviceBattery
+                && (context.device.getCapabilities() & MoonBridge.LI_CCAP_BATTERY_STATE) == 0
+                && hasDeviceBattery()) {
+            handler.backgroundThreadHandler.removeCallbacks(context.batteryStateUpdateRunnable);
+            handler.backgroundThreadHandler.post(context.batteryStateUpdateRunnable);
+        }
     }
 }

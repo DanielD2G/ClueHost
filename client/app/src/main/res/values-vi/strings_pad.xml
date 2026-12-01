@@ -124,4 +124,5 @@
     <string name="pad_zone_section_tap">Thao tác chạm</string>
     <string name="pad_kbm_section_shape">Hình dạng nút</string>
     <string name="pad_picker_no_matches">Không có phím phù hợp</string>
+    <string name="pad_picker_gamepad">Nút tay cầm</string>
 </resources>

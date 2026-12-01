@@ -140,6 +140,7 @@ public class SettingsCatalogGen {
     static final String GAMEPAD_TOUCHPAD_AS_MOUSE_PREF_STRING = "checkbox_gamepad_touchpad_as_mouse";
     static final String GAMEPAD_MOTION_SENSORS_PREF_STRING = "checkbox_gamepad_motion_sensors";
     static final String GAMEPAD_MOTION_FALLBACK_PREF_STRING = "checkbox_gamepad_motion_fallback";
+    static final String REPORT_DEVICE_BATTERY_PREF_STRING = "checkbox_report_device_battery";
     static final String CODEC_LOW_LATENCY_PREF_STRING = "checkbox_codec_low_latency";
     static final String VENDOR_LOW_LATENCY_PREF_STRING = "checkbox_vendor_low_latency";
     public static final String DISABLE_HEVC_LOW_LATENCY_PREF_STRING = "checkbox_disable_hevc_low_latency";
@@ -236,6 +237,7 @@ public class SettingsCatalogGen {
     static final boolean DEFAULT_GAMEPAD_TOUCHPAD_AS_MOUSE = false;
     static final boolean DEFAULT_GAMEPAD_MOTION_SENSORS = true;
     static final boolean DEFAULT_GAMEPAD_MOTION_FALLBACK = false;
+    static final boolean DEFAULT_REPORT_DEVICE_BATTERY = false;
     public static final int FRAME_PACING_MIN_LATENCY = 0;
     public static final int FRAME_PACING_BALANCED = 1;
     public static final int FRAME_PACING_CAP_FPS = 2;

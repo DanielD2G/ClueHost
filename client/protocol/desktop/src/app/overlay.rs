@@ -137,6 +137,9 @@ pub(crate) struct StreamOverlay {
     pub(crate) host_update_version: Option<String>,
     /// Set when the player confirms an in-stream host update from the Control Center; consumed on stream end.
     pub(crate) install_host_update: bool,
+    /// Launcher UI zoom and Control Center scale in percent (0 = Auto), synced from launcher settings.
+    pub(crate) ui_zoom: u32,
+    pub(crate) control_center_scale: u32,
 }
 
 impl StreamOverlay {
@@ -195,12 +198,12 @@ pub(crate) fn kms_display_hdr(_window: *mut SDL_Window) -> bool {
     false
 }
 
-pub(crate) fn draw_overlay(gui: &mut Gui, window: *mut SDL_Window, renderer: *mut SDL_Renderer, s: &mut Streaming, overlay: &mut StreamOverlay, pads: &mut Gamepads, shortcuts: &mut shortcuts::Shortcuts, ui_zoom: u32, control_center_scale: u32) -> bool {
+pub(crate) fn draw_overlay(gui: &mut Gui, window: *mut SDL_Window, renderer: *mut SDL_Renderer, s: &mut Streaming, overlay: &mut StreamOverlay, pads: &mut Gamepads, shortcuts: &mut shortcuts::Shortcuts) -> bool {
     // Glass holds nothing while a stream plays, and draws no live blur over its video.
     gui.set_over_video(true);
     // A stream started from the command line never drew the launcher, which loads these too.
     theme::fonts_for(&gui.ctx, strings::current());
-    gui.follow_overlay_zoom(window, s.menu_visible, ui_zoom, control_center_scale);
+    gui.follow_overlay_zoom(window, s.menu_visible, overlay.ui_zoom, overlay.control_center_scale);
     let mut shortcuts_changed = false;
     // While the game is paused on the PC, its line shows where a toast does.
     let toast = s.toast.as_ref().map(|(t, _)| t.clone()).or_else(|| s.quick_suspend.banner().map(str::to_owned));

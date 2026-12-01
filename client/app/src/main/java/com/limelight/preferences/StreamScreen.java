@@ -2,6 +2,7 @@ package com.limelight.preferences;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.hardware.display.DisplayManager;
 import android.os.Build;
 import android.view.Display;
@@ -9,18 +10,20 @@ import android.view.Display;
 import com.limelight.R;
 
 /**
- * The screen a stream starts on, as a profile kept for a screen sees it (nightjar#163): the device's own screen (both
- * panels of a foldable), or a connected display by the name Android gives it. Which profile a screen calls up is
- * decided by {@code nightjar_policy::display_profile}, as on desktop (see {@link StreamLayers#screenProfile}).
+ * The screen a stream starts on, as a profile kept for a screen sees it (nightjar#163, #241): the device's own screen
+ * (or each distinct panel of a hinge-sensor foldable as {@code builtin:<w>x<h>}, with fallback to {@link #BUILT_IN}),
+ * or a connected display by the name Android gives it. Which profile a screen calls up is decided by
+ * {@code nightjar_policy::display_profile}, as on desktop (see {@link StreamLayers#screenProfile}).
  */
 public final class StreamScreen {
     /** The device's own screen. */
     public static final String BUILT_IN = "builtin";
+    static final String BUILT_IN_PANEL = "builtin:";
     static final String EXTERNAL = "external:";
 
-    /** The identity profiles are kept by: {@link #BUILT_IN}, or {@code external:} and the display's name. */
+    /** The identity profiles are kept by: {@link #BUILT_IN}, {@code builtin:<w>x<h>} on foldables, or {@code external:} and the display's name. */
     public final String id;
-    /** The connected display's name; empty for the device's own screen, which {@link #label} names. */
+    /** The connected display's name or foldable panel size; empty for generic {@link #BUILT_IN}. */
     public final String name;
 
     StreamScreen(String id, String name) {
@@ -30,6 +33,12 @@ public final class StreamScreen {
 
     static StreamScreen builtIn() {
         return new StreamScreen(BUILT_IN, "");
+    }
+
+    /** A specific built-in foldable panel (e.g. cover vs inner screen), falling back to {@link #builtIn()} if unknown. */
+    static StreamScreen builtInPanel(String resolution) {
+        String trimmed = resolution == null ? "" : resolution.trim();
+        return trimmed.isEmpty() ? builtIn() : new StreamScreen(BUILT_IN_PANEL + trimmed, trimmed);
     }
 
     static StreamScreen external(String name) {
@@ -53,12 +62,19 @@ public final class StreamScreen {
 
     /** The screen's name as the Profiles page shows it. */
     public String label(Context context) {
-        return BUILT_IN.equals(id) || name.isEmpty() ? context.getString(R.string.profiles_screen_built_in) : name;
+        if (BUILT_IN.equals(id)) return context.getString(R.string.profiles_screen_built_in);
+        if (id.startsWith(BUILT_IN_PANEL)) {
+            String dim = name.isEmpty() ? id.substring(BUILT_IN_PANEL.length()) : name;
+            return dim.isEmpty() ? context.getString(R.string.profiles_screen_built_in)
+                    : context.getString(R.string.profiles_screen_built_in) + " (" + dim.replace('x', '×') + ")";
+        }
+        return name.isEmpty() ? context.getString(R.string.profiles_screen_built_in) : name;
     }
 
     /**
      * The screen a stream started now shows on: the connected display the app is on, else a connected display
-     * (one that mirrors this screen, as a handheld's or phone's HDMI or USB-C output does), else the device's own.
+     * (one that mirrors this screen, as a handheld's or phone's HDMI or USB-C output does), else the device's own
+     * (with panel resolution on hinge-sensor foldables so cover and inner displays can keep separate profiles).
      * Null when Android can't say; the network choice and the profile in use then decide.
      */
     public static StreamScreen of(Context context) {
@@ -84,6 +100,11 @@ public final class StreamScreen {
                     StreamScreen screen = external(display.getName());
                     if (screen != null) return screen;
                 }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                    && context.getPackageManager() != null
+                    && context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_SENSOR_HINGE_ANGLE)) {
+                return builtInPanel(PreferenceResolution.nativeResolution(context));
             }
             return builtIn();
         } catch (RuntimeException e) {

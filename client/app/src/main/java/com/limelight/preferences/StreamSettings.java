@@ -497,8 +497,11 @@ public class StreamSettings extends NightjarActivity {
                 || (twoPane && getFragmentManager().findFragmentById(R.id.settings_sections) == null)) {
             reloadSettings();
         } else {
-            Display.Mode mode = getWindowManager().getDefaultDisplay().getMode();
-            nav.previousDisplayPixelCount = mode.getPhysicalWidth() * mode.getPhysicalHeight();
+            Display active = PreferenceConfiguration.activeDisplay(this);
+            if (active == null) active = getWindowManager().getDefaultDisplay();
+            nav.previousDisplayId = active != null ? active.getDisplayId() : Display.INVALID_DISPLAY;
+            Display.Mode mode = active != null ? active.getMode() : null;
+            nav.previousDisplayPixelCount = mode != null ? mode.getPhysicalWidth() * mode.getPhysicalHeight() : 0;
         }
     }
 
@@ -513,14 +516,15 @@ public class StreamSettings extends NightjarActivity {
             return;
         }
 
-        Display.Mode mode = getWindowManager().getDefaultDisplay().getMode();
+        Display active = PreferenceConfiguration.activeDisplay(this);
+        if (active == null) active = getWindowManager().getDefaultDisplay();
+        int displayId = active != null ? active.getDisplayId() : Display.INVALID_DISPLAY;
+        Display.Mode mode = active != null ? active.getMode() : null;
+        int pixelCount = mode != null ? mode.getPhysicalWidth() * mode.getPhysicalHeight() : 0;
 
-        // If the display's physical pixel count has changed, we consider that it's a new display
-        // and we should reload our settings (which include display-dependent values).
-        //
-        // NB: We aren't using displayId here because that stays the same (DEFAULT_DISPLAY) when
-        // switching between screens on a foldable device.
-        if (mode.getPhysicalWidth() * mode.getPhysicalHeight() != nav.previousDisplayPixelCount) {
+        // Reload display-dependent settings whenever the activity moves to another display (e.g. external monitor
+        // or DeX) or its physical panel size changes (folding/unfolding a foldable whose displayId stays DEFAULT_DISPLAY).
+        if (displayId != nav.previousDisplayId || pixelCount != nav.previousDisplayPixelCount) {
             reloadSettings();
         }
     }

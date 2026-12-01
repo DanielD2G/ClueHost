@@ -124,4 +124,5 @@
     <string name="pad_zone_section_tap">轻点操作</string>
     <string name="pad_kbm_section_shape">按钮形状</string>
     <string name="pad_picker_no_matches">没有匹配的按键</string>
+    <string name="pad_picker_gamepad">手柄按键</string>
 </resources>

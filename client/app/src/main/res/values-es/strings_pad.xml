@@ -124,4 +124,5 @@
     <string name="pad_zone_section_tap">Acción al tocar</string>
     <string name="pad_kbm_section_shape">Forma del botón</string>
     <string name="pad_picker_no_matches">No hay teclas coincidentes</string>
+    <string name="pad_picker_gamepad">Botones de mando</string>
 </resources>

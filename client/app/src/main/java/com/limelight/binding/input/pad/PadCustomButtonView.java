@@ -9,6 +9,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.animation.AnimationUtils;
 
+import com.limelight.binding.input.LayoutGamepad;
 import com.limelight.ui.Haptics;
 
 /**
@@ -32,6 +33,9 @@ final class PadCustomButtonView extends View {
     private final RectF shapeRect = new RectF();
 
     private ModernController.PointerSink pointerSink;
+    private LayoutGamepad gamepad;
+    private int gamepadSlot = -1;
+    private Runnable gamepadChanged;
     private boolean hapticsEnabled = true;
     private float restingAlpha = 1f;
     private int activePointerId = MotionEvent.INVALID_POINTER_ID;
@@ -123,6 +127,12 @@ final class PadCustomButtonView extends View {
 
     void setPointerSink(ModernController.PointerSink sink) {
         this.pointerSink = sink;
+    }
+
+    void setGamepad(LayoutGamepad gamepad, int slot, Runnable gamepadChanged) {
+        this.gamepad = gamepad;
+        this.gamepadSlot = slot;
+        this.gamepadChanged = gamepadChanged;
     }
 
     void setHaptics(boolean enabled) {
@@ -294,6 +304,16 @@ final class PadCustomButtonView extends View {
             case MOUSE_SCROLL:
                 if (down && pointerSink != null) {
                     pointerSink.scroll(button.scrollDirection * 120, 0);
+                }
+                break;
+            case GAMEPAD_BUTTON:
+                if (gamepad != null && gamepadSlot >= 0 && button.gamepadInput != null) {
+                    if (button.gamepadInput.triggerSide >= 0) {
+                        gamepad.setTrigger(gamepadSlot, button.gamepadInput.triggerSide, down ? 1f : 0f);
+                    } else {
+                        gamepad.setButtons(gamepadSlot, down ? button.gamepadInput.buttonFlag : 0);
+                    }
+                    if (gamepadChanged != null) gamepadChanged.run();
                 }
                 break;
             default:

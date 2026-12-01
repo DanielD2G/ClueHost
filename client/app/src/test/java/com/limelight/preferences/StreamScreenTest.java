@@ -109,4 +109,21 @@ public class StreamScreenTest {
         assertNull(StreamLayers.profileOf(null));
         assertNull(StreamScreen.external("  "));
     }
+
+    @Test
+    public void foldableBuiltInPanelsMatchSpecificallyAndFallBackToGenericBuiltIn() {
+        profilesFrom64();
+        profile("3", "Built-in default", "v2;res=1920x1080;refresh=6000;hdr=false");
+        stored.put(StreamProfiles.SCREEN + "3", StreamScreen.BUILT_IN);
+        profile("4", "Inner screen", "v2;res=2156x1968;refresh=12000;hdr=true");
+        stored.put(StreamProfiles.SCREEN + "4", "builtin:2156x1968");
+        stored.put(StreamProfiles.SCREEN_NAME + "4", "2156x1968");
+
+        StreamScreen cover = StreamScreen.builtInPanel("2376x968");
+        StreamScreen inner = StreamScreen.builtInPanel("2156x1968");
+        assertEquals("builtin:2376x968", cover.id);
+        assertEquals("builtin:2156x1968", inner.id);
+        assertEquals("4", resolve(Network.WIFI, inner).profileId);
+        assertEquals("3", resolve(Network.WIFI, cover).profileId);
+    }
 }

@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.hardware.display.DisplayManager;
+import android.os.Build;
 import android.preference.PreferenceManager;
 import android.view.Display;
 
@@ -341,7 +342,7 @@ final class PreferenceResolution {
     }
 
     static String nativeResolution(Context context) {
-        return nativeResolution(defaultDisplay(context));
+        return nativeResolution(activeDisplay(context));
     }
 
     static String nativeResolution(Display display) {
@@ -392,11 +393,30 @@ final class PreferenceResolution {
     }
 
     static float panelMaxRefreshRate(Context context) {
-        Display display = defaultDisplay(context);
+        Display display = activeDisplay(context);
         return display == null ? 60 : DisplayFrameRatePolicy.maxRefreshRate(display);
     }
 
+    /**
+     * The display showing {@code context} when it is a visual context (API 30+), falling back to
+     * {@link #defaultDisplay(Context)} for application/service contexts or older Android versions.
+     * Ensures external displays (Samsung DeX, Android Desktop Mode, AR glasses) resolve their own
+     * native resolution and refresh rate instead of the built-in screen's.
+     */
+    static Display activeDisplay(Context context) {
+        if (context != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                Display shown = context.getDisplay();
+                if (shown != null) return shown;
+            } catch (UnsupportedOperationException ignored) {
+                // Non-visual context (Application/Service): fall back to DEFAULT_DISPLAY.
+            }
+        }
+        return defaultDisplay(context);
+    }
+
     static Display defaultDisplay(Context context) {
+        if (context == null) return null;
         DisplayManager displays = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
         return displays == null ? null : displays.getDisplay(Display.DEFAULT_DISPLAY);
     }

@@ -650,4 +650,6 @@
     <string name="controller_studio_deadzone_readout_outer">%1$d%% · 外圈 %2$d%% · 扳機 %3$d%%</string>
     <string name="title_checkbox_local_mouse_cursor">本機滑鼠游標</string>
     <string name="summary_checkbox_local_mouse_cursor">在此裝置上依螢幕更新率繪製實體滑鼠或觸控板游標，無網路往返延遲。隱藏游標的遊戲仍會收到原始相對移動輸入。</string>
+    <string name="title_checkbox_report_device_battery">回報裝置電量</string>
+    <string name="summary_checkbox_report_device_battery">為沒有內建電池的控制器（掌機內建按鍵、USB-C 拉伸手把與螢幕虛擬控制器）回報此裝置的電量與充電狀態，方便電腦和 Steam 顯示。</string>
 </resources>

@@ -124,4 +124,5 @@
     <string name="pad_zone_section_tap">Tippaktion</string>
     <string name="pad_kbm_section_shape">Tastenform</string>
     <string name="pad_picker_no_matches">Keine passenden Tasten</string>
+    <string name="pad_picker_gamepad">Gamepad-Tasten</string>
 </resources>

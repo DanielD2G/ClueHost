@@ -124,4 +124,5 @@
     <string name="pad_zone_section_tap">輕觸動作</string>
     <string name="pad_kbm_section_shape">按鈕形狀</string>
     <string name="pad_picker_no_matches">沒有符合的按鍵</string>
+    <string name="pad_picker_gamepad">控制器按鍵</string>
 </resources>

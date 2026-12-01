@@ -770,8 +770,8 @@ impl App {
         // The input filter sends controller input while the present waits (direct_motion.rs).
         let pads = streaming.direct_motion.lend(std::mem::take(&mut self.pads));
         let shortcuts = &mut self.launcher.shortcuts;
-        let ui_zoom = self.launcher.settings.ui_zoom;
-        let control_center_scale = self.launcher.settings.control_center_scale;
+        self.overlay.ui_zoom = self.launcher.settings.ui_zoom;
+        self.overlay.control_center_scale = self.launcher.settings.control_center_scale;
         let mut shortcuts_changed = false;
         let screenshot = std::mem::take(&mut self.screenshot_requested);
         sdl::read_back_frames(renderer, screenshot);
@@ -795,8 +795,6 @@ impl App {
                 overlay,
                 &mut pads.pads(),
                 shortcuts,
-                ui_zoom,
-                control_center_scale,
             );
             gui.set_window_state(std::ptr::null_mut());
             if screenshot {

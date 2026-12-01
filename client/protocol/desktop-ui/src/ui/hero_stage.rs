@@ -156,7 +156,7 @@ pub(in crate::ui) fn format_playtime(minutes: u64) -> Option<String> {
     if minutes < 60 {
         return Some(trf("{} min", &[&minutes.to_string()]));
     }
-    let hours = if minutes >= 600 || minutes % 60 == 0 {
+    let hours = if minutes >= 600 || minutes.is_multiple_of(60) {
         ((minutes + 30) / 60).to_string()
     } else {
         let rounded = ((minutes as f64 / 60.0) * 10.0).round() / 10.0;

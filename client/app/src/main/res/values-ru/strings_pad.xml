@@ -124,4 +124,5 @@
     <string name="pad_zone_section_tap">Действие по касанию</string>
     <string name="pad_kbm_section_shape">Форма кнопки</string>
     <string name="pad_picker_no_matches">Подходящие клавиши не найдены</string>
+    <string name="pad_picker_gamepad">Кнопки геймпада</string>
 </resources>

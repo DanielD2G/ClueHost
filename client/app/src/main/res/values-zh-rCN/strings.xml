@@ -650,4 +650,6 @@
     <string name="controller_studio_deadzone_readout_outer">%1$d%% · 外圈 %2$d%% · 扳机 %3$d%%</string>
     <string name="title_checkbox_local_mouse_cursor">本地鼠标光标</string>
     <string name="summary_checkbox_local_mouse_cursor">在本设备上按屏幕刷新率绘制实体鼠标或触控板光标，无网络往返延迟。隐藏光标的游戏仍会收到原始相对移动输入。</string>
+    <string name="title_checkbox_report_device_battery">上报设备电量</string>
+    <string name="summary_checkbox_report_device_battery">为没有自带电池的手柄（掌机内置按键、USB-C 拉伸手柄和屏幕虚拟手柄）上报此设备的电量与充电状态，方便电脑和 Steam 显示。</string>
 </resources>

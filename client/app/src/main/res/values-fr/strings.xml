@@ -650,4 +650,6 @@
     <string name="controller_studio_deadzone_readout_outer">%1$d%% · Ext. %2$d%% · Gâchette %3$d%%</string>
     <string name="title_checkbox_local_mouse_cursor">Curseur de souris local</string>
     <string name="summary_checkbox_local_mouse_cursor">Affiche le curseur d’une souris ou d’un pavé tactile sur cet appareil à la fréquence de l’écran, sans latence aller-retour. Les jeux qui masquent le curseur continuent de recevoir les mouvements relatifs bruts.</string>
+    <string name="title_checkbox_report_device_battery">Signaler la batterie de l’appareil</string>
+    <string name="summary_checkbox_report_device_battery">Signale le niveau de batterie et l’état de charge de cet appareil pour les manettes sans batterie propre (commandes intégrées de console portable, manettes USB-C et commandes à l’écran), afin que le PC et Steam puissent l’afficher.</string>
 </resources>

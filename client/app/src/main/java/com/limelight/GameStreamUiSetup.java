@@ -173,7 +173,7 @@ final class GameStreamUiSetup {
         if (game.prefConfig.layers != null) LimeLog.info("Stream settings layers: " + StreamLayers.describe(game.prefConfig.layers));
 
         game.nativeResolutionStream = game.prefConfig.streamFollowsScreen(
-                PreferenceConfiguration.nativeResolution(game), game.videoOutput.foldPanelSizes());
+                PreferenceConfiguration.nativeResolution(streamDisplay), game.videoOutput.foldPanelSizes());
         game.keepsRequestedShape = game.nativeResolutionStream
                 || PreferenceConfiguration.isNativeResolution(game.prefConfig.width, game.prefConfig.height);
         game.fpsFollowsDisplay = DisplayFrameRatePolicy.fpsFollowsDisplay(

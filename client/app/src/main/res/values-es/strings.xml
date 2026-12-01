@@ -650,4 +650,6 @@
     <string name="controller_studio_deadzone_readout_outer">%1$d%% · Ext. %2$d%% · Gatillo %3$d%%</string>
     <string name="title_checkbox_local_mouse_cursor">Cursor de ratón local</string>
     <string name="summary_checkbox_local_mouse_cursor">Dibuja el cursor de un ratón o panel táctil en este dispositivo a la frecuencia de la pantalla sin retardo de ida y vuelta. Los juegos que ocultan el cursor siguen recibiendo movimiento relativo directo.</string>
+    <string name="title_checkbox_report_device_battery">Informar la batería del dispositivo</string>
+    <string name="summary_checkbox_report_device_battery">Informa del nivel de batería y el estado de carga de este dispositivo para mandos sin batería propia (controles integrados de consola portátil, mandos USB-C y controles en pantalla), para que el PC y Steam puedan mostrarlo.</string>
 </resources>

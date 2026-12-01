@@ -650,4 +650,6 @@
     <string name="controller_studio_deadzone_readout_outer">%1$d%% · Ngoài %2$d%% · Cò %3$d%%</string>
     <string name="title_checkbox_local_mouse_cursor">Con trỏ chuột cục bộ</string>
     <string name="summary_checkbox_local_mouse_cursor">Vẽ con trỏ chuột hoặc bàn di chuột vật lý ngay trên thiết bị này theo tần số quét màn hình mà không có độ trễ mạng. Các trò chơi ẩn con trỏ vẫn nhận chuyển động tương đối trực tiếp.</string>
+    <string name="title_checkbox_report_device_battery">Báo pin thiết bị</string>
+    <string name="summary_checkbox_report_device_battery">Báo mức pin và trạng thái sạc của thiết bị này cho các tay cầm không có pin riêng (nút tích hợp trên máy cầm tay, tay cầm USB-C và điều khiển trên màn hình), để PC và Steam có thể hiển thị.</string>
 </resources>

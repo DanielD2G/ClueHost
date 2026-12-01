@@ -650,4 +650,6 @@
     <string name="controller_studio_deadzone_readout_outer">%1$d%% · Внеш. %2$d%% · Курок %3$d%%</string>
     <string name="title_checkbox_local_mouse_cursor">Локальный курсор мыши</string>
     <string name="summary_checkbox_local_mouse_cursor">Отрисовывает курсор мыши или тачпада на этом устройстве с частотой экрана без сетевой задержки. Игры, скрывающие курсор, по-прежнему получают относительные перемещения.</string>
+    <string name="title_checkbox_report_device_battery">Сообщать заряд устройства</string>
+    <string name="summary_checkbox_report_device_battery">Передаёт уровень заряда и состояние зарядки этого устройства для контроллеров без собственной батареи (встроенные кнопки портативной консоли, USB-C геймпады и экранные кнопки), чтобы ПК и Steam могли его показывать.</string>
 </resources>

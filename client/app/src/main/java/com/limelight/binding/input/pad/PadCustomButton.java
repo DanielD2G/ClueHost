@@ -1,14 +1,17 @@
 package com.limelight.binding.input.pad;
 
+import com.limelight.binding.input.TouchLayout;
+import com.limelight.nvstream.input.ControllerPacket;
 import com.limelight.nvstream.input.MouseButtonPacket;
 
 import java.util.Arrays;
 import java.util.Locale;
 
 /**
- * Pure-JVM data model for an addable, duplicable, resizable, and stylable custom keyboard/mouse
+ * Pure-JVM data model for an addable, duplicable, resizable, and stylable custom keyboard/mouse/gamepad
  * on-screen button: supports single Windows {@code VK_*} keys, up to 4-key chords, mouse buttons,
- * and mouse wheel scroll actions, with Hold/Toggle and Aim-while-holding modes and {@code >= 48dp} bounds.
+ * mouse wheel scroll actions, and duplicable gamepad buttons/triggers, with Hold/Toggle and
+ * Aim-while-holding modes and {@code >= 48dp} bounds.
  */
 public final class PadCustomButton {
     public static final int MAX_CUSTOM_BUTTONS = 24;
@@ -23,7 +26,61 @@ public final class PadCustomButton {
 
     public enum Shape { ROUND, PILL, RECT }
 
-    public enum BindingKind { KEY, KEY_CHORD, MOUSE_BUTTON, MOUSE_SCROLL }
+    public enum BindingKind { KEY, KEY_CHORD, MOUSE_BUTTON, MOUSE_SCROLL, GAMEPAD_BUTTON }
+
+    /** Duplicable controller button or trigger that can be bound to any custom studio button (#240). */
+    public enum GamepadInput {
+        LB("lb", "LB", ControllerPacket.LB_FLAG, -1),
+        RB("rb", "RB", ControllerPacket.RB_FLAG, -1),
+        LT("lt", "LT", 0, TouchLayout.LEFT),
+        RT("rt", "RT", 0, TouchLayout.RIGHT),
+        A("a", "A", ControllerPacket.A_FLAG, -1),
+        B("b", "B", ControllerPacket.B_FLAG, -1),
+        X("x", "X", ControllerPacket.X_FLAG, -1),
+        Y("y", "Y", ControllerPacket.Y_FLAG, -1),
+        L3("l3", "L3", ControllerPacket.LS_CLK_FLAG, -1),
+        R3("r3", "R3", ControllerPacket.RS_CLK_FLAG, -1),
+        DPAD_UP("up", "UP", ControllerPacket.UP_FLAG, -1),
+        DPAD_DOWN("down", "DOWN", ControllerPacket.DOWN_FLAG, -1),
+        DPAD_LEFT("left", "LEFT", ControllerPacket.LEFT_FLAG, -1),
+        DPAD_RIGHT("right", "RIGHT", ControllerPacket.RIGHT_FLAG, -1),
+        START("start", "START", ControllerPacket.PLAY_FLAG, -1),
+        BACK("back", "BACK", ControllerPacket.BACK_FLAG, -1),
+        GUIDE("guide", "HOME", ControllerPacket.SPECIAL_BUTTON_FLAG, -1),
+        TOUCHPAD("touchpad", "PAD", ControllerPacket.TOUCHPAD_FLAG, -1),
+        PADDLE1("p1", "P1", ControllerPacket.PADDLE1_FLAG, -1),
+        PADDLE2("p2", "P2", ControllerPacket.PADDLE2_FLAG, -1),
+        PADDLE3("p3", "P3", ControllerPacket.PADDLE3_FLAG, -1),
+        PADDLE4("p4", "P4", ControllerPacket.PADDLE4_FLAG, -1);
+
+        public final String token;
+        public final String shortLabel;
+        public final int buttonFlag;
+        public final int triggerSide;
+
+        GamepadInput(String token, String shortLabel, int buttonFlag, int triggerSide) {
+            this.token = token;
+            this.shortLabel = shortLabel;
+            this.buttonFlag = buttonFlag;
+            this.triggerSide = triggerSide;
+        }
+
+        public static GamepadInput fromToken(String raw) {
+            if (raw == null) return null;
+            String normalized = raw.trim().toLowerCase(Locale.ROOT);
+            for (GamepadInput input : values()) {
+                if (input.token.equals(normalized) || input.name().toLowerCase(Locale.ROOT).equals(normalized)) {
+                    return input;
+                }
+            }
+            return null;
+        }
+
+        public static GamepadInput fromOrdinal(int ordinal) {
+            GamepadInput[] all = values();
+            return ordinal >= 0 && ordinal < all.length ? all[ordinal] : LB;
+        }
+    }
 
     public String id;
     public String label = "";
@@ -32,6 +89,7 @@ public final class PadCustomButton {
     private int[] keys = {0x43};
     public int mouseButton = MouseButtonPacket.BUTTON_LEFT;
     public int scrollDirection = 1;
+    public GamepadInput gamepadInput = GamepadInput.LB;
     public float cx = 0.50f;
     public float cy = 0.50f;
     public float widthScale = 1.0f;
@@ -75,6 +133,14 @@ public final class PadCustomButton {
     public static PadCustomButton scroll(String id, int direction, String label, float cx, float cy) {
         PadCustomButton button = new PadCustomButton(id);
         button.setScrollDirection(direction);
+        button.setLabel(label);
+        button.setCenter(cx, cy);
+        return button;
+    }
+
+    public static PadCustomButton gamepad(String id, GamepadInput input, String label, float cx, float cy) {
+        PadCustomButton button = new PadCustomButton(id);
+        button.setGamepadInput(input);
         button.setLabel(label);
         button.setCenter(cx, cy);
         return button;
@@ -129,6 +195,11 @@ public final class PadCustomButton {
         scrollDirection = direction < 0 ? -1 : 1;
     }
 
+    public void setGamepadInput(GamepadInput input) {
+        bindingKind = BindingKind.GAMEPAD_BUTTON;
+        gamepadInput = input == null ? GamepadInput.LB : input;
+    }
+
     public int[] keys() {
         return keys.clone();
     }
@@ -157,6 +228,8 @@ public final class PadCustomButton {
                 return mouseButtonLabel(mouseButton);
             case MOUSE_SCROLL:
                 return scrollDirection >= 0 ? "SCR+" : "SCR-";
+            case GAMEPAD_BUTTON:
+                return gamepadInput != null ? gamepadInput.shortLabel : GamepadInput.LB.shortLabel;
             case KEY_CHORD: {
                 StringBuilder sb = new StringBuilder();
                 for (int i = 0; i < keys.length; i++) {
@@ -263,6 +336,7 @@ public final class PadCustomButton {
         keys = other.keys == null || other.keys.length == 0 ? new int[] {0x43} : other.keys.clone();
         mouseButton = clampMouseButton(other.mouseButton);
         scrollDirection = other.scrollDirection < 0 ? -1 : 1;
+        gamepadInput = other.gamepadInput == null ? GamepadInput.LB : other.gamepadInput;
         setCenter(other.cx, other.cy);
         setSize(other.widthScale, other.heightScale);
         setOpacity(other.opacity);

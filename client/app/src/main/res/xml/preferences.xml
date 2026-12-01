@@ -673,6 +673,11 @@
             android:title="@string/title_checkbox_gamepad_touchpad_as_mouse"
             android:dialogMessage="@string/summary_checkbox_gamepad_touchpad_as_mouse"
             android:defaultValue="false" />
+        <com.limelight.preferences.MaterialSwitchPreference
+            android:key="checkbox_report_device_battery"
+            android:title="@string/title_checkbox_report_device_battery"
+            android:dialogMessage="@string/summary_checkbox_report_device_battery"
+            android:defaultValue="false" />
     </PreferenceCategory>
     <PreferenceCategory android:key="category_stream_menu" android:title="@string/stream_menu_settings">
         <com.limelight.preferences.MaterialListPreference

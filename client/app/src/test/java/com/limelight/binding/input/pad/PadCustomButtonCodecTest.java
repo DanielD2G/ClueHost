@@ -136,4 +136,32 @@ public class PadCustomButtonCodecTest {
         assertEquals("b0", imported.customButtons().get(0).id);
         assertFalse(PadCustomButtonCodec.applyJson(imported, "{bad"));
     }
+
+    @Test public void gamepadButtonsRoundTripThroughWireAndJson() {
+        PadLayout layout = new PadLayout();
+        PadCustomButton lb = PadCustomButton.gamepad("g1", PadCustomButton.GamepadInput.LB, "L1", 0.25f, 0.20f);
+        PadCustomButton rt = PadCustomButton.gamepad("g2", PadCustomButton.GamepadInput.RT, "", 0.75f, 0.20f);
+        rt.toggle = true;
+        PadCustomButton lbDup = lb.duplicate("g3");
+        layout.addCustomButton(lb);
+        layout.addCustomButton(rt);
+        layout.addCustomButton(lbDup);
+
+        PadLayout fromWire = PadLayout.parse(layout.serialize());
+        assertEquals(3, fromWire.customButtons().size());
+        assertEquals(PadCustomButton.BindingKind.GAMEPAD_BUTTON, fromWire.customButton("g1").bindingKind);
+        assertEquals(PadCustomButton.GamepadInput.LB, fromWire.customButton("g1").gamepadInput);
+        assertEquals("L1", fromWire.customButton("g1").effectiveLabel());
+        assertEquals(PadCustomButton.GamepadInput.RT, fromWire.customButton("g2").gamepadInput);
+        assertEquals("RT", fromWire.customButton("g2").effectiveLabel());
+        assertTrue(fromWire.customButton("g2").toggle);
+        assertEquals(PadCustomButton.GamepadInput.LB, fromWire.customButton("g3").gamepadInput);
+
+        PadLayout fromJson = new PadLayout();
+        assertTrue(PadCustomButtonCodec.applyJson(fromJson, PadCustomButtonCodec.toJson(layout)));
+        assertEquals(3, fromJson.customButtons().size());
+        assertEquals(PadCustomButton.GamepadInput.LB, fromJson.customButton("g1").gamepadInput);
+        assertEquals(PadCustomButton.GamepadInput.RT, fromJson.customButton("g2").gamepadInput);
+        assertEquals(PadCustomButton.GamepadInput.LB, fromJson.customButton("g3").gamepadInput);
+    }
 }

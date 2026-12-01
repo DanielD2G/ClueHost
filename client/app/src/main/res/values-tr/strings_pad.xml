@@ -124,4 +124,5 @@
     <string name="pad_zone_section_tap">Dokunma eylemi</string>
     <string name="pad_kbm_section_shape">Düğme şekli</string>
     <string name="pad_picker_no_matches">Eşleşen tuş yok</string>
+    <string name="pad_picker_gamepad">Oyun kumandası düğmeleri</string>
 </resources>

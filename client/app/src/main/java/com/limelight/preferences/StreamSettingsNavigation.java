@@ -35,6 +35,7 @@ final class StreamSettingsNavigation {
     PreferenceConfiguration previousPrefs;
     /** The shell root when Settings opened, and whether the bar opened it; see finishSettings. */
     ShellBar.Destination startRoot;
+    int previousDisplayId = Display.INVALID_DISPLAY;
     int previousDisplayPixelCount;
     /** The two-pane screen shows a section before one is picked; this one is only that default, not the user's choice. */
     private boolean sectionDefaulted;
@@ -116,8 +117,11 @@ final class StreamSettingsNavigation {
         // returns from it to the list.
         if (activity.searchQuery.isEmpty()) unfoldRailFor(activity.section);
         applyRailFold();
-        Display.Mode mode = activity.getWindowManager().getDefaultDisplay().getMode();
-        previousDisplayPixelCount = mode.getPhysicalWidth() * mode.getPhysicalHeight();
+        Display active = PreferenceConfiguration.activeDisplay(activity);
+        if (active == null) active = activity.getWindowManager().getDefaultDisplay();
+        previousDisplayId = active != null ? active.getDisplayId() : Display.INVALID_DISPLAY;
+        Display.Mode mode = active != null ? active.getMode() : null;
+        previousDisplayPixelCount = mode != null ? mode.getPhysicalWidth() * mode.getPhysicalHeight() : 0;
         android.app.FragmentTransaction transaction = activity.getFragmentManager().beginTransaction();
         if (activity.twoPane && activity.getFragmentManager().findFragmentById(R.id.settings_sections) == null) {
             transaction.add(R.id.settings_sections, new StreamSettings.RootFragment());

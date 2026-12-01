@@ -650,4 +650,6 @@
     <string name="controller_studio_deadzone_readout_outer">%1$d%% · 外側 %2$d%% · トリガー %3$d%%</string>
     <string name="title_checkbox_local_mouse_cursor">ローカルマウスカーソル</string>
     <string name="summary_checkbox_local_mouse_cursor">物理マウスやタッチパッドのカーソルをこの端末上で画面リフレッシュレートに合わせて遅延なく描画します。カーソルを非表示にするゲームには従来どおり相対移動が送信されます。</string>
+    <string name="title_checkbox_report_device_battery">デバイスのバッテリーを報告</string>
+    <string name="summary_checkbox_report_device_battery">内蔵バッテリーを持たないコントローラ（携帯ゲーム機内蔵コントロール、USB-C グリップ、画面上コントローラ）に対してこのデバイスのバッテリー残量と充電状態を報告し、PC や Steam で表示できるようにします。</string>
 </resources>

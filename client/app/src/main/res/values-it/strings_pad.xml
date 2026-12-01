@@ -124,4 +124,5 @@
     <string name="pad_zone_section_tap">Azione al tocco</string>
     <string name="pad_kbm_section_shape">Forma del pulsante</string>
     <string name="pad_picker_no_matches">Nessun tasto corrispondente</string>
+    <string name="pad_picker_gamepad">Pulsanti gamepad</string>
 </resources>

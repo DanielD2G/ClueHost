@@ -202,7 +202,7 @@ final class GameVideoOutput {
                 TextView hint = game.findViewById(R.id.inputOnlyStatus);
                 hint.setText(R.string.desktop_touchpad_help); hint.setVisibility(View.VISIBLE);
                 // Device orientation and window changes must not resize the external video.
-                if (game.nativeResolutionStream) {
+                if (game.nativeResolutionStream && !game.prefConfig.followScreen(display)) {
                     Point size = new Point(); display.getRealSize(size);
                     if (size.x > 0 && size.y > 0) { game.prefConfig.width = size.x; game.prefConfig.height = size.y; }
                 }

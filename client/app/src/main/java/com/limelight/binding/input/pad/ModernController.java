@@ -98,7 +98,7 @@ public final class ModernController {
         this.prefs = prefs;
         this.gameKey = gameKey == null || gameKey.isEmpty() ? null : gameKey;
         this.store = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        this.gamepad = new LayoutGamepad(sink);
+        this.gamepad = new LayoutGamepad(sink, PadLayout.Control.values().length + PadCustomButton.MAX_CUSTOM_BUTTONS);
         this.heldInputs = new PadHeldInputs(sink);
         this.keys = heldInputs.asWasdKeys();
         this.painter = new PadPainter(context);

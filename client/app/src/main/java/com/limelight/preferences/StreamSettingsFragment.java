@@ -325,7 +325,7 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
         String nativeResolution = PreferenceConfiguration.nativeResolution(getActivity());
         if (row == null || nativeResolution == null) return;
         int refresh = DisplayFrameRatePolicy.streamFrameRate(DisplayFrameRatePolicy.maxRefreshRate(
-                PreferenceConfiguration.defaultDisplay(getActivity())));
+                PreferenceConfiguration.activeDisplay(getActivity())));
         row.setSummary(getString(R.string.simple_screen_value,
                 PreferenceConfiguration.getWidthFromResolutionString(nativeResolution),
                 PreferenceConfiguration.getHeightFromResolutionString(nativeResolution), refresh));

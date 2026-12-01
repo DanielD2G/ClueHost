@@ -1015,6 +1015,12 @@ type = "String"
 value = "checkbox_gamepad_motion_fallback"
 
 [[android_const]]
+name = "REPORT_DEVICE_BATTERY_PREF_STRING"
+vis = "package"
+type = "String"
+value = "checkbox_report_device_battery"
+
+[[android_const]]
 name = "CODEC_LOW_LATENCY_PREF_STRING"
 vis = "package"
 type = "String"
@@ -1586,6 +1592,12 @@ value = true
 
 [[android_const]]
 name = "DEFAULT_GAMEPAD_MOTION_FALLBACK"
+vis = "package"
+type = "boolean"
+value = false
+
+[[android_const]]
+name = "DEFAULT_REPORT_DEVICE_BATTERY"
 vis = "package"
 type = "boolean"
 value = false
@@ -2332,6 +2344,15 @@ xml_default = "false"
 scope = "global"
 desktop_key = "gamepad_touchpad_as_mouse"
 advice = "Enable to always move the host pointer with the controller touchpad instead of forwarding native touchpad input."
+
+[[android_setting]]
+key = "checkbox_report_device_battery"
+category = "category_gamepad_settings"
+tier = "more"
+kind = "bool"
+xml_default = "false"
+scope = "global"
+advice = "Off by default. Enable on handhelds, USB-C telescopic grips or on-screen controls to report this Android device's battery level and charging status as the controller's battery so Steam Big Picture and games can display it. Controllers that already report their own battery are unaffected."
 
 [[android_setting]]
 key = "list_control_center_scale"

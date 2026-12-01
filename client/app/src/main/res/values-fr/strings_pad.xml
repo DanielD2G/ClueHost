@@ -124,4 +124,5 @@
     <string name="pad_zone_section_tap">Action au toucher</string>
     <string name="pad_kbm_section_shape">Forme du bouton</string>
     <string name="pad_picker_no_matches">Aucune touche correspondante</string>
+    <string name="pad_picker_gamepad">Boutons de manette</string>
 </resources>

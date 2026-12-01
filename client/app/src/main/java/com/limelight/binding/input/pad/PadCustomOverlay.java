@@ -158,11 +158,13 @@ final class PadCustomOverlay {
         }
 
         int buttonInsertAt = afterLastModernChildIndex();
+        int customSlotBase = PadLayout.Control.values().length;
         for (int i = 0; i < buttons.size(); i++) {
             PadCustomButton b = buttons.get(i);
             PadCustomButtonView bv = new PadCustomButtonView(context, b, skin, heldInputs,
                     aimForwarder, BUTTON_TOKEN_BASE + i);
             bv.setPointerSink(pointerSink);
+            bv.setGamepad(gamepad, customSlotBase + i, gamepadChanged);
             bv.setHaptics(hapticsEnabled);
             buttonViews.add(bv);
             frame.addView(bv.haloLayer(), buttonInsertAt++,
