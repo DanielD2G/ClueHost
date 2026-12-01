@@ -8,12 +8,19 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
 
 ## New in 7.0.3
 
-This maintenance release cuts idle desktop GPU usage on NVIDIA and AMD hosts and fixes Steam Deck controller passthrough over `usbip-win2`.
+This maintenance release fixes NVIDIA NVENC HEVC 10-bit 4:4:4 CUDA registration, automatic audio restore when HDMI TVs/receivers are powered off at stream end, mapped network drive app launches, MoonDeck `--no-quit-after` game exits, guest join notifications and monitor handling for console-launched games, idle desktop GPU usage, and Steam Deck controller passthrough over `usbip-win2`.
 
 #### Fixes
 
+- **NVIDIA NVENC HEVC 10-bit 4:4:4 CUDA registration (#202, #203):** Register D3D11 textures with `CU_GRAPHICS_REGISTER_FLAGS_NONE` instead of `READ_ONLY` so 10-bit 4:4:4 NVENC streams start cleanly instead of failing with `cuGraphicsD3D11RegisterResource failed (1)`. Thanks to **morka842** (@morka842, #203).
+- **Automatic audio default restore when HDMI TVs or receivers return (#200):** Verify Windows audio and microphone defaults after stream teardown so silent no-op switches on powered-off HDMI endpoints stay pending, and watch Windows endpoint events to restore your previous speaker or microphone automatically as soon as it comes back online (while clearing the pending restore if you manually switch to another device).
+- **Apps on mapped network drives (#198):** Impersonate the signed-in user's token when checking or creating working directories and launching user apps from the Windows service, fixing `The directory name is invalid (0x8007010B)` failures and missing inferred working directories on mapped network drives.
+- **External games left running on launcher exit (#197):** When a launcher command (such as MoonDeck with `--no-quit-after`) exits on its own, Rubylight now leaves externally launched games running instead of closing them, while explicit Quit and terminate-on-pause stops still close them.
+- **Guest join alerts and host display handling for console-launched games (nightjar#246):** Waiting guest join requests now raise a Windows tray notification and a global approval banner across every Console page (not only Home), display `Playing on this PC` for console-launched games, and stream the host's physical monitor as-is instead of creating a virtual display that blanks the host monitor.
 - **Lower idle desktop GPU usage (#180):** When `minimum_fps_target` is left at its default, a completely still desktop now backs off from 20 fps to 2 fps keepalives after 2 seconds (resuming at full rate with zero added latency on the next real frame), and NVENC now reuses its cached converted frame on cursor-only desktop updates instead of re-running 4K conversion and HDR metadata passes during idle pointer movement.
 - **Steam Deck controller passthrough over `usbip-win2`:** Setting **Steam Deck controller** to **Steam Deck** now attaches the virtual Steam Deck pad even when a client announces an Xbox controller (paired with Nightjar 7.0.6 announcing the Steam Deck as a Steam controller for **Auto** mode).
+
+**Tested.** Automated checks passed on this release's code: Rubylight's Windows CI (`rust/build.ps1`: formatting, clippy, host, service, and web console test suites, release build, and Certum signing), local host, interop, tools, and release suites, Nightjar Android/Desktop test suites, and pre-release Radeon hardware validation. NVIDIA NVENC/CUDA paths were checked against the vendor's headers and fake-driver tests and were not run on physical NVIDIA hardware.
 
 ## New in 7.0.2
 

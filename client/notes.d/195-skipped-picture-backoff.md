@@ -1,1 +1,0 @@
-- **Desktop V-Sync pacing (#195):** Back off and stop retrying no-wait presents after repeated immediate refusals in the same display mode, eliminating periodic 7–9 frame drop bursts every ~10 seconds on displays where no-wait presents are consistently refused.
