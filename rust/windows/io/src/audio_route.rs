@@ -20,6 +20,7 @@ pub mod hooks;
 mod microphone;
 pub mod notify;
 mod policy;
+mod watch;
 
 use format::{
     FormatPolicy, apply_virtual_format, apply_virtual_format_with, sample_layout, valid_bits,
@@ -35,13 +36,14 @@ pub use microphone::{
 #[cfg(test)]
 use microphone::{
     check_matched, matching_playback_format, microphone_path, microphone_pending,
-    restore_saved_defaults, unity_cap,
+    restore_microphone_with, restore_saved_defaults, unity_cap,
 };
 #[cfg(test)]
 use policy::PolicyVtbl;
 pub use policy::{Endpoint, endpoints};
 use policy::{Policy, ROLES, all_endpoints, defaults_for, device_name, device_names, host_owned};
 pub(crate) use policy::{defaults, device_id, find};
+pub use watch::PendingRestoreWatch;
 
 #[derive(Clone, Serialize, Deserialize)]
 struct FormatChange {
@@ -108,38 +110,83 @@ fn path(directory: &Path) -> PathBuf {
 fn save(directory: &Path, journal: &Journal) -> Result<()> {
     butterpollo_session::state::write_json(&path(directory), journal)
 }
+trait RestoreBackend {
+    fn defaults_for(&self, flow: EDataFlow) -> Result<[Option<String>; 3]>;
+    fn set_default(&self, id: &str, role: ERole) -> Result<()>;
+    fn format(&self, id: &str) -> Result<Vec<u8>>;
+    fn set_format(&self, id: &str, format: &[u8]) -> Result<()>;
+}
+
+struct HostRestoreBackend(Policy);
+
+impl RestoreBackend for HostRestoreBackend {
+    fn defaults_for(&self, flow: EDataFlow) -> Result<[Option<String>; 3]> {
+        defaults_for(flow)
+    }
+    fn set_default(&self, id: &str, role: ERole) -> Result<()> {
+        self.0.set_default(id, role)
+    }
+    fn format(&self, id: &str) -> Result<Vec<u8>> {
+        self.0.format(id)
+    }
+    fn set_format(&self, id: &str, format: &[u8]) -> Result<()> {
+        self.0.set_format(id, format)
+    }
+}
+
 fn restore(directory: &Path) -> Result<()> {
     let file = path(directory);
     if !file.exists() {
         return Ok(());
     }
     let _com = crate::os_helpers::ComGuard::new()?;
+    let policy = Policy::new()?;
+    let all = all_endpoints();
+    restore_with(
+        directory,
+        &all,
+        microphone_owns_recording(directory),
+        &HostRestoreBackend(policy),
+    )
+}
+
+fn restore_with(
+    directory: &Path,
+    all: &[Endpoint],
+    mic_owns_recording: bool,
+    backend: &dyn RestoreBackend,
+) -> Result<()> {
+    let file = path(directory);
+    if !file.exists() {
+        return Ok(());
+    }
     let journal: Journal = serde_json::from_slice(&std::fs::read(&file)?)?;
     if !journal.pending() {
         return Ok(());
     }
-    let policy = Policy::new()?;
-    let all = all_endpoints();
     // A role on the endpoint this host set, or on a Steam endpoint, goes back to
     // the user's device. A Steam endpoint is never restored to. (`applied` is
     // the user's own device when the stream plays on the host, so it only
     // marks the roles to switch.)
-    let steam = |id: &str| host_owned(&all, id);
-    let switchable = |id: &str| id.eq_ignore_ascii_case(&journal.applied) || host_owned(&all, id);
+    let steam = |id: &str| host_owned(all, id);
+    let switchable = |id: &str| id.eq_ignore_ascii_case(&journal.applied) || host_owned(all, id);
     // Every role and the format are tried: one device that is unavailable
     // (Bluetooth off, a TV's audio not back yet) must not leave the others.
-    // On failure the journal stays; a retry only changes roles still on a
-    // host endpoint.
+    // Windows' IPolicyConfig::SetDefaultEndpoint can also return S_OK while
+    // silently ignoring an unplugged/powered-off HDMI endpoint, leaving the
+    // role on Steam Streaming Speakers (issue #200). Reading back the defaults
+    // catches that so the journal stays pending until the endpoint returns or
+    // the user selects another non-host device.
     let mut failed = None;
     let mut restored = 0;
     for (flow, direction, saved) in [
         (eRender, "playback", &journal.before),
         (eCapture, "recording", &journal.capture_before),
     ] {
-        if flow == eCapture && microphone_owns_recording(directory) {
+        if flow == eCapture && mic_owns_recording {
             continue;
         }
-        let current = match defaults_for(flow) {
+        let current = match backend.defaults_for(flow) {
             Ok(current) => current,
             Err(error) => {
                 failed.get_or_insert(error);
@@ -147,26 +194,18 @@ fn restore(directory: &Path) -> Result<()> {
             }
         };
         let targets = butterpollo_media_policy::audio_defaults::restore_targets(saved, steam);
+        let mut attempted = Vec::new();
         for (index, target) in
             butterpollo_media_policy::audio_defaults::switches(&current, &targets, switchable)
         {
             let role = butterpollo_media_policy::audio_defaults::ROLE_NAMES[index];
-            match policy.set_default(&target, ROLES[index]) {
-                Ok(()) => {
-                    restored += 1;
-                    tracing::info!(
-                        direction,
-                        role,
-                        device = %device_name(&all, Some(&target)),
-                        from = %device_name(&all, current[index].as_deref()),
-                        "audio default restored"
-                    );
-                }
+            match backend.set_default(&target, ROLES[index]) {
+                Ok(()) => attempted.push((index, target)),
                 Err(error) => {
                     tracing::warn!(
                         direction,
                         role,
-                        device = %device_name(&all, Some(&target)),
+                        device = %device_name(all, Some(&target)),
                         error = %format!("{error:#}"),
                         "audio default could not be restored"
                     );
@@ -174,12 +213,55 @@ fn restore(directory: &Path) -> Result<()> {
                 }
             }
         }
+        if !attempted.is_empty() {
+            match backend.defaults_for(flow) {
+                Ok(after) => {
+                    for (index, target) in attempted {
+                        let role = butterpollo_media_policy::audio_defaults::ROLE_NAMES[index];
+                        let actual = after[index].as_deref();
+                        if actual.is_none() || actual.is_some_and(switchable) {
+                            tracing::warn!(
+                                direction,
+                                role,
+                                target = %device_name(all, Some(&target)),
+                                actual = %device_name(all, actual),
+                                "Windows kept the host audio endpoint after restore; will retry when the previous device becomes active"
+                            );
+                            failed.get_or_insert_with(|| {
+                                anyhow::anyhow!(
+                                    "Windows kept the host audio endpoint ({direction} {role}) after restore"
+                                )
+                            });
+                        } else {
+                            restored += 1;
+                            tracing::info!(
+                                direction,
+                                role,
+                                device = %device_name(all, actual),
+                                from = %device_name(all, current[index].as_deref()),
+                                "audio default restored"
+                            );
+                        }
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        direction,
+                        error = %format!("{error:#}"),
+                        "could not verify restored audio defaults"
+                    );
+                    failed.get_or_insert(error.context("verifying restored audio defaults"));
+                }
+            }
+        }
     }
-    let playback = defaults_for(eRender)
-        .map(|d| device_names(&all, &d))
+    let playback = backend
+        .defaults_for(eRender)
+        .map(|d| device_names(all, &d))
         .unwrap_or_default();
-    let recording = defaults_for(eCapture)
-        .map(|d| device_names(&all, &d))
+    let recording = backend
+        .defaults_for(eCapture)
+        .map(|d| device_names(all, &d))
         .unwrap_or_default();
     tracing::info!(
         restored,
@@ -188,9 +270,9 @@ fn restore(directory: &Path) -> Result<()> {
         "audio defaults after the stream (console | multimedia | communications)"
     );
     if let Some(format) = &journal.format {
-        match policy.format(&format.id) {
+        match backend.format(&format.id) {
             Ok(current) if current == format.applied => {
-                if let Err(error) = policy.set_format(&format.id, &format.before) {
+                if let Err(error) = backend.set_format(&format.id, &format.before) {
                     failed.get_or_insert(error);
                 }
             }
@@ -204,6 +286,10 @@ fn restore(directory: &Path) -> Result<()> {
         return Err(error);
     }
     save(directory, &Journal::default())
+}
+/// Whether a playback audio restore journal is currently pending on disk.
+pub(super) fn has_pending_playback(directory: &Path) -> bool {
+    pending(directory).is_some()
 }
 /// The journal of a restore that has not completed yet, if any.
 fn pending(directory: &Path) -> Option<Journal> {
@@ -1171,6 +1257,9 @@ impl Route {
         if let Err(error) = result {
             if restore(directory).is_ok() {
                 let _ = hooks::mark_audio(false);
+                watch::notify_restore_resolved();
+            } else {
+                watch::arm_pending_restore();
             }
             return Err(error);
         }
@@ -1321,9 +1410,11 @@ fn release_active(
     }
     if shared.owns_journal {
         if let Err(error) = restore_fn(&shared.directory) {
-            tracing::error!(%error, "audio defaults will be restored by crash recovery");
+            tracing::warn!(%error, "audio defaults could not be restored yet; watching for the previous device to return");
+            watch::arm_pending_restore();
         } else {
             let _ = mark_audio(false);
+            watch::notify_restore_resolved();
         }
     }
     active.take();

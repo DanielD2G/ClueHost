@@ -42,6 +42,35 @@ pub use inspect::{
 pub use security::*;
 pub use session::*;
 pub use spawn::{PipedChild, user_environment};
+
+/// Whether `path` is an existing directory from the signed-in user's namespace when the host
+/// runs as SYSTEM (so per-session mapped network drives resolve, issue #198).
+pub fn directory_exists(path: &Path, elevated: bool) -> bool {
+    if !is_system() {
+        return path.is_dir();
+    }
+    let Ok(token) = tokens::target_token(&Target::User { elevated }) else {
+        return path.is_dir();
+    };
+    let Ok(_guard) = crate::user_folder::Impersonation::begin(token.as_ref()) else {
+        return path.is_dir();
+    };
+    path.is_dir()
+}
+
+/// Create `path` (and its parents) in the signed-in user's namespace when running as SYSTEM
+/// so app output paths on mapped network drives succeed (issue #198).
+pub fn create_dir_all_for_user(path: &Path, elevated: bool) -> std::io::Result<()> {
+    if !is_system() {
+        return std::fs::create_dir_all(path);
+    }
+    if let Ok(token) = tokens::target_token(&Target::User { elevated })
+        && let Ok(_guard) = crate::user_folder::Impersonation::begin(token.as_ref())
+    {
+        return std::fs::create_dir_all(path);
+    }
+    std::fs::create_dir_all(path)
+}
 #[allow(unused_imports)]
 use tokens::token;
 #[cfg(test)]

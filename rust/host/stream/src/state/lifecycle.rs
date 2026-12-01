@@ -46,6 +46,8 @@ pub enum AppStop<'a> {
     Tray,
     /// The app exited by itself.
     Exited,
+    /// Every stream disconnected while `terminate-on-pause` is enabled.
+    Paused,
     /// The deferred app failed to start.
     LaunchFailed,
     /// The host shuts down; `deadline` is the end of its stop wait, less the
@@ -65,6 +67,7 @@ impl<'a> AppStop<'a> {
             Self::WebUi => "web ui",
             Self::Tray => "tray",
             Self::Exited => "exited",
+            Self::Paused => "paused",
             Self::LaunchFailed => "launch failed",
             Self::Shutdown { .. } => "shutdown",
             #[cfg(any(test, feature = "test-support"))]
@@ -164,9 +167,14 @@ impl Host {
 
     /// Stops `app`, taken out of `current_app`: logs why, waits for it to
     /// exit and raises app.stopped. Never under the `current_app` lock.
-    pub fn end_app(&self, app: Option<crate::process::RunningApp>, why: AppStop<'_>) {
+    pub fn end_app(&self, mut app: Option<crate::process::RunningApp>, why: AppStop<'_>) {
         let mut stopped = None;
-        if let Some(app) = &app {
+        if let Some(app) = app.as_mut() {
+            if why == AppStop::Exited {
+                // Natural exit of a launcher/wrapper (e.g. MoonDeckStream.exe after --no-quit-after)
+                // must not kill externally launched games observed in `foreign` (issue #197).
+                app.leave_foreign_running();
+            }
             tracing::info!(
                 reason = why.reason(),
                 by = why.client(),

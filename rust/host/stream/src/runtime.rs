@@ -25,7 +25,7 @@ fn streaming(h: &Shared) -> bool {
         .values()
         .any(|session| session.launch.role == Role::Stream && !session.stopping())
 }
-fn application_finished(h: &Shared) -> bool {
+fn application_finished(h: &Shared) -> Option<AppStop<'static>> {
     application_finished_with(
         h,
         butterpollo_win_io::process::processes,
@@ -40,7 +40,7 @@ fn application_finished_with(
     h: &Shared,
     processes: impl FnOnce() -> anyhow::Result<Vec<butterpollo_session::steam::Process>>,
     image_path: impl Fn(u32) -> Option<String>,
-) -> bool {
+) -> Option<AppStop<'static>> {
     // Between a press of Continue here and its stream a device is on its way to the game, and
     // after a failed press the device it was taken from may still come back. A Quick-Suspended
     // game also stays alive across disconnects until resumed, closed, or its grace runs out.
@@ -50,11 +50,9 @@ fn application_finished_with(
     let connected = streaming || awaited || h.quick_suspend.suspended();
     let scan_for = {
         let mut current = h.current_app.lock().unwrap();
-        let Some(app) = current.as_mut() else {
-            return false;
-        };
+        let app = current.as_mut()?;
         if app.connection_state(connected) {
-            return true;
+            return Some(AppStop::Paused);
         }
         app.wants_processes().then(|| app.generation.clone())
     };
@@ -74,7 +72,7 @@ fn application_finished_with(
             {
                 app.scan_failed();
             }
-            return false;
+            return None;
         }
         Some((generation, Ok(processes))) => {
             let unlooked = h
@@ -93,19 +91,24 @@ fn application_finished_with(
         }
         None => None,
     };
-    h.current_app.lock().unwrap().as_mut().is_some_and(|app| {
-        // An app that replaced the one scanned for is looked at with its own list next time.
-        let scan = scan
-            .as_ref()
-            .filter(|_| scan_for.as_deref() == Some(app.generation.as_str()));
-        match app.exited(scan) {
-            Ok(finished) => finished,
-            Err(error) => {
-                tracing::warn!(%error, "application exit check failed");
-                false
+    h.current_app
+        .lock()
+        .unwrap()
+        .as_mut()
+        .is_some_and(|app| {
+            // An app that replaced the one scanned for is looked at with its own list next time.
+            let scan = scan
+                .as_ref()
+                .filter(|_| scan_for.as_deref() == Some(app.generation.as_str()));
+            match app.exited(scan) {
+                Ok(finished) => finished,
+                Err(error) => {
+                    tracing::warn!(%error, "application exit check failed");
+                    false
+                }
             }
-        }
-    })
+        })
+        .then_some(AppStop::Exited)
 }
 /// Start an app that was launched before anyone signed in, keeping its
 /// session identity. It replaces the placeholder only if that still runs.
@@ -520,6 +523,10 @@ pub async fn maintain(
     wake_on_stop(&stop_signal, wake.clone());
     // Held until this function returns, which removes the registration
     let _resume_watch = wake_on_resume(wake.clone());
+    // Event-driven retry for audio defaults whose previous endpoint (e.g. an HDMI TV)
+    // was powered off at stream end (issue #200). Idle when nothing is pending.
+    let _audio_restore_watch =
+        butterpollo_win_io::audio_route::PendingRestoreWatch::start(h.directory.clone());
     let actions = actions.map(|actions| forward_actions(actions, wake.clone()));
     while !h.stop.load(Ordering::Acquire) {
         if stop_signal.requested() {
@@ -550,10 +557,10 @@ pub async fn maintain(
                         return;
                     };
                     h.reap_paused_display();
-                    if application_finished(&h) {
+                    if let Some(reason) = application_finished(&h) {
                         let canceled = h.sessions.lock().unwrap().stop_host_streams();
                         drop(canceled);
-                        h.stop_app(AppStop::Exited);
+                        h.stop_app(reason);
                     }
                 }));
             }

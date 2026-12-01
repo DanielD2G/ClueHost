@@ -250,7 +250,7 @@ pub fn pc_command(h: &crate::state::Shared, index: usize, expect: Option<&str>) 
 
 /// The folder of the program an app starts, as Vibepollo uses when the app
 /// has no working directory: games often load files relative to it.
-pub(super) fn inferred_working_dir(command: &str) -> String {
+pub(super) fn inferred_working_dir(command: &str, elevated: bool) -> String {
     let target = butterpollo_win_io::process::command_target(command);
     if target.contains("://") {
         return String::new();
@@ -259,7 +259,7 @@ pub(super) fn inferred_working_dir(command: &str) -> String {
     path.is_absolute()
         .then(|| path.parent())
         .flatten()
-        .filter(|parent| parent.is_dir())
+        .filter(|parent| butterpollo_win_io::process::directory_exists(parent, elevated))
         .map(|parent| parent.to_string_lossy().into_owned())
         .unwrap_or_default()
 }

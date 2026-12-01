@@ -159,32 +159,35 @@ fn a_steam_games_process_scan_leaves_the_running_app_to_the_stream() {
     *fixture.host.current_app.lock().unwrap() = Some(steam_app());
     let mut scanned = false;
     let paths = std::cell::RefCell::new(vec![]);
-    assert!(!application_finished_with(
-        &fixture.host,
-        || {
-            // The stream and input threads look at the app while the list is read.
-            assert!(
-                fixture.host.try_current_app().is_some(),
-                "the process scan held the running app"
-            );
-            scanned = true;
-            Ok(vec![butterpollo_session::steam::Process {
-                pid: 4242,
-                parent: 1,
-                started: 10,
-                name: "game.exe".into(),
-            }])
-        },
-        |pid| {
-            // And while the new process's program path is.
-            assert!(
-                fixture.host.try_current_app().is_some(),
-                "the path read held the running app"
-            );
-            paths.borrow_mut().push(pid);
-            Some(r"C:\not-a-game\game.exe".into())
-        }
-    ));
+    assert!(
+        application_finished_with(
+            &fixture.host,
+            || {
+                // The stream and input threads look at the app while the list is read.
+                assert!(
+                    fixture.host.try_current_app().is_some(),
+                    "the process scan held the running app"
+                );
+                scanned = true;
+                Ok(vec![butterpollo_session::steam::Process {
+                    pid: 4242,
+                    parent: 1,
+                    started: 10,
+                    name: "game.exe".into(),
+                }])
+            },
+            |pid| {
+                // And while the new process's program path is.
+                assert!(
+                    fixture.host.try_current_app().is_some(),
+                    "the path read held the running app"
+                );
+                paths.borrow_mut().push(pid);
+                Some(r"C:\not-a-game\game.exe".into())
+            }
+        )
+        .is_none()
+    );
     assert!(scanned);
     assert_eq!(*paths.borrow(), [4242]);
     // The list was applied: the game runs, and the next look is a second away.
@@ -200,14 +203,17 @@ fn a_failed_process_scan_is_tried_again_a_second_later_not_every_tick() {
     *fixture.host.current_app.lock().unwrap() = Some(steam_app());
     let scans = std::cell::Cell::new(0);
     for _ in 0..3 {
-        assert!(!application_finished_with(
-            &fixture.host,
-            || {
-                scans.set(scans.get() + 1);
-                anyhow::bail!("no process list")
-            },
-            |_| None
-        ));
+        assert!(
+            application_finished_with(
+                &fixture.host,
+                || {
+                    scans.set(scans.get() + 1);
+                    anyhow::bail!("no process list")
+                },
+                |_| None
+            )
+            .is_none()
+        );
     }
     assert_eq!(scans.get(), 1);
     let current = fixture.host.current_app.lock().unwrap();
@@ -218,14 +224,17 @@ fn a_failed_process_scan_is_tried_again_a_second_later_not_every_tick() {
 fn a_process_list_read_for_a_replaced_app_is_not_applied_to_its_successor() {
     let fixture = Fixture::new();
     *fixture.host.current_app.lock().unwrap() = Some(steam_app());
-    assert!(!application_finished_with(
-        &fixture.host,
-        || {
-            *fixture.host.current_app.lock().unwrap() = Some(steam_app());
-            Ok(Vec::new())
-        },
-        |_| None
-    ));
+    assert!(
+        application_finished_with(
+            &fixture.host,
+            || {
+                *fixture.host.current_app.lock().unwrap() = Some(steam_app());
+                Ok(Vec::new())
+            },
+            |_| None
+        )
+        .is_none()
+    );
     // The new app still gets its own first look.
     let current = fixture.host.current_app.lock().unwrap();
     assert!(current.as_ref().unwrap().wants_processes());
@@ -246,7 +255,7 @@ fn close_on_disconnect_waits_for_the_device_continuing_the_game() {
         Some(crate::process::launch(&fixture.host, &app, &Default::default()).unwrap());
     let phone = fixture.client(u32::MAX);
     let stream = fixture.session(phone.clone(), Role::Stream);
-    assert!(!application_finished(&fixture.host));
+    assert!(application_finished(&fixture.host).is_none());
     let mut tv = phone;
     tv.uuid = "tv".into();
     tv.name = "TV".into();
@@ -260,19 +269,19 @@ fn close_on_disconnect_waits_for_the_device_continuing_the_game() {
         .active
         .remove(&stream.launch.id);
     assert!(
-        !application_finished(&fixture.host),
+        application_finished(&fixture.host).is_none(),
         "the game outlives the gap between the two streams"
     );
     // The TV never came, and the phone never left on purpose: it gets to come back.
     fixture.host.moves.expire_claim();
     fixture.host.reap_paused_display();
     assert!(
-        !application_finished(&fixture.host),
+        application_finished(&fixture.host).is_none(),
         "a failed move does not close the game"
     );
     // It did not: now the last device has left.
     fixture.host.moves.expire_back();
-    assert!(application_finished(&fixture.host));
+    assert_eq!(application_finished(&fixture.host), Some(AppStop::Paused));
 }
 
 #[test]
@@ -299,7 +308,7 @@ fn ending_the_session_after_a_failed_move_gives_up_the_window() {
         .unwrap()
         .insert(phone.uuid.clone(), (display, None));
     let stream = fixture.session(phone.clone(), Role::Stream);
-    assert!(!application_finished(&fixture.host));
+    assert!(application_finished(&fixture.host).is_none());
     let mut tv = phone.clone();
     tv.uuid = "tv".into();
     fixture.host.continue_here(&tv).unwrap();
@@ -307,10 +316,11 @@ fn ending_the_session_after_a_failed_move_gives_up_the_window() {
     sessions.lock().unwrap().active.remove(&stream.launch.id);
     fixture.host.moves.expire_claim();
     fixture.host.reap_paused_display();
-    assert!(!application_finished(&fixture.host));
+    assert!(application_finished(&fixture.host).is_none());
     fixture.host.end_session(Some(&phone.uuid)).unwrap();
-    assert!(
+    assert_eq!(
         application_finished(&fixture.host),
+        Some(AppStop::Paused),
         "the phone said it is done, so it is not coming back"
     );
 }
@@ -330,7 +340,7 @@ fn the_device_that_came_back_after_a_failed_move_closes_the_game_by_leaving() {
         Some(crate::process::launch(&fixture.host, &app, &Default::default()).unwrap());
     let phone = fixture.client(u32::MAX);
     let stream = fixture.session(phone.clone(), Role::Stream);
-    assert!(!application_finished(&fixture.host));
+    assert!(application_finished(&fixture.host).is_none());
     let mut tv = phone.clone();
     tv.uuid = "tv".into();
     fixture.host.continue_here(&tv).unwrap();
@@ -338,12 +348,12 @@ fn the_device_that_came_back_after_a_failed_move_closes_the_game_by_leaving() {
     sessions.lock().unwrap().active.remove(&stream.launch.id);
     fixture.host.moves.expire_claim();
     fixture.host.reap_paused_display();
-    assert!(!application_finished(&fixture.host));
+    assert!(application_finished(&fixture.host).is_none());
     let back = fixture.session(phone, Role::Stream);
-    assert!(!application_finished(&fixture.host));
+    assert!(application_finished(&fixture.host).is_none());
     sessions.lock().unwrap().active.remove(&back.launch.id);
     // Its window closed when it came back: leaving now is leaving.
-    assert!(application_finished(&fixture.host));
+    assert_eq!(application_finished(&fixture.host), Some(AppStop::Paused));
 }
 
 #[test]
@@ -359,12 +369,12 @@ fn global_close_on_disconnect_waits_for_the_last_streaming_device() {
     let app = serde_json::from_value(serde_json::json!({"name":"Desktop"})).unwrap();
     *fixture.host.current_app.lock().unwrap() =
         Some(crate::process::launch(&fixture.host, &app, &Default::default()).unwrap());
-    assert!(!application_finished(&fixture.host));
+    assert!(application_finished(&fixture.host).is_none());
     let client = fixture.client(u32::MAX);
     let first = fixture.session(client.clone(), Role::Stream);
     let second = fixture.session(client.clone(), Role::Stream);
     let _input = fixture.session(client, Role::InputOnly);
-    assert!(!application_finished(&fixture.host));
+    assert!(application_finished(&fixture.host).is_none());
     fixture
         .host
         .sessions
@@ -372,7 +382,7 @@ fn global_close_on_disconnect_waits_for_the_last_streaming_device() {
         .unwrap()
         .active
         .remove(&first.launch.id);
-    assert!(!application_finished(&fixture.host));
+    assert!(application_finished(&fixture.host).is_none());
     fixture
         .host
         .sessions
@@ -380,7 +390,7 @@ fn global_close_on_disconnect_waits_for_the_last_streaming_device() {
         .unwrap()
         .active
         .remove(&second.launch.id);
-    assert!(application_finished(&fixture.host));
+    assert_eq!(application_finished(&fixture.host), Some(AppStop::Paused));
 }
 
 #[test]
@@ -398,7 +408,7 @@ fn terminate_on_pause_does_not_close_a_quick_suspended_game_on_disconnect() {
         Some(crate::process::launch(&fixture.host, &app, &Default::default()).unwrap());
     let client = fixture.client(u32::MAX);
     let stream = fixture.session(client, Role::Stream);
-    assert!(!application_finished(&fixture.host));
+    assert!(application_finished(&fixture.host).is_none());
 
     fixture.host.quick_suspend.set_suspended_for_test("Desktop");
     fixture
@@ -409,13 +419,13 @@ fn terminate_on_pause_does_not_close_a_quick_suspended_game_on_disconnect() {
         .active
         .remove(&stream.launch.id);
     assert!(
-        !application_finished(&fixture.host),
+        application_finished(&fixture.host).is_none(),
         "a Quick-Suspended game must not be terminated immediately on disconnect"
     );
 
     // Once resumed (e.g. grace timeout or manual resume without a stream), disconnect applies.
     fixture.host.quick_suspend.clear_suspended_for_test();
-    assert!(application_finished(&fixture.host));
+    assert_eq!(application_finished(&fixture.host), Some(AppStop::Paused));
 }
 
 #[test]

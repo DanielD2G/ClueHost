@@ -52,17 +52,58 @@ pub(super) fn microphone_owns_recording(directory: &Path) -> bool {
 }
 
 fn restore_microphone(directory: &Path) -> Result<()> {
+    let policy = Policy::new()?;
+    restore_microphone_with(
+        directory,
+        || defaults_for(eCapture),
+        |id, role| policy.set_default(id, role),
+    )
+}
+
+pub(super) fn restore_microphone_with(
+    directory: &Path,
+    read_defaults: impl Fn() -> Result<[Option<String>; 3]>,
+    set_default: impl Fn(&str, ERole) -> Result<()>,
+) -> Result<()> {
     use butterpollo_media_policy::audio_defaults::MicrophoneDefaults;
     let Some(journal) = microphone_pending(directory)? else {
         return Ok(());
     };
-    let policy = Policy::new()?;
-    let current = defaults_for(eCapture)?;
+    let current = read_defaults()?;
     let mut failed = None;
+    let mut attempted = Vec::new();
     for (index, target) in journal.restore(&current) {
-        match policy.set_default(&target, ROLES[index]) {
-            Ok(()) => {
-                tracing::info!(role = butterpollo_media_policy::audio_defaults::ROLE_NAMES[index], device = %target, "microphone default restored")
+        match set_default(&target, ROLES[index]) {
+            Ok(()) => attempted.push((index, target)),
+            Err(error) => {
+                failed.get_or_insert(error);
+            }
+        }
+    }
+    if !attempted.is_empty() {
+        match read_defaults() {
+            Ok(after) => {
+                for (index, target) in attempted {
+                    let role = butterpollo_media_policy::audio_defaults::ROLE_NAMES[index];
+                    let actual = after[index].as_deref();
+                    if actual.is_none()
+                        || actual.is_some_and(|id| id.eq_ignore_ascii_case(&journal.applied))
+                    {
+                        tracing::warn!(
+                            role,
+                            target = %target,
+                            actual = ?actual,
+                            "Windows kept the host microphone endpoint after restore; will retry when the previous device becomes active"
+                        );
+                        failed.get_or_insert_with(|| {
+                            anyhow::anyhow!(
+                                "Windows kept the host microphone endpoint ({role}) after restore"
+                            )
+                        });
+                    } else {
+                        tracing::info!(role, device = ?actual, "microphone default restored");
+                    }
+                }
             }
             Err(error) => {
                 failed.get_or_insert(error);
@@ -125,6 +166,9 @@ impl MicrophoneRoute {
         if let Err(error) = result {
             if restore_microphone(directory).is_ok() {
                 let _ = hooks::mark_microphone(false);
+                super::watch::notify_restore_resolved();
+            } else {
+                super::watch::arm_pending_restore();
             }
             return Err(error);
         }
@@ -142,9 +186,11 @@ impl Drop for MicrophoneRoute {
         let result =
             crate::os_helpers::ComGuard::new().and_then(|_| restore_microphone(&self.directory));
         if let Err(error) = result {
-            tracing::warn!(%error, "microphone defaults will be retried by crash recovery");
+            tracing::warn!(%error, "microphone defaults could not be restored yet; watching for the previous device to return");
+            super::watch::arm_pending_restore();
         } else {
             let _ = hooks::mark_microphone(false);
+            super::watch::notify_restore_resolved();
         }
     }
 }

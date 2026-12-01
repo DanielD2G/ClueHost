@@ -97,6 +97,9 @@ pub struct RunningApp {
     /// as a store client, started after the launch (pid → creation time).
     /// Quitting closes them like the app's own processes.
     foreign: BTreeMap<u32, u64>,
+    /// Keep [`Self::foreign`] running on stop (natural child exit, issue #197) while
+    /// still letting `watch_game` hand its PIDs to swapped settings files.
+    keep_foreign: bool,
     /// An orphaned game an earlier host run left running with its settings files still swapped
     /// in (issue #187): this host did not start it, so it only records it, closes it when a
     /// client or the console asks, and has its files put back once it is gone. Its processes
@@ -301,7 +304,7 @@ impl RunningApp {
             background: false,
             undo: vec![],
             working: if app.working_dir.trim().is_empty() {
-                inferred_working_dir(&app.cmd)
+                inferred_working_dir(&app.cmd, app_bool(app, "elevated", false))
             } else {
                 app.working_dir.clone()
             },
@@ -340,6 +343,7 @@ impl RunningApp {
                     .is_some_and(|commands| !commands.is_empty()),
             launched_at: butterpollo_win_io::process::now(),
             foreign: BTreeMap::new(),
+            keep_foreign: false,
             adopted: false,
             not_foreign: BTreeMap::new(),
             foreground_check: None,
@@ -569,7 +573,10 @@ impl RunningApp {
                         .parent()
                         .filter(|p| !p.as_os_str().is_empty())
                 {
-                    std::fs::create_dir_all(parent)?;
+                    butterpollo_win_io::process::create_dir_all_for_user(
+                        parent,
+                        app_bool(app, "elevated", false),
+                    )?;
                 }
                 redirected_command(&app.cmd, output)
             } else {

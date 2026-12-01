@@ -700,15 +700,18 @@ fn working_directory_inference_uses_only_absolute_programs_with_existing_parents
     let folder = f.host.directory.join("A game");
     std::fs::create_dir(&folder).unwrap();
     let command = format!("\"{}\" --windowed", folder.join("game.exe").display());
-    assert_eq!(inferred_working_dir(&command), folder.to_string_lossy());
+    assert_eq!(
+        inferred_working_dir(&command, false),
+        folder.to_string_lossy()
+    );
     for command in ["game.exe --windowed", "steam://rungameid/570", ""] {
-        assert_eq!(inferred_working_dir(command), "");
+        assert_eq!(inferred_working_dir(command, false), "");
     }
     assert_eq!(
-        inferred_working_dir(&format!(
-            "\"{}\"",
-            folder.join("missing/game.exe").display()
-        )),
+        inferred_working_dir(
+            &format!("\"{}\"", folder.join("missing/game.exe").display()),
+            false
+        ),
         ""
     );
 }
@@ -795,4 +798,63 @@ fn connection_commands_report_the_display_size_not_the_capped_picture() {
     let environment = client_stream_environment(&plain, "60".into());
     assert_eq!(environment["SUNSHINE_CLIENT_WIDTH"], "3840");
     assert_eq!(environment["SUNSHINE_CLIENT_HEIGHT"], "2160");
+}
+
+#[test]
+fn natural_exit_leaves_foreign_game_running_while_explicit_stop_closes_it() {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let spawn_foreign = || {
+        let child = Command::new("ping.exe")
+            .args(["-n", "30", "127.0.0.1"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let started = butterpollo_win_io::process::creation_time(pid);
+        assert_ne!(started, 0);
+        (child, pid, started)
+    };
+
+    // Case 1: AppStop::Exited (e.g. MoonDeckStream.exe exiting cleanly while a
+    // Steam game runs with --no-quit-after, issue #197) leaves foreign alive.
+    let fixture = Fixture::new();
+    let (mut kept, pid, started) = spawn_foreign();
+    let app: App = serde_json::from_value(json!({"name": "MoonDeck"})).unwrap();
+    let mut running = RunningApp::with_environment(&app, BTreeMap::new()).unwrap();
+    running.foreign.insert(pid, started);
+    *fixture.host.current_app.lock().unwrap() = Some(running);
+    fixture.host.stop_app(crate::state::AppStop::Exited);
+    assert!(
+        kept.try_wait().unwrap().is_none(),
+        "natural app exit must leave externally started foreign games running"
+    );
+    let _ = kept.kill();
+    let _ = kept.wait();
+
+    // Case 2: Explicit stop (Cancel / Paused) still terminates foreign games.
+    for reason in [
+        crate::state::AppStop::Cancel("client"),
+        crate::state::AppStop::Paused,
+    ] {
+        let fixture = Fixture::new();
+        let (mut stopped, pid, started) = spawn_foreign();
+        let mut running = RunningApp::with_environment(&app, BTreeMap::new()).unwrap();
+        running.foreign.insert(pid, started);
+        *fixture.host.current_app.lock().unwrap() = Some(running);
+        fixture.host.stop_app(reason);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while stopped.try_wait().unwrap().is_none() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{reason:?} must close externally started foreign games"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
 }

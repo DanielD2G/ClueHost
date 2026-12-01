@@ -83,6 +83,10 @@ impl RunningApp {
     pub fn notify_when_processes_stop(&mut self, stopped: std::sync::mpsc::Sender<()>) {
         self.processes_stopped = Some(stopped);
     }
+    /// Leave externally launched games in [`Self::foreign`] running when [`Self::stop`] runs.
+    pub fn leave_foreign_running(&mut self) {
+        self.keep_foreign = true;
+    }
     pub fn stop(&mut self) {
         // What runs now is what the files wait for, should it outlive the stop below.
         self.watch_game();
@@ -94,7 +98,7 @@ impl RunningApp {
             butterpollo_win_io::process::stop_processes(&tracker.tracked, self.exit_timeout);
         }
         let foreign = std::mem::take(&mut self.foreign);
-        if !foreign.is_empty() {
+        if !self.keep_foreign && !foreign.is_empty() {
             butterpollo_win_io::process::stop_processes(&foreign, self.exit_timeout);
         }
         if let Some(launch) = self.playnite.take() {

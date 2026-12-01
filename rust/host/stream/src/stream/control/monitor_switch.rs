@@ -131,6 +131,7 @@ fn switch_monitor(h: &Shared, control_wake: &Arc<UdpSocket>, s: &Arc<Session>, i
 
     if let Some(prepared) = prepared {
         apply_selection(h, control_wake, s, Some(&prepared), &selected);
+        #[cfg(any(test, feature = "test-support"))]
         return;
     }
 

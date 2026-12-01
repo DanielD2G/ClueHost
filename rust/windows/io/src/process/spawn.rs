@@ -379,6 +379,13 @@ impl Process {
         // Only SYSTEM assigns primary tokens; an elevated administrator gets
         // the desktop shell's token for non-elevated programs.
         let shell_token = token.is_some() && !is_system();
+        // When SYSTEM starts a program for a signed-in user via CreateProcessAsUserW, Windows
+        // validates lpCurrentDirectory (and lpApplicationName) in the caller's namespace, which
+        // lacks the user's mapped network drives (issue #198). Impersonating the target token
+        // strictly around CreateProcessAsUserW lets Windows resolve mapped drives in the user's
+        // logon session while keeping job setup, handles, and logging under SYSTEM.
+        let impersonate_user =
+            token.is_some() && !shell_token && !matches!(target, Target::SystemSession(_));
         if shell_token && stdio.is_some() {
             bail!("cannot give pipes to a program started through the desktop shell's token");
         }
@@ -475,58 +482,72 @@ impl Process {
             let current = directory
                 .as_ref()
                 .map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr()));
-            let mut create = |flags: PROCESS_CREATION_FLAGS| -> windows::core::Result<()> {
-                if let Some(token) = &token
-                    && shell_token
-                {
-                    // Administrators lack SeAssignPrimaryTokenPrivilege, so
-                    // the secondary logon service starts the program. It is
-                    // never created inside this job; breakaway cannot apply.
-                    CreateProcessWithTokenW(
-                        raw(token),
-                        CREATE_PROCESS_LOGON_FLAGS(0),
-                        PCWSTR(program.as_ptr()),
-                        Some(PWSTR(line.as_mut_ptr())),
-                        PROCESS_CREATION_FLAGS(flags.0 & !CREATE_BREAKAWAY_FROM_JOB.0),
-                        Some(env.as_ptr().cast()),
-                        current,
-                        &startup.StartupInfo,
-                        &mut info,
-                    )?;
-                } else if let Some(token) = &token {
-                    CreateProcessAsUserW(
-                        Some(raw(token)),
-                        PCWSTR(program.as_ptr()),
-                        Some(PWSTR(line.as_mut_ptr())),
-                        None,
-                        None,
-                        stdio.is_some(),
-                        flags,
-                        Some(env.as_ptr().cast()),
-                        current,
-                        &startup.StartupInfo,
-                        &mut info,
-                    )?;
-                } else {
-                    CreateProcessW(
-                        PCWSTR(program.as_ptr()),
-                        Some(PWSTR(line.as_mut_ptr())),
-                        None,
-                        None,
-                        stdio.is_some(),
-                        flags,
-                        Some(env.as_ptr().cast()),
-                        current,
-                        &startup.StartupInfo,
-                        &mut info,
-                    )?;
-                }
-                Ok(())
-            };
+            enum CreateError {
+                Win32(windows::core::Error),
+                Impersonate(std::io::Error),
+            }
+            let mut create =
+                |flags: PROCESS_CREATION_FLAGS| -> std::result::Result<(), CreateError> {
+                    if let Some(token) = &token
+                        && shell_token
+                    {
+                        // Administrators lack SeAssignPrimaryTokenPrivilege, so
+                        // the secondary logon service starts the program. It is
+                        // never created inside this job; breakaway cannot apply.
+                        CreateProcessWithTokenW(
+                            raw(token),
+                            CREATE_PROCESS_LOGON_FLAGS(0),
+                            PCWSTR(program.as_ptr()),
+                            Some(PWSTR(line.as_mut_ptr())),
+                            PROCESS_CREATION_FLAGS(flags.0 & !CREATE_BREAKAWAY_FROM_JOB.0),
+                            Some(env.as_ptr().cast()),
+                            current,
+                            &startup.StartupInfo,
+                            &mut info,
+                        )
+                        .map_err(CreateError::Win32)?;
+                    } else if let Some(token) = &token {
+                        let _impersonation = if impersonate_user {
+                            crate::user_folder::Impersonation::begin(Some(token))
+                                .map_err(CreateError::Impersonate)?
+                        } else {
+                            None
+                        };
+                        CreateProcessAsUserW(
+                            Some(raw(token)),
+                            PCWSTR(program.as_ptr()),
+                            Some(PWSTR(line.as_mut_ptr())),
+                            None,
+                            None,
+                            stdio.is_some(),
+                            flags,
+                            Some(env.as_ptr().cast()),
+                            current,
+                            &startup.StartupInfo,
+                            &mut info,
+                        )
+                        .map_err(CreateError::Win32)?;
+                    } else {
+                        CreateProcessW(
+                            PCWSTR(program.as_ptr()),
+                            Some(PWSTR(line.as_mut_ptr())),
+                            None,
+                            None,
+                            stdio.is_some(),
+                            flags,
+                            Some(env.as_ptr().cast()),
+                            current,
+                            &startup.StartupInfo,
+                            &mut info,
+                        )
+                        .map_err(CreateError::Win32)?;
+                    }
+                    Ok(())
+                };
             // The child's pipe ends are inheritable only while the process is being created.
             let inheritable = stdio.map(InheritableHandles::new).transpose()?;
             match create(flags) {
-                Err(e)
+                Err(CreateError::Win32(e))
                     if breakaway
                         && e.code()
                             == windows::core::HRESULT::from_win32(ERROR_ACCESS_DENIED.0) =>
@@ -534,11 +555,17 @@ impl Process {
                     tracing::debug!(
                         "the job around this host does not allow leaving it: what the command leaves running ends with the host"
                     );
-                    create(PROCESS_CREATION_FLAGS(
+                    match create(PROCESS_CREATION_FLAGS(
                         flags.0 & !CREATE_BREAKAWAY_FROM_JOB.0,
-                    ))?;
+                    )) {
+                        Ok(()) => {}
+                        Err(CreateError::Win32(err)) => return Err(err.into()),
+                        Err(CreateError::Impersonate(err)) => return Err(err.into()),
+                    }
                 }
-                result => result?,
+                Ok(()) => {}
+                Err(CreateError::Win32(err)) => return Err(err.into()),
+                Err(CreateError::Impersonate(err)) => return Err(err.into()),
             }
             drop(inheritable);
             let process = Self {

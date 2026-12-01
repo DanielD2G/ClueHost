@@ -1362,3 +1362,232 @@ fn restore_if_idle_skips_when_stream_is_active_and_runs_when_idle() {
     }));
     assert!(!ran);
 }
+
+struct FakeRestoreBackend {
+    playback: Mutex<[Option<String>; 3]>,
+    capture: Mutex<[Option<String>; 3]>,
+    /// Endpoints that silently ignore SetDefaultEndpoint (return Ok(()) while
+    /// leaving defaults unchanged, as Windows does for unplugged HDMI TVs).
+    unplugged: Mutex<Vec<String>>,
+}
+
+impl RestoreBackend for FakeRestoreBackend {
+    fn defaults_for(&self, flow: EDataFlow) -> Result<[Option<String>; 3]> {
+        Ok(if flow == eRender {
+            self.playback.lock().unwrap().clone()
+        } else {
+            self.capture.lock().unwrap().clone()
+        })
+    }
+    fn set_default(&self, id: &str, role: ERole) -> Result<()> {
+        if self.unplugged.lock().unwrap().iter().any(|u| u == id) {
+            return Ok(());
+        }
+        let index = ROLES.iter().position(|r| *r == role).unwrap();
+        let mut playback = self.playback.lock().unwrap();
+        playback[index] = Some(id.to_owned());
+        Ok(())
+    }
+    fn format(&self, _id: &str) -> Result<Vec<u8>> {
+        Ok(Vec::new())
+    }
+    fn set_format(&self, _id: &str, _format: &[u8]) -> Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn restore_keeps_journal_when_windows_ignores_set_default_for_unplugged_device() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let all = vec![
+        Endpoint {
+            id: "{hdmi-tv}".into(),
+            name: "LG TV (AMD HDMI)".into(),
+            description: "LG TV".into(),
+            adapter: "AMD High Definition Audio".into(),
+            default: false,
+            virtual_sink: false,
+        },
+        Endpoint {
+            id: "{steam}".into(),
+            name: "Speakers (Steam Streaming Speakers)".into(),
+            description: "Speakers".into(),
+            adapter: "Steam Streaming Speakers".into(),
+            default: true,
+            virtual_sink: true,
+        },
+        Endpoint {
+            id: "{headset}".into(),
+            name: "Headphones (USB)".into(),
+            description: "Headphones".into(),
+            adapter: "USB Audio".into(),
+            default: false,
+            virtual_sink: false,
+        },
+    ];
+    let journal = Journal {
+        before: [
+            Some("{hdmi-tv}".into()),
+            Some("{hdmi-tv}".into()),
+            Some("{headset}".into()),
+        ],
+        applied: "{steam}".into(),
+        format: None,
+        capture_before: Default::default(),
+    };
+    save(dir.path(), &journal)?;
+
+    let backend = FakeRestoreBackend {
+        playback: Mutex::new([
+            Some("{steam}".into()),
+            Some("{steam}".into()),
+            Some("{steam}".into()),
+        ]),
+        capture: Mutex::new(Default::default()),
+        unplugged: Mutex::new(vec!["{hdmi-tv}".into()]),
+    };
+
+    // First attempt while HDMI TV is powered off: Communications restores to USB
+    // Headset, Console/Multimedia silently stay on Steam Streaming Speakers.
+    // restore_with must fail and keep the journal pending!
+    let err = restore_with(dir.path(), &all, false, &backend).unwrap_err();
+    assert!(
+        err.to_string().contains("kept the host audio endpoint"),
+        "{err:#}"
+    );
+    assert!(
+        has_pending_playback(dir.path()),
+        "journal must remain pending until unplugged HDMI TV restores"
+    );
+    assert_eq!(
+        *backend.playback.lock().unwrap(),
+        [
+            Some("{steam}".into()),
+            Some("{steam}".into()),
+            Some("{headset}".into()),
+        ]
+    );
+
+    // TV turns back on -> retry restores Console/Multimedia and clears journal.
+    backend.unplugged.lock().unwrap().clear();
+    restore_with(dir.path(), &all, false, &backend)?;
+    assert!(!has_pending_playback(dir.path()));
+    assert_eq!(
+        *backend.playback.lock().unwrap(),
+        [
+            Some("{hdmi-tv}".into()),
+            Some("{hdmi-tv}".into()),
+            Some("{headset}".into()),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn restore_clears_journal_without_hijacking_when_user_manually_picks_another_speaker() -> Result<()>
+{
+    let dir = tempfile::tempdir()?;
+    let all = vec![
+        Endpoint {
+            id: "{hdmi-tv}".into(),
+            name: "LG TV".into(),
+            description: "LG TV".into(),
+            adapter: "HDMI".into(),
+            default: false,
+            virtual_sink: false,
+        },
+        Endpoint {
+            id: "{steam}".into(),
+            name: "Speakers (Steam Streaming Speakers)".into(),
+            description: "Speakers".into(),
+            adapter: "Steam Streaming Speakers".into(),
+            default: false,
+            virtual_sink: true,
+        },
+        Endpoint {
+            id: "{headphones}".into(),
+            name: "Headphones".into(),
+            description: "Headphones".into(),
+            adapter: "USB".into(),
+            default: true,
+            virtual_sink: false,
+        },
+    ];
+    let journal = Journal {
+        before: std::array::from_fn(|_| Some("{hdmi-tv}".into())),
+        applied: "{steam}".into(),
+        format: None,
+        capture_before: Default::default(),
+    };
+    save(dir.path(), &journal)?;
+
+    // User manually switched all roles away from Steam Streaming Speakers to Headphones.
+    let backend = FakeRestoreBackend {
+        playback: Mutex::new(std::array::from_fn(|_| Some("{headphones}".into()))),
+        capture: Mutex::new(Default::default()),
+        unplugged: Mutex::new(Vec::new()),
+    };
+
+    restore_with(dir.path(), &all, false, &backend)?;
+    assert!(
+        !has_pending_playback(dir.path()),
+        "journal must clear once user chose a non-host device so TV turning on later never hijacks it"
+    );
+    assert_eq!(
+        *backend.playback.lock().unwrap(),
+        std::array::from_fn(|_| Some("{headphones}".into()))
+    );
+    Ok(())
+}
+
+#[test]
+fn restore_microphone_keeps_journal_when_windows_ignores_set_default() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let journal = butterpollo_media_policy::audio_defaults::MicrophoneDefaults::new(
+        std::array::from_fn(|_| Some("{usb-mic}".into())),
+        "{steam-mic}".into(),
+        None,
+    );
+    butterpollo_session::state::write_json(&microphone_path(dir.path()), &Some(&journal))?;
+
+    let current = Mutex::new(std::array::from_fn(|_| Some("{steam-mic}".into())));
+    let unplugged = Mutex::new(true);
+
+    // Unplugged USB mic: SetDefaultEndpoint returns Ok(()) but Windows keeps Steam Mic.
+    let err = restore_microphone_with(
+        dir.path(),
+        || Ok(current.lock().unwrap().clone()),
+        |id, role| {
+            if !*unplugged.lock().unwrap() {
+                let index = ROLES.iter().position(|r| *r == role).unwrap();
+                current.lock().unwrap()[index] = Some(id.to_owned());
+            }
+            Ok(())
+        },
+    )
+    .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("restoring the previous microphone"),
+        "{err:#}"
+    );
+    assert!(microphone_pending(dir.path())?.is_some());
+
+    // USB mic reconnects -> retry restores and clears journal.
+    *unplugged.lock().unwrap() = false;
+    restore_microphone_with(
+        dir.path(),
+        || Ok(current.lock().unwrap().clone()),
+        |id, role| {
+            let index = ROLES.iter().position(|r| *r == role).unwrap();
+            current.lock().unwrap()[index] = Some(id.to_owned());
+            Ok(())
+        },
+    )?;
+    assert!(microphone_pending(dir.path())?.is_none());
+    assert_eq!(
+        *current.lock().unwrap(),
+        std::array::from_fn(|_| Some("{usb-mic}".into()))
+    );
+    Ok(())
+}
