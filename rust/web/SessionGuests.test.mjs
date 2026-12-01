@@ -9,6 +9,7 @@ globalThis.window = new EventTarget();
 const server = await createTestServer();
 const guests = await server.ssrLoadModule('/src/lib/session-guests.ts');
 const { default: GuestsCard } = await server.ssrLoadModule('/src/components/overview/GuestsCard.svelte');
+const { default: GuestJoinBanner } = await server.ssrLoadModule('/src/components/GuestJoinBanner.svelte');
 const { default: StreamCard } = await server.ssrLoadModule('/src/components/overview/StreamCard.svelte');
 const { default: InviteCard } = await server.ssrLoadModule('/src/components/overview/InviteCard.svelte');
 const { render } = await server.ssrLoadModule('svelte/server');
@@ -151,4 +152,36 @@ test('an invites reply without its lists draws the card, not a crash', () => {
   const fake = readFileSync(new URL('./scripts/fake-stream.cjs', import.meta.url), 'utf8');
   assert.match(fake, /SHOT_KEYS=Enter,Enter plays the game in focus/);
   assert.match(fake, /SHOT_CLICK=Join sends/);
+});
+
+test('console-launched games say Playing on this PC and the global banner shows waiting joins', () => {
+  const card = render(GuestsCard, {
+    props: {
+      status: status({
+        owner: '',
+        owner_name: null,
+        waiting: [{ id: 5, name: 'Friend Deck', seconds_left: 38 }],
+      }),
+    },
+  }).body;
+  assert.match(card, /Playing on this PC · 0 of 4 guests/);
+  assert.doesNotMatch(card, /the device playing/);
+
+  const banner = render(GuestJoinBanner, {
+    props: {
+      status: status({
+        owner: '',
+        owner_name: null,
+        waiting: [
+          { id: 5, name: 'Friend Deck', seconds_left: 38 },
+          { id: 6, name: 'Other PC', seconds_left: 30 },
+        ],
+      }),
+    },
+  }).body;
+  assert.match(banner, /Friend Deck wants to join the running game/);
+  assert.match(banner, /38 s left/);
+  assert.match(banner, /1 more waiting/);
+  assert.match(banner, /Let in/);
+  assert.match(banner, /Deny/);
 });

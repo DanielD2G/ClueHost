@@ -108,6 +108,29 @@ pub fn joined_display(ask: &JoinAsk<'_>, game: Option<JoinedGame<'_>>) -> Option
         .then(|| display.to_owned())
 }
 
+/// Whether a guest stream is joining a running game that lives on the host PC's
+/// physical display (`game.display == None`, e.g. started from the console or
+/// streamed physically). In that case the guest must stream the physical display
+/// as-is instead of creating a new virtual display (which would turn off the
+/// host player's monitor and show an empty virtual desktop, issue #246).
+pub fn joins_physical_game(
+    guest: bool,
+    role: SessionRole,
+    background: bool,
+    claim_live: bool,
+    second_screen: bool,
+    launched: Option<u32>,
+    game: Option<JoinedGame<'_>>,
+) -> bool {
+    if !guest || role != SessionRole::Stream || background || claim_live || second_screen {
+        return false;
+    }
+    let Some(game) = game else {
+        return false;
+    };
+    !game.background && !game.desktop && game.display.is_none() && launched == Some(game.id)
+}
+
 /// The PC monitor a device's second screen shows when its streams show physical
 /// displays: the first of `active` (by display name, with whether it is one of
 /// Rubylight's virtual displays) that is neither the monitor the first screen shows

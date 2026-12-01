@@ -31,8 +31,8 @@ use icon::Icons;
 use notices::launch_error_notice;
 use notices::{NOTICES, SHOWN, show_held};
 pub use notices::{
-    launch_error, notices_due, notify, notify_pairing, pairing_request_ended,
-    release_overdue_notices, try_notify,
+    guest_join_ended, launch_error, notices_due, notify, notify_guest_join, notify_pairing,
+    pairing_request_ended, release_overdue_notices, try_notify,
 };
 use status::{Item, Status};
 
@@ -384,6 +384,9 @@ unsafe extern "system" fn window(
                         match action {
                             Some(NoticeAction::EnterPin) => {
                                 let _ = (*state).sender.send(Action::EnterPin);
+                            }
+                            Some(NoticeAction::GuestJoin) => {
+                                let _ = (*state).sender.send(Action::Open);
                             }
                             Some(NoticeAction::QuitApp) => {
                                 let _ = (*state).sender.send(Action::QuitApp);

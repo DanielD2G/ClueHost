@@ -45,6 +45,22 @@ pub fn pairing_request_ended(request: &str) {
     NOTICES.lock().unwrap().request_ended(request);
 }
 
+/// Show guest join request `request`'s notification; clicking it opens the console.
+pub fn notify_guest_join(request: &str, title: &str, text: &str) {
+    let notice = QueuedNotice {
+        request: Some(request.to_owned()),
+        ..notice(title, text, Some(NoticeAction::GuestJoin))
+    };
+    if let Err(error) = post_notice(&notice) {
+        tracing::debug!(%error, "no tray notification for a guest join request");
+    }
+}
+
+/// Guest join request `request` ended, so a notification still waiting about it goes.
+pub fn guest_join_ended(request: &str) {
+    NOTICES.lock().unwrap().request_ended(request);
+}
+
 /// Called from the host's loop: a launch error nobody answered lets others go up.
 pub fn release_overdue_notices() {
     let held = NOTICES.lock().unwrap().tick(Instant::now());

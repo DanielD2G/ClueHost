@@ -31,12 +31,26 @@ pub(super) fn select_virtual_mode<'a>(
     output_override: Option<&'a str>,
     output: &str,
     physical_only: bool,
+    joining_physical_game: bool,
 ) -> Result<VirtualSelection<'a>> {
     let mode = virtual_display_mode(config, &launch.client, app, display::virtual_display_os());
     let client_virtual = launch
         .options
         .get("virtualDisplay")
         .map(|value| value != "0");
+    if joining_physical_game {
+        tracing::info!(
+            client = %launch.client.name,
+            "guest is joining a game running on the physical display; streaming the physical display without creating a virtual display"
+        );
+        launch.warnings.clear("display_virtual");
+        return Ok(VirtualSelection {
+            mode,
+            client_virtual,
+            virtual_mode: false,
+            output: output.to_owned(),
+        });
+    }
     let mut display_request = butterpollo_media_policy::display_policy::VirtualDisplayRequest {
         client_requested: client_virtual == Some(true)
             || matches!(client_display, Some(HostDisplay::Virtual(_))),

@@ -91,6 +91,7 @@ impl Tracker {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoticeAction {
     EnterPin,
+    GuestJoin,
     QuitApp,
 }
 /// How the tray puts up a notice it just posted.

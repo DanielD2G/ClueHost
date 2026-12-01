@@ -182,6 +182,30 @@ pub(super) fn asked_game_display(
     )
 }
 
+/// Whether this guest stream is joining a running game that lives on the host's
+/// physical display (for example, launched from the console library).
+pub(super) fn joining_physical_game(
+    h: &Shared,
+    launch: &Launch,
+    app: Option<&butterpollo_session::state::App>,
+    background: bool,
+) -> bool {
+    machine::joins_physical_game(
+        launch.guest().is_some(),
+        session_role(launch.role),
+        background,
+        h.claim_live(),
+        is_second_screen(&launch.client.uuid),
+        app.map(|a| a.id()),
+        h.current_app.lock().unwrap().as_ref().map(|r| JoinedGame {
+            id: r.id,
+            display: r.display.as_deref(),
+            background: r.background,
+            desktop: r.is_desktop(),
+        }),
+    )
+}
+
 /// The display a launch resumes, if `serves` says it still does for the stream. A
 /// launch that asked for the running game does not take its own empty display over
 /// the game's, while that is `live`: only a new setup can join it. Handed back as by

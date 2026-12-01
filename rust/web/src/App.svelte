@@ -8,6 +8,7 @@
   import ConfirmHost from './components/ConfirmHost.svelte';
   import Toaster from './components/Toaster.svelte';
   import PairingBanner from './components/PairingBanner.svelte';
+  import GuestJoinBanner from './components/GuestJoinBanner.svelte';
   import QuickSwitcher from './components/QuickSwitcher.svelte';
   import LiveBadge from './components/shell/LiveBadge.svelte';
   import ThemeSwitch from './components/shell/ThemeSwitch.svelte';
@@ -249,6 +250,9 @@
       <main id="main-content" tabindex="-1" bind:this={content}>
         {#if session.pending.length && route.path !== '/devices'}
           <PairingBanner requests={session.pending} />
+        {/if}
+        {#if session.guestStatus?.waiting.length && route.path !== '/'}
+          <GuestJoinBanner status={session.guestStatus} />
         {/if}
         {#key pageKey}<Page />{/key}
       </main>

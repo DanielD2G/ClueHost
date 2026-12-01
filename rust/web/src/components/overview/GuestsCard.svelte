@@ -23,7 +23,9 @@
   let chosen = $state<Record<number, GuestPermission>>({});
   let stays = $state<Record<number, string>>({});
 
-  const owner = $derived(status.owner_name ?? 'the device playing');
+  const owner = $derived(
+    status.owner_name ?? (status.owner === '' ? 'this PC' : 'the device playing'),
+  );
   const description = $derived(
     `Playing on ${owner} · ${status.guests.length} of ${status.max_guests} guests`,
   );

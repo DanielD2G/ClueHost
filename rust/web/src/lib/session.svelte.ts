@@ -1,5 +1,12 @@
 // Who is signed in, and what the host is: shared by the shell and pages.
-import { ApiError, api, type Metadata, type PendingPairing, type SessionStatus } from './api';
+import {
+  ApiError,
+  api,
+  type Metadata,
+  type PendingPairing,
+  type SessionGuestsStatus,
+  type SessionStatus,
+} from './api';
 import { marked } from './format';
 import { navigate, route } from './router.svelte';
 import type { LiveState } from './shell';
@@ -13,6 +20,8 @@ export const session = $state({
   error: '',
   metadata: null as Metadata | null,
   pending: [] as PendingPairing[],
+  /** Waiting/active guest joins for the running game, shown as a global banner outside Home. */
+  guestStatus: null as SessionGuestsStatus | null,
   /**
    * Signed in, but the host stopped answering (it stopped or restarts): the shell shows
    * "Cannot connect" over the page, which keeps its unsaved edits, until the host answers.
@@ -51,7 +60,7 @@ export async function checkSession() {
     refreshMetadata().catch(() => {});
     // A device waiting for a PIN shows at once, not on the shell's next poll.
     refreshPending().catch(() => {});
-    void refreshLive(true);
+    void refreshLive(true).then(() => refreshGuests());
   } catch (error) {
     session.error = message(error);
     // A signed-in console keeps its page under the notice; it is back when the host answers.
@@ -64,6 +73,7 @@ export function signedOut() {
   session.state = 'signed-out';
   session.metadata = null;
   session.pending = [];
+  session.guestStatus = null;
   session.live = null;
   lastStatusAt = 0;
   statusFlight = null;
@@ -121,6 +131,20 @@ export async function refreshLive(force = false) {
   }
 }
 
+/** Waiting guest joins for the running game, shown on every page outside Home. */
+export async function refreshGuests() {
+  if (session.state !== 'signed-in') return;
+  if (!session.live?.app) {
+    session.guestStatus = null;
+    return;
+  }
+  try {
+    session.guestStatus = await marked(() => api.sessionGuests.status());
+  } catch {
+    session.guestStatus = null;
+  }
+}
+
 /**
  * The shell's poll: the pairing requests and what plays now while the host answers. A request that gets no
  * answer at all asks the host for the sign-in state, which shows "Cannot connect" if that
@@ -135,4 +159,5 @@ export async function heartbeat(): Promise<void> {
     return;
   }
   await refreshLive();
+  await refreshGuests();
 }

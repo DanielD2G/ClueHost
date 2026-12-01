@@ -28,6 +28,61 @@ fn joined_game(display: Option<&str>) -> Option<JoinedGame<'_>> {
 }
 
 #[test]
+fn guest_joining_console_launched_physical_game_uses_physical_display() {
+    assert!(joins_physical_game(
+        true,
+        SessionRole::Stream,
+        false,
+        false,
+        false,
+        Some(7),
+        joined_game(None),
+    ));
+    // Non-guest, game already on a virtual display, desktop, background, or wrong app do not force physical.
+    assert!(!joins_physical_game(
+        false,
+        SessionRole::Stream,
+        false,
+        false,
+        false,
+        Some(7),
+        joined_game(None),
+    ));
+    assert!(!joins_physical_game(
+        true,
+        SessionRole::Stream,
+        false,
+        false,
+        false,
+        Some(7),
+        joined_game(Some("virtual-a")),
+    ));
+    assert!(!joins_physical_game(
+        true,
+        SessionRole::Stream,
+        false,
+        false,
+        false,
+        Some(9),
+        joined_game(None),
+    ));
+    assert!(!joins_physical_game(
+        true,
+        SessionRole::Stream,
+        false,
+        false,
+        false,
+        Some(7),
+        Some(JoinedGame {
+            id: 7,
+            display: None,
+            background: false,
+            desktop: true,
+        }),
+    ));
+}
+
+#[test]
 fn launch_pause_resume_and_restore_phase_transitions() {
     let start = Instant::now();
     let mut machine = DisplaySessionMachine::launch(start, 1, 2, false, false);

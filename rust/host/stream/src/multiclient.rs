@@ -353,6 +353,23 @@ impl DeviceGuests {
             Admission::Waiting { id } => id,
         };
         tracing::info!(client = %join.client.name, request = id, "device asks to join the running game; waiting for the player or the console");
+        // Alert the user via the Windows tray when a guest is waiting to join
+        // (essential when the game was started from the PC/console with no owner stream, issue #246).
+        let notice_id = format!("guest-join-{id}");
+        butterpollo_win_io::tray::notify_guest_join(
+            &notice_id,
+            "Guest wants to join",
+            &format!(
+                "{name} wants to join the running game. Click to open Rubylight and let them in."
+            ),
+        );
+        struct GuestNoticeGuard(String);
+        impl Drop for GuestNoticeGuard {
+            fn drop(&mut self) {
+                butterpollo_win_io::tray::guest_join_ended(&self.0);
+            }
+        }
+        let _notice = GuestNoticeGuard(notice_id);
         let deadline = Instant::now() + APPROVAL_WAIT + Duration::from_secs(1);
         let mut state = locked(&self.state);
         loop {

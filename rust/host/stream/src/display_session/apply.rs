@@ -4,7 +4,8 @@ use super::lifecycle::{Ready, StreamPreparation};
 use super::mode_report::ModeReport;
 use super::policy::{
     client_display, display_ask, display_changes, frame_policy, inherited_layout,
-    joined_hdr_mismatch, joined_report, layout_owner, layout_reason, profile_choice, stream_mode,
+    joined_hdr_mismatch, joined_report, joining_physical_game, layout_owner, layout_reason,
+    profile_choice, stream_mode,
 };
 use super::scale::{
     holds_layout_while_paused, kept_scale, physical_calibration, physical_scale, scale_setup,
@@ -199,6 +200,7 @@ impl Prepared {
         };
         let client_display = client_display(launch);
         let background = butterpollo_session::background::enabled(config);
+        let joining_physical = joining_physical_game(h, launch, app.as_ref(), background);
         let selection = select_virtual_mode(
             launch,
             app.as_ref(),
@@ -208,6 +210,7 @@ impl Prepared {
             output_override,
             output,
             physical_only,
+            joining_physical,
         )?;
         let virtual_mode = selection.virtual_mode;
         if virtual_mode {
@@ -251,6 +254,7 @@ impl Prepared {
                 client_scale,
                 app_scale,
             );
+        let joined_any = joined_mode.is_some() || joining_physical;
         let mut request = butterpollo_media_policy::display_policy::display_request_rate(
             config,
             render_width,
@@ -259,7 +263,12 @@ impl Prepared {
             stream.hdr,
             virtual_mode,
         )?;
-        if let Some((width, height, _)) = device_mode
+        if joining_physical {
+            request.resolution = None;
+            request.refresh = None;
+            request.hdr = None;
+            request.prefer_highest = false;
+        } else if let Some((width, height, _)) = device_mode
             && (virtual_mode || config.get("dd_configuration_option", "verify_only") != "disabled")
         {
             request.resolution = Some((width, height));
@@ -321,6 +330,7 @@ impl Prepared {
             armed: created_remote,
         };
         let activation = if !virtual_mode
+            && !joining_physical
             && retained.is_none()
             && matches!(
                 config.get("dd_configuration_option", "verify_only"),
@@ -334,13 +344,13 @@ impl Prepared {
         let follow = (config.dd_rotation_option()
             == butterpollo_config::config::DisplayAdjust::Auto
             && retained.is_none()
-            && joined_mode.is_none())
-        .then_some(if virtual_mode {
-            Follow::Virtual
-        } else {
-            Follow::Physical
-        });
-        let turn = if physical {
+            && !joined_any)
+            .then_some(if virtual_mode {
+                Follow::Virtual
+            } else {
+                Follow::Physical
+            });
+        let turn = if physical && !joining_physical {
             plan_physical_turn(
                 config,
                 (display_width, display_height),
@@ -354,7 +364,7 @@ impl Prepared {
                 ..Default::default()
             }
         };
-        if request.prefer_highest && physical {
+        if request.prefer_highest && physical && !joining_physical {
             request.refresh = Some(display::highest_refresh(output, turn.before)?.0);
         }
         let virtual_options = display::VirtualOptions {
@@ -378,11 +388,7 @@ impl Prepared {
         } else {
             None
         };
-        let changes = display_changes(
-            joined_mode.is_some(),
-            stream.hdr,
-            virtual_mode || retained.is_some(),
-        );
+        let changes = display_changes(joined_any, stream.hdr, virtual_mode || retained.is_some());
         let recovery_profile = stream_profile(
             changes.hdr_profile,
             launch
@@ -411,7 +417,10 @@ impl Prepared {
         } else {
             None
         };
-        if physical && let Some(guard) = display.as_mut() {
+        if physical
+            && !joining_physical
+            && let Some(guard) = display.as_mut()
+        {
             adjust_physical(guard, turn.degrees, physical_scale(&launch.client))?;
         }
         let output = retained
@@ -483,7 +492,7 @@ impl Prepared {
             limiter_enabled = framegen.enabled,
             "stream display selection"
         );
-        let requested = if joined_mode.is_some() {
+        let requested = if joined_any {
             joined_report(own_rate, request.hdr)
         } else if virtual_mode {
             (
@@ -507,7 +516,7 @@ impl Prepared {
         }
         let applied = applied_mode(&output);
         if let Some(wanted) = joined_hdr_mismatch(
-            joined_mode.is_some(),
+            joined_any,
             request.hdr,
             applied.as_ref().ok().map(|actual| actual.3),
         ) {
@@ -557,7 +566,7 @@ impl Prepared {
             scale_baseline,
             follow,
             identity: (virtual_mode && owns_display).then(|| shared_id.clone()),
-            joined: joined_mode.is_some(),
+            joined: joined_any,
             #[cfg(any(test, feature = "test-support"))]
             layout_snapshot: None,
             #[cfg(test)]
