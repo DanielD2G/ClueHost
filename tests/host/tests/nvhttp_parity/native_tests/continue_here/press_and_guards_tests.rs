@@ -408,6 +408,8 @@ async fn a_failed_launch_ends_the_press_at_once() {
             client: tv.clone(),
             peer: std::net::Ipv4Addr::LOCALHOST.into(),
             this_pc: false,
+            guest_room: false,
+            output: None,
             app_id: 999_999,
             width: 1280,
             height: 720,
