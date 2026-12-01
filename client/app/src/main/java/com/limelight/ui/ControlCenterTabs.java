@@ -79,7 +79,7 @@ final class ControlCenterTabs {
             container.setClipToPadding(false);
         }
 
-        String[] caps = ControlCenterCards.bumperCaps(padVendor);
+        String[] caps = ControlCenterCards.triggerCaps(padVendor);
         hintBack = ControlCenterCards.triggerHint(context, caps[0]);
         hintForward = ControlCenterCards.triggerHint(context, caps[1]);
 
@@ -150,7 +150,7 @@ final class ControlCenterTabs {
     void setPadVendor(int vendor) {
         if (vendor == padVendor) return;
         padVendor = vendor;
-        String[] caps = ControlCenterCards.bumperCaps(vendor);
+        String[] caps = ControlCenterCards.triggerCaps(vendor);
         hintBack.setText(caps[0]);
         hintForward.setText(caps[1]);
     }

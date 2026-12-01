@@ -442,11 +442,11 @@ final class ControlCenterCards {
         return hint;
     }
 
-    /** What a pad calls its shoulder bumpers: left first (L1/R1 Sony, L/R Nintendo, LB/RB default). */
-    static String[] bumperCaps(int padVendor) {
-        if (padVendor == InputSource.SONY) return new String[] {"L1", "R1"};
-        if (padVendor == InputSource.NINTENDO) return new String[] {"L", "R"};
-        return new String[] {"LB", "RB"};
+    /** What a pad calls its shoulder triggers: left first (L2/R2 Sony, ZL/ZR Nintendo, LT/RT default). */
+    static String[] triggerCaps(int padVendor) {
+        if (padVendor == InputSource.SONY) return new String[] {"L2", "R2"};
+        if (padVendor == InputSource.NINTENDO) return new String[] {"ZL", "ZR"};
+        return new String[] {"LT", "RT"};
     }
 
     /** A quiet line on a page: something the stream says, with nothing to press. A screen reader reads it in its place. */

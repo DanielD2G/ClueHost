@@ -648,4 +648,6 @@
     <string name="title_seekbar_stick_outer_deadzone">Äußere Stick-Totzone</string>
     <string name="summary_seekbar_stick_outer_deadzone">Erreicht den vollen Stick-Ausschlag noch vor dem physischen Rand. Erhöhen, wenn ein Stick am Rand nicht volle Geschwindigkeit erreicht; da weniger Spielraum für feines Zielen außen bleibt, sonst bei 0 belassen.</string>
     <string name="controller_studio_deadzone_readout_outer">%1$d%% · Außen %2$d%% · Trigger %3$d%%</string>
+    <string name="title_checkbox_local_mouse_cursor">Lokaler Mauszeiger</string>
+    <string name="summary_checkbox_local_mouse_cursor">Zeichnet den Zeiger einer Maus oder eines Touchpads direkt auf diesem Gerät mit Bildschirmfrequenz ohne Verzögerung. Spiele, die den Zeiger ausblenden, erhalten weiterhin direkte Relativbewegungen.</string>
 </resources>

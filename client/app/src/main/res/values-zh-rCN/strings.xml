@@ -648,4 +648,6 @@
     <string name="title_seekbar_stick_outer_deadzone">摇杆外圈死区</string>
     <string name="summary_seekbar_stick_outer_deadzone">在摇杆推到物理边缘前即达到满量程输出。若摇杆推到底仍无法达到全速可调高此项；这会缩小外圈微调瞄准的空间，无此问题请保持为 0。</string>
     <string name="controller_studio_deadzone_readout_outer">%1$d%% · 外圈 %2$d%% · 扳机 %3$d%%</string>
+    <string name="title_checkbox_local_mouse_cursor">本地鼠标光标</string>
+    <string name="summary_checkbox_local_mouse_cursor">在本设备上按屏幕刷新率绘制实体鼠标或触控板光标，无网络往返延迟。隐藏光标的游戏仍会收到原始相对移动输入。</string>
 </resources>

@@ -534,8 +534,18 @@ final class MediaCodecVsyncPacer {
         return slot.targetNs;
     }
 
+    /** Whether the stream exceeds the display's reported Choreographer refresh rate (nightjar#231). */
+    boolean streamExceedsDisplayRefresh() {
+        long intervalNs;
+        synchronized (r.vsyncMonitor) {
+            intervalNs = r.vsyncIntervalNs;
+        }
+        return FramePacingPolicy.streamExceedsDisplayRefresh(r.streamFrameRateMilliHz, intervalNs);
+    }
+
     /** Balanced, see FramePacingPolicy.balancedPacesOnVsync. Host frame times keep the vsync callback. */
     boolean balancedPacesOnVsync() {
+        if (streamExceedsDisplayRefresh()) return false;
         if (r.hostFrameTimes) return true;
         long intervalNs;
         synchronized (r.vsyncMonitor) {
@@ -561,7 +571,8 @@ final class MediaCodecVsyncPacer {
         @Override public void timing(ScheduledRelease.Timing out) {
             synchronized (r.vsyncMonitor) {
                 out.grid = r.outputVsyncAvailable && r.upscaler == null && !adaptiveInUse() &&
-                        r.vsyncTimeNs != 0 && r.vsyncIntervalNs > 0;
+                        r.vsyncTimeNs != 0 && r.vsyncIntervalNs > 0 &&
+                        !FramePacingPolicy.streamExceedsDisplayRefresh(r.streamFrameRateMilliHz, r.vsyncIntervalNs);
                 out.vsyncNs = r.vsyncTimeNs;
                 out.intervalNs = r.vsyncIntervalNs;
                 out.deadlineNs = r.vsyncPresentationDeadlineNs;

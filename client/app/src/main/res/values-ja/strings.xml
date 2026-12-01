@@ -648,4 +648,6 @@
     <string name="title_seekbar_stick_outer_deadzone">スティックの外側デッドゾーン</string>
     <string name="summary_seekbar_stick_outer_deadzone">物理的な端に達する前にスティックの最大入力へ到達します。端まで倒しても最大速度に届かない場合は上げてください。外周での繊細なエイム幅が狭まるため、不要なら 0 のままにします。</string>
     <string name="controller_studio_deadzone_readout_outer">%1$d%% · 外側 %2$d%% · トリガー %3$d%%</string>
+    <string name="title_checkbox_local_mouse_cursor">ローカルマウスカーソル</string>
+    <string name="summary_checkbox_local_mouse_cursor">物理マウスやタッチパッドのカーソルをこの端末上で画面リフレッシュレートに合わせて遅延なく描画します。カーソルを非表示にするゲームには従来どおり相対移動が送信されます。</string>
 </resources>

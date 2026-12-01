@@ -69,7 +69,7 @@ final class GameVideoRefresh {
                 Build.VERSION.SDK_INT, game.prefConfig.vrr, arrSupported);
         game.vrrRefreshRate = DisplayFrameRatePolicy.vrrRefreshRate(game.prefConfig.vrr, game.useArr,
                 game.requestedFrameRate, game.panelMaxRefreshRate,
-                DisplayFrameRatePolicy.maxRefreshRate(display));
+                DisplayFrameRatePolicy.maxRefreshRate(display), game.prefConfig.unlockFps);
         if (game.prefConfig.vrr) {
             DisplayFrameRatePolicy.ArrState arr =
                     DisplayFrameRatePolicy.arrState(Build.VERSION.SDK_INT, true, arrSupported);

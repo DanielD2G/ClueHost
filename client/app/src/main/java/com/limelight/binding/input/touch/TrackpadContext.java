@@ -54,6 +54,7 @@ public class TrackpadContext implements TouchContext {
     private final Handler handler;
 
     private View view;
+    private TrackpadPointer localMousePointer;
     private MoveScale moveScale;
     private float moveScaleX = 1, moveScaleY = 1;
     private double moveRemainderX, moveRemainderY;
@@ -166,6 +167,11 @@ public class TrackpadContext implements TouchContext {
         }
     }
 
+    /** Routes physical touchpad movement through {@link TrackpadPointer} when local mouse cursor is on. */
+    public void setLocalMousePointer(TrackpadPointer pointer) {
+        this.localMousePointer = pointer;
+    }
+
     private void sendMove(short deltaX, short deltaY) {
         // Scale here rather than on the raw deltas so that scrolling keeps its own speed.
         moveRemainderX += deltaX * moveScaleX;
@@ -177,7 +183,9 @@ public class TrackpadContext implements TouchContext {
         if (x == 0 && y == 0) {
             return;
         }
-        if (referenceWidth > 0) {
+        if (localMousePointer != null && localMousePointer.isMouseLocalCursor()) {
+            localMousePointer.moveMouseBy(x, y);
+        } else if (referenceWidth > 0) {
             conn.sendMouseMoveAsMousePosition(x, y, (short) referenceWidth, (short) referenceHeight);
         } else if (view != null) {
             conn.sendMouseMoveAsMousePosition(x, y, (short) view.getWidth(), (short) view.getHeight());

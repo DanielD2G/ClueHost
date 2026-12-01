@@ -48,6 +48,7 @@ final class GamePhysicalTouchpad {
                     game.prefConfig.trackpadSensitivityX, game.prefConfig.trackpadSensitivityY,
                     game.prefConfig.mouseSpeed, game.prefConfig.absoluteMouseMode ? game.streamView : null);
             touchpad.setScrollSpeed(game.prefConfig.trackpadScrollSpeed);
+            touchpad.setLocalMousePointer(game.trackpadPointer);
             touchpadContextMap[i] = touchpad;
         }
         touchpadResolutionDevice = -2;

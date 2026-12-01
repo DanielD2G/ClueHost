@@ -648,4 +648,6 @@
     <string name="title_seekbar_stick_outer_deadzone">Зовнішня мертва зона стіка</string>
     <string name="summary_seekbar_stick_outer_deadzone">Досягає повного відхилення стіка до фізичного краю. Збільште, якщо стік не набирає повної швидкості біля краю; це зменшує запас для точного прицілювання скраю, тож інакше залиште 0.</string>
     <string name="controller_studio_deadzone_readout_outer">%1$d%% · Зовн. %2$d%% · Курок %3$d%%</string>
+    <string name="title_checkbox_local_mouse_cursor">Локальний курсор миші</string>
+    <string name="summary_checkbox_local_mouse_cursor">Малює курсор миші або тачпада на цьому пристрої з частотою оновлення екрана без мережевої затримки. Ігри, які приховують курсор, і далі отримують відносні переміщення.</string>
 </resources>

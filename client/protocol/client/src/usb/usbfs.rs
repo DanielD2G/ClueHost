@@ -11,7 +11,7 @@
 //! through their ioctls instead, as Linux's own USB/IP host does: SET_CONFIGURATION,
 //! SET_INTERFACE, CLEAR_FEATURE(ENDPOINT_HALT) and a port reset.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -39,10 +39,35 @@ pub use kernel::{
 const POLL: Duration = Duration::from_millis(100);
 /// How long closing waits for discarded URBs to come back before it closes the descriptor.
 const CLOSE_WAIT: Duration = Duration::from_secs(2);
+/// Cap per-device failed-URB diagnostic log lines so a misbehaving endpoint cannot spam logs.
+const MAX_ERROR_LOGS: u8 = 16;
+
+fn log_urb_error(state: &mut State, stage: &str, endpoint: u8, setup: Option<[u8; 8]>, status: i32) {
+    if status == 0 || status == wire::ENOENT || status == wire::ECONNRESET {
+        return;
+    }
+    if state.error_logs >= MAX_ERROR_LOGS {
+        return;
+    }
+    state.error_logs += 1;
+    if let Some(s) = setup {
+        let value = u16::from_le_bytes([s[2], s[3]]);
+        let index = u16::from_le_bytes([s[4], s[5]]);
+        let len = u16::from_le_bytes([s[6], s[7]]);
+        super::warn(&format!(
+            "usb usbfs {stage} failed: ep={endpoint:#04x} bmReq={:#04x} bReq={:#04x} wVal={value:#06x} wIdx={index:#06x} wLen={len} status={status}",
+            s[0], s[1]
+        ));
+    } else {
+        super::warn(&format!(
+            "usb usbfs {stage} failed: ep={endpoint:#04x} status={status}"
+        ));
+    }
+}
 
 /// What a completed URB answers.
 enum Shape {
-    Control,
+    Control([u8; 8]),
     Plain,
     /// The packets asked, in the order asked.
     Iso(Vec<IsoPacket>),
@@ -60,6 +85,17 @@ struct Flight {
 }
 
 impl Flight {
+    fn is_control(&self) -> bool {
+        matches!(self.shape, Shape::Control(_))
+    }
+
+    fn setup(&self) -> Option<[u8; 8]> {
+        match self.shape {
+            Shape::Control(setup) => Some(setup),
+            _ => None,
+        }
+    }
+
     fn reply(&self) -> Reply {
         let urb = self.urb.urb();
         let actual = usize::try_from(urb.actual_length).unwrap_or(0);
@@ -69,9 +105,9 @@ impl Flight {
             ..Reply::default()
         };
         match &self.shape {
-            Shape::Control | Shape::Plain => {
+            Shape::Control(_) | Shape::Plain => {
                 // A control URB's data follows its setup packet.
-                let skip = if matches!(self.shape, Shape::Control) {
+                let skip = if matches!(self.shape, Shape::Control(_)) {
                     8
                 } else {
                     0
@@ -124,6 +160,11 @@ struct State {
     disconnected: Vec<u8>,
     /// Active alternate setting per interface (`SET_INTERFACE`, default 0).
     active_alts: HashMap<u8, u8>,
+    /// USB 2.0 EP0 is strictly half-duplex; serialize control URBs so concurrent
+    /// composite-interface descriptor fetches never collide in HCDs (nightjar#242).
+    ep0_in_flight: bool,
+    ep0_queue: VecDeque<(Transfer, Completion)>,
+    error_logs: u8,
     closed: bool,
     /// Unplugged: nothing submits any more.
     gone: bool,
@@ -167,6 +208,9 @@ impl<K: Kernel> UsbfsDevice<K> {
                         claimed: Vec::new(),
                         disconnected: Vec::new(),
                         active_alts: HashMap::new(),
+                        ep0_in_flight: false,
+                        ep0_queue: VecDeque::new(),
+                        error_logs: 0,
                         closed: false,
                         gone: false,
                     }),
@@ -291,11 +335,32 @@ impl<K: Kernel> UsbfsDevice<K> {
         };
         Some(match result {
             Ok(()) => Reply::default(),
-            Err(e) => Reply::failed(e.status()),
+            Err(e) => {
+                let status = e.status();
+                let mut state = self.inner.state();
+                log_urb_error(&mut state, "intercept", 0, Some(setup), status);
+                Reply::failed(status)
+            }
         })
     }
 
     fn set_interface(&self, interface: u8, alternate: u8) -> Result<(), Errno> {
+        let (current_alt, multi) = {
+            let state = self.inner.state();
+            let current_alt = state.active_alts.get(&interface).copied().unwrap_or(0);
+            let multi = self
+                .inner
+                .descriptors
+                .configuration(state.device.configuration)
+                .is_some_and(|c| c.has_multiple_alts(interface));
+            (current_alt, multi)
+        };
+        // Skip redundant SET_INTERFACE(alt 0) on single-alt interfaces (mirrors set_configuration):
+        // some Android TV HCDs glitch endpoints if USBDEVFS_SETINTERFACE runs right before HID
+        // report descriptor fetches (nightjar#242).
+        if alternate == current_alt && !multi {
+            return Ok(());
+        }
         self.inner.kernel.set_interface(interface, alternate)?;
         self.inner.state().active_alts.insert(interface, alternate);
         Ok(())
@@ -337,6 +402,9 @@ impl<K: Kernel> UsbfsDevice<K> {
 
     /// The URB and buffer for `transfer`, or the status it fails with.
     fn build(&self, transfer: &Transfer) -> Result<(UrbBox, Vec<u8>, Shape), i32> {
+        if transfer.is_control() {
+            return build_control(transfer);
+        }
         let address = transfer.endpoint
             | if transfer.direction == Direction::In {
                 0x80
@@ -344,17 +412,7 @@ impl<K: Kernel> UsbfsDevice<K> {
                 0
             };
         let length = transfer.length as usize;
-        let (mut urb, buffer, shape) = if transfer.is_control() {
-            let mut buffer = Vec::with_capacity(8 + length);
-            buffer.extend_from_slice(&transfer.setup);
-            match transfer.direction {
-                Direction::Out => buffer.extend_from_slice(&transfer.data),
-                Direction::In => buffer.resize(8 + length, 0),
-            }
-            let mut urb = UrbBox::new(0);
-            urb.urb_mut().kind = URB_CONTROL;
-            (urb, buffer, Shape::Control)
-        } else if transfer.is_isochronous() {
+        let (mut urb, buffer, shape) = if transfer.is_isochronous() {
             // The host names the lengths and offsets: in u64 and checked, so no sum wraps (a
             // 32-bit usize would) into a buffer shorter than the packets the kernel fills.
             let total: u64 = transfer.iso.iter().map(|p| u64::from(p.length)).sum();
@@ -403,10 +461,123 @@ impl<K: Kernel> UsbfsDevice<K> {
             (urb, buffer, Shape::Plain)
         };
         let raw = urb.urb_mut();
-        raw.endpoint = if transfer.is_control() { 0 } else { address };
+        // Set full endpoint address (0x80 for IN control, 0x00 for OUT control) so vendor
+        // kernels checking uurb->endpoint before inspecting the setup packet accept IN control.
+        raw.endpoint = address;
         raw.buffer_length = i32::try_from(buffer.len()).map_err(|_| wire::EINVAL)?;
         Ok((urb, buffer, shape))
     }
+}
+
+/// Build a control URB for EP0 (`address` is `0x80` for IN, `0x00` for OUT).
+fn build_control(transfer: &Transfer) -> Result<(UrbBox, Vec<u8>, Shape), i32> {
+    let address = transfer.endpoint
+        | if transfer.direction == Direction::In {
+            0x80
+        } else {
+            0
+        };
+    let length = transfer.length as usize;
+    let mut buffer = Vec::with_capacity(8 + length);
+    buffer.extend_from_slice(&transfer.setup);
+    match transfer.direction {
+        Direction::Out => buffer.extend_from_slice(&transfer.data),
+        Direction::In => buffer.resize(8 + length, 0),
+    }
+    let mut urb = UrbBox::new(0);
+    let raw = urb.urb_mut();
+    raw.kind = URB_CONTROL;
+    // Set full endpoint address (0x80 for IN control, 0x00 for OUT control) so vendor
+    // kernels checking uurb->endpoint before inspecting the setup packet accept IN control.
+    raw.endpoint = address;
+    raw.buffer_length = i32::try_from(buffer.len()).map_err(|_| wire::EINVAL)?;
+    Ok((urb, buffer, Shape::Control(transfer.setup)))
+}
+
+/// Submit one built URB to the kernel under `state`. For control transfers, sets
+/// `state.ep0_in_flight` on success and returns the failed completion on immediate error.
+fn submit_built<K: Kernel>(
+    inner: &Inner<K>,
+    state: &mut State,
+    transfer: &Transfer,
+    urb: UrbBox,
+    buffer: Vec<u8>,
+    shape: Shape,
+    done: Completion,
+) -> Result<(), (Completion, i32)> {
+    let is_control = matches!(shape, Shape::Control(_));
+    let id = state.next;
+    state.next = state.next.wrapping_add(1).max(1);
+    let mut flight = Flight {
+        seqnum: transfer.seqnum,
+        urb,
+        buffer,
+        direction: transfer.direction,
+        length: transfer.length,
+        shape,
+        done,
+    };
+    let raw = flight.urb.as_ptr();
+    let endpoint = flight.urb.urb().endpoint;
+    let setup = flight.setup();
+    {
+        let urb = flight.urb.urb_mut();
+        urb.buffer = flight.buffer.as_mut_ptr();
+        urb.usercontext = id;
+    }
+    // In the table first: the reaper may reap it before the submit returns, and waits for
+    // this lock to find it.
+    state.flights.insert(id, flight);
+    state.seqnums.insert(transfer.seqnum, id);
+    if is_control {
+        state.ep0_in_flight = true;
+    }
+    // The flight owns the URB and its buffer until it is reaped, and closing frees them only
+    // after the descriptor closed.
+    if let Err(e) = unsafe { inner.kernel.submit(raw) } {
+        let status = e.status();
+        log_urb_error(state, "submit", endpoint, setup, status);
+        if is_control {
+            state.ep0_in_flight = false;
+        }
+        if state.seqnums.get(&transfer.seqnum) == Some(&id) {
+            state.seqnums.remove(&transfer.seqnum);
+        }
+        if let Some(flight) = state.flights.remove(&id) {
+            return Err((flight.done, status));
+        }
+    }
+    Ok(())
+}
+
+/// Pop and submit the next queued EP0 control transfer if no EP0 transfer is active.
+/// Returns any immediate failures to complete outside the state lock.
+fn pump_ep0_queue<K: Kernel>(inner: &Inner<K>) -> Vec<(Completion, i32)> {
+    let mut immediate_failures = Vec::new();
+    loop {
+        let next = {
+            let mut state = inner.state();
+            if state.ep0_in_flight || state.closed || state.gone {
+                break;
+            }
+            let Some((transfer, done)) = state.ep0_queue.pop_front() else {
+                break;
+            };
+            match build_control(&transfer) {
+                Ok((urb, buffer, shape)) => {
+                    match submit_built(inner, &mut state, &transfer, urb, buffer, shape, done) {
+                        Ok(()) => break,
+                        Err(failed) => Some(failed),
+                    }
+                }
+                Err(status) => Some((done, status)),
+            }
+        };
+        if let Some(failed) = next {
+            immediate_failures.push(failed);
+        }
+    }
+    immediate_failures
 }
 
 /// Claims every interface of `configuration`, unbinding the kernel's driver from one it has.
@@ -498,7 +669,7 @@ fn drain<K: Kernel>(inner: &Inner<K>) -> bool {
 }
 
 fn complete<K: Kernel>(inner: &Inner<K>, urb: *mut Urb) {
-    let flight = {
+    let (flight, was_control) = {
         let mut state = inner.state();
         // The id the URB was submitted with; the kernel leaves it alone.
         let id = unsafe { (*urb).usercontext };
@@ -508,10 +679,29 @@ fn complete<K: Kernel>(inner: &Inner<K>, urb: *mut Urb) {
         if state.seqnums.get(&flight.seqnum) == Some(&id) {
             state.seqnums.remove(&flight.seqnum);
         }
-        flight
+        let was_control = flight.is_control();
+        if was_control {
+            state.ep0_in_flight = false;
+        }
+        let status = flight.urb.urb().status;
+        if status != 0 {
+            log_urb_error(
+                &mut state,
+                "reap",
+                flight.urb.urb().endpoint,
+                flight.setup(),
+                status,
+            );
+        }
+        (flight, was_control)
     };
     let reply = flight.reply();
     flight.done.complete(reply);
+    if was_control {
+        for (done, status) in pump_ep0_queue(inner) {
+            done.complete(Reply::failed(status));
+        }
+    }
 }
 
 /// The device was unplugged: nothing reaps any more, so what the kernel still has fails here.
@@ -520,12 +710,16 @@ fn unplugged<K: Kernel>(inner: &Inner<K>) {
     let dones: Vec<Completion> = {
         let mut state = inner.state();
         state.gone = true;
+        state.ep0_in_flight = false;
         state.seqnums.clear();
         let flights: Vec<Flight> = state.flights.drain().map(|(_, f)| f).collect();
-        let mut dones = Vec::with_capacity(flights.len());
+        let mut dones = Vec::with_capacity(flights.len() + state.ep0_queue.len());
         for flight in flights {
             state.orphaned.push((flight.urb, flight.buffer));
             dones.push(flight.done);
+        }
+        for (_, done) in state.ep0_queue.drain(..) {
+            dones.push(done);
         }
         dones
     };
@@ -569,83 +763,95 @@ impl<K: Kernel> UsbDevice for UsbfsDevice<K> {
         {
             return done.complete(reply);
         }
+        if transfer.is_control() {
+            let immediate = {
+                let mut state = self.inner.state();
+                if state.closed {
+                    Some((done, wire::ESHUTDOWN))
+                } else if state.gone {
+                    Some((done, wire::ENODEV))
+                } else if state.ep0_in_flight {
+                    state.ep0_queue.push_back((transfer, done));
+                    None
+                } else {
+                    match build_control(&transfer) {
+                        Ok((urb, buffer, shape)) => {
+                            submit_built(&self.inner, &mut state, &transfer, urb, buffer, shape, done)
+                                .err()
+                        }
+                        Err(status) => Some((done, status)),
+                    }
+                }
+            };
+            if let Some((failed_done, status)) = immediate {
+                failed_done.complete(Reply::failed(status));
+                for (queued_done, queued_status) in pump_ep0_queue(&self.inner) {
+                    queued_done.complete(Reply::failed(queued_status));
+                }
+            }
+            return;
+        }
         let (urb, buffer, shape) = match self.build(&transfer) {
             Ok(built) => built,
             Err(status) => return done.complete(Reply::failed(status)),
         };
-        let mut state = self.inner.state();
-        if state.closed {
-            drop(state);
-            return done.complete(Reply::failed(wire::ESHUTDOWN));
-        }
-        if state.gone {
-            drop(state);
-            return done.complete(Reply::failed(wire::ENODEV));
-        }
-        let id = state.next;
-        state.next = state.next.wrapping_add(1).max(1);
-        let mut flight = Flight {
-            seqnum: transfer.seqnum,
-            urb,
-            buffer,
-            direction: transfer.direction,
-            length: transfer.length,
-            shape,
-            done,
+        let immediate = {
+            let mut state = self.inner.state();
+            if state.closed {
+                Some((done, wire::ESHUTDOWN))
+            } else if state.gone {
+                Some((done, wire::ENODEV))
+            } else {
+                submit_built(&self.inner, &mut state, &transfer, urb, buffer, shape, done).err()
+            }
         };
-        let raw = flight.urb.as_ptr();
-        {
-            let urb = flight.urb.urb_mut();
-            urb.buffer = flight.buffer.as_mut_ptr();
-            urb.usercontext = id;
-        }
-        // In the table first: the reaper may reap it before the submit returns, and waits for
-        // this lock to find it.
-        state.flights.insert(id, flight);
-        state.seqnums.insert(transfer.seqnum, id);
-        // The flight owns the URB and its buffer until it is reaped, and closing frees them only
-        // after the descriptor closed.
-        if let Err(e) = unsafe { self.inner.kernel.submit(raw) } {
-            if state.seqnums.get(&transfer.seqnum) == Some(&id) {
-                state.seqnums.remove(&transfer.seqnum);
-            }
-            let flight = state.flights.remove(&id);
-            drop(state);
-            if let Some(flight) = flight {
-                flight.done.complete(Reply::failed(e.status()));
-            }
+        if let Some((failed_done, status)) = immediate {
+            failed_done.complete(Reply::failed(status));
         }
     }
 
     fn unlink(&self, seqnum: u32) {
-        let mut state = self.inner.state();
-        let Some(id) = state.seqnums.remove(&seqnum) else {
-            return;
+        let queued = {
+            let mut state = self.inner.state();
+            if let Some(pos) = state.ep0_queue.iter().position(|(t, _)| t.seqnum == seqnum) {
+                state.ep0_queue.remove(pos).map(|(_, done)| done)
+            } else {
+                if let Some(id) = state.seqnums.remove(&seqnum)
+                    && let Some(flight) = state.flights.get(&id)
+                {
+                    // Still ours under the lock: the reaper removes it only after taking it. It comes back
+                    // with -ENOENT, which the server drops, or completed already (EINVAL here). The lock
+                    // stays held: the kernel finds the URB by its address, which a reaped and freed URB
+                    // could hand to the next submit, and DISCARDURB only starts the unlink
+                    // (usb_unlink_urb), so the reaper waits no longer than the ioctl. Removing `seqnum`
+                    // here prevents an immediately reused `seqnum` from colliding with the unlinked flight.
+                    let _ = self.inner.kernel.discard(flight.urb.as_ptr());
+                }
+                None
+            }
         };
-        let Some(flight) = state.flights.get(&id) else {
-            return;
-        };
-        // Still ours under the lock: the reaper removes it only after taking it. It comes back
-        // with -ENOENT, which the server drops, or completed already (EINVAL here). The lock
-        // stays held: the kernel finds the URB by its address, which a reaped and freed URB
-        // could hand to the next submit, and DISCARDURB only starts the unlink
-        // (usb_unlink_urb), so the reaper waits no longer than the ioctl. Removing `seqnum`
-        // here prevents an immediately reused `seqnum` from colliding with the unlinked flight.
-        let _ = self.inner.kernel.discard(flight.urb.as_ptr());
+        if let Some(done) = queued {
+            done.complete(Reply::failed(wire::ENOENT));
+        }
     }
 
     fn close(&self) {
-        {
+        let queued_dones: Vec<Completion> = {
             let mut state = self.inner.state();
             if state.closed {
                 return;
             }
             state.closed = true;
+            state.ep0_in_flight = false;
             // Keep `state` held while calling discard() so reap_loop cannot concurrently reap
             // and free an URB out from under the raw pointer.
             for flight in state.flights.values() {
                 let _ = self.inner.kernel.discard(flight.urb.as_ptr());
             }
+            state.ep0_queue.drain(..).map(|(_, done)| done).collect()
+        };
+        for done in queued_dones {
+            done.complete(Reply::failed(wire::ESHUTDOWN));
         }
         let reaper = self
             .inner

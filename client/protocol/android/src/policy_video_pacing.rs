@@ -190,7 +190,11 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_framePa
         5 => Some(video_pacing::is_frame_due(a, b, c)),
         6 => video_pacing::balanced_paces_on_vsync(ba, bb, fps_milli_hz, c),
         7 => video_pacing::should_drain_output(mode, a, b, fps_milli_hz, c as i32),
-        _ => video_pacing::has_output_drain_time_remaining(a, fps_milli_hz),
+        8 => video_pacing::has_output_drain_time_remaining(a, fps_milli_hz),
+        _ => Some(video_pacing::stream_exceeds_display_refresh(
+            fps_milli_hz,
+            c,
+        )),
     };
     match res {
         Some(v) => jbool(v),
@@ -407,7 +411,7 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_display
         ),
         1 => video_pacing::content_vote(a, b, may_reduce != JNI_FALSE, c),
         2 => video_pacing::arr_vote(a, b),
-        _ => video_pacing::vrr_target_hz(a, b, c),
+        _ => video_pacing::vrr_target_hz_with_unlock(a, b, c, may_reduce != JNI_FALSE),
     }
 }
 

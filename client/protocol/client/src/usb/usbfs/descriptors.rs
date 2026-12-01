@@ -20,9 +20,19 @@ pub struct Configuration {
     /// Per-`(interface, alt_setting, endpoint_address, transfer_type)` descriptors so
     /// `SET_INTERFACE` resolves the active alternate setting's endpoint transfer type.
     pub alt_endpoints: Vec<(u8, u8, u8, u8)>,
+    /// Distinct `(interface, alt_setting)` pairs advertised by this configuration.
+    pub alt_settings: Vec<(u8, u8)>,
 }
 
 impl Configuration {
+    /// Whether `interface` exposes more than one alternate setting in this configuration.
+    pub fn has_multiple_alts(&self, interface: u8) -> bool {
+        self.alt_settings
+            .iter()
+            .filter(|&&(iface, _)| iface == interface)
+            .count()
+            > 1
+    }
     /// Resolves `address`'s transfer type (`0..=3`) using each interface's active alternate
     /// setting (defaulting to alt 0), falling back to the flat endpoint list if absent.
     pub fn endpoint_type(&self, address: u8, active_alts: &HashMap<u8, u8>) -> Option<u8> {
@@ -113,6 +123,9 @@ fn configuration(body: &[u8]) -> Result<Configuration, String> {
                 let iface = descriptor[2];
                 let alt = descriptor[3];
                 current_iface = Some((iface, alt));
+                if !parsed.alt_settings.contains(&(iface, alt)) {
+                    parsed.alt_settings.push((iface, alt));
+                }
                 if !parsed.interfaces.iter().any(|i| i.number == iface) {
                     parsed.interfaces.push(Interface {
                         number: iface,

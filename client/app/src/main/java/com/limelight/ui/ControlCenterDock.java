@@ -578,11 +578,6 @@ public final class ControlCenterDock extends Dialog implements ControlCenterFram
                 }
             }
             if ((bit == LB || bit == RB) && (chording || chordArmed)) return true;
-            // LB / RB switch the 4 top tabs directly when not entering the close chord.
-            if ((bit == LB || bit == RB) && backHandler == null) {
-                if (first) step(bit == RB);
-                return true;
-            }
         }
         if (keyHandler != null && event.hasNoModifiers()) {
             if (down) {

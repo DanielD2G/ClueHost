@@ -240,6 +240,9 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     public void resetCompositorWatchWindow() { compositorWatch.resetWindow(); }
     public int pollCompositorKeepaliveAction(boolean overlayVisible, boolean manualKeepaliveOn) {
         vulkanHelper.drainVulkanPresentReports(vulkanRenderer);
+        if (vsyncPacer.streamExceedsDisplayRefresh()) {
+            return CompositorWatch.ACTION_NONE;
+        }
         return compositorWatch.poll(System.nanoTime(), overlayVisible, manualKeepaliveOn);
     }
     public String takeCompositorWatchEvent() { return compositorWatch.takeEvent(); }

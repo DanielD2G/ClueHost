@@ -744,6 +744,12 @@ type = "String"
 value = "checkbox_mouse_nav_buttons"
 
 [[android_const]]
+name = "LOCAL_MOUSE_CURSOR_PREF_STRING"
+vis = "package"
+type = "String"
+value = "checkbox_local_mouse_cursor"
+
+[[android_const]]
 name = "INPUT_ONLY_ANY_HOST_PREF_STRING"
 vis = "package"
 type = "String"
@@ -1447,6 +1453,12 @@ value = "right"
 
 [[android_const]]
 name = "DEFAULT_MOUSE_NAV_BUTTONS"
+vis = "package"
+type = "boolean"
+value = false
+
+[[android_const]]
+name = "DEFAULT_LOCAL_MOUSE_CURSOR"
 vis = "package"
 type = "boolean"
 value = false
@@ -2414,6 +2426,16 @@ scope = "global"
 desktop_key = "mouse_nav_buttons"
 shown_only = "while a mouse is connected"
 advice = "Enable to send mouse Back/Forward buttons. Disable if it interferes with right-click."
+
+[[android_setting]]
+key = "checkbox_local_mouse_cursor"
+category = "category_input_settings"
+tier = "more"
+kind = "bool"
+xml_default = "false"
+scope = "global"
+shown_only = "while a mouse or a touchpad is connected"
+advice = "Draw the mouse pointer on this device at display refresh rate with no round-trip delay; games that hide the cursor still get raw relative movement."
 
 [[android_setting]]
 key = "seekbar_trackpad_speed"

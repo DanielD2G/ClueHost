@@ -120,7 +120,17 @@ public final class HostCursorShapes {
             yNorm = positionYNorm;
         }
         if (closed) return;
+        pointer.setHostSyncRttMs(currentRttMs());
         pointer.syncHostPosition(visible, xNorm, yNorm);
+    }
+
+    private static int currentRttMs() {
+        try {
+            return com.limelight.console.ConnectionInfo.rttMs(
+                    com.limelight.nvstream.jni.MoonBridge.getEstimatedRttInfo());
+        } catch (LinkageError e) {
+            return -1;
+        }
     }
 
     /** UI thread: stops decoding and puts back Nightjar's arrow. */

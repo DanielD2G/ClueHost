@@ -648,4 +648,6 @@
     <string name="title_seekbar_stick_outer_deadzone">Vùng chết ngoài của cần</string>
     <string name="summary_seekbar_stick_outer_deadzone">Đạt độ nghiêng tối đa của cần trước khi chạm mép vật lý. Tăng lên nếu cần không đạt tốc độ tối đa ở mép; việc này thu hẹp khoảng ngắm tinh gần mép nên hãy để 0 nếu không cần.</string>
     <string name="controller_studio_deadzone_readout_outer">%1$d%% · Ngoài %2$d%% · Cò %3$d%%</string>
+    <string name="title_checkbox_local_mouse_cursor">Con trỏ chuột cục bộ</string>
+    <string name="summary_checkbox_local_mouse_cursor">Vẽ con trỏ chuột hoặc bàn di chuột vật lý ngay trên thiết bị này theo tần số quét màn hình mà không có độ trễ mạng. Các trò chơi ẩn con trỏ vẫn nhận chuyển động tương đối trực tiếp.</string>
 </resources>

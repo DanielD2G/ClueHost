@@ -234,6 +234,7 @@ public class SettingsHideTest {
     private static final List<Row> ROWS = Arrays.asList(
             new Row("seekbar_mouse_speed", "input", true, NOTHING, (e, d) -> d.mouse = true, number("seekbar_mouse_speed", 150)),
             new Row("checkbox_mouse_nav_buttons", "input", true, NOTHING, (e, d) -> d.mouse = true, on("checkbox_mouse_nav_buttons")),
+            new Row("checkbox_local_mouse_cursor", "input", true, NOTHING, (e, d) -> d.mouse = true, on("checkbox_local_mouse_cursor")),
             // The touch rows act in any touch mode (an external display, the stream menu, the second screen): only a
             // device without a touch screen leaves them out.
             new Row("seekbar_trackpad_speed", "input", true, NO_TOUCH_SCREEN, TOUCH_SCREEN, untouchable(number("seekbar_trackpad_speed", 150))),

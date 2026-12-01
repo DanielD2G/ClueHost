@@ -55,7 +55,7 @@ public class ControlCenterNavigationTest {
     }
 
     @Test
-    public void bumpersAndTriggersStepThroughTheFourTabsAndStopAtBothEnds() throws Exception {
+    public void triggersStepThroughTheFourTabsAndBumpersRunShortcuts() throws Exception {
         StreamMenu.gamepadForTest = true;
         try (var controller = Robolectric.buildActivity(Activity.class).setup().visible()) {
             Activity activity = controller.get();
@@ -67,31 +67,31 @@ public class ControlCenterNavigationTest {
                     ControlCenterModel.AUDIO, ControlCenterModel.CONTROLS_PC), tabs);
             assertEquals("the tab bar is the model's 4 drawer tabs", menu.dock().tabs(), tabs);
             assertEquals(ControlCenterModel.QUICK, menu.module());
-            // The top tab bar shows LB / RB hints, dimmed at the ends.
+            // The top tab bar shows LT / RT hints, dimmed at the ends.
             assertEquals(View.VISIBLE, dock.hint(false).getVisibility());
             assertEquals(View.VISIBLE, dock.hint(true).getVisibility());
-            assertEquals("LB", dock.hint(false).getText().toString());
-            assertEquals("RB", dock.hint(true).getText().toString());
+            assertEquals("LT", dock.hint(false).getText().toString());
+            assertEquals("RT", dock.hint(true).getText().toString());
             assertTrue("nothing before Quick", dock.hint(false).getAlpha() < 1f);
             assertEquals(1f, dock.hint(true).getAlpha(), 0f);
 
-            // LB / RB switch tabs cleanly across all 4 tabs and clamp at both ends.
-            press(menu, KeyEvent.KEYCODE_BUTTON_L1);
+            // LT / RT switch tabs cleanly across all 4 tabs and clamp at both ends.
+            press(menu, KeyEvent.KEYCODE_BUTTON_L2);
             assertEquals("it stops at the first", ControlCenterModel.QUICK, menu.module());
             for (int at = 1; at < tabs.size(); at++) {
-                press(menu, KeyEvent.KEYCODE_BUTTON_R1);
+                press(menu, KeyEvent.KEYCODE_BUTTON_R2);
                 assertEquals(tabs.get(at), menu.module());
                 assertEquals("as the policy steps", menu.dock().stepTab(tabs.get(at - 1), true), menu.module());
                 assertTrue(dock.railEntry(tabs.get(at)).isSelected());
                 assertFalse(dock.railEntry(tabs.get(at - 1)).isSelected());
                 assertFalse(tabs.get(at) + " has something to choose", menu.entries().isEmpty());
             }
-            press(menu, KeyEvent.KEYCODE_BUTTON_R1);
+            press(menu, KeyEvent.KEYCODE_BUTTON_R2);
             assertEquals("it stops at the last", ControlCenterModel.CONTROLS_PC, menu.module());
             assertTrue("nothing after Controls & PC", dock.hint(true).getAlpha() < 1f);
             assertEquals(1f, dock.hint(false).getAlpha(), 0f);
 
-            // Triggers also step cleanly and a held trigger steps once (repeats step nothing).
+            // A held trigger steps once (repeats and analog axis beside digital key step nothing).
             dock.dispatchGenericMotionEvent(triggers(0f, 0f));
             long now = SystemClock.uptimeMillis();
             dock.dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BUTTON_L2, 0));
@@ -112,7 +112,11 @@ public class ControlCenterNavigationTest {
             dock.dispatchGenericMotionEvent(triggers(0f, 0f));
             assertTrue("a step chooses nothing", chosen.isEmpty());
 
-            // Y stays the user's card hotkey and jumps to its tab.
+            // Y, RB and LB stay the user's card hotkeys and jump to their tab (issue #245).
+            press(menu, KeyEvent.KEYCODE_BUTTON_R1);
+            assertEquals(Arrays.asList(OVERLAY), chosen);
+            assertEquals(ControlCenterModel.QUICK, menu.module());
+            chosen.clear();
             press(menu, KeyEvent.KEYCODE_BUTTON_Y);
             assertEquals(Arrays.asList(KEYBOARD), chosen);
             assertEquals(ControlCenterModel.QUICK, menu.module());
@@ -181,7 +185,7 @@ public class ControlCenterNavigationTest {
             menu.select(ControlCenterModel.AUDIO);
             assertEquals("a tab not shown cannot be chosen", ControlCenterModel.QUICK, menu.module());
             for (int at = 1; at < tabs.size(); at++) {
-                press(menu, KeyEvent.KEYCODE_BUTTON_R1);
+                press(menu, KeyEvent.KEYCODE_BUTTON_R2);
                 assertEquals(tabs.get(at), menu.module());
                 assertFalse(tabs.get(at) + " has something", menu.entries().isEmpty());
             }

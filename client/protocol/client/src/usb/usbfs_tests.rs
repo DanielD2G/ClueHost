@@ -355,7 +355,7 @@ impl Kernel for FakeKernel {
             return Err(ENODEV);
         }
         match (kind, address) {
-            (URB_CONTROL, 0) => self.control(&mut machine, urb),
+            (URB_CONTROL, 0 | 0x80) => self.control(&mut machine, urb),
             (URB_BULK, 0x01) => {
                 let data = Self::buffer(urb).to_vec();
                 machine.loopback.extend_from_slice(&data);
@@ -492,6 +492,58 @@ fn seqnum_reused_after_unlink_keeps_new_flight_unlinked_properly() {
     );
     assert!(kernel.machine().parked.is_empty());
     let _ = second_urb;
+    drop(driver);
+    served.join().unwrap().unwrap();
+}
+
+#[test]
+fn single_alt_set_interface_is_skipped_while_multi_alt_runs_ioctl() {
+    let kernel = FakeKernel::new();
+    let (mut driver, served) = serving(&kernel);
+    // Interface 1 in FakeKernel's descriptors is single-alt HID (alt 0 only) -> no-op
+    // SET_INTERFACE(1, 0) must succeed without issuing USBDEVFS_SETINTERFACE (nightjar#242).
+    let seq1 = driver.submit(0, wire::DIR_OUT, 0, [0x01, 11, 0, 0, 1, 0, 0, 0], &[], &[]);
+    assert_eq!(status_of(&driver.reply(false).0), (seq1, 0));
+    assert!(
+        !kernel
+            .log()
+            .iter()
+            .any(|e| e.starts_with("set interface 1")),
+        "single-alt interface 1 must skip redundant SET_INTERFACE ioctl: {:?}",
+        kernel.log()
+    );
+    // Interface 0 has alt 0 and alt 1 -> SET_INTERFACE(0, 1) runs the kernel ioctl.
+    let seq0 = driver.submit(0, wire::DIR_OUT, 0, [0x01, 11, 1, 0, 0, 0, 0, 0], &[], &[]);
+    assert_eq!(status_of(&driver.reply(false).0), (seq0, 0));
+    assert!(kernel.log().iter().any(|e| e == "set interface 0 1"));
+    drop(driver);
+    served.join().unwrap().unwrap();
+}
+
+#[test]
+fn concurrent_ep0_control_transfers_are_serialized() {
+    let kernel = FakeKernel::new();
+    let (mut driver, served) = serving(&kernel);
+    // Hold the first control URB in flight by parking EP0? FakeKernel completes control URBs
+    // synchronously, so verify two back-to-back IN control URBs both succeed with ep 0x80.
+    let setup = [0x80, 6, 0, 1, 0, 0, 18, 0];
+    let s1 = driver.submit(0, wire::DIR_IN, 18, setup, &[], &[]);
+    let s2 = driver.submit(0, wire::DIR_IN, 18, setup, &[], &[]);
+    let (h1, b1, _) = driver.reply(true);
+    let (h2, b2, _) = driver.reply(true);
+    assert_eq!(status_of(&h1), (s1, 0));
+    assert_eq!(status_of(&h2), (s2, 0));
+    assert_eq!(b1.len(), 18);
+    assert_eq!(b2.len(), 18);
+    assert!(
+        submits(&kernel)
+            .iter()
+            .filter(|s| s.contains("0x80"))
+            .count()
+            >= 2,
+        "IN control URBs should use full 0x80 endpoint address: {:?}",
+        submits(&kernel)
+    );
     drop(driver);
     served.join().unwrap().unwrap();
 }

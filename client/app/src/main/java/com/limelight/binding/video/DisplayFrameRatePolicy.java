@@ -105,13 +105,22 @@ public final class DisplayFrameRatePolicy {
      * size, so a 60 Hz current mode must not lower a requested 120 Hz (nightjar#231).
      */
     public static float vrrTargetHz(float requestedHz, float panelMaxHz, float panelMaxAnySizeHz) {
-        return NightjarPolicyJni.displayRateCalc(3, requestedHz, panelMaxHz, panelMaxAnySizeHz, false, null);
+        return vrrTargetHz(requestedHz, panelMaxHz, panelMaxAnySizeHz, false);
+    }
+
+    public static float vrrTargetHz(float requestedHz, float panelMaxHz, float panelMaxAnySizeHz, boolean unlockFps) {
+        return NightjarPolicyJni.displayRateCalc(3, requestedHz, panelMaxHz, panelMaxAnySizeHz, unlockFps, null);
     }
 
     /** {@link #vrrTargetHz} for a stream: ARR chooses its own rate, so its panel maximum stays. */
     public static float vrrRefreshRate(boolean vrr, boolean useArr, int requestedFps, float panelMaxHz,
             float panelMaxAnySizeHz) {
-        return vrr && !useArr ? vrrTargetHz(requestedFps, panelMaxHz, panelMaxAnySizeHz) : panelMaxHz;
+        return vrrRefreshRate(vrr, useArr, requestedFps, panelMaxHz, panelMaxAnySizeHz, false);
+    }
+
+    public static float vrrRefreshRate(boolean vrr, boolean useArr, int requestedFps, float panelMaxHz,
+            float panelMaxAnySizeHz, boolean unlockFps) {
+        return vrr && !useArr ? vrrTargetHz(requestedFps, panelMaxHz, panelMaxAnySizeHz, unlockFps) : panelMaxHz;
     }
 
     /**

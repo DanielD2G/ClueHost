@@ -153,7 +153,7 @@ public class RelativeTouchContext implements TouchContext {
     public boolean touchDownEvent(int eventX, int eventY, long eventTime, boolean isNewFinger)
     {
         // Get the view dimensions to scale inputs on this touch
-        float speed = (pointer.isLocalCursor() ? prefConfig.localCursorSpeed : prefConfig.trackpadSpeed) / 100f;
+        float speed = (pointer.isTouchLocalCursor() ? prefConfig.localCursorSpeed : prefConfig.trackpadSpeed) / 100f;
         if (pointer.isLocalCursor()) {
             // Under desktop zoom the drawn pointer keeps pace with the finger on screen.
             speed /= pointer.zoomScale();

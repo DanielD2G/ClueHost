@@ -239,7 +239,8 @@ final class GameVideoReconfigure {
         game.prefConfig.fps = fps;
         game.requestedFrameRate = fps;
         game.vrrRefreshRate = DisplayFrameRatePolicy.vrrRefreshRate(game.prefConfig.vrr, game.useArr, fps,
-                game.panelMaxRefreshRate, DisplayFrameRatePolicy.maxRefreshRate(output.getVideoDisplay()));
+                game.panelMaxRefreshRate, DisplayFrameRatePolicy.maxRefreshRate(output.getVideoDisplay()),
+                game.prefConfig.unlockFps);
         game.decoderRenderer.setStreamFrameRateMilliHz(fpsMillihz);
         if (game.adaptiveBitrate != null) game.adaptiveBitrate.setFrameRate(fps);
         output.refresh.refreshSurfaceFrameRateVote();
@@ -332,7 +333,7 @@ final class GameVideoReconfigure {
                 output.getVideoDisplay(), game.prefConfig.width, game.prefConfig.height);
         game.vrrRefreshRate = DisplayFrameRatePolicy.vrrRefreshRate(game.prefConfig.vrr, game.useArr,
                 game.requestedFrameRate, game.panelMaxRefreshRate,
-                DisplayFrameRatePolicy.maxRefreshRate(output.getVideoDisplay()));
+                DisplayFrameRatePolicy.maxRefreshRate(output.getVideoDisplay()), game.prefConfig.unlockFps);
         if (!game.useArr && game.appSurfaceFrameRateVote != null) {
             if (game.prefConfig.vrr) {
                 // The new mode list may offer a rate the old vote was anchored away from: vote the

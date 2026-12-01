@@ -164,7 +164,9 @@ final class MediaCodecFramePresenter {
         // All frames have already been decoded, preserving codec references.
         int drained = 0;
         boolean shown = true;
-        boolean scheduled = FramePacingPolicy.schedulesFrames(r.hostFrameTimes, r.prefs.framePacing);
+        boolean exceedsRefresh = r.vsyncPacer.streamExceedsDisplayRefresh();
+        boolean scheduled = FramePacingPolicy.schedulesFrames(r.hostFrameTimes, r.prefs.framePacing)
+                && !exceedsRefresh;
         boolean smooth = FramePacingPolicy.recoversDecoderDebt(r.hostFrameTimes, r.prefs.framePacing);
         if (cadenceGuard.consumePendingFlush()) {
             PacingCadenceGuard.resetAccumulators(r.debt, r.residency, displayQueue);
@@ -264,7 +266,12 @@ final class MediaCodecFramePresenter {
             boolean displayQueueDrop = displayQueueDropDue(releaseNs);
             long displayAtNs;
             long handoffAtNs;
-            if (r.prefs.framePacing == PreferenceConfiguration.FRAME_PACING_MAX_SMOOTHNESS ||
+            if (exceedsRefresh) {
+                // Stream runs faster than Android's reported display refresh (e.g. 90/120 fps on a TV
+                // reporting 60 Hz UI mode, nightjar#231): release immediately instead of quantizing to 60 Hz.
+                displayAtNs = releaseNs;
+                handoffAtNs = releaseNs;
+            } else if (r.prefs.framePacing == PreferenceConfiguration.FRAME_PACING_MAX_SMOOTHNESS ||
                     r.prefs.framePacing == PreferenceConfiguration.FRAME_PACING_CAP_FPS) {
                 displayAtNs = r.vsyncPacer.smoothDisplayNs(releaseNs);
                 handoffAtNs = displayAtNs;

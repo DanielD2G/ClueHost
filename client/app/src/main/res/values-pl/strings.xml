@@ -648,4 +648,6 @@
     <string name="title_seekbar_stick_outer_deadzone">Zewnętrzna martwa strefa drążka</string>
     <string name="summary_seekbar_stick_outer_deadzone">Osiąga pełne wychylenie drążka przed fizyczną krawędzią. Zwiększ, jeśli drążek nie osiąga pełnej prędkości przy brzegu; zmniejsza to precyzję celowania przy krawędzi, więc w przeciwnym razie zostaw 0.</string>
     <string name="controller_studio_deadzone_readout_outer">%1$d%% · Zewn. %2$d%% · Spust %3$d%%</string>
+    <string name="title_checkbox_local_mouse_cursor">Lokalny kursor myszy</string>
+    <string name="summary_checkbox_local_mouse_cursor">Rysuje kursor myszy lub touchpada na tym urządzeniu z odświeżaniem ekranu bez opóźnienia sieciowego. Gry ukrywające kursor nadal otrzymują surowe ruchy względne.</string>
 </resources>

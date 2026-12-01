@@ -321,6 +321,11 @@
             android:title="@string/title_checkbox_mouse_nav_buttons"
             android:dialogMessage="@string/summary_checkbox_mouse_nav_buttons"
             android:defaultValue="false" />
+        <com.limelight.preferences.MaterialSwitchPreference
+            android:key="checkbox_local_mouse_cursor"
+            android:title="@string/title_checkbox_local_mouse_cursor"
+            android:dialogMessage="@string/summary_checkbox_local_mouse_cursor"
+            android:defaultValue="false" />
         <com.limelight.preferences.SeekBarPreference
             android:key="seekbar_trackpad_speed"
             android:title="@string/title_trackpad_speed"

@@ -157,6 +157,7 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     public boolean clipboardSync;
     public AnalogStickForScrolling analogStickForScrolling;
     public boolean mouseNavButtons;
+    public boolean localMouseCursor;
     /** Offer Input-only over a small stream on PCs whose host has no Input-only mode. */
     public boolean inputOnlyAnyHost;
     public boolean unlockFps;

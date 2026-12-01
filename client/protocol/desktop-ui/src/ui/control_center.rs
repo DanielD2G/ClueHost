@@ -240,7 +240,7 @@ pub struct Frame<'a> {
     pub telemetry_dot: Option<[u8; 3]>,
     /// What `nightjar_policy::control_center::surface` gave for the open dock (zero blur enforced).
     pub surface: Surface,
-    /// What was used last: hints shoulder bumpers (`LB`/`RB`) or `Ctrl+Tab`.
+    /// What was used last: hints shoulder triggers (`LT`/`RT`) or `Ctrl+Tab`.
     pub input: InputSource,
     /// A sub-page or confirmation is up: the 4-pill tab bar rests until it is left.
     pub sub_page: bool,
@@ -253,14 +253,14 @@ pub struct Shown {
     pub scrim_clicked: bool,
 }
 
-/// The shoulder bumpers that switch tabs, as the controller in hand names them.
-fn bumpers(style: glyphs::Style) -> (&'static str, &'static str) {
+/// The shoulder triggers that switch tabs, as the controller in hand names them.
+fn triggers(style: glyphs::Style) -> (&'static str, &'static str) {
     if style == glyphs::Style::PlayStation {
-        ("L1", "R1")
+        ("L2", "R2")
     } else if style == glyphs::Style::Nintendo {
-        ("L", "R")
+        ("ZL", "ZR")
     } else {
-        ("LB", "RB")
+        ("LT", "RT")
     }
 }
 
@@ -294,7 +294,7 @@ fn paint_panel(ui: &Ui, g: &Geometry, _surface: Surface) {
     ui.painter().extend(shapes);
 }
 
-/// Compact live telemetry header: title + right-aligned bumper/key hint, live telemetry line below.
+/// Compact live telemetry header: title + right-aligned trigger/key hint, live telemetry line below.
 fn header(ui: &mut Ui, rect: Rect, frame: &Frame<'_>) -> f32 {
     let (ink, quiet) = inks();
     let hint_w = if frame.sub_page {
@@ -302,7 +302,7 @@ fn header(ui: &mut Ui, rect: Rect, frame: &Frame<'_>) -> f32 {
     } else {
         match frame.input {
             InputSource::Pad(style) => {
-                let (left, right) = bumpers(style);
+                let (left, right) = triggers(style);
                 let pieces = [Piece::Pill(left), Piece::Pill(right)];
                 let w = glyphs::width(ui, &pieces);
                 let at = pos2(rect.right() - w, rect.top() + 11.0);

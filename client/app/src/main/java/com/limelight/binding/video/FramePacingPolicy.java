@@ -157,4 +157,9 @@ public final class FramePacingPolicy {
     static boolean hasOutputDrainTimeRemaining(long elapsedNs, int fpsMilliHz) {
         return NightjarPolicyJni.framePacingBool(8, 0, false, false, false, elapsedNs, 0, 0, fpsMilliHz);
     }
+
+    /** Whether the stream frame rate exceeds the display's reported vsync refresh by >2% (nightjar#231). */
+    static boolean streamExceedsDisplayRefresh(int fpsMilliHz, long vsyncIntervalNs) {
+        return NightjarPolicyJni.framePacingBool(9, 0, false, false, false, 0, 0, vsyncIntervalNs, fpsMilliHz);
+    }
 }

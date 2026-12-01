@@ -347,7 +347,11 @@ fn receive_thread(
                     route(&control, &mut signals);
                 }
                 if first_data.is_none() && waiting_since.elapsed() >= FIRST_FRAME_TIMEOUT {
-                    session.log("Terminating connection due to lack of video traffic");
+                    session.log(&format!(
+                        "Terminating connection due to lack of video traffic (local={:?}, peer={:?})",
+                        socket.local_addr().ok(),
+                        socket.peer_addr().ok(),
+                    ));
                     session.terminate(error::NO_VIDEO_TRAFFIC);
                     break;
                 }

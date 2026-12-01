@@ -95,6 +95,7 @@ public class SettingsCatalogGen {
     static final String CLIPBOARD_SYNC_PREF_STRING = "checkbox_clipboard_sync";
     static final String ANALOG_SCROLLING_PREF_STRING = "analog_scrolling";
     static final String MOUSE_NAV_BUTTONS_STRING = "checkbox_mouse_nav_buttons";
+    static final String LOCAL_MOUSE_CURSOR_PREF_STRING = "checkbox_local_mouse_cursor";
     static final String INPUT_ONLY_ANY_HOST_PREF_STRING = "checkbox_input_only_any_host";
     static final String UNLOCK_FPS_STRING = "checkbox_unlock_fps";
     static final String VIBRATE_OSC_PREF_STRING = "checkbox_vibrate_osc";
@@ -213,6 +214,7 @@ public class SettingsCatalogGen {
     static final int DEFAULT_MOUSE_EMULATION_SENSITIVITY = 100;
     static final String DEFAULT_ANALOG_STICK_FOR_SCROLLING = "right";
     static final boolean DEFAULT_MOUSE_NAV_BUTTONS = false;
+    static final boolean DEFAULT_LOCAL_MOUSE_CURSOR = false;
     static final boolean DEFAULT_INPUT_ONLY_ANY_HOST = false;
     static final boolean DEFAULT_UNLOCK_FPS = false;
     static final boolean DEFAULT_VIBRATE_OSC = true;

@@ -29,6 +29,8 @@ import static org.junit.Assert.*;
 public class TrackpadPointerTest {
     private static final class StubConnection extends NvConnection {
         int positionSends;
+        int relativeSends;
+        int lastDeltaX, lastDeltaY;
 
         StubConnection() {
             super(null, new ComputerDetails.AddressTuple("127.0.0.1", 47989), 47984, "test",
@@ -37,6 +39,11 @@ public class TrackpadPointerTest {
 
         @Override public boolean canSendInput() { return true; }
         @Override public void sendMousePosition(short x, short y, short rw, short rh) { positionSends++; }
+        @Override public void sendMouseMove(short dx, short dy) {
+            relativeSends++;
+            lastDeltaX = dx;
+            lastDeltaY = dy;
+        }
     }
 
     private static TrackpadPointer newPointer(Context context, StubConnection conn, TouchMomentum momentum) {
@@ -116,5 +123,61 @@ public class TrackpadPointerTest {
         pointer.setLocalCursor(false);
         pointer.syncHostPosition(true, 0, 0);
         assertEquals(startX, pointer.cursorX(), 1e-3f);
+    }
+
+    @Test
+    public void mouseLocalCursorDrivesOverlayWhenVisibleAndFallsBackToRelativeWhenHostHidesCursor() {
+        Context context = RuntimeEnvironment.getApplication();
+        StubConnection conn = new StubConnection();
+        View streamView = new View(context);
+        streamView.layout(0, 0, 1920, 1080);
+        LocalCursorView cursorView = new LocalCursorView(context);
+        TrackpadPointer pointer = new TrackpadPointer(conn, streamView, cursorView, false, null, null);
+        pointer.setReferenceSize(1920, 1080);
+
+        // Enable physical mouse local cursor independently of touch local cursor (nightjar#229).
+        pointer.setMouseLocalCursor(true);
+        assertTrue(pointer.isLocalCursor());
+        assertTrue(pointer.isMouseLocalCursor());
+        assertFalse(pointer.isTouchLocalCursor());
+        assertEquals(View.VISIBLE, cursorView.getVisibility());
+
+        // Touch moveBy still uses relative mode while touchLocalCursor is false.
+        pointer.moveBy(10, 5);
+        assertEquals(1, conn.relativeSends);
+        assertEquals(0, conn.positionSends);
+
+        // Physical mouse moveMouseBy updates local cursor and sends clamped position.
+        pointer.moveMouseBy(120, -40);
+        assertEquals(1080f, pointer.cursorX(), 1e-3f);
+        assertEquals(500f, pointer.cursorY(), 1e-3f);
+        assertEquals(1, conn.positionSends);
+
+        // System cursor visibility hides LocalCursorView so two cursors never overlap.
+        pointer.setSystemCursorVisible(true);
+        assertEquals(View.GONE, cursorView.getVisibility());
+        pointer.setSystemCursorVisible(false);
+        assertEquals(View.VISIBLE, cursorView.getVisibility());
+
+        // When host hides cursor (FPS mouse look), moveMouseBy sends raw relative deltas unclamped.
+        pointer.setHostCursorHidden(true);
+        assertEquals(View.GONE, cursorView.getVisibility());
+        pointer.moveMouseBy(50, -25);
+        assertEquals(2, conn.relativeSends);
+        assertEquals(50, conn.lastDeltaX);
+        assertEquals(-25, conn.lastDeltaY);
+        assertEquals(1, conn.positionSends);
+
+        // RTT-aware 0x5542 settle window suppresses host sync for rtt + 100 ms on high-latency links.
+        pointer.setHostCursorHidden(false);
+        pointer.setHostSyncRttMs(250);
+        pointer.moveMouseBy(10, 0);
+        float movedX = pointer.cursorX();
+        ShadowSystemClock.advanceBy(Duration.ofMillis(200));
+        pointer.syncHostPosition(true, 0, 0);
+        assertEquals(movedX, pointer.cursorX(), 1e-3f);
+        ShadowSystemClock.advanceBy(Duration.ofMillis(160));
+        pointer.syncHostPosition(true, 0, 0);
+        assertEquals(0f, pointer.cursorX(), 1e-3f);
     }
 }

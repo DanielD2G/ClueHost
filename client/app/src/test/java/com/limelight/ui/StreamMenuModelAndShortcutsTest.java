@@ -130,11 +130,20 @@ public class StreamMenuModelAndShortcutsTest {
             press(menu, KeyEvent.KEYCODE_BUTTON_Y);
             assertEquals(Arrays.asList(OVERLAY), chosen);
             chosen.clear();
-            // LB/RB switch the 4-pill top tab bar directly without firing tile hotkeys.
+            // LB was turned off, so Shortcuts keeps no cap and LB does nothing; RB defaulted to Overlay and still runs it.
+            assertNull(((TileGrid.Tile) menu.reveal(SHORTCUTS)).hotkey());
+            press(menu, KeyEvent.KEYCODE_BUTTON_L1);
+            assertEquals(ControlCenterModel.QUICK, menu.module());
+            assertTrue(chosen.isEmpty());
             press(menu, KeyEvent.KEYCODE_BUTTON_R1);
+            assertEquals(ControlCenterModel.QUICK, menu.module());
+            assertEquals(Arrays.asList(OVERLAY), chosen);
+            chosen.clear();
+            // LT/RT step the 4-pill top tab bar directly without firing tile hotkeys.
+            press(menu, KeyEvent.KEYCODE_BUTTON_R2);
             assertEquals(ControlCenterModel.PICTURE, menu.module());
             assertTrue(chosen.isEmpty());
-            press(menu, KeyEvent.KEYCODE_BUTTON_L1);
+            press(menu, KeyEvent.KEYCODE_BUTTON_L2);
             assertEquals(ControlCenterModel.QUICK, menu.module());
             assertTrue(chosen.isEmpty());
             // X is a way out under the grid: it shows the button, and from the button Disconnect asks first.
@@ -180,14 +189,14 @@ public class StreamMenuModelAndShortcutsTest {
                     assertTrue("the cards scroll", inScroll(view));
                 }
             }
-            // Y and X remain card hotkeys; LB and RB are reserved for the 4-pill top tab bar.
+            // Y, X, LB and RB are all card hotkeys (issue #245); LT/RT step the 4-pill top tab bar.
             assertEquals("Y", ((TileGrid.Tile) menu.reveal(KEYBOARD)).hotkey());
             assertFalse("An action carries no state", menu.row(KEYBOARD).isCheckable());
             assertEquals("X", ((TileGrid.Tile) menu.reveal(CONTROLLER_MOUSE)).hotkey());
             assertTrue("A switch carries its state", menu.row(CONTROLLER_MOUSE).isCheckable());
-            assertNull(((TileGrid.Tile) menu.reveal(OVERLAY)).hotkey());
+            assertEquals("RB", ((TileGrid.Tile) menu.reveal(OVERLAY)).hotkey());
             assertNull(((TileGrid.Tile) menu.reveal(PC_KEYBOARD)).hotkey());
-            assertNull(((TileGrid.Tile) menu.reveal(SHORTCUTS)).hotkey());
+            assertEquals("LB", ((TileGrid.Tile) menu.reveal(SHORTCUTS)).hotkey());
             // The user's shortcuts with their keys, then Add, stay on Quick.
             assertEquals(ControlCenterModel.QUICK, menu.module());
             List<android.view.View> own = cards(menu, StreamMenuModel.Cell.Kind.SHORTCUT);

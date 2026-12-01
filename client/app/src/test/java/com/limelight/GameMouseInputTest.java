@@ -153,10 +153,57 @@ public class GameMouseInputTest {
         }
     }
 
+    @Test
+    public void relativeMouseMovementDrivesLocalCursorWhenEnabled() {
+        RecordingConnection connection = new RecordingConnection();
+        Game game = Robolectric.buildActivity(Game.class).get();
+        PreferenceConfiguration prefs = new PreferenceConfiguration();
+        prefs.localMouseCursor = true;
+        prefs.mouseSpeed = 100;
+        ReflectionHelpers.setField(game, "conn", connection);
+        ReflectionHelpers.setField(game, "prefConfig", prefs);
+        ReflectionHelpers.setField(game, "inputCaptureProvider", new InputCaptureProvider() {
+            @Override public boolean isCapturingActive() { return true; }
+            @Override public boolean eventHasRelativeMouseAxes(MotionEvent event) { return true; }
+            @Override public float getRelativeAxisX(MotionEvent event) { return 40f; }
+            @Override public float getRelativeAxisY(MotionEvent event) { return -20f; }
+        });
+        ReflectionHelpers.setField(game, "grabbedInput", true);
+        ReflectionHelpers.setField(game, "connected", true);
+        android.view.View streamView = new android.view.View(game);
+        streamView.layout(0, 0, 1920, 1080);
+        com.limelight.ui.LocalCursorView cursorView = new com.limelight.ui.LocalCursorView(game);
+        com.limelight.binding.input.touch.TrackpadPointer pointer =
+                new com.limelight.binding.input.touch.TrackpadPointer(connection, streamView, cursorView, false, null, null);
+        pointer.setReferenceSize(1920, 1080);
+        pointer.setMouseLocalCursor(true);
+        ReflectionHelpers.setField(game, "trackpadPointer", pointer);
+        GameMouseInput mouse = new GameMouseInput(game);
+
+        MotionEvent.PointerProperties[] props = {new MotionEvent.PointerProperties()};
+        props[0].id = 0;
+        props[0].toolType = MotionEvent.TOOL_TYPE_MOUSE;
+        MotionEvent.PointerCoords[] coords = {new MotionEvent.PointerCoords()};
+        MotionEvent move = MotionEvent.obtain(1000, 1000, MotionEvent.ACTION_MOVE, 1, props, coords,
+                0, 0, 1, 1, 0, 0, InputDevice.SOURCE_MOUSE_RELATIVE, 0);
+        try {
+            mouse.handleMouseOrStylusEvent(null, move, InputDevice.SOURCE_MOUSE_RELATIVE, null);
+            assertEquals("Local mouse cursor sends clamped position instead of raw delta while visible",
+                    1, connection.positions.size());
+            assertTrue(connection.moves.isEmpty());
+            assertEquals(1000, connection.positions.get(0)[0]);
+            assertEquals(520, connection.positions.get(0)[1]);
+        } finally {
+            move.recycle();
+        }
+    }
+
     private static class RecordingConnection extends NvConnection {
         final List<Boolean> rightButton = new ArrayList<>();
         final List<Short> vScrolls = new ArrayList<>();
         final List<Short> hScrolls = new ArrayList<>();
+        final List<int[]> positions = new ArrayList<>();
+        final List<int[]> moves = new ArrayList<>();
 
         RecordingConnection() {
             super(null, new ComputerDetails.AddressTuple("127.0.0.1", 47989), 47984, "test",
@@ -172,5 +219,11 @@ public class GameMouseInputTest {
         }
         @Override public void sendMouseHighResScroll(short amount) { vScrolls.add(amount); }
         @Override public void sendMouseHighResHScroll(short amount) { hScrolls.add(amount); }
+        @Override public void sendMousePosition(short x, short y, short rw, short rh) {
+            positions.add(new int[] {x, y, rw, rh});
+        }
+        @Override public void sendMouseMove(short dx, short dy) {
+            moves.add(new int[] {dx, dy});
+        }
     }
 }

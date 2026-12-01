@@ -618,9 +618,19 @@ final class MediaCodecSession {
 
     float maxDisplayRefreshRate() {
         Display display = r.outputDisplay;
-        if (display == null) return 0;
+        if (display == null) return r.streamFrameRateMilliHz > 0 ? r.streamFrameRateMilliHz / 1000f : 0;
         float highest = display.getRefreshRate();
-        for (Display.Mode mode : display.getSupportedModes()) highest = Math.max(highest, mode.getRefreshRate());
+        for (Display.Mode mode : display.getSupportedModes()) {
+            highest = Math.max(highest, mode.getRefreshRate());
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                for (float alt : mode.getAlternativeRefreshRates()) {
+                    highest = Math.max(highest, alt);
+                }
+            }
+        }
+        if (r.streamFrameRateMilliHz > 0) {
+            highest = Math.max(highest, r.streamFrameRateMilliHz / 1000f);
+        }
         return highest;
     }
 

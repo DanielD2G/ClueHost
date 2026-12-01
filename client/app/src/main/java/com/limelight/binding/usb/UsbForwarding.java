@@ -124,16 +124,15 @@ public final class UsbForwarding {
     private static final class Forwarded {
         final UsbDevice device;
         final String name;
-        final Connection connection;
+        volatile Connection connection;
         int requestId = PENDING;
         // Until usbAttach returns: the engine may not have copied the descriptor yet.
         boolean attaching = true;
         String announced = "";
 
-        Forwarded(UsbDevice device, String name, Connection connection) {
+        Forwarded(UsbDevice device, String name) {
             this.device = device;
             this.name = name;
-            this.connection = connection;
         }
     }
 
@@ -459,29 +458,36 @@ public final class UsbForwarding {
         if (forwarded.containsKey(path)) return;
         DeviceReleaser releaser = deviceReleaser;
         if (releaser != null) releaser.release(device);
-        Connection connection;
-        try {
-            connection = opener.open(device);
-        } catch (SecurityException e) {
-            LimeLog.severe("USB: " + path + " did not open: " + e);
-            connection = null;
-        }
-        if (connection == null) {
-            UsbDriverService.onForwardingEnded(device);
-            say(R.string.usb_forwarding_failed, name, context.getString(R.string.usb_forwarding_code_device));
-            return;
-        }
-        Forwarded entry = new Forwarded(device, name, connection);
+        Forwarded entry = new Forwarded(device, name);
         forwarded.put(path, entry);
         say(R.string.usb_forwarding_asking, name);
-        int fd = connection.fd();
+        long waitMs = releaseWaitMs;
         worker.execute(() -> {
-            // Wait off the main thread for any in-process USB input driver to finish closing its interfaces.
-            if (!UsbDriverService.awaitDeviceRelease(device, 4000)) {
+            // Wait off the main thread for any in-process USB input driver (e.g. Steam Controller 2026)
+            // to finish releasing its interfaces BEFORE opening the usbfs file descriptor (nightjar#242).
+            if (!UsbDriverService.awaitDeviceRelease(device, waitMs)) {
                 LimeLog.warning("USB: timed out waiting for driver release on " + path);
                 main.post(() -> attached(path, entry, MoonBridge.USB_BUSY, false));
                 return;
             }
+            if (forwarded.get(path) != entry) {
+                // Stopped or unplugged while waiting for the in-process driver to release.
+                main.post(() -> attached(path, entry, MoonBridge.USB_DEVICE_FAILED, false));
+                return;
+            }
+            Connection connection;
+            try {
+                connection = opener.open(device);
+            } catch (SecurityException e) {
+                LimeLog.severe("USB: " + path + " did not open: " + e);
+                connection = null;
+            }
+            if (connection == null) {
+                main.post(() -> attached(path, entry, MoonBridge.USB_DEVICE_FAILED, false));
+                return;
+            }
+            entry.connection = connection;
+            int fd = connection.fd();
             // Connects to the host's native API the first time, so not on the main thread.
             int result = bridge.attach(fd, path, name);
             boolean alreadyDetached = false;
@@ -499,7 +505,8 @@ public final class UsbForwarding {
         if (forwarded.get(path) != entry) {
             // Unplugged or stopped while it was being attached.
             if (result >= 0 && !alreadyDetached) detach(result, null);
-            entry.connection.close();
+            Connection conn = entry.connection;
+            if (conn != null) conn.close();
             return;
         }
         if (result < 0) {
@@ -565,7 +572,8 @@ public final class UsbForwarding {
     private void end(String path, Forwarded entry) {
         forwarded.remove(path);
         // The forwarder has its own copy of the descriptor; while it is attaching, attached() closes it.
-        if (!entry.attaching) entry.connection.close();
+        Connection conn = entry.connection;
+        if (!entry.attaching && conn != null) conn.close();
         UsbDriverService.onForwardingEnded(entry.device);
     }
 

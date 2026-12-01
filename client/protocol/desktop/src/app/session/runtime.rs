@@ -150,15 +150,10 @@ impl App {
                     return true;
                 }
             }
-            // LB and RB switch the 4-pill top tab bar directly; Y and X run their assigned tiles.
+            // Y, X, LB and RB run their assigned tiles (LT and RT step the 4-pill tab bar).
             if kind == SDL_EVENT_GAMEPAD_BUTTON_DOWN && !page && self.overlay.session_page.is_none() && streaming.shortcut_sheet.is_none() {
                 // SAFETY: union member read by event type.
                 let button = SDL_GamepadButton(i32::from(unsafe { event.gbutton.button }));
-                if matches!(button, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER | SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) {
-                    self.overlay.center.request_step(button == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
-                    streaming.needs_redraw = true;
-                    return true;
-                }
                 if let Some(key) = stream_menu::offered_hotkey(hotkey_sdl::menu_nav_button(button), &self.overlay.menu_hotkeys) {
                     self.overlay.menu_hotkey = Some(key);
                     streaming.needs_redraw = true;

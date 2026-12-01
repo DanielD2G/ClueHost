@@ -74,6 +74,8 @@ final class GameFingerTouchHandler {
         game.trackpadPointer.stopMomentum();
         game.trackpadPointer.setReferenceSize(game.prefConfig.width, game.prefConfig.height);
         game.trackpadPointer.setLocalCursor(mode == TouchMode.LOCAL_CURSOR);
+        game.trackpadPointer.setMouseLocalCursor(
+                game.prefConfig.localMouseCursor && !isInputOnly() && game.externalPresentation == null);
     }
 
     void initializeTouchContexts(boolean usesTrackpadGestures) {

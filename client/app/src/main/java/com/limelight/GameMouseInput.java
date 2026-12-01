@@ -113,7 +113,10 @@ final class GameMouseInput {
             short deltaY = (short)mouseDeltaY.scale(game.inputCaptureProvider.getRelativeAxisY(event), game.prefConfig.mouseSpeed / 100f);
 
             if (deltaX != 0 || deltaY != 0) {
-                if (game.prefConfig.absoluteMouseMode) {
+                if (game.trackpadPointer != null && game.trackpadPointer.isMouseLocalCursor()) {
+                    game.trackpadPointer.moveMouseBy(deltaX, deltaY);
+                }
+                else if (game.prefConfig.absoluteMouseMode) {
                     // NB: view may be null, but we can unconditionally use streamView because we don't need to adjust
                     // relative axis deltas for the position of the streamView within the parent's coordinate system.
                     game.conn.sendMouseMoveAsMousePosition(deltaX, deltaY, (short)game.streamView.getWidth(), (short)game.streamView.getHeight());
@@ -297,13 +300,25 @@ final class GameMouseInput {
         eventX = Math.min(Math.max(eventX, 0), game.streamView.getWidth());
         eventY = Math.min(Math.max(eventY, 0), game.streamView.getHeight());
 
-        game.conn.sendMousePosition((short)eventX, (short)eventY, (short)game.streamView.getWidth(), (short)game.streamView.getHeight());
+        boolean stylusTool = event.getPointerCount() > 0 &&
+                (event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS ||
+                 event.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER);
+        if (!stylusTool && game.trackpadPointer != null && game.trackpadPointer.isMouseLocalCursor()) {
+            game.trackpadPointer.moveMouseTo(eventX, eventY, game.streamView.getWidth(), game.streamView.getHeight());
+        } else {
+            game.conn.sendMousePosition((short)eventX, (short)eventY, (short)game.streamView.getWidth(), (short)game.streamView.getHeight());
+        }
     }
 
     void mouseMove(int deltaX, int deltaY) {
-        game.conn.sendMouseMove(
-                (short)mouseDeltaX.scale(deltaX, game.prefConfig.mouseSpeed / 100f),
-                (short)mouseDeltaY.scale(deltaY, game.prefConfig.mouseSpeed / 100f));
+        short dx = (short)mouseDeltaX.scale(deltaX, game.prefConfig.mouseSpeed / 100f);
+        short dy = (short)mouseDeltaY.scale(deltaY, game.prefConfig.mouseSpeed / 100f);
+        if (dx == 0 && dy == 0) return;
+        if (game.trackpadPointer != null && game.trackpadPointer.isMouseLocalCursor()) {
+            game.trackpadPointer.moveMouseBy(dx, dy);
+        } else {
+            game.conn.sendMouseMove(dx, dy);
+        }
     }
 
     void mouseButtonEvent(int buttonId, boolean down) {

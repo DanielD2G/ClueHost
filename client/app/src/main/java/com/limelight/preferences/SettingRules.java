@@ -386,6 +386,7 @@ final class SettingRules {
     static final String NATIVE_TOUCHPAD = "checkbox_native_touchpad";
     static final String MOUSE_SPEED = "seekbar_mouse_speed";
     static final String MOUSE_NAV_BUTTONS = "checkbox_mouse_nav_buttons";
+    static final String LOCAL_MOUSE_CURSOR = "checkbox_local_mouse_cursor";
     static final String BACK_AS_META = "checkbox_back_as_meta";
     static final String COVERING_DECODER_SIZE = "checkbox_covering_decoder_size";
     static final String TV_DISPLAY_COMPATIBILITY = PreferenceConfiguration.TV_DISPLAY_COMPATIBILITY_PREF_STRING;
@@ -404,7 +405,7 @@ final class SettingRules {
      * protection, which a PC's or one stream's Automatic bitrate lets act, is always shown with its own tag.
      */
     static final java.util.List<String> WHEN_ROWS = java.util.Arrays.asList(
-            VIBRATE_STRENGTH, MOUSE_SPEED, MOUSE_NAV_BUTTONS,
+            VIBRATE_STRENGTH, MOUSE_SPEED, MOUSE_NAV_BUTTONS, LOCAL_MOUSE_CURSOR,
             TRACKPAD_SPEED, LOCAL_CURSOR_SPEED, ACCELERATION_CURVE,
             MOMENTUM_GLIDE, TRACKPAD_AREA, FINGER_TAPS, FINGER_TAP_ON_CANCEL, PINCH_TO_ZOOM, TRACKPAD_SENSITIVITY_X, TRACKPAD_SENSITIVITY_Y, TRACKPAD_SWAP_AXIS, NATIVE_TOUCHPAD,
             BACK_AS_META, OVERLAY_POSITION, SCREEN2_RESOLUTION, COVERING_DECODER_SIZE, TV_DISPLAY_COMPATIBILITY, IGDB_SECRET);
@@ -438,7 +439,8 @@ final class SettingRules {
             case VIBRATE_STRENGTH:
                 return prefs.getBoolean("checkbox_vibrate_fallback", false);
             case MOUSE_SPEED:
-                // A physical touchpad's pointer moves at the mouse speed too (TrackpadContext).
+            case LOCAL_MOUSE_CURSOR:
+                // A physical touchpad's pointer moves at the mouse speed and local cursor too (TrackpadContext).
                 return devices.mouse() || devices.touchpad();
             case MOUSE_NAV_BUTTONS:
                 return devices.mouse();
@@ -501,6 +503,7 @@ final class SettingRules {
             case VIBRATE_STRENGTH:
                 return context.getString(R.string.tag_unused_without, context.getString(R.string.title_checkbox_vibrate_fallback));
             case MOUSE_SPEED:
+            case LOCAL_MOUSE_CURSOR:
                 return context.getString(R.string.tag_unused_no_mouse_or_touchpad);
             case MOUSE_NAV_BUTTONS:
                 return context.getString(R.string.tag_unused_no_mouse);

@@ -73,7 +73,22 @@ pub fn frame_interval_ns(fps_mhz: i32) -> Option<i64> {
         .contains(&fps_mhz)
         .then(|| 1_000_000_000_000_i64 / i64::from(fps_mhz))
 }
+/// Whether the stream's frame rate exceeds the display's reported vsync refresh rate by more than
+/// 2% (e.g. a 90/120 fps stream on an Android TV whose `Display.getMode()` reports 60 Hz while
+/// its video plane scans at the higher rate, nightjar#231).
+pub fn stream_exceeds_display_refresh(stream_fps_milli_hz: i32, vsync_interval_ns: i64) -> bool {
+    if vsync_interval_ns <= 0 || vsync_interval_ns > 1_000_000_000 {
+        return false;
+    }
+    let Some(frame_iv) = frame_interval_ns(stream_fps_milli_hz) else {
+        return false;
+    };
+    i128::from(frame_iv) * 100 < i128::from(vsync_interval_ns) * 98
+}
 pub fn balanced_paces_on_vsync(lock: bool, drop_late: bool, mhz: i32, iv: i64) -> Option<bool> {
+    if stream_exceeds_display_refresh(mhz, iv) {
+        return Some(false);
+    }
     if !lock || !drop_late || iv <= 0 || iv > 1_000_000_000 {
         return Some(true);
     }
@@ -549,8 +564,22 @@ pub fn stream_frame_rate(panel_max_hz: f32) -> i32 {
 /// a screen that did not follow instead of calling 60 Hz success (nightjar#231). `panel_any_max_hz`
 /// 0 means unknown: the requested rate then stands.
 pub fn vrr_target_hz(requested_hz: f32, panel_max_hz: f32, panel_any_max_hz: f32) -> f32 {
+    vrr_target_hz_with_unlock(requested_hz, panel_max_hz, panel_any_max_hz, false)
+}
+
+/// Like [`vrr_target_hz`], but when `unlock_fps` is enabled, keeps the user's requested rate even
+/// if the display's reported mode list omits higher rates supported by the video plane (nightjar#231).
+pub fn vrr_target_hz_with_unlock(
+    requested_hz: f32,
+    panel_max_hz: f32,
+    panel_any_max_hz: f32,
+    unlock_fps: bool,
+) -> f32 {
     let finite = |hz: f32| if hz.is_finite() { hz.max(0.0) } else { 0.0 };
     let target = finite(requested_hz).max(finite(panel_max_hz));
+    if unlock_fps {
+        return target;
+    }
     let any = finite(panel_any_max_hz);
     if any > 0.0 { target.min(any) } else { target }
 }
@@ -586,6 +615,14 @@ mod tests {
         assert_eq!(b(true, true, 500, 16_666_666), None);
         assert_eq!(b(true, true, 120_000, 8_333_333), Some(false));
         assert_eq!(b(true, true, 60_000, 8_333_333), Some(true));
+        // Stream faster than reported display refresh (e.g. 120 fps on Android TV reporting 60 Hz, #231).
+        assert!(stream_exceeds_display_refresh(120_000, 16_666_666));
+        assert!(stream_exceeds_display_refresh(90_000, 16_666_666));
+        assert!(!stream_exceeds_display_refresh(60_000, 16_666_666));
+        assert!(!stream_exceeds_display_refresh(60_000, 8_333_333));
+        assert_eq!(b(false, true, 120_000, 16_666_666), Some(false));
+        assert_eq!(vrr_target_hz_with_unlock(120.0, 60.0, 60.0, false), 60.0);
+        assert_eq!(vrr_target_hz_with_unlock(120.0, 60.0, 60.0, true), 120.0);
         let d = should_drain_output;
         assert_eq!(d(0, 0, 0, 500, 64), Some(false));
         assert_eq!(d(0, 0, 0, 500, 0), Some(true));
@@ -700,6 +737,19 @@ mod tests {
         assert_eq!(t(0.0, 0.0, 0.0), 0.0);
         assert_eq!(t(f32::NAN, 60.0, 60.0), 60.0);
         assert_eq!(t(120.0, f32::NAN, f32::NAN), 120.0);
+        // Unlock FPS lets VRR ask for the stream rate even when Android only exposes 60 Hz modes.
+        assert_eq!(vrr_target_hz_with_unlock(120.0, 60.0, 60.0, true), 120.0);
+        assert_eq!(vrr_target_hz_with_unlock(120.0, 60.0, 60.0, false), 60.0);
+        // Bogus/sub-1 Hz refresh intervals (e.g. Long.MAX_VALUE) are unknown, not "slower than stream".
+        assert!(stream_exceeds_display_refresh(120_000, 16_666_666));
+        assert!(!stream_exceeds_display_refresh(60_000, 16_666_666));
+        assert!(!stream_exceeds_display_refresh(120_000, 0));
+        assert!(!stream_exceeds_display_refresh(120_000, i64::MAX));
+        assert!(!stream_exceeds_display_refresh(120_000, 10_000_000_000));
+        assert_eq!(
+            balanced_paces_on_vsync(true, true, 120_000, i64::MAX),
+            Some(true)
+        );
         let modes = [
             pm(1, 60.0, &[90.0, 120.0]),
             pm(2, 90.0, &[60.0, 120.0]),

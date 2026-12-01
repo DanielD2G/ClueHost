@@ -22,11 +22,15 @@ public final class TrackpadPointer {
     private final PointerAcceleration acceleration;
     private final TouchMomentum momentum;
     private DesktopViewport viewport;
-    private boolean localCursor;
+    private boolean touchLocalCursor;
+    private boolean mouseLocalCursor;
     private boolean cursorShown;
     private boolean hostCursorHidden;
-    /** Do not snap the drawn pointer to host 0x5542 positions while the user just moved locally. */
+    private boolean systemCursorVisible;
+    /** Minimum idle window before host 0x5542 positions snap the local cursor after local motion. */
     private static final long HOST_SYNC_IDLE_MS = 150;
+    private static final long MAX_HOST_SYNC_IDLE_MS = 1000;
+    private long hostSyncIdleMs = HOST_SYNC_IDLE_MS;
     private int referenceWidth = 1, referenceHeight = 1;
     private float cursorX, cursorY;
     private long lastLocalMoveMs = -HOST_SYNC_IDLE_MS;
@@ -67,8 +71,19 @@ public final class TrackpadPointer {
         return momentum != null;
     }
 
+    /** Whether either touch or physical mouse local cursor rendering is active. */
     public boolean isLocalCursor() {
-        return localCursor;
+        return touchLocalCursor || mouseLocalCursor;
+    }
+
+    /** Whether touchscreen gestures drive the drawn local cursor. */
+    public boolean isTouchLocalCursor() {
+        return touchLocalCursor;
+    }
+
+    /** Whether a physical mouse or touchpad drives the drawn local cursor (nightjar#229). */
+    public boolean isMouseLocalCursor() {
+        return mouseLocalCursor;
     }
 
     public void setReferenceSize(int width, int height) {
@@ -81,30 +96,56 @@ public final class TrackpadPointer {
         }
     }
 
-    /** Turns Local cursor mode on or off; the pointer starts at the centre of the stream. */
+    /** Turns touchscreen Local cursor mode on or off; the pointer starts at the centre of the stream. */
     public void setLocalCursor(boolean enabled) {
         stopMomentum();
-        if (enabled && !localCursor) {
+        boolean wasActive = isLocalCursor();
+        touchLocalCursor = enabled;
+        onLocalCursorModeChanged(wasActive);
+    }
+
+    /** Turns physical mouse Local cursor rendering on or off independently of touchscreen mode (nightjar#229). */
+    public void setMouseLocalCursor(boolean enabled) {
+        boolean wasActive = isLocalCursor();
+        mouseLocalCursor = enabled;
+        onLocalCursorModeChanged(wasActive);
+    }
+
+    private void onLocalCursorModeChanged(boolean wasActive) {
+        boolean active = isLocalCursor();
+        if (active && !wasActive) {
             cursorX = referenceWidth / 2f;
             cursorY = referenceHeight / 2f;
             hasLocalMove = false;
         }
-        localCursor = enabled;
-        setCursorShown(enabled);
+        setCursorShown(active);
     }
 
     /** Hides the drawn pointer (for example in picture-in-picture) without leaving the mode. */
     public void setCursorShown(boolean shown) {
-        cursorShown = shown && localCursor;
+        cursorShown = shown && isLocalCursor();
         if (cursorView == null) return;
-        cursorView.setVisibility(cursorShown && !hostCursorHidden ? View.VISIBLE : View.GONE);
-        if (cursorShown) syncCursor();
+        cursorView.setVisibility(cursorShown && !hostCursorHidden && !systemCursorVisible ? View.VISIBLE : View.GONE);
+        if (cursorShown && !hostCursorHidden && !systemCursorVisible) syncCursor();
     }
 
     /** The host hid its cursor (host cursor shapes): draw nothing until it shows one again. */
     public void setHostCursorHidden(boolean hidden) {
         hostCursorHidden = hidden;
         setCursorShown(cursorShown);
+    }
+
+    /** Android's own system cursor or an overlay keyboard is visible: avoid showing two cursors. */
+    public void setSystemCursorVisible(boolean visible) {
+        systemCursorVisible = visible;
+        setCursorShown(cursorShown);
+    }
+
+    /** Scales the 0x5542 host-position settle window with stream RTT so WAN links do not rubber-band. */
+    public void setHostSyncRttMs(long rttMs) {
+        hostSyncIdleMs = rttMs >= 0
+                ? Math.max(HOST_SYNC_IDLE_MS, Math.min(MAX_HOST_SYNC_IDLE_MS, rttMs + 100L))
+                : HOST_SYNC_IDLE_MS;
     }
 
     /** Zoom of the desktop view, so the drawn pointer can follow the finger one to one. */
@@ -116,7 +157,7 @@ public final class TrackpadPointer {
     public void touchDown() {
         stopMomentum();
         if (acceleration != null) acceleration.reset();
-        if (localCursor) {
+        if (touchLocalCursor) {
             lastLocalMoveMs = SystemClock.uptimeMillis();
             hasLocalMove = true;
             // The host pointer may have been moved by a mouse or the host itself since.
@@ -129,8 +170,8 @@ public final class TrackpadPointer {
      * 0..65535) when the user is not actively moving or flinging the local cursor.
      */
     public void syncHostPosition(boolean visible, int xNorm, int yNorm) {
-        if (!localCursor || !visible || isGliding()) return;
-        if (hasLocalMove && SystemClock.uptimeMillis() - lastLocalMoveMs < HOST_SYNC_IDLE_MS) return;
+        if (!isLocalCursor() || !visible || isGliding()) return;
+        if (hasLocalMove && SystemClock.uptimeMillis() - lastLocalMoveMs < hostSyncIdleMs) return;
         float clampedX = Math.max(0, Math.min(65535, xNorm)) / 65535f;
         float clampedY = Math.max(0, Math.min(65535, yNorm)) / 65535f;
         cursorX = clampedX * Math.max(0, referenceWidth - 1);
@@ -139,18 +180,56 @@ public final class TrackpadPointer {
     }
 
     public void moveBy(int dx, int dy) {
-        if (localCursor) {
-            lastLocalMoveMs = SystemClock.uptimeMillis();
-            hasLocalMove = true;
-            cursorX = Math.max(0, Math.min(referenceWidth - 1, cursorX + dx));
-            cursorY = Math.max(0, Math.min(referenceHeight - 1, cursorY + dy));
-            sendCursorPosition();
-            syncCursor();
+        if (touchLocalCursor) {
+            moveLocalClamped(dx, dy);
         } else if (absoluteMouseMode) {
             conn.sendMouseMoveAsMousePosition((short) dx, (short) dy, (short) referenceWidth, (short) referenceHeight);
         } else {
             conn.sendMouseMove((short) dx, (short) dy);
         }
+    }
+
+    /**
+     * Physical USB/Bluetooth mouse or touchpad relative motion (nightjar#229). When the PC cursor
+     * is visible, moves the drawn local cursor at display refresh rate and sends its clamped stream
+     * position; when the host hid the cursor (FPS camera look), sends raw relative deltas unclamped.
+     */
+    public void moveMouseBy(int dx, int dy) {
+        stopMomentum();
+        if (mouseLocalCursor && !hostCursorHidden) {
+            moveLocalClamped(dx, dy);
+        } else if (!mouseLocalCursor && absoluteMouseMode) {
+            conn.sendMouseMoveAsMousePosition((short) dx, (short) dy, (short) referenceWidth, (short) referenceHeight);
+        } else {
+            conn.sendMouseMove((short) dx, (short) dy);
+        }
+    }
+
+    /** Physical mouse absolute hover/pointer position when pointer capture is unavailable (nightjar#229). */
+    public void moveMouseTo(float viewX, float viewY, int viewWidth, int viewHeight) {
+        if (viewWidth <= 0 || viewHeight <= 0) return;
+        stopMomentum();
+        float clampedX = Math.max(0f, Math.min(viewX, viewWidth));
+        float clampedY = Math.max(0f, Math.min(viewY, viewHeight));
+        if (mouseLocalCursor && !hostCursorHidden) {
+            lastLocalMoveMs = SystemClock.uptimeMillis();
+            hasLocalMove = true;
+            cursorX = (clampedX / viewWidth) * Math.max(0, referenceWidth - 1);
+            cursorY = (clampedY / viewHeight) * Math.max(0, referenceHeight - 1);
+            sendCursorPosition();
+            syncCursor();
+        } else {
+            conn.sendMousePosition((short) clampedX, (short) clampedY, (short) viewWidth, (short) viewHeight);
+        }
+    }
+
+    private void moveLocalClamped(int dx, int dy) {
+        lastLocalMoveMs = SystemClock.uptimeMillis();
+        hasLocalMove = true;
+        cursorX = Math.max(0, Math.min(referenceWidth - 1, cursorX + dx));
+        cursorY = Math.max(0, Math.min(referenceHeight - 1, cursorY + dy));
+        sendCursorPosition();
+        syncCursor();
     }
 
     public void track(int dx, int dy, long timeMs) {

@@ -648,4 +648,6 @@
     <string name="title_seekbar_stick_outer_deadzone">Zona muerta exterior del stick</string>
     <string name="summary_seekbar_stick_outer_deadzone">Alcanza el recorrido máximo del stick antes del borde físico. Súbela si un stick no llega a la velocidad máxima en el borde; reduce el margen para apuntar con precisión cerca del límite, así que déjala en 0 en caso contrario.</string>
     <string name="controller_studio_deadzone_readout_outer">%1$d%% · Ext. %2$d%% · Gatillo %3$d%%</string>
+    <string name="title_checkbox_local_mouse_cursor">Cursor de ratón local</string>
+    <string name="summary_checkbox_local_mouse_cursor">Dibuja el cursor de un ratón o panel táctil en este dispositivo a la frecuencia de la pantalla sin retardo de ida y vuelta. Los juegos que ocultan el cursor siguen recibiendo movimiento relativo directo.</string>
 </resources>

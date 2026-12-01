@@ -110,36 +110,35 @@ public class PcKeyboardEngineTest {
     private static final String WIN = "5B", NEUTRAL = "E8";
 
     @Test
-    public void aLockedWinOrAltNeverUsedWithAKeyIsNotTakenAsAMenuTap() {
-        for (PcModifier modifier : new PcModifier[] {PcModifier.WIN, PcModifier.ALT}) {
-            events.clear();
-            String vk = modifier == PcModifier.WIN ? WIN : ALT;
-            engine.tapModifier(modifier);
-            engine.tapModifier(modifier);
-            assertEquals(List.of(vk + "+"), events);
-            engine.tapModifier(modifier);
-            assertEquals(List.of(vk + "+", NEUTRAL + "+", NEUTRAL + "-", vk + "-"), events);
-            assertNothingStuck();
-        }
-    }
-
-    @Test
-    public void closingWithALockedWinSendsTheNeutralKeyBeforeLettingGo() {
-        engine.tapModifier(PcModifier.WIN);
-        engine.tapModifier(PcModifier.WIN);
-        engine.releaseAll();
-        assertEquals(List.of(WIN + "+", NEUTRAL + "+", NEUTRAL + "-", WIN + "-"), events);
-    }
-
-    @Test
-    public void aLockedWinUsedWithAKeyIsLetGoPlainly() {
-        engine.tapModifier(PcModifier.WIN);
-        engine.tapModifier(PcModifier.WIN);
-        engine.press(key("D"), 1, 0);
-        engine.release(1);
+    public void aLockedAltNeverUsedWithAKeyIsNotTakenAsAMenuTap() {
         events.clear();
+        engine.tapModifier(PcModifier.ALT);
+        engine.tapModifier(PcModifier.ALT);
+        assertEquals(List.of(ALT + "+"), events);
+        engine.tapModifier(PcModifier.ALT);
+        assertEquals(List.of(ALT + "+", NEUTRAL + "+", NEUTRAL + "-", ALT + "-"), events);
+        assertNothingStuck();
+    }
+
+    @Test
+    public void tappingWinTwiceSendsAStandaloneWindowsKeyTapWithoutNeutralKey() {
+        // First tap arms Win for combos (Win+D, Win+R, ...); second tap sends a standalone
+        // Win press+release so the Windows Start menu opens cleanly (issue #209).
         engine.tapModifier(PcModifier.WIN);
-        assertEquals(List.of(WIN + "-"), events);
+        assertEquals(StickyModifiers.State.ONCE, engine.modifiers().state(PcModifier.WIN));
+        assertTrue(events.isEmpty());
+        engine.tapModifier(PcModifier.WIN);
+        assertEquals(StickyModifiers.State.OFF, engine.modifiers().state(PcModifier.WIN));
+        assertEquals(List.of(WIN + "+", WIN + "-"), events);
+        assertNothingStuck();
+    }
+
+    @Test
+    public void closingWithALockedAltSendsTheNeutralKeyBeforeLettingGo() {
+        engine.tapModifier(PcModifier.ALT);
+        engine.tapModifier(PcModifier.ALT);
+        engine.releaseAll();
+        assertEquals(List.of(ALT + "+", NEUTRAL + "+", NEUTRAL + "-", ALT + "-"), events);
     }
 
     @Test

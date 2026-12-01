@@ -49,10 +49,10 @@ fn control_bulk_and_interrupt_transfers_run_as_urbs_of_their_type() {
     assert_eq!(
         submits(&kernel),
         [
+            "submit 2 0x80",
             "submit 2 0x00",
-            "submit 2 0x00",
-            "submit 2 0x00",
-            "submit 2 0x00",
+            "submit 2 0x80",
+            "submit 2 0x80",
             "submit 3 0x81",
             "submit 3 0x01",
             "submit 1 0x82",

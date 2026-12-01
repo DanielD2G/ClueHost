@@ -552,7 +552,8 @@ public class UsbDriverService extends Service implements UsbDriverListener {
     }
 
     public static boolean shouldClaimDevice(Context context, UsbDevice device, PreferenceConfiguration config) {
-        return !UsbForwarding.isForwardingDevice(device) && shouldClaimDevice(device, config);
+        return !UsbForwarding.isForwardingDevice(device)
+                && shouldClaimDevice(device, config);
     }
 
     public static boolean shouldClaimDevice(UsbDevice device, PreferenceConfiguration config) {

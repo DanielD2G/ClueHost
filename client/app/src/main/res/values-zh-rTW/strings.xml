@@ -648,4 +648,6 @@
     <string name="title_seekbar_stick_outer_deadzone">搖桿外圈死區</string>
     <string name="summary_seekbar_stick_outer_deadzone">在搖桿推到物理邊緣前即達到滿量程輸出。若搖桿推到底仍無法達到全速可調高此項；這會縮小外圈微調瞄準的空間，無此問題請保持為 0。</string>
     <string name="controller_studio_deadzone_readout_outer">%1$d%% · 外圈 %2$d%% · 扳機 %3$d%%</string>
+    <string name="title_checkbox_local_mouse_cursor">本機滑鼠游標</string>
+    <string name="summary_checkbox_local_mouse_cursor">在此裝置上依螢幕更新率繪製實體滑鼠或觸控板游標，無網路往返延遲。隱藏游標的遊戲仍會收到原始相對移動輸入。</string>
 </resources>

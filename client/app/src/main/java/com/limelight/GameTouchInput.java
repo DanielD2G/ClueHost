@@ -57,7 +57,11 @@ final class GameTouchInput {
             setInputGrabState(true);
         }
         game.cursorVisible = !game.cursorVisible;
-        if (game.cursorVisible || game.keyboardInput.isKeyboardOverlayVisible() || game.keyboardInput.isPcKeyboardVisible()) {
+        boolean showSystem = game.cursorVisible || game.keyboardInput.isKeyboardOverlayVisible() || game.keyboardInput.isPcKeyboardVisible();
+        if (game.trackpadPointer != null) {
+            game.trackpadPointer.setSystemCursorVisible(showSystem);
+        }
+        if (showSystem) {
             game.inputCaptureProvider.showCursor();
         } else {
             game.inputCaptureProvider.hideCursor();

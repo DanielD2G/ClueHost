@@ -226,6 +226,8 @@ public class UsbForwardingTest {
         forwarding.setDeviceReleaser(d -> order.add("release:" + d.getDeviceName()));
 
         forwarding.choose(pad);
+        assertEquals(Collections.singletonList("release:/dev/bus/usb/001/003"), order);
+        worker.runAll();
         assertEquals(java.util.Arrays.asList("release:/dev/bus/usb/001/003", "open:/dev/bus/usb/001/003"), order);
         assertFalse(UsbForwarding.isAutoForwarded(context, pad));
         forwarding.setAuto(Collections.singletonList(pad), new boolean[] {true});
@@ -382,17 +384,16 @@ public class UsbForwardingTest {
     }
 
     @Test
-    public void aDeviceStoppedWhileAttachingIsClosedOnlyOnceTheEngineHasIt() {
+    public void aDeviceStoppedWhileAttachingDoesNotOpenOrLeak() {
         UsbDevice tablet = tablet();
         shadowUsb().addOrUpdateUsbDevice(tablet, true);
         forwarding.choose(tablet);
         forwarding.stop();
-        // The engine copies the descriptor in usbAttach: closing it before would hand it a dead or reused one.
-        assertEquals(0, connections.get(0).closes);
+        // Stopping before the attach worker runs skips opening and attaching completely.
         worker.runAll();
-        assertEquals(Collections.singletonList("40 /dev/bus/usb/001/004 Drawing Tablet"), bridge.attached);
-        assertEquals(Collections.singletonList(7), bridge.detached);
-        assertEquals(1, connections.get(0).closes);
+        assertTrue(connections.isEmpty());
+        assertTrue(bridge.attached.isEmpty());
+        assertTrue(bridge.detached.isEmpty());
     }
 
     @Test
@@ -543,7 +544,7 @@ public class UsbForwardingTest {
             worker.runAll();
             assertTrue("attach must not run when driver release timed out", bridge.attached.isEmpty());
             assertFalse(forwarding.isForwarded(busy));
-            assertEquals(1, connections.get(0).closes);
+            assertTrue("usbfs device must not be opened before driver release finishes", connections.isEmpty());
             assertEquals(text(R.string.usb_forwarding_failed, "Busy Pad",
                     context.getString(R.string.usb_forwarding_code_busy)), messages.get(messages.size() - 1));
         } finally {
