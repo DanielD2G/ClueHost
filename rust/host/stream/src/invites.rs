@@ -114,6 +114,7 @@ fn link(h: &Shared, secret: [u8; 32], expires: u64, permission: Permission) -> R
         endpoints: hints.endpoints,
         nat: hints.nat.into(),
         ipv6: hints.ipv6,
+        lan: hints.lan_ipv4,
         external_ipv4: hints.external_ipv4,
         mapped_ports: hints.mapped_ports,
     }
@@ -160,8 +161,11 @@ pub fn create(
         (invite.id, invite.expires)
     };
     // The rendezvous starts now, so the record the link points at is there when the friend looks.
+    // Wait briefly for initial STUN endpoints when the rendezvous just started so the link itself
+    // already carries them instead of forcing a cold DHT lookup.
     crate::internet_play::ensure(h);
     crate::internet_play::refresh(h);
+    crate::internet_play::wait_for_stun(Duration::from_millis(2500));
     let link = link(h, secret, expires, permission).and_then(|link| {
         // Without the rendezvous only the PC's IPv6 address or forwarded ports reach it; with
         // neither, a link would lead nowhere.

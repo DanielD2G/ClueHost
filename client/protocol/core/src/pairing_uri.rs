@@ -80,6 +80,22 @@ impl PairingUri {
         text.starts_with(PREFIX) || text.starts_with(SHELL_PREFIX)
     }
 
+    /// Finds a Rubylight pairing link inside pasted text (such as a chat message containing the
+    /// link), returning the URI slice.
+    pub fn extract(text: &str) -> Option<&str> {
+        let start = match (text.find(PREFIX), text.find(SHELL_PREFIX)) {
+            (Some(a), Some(b)) => a.min(b),
+            (Some(a), None) => a,
+            (None, Some(b)) => b,
+            (None, None) => return None,
+        };
+        let rest = &text[start..];
+        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let token = rest[..end]
+            .trim_end_matches(|c| matches!(c, '>' | '"' | '\'' | ')' | ']' | '.' | ',' | ';'));
+        Self::is_link(token).then_some(token)
+    }
+
     /// Parses a link. Another scheme, more than [`MAX_LEN`] bytes, a version other than 1, a
     /// missing or empty host, otp or fp, a host with anything but an address's characters, a port
     /// that is 0 or not a number, a fingerprint that is not 64 hex digits, a bad percent escape,

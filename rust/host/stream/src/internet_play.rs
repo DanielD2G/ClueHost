@@ -249,6 +249,7 @@ pub(crate) struct Hints {
     pub endpoints: Vec<SocketAddr>,
     pub nat: &'static str,
     pub ipv6: Vec<std::net::Ipv6Addr>,
+    pub lan_ipv4: Vec<Ipv4Addr>,
     pub external_ipv4: Option<Ipv4Addr>,
     pub mapped_ports: bool,
 }
@@ -261,6 +262,46 @@ fn mapped_ports(mapping: &MappingStatus) -> bool {
             .mapped
             .iter()
             .all(|port| port.external == Some(port.port))
+}
+
+/// This PC's private/local IPv4 addresses on up interfaces, for a friend on the same network.
+fn lan_ipv4_addresses() -> Vec<Ipv4Addr> {
+    let mut out = Vec::new();
+    for interface in if_addrs::get_if_addrs().unwrap_or_default() {
+        if interface.oper_status != if_addrs::IfOperStatus::Up {
+            continue;
+        }
+        if let IpAddr::V4(ip) = interface.ip()
+            && !ip.is_loopback()
+            && !ip.is_link_local()
+            && !ip.is_unspecified()
+            && !out.contains(&ip)
+        {
+            out.push(ip);
+            if out.len() >= 4 {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// Waits briefly for a freshly started rendezvous to complete its initial STUN discovery so an
+/// invite link created right away already carries the PC's public endpoints and NAT type.
+pub(crate) fn wait_for_stun(max_wait: Duration) {
+    let Some(service) = service() else { return };
+    let deadline = std::time::Instant::now() + max_wait;
+    loop {
+        let status = service.status();
+        if !status.public.is_empty() || status.stun_error.is_some() {
+            return;
+        }
+        let now = std::time::Instant::now();
+        if now >= deadline {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50).min(deadline - now));
+    }
 }
 
 pub(crate) fn hints(config: &Config) -> Result<Hints> {
@@ -279,6 +320,7 @@ pub(crate) fn hints(config: &Config) -> Result<Hints> {
             .iter()
             .filter_map(|ip| ip.parse().ok())
             .collect(),
+        lan_ipv4: lan_ipv4_addresses(),
         external_ipv4: match external_ipv4() {
             Some(IpAddr::V4(ip)) => Some(ip),
             _ => None,

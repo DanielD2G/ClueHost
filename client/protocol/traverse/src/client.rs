@@ -316,6 +316,32 @@ impl ClientTunnel {
                 if self.stopped() {
                     return Ok(());
                 }
+                // Cold-start invite race: the host may still be finishing STUN + its first DHT
+                // put when the friend opens the link right after it was created. Retry once after
+                // a brief pause if STUN succeeded on this side.
+                if found.is_none() && !answers.is_empty() {
+                    let retry_at = Instant::now() + Duration::from_secs(3);
+                    while !self.stopped() && Instant::now() < retry_at {
+                        thread::sleep(Duration::from_millis(100));
+                    }
+                    if self.stopped() {
+                        return Ok(());
+                    }
+                    let retry = look_up(&node, &keys);
+                    while !self.stopped() {
+                        match retry.recv_timeout(Duration::from_millis(100)) {
+                            Ok(record) => {
+                                found = record;
+                                break;
+                            }
+                            Err(mpsc::RecvTimeoutError::Timeout) => {}
+                            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        }
+                    }
+                }
+                if self.stopped() {
+                    return Ok(());
+                }
                 let Some(record) = found else {
                     return Err(if answers.is_empty() {
                         "this device's network blocks UDP to the internet".to_owned()
