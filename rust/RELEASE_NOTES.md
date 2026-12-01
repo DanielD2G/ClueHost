@@ -8,7 +8,7 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
 
 ## New in 7.0.4
 
-This release lets you open this PC directly to browser guests without starting a local stream first, fixes Svelte 5 confirmation dialogs in the web console, and lets secondary streams on a shared virtual display connect at any resolution.
+This release lets you open this PC directly to browser guests without starting a local stream first, fixes Svelte 5 confirmation dialogs and shared virtual display scaling, and ships a broad reliability and efficiency pass across Party Audio, DVR, WebRTC, AMF/NVENC, pacing, and the web console.
 
 #### What's new
 
@@ -18,8 +18,22 @@ This release lets you open this PC directly to browser guests without starting a
 
 - **Web console confirmation dialogs (#204):** Fixed confirmation dialogs in the Svelte 5 web console failing to dismiss when clicking Cancel or Confirm.
 - **Secondary streams on a shared virtual display (#188):** Secondary clients joining a shared virtual display can now attach at any requested resolution with per-stream scaling instead of failing with HTTP 503, while preserving the active display's DPI scale, HDR state, and ICC profile.
+- **Party Audio glitches and teardown locks:** Moved Windows audio endpoint probing and host-output mode changes off the live audio callback onto a dedicated worker, keeping speaker toggles and session teardown smooth and race-free.
+- **DVR clip integrity and recording smoothness:** Switched DVR recording writes to an asynchronous writer with streaming fMP4 muxing and synchronized in-band frame-drop recovery so slow disks cannot stall video delivery or corrupt recorded clips.
+- **Multi-client, Quick Suspend, and WebRTC reliability:** Fixed multi-client teardown and Continue Here ownership edge cases, hardened Quick Suspend auth and hotkey launch cancellation, parked GPU/Opus work cleanly while browser guest rooms have zero viewers, and completed end-to-end WebRTC ICE restarts.
+- **AMD AMF and NVIDIA NVENC stability:** Fixed AMF skipped-frame retirement, ROI surface reuse, HDR stats and planar dimension validation, and NVENC D3D12 fallback latching.
+- **Lower idle CPU and console overhead:** Reduced background polling, log-redaction, and library-scan overhead, moved blocking host work off async runtime threads, and deduplicated web console polling while keeping live `/api/metadata` fields up to date during streams.
 
-**Tested.** Automated checks passed on this release's code: Rubylight's Windows CI (`rust/build.ps1`: formatting, clippy, host, service, and web console test suites, release build, and Certum signing), local host, tools, and release suites, and pre-release Radeon hardware validation.
+<details>
+<summary>Under the hood</summary>
+
+- **Pacing and input responsiveness:** Capped frame-pacing lead drift, tracked actual sent packet counts in the send ledger, gated control-thread input paths atomically with coalesced virtual mouse updates, and widened couch-mirror ring headroom.
+- **Display and GPU hot paths:** Made DPI baseline restore abortable on reconnect, guarded hotplug settle skipping against active display leases, added an LRU cache for `Compute::open` handles, inlined D3D12 cursor uploads, and pooled AMF ROI surfaces.
+- **Session and transport hardening:** Drained in-flight encoder outputs before 0-viewer guest-room parking, kept `VirtualHid` readiness synchronized across plug transitions, and closed `party_audio` teardown races.
+
+</details>
+
+**Tested.** Automated checks passed on this release's code: Rubylight's Windows CI (`rust/build.ps1`: formatting, clippy, host, service, and web console test suites, release build, and Certum signing), local host, interop, tools, and release suites, targeted RX 7900 XT GPU suites, and pre-release Radeon hardware validation. NVIDIA NVENC/D3D12 paths were checked against vendor headers and unit/fake-driver tests and were not run on physical NVIDIA hardware.
 
 ## New in 7.0.3
 
