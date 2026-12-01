@@ -538,7 +538,10 @@ impl VideoTexture {
                         let format = if info.ten_bit == 0 { SDL_PIXELFORMAT_NV12 } else { SDL_PIXELFORMAT_P010 };
                         // FFmpeg keeps the CVPixelBufferRef in AVFrame.data[3]. Keep the
                         // frame (and thus its pool slot) alive for the displayed texture.
-                        let buffer: *mut c_void = source.frame().raw_ptr().map_or(std::ptr::null_mut(), |raw| (*raw).data[3].cast());
+                        let buffer: *mut c_void = match source.frame().raw_ptr() {
+                            Some(raw) => (*raw).data[3].cast(),
+                            None => std::ptr::null_mut(),
+                        };
                         if !buffer.is_null()
                             && self.ensure_videotoolbox(renderer, format, w, h, space, white_level, buffer)
                             && let Some(held) = source.take_or_ref()
