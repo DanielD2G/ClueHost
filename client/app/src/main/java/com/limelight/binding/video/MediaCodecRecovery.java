@@ -141,7 +141,9 @@ final class MediaCodecRecovery {
                             r.upscalingPolicy.fail(UpscalingPolicy.Reason.DISABLED);
                             r.vulkanHelper.closeUpscaler(true);
                         }
+                        boolean vendorKeyHangRetry = r.hangResetPending && !r.lowLatencyKeysVendor.isEmpty();
                         boolean dvRuntimeFallback = r.dolbyVisionActive && r.recoveryAfterFailure && !withoutKeys
+                                && !vendorKeyHangRetry
                                 && (r.numFramesOut == 0
                                         || r.codecRecoveryType.get() == MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_RESET
                                         || r.recoveryBackoff.recoveriesWithoutFrame() >= 2);
