@@ -428,6 +428,26 @@ impl NvencEncoder {
         } else {
             abi::NV_ENC_BIT_DEPTH_8
         };
+        let (primaries, transfer, matrix) = match req.color_matrix {
+            0 => (6u32, 6u32, 6u32),
+            2 => (9u32, 14u32, 9u32),
+            _ => (1u32, 1u32, 1u32),
+        };
+        let full_range = u32::from(req.flags & flags::FULL_RANGE != 0);
+        let write_vui = |cfg: &mut abi::NvEncConfig, base: usize| {
+            cfg.put_u32(base + offsets::VUI_VIDEO_SIGNAL_TYPE_PRESENT, 1);
+            cfg.put_u32(base + offsets::VUI_VIDEO_FORMAT, 5);
+            cfg.put_u32(base + offsets::VUI_VIDEO_FULL_RANGE, full_range);
+            cfg.put_u32(base + offsets::VUI_COLOUR_DESCRIPTION_PRESENT, 1);
+            cfg.put_u32(base + offsets::VUI_COLOUR_PRIMARIES, primaries);
+            cfg.put_u32(base + offsets::VUI_TRANSFER_CHARACTERISTICS, transfer);
+            cfg.put_u32(base + offsets::VUI_COLOUR_MATRIX, matrix);
+            cfg.put_u32(
+                base + offsets::VUI_CHROMA_SAMPLE_LOCATION_FLAG,
+                u32::from(!is_444),
+            );
+            cfg.put_u32(base + offsets::VUI_BITSTREAM_RESTRICTION_FLAG, 1);
+        };
         let slices = req.slices.clamp(1, 16);
         match req.codec {
             codec::H264 => {
@@ -446,6 +466,7 @@ impl NvencEncoder {
                 if req.max_ref_frames > 0 {
                     enc_config.put_u32(offsets::H264_MAX_REF_FRAMES, req.max_ref_frames);
                 }
+                write_vui(&mut enc_config, offsets::H264_VUI);
                 if api.modern_depth() {
                     enc_config.put_u32(offsets::H264_OUTPUT_BIT_DEPTH, bit_depth);
                     enc_config.put_u32(offsets::H264_INPUT_BIT_DEPTH, bit_depth);
@@ -472,6 +493,7 @@ impl NvencEncoder {
                 if req.max_ref_frames > 0 {
                     enc_config.put_u32(offsets::HEVC_MAX_REF_FRAMES, req.max_ref_frames);
                 }
+                write_vui(&mut enc_config, offsets::HEVC_VUI);
                 if api.modern_depth() {
                     enc_config.put_u32(offsets::HEVC_OUTPUT_BIT_DEPTH, bit_depth);
                     enc_config.put_u32(offsets::HEVC_INPUT_BIT_DEPTH, bit_depth);
@@ -488,23 +510,10 @@ impl NvencEncoder {
                 if req.max_ref_frames > 0 {
                     enc_config.put_u32(offsets::AV1_MAX_REF_FRAMES, req.max_ref_frames);
                 }
-                let primaries = match req.color_matrix {
-                    0 => 6,
-                    2 => 9,
-                    _ => 1,
-                };
-                let matrix = match req.color_matrix {
-                    0 => 6,
-                    2 => 9,
-                    _ => 1,
-                };
                 enc_config.put_u32(offsets::AV1_COLOR_PRIMARIES, primaries);
-                enc_config.put_u32(offsets::AV1_TRANSFER_CHAR, 1);
+                enc_config.put_u32(offsets::AV1_TRANSFER_CHAR, transfer);
                 enc_config.put_u32(offsets::AV1_MATRIX_COEFFS, matrix);
-                enc_config.put_u32(
-                    offsets::AV1_COLOR_RANGE,
-                    u32::from(req.flags & flags::FULL_RANGE != 0),
-                );
+                enc_config.put_u32(offsets::AV1_COLOR_RANGE, full_range);
                 if api.modern_depth() {
                     enc_config.put_u32(offsets::AV1_OUTPUT_BIT_DEPTH, bit_depth);
                     enc_config.put_u32(offsets::AV1_INPUT_BIT_DEPTH, bit_depth);
@@ -853,7 +862,11 @@ impl NvencEncoder {
             return Err(map_st);
         }
 
-        let pts = if wire_seq > 0 { wire_seq } else { self.next_pts };
+        let pts = if wire_seq > 0 {
+            wire_seq
+        } else {
+            self.next_pts
+        };
         let idr = self.force_idr;
         let mut pic = Box::new(abi::NvEncPicParams::zeroed());
         pic.put_u32(offsets::PIC_VERSION, self.shared.api.picture());
