@@ -135,9 +135,15 @@ impl Streaming {
         }
     }
 
-    /// Syncs direct Steam Deck IMU emission with stream input rules and Quick Suspend state.
-    pub fn sync_deck_imu(&self, window: *mut SDL_Window, pads: &Gamepads) {
-        pads.set_deck_imu_sending(self.direct_rules(window).pads && !self.quick_suspend.paused());
+    /// Syncs direct Steam Deck HID emission with stream input rules and Quick Suspend state,
+    /// and flushes any pending back-grip/pad-click button changes.
+    pub fn sync_deck_imu(&self, window: *mut SDL_Window, pads: &mut Gamepads) {
+        let sending = self.direct_rules(window).pads && !self.quick_suspend.paused();
+        pads.set_deck_imu_sending(sending);
+        if sending {
+            let input = self.session.input_handle();
+            pads.flush_deck_extra_buttons(&input);
+        }
     }
 
     /// Handles one SDL event while streaming.

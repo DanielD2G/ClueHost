@@ -112,6 +112,9 @@ pub struct Gamepads {
     /// Backoff state for failed Steam Deck `hidraw` IMU probes so repeated `assign_slots()` calls
     /// never rescan `/sys/class/hidraw` or stall in `/dev/hidraw*` `poll()`.
     deck_imu_probe: steam_deck_imu::DeckImuProbeBackoff,
+    /// Last live-sending state reported to direct Steam Deck hidraw readers so on-demand attaches
+    /// inherit it immediately instead of waiting a frame.
+    deck_imu_sending: bool,
     #[cfg(test)]
     assign_slots_calls: usize,
     /// Windows only: `SDL_INIT_GAMEPAD` temporarily shut down while a USB forwarding open/import

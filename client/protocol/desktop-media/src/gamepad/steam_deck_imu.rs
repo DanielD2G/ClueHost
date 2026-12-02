@@ -1,24 +1,24 @@
-//! Direct read-only Steam Deck IMU reader for SteamOS Game Mode where Steam Virtual Gamepad
-//! (`28de:11ff`) hides SDL motion sensors on the underlying controller (`28de:1205`).
+//! Direct read-only Steam Deck hidraw reader for SteamOS Game Mode where Steam Virtual Gamepad
+//! (`28de:11ff`) hides SDL motion sensors, dual trackpads, and back grips on the underlying
+//! controller (`28de:1205`).
 //!
 //! Input report layout (`SteamDeckStatePacket_t`) and sensor axis orientation follow SDL3's
 //! `SDL_hidapi_steamdeck.c` (zlib) and `rust/core/input-policy/src/steam_deck.rs`.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 use nightjar_core::input::InputQueue;
-use nightjar_core::input::packets::motion_type;
+use nightjar_core::input::packets::{button, motion_type, touch_event};
 use nightjar_core::session::InputHandle;
 use sdl3_sys::everything::*;
 
 use crate::gamepad_types::{CTYPE_NINTENDO, CTYPE_PS, Mapping};
 
-use super::{Gamepads, Pad};
+use super::Gamepads;
 
 pub(super) const VALVE_VENDOR_ID: u16 = 0x28de;
 pub(super) const STEAM_DECK_PRODUCT_ID: u16 = 0x1205;
@@ -28,6 +28,41 @@ pub(super) const ACCEL_SCALE: f32 = 2.0 * 9.80665 / 32768.0;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(super) const GYRO_SCALE: f32 = 2000.0 / 32768.0;
 
+// `SteamDeckStatePacket_t` button bits (`rust/core/input-policy/src/steam_deck.rs`).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const DECK_BTN_L_L5: u32 = 0x0000_8000;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const DECK_BTN_L_R5: u32 = 0x0001_0000;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const DECK_BTN_L_RIGHT_PAD_CLICK: u32 = 0x0004_0000;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const DECK_BTN_L_LEFT_PAD_TOUCH: u32 = 0x0008_0000;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const DECK_BTN_L_RIGHT_PAD_TOUCH: u32 = 0x0010_0000;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const DECK_BTN_H_L4: u32 = 0x0000_0200;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const DECK_BTN_H_R4: u32 = 0x0000_0400;
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct DeckPadTouch {
+    pub touching: bool,
+    pub x: f32,
+    pub y: f32,
+    pub pressure: f32,
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct DeckHidSample {
+    pub accel_ms2: [f32; 3],
+    pub gyro_dps: [f32; 3],
+    pub pads: [DeckPadTouch; 2],
+    /// Steam Deck buttons omitted by `Steam Virtual Gamepad` (L4/R4/L5/R5 and right pad click).
+    pub extra_buttons: u32,
+}
+
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct DeckImuSample {
@@ -35,9 +70,25 @@ pub(super) struct DeckImuSample {
     pub gyro_dps: [f32; 3],
 }
 
-/// Decodes a 64-byte `ID_CONTROLLER_DECK_STATE` report (or 65-byte with leading `0x00` report ID).
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(super) fn parse_deck_state_report(report: &[u8]) -> Option<DeckImuSample> {
+fn pad_x_from_raw(raw: i16) -> f32 {
+    (f32::from(raw) / 65536.0 + 0.5).clamp(0.0, 1.0)
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn pad_y_from_raw(raw: i16) -> f32 {
+    (0.5 - f32::from(raw) / 65536.0).clamp(0.0, 1.0)
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn pad_pressure_from_raw(raw: u16) -> f32 {
+    (f32::from(raw) / 32767.0).clamp(0.0, 1.0)
+}
+
+/// Decodes a 64-byte `ID_CONTROLLER_DECK_STATE` report (or 65-byte with leading `0x00` report ID)
+/// including IMU axes, dual trackpad contacts, and back-grip/pad-click buttons.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) fn parse_deck_hid_report(report: &[u8]) -> Option<DeckHidSample> {
     let payload = match report.len() {
         64 => report,
         65 if report[0] == 0x00 => &report[1..],
@@ -46,12 +97,73 @@ pub(super) fn parse_deck_state_report(report: &[u8]) -> Option<DeckImuSample> {
     if payload[..4] != [0x01, 0x00, 0x09, 64] {
         return None;
     }
-    let word = |at: usize| f32::from(i16::from_le_bytes([payload[at], payload[at + 1]]));
-    let (ax, ay, az) = (word(24), word(26), word(28));
-    let (gx, gy, gz) = (word(30), word(32), word(34));
-    Some(DeckImuSample {
+    let word_i16 = |at: usize| i16::from_le_bytes([payload[at], payload[at + 1]]);
+    let word_u16 = |at: usize| u16::from_le_bytes([payload[at], payload[at + 1]]);
+    let dword_u32 = |at: usize| {
+        u32::from_le_bytes([
+            payload[at],
+            payload[at + 1],
+            payload[at + 2],
+            payload[at + 3],
+        ])
+    };
+    let buttons_l = dword_u32(8);
+    let buttons_h = dword_u32(12);
+    let mut extra_buttons = 0u32;
+    if buttons_h & DECK_BTN_H_R4 != 0 {
+        extra_buttons |= button::PADDLE1;
+    }
+    if buttons_h & DECK_BTN_H_L4 != 0 {
+        extra_buttons |= button::PADDLE2;
+    }
+    if buttons_l & DECK_BTN_L_R5 != 0 {
+        extra_buttons |= button::PADDLE3;
+    }
+    if buttons_l & DECK_BTN_L_L5 != 0 {
+        extra_buttons |= button::PADDLE4;
+    }
+    if buttons_l & DECK_BTN_L_RIGHT_PAD_CLICK != 0 {
+        extra_buttons |= button::TOUCHPAD;
+    }
+    let pads = [
+        DeckPadTouch {
+            touching: buttons_l & DECK_BTN_L_LEFT_PAD_TOUCH != 0,
+            x: pad_x_from_raw(word_i16(16)),
+            y: pad_y_from_raw(word_i16(18)),
+            pressure: pad_pressure_from_raw(word_u16(56)),
+        },
+        DeckPadTouch {
+            touching: buttons_l & DECK_BTN_L_RIGHT_PAD_TOUCH != 0,
+            x: pad_x_from_raw(word_i16(20)),
+            y: pad_y_from_raw(word_i16(22)),
+            pressure: pad_pressure_from_raw(word_u16(58)),
+        },
+    ];
+    let (ax, ay, az) = (
+        f32::from(word_i16(24)),
+        f32::from(word_i16(26)),
+        f32::from(word_i16(28)),
+    );
+    let (gx, gy, gz) = (
+        f32::from(word_i16(30)),
+        f32::from(word_i16(32)),
+        f32::from(word_i16(34)),
+    );
+    Some(DeckHidSample {
         accel_ms2: [ax * ACCEL_SCALE, az * ACCEL_SCALE, -ay * ACCEL_SCALE],
         gyro_dps: [gx * GYRO_SCALE, gz * GYRO_SCALE, -gy * GYRO_SCALE],
+        pads,
+        extra_buttons,
+    })
+}
+
+/// Decodes IMU samples from a 64-byte `ID_CONTROLLER_DECK_STATE` report (or 65-byte with leading `0x00`).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) fn parse_deck_state_report(report: &[u8]) -> Option<DeckImuSample> {
+    let sample = parse_deck_hid_report(report)?;
+    Some(DeckImuSample {
+        accel_ms2: sample.accel_ms2,
+        gyro_dps: sample.gyro_dps,
     })
 }
 
@@ -132,19 +244,128 @@ impl RateGate {
     }
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct DeckTouchEvent {
+    pub event: u8,
+    pub touchpad: u8,
+    pub x: f32,
+    pub y: f32,
+    pub pressure: f32,
+}
+
+/// Tracks per-trackpad touch contact transitions for raw Steam Deck hidraw reports.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[derive(Default)]
+pub(super) struct DeckTouchTracker {
+    active: [Option<(f32, f32, f32)>; 2],
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+impl DeckTouchTracker {
+    pub(super) fn update(
+        &mut self,
+        pads: [DeckPadTouch; 2],
+        allowed: bool,
+    ) -> [Option<DeckTouchEvent>; 2] {
+        if !allowed {
+            return self.cancel_all();
+        }
+        let mut out = [None, None];
+        for (i, pad) in pads.into_iter().enumerate() {
+            let touchpad = i as u8;
+            if pad.touching {
+                let cur = (pad.x, pad.y, pad.pressure);
+                match self.active[i] {
+                    None => {
+                        self.active[i] = Some(cur);
+                        out[i] = Some(DeckTouchEvent {
+                            event: touch_event::DOWN,
+                            touchpad,
+                            x: cur.0,
+                            y: cur.1,
+                            pressure: cur.2,
+                        });
+                    }
+                    Some(prev) if prev != cur => {
+                        self.active[i] = Some(cur);
+                        out[i] = Some(DeckTouchEvent {
+                            event: touch_event::MOVE,
+                            touchpad,
+                            x: cur.0,
+                            y: cur.1,
+                            pressure: cur.2,
+                        });
+                    }
+                    Some(_) => {}
+                }
+            } else if self.active[i].take().is_some() {
+                out[i] = Some(DeckTouchEvent {
+                    event: touch_event::UP,
+                    touchpad,
+                    x: 0.0,
+                    y: 0.0,
+                    pressure: 0.0,
+                });
+            }
+        }
+        out
+    }
+
+    pub(super) fn cancel_all(&mut self) -> [Option<DeckTouchEvent>; 2] {
+        let mut out = [None, None];
+        for (i, slot) in self.active.iter_mut().enumerate() {
+            if slot.take().is_some() {
+                out[i] = Some(DeckTouchEvent {
+                    event: touch_event::CANCEL,
+                    touchpad: i as u8,
+                    x: 0.0,
+                    y: 0.0,
+                    pressure: 0.0,
+                });
+            }
+        }
+        out
+    }
+
+    pub(super) fn active_mask(&self) -> u8 {
+        (u8::from(self.active[0].is_some())) | (u8::from(self.active[1].is_some()) << 1)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct DeckImuShared {
     stop: AtomicBool,
     sending: AtomicBool,
     refused: AtomicBool,
+    /// True when activated on demand by an explicit host `SetMotionEventState` request
+    /// (e.g. virtual Steam Deck attached over `usbip-win2`), allowing `Automatic` (`CTYPE_UNKNOWN`)
+    /// to emit raw motion, trackpads, and back grips while keeping Xbox fallback on arrival.
+    host_requested: AtomicBool,
+    touchpad_as_mouse: AtomicBool,
     sent_as: AtomicU8,
     accel_rate_hz: AtomicU16,
     gyro_rate_hz: AtomicU16,
+    /// Bitmask of Steam Deck buttons currently pressed in raw hidraw (PADDLE1..4 | TOUCHPAD).
+    extra_buttons: AtomicU32,
+    /// Set by the hidraw reader when `extra_buttons` changes so the main loop flushes `send_state`.
+    buttons_dirty: AtomicBool,
+    /// Bitmask (bit 0 = left pad, bit 1 = right pad) of active hidraw touch contacts.
+    active_touches: AtomicU8,
     mapping: Mutex<Mapping>,
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 type ReadyMotion = (u8, Option<[f32; 3]>, Option<[f32; 3]>);
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct ReadyHid {
+    pub sent_as: u8,
+    pub accel: Option<[f32; 3]>,
+    pub gyro: Option<[f32; 3]>,
+    pub touches: [Option<DeckTouchEvent>; 2],
+}
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn send_motion(queue: &mut InputQueue, (sent_as, accel, gyro): ReadyMotion) {
@@ -157,7 +378,44 @@ fn send_motion(queue: &mut InputQueue, (sent_as, accel, gyro): ReadyMotion) {
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn send_hid(queue: &mut InputQueue, ready: ReadyHid) {
+    send_motion(queue, (ready.sent_as, ready.accel, ready.gyro));
+    for ev in ready.touches.into_iter().flatten() {
+        let _ = queue.send_controller_touch(
+            ready.sent_as,
+            ev.event,
+            ev.touchpad,
+            0,
+            ev.x,
+            ev.y,
+            ev.pressure,
+        );
+    }
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 impl DeckImuShared {
+    fn allows_input(&self, mapping: &Mapping) -> bool {
+        if mapping.drops_motion_and_touchpad() {
+            return false;
+        }
+        self.host_requested.load(Ordering::Acquire) || wants_steam_deck_motion(mapping.connect_as)
+    }
+
+    fn allows_touchpads(&self, mapping: &Mapping) -> bool {
+        self.allows_input(mapping)
+            && !self.touchpad_as_mouse.load(Ordering::Acquire)
+            && mapping.connect_as != CTYPE_NINTENDO
+    }
+
+    fn update_extra_buttons(&self, buttons: u32) {
+        let prev = self.extra_buttons.swap(buttons, Ordering::AcqRel);
+        if prev != buttons {
+            self.buttons_dirty.store(true, Ordering::Release);
+        }
+    }
+
+    #[cfg(test)]
     fn prepare_motion(
         &self,
         report: &[u8],
@@ -174,7 +432,7 @@ impl DeckImuShared {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .clone();
-        if !wants_steam_deck_motion(mapping.connect_as) {
+        if !self.allows_input(&mapping) {
             return None;
         }
         let accel = accel_gate
@@ -185,6 +443,74 @@ impl DeckImuShared {
             .then(|| mapping.map_gyro(sample.gyro_dps));
         (accel.is_some() || gyro.is_some())
             .then(|| (self.sent_as.load(Ordering::Acquire), accel, gyro))
+    }
+
+    /// Processes a raw Steam Deck hidraw packet: updates extra buttons, tracks trackpad touch
+    /// transitions, and rate-gates accel/gyro samples.
+    fn prepare_hid(
+        &self,
+        report: &[u8],
+        now_us: u64,
+        accel_gate: &mut RateGate,
+        gyro_gate: &mut RateGate,
+        touches: &mut DeckTouchTracker,
+    ) -> Option<ReadyHid> {
+        let sample = parse_deck_hid_report(report)?;
+        let active =
+            self.sending.load(Ordering::Acquire) && !self.refused.load(Ordering::Acquire);
+        let mapping = self
+            .mapping
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let allowed = active && self.allows_input(&mapping);
+        let touch_allowed = active && self.allows_touchpads(&mapping);
+        let extra = if allowed {
+            if touch_allowed {
+                sample.extra_buttons
+            } else {
+                sample.extra_buttons & !button::TOUCHPAD
+            }
+        } else {
+            0
+        };
+        self.update_extra_buttons(extra);
+        let touch_events = touches.update(sample.pads, touch_allowed);
+        self.active_touches
+            .store(touches.active_mask(), Ordering::Release);
+        let (accel, gyro) = if allowed {
+            let accel = accel_gate
+                .should_emit(now_us, self.accel_rate_hz.load(Ordering::Acquire))
+                .then_some(sample.accel_ms2);
+            let gyro = gyro_gate
+                .should_emit(now_us, self.gyro_rate_hz.load(Ordering::Acquire))
+                .then(|| mapping.map_gyro(sample.gyro_dps));
+            (accel, gyro)
+        } else {
+            (None, None)
+        };
+        let has_touch = touch_events.iter().any(Option::is_some);
+        (accel.is_some() || gyro.is_some() || has_touch).then(|| ReadyHid {
+            sent_as: self.sent_as.load(Ordering::Acquire),
+            accel,
+            gyro,
+            touches: touch_events,
+        })
+    }
+
+    fn cancel_when_paused(&self, touches: &mut DeckTouchTracker) -> Option<ReadyHid> {
+        if self.sending.load(Ordering::Acquire) && !self.refused.load(Ordering::Acquire) {
+            return None;
+        }
+        self.update_extra_buttons(0);
+        let cancelled = touches.cancel_all();
+        self.active_touches.store(0, Ordering::Release);
+        cancelled.iter().any(Option::is_some).then(|| ReadyHid {
+            sent_as: self.sent_as.load(Ordering::Acquire),
+            accel: None,
+            gyro: None,
+            touches: cancelled,
+        })
     }
 }
 
@@ -203,9 +529,34 @@ impl DeckImu {
         }
     }
 
-    pub(super) fn sync(&self, sent_as: u8, refused: bool, mapping: &Mapping) {
+    pub(super) fn new_host_requested(device_path: PathBuf) -> Self {
+        let imu = Self::new(device_path);
+        imu.shared.host_requested.store(true, Ordering::Release);
+        imu
+    }
+
+    pub(super) fn is_host_requested(&self) -> bool {
+        self.shared.host_requested.load(Ordering::Acquire)
+    }
+
+    pub(super) fn set_host_requested(&self, requested: bool) {
+        self.shared
+            .host_requested
+            .store(requested, Ordering::Release);
+    }
+
+    pub(super) fn sync(
+        &self,
+        sent_as: u8,
+        refused: bool,
+        mapping: &Mapping,
+        touchpad_as_mouse: bool,
+    ) {
         self.shared.sent_as.store(sent_as, Ordering::Release);
         self.shared.refused.store(refused, Ordering::Release);
+        self.shared
+            .touchpad_as_mouse
+            .store(touchpad_as_mouse, Ordering::Release);
         let mut guard = self
             .shared
             .mapping
@@ -218,6 +569,40 @@ impl DeckImu {
 
     pub(super) fn set_sending(&self, sending: bool) {
         self.shared.sending.store(sending, Ordering::Release);
+        if !sending {
+            self.shared.update_extra_buttons(0);
+        }
+    }
+
+    pub(super) fn extra_buttons(&self) -> u32 {
+        self.shared.extra_buttons.load(Ordering::Acquire)
+    }
+
+    pub(super) fn take_buttons_dirty(&self) -> bool {
+        self.shared.buttons_dirty.swap(false, Ordering::AcqRel)
+    }
+
+    /// Synchronously cancels any active hidraw trackpad touches on `queue` (e.g. when the stream
+    /// menu opens or controller state is released).
+    pub(super) fn cancel_touches(&self, queue: &mut InputQueue) {
+        let mask = self.shared.active_touches.swap(0, Ordering::AcqRel);
+        if mask == 0 || self.shared.refused.load(Ordering::Acquire) {
+            return;
+        }
+        let sent_as = self.shared.sent_as.load(Ordering::Acquire);
+        for touchpad in 0u8..2 {
+            if mask & (1 << touchpad) != 0 {
+                let _ = queue.send_controller_touch(
+                    sent_as,
+                    touch_event::CANCEL,
+                    touchpad,
+                    0,
+                    0.0,
+                    0.0,
+                    0.0,
+                );
+            }
+        }
     }
 
     pub(super) fn set_rate(&mut self, kind: u8, rate_hz: u16, input: Option<&InputHandle>) {
@@ -257,6 +642,9 @@ impl DeckImu {
         self.shared.accel_rate_hz.store(0, Ordering::Release);
         self.shared.gyro_rate_hz.store(0, Ordering::Release);
         self.shared.sending.store(false, Ordering::Release);
+        self.shared.extra_buttons.store(0, Ordering::Release);
+        self.shared.buttons_dirty.store(false, Ordering::Release);
+        self.shared.active_touches.store(0, Ordering::Release);
         self.shared.stop.store(true, Ordering::Release);
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
@@ -268,15 +656,6 @@ impl Drop for DeckImu {
     fn drop(&mut self) {
         self.stop();
     }
-}
-
-fn pad_has_sdl_sensors(pad: &Pad) -> bool {
-    // SAFETY: `pad.handle` is an open `SDL_Gamepad` owned by `Pad`.
-    !pad.handle.is_null()
-        && unsafe {
-            SDL_GamepadHasSensor(pad.handle, SDL_SENSOR_ACCEL)
-                || SDL_GamepadHasSensor(pad.handle, SDL_SENSOR_GYRO)
-        }
 }
 
 /// Minimum cooldown between failed Steam Deck `hidraw` IMU probes when neither the attached pad
@@ -335,7 +714,7 @@ impl Gamepads {
         probe: impl FnOnce() -> Option<PathBuf>,
     ) {
         let native = self.pads.iter().any(|p| {
-            p.usb_id == (VALVE_VENDOR_ID, STEAM_DECK_PRODUCT_ID) && pad_has_sdl_sensors(p)
+            p.usb_id == (VALVE_VENDOR_ID, STEAM_DECK_PRODUCT_ID) && p.has_sdl_sensors()
         });
         if native {
             self.deck_imu_probe.reset();
@@ -349,7 +728,11 @@ impl Gamepads {
             return;
         }
         for pad in &mut self.pads {
-            if !wants_steam_deck_motion(pad.mapping.connect_as) && pad.deck_imu.take().is_some() {
+            let keep = pad.deck_imu.as_ref().is_some_and(|imu| {
+                !pad.mapping.drops_motion_and_touchpad()
+                    && (wants_steam_deck_motion(pad.mapping.connect_as) || imu.is_host_requested())
+            });
+            if !keep && pad.deck_imu.take().is_some() {
                 pad.motion_rates[0].set(0);
                 pad.motion_rates[1].set(0);
                 pad.announced = false;
@@ -358,7 +741,7 @@ impl Gamepads {
         if !self.pads.iter().any(|p| p.deck_imu.is_some()) {
             let candidate_idx = self.pads.iter().position(|p| {
                 wants_steam_deck_motion(p.mapping.connect_as)
-                    && is_deck_imu_candidate(p.usb_id, &p.name, pad_has_sdl_sensors(p))
+                    && is_deck_imu_candidate(p.usb_id, &p.name, p.has_sdl_sensors())
             });
             if let Some(idx) = candidate_idx {
                 let pad_ids: Vec<SDL_JoystickID> = self.pads.iter().map(|p| p.id).collect();
@@ -367,12 +750,14 @@ impl Gamepads {
                     if let Some(path) = probe() {
                         self.deck_imu_probe.reset();
                         eprintln!(
-                            "nightjar: controller {} ({}): reading Steam Deck IMU directly from {}",
+                            "nightjar: controller {} ({}): reading Steam Deck HID directly from {}",
                             self.pads[idx].sent_as,
                             self.pads[idx].name,
                             path.display()
                         );
-                        self.pads[idx].deck_imu = Some(DeckImu::new(path));
+                        let imu = DeckImu::new(path);
+                        imu.set_sending(self.deck_imu_sending);
+                        self.pads[idx].deck_imu = Some(imu);
                         self.pads[idx].announced = false;
                     } else {
                         self.deck_imu_probe.note_failed(now, pad_ids, candidate);
@@ -382,19 +767,103 @@ impl Gamepads {
                 self.deck_imu_probe.reset();
             }
         }
+        let touchpad_as_mouse = self.touchpad_as_mouse;
         for pad in &self.pads {
             if let Some(imu) = &pad.deck_imu {
-                imu.sync(pad.sent_as, pad.refused, &pad.mapping);
+                imu.sync(pad.sent_as, pad.refused, &pad.mapping, touchpad_as_mouse);
             }
         }
     }
 
-    pub(crate) fn set_deck_imu_sending(&self, sending: bool) {
+    /// Probes and attaches the Steam Deck hidraw reader on demand when the host explicitly asks
+    /// for motion (for example, after attaching a virtual Steam Deck over `usbip-win2`) on a
+    /// Game Mode `Steam Virtual Gamepad` running under `Automatic`.
+    pub(super) fn attach_deck_imu_on_demand(&mut self, pad_idx: usize) -> bool {
+        self.attach_deck_imu_on_demand_with(pad_idx, Instant::now(), find_steam_deck_hidraw)
+    }
+
+    pub(super) fn attach_deck_imu_on_demand_with(
+        &mut self,
+        pad_idx: usize,
+        now: Instant,
+        probe: impl FnOnce() -> Option<PathBuf>,
+    ) -> bool {
+        let Some(pad) = self.pads.get(pad_idx) else {
+            return false;
+        };
+        if pad.deck_imu.is_some() {
+            if let Some(imu) = &pad.deck_imu {
+                imu.set_host_requested(true);
+            }
+            return true;
+        }
+        if pad.mapping.drops_motion_and_touchpad()
+            || !is_deck_imu_candidate(pad.usb_id, &pad.name, pad.has_sdl_sensors())
+        {
+            return false;
+        }
+        if self.pads.iter().any(|p| {
+            p.deck_imu.is_some()
+                || (p.usb_id == (VALVE_VENDOR_ID, STEAM_DECK_PRODUCT_ID) && p.has_sdl_sensors())
+        }) {
+            return false;
+        }
+        let pad_ids: Vec<SDL_JoystickID> = self.pads.iter().map(|p| p.id).collect();
+        let candidate = (pad.id, pad.mapping.connect_as);
+        if !self.deck_imu_probe.should_probe(now, &pad_ids, candidate) {
+            return false;
+        }
+        let Some(path) = probe() else {
+            self.deck_imu_probe.note_failed(now, pad_ids, candidate);
+            return false;
+        };
+        self.deck_imu_probe.reset();
+        let touchpad_as_mouse = self.touchpad_as_mouse;
+        let sending = self.deck_imu_sending;
+        let pad = &mut self.pads[pad_idx];
+        eprintln!(
+            "nightjar: controller {} ({}): host requested motion; reading Steam Deck HID directly from {}",
+            pad.sent_as,
+            pad.name,
+            path.display()
+        );
+        let imu = DeckImu::new_host_requested(path);
+        imu.sync(pad.sent_as, pad.refused, &pad.mapping, touchpad_as_mouse);
+        imu.set_sending(sending);
+        pad.deck_imu = Some(imu);
+        true
+    }
+
+    pub(crate) fn set_deck_imu_sending(&mut self, sending: bool) {
+        self.deck_imu_sending = sending;
         for pad in &self.pads {
             if let Some(imu) = &pad.deck_imu {
                 imu.set_sending(sending);
             }
         }
+    }
+
+    /// Sends merged controller state if a direct Steam Deck hidraw reader reported a back-grip or
+    /// right-trackpad-click change since the last frame. Lock-free when unchanged.
+    pub(crate) fn flush_deck_extra_buttons(&self, input: &InputHandle) {
+        if !self.deck_imu_sending {
+            return;
+        }
+        let any_dirty = self
+            .pads
+            .iter()
+            .any(|p| !p.refused && p.announced && p.deck_imu.as_ref().is_some_and(|i| i.take_buttons_dirty()));
+        if !any_dirty {
+            return;
+        }
+        let mask = self.active_mask();
+        input.input(|q| {
+            for pad in &self.pads {
+                if !pad.refused && pad.announced && pad.deck_imu.is_some() {
+                    super::protocol::send_state(pad, mask, q);
+                }
+            }
+        });
     }
 
     pub fn apply_pad_mapping(&mut self, key: &str, mapping: &Mapping) {
@@ -581,31 +1050,50 @@ fn find_steam_deck_hidraw() -> Option<PathBuf> {
 fn run_reader(device_path: PathBuf, shared: Arc<DeckImuShared>, input: InputHandle) {
     let Some(fd) = open_readonly(&device_path) else {
         eprintln!(
-            "nightjar: Steam Deck IMU: could not open {}",
+            "nightjar: Steam Deck HID: could not open {}",
             device_path.display()
         );
         return;
     };
     let (mut accel_gate, mut gyro_gate) = (RateGate::default(), RateGate::default());
+    let mut touches = DeckTouchTracker::default();
     let mut buf = [0u8; 128];
     while !shared.stop.load(Ordering::Acquire) {
         let cont = poll_and_drain(&fd, 50, &mut buf, |pkt| {
             if shared.stop.load(Ordering::Acquire) {
                 return true;
             }
-            if let Some(m) = shared.prepare_motion(
+            if let Some(hid) = shared.prepare_hid(
                 pkt,
                 nightjar_core::session::now_us(),
                 &mut accel_gate,
                 &mut gyro_gate,
+                &mut touches,
             ) {
-                input.input(|q| send_motion(q, m));
+                input.input(|q| send_hid(q, hid));
             }
             false
         });
+        if let Some(cancelled) = shared.cancel_when_paused(&mut touches) {
+            input.input(|q| send_hid(q, cancelled));
+        }
         if !matches!(cont, Some(false)) {
             break;
         }
+    }
+    if let Some(cancelled) = {
+        let out = touches.cancel_all();
+        shared.active_touches.store(0, Ordering::Release);
+        (!shared.refused.load(Ordering::Acquire) && out.iter().any(Option::is_some)).then(|| {
+            ReadyHid {
+                sent_as: shared.sent_as.load(Ordering::Acquire),
+                accel: None,
+                gyro: None,
+                touches: out,
+            }
+        })
+    } {
+        input.input(|q| send_hid(q, cancelled));
     }
 }
 
