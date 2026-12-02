@@ -14,7 +14,9 @@
 //
 // Build (MSYS2 UCRT64): g++ -O2 -municode -mwindows clue_noise.cpp -o clue_noise.exe
 //                        -ld3d11 -ldxgi -ld3dcompiler -lwinmm -static
-// Usage: clue_noise.exe [--fps N] [--tearing]. Quit with Esc or Alt+F4.
+// Usage: clue_noise.exe [--fps N] [--tearing] [--burst S]. Quit with Esc or Alt+F4.
+// --burst S alternates S seconds of a frozen frame with S seconds of noise (a static menu
+// followed by full motion), the case where the encoder overshoots its frame budget.
 // By default frames are presented with vsync on the (660 Hz) display, composed by DWM: with
 // tearing (independent flip) Desktop Duplication only sees ~50 of the 165 frames per second.
 #include <windows.h>
@@ -80,6 +82,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
     if (fps < 1 || fps > 1000) {
       fps = 165.0;
     }
+  }
+
+  double burst_s = 0;
+  if (const wchar_t *arg = wcsstr(cmd, L"--burst")) {
+    burst_s = _wtof(arg + 7);
   }
 
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -199,7 +206,15 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
       }
     }
 
-    UINT cb_data[4] = {frame, 0, 0, 0};
+    // In burst mode the noise seed freezes during the "static" half of each period.
+    UINT seed = frame;
+    if (burst_s > 0) {
+      const UINT period_frames = (UINT) (burst_s * fps);
+      if (period_frames > 0 && (frame / period_frames) % 2 == 0) {
+        seed = (frame / period_frames) * period_frames;
+      }
+    }
+    UINT cb_data[4] = {seed, 0, 0, 0};
     ctx->UpdateSubresource(cb, 0, nullptr, cb_data, 0, 0);
     ctx->OMSetRenderTargets(1, &rtv, nullptr);
     ctx->RSSetViewports(1, &vp);
