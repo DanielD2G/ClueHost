@@ -116,3 +116,13 @@ Siempre corridas alternadas (A, B, A, B) de al menos 120 s. Los resultados van a
 - **Host en su piso:** present→enviado ~2.5 ms, con NVENC ~1.5 ms (el split forzado ahorra 1 ms; AV1 no es más rápido).
 - **Entrada:** con la app nativa `tools/clue/photon`, botón→frame en cola da ~17 ms. La página de Chrome agregaba ~48 ms. ViGEm y VHF dan lo mismo.
 - **Próximos tramos grandes, fuera del host:** SurfaceFlinger en la tablet (~17 ms) y Wi-Fi (~2 ms por sentido). Del lado del host solo quedan décimas.
+
+## Hallazgo 2026-12-02 (noche): el display virtual renderizaba por software
+
+Con un generador de ruido nativo (`tools/clue/photon/clue_noise.cpp`, cambia todos los pixels en cada frame a 165 fps exactos), la captura no pasaba de **~50 fps** y la app misma de **~76 fps**: `Present` quedaba bloqueado. La GPU estaba ociosa y `WUDFHost.exe` (proceso del driver `sunshinevirtualdisplaydriver.dll`) estaba al **100 % de un núcleo**.
+
+- **Causa:** el driver tenía cargado `D3D10Warp.dll` (render por software). En ETW (proveedor `3d5d3bd9-8500-4523-9334-583f4b5e6f80`) cada asignación de swapchain mostraba esta secuencia: `RenderDeviceFallback`, con `D3D11CreateDevice` sobre la RTX (LUID correcto) fallando con `0x8007000E` (`E_OUTOFMEMORY`); después un dispositivo WARP, y `SwapChainSetDevice` fallando con `E_INVALIDARG`. Así 318 veces en 6 s.
+- El proceso del driver tenía **83 874 handles** abiertos, acumulados desde las 14:30 a lo largo de decenas de streams. Hay una fuga en el driver (o en IddCx) que termina agotando los recursos de GPU del proceso.
+- **Efecto:** cada frame pasa por la CPU. Con movimiento de pantalla completa (juegos), la captura cae a ~50 fps y aparecen tirones. Le pasa igual a Apollo, que usa el mismo driver. Probablemente explica los "49 fps" con Apollo.
+- **Arreglo inmediato:** reiniciar la PC. `pnputil /restart-device` deja el dispositivo pendiente de reinicio.
+- **Pendiente:** encontrar la fuga en `third-party/libvirtualdisplay` (`driver_main.cpp`, ciclo de asignación y retiro de swapchains) y que ClueHost detecte el fallback a WARP (handles del `WUDFHost` o `D3D10Warp.dll` cargado) y avise.
