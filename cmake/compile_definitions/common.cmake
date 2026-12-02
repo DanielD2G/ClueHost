@@ -99,6 +99,8 @@ set(SUNSHINE_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/tls_client_identity_native.h"
         "${CMAKE_SOURCE_DIR}/src/nvhttp_server.h"
         "${CMAKE_SOURCE_DIR}/src/nvhttp.cpp"
+        "${CMAKE_SOURCE_DIR}/src/control/control_protocol.cpp"
+        "${CMAKE_SOURCE_DIR}/src/control/control_protocol.h"
         "${CMAKE_SOURCE_DIR}/src/nvhttp.h"
         "${CMAKE_SOURCE_DIR}/src/nvhttp_dispatch.h"
         "${CMAKE_SOURCE_DIR}/src/power_action.cpp"
