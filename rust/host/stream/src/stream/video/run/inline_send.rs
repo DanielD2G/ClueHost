@@ -263,7 +263,7 @@ impl InlineSender {
         self.link = Some(route);
         self.packetizer.fec_percent = ctx.s.fec_percent();
         let bitrate = ctx.s.bitrate.load(Ordering::Relaxed);
-        let crate::video_send::recovery::Pace { bps, needed } =
+        let crate::video_send::recovery::Pace { bps, needed, .. } =
             crate::video_send::recovery::pace_with(
                 ctx.s,
                 self.pacing_config,

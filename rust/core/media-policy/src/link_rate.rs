@@ -410,36 +410,16 @@ impl LinkRate {
             return this;
         }
         let pyrowave = stream.codec == 3;
-        let ceiling = stream
-            .bitrate_kbps
-            .min(crate::rtsp::MAX_BITRATE_KBPS)
-            .min(if max_kbps > 0 { max_kbps } else { u32::MAX });
+        let bounds = crate::adaptive_bitrate::BitrateBounds::for_stream(stream, max_kbps, true);
+        let ceiling = bounds.ceiling_kbps;
         let budget = WireBudget::of(stream);
         let period = crate::reconfigure::Mode::of(stream).period();
         let Some(minimum) = budget.minimum_encoder_kbps(ceiling, fec, period) else {
             this.reason = "wire_budget_too_small";
             return this;
         };
-        // Below the level where the project's test scenes kept detail, PyroWave loses text and texture detail:
-        // it stops there and the warning says to use HEVC or AV1.
-        let lowest = if pyrowave {
-            pyrowave_floor_kbps(stream)
-        } else {
-            2_000
-        };
-        this.pyrowave_no_room = pyrowave && lowest >= ceiling;
-        // A stream already under PyroWave's floor has no quality floor to keep.
-        // Until 2026-11-17 client loss could not lower it at all, so a path
-        // that carried less than the request (a mesh node's wireless backhaul
-        // at 4K120) held it there into hundreds of lost pictures and 279 ms of
-        // queue; only the host's own refused sends could cut, and to half.
-        // Half the bitrate is now the floor for every cut.
-        let lowest = if this.pyrowave_no_room {
-            ceiling / 2
-        } else {
-            lowest
-        };
-        this.floor_kbps = ceiling.min(lowest).max(minimum).min(ceiling);
+        this.pyrowave_no_room = bounds.pyrowave_no_room;
+        this.floor_kbps = bounds.floor_kbps.max(minimum).min(ceiling);
         this.ceiling_kbps = ceiling;
         this.records = pyrowave && stream.pyrowave_records;
         // A client that announced FEC status reports every frame it lost, so

@@ -371,7 +371,7 @@ impl AdaptivePacing {
     }
 
     pub fn on_ping(&mut self, now: Instant, payload: &[u8]) {
-        if self.enabled && payload.len() == 8 && payload[..4] == 4u32.to_le_bytes() {
+        if self.enabled && crate::network_pacing::is_periodic_ping(payload) {
             self.last_ping = Some(now);
         }
     }
@@ -397,7 +397,9 @@ impl AdaptivePacing {
         if !self.enabled
             || self.awaiting_fence
             || last_sent.wrapping_sub(frame) >= recent_frames
-            || self.after_frame.is_some_and(|after| !newer(frame, after))
+            || self
+                .after_frame
+                .is_some_and(|after| !crate::network_pacing::newer_frame(frame, after))
             || matches!(block, Block::Clean | Block::Recovered { lost: 0, .. })
         {
             return;
@@ -541,11 +543,15 @@ impl AdaptivePacing {
             self.after_frame = last_sent;
             self.clean_since = None;
         } else {
-            let seconds = elapsed.as_secs_f64();
             let busy = recent
-                && frames as f64 >= seconds / period.as_secs_f64().max(0.001) * 0.6
-                && traffic.bytes.saturating_sub(before.bytes) as f64 * 8.
-                    >= f64::from(encoder_kbps) * 1000. * seconds * 0.6;
+                && crate::network_pacing::traffic_busy(
+                    elapsed,
+                    frames,
+                    traffic.bytes.saturating_sub(before.bytes),
+                    period,
+                    encoder_kbps,
+                    0.6,
+                );
             let queue_excess = (busy && ping && !rtt.is_zero())
                 .then_some(rtt_floor)
                 .flatten()
@@ -735,11 +741,6 @@ fn startup_feedback_wait(rtt: Duration) -> Duration {
         rtt.saturating_mul(2)
             .saturating_add(Duration::from_millis(100)),
     )
-}
-
-fn newer(frame: u32, previous: u32) -> bool {
-    let distance = frame.wrapping_sub(previous);
-    distance > 0 && distance < (1 << 31)
 }
 
 #[cfg(test)]
