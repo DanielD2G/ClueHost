@@ -1499,7 +1499,6 @@
 ["High-performance AMD GPU mode", "Modalità alte prestazioni GPU AMD"]
 ["Locks an AMD GPU to high clocks during streams to prevent frame spikes. Uses more power and battery; applies on next stream.", "Blocca una GPU AMD su frequenze alte durante gli stream per evitare picchi di frame. Consuma più energia e batteria; si applica al prossimo stream."]
 ["Video planes are unavailable; the stream is drawn by the renderer. The log says why.", "I piani video non sono disponibili; lo stream è disegnato dal renderer. Il log spiega il motivo."]
-["Guests", "Ospiti"]
 ["Let in", "Fai entrare"]
 ["Kick", "Espelli"]
 ["Block", "Blocca"]

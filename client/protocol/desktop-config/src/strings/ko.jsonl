@@ -1499,7 +1499,6 @@
 ["High-performance AMD GPU mode", "고성능 AMD GPU 모드"]
 ["Locks an AMD GPU to high clocks during streams to prevent frame spikes. Uses more power and battery; applies on next stream.", "프레임 튀는 현상을 막기 위해 스트리밍 중 AMD GPU를 고클럭으로 고정합니다. 전력과 배터리 소모가 늘며 다음 스트림부터 적용됩니다."]
 ["Video planes are unavailable; the stream is drawn by the renderer. The log says why.", "비디오 플레인을 사용할 수 없어 렌더러가 스트림을 그립니다. 이유는 로그에 있습니다."]
-["Guests", "게스트"]
 ["Let in", "참가 허용"]
 ["Kick", "내보내기"]
 ["Block", "차단"]

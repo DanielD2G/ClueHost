@@ -1499,7 +1499,6 @@
 ["High-performance AMD GPU mode", "Chế độ GPU AMD hiệu năng cao"]
 ["Locks an AMD GPU to high clocks during streams to prevent frame spikes. Uses more power and battery; applies on next stream.", "Khóa GPU AMD ở xung nhịp cao khi truyền phát để tránh giật khung hình đột ngột. Tốn thêm điện và pin; áp dụng ở luồng tiếp theo."]
 ["Video planes are unavailable; the stream is drawn by the renderer. The log says why.", "Không dùng được lớp video; trình kết xuất sẽ vẽ luồng. Nhật ký ghi rõ lý do."]
-["Guests", "Khách"]
 ["Let in", "Cho vào"]
 ["Kick", "Mời ra"]
 ["Block", "Chặn"]

@@ -19,7 +19,7 @@ use super::design_tokens as tokens;
 use super::{feedback_hook, glass};
 use crate::glyphs::{self, Piece};
 use crate::input_source::InputSource;
-use crate::strings::tr;
+use crate::strings::{en, tr};
 use crate::theme::{obsidian_ruby as ob, regular, semibold, text};
 
 /// The round of the dock's corners that face the video.
@@ -43,7 +43,14 @@ pub use nightjar_policy::control_center::DrawerTab;
 
 /// Localized tab title for `tab`.
 pub fn tab_label(tab: DrawerTab) -> &'static str {
-    tr(tab.label().en)
+    let key = match tab {
+        DrawerTab::Quick => en("Quick"),
+        DrawerTab::Picture => en("Picture"),
+        DrawerTab::Audio => en("Audio"),
+        DrawerTab::ControlsPc => en("Controls & PC"),
+    };
+    debug_assert_eq!(key, tab.label().en);
+    tr(key)
 }
 
 /// What the Control Center keeps while a stream runs, so opening it again lands where it was left.

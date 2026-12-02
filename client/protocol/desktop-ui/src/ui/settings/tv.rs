@@ -55,6 +55,7 @@ const HIDDEN: &[&str] = &[
     "controller_audio",
     "usb_forwarding",
     // Audio
+    "audio_output_device",
     "microphone",
     "mic_echo_cancel",
     "mic_noise_suppression",

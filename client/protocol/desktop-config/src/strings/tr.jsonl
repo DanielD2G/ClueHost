@@ -1499,7 +1499,6 @@
 ["High-performance AMD GPU mode", "Yüksek performanslı AMD GPU modu"]
 ["Locks an AMD GPU to high clocks during streams to prevent frame spikes. Uses more power and battery; applies on next stream.", "Kare sıçramalarını önlemek için akış sırasında AMD GPU'yu yüksek saat hızlarına kilitler. Daha fazla güç ve pil tüketir; sonraki akışta uygulanır."]
 ["Video planes are unavailable; the stream is drawn by the renderer. The log says why.", "Video düzlemleri kullanılamıyor; yayını işleyici çiziyor. Nedeni günlükte yazıyor."]
-["Guests", "Konuklar"]
 ["Let in", "İçeri al"]
 ["Kick", "Çıkar"]
 ["Block", "Engelle"]

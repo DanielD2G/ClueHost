@@ -1499,7 +1499,6 @@
 ["High-performance AMD GPU mode", "AMD GPU 高パフォーマンスモード"]
 ["Locks an AMD GPU to high clocks during streams to prevent frame spikes. Uses more power and battery; applies on next stream.", "フレーム落ちを防ぐため配信中は AMD GPU を高クロックに固定します。消費電力とバッテリー消費が増え、次回配信から適用されます。"]
 ["Video planes are unavailable; the stream is drawn by the renderer. The log says why.", "ビデオプレーンを使えないため、ストリームはレンダラーで描画されます。理由はログに記録されています。"]
-["Guests", "ゲスト"]
 ["Let in", "参加を許可"]
 ["Kick", "退出させる"]
 ["Block", "ブロック"]

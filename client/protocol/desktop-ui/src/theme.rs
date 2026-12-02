@@ -455,15 +455,8 @@ pub fn system_reduces_motion() -> bool {
     ANSWER.load(Ordering::Relaxed)
 }
 
-static REDUCES_MOTION_HOOK: OnceLock<fn() -> bool> = OnceLock::new();
-
-/// Registers the OS reduced-motion preference reader from `nightjar-desktop::font_loader`.
-pub fn register_reduces_motion_hook(hook: fn() -> bool) {
-    let _ = REDUCES_MOTION_HOOK.set(hook);
-}
-
 fn os_reduces_motion() -> bool {
-    REDUCES_MOTION_HOOK.get().is_some_and(|f| f())
+    (crate::platform_hooks::hooks().reduces_motion)()
 }
 
 
@@ -579,7 +572,7 @@ pub use controls::{
 };
 pub use fonts::{
     apply, definitions, fallback_ahead, fonts_for, fonts_for_scripts, fonts_key,
-    needs_fallback, register_font_loader, regular, scripts_for_text, semibold, FontLoaderFn,
+    needs_fallback, regular, scripts_for_text, semibold, FontLoaderFn,
     FontValidateFn, Loading, ScriptSet, SystemFonts, LOADED, LOADING,
 };
 

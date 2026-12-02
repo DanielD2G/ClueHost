@@ -1499,7 +1499,6 @@
 ["High-performance AMD GPU mode", "高性能 AMD GPU 模式"]
 ["Locks an AMD GPU to high clocks during streams to prevent frame spikes. Uses more power and battery; applies on next stream.", "串流时将 AMD GPU 锁定在高频率以减少帧波动。会增加功耗与耗电；下次串流生效。"]
 ["Video planes are unavailable; the stream is drawn by the renderer. The log says why.", "视频平面不可用，串流由渲染器绘制。原因见日志。"]
-["Guests", "访客"]
 ["Let in", "允许加入"]
 ["Kick", "移出"]
 ["Block", "屏蔽"]
