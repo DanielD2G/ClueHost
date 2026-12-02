@@ -2191,6 +2191,7 @@ dependencies = [
  "rubylight-native-api",
  "rubylight-protocol",
  "rubylight-traverse",
+ "rubylight-wire",
  "rustls",
  "rusty_enet",
  "serde",

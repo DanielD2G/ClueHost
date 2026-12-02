@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 nightjar-policy = { path = "../policy" }
 rubylight-protocol = { path = "../core" }
+rubylight-wire = { path = "../wire" }
 aes = "0.8"
 aes-gcm = "0.10"
 cbc = { version = "0.1", features = ["alloc"] }
@@ -52,7 +53,5 @@ zbus = { version = "5.19", default-features = false, features = ["tokio", "block
 workspace = true
 
 [dev-dependencies]
-# Shared wire codecs and crypto primitives (control, input, mic, RTSP, haptics, controller audio).
-rubylight-wire = { path = "../wire" }
 # Property tests over the host replies, control stream and USB/IP server (fuzz_tests.rs).
 proptest = { version = "1", default-features = false, features = ["std"] }

@@ -2,7 +2,7 @@
 use crate::crypto;
 use anyhow::{Result, bail};
 
-const REPLAY_WINDOW: u32 = 4096;
+pub const REPLAY_WINDOW: u32 = 4096;
 /// Authenticate a message before recording its sequence. Moonlight numbers
 /// control messages with one counter across ENet channels, which are only
 /// ordered within themselves: a resent keyframe request can arrive after
@@ -40,30 +40,39 @@ impl ReplayWindow {
             self.mark(sequence);
             return true;
         };
-        if sequence > newest {
-            let distance = sequence - newest;
-            if distance >= REPLAY_WINDOW {
+        let ahead = sequence.wrapping_sub(newest);
+        if ahead != 0 && ahead < u32::MAX / 2 {
+            if ahead >= REPLAY_WINDOW {
                 self.seen.fill(0);
             } else {
                 // These slots held sequences one window older.
-                for skipped in 1..=distance {
+                for skipped in 1..=ahead {
                     let (word, bit) = Self::slot(newest.wrapping_add(skipped));
                     self.seen[word] &= !bit;
                 }
             }
             self.newest = Some(sequence);
             self.mark(sequence);
-            true
-        } else {
-            let (word, bit) = Self::slot(sequence);
-            if newest - sequence >= REPLAY_WINDOW || self.seen[word] & bit != 0 {
-                return false;
-            }
-            self.seen[word] |= bit;
-            true
+            return true;
         }
+        let behind = newest.wrapping_sub(sequence);
+        let (word, bit) = Self::slot(sequence);
+        if behind >= REPLAY_WINDOW || self.seen[word] & bit != 0 {
+            return false;
+        }
+        self.seen[word] |= bit;
+        true
     }
 }
+
+/// Size of the encrypted control envelope header: type `0x0001`, length, sequence.
+pub const ENCRYPTED_HEADER_BYTES: usize = 8;
+/// Envelope type of an encrypted control message.
+pub const ENCRYPTED_HEADER_TYPE: u16 = 0x0001;
+/// Plaintext V2 header inside the encrypted control envelope: type and payload length.
+pub const INNER_HEADER_BYTES: usize = 4;
+/// Largest payload the 16-bit encrypted control envelope length can carry.
+pub const MAX_ENCRYPTED_PAYLOAD: usize = u16::MAX as usize - 4 - 16 - INNER_HEADER_BYTES;
 
 pub fn control_header(b: &[u8]) -> Result<(u16, &[u8])> {
     if b.len() < 2 {
@@ -75,7 +84,7 @@ pub fn control_header(b: &[u8]) -> Result<(u16, &[u8])> {
 /// The control stream's AES-GCM IV and its length. Version 2 marks the
 /// direction (`H` from the host, `C` from the client) and carries the whole
 /// sequence; version 1 only its low byte, as in moonlight-common-c.
-fn control_iv(seq: u32, v2: bool, direction: u8) -> ([u8; 16], usize) {
+pub fn control_iv(seq: u32, v2: bool, direction: u8) -> ([u8; 16], usize) {
     let mut iv = [0; 16];
     if v2 {
         iv[..4].copy_from_slice(&seq.to_le_bytes());
