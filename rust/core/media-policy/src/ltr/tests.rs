@@ -372,7 +372,9 @@ fn hevc_ltr_rolls_over_with_an_idr_before_16_bit_poc_limit() {
     assert!(!references.needs_idr_rollover(HEVC_POC_ROLLOVER_FRAMES + 10));
 
     // After IDR at frame 1, rollover fires at frame 1 + HEVC_POC_ROLLOVER_FRAMES (well before 2^15).
-    assert!(HEVC_POC_ROLLOVER_FRAMES < (1 << 15));
+    const {
+        assert!(HEVC_POC_ROLLOVER_FRAMES < (1 << 15));
+    }
     let idr = references.plan(1, true);
     references.accepted(1, &idr);
     assert!(!references.needs_idr_rollover(HEVC_POC_ROLLOVER_FRAMES));
