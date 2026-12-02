@@ -4,8 +4,6 @@
  *
  * Windows builds with SUNSHINE_ENABLE_PYROWAVE use
  * src/platform/windows/pyrowave_encode.cpp instead.
- *
- * Linux builds use src/platform/linux/pyrowave_encode.cpp.
  */
 #include "pyrowave_host.h"
 

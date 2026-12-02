@@ -38,9 +38,6 @@ observe_call = 'add_client_display_warning(tree, args, session, client, joining)
 capture_call = '(void) args; (void) session; (void) client;' if legacy_observer else 'session.client_display_warning_requested = client_display_warning_requested(args, client, proc::proc.resolve_app(session.appid));'
 mode_parser = function('  std::optional<config::video_t::virtual_display_mode_e> parse_virtual_display_mode_override(')
 layout_parser = function('  std::optional<config::video_t::virtual_display_layout_e> parse_virtual_display_layout_override(')
-linux = (source / 'platform/linux/private_display.cpp').read_text()
-start = linux.index('    const auto mode = session.virtual_display_mode_override.value_or(config::video.virtual_display_mode);', linux.index('  prepare_result_t prepare_session('))
-selection = linux[start:linux.index('\n    session.virtual_display = false;', start)]
 precedence = r'''
  {
    // The first warning wins, and a refused stream never carries one.
@@ -120,11 +117,6 @@ void observe(pt::ptree &tree, const args_t &args, const rtsp_stream::launch_sess
  (void) args; (void) client;
 ''' + observe_call + r'''
 }
-bool linux_requests_virtual(const rtsp_stream::launch_session_t &session) {
- struct { bool requested = false; } result;
-''' + selection + r'''
- return result.requested;
-}
 int main(int argc, char **argv) {
  using Mode = config::video_t::virtual_display_mode_e;
  using Prep = config::video_t::dd_t::config_option_e;
@@ -157,7 +149,6 @@ int main(int argc, char **argv) {
  rtsp_stream::launch_session_t physical;
  physical.client_virtual_display_override = false;
  physical.virtual_display_mode_override = Mode::disabled;
- assert(!linux_requests_virtual(physical));
  check("0", true, physical);
  check("0", true, physical, false, 200, "resume");
  check("absent", false, physical);
@@ -180,12 +171,10 @@ int main(int argc, char **argv) {
  check("0", true, physical); // App-mode request is overridden by explicit wire 0.
  proc::application->virtual_screen = true;
  actual = physical; actual.virtual_display = true;
- assert(linux_requests_virtual(actual));
  check("0", false, actual); // Legacy app flag still wins in this production path.
  proc::application = App {};
  proc::application->output_name_override = "DP-1";
  physical.output_name_override = "DP-1";
- assert(!linux_requests_virtual(physical));
  check("0", false, physical); // Explicit app physical beats global virtual.
  proc::application = App {}; physical.output_name_override.reset();
  client->virtual_display_mode_override = "disabled";

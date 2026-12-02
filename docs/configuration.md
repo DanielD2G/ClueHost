@@ -864,15 +864,6 @@ controller of another client. This option does not create or redirect controller
             When enabled, Sunshine will pass through native pen/touch events from Moonlight clients.
             <br>
             This can be useful to disable for older applications without native pen/touch support.
-            <br>
-            <br>
-            On macOS, a pen is posted as a tablet device, so apps that read pressure, tilt, and the eraser
-            see them. Fingers are emulated by default: a tap clicks, one or two fingers scroll, and
-            holding a finger before moving it drags. This needs the same Accessibility permission as mouse and keyboard input.
-            <br>
-            <br>
-            On macOS 27 and later, fingers can reach the Mac as a real touchscreen instead. That needs a build
-            you sign yourself with a capability from Apple, and a Moonlight client that sends native touch. See [Direct touch on macOS 27](macos_touch.md).
         </td>
     </tr>
     <tr>
@@ -3444,8 +3435,6 @@ PyroWave is unchanged. Example: `pacing_group_demand_limit = true`.
         <td>wlr</td>
         <td>Capture for wlroots based Wayland compositors via wlr-screencopy-unstable-v1. It is possible to capture
             virtual displays in e.g. Hyprland using this method in a user-session host.
-            The experimental Hyprland machine-service subset uses physical KMS capture;
-            see <a href="linux/hyprland.md">its supported contract</a>.
             @note{Applies to Linux only.}</td>
     </tr>
     <tr>

@@ -7,9 +7,6 @@
 #include <mutex>
 
 #include "src/remote_display_topology.h"
-#include "src/platform/linux/private_display_resume_policy.h"
-#include "src/platform/linux/private_display_capacity.h"
-#include "src/platform/linux/private_display_cleanup_policy.h"
 
 namespace {
   using remote_display_topology::mode_t;
@@ -925,42 +922,6 @@ TEST(RemoteDisplayTopology, NormalReservationCanRecomposeThroughPlatformRuntime)
   EXPECT_EQ(composed.front().configured_mode.width, 2560);
   EXPECT_EQ(composed.front().configured_mode.height, 1440);
   EXPECT_EQ(composed.front().configured_mode.refresh_hz, 120);
-}
-
-TEST(RemoteDisplayTopology, LinuxCrossClientResumeRetainsOneAppOwnedDisplay) {
-  remote_display_topology::coordinator_t coordinator;
-  std::vector<remote_display_topology::node_t> composed;
-  std::vector<std::string> removed;
-  coordinator.set_runtime_callbacks({
-    .create_or_reclaim = [](const auto &, const auto &, const auto &) { return true; },
-    .apply_composed_topology = [&](const auto &nodes) { composed = nodes; return true; },
-    .exact_target_has_current_mode_and_dxgi = [](const auto &uuid, const auto &) { return std::optional<std::string> {uuid}; },
-    .remove_owned_display = [&](const auto &uuid) { removed.push_back(uuid); return true; },
-  });
-  const auto app = coordinator.reserve_normal_game_identity("deck", "Deck", {2560, 1440, 120});
-  ASSERT_TRUE(app.accepted);
-  // Disconnecting the transport leaves the app and its display lease alive.
-  const std::string owner {platf::linux_private_display::resume_policy::reservation_owner("mac", "deck", app.token)};
-  const auto resumed = coordinator.reserve_normal_game_identity(owner, "Mac", {3024, 1890, 120, true});
-  ASSERT_TRUE(resumed.accepted);
-  EXPECT_FALSE(resumed.newly_reserved);
-  EXPECT_EQ(resumed.token, app.token);
-  ASSERT_TRUE(coordinator.reapply_composed_topology());
-  ASSERT_EQ(composed.size(), 1);
-  EXPECT_EQ(composed.front().id, "deck");
-  EXPECT_EQ(composed.front().label, "Mac");
-  EXPECT_EQ(composed.front().configured_mode.width, 3024);
-  EXPECT_EQ(composed.front().configured_mode.height, 1890);
-  EXPECT_EQ(composed.front().configured_mode.refresh_hz, 120);
-  EXPECT_TRUE(composed.front().configured_mode.hdr);
-
-  // Only an explicit Remote Monitor request adds the Mac's separate output.
-  ASSERT_TRUE(coordinator.activate_or_resume("mac", "Mac", {3024, 1890, 120}, 1).ready);
-  ASSERT_EQ(composed.size(), 2);
-  coordinator.release_normal_game_identity("deck", app.token);
-  ASSERT_EQ(composed.size(), 1);
-  EXPECT_EQ(composed.front().id, "mac");
-  EXPECT_EQ(removed, std::vector<std::string> {"deck"});
 }
 
 TEST(RemoteDisplayTopology, NormalReservationResolvesHdrCapabilityBeforeRecompose) {
@@ -1887,75 +1848,6 @@ TEST(RemoteDisplayTopology, FailedConnectorRemovalRemainsPendingWithoutBlockingG
   EXPECT_EQ(coordinator.managed_client_identity_count(), 0u);
 }
 
-TEST(RemoteDisplayTopology, DrainedPendingRoleReceivesBoundedGuardedRetriesBeforeReconciliation) {
-  namespace cleanup = platf::linux_private_display::cleanup_policy;
-  remote_display_topology::coordinator_t coordinator;
-  coordinator.set_runtime_callbacks({
-    .apply_composed_topology = [](const auto &) { return false; },
-  });
-  const auto desktop = coordinator.reserve_normal_game_identity("desktop", "Desktop", {});
-  coordinator.release_idle_normal_game_identities(false, false);
-  ASSERT_TRUE(coordinator.normal_game_release_pending());
-  ASSERT_FALSE(coordinator.has_live_managed_client_identity());
-
-  std::mutex lifecycle, display;
-  std::atomic<std::uint64_t> generation {1};
-  constexpr std::array delays {std::chrono::milliseconds(0), std::chrono::milliseconds(0)};
-  unsigned attempts = 0;
-  const auto result = cleanup::run_delayed_restore_with_retries(
-    lifecycle, display, generation, 1,
-    [&] { return !coordinator.protected_remote_monitor_client_ids().empty(); },
-    [&](auto, auto) {
-      EXPECT_TRUE(coordinator.normal_game_release_pending());
-      EXPECT_EQ(coordinator.managed_client_identity_count(), 1u);
-      return ++attempts == 3;
-    }, [] { return true; }, delays, {}, std::chrono::seconds(30),
-    [&](const auto claim) {
-      EXPECT_EQ(claim, generation.load());
-      const auto locks = std::async(std::launch::async, [&] {
-        const bool lifecycle_available = lifecycle.try_lock();
-        if (lifecycle_available) lifecycle.unlock();
-        const bool display_available = display.try_lock();
-        if (display_available) display.unlock();
-        return std::pair {lifecycle_available, display_available};
-      }).get();
-      EXPECT_FALSE(locks.first);
-      EXPECT_TRUE(locks.second);
-      coordinator.complete_restored_normal_game_cleanup();
-    }
-  );
-  ASSERT_EQ(result, cleanup::result_e::restored);
-  EXPECT_EQ(attempts, 3u);
-  EXPECT_EQ(coordinator.managed_client_identity_count(), 0u);
-  EXPECT_FALSE(coordinator.retain_normal_game_capture("desktop", desktop.token));
-}
-
-TEST(RemoteDisplayTopology, ExhaustedGuardedRetriesPreserveDrainedPendingRecoveryState) {
-  namespace cleanup = platf::linux_private_display::cleanup_policy;
-  remote_display_topology::coordinator_t coordinator;
-  coordinator.set_runtime_callbacks({
-    .apply_composed_topology = [](const auto &) { return false; },
-  });
-  coordinator.reserve_normal_game_identity("desktop", "Desktop", {});
-  coordinator.release_idle_normal_game_identities(false, false);
-  std::mutex lifecycle, display;
-  std::atomic<std::uint64_t> generation {1};
-  constexpr std::array delays {std::chrono::milliseconds(0), std::chrono::milliseconds(0)};
-  unsigned attempts = 0;
-  const auto result = cleanup::run_delayed_restore_with_retries(
-    lifecycle, display, generation, 1,
-    [&] { return !coordinator.protected_remote_monitor_client_ids().empty(); },
-    [&](auto, auto) { ++attempts; return false; },
-    [] { return true; }, delays, {}, std::chrono::seconds(30),
-    [&](auto) { ADD_FAILURE() << "failed physical restore cleared recovery state"; coordinator.complete_restored_normal_game_cleanup(); }
-  );
-  EXPECT_EQ(result, cleanup::result_e::failed);
-  EXPECT_EQ(attempts, 3u);
-  EXPECT_EQ(coordinator.managed_client_identity_count(), 1u);
-  EXPECT_TRUE(coordinator.normal_game_release_pending());
-  EXPECT_FALSE(coordinator.has_live_managed_client_identity());
-}
-
 TEST(RemoteDisplayTopology, IdleDesktopReleaseAndRestoreCompletionPreserveRetainedMonitors) {
   remote_display_topology::coordinator_t coordinator;
   std::vector<std::string> removed;
@@ -2570,7 +2462,7 @@ TEST(RemoteDisplayTopology, CapacityReductionRetainsOwnersAndCaptureUntilRelease
   EXPECT_EQ(coordinator.managed_client_identity_count(), 4);
 }
 
-TEST(RemoteDisplayTopology, CapacityNeverExceedsDriverEightOrInventsMissingLinuxOutputs) {
+TEST(RemoteDisplayTopology, CapacityNeverExceedsDriverEight) {
   remote_display_topology::coordinator_t coordinator;
   std::size_t capacity = 100;
   coordinator.set_runtime_callbacks({.client_identity_capacity = [&capacity] { return capacity; }});
@@ -2581,59 +2473,6 @@ TEST(RemoteDisplayTopology, CapacityNeverExceedsDriverEightOrInventsMissingLinux
   EXPECT_EQ(coordinator.snapshot({})["capacity"]["max"], 0);
   EXPECT_TRUE(coordinator.reserve_normal_game_identity("0", "Existing", {}).accepted);
   EXPECT_FALSE(coordinator.reserve_normal_game_identity("new", "New", {}).accepted);
-
-  using platf::linux_private_display::configured_client_output_capacity;
-  const auto no_connected_output = [](const auto &) { return false; };
-  const std::vector<std::string> legacy {"Virtual-1", "Virtual-2", "Virtual-3", "Virtual-4"};
-  const std::vector<std::string> expanded {"Virtual-1", "Virtual-2", "Virtual-3", "Virtual-4", "Virtual-5", "Virtual-6", "Virtual-7", "Virtual-8"};
-  EXPECT_EQ(configured_client_output_capacity(expanded, legacy, no_connected_output), 4);
-  EXPECT_EQ(configured_client_output_capacity(expanded, expanded, no_connected_output), 8);
-  EXPECT_EQ(configured_client_output_capacity({"Virtual-6", "Virtual-6", "HDMI-1", "Virtual-9"}, expanded, no_connected_output), 1);
-  EXPECT_EQ(configured_client_output_capacity(expanded, {}, no_connected_output), 0);
-}
-
-TEST(RemoteDisplayTopology, ExplicitPhysicalOutputAdmitsFirstNormalStreamOrRemoteMonitor) {
-  using platf::linux_private_display::configured_client_output_capacity;
-  // Match the production DRM validator: the provisioned physical/dummy output
-  // is connected; the other configured names do not resolve to valid outputs.
-  const auto connected_output = [](const auto &name) { return name == "HDMI-A-1"; };
-  const std::vector<std::string> configured {"HDMI-A-1", "HDMI-A-1", "HDMI-A-missing", "Virtual-9"};
-  ASSERT_EQ(configured_client_output_capacity(configured, {}, connected_output), 1);
-  EXPECT_EQ(configured_client_output_capacity({"HDMI-A-1", "Virtual-1", "Virtual-1"}, {"Virtual-1"}, connected_output), 2);
-
-  for (const bool remote_monitor : {false, true}) {
-    remote_display_topology::coordinator_t coordinator;
-    coordinator.set_runtime_callbacks({
-      .create_or_reclaim = [](const auto &, const auto &, const auto &) { return true; },
-      .apply_composed_topology = [](const auto &) { return true; },
-      .exact_target_has_current_mode_and_dxgi = [](const auto &, const auto &) { return std::optional<std::string> {"HDMI-A-1"}; },
-      .client_identity_capacity = [&] { return configured_client_output_capacity(configured, {}, connected_output); },
-    });
-    if (remote_monitor) {
-      EXPECT_TRUE(coordinator.activate_or_resume("first", "First", {}, 1).ready);
-    } else {
-      EXPECT_TRUE(coordinator.reserve_normal_game_identity("first", "First", {}).accepted);
-    }
-    EXPECT_EQ(coordinator.snapshot({})["capacity"], (nlohmann::json {{"max", 1}, {"used", 1}}));
-    EXPECT_FALSE(coordinator.reserve_normal_game_identity("second", "Second", {}).accepted);
-    EXPECT_FALSE(coordinator.activate_or_resume("second", "Second", {}, 1).accepted);
-  }
-}
-
-TEST(RemoteDisplayTopology, MissingExplicitOutputsCannotAdmitAnyClient) {
-  using platf::linux_private_display::configured_client_output_capacity;
-  const std::vector<std::string> configured {"HDMI-A-missing", "HDMI-A-missing", "Virtual-9"};
-  const auto no_connected_output = [](const auto &) { return false; };
-  remote_display_topology::coordinator_t coordinator;
-  std::size_t created = 0;
-  coordinator.set_runtime_callbacks({
-    .create_or_reclaim = [&](const auto &, const auto &, const auto &) { ++created; return true; },
-    .client_identity_capacity = [&] { return configured_client_output_capacity(configured, {}, no_connected_output); },
-  });
-  EXPECT_EQ(coordinator.snapshot({})["capacity"]["max"], 0);
-  EXPECT_FALSE(coordinator.reserve_normal_game_identity("normal", "Normal", {}).accepted);
-  EXPECT_FALSE(coordinator.activate_or_resume("remote", "Remote", {}, 1).accepted);
-  EXPECT_EQ(created, 0);
 }
 
 TEST(RemoteDisplayTopology, NormalStreamUsesSavedBelowCenterWithoutRecomposingPeers) {

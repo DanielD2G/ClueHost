@@ -6,7 +6,6 @@ on:
   push:
     branches:
       - master
-      - arch-repo
   workflow_dispatch:
 
 concurrency:
@@ -26,20 +25,13 @@ jobs:
           ref: master
           fetch-depth: 0
 
-      - name: Assemble static site and Arch repository
+      - name: Assemble static site
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p _site
           cp -a gh-pages-template/. _site/
           rm -f _site/.readthedocs.yaml _site/_config.yml
-
-          if git fetch --depth=1 origin refs/heads/arch-repo; then
-            mkdir -p _site/arch
-            git archive --format=tar FETCH_HEAD | tar -xf - -C _site/arch
-          else
-            echo 'The Arch repository has not been published yet.' >_site/arch-repository-pending.txt
-          fi
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d  # v6.0.0

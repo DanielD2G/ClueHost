@@ -119,26 +119,10 @@ jobs:
       daily_gamepad_pfx_base64: ${{ secrets.NIGHTLY_GAMEPAD_PFX_BASE64 }}
       daily_gamepad_pfx_password: ${{ secrets.NIGHTLY_GAMEPAD_PFX_PASSWORD }}
 
-  linux:
-    needs: prepare
-    if: needs.prepare.outputs.should_build == 'true'
-    permissions:
-      contents: read
-    uses: ./.github/workflows/ci-archlinux.yml
-    with:
-      release_commit: ${{ needs.prepare.outputs.commit }}
-      release_version: ${{ needs.prepare.outputs.version }}
-      release_channel: nightly
-      use_self_hosted: false
-      validation_only: true
-      build_tests: true
-      artifact_retention_days: 7
-      cache_namespace: host-linux-v1
-
   publish:
-    needs: [prepare, build, linux]
+    needs: [prepare, build]
     if: >-
-      needs.build.result == 'success' && needs.linux.result == 'success' && vars.DAILY_RELEASE_ENABLED == 'true' &&
+      needs.build.result == 'success' && vars.DAILY_RELEASE_ENABLED == 'true' &&
       inputs.publish == true
     runs-on: ubuntu-latest
     permissions:
@@ -183,13 +167,6 @@ jobs:
           overwrite: true
       - name: Verify finalized provenance, identity and complete asset set
         run: python scripts/daily_release.py verify --assets daily-assets --product Vibepollo
-      - name: Download qualified Linux package from this run
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          name: build-Archlinux
-          path: linux-assets
-      - name: Verify and include the installable Linux package
-        run: python scripts/daily_release.py linux --assets daily-assets --linux-assets linux-assets --product Vibepollo
       - name: Prepare transparent prerelease notes
         run: |
           set -euo pipefail
@@ -266,7 +243,7 @@ jobs:
           rm -f "$dispatch_payload"
 
   summary:
-    needs: [prepare, build, linux, publish]
+    needs: [prepare, build, publish]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -275,7 +252,6 @@ jobs:
           ENABLED: ${{ vars.DAILY_RELEASE_ENABLED }}
           PREPARE_RESULT: ${{ needs.prepare.result }}
           BUILD_RESULT: ${{ needs.build.result }}
-          LINUX_RESULT: ${{ needs.linux.result }}
           PUBLISH_RESULT: ${{ needs.publish.result }}
           DAILY_TAG: ${{ needs.prepare.outputs.tag }}
           DAILY_COMMIT: ${{ needs.prepare.outputs.commit }}
@@ -286,6 +262,6 @@ jobs:
             echo "Activation: ${ENABLED:-disabled}"
             echo "Source: $DAILY_COMMIT; tag: $DAILY_TAG"
             echo "Skip reason: ${SKIP_REASON:-none}"
-            echo "Prepare: $PREPARE_RESULT; Windows: $BUILD_RESULT; Linux: $LINUX_RESULT; publish: $PUBLISH_RESULT"
+            echo "Prepare: $PREPARE_RESULT; Windows: $BUILD_RESULT; publish: $PUBLISH_RESULT"
             echo 'Failed uploads retain a draft for inspection; no existing daily identity is replaced. Review failed jobs before any manual recovery.'
           } >> "$GITHUB_STEP_SUMMARY"
