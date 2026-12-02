@@ -16,7 +16,7 @@ generated block (or the whole file for whole-file generated modules), takes this
 and reports success; run this tool afterwards to regenerate from the merged sources. A conflict
 in hand-written text around a generated block stays a normal conflict.
 """
-import argparse, json, pathlib, re, shutil, subprocess, sys, tomllib
+import argparse, importlib.util, json, pathlib, re, shutil, subprocess, sys, tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DRIVER = 'rubylight-generated'
@@ -28,13 +28,14 @@ SETTINGS_MARKERS = ('<!-- BEGIN GENERATED SETTINGS -->', '<!-- END GENERATED SET
 
 
 class Doc:
-    def __init__(self, path, command=None, cwd=None, markers=None, inputs=(), render=None):
+    def __init__(self, path, command=None, cwd=None, markers=None, inputs=(), render=None, check_command=None):
         self.path = path
         self.command = command
         self.cwd = cwd
         self.markers = markers
         self.inputs = inputs
         self.render = render
+        self.check_command = check_command
 
 
 # ---------- Host settings catalog loader & helpers ----------
@@ -1027,7 +1028,8 @@ DOCS = [
         (NIGHTJAR_SETTINGS_TOML, 'client/scripts/generate-settings.py', 'client/app/src/main/res/', 'client/app/src/main/java/')),
     Doc('client/docs/devices.md', ['node', 'scripts/device-docs.mjs'], 'client',
         ('<!-- device-results:start -->', '<!-- device-results:end -->'),
-        ('client/scripts/device-docs.mjs', 'client/site/data/device-results.json')),
+        ('client/scripts/device-docs.mjs', 'client/site/data/device-results.json'),
+        check_command=['node', 'scripts/device-docs.mjs', '--check']),
     # Nightjar settings generated from client/protocol/policy/settings.toml (standalone client/scripts/generate-settings.py)
     Doc('client/protocol/policy/src/settings_catalog_gen.rs',
         [sys.executable, 'scripts/generate-settings.py', '--target', 'protocol/policy/src/settings_catalog_gen.rs'], 'client',
@@ -1084,10 +1086,50 @@ def regenerate(doc, root=ROOT, catalog=None):
         raise RuntimeError(f'{" ".join(doc.command)} failed for {doc.path}: {(out.stderr or out.stdout).strip()}')
 
 
+_NIGHTJAR_GEN_CACHE = {}
+
+
+def _load_nightjar_gen(root):
+    script = (root / 'client/scripts/generate-settings.py').resolve()
+    cached = _NIGHTJAR_GEN_CACHE.get(script)
+    if cached is not None:
+        return cached
+    spec = importlib.util.spec_from_file_location('nightjar_generate_settings', script)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f'Unable to load {script}')
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    _NIGHTJAR_GEN_CACHE[script] = mod
+    return mod
+
+
+def _is_nightjar_settings_doc(doc):
+    return doc.render is None and NIGHTJAR_SETTINGS_TOML in doc.inputs
+
+
+def _run_check_command(doc, root):
+    program = shutil.which(doc.check_command[0])
+    if not program:
+        raise RuntimeError(f'{doc.check_command[0]} is not on PATH (needed for {doc.path})')
+    out = subprocess.run([program, *doc.check_command[1:]], cwd=root / doc.cwd, capture_output=True, text=True)
+    if out.returncode == 0:
+        return False
+    combined = (out.stderr or '') + '\n' + (out.stdout or '')
+    if 'out of date' in combined.lower() or 'stale' in combined.lower():
+        return True
+    raise RuntimeError(f'{" ".join(doc.check_command)} failed for {doc.path}: {combined.strip()}')
+
+
 def run_all(check, docs=None, root=ROOT):
     stale = []
-    targets = docs or DOCS
+    targets = list(docs or DOCS)
     catalog = load_catalog(root) if any(d.render is not None for d in targets) else None
+    nightjar_docs = [d for d in targets if _is_nightjar_settings_doc(d)]
+    nightjar_stale = None
+    if nightjar_docs:
+        gen = _load_nightjar_gen(root)
+        rel_targets = [d.path.removeprefix('client/') for d in nightjar_docs]
+        nightjar_stale = {f'client/{p}' for p in gen.run(targets=rel_targets, check=check, root=root / 'client')}
     for doc in targets:
         path = root / doc.path
         if doc.render is not None:
@@ -1099,6 +1141,14 @@ def run_all(check, docs=None, root=ROOT):
                 if not check:
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_bytes(rendered)
+            continue
+        if _is_nightjar_settings_doc(doc):
+            if doc.path in nightjar_stale:
+                stale.append(doc.path)
+            continue
+        if check and doc.check_command is not None:
+            if _run_check_command(doc, root):
+                stale.append(doc.path)
             continue
         before = path.read_bytes() if path.exists() else None
         try:
