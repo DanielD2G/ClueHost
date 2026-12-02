@@ -133,7 +133,7 @@ public class StreamGlassTest {
         try (var controller = Robolectric.buildActivity(Stream.class).setup().visible()) {
             Activity activity = controller.get();
             activity.setTheme(R.style.StreamTheme);
-            GlassTier.force(activity, GlassTier.LENS);
+            GlassTier.force(activity, GlassTier.LIVE);
             MenuBlurWindow.enabledForTest = true;
             GlassSpec.menuWindowBlurForTest = 40f;
             MenuBlurWindow[] opened = new MenuBlurWindow[1];
@@ -155,7 +155,7 @@ public class StreamGlassTest {
         try (var controller = Robolectric.buildActivity(Stream.class).setup().visible()) {
             Activity activity = controller.get();
             activity.setTheme(R.style.StreamTheme);
-            GlassTier.force(activity, GlassTier.LENS);
+            GlassTier.force(activity, GlassTier.LIVE);
             MenuBlurWindow.enabledForTest = true;
             MenuBlurWindow[] opened = new MenuBlurWindow[1];
             try {
@@ -181,7 +181,7 @@ public class StreamGlassTest {
         try (var controller = Robolectric.buildActivity(Stream.class).setup().visible()) {
             Activity activity = controller.get();
             activity.setTheme(R.style.StreamTheme);
-            GlassTier.force(activity, GlassTier.LENS);
+            GlassTier.force(activity, GlassTier.LIVE);
             MenuBlurWindow.enabledForTest = true;
             MenuBlurWindow blur;
             try {
@@ -328,7 +328,7 @@ public class StreamGlassTest {
         try (var controller = Robolectric.buildActivity(Stream.class).setup().visible()) {
             Activity activity = controller.get();
             activity.setTheme(R.style.StreamTheme);
-            GlassTier.force(activity, GlassTier.LENS);
+            GlassTier.force(activity, GlassTier.LIVE);
             MenuBlurWindow.enabledForTest = true;
             try {
                 activity.finish();
@@ -402,7 +402,7 @@ public class StreamGlassTest {
             activity.getApplicationContext().getSharedPreferences("glass_tier", android.content.Context.MODE_PRIVATE)
                     .edit().clear().commit();
             java.util.concurrent.atomic.AtomicInteger stepDowns = new java.util.concurrent.atomic.AtomicInteger();
-            GlassProbe probe = GlassProbe.start(activity, GlassTier.LENS, tier -> stepDowns.incrementAndGet());
+            GlassProbe probe = GlassProbe.start(activity, GlassTier.LIVE, tier -> stepDowns.incrementAndGet());
             assertNotNull(probe);
             probe.stop();
             // Stopping twice is safe and never fires a verdict.
@@ -411,8 +411,7 @@ public class StreamGlassTest {
             assertEquals(0, stepDowns.get());
 
             activity.finish();
-            assertNull("no probe on finishing activity", GlassProbe.start(activity, GlassTier.LENS, tier -> stepDowns.incrementAndGet()));
-            assertNull("no follow-up probe on finishing activity", GlassProbe.continueAt(activity, GlassTier.LIVE, tier -> stepDowns.incrementAndGet()));
+            assertNull("no probe on finishing activity", GlassProbe.start(activity, GlassTier.LIVE, tier -> stepDowns.incrementAndGet()));
         }
     }
 

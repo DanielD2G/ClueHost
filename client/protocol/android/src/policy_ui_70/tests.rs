@@ -4,7 +4,6 @@ use super::*;
 
 fn device() -> Device {
     Device {
-        lens: true,
         live: true,
         ..Device::default()
     }
@@ -12,16 +11,16 @@ fn device() -> Device {
 
 #[test]
 fn tiers_land_and_step_by_key() {
-    assert_eq!(tier_land(device(), None), "lens");
+    assert_eq!(tier_land(device(), None), "live");
     assert_eq!(
         tier_land(
             Device {
-                lens: false,
+                live: false,
                 ..device()
             },
             None
         ),
-        "live"
+        "baked"
     );
     assert_eq!(
         tier_land(device(), Some("LIVE")),
@@ -29,8 +28,13 @@ fn tiers_land_and_step_by_key() {
         "Android's stored enum name reads"
     );
     assert_eq!(
+        tier_land(device(), Some("LENS")),
+        "live",
+        "legacy stored lens tier maps to live"
+    );
+    assert_eq!(
         tier_land(device(), Some("glass")),
-        "lens",
+        "live",
         "an unknown stored name is no verdict"
     );
     assert_eq!(
@@ -53,7 +57,7 @@ fn tiers_land_and_step_by_key() {
         ),
         "solid"
     );
-    assert_eq!(tier_step_down("lens"), "live");
+    assert_eq!(tier_step_down("lens"), "baked");
     assert_eq!(tier_step_down("LIVE"), "baked");
     assert_eq!(tier_step_down("solid"), "solid");
     assert_eq!(tier_step_down(""), "baked");

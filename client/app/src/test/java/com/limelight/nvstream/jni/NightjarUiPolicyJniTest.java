@@ -15,11 +15,12 @@ import org.junit.Test;
 public class NightjarUiPolicyJniTest {
     @Test
     public void tiersLandAndStep() {
-        assertEquals("lens", NightjarUiPolicyJni.tierLand(true, true, false, false, false, false, false, null));
-        assertEquals("live", NightjarUiPolicyJni.tierLand(true, true, false, false, false, false, false, "LIVE"));
-        assertEquals("baked", NightjarUiPolicyJni.tierLand(true, true, false, false, false, false, true, null));
-        assertEquals("solid", NightjarUiPolicyJni.tierLand(true, true, false, true, false, true, false, null));
-        assertEquals("live", NightjarUiPolicyJni.tierStepDown("lens"));
+        assertEquals("live", NightjarUiPolicyJni.tierLand(true, false, false, false, false, false, null));
+        assertEquals("live", NightjarUiPolicyJni.tierLand(true, false, false, false, false, false, "LIVE"));
+        assertEquals("live", NightjarUiPolicyJni.tierLand(true, false, false, false, false, false, "LENS"));
+        assertEquals("baked", NightjarUiPolicyJni.tierLand(true, false, false, false, false, true, null));
+        assertEquals("solid", NightjarUiPolicyJni.tierLand(true, false, true, false, true, false, null));
+        assertEquals("baked", NightjarUiPolicyJni.tierStepDown("lens"));
         assertEquals("baked", NightjarUiPolicyJni.tierStepDown("LIVE"));
     }
 

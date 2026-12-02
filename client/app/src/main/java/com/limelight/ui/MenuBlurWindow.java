@@ -40,7 +40,7 @@ final class MenuBlurWindow {
 
     /** The rule: an Android that has the call, a tier that can afford live glass, and the system's switch on right now. */
     static boolean allowed(int api, GlassTier tier, boolean systemSwitch) {
-        return api >= Build.VERSION_CODES.S && (tier == GlassTier.LENS || tier == GlassTier.LIVE) && systemSwitch;
+        return api >= Build.VERSION_CODES.S && tier == GlassTier.LIVE && systemSwitch;
     }
 
     static boolean systemSwitch(Activity owner) {

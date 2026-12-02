@@ -8,7 +8,7 @@
  * {@code nightjar_core} via {@link NightjarJni#ensureLibraryLoaded()}.
  *
  * <p>Tiers, form factors, sources, hints and events cross as their stable keys: tiers
- * {@code lens|live|baked|solid} (an upper-case stored name reads too), forms
+ * {@code live|baked|solid} (an upper-case or legacy {@code lens} stored name reads too), forms
  * {@code phone|handheld|tv|desktop}, sources {@code touch|mouse|keyboard|remote|pad}, hints
  * {@code go|more|back}, events {@code focus_tick|confirm|back|toggle|snap_grid|reject|launch_start}.
  */
@@ -24,7 +24,7 @@ public final class NightjarUiPolicyJni {
 
     // glass_probe: tier
     /** Where a device lands; {@code stored} is the probe's kept verdict or null. Returns a tier key. */
-    public static native String tierLand(boolean lens, boolean live, boolean lowRam, boolean powerSave,
+    public static native String tierLand(boolean live, boolean lowRam, boolean powerSave,
                                          boolean thermalSevere, boolean highContrast,
                                          boolean crashGuardTripped, String stored);
     /** One tier down, as a failed probe steps; an unknown key reads as baked. */

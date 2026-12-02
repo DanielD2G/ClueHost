@@ -91,7 +91,7 @@ public class ControlCenterSurfaceTest {
         GlassSpec.menuWindowBlurForTest = null;
         try (var controller = Robolectric.buildActivity(StreamGlassTest.Stream.class).setup().visible()) {
             Activity activity = controller.get();
-            GlassTier.force(activity, GlassTier.LENS);
+            GlassTier.force(activity, GlassTier.LIVE);
             try {
                 assertEquals("Obsidian Ruby 7.0 ships zero menu window blur", 0, GlassSpec.menuWindowBlurPx(activity));
                 int windows = windows();
@@ -147,7 +147,7 @@ public class ControlCenterSurfaceTest {
     public void closedItHoldsNoWindowNoListenerAndNoViewAndOpenOneBlurWindowAtItsOwnBounds() {
         try (var controller = Robolectric.buildActivity(StreamGlassTest.Stream.class).setup().visible()) {
             Activity activity = controller.get();
-            GlassTier.force(activity, GlassTier.LENS);
+            GlassTier.force(activity, GlassTier.LIVE);
             try {
                 settle();
                 int windows = windows();
@@ -231,7 +231,7 @@ public class ControlCenterSurfaceTest {
         for (String event : new String[] {"blur", "saver", "heat"}) {
             try (var controller = Robolectric.buildActivity(StreamGlassTest.Stream.class).setup().visible()) {
                 Activity activity = controller.get();
-                GlassTier.force(activity, GlassTier.LENS);
+                GlassTier.force(activity, GlassTier.LIVE);
                 try {
                     next = new Registry();
                     int windows = windows();
@@ -297,7 +297,7 @@ public class ControlCenterSurfaceTest {
         for (String why : cases) {
             try (var controller = Robolectric.buildActivity(StreamGlassTest.Stream.class).setup().visible()) {
                 Activity activity = controller.get();
-                GlassTier.force(activity, why.equals("tier") ? GlassTier.BAKED : GlassTier.LENS);
+                GlassTier.force(activity, why.equals("tier") ? GlassTier.BAKED : GlassTier.LIVE);
                 highContrast(why.equals("contrast"));
                 try {
                     next = new Registry();
@@ -342,7 +342,7 @@ public class ControlCenterSurfaceTest {
     public void aStreamThatIsGoingLeavesNoBlurBehind() {
         try (var controller = Robolectric.buildActivity(StreamGlassTest.Stream.class).setup().visible()) {
             Activity activity = controller.get();
-            GlassTier.force(activity, GlassTier.LENS);
+            GlassTier.force(activity, GlassTier.LIVE);
             try {
                 int windows = windows();
                 StreamMenu menu = build(activity);

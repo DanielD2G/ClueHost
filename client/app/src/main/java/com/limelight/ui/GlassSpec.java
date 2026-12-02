@@ -25,10 +25,6 @@ final class GlassSpec {
     final int shadowColor;
     final float shadowY;
     final float shadowBlur;
-    final float lensWidth;
-    final float lensBlur;
-    final float lensSaturate;
-    final float lensBrightness;
 
     private static final Map<String, GlassSpec> CACHE = new HashMap<>();
 
@@ -85,10 +81,6 @@ final class GlassSpec {
         shadowColor = color(res, pkg, prefix + "shadow_color");
         shadowY = dimen(res, pkg, prefix + "shadow_y");
         shadowBlur = dimen(res, pkg, prefix + "shadow_blur");
-        lensWidth = dimen(res, pkg, prefix + "lens_width");
-        lensBlur = dimen(res, pkg, prefix + "lens_blur");
-        lensSaturate = number(res, pkg, prefix + "lens_saturate");
-        lensBrightness = number(res, pkg, prefix + "lens_brightness");
     }
 
     private static float dimen(Resources res, String pkg, String name) {

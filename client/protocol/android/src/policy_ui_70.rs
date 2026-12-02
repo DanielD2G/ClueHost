@@ -288,7 +288,6 @@ fn gate(stream_active: jboolean, haptics: jboolean, sounds: jboolean) -> Gate {
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarUiPolicyJni_tierLand(
     mut env: JNIEnv,
     _: JClass,
-    lens: jboolean,
     live: jboolean,
     low_ram: jboolean,
     power_save: jboolean,
@@ -298,7 +297,6 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarUiPolicyJni_tierL
     stored: JString,
 ) -> jstring {
     let device = Device {
-        lens: lens != 0,
         live: live != 0,
         low_ram: low_ram != 0,
         power_save: power_save != 0,
