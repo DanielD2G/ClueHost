@@ -26,9 +26,6 @@ helpers = (source / 'platform/windows/display_helper_request_helpers.cpp').read_
 # Wiring guard: the builder behavior is exercised by test_component_display_helper_saved_placement.
 assert 'apply_saved_stream_layout(builder, saved, target->device_id, layout_flags.isolated)' in helpers
 webrtc = (source / 'webrtc_stream.cpp').read_text()
-linux = (source / 'platform/linux/private_display.cpp').read_text()
-start = linux.index('    auto effective_video = config::video;')
-linux_fields = linux[start:linux.index('    const auto parsed = display_device::parse_configuration', start)]
 
 client_start = launch.index('      if (!verified_client->virtual_display_mode_override.empty())')
 client_end = launch.index('      launch_session->unique_id =', client_start)
@@ -200,10 +197,6 @@ bool web_requests_virtual(const std::shared_ptr<rtsp_stream::launch_session_t> &
 void finish_web_display_route(const std::shared_ptr<rtsp_stream::launch_session_t> &session, bool request_virtual_display) {
 """ + web_physical_resolution + r"""
 }
-auto linux_preparation(const rtsp_stream::launch_session_t &session) {
-""" + linux_fields + r"""
- return effective_video.dd.configuration_option;
-}
 namespace display_helper_integration::helpers {
 class SessionDisplayConfigurationHelper {
 public:
@@ -228,22 +221,17 @@ int main() {
    display_helper_integration::helpers::SessionDisplayConfigurationHelper helper(config::video, *session);
    ++count;
    if (helper.effective_video_config_.dd.configuration_option != expected_windows) { std::cerr << "FAIL RTSP " << name << "\n"; ++failed; }
-   ++count;
-   if (linux_preparation(*session) != expected) { std::cerr << "FAIL Linux RTSP " << name << "\n"; ++failed; }
    auto resumed = assemble_resume(client, app, args);
    resumed->virtual_display = virtual_target;
    display_helper_integration::helpers::SessionDisplayConfigurationHelper resume_helper(config::video, *resumed);
-   count += 2;
+   ++count;
    if (resume_helper.effective_video_config_.dd.configuration_option != expected_windows) { std::cerr << "FAIL resume " << name << "\n"; ++failed; }
-   if (linux_preparation(*resumed) != expected) { std::cerr << "FAIL Linux resume " << name << "\n"; ++failed; }
    if (args.empty() && !app.virtual_display) {
      auto web_session = assemble_webrtc(client, app);
      web_session->virtual_display = virtual_target;
      display_helper_integration::helpers::SessionDisplayConfigurationHelper web_helper(config::video, *web_session);
      ++count;
      if (web_helper.effective_video_config_.dd.configuration_option != expected_windows) { std::cerr << "FAIL WebRTC " << name << "\n"; ++failed; }
-     ++count;
-     if (linux_preparation(*web_session) != expected) { std::cerr << "FAIL Linux WebRTC " << name << "\n"; ++failed; }
    }
  };
  check("physical inherited VerifyOnly", {}, {}, Prep::verify_only, {}, false);
@@ -265,9 +253,8 @@ int main() {
  check("Vibepollo legacy app virtual-display beats global VerifyOnly", {}, app, Prep::ensure_active);
  const auto legacy_browser_app = assemble_webrtc({}, app);
  ++count;
- if (legacy_browser_app->virtual_display || legacy_browser_app->app_metadata->virtual_screen ||
-     linux_preparation(*legacy_browser_app) != Prep::verify_only) {
-   std::cerr << "FAIL browser app with only the legacy virtual-display field must preserve Linux physical capture\n"; ++failed;
+ if (legacy_browser_app->virtual_display || legacy_browser_app->app_metadata->virtual_screen) {
+   std::cerr << "FAIL browser app with only the legacy virtual-display field must preserve physical capture\n"; ++failed;
  }
  Client client; client.virtual_display_mode_override = "shared";
  check("client mode beats global VerifyOnly", client, {}, Prep::ensure_active);
