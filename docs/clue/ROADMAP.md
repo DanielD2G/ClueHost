@@ -42,6 +42,19 @@ Mediciones de Clue (TB323FU a 165 Hz, HEVC 150 Mbps, Vibepollo P1 con split-fram
 | Audio | WASAPI compartido (~10 ms), Opus de 5 ms | `platform/windows/audio.cpp:410` | Aceptable |
 | Extensiones | `x-ss-video.captureTiming` (timestamp de captura + sync de reloj), FEC status `0x5502`, RFI | `rtsp.cpp:2169`, `stream.cpp:1744` | Base para F3 |
 
+## Estado (2026-12-02)
+
+| Fase | Estado | Detalle |
+|---|---|---|
+| F0 build e instalación | Hecho | MSYS2 UCRT64 + .NET 8 SDK; `tools/clue/install.sh`, `setup-admin.ps1` (firewall + `ClueHostService`), `switch.ps1` |
+| F0 línea base A/A | Hecho, 1 corrida por host | ClueHost = Apollo dentro de 0.1 ms. El contenido no llegó a 165 fps (ver informe) |
+| F0.4 instrumentación | Parcial | Logs present→snapshot y recepción→inyección. Falta el log por frame de encode/envío |
+| F1 entrada | Implementado | Hilo propio de alta prioridad. En reposo, recepción→inyección = 0.03 ms. Falta A/B con contención |
+| F2 follow-present | Implementado, apagado por defecto | En el host, −2 ms de present→snapshot. La ganancia de punta a punta no está demostrada y el p99 de queue→present está para revisar |
+| Solo Windows | Hecho (archivos enteros) | Rama `clue/windows-only` integrada. Quedan bloques `#ifdef` en archivos compartidos y submódulos de Linux |
+
+Informe: [measurements/2026-12-02-f0-f1-f2.md](measurements/2026-12-02-f0-f1-f2.md).
+
 ## Fases
 
 ### F0 — Arranque y línea base
