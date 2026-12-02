@@ -717,6 +717,7 @@ name = "butterpollo-win-abi"
 version = "7.1.2"
 dependencies = [
  "bindgen",
+ "sha2",
  "windows",
 ]
 
