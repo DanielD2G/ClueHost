@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Installs the local ClueHost build next to the installed Vibepollo/Apollo, without touching it.
+#   - binaries and assets: cmake --install build --prefix C:/ClueHost
+#   - config: C:/ClueHost/config, created once (own identity, own ports, Clue's encoder settings);
+#     apps.json is copied from Apollo so the same apps (e.g. "Clue Bitrate Test") exist.
+# ClueHost listens on base port 57989 (Apollo keeps 47989), under the name "ClueHost".
+# Usage: tools/clue/install.sh [build-dir=build] [prefix=C:/ClueHost]
+set -euo pipefail
+here="$(cd "$(dirname "$0")/../.." && pwd)"
+build="${1:-$here/build}"
+prefix="${2:-C:/ClueHost}"
+apollo_cfg="/c/Program Files/Apollo/config"
+CMAKE="${CMAKE:-/c/msys64/ucrt64/bin/cmake.exe}"
+
+# Only what a side-by-side run needs: drivers stay those of the installed Apollo.
+for component in application assets; do
+  "$CMAKE" --install "$build" --prefix "$prefix" --component "$component" >/dev/null
+done
+# The service wrapper runs ClueHost as SYSTEM in the user session, like ApolloService does for
+# Vibepollo; the virtual display driver is only managed correctly from there.
+mkdir -p "$prefix/tools"
+cp "$build/tools/sunshinesvc.exe" "$prefix/tools/sunshinesvc.exe"
+cfg="$prefix/config"
+mkdir -p "$cfg"
+if [ ! -f "$cfg/sunshine.conf" ]; then
+  cat > "$cfg/sunshine.conf" <<'EOF'
+# ClueHost: same capture/encoder settings as the measured Vibepollo setup, own name and ports.
+sunshine_name = ClueHost
+port = 57989
+capture = ddx
+av1_mode = 3
+nvenc_split_encode = enabled
+nvenc_twopass = disabled
+dd_use_sunshine_virtual_display_driver = enabled
+playnite_enabled = false
+steam_enabled = false
+# Clue experiments (see docs/clue/ROADMAP.md). Off = stock behaviour.
+clue_capture_follow_present = disabled
+EOF
+fi
+# apps.json also carries the host identity (host_uuid, host_name): drop it so ClueHost gets its own.
+[ -f "$cfg/apps.json" ] || grep -vE '^\s*"host_(uuid|name)":' "$apollo_cfg/apps.json" > "$cfg/apps.json"
+echo "installed to $prefix (config: $cfg)"
