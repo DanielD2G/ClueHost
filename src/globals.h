@@ -14,6 +14,15 @@
 extern thread_pool_util::ThreadPool task_pool;
 
 /**
+ * @brief Clue: a dedicated single-threaded, high-priority pool for input work.
+ *
+ * Every input task (packet injection, key repeats, touch/pen repeats, controller
+ * timers and feedback) runs here, so input state stays serialized on one thread
+ * without queueing behind unrelated work on @ref task_pool.
+ */
+extern thread_pool_util::ThreadPool input_task_pool;
+
+/**
  * @brief A boolean flag to indicate whether the cursor should be displayed.
  */
 extern bool display_cursor;

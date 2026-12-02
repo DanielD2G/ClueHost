@@ -158,7 +158,7 @@ namespace input {
 
     ~gamepad_t() {
       if (id >= 0) {
-        task_pool.push([id = this->id]() {
+        input_task_pool.push([id = this->id]() {
           free_gamepad(platf_input, id);
         });
       }
@@ -209,11 +209,11 @@ namespace input {
     ++gamepad.back_timeout_generation;
     ++gamepad.home_release_generation;
     if (gamepad.home_release_id) {
-      task_pool.cancel(gamepad.home_release_id);
+      input_task_pool.cancel(gamepad.home_release_id);
       gamepad.home_release_id = nullptr;
     }
     if (gamepad.back_timeout_id) {
-      task_pool.cancel(gamepad.back_timeout_id);
+      input_task_pool.cancel(gamepad.back_timeout_id);
       gamepad.back_timeout_id = nullptr;
     }
     if (gamepad.id >= 0) {
@@ -236,6 +236,8 @@ namespace input {
     std::vector<uint8_t> data;
     uint64_t guide_permission_state = 1;
     bool guide_press_allowed = true;
+    // Clue: when the control stream queued this packet, for receive -> injection latency.
+    std::chrono::steady_clock::time_point received {};
   };
 
   struct input_t {
@@ -916,7 +918,7 @@ namespace input {
         mouse_press_owner[BUTTON_LEFT] = nullptr;
       };
 
-      input->mouse_left_button_timeout = task_pool.pushDelayed(std::move(f), 10ms).task_id;
+      input->mouse_left_button_timeout = input_task_pool.pushDelayed(std::move(f), 10ms).task_id;
 
       return;
     }
@@ -1074,7 +1076,7 @@ namespace input {
     native_repeat = platf::keyboard_uses_native_repeat(platf_input, host.key);
 #endif
     if (!native_repeat) send_key_and_modifiers(held, input->shortcutFlags);
-    input->key_press_repeat_id = task_pool.pushDelayed(repeat_key, config::input.key_repeat_period, input, key_code).task_id;
+    input->key_press_repeat_id = input_task_pool.pushDelayed(repeat_key, config::input.key_repeat_period, input, key_code).task_id;
   }
 
   bool passthrough_guide_key(input_t &input, uint16_t key_code, bool release, bool guide_press_allowed = true) {
@@ -1118,7 +1120,7 @@ namespace input {
         return;
       }
       if (input->repeating_key == key_code) {
-        task_pool.cancel(input->key_press_repeat_id);
+        input_task_pool.cancel(input->key_press_repeat_id);
         input->key_press_repeat_id = nullptr;
       }
       release_key(it->second);
@@ -1170,7 +1172,7 @@ namespace input {
       send_key_and_modifiers(held, input->shortcutFlags);
     }
     refresh_shortcut_flags(*input);
-    task_pool.cancel(input->key_press_repeat_id);
+    input_task_pool.cancel(input->key_press_repeat_id);
     input->key_press_repeat_id = nullptr;
     input->repeating_key = key_code;
     bool native_repeat = false;
@@ -1181,7 +1183,7 @@ namespace input {
     native_repeat = platf::keyboard_uses_native_repeat(platf_input, host.key);
 #endif
     if (!native_repeat && config::input.key_repeat_delay.count() > 0) {
-      input->key_press_repeat_id = task_pool.pushDelayed(repeat_key, config::input.key_repeat_delay, input, key_code).task_id;
+      input->key_press_repeat_id = input_task_pool.pushDelayed(repeat_key, config::input.key_repeat_delay, input, key_code).task_id;
     }
   }
 
@@ -1752,7 +1754,7 @@ namespace input {
 
             gamepad.synthetic_home_down = true;
             send_gamepad_state(gamepad);
-            if (gamepad.home_release_id) task_pool.cancel(gamepad.home_release_id);
+            if (gamepad.home_release_id) input_task_pool.cancel(gamepad.home_release_id);
             const auto release_generation = ++gamepad.home_release_generation;
             auto release = [input, controller, release_generation]() {
               auto &gamepad = input->gamepads[controller];
@@ -1763,14 +1765,14 @@ namespace input {
             };
             // The shared input worker must continue servicing mouse, keyboard,
             // controller packets and disconnects throughout the Home pulse.
-            gamepad.home_release_id = task_pool.pushDelayed(std::move(release), 100ms).task_id;
+            gamepad.home_release_id = input_task_pool.pushDelayed(std::move(release), 100ms).task_id;
           };
 
-          gamepad.back_timeout_id = task_pool.pushDelayed(std::move(f), config::input.back_button_timeout).task_id;
+          gamepad.back_timeout_id = input_task_pool.pushDelayed(std::move(f), config::input.back_button_timeout).task_id;
         }
       } else if (gamepad.back_timeout_id) {
         ++gamepad.back_timeout_generation;
-        task_pool.cancel(gamepad.back_timeout_id);
+        input_task_pool.cancel(gamepad.back_timeout_id);
         gamepad.back_timeout_id = nullptr;
       }
     }
@@ -2075,6 +2077,21 @@ namespace input {
   }
 
   /**
+   * @brief Clue: log how long an input packet took from the control stream to the OS.
+   *
+   * Runs only on the input worker, so the static logger is never shared between threads.
+   * The periodic line (min/max/avg over 10 s) is what ClueClient's measurement tools read.
+   * @param received When the control stream queued the packet (the oldest one, if batched).
+   */
+  void clue_record_input_latency(std::chrono::steady_clock::time_point received) {
+    if (received == std::chrono::steady_clock::time_point {}) {
+      return;
+    }
+    static logging::min_max_avg_periodic_logger<double> logger(info, "Clue input receive->inject latency", "ms", std::chrono::seconds(10));
+    logger.collect_and_log(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - received).count());
+  }
+
+  /**
    * @brief Called on a thread pool thread to process an input message.
    * @param input The input context pointer.
    */
@@ -2203,6 +2220,7 @@ namespace input {
           passthrough(input, (PSS_STEAM_CONTROLLER_ATTRIBUTES_PACKET) payload);
           break;
       }
+      clue_record_input_latency(entry.received);
     }
 
     bool schedule_next = false;
@@ -2215,7 +2233,7 @@ namespace input {
       }
     }
     if (schedule_next) {
-      task_pool.push(passthrough_next_message, std::move(input));
+      input_task_pool.push(passthrough_next_message, std::move(input));
     }
   }
 
@@ -2243,7 +2261,7 @@ namespace input {
       }
     }
     if (schedule_input_task) {
-      task_pool.push(passthrough_next_message, input);
+      input_task_pool.push(passthrough_next_message, input);
     }
   }
 
@@ -2257,15 +2275,15 @@ namespace input {
       if (input->input_closed) return;
       schedule_worker = geometry::request_serialized_worker_wake(input->input_queue_task_scheduled);
     }
-    if (schedule_worker) task_pool.push(passthrough_next_message, input);
+    if (schedule_worker) input_task_pool.push(passthrough_next_message, input);
 
     // The recurring timer holds only a weak reference and stops when reset
     // seals the session input queue.
-    task_pool.pushDelayed(input_geometry_refresh_tick, 50ms, weak_input);
+    input_task_pool.pushDelayed(input_geometry_refresh_tick, 50ms, weak_input);
   }
 
   void start_input_geometry_refresh(const std::shared_ptr<input_t> &input) {
-    task_pool.pushDelayed(input_geometry_refresh_tick, 50ms, std::weak_ptr<input_t> {input});
+    input_task_pool.pushDelayed(input_geometry_refresh_tick, 50ms, std::weak_ptr<input_t> {input});
   }
 
   /**
@@ -2346,11 +2364,12 @@ namespace input {
         std::move(input_data),
         input->guide_permission_state.load(std::memory_order_acquire),
         (permission & crypto::PERM::input_controller) != crypto::PERM::_no,
+        std::chrono::steady_clock::now(),
       });
       schedule_input_task = geometry::request_serialized_worker_wake(input->input_queue_task_scheduled);
     }
     if (schedule_input_task) {
-      task_pool.push(passthrough_next_message, input);
+      input_task_pool.push(passthrough_next_message, input);
     }
   }
 
@@ -2379,10 +2398,10 @@ namespace input {
 
     // Finish any in-flight packet on the single input worker, then release.
     // No producer may enqueue another press after the queue is sealed above.
-    task_pool.push([input]() {
-      task_pool.cancel(input->key_press_repeat_id);
+    input_task_pool.push([input]() {
+      input_task_pool.cancel(input->key_press_repeat_id);
       input->key_press_repeat_id = nullptr;
-      task_pool.cancel(input->mouse_left_button_timeout);
+      input_task_pool.cancel(input->mouse_left_button_timeout);
       input->mouse_left_button_timeout = nullptr;
       for (int x = 1; x < mouse_press.size(); ++x) {
         if (mouse_press_owner[x] == input.get()) {
@@ -2460,7 +2479,7 @@ namespace input {
     start_input_geometry_refresh(input);
 
     // Workaround to ensure new frames will be captured when a client connects
-    task_pool.pushDelayed([]() {
+    input_task_pool.pushDelayed([]() {
       if (mouse_controller) {
         mouse_controller->move_relative({1, 1});
         mouse_controller->move_relative({-1, -1});

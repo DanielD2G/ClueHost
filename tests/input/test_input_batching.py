@@ -53,6 +53,8 @@ struct worker_t {
     }
   }
 } task_pool;
+auto &input_task_pool = task_pool;  // Clue: production input runs on input_task_pool
+inline void clue_record_input_latency(std::chrono::steady_clock::time_point) {}
 namespace input {
   using bytes_t = std::vector<std::uint8_t>;
   std::vector<bytes_t> dispatched;

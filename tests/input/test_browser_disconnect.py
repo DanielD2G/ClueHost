@@ -93,6 +93,8 @@ struct worker_t {
   std::vector<std::function<void()>> tasks;
   void push(std::function<void()> f) { tasks.push_back(std::move(f)); }
 } task_pool;
+auto &input_task_pool = task_pool;  // Clue: production input runs on input_task_pool
+inline void clue_record_input_latency(std::chrono::steady_clock::time_point) {}
 std::vector<std::string> closed_sessions;
 void close_session(const std::string &id) { closed_sessions.push_back(id); }
 '''

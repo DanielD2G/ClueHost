@@ -723,6 +723,11 @@ int main(int argc, char *argv[]) {
 #endif
 
   task_pool.start(1);
+  // Clue: input gets its own high-priority worker instead of sharing task_pool.
+  input_task_pool.start(1, []() {
+    platf::set_thread_name("Input::worker");
+    platf::adjust_thread_priority(platf::thread_priority_e::critical);
+  });
 
 #if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
   // Keep tray shutdown inside main's lifetime, including early startup returns.
@@ -825,8 +830,10 @@ int main(int argc, char *argv[]) {
     VDISPLAY::closeVDisplayDevice();
 #endif
     shutdown_phase_state.set(shutdown_phase::phase_e::task_pool_stop);
+    input_task_pool.stop();
     task_pool.stop();
     shutdown_phase_state.set(shutdown_phase::phase_e::task_pool_join);
+    input_task_pool.join();
     task_pool.join();
   });
 
@@ -1278,8 +1285,10 @@ int main(int argc, char *argv[]) {
 #endif
 
   shutdown_phase_state.set(shutdown_phase::phase_e::task_pool_stop);
+  input_task_pool.stop();
   task_pool.stop();
   shutdown_phase_state.set(shutdown_phase::phase_e::task_pool_join);
+  input_task_pool.join();
   task_pool.join();
   runtime_teardown_guard.disable();
 

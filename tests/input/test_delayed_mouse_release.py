@@ -70,6 +70,8 @@ struct worker_t {
   }
   void fire() { take_timer()(); }
 } task_pool;
+auto &input_task_pool = task_pool;  // Clue: production input runs on input_task_pool
+inline void clue_record_input_latency(std::chrono::steady_clock::time_point) {}
 namespace thread_pool_util { using ThreadPool = worker_t; }
 namespace task_pool_util { using TaskPool = worker_t; }
 #define DISABLE_LEFT_BUTTON_DELAY ((worker_t::task_id_t) 0x01)

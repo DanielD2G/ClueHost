@@ -348,7 +348,7 @@ namespace platf {
       auto &gamepad = gamepads[nr];
 
       if (gamepad.repeat_task) {
-        task_pool.cancel(gamepad.repeat_task);
+        input_task_pool.cancel(gamepad.repeat_task);
         gamepad.repeat_task = nullptr;
       }
 
@@ -473,7 +473,7 @@ namespace platf {
       << "largeMotor: "sv << (int) largeMotor << std::endl
       << "smallMotor: "sv << (int) smallMotor;
 
-    task_pool.push(&vigem_t::rumble, (vigem_t *) userdata, target, largeMotor, smallMotor);
+    input_task_pool.push(&vigem_t::rumble, (vigem_t *) userdata, target, largeMotor, smallMotor);
   }
 
   void CALLBACK ds4_notify(
@@ -491,8 +491,8 @@ namespace platf {
       << util::hex(led_color.Green).to_string_view() << ' '
       << util::hex(led_color.Blue).to_string_view() << std::endl;
 
-    task_pool.push(&vigem_t::rumble, (vigem_t *) userdata, target, largeMotor, smallMotor);
-    task_pool.push(&vigem_t::set_rgb_led, (vigem_t *) userdata, target, led_color.Red, led_color.Green, led_color.Blue);
+    input_task_pool.push(&vigem_t::rumble, (vigem_t *) userdata, target, largeMotor, smallMotor);
+    input_task_pool.push(&vigem_t::set_rgb_led, (vigem_t *) userdata, target, led_color.Red, led_color.Green, led_color.Blue);
   }
 
   /**
@@ -919,7 +919,7 @@ namespace platf {
         std::lock_guard lock {penRepeatState->mutex};
         penRepeatState->enabled = false;
         ++penRepeatState->generation;
-        if (penRepeatState->task) task_pool.cancel(penRepeatState->task);
+        if (penRepeatState->task) input_task_pool.cancel(penRepeatState->task);
         penRepeatState->task = nullptr;
         // A task already popped from the pool can still run after cancel().
         // It retains the control block and sees a null owner before touching
@@ -930,7 +930,7 @@ namespace platf {
         std::lock_guard lock {touchRepeatState->mutex};
         touchRepeatState->enabled = false;
         ++touchRepeatState->generation;
-        if (touchRepeatState->task) task_pool.cancel(touchRepeatState->task);
+        if (touchRepeatState->task) input_task_pool.cancel(touchRepeatState->task);
         touchRepeatState->task = nullptr;
         touchRepeatState->owner = nullptr;
       }
@@ -1106,7 +1106,7 @@ namespace platf {
 
   void schedule_touch_repeat_locked(const std::shared_ptr<pointer_repeat_state_t> &state, const std::uint64_t generation) {
     state->enabled = true;
-    state->task = task_pool.pushDelayed(repeat_touch, ISPI_REPEAT_INTERVAL, state, generation).task_id;
+    state->task = input_task_pool.pushDelayed(repeat_touch, ISPI_REPEAT_INTERVAL, state, generation).task_id;
   }
 
   void schedule_touch_repeat(client_input_raw_t *raw) {
@@ -1120,13 +1120,13 @@ namespace platf {
     std::lock_guard lock {state->mutex};
     state->enabled = false;
     ++state->generation;
-    if (state->task) task_pool.cancel(state->task);
+    if (state->task) input_task_pool.cancel(state->task);
     state->task = nullptr;
   }
 
   void schedule_pen_repeat_locked(const std::shared_ptr<pointer_repeat_state_t> &state, const std::uint64_t generation) {
     state->enabled = true;
-    state->task = task_pool.pushDelayed(repeat_pen, ISPI_REPEAT_INTERVAL, state, generation).task_id;
+    state->task = input_task_pool.pushDelayed(repeat_pen, ISPI_REPEAT_INTERVAL, state, generation).task_id;
   }
 
   void schedule_pen_repeat(client_input_raw_t *raw) {
@@ -1140,7 +1140,7 @@ namespace platf {
     std::lock_guard lock {state->mutex};
     state->enabled = false;
     ++state->generation;
-    if (state->task) task_pool.cancel(state->task);
+    if (state->task) input_task_pool.cancel(state->task);
     state->task = nullptr;
   }
 
@@ -1918,9 +1918,9 @@ namespace platf {
       // Repeat at least every 100ms to keep the 16-bit timestamp field from overflowing
       gamepad.last_report_ts = now;
       if (gamepad.repeat_task) {
-        task_pool.delay(gamepad.repeat_task, DS4_KEEPALIVE_INTERVAL);
+        input_task_pool.delay(gamepad.repeat_task, DS4_KEEPALIVE_INTERVAL);
       } else {
-        gamepad.repeat_task = task_pool.pushDelayed(ds4_keepalive_send, DS4_KEEPALIVE_INTERVAL, vigem, nr).task_id;
+        gamepad.repeat_task = input_task_pool.pushDelayed(ds4_keepalive_send, DS4_KEEPALIVE_INTERVAL, vigem, nr).task_id;
       }
     }
   }
