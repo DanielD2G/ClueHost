@@ -32,9 +32,8 @@ pub fn call(request: Option<&str>) -> String {
     match req.get("op").and_then(Value::as_str) {
         Some("pairing_is_link") => json!({"ok": PairingUri::extract(text).is_some()}).to_string(),
         Some("pairing_parse") => {
-            let parsed = PairingUri::extract(text)
-                .and_then(PairingUri::parse)
-                .map(|p| {
+            let parsed = PairingUri::extract(text).and_then(|extracted| {
+                PairingUri::parse(extracted).map(|p| {
                     json!({
                         "otp": p.otp,
                         "passphrase": p.passphrase,
@@ -45,9 +44,11 @@ pub fn call(request: Option<&str>) -> String {
                         "shown_address": p.shown_address(),
                         "port": p.port,
                         "cert_sha256_hex": hex(&p.cert_sha256),
+                        "extracted": extracted,
                         "to_uri": p.to_uri(),
                     })
-                });
+                })
+            });
             json!({"ok": parsed}).to_string()
         }
         Some("invite_is_link") => json!({"ok": InviteUri::extract(text).is_some()}).to_string(),
@@ -125,6 +126,14 @@ mod tests {
         .unwrap();
         assert_eq!(parsed["ok"]["shown_name"], "My PC");
         assert_eq!(parsed["ok"]["port"], 47989);
+        assert_eq!(parsed["ok"]["extracted"], pairing.trim());
+
+        let chat = format!("Pair with my PC: {} (expires soon)", pairing.trim());
+        let parsed_chat: Value = serde_json::from_str(&call(Some(
+            &json!({"op": "pairing_parse", "text": chat}).to_string(),
+        )))
+        .unwrap();
+        assert_eq!(parsed_chat["ok"]["extracted"], pairing.trim());
     }
 
     #[test]

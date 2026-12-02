@@ -136,12 +136,14 @@ impl Streaming {
     }
 
     /// Syncs direct Steam Deck HID emission with stream input rules and Quick Suspend state,
-    /// and flushes any pending back-grip/pad-click button changes.
+    /// starts the hidraw reader on Steam Deck announce independently of motion settings,
+    /// and flushes any pending back-grip/pad-click button transitions.
     pub fn sync_deck_imu(&self, window: *mut SDL_Window, pads: &mut Gamepads) {
         let sending = self.direct_rules(window).pads && !self.quick_suspend.paused();
         pads.set_deck_imu_sending(sending);
         if sending {
             let input = self.session.input_handle();
+            pads.ensure_deck_imu_started(&input, &self.shared.waker());
             pads.flush_deck_extra_buttons(&input);
         }
     }

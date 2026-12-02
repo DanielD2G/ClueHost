@@ -167,13 +167,14 @@ pub fn create(
     crate::internet_play::refresh(h);
     crate::internet_play::wait_for_stun(Duration::from_millis(2500));
     let link = link(h, secret, expires, permission).and_then(|link| {
-        // Without the rendezvous only the PC's IPv6 address or forwarded ports reach it; with
-        // neither, a link would lead nowhere.
+        // Without the rendezvous only the PC's LAN address, IPv6 address or forwarded ports reach
+        // it; with none of them, a link would lead nowhere.
         let hints = crate::internet_play::hints(&h.config_snapshot())?;
         if crate::internet_play::bound()
             && !crate::internet_play::running()
             && hints.ipv6.is_empty()
             && !hints.mapped_ports
+            && hints.lan_ipv4.is_empty()
         {
             anyhow::bail!(
                 "Play over the internet could not start on this PC, so a friend could not reach it. \

@@ -547,6 +547,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
         hostFrameClock.start(hostFrameTimes ? maxDisplayRefreshRate() : 0, hostFrameTimes,
                 hostAnnouncesClockSync(), trackContentRate || hostFrameTimes, hostFrameTimes && adaptive);
         if (asyncMode.isActive()) {
+            asyncMode.commitMode();
             asyncMode.startPerformanceHints();
         } else {
             startRendererThread();

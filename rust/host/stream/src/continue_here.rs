@@ -498,6 +498,8 @@ impl Host {
         if let Some(app) = locked(&self.current_app).as_mut() {
             app.owner = device.to_owned();
         }
+        let _ = self.device_guests.guest_live(self, 0);
+        self.device_guests.wake_sweeper();
         let canceled = locked(&self.sessions).stop_plain_streams_of_others(device);
         drop(canceled);
         self.with_session(|machine, facts, now| machine.disconnected(facts, now));
@@ -583,6 +585,7 @@ impl Host {
             app.owner = claim.previous_owner.clone();
             app.display = claim.previous_display.clone();
         }
+        self.device_guests.wake_sweeper();
         let now = Instant::now();
         let mut inner = locked(&self.moves.0);
         inner.claim = None;
@@ -655,6 +658,7 @@ impl Host {
         } else {
             return;
         }
+        self.device_guests.wake_sweeper();
         self.settings_follow(&late.to, &late.name);
         locked(&self.moves.0).notes.insert(
             late.previous_owner,

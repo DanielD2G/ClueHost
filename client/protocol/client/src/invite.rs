@@ -164,10 +164,21 @@ pub fn redeem_with_lan(
     if redeemed.is_err() && !own_tunnel {
         internet::stop(&link.unique_id);
     }
-    match redeemed {
-        Err(_) if !allow_internet => Err(INTERNET_OFF.to_owned()),
-        other => other,
+    redeemed
+}
+
+/// Builds the [`InternetPlay`] details passed to [`internet::reach`]: when `allow_internet` is
+/// false, strips all non-LAN addresses (`ipv6`, `external_ipv4`, `mapped_ports`, `endpoints`,
+/// `secret`) so only local-network probes run.
+fn reach_info(link: &InviteUri, allow_internet: bool) -> Result<InternetPlay, String> {
+    let mut info = InternetPlay::parse(&reply_of(link)).map_err(|e| e.to_string())?;
+    if !allow_internet {
+        info.ipv6.clear();
+        info.external_ipv4 = None;
+        info.mapped_ports = false;
+        info.endpoints.clear();
     }
+    Ok(info)
 }
 
 fn lan_candidates(link: &InviteUri, extra_lan: &[IpAddr]) -> Vec<IpAddr> {
@@ -191,22 +202,35 @@ fn lan_candidates(link: &InviteUri, extra_lan: &[IpAddr]) -> Vec<IpAddr> {
 fn redeem_over(
     link: &InviteUri,
     lan: &[IpAddr],
-    punch: bool,
+    allow_internet: bool,
     identity: Arc<ClientIdentity>,
     device_name: &str,
 ) -> Result<Redeemed, String> {
-    let info = InternetPlay::parse(&reply_of(link)).map_err(|e| e.to_string())?;
+    let info = reach_info(link, allow_internet)?;
     let mut answered = None;
-    let (path, address) = internet::reach(&link.unique_id, lan, Some(&info), punch, |at| {
-        let found = HostClient::new(&at.ip().to_string(), at.port(), identity.clone())
-            .and_then(|client| client.server_info_http(true));
-        match found {
-            // Another PC at that address is no answer.
-            Ok(server) if server.unique_id == link.unique_id => {
-                answered = Some(server);
-                true
+    let (path, address) = internet::reach(
+        &link.unique_id,
+        lan,
+        Some(&info),
+        allow_internet,
+        |at| {
+            let found = HostClient::new(&at.ip().to_string(), at.port(), identity.clone())
+                .and_then(|client| client.server_info_http(true));
+            match found {
+                // Another PC at that address is no answer.
+                Ok(server) if server.unique_id == link.unique_id => {
+                    answered = Some(server);
+                    true
+                }
+                _ => false,
             }
-            _ => false,
+        },
+    )
+    .map_err(|err| {
+        if !allow_internet {
+            INTERNET_OFF.to_owned()
+        } else {
+            err
         }
     })?;
     let server = answered.ok_or("the PC did not answer")?;

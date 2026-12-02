@@ -419,13 +419,16 @@ impl Gamepads {
             self.warnings.clear("input_steam_controls");
         }
     }
-    /// The controllers whose pad is a Steam Controller, a bit each: their back grips are the
-    /// pad's own, whether `gamepad` or Automatic chose it.
+    /// The controllers whose pad is a Steam Controller or virtual Steam Deck, a bit each:
+    /// their back grips are the pad's own, whether `gamepad` or Automatic chose it.
     pub(in crate::input) fn steam_pads(&self) -> u16 {
         self.profiles
             .iter()
             .filter(|(_, profile)| **profile == VHF_STEAM_CONTROLLER)
-            .fold(0, |mask, (id, _)| mask | (1 << id))
+            .map(|(&id, _)| id)
+            .chain(self.decks.keys().copied())
+            .filter(|id| *id < 16)
+            .fold(0, |mask, id| mask | (1 << id))
     }
     pub(super) fn ensure(&mut self, id: u16) -> Result<()> {
         if id >= 16 {

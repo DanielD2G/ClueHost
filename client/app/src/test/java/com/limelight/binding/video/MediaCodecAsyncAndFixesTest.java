@@ -68,6 +68,7 @@ public class MediaCodecAsyncAndFixesTest {
         static final List<Integer> releasedIndices = Collections.synchronizedList(new ArrayList<>());
         static final List<Boolean> releasedRenders = Collections.synchronizedList(new ArrayList<>());
         static volatile CountDownLatch releaseLatch;
+        static volatile RuntimeException setCallbackFailure;
 
         static void reset() {
             callback = null;
@@ -81,10 +82,15 @@ public class MediaCodecAsyncAndFixesTest {
             releasedIndices.clear();
             releasedRenders.clear();
             releaseLatch = null;
+            setCallbackFailure = null;
         }
 
         @Implementation
         public void setCallback(MediaCodec.Callback cb, Handler handler) {
+            RuntimeException failure = setCallbackFailure;
+            if (failure != null) {
+                throw failure;
+            }
             callback = cb;
             callbackHandler = handler;
         }
@@ -405,5 +411,107 @@ public class MediaCodecAsyncAndFixesTest {
         renderer.updateRenderSize(0, 0);
         assertEquals(2560, renderer.renderWidth);
         assertEquals(1600, renderer.renderHeight);
+    }
+
+    @Test
+    public void asyncSetCallbackFailureFallsBackBeforeStartButEscalatesDuringRecovery() throws Exception {
+        renderer = createRenderer(PreferenceConfiguration.FRAME_PACING_MIN_LATENCY);
+        renderer.asyncMode.prepareForSetup(MoonBridge.VIDEO_FORMAT_H265);
+        assertTrue(renderer.asyncMode.isActive());
+
+        MediaCodec codec = MediaCodec.createDecoderByType("video/hevc");
+        AsyncShadowCodec.setCallbackFailure = new IllegalStateException("refused during setup");
+        renderer.asyncMode.registerCallback(codec);
+        assertFalse("before start(), setCallback failure falls back to sync mode", renderer.asyncMode.isActive());
+
+        // Now re-enable, commit async mode as start() does, and verify recovery rethrows instead of disabling async.
+        AsyncShadowCodec.setCallbackFailure = null;
+        renderer.asyncMode.prepareForSetup(MoonBridge.VIDEO_FORMAT_H265);
+        renderer.asyncMode.registerCallback(codec);
+        renderer.asyncMode.commitMode();
+        assertTrue(renderer.asyncMode.isActive());
+
+        AsyncShadowCodec.setCallbackFailure = new IllegalStateException("refused during recovery");
+        boolean threw = false;
+        try {
+            renderer.asyncMode.registerCallback(codec);
+        } catch (IllegalStateException expected) {
+            threw = true;
+        }
+        assertTrue("after start() commits to async mode, setCallback failure must escalate", threw);
+        assertTrue("async mode must stay active so Video - CodecAsync stays alive for escalation", renderer.asyncMode.isActive());
+    }
+
+    @Test
+    public void asyncOutputFormatChangeInterleavesAfterQueuedOutputs() throws Exception {
+        renderer = createRenderer(PreferenceConfiguration.FRAME_PACING_MIN_LATENCY);
+        renderer.asyncMode.prepareForSetup(MoonBridge.VIDEO_FORMAT_H265);
+        MediaCodec codec = MediaCodec.createDecoderByType("video/hevc");
+        AsyncShadowCodec.instance = codec;
+        renderer.videoDecoder = codec;
+        renderer.videoFormat = MoonBridge.VIDEO_FORMAT_H265;
+        renderer.initialWidth = 1920;
+        renderer.initialHeight = 1080;
+        renderer.refreshRate = 60;
+        renderer.streamFrameRateMilliHz = 60_000;
+        renderer.asyncMode.registerCallback(codec);
+
+        MediaFormat initialFormat = MediaFormat.createVideoFormat("video/hevc", 1920, 1080);
+        MediaFormat updatedFormat = MediaFormat.createVideoFormat("video/hevc", 1280, 720);
+        renderer.outputFormat = initialFormat;
+
+        CountDownLatch released = new CountDownLatch(1);
+        AsyncShadowCodec.releaseLatch = released;
+        MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+        info.set(0, 16, 1000L, 0);
+
+        // Enqueue an output frame and an immediately following format change on the callback thread.
+        CountDownLatch formatApplied = new CountDownLatch(1);
+        AsyncShadowCodec.callbackHandler.post(() -> {
+            AsyncShadowCodec.callback.onOutputBufferAvailable(codec, 7, info);
+            AsyncShadowCodec.callback.onOutputFormatChanged(codec, updatedFormat);
+            // Before drainPendingOutputs runs on the next message, outputFormat must not have jumped ahead.
+            assertSame(initialFormat, renderer.outputFormat);
+            AsyncShadowCodec.callbackHandler.post(formatApplied::countDown);
+        });
+
+        assertTrue(released.await(5, TimeUnit.SECONDS));
+        assertTrue(formatApplied.await(5, TimeUnit.SECONDS));
+        assertSame("queued format change must apply in FIFO order after preceding frames", updatedFormat, renderer.outputFormat);
+    }
+
+    @Test
+    public void asyncDebtRecoveryDoesNotCallOnNoNewerOnZeroWaitMiss() throws Exception {
+        renderer = createRenderer(PreferenceConfiguration.FRAME_PACING_MAX_SMOOTHNESS);
+        renderer.asyncMode.prepareForSetup(MoonBridge.VIDEO_FORMAT_H265);
+        MediaCodec codec = MediaCodec.createDecoderByType("video/hevc");
+        AsyncShadowCodec.instance = codec;
+        renderer.videoDecoder = codec;
+        renderer.setStreamFrameRateMilliHz(60_000);
+        ReflectionHelpers.setField(renderer, "outputVsyncAvailable", false);
+
+        long now = System.nanoTime();
+        long frameNs = 1_000_000_000L / 60;
+        renderer.frameLatencyStats.onDecoderInput(5, 5, now - 25_000_000L, 0, now - 25_000_000L, (char) 0);
+        renderer.frameLatencyStats.onDecoderOutput(5, 5, now - 1_000_000L);
+        renderer.numFramesIn = 2;
+        renderer.numFramesOut = 1;
+        renderer.decoderDepthBase = 0;
+
+        long startNs = now - 2_000_000_000L;
+        renderer.debt.onOutput(1_000_000L, startNs, frameNs);
+        for (int i = 1; i <= 110; i++) {
+            renderer.debt.onOutput(24_000_000L, startNs + i * frameNs, frameNs);
+        }
+        assertTrue(renderer.debt.shouldDrop());
+
+        // Trigger 65 zero-wait async checks with no coalesced newer frame.
+        // Without the fix, 60 calls to onNoNewer() bake the 23 ms debt into the floor and clear shouldDrop().
+        MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+        for (int i = 0; i < 65; i++) {
+            renderer.framePresenter.releaseNewestOutput(5, 5, info, android.os.SystemClock.elapsedRealtimeNanos());
+        }
+        assertTrue("async zero-wait miss must not falsely bake debt into baseline via onNoNewer()",
+                renderer.debt.shouldDrop());
     }
 }

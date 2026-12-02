@@ -4,6 +4,7 @@ import java.util.ArrayDeque;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import android.media.MediaCodec;
 import android.media.MediaCodec.BufferInfo;
@@ -36,15 +37,18 @@ final class MediaCodecAsyncMode {
         int index;
         long ptsUs;
         long outputNs;
+        MediaFormat format;
     }
 
     private final MediaCodecDecoderRenderer r;
+    private final Object lifecycleLock = new Object();
 
     private volatile boolean active;
+    private volatile boolean modeCommitted;
     private volatile HandlerThread callbackThread;
     private volatile Handler callbackHandler;
     private volatile ArrayBlockingQueue<Integer> availableInputBuffers;
-    private volatile int codecGeneration;
+    private final AtomicInteger codecGeneration = new AtomicInteger();
 
     // Accessed only on callbackThread.
     private final ArrayDeque<PendingOutput> pendingOutputs = new ArrayDeque<>(16);
@@ -86,49 +90,78 @@ final class MediaCodecAsyncMode {
         return active;
     }
 
+    void commitMode() {
+        synchronized (lifecycleLock) {
+            if (active) {
+                modeCommitted = true;
+            }
+        }
+    }
+
     void prepareForSetup(int videoFormat) {
-        if (!shouldUseAsync(videoFormat)) {
+        if (r.stopping || !shouldUseAsync(videoFormat)) {
             disableAndReset();
             return;
         }
-        if (callbackThread == null || !callbackThread.isAlive()) {
-            HandlerThread thread = new HandlerThread("Video - CodecAsync", Process.THREAD_PRIORITY_URGENT_DISPLAY);
-            thread.start();
-            callbackThread = thread;
-            callbackHandler = new Handler(thread.getLooper());
+        synchronized (lifecycleLock) {
+            if (r.stopping) {
+                return;
+            }
+            modeCommitted = false;
+            quiescePosted.set(false);
+            if (callbackThread == null || !callbackThread.isAlive()) {
+                HandlerThread thread = new HandlerThread("Video - CodecAsync", Process.THREAD_PRIORITY_URGENT_DISPLAY);
+                thread.start();
+                callbackThread = thread;
+                callbackHandler = new Handler(thread.getLooper());
+            }
+            if (availableInputBuffers == null) {
+                availableInputBuffers = new ArrayBlockingQueue<>(INPUT_QUEUE_CAPACITY);
+            } else {
+                availableInputBuffers.clear();
+            }
+            active = true;
+            LimeLog.info("MediaCodec async callback mode enabled");
         }
-        if (availableInputBuffers == null) {
-            availableInputBuffers = new ArrayBlockingQueue<>(INPUT_QUEUE_CAPACITY);
-        } else {
-            availableInputBuffers.clear();
-        }
-        active = true;
-        LimeLog.info("MediaCodec async callback mode enabled");
     }
 
     /**
      * Registers {@link MediaCodec.Callback} on {@code codec} before {@code configure()} and {@code start()}.
-     * Falls back cleanly to synchronous mode if the platform refuses async registration.
+     * Falls back cleanly to synchronous mode during initial setup if the platform refuses async
+     * registration; once {@link #commitMode()} has committed to async mode, rethrows so recovery
+     * escalates cleanly to reset/rebuild instead of killing the async thread mid-stream.
      */
     void registerCallback(MediaCodec codec) {
-        if (!active || codec == null) {
+        if (codec == null) {
             return;
         }
-        Handler handler = callbackHandler;
-        if (handler == null) {
-            active = false;
-            return;
-        }
-        final int generation = ++codecGeneration;
-        ArrayBlockingQueue<Integer> inputQueue = availableInputBuffers;
-        if (inputQueue != null) {
-            inputQueue.clear();
+        final Handler handler;
+        final int generation;
+        final boolean committed;
+        synchronized (lifecycleLock) {
+            if (!active || r.stopping) {
+                return;
+            }
+            committed = modeCommitted;
+            handler = callbackHandler;
+            if (handler == null) {
+                if (committed) {
+                    throw new IllegalStateException("MediaCodec async callback handler unavailable during recovery");
+                }
+                active = false;
+                return;
+            }
+            generation = codecGeneration.incrementAndGet();
+            ArrayBlockingQueue<Integer> inputQueue = availableInputBuffers;
+            if (inputQueue != null) {
+                inputQueue.clear();
+            }
         }
         try {
             codec.setCallback(new MediaCodec.Callback() {
                 @Override
                 public void onInputBufferAvailable(MediaCodec mc, int index) {
-                    if (!active || r.stopping || generation != codecGeneration || mc != r.videoDecoder) {
+                    if (!active || r.stopping || generation != codecGeneration.get() || mc != r.videoDecoder) {
                         return;
                     }
                     ArrayBlockingQueue<Integer> queue = availableInputBuffers;
@@ -144,35 +177,17 @@ final class MediaCodecAsyncMode {
 
                 @Override
                 public void onOutputBufferAvailable(MediaCodec mc, int index, BufferInfo info) {
-                    if (!active || r.stopping || generation != codecGeneration || mc != r.videoDecoder) {
+                    if (!active || r.stopping || generation != codecGeneration.get() || mc != r.videoDecoder) {
                         return;
                     }
                     // Stamp availability at callback entry (like Punktfunk) before coalescing.
                     long outputNs = r.nowNs();
-                    synchronized (pendingOutputs) {
-                        PendingOutput item = outputPool.pollFirst();
-                        if (item == null) {
-                            item = new PendingOutput();
-                        }
-                        item.index = index;
-                        item.ptsUs = info.presentationTimeUs;
-                        item.outputNs = outputNs;
-                        pendingOutputs.addLast(item);
-                        if (!drainScheduled) {
-                            drainScheduled = true;
-                            Handler h = callbackHandler;
-                            if (h != null) {
-                                h.post(drainOutputsRunnable);
-                            } else {
-                                drainPendingOutputs();
-                            }
-                        }
-                    }
+                    enqueuePendingOutput(index, info.presentationTimeUs, outputNs, null);
                 }
 
                 @Override
                 public void onError(MediaCodec mc, CodecException e) {
-                    if (!active || r.stopping || generation != codecGeneration || mc != r.videoDecoder) {
+                    if (!active || r.stopping || generation != codecGeneration.get() || mc != r.videoDecoder) {
                         return;
                     }
                     r.recovery.handleDecoderException(e);
@@ -181,15 +196,49 @@ final class MediaCodecAsyncMode {
 
                 @Override
                 public void onOutputFormatChanged(MediaCodec mc, MediaFormat format) {
-                    if (!active || r.stopping || generation != codecGeneration || mc != r.videoDecoder) {
+                    if (!active || r.stopping || generation != codecGeneration.get() || mc != r.videoDecoder) {
                         return;
                     }
-                    r.framePresenter.onOutputFormatChanged(format);
+                    enqueuePendingOutput(-1, 0L, 0L, format);
                 }
             }, handler);
         } catch (RuntimeException e) {
+            if (committed) {
+                LimeLog.warning("MediaCodec.setCallback failed during recovery (" + e + "); escalating");
+                if (e instanceof IllegalStateException) {
+                    throw e;
+                }
+                throw new IllegalStateException("MediaCodec.setCallback failed during recovery", e);
+            }
             LimeLog.warning("MediaCodec.setCallback failed (" + e + "); falling back to sync mode");
             disableAndReset();
+        }
+    }
+
+    private void enqueuePendingOutput(int index, long ptsUs, long outputNs, MediaFormat format) {
+        synchronized (pendingOutputs) {
+            Handler h = callbackHandler;
+            if (h == null) {
+                drainScheduled = false;
+                return;
+            }
+            PendingOutput item = outputPool.pollFirst();
+            if (item == null) {
+                item = new PendingOutput();
+            }
+            item.index = index;
+            item.ptsUs = ptsUs;
+            item.outputNs = outputNs;
+            item.format = format;
+            pendingOutputs.addLast(item);
+            if (!drainScheduled) {
+                drainScheduled = true;
+                if (!h.post(drainOutputsRunnable)) {
+                    pendingOutputs.removeLast();
+                    recycleOutputLocked(item);
+                    drainScheduled = false;
+                }
+            }
         }
     }
 
@@ -236,10 +285,14 @@ final class MediaCodecAsyncMode {
      */
     int pollPendingOutput(BufferInfo outInfo) {
         synchronized (pendingOutputs) {
-            PendingOutput next = pendingOutputs.pollFirst();
+            PendingOutput next = pendingOutputs.peekFirst();
             if (next == null) {
                 return MediaCodec.INFO_TRY_AGAIN_LATER;
             }
+            if (next.format != null) {
+                return MediaCodec.INFO_OUTPUT_FORMAT_CHANGED;
+            }
+            pendingOutputs.pollFirst();
             int index = next.index;
             outInfo.set(0, 0, next.ptsUs, 0);
             recycleOutputLocked(next);
@@ -308,17 +361,29 @@ final class MediaCodecAsyncMode {
     }
 
     void stopAndJoin() {
-        HandlerThread thread = callbackThread;
-        Handler handler = callbackHandler;
-        active = false;
-        codecGeneration++;
-        wakeInputWaiters();
+        HandlerThread thread;
+        Handler handler;
+        synchronized (lifecycleLock) {
+            thread = callbackThread;
+            handler = callbackHandler;
+            active = false;
+            modeCommitted = false;
+            codecGeneration.incrementAndGet();
+            quiescePosted.set(false);
+            callbackHandler = null;
+            callbackThread = null;
+            wakeInputWaiters();
+            availableInputBuffers = null;
+        }
         if (handler != null && thread != null) {
-            handler.post(() -> {
+            if (!handler.post(() -> {
                 clearPendingOutputsLocked();
                 closePerformanceHintsLocked();
                 thread.quit();
-            });
+            })) {
+                clearPendingOutputsLocked();
+                thread.quit();
+            }
             boolean interrupted = false;
             if (Thread.currentThread() != thread) {
                 while (thread.isAlive()) {
@@ -332,10 +397,9 @@ final class MediaCodecAsyncMode {
             if (interrupted) {
                 Thread.currentThread().interrupt();
             }
+        } else {
+            clearPendingOutputsLocked();
         }
-        callbackHandler = null;
-        callbackThread = null;
-        availableInputBuffers = null;
     }
 
     private void disableAndReset() {
@@ -352,6 +416,7 @@ final class MediaCodecAsyncMode {
     }
 
     private void recycleOutputLocked(PendingOutput item) {
+        item.format = null;
         if (outputPool.size() < 32) {
             outputPool.addLast(item);
         }
@@ -371,6 +436,7 @@ final class MediaCodecAsyncMode {
                 r.codecRecoveryType.get() == MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE) {
             int outIndex;
             long workStartNs;
+            MediaFormat formatChange;
             synchronized (pendingOutputs) {
                 PendingOutput item = pendingOutputs.pollFirst();
                 if (item == null) {
@@ -379,19 +445,26 @@ final class MediaCodecAsyncMode {
                 }
                 outIndex = item.index;
                 workStartNs = item.outputNs;
-                drainInfo.set(0, 0, item.ptsUs, 0);
+                formatChange = item.format;
+                if (formatChange == null) {
+                    drainInfo.set(0, 0, item.ptsUs, 0);
+                }
                 recycleOutputLocked(item);
             }
 
             long workCpuStartNs = 0;
             try {
-                if (cpuTime) workCpuStartNs = Debug.threadCpuTimeNanos();
-                long outputDrainStartNs = r.elapsedNs();
-                r.framePresenter.handleDecodedOutput(outIndex, workStartNs, drainInfo, outputDrainStartNs);
+                if (formatChange != null) {
+                    r.framePresenter.onOutputFormatChanged(formatChange);
+                } else {
+                    if (cpuTime) workCpuStartNs = Debug.threadCpuTimeNanos();
+                    long outputDrainStartNs = r.elapsedNs();
+                    r.framePresenter.handleDecodedOutput(outIndex, workStartNs, drainInfo, outputDrainStartNs);
+                }
             } catch (IllegalStateException e) {
                 r.recovery.handleDecoderException(e);
             } finally {
-                if (workStartNs != 0 && hintsActive && performanceHints != null) {
+                if (formatChange == null && workStartNs != 0 && hintsActive && performanceHints != null) {
                     long workNs = cpuTime ? Debug.threadCpuTimeNanos() - workCpuStartNs :
                             System.nanoTime() - workStartNs;
                     if (r.submitHints) {

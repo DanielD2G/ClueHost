@@ -159,6 +159,10 @@ impl Pad {
             .deck_imu
             .as_ref()
             .map_or(0, |imu| imu.extra_buttons());
+        self.report_with_extra(deck_extra)
+    }
+
+    pub(super) fn report_with_extra(&self, deck_extra: u32) -> Report {
         Report {
             buttons: self.buttons | deck_extra,
             lt: self.lt,

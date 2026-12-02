@@ -163,7 +163,9 @@ final class MediaCodecRecovery {
                         boolean recovered = withoutKeys ?
                                 CodecRecoverySteps.rebuild("it took no input with its vendor low-latency keys", r.recoveryCodec) :
                                 r.dolbyVisionActive && r.dolbyVisionFailed ?
-                                        CodecRecoverySteps.rebuild("the stream lost its Dolby Vision metadata", r.recoveryCodec) :
+                                        CodecRecoverySteps.rebuild(r.recoveryAfterFailure ?
+                                                "the Dolby Vision decoder hung; falling back to " + r.codecSelector.dolbyVisionBaseCodec() :
+                                                "the stream lost its Dolby Vision metadata", r.recoveryCodec) :
                                 dvRuntimeFallback ?
                                         CodecRecoverySteps.rebuild("the Dolby Vision decoder failed while streaming", r.recoveryCodec) :
                                 toVulkan ? CodecRecoverySteps.rebuild("full color range needs the Vulkan renderer", r.recoveryCodec) :
@@ -278,6 +280,7 @@ final class MediaCodecRecovery {
         synchronized (r.codecRecoveryMonitor) {
             if (r.stopping) return MoonBridge.DR_OK;
             r.dolbyVisionFailed = true;
+            r.framesOutAtHangReset = -1;
             r.codecRecoveryAttempts = 0;
             LimeLog.warning("The PC sent a frame without Dolby Vision metadata; decoding the stream as " +
                     r.codecSelector.dolbyVisionBaseCodec() + " with its " +
@@ -526,18 +529,34 @@ final class MediaCodecRecovery {
             LimeLog.info("Codec recovery attempts refilled after " + (framesOut - framesOutAtLastRecovery) + " frames since the last");
             r.codecRecoveryAttempts = 0;
         }
-        if ((decision & 3) == 0) return false;
-        boolean withoutKeys = (decision & 3) == 2;
+        int action = decision & 3;
+        boolean dvFallback = false;
+        if (action == 0) {
+            if (r.dolbyVisionActive && !r.dolbyVisionFailed) {
+                dvFallback = true;
+            } else {
+                return false;
+            }
+        }
+        boolean withoutKeys = !dvFallback && action == 2;
         boolean afterReset = r.framesOutAtHangReset >= 0;
         final int generation;
         synchronized (r.codecRecoveryMonitor) {
             if (r.stopping) return true;
-            r.framesOutAtHangReset = r.numFramesOut;
-            uptimeAtHangResetMs = SystemClock.uptimeMillis();
-            hangResetWithoutKeys = withoutKeys;
-            if (withoutKeys) {
-                r.hungKeys.put(decoder, new MediaCodecDecoderRenderer.HungKeys(vendorKeys, false));
-                r.restartWithoutVendorKeys = true;
+            if (dvFallback) {
+                r.dolbyVisionFailed = true;
+                r.framesOutAtHangReset = -1;
+                r.restartWithoutVendorKeys = false;
+                hangResetWithoutKeys = false;
+                r.codecRecoveryAttempts = 0;
+            } else {
+                r.framesOutAtHangReset = r.numFramesOut;
+                uptimeAtHangResetMs = SystemClock.uptimeMillis();
+                hangResetWithoutKeys = withoutKeys;
+                if (withoutKeys) {
+                    r.hungKeys.put(decoder, new MediaCodecDecoderRenderer.HungKeys(vendorKeys, false));
+                    r.restartWithoutVendorKeys = true;
+                }
             }
             r.recoveryAfterFailure = true;
             generation = ++r.hangResetGeneration;
@@ -546,7 +565,10 @@ final class MediaCodecRecovery {
         }
         r.asyncMode.requestQuiesce();
         r.asyncMode.wakeInputWaiters();
-        if (withoutKeys) {
+        if (dvFallback) {
+            LimeLog.warning(r.telemetry.decoderName() + " took no input for " + deltaMs +
+                    " ms; falling back to " + r.codecSelector.dolbyVisionBaseCodec() + " base layer");
+        } else if (withoutKeys) {
             LimeLog.warning(r.telemetry.decoderName() + " took no input for " + deltaMs + " ms with its vendor low-latency keys" +
                     (afterReset ? ", again after a reset" : "") + "; setting it up again without them: " +
                     MediaCodecTelemetry.describeKeys(vendorKeys));
@@ -554,7 +576,8 @@ final class MediaCodecRecovery {
             LimeLog.warning(r.telemetry.decoderName() + " took no input for " + deltaMs + " ms; resetting it");
         }
         long timeoutMs = r.hangResetTimeoutMs;
-        String recovery = withoutKeys ? "its setup without vendor low-latency keys" : "its reset";
+        String recovery = dvFallback ? "its fallback to " + r.codecSelector.dolbyVisionBaseCodec() :
+                withoutKeys ? "its setup without vendor low-latency keys" : "its reset";
         Thread watchdog = new Thread(() -> {
             long deadlineNs = System.nanoTime() + timeoutMs * 1_000_000L;
             try {

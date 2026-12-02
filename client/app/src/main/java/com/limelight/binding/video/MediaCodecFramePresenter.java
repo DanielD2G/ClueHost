@@ -341,8 +341,11 @@ final class MediaCodecFramePresenter {
                     return outIndex;
                 }
                 if (depth >= 1) {
-                    // In async mode, check already-coalesced outputs without blocking or calling dequeueOutputBuffer.
-                    int newer = r.asyncMode.isActive() ? r.asyncMode.pollPendingOutput(info) :
+                    // In async mode, check already-coalesced outputs without blocking callbackThread.
+                    // Never call onNoNewer() on a zero-wait async check, or debt gets falsely baked
+                    // into the baseline instead of waiting for a coalesced recovery window.
+                    boolean async = r.asyncMode.isActive();
+                    int newer = async ? r.asyncMode.pollPendingOutput(info) :
                             r.videoDecoder.dequeueOutputBuffer(info, DecoderQueuePolicy.Debt.WAIT_US);
                     if (newer >= 0) {
                         long nowNs = r.nowNs();
@@ -357,7 +360,7 @@ final class MediaCodecFramePresenter {
                         noteDebt(lastIndex);
                     } else if (newer == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                         outIndex = newer;
-                    } else {
+                    } else if (!async) {
                         r.debt.onNoNewer();
                         logDebtEvent();
                     }

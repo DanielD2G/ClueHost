@@ -186,6 +186,7 @@ impl Gamepads {
                 pad.report(),
                 self.analog_scrolling,
                 self.mouse_fixed_step,
+                self.mouse_emulation_sensitivity,
                 now,
                 queue,
             );

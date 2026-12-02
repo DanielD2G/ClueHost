@@ -74,6 +74,7 @@ pub struct Gamepads {
     mouse_emulation: bool,
     analog_scrolling: crate::config::AnalogScrolling,
     mouse_fixed_step: bool,
+    mouse_emulation_sensitivity: u32,
     touchpad_as_mouse: bool,
     disable_rumble: bool,
     rumble_feel: nightjar_policy::rumble::RumbleFeel,
@@ -220,6 +221,7 @@ impl Gamepads {
         self.mouse_emulation = settings.controller_mouse;
         self.analog_scrolling = settings.analog_scrolling;
         self.mouse_fixed_step = settings.mouse_fixed_step;
+        self.mouse_emulation_sensitivity = settings.mouse_emulation_sensitivity;
         self.touchpad_as_mouse = settings.gamepad_touchpad_as_mouse;
         self.disable_rumble = settings.disable_rumble;
         self.rumble_feel = settings.rumble_feel;

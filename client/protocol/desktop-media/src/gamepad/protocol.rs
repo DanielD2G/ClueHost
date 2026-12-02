@@ -675,13 +675,26 @@ fn pad_host_buttons(buttons: u32, controller_identity: bool) -> u32 {
 }
 
 pub(super) fn send_state(pad: &Pad, mask: u16, queue: &mut InputQueue) {
+    let deck_extra = pad
+        .deck_imu
+        .as_ref()
+        .map_or(0, |imu| imu.extra_buttons());
+    send_state_with_extra(pad, deck_extra, mask, queue);
+}
+
+pub(super) fn send_state_with_extra(
+    pad: &Pad,
+    deck_extra: u32,
+    mask: u16,
+    queue: &mut InputQueue,
+) {
     if pad.refused {
         return;
     }
     let report = if pad.mouse.active {
         Report::default()
     } else {
-        pad.report()
+        pad.report_with_extra(deck_extra)
     };
     let _ = queue.send_controller(
         u16::from(pad.sent_as),
