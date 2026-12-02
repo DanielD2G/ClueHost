@@ -79,7 +79,7 @@ impl TimingsWindow {
         stream_period: Duration,
         backend: &str,
         encoder: &Option<Encoder>,
-        focus: &crate::stream_focus::Focus,
+        focus: Option<&crate::stream_focus::Focus>,
         checks: &mut crate::video_send::link_watch::CheckTimes,
         link_watch: &crate::video_send::link_watch::LinkWatch,
         webrtc_sender: &Option<Box<dyn crate::webrtc_bridge::WebRtcVideoSink>>,
@@ -232,7 +232,8 @@ impl TimingsWindow {
                 webrtc_sender,
             );
         }
-        if focus.on()
+        if let Some(focus) = focus
+            && focus.on()
             && let Some(Ok(stats)) = encoder.as_ref().map(|encoder| encoder.focus_stats())
         {
             tracing::info!(

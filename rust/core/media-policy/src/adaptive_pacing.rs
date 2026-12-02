@@ -5,14 +5,14 @@
 //! below the current wire demand plus headroom. This is not a measurement of
 //! path capacity: control pings establish activity, not successful video
 //! delivery. Silence alone never authorizes faster probing.
-use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use crate::adaptive_fec::Block;
+use crate::performance::Block;
+use crate::rtt_floor::RttFloor;
 mod post_loss;
 mod rtt_watch;
 use post_loss::{PostLoss, PostLossConfig};
-use rtt_watch::{QUEUE_DELAY_MARGIN, QueueWatch};
+use rtt_watch::{QUEUE_DELAY_MARGIN, QueueWatch, RTT_FLOOR_BUCKETS, RTT_FLOOR_WINDOW};
 
 #[derive(Clone, Copy, Default)]
 pub struct Traffic {
@@ -78,7 +78,7 @@ pub struct AdaptivePacing {
     last_sample: Option<(Instant, Traffic)>,
     last_ping: Option<Instant>,
     /// Lowest RTT per second over [`RTT_FLOOR_WINDOW`], oldest first.
-    rtt_floor: VecDeque<(Instant, Duration)>,
+    rtt_floor: RttFloor,
     /// Feedback at/before this frame describes the previous rate.
     after_frame: Option<u32>,
     /// Recent frames may report their blocks out of order. Retain whether a
@@ -127,7 +127,7 @@ impl AdaptivePacing {
             limit: None,
             last_sample: None,
             last_ping: None,
-            rtt_floor: VecDeque::new(),
+            rtt_floor: RttFloor::new(RTT_FLOOR_WINDOW, RTT_FLOOR_BUCKETS),
             after_frame: None,
             reported_frames: Vec::new(),
             lost_frames: 0,

@@ -227,7 +227,7 @@ pub struct LinkRate {
     last_ping: Option<Instant>,
     minimum_rtt: Option<Duration>,
     /// Lowest RTT per second over [`QUEUE_FLOOR_WINDOW`], oldest first.
-    rtt_floor: VecDeque<(Instant, Duration)>,
+    rtt_floor: crate::rtt_floor::RttFloor,
     /// Since when every RTT sample was over the floor by [`QUEUE_MARGIN`].
     queue_since: Option<Instant>,
     /// The excess over the floor when the current watch first reached
@@ -355,7 +355,7 @@ impl LinkRate {
             incident: None,
             last_ping: None,
             minimum_rtt: None,
-            rtt_floor: VecDeque::with_capacity(FLOOR_BUCKETS),
+            rtt_floor: crate::rtt_floor::RttFloor::new(QUEUE_FLOOR_WINDOW, FLOOR_BUCKETS),
             queue_since: None,
             queue_full_excess: None,
             queue_recent: VecDeque::with_capacity(16),

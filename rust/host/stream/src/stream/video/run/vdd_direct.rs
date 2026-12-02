@@ -503,24 +503,6 @@ impl SessionThread<'_> {
         let mut recovery_packetizer = inline_sender.packetizer.clone();
         let mut fec_whole = ((usize::MAX, 0, false), 0);
         let mut fec_whole_due = Instant::now();
-        let dummy_focus_req = std::sync::atomic::AtomicU8::new(0);
-        let dummy_focus_state = std::sync::Mutex::default();
-        let dummy_focus_warnings = butterpollo_session::session::Warnings::default();
-        let disabled_focus = crate::stream_focus::Focus::start(
-            &Config::default(),
-            butterpollo_media_policy::encoder_focus::Context {
-                codec: stream.codec,
-                ten_bit: stream.ten_bit(),
-                pyrowave: false,
-                packed_444: false,
-                d3d12: false,
-                preanalysis: false,
-                support: h.focus_support(stream.codec, stream.ten_bit()),
-            },
-            &dummy_focus_req,
-            &dummy_focus_state,
-            &dummy_focus_warnings,
-        );
 
         let mut video_qos = crate::stream::qos::Tagged::default();
         let mut live_at = Instant::now() + Duration::from_millis(250);
@@ -609,7 +591,7 @@ impl SessionThread<'_> {
                     stream_period,
                     "vdd-direct",
                     &None,
-                    &disabled_focus,
+                    None,
                     &mut checks,
                     &inline_sender.link_watch,
                     webrtc_sender,

@@ -110,13 +110,13 @@ pub const RETIRED_SETTINGS: &[RetiredSetting] = &[
         key: "frame-generation-mode",
         retired: retired_frame_generation,
         current: "none",
-        reason: "driver frame generation needs an NVIDIA GPU",
+        reason: "driver frame generation is not supported by this host",
     },
     RetiredSetting {
         key: "frame-generation-provider",
         retired: retired_frame_generation,
         current: "none",
-        reason: "driver frame generation needs an NVIDIA GPU",
+        reason: "driver frame generation is not supported by this host",
     },
     RetiredSetting {
         key: BACKGROUND_MODE_KEY,

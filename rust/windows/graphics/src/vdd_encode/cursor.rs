@@ -6,36 +6,20 @@
 //! [`VddCursorSync::active`] is `true` only when the shared header's atomic state is
 //! [`rubylight_vdisplay_proto::cursor::State::Active`] both before and after reading.
 
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use anyhow::{Context, Result};
 use rubylight_vdisplay_proto::control::{CAP_HARDWARE_CURSOR, SetHardwareCursorRequest};
-use rubylight_vdisplay_proto::cursor::{self, Header, ShapeMeta, ShapeType, State as DriverState};
-use windows::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+use rubylight_vdisplay_proto::cursor::{self, State as DriverState};
+use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Security::SECURITY_ATTRIBUTES;
-use windows::Win32::System::Memory::{
-    CreateFileMappingW, FILE_MAP_ALL_ACCESS, MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile,
-    PAGE_READWRITE, UnmapViewOfFile,
-};
 use windows::Win32::System::Threading::CreateEventW;
 use windows::core::PCWSTR;
 
+use crate::capture::idd_push::cursor::{CursorSection, map_shape_kind, next_generation};
 use crate::capture::idd_push::{Remote, VddControl};
-use crate::cursor::{RawShapeKind, decode_raw};
-
-/// Monotonic non-zero hardware-cursor attachment generations distinct from `idd-push`
-/// (high bit set so concurrent/sequential handoffs never collide on generation IDs).
-static NEXT_CURSOR_GEN: AtomicU32 = AtomicU32::new(1);
-
-fn next_cursor_generation() -> u32 {
-    loop {
-        let cur = NEXT_CURSOR_GEN.fetch_add(1, Ordering::Relaxed) & 0x7FFF_FFFF;
-        if cur != 0 {
-            return cur | 0x8000_0000;
-        }
-    }
-}
+use crate::cursor::decode_raw;
 
 /// CPU-decoded hardware pointer snapshot for `ClientCursor::note_with_position`.
 #[derive(Clone)]
@@ -59,120 +43,6 @@ pub struct VddCursorSync {
     pub pointer: Option<VddCursorSnapshot>,
 }
 
-struct OwnedHandle(HANDLE);
-// SAFETY: Win32 kernel handles are process-wide tokens owned exclusively and closed once on Drop.
-unsafe impl Send for OwnedHandle {}
-
-impl Drop for OwnedHandle {
-    fn drop(&mut self) {
-        if !self.0.is_invalid() && !self.0.0.is_null() {
-            // SAFETY: sole owner of `self.0`.
-            unsafe {
-                let _ = CloseHandle(self.0);
-            }
-        }
-    }
-}
-
-struct MappedCursorSection {
-    handle: OwnedHandle,
-    base: MEMORY_MAPPED_VIEW_ADDRESS,
-}
-// SAFETY: shared section is accessed exclusively through atomics + seqlock validation; unmapped once in Drop.
-unsafe impl Send for MappedCursorSection {}
-
-impl MappedCursorSection {
-    fn create(sa: &SECURITY_ATTRIBUTES) -> Result<Self> {
-        // SAFETY: `sa` points at a live security descriptor for this call; handle is owned.
-        let handle = unsafe {
-            CreateFileMappingW(
-                INVALID_HANDLE_VALUE,
-                Some(sa),
-                PAGE_READWRITE,
-                0,
-                cursor::SECTION_BYTES as u32,
-                PCWSTR::null(),
-            )
-            .context("CreateFileMappingW(VDD hardware cursor)")?
-        };
-        let handle = OwnedHandle(handle);
-        // SAFETY: `handle.0` is a live pagefile section of `cursor::SECTION_BYTES` bytes.
-        let base =
-            unsafe { MapViewOfFile(handle.0, FILE_MAP_ALL_ACCESS, 0, 0, cursor::SECTION_BYTES) };
-        if base.Value.is_null() {
-            return Err(windows::core::Error::from_thread())
-                .context("MapViewOfFile(VDD hardware cursor)");
-        }
-        Ok(Self { handle, base })
-    }
-
-    fn header(&self) -> Header<'_> {
-        // SAFETY: page-aligned mapping of `SECTION_BYTES >= HEADER_BYTES` containing `HEADER_WORDS` aligned AtomicU64s.
-        let words = unsafe {
-            std::slice::from_raw_parts(self.base.Value.cast::<AtomicU64>(), cursor::HEADER_WORDS)
-        };
-        Header::new(words).expect("cursor section holds a full header")
-    }
-
-    fn read_shape_into(&self, seq: u64, dst: &mut Vec<u8>) -> Option<ShapeMeta> {
-        let header = self.header();
-        let (slot, meta) = header.begin_shape_read(seq)?;
-        let len = meta.data_bytes as usize;
-        if len > cursor::SLOT_BYTES {
-            return None;
-        }
-        dst.resize(len, 0);
-        let offset = cursor::slot_pixel_offset(slot);
-        // SAFETY: `offset + len <= cursor::SECTION_BYTES`; torn reads are rejected by `finish_shape_read`.
-        unsafe {
-            let src = self.base.Value.cast::<u8>().add(offset);
-            std::ptr::copy_nonoverlapping(src, dst.as_mut_ptr(), len);
-        }
-        if !header.finish_shape_read(slot, seq) {
-            return None;
-        }
-        Some(meta)
-    }
-
-    fn read_latest_shape_into(
-        &self,
-        already_seen: u64,
-        dst: &mut Vec<u8>,
-    ) -> Option<(u64, ShapeMeta)> {
-        let header = self.header();
-        for _ in 0..4 {
-            let seq = header.shape_seq();
-            if seq == 0 || seq == already_seen {
-                return None;
-            }
-            if let Some(meta) = self.read_shape_into(seq, dst) {
-                return Some((seq, meta));
-            }
-            std::hint::spin_loop();
-        }
-        None
-    }
-}
-
-impl Drop for MappedCursorSection {
-    fn drop(&mut self) {
-        if !self.base.Value.is_null() {
-            // SAFETY: sole owner of `self.base`; unmapped before `handle` drops.
-            unsafe {
-                let _ = UnmapViewOfFile(self.base);
-            }
-        }
-    }
-}
-
-fn map_shape_kind(kind: ShapeType) -> RawShapeKind {
-    match kind {
-        ShapeType::Alpha => RawShapeKind::Alpha,
-        ShapeType::MaskedColor => RawShapeKind::MaskedColor,
-        ShapeType::Monochrome => RawShapeKind::Monochrome,
-    }
-}
-
 /// Decoded latest shape kept across position-only updates.
 struct CachedShape {
     width: u32,
@@ -184,7 +54,7 @@ struct CachedShape {
 
 /// Active hardware-cursor channel attached to a [`super::VddEncoderSession`].
 pub(super) struct VddCursorChannel {
-    section: MappedCursorSection,
+    section: CursorSection,
     wake_event: OwnedHandle,
     generation: u32,
     last_state: DriverState,
@@ -208,16 +78,17 @@ impl VddCursorChannel {
             control.caps() & CAP_HARDWARE_CURSOR != 0,
             "rubylight-vdisplay does not report CAP_HARDWARE_CURSOR"
         );
-        let generation = next_cursor_generation();
-        let section = MappedCursorSection::create(sa)?;
+        let generation = next_generation();
+        let section = CursorSection::create(Some(sa))?;
         section.header().init_host(generation);
         // SAFETY: `sa` is valid for this call; returned auto-reset event is owned here.
-        let wake_event = OwnedHandle(
-            unsafe { CreateEventW(Some(sa), false, false, PCWSTR::null()) }
-                .context("CreateEventW(VDD hardware cursor)")?,
-        );
-        let remote_section = remote.duplicate(section.handle.0)?;
-        let remote_event = match remote.duplicate(wake_event.0) {
+        let wake_event = unsafe {
+            let handle = CreateEventW(Some(sa), false, false, PCWSTR::null())
+                .context("CreateEventW(VDD hardware cursor)")?;
+            OwnedHandle::from_raw_handle(handle.0)
+        };
+        let remote_section = remote.duplicate(HANDLE(section.handle.as_raw_handle()))?;
+        let remote_event = match remote.duplicate(HANDLE(wake_event.as_raw_handle())) {
             Ok(h) => h,
             Err(err) => {
                 remote.close(remote_section);
@@ -257,8 +128,8 @@ impl VddCursorChannel {
         self.generation
     }
 
-    pub(super) const fn event_raw(&self) -> HANDLE {
-        self.wake_event.0
+    pub(super) fn event_raw(&self) -> HANDLE {
+        HANDLE(self.wake_event.as_raw_handle())
     }
 
     fn current_snapshot(&self) -> Option<VddCursorSnapshot> {

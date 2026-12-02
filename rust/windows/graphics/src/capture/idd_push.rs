@@ -44,7 +44,7 @@ pub(crate) use vdd::Remote;
 pub(super) use vdd::wanted_for;
 pub use vdd::{VddBridge, VddControl, VddOwned};
 
-mod cursor;
+pub(crate) mod cursor;
 mod fences;
 mod frame_ring;
 mod transport;

@@ -13,9 +13,6 @@ import { choice, numberError, sameValue, textError, toBoolean, toNumber, toText,
 
 export type LayerId = 'pair' | 'app' | 'device' | 'host';
 
-/** Winner first. */
-export const LAYER_ORDER: readonly LayerId[] = ['pair', 'app', 'device', 'host'];
-
 /** What a card says about the layer that decides. */
 export const OWNER_TAG: Readonly<Record<LayerId, string>> = {
   pair: 'Custom for this device',

@@ -499,7 +499,7 @@ fn configure_video_fec(s: &Session, c: &Config) -> Result<()> {
     // A client's `rlFecPercentage` was checked at /launch.
     let choice = butterpollo_media_policy::extensions::fec_choice(&s.launch.options)?;
     let maximum = butterpollo_config::config::FEC_MAX_PERCENTAGE;
-    let start = s.configure_fec_choice(choice, false, fec_ceiling, maximum);
+    let start = s.configure_fec_choice(choice, fec_ceiling, maximum);
     if choice != butterpollo_media_policy::extensions::FecChoice::Host {
         tracing::info!(
             client = %s.launch.client.name,

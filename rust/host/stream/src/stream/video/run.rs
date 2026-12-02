@@ -388,7 +388,7 @@ impl SessionThread<'_> {
                     stream_period,
                     backend,
                     encoder,
-                    &focus,
+                    Some(&focus),
                     &mut checks,
                     &inline_sender.link_watch,
                     webrtc_sender,

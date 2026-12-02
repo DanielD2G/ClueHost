@@ -122,7 +122,6 @@ impl RecordedWarnings {
 pub(crate) type TestWarnings = RecordedWarnings;
 
 pub mod adaptive_bitrate;
-pub mod adaptive_fec;
 pub mod adaptive_pacing;
 pub mod amf_vpe;
 pub mod app_window;
@@ -155,6 +154,7 @@ pub mod framegen;
 pub mod hdr;
 pub mod hdr_dynamic;
 pub mod host_timing;
+#[cfg(any(test, feature = "test-internals"))]
 pub mod image_quality;
 pub mod keyframe_loss;
 pub mod link_control;
@@ -181,6 +181,7 @@ pub mod radeon_profile;
 pub mod rate_change;
 pub mod reconfigure;
 pub mod rtsp;
+mod rtt_floor;
 pub mod send_gaps;
 pub mod stall_watch;
 pub mod statistical_fec;
