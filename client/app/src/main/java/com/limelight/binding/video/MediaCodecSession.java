@@ -112,6 +112,8 @@ final class MediaCodecSession {
                 if (levelFlag != 0) {
                     videoFormat.setInteger(MediaFormat.KEY_LEVEL, levelFlag);
                 }
+                videoFormat.setByteBuffer("csd-0", java.nio.ByteBuffer.wrap(
+                        buildAv1ConfigRecord(r.initialWidth, r.initialHeight, r.refreshRate)));
                 int levelNumber = dolbyVisionLevelNumber(levelFlag);
                 videoFormat.setByteBuffer("csd-2", java.nio.ByteBuffer.wrap(
                         buildDolbyVisionConfigRecord(10, levelNumber, 1)));
@@ -168,6 +170,8 @@ final class MediaCodecSession {
             flag = MediaCodecInfo.CodecProfileLevel.DolbyVisionLevelUhd60;
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && maxDim <= 3840 && pixelsPerSec <= 995_328_000L) {
             flag = MediaCodecInfo.CodecProfileLevel.DolbyVisionLevelUhd120;
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && maxDim <= 7680 && pixelsPerSec <= 995_328_000L) {
+            flag = MediaCodecInfo.CodecProfileLevel.DolbyVisionLevel8k30;
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             flag = MediaCodecInfo.CodecProfileLevel.DolbyVisionLevel8k60;
         } else {
@@ -185,6 +189,56 @@ final class MediaCodecSession {
             return 9;
         }
         return Integer.numberOfTrailingZeros(levelFlag) + 1;
+    }
+
+    /**
+     * Picks the lowest AV1 Annex A.3 {@code seq_level_idx} (4.0 through 6.2) covering
+     * {@code width x height @ fps}.
+     */
+    static int av1SeqLevelIdx(int width, int height, int fps) {
+        int w = Math.max(1, width);
+        int h = Math.max(1, height);
+        int f = Math.max(1, fps);
+        long pixels = (long) w * h;
+        long pixelsPerSec = pixels * f;
+        if (w <= 6144 && h <= 3456 && pixels <= 2_359_296L && pixelsPerSec <= 70_778_880L) {
+            return 8; // 4.0
+        }
+        if (w <= 6144 && h <= 3456 && pixels <= 2_359_296L && pixelsPerSec <= 141_557_760L) {
+            return 9; // 4.1
+        }
+        if (w <= 8192 && h <= 4352 && pixels <= 8_912_896L && pixelsPerSec <= 267_386_880L) {
+            return 12; // 5.0
+        }
+        if (w <= 8192 && h <= 4352 && pixels <= 8_912_896L && pixelsPerSec <= 534_773_760L) {
+            return 13; // 5.1
+        }
+        if (w <= 8192 && h <= 4352 && pixels <= 8_912_896L && pixelsPerSec <= 1_069_547_520L) {
+            return 14; // 5.2
+        }
+        if (w <= 16384 && h <= 8704 && pixels <= 35_651_584L && pixelsPerSec <= 1_069_547_520L) {
+            return 16; // 6.0
+        }
+        if (w <= 16384 && h <= 8704 && pixels <= 35_651_584L && pixelsPerSec <= 2_139_095_040L) {
+            return 17; // 6.1
+        }
+        return 18; // 6.2
+    }
+
+    /**
+     * Builds the 4-byte ISO BMFF {@code av1C} ({@code AV1CodecConfigurationRecord}) for AV1 Main
+     * 10-bit 4:2:0, passed in {@code csd-0} alongside {@code csd-2} ({@code dvvC}) for Dolby Vision
+     * Profile 10.1 so AOSP {@code MediaCodec} submits codec config and maps {@code kKeyAV1C} +
+     * {@code kKeyDVVC} instead of stopping at a missing {@code csd-0} (nightjar#249).
+     */
+    static byte[] buildAv1ConfigRecord(int width, int height, int fps) {
+        int levelIdx = av1SeqLevelIdx(width, height, fps) & 0x1F;
+        return new byte[] {
+                (byte) 0x81, // marker=1, version=1
+                (byte) levelIdx, // seq_profile=0 (Main), seq_level_idx_0
+                0x4C, // seq_tier_0=0, high_bitdepth=1, twelve_bit=0, monochrome=0, chroma_subsampling_x/y=1, csp=0
+                0x00, // reserved=0, initial_presentation_delay_present=0
+        };
     }
 
     /**
