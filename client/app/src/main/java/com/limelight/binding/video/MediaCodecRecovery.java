@@ -37,7 +37,7 @@ final class MediaCodecRecovery {
     private volatile MediaCodecDecoderRenderer.RendererException initialException;
     volatile long initialExceptionTimestamp;
     // Frames out when initialException was taken; once more come out, it is forgiven
-    private int initialExceptionFramesOut;
+    private volatile int initialExceptionFramesOut;
 
     MediaCodecRecovery(MediaCodecDecoderRenderer renderer) {
         this.r = renderer;
@@ -51,6 +51,11 @@ final class MediaCodecRecovery {
             // Common case
             return false;
         }
+
+        // In async mode, wake the callback thread to quiesce immediately even if no frames are
+        // leaving the decoder, and wake any input waiter blocked on pollInputIndex.
+        r.asyncMode.requestQuiesce();
+        r.asyncMode.wakeInputWaiters();
 
         // We need some sort of recovery, so quiesce all threads before starting that
         synchronized (r.codecRecoveryMonitor) {
@@ -78,11 +83,17 @@ final class MediaCodecRecovery {
                 }
                 // Input and output buffers are invalidated by stop() and reset().
                 r.decodeLoop.clearInputBuffersOnRecovery();
+                r.asyncMode.clearBuffersForRecovery();
                 synchronized (r.outputBufferQueue) {
                     r.outputBufferQueue.clear();
                 }
                 r.vsyncPacer.resetPacingOnRecovery();
-                r.outputBufferQueueLimit = 1;
+                // Only clamp queue depth to 1 on failure recovery; planned restarts (HDR, resize,
+                // input-buffer growth) and clean flushes keep the configured queue depth.
+                int queueLimitBefore = r.configuredOutputBufferQueueLimit;
+                if (r.recoveryAfterFailure) {
+                    r.outputBufferQueueLimit = 1;
+                }
                 r.frameLatencyStats.discardPending("codec_reset");
                 // Frames inside the codec are gone; the scheduler counts from here.
                 r.decoderDepthBase = r.numFramesIn - r.numFramesOut;
@@ -100,6 +111,7 @@ final class MediaCodecRecovery {
                     LimeLog.warning("Flushing decoder");
                     try {
                         r.videoDecoder.flush();
+                        r.asyncMode.onPostFlush(r.videoDecoder);
                         r.codecRecoveryType.set(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE);
                     } catch (IllegalStateException e) {
                         e.printStackTrace();
@@ -108,6 +120,7 @@ final class MediaCodecRecovery {
                         // and try a reset instead.
                         r.restartReason = "failed flush";
                         r.recoveryAfterFailure = true;
+                        r.outputBufferQueueLimit = 1;
                         r.codecRecoveryType.set(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_RESTART);
                     }
                 }
@@ -177,8 +190,11 @@ final class MediaCodecRecovery {
                             r.session.vendorKeyHangUnrecorded.set(sameDecoder);
                         } else if (planned && recovered && !recoveryEscalated && sameDecoder) {
                             // Done at its first step (stop or a new codec, then configure and start):
-                            // nothing failed, so the flag is what it was before the restart.
+                            // nothing failed, so the flag and configured queue limit stay intact.
                             r.session.vendorKeyHangUnrecorded.set(unrecordedBefore);
+                            r.outputBufferQueueLimit = queueLimitBefore;
+                        } else if (recoveryEscalated) {
+                            r.outputBufferQueueLimit = 1;
                         }
                     } catch (IllegalStateException e) {
                         // Not even a decoder set up from scratch works: end the stream.
@@ -281,8 +297,15 @@ final class MediaCodecRecovery {
 
             @Override public boolean recreate() {
                 // release() returns once the codec is gone; then a new one of the same name.
-                String name = r.videoDecoder.getName();
-                r.videoDecoder.release();
+                MediaCodec current = r.videoDecoder;
+                String name = current != null ? current.getName() : r.activeDecoderName;
+                if (current != null) {
+                    r.videoDecoder = null;
+                    current.release();
+                }
+                if (name == null) {
+                    return false;
+                }
                 try {
                     r.videoDecoder = MediaCodec.createByCodecName(name);
                     return true;
@@ -313,7 +336,11 @@ final class MediaCodecRecovery {
                 // It may move to another decoder: no size change is offered until that one is configured.
                 r.reconfigure.startRebuild();
                 if (codecFailed) {
-                    r.videoDecoder.release();
+                    MediaCodec old = r.videoDecoder;
+                    r.videoDecoder = null;
+                    if (old != null) {
+                        old.release();
+                    }
                     // Without its vendor keys the same decoder is set up again: it is what is tried.
                     if (r.dolbyVisionActive && !r.dolbyVisionFailed && !r.restartWithoutVendorKeys) {
                         // The same stream decodes as HEVC or AV1; the Dolby Vision decoder is not tried again.
@@ -394,6 +421,8 @@ final class MediaCodecRecovery {
 
                 // The recovery will take place when all threads reach doCodecRecoveryIfRequired().
                 r.recoveryAfterFailure = true;
+                r.asyncMode.requestQuiesce();
+                r.asyncMode.wakeInputWaiters();
                 return false;
             }
         } else {
@@ -421,6 +450,8 @@ final class MediaCodecRecovery {
                 }
 
                 r.recoveryAfterFailure = true;
+                r.asyncMode.requestQuiesce();
+                r.asyncMode.wakeInputWaiters();
                 return false;
             }
         }
@@ -498,6 +529,7 @@ final class MediaCodecRecovery {
         if ((decision & 3) == 0) return false;
         boolean withoutKeys = (decision & 3) == 2;
         boolean afterReset = r.framesOutAtHangReset >= 0;
+        final int generation;
         synchronized (r.codecRecoveryMonitor) {
             if (r.stopping) return true;
             r.framesOutAtHangReset = r.numFramesOut;
@@ -508,9 +540,12 @@ final class MediaCodecRecovery {
                 r.restartWithoutVendorKeys = true;
             }
             r.recoveryAfterFailure = true;
+            generation = ++r.hangResetGeneration;
             r.hangResetPending = true;
             r.codecRecoveryType.set(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_RESET);
         }
+        r.asyncMode.requestQuiesce();
+        r.asyncMode.wakeInputWaiters();
         if (withoutKeys) {
             LimeLog.warning(r.telemetry.decoderName() + " took no input for " + deltaMs + " ms with its vendor low-latency keys" +
                     (afterReset ? ", again after a reset" : "") + "; setting it up again without them: " +
@@ -523,14 +558,14 @@ final class MediaCodecRecovery {
         Thread watchdog = new Thread(() -> {
             long deadlineNs = System.nanoTime() + timeoutMs * 1_000_000L;
             try {
-                for (long left = timeoutMs; left > 0 && r.hangResetPending && !r.stopping;
+                for (long left = timeoutMs; left > 0 && r.hangResetPending && r.hangResetGeneration == generation && !r.stopping;
                      left = (deadlineNs - System.nanoTime()) / 1_000_000L) {
                     Thread.sleep(Math.min(left, 100));
                 }
             } catch (InterruptedException e) {
                 return;
             }
-            if (!r.hangResetPending || r.stopping) return;
+            if (!r.hangResetPending || r.hangResetGeneration != generation || r.stopping) return;
             // The reset may hang inside MediaCodec holding codecRecoveryMonitor: end the stream without it.
             String reason = r.telemetry.markDecoderFailed(r.telemetry.decoderName() + " took no input for " + deltaMs +
                     " ms, and " + recovery + " did not finish within " + timeoutMs + " ms");
