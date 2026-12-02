@@ -5383,7 +5383,7 @@ Controls high-motion quality boost for the experimental native AMD encoder. Use 
 
 ### dd_paused_virtual_display_timeout_secs
 
-Sets how long a paused virtual display may remain ready before the display helper releases it. Set `0` to disable the timeout.
+Sets how long a paused virtual display may remain ready before the display helper releases it. Set `0` to disable the timeout. ClueHost defaults to `600` (10 minutes) and also applies it to a normal paused app: when an app keeps running with no stream connected for that long, ClueHost ends the session (like **Close app**), which closes the app, removes the virtual display and gives the PC its screen back.
 
 ### dd_virtual_display_scale
 

@@ -11,7 +11,9 @@ command, shell execution, automatic elevation, hibernate or shutdown is exposed.
 
 ## Administrator opt-in
 
-Every new or existing paired client defaults to `allow_sleep: false`. Being
+ClueHost: every client paired from now on gets `allow_sleep: true` (together with all
+streaming permissions); clients paired before keep their stored value. Upstream Vibepollo
+defaults every new or existing paired client to `allow_sleep: false`. Being
 paired or allowed to stream does not grant sleep permission. An authenticated
 administrator can use the existing JSON `POST /api/clients/update` Web UI API:
 

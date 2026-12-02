@@ -959,7 +959,7 @@ namespace config {
       3s,  // config_revert_delay
       false,  // remove_virtual_display_after_restore (retain stable identities by default)
       {},  // config_revert_on_disconnect
-      7200,  // paused_virtual_display_timeout_secs (2 hours)
+      600,  // paused_virtual_display_timeout_secs (Clue: 10 minutes; also ends a session left with no stream, see clue_idle_session)
       true,  // always_restore_from_golden (uses session fallback until a golden snapshot exists)
       video_t::dd_t::helper_engine_e::automatic,  // display_helper_engine
       0,  // snapshot_restore_hotkey

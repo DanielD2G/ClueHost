@@ -2168,8 +2168,9 @@
         "paused_display_timeout": {
           "four_hours": "4 hours",
           "one_hour": "1 hour",
+          "ten_minutes": "10 minutes · Recommended",
           "thirty_minutes": "30 minutes",
-          "two_hours": "2 hours · Recommended",
+          "two_hours": "2 hours",
           "until_game_closes": "Until the game closes"
         },
         "refresh": {

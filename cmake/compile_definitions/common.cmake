@@ -212,6 +212,7 @@ set(SUNSHINE_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/process_catalog.h"
         "${CMAKE_SOURCE_DIR}/src/process_context.h"
         "${CMAKE_SOURCE_DIR}/src/process.cpp"
+        "${CMAKE_SOURCE_DIR}/src/clue_idle_session.cpp"
         "${CMAKE_SOURCE_DIR}/src/process.h"
         "${CMAKE_SOURCE_DIR}/src/boost_process_shim.cpp"
         "${CMAKE_SOURCE_DIR}/src/boost_process_shim.h"

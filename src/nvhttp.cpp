@@ -2968,7 +2968,7 @@ namespace nvhttp {
         if ((*existing)->perm == PERM::_no || !(*existing)->enabled) {
           const auto previous_permissions = (*existing)->perm;
           const auto previously_enabled = (*existing)->enabled;
-          if ((*existing)->perm == PERM::_no) (*existing)->perm = PERM::_default;
+          if ((*existing)->perm == PERM::_no) (*existing)->perm = PERM::_all;  // Clue: full access, as on first pairing
           (*existing)->enabled = true;
           if (!transient && !save_state_snapshot_locked(client_root)) {
             (*existing)->perm = previous_permissions;
@@ -4028,17 +4028,11 @@ namespace nvhttp {
         }
         named_cert_p->cert = std::move(client.cert);
         named_cert_p->uuid = uuid_util::uuid_t::generate().string();
-        // If the device is the first one paired with the server, assign full permission.
-        bool first_client = false;
-        {
-          std::lock_guard<std::mutex> lock(client_mutex);
-          first_client = client_root.named_devices.empty();
-        }
-        if (first_client) {
-          named_cert_p->perm = PERM::_all;
-        } else {
-          named_cert_p->perm = PERM::_default;
-        }
+        // Clue: every paired device gets full permissions, including putting the PC to sleep.
+        // Pairing already proves the user is at the host (PIN); asking them to also enable each
+        // permission by hand in the Web UI was only friction for a personal setup.
+        named_cert_p->perm = PERM::_all;
+        named_cert_p->allow_sleep = true;
 
         named_cert_p->enable_legacy_ordering = true;
         named_cert_p->allow_client_commands = true;

@@ -30,6 +30,7 @@
 #include "main.h"
 #include "nvhttp.h"
 #include "pairing_recovery.h"
+#include "clue_idle_session.h"
 #include "process.h"
 #include "pyrowave_host.h"
 #include "rtsp.h"
@@ -729,6 +730,8 @@ int main(int argc, char *argv[]) {
 
   task_pool.start(1);
   // Clue: input gets its own high-priority worker instead of sharing task_pool.
+  // Clue: end sessions left behind with no stream so the host gets its display back.
+  clue::idle_session::start();
   input_task_pool.start(1, []() {
     platf::set_thread_name("Input::worker");
     platf::adjust_thread_priority(platf::thread_priority_e::critical);

@@ -658,6 +658,7 @@ export const settingsCategories: SettingsCategory[] = [
             'dd_paused_virtual_display_timeout_secs',
             [
               option('0', 'ui.settings.options.paused_display_timeout.until_game_closes'),
+              option('600', 'ui.settings.options.paused_display_timeout.ten_minutes'),
               option('1800', 'ui.settings.options.paused_display_timeout.thirty_minutes'),
               option('3600', 'ui.settings.options.paused_display_timeout.one_hour'),
               option('7200', 'ui.settings.options.paused_display_timeout.two_hours'),
@@ -1217,7 +1218,7 @@ export const settingsDefaults: Record<string, unknown> = {
   dd_config_revert_on_disconnect: false,
   dd_config_revert_delay: 3000,
   dd_always_restore_from_golden: true,
-  dd_paused_virtual_display_timeout_secs: 7200,
+  dd_paused_virtual_display_timeout_secs: 600,
   end_stream_hotkey: '',
   end_stream_hotkey_modifiers: 'ctrl+alt+shift',
   dd_snapshot_restore_hotkey: '',
