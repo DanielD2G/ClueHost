@@ -426,7 +426,7 @@ impl Streaming {
                     self.waitable_swapchain = unsafe { win_directflip::native::WaitableSwapChain::attach(renderer) };
                     eprintln!(
                         "nightjar: windows presentation: {}",
-                        direct::win_perf_mode_label(false, self.waitable_swapchain.is_some())
+                        direct::win_perf_mode_label(self.waitable_swapchain.is_some())
                     );
                 }
                 if self.waitable_swapchain.as_ref().is_some_and(|ws| ws.should_wait(true)) {

@@ -22,8 +22,6 @@ use crate::input_source::InputSource;
 use crate::strings::tr;
 use crate::theme::{obsidian_ruby as ob, regular, semibold, text};
 
-pub mod video_glass;
-
 /// The round of the dock's corners that face the video.
 pub const RADIUS: f32 = 24.0;
 /// Around the page inside the dock.

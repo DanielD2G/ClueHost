@@ -362,8 +362,6 @@ pub fn hud_recipe() -> Recipe {
     Recipe {
         brightness: 1.0,
         fill: ob::SURFACE_HUD_FILL,
-        sheen_top: Color32::TRANSPARENT,
-        sheen_end: 0.0,
         rim_top: ob::SURFACE_HUD_RIM,
         rim_mid: ob::SURFACE_HUD_RIM,
         rim_bottom: ob::SURFACE_HUD_RIM,
@@ -384,18 +382,9 @@ pub fn without_backdrop(out: &mut Vec<Shape>, ctx: &Context, rect: Rect, r: f32,
     finish(out, ctx, rect, r, &recipe);
 }
 
-/// What every glass surface has over its backdrop: fill, sheen, rim.
+/// What every glass surface has over its backdrop: fill and rim.
 fn finish(out: &mut Vec<Shape>, ctx: &Context, rect: Rect, r: f32, recipe: &Recipe) {
     solid(out, ctx, rect, r, recipe.fill);
-    if recipe.sheen_top.a() > 0 && recipe.sheen_end > 0.0 {
-        let end = recipe.sheen_end;
-        let sheen = gradient(
-            rect,
-            180.0,
-            &[(0.0, recipe.sheen_top), (end, Color32::TRANSPARENT)],
-        );
-        shaded(out, ctx, rect, r, &[end], &sheen);
-    }
     let rim_color = gradient(
         rect,
         168.0,

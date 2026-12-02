@@ -102,8 +102,6 @@ mod amf_scaler;
 pub(crate) mod direct;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub mod win_directflip;
-#[cfg_attr(not(windows), allow(dead_code))]
-pub mod win_d3d12_decode;
 // The latency benchmark reads the launcher's vblanks with `phase::timing` too.
 pub mod phase;
 mod text_field;
@@ -119,14 +117,6 @@ pub mod drm_vrr;
 pub mod kms_overlay;
 #[cfg(target_os = "linux")]
 pub mod kms_scanout;
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub mod kms_atomic_fast;
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub mod linux_syncobj;
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub mod linux_dmabuf_direct;
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub mod v4l2_m2m;
 // The timing CSV names its flags everywhere; the feedback itself is Wayland's.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub mod wl_presentation;
@@ -850,7 +840,5 @@ impl Streaming {
 mod tests;
 #[cfg(test)]
 mod macos_vt_tests;
-#[cfg(test)]
-mod linux_perf_tests;
 #[cfg(test)]
 mod win_perf_tests;

@@ -12,7 +12,7 @@ use crate::config::GamepadQuitCombo;
 use crate::glyphs::{self, icon, Icon, Piece, Style};
 use crate::shortcuts::{self, Action, Chord, Scope};
 use crate::strings::tr;
-use crate::theme::{high_contrast, radius, regular, semibold, shade, space, text, ACCENT_TEXT, ERROR, ON_MOON, ON_MOON_CONTAINER, ON_SURFACE, ON_SURFACE_VARIANT, SURFACE_LOWEST};
+use crate::theme::{high_contrast, obsidian_ruby as ob, radius, regular, semibold, shade, space, text, ACCENT_TEXT, ERROR, ON_MOON, ON_MOON_CONTAINER, ON_SURFACE, ON_SURFACE_VARIANT, SURFACE_LOWEST};
 use crate::ui::{design_tokens as t, focus_ring, glass, lift_shapes, name_for_readers, round_button, toggle, Tone};
 
 /// The menus' width with their margin.
@@ -27,7 +27,7 @@ const CORNER: f32 = 32.0;
 const HALO: f32 = 10.0;
 /// How far the ring's glow reaches here: it fades out inside the panel's margin, and so inside a
 /// page's clip and the panel's round corners. The launcher's wider glow would be cut in a line.
-const HALO_REACH: f32 = MARGIN - t::FOCUS_GAP - t::FOCUS_RING_WIDTH;
+const HALO_REACH: f32 = MARGIN - ob::FOCUS_GAP - ob::FOCUS_RING_WIDTH;
 /// A row's inner padding left and right, so its icon, label and control sit inside its hover fill.
 pub const PAD: f32 = 12.0;
 /// An action row's height.

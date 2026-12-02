@@ -31,8 +31,6 @@ pub enum Material {
 pub struct Recipe {
     pub brightness: f32,
     pub fill: Color32,
-    pub sheen_top: Color32,
-    pub sheen_end: f32,
     pub rim_top: Color32,
     pub rim_mid: Color32,
     pub rim_bottom: Color32,
@@ -64,8 +62,6 @@ fn day_recipe(material: Material, tier: Tier) -> Recipe {
     Recipe {
         brightness,
         fill,
-        sheen_top: Color32::TRANSPARENT,
-        sheen_end: 0.0,
         rim_top: ob::GLASS_DAY_RIM_TOP,
         rim_mid: ob::GLASS_DAY_RIM_BODY,
         rim_bottom: ob::GLASS_DAY_RIM_BODY,
@@ -82,8 +78,6 @@ fn night_recipe(material: Material, tier: Tier) -> Recipe {
         return Recipe {
             brightness: 0.0,
             fill: ob::GLASS_SOLID_FILL,
-            sheen_top: Color32::TRANSPARENT,
-            sheen_end: 0.0,
             rim_top: ob::GLASS_SOLID_RIM,
             rim_mid: ob::GLASS_SOLID_RIM,
             rim_bottom: ob::GLASS_SOLID_RIM,
@@ -105,8 +99,6 @@ fn night_recipe(material: Material, tier: Tier) -> Recipe {
     Recipe {
         brightness,
         fill,
-        sheen_top: Color32::TRANSPARENT,
-        sheen_end: 0.0,
         rim_top: ob::GLASS_NIGHT_RIM_TOP,
         rim_mid: ob::GLASS_NIGHT_RIM_BODY,
         rim_bottom: ob::GLASS_NIGHT_RIM_BODY,
