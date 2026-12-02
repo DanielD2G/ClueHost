@@ -388,7 +388,14 @@ fn hevc_ltr_rolls_over_with_an_idr_before_16_bit_poc_limit() {
 
     let rollover_frame = 1 + HEVC_POC_ROLLOVER_FRAMES;
     let rollover = references.plan(rollover_frame, true);
-    assert_eq!((rollover.mark, rollover.reference, rollover.after_invalidation), (Some(0), None, false));
+    assert_eq!(
+        (
+            rollover.mark,
+            rollover.reference,
+            rollover.after_invalidation
+        ),
+        (Some(0), None, false)
+    );
     references.accepted(rollover_frame, &rollover);
     assert!(!references.invalidation_pending());
     assert!(!references.needs_idr_rollover(rollover_frame + 1));
