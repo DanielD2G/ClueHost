@@ -2203,18 +2203,21 @@ impl Sc26Manager {
         }
         let mut taken = *sdl_taken;
         for c in &self.controllers {
-            if usize::from(c.index) < limit {
-                taken[usize::from(c.index)] = true;
+            let idx = usize::from(c.index);
+            if idx < limit && !sdl_taken[idx] {
+                taken[idx] = true;
             }
         }
         for c in &mut self.controllers {
-            if usize::from(c.index) >= limit {
+            let idx = usize::from(c.index);
+            if idx >= limit || sdl_taken[idx] {
                 let Some(slot) = (0..limit).find(|&slot| !taken[slot]) else {
                     c.refused = true;
                     c.announced = false;
                     continue;
                 };
                 c.index = slot as u8;
+                c.announced = false;
                 taken[slot] = true;
             }
             c.sent_as = c.index;
@@ -4020,5 +4023,51 @@ mod tests {
         assert_eq!(parse_hex_interface(""), None);
         assert_eq!(linux_hidiocsfeature(65), 0xC041_4806);
         assert_eq!(linux_hidiocgfeature(65), 0xC041_4807);
+    }
+
+    #[test]
+    fn assign_slots_avoids_sdl_collisions_and_enforces_host_limit() {
+        let state = Arc::new(Mutex::new(MockState {
+            devices: (0..3)
+                .map(|i| HidDeviceInfo {
+                    path: format!("/dev/hidraw-sc26-{i}"),
+                    vid: VALVE_VENDOR_ID,
+                    pid: SC26_USB_PRODUCT_ID,
+                    usage_page: HID_VENDOR_USAGE_PAGE,
+                    interface_number: 2,
+                    busid: Some(format!("1-{i}")),
+                })
+                .collect(),
+            ..Default::default()
+        }));
+        let registry = Registry::new();
+        let mut mgr = Sc26Manager::with_backend(Arc::new(MockBackend(state)));
+        let _ = mgr.scan(&registry, &[], false, 16, false);
+        assert_eq!(mgr.count(), 3);
+        assert_eq!(mgr.used_indices().collect::<Vec<_>>(), vec![0, 1, 2]);
+
+        // SDL already owns slots 0 and 1; host limit is 4. SC26 controllers at 0 and 1 must move
+        // into free slot 3 (slot 2 stays held by SC26 #2), leaving the third refused.
+        let mut sdl_taken = [false; MAX_PADS];
+        sdl_taken[0] = true;
+        sdl_taken[1] = true;
+        mgr.assign_slots(&sdl_taken, false, 4);
+
+        let accepted: Vec<u8> = mgr
+            .controllers
+            .iter()
+            .filter(|c| !c.refused)
+            .map(|c| c.sent_as)
+            .collect();
+        assert_eq!(accepted.len(), 2);
+        assert!(accepted.contains(&2));
+        assert!(accepted.contains(&3));
+        assert_eq!(mgr.refused_count(), 1);
+        assert_eq!(mgr.active_mask(), (1 << 2) | (1 << 3));
+
+        // Lowering host limit to 2 when SDL holds 0 and 1 refuses all SC26 controllers.
+        mgr.assign_slots(&sdl_taken, false, 2);
+        assert_eq!(mgr.refused_count(), 3);
+        assert_eq!(mgr.active_mask(), 0);
     }
 }

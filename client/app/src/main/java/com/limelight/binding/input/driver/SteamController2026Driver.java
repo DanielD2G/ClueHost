@@ -225,8 +225,8 @@ public class SteamController2026Driver extends AbstractController {
     private boolean closeOnReadExit;
     private volatile long accelIntervalNs;
     private volatile long gyroIntervalNs;
-    private long lastAccelNs;
-    private long lastGyroNs;
+    private volatile long lastAccelNs;
+    private volatile long lastGyroNs;
     private boolean imuActive;
     private volatile boolean steamHapticActive;
     private short rumbleLow;

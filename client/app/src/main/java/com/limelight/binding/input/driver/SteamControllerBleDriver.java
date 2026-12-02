@@ -140,8 +140,8 @@ public class SteamControllerBleDriver extends AbstractController {
     private byte lastBatteryPercent = MoonBridge.LI_BATTERY_PERCENTAGE_UNKNOWN;
     private volatile long accelIntervalNs;
     private volatile long gyroIntervalNs;
-    private long lastAccelNs;
-    private long lastGyroNs;
+    private volatile long lastAccelNs;
+    private volatile long lastGyroNs;
     private volatile boolean imuActive;
 
     private volatile boolean steamHapticActive;
