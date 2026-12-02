@@ -10,9 +10,12 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <gtest/gtest.h>
 #include <windows.h>
+#include <aclapi.h>
+#include <sddl.h>
 
 namespace {
   using namespace std::chrono_literals;
@@ -47,6 +50,65 @@ namespace {
     return static_cast<DWORD>(std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count());
   }
 
+  /// What a client of the console user may request: GENERIC_WRITE would include FILE_CREATE_PIPE_INSTANCE.
+  constexpr DWORD CLIENT_ACCESS = GENERIC_READ | FILE_WRITE_DATA;
+
+  /// String SID of the user this process runs as.
+  std::wstring
+  process_user_sid() {
+    HANDLE token = nullptr;
+    OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token);
+    DWORD size = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+    std::vector<BYTE> storage(size);
+    GetTokenInformation(token, TokenUser, storage.data(), size, &size);
+    CloseHandle(token);
+    LPWSTR text = nullptr;
+    ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER *>(storage.data())->User.Sid, &text);
+    std::wstring out {text ? text : L""};
+    LocalFree(text);
+    return out;
+  }
+
+  /**
+   * @brief Impersonation token for this process's user with Administrators disabled (deny-only),
+   * so the pipe ACL is checked against the user ACE even when the tests run elevated.
+   */
+  HANDLE
+  unprivileged_user_token() {
+    HANDLE process = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY, &process)) {
+      return nullptr;
+    }
+    BYTE admins[SECURITY_MAX_SID_SIZE];
+    DWORD admins_size = sizeof(admins);
+    CreateWellKnownSid(WinBuiltinAdministratorsSid, nullptr, admins, &admins_size);
+    SID_AND_ATTRIBUTES disable {admins, 0};
+    HANDLE restricted = nullptr;
+    HANDLE impersonation = nullptr;
+    if (CreateRestrictedToken(process, 0, 1, &disable, 0, nullptr, 0, nullptr, &restricted)) {
+      DuplicateTokenEx(restricted, TOKEN_IMPERSONATE | TOKEN_QUERY, nullptr, SecurityImpersonation, TokenImpersonation, &impersonation);
+      CloseHandle(restricted);
+    }
+    CloseHandle(process);
+    return impersonation;
+  }
+
+  /// Whether token would be granted desired (generic rights mapped as for a pipe) by sd.
+  bool
+  access_granted(PSECURITY_DESCRIPTOR sd, HANDLE token, DWORD desired) {
+    GENERIC_MAPPING mapping {FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_GENERIC_EXECUTE, FILE_ALL_ACCESS};
+    MapGenericMask(&desired, &mapping);
+    PRIVILEGE_SET privileges {};
+    DWORD privileges_size = sizeof(privileges);
+    DWORD granted = 0;
+    BOOL status = FALSE;
+    if (!AccessCheck(sd, token, desired, &mapping, &privileges, &privileges_size, &granted, &status)) {
+      return false;
+    }
+    return status != FALSE;
+  }
+
   /// Minimal overlapped pipe client with bounded waits.
   class client_t {
   public:
@@ -63,15 +125,16 @@ namespace {
     client_t &operator=(const client_t &) = delete;
 
     bool
-    connect(const std::string &name, std::chrono::milliseconds timeout = 2000ms) {
+    connect(const std::string &name, std::chrono::milliseconds timeout = 2000ms, DWORD access = CLIENT_ACCESS) {
       const std::wstring path = L"\\\\.\\pipe\\" + std::wstring(name.begin(), name.end());
       const auto deadline = clock_type::now() + timeout;
       while (true) {
-        handle_ = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
+        handle_ = CreateFileW(path.c_str(), access, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
         if (handle_ != INVALID_HANDLE_VALUE) {
           return true;
         }
         const auto err = GetLastError();
+        last_error_ = err;
         if (err != ERROR_PIPE_BUSY && err != ERROR_FILE_NOT_FOUND) {
           return false;
         }
@@ -166,11 +229,23 @@ namespace {
       return eof_;
     }
 
+    HANDLE
+    handle() const {
+      return handle_;
+    }
+
+    /// The error of the last failed open attempt.
+    DWORD
+    last_error() const {
+      return last_error_;
+    }
+
   private:
     HANDLE handle_ = INVALID_HANDLE_VALUE;
     HANDLE event_ = nullptr;
     std::string buffer_;
     bool eof_ = false;
+    DWORD last_error_ = 0;
   };
 
   nlohmann::json
@@ -320,4 +395,73 @@ TEST(ControlPipeServer, stop_is_prompt_with_connected_clients) {
 
   // Idempotent.
   server.stop();
+}
+
+TEST(ControlPipeServer, console_user_can_connect_but_not_create_instances) {
+  const auto d = echo_dispatcher();
+  const auto name = unique_pipe_name();
+  control::pipe_server_t server {name, d};
+  ASSERT_TRUE(server.start());
+
+  client_t c;
+  ASSERT_TRUE(c.connect(name, 2000ms, CLIENT_ACCESS | READ_CONTROL));
+  PSECURITY_DESCRIPTOR sd = nullptr;
+  ASSERT_EQ(GetSecurityInfo(c.handle(), SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, nullptr, nullptr, nullptr, nullptr, &sd), static_cast<DWORD>(ERROR_SUCCESS));
+  const HANDLE user = unprivileged_user_token();
+  ASSERT_NE(user, nullptr);
+
+  // What a client needs is granted; GENERIC_WRITE and FILE_CREATE_PIPE_INSTANCE are not, so the
+  // user cannot add a rogue server instance under the same name.
+  EXPECT_TRUE(access_granted(sd, user, CLIENT_ACCESS));
+  EXPECT_FALSE(access_granted(sd, user, GENERIC_READ | GENERIC_WRITE));
+  EXPECT_FALSE(access_granted(sd, user, FILE_CREATE_PIPE_INSTANCE));
+
+  CloseHandle(user);
+  LocalFree(sd);
+
+  ASSERT_TRUE(c.write_all(request(3)));
+  EXPECT_EQ(parse(c.read_line())["id"], 3);
+}
+
+TEST(ControlPipeServer, pipe_is_created_once_a_user_sid_exists) {
+  const auto d = echo_dispatcher();
+  const auto name = unique_pipe_name();
+  std::atomic<bool> user_logged_on {false};
+  std::atomic<int> attempts {0};
+  control::pipe_server_t server {name, d, [&]() -> std::optional<std::wstring> {
+    ++attempts;
+    if (!user_logged_on) {
+      return std::nullopt;
+    }
+    return process_user_sid();
+  }, 20ms};
+  ASSERT_TRUE(server.start());
+
+  // No SID yet: the server keeps retrying and no pipe exists.
+  const auto deadline = clock_type::now() + 2s;
+  while (attempts < 3 && clock_type::now() < deadline) {
+    Sleep(5);
+  }
+  ASSERT_GE(attempts.load(), 3);
+  client_t early;
+  EXPECT_FALSE(early.connect(name, 100ms));
+  EXPECT_EQ(early.last_error(), static_cast<DWORD>(ERROR_FILE_NOT_FOUND));
+
+  user_logged_on = true;
+  client_t c;
+  ASSERT_TRUE(c.connect(name, 2000ms));
+  ASSERT_TRUE(c.write_all(request(9)));
+  EXPECT_EQ(parse(c.read_line())["id"], 9);
+}
+
+TEST(ControlPipeServer, stop_is_prompt_while_waiting_for_a_sid) {
+  const auto d = echo_dispatcher();
+  control::pipe_server_t server {unique_pipe_name(), d, []() -> std::optional<std::wstring> {
+    return std::nullopt;
+  }, 10s};
+  ASSERT_TRUE(server.start());
+
+  const auto start = clock_type::now();
+  server.stop();
+  EXPECT_LT(clock_type::now() - start, 1s);
 }

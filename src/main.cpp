@@ -1135,8 +1135,9 @@ int main(int argc, char *argv[]) {
   std::thread rtspThread {rtsp_stream::start};
 
 #ifdef _WIN32
-  // Local control channel for the native app. If it cannot start, only that channel is lost:
-  // the host and its web UI keep running.
+  // Local control channel for the native app. The server creates the pipe on its own thread,
+  // retrying until a user has logged on (at boot the host starts on the login screen). If it
+  // cannot start at all, only that channel is lost: the host and its web UI keep running.
   control::dispatcher_t control_dispatcher;
   control::register_host_commands(control_dispatcher, control::make_real_host_backend());
   auto control_server = std::make_shared<control::pipe_server_t>("ClueHost.Control", control_dispatcher);

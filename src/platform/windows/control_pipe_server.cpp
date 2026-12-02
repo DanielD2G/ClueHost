@@ -8,12 +8,14 @@
  */
 // standard includes
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <deque>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -87,13 +89,14 @@ namespace control {
      * @brief SID allowed to use the pipe besides SYSTEM and Administrators.
      *
      * Running as SYSTEM, it is the user of the active console session; otherwise (development)
-     * it is the user of this process.
+     * it is the user of this process. Failures are logged at debug level because the server
+     * retries this until a user logs on, and reports the outcome itself.
      */
     std::optional<std::wstring>
     resolve_client_sid() {
       HANDLE raw = nullptr;
       if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw)) {
-        BOOST_LOG(error) << "Control pipe: OpenProcessToken failed, error=" << GetLastError();
+        BOOST_LOG(debug) << "Control pipe: OpenProcessToken failed, error=" << GetLastError();
         return std::nullopt;
       }
       unique_handle_t process_token {raw};
@@ -101,7 +104,7 @@ namespace control {
       std::vector<BYTE> storage;
       PSID sid = token_user_sid(process_token.get(), storage);
       if (!sid) {
-        BOOST_LOG(error) << "Control pipe: could not read the process user SID, error=" << GetLastError();
+        BOOST_LOG(debug) << "Control pipe: could not read the process user SID, error=" << GetLastError();
         return std::nullopt;
       }
 
@@ -109,25 +112,25 @@ namespace control {
       if (IsWellKnownSid(sid, WinLocalSystemSid)) {
         const DWORD session = WTSGetActiveConsoleSessionId();
         if (session == 0xFFFFFFFF) {
-          BOOST_LOG(error) << "Control pipe: no active console session";
+          BOOST_LOG(debug) << "Control pipe: no active console session";
           return std::nullopt;
         }
         raw = nullptr;
         if (!WTSQueryUserToken(session, &raw)) {
-          BOOST_LOG(error) << "Control pipe: WTSQueryUserToken failed for session " << session << ", error=" << GetLastError();
+          BOOST_LOG(debug) << "Control pipe: WTSQueryUserToken failed for session " << session << ", error=" << GetLastError();
           return std::nullopt;
         }
         user_token.reset(raw);
         sid = token_user_sid(user_token.get(), storage);
         if (!sid) {
-          BOOST_LOG(error) << "Control pipe: could not read the console user SID, error=" << GetLastError();
+          BOOST_LOG(debug) << "Control pipe: could not read the console user SID, error=" << GetLastError();
           return std::nullopt;
         }
       }
 
       LPWSTR text = nullptr;
       if (!ConvertSidToStringSidW(sid, &text)) {
-        BOOST_LOG(error) << "Control pipe: ConvertSidToStringSidW failed, error=" << GetLastError();
+        BOOST_LOG(debug) << "Control pipe: ConvertSidToStringSidW failed, error=" << GetLastError();
         return std::nullopt;
       }
       std::wstring out {text};
@@ -151,6 +154,8 @@ namespace control {
     std::string name;
     std::wstring path;
     const dispatcher_t &dispatcher;
+    sid_resolver_t resolve_sid;  ///< Empty: resolve_client_sid().
+    std::chrono::milliseconds retry_interval;
     unique_handle_t stop_event = make_event(true);
     unique_handle_t slot_event = make_event(false);  ///< Signalled when a connection ends.
     PSECURITY_DESCRIPTOR security = nullptr;
@@ -163,10 +168,12 @@ namespace control {
     std::mutex connections_mutex;
     std::vector<std::shared_ptr<connection_t>> connections;
 
-    impl_t(std::string pipe_name, const dispatcher_t &d):
+    impl_t(std::string pipe_name, const dispatcher_t &d, sid_resolver_t resolver, std::chrono::milliseconds retry):
         name(std::move(pipe_name)),
         path(L"\\\\.\\pipe\\" + widen(name)),
-        dispatcher(d) {}
+        dispatcher(d),
+        resolve_sid(std::move(resolver)),
+        retry_interval(retry) {}
 
     ~impl_t() {
       if (security) {
@@ -454,6 +461,59 @@ namespace control {
       }
     }
 
+    /**
+     * @brief Resolve the client SID, build the ACL and create the first instance.
+     * @param why Set to the reason on failure, for rate-limited logging by the caller.
+     */
+    unique_handle_t
+    try_create_first_instance(std::string &why) {
+      const auto sid = resolve_sid ? resolve_sid() : resolve_client_sid();
+      if (!sid) {
+        why = "no user SID to grant access to yet (no user logged on?)";
+        return {};
+      }
+      // The user gets read/write data, attributes and EA, READ_CONTROL and SYNCHRONIZE, but not
+      // FILE_CREATE_PIPE_INSTANCE (0x4, part of GW), so it cannot create rogue server instances.
+      const std::wstring sddl = L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x0012019B;;;" + *sid + L")";
+      if (security) {
+        LocalFree(security);
+        security = nullptr;
+      }
+      if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &security, nullptr)) {
+        why = "could not build the security descriptor, error=" + std::to_string(GetLastError());
+        security = nullptr;
+        return {};
+      }
+      unique_handle_t first {create_instance(true)};
+      if (!first) {
+        why = "could not create the pipe, error=" + std::to_string(GetLastError());
+      }
+      return first;
+    }
+
+    /// Retry until the first instance exists. Returns false if stop was requested first.
+    bool
+    wait_for_first_instance(unique_handle_t &instance) {
+      std::string last_why;
+      while (true) {
+        std::string why;
+        instance = try_create_first_instance(why);
+        if (instance) {
+          BOOST_LOG(info) << "Control pipe: listening on \\\\.\\pipe\\" << name;
+          return true;
+        }
+        // Log once per distinct reason; at boot this repeats until a user logs on.
+        if (why != last_why) {
+          BOOST_LOG(warning) << "Control pipe: \\\\.\\pipe\\" << name << " not created: " << why
+                             << "; retrying every " << retry_interval.count() << " ms";
+          last_why = std::move(why);
+        }
+        if (stop_requested(static_cast<DWORD>(retry_interval.count()))) {
+          return false;
+        }
+      }
+    }
+
     bool
     start() {
       std::lock_guard lifecycle {lifecycle_mutex};
@@ -464,30 +524,18 @@ namespace control {
         BOOST_LOG(error) << "Control pipe: CreateEventW failed, error=" << GetLastError();
         return false;
       }
-
-      const auto sid = resolve_client_sid();
-      if (!sid) {
-        BOOST_LOG(error) << "Control pipe: no user SID to grant access to; not creating the pipe";
+      try {
+        accept_thread = std::thread([this] {
+          unique_handle_t first;
+          if (wait_for_first_instance(first)) {
+            accept_loop(std::move(first));
+          }
+        });
+      } catch (const std::system_error &e) {
+        BOOST_LOG(error) << "Control pipe: could not start its thread: " << e.what();
         return false;
       }
-      const std::wstring sddl = L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;" + *sid + L")";
-      if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &security, nullptr)) {
-        BOOST_LOG(error) << "Control pipe: could not build the security descriptor, error=" << GetLastError();
-        security = nullptr;
-        return false;
-      }
-
-      unique_handle_t first {create_instance(true)};
-      if (!first) {
-        BOOST_LOG(error) << "Control pipe: could not create \\\\.\\pipe\\" << name << ", error=" << GetLastError();
-        return false;
-      }
-
       started = true;
-      accept_thread = std::thread([this, instance = std::move(first)]() mutable {
-        accept_loop(std::move(instance));
-      });
-      BOOST_LOG(info) << "Control pipe: listening on \\\\.\\pipe\\" << name;
       return true;
     }
 
@@ -512,8 +560,8 @@ namespace control {
     }
   };
 
-  pipe_server_t::pipe_server_t(std::string pipe_name, const dispatcher_t &dispatcher):
-      impl_(std::make_unique<impl_t>(std::move(pipe_name), dispatcher)) {}
+  pipe_server_t::pipe_server_t(std::string pipe_name, const dispatcher_t &dispatcher, sid_resolver_t resolve_sid, std::chrono::milliseconds retry_interval):
+      impl_(std::make_unique<impl_t>(std::move(pipe_name), dispatcher, std::move(resolve_sid), retry_interval)) {}
 
   pipe_server_t::~pipe_server_t() {
     stop();
