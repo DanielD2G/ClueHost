@@ -1223,7 +1223,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 290);
+  assert.equal(parts.length, 289);
 });
 
 test('Phase lock is a visible Picture / Frame pacing toggle that defaults on and is overridable', () => {
@@ -1235,17 +1235,4 @@ test('Phase lock is a visible Picture / Frame pacing toggle that defaults on and
   assert.equal(ALWAYS_ON.includes('phase_lock'), false);
   assert.equal(differsFromDefault(setting, {}, {}), false);
   assert.equal(differsFromDefault(setting, {}, { phase_lock: false }), true);
-});
-
-test('In-driver virtual display encoding is a visible Streamed display toggle defaulting on with automatic fallback copy', () => {
-  const setting = shipped.get('vdd_in_driver_encode');
-  assert.ok(setting);
-  assert.equal(setting.default, true);
-  assert.equal(setting.control.kind, 'toggle');
-  assert.deepEqual([setting.category, setting.group], ['display', 'Streamed display']);
-  assert.equal(ALWAYS_ON.includes('vdd_in_driver_encode'), false);
-  assert.match(setting.details, /falls back to the host encoder/);
-  assert.doesNotMatch(`${setting.label} ${setting.description} ${setting.details}`, /experimental|punktfunk/i);
-  assert.equal(differsFromDefault(setting, {}, {}), false);
-  assert.equal(differsFromDefault(setting, {}, { vdd_in_driver_encode: false }), true);
 });

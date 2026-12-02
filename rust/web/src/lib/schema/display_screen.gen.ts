@@ -62,18 +62,6 @@ export const settings: Setting[] = [
     advanced: true,
   },
   {
-    key: 'vdd_in_driver_encode',
-    label: 'In-driver virtual display encoding',
-    description: 'Encode virtual display streams directly inside the display driver for lower latency and higher refresh rates.',
-    details: 'Requires the Rubylight virtual display driver. Pauses automatically and falls back to the host encoder when Couch Menu, Frame Warp, Encoder Focus, Dynamic HDR, or multi-client streaming is active, then resumes once they turn off.',
-    category: 'display',
-    group: 'Streamed display',
-    control: { kind: 'toggle' },
-    default: true,
-    visibleWhen: virtualDisplayOs,
-    hostGated: VIRTUAL_DISPLAY_OS_GATE,
-  },
-  {
     key: 'dd_configuration_option',
     label: 'Physical monitor action',
     description: 'Controls how Rubylight adjusts physical monitors when streaming one directly. Changes revert when the stream ends.',

@@ -1197,7 +1197,6 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Streamed display: Virtual display scaling | `dd_virtual_display_scale` | `0` (Keep) | Windows text and app scaling for virtual displays. Client display scaling requests take priority (set Nightjar to "PC's own" to use this). |
 | Streamed display: Physical monitor action | `dd_configuration_option` | `verify_only` (Verify monitor is on) | Controls how Rubylight adjusts physical monitors when streaming one directly. Changes revert when the stream ends. |
 | Streamed display: Force virtual display | `dd_activate_virtual_display` | `false` | Always create a virtual display even if Virtual display is turned off globally, per device, or per app. |
-| Streamed display: In-driver virtual display encoding | `vdd_in_driver_encode` | `true` | Encode virtual display streams directly inside the display driver for lower latency and higher refresh rates. |
 | Streamed display: Display rotation | `dd_rotation_option` | `disabled` (Keep current) | Match device rotates the streamed display to match portrait or landscape clients automatically. Restores physical monitors after streaming. |
 | Streamed display: Fixed rotation angle | `dd_manual_rotation` | `0` (0°) | Clockwise rotation angle applied to the streamed display when Display rotation is set to Choose below. |
 | **Resolution and refresh rate: Display resolution** | `dd_resolution_option` | `auto` (Match device) | Match device switches the streamed display to the client's requested resolution and restores it afterward. |

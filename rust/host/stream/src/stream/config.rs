@@ -591,33 +591,6 @@ pub(super) fn video_max_batch_size_kb(config: &Config) -> usize {
     }
 }
 
-pub(super) fn vdd_in_driver_encode(config: &Config) -> bool {
-    config.vdd_in_driver_encode()
-}
-
-pub(super) fn encoder_setting(config: &Config) -> &str {
-    config.get("encoder", "")
-}
-
-pub(super) fn encoder_focus_enabled(config: &Config) -> bool {
-    !matches!(
-        config
-            .get("encoder_focus", "off")
-            .trim()
-            .to_ascii_lowercase()
-            .as_str(),
-        "" | "off" | "none" | "false" | "0"
-    )
-}
-
-pub(super) fn hdr_dynamic_metadata(config: &Config) -> bool {
-    config.hdr_dynamic_metadata()
-}
-
-pub(super) fn explicit_subframe_delivery(config: &Config) -> bool {
-    matches!(config.get("video_slice_delivery", "auto"), "2" | "4")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

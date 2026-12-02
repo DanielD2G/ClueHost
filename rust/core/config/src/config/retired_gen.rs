@@ -67,6 +67,7 @@ pub const REMOVED_KEYS: &[&str] = &[
     "amd_input_queue_size",
     "amd_lowlatency_mode",
     "pyrowave_encode_overlap",
+    "vdd_in_driver_encode",
 ];
 
 /// Prefixes of removed Quick Sync and software encoders.

@@ -519,10 +519,6 @@ impl Config {
         let value = unquote(self.get("dvr_directory", "").trim()).trim();
         (!value.is_empty()).then(|| PathBuf::from(value))
     }
-    /// Whether eligible Rubylight virtual display streams encode directly inside `rubylight-vdisplay` with zero-copy bypass (`vdd_in_driver_encode`, on by default).
-    pub fn vdd_in_driver_encode(&self) -> bool {
-        self.boolean("vdd_in_driver_encode", true)
-    }
     /// When a remote monitor is removed from Windows: `never` (default), `stream_end` or `disconnect`.
     pub fn remove_remote_monitor(&self) -> RemoveRemoteMonitor {
         let value = self.get("remove_remote_monitor", "never");

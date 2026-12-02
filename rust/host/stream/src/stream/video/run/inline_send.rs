@@ -141,23 +141,6 @@ impl InlineSender {
         }
     }
 
-    pub(super) fn update_slice_blocks(&mut self, blocks: usize) {
-        if self.video_sender.get().is_none() && self.delivery.blocks() != blocks {
-            self.delivery = slices::Delivery::new(blocks);
-        }
-    }
-
-    pub(super) fn send_vdd_frames(
-        &mut self,
-        ctx: &SendContext<'_>,
-        output: Vec<butterpollo_win_graphics::encoder::Encoded>,
-        peer: SocketAddr,
-        call_latency: Duration,
-        processing_started: Instant,
-    ) -> Result<()> {
-        self.send_frames_inner(ctx, output, peer, call_latency, None, processing_started)
-    }
-
     pub(super) fn send_frames(
         &mut self,
         ctx: &SendContext<'_>,
@@ -167,31 +150,10 @@ impl InlineSender {
         source: &Source,
         processing_started: Instant,
     ) -> Result<()> {
-        self.send_frames_inner(
-            ctx,
-            output,
-            peer,
-            call_latency,
-            Some(source),
-            processing_started,
-        )
-    }
-
-    fn send_frames_inner(
-        &mut self,
-        ctx: &SendContext<'_>,
-        output: Vec<butterpollo_win_graphics::encoder::Encoded>,
-        peer: SocketAddr,
-        call_latency: Duration,
-        source: Option<&Source>,
-        processing_started: Instant,
-    ) -> Result<()> {
         ctx.progress.mark(crate::stall_watch::Phase::Send);
         if !output.is_empty() {
             ctx.s.launch.warnings.clear("encoder_recovery");
-            if let Some(source) = source {
-                source.device_recovered(&source.warnings);
-            }
+            source.device_recovered(&source.warnings);
         }
         crate::stream::dvr::tap_video(ctx.s, &output);
         if let Some(sender) = ctx.pyrowave_sender {

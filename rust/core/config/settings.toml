@@ -250,7 +250,6 @@ keys = [
   "dd_virtual_display_scale",
   "dd_configuration_option",
   "dd_activate_virtual_display",
-  "vdd_in_driver_encode",
   "dd_rotation_option",
   "dd_manual_rotation",
   "dd_resolution_option",
@@ -593,6 +592,7 @@ removed = [
   "amd_input_queue_size",
   "amd_lowlatency_mode",
   "pyrowave_encode_overlap",
+  "vdd_in_driver_encode",
 ]
 removed_prefixes = ["qsv_", "sw_"]
 folded = [
@@ -3500,21 +3500,6 @@ details = "Devices or apps explicitly requesting a specific physical monitor sti
 inactive_hint = "Only needed when Virtual display is Off or unset."
 control = { kind = "toggle" }
 visible_when = { any = [{ read_in = "virtual_display_mode", default = "", values = ["", "disabled"] }, { on = "dd_activate_virtual_display", default = false }] }
-
-[[setting]]
-key = "vdd_in_driver_encode"
-part = "display_screen"
-type = "bool"
-default = true
-category = "display"
-group = "Streamed display"
-label = "In-driver virtual display encoding"
-description = "Encode virtual display streams directly inside the display driver for lower latency and higher refresh rates."
-details = "Requires the Rubylight virtual display driver. Pauses automatically and falls back to the host encoder when Couch Menu, Frame Warp, Encoder Focus, Dynamic HDR, or multi-client streaming is active, then resumes once they turn off."
-control = { kind = "toggle" }
-visible_when = { ref = "virtualDisplayOs" }
-host_gated = "virtual_display_os"
-rust_accessor = { kind = "bool", method = "vdd_in_driver_encode", doc = "Whether eligible Rubylight virtual display streams encode directly inside `rubylight-vdisplay` with zero-copy bypass (`vdd_in_driver_encode`, on by default)." }
 
 [[setting]]
 key = "dd_configuration_option"
