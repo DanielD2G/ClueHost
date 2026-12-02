@@ -47,6 +47,7 @@
 #include "audio.h"
 #include "config.h"
 #include "confighttp.h"
+#include "control/control_commands.h"
 #include "host_stream_control.h"
 #ifdef _WIN32
   #include "platform/windows/hotkey_manager.h"
@@ -4403,6 +4404,7 @@ namespace nvhttp {
 #if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
             system_tray::update_tray_require_pin();
 #endif
+            control::publish_event("pairing.pin_required");
             ptr->second.async_insert_pin.response = std::move(response);
 
             fg.disable();
@@ -4451,6 +4453,12 @@ namespace nvhttp {
         tree.put("root.<xmlattr>.status_code", 404);
         tree.put("root.<xmlattr>.status_message", "Invalid pairing request");
       }
+    }
+
+    bool has_pending_pairing() {
+      std::lock_guard pairing_lock {pairing_sessions_mutex};
+      expire_pairing_sessions_locked(std::chrono::steady_clock::now());
+      return !map_id_sess.empty();
     }
 
     bool pin(std::string pin, std::string name) {

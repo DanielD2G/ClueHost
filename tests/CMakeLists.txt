@@ -429,6 +429,20 @@ sunshine_add_test_target(
     DEPENDENCIES
 )
 
+sunshine_add_test_target(
+    NAME test_fast_control_commands
+    CATEGORY fast
+    TEST_SOURCES
+        "${CMAKE_CURRENT_LIST_DIR}/tests_main.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/unit/test_control_commands.cpp"
+    PRODUCT_SOURCES
+        "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/control/control_protocol.cpp"
+        "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/control/control_commands.cpp"
+    DEFINITIONS
+    LINK_LIBRARIES GTest::gtest nlohmann_json::nlohmann_json
+    DEPENDENCIES
+)
+
 if(SUNSHINE_TEST_ENABLE_COMPONENT)
     find_package(Threads REQUIRED)
     sunshine_add_test_target(
