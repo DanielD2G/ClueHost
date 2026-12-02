@@ -68,12 +68,6 @@ pub struct Negotiated {
     /// (`x-rl-video[0].clientWireless:1`); false when absent or 0 (unknown).
     #[serde(default)]
     pub client_wireless: bool,
-    /// The client asked for long-term reference recovery on H.264 and HEVC
-    /// (`rubylight_protocol::ltr_recovery`, a launch parameter, not SDP; set
-    /// at ANNOUNCE). Since 3.0.0 every client has it without asking; still
-    /// parsed from clients that send it.
-    #[serde(default)]
-    pub ltr_recovery: bool,
     /// The pace the client's calibration found loss-free, in Mbps
     /// (`x-ss-video[0].pyrowavePaceMbps`), 0 when it has none.
     #[serde(default)]
@@ -154,7 +148,6 @@ impl Default for Negotiated {
             pyrowave_records: false,
             pyrowave_client_link_mbps: 0,
             client_wireless: false,
-            ltr_recovery: false,
             pyrowave_client_pace_mbps: 0,
             pyrowave_row_order: false,
             packet_size: 1024,
@@ -406,16 +399,6 @@ impl Negotiated {
             mic_framing == u32::from(rubylight_protocol::mic::FRAMING_SINGLE_PKCS7);
         n.validate()?;
         Ok(n)
-    }
-    /// What the client asked for in its `/launch` or `/resume` query rather
-    /// than in the ANNOUNCE.
-    pub fn apply_launch_options(&mut self, options: &BTreeMap<String, String>) {
-        use rubylight_protocol::ltr_recovery;
-        self.ltr_recovery = ltr_recovery::requested(
-            options
-                .get(ltr_recovery::LAUNCH_PARAMETER)
-                .map(String::as_str),
-        );
     }
     pub fn validate(&self) -> Result<()> {
         if self.chroma_packing != 0

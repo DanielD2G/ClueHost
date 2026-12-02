@@ -30,30 +30,24 @@ fn amf_keeps_long_term_references_on_every_codec_for_every_client() {
     let one = Config::parse("amd_ltr_frames=1\n").unwrap();
     let off = Config::parse("amd_ltr_frames=0\n").unwrap();
     for codec in [0, 1, 2] {
-        // A stock client, and Nightjar's launch parameter, which no
-        // longer changes anything: the same setting and budget.
-        for ltr_recovery in [false, true] {
-            let stream = Negotiated {
-                codec,
-                ltr_recovery,
-                ..Default::default()
-            };
-            assert_eq!(amf_ltr_requested(&Config::default(), &stream), 4);
-            assert_eq!(amf_ltr_frames(&Config::default(), &stream), 4);
-            assert_eq!(amf_ltr_requested(&one, &stream), 1);
-            assert_eq!(amf_ltr_requested(&off, &stream), 0);
-            assert_eq!(amf_ltr_frames(&off, &stream), 0);
-            let budget = Negotiated {
-                references: 3,
-                ..stream.clone()
-            };
-            assert_eq!(amf_ltr_frames(&Config::default(), &budget), 2);
-        }
+        let stream = Negotiated {
+            codec,
+            ..Default::default()
+        };
+        assert_eq!(amf_ltr_requested(&Config::default(), &stream), 4);
+        assert_eq!(amf_ltr_frames(&Config::default(), &stream), 4);
+        assert_eq!(amf_ltr_requested(&one, &stream), 1);
+        assert_eq!(amf_ltr_requested(&off, &stream), 0);
+        assert_eq!(amf_ltr_frames(&off, &stream), 0);
+        let budget = Negotiated {
+            references: 3,
+            ..stream.clone()
+        };
+        assert_eq!(amf_ltr_frames(&Config::default(), &budget), 2);
     }
     // PyroWave keeps no long-term references.
     let pyrowave = Negotiated {
         codec: 3,
-        ltr_recovery: true,
         ..Default::default()
     };
     assert_eq!(amf_ltr_requested(&Config::default(), &pyrowave), 0);
