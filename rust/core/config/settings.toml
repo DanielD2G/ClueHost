@@ -1,6 +1,6 @@
 # Single source of truth for all Rubylight host settings.
 # Edit this catalog and run `python tools/generated_docs.py` to regenerate:
-# - rust/core/config/src/config/{catalog_gen,retired_gen,console_global_gen,console_layers_gen}.rs
+# - rust/core/config/src/config/{catalog_gen,retired_gen}.rs
 # - rust/web/src/lib/schema/*.gen.ts
 # - docs/configuration.md (## All settings)
 
@@ -619,739 +619,6 @@ renamed_app_switches = [
   { old = "virtual-screen", current = "virtual-display" },
 ]
 
-[console]
-grips = ["none", "a", "b", "x", "y", "lb", "rb", "lt", "rt", "l3", "r3", "back", "start", "guide", "dpad_up", "dpad_down", "dpad_left", "dpad_right", "touchpad", "misc"]
-global_order = [
-  "terminate_on_pause",
-  "exit_timeout",
-  "quick_suspend",
-  "launch_curtain",
-  "guest_join",
-  "guest_permission",
-  "virtual_sink",
-  "stream_audio",
-  "play_audio_on_pc",
-  "audio_passthrough",
-  "audio_night_mode",
-  "audio_headphone_surround",
-  "audio_sink_capture_only",
-  "auto_capture_sink",
-  "keep_sink_default",
-  "hold_sink_while_paused",
-  "install_steam_audio_drivers",
-  "stream_mic",
-  "virtual_display_layout",
-  "dd_configuration_option",
-  "dd_resolution_option",
-  "dd_manual_resolution",
-  "dd_refresh_rate_option",
-  "dd_manual_refresh_rate",
-  "dd_hdr_option",
-  "hdr_peak_brightness",
-  "hdr_dynamic_metadata",
-  "hdr_sdr_tone_map",
-  "hdr_dolby_vision",
-  "hdr_hlg",
-  "dd_disconnect_behavior",
-  "dd_config_revert_delay",
-  "dd_paused_virtual_display_timeout_secs",
-  "dd_hold_layout_while_paused",
-  "dd_always_restore_from_golden",
-  "dd_activate_virtual_display",
-  "vdd_in_driver_encode",
-  "dd_virtual_display_scale",
-  "dd_snapshot_exclude_devices",
-  "dd_mode_remapping",
-  "vulkan_hdr_layer",
-  "virtual_display_hdr_calibration",
-  "fallback_mode",
-  "max_stream_resolution",
-  "frame_limiter_enable",
-  "frame_limiter_provider",
-  "frame_limiter_fps_limit",
-  "virtual_display_refresh",
-  "rtss_install_path",
-  "rtss_frame_limit_type",
-  "rtss_allow_virtual_display_override",
-  "stream_preset",
-  "adapter_name",
-  "adapter_pnp_id",
-  "encoder_focus",
-  "dvr_enabled",
-  "dvr_ring_seconds",
-  "dvr_quota_gb",
-  "dvr_directory",
-  "hevc_mode",
-  "av1_mode",
-  "packed_444",
-  "max_bitrate",
-  "limit_framerate",
-  "minimum_fps_target",
-  "phase_lock",
-  "wgc_pacing_smoothing",
-  "stream_reconfigure",
-  "frame_warp",
-  "wgc_direct_encoder_input",
-  "gpu_compute_conversion",
-  "idd_push_fence_ring",
-  "wgc_slot_aligned_publish",
-  "fec_percentage",
-  "pyrowave",
-  "pyrowave_critical_fec_percentage",
-  "video_max_batch_size_kb",
-  "packet_pacing",
-  "keyframe_loss_pacing",
-  "bitrate_adaptation",
-  "amd_usage",
-  "amd_quality",
-  "amd_rc",
-  "amd_preanalysis",
-  "amd_vbaq",
-  "amd_enforce_hrd",
-  "amd_coder",
-  "amd_high_motion_quality_boost",
-  "amd_av1_latency_mode",
-  "amd_split_frame",
-  "amd_ltr_frames",
-  "nvenc_preset",
-  "nvenc_rate_control",
-  "nvenc_target_quality",
-  "nvenc_peak_bitrate_ratio",
-  "nvenc_twopass",
-  "nvenc_spatial_aq",
-  "nvenc_temporal_aq",
-  "nvenc_split_encode",
-  "nvenc_frame_budget_guard",
-  "nvenc_realtime_hags",
-  "nvenc_latency_over_power",
-  "nvidia_virtual_display_vsync",
-  "nvenc_vbv_increase",
-  "nvenc_weighted_prediction",
-  "nvenc_h264_cavlc",
-  "nvenc_insert_filler_data",
-  "nvenc_min_qp_h264",
-  "nvenc_min_qp_hevc",
-  "nvenc_min_qp_av1",
-  "keyboard",
-  "mouse",
-  "controller",
-  "native_pen_touch",
-  "mouse_mode",
-  "native_touchpad",
-  "gamepad",
-  "keybindings",
-  "always_send_scancodes",
-  "key_rightalt_to_key_win",
-  "key_repeat_delay",
-  "key_repeat_frequency",
-  "high_resolution_scrolling",
-  "forward_rumble",
-  "audio_haptics",
-  "audio_haptics_strength",
-  "audio_haptics_curve",
-  "audio_haptics_gate",
-  "dualsense_haptics_gain",
-  "motion_as_ds4",
-  "touchpad_as_ds4",
-  "ds4_back_as_touchpad_click",
-  "enable_dsu_server",
-  "dsu_server_port",
-  "dsu_server_lan",
-  "back_button_timeout",
-  "steam_deck_controller",
-  "back_grip_l4",
-  "back_grip_r4",
-  "back_grip_l5",
-  "back_grip_r5",
-  "enable_input_only_mode",
-  "couch_menu",
-  "couch_menu_open_with",
-  "couch_menu_controller_chord",
-  "couch_menu_hold_ms",
-  "couch_menu_corner_hold_ms",
-  "couch_menu_keyboard_chord",
-  "hardware_metrics",
-  "hardware_metrics_interval",
-  "hardware_metrics_selection",
-  "remote_monitor_mute_audio",
-  "remove_remote_monitor",
-  "remote_monitor_terminate_on_first_request",
-  "remote_monitor_confirm_app_replacement",
-  "locale",
-  "port",
-  "bind_address",
-  "address_family",
-  "enable_discovery",
-  "enable_pairing",
-  "upnp",
-  "internet_play",
-  "internet_play_stun_servers",
-  "away_wake_relay",
-  "webrtc_server",
-  "webrtc_port",
-  "webrtc_media_port",
-  "file_transfer",
-  "file_transfer_dir",
-  "file_transfer_max_mb",
-  "file_transfer_stream_mbps",
-  "shared_folders",
-  "clipboard_image",
-  "clipboard_image_max_mb",
-  "lan_encryption_mode",
-  "wan_encryption_mode",
-  "ping_timeout",
-  "dscp_tagging",
-  "origin_web_ui_allowed",
-  "csrf_allowed_origins",
-  "session_token_ttl_seconds",
-  "remember_me_refresh_token_ttl_seconds",
-  "lock_on_last_disconnect",
-  "system_tray",
-  "hide_tray_controls",
-  "min_log_level",
-  "log_path",
-  "updates",
-  "notify_pre_releases",
-  "update_check_interval",
-  "update_check_time",
-  "legacy_ordering",
-  "envvar_compatibility_mode",
-  "global_prep_cmd",
-  "global_state_cmd",
-  "server_cmd",
-]
-key_choice_labels = [
-  { key = "virtual_display_refresh", choice = "enabled", label = "Four times the stream frame rate" },
-  { key = "dd_hdr_option", choice = "auto", label = "Match the stream" },
-  { key = "dd_hdr_option", choice = "disabled", label = "Don't change HDR" },
-  { key = "amd_av1_latency_mode", choice = "none", label = "Driver default" },
-  { key = "encoder_focus", choice = "off", label = "Off" },
-  { key = "bitrate_adaptation", choice = "off", label = "Off" },
-  { key = "bitrate_adaptation", choice = "on", label = "On" },
-  { key = "updates", choice = "off", label = "Off" },
-  { key = "updates", choice = "tell_me", label = "Tell me" },
-  { key = "updates", choice = "install", label = "Install automatically" },
-  { key = "encoder_focus", choice = "static", label = "Still areas" },
-  { key = "encoder_focus", choice = "centre", label = "Still areas and centre" },
-  { key = "stream_preset", choice = "lowest_latency", label = "Lowest latency" },
-  { key = "stream_preset", choice = "reference", label = "Reference quality" },
-  { key = "bitrate_adaptation", choice = "delay", label = "On, and react to network delay" },
-  { key = "dd_disconnect_behavior", choice = "restore", label = "Restore after the delay" },
-  { key = "remove_remote_monitor", choice = "never", label = "Never" },
-  { key = "remove_remote_monitor", choice = "stream_end", label = "When its stream ends" },
-  { key = "remove_remote_monitor", choice = "disconnect", label = "As soon as the device disconnects" },
-]
-choice_labels = [
-  { choice = "true", label = "On" },
-  { choice = "enabled", label = "On" },
-  { choice = "false", label = "Off" },
-  { choice = "disabled", label = "Off" },
-  { choice = "auto", label = "Automatic" },
-  { choice = "driver_decides", label = "Driver decides (implicit only)" },
-  { choice = "none", label = "None" },
-  { choice = "exclusive", label = "Turn off other monitors" },
-  { choice = "extended", label = "Extend — keep PC display primary" },
-  { choice = "extended_primary", label = "Extend — make virtual display primary" },
-  { choice = "extended_isolated", label = "Isolate — keep PC display primary" },
-  { choice = "extended_primary_isolated", label = "Isolate — make virtual display primary" },
-  { choice = "verify_only", label = "Only check that it is on" },
-  { choice = "ensure_active", label = "Turn it on" },
-  { choice = "ensure_primary", label = "Turn it on and make it primary" },
-  { choice = "ensure_only_display", label = "Turn it on and other displays off" },
-  { choice = "manual", label = "Use a fixed value" },
-  { choice = "prefer_highest", label = "Highest available" },
-  { choice = "force_on", label = "Always on" },
-  { choice = "force_off", label = "Always off" },
-  { choice = "rtss", label = "RivaTuner Statistics Server (RTSS)" },
-  { choice = "legacy", label = "Twice the stream frame rate" },
-  { choice = "480hz", label = "480 Hz" },
-  { choice = "fixed-1000hz", label = "1000 Hz" },
-  { choice = "async", label = "Asynchronous" },
-  { choice = "front-edge-sync", label = "Front edge sync" },
-  { choice = "back-edge-sync", label = "Back edge sync" },
-  { choice = "nvidia-reflex", label = "NVIDIA Reflex" },
-  { choice = "transcoding", label = "Transcoding (convert video formats)" },
-  { choice = "ultralowlatency", label = "Ultra low latency" },
-  { choice = "lowlatency", label = "Low latency" },
-  { choice = "webcam", label = "Webcam" },
-  { choice = "high_quality", label = "High quality" },
-  { choice = "lowlatency_high_quality", label = "Low latency, high quality" },
-  { choice = "speed", label = "Speed" },
-  { choice = "balanced", label = "Balanced" },
-  { choice = "quality", label = "Quality" },
-  { choice = "cqp", label = "Constant quantization (fixed compression level)" },
-  { choice = "cbr", label = "Constant bitrate" },
-  { choice = "vbr", label = "Variable bitrate" },
-  { choice = "quarter_res", label = "Quarter resolution" },
-  { choice = "full_res", label = "Full resolution" },
-  { choice = "two_strips", label = "Two strips" },
-  { choice = "three_strips", label = "Three strips" },
-  { choice = "four_strips", label = "Four strips" },
-  { choice = "vbr_latency", label = "Variable bitrate, limited latency" },
-  { choice = "vbr_peak", label = "Variable bitrate, limited peak rate" },
-  { choice = "qvbr", label = "Variable bitrate, target quality" },
-  { choice = "hqvbr", label = "High-quality variable bitrate" },
-  { choice = "hqcbr", label = "High-quality constant bitrate" },
-  { choice = "cabac", label = "CABAC (better compression)" },
-  { choice = "cavlc", label = "CAVLC (simpler decoding)" },
-  { choice = "power_saving", label = "Power saving" },
-  { choice = "realtime", label = "Real time" },
-  { choice = "lowest", label = "Lowest latency" },
-  { choice = "vhf_xbox", label = "Xbox Series" },
-  { choice = "vhf_xbox_one", label = "Xbox One" },
-  { choice = "vhf_ds4", label = "DualShock 4" },
-  { choice = "vhf_ds5", label = "DualSense" },
-  { choice = "usbip_ds5", label = "DualSense with waveform haptics (USB/IP)" },
-  { choice = "usbip_switch2", label = "Switch 2 Pro (USB/IP)" },
-  { choice = "vhf_switch", label = "Switch Pro" },
-  { choice = "vhf_steam", label = "Steam Controller" },
-  { choice = "vigem_x360", label = "Xbox 360 (ViGEmBus)" },
-  { choice = "vigem_ds4", label = "DualShock 4 (ViGEmBus)" },
-  { choice = "steam_deck", label = "Steam Deck" },
-  { choice = "virtual_pad", label = "Virtual controller" },
-  { choice = "a", label = "A (Cross)" },
-  { choice = "b", label = "B (Circle)" },
-  { choice = "x", label = "X (Square)" },
-  { choice = "y", label = "Y (Triangle)" },
-  { choice = "lb", label = "Left bumper (L1)" },
-  { choice = "rb", label = "Right bumper (R1)" },
-  { choice = "lt", label = "Left trigger (L2)" },
-  { choice = "rt", label = "Right trigger (R2)" },
-  { choice = "l3", label = "Left stick click (L3)" },
-  { choice = "r3", label = "Right stick click (R3)" },
-  { choice = "back", label = "Back (Select)" },
-  { choice = "start", label = "Start (Options)" },
-  { choice = "guide", label = "Guide (Home)" },
-  { choice = "dpad_up", label = "D-pad up" },
-  { choice = "dpad_down", label = "D-pad down" },
-  { choice = "dpad_left", label = "D-pad left" },
-  { choice = "dpad_right", label = "D-pad right" },
-  { choice = "touchpad", label = "Touchpad click" },
-  { choice = "misc", label = "Share (Xbox) or mute (DualSense)" },
-  { choice = "ipv4", label = "IPv4 only" },
-  { choice = "both", label = "IPv4 and IPv6" },
-  { choice = "pc", label = "This PC only" },
-  { choice = "lan", label = "Local network" },
-  { choice = "wan", label = "Any network" },
-  { choice = "per_client", label = "One for each device" },
-  { choice = "shared", label = "One shared by all devices" },
-  { choice = "game-provided", label = "Provided by the game" },
-  { choice = "keep_while_paused", label = "Keep while paused" },
-]
-
-[[console.app]]
-key = "elevated"
-group = "App behavior"
-label = "Run as administrator"
-control = "bool"
-
-[[console.app]]
-key = "auto-detach"
-group = "App behavior"
-label = "Keep streaming after launcher exits"
-control = "bool"
-
-[[console.app]]
-key = "wait-all"
-group = "App behavior"
-label = "Wait for all app processes"
-control = "bool"
-
-[[console.app]]
-key = "exit-timeout"
-group = "App behavior"
-label = "App shutdown timeout (seconds)"
-control = "number"
-
-[[console.app]]
-key = "terminate-on-pause"
-group = "App behavior"
-label = "Close app on disconnect"
-control = "bool"
-
-[[console.app]]
-key = "allow-client-commands"
-group = "App behavior"
-label = "Run device connect and disconnect commands"
-control = "bool"
-
-[[console.app]]
-key = "menu-cmd"
-group = "App behavior"
-label = "Stream menu commands for this app (name, command, undo on close)"
-control = "json"
-
-[[console.app]]
-key = "exclude-global-menu-cmd"
-group = "App behavior"
-label = "Hide global PC commands while this app runs"
-control = "bool"
-
-[[console.app]]
-key = "exclude-global-state-cmd"
-group = "App behavior"
-label = "Skip global pause and resume commands"
-control = "bool"
-
-[[console.app]]
-key = "background-stream"
-group = "App behavior"
-label = "Stream in the background (co-op helper, controllers only)"
-control = "bool"
-
-[[console.app]]
-key = "coop-entry"
-group = "App behavior"
-label = "Show co-op entry in the library"
-control = "bool"
-
-[[console.app]]
-key = "state-cmd"
-group = "App behavior"
-label = "App resume and pause commands"
-control = "json"
-
-[[console.app]]
-key = "output"
-group = "App behavior"
-label = "App log path (null discards output)"
-control = "text"
-
-[[console.app]]
-key = "gamepad"
-group = "App behavior"
-label = "Virtual controller type"
-control = "choice"
-choices = ["auto", "vhf_xbox", "vhf_xbox_one", "vhf_ds4", "vhf_ds5", "usbip_ds5", "usbip_switch2", "vhf_switch", "vhf_steam", "vigem_x360", "vigem_ds4"]
-
-[[console.app]]
-key = "display-output"
-group = "App display and frame generation"
-label = "Display override (sunshine:virtual_display selects a virtual display)"
-control = "text"
-
-[[console.app]]
-key = "virtual-display"
-group = "App display and frame generation"
-label = "Always use a virtual display"
-control = "bool"
-
-[[console.app]]
-key = "virtual-display-mode"
-group = "App display and frame generation"
-label = "Virtual display"
-control = "choice"
-choices = ["disabled", "per_client", "shared"]
-
-[[console.app]]
-key = "virtual-display-layout"
-group = "App display and frame generation"
-label = "Monitor layout while streaming"
-control = "choice"
-choices = ["exclusive", "extended", "extended_primary", "extended_isolated", "extended_primary_isolated"]
-
-[[console.app]]
-key = "virtual-display-primary"
-group = "App display and frame generation"
-label = "Make virtual display primary"
-control = "bool"
-
-[[console.app]]
-key = "dd-configuration-option"
-group = "App display and frame generation"
-label = "Physical monitor action"
-control = "choice"
-choices = ["disabled", "verify_only", "ensure_active", "ensure_primary", "ensure_only_display"]
-
-[[console.app]]
-key = "scale-factor"
-group = "App display and frame generation"
-label = "Render scale (%)"
-control = "number"
-
-[[console.app]]
-key = "use-app-identity"
-group = "App display and frame generation"
-label = "Keep one display identity for this app"
-control = "bool"
-
-[[console.app]]
-key = "per-client-app-identity"
-group = "App display and frame generation"
-label = "Keep a separate display identity per device"
-control = "bool"
-
-[[console.app]]
-key = "capture-window"
-group = "App display and frame generation"
-label = "What to stream"
-control = "choice"
-choices = ["display", "window"]
-
-[[console.app]]
-key = "capture-window-exe"
-group = "App display and frame generation"
-label = "Window program (executable name; empty for any)"
-control = "text"
-
-[[console.app]]
-key = "capture-window-title"
-group = "App display and frame generation"
-label = "Window title contains (empty for any)"
-control = "text"
-
-[[console.app]]
-key = "capture-window-closed"
-group = "App display and frame generation"
-label = "When the window closes"
-control = "choice"
-choices = ["display", "end"]
-
-[[console.app]]
-key = "capture-window-frame"
-group = "App display and frame generation"
-label = "Window frame"
-control = "choice"
-choices = ["full", "client"]
-
-[[console.app]]
-key = "prefer-10bit-sdr"
-group = "App display and frame generation"
-label = "Prefer 10-bit SDR"
-control = "bool"
-
-[[console.app]]
-key = "phase-lock"
-group = "App display and frame generation"
-label = "Display phase lock (sync capture to client refresh; empty uses host setting)"
-control = "bool"
-
-[[console.app]]
-key = "absolute-left-release-delay"
-group = "App display and frame generation"
-label = "Touch and pen click delay (0 to 1000 ms; empty uses host default 10)"
-control = "number"
-
-[[console.app]]
-key = "native-pen-touch"
-group = "App display and frame generation"
-label = "Native pen and touch (empty uses host setting)"
-control = "bool"
-
-[[console.app]]
-key = "frame-generation-mode"
-group = "App display and frame generation"
-label = "Frame generation"
-control = "choice"
-choices = ["none", "game-provided"]
-
-[[console.app]]
-key = "gen1-framegen-fix"
-group = "App display and frame generation"
-label = "Legacy frame generation capture fix (used only when Frame generation is default)"
-control = "bool"
-
-[[console.app]]
-key = "play-audio-on-pc"
-group = "App sound and couch menu"
-label = "Keep PC audio playing (empty uses host setting)"
-control = "bool"
-
-[[console.app]]
-key = "audio-night-mode"
-group = "App sound and couch menu"
-label = "Night mode (empty uses host setting)"
-control = "bool"
-
-[[console.app]]
-key = "audio-headphone-surround"
-group = "App sound and couch menu"
-label = "Headphone surround (empty uses host setting)"
-control = "bool"
-
-[[console.app]]
-key = "couch-menu"
-group = "App sound and couch menu"
-label = "Couch menu (empty uses host setting)"
-control = "bool"
-
-[[console.app]]
-key = "couch-menu-open-with"
-group = "App sound and couch menu"
-label = "Couch menu triggers (controller, keyboard, touch; empty uses host setting)"
-control = "text"
-
-[[console.app]]
-key = "couch-menu-controller-chord"
-group = "App sound and couch menu"
-label = "Controller shortcut (empty uses host setting)"
-control = "text"
-
-[[console.app]]
-key = "couch-menu-hold-ms"
-group = "App sound and couch menu"
-label = "Controller hold duration (300 to 3000 ms)"
-control = "number"
-
-[[console.app]]
-key = "couch-menu-corner-hold-ms"
-group = "App sound and couch menu"
-label = "Corner hold duration (500 to 3000 ms)"
-control = "number"
-
-[[console.app]]
-key = "couch-menu-keyboard-chord"
-group = "App sound and couch menu"
-label = "Keyboard shortcut (ctrl+alt+backspace, ctrl+alt+home, ctrl+alt+end, or ctrl+alt+insert)"
-control = "text"
-
-[[console.client]]
-key = "output_name_override"
-group = "Device preferences"
-label = "Display override"
-control = "text"
-
-[[console.client]]
-key = "always_use_virtual_display"
-group = "Device preferences"
-label = "Always use a virtual display"
-control = "bool"
-
-[[console.client]]
-key = "remember_display_mode"
-group = "Device preferences"
-label = "Remember display resolution and scale"
-control = "bool"
-
-[[console.client]]
-key = "background_stream"
-group = "Device preferences"
-label = "Stream in the background (co-op helper, controllers only)"
-control = "bool"
-
-[[console.client]]
-key = "virtual_display_mode"
-group = "Device preferences"
-label = "Virtual display"
-control = "choice"
-choices = ["disabled", "per_client", "shared"]
-
-[[console.client]]
-key = "virtual_display_layout"
-group = "Device preferences"
-label = "Monitor layout while streaming"
-control = "choice"
-choices = ["exclusive", "extended", "extended_primary", "extended_isolated", "extended_primary_isolated"]
-
-[[console.client]]
-key = "prefer_10bit_sdr"
-group = "Device preferences"
-label = "Prefer 10-bit SDR"
-control = "bool"
-
-[[console.client]]
-key = "phase_lock"
-group = "Device preferences"
-label = "Display phase lock (sync capture to client refresh; empty uses host setting)"
-control = "bool"
-
-[[console.client]]
-key = "hdr_profile"
-group = "Device preferences"
-label = "HDR color profile filename"
-control = "text"
-
-[[console.client]]
-key = "allow_client_commands"
-group = "Device preferences"
-label = "Run device connect and disconnect commands"
-control = "bool"
-
-[[console.client]]
-key = "do"
-group = "Device preferences"
-label = "Connection commands"
-control = "json"
-
-[[console.client]]
-key = "undo"
-group = "Device preferences"
-label = "Disconnect commands"
-control = "json"
-
-[[console.client]]
-key = "stream_audio"
-group = "Sound"
-label = "Stream audio (empty uses host setting)"
-control = "bool"
-
-[[console.client]]
-key = "play_audio_on_pc"
-group = "Sound"
-label = "Keep PC audio playing (empty uses host setting)"
-control = "bool"
-
-[[console.client]]
-key = "audio_passthrough"
-group = "Sound"
-label = "Audio passthrough (PCM / Dolby; empty uses host setting)"
-control = "bool"
-
-[[console.client]]
-key = "audio_sink"
-group = "Sound"
-label = "Audio output device (empty uses host setting)"
-control = "text"
-
-[[console.client]]
-key = "audio_night_mode"
-group = "Sound"
-label = "Night mode (evens out loud and quiet sound)"
-control = "bool"
-
-[[console.client]]
-key = "audio_headphone_surround"
-group = "Sound"
-label = "Headphone surround (directional stereo for headphones)"
-control = "bool"
-
-[[console.client]]
-key = "couch_menu"
-group = "Couch menu"
-label = "Couch menu"
-control = "bool"
-
-[[console.client]]
-key = "couch_menu_open_with"
-group = "Couch menu"
-label = "Couch menu triggers (comma-separated: controller, keyboard, touch; empty disables all)"
-control = "text"
-
-[[console.client]]
-key = "couch_menu_controller_chord"
-group = "Couch menu"
-label = "Controller shortcut (buttons joined with +, default l3+r3)"
-control = "text"
-
-[[console.client]]
-key = "couch_menu_hold_ms"
-group = "Couch menu"
-label = "Controller hold duration (300 to 3000 ms; default 1000)"
-control = "number"
-
-[[console.client]]
-key = "couch_menu_corner_hold_ms"
-group = "Couch menu"
-label = "Corner hold duration (500 to 3000 ms; default 1500)"
-control = "number"
-
-[[console.client]]
-key = "couch_menu_keyboard_chord"
-group = "Couch menu"
-label = "Keyboard shortcut"
-control = "choice"
-choices = ["ctrl+alt+backspace", "ctrl+alt+home", "ctrl+alt+end", "ctrl+alt+insert"]
-
 [[setting]]
 key = "sunshine_name"
 part = "basics_core"
@@ -1377,7 +644,6 @@ label = "Console language"
 description = "Language for the fallback HTML console and connected tools. The main web console is English only."
 control = { kind = "select", options_ref = "locales" }
 aliases = { match = "dash" }
-console = { group = "Network, administration and commands", label = "Language", control = "choice", choices = ["en", "en_GB", "en_US", "bg", "cs", "de", "es", "fr", "hu", "it", "ja", "ko", "pl", "pt", "pt_BR", "ru", "sv", "tr", "uk", "vi", "zh", "zh_TW"] }
 
 [[setting]]
 key = "enable_pairing"
@@ -1389,7 +655,6 @@ group = "Pairing"
 label = "Allow new pairings"
 description = "Allow new devices to pair with this PC. Already paired devices continue working when turned off."
 control = { kind = "toggle" }
-console = { group = "Network, administration and commands", label = "Allow new pairings", control = "bool" }
 
 [[setting]]
 key = "system_tray"
@@ -1402,7 +667,6 @@ group = "Tray"
 label = "System tray icon"
 description = "Show a Rubylight icon in the Windows system tray with a quick link to this console."
 control = { kind = "toggle" }
-console = { group = "Network, administration and commands", label = "Show system tray icon", control = "bool" }
 
 [[setting]]
 key = "hide_tray_controls"
@@ -1417,7 +681,6 @@ description = "Hide Disconnect, Restart, and Quit from the tray menu so local us
 inactive_hint = "Enable System tray icon to use this setting."
 control = { kind = "toggle" }
 visible_when = { on = "system_tray", default = true }
-console = { group = "Network, administration and commands", label = "Hide tray stop controls", control = "bool" }
 
 [[setting]]
 key = "updates"
@@ -1431,7 +694,6 @@ label = "Automatic updates"
 description = "Notify checks for new releases and alerts you. Install automatically downloads and installs verified updates while idle."
 details = "Off disables automatic checks; Check now still works anytime. Automatic installation requires the Windows service and runs after one minute with no active streams or launched apps."
 control = { kind = "select", options = [{ value = "off", label = "Off" }, { value = "tell_me", label = "Notify only" }, { value = "install", label = "Install automatically" }] }
-console = { group = "Network, administration and commands", label = "Automatic updates", control = "choice", choices = ["off", "tell_me", "install"] }
 rust_accessor = { kind = "enum_ci", method = "updates", ret = "UpdatesMode", variants = [["off", "UpdatesMode::Off"], ["tell_me", "UpdatesMode::TellMe"], ["install", "UpdatesMode::Install"]], doc = "Updates: `off`, `tell_me` (default) or `install`." }
 
 [[setting]]
@@ -1448,7 +710,6 @@ inactive_hint = "Set Automatic updates to Notify only or Install automatically t
 control = { kind = "number", min = 3600, step = 1, unit = "s", presets = [{ value = 21600, label = "Every 6 hours" }, { value = 86400, label = "Daily" }, { value = 604800, label = "Weekly" }], daily = { key = "update_check_time", label = "Daily at a set time" } }
 visible_when = { text_neq = "updates", default = "tell_me", value = "off" }
 doc_summary = "How often to check for new releases, or check daily at a set time."
-console = { group = "Network, administration and commands", label = "Update check interval (seconds, min 3600)", control = "number" }
 
 [[setting]]
 key = "update_check_time"
@@ -1461,7 +722,6 @@ label = "Daily check time"
 description = "Local time (24-hour clock) for the daily update check when Update check frequency is set to daily."
 part_of = "update_check_interval"
 control = { kind = "text", time = true }
-console = { group = "Network, administration and commands", label = "Daily update check time (HH:MM)", control = "text" }
 
 [[setting]]
 key = "notify_pre_releases"
@@ -1473,7 +733,6 @@ group = "Updates"
 label = "Include pre-releases"
 description = "Check for beta and pre-release builds. They receive fixes earlier but may contain bugs."
 control = { kind = "toggle" }
-console = { group = "Network, administration and commands", label = "Include pre-releases", control = "bool" }
 
 [[setting]]
 key = "sleep_after_idle_minutes"
@@ -1514,7 +773,6 @@ label = "Lock PC after streaming"
 description = "Lock Windows 10 seconds after the last device disconnects so the PC is not left unlocked."
 details = "Does not lock during active streams, quick reconnects within 10 seconds, or Continue here transfers. You can unlock Windows from the next stream or locally."
 control = { kind = "toggle" }
-console = { group = "Network, administration and commands", label = "Lock Windows after last disconnect", control = "bool" }
 
 [[setting]]
 key = "min_log_level"
@@ -1528,7 +786,6 @@ description = "Detail level written to the Rubylight log. Applies immediately; u
 details = "Information logs encoder config, display setup, and 5-second timing summaries. Debug adds GPU scheduling, discovery, and probe details; Verbose logs everything."
 control = { kind = "select", options = [{ value = "verbose", label = "Verbose" }, { value = "debug", label = "Debug" }, { value = "info", label = "Information" }, { value = "warning", label = "Warning" }, { value = "error", label = "Error" }, { value = "none", label = "Off" }] }
 aliases = { match = "case", spellings = { 0 = "verbose", 1 = "debug", 2 = "info", 3 = "warning", 4 = "error", 5 = "error", 6 = "none", trace = "verbose", warn = "warning", fatal = "error", off = "none" } }
-console = { group = "Network, administration and commands", label = "Log level (0 verbose to 6 off)", control = "number" }
 
 [[setting]]
 key = "hardware_metrics"
@@ -1541,7 +798,6 @@ label = "Hardware metrics"
 description = "Allow streaming clients to display this PC's CPU and GPU load, temperatures, and power in their overlay."
 details = "Sensors are only polled while a client with an active video stream requests metrics. Unsupported sensors are omitted."
 control = { kind = "toggle" }
-console = { group = "Hardware metrics", label = "Send hardware metrics to clients", control = "bool" }
 rust_accessor = { kind = "bool", method = "hardware_metrics", doc = "Whether paired clients may read hardware metrics during a stream (`hardware_metrics`, on unless turned off)." }
 
 [[setting]]
@@ -1558,7 +814,6 @@ inactive_hint = "Enable Hardware metrics to use this setting."
 control = { kind = "number", min = 500, max = 10000, step = 1, unit = "ms", presets = [{ value = 500, label = "Twice a second" }, { value = 1000, label = "Every second" }, { value = 2000, label = "Every 2 seconds" }, { value = 5000, label = "Every 5 seconds" }] }
 visible_when = { on = "hardware_metrics", default = true }
 doc_summary = "Minimum interval between hardware metric updates, from 500 to 10000 ms."
-console = { group = "Hardware metrics", label = "Hardware metrics interval (ms, 500-10000)", control = "number" }
 rust_accessor = { kind = "clamped_int", method = "hardware_metrics_interval", ret = "u64", min = 500, max = 10000, doc = "Shortest interval between hardware metrics readings in ms (clamped to 500..=10000)." }
 validate = { kind = "int_range", min = 500, max = 10000, error = "hardware metrics interval must be between 500 and 10000 milliseconds" }
 
@@ -1575,7 +830,6 @@ details = "Accepted identifiers: cpu_usage_percent, gpu_usage_percent, gpu_encod
 inactive_hint = "Enable Hardware metrics to use this setting."
 control = { kind = "list", placeholder = "cpu_usage_percent" }
 visible_when = { on = "hardware_metrics", default = true }
-console = { group = "Hardware metrics", label = "Hardware metrics filter (JSON list; empty for all)", control = "json" }
 validate = { kind = "hardware_metrics_list" }
 
 [[setting]]
@@ -1591,7 +845,6 @@ label = "Log file path"
 description = "File path for the Rubylight log. Relative paths are stored inside the configuration folder."
 control = { kind = "text", placeholder = "Standard log file", mono = true }
 doc_default = "`logs/butterpollo.log`"
-console = { group = "Network, administration and commands", label = "Log file path", control = "text" }
 
 [[setting]]
 key = "legacy_ordering"
@@ -1603,7 +856,6 @@ group = "Compatibility"
 label = "Legacy app ordering"
 description = "Adds invisible characters to app names so older Moonlight clients keep custom ordering. Can break scripts that match app names."
 control = { kind = "toggle" }
-console = { group = "Network, administration and commands", label = "Legacy app ordering", control = "bool" }
 
 [[setting]]
 key = "envvar_compatibility_mode"
@@ -1615,7 +867,6 @@ group = "Compatibility"
 label = "Integer FPS for commands"
 description = "Pass SUNSHINE_CLIENT_FPS as a whole number (such as 60 instead of 59.940) for scripts that do not accept decimals."
 control = { kind = "toggle" }
-console = { group = "Network, administration and commands", label = "Integer FPS in SUNSHINE_CLIENT_FPS", control = "bool" }
 
 [[setting]]
 key = "usb_forwarding"
@@ -1656,7 +907,6 @@ label = "Base port"
 description = "Starting network port used by Moonlight and Rubylight services. Change only if another program conflicts; moves this console's port too."
 details = "Uses base-5 and base for Moonlight HTTP/HTTPS, base+1 for this web console, and base+9, +10, +11, and +21 for stream traffic."
 control = { kind = "number", min = 1029, max = 65514, step = 1 }
-console = { group = "Network, administration and commands", label = "Base port", control = "number" }
 validate = { kind = "int_range", min = 1029, max = 65514, error = "port must be between 1029 and 65514" }
 
 [[setting]]
@@ -1671,7 +921,6 @@ label = "IP protocol"
 description = "Choose IPv4 only or IPv4 and IPv6. Ignored when a specific Listen address is set."
 details = "With IPv4 only, Play over the internet will not advertise this PC's IPv6 address."
 control = { kind = "select", options = [{ value = "ipv4", label = "IPv4 only" }, { value = "both", label = "IPv4 and IPv6" }] }
-console = { group = "Network, administration and commands", label = "IP protocol", control = "choice", choices = ["ipv4", "both"] }
 
 [[setting]]
 key = "bind_address"
@@ -1685,7 +934,6 @@ label = "Listen address"
 description = "Restrict connections and discovery to one local IP address on this PC. Leave empty to listen on all network interfaces."
 details = "Enter a numeric IP address, not a hostname. If the address is not ready at boot, Rubylight waits and retries until it appears."
 control = { kind = "text", placeholder = "All addresses", mono = true }
-console = { group = "Network, administration and commands", label = "Listen address (empty for all interfaces)", control = "text" }
 
 [[setting]]
 key = "enable_discovery"
@@ -1698,7 +946,6 @@ group = "Discovery and internet"
 label = "Local network discovery"
 description = "Broadcast this PC on your local network (mDNS) so clients find it automatically. When off, add this PC by IP address."
 control = { kind = "toggle" }
-console = { group = "Network, administration and commands", label = "Local network discovery (mDNS)", control = "bool" }
 
 [[setting]]
 key = "upnp"
@@ -1714,7 +961,6 @@ details = "Requires UPnP, PCP, or NAT-PMP enabled on your router. Port forwards 
 control = { kind = "toggle" }
 caution_when = { when = { on = "upnp", default = false }, message = "Streaming ports are exposed to the internet while Rubylight runs." }
 doc_summary = "Forward streaming ports automatically through UPnP, PCP, or NAT-PMP for remote play. [Play over the internet](#play-over-the-internet)"
-console = { group = "Network, administration and commands", label = "Automatic port forwarding (UPnP/PCP/NAT-PMP)", control = "bool" }
 
 [[setting]]
 key = "internet_play"
@@ -1729,7 +975,6 @@ description = "Let paired Nightjar devices connect from outside your home networ
 details = "Only paired Nightjar devices can decrypt the published connection info after pairing on your home network. Connection order: LAN, IPv6, router port map, then direct hole punch. Symmetric NAT on both sides still requires port forwarding. See the Privacy page for the public servers contacted."
 control = { kind = "toggle" }
 doc_summary = "Let paired Nightjar devices connect over the internet without port forwarding using STUN and a public DHT. Requires a restart. [Play over the internet](#play-over-the-internet)"
-console = { group = "Network, administration and commands", label = "Play over the internet (direct connection)", control = "bool" }
 
 [[setting]]
 key = "internet_play_stun_servers"
@@ -1747,7 +992,6 @@ inactive_hint = "Enable Play over the internet to use this setting."
 control = { kind = "text", placeholder = "stun.moonlight-stream.org:3478, stun.cloudflare.com:3478", mono = true }
 visible_when = { on = "internet_play", default = false }
 doc_summary = "Comma-separated STUN servers (host:port) for public IP detection. Empty uses built-in defaults. Requires a restart."
-console = { group = "Network, administration and commands", label = "STUN servers (host:port, comma-separated)", control = "text" }
 
 [[setting]]
 key = "away_wake_relay"
@@ -1764,7 +1008,6 @@ control = { kind = "toggle" }
 visible_when = { on = "internet_play", default = false }
 rust_accessor = { kind = "bool", method = "away_wake_relay", doc = "Away wake relay (`away_wake_relay`): an always-on paired device on this PC's network wakes it for a device that is away." }
 doc_summary = "Allow an always-on paired Nightjar device on your LAN to wake this PC over the internet. Requires Play over the internet. [Away wake relay](#away-wake-relay)"
-console = { group = "Network, administration and commands", label = "Remote wake relay", control = "bool" }
 
 [[setting]]
 key = "webrtc_server"
@@ -1778,7 +1021,6 @@ label = "WebRTC server"
 description = "Allow local TVs and browsers using the Moonlight WebRTC protocol to connect. Off by default because setup traffic is unencrypted."
 details = "Accepts local network connections only. Connection setup uses unencrypted ws:// on the LAN; pairing still requires approval on the Devices page."
 control = { kind = "toggle" }
-console = { group = "Network, administration and commands", label = "WebRTC server (local network only)", control = "bool" }
 rust_accessor = { kind = "bool", method = "webrtc_server", doc = "The WebRTC server for TV and browser clients (off by default)." }
 
 [[setting]]
@@ -1795,7 +1037,6 @@ details = "If the port is already in use, the WebRTC server does not start and t
 inactive_hint = "Enable WebRTC server to use this setting."
 control = { kind = "number", min = 1024, max = 65535, step = 1 }
 visible_when = { on = "webrtc_server", default = false }
-console = { group = "Network, administration and commands", label = "WebRTC signaling port (TCP)", control = "number" }
 rust_accessor = { kind = "ranged_int", method = "webrtc_port", ret = "u16", min = 1024, max = 65535, doc = "The WebRTC signalling port (TCP; discovery always listens on UDP 8000)." }
 validate = { kind = "int_range", min = 1024, max = 65535, error = "webrtc_port must be between 1024 and 65535" }
 
@@ -1813,7 +1054,6 @@ details = "Browser guest streams use the next four consecutive UDP ports."
 inactive_hint = "Enable WebRTC server to use this setting."
 control = { kind = "number", min = 1024, max = 65535, step = 1 }
 visible_when = { on = "webrtc_server", default = false }
-console = { group = "Network, administration and commands", label = "WebRTC media port (UDP)", control = "number" }
 rust_accessor = { kind = "ranged_int", method = "webrtc_media_port", ret = "u16", min = 1024, max = 65535, doc = "The WebRTC media port (UDP)." }
 validate = { kind = "int_range", min = 1024, max = 65535, error = "webrtc_media_port must be between 1024 and 65535" }
 
@@ -1828,7 +1068,6 @@ label = "File transfer"
 description = "Allow paired devices to upload and download files on this PC. Requires per-device upload or download permission."
 details = "Runs as the signed-in Windows user. Uploads write to a temporary .part file and rename only after completion."
 control = { kind = "toggle" }
-console = { group = "Network, administration and commands", label = "File transfer", control = "bool" }
 rust_accessor = { kind = "bool", method = "file_transfer", doc = "File transfer from paired devices (off by default)." }
 
 [[setting]]
@@ -1843,7 +1082,6 @@ description = "Folder used for uploads and downloads. Leave empty to use Downloa
 inactive_hint = "Enable File transfer to use this setting."
 control = { kind = "text", placeholder = "Downloads\\Rubylight", mono = true, browse = "directory" }
 visible_when = { on = "file_transfer", default = false }
-console = { group = "Network, administration and commands", label = "File transfer folder", control = "text" }
 rust_accessor = { kind = "opt_path", method = "file_transfer_dir", doc = "The folder transfers use; `None` (empty) is the signed-in user's `Downloads\\Rubylight`." }
 
 [[setting]]
@@ -1858,7 +1096,6 @@ description = "Maximum allowed size for uploaded files. Larger uploads are rejec
 inactive_hint = "Enable File transfer to use this setting."
 control = { kind = "number", min = 1, step = 1, unit = "MiB" }
 visible_when = { on = "file_transfer", default = false }
-console = { group = "Network, administration and commands", label = "Max upload file size (MiB)", control = "number" }
 rust_accessor = { kind = "mib_bytes", method = "file_transfer_max_bytes", min = 1, max_expr = "i64::MAX / (1024 * 1024)", doc = "The largest upload in bytes (`file_transfer_max_mb`, MiB, 4096 by default)." }
 
 [[setting]]
@@ -1873,7 +1110,6 @@ description = "Caps combined upload and download speed during active streams so 
 inactive_hint = "Enable File transfer to use this setting."
 control = { kind = "number", min = 0, step = 1, unit = "Mbit/s" }
 visible_when = { on = "file_transfer", default = false }
-console = { group = "Network, administration and commands", label = "Transfer speed limit while streaming (Mbps, 0 unlimited)", control = "number" }
 
 [[setting]]
 key = "shared_folders"
@@ -1887,7 +1123,6 @@ description = "PC folders that paired devices can browse and access. Grant acces
 details = "Access is restricted to inside each shared folder under the signed-in Windows user and follows the file transfer size and speed limits."
 control = { kind = "folders" }
 doc_default = "none"
-console = { group = "Network, administration and commands", label = "Shared folders (JSON list)", control = "text" }
 
 [[setting]]
 key = "clipboard_image"
@@ -1900,7 +1135,6 @@ label = "Clipboard images"
 description = "Allow devices with clipboard permission to copy and paste images in addition to text."
 details = "Images are transferred as PNG and placed on the Windows clipboard as both bitmap and PNG."
 control = { kind = "toggle" }
-console = { group = "Network, administration and commands", label = "Clipboard image sync", control = "bool" }
 rust_accessor = { kind = "bool", method = "clipboard_image", doc = "Images on the shared clipboard, besides text (on by default)." }
 
 [[setting]]
@@ -1915,7 +1149,6 @@ description = "Maximum PNG size allowed for clipboard image sync in either direc
 inactive_hint = "Enable Clipboard images to use this setting."
 control = { kind = "number", min = 1, max = 64, step = 1, unit = "MiB" }
 visible_when = { on = "clipboard_image", default = true }
-console = { group = "Network, administration and commands", label = "Max clipboard image size (MiB, 1-64)", control = "number" }
 rust_accessor = { kind = "mib_bytes", method = "clipboard_image_max_bytes", min = 1, max = 64, doc = "The largest clipboard image in bytes (`clipboard_image_max_mb`, MiB, 1 to 64, 16 by default)." }
 
 [[setting]]
@@ -1929,7 +1162,6 @@ label = "Local network encryption"
 description = "Encrypts stream traffic on your local network (including Tailscale). Off avoids extra CPU work on slower clients; Required blocks unencrypted clients."
 details = "Required rejects clients that cannot encrypt video and audio. Off disables stream encryption on local connections."
 control = { kind = "select", options_ref = "encryption" }
-console = { group = "Network, administration and commands", label = "Local network encryption (0 off, 1 optional, 2 required)", control = "number" }
 
 [[setting]]
 key = "wan_encryption_mode"
@@ -1943,7 +1175,6 @@ description = "Encrypts streams outside your local network. Off sends unencrypte
 details = "When optional, unencrypted clients can connect with a console warning. Play over the internet counts as external; Tailscale counts as local."
 control = { kind = "select", options_ref = "encryption" }
 caution_when = { when = { text_eq = "wan_encryption_mode", default = "1", value = "0" }, message = "Stream video is sent over the internet without encryption." }
-console = { group = "Network, administration and commands", label = "Internet encryption (0 off, 1 optional, 2 required)", control = "number" }
 
 [[setting]]
 key = "ping_timeout"
@@ -1956,7 +1187,6 @@ label = "Disconnect timeout"
 description = "How long to wait without a response from a client before ending its stream. Longer waits survive brief drops but hold sessions open longer."
 details = "Custom values range from 1000 to 300000 milliseconds."
 control = { kind = "number", min = 1000, max = 300000, step = 1, unit = "ms", presets = [{ value = 5000, label = "5 seconds" }, { value = 10000, label = "10 seconds" }, { value = 30000, label = "30 seconds" }, { value = 60000, label = "1 minute" }, { value = 300000, label = "5 minutes" }] }
-console = { group = "Network, administration and commands", label = "Client disconnect timeout (ms)", control = "number" }
 
 [[setting]]
 key = "client_roaming"
@@ -1983,7 +1213,6 @@ label = "Prioritize stream traffic (DSCP)"
 description = "Marks local stream packets so supported routers and Wi-Fi prioritize video and audio. Turn off if your router stutters or drops marked packets."
 details = "Applies to local connections only via Windows qWAVE (DSCP 40 for video, DSCP 56 for audio) when requested by the client. Takes effect on the next stream."
 control = { kind = "toggle" }
-console = { group = "Network, administration and commands", label = "Prioritize stream traffic (DSCP)", control = "bool" }
 
 [[setting]]
 key = "bandwidth_probe"
@@ -2011,7 +1240,6 @@ description = "Controls which networks can open this console and its API. Local 
 details = "Local network includes private LAN addresses and Tailscale (100.64.0.0/10). With Any network and Automatic port forwarding enabled, the console port is forwarded too."
 control = { kind = "select", options = [{ value = "pc", label = "This PC only" }, { value = "lan", label = "Local network" }, { value = "wan", label = "Any network" }] }
 caution_when = { when = { text_eq = "origin_web_ui_allowed", default = "lan", value = "wan" }, message = "The web console and API are reachable from the internet." }
-console = { group = "Network, administration and commands", label = "Web console access", control = "choice", choices = ["pc", "lan", "wan"] }
 
 [[setting]]
 key = "csrf_allowed_origins"
@@ -2024,7 +1252,6 @@ label = "Trusted web origins"
 description = "Extra web origins allowed to modify settings when accessing this console through a reverse proxy."
 details = "List full scheme and host origins, such as https://stream.example.com."
 control = { kind = "list", placeholder = "https://stream.example.com" }
-console = { group = "Network, administration and commands", label = "Trusted web origins (JSON list)", control = "json" }
 
 [[setting]]
 key = "session_token_ttl_seconds"
@@ -2037,7 +1264,6 @@ label = "Sign-in token lifetime"
 description = "How long a console sign-in token lasts before automatic browser renewal."
 details = "Custom values range from 60 to 604800 seconds. Without Keep me signed in, sessions expire after this value or 24 hours, whichever is longer."
 control = { kind = "number", min = 60, max = 604800, step = 1, unit = "s", presets = [{ value = 3600, label = "1 hour" }, { value = 7200, label = "2 hours" }, { value = 28800, label = "8 hours" }, { value = 86400, label = "1 day" }, { value = 604800, label = "1 week" }] }
-console = { group = "Network, administration and commands", label = "Sign-in token lifetime (seconds)", control = "number" }
 
 [[setting]]
 key = "remember_me_refresh_token_ttl_seconds"
@@ -2050,7 +1276,6 @@ label = "Remembered sign-in duration"
 description = "How long Keep me signed in stays active in a browser (up to 366 days). Lower on shared PCs."
 details = "Custom values range from 60 to 31622400 seconds."
 control = { kind = "number", min = 60, max = 31622400, step = 1, unit = "s", presets = [{ value = 86400, label = "1 day" }, { value = 604800, label = "1 week" }, { value = 2592000, label = "30 days" }, { value = 7776000, label = "90 days" }, { value = 31622400, label = "366 days" }] }
-console = { group = "Network, administration and commands", label = "Remembered sign-in duration (seconds)", control = "number" }
 
 [[setting]]
 key = "stream_audio"
@@ -2064,7 +1289,6 @@ group = "Sound"
 label = "Stream audio"
 description = "Send this PC's audio to the client device. Turn off for video-only remote monitor streams."
 control = { kind = "toggle" }
-console = { group = "Audio", label = "Stream audio", control = "bool" }
 
 [[setting]]
 key = "play_audio_on_pc"
@@ -2080,7 +1304,6 @@ details = "A client can still request local PC audio even when this is off. Back
 inactive_hint = "Enable Stream audio to use this setting."
 control = { kind = "toggle" }
 visible_when = { ref = "streamsAudio" }
-console = { group = "Audio", label = "Keep PC audio playing while streaming", control = "bool" }
 validate = { kind = "bool", error = "play_audio_on_pc must be true or false" }
 
 [[setting]]
@@ -2113,7 +1336,6 @@ details = "PCM supports stereo through 7.1.4 (~1.5 Mbps per stereo pair). Dolby 
 inactive_hint = "Enable Stream audio to use this setting."
 control = { kind = "toggle" }
 visible_when = { ref = "streamsAudio" }
-console = { group = "Audio", label = "Audio passthrough (PCM / Dolby)", control = "bool" }
 rust_accessor = { kind = "bool", method = "audio_passthrough", doc = "PCM, Dolby Digital (AC3) and Dolby Digital Plus (E-AC3) audio for clients that pick one (`audio_passthrough`, on by default)." }
 
 [[setting]]
@@ -2129,7 +1351,6 @@ description = "Reduces loud spikes and boosts quiet dialogue for comfortable low
 inactive_hint = "Enable Stream audio to use this setting."
 control = { kind = "toggle" }
 visible_when = { ref = "streamsAudio" }
-console = { group = "Audio", label = "Audio night mode", control = "bool" }
 validate = { kind = "bool", error = "audio_night_mode must be true or false" }
 
 [[setting]]
@@ -2146,7 +1367,6 @@ details = "Can also be overridden per device or app, or toggled from the couch m
 inactive_hint = "Enable Stream audio to use this setting."
 control = { kind = "toggle" }
 visible_when = { ref = "streamsAudio" }
-console = { group = "Audio", label = "Headphone surround", control = "bool" }
 validate = { kind = "bool", error = "audio_headphone_surround must be true or false" }
 
 [[setting]]
@@ -2178,7 +1398,6 @@ details = "When specified, this device is always captured even if a client keeps
 inactive_hint = "Enable Stream audio and set Audio source to System audio to use this setting."
 control = { kind = "audio" }
 visible_when = { ref = "systemAudio" }
-console = { group = "Audio", label = "Virtual audio device", control = "text" }
 
 [[setting]]
 key = "audio_sink_capture_only"
@@ -2194,7 +1413,6 @@ details = "Applies only when Audio output device is set and Virtual audio device
 inactive_hint = "Set Audio source to System audio, pick an Audio output device, and leave Virtual audio device empty."
 control = { kind = "toggle" }
 visible_when = { all = [{ ref = "systemAudio" }, { text_neq = "audio_sink", default = "", value = "" }, { text_eq = "virtual_sink", default = "", value = "" }] }
-console = { group = "Audio", label = "Capture audio without changing default", control = "bool" }
 
 [[setting]]
 key = "auto_capture_sink"
@@ -2209,7 +1427,6 @@ details = "Applies only when virtual speakers are not used. Also retries audio c
 inactive_hint = "Enable Stream audio, set Audio source to System audio, and leave Virtual audio device empty."
 control = { kind = "toggle" }
 visible_when = { all = [{ ref = "systemAudio" }, { text_eq = "virtual_sink", default = "", value = "" }] }
-console = { group = "Audio", label = "Follow Windows default audio device", control = "bool" }
 
 [[setting]]
 key = "keep_sink_default"
@@ -2223,7 +1440,6 @@ description = "Switch back to virtual speakers if Windows or another app changes
 inactive_hint = "Enable Stream audio and set Audio source to System audio to use this setting."
 control = { kind = "toggle" }
 visible_when = { ref = "systemAudio" }
-console = { group = "Audio", label = "Keep virtual speakers as default", control = "bool" }
 
 [[setting]]
 key = "hold_sink_while_paused"
@@ -2238,7 +1454,6 @@ details = "Your original playback device is restored when the game closes or the
 inactive_hint = "Enable Stream audio and set Audio source to System audio to use this setting."
 control = { kind = "toggle" }
 visible_when = { ref = "systemAudio" }
-console = { group = "Audio", label = "Keep virtual speakers active while paused", control = "bool" }
 
 [[setting]]
 key = "install_steam_audio_drivers"
@@ -2253,7 +1468,6 @@ details = "Provides silent PC streaming with 5.1/7.1 surround and microphone for
 inactive_hint = "Enable Stream audio or Client microphone to use this setting."
 control = { kind = "toggle" }
 visible_when = { any = [{ ref = "streamsAudio" }, { on = "stream_mic", default = true }] }
-console = { group = "Audio", label = "Auto-install Steam audio drivers", control = "bool" }
 
 [[setting]]
 key = "stream_mic"
@@ -2269,7 +1483,6 @@ label = "Client microphone"
 description = "Allow streaming devices to send their microphone to this PC. Devices only transmit audio when mic forwarding is turned on there."
 details = "Sets Steam Streaming Microphone as the Windows default input while active and restores your previous mic afterward. Apps with a fixed input must select Default or Steam Streaming Microphone."
 control = { kind = "toggle" }
-console = { group = "Audio", label = "Allow client microphone", control = "bool" }
 
 [[setting]]
 key = "keyboard"
@@ -2282,7 +1495,6 @@ group = "Input devices"
 label = "Keyboard input"
 description = "Allow connected devices to send keyboard input to this PC."
 control = { kind = "toggle" }
-console = { group = "Input", label = "Keyboard input", control = "bool" }
 
 [[setting]]
 key = "mouse"
@@ -2295,7 +1507,6 @@ group = "Input devices"
 label = "Mouse input"
 description = "Allow connected devices to control the mouse on this PC. Also required for pen and touch input."
 control = { kind = "toggle" }
-console = { group = "Input", label = "Mouse input", control = "bool" }
 
 [[setting]]
 key = "controller"
@@ -2309,7 +1520,6 @@ group = "Input devices"
 label = "Controller input"
 description = "Allow connected devices to use virtual game controllers on this PC."
 control = { kind = "toggle" }
-console = { group = "Input", label = "Controller input", control = "bool" }
 
 [[setting]]
 key = "enable_input_only_mode"
@@ -2321,7 +1531,6 @@ group = "Input devices"
 label = "Remote Input app entry"
 description = "Add a Remote Input entry to the app list so devices can send keyboard, mouse, and controller input without video."
 control = { kind = "toggle" }
-console = { group = "Input", label = "Enable Remote Input entry", control = "bool" }
 
 [[setting]]
 key = "always_send_scancodes"
@@ -2337,7 +1546,6 @@ details = "Scan codes use the Keyboard layout setting (client-reported by defaul
 inactive_hint = "Enable Keyboard input to use this setting. Paired devices also need Keyboard permission."
 control = { kind = "toggle" }
 visible_when = { ref = "keyboardOn" }
-console = { group = "Input", label = "Send keyboard scan codes", control = "bool" }
 
 [[setting]]
 key = "key_rightalt_to_key_win"
@@ -2352,7 +1560,6 @@ description = "Map the right Alt key to the Windows key for devices without one.
 inactive_hint = "Enable Keyboard input to use this setting. Paired devices also need Keyboard permission."
 control = { kind = "toggle" }
 visible_when = { ref = "keyboardOn" }
-console = { group = "Input", label = "Map right Alt to Windows key", control = "bool" }
 
 [[setting]]
 key = "key_repeat_delay"
@@ -2367,7 +1574,6 @@ description = "Delay in milliseconds before a held key starts repeating. Set to 
 inactive_hint = "Enable Keyboard input to use this setting. Paired devices also need Keyboard permission."
 control = { kind = "number", min = 0, max = 60000, step = 1, unit = "ms" }
 visible_when = { ref = "keyboardOn" }
-console = { group = "Input", label = "Key repeat delay (ms)", control = "number" }
 
 [[setting]]
 key = "key_repeat_frequency"
@@ -2382,7 +1588,6 @@ description = "Number of repeats per second while holding a key. Decimals allowe
 inactive_hint = "Enable Keyboard input to use this setting. Paired devices also need Keyboard permission."
 control = { kind = "number", min = 0, max = 1000, step = 0.1, unit = "Hz" }
 visible_when = { ref = "keyboardOn" }
-console = { group = "Input", label = "Key repeat rate (Hz)", control = "number" }
 
 [[setting]]
 key = "keybindings"
@@ -2399,7 +1604,6 @@ inactive_hint = "Enable Keyboard input to use this setting. Paired devices also 
 control = { kind = "json" }
 visible_when = { ref = "keyboardOn" }
 doc_summary = "Remap incoming keys using paired Windows virtual-key codes in JSON, such as [\"0x10\", \"0xA0\"]."
-console = { group = "Input", label = "Key remapping (JSON)", control = "json" }
 
 [[setting]]
 key = "keyboard_follows_focus"
@@ -2459,7 +1663,6 @@ description = "Forward smooth, fine-grained scroll wheel steps. Turn off if olde
 inactive_hint = "Enable Mouse input to use this setting. Paired devices also need Mouse permission."
 control = { kind = "toggle" }
 visible_when = { ref = "mouseOn" }
-console = { group = "Input", label = "High-resolution scrolling", control = "bool" }
 
 [[setting]]
 key = "native_pen_touch"
@@ -2474,7 +1677,6 @@ description = "Send stylus and touchscreen input directly to Windows as native p
 inactive_hint = "Enable Mouse input to use this setting. Paired devices also need Mouse permission."
 control = { kind = "toggle" }
 visible_when = { ref = "mouseOn" }
-console = { group = "Input", label = "Native pen and touch", control = "bool" }
 
 [[setting]]
 key = "absolute_left_release_delay"
@@ -2490,7 +1692,6 @@ description = "Delay in milliseconds before releasing a touch or pen tap (0 to 1
 inactive_hint = "Enable Mouse input to use this setting. Paired devices also need Mouse permission."
 control = { kind = "number", min = 0, max = 1000, step = 1, unit = "ms" }
 visible_when = { ref = "mouseOn" }
-console = { group = "Input", label = "Touch and pen click delay (ms)", control = "number" }
 
 [[setting]]
 key = "mouse_mode"
@@ -2508,7 +1709,6 @@ control = { kind = "select", options = [{ value = "auto", label = "Automatic" },
 aliases = { spellings = { vmouse = "virtual_mouse", sendinput = "injection" } }
 visible_when = { ref = "mouseOn" }
 doc_summary = "How mouse movement is sent to Windows: auto (Virtual mouse when usbip-win2 is installed), virtual_mouse, or injection."
-console = { group = "Input", label = "Mouse driver mode", control = "choice", choices = ["auto", "virtual_mouse", "injection"] }
 
 [[setting]]
 key = "native_touchpad"
@@ -2525,7 +1725,6 @@ inactive_hint = "Enable Mouse input to use this setting. Paired devices also nee
 control = { kind = "toggle" }
 visible_when = { ref = "mouseOn" }
 doc_summary = "Forward client touchpad input as a Windows precision touchpad for native scrolling and gestures."
-console = { group = "Input", label = "Native touchpad gestures", control = "bool" }
 
 [[setting]]
 key = "gamepad"
@@ -2543,7 +1742,6 @@ control = { kind = "select", options = [{ value = "auto", label = "Automatic" },
 aliases = { spellings = { x360 = "vhf_xbox_one", ds4 = "vhf_ds4", ds5 = "vhf_ds5", vhf = "auto" } }
 visible_when = { ref = "controllerOn" }
 doc_summary = "Virtual controller model shown to games. Automatic matches each device's controller; USB/IP and ViGEmBus types require their respective drivers."
-console = { group = "Input", label = "Virtual controller type", control = "choice", choices = ["auto", "vhf_xbox", "vhf_xbox_one", "vhf_ds4", "vhf_ds5", "usbip_ds5", "usbip_switch2", "vhf_switch", "vhf_steam", "vigem_x360", "vigem_ds4"] }
 
 [[setting]]
 key = "motion_as_ds4"
@@ -2559,7 +1757,6 @@ details = "Applies to Xbox-style handhelds like Steam Deck; Nintendo controllers
 inactive_hint = "Enable Controller input to use this setting. Paired devices also need Controllers permission."
 control = { kind = "toggle" }
 visible_when = { ref = "controllerOn" }
-console = { group = "Input", label = "Use DualSense for motion input", control = "bool" }
 
 [[setting]]
 key = "touchpad_as_ds4"
@@ -2576,7 +1773,6 @@ inactive_hint = "Enable Controller input to use this setting. Paired devices als
 control = { kind = "toggle" }
 visible_when = { ref = "controllerOn" }
 doc_summary = "With Automatic controller type, emulate a DualSense when a touchpad is present so games can read it. Turn off for Xbox-only games."
-console = { group = "Input", label = "Use DualSense for touchpad input", control = "bool" }
 
 [[setting]]
 key = "ds4_back_as_touchpad_click"
@@ -2592,7 +1788,6 @@ details = "The Back button still triggers Share at the same time."
 inactive_hint = "Set Virtual controller type to DualShock 4 (ViGEmBus) to use this setting."
 control = { kind = "toggle" }
 visible_when = { all = [{ ref = "controllerOn" }, { raw_eq = "gamepad", value = "vigem_ds4" }] }
-console = { group = "Input", label = "Back button clicks touchpad (ViGEmBus DS4)", control = "bool" }
 
 [[setting]]
 key = "enable_dsu_server"
@@ -2608,7 +1803,6 @@ details = "Listens on 127.0.0.1 with no password (slots 1-4 in connection order)
 inactive_hint = "Enable Controller input to use this setting. Paired devices also need Controllers permission."
 control = { kind = "toggle" }
 visible_when = { ref = "controllerOn" }
-console = { group = "Input", label = "Emulator motion server (DSU)", control = "bool" }
 
 [[setting]]
 key = "dsu_server_port"
@@ -2625,7 +1819,6 @@ inactive_hint = "Enable Controller input and Emulator motion server (DSU) to use
 control = { kind = "number", min = 1024, max = 65535, step = 1 }
 visible_when = { all = [{ ref = "controllerOn" }, { on = "enable_dsu_server", default = false }] }
 doc_summary = "UDP port for the DSU motion server (1024-65535). Requires a restart."
-console = { group = "Input", label = "DSU motion server port (UDP)", control = "number" }
 validate = { kind = "int_range", min = 1024, max = 65535, error = "dsu_server_port must be between 1024 and 65535" }
 
 [[setting]]
@@ -2643,7 +1836,6 @@ inactive_hint = "Enable Controller input and Emulator motion server (DSU) to use
 control = { kind = "toggle" }
 visible_when = { all = [{ ref = "controllerOn" }, { on = "enable_dsu_server", default = false }] }
 caution_when = { when = { on = "dsu_server_lan", default = false }, message = "Unauthenticated: any device on your local network can read controller input." }
-console = { group = "Input", label = "Allow LAN access to DSU motion server", control = "bool" }
 rust_accessor = { kind = "bool", method = "dsu_server_lan", doc = "Whether the DSU motion server listens where other devices on the network can reach it (`dsu_server_lan`, off by default)." }
 
 [[setting]]
@@ -2658,7 +1850,6 @@ description = "Send game rumble and vibration effects back to the client control
 inactive_hint = "Enable Controller input to use this setting. Paired devices also need Controllers permission."
 control = { kind = "toggle" }
 visible_when = { ref = "controllerOn" }
-console = { group = "Input", label = "Controller vibration", control = "bool" }
 
 [[setting]]
 key = "audio_haptics"
@@ -2674,7 +1865,6 @@ details = "Requires a client supporting DualSense waveform haptics. Automaticall
 inactive_hint = "Enable Controller input and Controller vibration to use this setting."
 control = { kind = "toggle" }
 visible_when = { ref = "rumbleOn" }
-console = { group = "Input", label = "Audio-to-haptics", control = "bool" }
 
 [[setting]]
 key = "audio_haptics_strength"
@@ -2689,7 +1879,6 @@ description = "Intensity of audio-driven haptics (0 disables). Values above 100%
 inactive_hint = "Enable Audio-to-haptics to use this setting."
 control = { kind = "number", min = 0, max = 200, step = 5, unit = "%" }
 visible_when = { ref = "audioHapticsOn" }
-console = { group = "Input", label = "Audio haptics strength (%, 0-200)", control = "number" }
 
 [[setting]]
 key = "audio_haptics_curve"
@@ -2704,7 +1893,6 @@ description = "Linear matches volume directly, Soft boosts quiet bass, and Punch
 inactive_hint = "Enable Audio-to-haptics to use this setting."
 control = { kind = "select", options = [{ value = "linear", label = "Linear" }, { value = "soft", label = "Soft" }, { value = "punchy", label = "Punchy" }] }
 visible_when = { ref = "audioHapticsOn" }
-console = { group = "Input", label = "Audio haptics curve", control = "choice", choices = ["linear", "soft", "punchy"] }
 
 [[setting]]
 key = "audio_haptics_gate"
@@ -2719,7 +1907,6 @@ description = "Minimum bass level (dBFS) needed to trigger haptics. Raise this i
 inactive_hint = "Enable Audio-to-haptics to use this setting."
 control = { kind = "number", min = -80, max = -10, step = 1, unit = "dBFS" }
 visible_when = { ref = "audioHapticsOn" }
-console = { group = "Input", label = "Audio haptics noise gate (dBFS, -80 to -10)", control = "number" }
 
 [[setting]]
 key = "dualsense_haptics_gain"
@@ -2738,7 +1925,6 @@ control = { kind = "number", min = 0, max = 4, step = 0.1, unit = "×" }
 visible_when = { ref = "rumbleOn" }
 doc_default = "`1`×"
 doc_summary = "Strength multiplier (0-4) for native DualSense waveform haptics over USB/IP. Standard rumble and adaptive triggers are unchanged."
-console = { group = "Input", label = "DualSense haptics gain (0-4)", control = "number" }
 
 [[setting]]
 key = "back_button_timeout"
@@ -2753,7 +1939,6 @@ description = "Hold the Back/Select button for this long to trigger the Guide/Ho
 inactive_hint = "Enable Controller input to use this setting. Paired devices also need Controllers permission."
 control = { kind = "number", min = -1, max = 60000, step = 1, unit = "ms" }
 visible_when = { ref = "controllerOn" }
-console = { group = "Input", label = "Hold Back for Guide (ms, -1 off)", control = "number" }
 
 [[setting]]
 key = "couch_menu"
@@ -2767,7 +1952,6 @@ label = "Couch menu"
 description = "On-screen overlay menu rendered by this PC so any client can change audio and stream options mid-game."
 details = "Triggered by the configured controller chord, keyboard shortcut, or top-left corner hold. Turn off if a game uses the same button combo."
 control = { kind = "toggle" }
-console = { group = "Couch menu", label = "Couch menu overlay", control = "bool" }
 rust_accessor = { kind = "bool", method = "couch_menu", doc = "The host-drawn couch menu (on by default)." }
 
 [[setting]]
@@ -2784,7 +1968,6 @@ inactive_hint = "Enable Couch menu to use this setting."
 control = { kind = "flags", options = [{ value = "controller", label = "Controller shortcut" }, { value = "keyboard", label = "Keyboard shortcut" }, { value = "touch", label = "Top-left corner hold" }] }
 visible_when = { ref = "couchMenuOn" }
 doc_summary = "Enabled input methods for opening the couch menu (controller, keyboard, touch)."
-console = { group = "Couch menu", label = "Couch menu triggers (controller, keyboard, touch)", control = "text" }
 
 [[setting]]
 key = "couch_menu_controller_chord"
@@ -2801,7 +1984,6 @@ inactive_hint = "Enable Couch menu to use this setting."
 control = { kind = "text", placeholder = "l3+r3", mono = true }
 visible_when = { ref = "couchMenuOn" }
 doc_summary = "Controller buttons held together to open the couch menu, joined with `+` (default `l3+r3`)."
-console = { group = "Couch menu", label = "Couch menu controller shortcut", control = "text" }
 
 [[setting]]
 key = "couch_menu_hold_ms"
@@ -2816,7 +1998,6 @@ description = "How long to hold the controller shortcut before opening the couch
 inactive_hint = "Enable Couch menu to use this setting."
 control = { kind = "number", min = 300, max = 3000, step = 100, unit = "ms" }
 visible_when = { ref = "couchMenuOn" }
-console = { group = "Couch menu", label = "Controller hold duration (ms, 300-3000)", control = "number" }
 
 [[setting]]
 key = "couch_menu_corner_hold_ms"
@@ -2831,7 +2012,6 @@ description = "How long to hold the top-left corner with touch, pen, or mouse be
 inactive_hint = "Enable Couch menu to use this setting."
 control = { kind = "number", min = 500, max = 3000, step = 100, unit = "ms" }
 visible_when = { ref = "couchMenuOn" }
-console = { group = "Couch menu", label = "Corner hold duration (ms, 500-3000)", control = "number" }
 
 [[setting]]
 key = "couch_menu_keyboard_chord"
@@ -2848,7 +2028,6 @@ control = { kind = "select", options = [{ value = "ctrl+alt+backspace", label = 
 visible_when = { ref = "couchMenuOn" }
 doc_default = "`ctrl+alt+backspace`"
 doc_summary = "Keyboard shortcut for the couch menu (`ctrl+alt+backspace`, `ctrl+alt+home`, `ctrl+alt+end`, or `ctrl+alt+insert`)."
-console = { group = "Couch menu", label = "Couch menu keyboard shortcut", control = "choice", choices = ["ctrl+alt+backspace", "ctrl+alt+home", "ctrl+alt+end", "ctrl+alt+insert"] }
 
 [[setting]]
 key = "steam_deck_controller"
@@ -2864,7 +2043,6 @@ details = "Native Steam Deck passthrough requires usbip-win2 and exposes trackpa
 inactive_hint = "Enable Controller input to use this setting. Paired devices also need Controllers permission."
 control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "steam_deck", label = "Native Steam Deck" }, { value = "virtual_pad", label = "Virtual controller" }] }
 visible_when = { ref = "controllerOn" }
-console = { group = "Input", label = "Steam Deck controller mode", control = "choice", choices = ["auto", "steam_deck", "virtual_pad"] }
 
 [[setting]]
 key = "back_grip_l4"
@@ -2880,7 +2058,6 @@ details = "Standard virtual controllers lack back paddles, so paddles do nothing
 inactive_hint = "Enable Controller input to use this setting. Paired devices also need Controllers permission."
 control = { kind = "select", options_ref = "gripOptions" }
 visible_when = { ref = "controllerOn" }
-console = { group = "Input", label = "Back grip L4 mapping", control = "grips" }
 
 [[setting]]
 key = "back_grip_r4"
@@ -2896,7 +2073,6 @@ details = "Standard virtual controllers lack back paddles, so paddles do nothing
 inactive_hint = "Enable Controller input to use this setting. Paired devices also need Controllers permission."
 control = { kind = "select", options_ref = "gripOptions" }
 visible_when = { ref = "controllerOn" }
-console = { group = "Input", label = "Back grip R4 mapping", control = "grips" }
 
 [[setting]]
 key = "back_grip_l5"
@@ -2912,7 +2088,6 @@ details = "Standard virtual controllers lack back paddles, so paddles do nothing
 inactive_hint = "Enable Controller input to use this setting. Paired devices also need Controllers permission."
 control = { kind = "select", options_ref = "gripOptions" }
 visible_when = { ref = "controllerOn" }
-console = { group = "Input", label = "Back grip L5 mapping", control = "grips" }
 
 [[setting]]
 key = "back_grip_r5"
@@ -2928,7 +2103,6 @@ details = "Standard virtual controllers lack back paddles, so paddles do nothing
 inactive_hint = "Enable Controller input to use this setting. Paired devices also need Controllers permission."
 control = { kind = "select", options_ref = "gripOptions" }
 visible_when = { ref = "controllerOn" }
-console = { group = "Input", label = "Back grip R5 mapping", control = "grips" }
 
 [[setting]]
 key = "global_prep_cmd"
@@ -2940,7 +2114,6 @@ group = "Commands around every app"
 label = "Global prep commands"
 description = "Commands run before any app starts (do) and after it exits (undo). If a do command fails, the app will not launch."
 control = { kind = "commands" }
-console = { group = "Network, administration and commands", label = "Global prep commands (JSON)", control = "json" }
 
 [[setting]]
 key = "global_state_cmd"
@@ -2952,7 +2125,6 @@ group = "Commands around every app"
 label = "Global pause/resume commands"
 description = "Commands run whenever any stream resumes (do) or pauses (undo), before the app's own state commands."
 control = { kind = "commands" }
-console = { group = "Network, administration and commands", label = "Global pause/resume commands (JSON)", control = "json" }
 
 [[setting]]
 key = "server_cmd"
@@ -2965,7 +2137,6 @@ label = "Quick PC commands"
 description = "Custom commands that permitted devices can trigger on this PC from their in-stream menu."
 control = { kind = "server-commands" }
 doc_summary = "Custom commands devices with PC commands permission can run from their stream menu ([stream menu commands](#stream-menu-commands))."
-console = { group = "Network, administration and commands", label = "Quick PC commands (JSON)", control = "json" }
 
 [[setting]]
 key = "stream_preset"
@@ -2981,7 +2152,6 @@ description = "Choose between lowest latency, balanced defaults, or maximum keyf
 details = "Balanced uses Rubylight's defaults. Lowest latency caps every frame (including recovery keyframes) to a single frame's bitrate budget and enables NVENC split-frame encoding. Reference quality removes recovery keyframe size caps for fast, stable links. Can be overridden per app or device."
 control = { kind = "select", options_ref = "stream_presets" }
 aliases = { match = "dash" }
-console = { group = "Video and capture", label = "Stream preset", control = "choice", choices = ["lowest_latency", "balanced", "reference"] }
 
 [[setting]]
 key = "capture"
@@ -3100,7 +2270,6 @@ description = "Troubleshooting: synchronization method for Rubylight's virtual d
 details = "End all streams before changing. Off falls back to the keyed-mutex ring. On requires a compatible Rubylight virtual display driver and GPU compute color conversion. Physical displays are unaffected."
 control = { kind = "toggle" }
 visible_when = { read_in = "capture", default = "auto", values = ["auto", "idd-push"], lower = true }
-console = { group = "Video and capture", label = "GPU fence transport for virtual display", control = "bool" }
 rust_accessor = { kind = "bool", method = "idd_push_fence_ring", doc = "Whether direct driver push (`idd-push`) uses the GPU fence ring (default true; false selects keyed-mutex ring)." }
 
 [[setting]]
@@ -3134,7 +2303,6 @@ details = "Applies to Windows Graphics Capture only. Ignored during Variable Ref
 inactive_hint = "Applies only to Windows Graphics Capture (non-VRR streams)."
 control = { kind = "toggle" }
 visible_when = { read_not_in = "capture", default = "auto", values = ["ddx", "dxgi", "idd-push"], lower = true }
-console = { group = "Video and capture", label = "Sync capture to encode slots", control = "bool" }
 
 [[setting]]
 key = "wgc_direct_encoder_input"
@@ -3148,7 +2316,6 @@ group = "Capture troubleshooting"
 label = "Zero-copy GPU encoding"
 description = "Troubleshooting: hand captured frames directly to the encoder in GPU memory. Turning off copies frames through RAM, adding latency and CPU load."
 control = { kind = "toggle" }
-console = { group = "Video and capture", label = "Pass GPU capture directly to encoder", control = "bool" }
 
 [[setting]]
 key = "gpu_compute_conversion"
@@ -3163,7 +2330,6 @@ label = "GPU compute color conversion"
 description = "Troubleshooting: run frame copy and color conversion on the GPU compute queue so encoding does not stall behind games."
 details = "Uses Direct3D 12 compute queues for direct driver push, Desktop Duplication, and WGC (NVENC weighted prediction is unavailable in D3D12 mode). Unshareable textures and 4:4:4 streams still use the graphics queue."
 control = { kind = "toggle" }
-console = { group = "Video and capture", label = "GPU compute color conversion", control = "bool" }
 
 [[setting]]
 key = "packed_444"
@@ -3179,7 +2345,6 @@ label = "4:4:4 full color"
 description = "Allow Nightjar clients to request 4:4:4 full-resolution color over HEVC or AV1 for sharper colored text. Only activates when the client asks."
 details = "Packs 4:4:4 color into a standard 4:2:0 stream that Nightjar unpacks; stock Moonlight is unaffected. Sharper text and UI at the cost of ~1-2 ms extra encode time."
 control = { kind = "toggle" }
-console = { group = "Video and capture", label = "4:4:4 full color for Nightjar", control = "bool" }
 rust_accessor = { kind = "bool", method = "packed_444", doc = "Whether Nightjar clients are offered packed full chroma (`packed_444`, on unless turned off)." }
 
 [[setting]]
@@ -3195,7 +2360,6 @@ label = "HEVC (H.265) codec"
 description = "Control whether clients can stream with HEVC and HDR over HEVC. Automatic advertises what your GPU supports."
 details = "Profiles that fail the startup GPU probe are never advertised. Off disables HEVC completely; SDR only disables HDR over HEVC."
 control = { kind = "select", options = [{ value = "0", label = "Automatic" }, { value = "1", label = "Off" }, { value = "2", label = "SDR only" }, { value = "3", label = "SDR and HDR" }] }
-console = { group = "Video and capture", label = "HEVC support (0 auto, 1 off, 2 SDR, 3 HDR)", control = "number" }
 
 [[setting]]
 key = "av1_mode"
@@ -3210,7 +2374,6 @@ label = "AV1 codec"
 description = "Control whether clients can stream with AV1 and HDR over AV1. Automatic advertises what your GPU supports."
 details = "Profiles that fail the startup GPU probe are never advertised. Off disables AV1 completely; SDR only disables HDR over AV1."
 control = { kind = "select", options = [{ value = "0", label = "Automatic" }, { value = "1", label = "Off" }, { value = "2", label = "SDR only" }, { value = "3", label = "SDR and HDR" }] }
-console = { group = "Video and capture", label = "AV1 support (0 auto, 1 off, 2 SDR, 3 HDR)", control = "number" }
 
 [[setting]]
 key = "pyrowave"
@@ -3225,7 +2388,6 @@ label = "PyroWave codec"
 description = "Allow compatible clients to request PyroWave, an ultra-low-latency GPU codec that requires high bandwidth and fast wired Ethernet."
 details = "PyroWave encodes each frame independently. Measured targets are 277 Mbps for 720p60, 399 Mbps for 1080p60 or 1593 Mbps for 4K60 for clean pictures (detail drops below 139, 187, or 747 Mbps). 4K60 requires faster than 1 Gbps Ethernet; use HEVC or AV1 on slower links."
 control = { kind = "toggle" }
-console = { group = "Video and capture", label = "Allow PyroWave codec", control = "bool" }
 
 [[setting]]
 key = "rtx_video"
@@ -3286,7 +2448,6 @@ label = "HDR dynamic metadata"
 description = "Embed per-scene HDR10+ brightness metadata so compatible HDR displays tone-map more accurately. Turn off if brightness flickers."
 details = "Unsupported displays ignore it. Sent in HEVC and AV1 streams; HEVC streams also carry HDR Vivid (CUVA 005.1) metadata. Moonlight drops them from HEVC before the decoder; Nightjar keeps them. Packed 4:4:4 streams use static HDR10 only."
 control = { kind = "toggle" }
-console = { group = "Displays and HDR", label = "HDR10+ and HDR Vivid dynamic metadata", control = "bool" }
 rust_accessor = { kind = "bool", method = "hdr_dynamic_metadata", doc = "HDR10+ and HDR Vivid dynamic metadata in HDR streams (`hdr_dynamic_metadata`, on by default)." }
 
 [[setting]]
@@ -3301,7 +2462,6 @@ label = "HDR-to-SDR tone mapping"
 description = "Preserve bright HDR highlights when streaming an HDR desktop to an SDR device. Makes whites slightly dimmer and adds minor GPU load."
 details = "Applies ITU-R BT.2446-1 Method B based on the display peak brightness (400-2000 nits, default 1000). Affects SDR streams of HDR desktops only. Takes effect on the next stream."
 control = { kind = "toggle" }
-console = { group = "Displays and HDR", label = "HDR-to-SDR tone mapping", control = "bool" }
 rust_accessor = { kind = "bool", method = "hdr_sdr_tone_map", doc = "BT.2446 Method B for SDR streams of an HDR desktop (`hdr_sdr_tone_map`, off by default)." }
 
 [[setting]]
@@ -3317,7 +2477,6 @@ label = "Dolby Vision"
 description = "Offer Dolby Vision to compatible clients: profile 8.1 (8.4 with HLG) on HEVC HDR and profile 10.1 on AV1 HDR streams."
 details = "Includes per-frame brightness metadata; clients without Dolby Vision see standard HDR10 or HLG. Packed 4:4:4 streams carry static HDR10 instead: the device unpacks the packed picture itself, so Dolby Vision cannot tone-map the packed layout."
 control = { kind = "toggle" }
-console = { group = "Displays and HDR", label = "Dolby Vision (HEVC / AV1)", control = "bool" }
 rust_accessor = { kind = "bool", method = "hdr_dolby_vision", doc = "The Dolby Vision offer on HEVC and AV1 HDR streams (`hdr_dolby_vision`, on by default)." }
 
 [[setting]]
@@ -3333,7 +2492,6 @@ label = "HLG HDR"
 description = "Offer Hybrid Log-Gamma (HLG) HDR to compatible clients on HEVC, AV1, and PyroWave streams. Other clients use HDR10."
 details = "Graded for a 1000-nit reference display. HEVC HLG streams carry HDR Vivid metadata when dynamic metadata is enabled. Packed 4:4:4 streams stay HDR10."
 control = { kind = "toggle" }
-console = { group = "Displays and HDR", label = "HLG HDR", control = "bool" }
 rust_accessor = { kind = "bool", method = "hdr_hlg", doc = "The HLG offer on HEVC and AV1 HDR streams (`hdr_hlg`, on by default)." }
 
 [[setting]]
@@ -3363,7 +2521,6 @@ description = "Keep Fixed grid pacing on a consistent clock so one late frame do
 inactive_hint = "Set Frame pacing to Fixed grid to use this setting (ignored in VRR streams)."
 control = { kind = "toggle" }
 visible_when = { ref = "gridPacing" }
-console = { group = "Video and capture", label = "Steady fixed-grid pacing", control = "bool" }
 
 [[setting]]
 key = "phase_lock"
@@ -3377,7 +2534,6 @@ label = "Display phase lock"
 description = "Sync host capture timing to the client's display refresh so frames arrive right before scanout. Turn off if a client's refresh is unstable."
 details = "Uses client phase-lock reports when stream FPS evenly divides the client refresh rate. Ignored for VRR streams and unsupported clients."
 control = { kind = "toggle" }
-console = { group = "Video and capture", label = "Display phase lock", control = "bool" }
 rust_accessor = { kind = "bool", method = "phase_lock", doc = "Whether phase lock (0x5530) aligns captures to the client's display refresh (`phase_lock`, on by default)." }
 validate = { kind = "bool", error = "phase_lock must be true or false" }
 
@@ -3393,7 +2549,6 @@ label = "Static screen refresh rate"
 description = "How often to re-send an unchanged screen (does not limit game FPS). Lower values save bandwidth on static desktops."
 details = "Set to 0 for automatic (1/5 of stream FPS, minimum 10; full rate for PyroWave). Values close to stream FPS can delay incoming game frames."
 control = { kind = "number", min = 0, max = 1000, step = 0.1, unit = "fps" }
-console = { group = "Video and capture", label = "Static screen resend rate (FPS)", control = "number" }
 
 [[setting]]
 key = "limit_framerate"
@@ -3406,7 +2561,6 @@ label = "Lock to launch frame rate"
 description = "Encode at the FPS requested at app launch instead of higher stream rates requested afterward. Keep off so 120/240 Hz clients work."
 details = "When off, streams follow the client's requested stream FPS while staying within the same bitrate budget."
 control = { kind = "toggle" }
-console = { group = "Video and capture", label = "Lock encoding to launch FPS", control = "bool" }
 
 [[setting]]
 key = "stream_reconfigure"
@@ -3421,7 +2575,6 @@ label = "Dynamic resolution and FPS"
 description = "Allow compatible clients to change stream resolution or frame rate mid-stream without reconnecting (such as unfolding a phone)."
 details = "Restarts the encoder with a keyframe at the new size while scaling the PC display output to fit. Unsupported clients are unaffected."
 control = { kind = "toggle" }
-console = { group = "Video and capture", label = "Dynamic resolution and FPS changes", control = "bool" }
 
 [[setting]]
 key = "frame_warp"
@@ -3437,7 +2590,6 @@ description = "Allow Nightjar clients to shift the latest frame for instant came
 details = "Tracks per-game camera sensitivity and static HUD regions only when a client enables Frame Warp."
 control = { kind = "toggle" }
 doc_summary = "Allow Nightjar clients to use Frame Warp for instant camera-turn response. See [Frame Warp](frame-warp.md)."
-console = { group = "Video and capture", label = "Allow Frame Warp", control = "bool" }
 rust_accessor = { kind = "bool", method = "frame_warp", doc = "Let devices use Frame Warp (`frame_warp`, on by default)." }
 
 [[setting]]
@@ -3451,7 +2603,6 @@ group = "Bitrate and network"
 label = "Maximum bitrate"
 description = "Upper bitrate limit in Kbps (for example, 50000 for 50 Mbps). Set to 0 to let each client choose freely."
 control = { kind = "number", min = 0, step = 1, unit = "Kbps" }
-console = { group = "Video and capture", label = "Maximum bitrate (Kbps, 0 unlimited)", control = "number" }
 
 [[setting]]
 key = "fec_percentage"
@@ -3465,7 +2616,6 @@ label = "Error correction (FEC)"
 description = "Extra recovery data sent to repair lost network packets. Higher values handle packet loss better but reduce video quality at the same bitrate."
 details = "Percentage of each frame's video packets. Applies to every codec, PyroWave included. Clients like Nightjar can request up to 50%."
 control = { kind = "number", min = 0, max = 100, step = 1, unit = "%" }
-console = { group = "Video and capture", label = "Forward error correction (%)", control = "number" }
 
 [[setting]]
 key = "pyrowave_critical_fec_percentage"
@@ -3483,7 +2633,6 @@ control = { kind = "number", min = 0, max = 255, step = 1, unit = "%" }
 visible_when = { ref = "pyrowaveCustomFec" }
 doc_default = "follows `fec_percentage`"
 doc_summary = "Legacy PyroWave error correction override; reset to follow Error correction (FEC)."
-console = { group = "Video and capture", label = "PyroWave error correction (%)", control = "number" }
 
 [[setting]]
 key = "video_max_batch_size_kb"
@@ -3498,7 +2647,6 @@ label = "Packet burst limit"
 description = "Troubleshooting: maximum video packet burst sent at once. Smaller bursts can help sensitive Wi-Fi routers at higher CPU cost."
 details = "Standard codecs also cap bursts to ~1 ms of paced traffic. PyroWave uses its own batching."
 control = { kind = "select", options = [{ value = "64", label = "64 KiB" }, { value = "32", label = "32 KiB" }, { value = "16", label = "16 KiB" }] }
-console = { group = "Video and capture", label = "Packet burst limit (KiB)", control = "number" }
 
 [[setting]]
 key = "packet_pacing"
@@ -3513,7 +2661,6 @@ label = "Packet pacing"
 description = "Controls how evenly video packets are spaced on the network. Set a fixed Kbps limit only for networks that drop traffic bursts."
 details = "Automatic enables adaptive pacing on Wi-Fi/cellular clients (H.264/HEVC/AV1) and route pacing on wired links. Always uses adaptive pacing for all streams including PyroWave. Off uses route pacing with loss fallback. A numeric value in Kbps sets a fixed pacing cap. Reconnect to apply."
 control = { kind = "text", placeholder = "120000", presets = [{ value = "auto", label = "Automatic (adaptive for Wi-Fi devices)" }, { value = "always", label = "Always adaptive" }, { value = "off", label = "Off" }] }
-console = { group = "Video and capture", label = "Packet pacing (auto, always, off, or Kbps)", control = "text" }
 
 [[setting]]
 key = "keyframe_loss_pacing"
@@ -3531,7 +2678,6 @@ details = "Active when Packet pacing is not fixed or adaptive. Triggers on an un
 inactive_hint = "Controlled automatically when Packet pacing is fixed or adaptive."
 control = { kind = "toggle" }
 visible_when = { ref = "keyframeLossPacing" }
-console = { group = "Video and capture", label = "Pace packets after video loss", control = "bool" }
 
 [[setting]]
 key = "bitrate_adaptation"
@@ -3548,7 +2694,6 @@ details = "Off keeps the requested bitrate (weak links may freeze or artifact). 
 control = { kind = "select", options = [{ value = "off", label = "Off" }, { value = "on", label = "On (packet loss)" }, { value = "delay", label = "On (packet loss and latency)" }] }
 doc_default = "`on`"
 doc_summary = "Automatically lowers bitrate on congestion and restores it when stable: `off`, `on` (packet loss), or `delay` (packet loss + rising latency). See [Adaptive bitrate](#adaptive-bitrate)."
-console = { group = "Video and capture", label = "Adaptive bitrate (off, on, delay)", control = "choice", choices = ["off", "on", "delay"] }
 rust_accessor = { kind = "enum_ci", method = "bitrate_adaptation", ret = "BitrateAdaptation", variants = [["off", "BitrateAdaptation::Off"], ["on", "BitrateAdaptation::On"], ["delay", "BitrateAdaptation::Delay"]], doc = "Adaptive bitrate: `off`, `on` (default) or `delay`." }
 
 [[setting]]
@@ -3562,7 +2707,6 @@ label = "Instant replay & clips"
 description = "Buffer recent gameplay in RAM so you can save clips or record without re-encoding."
 details = "Inserts a keyframe every 4 seconds. Saves MP4 clips (H.264/HEVC/AV1 + Opus) on a background thread without slowing the stream. Unavailable for PyroWave or passthrough audio."
 control = { kind = "toggle" }
-console = { group = "Video and capture", label = "Instant replay & recording (Stream DVR)", control = "bool" }
 rust_accessor = { kind = "bool", method = "dvr_enabled", doc = "Stream DVR: keep a replay buffer and save clips (`dvr_enabled`, off by default)." }
 
 [[setting]]
@@ -3578,7 +2722,6 @@ details = "Very high bitrates may fit fewer seconds inside the configured memory
 inactive_hint = "Enable Instant replay & clips to use this setting."
 control = { kind = "select", options = [{ value = "30", label = "30 seconds" }, { value = "60", label = "60 seconds" }, { value = "90", label = "90 seconds" }, { value = "120", label = "120 seconds" }] }
 visible_when = { on = "dvr_enabled", default = false }
-console = { group = "Video and capture", label = "Replay buffer length (seconds)", control = "number" }
 rust_accessor = { kind = "set_int", method = "dvr_ring_seconds", ret = "u16", allowed = [30, 60, 90, 120], doc = "`dvr_ring_seconds`: 30, 60 (the default), 90 or 120 seconds of replay buffer." }
 
 [[setting]]
@@ -3594,7 +2737,6 @@ description = "Maximum RAM reserved for the instant replay buffer (128 to 2048 M
 inactive_hint = "Enable Instant replay & clips to use this setting."
 control = { kind = "number", min = 128, max = 2048, step = 64, unit = "MiB" }
 visible_when = { on = "dvr_enabled", default = false }
-console = { group = "Video and capture", label = "Replay buffer memory limit (MiB, 128-2048)", control = "number" }
 rust_accessor = { kind = "clamped_int", method = "dvr_max_ram_mb", ret = "u32", min = 128, max = 2048, doc = "The replay buffer's memory ceiling in MiB (`dvr_max_ram_mb`, clamped to 128..=2048, 512 by default)." }
 
 [[setting]]
@@ -3609,7 +2751,6 @@ description = "Maximum disk space for saved clips. When full, the oldest replay 
 inactive_hint = "Enable Instant replay & clips to use this setting."
 control = { kind = "number", min = 5, max = 500, step = 1, unit = "GB" }
 visible_when = { on = "dvr_enabled", default = false }
-console = { group = "Video and capture", label = "Clips storage limit (GB, 5-500)", control = "number" }
 rust_accessor = { kind = "ranged_int", method = "dvr_quota_gb", ret = "u32", min = 5, max = 500, doc = "The clips quota in GiB (`dvr_quota_gb`, 5 to 500, 20 by default)." }
 
 [[setting]]
@@ -3624,7 +2765,6 @@ description = "Folder where saved clips and recordings are stored. Leave empty f
 inactive_hint = "Enable Instant replay & clips to use this setting."
 control = { kind = "text", placeholder = "clips", mono = true, browse = "directory" }
 visible_when = { on = "dvr_enabled", default = false }
-console = { group = "Video and capture", label = "Clips folder", control = "text" }
 rust_accessor = { kind = "opt_path", method = "dvr_directory", doc = "The clips folder; `None` (empty) is `clips` in the configuration folder." }
 
 [[setting]]
@@ -3655,7 +2795,6 @@ label = "Graphics card"
 description = "GPU used for capture and video encoding. Automatic uses the GPU driving the streamed display."
 details = "Lists all hardware GPUs even without monitors attached. Virtual displays render on the chosen GPU. Identical GPUs are distinguished automatically by their Windows device ID."
 control = { kind = "adapter", pnp = "adapter_pnp_id" }
-console = { group = "Video and capture", label = "Encoding GPU", control = "text" }
 
 [[setting]]
 key = "adapter_pnp_id"
@@ -3672,7 +2811,6 @@ description = "Windows device ID to pick between two identical GPUs. Leave empty
 part_of = "adapter_name"
 control = { kind = "text", placeholder = "PCI\\VEN_1002&DEV_744C&...", mono = true }
 doc_summary = "Windows device instance ID for picking between identical GPUs; takes precedence over Graphics card name."
-console = { group = "Video and capture", label = "Encoding GPU device ID", control = "text" }
 
 [[setting]]
 key = "encoder_focus"
@@ -3690,7 +2828,6 @@ control = { kind = "select", options = [{ value = "off", label = "Off" }, { valu
 aliases = { match = "case", spellings = { center = "centre" } }
 visible_when = { any = [{ ref = "amf" }, { ref = "nvenc" }] }
 doc_summary = "Allocate extra bitrate to static regions such as text and HUDs. See [Encoder focus](#encoder-focus)."
-console = { group = "Video and capture", label = "Static area sharpening", control = "choice", choices = ["off", "static", "centre"] }
 
 [[setting]]
 key = "amd_usage"
@@ -3707,7 +2844,6 @@ inactive_hint = "Applies when encoding with AMD AMF."
 control = { kind = "select", options = [{ value = "ultralowlatency", label = "Ultra low latency" }, { value = "lowlatency", label = "Low latency" }, { value = "lowlatency_high_quality", label = "Low latency, high quality" }, { value = "high_quality", label = "High quality" }, { value = "webcam", label = "Webcam" }, { value = "transcoding", label = "Transcoding" }, { value = "auto", label = "Driver default" }] }
 visible_when = { ref = "amf" }
 caution_when = { ref = "amfUsageCaution" }
-console = { group = "AMD encoding", label = "AMF encoding profile", control = "choice", choices = ["auto", "transcoding", "ultralowlatency", "lowlatency", "webcam", "high_quality", "lowlatency_high_quality"] }
 
 [[setting]]
 key = "amd_quality"
@@ -3724,7 +2860,6 @@ inactive_hint = "Applies when encoding with AMD AMF."
 control = { kind = "select", options = [{ value = "speed", label = "Speed" }, { value = "balanced", label = "Balanced" }, { value = "quality", label = "Quality" }, { value = "auto", label = "Driver default" }] }
 visible_when = { ref = "amf" }
 caution_when = { when = { read_eq = "amd_quality", default = "speed", value = "quality" }, message = "Adds encode latency at 4K (especially on AV1) compared to Speed." }
-console = { group = "AMD encoding", label = "AMF quality preset", control = "choice", choices = ["auto", "speed", "balanced", "quality"] }
 
 [[setting]]
 key = "amd_rc"
@@ -3741,7 +2876,6 @@ inactive_hint = "Applies when encoding with AMD AMF."
 control = { kind = "select", options = [{ value = "vbr_latency", label = "Latency-constrained VBR" }, { value = "vbr_peak", label = "Peak-constrained VBR" }, { value = "cbr", label = "Constant bitrate" }, { value = "qvbr", label = "Quality VBR" }, { value = "hqvbr", label = "High-quality VBR" }, { value = "hqcbr", label = "High-quality CBR" }, { value = "cqp", label = "Constant QP" }, { value = "auto", label = "Driver default" }] }
 visible_when = { ref = "amf" }
 caution_when = { when = { read_in = "amd_rc", default = "vbr_latency", values = ["qvbr", "hqvbr", "hqcbr"] }, message = "Enables pre-analysis, adding ~20 ms of latency on 4K SDR streams." }
-console = { group = "AMD encoding", label = "AMF rate control", control = "choice", choices = ["auto", "cqp", "cbr", "vbr_latency", "vbr_peak", "qvbr", "hqvbr", "hqcbr"] }
 
 [[setting]]
 key = "amd_peak_bitrate_ratio"
@@ -3821,7 +2955,6 @@ inactive_hint = "Applies when encoding with AMD AMF."
 control = { kind = "toggle" }
 visible_when = { ref = "amf" }
 caution_when = { when = { on = "amd_preanalysis", default = false }, message = "Adds ~20 ms of latency on 4K SDR streams." }
-console = { group = "AMD encoding", label = "AMF pre-analysis", control = "bool" }
 
 [[setting]]
 key = "amd_vbaq"
@@ -3839,7 +2972,6 @@ inactive_hint = "Applies when encoding with AMD AMF."
 control = { kind = "select", options = [{ value = "", label = "Default (HEVC/AV1 on, H.264 off)" }, { value = "auto", label = "Driver default" }, { value = "enabled", label = "On" }, { value = "disabled", label = "Off" }] }
 aliases_ref = "switchWords"
 visible_when = { ref = "amf" }
-console = { group = "AMD encoding", label = "AMF adaptive quantization (VBAQ)", control = "bool" }
 
 [[setting]]
 key = "amd_enforce_hrd"
@@ -3854,7 +2986,6 @@ description = "Strictly enforces the decoder buffer model to flatten bitrate spi
 inactive_hint = "Applies when encoding with AMD AMF."
 control = { kind = "toggle" }
 visible_when = { ref = "amf" }
-console = { group = "AMD encoding", label = "Enforce HRD buffer limits", control = "bool" }
 
 [[setting]]
 key = "amd_coder"
@@ -3870,7 +3001,6 @@ inactive_hint = "Applies when encoding with AMD AMF."
 control = { kind = "select", options = [{ value = "auto", label = "Driver default" }, { value = "cabac", label = "CABAC" }, { value = "cavlc", label = "CAVLC" }] }
 aliases_ref = "coderWords"
 visible_when = { ref = "amf" }
-console = { group = "AMD encoding", label = "AMF H.264 entropy coding", control = "choice", choices = ["auto", "cabac", "cavlc"] }
 
 [[setting]]
 key = "amd_ltr_frames"
@@ -3886,7 +3016,6 @@ details = "Applies to H.264, HEVC, and AV1 (default 4). Can be overridden per de
 inactive_hint = "Applies when encoding with AMD AMF."
 control = { kind = "number", min = 0, max = 4, step = 1, unit = "frames" }
 visible_when = { ref = "amf" }
-console = { group = "AMD encoding", label = "AMF long-term reference frames", control = "number" }
 
 [[setting]]
 key = "amd_high_motion_quality_boost"
@@ -3903,7 +3032,6 @@ inactive_hint = "Applies when encoding with AMD AMF."
 control = { kind = "select", options_ref = "tristate" }
 aliases_ref = "switchWords"
 visible_when = { ref = "amf" }
-console = { group = "AMD encoding", label = "AMF high-motion quality boost", control = "bool" }
 
 [[setting]]
 key = "amd_vpe"
@@ -3953,7 +3081,6 @@ inactive_hint = "Applies when encoding with AMD AMF."
 control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "enabled", label = "On" }, { value = "disabled", label = "Off" }] }
 aliases_ref = "switchWords"
 visible_when = { ref = "amf" }
-console = { group = "AMD encoding", label = "AMF split-frame encoding", control = "choice", choices = ["auto", "enabled", "disabled"] }
 
 [[setting]]
 key = "amd_av1_latency_mode"
@@ -3970,7 +3097,6 @@ inactive_hint = "Applies when encoding with AMD AMF."
 control = { kind = "select", options = [{ value = "auto", label = "Driver default" }, { value = "none", label = "Balance latency and power" }, { value = "power_saving", label = "Real time, power saving" }, { value = "realtime", label = "Real time" }, { value = "lowest", label = "Lowest latency" }] }
 visible_when = { ref = "amf" }
 caution_when = { when = { read_eq = "amd_av1_latency_mode", default = "auto", value = "none" }, message = "Adds ~1.3 ms per AV1 frame compared to Lowest latency." }
-console = { group = "AMD encoding", label = "AMF AV1 latency mode", control = "choice", choices = ["none", "power_saving", "realtime", "lowest"] }
 
 [[setting]]
 key = "amd_av1_screen_content"
@@ -4016,7 +3142,6 @@ details = "When Frame time guard is enabled, Rubylight automatically drops to a 
 inactive_hint = "Applies when encoding with NVIDIA NVENC."
 control = { kind = "select", options = [{ value = "1", label = "P1 (fastest)" }, { value = "2", label = "P2" }, { value = "3", label = "P3" }, { value = "4", label = "P4" }, { value = "5", label = "P5" }, { value = "6", label = "P6" }, { value = "7", label = "P7 (slowest)" }] }
 visible_when = { ref = "nvenc" }
-console = { group = "NVIDIA encoding", label = "NVENC preset (P1 fastest to P7 slowest)", control = "number" }
 
 [[setting]]
 key = "nvenc_rate_control"
@@ -4032,7 +3157,6 @@ details = "Variable bitrate uses Target quality and Peak bitrate multiplier belo
 inactive_hint = "Applies when encoding with NVIDIA NVENC."
 control = { kind = "select", options = [{ value = "cbr", label = "Constant bitrate" }, { value = "vbr", label = "Variable bitrate" }] }
 visible_when = { ref = "nvenc" }
-console = { group = "NVIDIA encoding", label = "NVENC rate control", control = "choice", choices = ["cbr", "vbr"] }
 
 [[setting]]
 key = "nvenc_target_quality"
@@ -4048,7 +3172,6 @@ details = "Range 0-51 for H.264/HEVC and 0-63 for AV1."
 inactive_hint = "Applies to NVIDIA NVENC when Rate control is set to Variable bitrate."
 control = { kind = "number", min = 0, max = 63, step = 1 }
 visible_when = { all = [{ ref = "nvenc" }, { read_eq = "nvenc_rate_control", default = "cbr", value = "vbr" }] }
-console = { group = "NVIDIA encoding", label = "NVENC VBR target quality (0 auto)", control = "number" }
 
 [[setting]]
 key = "nvenc_peak_bitrate_ratio"
@@ -4063,7 +3186,6 @@ description = "Maximum bitrate burst allowed in Variable bitrate mode. Higher va
 inactive_hint = "Applies to NVIDIA NVENC when Rate control is set to Variable bitrate."
 control = { kind = "select", options = [{ value = "1", label = "1× stream bitrate" }, { value = "1.25", label = "1.25× stream bitrate" }, { value = "1.5", label = "1.5× stream bitrate" }, { value = "2", label = "2× stream bitrate" }, { value = "3", label = "3× stream bitrate" }] }
 visible_when = { all = [{ ref = "nvenc" }, { read_eq = "nvenc_rate_control", default = "cbr", value = "vbr" }] }
-console = { group = "NVIDIA encoding", label = "NVENC VBR peak multiplier", control = "choice", choices = ["1", "1.25", "1.5", "2", "3"] }
 
 [[setting]]
 key = "nvenc_twopass"
@@ -4078,7 +3200,6 @@ description = "Runs a quick analysis pass to smooth bitrate and prevent spikes. 
 inactive_hint = "Applies when encoding with NVIDIA NVENC."
 control = { kind = "select", options = [{ value = "disabled", label = "Off" }, { value = "quarter_res", label = "Quarter resolution" }, { value = "full_res", label = "Full resolution" }] }
 visible_when = { ref = "nvenc" }
-console = { group = "NVIDIA encoding", label = "NVENC multi-pass encoding", control = "choice", choices = ["disabled", "quarter_res", "full_res"] }
 
 [[setting]]
 key = "nvenc_spatial_aq"
@@ -4093,7 +3214,6 @@ description = "Gives flat areas more bits to reduce visible blocking with no lat
 inactive_hint = "Applies when encoding with NVIDIA NVENC."
 control = { kind = "toggle" }
 visible_when = { ref = "nvenc" }
-console = { group = "NVIDIA encoding", label = "NVENC spatial AQ", control = "bool" }
 
 [[setting]]
 key = "nvenc_temporal_aq"
@@ -4108,7 +3228,6 @@ description = "Allocates extra bits to parts of the picture that stay static acr
 inactive_hint = "Applies when encoding with NVIDIA NVENC."
 control = { kind = "toggle" }
 visible_when = { ref = "nvenc" }
-console = { group = "NVIDIA encoding", label = "NVENC temporal AQ", control = "bool" }
 
 [[setting]]
 key = "nvenc_split_encode"
@@ -4126,7 +3245,6 @@ control = { kind = "select", options = [{ value = "auto", label = "Automatic" },
 aliases = { spellings = { true = "enabled", forced = "enabled", false = "disabled" } }
 visible_when = { ref = "nvenc" }
 doc_summary = "Splits HEVC and AV1 frames across multiple NVENC engines for higher speed. Turn off or use Driver decides if seams appear at low bitrates."
-console = { group = "NVIDIA encoding", label = "NVENC split-frame encoding", control = "choice", choices = ["auto", "driver_decides", "enabled", "disabled", "two_strips", "three_strips", "four_strips"] }
 
 [[setting]]
 key = "nvenc_frame_budget_guard"
@@ -4144,7 +3262,6 @@ details = "Accounts for the GPU's encoder engine count and logs when a preset do
 inactive_hint = "Applies when encoding with NVIDIA NVENC."
 control = { kind = "toggle" }
 visible_when = { ref = "nvenc" }
-console = { group = "NVIDIA encoding", label = "NVENC frame time guard", control = "bool" }
 
 [[setting]]
 key = "nvenc_realtime_hags"
@@ -4162,7 +3279,6 @@ details = "Requires administrator rights; otherwise runs at high priority with a
 inactive_hint = "Applies when encoding with NVIDIA NVENC."
 control = { kind = "toggle" }
 visible_when = { ref = "nvenc" }
-console = { group = "NVIDIA encoding", label = "NVENC realtime GPU priority (HAGS)", control = "bool" }
 
 [[setting]]
 key = "nvenc_latency_over_power"
@@ -4179,7 +3295,6 @@ details = "Applies only to the Rubylight driver profile, so clocks remain normal
 inactive_hint = "Applies when encoding with NVIDIA NVENC."
 control = { kind = "toggle" }
 visible_when = { ref = "nvenc" }
-console = { group = "NVIDIA encoding", label = "Maximum GPU clocks while streaming", control = "bool" }
 
 [[setting]]
 key = "nvidia_virtual_display_vsync"
@@ -4195,7 +3310,6 @@ details = "Restores your original VSync setting when the stream ends. Per-game d
 inactive_hint = "Applies when encoding with NVIDIA NVENC."
 control = { kind = "toggle" }
 visible_when = { ref = "nvenc" }
-console = { group = "NVIDIA encoding", label = "Force NVIDIA VSync on virtual display", control = "bool" }
 
 [[setting]]
 key = "nvenc_vbv_increase"
@@ -4212,7 +3326,6 @@ details = "400 allows frames up to 5x the average size. Ignored by drivers that 
 inactive_hint = "Applies when encoding with NVIDIA NVENC."
 control = { kind = "number", min = 0, max = 400, step = 1, unit = "%" }
 visible_when = { ref = "nvenc" }
-console = { group = "NVIDIA encoding", label = "NVENC frame size headroom (%)", control = "number" }
 
 [[setting]]
 key = "nvenc_weighted_prediction"
@@ -4229,7 +3342,6 @@ details = "Unavailable when NVENC runs on Direct3D 12 (the default with GPU comp
 inactive_hint = "Applies when encoding with NVIDIA NVENC."
 control = { kind = "toggle" }
 visible_when = { ref = "nvenc" }
-console = { group = "NVIDIA encoding", label = "NVENC weighted prediction", control = "bool" }
 
 [[setting]]
 key = "nvenc_h264_cavlc"
@@ -4246,7 +3358,6 @@ inactive_hint = "Applies when encoding with NVIDIA NVENC."
 control = { kind = "toggle" }
 visible_when = { ref = "nvenc" }
 doc_summary = "Use simpler CAVLC entropy coding instead of CABAC for H.264 (requires ~10% more bitrate for equal quality)."
-console = { group = "NVIDIA encoding", label = "NVENC H.264 CAVLC", control = "bool" }
 
 [[setting]]
 key = "nvenc_insert_filler_data"
@@ -4262,7 +3373,6 @@ description = "Pads simple frames with dummy data to maintain a strict constant 
 inactive_hint = "Applies when encoding with NVIDIA NVENC."
 control = { kind = "toggle" }
 visible_when = { ref = "nvenc" }
-console = { group = "NVIDIA encoding", label = "NVENC insert filler data", control = "bool" }
 
 [[setting]]
 key = "nvenc_min_qp_h264"
@@ -4281,7 +3391,6 @@ control = { kind = "number", min = 0, max = 51, step = 1 }
 visible_when = { ref = "nvenc" }
 doc_default = "`0` (off)"
 doc_summary = "Minimum quantization parameter for H.264 (0-51; 0 disables)."
-console = { group = "NVIDIA encoding", label = "NVENC H.264 minimum QP (0 off)", control = "number" }
 
 [[setting]]
 key = "nvenc_min_qp_hevc"
@@ -4300,7 +3409,6 @@ control = { kind = "number", min = 0, max = 51, step = 1 }
 visible_when = { ref = "nvenc" }
 doc_default = "`0` (off)"
 doc_summary = "Minimum quantization parameter for HEVC (0-51; 0 disables)."
-console = { group = "NVIDIA encoding", label = "NVENC HEVC minimum QP (0 off)", control = "number" }
 
 [[setting]]
 key = "nvenc_min_qp_av1"
@@ -4319,7 +3427,6 @@ control = { kind = "number", min = 0, max = 255, step = 1 }
 visible_when = { ref = "nvenc" }
 doc_default = "`0` (off)"
 doc_summary = "Minimum quantization parameter for AV1 (0-255; 0 disables)."
-console = { group = "NVIDIA encoding", label = "NVENC AV1 minimum QP (0 off)", control = "number" }
 
 [[setting]]
 key = "output_name"
@@ -4362,7 +3469,6 @@ description = "Exclusive turns physical monitors off during the stream so games 
 details = "Games launch on the primary display. Isolate places the virtual display away from physical monitors so the mouse cannot drift onto it. Remote Monitor streams always keep physical monitors active."
 control = { kind = "select", options = [{ value = "exclusive", label = "Exclusive (monitors off)" }, { value = "extended", label = "Extend (keep PC primary)" }, { value = "extended_primary", label = "Extend (make stream primary)" }, { value = "extended_isolated", label = "Isolate (keep PC primary)" }, { value = "extended_primary_isolated", label = "Isolate (make stream primary)" }] }
 aliases = { match = "dash", spellings = { ensure_active = "extended", ensure_primary = "extended_primary", ensure_only_display = "exclusive" } }
-console = { group = "Displays and HDR", label = "Virtual display layout", control = "choice", choices = ["exclusive", "extended", "extended_primary", "extended_isolated", "extended_primary_isolated"] }
 
 [[setting]]
 key = "dd_virtual_display_scale"
@@ -4378,7 +3484,6 @@ details = "Keep uses Windows' remembered scale. Recommended picks a scale for th
 control = { kind = "select", options_ref = "scales" }
 visible_when = { ref = "virtualDisplayOs" }
 host_gated = "virtual_display_os"
-console = { group = "Displays and HDR", label = "Virtual display scaling (%)", control = "number" }
 
 [[setting]]
 key = "dd_activate_virtual_display"
@@ -4395,7 +3500,6 @@ details = "Devices or apps explicitly requesting a specific physical monitor sti
 inactive_hint = "Only needed when Virtual display is Off or unset."
 control = { kind = "toggle" }
 visible_when = { any = [{ read_in = "virtual_display_mode", default = "", values = ["", "disabled"] }, { on = "dd_activate_virtual_display", default = false }] }
-console = { group = "Displays and HDR", label = "Force virtual display", control = "bool" }
 
 [[setting]]
 key = "vdd_in_driver_encode"
@@ -4410,7 +3514,6 @@ details = "Requires the Rubylight virtual display driver. Pauses automatically a
 control = { kind = "toggle" }
 visible_when = { ref = "virtualDisplayOs" }
 host_gated = "virtual_display_os"
-console = { group = "Displays and HDR", label = "In-driver virtual display encoding", control = "bool" }
 rust_accessor = { kind = "bool", method = "vdd_in_driver_encode", doc = "Whether eligible Rubylight virtual display streams encode directly inside `rubylight-vdisplay` with zero-copy bypass (`vdd_in_driver_encode`, on by default)." }
 
 [[setting]]
@@ -4426,7 +3529,6 @@ description = "Controls how Rubylight adjusts physical monitors when streaming o
 details = "Verify only fails if the chosen monitor is off. Turn on enables it; Make primary moves the taskbar there; Only display disables other monitors. Do nothing skips monitor, resolution, refresh, and HDR changes."
 control = { kind = "select", options = [{ value = "verify_only", label = "Verify monitor is on" }, { value = "ensure_active", label = "Turn monitor on" }, { value = "ensure_primary", label = "Turn on and make primary" }, { value = "ensure_only_display", label = "Turn on and disable others" }, { value = "disabled", label = "Do nothing" }] }
 caution_when = { when = { read_eq = "dd_configuration_option", default = "verify_only", value = "ensure_only_display" }, message = "Other physical monitors will turn off while streaming a physical monitor." }
-console = { group = "Displays and HDR", label = "Physical monitor action", control = "choice", choices = ["disabled", "verify_only", "ensure_active", "ensure_primary", "ensure_only_display"] }
 
 [[setting]]
 key = "dd_resolution_option"
@@ -4441,7 +3543,6 @@ label = "Display resolution"
 description = "Match device switches the streamed display to the client's requested resolution and restores it afterward."
 details = "If a physical monitor lacks the requested resolution, Rubylight keeps its native mode and scales the video. Virtual displays always match the client unless Fixed resolution is chosen."
 control = { kind = "select", options = [{ value = "auto", label = "Match device" }, { value = "disabled", label = "Keep current" }, { value = "manual", label = "Fixed resolution" }], fixed = { value = "manual", key = "dd_manual_resolution" } }
-console = { group = "Displays and HDR", label = "Display resolution policy", control = "choice", choices = ["disabled", "auto", "manual"] }
 
 [[setting]]
 key = "dd_manual_resolution"
@@ -4460,7 +3561,6 @@ control = { kind = "text", placeholder = "2560x1440", mono = true, presets = [{ 
 visible_when = { read_eq = "dd_resolution_option", default = "auto", value = "manual" }
 required_when = { read_eq = "dd_resolution_option", default = "auto", value = "manual" }
 doc_summary = "WIDTHxHEIGHT, for example 2560x1440. The width can be 320 to 7680 and the height 200 to 4320."
-console = { group = "Displays and HDR", label = "Fixed resolution (WIDTHxHEIGHT)", control = "text" }
 
 [[setting]]
 key = "dd_refresh_rate_option"
@@ -4474,7 +3574,6 @@ label = "Display refresh rate"
 description = "Match stream sets the streamed display to the client's requested FPS and restores it afterward."
 details = "Highest available and Keep current apply to physical monitors only. Virtual displays follow Virtual display refresh under Frame limiting."
 control = { kind = "select", options = [{ value = "auto", label = "Match stream" }, { value = "prefer_highest", label = "Highest available" }, { value = "disabled", label = "Keep current" }, { value = "manual", label = "Fixed refresh rate" }], fixed = { value = "manual", key = "dd_manual_refresh_rate" } }
-console = { group = "Displays and HDR", label = "Display refresh rate policy", control = "choice", choices = ["disabled", "auto", "manual", "prefer_highest"] }
 
 [[setting]]
 key = "dd_manual_refresh_rate"
@@ -4493,7 +3592,6 @@ control = { kind = "number", min = 1, max = 1000, step = 0.001, unit = "Hz" }
 visible_when = { read_eq = "dd_refresh_rate_option", default = "auto", value = "manual" }
 required_when = { read_eq = "dd_refresh_rate_option", default = "auto", value = "manual" }
 doc_default = "empty"
-console = { group = "Displays and HDR", label = "Fixed refresh rate (Hz)", control = "number" }
 
 [[setting]]
 key = "dd_mode_remapping"
@@ -4511,7 +3609,6 @@ inactive_hint = "Set Display resolution to Match device or Display refresh rate 
 control = { kind = "json" }
 visible_when = { any = [{ read_eq = "dd_resolution_option", default = "auto", value = "auto" }, { read_eq = "dd_refresh_rate_option", default = "auto", value = "auto" }] }
 doc_summary = "Remap requested resolution and FPS to custom display modes before applying."
-console = { group = "Displays and HDR", label = "Mode substitutions (JSON)", control = "json" }
 
 [[setting]]
 key = "dd_disconnect_behavior"
@@ -4527,7 +3624,6 @@ details = "With Keep while paused, Exclusive layouts still restore monitors afte
 control = { kind = "select", options = [{ value = "restore", label = "Restore after delay" }, { value = "keep_while_paused", label = "Keep while paused" }] }
 doc_default = "`restore`"
 doc_summary = "Restore displays after the delay (`restore`) or keep the stream display active while paused (`keep_while_paused`)."
-console = { group = "Displays and HDR", label = "Display action on disconnect", control = "choice", choices = ["restore", "keep_while_paused"] }
 
 [[setting]]
 key = "dd_config_revert_delay"
@@ -4541,7 +3637,6 @@ label = "Display restore delay"
 description = "Wait time after disconnect before restoring your monitors, allowing quick reconnects without screen flicker."
 details = "Custom values are in milliseconds. Under Exclusive layout, physical monitors stay off during this delay."
 control = { kind = "number", min = 0, step = 100, unit = "ms", presets = [{ value = 0, label = "Right away" }, { value = 1000, label = "1 second" }, { value = 3000, label = "3 seconds" }, { value = 10000, label = "10 seconds" }, { value = 30000, label = "30 seconds" }] }
-console = { group = "Displays and HDR", label = "Display restore delay (ms)", control = "number" }
 
 [[setting]]
 key = "dd_paused_virtual_display_timeout_secs"
@@ -4558,7 +3653,6 @@ inactive_hint = "Set On device disconnect to Keep while paused to use this setti
 control = { kind = "number", min = 0, step = 1, unit = "s", presets = [{ value = 600, label = "10 minutes" }, { value = 1800, label = "30 minutes" }, { value = 7200, label = "2 hours" }, { value = 28800, label = "8 hours" }, { value = 0, label = "Until the app closes" }] }
 visible_when = { read_eq = "dd_disconnect_behavior", default = "restore", value = "keep_while_paused" }
 doc_summary = "Seconds to keep a disconnected virtual display active while paused (0 keeps until app exits)."
-console = { group = "Displays and HDR", label = "Paused display timeout (seconds, 0 unlimited)", control = "number" }
 
 [[setting]]
 key = "dd_hold_layout_while_paused"
@@ -4573,7 +3667,6 @@ description = "With Exclusive layout, keep physical monitors off during disconne
 details = "Monitors remain off until the device reconnects or the restore/paused timeout expires. Helpful for HDMI displays that re-announce themselves while asleep."
 control = { kind = "toggle" }
 doc_summary = "With Exclusive layout, keep physical monitors off while a device is disconnected until reconnect or timeout."
-console = { group = "Displays and HDR", label = "Keep monitors off while paused", control = "bool" }
 
 [[setting]]
 key = "dd_always_restore_from_golden"
@@ -4588,7 +3681,6 @@ description = "Restore your saved Troubleshoot monitor layout after every stream
 details = "Only applies when all monitors in the saved layout are currently connected."
 control = { kind = "toggle" }
 doc_summary = "Always restore the monitor layout saved under **Advanced → Troubleshoot** after each stream."
-console = { group = "Displays and HDR", label = "Always restore saved monitor layout", control = "bool" }
 
 [[setting]]
 key = "dd_snapshot_exclude_devices"
@@ -4603,7 +3695,6 @@ label = "Excluded displays"
 description = "Display device IDs to skip when restoring your saved monitor layout (for example, a hardware dummy plug)."
 control = { kind = "list", placeholder = "Display device ID" }
 doc_summary = "JSON list of display device IDs skipped when restoring the saved layout."
-console = { group = "Displays and HDR", label = "Displays excluded from layout restore (JSON)", control = "json" }
 
 [[setting]]
 key = "dd_snapshot_restore_hotkey"
@@ -4642,7 +3733,6 @@ group = "Remote monitors"
 label = "Mute remote monitors"
 description = "Send video and input without audio when a device connects as an extra remote monitor."
 control = { kind = "toggle" }
-console = { group = "Remote monitors", label = "Mute remote monitor audio", control = "bool" }
 
 [[setting]]
 key = "remove_remote_monitor"
@@ -4656,7 +3746,6 @@ description = "Choose when to remove a remote monitor from Windows: never, when 
 details = "When stream ends allows brief resumes without leaving stray displays behind. Never keeps the monitor until the next stream ends."
 control = { kind = "select", options = [{ value = "never", label = "Never" }, { value = "stream_end", label = "When stream ends" }, { value = "disconnect", label = "On disconnect" }] }
 doc_default = "`never`"
-console = { group = "Remote monitors", label = "When to remove remote monitor", control = "choice", choices = ["never", "stream_end", "disconnect"] }
 rust_accessor = { kind = "enum_ci", method = "remove_remote_monitor", ret = "RemoveRemoteMonitor", variants = [["never", "RemoveRemoteMonitor::Never"], ["stream_end", "RemoveRemoteMonitor::StreamEnd"], ["disconnect", "RemoveRemoteMonitor::Disconnect"]], doc = "When a remote monitor is removed from Windows: `never` (default), `stream_end` or `disconnect`." }
 
 [[setting]]
@@ -4669,7 +3758,6 @@ group = "App behavior"
 label = "Allow instant quit from other devices"
 description = "Let another paired device quit the running game immediately without confirmation. When off, it must confirm within 60 seconds."
 control = { kind = "toggle" }
-console = { group = "Remote monitors", label = "Quit running game on first request", control = "bool" }
 
 [[setting]]
 key = "remote_monitor_confirm_app_replacement"
@@ -4682,7 +3770,6 @@ label = "Confirm before replacing running app"
 description = "Require a second confirmation before another device can close the active game to launch a different app."
 details = "Refuses the first launch request so Moonlight can warn the user; retrying within 60 seconds replaces the app. Remote Monitor and Remote Input attach without warning."
 control = { kind = "toggle" }
-console = { group = "Remote monitors", label = "Confirm before replacing running app", control = "bool" }
 
 [[setting]]
 key = "frame_limiter_enable"
@@ -4698,7 +3785,6 @@ details = "Requires RTSS (see Frame limiter). Without this, automatic capping tu
 inactive_hint = "Set Frame limiter to Automatic or RTSS to use this setting."
 control = { kind = "toggle" }
 visible_when = { ref = "rtss" }
-console = { group = "Frame generation and limiting", label = "Limit FPS on physical monitors", control = "bool" }
 
 [[setting]]
 key = "frame_limiter_provider"
@@ -4713,7 +3799,6 @@ description = "Caps game FPS using RivaTuner Statistics Server (RTSS) for smooth
 details = "Automatic uses RTSS silently when installed and skips limiting if missing. RTSS warns if RTSS is not installed. Previous RTSS limits are restored after streaming."
 control = { kind = "select", options = [{ value = "auto", label = "Automatic (RTSS)" }, { value = "rtss", label = "RTSS" }, { value = "none", label = "None" }] }
 aliases = { match = "letters", spellings = { disabled = "none" } }
-console = { group = "Frame generation and limiting", label = "Frame limiter provider", control = "choice", choices = ["auto", "rtss", "none"] }
 
 [[setting]]
 key = "frame_limiter_fps_limit"
@@ -4728,7 +3813,6 @@ description = "Fixed FPS limit applied while streaming. Set to 0 to match the st
 inactive_hint = "Set Frame limiter to Automatic or RTSS to use this setting."
 control = { kind = "number", min = 0, max = 1000, step = 0.001, unit = "fps" }
 visible_when = { ref = "rtss" }
-console = { group = "Frame generation and limiting", label = "Custom FPS cap (0 matches stream)", control = "number" }
 
 [[setting]]
 key = "virtual_display_refresh"
@@ -4743,7 +3827,6 @@ description = "Refresh rate for virtual displays (default 2x stream rate; 480 Hz
 details = "All modes except Off enable automatic FPS capping and use 1000 Hz for VRR clients. Falls back to the highest supported rate if a mode is rejected."
 control = { kind = "select", options = [{ value = "legacy", label = "2× stream rate" }, { value = "enabled", label = "4× stream rate" }, { value = "480hz", label = "480 Hz" }, { value = "vrr", label = "1000 Hz" }, { value = "disabled", label = "Off (match stream rate)" }] }
 aliases = { match = "letters", spellings = { 0 = "disabled", 1 = "enabled", 480 = "480hz", 1000 = "vrr", 2x = "legacy", fixed-2x = "legacy", 8x = "480hz", fixed-480hz = "480hz", enable = "enabled", true = "enabled", yes = "enabled", on = "enabled", smooth = "enabled", smoother = "enabled", fixed-1000hz = "vrr", 1000hz = "vrr", disable = "disabled", false = "disabled", no = "disabled", off = "disabled" } }
-console = { group = "Frame generation and limiting", label = "Virtual display refresh rate", control = "choice", choices = ["legacy", "enabled", "480hz", "fixed-1000hz", "disabled"] }
 
 [[setting]]
 key = "rtss_install_path"
@@ -4757,7 +3840,6 @@ description = "Folder where RivaTuner Statistics Server (RTSS) is installed. Lea
 inactive_hint = "Set Frame limiter to Automatic or RTSS (RTSS must be installed)."
 control = { kind = "text", placeholder = "C:\\Program Files (x86)\\RivaTuner Statistics Server", mono = true, browse = "directory" }
 visible_when = { ref = "rtss" }
-console = { group = "Frame generation and limiting", label = "RTSS install folder", control = "text" }
 
 [[setting]]
 key = "rtss_frame_limit_type"
@@ -4776,7 +3858,6 @@ aliases = { match = "letters" }
 visible_when = { ref = "rtss" }
 caution_when = { ref = "rtssReflexCaution" }
 doc_summary = "RTSS frame-limiting timing mode (virtual displays choose their own unless overridden)."
-console = { group = "Frame generation and limiting", label = "RTSS sync mode", control = "choice", choices = ["async", "front-edge-sync", "back-edge-sync", "nvidia-reflex"] }
 
 [[setting]]
 key = "rtss_allow_virtual_display_override"
@@ -4792,7 +3873,6 @@ details = "Apps marked as using game-provided frame generation keep Front edge s
 inactive_hint = "Set Frame limiter to Automatic or RTSS (RTSS must be installed)."
 control = { kind = "toggle" }
 visible_when = { ref = "rtss" }
-console = { group = "Frame generation and limiting", label = "Override RTSS mode on virtual displays", control = "bool" }
 
 [[setting]]
 key = "dd_hdr_option"
@@ -4807,7 +3887,6 @@ description = "Match stream automatically toggles Windows HDR on for HDR streams
 details = "Force on/off changes the PC display only; stream format still follows the client. Do not change skips HDR switching. Displays stay in SDR while RTX HDR is active."
 control = { kind = "select", options = [{ value = "auto", label = "Match stream" }, { value = "force_on", label = "Always on" }, { value = "force_off", label = "Always off" }, { value = "disabled", label = "Do not change" }] }
 doc_summary = "Controls Windows HDR switching on the streamed display: `auto` (match stream), `force_on`, `force_off`, or `disabled` (do not change)."
-console = { group = "Displays and HDR", label = "Windows HDR mode", control = "choice", choices = ["auto", "force_on", "force_off", "disabled"] }
 
 [[setting]]
 key = "vulkan_hdr_layer"
@@ -4822,7 +3901,6 @@ description = "Registers a Vulkan layer so Vulkan games can output HDR on virtua
 control = { kind = "toggle" }
 visible_when = { ref = "virtualDisplayOs" }
 host_gated = "virtual_display_os"
-console = { group = "Displays and HDR", label = "Vulkan HDR on virtual displays", control = "bool" }
 
 [[setting]]
 key = "virtual_display_hdr_calibration"
@@ -4838,7 +3916,6 @@ details = "Restored after streaming. Per-device calibration profiles take priori
 control = { kind = "toggle" }
 visible_when = { ref = "virtualDisplayOs" }
 host_gated = "virtual_display_os"
-console = { group = "Displays and HDR", label = "Use PC Windows HDR calibration on virtual display", control = "bool" }
 
 [[setting]]
 key = "hdr_peak_brightness"
@@ -4852,7 +3929,6 @@ label = "Virtual display peak brightness"
 description = "HDR peak brightness (in nits) reported by virtual displays. Match your client screen's maximum brightness."
 details = "Overridden by a client's HDR color profile unless set per device or app. Also used as the target peak for RTX HDR."
 control = { kind = "number", min = 400, max = 2000, step = 1, unit = "nits" }
-console = { group = "Displays and HDR", label = "Virtual display HDR peak brightness (nits)", control = "number" }
 
 [[setting]]
 key = "rtx_hdr"
@@ -4954,7 +4030,6 @@ description = "Resolution and FPS used if a client connects without requesting o
 details = "Format: WIDTHxHEIGHTxFPS, for example 1920x1080x60."
 control = { kind = "text", placeholder = "1920x1080x60", mono = true, presets = [{ value = "1280x720x60", label = "1280 × 720 at 60 fps" }, { value = "1920x1080x60", label = "1920 × 1080 at 60 fps" }, { value = "1920x1080x120", label = "1920 × 1080 at 120 fps" }, { value = "2560x1440x60", label = "2560 × 1440 at 60 fps" }, { value = "2560x1440x120", label = "2560 × 1440 at 120 fps" }, { value = "3840x2160x60", label = "3840 × 2160 at 60 fps" }] }
 doc_summary = "Fallback resolution and FPS (WIDTHxHEIGHTxFPS) when a client omits them."
-console = { group = "Displays and HDR", label = "Fallback stream mode (WIDTHxHEIGHTxFPS)", control = "text" }
 
 [[setting]]
 key = "max_stream_resolution"
@@ -4969,7 +4044,6 @@ description = "Caps the encoded video resolution for all streams. Clients upscal
 details = "Native encodes at the requested size. A cap (320x200 to 7680x4320) keeps aspect ratio with black bars while the PC display stays at the requested resolution. Applies on the next connection."
 control = { kind = "text", placeholder = "native", mono = true, presets = [{ value = "native", label = "Native (what each device asks for)" }, { value = "1920x1080", label = "1920 × 1080" }, { value = "2560x1440", label = "2560 × 1440" }, { value = "3840x2160", label = "3840 × 2160" }] }
 doc_summary = "Cap encoded video resolution (`native` or WIDTHxHEIGHT from 320x200 to 7680x4320)."
-console = { group = "Displays and HDR", label = "Max encode resolution (native or WIDTHxHEIGHT)", control = "text" }
 validate = { kind = "max_stream_resolution" }
 
 [[setting]]
@@ -4985,7 +4059,6 @@ description = "Closes the running game when the last device disconnects (unsaved
 details = "Applies to apps using the global default and can be overridden per app. Takes effect on the next app launch."
 control = { kind = "toggle" }
 caution_when = { when = { on = "terminate_on_pause", default = false }, message = "Unsaved game progress may be lost when the last device disconnects." }
-console = { group = "App behavior", label = "Close app when last device disconnects", control = "bool" }
 
 [[setting]]
 key = "exit_timeout"
@@ -5000,7 +4073,6 @@ description = "Seconds an app gets to exit cleanly before Rubylight forces it cl
 details = "Range 0 to 300 seconds. Applies to apps without a custom shutdown timeout."
 control = { kind = "number", min = 0, max = 300, step = 1, unit = "s" }
 caution_when = { when = { str_trim_eq = "exit_timeout", default = "", value = "0" }, message = "Apps will be force-closed immediately without time to save or shut down." }
-console = { group = "App behavior", label = "App shutdown timeout (seconds)", control = "number" }
 
 [[setting]]
 key = "quick_suspend"
@@ -5013,7 +4085,6 @@ label = "Quick Suspend"
 description = "Allow devices to pause a running game's process and resume it later, even from another device. Disabled automatically when anti-cheat is detected."
 details = "Pauses only the game's own processes via the stream menu or web console and resumes on reconnect or session end. Leave off for online multiplayer games."
 control = { kind = "select", options = [{ value = "off", label = "Off" }, { value = "manual", label = "Allow from devices" }] }
-console = { group = "App behavior", label = "Quick Suspend", control = "choice", choices = ["off", "manual"] }
 rust_accessor = { kind = "enum_ci", method = "quick_suspend", ret = "QuickSuspendMode", variants = [["off", "QuickSuspendMode::Off"], ["manual", "QuickSuspendMode::Manual"]], doc = "Quick Suspend: `off` (default) or `manual`, a device pauses the running game until it is resumed." }
 
 [[setting]]
@@ -5027,7 +4098,6 @@ label = "Launch curtain"
 description = "Show the game's cover art on Nightjar while launching instead of the desktop and splash screens, and bring the game window to front."
 details = "Monitors windows for up to 45 seconds to focus the game over launchers. Sign-in prompts, updates, and UAC prompts are shown with a button to view the desktop."
 control = { kind = "toggle" }
-console = { group = "App behavior", label = "Launch curtain", control = "bool" }
 rust_accessor = { kind = "bool", method = "launch_curtain", doc = "Whether a device may ask for a launch curtain (`launch_curtain`, off by default)." }
 
 [[setting]]
@@ -5537,7 +4607,6 @@ details = "Ask player gives 45 seconds to approve on the active device or web co
 control = { kind = "select", options = [{ value = "off", label = "Off (join normally)" }, { value = "ask", label = "Ask player" }, { value = "allow", label = "Allow automatically" }] }
 caution_when = { when = { str_trim_eq = "guest_join", default = "", value = "allow" }, message = "Other paired devices can join your active game as guests without asking." }
 doc_summary = "Controls whether another paired device joining an active game becomes a guest (`off`, `ask`, or `allow`)."
-console = { group = "App behavior", label = "Guest join behavior", control = "choice", choices = ["off", "ask", "allow"] }
 
 [[setting]]
 key = "guest_permission"
@@ -5551,7 +4620,6 @@ description = "Default input access for guests unless changed per guest. Control
 details = "View only shares video and audio. Controller adds a separate player gamepad. Full input also allows keyboard, mouse, clipboard, USB, and microphone."
 control = { kind = "select", options = [{ value = "view", label = "View only" }, { value = "controller", label = "Controller only" }, { value = "controller-keyboard-mouse", label = "Controller, keyboard, and mouse" }] }
 visible_when = { str_trim_neq = "guest_join", default = "off", value = "off" }
-console = { group = "App behavior", label = "Default guest permissions", control = "choice", choices = ["view", "controller", "controller-keyboard-mouse"] }
 
 [[setting]]
 key = "audio_surround_714"

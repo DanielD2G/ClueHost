@@ -25,7 +25,6 @@
       "rust/host/stream/src/stream/device_recovery.rs",
       "rust/host/stream/src/telemetry.rs",
       "rust/host/stream/src/tls.rs",
-      "rust/host/web/src/console/actions.rs",
       "rust/windows/graphics/src/timing.rs",
       "rust/windows/io/src/audio.rs",
       "rust/windows/io/src/input/gamepad_backend.rs",

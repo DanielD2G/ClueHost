@@ -9,8 +9,6 @@ use std::{
 };
 
 mod catalog_gen;
-mod console_global_gen;
-mod console_layers_gen;
 mod retired_gen;
 mod save;
 mod settings30;
@@ -23,12 +21,6 @@ pub use types::{
     MIC_PORT_OFFSET, PacketPacing, Ports, QuickSuspendMode, RemoveRemoteMonitor, UpdatesMode,
     WEBRTC_MEDIA_PORT, WEBRTC_PORT, parse_klid, parse_max_stream_resolution, parse_resolution,
 };
-
-/// Generated fallback-console setting tables and choice labels (`settings.toml`).
-pub mod console_catalog {
-    pub use super::console_global_gen::{Control, GLOBAL, GRIPS, Setting};
-    pub use super::console_layers_gen::{APP, CLIENT, choice_label};
-}
 
 mod folders;
 mod overrides;
