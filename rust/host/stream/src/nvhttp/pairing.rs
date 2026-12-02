@@ -503,6 +503,7 @@ pub(super) async fn unpair(
         return xml(500, &[("unpaired", "0".into())], Some(e.to_string()));
     }
     end_device(&h, device);
+    h.notify_webrtc_clients_changed();
     release_device(&h, device);
     xml(200, &[("unpaired", "1".into())], None)
 }
