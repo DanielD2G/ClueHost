@@ -1,10 +1,11 @@
 //! Marco de la ventana: nav a la izquierda, contenido de la sección y pie de estado.
 
+use crate::pairing::{PairingEvent, PairingView};
 use crate::theme::Theme;
 use cluehost_client::{ClientEvent, ClientHandle, ConnectionState};
 use cluehost_proto::{Hello, PROTOCOL_VERSION};
 use gpui::prelude::*;
-use gpui::{div, px, Context, SharedString, Window};
+use gpui::{div, px, AnyWindowHandle, Context, Entity, SharedString, Window};
 
 /// Secciones de la app. Las demás llegan en etapas siguientes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,23 +44,27 @@ fn protocol_warning(hello: &Hello) -> Option<&'static str> {
     }
 }
 
-// `client` y `connection` los usan las secciones a partir de Task 7.
-#[allow(dead_code)]
 pub struct Shell {
     client: ClientHandle,
     connection: ConnectionState,
     section: Section,
+    window: AnyWindowHandle,
+    pairing: Entity<PairingView>,
 }
 
-#[allow(dead_code)]
 impl Shell {
     /// Crea el marco y empieza a escuchar los eventos del cliente del pipe.
     pub fn new(
         client: ClientHandle,
         events: async_channel::Receiver<ClientEvent>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let pairing = cx.new(|cx| PairingView::new(client.clone(), window, cx));
+        cx.subscribe(&pairing, |shell, _, event: &PairingEvent, cx| match event {
+            PairingEvent::WantsAttention => shell.bring_pairing_forward(cx),
+        })
+        .detach();
         cx.spawn(async move |this, cx| {
             while let Ok(event) = events.recv().await {
                 if this
@@ -75,16 +80,34 @@ impl Shell {
             client,
             connection: ConnectionState::Connecting,
             section: Section::Pairing,
+            window: window.window_handle(),
+            pairing,
         }
     }
 
     /// Asa al cliente del pipe, para que las secciones hagan llamadas.
+    #[allow(dead_code)] // Emparejar recibe su propia copia; queda para las secciones siguientes.
     pub fn client(&self) -> &ClientHandle {
         &self.client
     }
 
+    #[allow(dead_code)] // idem: las secciones siguientes.
     pub fn connection(&self) -> &ConnectionState {
         &self.connection
+    }
+
+    /// Muestra la ventana en Emparejar y enfoca el PIN. El foco va después de `SW_SHOW`
+    /// (GPUI no sabe que la ventana estaba oculta) y fuera de esta actualización.
+    fn bring_pairing_forward(&mut self, cx: &mut Context<Self>) {
+        self.section = Section::Pairing;
+        cx.notify();
+        let (window, pairing) = (self.window, self.pairing.clone());
+        cx.defer(move |cx| {
+            crate::show_window(window, cx);
+            let _ = window.update(cx, |_, window, cx| {
+                pairing.update(cx, |p, cx| p.focus_pin(window, cx))
+            });
+        });
     }
 
     pub fn show_section(&mut self, s: Section, _window: &mut Window, cx: &mut Context<Self>) {
@@ -98,12 +121,17 @@ impl Shell {
         match event {
             ClientEvent::State(state) => {
                 if self.connection != state {
+                    let connected = matches!(state, ConnectionState::Connected(_));
                     self.connection = state;
+                    self.pairing
+                        .update(cx, |p, cx| p.set_connected(connected, cx));
                     cx.notify();
                 }
             }
-            // Las secciones (Task 7 en adelante) se enganchan acá.
-            ClientEvent::HostEvent { .. } => {}
+            ClientEvent::HostEvent { name, data } => {
+                self.pairing
+                    .update(cx, |p, cx| p.on_host_event(&name, &data, cx));
+            }
         }
     }
 
@@ -157,8 +185,7 @@ impl Shell {
 
     fn render_section(&self) -> impl IntoElement {
         match self.section {
-            // Task 7 reemplaza esta tarjeta vacía por el contenido de Emparejar.
-            Section::Pairing => card(Section::Pairing.title()),
+            Section::Pairing => self.pairing.clone(),
         }
     }
 

@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod pairing;
 mod shell;
 mod single_instance;
 mod theme;

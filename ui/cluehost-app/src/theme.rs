@@ -14,8 +14,6 @@ const fn hex(rgb: u32, a: u8) -> Rgba {
 
 pub struct Theme;
 
-// Todos los tokens del plan, aunque esta etapa no los use todos.
-#[allow(dead_code)]
 impl Theme {
     /// Fondo de la ventana `#0B0F14`.
     pub const BG: Rgba = hex(0x0B0F14, 0xFF);
