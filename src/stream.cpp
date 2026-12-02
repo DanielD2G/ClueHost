@@ -2564,9 +2564,16 @@ namespace stream {
       }
 
       const auto capture_now = std::chrono::steady_clock::now();
-      if (session->config.capture_timing && packet->host_processing_timestamp &&
-          *packet->host_processing_timestamp <= capture_now) {
-        capture_timestamp = capture_clock_microseconds(*packet->host_processing_timestamp);
+      // Clue: report the frame's DWM present time (raw, before pacing) when the capture backend
+      // has it, so capture-to-display on the client also covers the present -> snapshot wait
+      // that hostLatency01ms never shows. Falls back to the snapshot time.
+      if (session->config.capture_timing) {
+        const auto &capture_start = packet->capture_timestamp && *packet->capture_timestamp <= capture_now ?
+                                      packet->capture_timestamp :
+                                      packet->host_processing_timestamp;
+        if (capture_start && *capture_start <= capture_now) {
+          capture_timestamp = capture_clock_microseconds(*capture_start);
+        }
       }
 
       auto host_processing_timestamp = packet->host_processing_timestamp ? packet->host_processing_timestamp : packet->frame_timestamp;
