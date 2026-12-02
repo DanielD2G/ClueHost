@@ -40,28 +40,28 @@ impl ReplayWindow {
             self.mark(sequence);
             return true;
         };
-        let ahead = sequence.wrapping_sub(newest);
-        if ahead != 0 && ahead < u32::MAX / 2 {
-            if ahead >= REPLAY_WINDOW {
+        if sequence > newest {
+            let distance = sequence - newest;
+            if distance >= REPLAY_WINDOW {
                 self.seen.fill(0);
             } else {
                 // These slots held sequences one window older.
-                for skipped in 1..=ahead {
-                    let (word, bit) = Self::slot(newest.wrapping_add(skipped));
+                for skipped in 1..=distance {
+                    let (word, bit) = Self::slot(newest + skipped);
                     self.seen[word] &= !bit;
                 }
             }
             self.newest = Some(sequence);
             self.mark(sequence);
-            return true;
+            true
+        } else {
+            let (word, bit) = Self::slot(sequence);
+            if newest - sequence >= REPLAY_WINDOW || self.seen[word] & bit != 0 {
+                return false;
+            }
+            self.seen[word] |= bit;
+            true
         }
-        let behind = newest.wrapping_sub(sequence);
-        let (word, bit) = Self::slot(sequence);
-        if behind >= REPLAY_WINDOW || self.seen[word] & bit != 0 {
-            return false;
-        }
-        self.seen[word] |= bit;
-        true
     }
 }
 
