@@ -51,6 +51,7 @@ typedef enum _D3DKMT_GPU_PREFERENCE_QUERY_STATE : DWORD {
 #include "src/platform/windows/frame_push_capture_policy.h"
 #include "src/platform/windows/virtual_display.h"
 #include "src/video.h"
+#include "clue_vdd_health.h"
 #include "utf_utils.h"
 #include "wgc_capture_policy.h"
 
@@ -493,6 +494,22 @@ namespace platf::dxgi {
       }
 
       if (auto diag_now = std::chrono::steady_clock::now(); diag_now - pacing_diag_last_log >= 10s) {
+        // Clue: the driver host falling back to WARP throttles full-screen motion to ~50 fps.
+        // Log once per state change; the client was already warned at launch if it was known.
+        {
+          static bool last_problem = false;
+          const auto vdd = clue::vdd_health::query();
+          const auto problem = clue::vdd_health::problem_message(vdd);
+          if (problem.has_value() != last_problem) {
+            if (problem) {
+              BOOST_LOG(error) << "Clue: virtual display driver health: handles=" << vdd.handle_count
+                               << " software_rendering=" << (vdd.software_rendering ? "yes" : "no") << " -- " << *problem;
+            } else {
+              BOOST_LOG(info) << "Clue: virtual display driver health is back to normal (handles=" << vdd.handle_count << ")";
+            }
+            last_problem = problem.has_value();
+          }
+        }
         if (pacing_bust_woke_late || pacing_bust_snapshot_miss || pacing_phase_preserved || pacing_phase_reanchored) {
           BOOST_LOG(debug) << "WGC pacing bust mix: woke_late(a)=" << pacing_bust_woke_late
                            << " snapshot_miss(b)=" << pacing_bust_snapshot_miss

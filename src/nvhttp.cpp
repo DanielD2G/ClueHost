@@ -83,6 +83,7 @@
 #include "single_flight.h"
 #include "state_storage_policy.h"
 #ifdef _WIN32
+  #include "platform/windows/clue_vdd_health.h"
   #include "platform/windows/display.h"
   #include "platform/windows/display_target_borrow.h"
   #include "platform/windows/display_helper_request_policy.h"
@@ -3252,6 +3253,23 @@ namespace nvhttp {
      * @note A warning never changes whether the stream starts. Clients accept one
      *       warning per response, so the first one added wins.
      */
+    void add_client_warning(pt::ptree &tree, const std::string_view code, const std::string_view message);
+
+#ifdef _WIN32
+    /**
+     * @brief Clue: warn the client when the virtual display driver renders (or will soon render)
+     *        in software, which caps full-screen motion at ~50 fps until the host reboots.
+     */
+    void add_clue_vdd_health_warning(pt::ptree &tree) {
+      const auto status = clue::vdd_health::query();
+      if (const auto message = clue::vdd_health::problem_message(status)) {
+        BOOST_LOG(error) << "Clue: virtual display driver health: handles=" << status.handle_count
+                         << " software_rendering=" << (status.software_rendering ? "yes" : "no") << " -- " << *message;
+        add_client_warning(tree, "clue_virtual_display_software_rendering", *message);
+      }
+    }
+#endif
+
     void add_client_warning(pt::ptree &tree, const std::string_view code, const std::string_view message) {
       if (tree.get<int>("root.<xmlattr>.status_code", 0) != 200 || tree.get_child_optional("root.clientWarning")) {
         return;
@@ -6299,6 +6317,9 @@ namespace nvhttp {
       if (!virtual_display_fallback_message.empty()) {
         add_client_warning(tree, proc::display_policy::virtual_display_unavailable_warning, virtual_display_fallback_message);
       }
+#ifdef _WIN32
+      add_clue_vdd_health_warning(tree);
+#endif
     }
 
   void resume(bool &host_audio, resp_https_t response, req_https_t request, int current_appid, const bool normal_app_transition, const bool launched_from_applist, const std::uint64_t trace_id) {
@@ -7104,6 +7125,9 @@ namespace nvhttp {
     if (!virtual_display_fallback_message.empty()) {
       add_client_warning(tree, proc::display_policy::virtual_display_unavailable_warning, virtual_display_fallback_message);
     }
+#ifdef _WIN32
+    add_clue_vdd_health_warning(tree);
+#endif
 
 #if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
     system_tray::update_tray_client_connected(verified_client->name);
