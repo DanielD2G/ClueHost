@@ -78,6 +78,7 @@ Mediciones de Clue (TB323FU a 165 Hz, HEVC 150 Mbps, Vibepollo P1 con split-fram
 
 ### Más adelante
 
+- **Solo Windows.** ClueHost se desarrolla únicamente para Windows (decisión del 2026-12-02). Se puede borrar el código de Linux, macOS y FreeBSD (`src/platform/linux`, `src/platform/macos`, sus workflows y empaquetados) cuando convenga. Mientras tanto no se lo mantiene ni se lo prueba.
 - Envío pipelineado por slices (slice i → bloque FEC i), si NVENC en Blackwell entrega salida parcial.
 - Pacing según el enlace real en vez de 800 Mbps fijos (ganancia chica a 1 GbE).
 - FEC adaptativo con el reporte `0x5502` y LTR con ACK.
