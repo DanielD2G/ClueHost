@@ -101,9 +101,21 @@ final class MediaCodecSession {
         } else if (r.videoFormat == MoonBridge.VIDEO_FORMAT_H265_REXT8_444) {
             videoFormat.setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.HEVCProfileMain444);
         } else if (HdrFormatPolicy.MIME_DOLBY_VISION.equals(mimeType)) {
-            videoFormat.setInteger(MediaFormat.KEY_PROFILE, (r.videoFormat & MoonBridge.VIDEO_FORMAT_MASK_AV1) != 0 ?
+            boolean av1 = (r.videoFormat & MoonBridge.VIDEO_FORMAT_MASK_AV1) != 0;
+            int dvProfile = av1 ?
                     MediaCodecInfo.CodecProfileLevel.DolbyVisionProfileDvav110 :
-                    MediaCodecInfo.CodecProfileLevel.DolbyVisionProfileDvheSt);
+                    MediaCodecInfo.CodecProfileLevel.DolbyVisionProfileDvheSt;
+            videoFormat.setInteger(MediaFormat.KEY_PROFILE, dvProfile);
+            if (av1) {
+                int maxAdvertised = MediaCodecDiscovery.maxDolbyVisionLevel(r.dolbyVisionAv1Decoder, dvProfile);
+                int levelFlag = dolbyVisionLevelFlag(r.initialWidth, r.initialHeight, r.refreshRate, maxAdvertised);
+                if (levelFlag != 0) {
+                    videoFormat.setInteger(MediaFormat.KEY_LEVEL, levelFlag);
+                }
+                int levelNumber = dolbyVisionLevelNumber(levelFlag);
+                videoFormat.setByteBuffer("csd-2", java.nio.ByteBuffer.wrap(
+                        buildDolbyVisionConfigRecord(10, levelNumber, 1)));
+            }
         }
 
         // Avoid setting KEY_FRAME_RATE on Lollipop and earlier to reduce compatibility risk
@@ -126,6 +138,69 @@ final class MediaCodecSession {
                 r.codecSelector.assumesHdr());
 
         return videoFormat;
+    }
+
+    /**
+     * Picks the lowest {@link MediaCodecInfo.CodecProfileLevel} Dolby Vision level flag that covers
+     * {@code width x height @ fps}, clamped to {@code maxAdvertised} when non-zero.
+     */
+    static int dolbyVisionLevelFlag(int width, int height, int fps, int maxAdvertised) {
+        long pixelsPerSec = (long) Math.max(1, width) * Math.max(1, height) * Math.max(1, fps);
+        int maxDim = Math.max(width, height);
+        int flag;
+        if (maxDim <= 1280 && pixelsPerSec <= 22_118_400L) {
+            flag = MediaCodecInfo.CodecProfileLevel.DolbyVisionLevelHd24;
+        } else if (maxDim <= 1280 && pixelsPerSec <= 27_648_000L) {
+            flag = MediaCodecInfo.CodecProfileLevel.DolbyVisionLevelHd30;
+        } else if (maxDim <= 1920 && pixelsPerSec <= 49_766_400L) {
+            flag = MediaCodecInfo.CodecProfileLevel.DolbyVisionLevelFhd24;
+        } else if (maxDim <= 1920 && pixelsPerSec <= 62_208_000L) {
+            flag = MediaCodecInfo.CodecProfileLevel.DolbyVisionLevelFhd30;
+        } else if (maxDim <= 1920 && pixelsPerSec <= 124_416_000L) {
+            flag = MediaCodecInfo.CodecProfileLevel.DolbyVisionLevelFhd60;
+        } else if (maxDim <= 3840 && pixelsPerSec <= 199_065_600L) {
+            flag = MediaCodecInfo.CodecProfileLevel.DolbyVisionLevelUhd24;
+        } else if (maxDim <= 3840 && pixelsPerSec <= 248_832_000L) {
+            flag = MediaCodecInfo.CodecProfileLevel.DolbyVisionLevelUhd30;
+        } else if (maxDim <= 3840 && pixelsPerSec <= 398_131_200L) {
+            flag = MediaCodecInfo.CodecProfileLevel.DolbyVisionLevelUhd48;
+        } else if (maxDim <= 3840 && pixelsPerSec <= 497_664_000L) {
+            flag = MediaCodecInfo.CodecProfileLevel.DolbyVisionLevelUhd60;
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && maxDim <= 3840 && pixelsPerSec <= 995_328_000L) {
+            flag = MediaCodecInfo.CodecProfileLevel.DolbyVisionLevelUhd120;
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            flag = MediaCodecInfo.CodecProfileLevel.DolbyVisionLevel8k60;
+        } else {
+            flag = MediaCodecInfo.CodecProfileLevel.DolbyVisionLevelUhd60;
+        }
+        if (maxAdvertised > 0 && flag > maxAdvertised) {
+            flag = maxAdvertised;
+        }
+        return flag;
+    }
+
+    /** Converts a {@link MediaCodecInfo.CodecProfileLevel} Dolby Vision level bitmask to its 1-based spec level number. */
+    static int dolbyVisionLevelNumber(int levelFlag) {
+        if (levelFlag <= 0) {
+            return 9;
+        }
+        return Integer.numberOfTrailingZeros(levelFlag) + 1;
+    }
+
+    /**
+     * Builds the 24-byte {@code dvvC} ({@code DOVIDecoderConfigurationRecord}) expected by Android
+     * {@code video/dolby-vision} wrappers (e.g. {@code c2.dolby.vision.decoder} for AV1 Profile 10.1,
+     * nightjar#249).
+     */
+    static byte[] buildDolbyVisionConfigRecord(int dvProfile, int dvLevel, int blSignalCompatId) {
+        byte[] record = new byte[24];
+        int level = Math.max(1, Math.min(63, dvLevel));
+        record[0] = 1; // dv_version_major
+        record[1] = 0; // dv_version_minor
+        record[2] = (byte) (((dvProfile & 0x7F) << 1) | ((level >> 5) & 0x01));
+        record[3] = (byte) (((level & 0x1F) << 3) | 0x05); // rpu_present=1, el_present=0, bl_present=1
+        record[4] = (byte) ((blSignalCompatId & 0x0F) << 4);
+        return record;
     }
 
     boolean configureAndStartDecoder(MediaFormat format) {

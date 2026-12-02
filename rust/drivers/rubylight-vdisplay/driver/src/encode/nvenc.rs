@@ -13,7 +13,7 @@
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::ptr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -115,6 +115,12 @@ struct BitstreamSlot {
     in_use: bool,
 }
 
+struct CompletedInput {
+    mapped: SendPtr,
+    registered: SendPtr,
+    _texture: ID3D11Texture2D,
+}
+
 struct SharedState {
     pool: Arc<EncodePool>,
     generation: u32,
@@ -124,7 +130,9 @@ struct SharedState {
     async_mode: bool,
     bitstreams: Mutex<Vec<BitstreamSlot>>,
     pending: Mutex<VecDeque<PendingNvenc>>,
+    completed_inputs: Mutex<Vec<CompletedInput>>,
     ready: Mutex<VecDeque<EncodedAu>>,
+    in_flight: AtomicUsize,
     error: Mutex<Option<String>>,
     ready_event: OwnedHandle,
     stop: AtomicBool,
@@ -526,7 +534,11 @@ impl NvencEncoder {
             offsets::INIT_TUNING_INFO,
             abi::NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY,
         );
-        init_params.put_u32(offsets::INIT_BUFFER_FORMAT, nvenc_format);
+        // `bufferFormat` in NV_ENC_INITIALIZE_PARAMS was added in NVENC API 12.0; on API 11.0
+        // this offset is reserved and must stay zero.
+        if api.0 >= 12 {
+            init_params.put_u32(offsets::INIT_BUFFER_FORMAT, nvenc_format);
+        }
 
         // SAFETY: `raw_enc` is live; `init_params` and `enc_config` are boxed and versioned.
         let init_st =
@@ -598,26 +610,41 @@ impl NvencEncoder {
             async_mode,
             bitstreams: Mutex::new(bitstreams),
             pending: Mutex::new(VecDeque::new()),
+            completed_inputs: Mutex::new(Vec::new()),
             ready: Mutex::new(VecDeque::new()),
+            in_flight: AtomicUsize::new(0),
             error: Mutex::new(None),
             ready_event,
             stop: AtomicBool::new(false),
         });
 
         let t_shared = shared.clone();
-        let retrieve_thread = std::thread::Builder::new()
+        let retrieve_thread = match std::thread::Builder::new()
             .name("rlvd-nvenc-out".into())
             .spawn(move || {
                 let _mmcss = Mmcss::distribution("nvenc-out");
                 nvenc_retrieve_loop(&t_shared);
-            })
-            .map_err(|_| (-13, "nvenc-thread"))?;
+            }) {
+            Ok(t) => t,
+            Err(_) => {
+                let mut bss = lock(&shared.bitstreams);
+                cleanup_bitstreams(&shared.funcs, raw_enc, api, &mut bss);
+                drop(bss);
+                if let Some(destroy) = shared.funcs.nv_enc_destroy_encoder {
+                    // SAFETY: thread spawn failed; bitstreams and async events were cleaned up above.
+                    unsafe {
+                        let _ = destroy(raw_enc);
+                    }
+                }
+                return Err((-13, "nvenc-thread"));
+            }
+        };
 
         let mut rflags = reply_flags::DIRECT_RGB | reply_flags::BYPASS_ELIGIBLE;
         if req.flags & flags::FULL_RANGE == 0 {
             rflags |= reply_flags::STUDIO_RANGE;
         }
-        if invalidation {
+        if invalidation && req.max_ref_frames > 1 {
             rflags |= reply_flags::LTR_ACTIVE;
         }
 
@@ -671,24 +698,50 @@ impl NvencEncoder {
     }
 
     pub fn in_flight(&self) -> usize {
-        lock(&self.shared.pending).len()
+        self.shared.in_flight.load(Ordering::Acquire)
     }
 
     pub fn request_keyframe(&mut self) {
         self.force_idr = true;
     }
 
-    pub fn invalidate_ref_frames(&mut self, timestamp: u64) {
+    pub fn invalidate_ref_frames(&mut self, first: u64, last: u64) {
+        self.drain_completed_inputs();
+        let end = last.max(first);
         if self.invalidation
+            && end.saturating_sub(first) <= 16
             && let Some(inv) = self.shared.funcs.nv_enc_invalidate_ref_frames
         {
-            // SAFETY: `self.shared.encoder.0` is live.
-            let st = unsafe { inv(self.shared.encoder.0, timestamp) };
-            if st == abi::NV_ENC_SUCCESS {
-                return;
+            for ts in first..=end {
+                // SAFETY: `self.shared.encoder.0` is live on `rlvd-encode`.
+                let st = unsafe { inv(self.shared.encoder.0, ts) };
+                if st != abi::NV_ENC_SUCCESS {
+                    self.force_idr = true;
+                    return;
+                }
             }
+            return;
         }
         self.force_idr = true;
+    }
+
+    fn drain_completed_inputs(&mut self) {
+        let completed: Vec<CompletedInput> = {
+            let mut list = lock(&self.shared.completed_inputs);
+            std::mem::take(&mut *list)
+        };
+        if completed.is_empty() {
+            return;
+        }
+        let encoder = self.shared.encoder.0;
+        let funcs = &self.shared.funcs;
+        for c in completed {
+            // SAFETY: `rlvd-encode` owns all non-lock NVENC API calls; `c` is done encoding.
+            unsafe {
+                let _ = (funcs.nv_enc_unmap_input_resource.unwrap())(encoder, c.mapped.0);
+                let _ = (funcs.nv_enc_unregister_resource.unwrap())(encoder, c.registered.0);
+            }
+        }
     }
 
     pub fn reconfigure_bitrate(&mut self, kbps: u32) -> u32 {
@@ -731,7 +784,9 @@ impl NvencEncoder {
         present_qpc: u64,
         submit_qpc: u64,
         repeat: bool,
+        wire_seq: u64,
     ) -> Result<bool, i32> {
+        self.drain_completed_inputs();
         let super::pool::TakenFrame {
             slot,
             texture,
@@ -798,7 +853,7 @@ impl NvencEncoder {
             return Err(map_st);
         }
 
-        let pts = self.next_pts;
+        let pts = if wire_seq > 0 { wire_seq } else { self.next_pts };
         let idr = self.force_idr;
         let mut pic = Box::new(abi::NvEncPicParams::zeroed());
         pic.put_u32(offsets::PIC_VERSION, self.shared.api.picture());
@@ -840,10 +895,11 @@ impl NvencEncoder {
             return Err(enc_st);
         }
 
-        self.next_pts += 1;
+        self.next_pts = pts.saturating_add(1);
         if idr {
             self.force_idr = false;
         }
+        self.shared.in_flight.fetch_add(1, Ordering::AcqRel);
         lock(&self.shared.pending).push_back(PendingNvenc {
             bitstream_idx: bs_idx,
             slot,
@@ -863,6 +919,7 @@ impl NvencEncoder {
     }
 
     pub fn poll_ready(&mut self) -> Result<Option<EncodedAu>, String> {
+        self.drain_completed_inputs();
         if let Some(err) = lock(&self.shared.error).take() {
             return Err(err);
         }
@@ -885,6 +942,7 @@ impl Drop for NvencEncoder {
             t.thread().unpark();
             let _ = t.join();
         }
+        self.drain_completed_inputs();
         // Unmap/unregister any leftover pending inputs before destroying bitstreams and session.
         let encoder = self.shared.encoder.0;
         let funcs = &self.shared.funcs;
@@ -972,20 +1030,14 @@ fn nvenc_retrieve_loop(shared: &SharedState) {
                 }
             }
             if !waited && shared.stop.load(Ordering::Acquire) {
-                // SAFETY: unwind mapping on stop.
-                unsafe {
-                    let _ = (shared.funcs.nv_enc_unmap_input_resource.unwrap())(
-                        shared.encoder.0,
-                        p.mapped.0,
-                    );
-                    let _ = (shared.funcs.nv_enc_unregister_resource.unwrap())(
-                        shared.encoder.0,
-                        p.registered.0,
-                    );
-                }
-                lock(&shared.bitstreams)[p.bitstream_idx].in_use = false;
                 let slot = p.slot;
-                drop(p);
+                lock(&shared.completed_inputs).push(CompletedInput {
+                    mapped: p.mapped,
+                    registered: p.registered,
+                    _texture: p._texture,
+                });
+                lock(&shared.bitstreams)[p.bitstream_idx].in_use = false;
+                shared.in_flight.fetch_sub(1, Ordering::AcqRel);
                 shared.pool.release(shared.generation, slot);
                 break;
             }
@@ -1020,23 +1072,24 @@ fn nvenc_retrieve_loop(shared: &SharedState) {
             }
         }
 
-        // Release input surface and bitstream slot immediately.
-        // SAFETY: `mapped` and `registered` belong to `p`, which is now finished.
-        unsafe {
-            let _ =
-                (shared.funcs.nv_enc_unmap_input_resource.unwrap())(shared.encoder.0, p.mapped.0);
-            let _ = (shared.funcs.nv_enc_unregister_resource.unwrap())(
-                shared.encoder.0,
-                p.registered.0,
-            );
-        }
+        // Hand the finished input resource back to `rlvd-encode` for serialized unmap/unregister
+        // so `rlvd-nvenc-out` never invokes non-lock NVENC APIs concurrently with submit/reconfig.
+        let slot = p.slot;
+        let source_seq = p.source_seq;
+        let present_qpc = p.present_qpc;
+        let submit_qpc = p.submit_qpc;
+        let repeat = p.repeat;
+        lock(&shared.completed_inputs).push(CompletedInput {
+            mapped: p.mapped,
+            registered: p.registered,
+            _texture: p._texture,
+        });
         lock(&shared.bitstreams)[p.bitstream_idx].in_use = false;
 
         if st != abi::NV_ENC_SUCCESS {
-            let slot = p.slot;
-            drop(p);
             shared.pool.release(shared.generation, slot);
             *lock(&shared.error) = Some(format!("NVENC nvEncLockBitstream failed: {st}"));
+            shared.in_flight.fetch_sub(1, Ordering::AcqRel);
             // SAFETY: `ready_event` is owned by `shared`.
             unsafe {
                 let _ = SetEvent(shared.ready_event.as_raw());
@@ -1050,22 +1103,23 @@ fn nvenc_retrieve_loop(shared: &SharedState) {
                 keyframe,
                 first: true,
                 last: true,
-                slot: p.slot,
-                source_seq: p.source_seq,
-                present_qpc: p.present_qpc,
-                submit_qpc: p.submit_qpc,
-                repeat: p.repeat,
+                slot,
+                source_seq,
+                present_qpc,
+                submit_qpc,
+                repeat,
             };
             let mut ready = lock(&shared.ready);
             ready.push_back(au);
+            drop(ready);
+            shared.in_flight.fetch_sub(1, Ordering::AcqRel);
             // SAFETY: `ready_event` is owned by `shared`.
             unsafe {
                 let _ = SetEvent(shared.ready_event.as_raw());
             }
         } else {
-            let slot = p.slot;
-            drop(p);
             shared.pool.release(shared.generation, slot);
+            shared.in_flight.fetch_sub(1, Ordering::AcqRel);
         }
     }
 }
