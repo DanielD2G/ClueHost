@@ -162,10 +162,10 @@ fn top_level(processes: Option<&BTreeSet<u32>>) -> Result<Vec<Window>> {
     // or on an empty/isolated desktop; only a real Win32 error should fail enumeration.
     unsafe {
         SetLastError(WIN32_ERROR(0));
-        if let Err(err) = EnumWindows(Some(visit), LPARAM((&mut scan as *mut Scan<'_>) as isize)) {
-            if GetLastError() != WIN32_ERROR(0) {
-                return Err(err.into());
-            }
+        if let Err(err) = EnumWindows(Some(visit), LPARAM((&mut scan as *mut Scan<'_>) as isize))
+            && GetLastError() != WIN32_ERROR(0)
+        {
+            return Err(err.into());
         }
     }
     Ok(scan.found)
