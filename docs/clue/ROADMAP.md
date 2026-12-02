@@ -108,3 +108,11 @@ Informes: [measurements/2026-12-02-f0-f1-f2.md](measurements/2026-12-02-f0-f1-f2
 | Log por frame de ClueHost (F0.4) | Captura, encode y envío en el reloj del host |
 
 Siempre corridas alternadas (A, B, A, B) de al menos 120 s. Los resultados van a `docs/clue/measurements/`.
+
+## Actualización 2026-12-02 (tarde): 165 fps y desglose
+
+- **Contenido a 165 fps:** se logra con Chrome sin vsync y el limitador RTSS del host. Nueva línea base: captura→pantalla ~22–24 ms y captura→completo ~4.8 ms ([informe](measurements/2026-12-02-165fps-host-breakdown.md)).
+- **F2 eliminada:** con el display virtual a 4× monopolizaba el lock de D3D11 y dejaba el stream en 18 fps.
+- **Host en su piso:** present→enviado ~2.5 ms, con NVENC ~1.5 ms (el split forzado ahorra 1 ms; AV1 no es más rápido).
+- **Entrada:** con la app nativa `tools/clue/photon`, botón→frame en cola da ~17 ms. La página de Chrome agregaba ~48 ms. ViGEm y VHF dan lo mismo.
+- **Próximos tramos grandes, fuera del host:** SurfaceFlinger en la tablet (~17 ms) y Wi-Fi (~2 ms por sentido). Del lado del host solo quedan décimas.

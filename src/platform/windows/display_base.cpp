@@ -471,16 +471,8 @@ namespace platf::dxgi {
     auto pacing_diag_last_log = std::chrono::steady_clock::now();
     logging::min_max_avg_periodic_logger<double> pacing_phase_error_logger(debug, "WGC pacing re-anchor phase error", "ms");
 
-    // Clue: follow-present capture (config::video.clue_capture_follow_present).
-    // The grid below sleeps to the next client-fps slot and then samples, so a frame that DWM
-    // composes just after a slot waits up to one client period (half on average) before capture.
-    // In follow mode the capture thread instead blocks in snapshot() and takes each new desktop
-    // frame as soon as it arrives. The client rate is only enforced as a cap: a new capture never
-    // starts sooner than 3/4 of the client period after the previous one, which absorbs present
-    // jitter around the target rate without ever exceeding it on average.
-    std::optional<std::chrono::steady_clock::time_point> last_follow_capture;
     // Clue: DWM present (LastPresentTime) -> snapshot. hostLatency01ms starts at the snapshot, so
-    // this is the part of host latency the client never sees; it is what follow mode shrinks.
+    // this is the part of host latency the client never sees.
     logging::min_max_avg_periodic_logger<double> clue_present_to_snapshot_logger(info, "Clue capture present->snapshot latency", "ms", 10s);
 
     // Keep the display awake during capture. If the display goes to sleep during
@@ -518,31 +510,8 @@ namespace platf::dxgi {
       platf::capture_e status = capture_e::ok;
       std::shared_ptr<img_t> img_out;
 
-      const bool follow_present = config::video.clue_capture_follow_present && client_frame_rate_adjusted.Numerator != 0;
-      if (follow_present) {
-        if (last_follow_capture) {
-          const auto min_interval = std::chrono::nanoseconds(1s) * client_frame_rate_adjusted.Denominator * 3 /
-                                    ((int64_t) client_frame_rate_adjusted.Numerator * 4);
-          const auto earliest = *last_follow_capture + min_interval;
-          if (std::chrono::steady_clock::now() < earliest) {
-            sleep_until_capture_target(timer.get(), earliest);
-          }
-        }
-
-        status = snapshot(pull_free_image_cb, img_out, 200ms, *cursor);
-        if (status == capture_e::ok && img_out) {
-          last_follow_capture = std::chrono::steady_clock::now();
-        } else if (status == capture_e::timeout) {
-          // Same device-lock starvation guard as the grid path below: nothing is updating the display.
-          std::this_thread::sleep_for(10ms);
-        }
-        frame_pacing_group_start = std::nullopt;
-        frame_pacing_group_frames = 0;
-        last_pacing_slot = std::nullopt;
-      }
-
       // Try to continue frame pacing group, snapshot() is called with zero timeout after waiting for client frame interval
-      if (!follow_present && frame_pacing_group_start) {
+      if (frame_pacing_group_start) {
         if (client_frame_rate_adjusted.Numerator == 0) {
           frame_pacing_group_start = std::nullopt;
           frame_pacing_group_frames = 0;
@@ -582,7 +551,7 @@ namespace platf::dxgi {
       }
 
       // Start new frame pacing group if necessary, snapshot() is called with non-zero timeout
-      if (!follow_present && (status == capture_e::timeout || (status == capture_e::ok && !frame_pacing_group_start))) {
+      if (status == capture_e::timeout || (status == capture_e::ok && !frame_pacing_group_start)) {
         status = snapshot(pull_free_image_cb, img_out, 200ms, *cursor);
 
         if (status == capture_e::ok && img_out) {

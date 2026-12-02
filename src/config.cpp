@@ -982,8 +982,7 @@ namespace config {
     true,  // wgc_pacing_smoothing
     "1920x1080x60",  // fallback_mode
     false,  // ignore_encoder_probe_failure
-    true,  // wgc_direct_encoder_input
-    false  // clue_capture_follow_present
+    true  // wgc_direct_encoder_input
   };
 
   audio_t audio {
@@ -1930,7 +1929,6 @@ namespace config {
     string_f(vars, "capture", video.capture);
     bool_f(vars, "wgc_pacing_smoothing", video.wgc_pacing_smoothing);
     bool_f(vars, "wgc_direct_encoder_input", video.wgc_direct_encoder_input);
-    bool_f(vars, "clue_capture_follow_present", video.clue_capture_follow_present);
     string_f(vars, "encoder", video.encoder);
     const auto configured_encoder = video.encoder;
     video.encoder = std::string(nvenc::canonical_encoder_name(video.encoder));

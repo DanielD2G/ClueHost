@@ -4033,7 +4033,13 @@ namespace video {
     std::optional<std::chrono::steady_clock::time_point> host_processing_timestamp
   ) {
     thread_local logging::min_max_avg_periodic_logger<double> encode_duration_logger(debug, "Video encode call duration", "ms");
+    // Clue: snapshot -> encode call (colour conversion and the capture -> encode hand-off), the
+    // first part of hostLatency01ms; the encode call itself is logged just above.
+    thread_local logging::min_max_avg_periodic_logger<double> clue_snapshot_to_encode_logger(debug, "Clue snapshot->encode start", "ms");
     const auto encode_start = std::chrono::steady_clock::now();
+    if (host_processing_timestamp && *host_processing_timestamp <= encode_start) {
+      clue_snapshot_to_encode_logger.collect_and_log(std::chrono::duration<double, std::milli>(encode_start - *host_processing_timestamp).count());
+    }
     int result = -1;
     if (auto avcodec_session = dynamic_cast<avcodec_encode_session_t *>(&session)) {
       result = encode_avcodec(frame_nr, *avcodec_session, packets, channel_data, frame_timestamp, capture_timestamp, host_processing_timestamp);

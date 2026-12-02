@@ -12,6 +12,9 @@ prefix="${2:-C:/ClueHost}"
 apollo_cfg="/c/Program Files/Apollo/config"
 CMAKE="${CMAKE:-/c/msys64/ucrt64/bin/cmake.exe}"
 
+# A running ClueHost (or a helper it left behind) locks its executables.
+powershell -NoProfile -Command "if ((Get-Service ClueHostService -ErrorAction SilentlyContinue).Status -eq 'Running') { Stop-Service ClueHostService -Force }; Get-CimInstance Win32_Process | Where-Object { \$_.ExecutablePath -like '$(cygpath -w "$prefix")\\*' } | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force }" || true
+
 # Only what a side-by-side run needs: drivers stay those of the installed Apollo.
 for component in application assets; do
   "$CMAKE" --install "$build" --prefix "$prefix" --component "$component" >/dev/null
@@ -33,9 +36,9 @@ nvenc_split_encode = enabled
 nvenc_twopass = disabled
 dd_use_sunshine_virtual_display_driver = enabled
 playnite_enabled = false
+# Same level as the canary Vibepollo builds, so the per-stage pipeline loggers are on
+min_log_level = debug
 steam_enabled = false
-# Clue experiments (see docs/clue/ROADMAP.md). Off = stock behaviour.
-clue_capture_follow_present = disabled
 EOF
 fi
 # apps.json also carries the host identity (host_uuid, host_name): drop it so ClueHost gets its own.

@@ -265,7 +265,6 @@ namespace config {
     std::string fallback_mode;
     bool ignore_encoder_probe_failure;
     bool wgc_direct_encoder_input;  ///< GPU encoders read the WGC helper's shared frame directly instead of a host-side snapshot copy made on the capture device.
-    bool clue_capture_follow_present;  ///< Clue: DDA captures each new desktop frame as soon as it arrives instead of sampling on the client-fps grid; the grid only caps the rate.
   };
 
   struct audio_t {
