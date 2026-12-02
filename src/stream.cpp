@@ -2686,9 +2686,24 @@ namespace stream {
         // If the number of FEC blocks needed exceeds the protocol limit, turn off FEC for this frame.
         // For normal FEC percentages, this should only happen for enormous frames (over 800 packets at 20%).
         if (fec_blocks_needed > MAX_FEC_BLOCKS) {
-          BOOST_LOG(warning) << "Skipping FEC for abnormally large encoded frame (needed "sv << fec_blocks_needed << " FEC blocks)"sv;
-          fecPercentage = 0;
+          // Clue: the largest frames (scene cuts, full-screen motion bursts) are the ones a lost
+          // packet hurts most, so lower the parity just enough to fit in MAX_FEC_BLOCKS instead of
+          // dropping it. With D data shards per block, parity is D * F / 100 and D + P <= 255.
+          // Only a frame too large for even the client's minimum parity goes out unprotected.
+          const std::size_t total_shards = (payload.size() + blocksize - 1) / blocksize;
+          const std::size_t shards_per_block = (total_shards + MAX_FEC_BLOCKS - 1) / MAX_FEC_BLOCKS;
+          const std::size_t min_parity = (std::size_t) std::max(session->config.minRequiredFecPackets, 0);
+          const int needed_blocks = (int) fec_blocks_needed;
           fec_blocks_needed = MAX_FEC_BLOCKS;
+          if (fecPercentage > 0 && shards_per_block + min_parity <= DATA_SHARDS_MAX) {
+            // At least 1%: fec::encode only tops parity up to the client's minimum when F > 0.
+            fecPercentage = (int) std::clamp<std::size_t>((DATA_SHARDS_MAX - shards_per_block) * 100 / shards_per_block, 1, (std::size_t) fecPercentage);
+            BOOST_LOG(debug) << "Clue: large frame (" << total_shards << " packets, needed " << needed_blocks
+                             << " FEC blocks) sent in " << MAX_FEC_BLOCKS << " blocks at " << fecPercentage << "% FEC";
+          } else {
+            BOOST_LOG(warning) << "Skipping FEC for abnormally large encoded frame (needed "sv << needed_blocks << " FEC blocks)"sv;
+            fecPercentage = 0;
+          }
         }
 
         // Align individual FEC blocks to blocksize
