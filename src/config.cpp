@@ -1819,6 +1819,21 @@ namespace config {
     generic_f(vars, "nvenc_twopass", video.nv.two_pass, nv::twopass_from_view);
     bool_f(vars, "nvenc_h264_cavlc", video.nv.h264_cavlc);
     bool_f(vars, "nvenc_intra_refresh", video.nv.intra_refresh);
+    // Clue: expose the encoder's QP floor. A floor keeps rate control from picking an
+    // extremely low QP after static content, which otherwise produces a frame many times the
+    // per-frame budget at the next scene change (a send burst and a visible hitch).
+    bool_f(vars, "nvenc_enable_min_qp", video.nv.enable_min_qp);
+    {
+      int min_qp = (int) video.nv.min_qp_h264;
+      int_between_f(vars, "nvenc_min_qp_h264", min_qp, {0, 51});
+      video.nv.min_qp_h264 = (unsigned) min_qp;
+      min_qp = (int) video.nv.min_qp_hevc;
+      int_between_f(vars, "nvenc_min_qp_hevc", min_qp, {0, 51});
+      video.nv.min_qp_hevc = (unsigned) min_qp;
+      min_qp = (int) video.nv.min_qp_av1;
+      int_between_f(vars, "nvenc_min_qp_av1", min_qp, {0, 255});
+      video.nv.min_qp_av1 = (unsigned) min_qp;
+    }
     bool_f(vars, "nvenc_realtime_hags", video.nv_realtime_hags);
     bool_f(vars, "nvenc_opengl_vulkan_on_dxgi", video.nv_opengl_vulkan_on_dxgi);
     bool_f(vars, "nvenc_latency_over_power", video.nv_sunshine_high_power_mode);

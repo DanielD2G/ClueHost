@@ -126,3 +126,12 @@ Con un generador de ruido nativo (`tools/clue/photon/clue_noise.cpp`, cambia tod
 - **Efecto:** cada frame pasa por la CPU. Con movimiento de pantalla completa (juegos), la captura cae a ~50 fps y aparecen tirones. Le pasa igual a Apollo, que usa el mismo driver. Probablemente explica los "49 fps" con Apollo.
 - **Arreglo inmediato:** reiniciar la PC. `pnputil /restart-device` deja el dispositivo pendiente de reinicio.
 - **Pendiente:** encontrar la fuga en `third-party/libvirtualdisplay` (`driver_main.cpp`, ciclo de asignación y retiro de swapchains) y que ClueHost detecte el fallback a WARP (handles del `WUDFHost` o `D3D10Warp.dll` cargado) y avise.
+
+## Actualización 2026-12-02 (noche): picos eliminados
+
+[Informe](measurements/2026-12-02-peaks.md).
+
+- Después de reiniciar, el display virtual vuelve a la GPU: ruido real a 165 fps, captura cada 6.06 ms exactos y `hostLatency` p99 de 1.6 ms. ClueHost detecta y avisa si el driver vuelve a caer a WARP.
+- **QP mínimo activado por defecto** (HEVC 23): el frame posterior a una escena quieta baja de 2.5 MB a 710 kB, y queue→present p99 de ~120 ms a ~23 ms.
+- El FEC ya no se apaga en frames grandes: baja el porcentaje para entrar en 4 bloques.
+- DSCP verificado en captura: video CS5, audio y control CS7.

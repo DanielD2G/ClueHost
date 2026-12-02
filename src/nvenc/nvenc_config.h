@@ -65,8 +65,13 @@ namespace nvenc {
     // Allocate more bitrate to frames with more motion, reduces block-artefact pulsing in moving scenes
     bool temporal_aq = false;
 
-    // Don't use QP below certain value, limits peak image quality to save bitrate
-    bool enable_min_qp = false;
+    // Don't use QP below certain value, limits peak image quality to save bitrate.
+    // Clue: on by default. Without a floor, rate control drops QP very low on static content
+    // and the first frame of the next scene change comes out many times the per-frame budget
+    // (2.5 MB against ~90 kB at 150 Mbps / 165 fps): a ~26 ms send burst, a decode spike on the
+    // client and a visible hitch. With HEVC QP 23 the largest frame fell to ~710 kB and the
+    // client's queue->present p99 from ~120 ms to ~23 ms (docs/clue/measurements).
+    bool enable_min_qp = true;
 
     // Min QP value for H.264 when enable_min_qp is selected
     unsigned min_qp_h264 = 19;
