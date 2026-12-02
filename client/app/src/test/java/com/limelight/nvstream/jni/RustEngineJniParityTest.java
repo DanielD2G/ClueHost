@@ -277,7 +277,6 @@ public class RustEngineJniParityTest {
                 "com/limelight/console/HomeModel",
                 "com/limelight/console/GameDetailModel",
                 "com/limelight/pin/PinHasher",
-                "com/limelight/pin/PinThrottle",
                 "com/limelight/pin/PinStore",
                 "com/limelight/pin/PinGate",
                 "com/limelight/binding/audio/EchoCanceller",

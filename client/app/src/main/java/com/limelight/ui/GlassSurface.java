@@ -298,16 +298,17 @@ public class GlassSurface extends FrameLayout {
             post(invalidator);
             return;
         }
+        boolean wantLens = tier == GlassTier.LENS && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && spec.lensWidth > 0f;
         boolean missingDisplayList = glassNode == null || !((RenderNode) glassNode).hasDisplayList()
-                || (tier == GlassTier.LENS && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-                        && lensNode != null && !((RenderNode) lensNode).hasDisplayList());
+                || (wantLens && lensNode != null && !((RenderNode) lensNode).hasDisplayList());
         if (nodesStale || missingDisplayList) {
             recordGlass(blur);
-            if (tier == GlassTier.LENS && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) recordLens();
+            if (wantLens) recordLens();
+            else lensNode = null;
             nodesStale = false;
         }
         canvas.drawRenderNode((RenderNode) glassNode);
-        if (lensNode != null && tier == GlassTier.LENS) canvas.drawRenderNode((RenderNode) lensNode);
+        if (lensNode != null && wantLens) canvas.drawRenderNode((RenderNode) lensNode);
     }
 
     @RequiresApi(Build.VERSION_CODES.S)
@@ -334,6 +335,10 @@ public class GlassSurface extends FrameLayout {
     /** The outer band: its own view of the content, a touch blurred and brightened, with shifted UVs. */
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     private void recordLens() {
+        if (spec.lensWidth <= 0f) {
+            lensNode = null;
+            return;
+        }
         RenderNode content = host.contentNode();
         if (content == null) return;
         RenderNode node = lensNode == null ? new RenderNode("glass-lens") : (RenderNode) lensNode;
@@ -342,13 +347,15 @@ public class GlassSurface extends FrameLayout {
             shader.setFloatUniform("size", getWidth(), getHeight());
             shader.setFloatUniform("radius", cornerRadius());
             shader.setFloatUniform("band", spec.lensWidth);
-            float sigma = spec.lensBlur;
+            RenderEffect filter = RenderEffect.createColorFilterEffect(new ColorMatrixColorFilter(
+                    GlassHost.glassMatrix(spec.lensSaturate, spec.lensBrightness * spec.brightness)));
+            if (spec.lensBlur > 0f) {
+                float r = GlassHost.radiusForSigma(spec.lensBlur);
+                filter = RenderEffect.createChainEffect(filter, RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP));
+            }
             node.setRenderEffect(RenderEffect.createChainEffect(
                     RenderEffect.createRuntimeShaderEffect(shader, "content"),
-                    RenderEffect.createChainEffect(
-                            RenderEffect.createColorFilterEffect(new ColorMatrixColorFilter(
-                                    GlassHost.glassMatrix(spec.lensSaturate, spec.lensBrightness * spec.brightness))),
-                            RenderEffect.createBlurEffect(GlassHost.radiusForSigma(sigma), GlassHost.radiusForSigma(sigma), Shader.TileMode.CLAMP))));
+                    filter));
         } catch (RuntimeException failed) {
             // A driver that cannot run the band keeps the blur: that is the live tier's look.
             lensNode = null;

@@ -41,9 +41,17 @@ final class GlassSpec {
         return of(context, (dayTokens ? "nj_day_glass_" : "nj_glass_") + material + "_" + tierName + "_", dayTokens);
     }
 
+    /** For a test: overrides the stream-menu cross-window blur radius in pixels when non-null. */
+    static Float menuWindowBlurForTest;
+
     /** The stream menu over a system blur of its own: that blur has no colour filter, so this recipe has its own fill. */
     static GlassSpec menuWindow(Context context) {
         return of(context, "nj_glass_menu_window_", false);
+    }
+
+    /** Cross-window blur radius in pixels for stream menus and dialogs; 0 skips opening a blur window. */
+    static int menuWindowBlurPx(Context context) {
+        return Math.round(menuWindowBlurForTest != null ? menuWindowBlurForTest : menuWindow(context).blur);
     }
 
     /** What stays up over a stream while it plays (statistics, keyboards): see-through, never over a blur. */

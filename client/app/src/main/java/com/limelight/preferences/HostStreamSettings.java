@@ -412,15 +412,15 @@ public class HostStreamSettings extends NightjarActivity {
     }
 
     void showHostAdministration() {
-        okhttp3.HttpUrl url = ServerHelper.getHostSettingsUrl(computer);
+        String url = ServerHelper.getHostSettingsUrl(computer);
         if (url == null) return;
         AlertDialog dialog = new NavigationDialogBuilder(this)
                 .setTitle(R.string.host_administration_menu)
-                .setMessage(getString(R.string.host_administration_help, url.toString()))
+                .setMessage(getString(R.string.host_administration_help, url))
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.host_administration_open, (prompt, which) -> {
                     try {
-                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url.toString())));
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
                     } catch (ActivityNotFoundException | SecurityException e) {
                         Toast.makeText(this, R.string.host_administration_no_browser, Toast.LENGTH_LONG).show();
                     }

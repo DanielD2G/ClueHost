@@ -61,6 +61,7 @@ public class StreamGlassTest {
     @After
     public void forget() {
         MenuBlurWindow.enabledForTest = null;
+        GlassSpec.menuWindowBlurForTest = null;
         highContrast(false);
     }
 
@@ -134,6 +135,7 @@ public class StreamGlassTest {
             activity.setTheme(R.style.StreamTheme);
             GlassTier.force(activity, GlassTier.LENS);
             MenuBlurWindow.enabledForTest = true;
+            GlassSpec.menuWindowBlurForTest = 40f;
             MenuBlurWindow[] opened = new MenuBlurWindow[1];
             try {
                 StreamGlass.show(new Refused(activity), blur -> opened[0] = blur);
@@ -145,6 +147,27 @@ public class StreamGlassTest {
             }
             assertNotNull("a blur window opened for it", opened[0]);
             assertFalse("and closed with it", opened[0].isShowing());
+        }
+    }
+
+    @Test
+    public void zeroRadiusNeverOpensAStreamBlurWindow() {
+        try (var controller = Robolectric.buildActivity(Stream.class).setup().visible()) {
+            Activity activity = controller.get();
+            activity.setTheme(R.style.StreamTheme);
+            GlassTier.force(activity, GlassTier.LENS);
+            MenuBlurWindow.enabledForTest = true;
+            MenuBlurWindow[] opened = new MenuBlurWindow[1];
+            try {
+                assertNull(MenuBlurWindow.openIfAllowed(activity, 0, on -> { }));
+                assertNull(MenuBlurWindow.open(activity, 0, null));
+                AlertDialog dialog = new NavigationDialogBuilder(activity).setTitle("Touch mode").create();
+                StreamGlass.show(dialog, blur -> opened[0] = blur);
+                assertNull("radius 0 token opens no blur dialog", opened[0]);
+                dialog.dismiss();
+            } finally {
+                GlassTier.force(activity, null);
+            }
         }
     }
 
