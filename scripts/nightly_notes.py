@@ -5,7 +5,6 @@ import json
 import re
 import subprocess
 from pathlib import Path
-from urllib.parse import quote
 
 REPOSITORIES = {'Nonary/vibeshine', 'Nonary/Vibepollo', 'Nonary/moonlight-qt'}
 
@@ -202,9 +201,6 @@ def generate(repo, tag, version, source, assets, notes):
     product = {'Nonary/vibeshine': 'Vibeshine', 'Nonary/Vibepollo': 'Vibepollo'}.get(repo)
     if product and (root / (product + 'Setup.exe')).is_file():
         downloads = [f'[Windows installer](https://github.com/{repo}/releases/download/{tag}/{product}Setup.exe)']
-        packages = list(root.glob(product.lower() + '-*.pkg.tar.zst'))
-        if len(packages) == 1:
-            downloads.append(f'[Linux (Arch x86_64)](https://github.com/{repo}/releases/download/{tag}/{quote(packages[0].name)})')
         first_line, remainder = body.split('\n', 1)
         body = first_line + '\n\n' + ' · '.join(downloads) + '\n' + remainder
     # API-visible identity is generated only after the existing qualification gates.
