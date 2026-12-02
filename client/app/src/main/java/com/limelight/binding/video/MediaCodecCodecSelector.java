@@ -331,7 +331,7 @@ final class MediaCodecCodecSelector {
     }
 
     static boolean pyroWaveFullChromaDrop(boolean packed444, boolean yuv444) {
-        return NightjarPolicyJni.videoPyroWaveFullChromaDrop(packed444, yuv444);
+        return packed444 && !yuv444;
     }
 
     static int pyroWaveDropReason(boolean chosen, boolean fullChroma, int deviceReason, int hostCodecs,
@@ -529,7 +529,7 @@ final class MediaCodecCodecSelector {
     static boolean vulkanPresents(PreferenceConfiguration prefs, boolean frameWarpListed) {
         return VideoRendererChoice.choose(prefs.vulkanRender, false, Build.VERSION.SDK_INT,
                 VulkanRendererBridge::isSupported, false, prefs.upscalingMode,
-                NightjarPolicyJni.videoRendererFrameWarpAsked(prefs.frameWarp, frameWarpListed),
+                prefs.frameWarp && frameWarpListed,
                 true).renderer == VideoRendererChoice.Renderer.VULKAN;
     }
 

@@ -563,7 +563,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     @Override public void setHdrMode(boolean enabled, byte[] hdrMetadata) { MediaCodecHdrControl.setHdrMode(this, enabled, hdrMetadata); }
     static HdrChange hdrChange(boolean previousMode, boolean enabled, byte[] previousMetadata, byte[] metadata, int sdkInt) { return HdrChange.values()[NightjarPolicyJni.videoHdrChange(previousMode, enabled, previousMetadata, metadata, sdkInt)]; }
     static boolean restartRecreates(String decoderName, List<String> tuningKeys) { return MediaCodecHdrControl.restartRecreates(decoderName, tuningKeys); }
-    static boolean decoderCarriesHdrMetadata(boolean vulkanPresents) { return NightjarPolicyJni.videoDecoderCarriesHdrMetadata(vulkanPresents); }
+    static boolean decoderCarriesHdrMetadata(boolean vulkanPresents) { return !vulkanPresents; }
     private void checkRunningHdrStaticInfo() { MediaCodecHdrControl.checkRunningHdrStaticInfo(this); }
     static boolean carriesHdrStaticInfo(ByteBuffer carried, byte[] expected) { return MediaCodecHdrControl.carriesHdrStaticInfo(carried, expected); }
     private void requestRestart(String reason) { session.requestRestart(reason); }

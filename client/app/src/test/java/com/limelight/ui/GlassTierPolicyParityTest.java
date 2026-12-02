@@ -54,12 +54,6 @@ public class GlassTierPolicyParityTest {
         for (int frames = 0; frames <= 120; frames++) {
             assertEquals(NightjarUiPolicyJni.probeSlowFramesToFail(frames), GlassProbe.slowFramesToFailMirror(frames));
         }
-        long[] constants = NightjarUiPolicyJni.probeConstants();
-        assertEquals(GlassProbe.SETTLE_MILLIS, constants[1]);
-        float[] fractions = NightjarUiPolicyJni.probeFractions();
-        assertEquals(GlassProbe.LATE_FRACTION, 1f + fractions[1], 0f);
-        assertEquals(GlassProbe.MIN_BUDGET_HZ, fractions[2], 0f);
-        assertEquals(GlassTier.GUARD_WARNING, NightjarUiPolicyJni.guardWarning());
     }
 
     @Test

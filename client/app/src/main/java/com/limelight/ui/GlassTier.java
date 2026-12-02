@@ -138,17 +138,9 @@ public enum GlassTier {
      */
     static void armGuard(Context context) {
         String fingerprint = versionKey();
-        boolean inFlight = true;
-        if (Policy.available()) {
-            try {
-                inFlight = NightjarUiPolicyJni.guardInFlight(true, fingerprint);
-            } catch (LinkageError ignored) {
-                // Arming is storing the flag.
-            }
-        }
         armedHere = true;
         context.getApplicationContext().getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
-                .putBoolean(GUARD_IN_FLIGHT, inFlight).putString(GUARD_FINGERPRINT, fingerprint).commit();
+                .putBoolean(GUARD_IN_FLIGHT, true).putString(GUARD_FINGERPRINT, fingerprint).commit();
     }
 
     /** Clears the guard once the probe has ended, with a verdict or stopped (glass_probe::Guard::clear). */
@@ -168,13 +160,6 @@ public enum GlassTier {
     }
 
     static boolean guardTripped(boolean inFlight, String stored, String fingerprint) {
-        if (Policy.available()) {
-            try {
-                return NightjarUiPolicyJni.guardTripped(inFlight, stored, fingerprint);
-            } catch (LinkageError ignored) {
-                // Falls back to the mirror below.
-            }
-        }
         return inFlight && stored.equals(fingerprint);
     }
 
