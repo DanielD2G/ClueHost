@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::fmt;
 
 pub const PROTOCOL_VERSION: u32 = 1;
-pub const PIPE_NAME: &str = r"\.\pipe\ClueHost.Control";
+pub const PIPE_NAME: &str = r"\\.\pipe\ClueHost.Control";
 pub const MAX_LINE_BYTES: usize = 1 << 20;
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -98,7 +98,10 @@ pub fn decode_line(line: &str) -> Result<Incoming, DecodeError> {
     }
 
     let ok = obj.get("ok").and_then(Value::as_bool).ok_or(DecodeError::UnknownShape)?;
-    let id = obj.get("id").and_then(Value::as_u64);
+    let id = match obj.get("id") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v.as_u64().ok_or(DecodeError::UnknownShape)?),
+    };
     let result = if ok {
         Ok(obj.get("result").cloned().unwrap_or(Value::Null))
     } else {
@@ -156,6 +159,83 @@ mod tests {
     fn decodes_event() {
         let r = decode_line(r#"{"event":"pairing.pin_required","data":{}}"#).unwrap();
         assert_eq!(r, Incoming::Event { name: "pairing.pin_required".into(), data: json!({}) });
+    }
+
+    #[test]
+    fn pipe_name_has_two_leading_backslashes() {
+        assert_eq!(PIPE_NAME, "\\\\.\\pipe\\ClueHost.Control");
+    }
+
+    #[test]
+    fn rejects_malformed_id() {
+        for l in [
+            r#"{"id":-1,"ok":true,"result":1}"#,
+            r#"{"id":1.5,"ok":true,"result":1}"#,
+            r#"{"id":"1","ok":true,"result":1}"#,
+        ] {
+            assert!(matches!(decode_line(l), Err(DecodeError::UnknownShape)), "{l}");
+        }
+    }
+
+    #[test]
+    fn absent_id_is_none() {
+        let r = decode_line(r#"{"ok":true,"result":1}"#).unwrap();
+        assert_eq!(r, Incoming::Response { id: None, result: Ok(json!(1)) });
+    }
+
+    #[test]
+    fn ok_without_result_is_null() {
+        let r = decode_line(r#"{"id":3,"ok":true}"#).unwrap();
+        assert_eq!(r, Incoming::Response { id: Some(3), result: Ok(Value::Null) });
+    }
+
+    #[test]
+    fn event_without_data_is_null() {
+        let r = decode_line(r#"{"event":"x"}"#).unwrap();
+        assert_eq!(r, Incoming::Event { name: "x".into(), data: Value::Null });
+    }
+
+    #[test]
+    fn error_response_without_error_is_rejected() {
+        assert!(matches!(decode_line(r#"{"id":1,"ok":false}"#), Err(DecodeError::UnknownShape)));
+    }
+
+    #[test]
+    fn error_body_with_bad_fields_is_rejected() {
+        for l in [
+            r#"{"id":1,"ok":false,"error":{"code":"a"}}"#,
+            r#"{"id":1,"ok":false,"error":{"message":"m"}}"#,
+            r#"{"id":1,"ok":false,"error":{"code":1,"message":"m"}}"#,
+            r#"{"id":1,"ok":false,"error":"str"}"#,
+        ] {
+            assert!(decode_line(l).is_err(), "{l}");
+        }
+    }
+
+    #[test]
+    fn event_wins_over_response_fields() {
+        let r = decode_line(r#"{"id":1,"ok":true,"event":"e","data":2}"#).unwrap();
+        assert_eq!(r, Incoming::Event { name: "e".into(), data: json!(2) });
+    }
+
+    #[test]
+    fn rejects_non_object_lines() {
+        for l in ["[]", "1", r#""x""#, "null"] {
+            assert!(matches!(decode_line(l), Err(DecodeError::UnknownShape)), "{l}");
+        }
+    }
+
+    #[test]
+    fn accepts_crlf_termination() {
+        let r = decode_line("{\"event\":\"e\",\"data\":{}}\r\n").unwrap();
+        assert_eq!(r, Incoming::Event { name: "e".into(), data: json!({}) });
+    }
+
+    #[test]
+    fn rejects_non_bool_ok() {
+        for l in [r#"{"id":1,"ok":"true","result":1}"#, r#"{"id":1,"ok":1,"result":1}"#] {
+            assert!(matches!(decode_line(l), Err(DecodeError::UnknownShape)), "{l}");
+        }
     }
 
     #[test]
