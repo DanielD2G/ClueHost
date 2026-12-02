@@ -1,0 +1,2 @@
+// Ícono de la app (el primero del .exe es el que muestra el Explorador).
+1 ICON "assets/clue.ico"
