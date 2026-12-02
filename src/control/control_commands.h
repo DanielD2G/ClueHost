@@ -47,6 +47,10 @@ namespace control {
 
   /**
    * @brief Set the destination of published events. Thread-safe; an empty function clears it.
+   *
+   * The sink must only enqueue the line and return: it must not block, do pipe I/O on the
+   * caller's thread, or call back into nvhttp. publish_event is called from nvhttp's pair handler
+   * while pairing_sessions_mutex is held.
    */
   void
   set_event_sink(std::function<void(std::string line)> sink);

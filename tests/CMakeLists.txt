@@ -758,6 +758,17 @@ if(NOT WIN32)
         LINK_LIBRARIES nlohmann_json::nlohmann_json)
 endif()
 if(WIN32)
+    # The control channel named pipe server, exercised with real local pipe clients.
+    sunshine_register_component(NAME test_component_control_pipe
+        TEST_SOURCE unit/platform/windows/test_control_pipe_server.cpp
+        PRODUCT_SOURCES "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/control/control_protocol.cpp"
+                        "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/platform/windows/control_pipe_server.cpp"
+                        "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/logging.cpp"
+                        "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/logging_policy.cpp"
+        LINK_LIBRARIES nlohmann_json::nlohmann_json Boost::log Boost::asio Boost::crc Boost::format Boost::regex ZLIB::ZLIB
+                       ${SUNSHINE_TEST_SOCKET_LIBRARIES} advapi32 wtsapi32)
+endif()
+if(WIN32)
     # The static FFmpeg build uses BCrypt for its random seed provider.
     list(APPEND STEAM_ARTWORK_TEST_LIBRARIES bcrypt)
 endif()

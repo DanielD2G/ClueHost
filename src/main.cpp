@@ -52,7 +52,9 @@
 #ifdef _WIN32
   #include <shobjidl.h>
 
+  #include "src/control/control_commands.h"
   #include "src/display_helper_integration.h"
+  #include "src/platform/windows/control_pipe_server.h"
   #include "src/platform/windows/frame_limiter_nvcp.h"
   #include "src/platform/windows/misc.h"
   #include "src/platform/windows/playnite_integration.h"
@@ -1133,6 +1135,33 @@ int main(int argc, char *argv[]) {
   std::thread rtspThread {rtsp_stream::start};
 
 #ifdef _WIN32
+  // Local control channel for the native app. If it cannot start, only that channel is lost:
+  // the host and its web UI keep running.
+  control::dispatcher_t control_dispatcher;
+  control::register_host_commands(control_dispatcher, control::make_real_host_backend());
+  auto control_server = std::make_shared<control::pipe_server_t>("ClueHost.Control", control_dispatcher);
+  if (control_server->start()) {
+    // broadcast() only enqueues, as the event sink contract requires.
+    control::set_event_sink([server = control_server](std::string line) {
+      server->broadcast(line);
+    });
+  } else {
+    BOOST_LOG(error) << "Control pipe did not start; the native app cannot connect (the web UI is unaffected)"sv;
+    control_server.reset();
+  }
+  // Clear the sink, then stop here: a publish_event already in flight holds its own reference
+  // and only reaches a stopped server, whose broadcast() is a no-op.
+  auto stop_control_server = [&control_server]() {
+    control::set_event_sink({});
+    if (control_server) {
+      control_server->stop();
+      control_server.reset();
+    }
+  };
+  auto control_server_guard = util::fail_guard(stop_control_server);
+#endif
+
+#ifdef _WIN32
   // Stale-display cleanup is separate from encoder validation and therefore
   // runs only after the network listeners are available.
   if (startup_probe_succeeded) {
@@ -1251,6 +1280,10 @@ int main(int argc, char *argv[]) {
   config::join_deferred_virtual_output_reapply_worker();
   shutdown_phase_state.set(shutdown_phase::phase_e::virtual_display_recovery_monitor_join);
   VDISPLAY::join_virtual_display_recovery_monitors();
+
+  // Stop the control channel before nvhttp goes away.
+  stop_control_server();
+  control_server_guard.disable();
 #endif
 
   shutdown_phase_state.set(shutdown_phase::phase_e::http_thread_join);
