@@ -238,6 +238,20 @@ namespace control {
     b.version = [] { return std::string {PROJECT_VERSION}; };
     b.log_file = [] { return logging::current_log_file(); };
     b.log_generation = [] { return logging::current_log_generation(); };
+    b.log_instance = [] {
+      static const std::string instance = [] {
+        const auto started = std::chrono::duration_cast<std::chrono::milliseconds>(
+                               std::chrono::system_clock::now().time_since_epoch()
+        )
+                               .count();
+#ifdef _WIN32
+        return std::to_string(GetCurrentProcessId()) + "." + std::to_string(started);
+#else
+        return std::to_string(started);
+#endif
+      }();
+      return instance;
+    };
 #ifdef _WIN32
     b.vdd = [] {
       const auto snapshot = proc::vDisplayDriverStatusSnapshot();

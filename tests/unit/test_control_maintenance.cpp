@@ -40,6 +40,7 @@ namespace {
     std::filesystem::path log_path;
     std::uint64_t generation = 0;
     std::vector<std::uint64_t> generation_reads;  // when set, consumed one per read instead of `generation`
+    std::string instance;  // log_instance(); empty keeps the "<name>#<generation>" ids below
 
     fixture_t() {
       control::maintenance_backend_t b;
@@ -56,6 +57,7 @@ namespace {
         generation_reads.erase(generation_reads.begin());
         return g;
       };
+      b.log_instance = [this] { return instance; };
       control::register_maintenance_commands(d, b);
     }
 
@@ -301,6 +303,40 @@ TEST(ControlMaintenance, logs_read_resets_when_the_log_rotates) {
   r = f.call("logs.read", {{"offset", offset}, {"file_id", file_id}})["result"];
   EXPECT_TRUE(r["reset"].get<bool>());
   EXPECT_EQ(r["file_id"], "sunshine-1.log#2");
+  ASSERT_EQ(r["lines"].size(), 10u);
+  EXPECT_EQ(r["lines"][0]["text"], "[2026-12-03 01:18:08.883] new 0");
+  std::filesystem::remove_all(dir);
+}
+
+TEST(ControlMaintenance, logs_read_resets_after_a_host_restart) {
+  fixture_t f;
+  const auto dir = std::filesystem::temp_directory_path() / "cluehost_test_logs_restart";
+  std::filesystem::create_directories(dir);
+  f.log_path = dir / "sunshine.log";  // single-file mode: the name survives a restart
+  f.instance = "100.1000";
+  {
+    std::ofstream out(f.log_path, std::ios::binary | std::ios::trunc);
+    out << line("Info", "a") << line("Info", "b");
+  }
+  auto r = f.call("logs.read")["result"];
+  const auto offset = r["next_offset"].get<std::uint64_t>();
+  const auto file_id = r["file_id"].get<std::string>();
+  EXPECT_EQ(file_id, "sunshine.log#100.1000-0");
+  r = f.call("logs.read", {{"offset", offset}, {"file_id", file_id}})["result"];
+  EXPECT_FALSE(r["reset"].get<bool>());
+
+  // The host restarts: the generation is 0 again, the file is rewritten and has grown past
+  // the offset by the next poll. Only the instance tells the files apart.
+  f.instance = "200.2000";
+  {
+    std::ofstream out(f.log_path, std::ios::binary | std::ios::trunc);
+    for (int i = 0; i < 10; ++i) {
+      out << line("Warning", "new " + std::to_string(i));
+    }
+  }
+  r = f.call("logs.read", {{"offset", offset}, {"file_id", file_id}})["result"];
+  EXPECT_TRUE(r["reset"].get<bool>());
+  EXPECT_EQ(r["file_id"], "sunshine.log#200.2000-0");
   ASSERT_EQ(r["lines"].size(), 10u);
   EXPECT_EQ(r["lines"][0]["text"], "[2026-12-03 01:18:08.883] new 0");
   std::filesystem::remove_all(dir);

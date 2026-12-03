@@ -55,6 +55,10 @@ namespace control {
     /// logging::current_log_generation(): odd while the log rotates. logs.read reads it before
     /// and after opening the file; a change or an odd value means the instance is uncertain.
     std::function<std::uint64_t()> log_generation;
+    /// A token unique to this host process (pid and start time). It goes into logs.read's
+    /// file_id, so a restarted host never takes the offset a client kept from the old one
+    /// (the generation starts over and the log file can keep its name).
+    std::function<std::string()> log_instance;
   };
 
   /**

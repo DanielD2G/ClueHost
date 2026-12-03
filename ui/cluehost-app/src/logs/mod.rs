@@ -91,6 +91,11 @@ impl LogsView {
 
     pub fn set_connected(&mut self, connected: bool, cx: &mut Context<Self>) {
         self.connected = connected;
+        if !connected {
+            // The poll task (and any answer on its way) is dropped below, so nothing can put
+            // the old position back.
+            self.model.forget_position();
+        }
         self.sync_poll(cx);
         cx.notify();
     }

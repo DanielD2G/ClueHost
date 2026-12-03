@@ -64,13 +64,16 @@ namespace control {
       const auto before = generation();
       const auto path = b.log_file ? b.log_file() : std::filesystem::path {};
       if (!path.empty()) {
-        // "<name>#<generation>": a rotation reopens the same name, so the name alone is not enough.
+        // "<name>#<instance>-<generation>": a rotation reopens the same name, so the name alone is
+        // not enough, and a restarted host starts the generation over, hence the instance.
         // Labelled with the generation read before opening. When it is odd (rotation in progress)
         // or changed by the time the file is open, the opened instance is uncertain: send a fresh
         // tail. The label then differs from the next stable (even) value, so the next poll resets
         // again instead of applying this offset to another file.
         const auto name = path.filename().u8string();
-        const std::string file_id = std::string(name.begin(), name.end()) + "#" + std::to_string(before);
+        const auto instance = b.log_instance ? b.log_instance() : std::string {};
+        const std::string file_id = std::string(name.begin(), name.end()) + "#" +
+                                    (instance.empty() ? std::string {} : instance + "-") + std::to_string(before);
         std::ifstream file(path, std::ios::binary);
         if (file) {
           const auto after = generation();

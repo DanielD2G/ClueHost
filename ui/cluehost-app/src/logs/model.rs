@@ -175,6 +175,14 @@ impl LogModel {
         self.lines.clear();
     }
 
+    /// Forgets where the next read starts, keeping the lines on screen. Called when the host
+    /// connection drops: the host may come back as a new process whose log reuses the name,
+    /// so the next read asks for the tail again.
+    pub fn forget_position(&mut self) {
+        self.next_offset = None;
+        self.file_id = None;
+    }
+
     /// Applies a `logs.read` answer `{next_offset, file_id, reset, lines:[{level,text}]}`.
     /// Returns whether the lines changed, or `None` for an answer that doesn't parse.
     pub fn apply(&mut self, v: &Value) -> Option<bool> {
@@ -361,5 +369,18 @@ mod tests {
             "Info: one\r\nError: two\r\nInfo: three\r\n"
         );
         assert_eq!(m.export_text(&[]), "");
+    }
+
+    #[test]
+    fn forget_position_keeps_lines_and_asks_for_the_tail() {
+        let mut m = LogModel::default();
+        m.apply(&chunk(100, "a.log#1.2-0", true, &[("info", "one")]));
+        assert_eq!(
+            m.read_args(),
+            json!({ "offset": 100, "file_id": "a.log#1.2-0" })
+        );
+        m.forget_position();
+        assert_eq!(m.read_args(), json!({}));
+        assert_eq!(m.len(), 1);
     }
 }
