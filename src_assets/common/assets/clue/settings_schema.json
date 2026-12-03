@@ -1109,7 +1109,7 @@
               "key": "audio_sink_capture_only",
               "kind": "bool",
               "label": "Capture audio sink only",
-              "description": "Capture the selected Audio Sink without changing Windows default output devices. Route the desired app audio to that device in Windows first. Requires an explicit Audio Sink; virtual sink routing still takes precedence. Disabled by default.",
+              "description": "Capture the selected audio sink without changing Windows default output devices. Route the desired app audio to that device in Windows first. Requires an explicit audio sink; virtual sink routing still takes precedence. Disabled by default.",
               "default": "disabled",
               "restart": false
             },
@@ -1260,7 +1260,7 @@
               "key": "pyrowave",
               "kind": "bool",
               "label": "PyroWave support",
-              "description": "Allows PyroWave-capable clients to request PyroWave, an intra-only GPU wavelet codec. Each frame is coded on its own in well under a millisecond and a lost frame never needs a keyframe, but a clean picture needs hundreds of Mbps, so use it on wired LANs only. Critical packets use the PyroWave Critical FEC Percentage setting. Requires a compatible Vulkan GPU.",
+              "description": "Allows PyroWave-capable clients to request PyroWave, an intra-only GPU wavelet codec. Each frame is coded on its own in well under a millisecond and a lost frame never needs a keyframe, but a clean picture needs hundreds of Mbps, so use it on wired LANs only. Critical packets use the PyroWave critical FEC percentage setting. Requires a compatible Vulkan GPU.",
               "default": "enabled",
               "restart": false
             }
@@ -1336,7 +1336,7 @@
               "key": "pyrowave_critical_fec_percentage",
               "kind": "int",
               "label": "PyroWave critical FEC percentage",
-              "description": "Error correction for the first few percent of each PyroWave frame, which carries its coarsest detail. Losing any of it drops the whole frame, while a loss elsewhere only blurs a small area for one frame, so only these packets get error correction packets, at least 2 per frame. 20 (default) costs well under 1% of the bitrate. 0 disables it, allowing larger frames. The FEC Percentage setting does not apply to PyroWave.",
+              "description": "Error correction for the first few percent of each PyroWave frame, which carries its coarsest detail. Losing any of it drops the whole frame, while a loss elsewhere only blurs a small area for one frame, so only these packets get error correction packets, at least 2 per frame. 20 (default) costs well under 1% of the bitrate. 0 disables it, allowing larger frames. The network recovery (FEC) setting does not apply to PyroWave.",
               "default": "20",
               "min": 0,
               "max": 255,
@@ -1613,7 +1613,7 @@
               "key": "control_peer_timeout",
               "kind": "int",
               "label": "Control peer timeout",
-              "description": "Host ENet control retry timeout in milliseconds (0 to 86399999). 0 keeps the default thresholds of 5 and 30 seconds. To tolerate network drops, also raise Ping Timeout and use a client with a matching retry window. Explicit termination is unaffected.",
+              "description": "Host ENet control retry timeout in milliseconds (0 to 86399999). 0 keeps the default thresholds of 5 and 30 seconds. To tolerate network drops, also raise the ping timeout and use a client with a matching retry window. Explicit termination is unaffected.",
               "default": "0",
               "min": 0,
               "max": 86399999,

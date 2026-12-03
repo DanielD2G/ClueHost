@@ -197,6 +197,15 @@ DESCRIPTION_OVERRIDES = {
                 "Vulkan GPU.",
 }
 
+# Descriptions that name another setting by its old web label (Title Case, or renamed) name it
+# by the app's label instead, lower-cased mid-sentence. check_descriptions flags the rest.
+DESCRIPTION_REPLACEMENTS = [
+    ("PyroWave Critical FEC Percentage", "PyroWave critical FEC percentage"),
+    ("The FEC Percentage setting", "The network recovery (FEC) setting"),
+    ("Audio Sink", "audio sink"),
+    ("Ping Timeout", "the ping timeout"),
+]
+
 # Sentences about other platforms or the web UI do not apply to the Windows native app.
 OFF_TOPIC_SENTENCE = re.compile(r"\b(Linux|macOS|Mac|ScreenCaptureKit|Wayland|KDE|Web UI|web UI|WebUI)\b")
 
@@ -207,6 +216,16 @@ def windows_only(text):
 
 
 def field_description(key, desc_key=None):
+    return replace_old_labels(raw_field_description(key, desc_key))
+
+
+def replace_old_labels(text):
+    for old, new in DESCRIPTION_REPLACEMENTS:
+        text = text.replace(old, new)
+    return text
+
+
+def raw_field_description(key, desc_key=None):
     if key in DESCRIPTION_OVERRIDES:
         return DESCRIPTION_OVERRIDES[key]
     for candidate in ([desc_key] if desc_key else []) + [
@@ -695,6 +714,21 @@ def check_labels(doc):
                          + "\n  ".join(problems))
 
 
+def title_case(label):
+    return " ".join(w[:1].upper() + w[1:] for w in label.split())
+
+
+def check_descriptions(doc):
+    """No description names a setting by the Title Case form of its label (the old web label)."""
+    fields = [f for sec in doc["sections"] for g in sec["groups"] for f in g["fields"]]
+    stale = {title_case(f["label"]) for f in fields if " " in f["label"] and title_case(f["label"]) != f["label"]}
+    stale.add("FEC Percentage")  # renamed to "Network recovery (FEC)"
+    problems = [f"{f['key']}: {old!r}" for f in fields for old in sorted(stale) if old in f["description"]]
+    if problems:
+        raise SystemExit("descriptions cite old labels (add a DESCRIPTION_REPLACEMENTS entry):\n  "
+                         + "\n  ".join(problems))
+
+
 def main():
     self_check()
     sections = []
@@ -712,6 +746,7 @@ def main():
         sections.append({"id": section_id, "label": section_label, "groups": out_groups})
     doc = {"version": 1, "sections": sections}
     check_labels(doc)
+    check_descriptions(doc)
     text = json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(text, encoding="utf-8", newline="\n")
