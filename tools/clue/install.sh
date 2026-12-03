@@ -11,6 +11,11 @@ build="${1:-$here/build}"
 prefix="${2:-C:/ClueHost}"
 apollo_cfg="/c/Program Files/Apollo/config"
 CMAKE="${CMAKE:-/c/msys64/ucrt64/bin/cmake.exe}"
+CARGO="${CARGO:-$HOME/.cargo/bin/cargo.exe}"
+
+# The native app and its CLI (ui/, Rust). Built before anything is stopped, so a failed build
+# leaves the running host alone.
+"$CARGO" build --release --manifest-path "$here/ui/Cargo.toml" -p cluehost-app -p cluehost-client
 
 # A running ClueHost (or a helper it left behind) locks its executables.
 powershell -NoProfile -Command "if ((Get-Service ClueHostService -ErrorAction SilentlyContinue).Status -eq 'Running') { Stop-Service ClueHostService -Force }; Get-CimInstance Win32_Process | Where-Object { \$_.ExecutablePath -like '$(cygpath -w "$prefix")\\*' } | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force }" || true
@@ -23,6 +28,10 @@ done
 # Vibepollo; the virtual display driver is only managed correctly from there.
 mkdir -p "$prefix/tools"
 cp "$build/tools/sunshinesvc.exe" "$prefix/tools/sunshinesvc.exe"
+# The app lives in the prefix too, so the stop above (any process under it) also frees it.
+for exe in cluehost-app cluehostctl; do
+  cp "$here/ui/target/release/$exe.exe" "$prefix/$exe.exe"
+done
 cfg="$prefix/config"
 mkdir -p "$cfg"
 if [ ! -f "$cfg/sunshine.conf" ]; then
