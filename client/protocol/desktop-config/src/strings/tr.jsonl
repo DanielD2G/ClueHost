@@ -1965,3 +1965,4 @@
 ["Choose which speaker or headset plays stream audio. System default follows your OS audio output.", "Yayın sesini çalacak hoparlörü veya kulaklığı seçin. Sistem varsayılanı işletim sisteminin ses çıkışını kullanır."]
 ["Microphone device", "Mikrofon aygıtı"]
 ["Choose which microphone is sent to the PC. System default follows your OS input; picking a specific device on Windows bypasses system echo cancellation.", "PC’ye gönderilecek mikrofonu seçin. Sistem varsayılanı işletim sisteminin girişini kullanır; Windows’ta belirli bir aygıt seçmek sistem yankı iptalini devre dışı bırakır."]
+["In Windowed mode, Variable refresh rate falls back to your V-Sync setting.", "Pencere modunda Değişken yenileme hızı, V-Sync ayarınıza geri döner."]
