@@ -190,6 +190,8 @@ set(PLATFORM_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/platform/windows/ipc/pipes.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/control_pipe_server.h"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/control_pipe_server.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/audio_devices.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/audio_devices.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/ipc/misc_utils.h"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/ipc/misc_utils.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/ipc/process_handler.h"

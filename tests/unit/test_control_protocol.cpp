@@ -112,6 +112,24 @@ TEST(ControlProtocol, oversized_line_returns_bad_request) {
   EXPECT_EQ(r["error"]["code"], "bad_request");
 }
 
+TEST(ControlProtocol, max_line_is_4_mib) {
+  EXPECT_EQ(control::MAX_LINE_BYTES, std::size_t {4} << 20);
+}
+
+TEST(ControlProtocol, three_mib_line_round_trips) {
+  // A 2 MiB cover is about 2.7 MiB in base64: the line limit must leave room for it.
+  control::dispatcher_t d;
+  d.add("echo", [](const nlohmann::json &a) { return nlohmann::json {{"size", a.at("data").get_ref<const std::string &>().size()}, {"data", a.at("data")}}; });
+  const std::string payload(3 << 20, 'A');
+  const auto line = nlohmann::json {{"id", 1}, {"cmd", "echo"}, {"args", {{"data", payload}}}}.dump();
+  ASSERT_GT(line.size(), std::size_t {3} << 20);
+  ASSERT_LT(line.size(), control::MAX_LINE_BYTES);
+  auto r = call(d, line);
+  ASSERT_EQ(r["ok"], true) << r.dump().substr(0, 200);
+  EXPECT_EQ(r["result"]["size"], payload.size());
+  EXPECT_EQ(r["result"]["data"], payload);
+}
+
 TEST(ControlProtocol, event_line_shape) {
   auto s = control::event_line("pairing.pin_required", nlohmann::json::object());
   EXPECT_EQ(s.back(), '\n');

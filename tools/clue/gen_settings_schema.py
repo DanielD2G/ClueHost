@@ -1,0 +1,546 @@
+#!/usr/bin/env python3
+"""Generate src_assets/common/assets/clue/settings_schema.json.
+
+The native app renders its settings pages from this schema (served by the host
+over the control pipe as `settings.schema`). The field list below mirrors the
+web UI's `settingsCategories` (src_assets/common/assets/web/configs/), reduced
+to Windows and to the simple kinds the app renders. English labels come from
+the web's English locale files; defaults come from the web's defaults,
+cross-checked against the `default_*` structs in src/config.cpp (config.cpp
+wins where they disagree, see CONFIG_DEFAULT_OVERRIDES).
+
+Run from the repository root:
+    C:/msys64/ucrt64/bin/python3.exe tools/clue/gen_settings_schema.py
+"""
+
+import json
+import pathlib
+import re
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+WEB = ROOT / "src_assets/common/assets/web"
+OUT = ROOT / "src_assets/common/assets/clue/settings_schema.json"
+
+UI_LOCALE = json.loads((WEB / "public/assets/locale/ui/en.json").read_text(encoding="utf-8"))
+LOCALE = json.loads((WEB / "public/assets/locale/en.json").read_text(encoding="utf-8"))
+
+
+# ---------------------------------------------------------------- text lookup
+
+def lookup(key):
+    """A dotted locale key from ui/en.json, then locale/en.json; None when absent."""
+    for root in (UI_LOCALE, LOCALE):
+        node = root
+        for part in key.split("."):
+            if not isinstance(node, dict) or part not in node:
+                node = None
+                break
+            node = node[part]
+        if isinstance(node, str):
+            # vue-i18n linked messages: "@:other.key"
+            return re.sub(r"@:([A-Za-z0-9_.]+)", lambda m: lookup(m.group(1)) or m.group(0), node)
+    return None
+
+
+def clean(text):
+    text = re.sub(r"\b(Vibepollo|Vibeshine|Apollo|Sunshine)\b", "ClueHost", text, flags=re.I)
+    text = re.sub(r"<br\s*/?>", " ", text)
+    text = re.sub(r"<[^>]+>", "", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text
+
+
+def field_label(key, label_key=None):
+    for candidate in ([label_key] if label_key else []) + [
+        f"ui.settings.fields.{key}.label",
+        f"config.{key}",
+    ]:
+        text = lookup(candidate)
+        if text:
+            return clean(text)
+    raise SystemExit(f"no English label for {key}")
+
+
+def field_description(key, desc_key=None):
+    for candidate in ([desc_key] if desc_key else []) + [
+        f"ui.settings.fields.{key}.description_windows",
+        f"ui.settings.fields.{key}.description",
+        f"config.{key}_desc_windows",
+        f"config.{key}_desc",
+    ]:
+        text = lookup(candidate)
+        if text:
+            return clean(text)
+    return ""
+
+
+def option_label(key, value, label_key):
+    if label_key.startswith("="):
+        return label_key[1:]
+    text = lookup(label_key)
+    if text is None:
+        raise SystemExit(f"no English label for option {key}={value} ({label_key})")
+    return clean(text.replace("{value}", value))
+
+
+def group_label(group_id, fallback):
+    text = lookup(f"ui.settings.groups.{group_id}.title")
+    return clean(text) if text else fallback
+
+
+# ---------------------------------------------------------------- defaults
+
+def parse_ts_defaults(path, name):
+    """`key: value,` lines of a `export const <name> ... = { ... };` block."""
+    text = path.read_text(encoding="utf-8")
+    start = text.index(f"export const {name}")
+    body = text[text.index("{", start) + 1:text.index("\n};", start)]
+    values = {}
+    for m in re.finditer(r"^\s{2}([a-z0-9_]+):\s*(.+?),\s*$", body, re.M):
+        raw = m.group(2).strip()
+        if raw in ("true", "false"):
+            values[m.group(1)] = raw == "true"
+        elif raw.startswith("'") and raw.endswith("'"):
+            values[m.group(1)] = raw[1:-1]
+        else:
+            try:
+                values[m.group(1)] = int(raw)
+            except ValueError:
+                try:
+                    values[m.group(1)] = float(raw)
+                except ValueError:
+                    pass  # objects and arrays belong to complex kinds
+    return values
+
+
+DEFAULTS = {}
+DEFAULTS.update(parse_ts_defaults(WEB / "configs/extendedSettings.ts", "extendedDefaults"))
+DEFAULTS.update(parse_ts_defaults(WEB / "configs/settingsSchema.ts", "settingsDefaults"))
+
+# The web has no default for these, or one that differs from src/config.cpp.
+CONFIG_DEFAULT_OVERRIDES = {
+    "sunshine_name": "",  # the host uses the computer name when the key is absent
+    "dd_manual_refresh_rate": "",
+    "dd_snapshot_restore_hotkey": "",
+    "nvenc_intra_refresh": "disabled",
+    "nvenc_spatial_aq": "disabled",
+    "min_log_level": "2",  # release builds; pre-release builds log at debug (1)
+}
+
+
+def default_for(key, kind):
+    if key in CONFIG_DEFAULT_OVERRIDES:
+        return CONFIG_DEFAULT_OVERRIDES[key]
+    if key not in DEFAULTS:
+        raise SystemExit(f"no default for {key}")
+    value = DEFAULTS[key]
+    if kind == "bool":
+        if isinstance(value, bool):
+            return "enabled" if value else "disabled"
+        if value in ("enabled", "disabled"):
+            return value
+        raise SystemExit(f"bool default for {key} is {value!r}")
+    if isinstance(value, bool):
+        raise SystemExit(f"non-bool {key} has a bool default")
+    if isinstance(value, float):
+        return f"{value:g}"
+    return str(value)
+
+
+# ---------------------------------------------------------------- field table
+
+def F(key, kind, options=None, mn=None, mx=None, step=None, label=None, desc=None, vis=None):
+    return dict(key=key, kind=kind, options=options, min=mn, max=mx, step=step,
+                label=label, desc=desc, vis=vis)
+
+
+def B(key, **kw):
+    return F(key, "bool", **kw)
+
+
+def I(key, mn=None, mx=None, step=None, **kw):
+    return F(key, "int", mn=mn, mx=mx, step=step, **kw)
+
+
+def T(key, **kw):
+    return F(key, "text", **kw)
+
+
+def S(key, options, **kw):
+    return F(key, "select", options=options, **kw)
+
+
+CODEC_OPTIONS = [
+    ("0", "_common.auto"),
+    ("1", "_common.disabled"),
+    ("2", "ui.settings.options.codec.eight_bit"),
+    ("3", "ui.settings.options.codec.hdr_ten_bit"),
+]
+DISPLAY_PREPARATION = [
+    ("verify_only", "ui.settings.options.display_preparation.verify_only"),
+    ("ensure_active", "ui.settings.options.display_preparation.ensure_active"),
+    ("ensure_primary", "ui.settings.options.display_preparation.ensure_primary"),
+    ("ensure_only_display", "ui.settings.options.display_preparation.ensure_only"),
+    ("disabled", "_common.disabled"),
+]
+GAMEPADS_WINDOWS = [
+    ("auto", "_common.auto"),
+    ("x360", "config.gamepad_x360"),
+    ("ds4", "config.gamepad_ds4"),
+    ("vhf", "config.gamepad_vhf"),
+    ("vhf_xbox", "config.gamepad_vhf_xbox"),
+    ("vhf_xbox_one", "config.gamepad_vhf_xbox_one"),
+    ("vhf_ds4", "config.gamepad_vhf_ds4"),
+    ("vhf_ds5", "config.gamepad_vhf_ds5"),
+    ("usbip_ds5", "config.gamepad_usbip_ds5"),
+    ("vhf_switch", "config.gamepad_vhf_switch"),
+    ("vhf_steam", "config.gamepad_vhf_steam"),
+]
+ENCRYPTION = [
+    ("0", "_common.disabled"),
+    ("1", "ui.settings.options.encryption.optional"),
+    ("2", "ui.settings.options.encryption.required"),
+]
+
+# Fractional values (refresh rate, haptics gain, fps targets) are `text`: the
+# app's `int` kind is integers only.
+SECTIONS = [
+    ("video", "Video", [
+        ("codecs", "Codecs", [
+            S("hevc_mode", CODEC_OPTIONS),
+            S("av1_mode", CODEC_OPTIONS),
+        ]),
+        ("bitrate", "Bitrate", [
+            I("max_bitrate", 0, None, 1),
+        ]),
+    ]),
+    ("display", "Display", [
+        ("target", "Target display", [
+            S("dd_configuration_option", DISPLAY_PREPARATION, label="config.dd_configuration_option",
+              desc="ui.settings.fields.dd_configuration_option.description"),
+            F("output_name", "display_output"),
+            F("adapter_name", "display_adapter"),
+        ]),
+        ("mode", "Resolution, refresh rate and HDR", [
+            S("dd_resolution_option", [
+                ("auto", "ui.settings.options.resolution.auto"),
+                ("disabled", "ui.settings.options.resolution.preserve"),
+                ("manual", "ui.settings.options.resolution.manual"),
+            ]),
+            T("dd_manual_resolution", vis=("dd_resolution_option", "manual")),
+            S("dd_refresh_rate_option", [
+                ("auto", "ui.settings.options.refresh.auto"),
+                ("prefer_highest", "ui.settings.options.refresh.highest"),
+                ("disabled", "ui.settings.options.refresh.preserve"),
+                ("manual", "ui.settings.options.refresh.manual"),
+            ]),
+            T("dd_manual_refresh_rate", vis=("dd_refresh_rate_option", "manual")),
+            S("dd_hdr_option", [
+                ("auto", "ui.settings.options.hdr.auto"),
+                ("disabled", "ui.settings.options.hdr.preserve"),
+            ]),
+        ]),
+        ("recovery", "When the client disconnects", [
+            B("dd_config_revert_on_disconnect",
+              label="ui.settings.fields.dd_config_revert_on_disconnect.label",
+              desc="ui.settings.fields.dd_config_revert_on_disconnect.description"),
+        ]),
+    ]),
+    ("input", "Input", [
+        ("devices", "Devices", [
+            B("keyboard"),
+            B("mouse"),
+            B("controller"),
+            S("gamepad", GAMEPADS_WINDOWS),
+            B("forward_rumble"),
+            T("dualsense_haptics_gain"),
+            B("native_pen_touch"),
+            B("high_resolution_scrolling"),
+        ]),
+    ]),
+    ("audio", "Audio", [
+        ("routing", "Routing", [
+            B("stream_audio"),
+            F("audio_sink", "audio_sink"),
+            F("virtual_sink", "audio_sink"),
+            B("keep_sink_default"),
+            B("high_quality_audio"),
+        ]),
+    ]),
+    ("advanced", "Advanced", [
+        ("display_virtual", None, [
+            S("virtual_display_mode", [
+                ("disabled", "ui.settings.options.virtual_display_mode.physical"),
+                ("per_client", "ui.settings.options.virtual_display_mode.per_client"),
+                ("shared", "ui.settings.options.virtual_display_mode.shared"),
+            ], label="ui.settings.fields.virtual_display_mode.label",
+              desc="ui.settings.fields.virtual_display_mode.description"),
+            S("virtual_display_layout", [
+                ("exclusive", "ui.settings.options.virtual_display_layout.exclusive"),
+                ("extended", "ui.settings.options.virtual_display_layout.extended"),
+                ("extended_primary", "ui.settings.options.virtual_display_layout.extended_primary"),
+                ("extended_isolated", "ui.settings.options.virtual_display_layout.extended_isolated"),
+                ("extended_primary_isolated",
+                 "ui.settings.options.virtual_display_layout.extended_primary_isolated"),
+            ], label="ui.settings.fields.virtual_display_layout.label",
+              desc="ui.settings.fields.virtual_display_layout.description"),
+            S("dd_virtual_display_scale", [
+                ("-1", "ui.settings.options.virtual_scale.recommended"),
+                ("0", "ui.settings.options.virtual_scale.preserve"),
+            ] + [(str(s), f"={s}%") for s in (100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500)],
+              label="ui.settings.fields.dd_virtual_display_scale.label",
+              desc="ui.settings.fields.dd_virtual_display_scale.description"),
+            S("dd_hdr_request_override", [
+                ("auto", "ui.settings.options.hdr_request.auto"),
+                ("force_on", "ui.settings.options.hdr_request.force_on"),
+                ("force_off", "ui.settings.options.hdr_request.force_off"),
+            ]),
+        ]),
+        ("display_remote_monitor", None, [
+            I("virtual_display_max_clients", 1, 8, 1),
+            B("remote_monitor_confirm_app_replacement"),
+            B("remote_monitor_mute_audio"),
+            B("remote_monitor_disconnect_on_stream_end"),
+            B("remote_monitor_disconnect_on_client_disconnect"),
+            B("remote_monitor_terminate_on_first_request"),
+        ]),
+        ("display_driver", None, [
+            B("dd_activate_virtual_display"),
+            I("dd_virtual_display_permanent_count", 0, 4, 1),
+            S("dd_display_helper_engine", [
+                ("auto", "_common.auto"),
+                ("v2", "ui.settings.options.display_engine.current"),
+                ("legacy", "ui.settings.options.display_engine.legacy"),
+            ]),
+            B("vulkan_hdr_layer"),
+            B("dd_wa_dummy_plug_hdr10", vis=("virtual_display_mode", "disabled")),
+        ]),
+        ("display_recovery", None, [
+            T("fallback_mode"),
+            B("dd_remove_virtual_display_after_restore"),
+            I("dd_config_revert_delay", 0, None, 100,
+              label="ui.settings.fields.dd_config_revert_delay.label",
+              desc="ui.settings.fields.dd_config_revert_delay.description"),
+            B("dd_always_restore_from_golden"),
+            I("dd_paused_virtual_display_timeout_secs", 0, None, 1),
+            T("dd_snapshot_restore_hotkey"),
+            T("dd_snapshot_restore_hotkey_modifiers"),
+            T("end_stream_hotkey"),
+            T("end_stream_hotkey_modifiers"),
+        ]),
+        ("pacing_capture", None, [
+            B("wgc_pacing_smoothing"),
+            B("wgc_direct_encoder_input"),
+        ]),
+        ("pacing_limiter", None, [
+            S("frame_limiter_provider", [
+                ("auto", "_common.auto"),
+                ("rtss", "ui.settings.options.frame_limiter_provider.rtss"),
+                ("nvidia-control-panel", "ui.settings.options.frame_limiter_provider.nvidia"),
+                ("none", "ui.settings.options.frame_limiter_provider.none"),
+            ], desc="ui.settings.fields.frame_limiter_provider.description"),
+            T("frame_limiter_fps_limit", desc="ui.settings.fields.frame_limiter_fps_limit.description"),
+            S("frame_limiter_auto_virtual_framegen", [
+                ("vrr", "ui.settings.options.frame_generation.vrr"),
+                ("enabled", "ui.settings.options.frame_generation.automatic"),
+                ("legacy", "ui.settings.options.frame_generation.compatibility"),
+                ("disabled", "ui.settings.options.frame_generation.off"),
+            ]),
+            B("frame_limiter_disable_vsync"),
+            B("limit_framerate"),
+            B("rtss_allow_virtual_display_override"),
+        ]),
+        ("pacing_integrations", None, [
+            S("rtss_frame_limit_type", [
+                ("async", "ui.settings.options.rtss_type.async"),
+                ("front edge sync", "ui.settings.options.rtss_type.front_edge"),
+                ("back edge sync", "ui.settings.options.rtss_type.back_edge"),
+                ("nvidia reflex", "ui.settings.options.rtss_type.reflex"),
+            ], label="ui.settings.fields.rtss_frame_limit_type.label",
+              desc="ui.settings.fields.rtss_frame_limit_type.description"),
+            B("lossless_scaling_legacy_auto_detect"),
+        ]),
+        ("input_devices", None, [
+            S("keyboard_mouse_backend", [
+                ("auto", "config.keyboard_mouse_backend_auto"),
+                ("sendinput", "config.keyboard_mouse_backend_sendinput"),
+                ("vhf", "config.keyboard_mouse_backend_vhf"),
+            ]),
+            B("enable_input_only_mode"),
+            B("legacy_ordering"),
+            B("motion_as_ds4"),
+            B("touchpad_as_ds4"),
+            B("ds4_back_as_touchpad_click"),
+            B("always_send_scancodes"),
+        ]),
+        ("input_repeat", None, [
+            I("back_button_timeout", -1, None, 1),
+            I("guide_button_key", 0, 255, 1),
+            I("guide_button_controller", 0, 15, 1),
+            B("key_rightalt_to_key_win"),
+            I("key_repeat_delay", 0, None, 1),
+            T("key_repeat_frequency"),
+        ]),
+        ("audio_routing", None, [
+            B("auto_capture_sink"),
+            S("audio_format", [
+                ("opus", "config.audio_format_opus"),
+                ("ac3", "config.audio_format_ac3"),
+                ("eac3", "config.audio_format_eac3"),
+            ]),
+            B("audio_sink_capture_only"),
+            B("install_steam_audio_drivers"),
+        ]),
+        ("video_rtx_hdr", None, [
+            B("rtx_hdr"),
+            B("rtx_hdr_force_sdr"),
+            I("rtx_hdr_peak_brightness", 400, 2000, 1),
+            I("rtx_hdr_sdr_brightness", 0, 100, 1),
+            I("rtx_hdr_middle_gray", 10, 100, 1),
+            I("rtx_hdr_contrast", -100, 100, 1),
+            I("rtx_hdr_saturation", -100, 100, 1),
+        ]),
+        ("video_encoder", None, [
+            S("encoder", [
+                ("", "ui.settings.options.encoder.auto"),
+                ("nvenc", "ui.settings.options.encoder.nvenc"),
+                ("quicksync", "ui.settings.options.encoder.quicksync"),
+                ("amdvce_ffmpeg", "ui.settings.options.encoder.amdvce_ffmpeg"),
+                ("amdvce_experimental", "ui.settings.options.encoder.amdvce_experimental"),
+                ("mediafoundation", "ui.settings.options.encoder.mediafoundation"),
+                ("software", "ui.settings.options.encoder.software"),
+            ], label="ui.settings.fields.encoder.label", desc="ui.settings.fields.encoder.description"),
+            B("ignore_encoder_probe_failure"),
+        ]),
+        ("video_codecs", None, [
+            B("pyrowave"),
+        ]),
+        ("video_quality", None, [
+            T("minimum_fps_target"),
+            I("min_threads", 1, None, 1),
+            I("qp", 0, 51, 1),
+            I("fec_percentage", 0, 255, 1,
+              label="ui.settings.fields.fec_percentage.label",
+              desc="ui.settings.fields.fec_percentage.description"),
+            I("video_max_batch_size_kb", 1, 64, 1),
+            I("pyrowave_critical_fec_percentage", 0, 255, 1),
+        ]),
+        ("encoder_nvenc", None, [
+            S("nvenc_preset", [(str(p), f"ui.settings.options.nvenc_preset.p{p}") for p in range(1, 8)]),
+            B("nvenc_intra_refresh"),
+            B("nvenc_spatial_aq"),
+            I("nvenc_vbv_increase", 0, 400, 1),
+            B("nvenc_realtime_hags"),
+            B("nvenc_latency_over_power"),
+            B("nvenc_opengl_vulkan_on_dxgi"),
+            B("nvenc_h264_cavlc"),
+        ]),
+        ("encoder_sw", None, [
+            S("sw_preset", [(v, f"config.sw_preset_{v}") for v in (
+                "ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow")]),
+            S("sw_tune", [(v, f"config.sw_tune_{v}") for v in (
+                "film", "animation", "grain", "stillimage", "fastdecode", "zerolatency")]),
+        ]),
+        ("network_access", None, [
+            B("upnp"),
+            B("enable_discovery"),
+            S("address_family", [
+                ("ipv4", "ui.settings.options.address_family.ipv4"),
+                ("both", "ui.settings.options.address_family.both"),
+            ]),
+            I("port", 1029, 65514, 1, desc="ui.settings.fields.port.description"),
+            T("bind_address"),
+            T("external_ip"),
+            I("ping_timeout", 0, None, 1),
+            I("control_peer_timeout", 0, 86399999, 1),
+        ]),
+        ("network_security", None, [
+            B("enable_pairing"),
+            S("lan_encryption_mode", ENCRYPTION),
+            S("wan_encryption_mode", ENCRYPTION),
+        ]),
+        ("host_identity", None, [
+            T("sunshine_name"),
+            B("envvar_compatibility_mode"),
+            S("min_log_level", [
+                ("0", "ui.settings.options.log_level.verbose"),
+                ("1", "ui.settings.options.log_level.debug"),
+                ("2", "ui.settings.options.log_level.info"),
+                ("3", "ui.settings.options.log_level.warning"),
+                ("4", "ui.settings.options.log_level.error"),
+                ("5", "ui.settings.options.log_level.fatal"),
+                ("6", "ui.settings.options.log_level.none"),
+            ]),
+        ]),
+        ("host_history", None, [
+            B("realtime_stats_enabled"),
+            I("realtime_stats_poll_interval_ms", 250, 60000, 50, vis=("realtime_stats_enabled", "enabled")),
+            I("realtime_stats_history_retention_seconds", 30, 3600, 30, vis=("realtime_stats_enabled", "enabled")),
+            I("realtime_stats_max_history_points", 30, 2000, 10, vis=("realtime_stats_enabled", "enabled")),
+            B("realtime_stats_pause_when_hidden", vis=("realtime_stats_enabled", "enabled")),
+            B("realtime_stats_show_active_sessions", vis=("realtime_stats_enabled", "enabled")),
+            B("realtime_stats_show_host_stats", vis=("realtime_stats_enabled", "enabled")),
+            B("realtime_stats_show_host_charts", vis=("realtime_stats_enabled", "enabled")),
+            B("realtime_stats_show_session_history", vis=("realtime_stats_enabled", "enabled")),
+            B("session_history_enabled"),
+            I("session_history_ttl_days", 0, None, 1, vis=("session_history_enabled", "enabled")),
+            I("session_history_db_size_limit_mb", 0, None, 1, vis=("session_history_enabled", "enabled")),
+            B("hardware_metrics"),
+            I("hardware_metrics_interval", 500, 10000, 100, vis=("hardware_metrics", "enabled")),
+        ]),
+    ]),
+]
+
+RESTART_KEYS = {"port", "address_family", "upnp", "pkey", "cert"}
+
+# Default/automatic entry for the device pickers; the app lists the devices.
+DEVICE_KINDS = {"display_output", "display_adapter", "audio_sink"}
+
+
+def build_field(spec):
+    key, kind = spec["key"], spec["kind"]
+    out = {
+        "key": key,
+        "kind": kind,
+        "label": field_label(key, spec["label"]),
+        "description": field_description(key, spec["desc"]),
+        "default": default_for(key, kind) if kind not in DEVICE_KINDS else "",
+    }
+    if kind == "int":
+        for name in ("min", "max", "step"):
+            if spec[name] is not None:
+                out[name] = spec[name]
+    if kind == "select":
+        out["options"] = [{"value": v, "label": option_label(key, v, lk)} for v, lk in spec["options"]]
+        if out["default"] not in [o["value"] for o in out["options"]]:
+            raise SystemExit(f"default {out['default']!r} of {key} is not an option")
+    out["restart"] = key in RESTART_KEYS
+    if spec["vis"]:
+        out["visible_when"] = {"key": spec["vis"][0], "equals": spec["vis"][1]}
+    return out
+
+
+def main():
+    sections = []
+    seen = set()
+    for section_id, section_label, groups in SECTIONS:
+        out_groups = []
+        for group_id, fallback, fields in groups:
+            built = []
+            for spec in fields:
+                if spec["key"] in seen:
+                    raise SystemExit(f"duplicate key {spec['key']}")
+                seen.add(spec["key"])
+                built.append(build_field(spec))
+            out_groups.append({"id": group_id, "label": group_label(group_id, fallback), "fields": built})
+        sections.append({"id": section_id, "label": section_label, "groups": out_groups})
+    doc = {"version": 1, "sections": sections}
+    text = json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    OUT.write_text(text, encoding="utf-8", newline="\n")
+    print(f"wrote {OUT.relative_to(ROOT)}: {len(seen)} keys")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

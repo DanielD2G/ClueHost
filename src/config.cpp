@@ -862,7 +862,13 @@ namespace config {
       11,  // superfast
     },  // software
 
-    {},  // nv
+    [] {
+      // ClueHost fixed defaults (not shown in the native app; sunshine.conf can still override).
+      nvenc::nvenc_config nv;
+      nv.two_pass = nvenc::nvenc_two_pass::disabled;  // nvenc_twopass = disabled
+      nv.split_encode_mode = nvenc::split_encode_mode::enabled;  // nvenc_split_encode = enabled
+      return nv;
+    }(),  // nv
     true,  // nv_realtime_hags
     true,  // nv_opengl_vulkan_on_dxgi
     true,  // nv_sunshine_high_power_mode
@@ -925,7 +931,7 @@ namespace config {
       1000,  // rtx_hdr.peak_brightness
     },  // rtx_hdr
 
-    {},  // capture
+    "ddx"s,  // capture (ClueHost fixed default: Desktop Duplication)
     {},  // encoder
     {},  // adapter_name
     {},  // adapter_pnp_id
@@ -964,7 +970,7 @@ namespace config {
 #endif
       0,  // end_stream_hotkey (disabled by default)
       0x7,  // end_stream_hotkey_modifiers (ctrl+alt+shift)
-      true,  // use_sunshine_virtual_display_driver
+      true,  // use_sunshine_virtual_display_driver (ClueHost fixed default)
       false,  // activate_virtual_display
       0,  // virtual_display_scale_percent
       0,  // virtual_display_permanent_count
@@ -1065,7 +1071,7 @@ namespace config {
   };
 
   frame_limiter_t frame_limiter {
-    false,  // enable
+    false,  // enable (ClueHost fixed default: frame_limiter_enable = disabled)
     "auto",  // provider
     0,  // fps_limit
     "custom",  // mangohud_preset

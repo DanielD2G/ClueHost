@@ -53,6 +53,7 @@
   #include <shobjidl.h>
 
   #include "src/control/control_commands.h"
+  #include "src/control/control_settings.h"
   #include "src/display_helper_integration.h"
   #include "src/platform/windows/control_pipe_server.h"
   #include "src/platform/windows/frame_limiter_nvcp.h"
@@ -1140,6 +1141,7 @@ int main(int argc, char *argv[]) {
   // cannot start at all, only that channel is lost: the host and its web UI keep running.
   control::dispatcher_t control_dispatcher;
   control::register_host_commands(control_dispatcher, control::make_real_host_backend());
+  control::register_settings_commands(control_dispatcher, control::make_real_settings_backend());
   auto control_server = std::make_shared<control::pipe_server_t>("ClueHost.Control", control_dispatcher);
   if (control_server->start()) {
     // broadcast() only enqueues, as the event sink contract requires.

@@ -28,8 +28,9 @@ namespace config_store {
    *          (normalized key, `#` comments, multi-line `[...]` lists). The first
    *          occurrence of a key is the effective one, so that is the line that
    *          changes; later duplicates stay. Untouched lines are copied byte for
-   *          byte. New keys are appended in patch order. CRLF files stay CRLF,
-   *          and the result always ends with a newline.
+   *          byte. New keys are appended in sorted key order (patch_t is a
+   *          std::map). CRLF files stay CRLF, and the result always ends with
+   *          a newline.
    */
   std::string merge_config_text(std::string_view original, const patch_t &patch);
 

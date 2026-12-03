@@ -18,7 +18,7 @@
 
 namespace control {
   constexpr int PROTOCOL_VERSION = 1;
-  constexpr std::size_t MAX_LINE_BYTES = 1 << 20;
+  constexpr std::size_t MAX_LINE_BYTES = 4 << 20;  // room for a 2 MiB cover in base64
 
   /**
    * @brief Error a command handler throws to report a structured failure to the client.

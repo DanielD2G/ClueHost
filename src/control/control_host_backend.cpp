@@ -4,15 +4,26 @@
  */
 // standard includes
 #include <chrono>
+#include <set>
 #include <thread>
 
 // local includes
 #include "control_commands.h"
+#include "control_settings.h"
 #include "src/config.h"
+#include "src/config_store.h"
+#include "src/file_handler.h"
+#include "src/logging.h"
 #include "src/nvhttp.h"
 #include "src/platform/common.h"
 #include "src/process.h"
 #include "src/rtsp.h"
+
+#ifdef _WIN32
+  #include "src/display_helper_integration.h"
+  #include "src/platform/windows/audio_devices.h"
+  #include "src/platform/windows/misc.h"
+#endif
 
 namespace control {
   host_backend_t
@@ -57,6 +68,123 @@ namespace control {
         proc::proc.terminate();
         platf::restart();
       }).detach();
+    };
+    return b;
+  }
+
+  namespace {
+#ifdef _WIN32
+    /// The PnP identity of the GPU whose description is `adapter_name`, as the web UI saves it.
+    std::string pnp_id_for_adapter(const std::string &adapter_name) {
+      for (const auto &gpu : platf::enumerate_gpus()) {
+        if (gpu.description == adapter_name) {
+          return gpu.pnp_id;
+        }
+      }
+      return {};
+    }
+#endif
+
+    template<typename F>
+    nlohmann::json array_or_log(const char *what, F &&f) {
+      try {
+        return f();
+      } catch (const std::exception &e) {
+        BOOST_LOG(warning) << "Control pipe: could not list " << what << ": " << e.what();
+        return nlohmann::json::array();
+      }
+    }
+  }  // namespace
+
+  settings_backend_t
+  make_real_settings_backend() {
+    settings_backend_t b;
+    // Read on each call until one parses; control_settings keeps the parsed schema.
+    b.schema_document = [] {
+      return nlohmann::json::parse(file_handler::read_file(SUNSHINE_ASSETS_DIR "/clue/settings_schema.json"));
+    };
+    b.file_values = [] {
+      return config_store::read_file_values();
+    };
+    b.apply = [](const std::map<std::string, std::optional<std::string>> &values) {
+      nlohmann::json patch = nlohmann::json::object();
+      for (const auto &[key, value] : values) {
+        patch[key] = value ? nlohmann::json(*value) : nlohmann::json(nullptr);
+      }
+#ifdef _WIN32
+      // The app picks an adapter by name; pair it with its persistent identity like the web
+      // UI does. Without a match config_store clears adapter_pnp_id (legacy name matching).
+      if (auto it = values.find("adapter_name"); it != values.end() && it->second && !it->second->empty()) {
+        if (auto pnp_id = pnp_id_for_adapter(*it->second); !pnp_id.empty()) {
+          patch["adapter_pnp_id"] = pnp_id;
+        }
+      }
+#endif
+      const auto r = config_store::patch(patch);
+      return config_apply_t {r.applied_now, r.deferred, r.restart_required};
+    };
+    b.displays = [] {
+      return array_or_log("displays", [] {
+        nlohmann::json out = nlohmann::json::array();
+#ifdef _WIN32
+        const auto devices = nlohmann::json::parse(
+          display_helper_integration::enumerate_devices_json(display_device::DeviceEnumerationDetail::Full)
+        );
+        if (!devices.is_array()) {
+          return out;
+        }
+        for (const auto &device : devices) {
+          if (!device.is_object()) {
+            continue;
+          }
+          // output_name stores the device id.
+          const auto id = device.value("device_id", std::string {});
+          if (id.empty()) {
+            continue;
+          }
+          const auto display_name = device.value("display_name", std::string {});
+          auto name = device.value("friendly_name", std::string {});
+          if (name.empty()) {
+            name = display_name.empty() ? id : display_name;
+          } else if (!display_name.empty()) {
+            name += " (" + display_name + ")";
+          }
+          const auto info = device.value("info", nlohmann::json {});
+          out.push_back({
+            {"id", id},
+            {"name", name},
+            {"active", info.is_object() && info.value("active", true)},
+          });
+        }
+#endif
+        return out;
+      });
+    };
+    b.adapters = [] {
+      return array_or_log("adapters", [] {
+        nlohmann::json out = nlohmann::json::array();
+#ifdef _WIN32
+        // adapter_name stores the DXGI description; apply pairs the PnP id on save.
+        std::set<std::string> seen;
+        for (const auto &gpu : platf::enumerate_gpus()) {
+          if (!gpu.description.empty() && seen.insert(gpu.description).second) {
+            out.push_back({{"id", gpu.description}, {"name", gpu.description}});
+          }
+        }
+#endif
+        return out;
+      });
+    };
+    b.audio_sinks = [] {
+      return array_or_log("audio devices", [] {
+        nlohmann::json out = nlohmann::json::array();
+#ifdef _WIN32
+        for (const auto &sink : platf::enumerate_audio_sinks()) {
+          out.push_back({{"id", sink.id}, {"name", sink.name}});
+        }
+#endif
+        return out;
+      });
     };
     return b;
   }
