@@ -52,7 +52,10 @@ pub struct ClientHandle {
 }
 
 fn err(code: &str, message: &str) -> ErrorBody {
-    ErrorBody { code: code.to_owned(), message: message.to_owned() }
+    ErrorBody {
+        code: code.to_owned(),
+        message: message.to_owned(),
+    }
 }
 
 impl ClientHandle {
@@ -97,11 +100,16 @@ impl ClientHandle {
     /// Error code "disconnected" si no hay conexion; sin respuesta a tiempo, "timeout".
     pub async fn call(&self, cmd: &str, args: Value) -> Result<Value, ErrorBody> {
         let (reply, rx) = oneshot::channel();
-        let msg = CallMsg { cmd: cmd.to_owned(), args, reply };
+        let msg = CallMsg {
+            cmd: cmd.to_owned(),
+            args,
+            reply,
+        };
         if self.tx.send(msg).is_err() {
             return Err(err("disconnected", "client stopped"));
         }
-        rx.await.unwrap_or_else(|_| Err(err("disconnected", "client stopped")))
+        rx.await
+            .unwrap_or_else(|_| Err(err("disconnected", "client stopped")))
     }
 }
 
@@ -190,10 +198,17 @@ impl Worker {
         let mut pending: HashMap<u64, Pending> = HashMap::new();
         let mut next_id: u64 = 1;
 
-        let hello = Request { id: next_id, cmd: "host.hello".into(), args: Value::Object(Default::default()) };
+        let hello = Request {
+            id: next_id,
+            cmd: "host.hello".into(),
+            args: Value::Object(Default::default()),
+        };
         pending.insert(
             next_id,
-            Pending { reply: Reply::Hello, deadline: Instant::now() + self.call_timeout },
+            Pending {
+                reply: Reply::Hello,
+                deadline: Instant::now() + self.call_timeout,
+            },
         );
         next_id += 1;
         let mut end = SessionEnd::Lost;
@@ -246,13 +261,25 @@ impl Worker {
         // Lineas ilegibles o de forma desconocida se ignoran: un host mas nuevo puede
         // agregar mensajes que este cliente no entiende.
         match decode_line(line) {
-            Ok(Incoming::Response { id: Some(id), result }) => match pending.remove(&id) {
-                Some(Pending { reply: Reply::User(tx), .. }) => {
+            Ok(Incoming::Response {
+                id: Some(id),
+                result,
+            }) => match pending.remove(&id) {
+                Some(Pending {
+                    reply: Reply::User(tx),
+                    ..
+                }) => {
                     let _ = tx.send(result);
                     true
                 }
-                Some(Pending { reply: Reply::Hello, .. }) => {
-                    match result.ok().and_then(|v| serde_json::from_value::<Hello>(v).ok()) {
+                Some(Pending {
+                    reply: Reply::Hello,
+                    ..
+                }) => {
+                    match result
+                        .ok()
+                        .and_then(|v| serde_json::from_value::<Hello>(v).ok())
+                    {
                         Some(h) => {
                             self.emitted_disconnected = false;
                             self.emit(ClientEvent::State(ConnectionState::Connected(h)));
@@ -275,8 +302,11 @@ impl Worker {
 /// Vence las llamadas con plazo cumplido. Devuelve false si venció el hello.
 fn expire(pending: &mut HashMap<u64, Pending>) -> bool {
     let now = Instant::now();
-    let expired: Vec<u64> =
-        pending.iter().filter(|(_, p)| p.deadline <= now).map(|(id, _)| *id).collect();
+    let expired: Vec<u64> = pending
+        .iter()
+        .filter(|(_, p)| p.deadline <= now)
+        .map(|(id, _)| *id)
+        .collect();
     let mut ok = true;
     for id in expired {
         match pending.remove(&id).map(|p| p.reply) {

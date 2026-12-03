@@ -21,7 +21,10 @@ fn unique_pipe() -> String {
 }
 
 fn new_server(name: &str) -> NamedPipeServer {
-    ServerOptions::new().first_pipe_instance(true).create(name).unwrap()
+    ServerOptions::new()
+        .first_pipe_instance(true)
+        .create(name)
+        .unwrap()
 }
 
 struct Srv {
@@ -31,24 +34,37 @@ struct Srv {
 
 impl Srv {
     async fn accept(server: NamedPipeServer) -> Srv {
-        timeout(WAIT, server.connect()).await.expect("client connects").unwrap();
+        timeout(WAIT, server.connect())
+            .await
+            .expect("client connects")
+            .unwrap();
         let (rd, wr) = tokio::io::split(server);
-        Srv { rd: BufReader::new(rd), wr }
+        Srv {
+            rd: BufReader::new(rd),
+            wr,
+        }
     }
 
     async fn read_req(&mut self) -> Value {
         let mut line = String::new();
-        let n = timeout(WAIT, self.rd.read_line(&mut line)).await.expect("request arrives").unwrap();
+        let n = timeout(WAIT, self.rd.read_line(&mut line))
+            .await
+            .expect("request arrives")
+            .unwrap();
         assert!(n > 0, "client closed the pipe");
         serde_json::from_str(&line).unwrap()
     }
 
     async fn send(&mut self, v: Value) {
-        self.wr.write_all(format!("{v}\n").as_bytes()).await.unwrap();
+        self.wr
+            .write_all(format!("{v}\n").as_bytes())
+            .await
+            .unwrap();
     }
 
     async fn reply_ok(&mut self, id: &Value, result: Value) {
-        self.send(json!({"id": id, "ok": true, "result": result})).await;
+        self.send(json!({"id": id, "ok": true, "result": result}))
+            .await;
     }
 
     /// Accepts the client and answers `host.hello`.
@@ -66,7 +82,10 @@ fn hello_json() -> Value {
 }
 
 async fn next_event(rx: &async_channel::Receiver<ClientEvent>) -> ClientEvent {
-    timeout(WAIT, rx.recv()).await.expect("event arrives").unwrap()
+    timeout(WAIT, rx.recv())
+        .await
+        .expect("event arrives")
+        .unwrap()
 }
 
 async fn wait_state(
@@ -95,7 +114,10 @@ async fn hello_on_connect_yields_connected() {
     let name = unique_pipe();
     let server = new_server(&name);
     let (_h, rx) = ClientHandle::spawn(&name, Duration::from_millis(100));
-    assert!(matches!(next_event(&rx).await, ClientEvent::State(ConnectionState::Connecting)));
+    assert!(matches!(
+        next_event(&rx).await,
+        ClientEvent::State(ConnectionState::Connecting)
+    ));
     let _srv = Srv::handshake(server).await;
     match wait_state(&rx, is_connected).await {
         ConnectionState::Connected(h) => {
@@ -114,7 +136,11 @@ async fn protocol_mismatch_still_connected() {
     let (_h, rx) = ClientHandle::spawn(&name, Duration::from_millis(100));
     let mut s = Srv::accept(server).await;
     let req = s.read_req().await;
-    s.reply_ok(&req["id"], json!({"protocol": 99, "version": "x", "host_name": "h"})).await;
+    s.reply_ok(
+        &req["id"],
+        json!({"protocol": 99, "version": "x", "host_name": "h"}),
+    )
+    .await;
     match wait_state(&rx, is_connected).await {
         ConnectionState::Connected(h) => assert_eq!(h.protocol, 99),
         _ => unreachable!(),
@@ -140,7 +166,10 @@ async fn call_roundtrip_matches_ids() {
         srv
     });
 
-    let (ra, rb) = tokio::join!(h.call("first", json!({})), h.call("second", json!({"x": 1})));
+    let (ra, rb) = tokio::join!(
+        h.call("first", json!({})),
+        h.call("second", json!({"x": 1}))
+    );
     assert_eq!(ra.unwrap(), json!({"echo": "first"}));
     assert_eq!(rb.unwrap(), json!({"echo": "second"}));
     let _srv = server_task.await.unwrap();
@@ -162,7 +191,10 @@ async fn error_response_maps_to_err() {
             .await;
         srv
     });
-    let err = h.call("clients.unpair", json!({"uuid": "u"})).await.unwrap_err();
+    let err = h
+        .call("clients.unpair", json!({"uuid": "u"}))
+        .await
+        .unwrap_err();
     assert_eq!(err.code, "not_found");
     assert_eq!(err.message, "nope");
     let _ = t.await.unwrap();
@@ -175,7 +207,8 @@ async fn events_are_forwarded() {
     let (_h, rx) = ClientHandle::spawn(&name, Duration::from_millis(100));
     let mut srv = Srv::handshake(server).await;
     wait_state(&rx, is_connected).await;
-    srv.send(json!({"event": "pairing.pin_required", "data": {"a": 1}})).await;
+    srv.send(json!({"event": "pairing.pin_required", "data": {"a": 1}}))
+        .await;
     match next_event(&rx).await {
         ClientEvent::HostEvent { name, data } => {
             assert_eq!(name, "pairing.pin_required");
@@ -190,7 +223,10 @@ async fn call_while_disconnected_is_error() {
     let name = unique_pipe(); // nobody serves it
     let (h, rx) = ClientHandle::spawn(&name, Duration::from_millis(100));
     wait_state(&rx, is_disconnected).await;
-    let err = timeout(WAIT, h.call("host.status", json!({}))).await.expect("prompt").unwrap_err();
+    let err = timeout(WAIT, h.call("host.status", json!({})))
+        .await
+        .expect("prompt")
+        .unwrap_err();
     assert_eq!(err.code, "disconnected");
 }
 
@@ -236,7 +272,11 @@ async fn pending_call_fails_promptly_on_disconnect() {
 async fn unanswered_call_times_out() {
     let name = unique_pipe();
     let server = new_server(&name);
-    let (h, rx) = ClientHandle::spawn_with_timeout(&name, Duration::from_millis(100), Duration::from_millis(200));
+    let (h, rx) = ClientHandle::spawn_with_timeout(
+        &name,
+        Duration::from_millis(100),
+        Duration::from_millis(200),
+    );
     let mut srv = Srv::handshake(server).await;
     wait_state(&rx, is_connected).await;
     let err = h.call("host.status", json!({})).await.unwrap_err();
@@ -279,7 +319,10 @@ async fn three_mib_response_round_trips() {
         srv.reply_ok(&req["id"], json!({"png_base64": sent})).await;
         srv
     });
-    let got = h.call("apps.get_cover", json!({"uuid": "u"})).await.unwrap();
+    let got = h
+        .call("apps.get_cover", json!({"uuid": "u"}))
+        .await
+        .unwrap();
     assert_eq!(got["png_base64"].as_str().map(str::len), Some(big.len()));
     let _srv = t.await.unwrap();
 }

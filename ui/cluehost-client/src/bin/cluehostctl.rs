@@ -13,6 +13,7 @@ Commands:
   pin <PIN> [--name <NAME>]   Submit the pairing PIN
   clients                     List paired clients
   unpair <uuid>               Unpair a client
+  call <command> [json-args]  Send any control command; args must be a JSON object
   watch                       Print connection state and host events
   --help                      Show this help";
 
@@ -20,7 +21,22 @@ const CONNECT_WAIT: Duration = Duration::from_secs(3);
 
 enum Cmd {
     Call(&'static str, Value),
+    /// Generic `call`: host errors go to stderr as `error: <code>: <message>`.
+    Generic(String, Value),
     Watch,
+}
+
+const ARGS_NOT_OBJECT: &str = "args must be a JSON object";
+
+/// Parses the optional JSON args of `call`: absent means `{}`, anything but an object is rejected.
+fn parse_call_args(raw: Option<&str>) -> Result<Value, &'static str> {
+    match raw {
+        None => Ok(json!({})),
+        Some(text) => match serde_json::from_str::<Value>(text) {
+            Ok(v) if v.is_object() => Ok(v),
+            _ => Err(ARGS_NOT_OBJECT),
+        },
+    }
 }
 
 fn parse(args: &[String]) -> Result<Cmd, String> {
@@ -31,11 +47,17 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
         ("status", []) => Ok(Cmd::Call("host.status", json!({}))),
         ("clients", []) => Ok(Cmd::Call("clients.list", json!({}))),
         ("watch", []) => Ok(Cmd::Watch),
+        ("call", [cmd]) => Ok(Cmd::Generic((*cmd).to_owned(), parse_call_args(None)?)),
+        ("call", [cmd, json_args]) => Ok(Cmd::Generic(
+            (*cmd).to_owned(),
+            parse_call_args(Some(json_args))?,
+        )),
         ("unpair", [uuid]) => Ok(Cmd::Call("clients.unpair", json!({ "uuid": uuid }))),
         ("pin", [pin]) => Ok(Cmd::Call("pairing.submit_pin", json!({ "pin": pin }))),
-        ("pin", [pin, "--name", n]) => {
-            Ok(Cmd::Call("pairing.submit_pin", json!({ "pin": pin, "name": n })))
-        }
+        ("pin", [pin, "--name", n]) => Ok(Cmd::Call(
+            "pairing.submit_pin",
+            json!({ "pin": pin, "name": n }),
+        )),
         _ => Err(format!("invalid arguments for '{name}'")),
     }
 }
@@ -70,6 +92,10 @@ fn main() -> ExitCode {
     }
     let cmd = match parse(&args) {
         Ok(c) => c,
+        Err(e) if e == ARGS_NOT_OBJECT => {
+            eprintln!("error: {e}");
+            return ExitCode::from(2);
+        }
         Err(e) => {
             eprintln!("{e}\n\n{USAGE}");
             return ExitCode::from(2);
@@ -96,7 +122,12 @@ async fn run(pipe: &str, cmd: Cmd) -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        Cmd::Call(name, args) => {
+        Cmd::Call(..) | Cmd::Generic(..) => {
+            let (generic, name, args) = match cmd {
+                Cmd::Call(n, a) => (false, n.to_owned(), a),
+                Cmd::Generic(n, a) => (true, n, a),
+                Cmd::Watch => unreachable!(),
+            };
             let connected = tokio::time::timeout(CONNECT_WAIT, async {
                 while let Ok(ev) = events.recv().await {
                     if matches!(ev, ClientEvent::State(ConnectionState::Connected(_))) {
@@ -111,16 +142,53 @@ async fn run(pipe: &str, cmd: Cmd) -> ExitCode {
                 eprintln!("cannot reach the ClueHost control pipe ({pipe})");
                 return ExitCode::from(2);
             }
-            match handle.call(name, args).await {
+            match handle.call(&name, args).await {
+                Ok(v) if generic => {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&v).unwrap_or_else(|_| v.to_string())
+                    );
+                    ExitCode::SUCCESS
+                }
                 Ok(v) => {
                     println!("{v}");
                     ExitCode::SUCCESS
                 }
+                Err(e) if generic => {
+                    eprintln!("error: {}: {}", e.code, e.message);
+                    ExitCode::from(1)
+                }
                 Err(e) => {
-                    println!("{}", json!({"error": {"code": e.code, "message": e.message}}));
+                    println!(
+                        "{}",
+                        json!({"error": {"code": e.code, "message": e.message}})
+                    );
                     ExitCode::from(1)
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn call_args_default_to_empty_object() {
+        assert_eq!(parse_call_args(None), Ok(json!({})));
+    }
+
+    #[test]
+    fn call_args_accept_objects() {
+        assert_eq!(parse_call_args(Some(r#"{"a":1}"#)), Ok(json!({"a": 1})));
+        assert_eq!(parse_call_args(Some("{}")), Ok(json!({})));
+    }
+
+    #[test]
+    fn call_args_reject_non_objects_and_garbage() {
+        for bad in ["[1]", "3", "\"x\"", "null", "{oops", ""] {
+            assert_eq!(parse_call_args(Some(bad)), Err(ARGS_NOT_OBJECT), "{bad}");
         }
     }
 }
