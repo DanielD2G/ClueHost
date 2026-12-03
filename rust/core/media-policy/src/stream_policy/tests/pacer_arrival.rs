@@ -671,3 +671,77 @@ fn dropped_240hz_refreshes_bound_prediction_before_late_send_gap() {
             .all(|(claim, p)| (claim - p - 0.05).abs() < 1e-6)
     );
 }
+
+#[test]
+fn one_to_one_120hz_jittery_wgc_avoids_false_faster_latch_and_prediction_holds() {
+    // G0-P0-780M-CADENCE: noisy 120 Hz WGC timestamps on a 120 fps stream must
+    // not latch `faster = true` or hold an available frame past `allowed` when
+    // `allowed - now` is tiny.
+    let start = Instant::now();
+    let period = Duration::from_secs_f64(PERIOD / 1000.);
+    let mut pacer = Pacer::new(start, period)
+        .with_source_phase(true)
+        .with_spacing(0.75);
+    pacer.observe_source_rate(Some(period));
+    pacer.claimed(start);
+    let presented = start + period - Duration::from_millis(2);
+    let now = start + period.mul_f64(0.75) - Duration::from_micros(300);
+    let allowed = pacer.allowed_at(now);
+    assert_eq!(
+        pacer.decide(now, presented, Some(period)),
+        Pace::WaitUntil(allowed),
+        "tiny allowed-now gap on 1:1 source must not wait for next period"
+    );
+
+    // Full 120 Hz jittery WGC capture simulation (timestamp jitter + occasional
+    // duplicate compositions within PICTURE_GAP) must stay 1:1 with hold_claim
+    // p95 < 2 ms and zero 16.67 ms double-period bounces.
+    for seed in 0..4 {
+        let mut captures = Vec::new();
+        let mut published = Vec::new();
+        let mut prev_pub = 0.0f64;
+        for frame in 0..1200usize {
+            let base = frame as f64 * PERIOD;
+            let ts = base + 2.4 * (noise(frame, seed) - 0.5);
+            let detect = 0.2 + 0.8 * noise(frame, seed + 17);
+            prev_pub = prev_pub.max(ts + detect);
+            captures.push(ts);
+            published.push(prev_pub);
+            if frame % 11 == 5 {
+                let second = ts + 0.8 + 0.7 * noise(frame, seed + 31);
+                prev_pub = prev_pub.max(second + 0.2);
+                captures.push(second);
+                published.push(prev_pub);
+            }
+        }
+        let claims = simulate_captures(
+            PERIOD,
+            &captures,
+            |i| (published[i] - captures[i]).max(0.0),
+            |p| p.with_source_phase(true).with_spacing(0.75),
+        );
+        let steady = &claims[claims.len() / 10..];
+        let mut holds: Vec<f64> = steady
+            .iter()
+            .map(|&(claim, presented)| {
+                let idx = captures.partition_point(|&c| c < presented - 1e-9);
+                let pub_at = published.get(idx).copied().unwrap_or(presented);
+                (claim - pub_at).max(0.0)
+            })
+            .collect();
+        holds.sort_by(f64::total_cmp);
+        let p95 = holds[holds.len() * 95 / 100];
+        assert!(
+            p95 < 2.0,
+            "seed {seed}: hold_claim p95 = {p95:.3} ms >= 2.0 ms"
+        );
+        let double_bounces = steady
+            .windows(2)
+            .filter(|w| w[1].0 - w[0].0 >= 15.0)
+            .count();
+        assert_eq!(
+            double_bounces, 0,
+            "seed {seed}: {double_bounces} double-period bounces"
+        );
+    }
+}

@@ -111,7 +111,7 @@ pub struct Pacer {
     /// The newest capture `decide` has seen, and how long after their
     /// presents the latest ones first reached it (`notice`).
     noticed: Option<Instant>,
-    pub(super) notices: [Duration; 16],
+    pub(super) notices: [Duration; 32],
     notice_next: usize,
 }
 impl Pacer {
@@ -129,7 +129,7 @@ impl Pacer {
             spacing: 0.75,
             notice_bound: None,
             noticed: None,
-            notices: [Duration::ZERO; 16],
+            notices: [Duration::ZERO; 32],
             notice_next: 0,
             faster: false,
             source_rate: None,
@@ -387,12 +387,14 @@ impl Pacer {
         (since, late)
     }
     /// How long after its present a capture reaches the claim: the longest
-    /// of the latest 16 captures' first decisions, at least
-    /// `PREDICTED_NOTICE` and at most a quarter period. The quarter period wins where
-    /// it is the shorter, above 250 fps: `clamp` would panic there.
+    /// of the latest 32 captures' first decisions plus a small jitter margin, at
+    /// least `PREDICTED_NOTICE` and at most a quarter period. The quarter period
+    /// wins where it is the shorter, above 250 fps: `clamp` would panic there.
     pub(super) fn notice(&self) -> Duration {
         let longest = self.notices.iter().copied().max().unwrap_or_default();
-        longest.max(Self::PREDICTED_NOTICE).min(self.period / 4)
+        (longest + Duration::from_micros(750))
+            .max(Self::PREDICTED_NOTICE)
+            .min(self.period / 4)
     }
     /// Decide for the newest unclaimed frame, presented at `presented`, given
     /// the source's recent frame interval as seen by the capture worker.
@@ -402,10 +404,20 @@ impl Pacer {
         presented: Instant,
         source_interval: Option<Duration>,
     ) -> Pace {
+        let threshold = if self.source_phase.is_some() {
+            0.90
+        } else {
+            0.95
+        };
         self.faster = self
             .source_rate
             .or(source_interval)
-            .is_some_and(|i| i < self.period.mul_f64(0.95));
+            .is_some_and(|i| i < self.period.mul_f64(threshold))
+            && self
+                .source_phase
+                .as_ref()
+                .filter(|phase| phase.count >= 32)
+                .is_none_or(|phase| phase.has_surplus());
         if self.faster {
             self.lend_grace(now);
         }
@@ -572,11 +584,18 @@ impl Pacer {
         if now >= allowed {
             return Pace::Claim;
         }
-        // A long pause is a static desktop, not the source cadence.
+        // A long pause is a static desktop, not the source cadence. A 1:1 or
+        // slower source whose claim slot is imminent has no surplus frames to
+        // hold past `allowed` for.
         if self.prediction
             && let Some(interval) = source_interval.filter(|interval| {
                 *interval >= self.prediction_floor && *interval <= self.period * 4
             })
+            && !(interval >= self.period.mul_f64(0.875)
+                && self
+                    .source_rate
+                    .is_some_and(|rate| rate >= self.period.mul_f64(0.90))
+                && allowed.saturating_duration_since(now) <= self.period / 4)
         {
             let (since, late) = self.picture_due(presented, interval);
             let next = since + interval;

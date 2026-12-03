@@ -40,7 +40,7 @@ pub fn return_to_wgc_from_duplication(
     exit_idle: Duration,
     reopen_after_error: bool,
 ) -> bool {
-    if !switched_to_duplication || matches!(kind, "ddx" | "dxgi") {
+    if !switched_to_duplication || matches!(kind, "ddx" | "dxgi" | "dda") {
         return false;
     }
     if reopen_after_error {
@@ -68,7 +68,7 @@ pub enum InFront {
 
 /// The Capture method values that name a backend, and are therefore the user's
 /// own choice: every other value, unset or unrecognised, is Automatic.
-const EXPLICIT_METHODS: [&str; 5] = ["wgc", "ddx", "dxgi", "idd-push", "amd"];
+const EXPLICIT_METHODS: [&str; 6] = ["wgc", "ddx", "dxgi", "dda", "idd-push", "amd"];
 
 /// Whether the Capture method setting lets the host choose the backend: Automatic, which
 /// an unset or unrecognised value stands in for (as the frame limiter resolves them). An

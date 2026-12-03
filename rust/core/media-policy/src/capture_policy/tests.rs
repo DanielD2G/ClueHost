@@ -42,7 +42,7 @@ fn only_an_automatic_stream_moves_to_duplication_for_an_exclusive_fullscreen_app
     ));
     // An explicit method is the user's choice, including for the one-reconnect
     // Windows Graphics Capture against Desktop Duplication comparison.
-    for explicit in ["wgc", "ddx", "dxgi", "idd-push", "amd"] {
+    for explicit in ["wgc", "ddx", "dxgi", "dda", "idd-push", "amd"] {
         assert!(
             !switches(explicit, "wgc", true, stalled, InFront::Covering, true),
             "{explicit}"
@@ -51,7 +51,7 @@ fn only_an_automatic_stream_moves_to_duplication_for_an_exclusive_fullscreen_app
     for automatic in ["", "auto", " AUTO ", "Auto", "other", "WGCX"] {
         assert!(automatic_capture(automatic), "{automatic}");
     }
-    for explicit in ["wgc", "ddx", "dxgi", "idd-push", "amd"] {
+    for explicit in ["wgc", "ddx", "dxgi", "dda", "idd-push", "amd"] {
         assert!(!automatic_capture(explicit), "{explicit}");
     }
     // An unrecognised value is Automatic to the frame limiter, which opens the
@@ -537,15 +537,17 @@ fn automatic_stream_returns_to_wgc_when_exclusive_fullscreen_exits() {
         true,
     ));
     // Explicit Desktop Duplication streams never switch to WGC.
-    assert!(!return_to_wgc_from_duplication(
-        true,
-        "ddx",
-        "ddx",
-        false,
-        InFront::Nothing,
-        wait,
-        true,
-    ));
+    for kind in ["ddx", "dxgi", "dda"] {
+        assert!(!return_to_wgc_from_duplication(
+            true,
+            "ddx",
+            kind,
+            false,
+            InFront::Nothing,
+            wait,
+            true,
+        ));
+    }
 }
 
 #[test]

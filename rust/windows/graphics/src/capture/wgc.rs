@@ -87,19 +87,24 @@ pub struct Wgc {
 
 /// Smooths future WGC `SystemRelativeTime` timestamps back into monotonic past
 /// `captured` instants (`<= now`) by tracking a bounded sliding window of the
-/// DWM scanout-to-callback lead. Past timestamps pass through unchanged.
+/// DWM scanout-to-callback lead. Past timestamps pass through unchanged, and
+/// wide-spread jittery future leads anchor to the window's minimum lead instead
+/// of subtracting a volatile maximum lead.
 #[derive(Default)]
 pub(super) struct FutureStampFilter {
     last_stamp: Option<Instant>,
     last_captured: Option<Instant>,
     bucket_max: Duration,
     previous_max: Duration,
+    bucket_min: Duration,
+    previous_min: Duration,
     samples: u8,
 }
 
 impl FutureStampFilter {
     const MAX_LEAD: Duration = Duration::from_millis(50);
     const MAX_GAP: Duration = Duration::from_millis(100);
+    const MAX_SPREAD: Duration = Duration::from_micros(3600);
 
     pub(super) fn adjust(
         &mut self,
@@ -133,16 +138,27 @@ impl FutureStampFilter {
         if !contiguous {
             self.bucket_max = lead;
             self.previous_max = lead;
+            self.bucket_min = lead;
+            self.previous_min = lead;
             self.samples = 1;
         } else if self.samples >= 32 {
             self.previous_max = self.bucket_max;
             self.bucket_max = lead;
+            self.previous_min = self.bucket_min;
+            self.bucket_min = lead;
             self.samples = 1;
         } else {
             self.bucket_max = self.bucket_max.max(lead);
+            self.bucket_min = self.bucket_min.min(lead);
             self.samples += 1;
         }
-        let bias = self.bucket_max.max(self.previous_max);
+        let max_lead = self.bucket_max.max(self.previous_max);
+        let min_lead = self.bucket_min.min(self.previous_min);
+        let bias = if max_lead.saturating_sub(min_lead) <= Self::MAX_SPREAD {
+            max_lead
+        } else {
+            min_lead
+        };
         let mut candidate = stamp.checked_sub(bias).unwrap_or(now).min(now);
         if self.last_stamp.is_some_and(|prev| stamp > prev)
             && let Some(prev_captured) = self.last_captured
@@ -449,7 +465,7 @@ impl Wgc {
                 cursor,
                 high_rate,
             )?;
-            let capture = Self {
+            let mut capture = Self {
                 gpu,
                 pool,
                 session,
@@ -489,6 +505,9 @@ impl Wgc {
                 .session
                 .StartCapture()
                 .context("Windows Graphics Capture did not start")?;
+            if let Err(error) = capture.enable_notifications() {
+                tracing::debug!(%error, "WGC idle notifications unavailable; retaining capture polling");
+            }
             tracing::info!(
                 output = %capture.gpu.display.display_name,
                 window = window.is_some(),
@@ -503,6 +522,9 @@ impl Wgc {
             );
             Ok(capture)
         }
+    }
+    pub(super) fn frame_signal(&self) -> Option<&crate::timing::Signal> {
+        self.notifications.as_ref().map(|(arrived, _)| &**arrived)
     }
     pub(super) fn enable_notifications(&mut self) -> Result<()> {
         if self.notifications.is_none() {

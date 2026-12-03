@@ -462,3 +462,42 @@ fn a_double_rate_game_that_stalls_or_halves_is_not_held_for_frames_that_do_not_c
         }
     }
 }
+
+#[test]
+fn double_rate_wgc_with_capture_jitter_never_claims_stale_mid_interval_frame() {
+    // #144: 60 fps stream on a 120 Hz WGC source (8.333 ms intervals) with
+    // 1.0-1.8 ms capture notice jitter. A notice deadline without jitter margin
+    // expired ~0.1-0.4 ms before the next 16.67 ms frame published, claiming the
+    // stale 8.333 ms frame (~8.5-10.1 ms old) and bouncing present intervals
+    // between 8.333 ms and 25.000 ms.
+    let period = 1000. / 60.;
+    let source_interval = 1000. / 120.;
+    for seed in 0..4 {
+        let frames: Vec<f64> = (0..1200)
+            .map(|frame| frame as f64 * source_interval + 0.15 * (noise(frame, seed) - 0.5))
+            .collect();
+        let detect = |i: usize| 1.0 + 0.8 * noise(i, seed + 77);
+        let claims = simulate_captures(period, &frames, detect, |pacer| {
+            pacer.with_source_phase(true).with_spacing(0.75)
+        });
+        let steady = &claims[claims.len() / 10..];
+        let stale_claims = steady
+            .iter()
+            .filter(|(claim, presented)| claim - presented >= 4.0)
+            .count();
+        assert_eq!(
+            stale_claims, 0,
+            "seed {seed}: {stale_claims} stale mid-interval claims"
+        );
+        let bounces = steady
+            .windows(2)
+            .filter(|w| {
+                let dt = w[1].1 - w[0].1;
+                !(15.0..=18.5).contains(&dt)
+            })
+            .count();
+        assert_eq!(bounces, 0, "seed {seed}: {bounces} present-cadence bounces");
+        let rate = (steady.len() - 1) as f64 * 1000. / (steady.last().unwrap().0 - steady[0].0);
+        assert!((rate - 60.).abs() < 0.2, "seed {seed}: {rate:.3} fps");
+    }
+}
