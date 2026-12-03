@@ -86,9 +86,6 @@ impl SessionThread<'_> {
             &stream,
             config::minimum_fps_target(&c),
         );
-        // A constant-rate capture publishes for its fastest stream: this one's
-        // stream rate, shared with any other stream on the same capture.
-        capture_wake.set_period(rates.period);
         latest.update_claim_grid(&capture_wake, rates.period, Instant::now());
         // The rate pacing follows, and the period the send path reads.
         let mut paced_rate = stream.fps_millihz();
@@ -356,7 +353,6 @@ impl SessionThread<'_> {
                     &stream,
                     config::minimum_fps_target(&runtime_config),
                 );
-                capture_wake.set_period(rates.period);
                 stream_period = rates.period;
                 progress.set_period(rates.period);
                 cadence = butterpollo_media_policy::stream_policy::Cadence::new(
@@ -731,10 +727,8 @@ impl SessionThread<'_> {
             let (slot, pictures, captures) = latest.frame_counts();
             let (pictures, captures) = pipeline_follow.advance(slot, pictures, captures);
             s.stats.pipeline.captured(pictures, captures);
-            // A constant-rate repeat has no new content, so the pipeline
-            // reads it as the repeat it is (`capture = wgcc`).
-            s.stats.pipeline.submitted(!fresh || raw_image.repeat);
-            if fresh && !raw_image.repeat {
+            s.stats.pipeline.submitted(!fresh);
+            if fresh {
                 claims
                     .borrow_mut()
                     .push(butterpollo_media_policy::performance::Claim {
@@ -780,12 +774,11 @@ impl SessionThread<'_> {
                 capture_tick,
             )?;
             // After the frame went out, off its path: Frame Warp's passes.
-            // A constant-rate repeat carries no new content to warp.
             frame_warp.frame(
                 h,
                 s,
                 &image,
-                fresh && !raw_image.repeat,
+                fresh,
                 (stream.width, stream.height),
             );
         }

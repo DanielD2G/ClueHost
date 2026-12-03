@@ -7,7 +7,7 @@ use butterpollo_win_display::{
     display::{
         self, RenderAdapter,
         rubylight_vdd::{
-            self, MonitorStatus, SetFenceRingRequest, SetFrameRingRequest, SetHardwareCursorRequest,
+            self, MonitorStatus, SetFenceRingRequest, SetHardwareCursorRequest,
         },
     },
     display_recovery::{self, RecoveryHooks},
@@ -109,9 +109,6 @@ impl VddControl for HostVddControl {
     }
     fn query(&self, session_id: u64) -> Result<MonitorStatus> {
         self.0.query(session_id)
-    }
-    fn set_frame_ring(&self, request: &SetFrameRingRequest) -> Result<()> {
-        self.0.set_frame_ring(request)
     }
     fn set_fence_ring(&self, request: &SetFenceRingRequest) -> Result<()> {
         self.0.set_fence_ring(request)

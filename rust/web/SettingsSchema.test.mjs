@@ -181,8 +181,6 @@ test('spellings the host reads as an option show as that option', () => {
     ['nvenc_split_encode', 'false', 'disabled'],
     ['nvenc_split_encode', 'driver_decides', 'driver_decides'],
     ['capture', 'dxgi', 'ddx'],
-    // framegen.rs reads wgcc as the constant-rate option now, not as wgc.
-    ['capture', 'WGCC', 'wgcc'],
     ['capture', 'DDX', 'ddx'],
     ['frame_pacing', 'fixed', 'grid'],
     ['virtual_display_layout', 'Extended-Primary', 'extended_primary'],
@@ -227,18 +225,15 @@ test('every alias names one of its setting\'s options', () => {
 test('capture-specific controls follow the selected method and remain available for Automatic', () => {
   const predictive = settings.get('capture_predictive_poll');
   const aligned = settings.get('wgc_slot_aligned_publish');
-  const fences = settings.get('idd_push_fence_ring');
-  assert.equal(fences.default, true);
   for (const [capture, polling, alignment] of [
     ['auto', true, true], ['idd-push', false, false],
-    ['wgc', false, true], ['wgcc', false, true],
+    ['wgc', false, true],
     ['ddx', true, false], ['dxgi', true, false],
     // AMD Direct Capture falls back to WGC, never to Desktop Duplication.
     ['amd', false, true],
   ]) {
     assert.equal(predictive.visibleWhen({ capture }), polling, capture);
     assert.equal(aligned.visibleWhen({ capture }), alignment, capture);
-    assert.equal(fences.visibleWhen({ capture }), ['auto', 'idd-push'].includes(capture), capture);
   }
 });
 
@@ -434,7 +429,7 @@ test('settings for one client or capture quirk stay out of the basic view', () =
 
 test('capture quirks sit together in an advanced troubleshooting group and stay available', () => {
   // Performance paths stay here; the timing diagnostics moved to Debug switches.
-  const keys = ['wgc_direct_encoder_input', 'gpu_compute_conversion', 'idd_push_fence_ring'];
+  const keys = ['wgc_direct_encoder_input', 'gpu_compute_conversion'];
   for (const key of ['capture_poll_interval_us', 'capture_predictive_poll', 'wgc_slot_aligned_publish']) {
     assert.equal(settings.get(key).group, 'Debug switches', key);
     assert.equal(settings.get(key).advanced, true, key);
@@ -1219,7 +1214,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 288);
+  assert.equal(parts.length, 287);
 });
 
 test('Phase lock is a visible Picture / Frame pacing toggle that defaults on and is overridable', () => {

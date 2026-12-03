@@ -5,6 +5,7 @@
 pub const RETIRED_VALUES: &[(&str, &str, &str)] = &[
     ("gamepad", "x360", "vhf_xbox_one"),
     ("gamepad", "ds4", "vhf_ds4"),
+    ("capture", "wgcc", "wgc"),
 ];
 
 /// Settings saved under an earlier name and the name the host reads now.
@@ -74,6 +75,7 @@ pub const REMOVED_KEYS: &[&str] = &[
     "nvenc_output_event",
     "gamepad_feedback_fast_poll",
     "gamepad_driver_host_priority",
+    "idd_push_fence_ring",
 ];
 
 /// Prefixes of removed Quick Sync and software encoders.

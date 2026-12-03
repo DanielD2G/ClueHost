@@ -5,7 +5,6 @@ use std::collections::BTreeSet;
 #[test]
 fn config_default_snapshot_covers_all_generated_typed_accessors() {
     let c = Config::default();
-    assert!(c.idd_push_fence_ring());
     assert!(c.packed_444());
     assert!(c.hardware_metrics());
     assert_eq!(c.hardware_metrics_interval(), 1000);
@@ -72,7 +71,7 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
             toml_restarts.insert(key);
         }
     }
-    assert_eq!(toml_keys.len(), 298);
+    assert_eq!(toml_keys.len(), 297);
 
     let generated_overrides: BTreeSet<&str> = super::super::catalog_gen::OVERRIDE_ALLOWED
         .iter()
@@ -96,9 +95,9 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
 
     assert_eq!(HARDWARE_METRICS.len(), 15);
     assert_eq!(SETTINGS_30.len(), 12);
-    assert_eq!(RETIRED_VALUES.len(), 2);
+    assert_eq!(RETIRED_VALUES.len(), 3);
     assert_eq!(RENAMED_KEYS.len(), 5);
-    assert_eq!(REMOVED_KEYS.len(), 28);
+    assert_eq!(REMOVED_KEYS.len(), 29);
     assert_eq!(REMOVED_PREFIXES.len(), 2);
     assert_eq!(FOLDED_KEYS.len(), 12);
     assert_eq!(MIN_QP.len(), 3);

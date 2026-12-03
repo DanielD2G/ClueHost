@@ -30,7 +30,7 @@ restart_order = ["port", "address_family", "bind_address", "enable_discovery", "
 main_budget = 12
 debug_group = "Debug switches"
 update_keys = ["updates"]
-always_on = ["qr_pairing", "client_roaming", "bandwidth_probe", "audio_passthrough", "audio_surround_714", "idd_push_fence_ring", "wgc_direct_encoder_input", "gpu_compute_conversion", "packed_444", "pyrowave", "hdr_dolby_vision", "hdr_hlg", "wgc_pacing_smoothing", "stream_reconfigure", "frame_warp", "keyframe_loss_pacing", "nvenc_frame_budget_guard", "nvenc_realtime_hags"]
+always_on = ["qr_pairing", "client_roaming", "bandwidth_probe", "audio_passthrough", "audio_surround_714", "wgc_direct_encoder_input", "gpu_compute_conversion", "packed_444", "pyrowave", "hdr_dolby_vision", "hdr_hlg", "wgc_pacing_smoothing", "stream_reconfigure", "frame_warp", "keyframe_loss_pacing", "nvenc_frame_budget_guard", "nvenc_realtime_hags"]
 diagnostics = ["capture_poll_interval_us", "capture_predictive_poll", "wgc_slot_aligned_publish", "video_max_batch_size_kb"]
 games_page_keys = ["steam_enabled", "steam_include_tools", "steam_exclude_games", "library_epic_enabled", "epic_exclude_games", "library_battlenet_enabled", "battlenet_exclude_games", "library_microsoft_enabled", "microsoft_exclude_games", "library_ea_enabled", "ea_exclude_games", "library_ubisoft_enabled", "ubisoft_exclude_games", "library_gog_enabled", "gog_exclude_games"]
 origin_category = { qr_pairing = "network" }
@@ -532,7 +532,6 @@ keys = [
   "wgc_pacing_smoothing",
   "stream_reconfigure",
   "frame_warp",
-  "idd_push_fence_ring",
   "wgc_direct_encoder_input",
   "gpu_compute_conversion",
   "nvenc_frame_budget_guard",
@@ -552,6 +551,7 @@ keys = [
 values = [
   { key = "gamepad", old = "x360", current = "vhf_xbox_one" },
   { key = "gamepad", old = "ds4", current = "vhf_ds4" },
+  { key = "capture", old = "wgcc", current = "wgc" },
 ]
 renamed = [
   { old = "rtss_path", current = "rtss_install_path" },
@@ -598,6 +598,7 @@ removed = [
   "nvenc_output_event",
   "gamepad_feedback_fast_poll",
   "gamepad_driver_host_priority",
+  "idd_push_fence_ring",
 ]
 removed_prefixes = ["qsv_", "sw_"]
 folded = [
@@ -2167,11 +2168,11 @@ override_allowed = true
 category = "video"
 group = "Capture"
 label = "Capture method"
-description = "How Rubylight captures frames from Windows. Automatic picks the fastest method; Constant rate re-encodes frames for games running below stream FPS."
-details = "Automatic uses Direct driver push on Rubylight virtual displays, Windows Graphics Capture on physical displays, and falls back to Desktop Duplication if WGC stalls on exclusive fullscreen. Constant rate (WGC) sends a frame on every stream tick so capped games keep steady pacing at higher bitrate use. AMD Direct Capture reads directly from Radeon drivers on connected displays. No method captures driver frame-generation frames."
-control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "idd-push", label = "Direct driver push" }, { value = "ddx", label = "Desktop Duplication" }, { value = "wgc", label = "Windows Graphics Capture" }, { value = "wgcc", label = "Windows Graphics Capture (constant rate)" }, { value = "amd", label = "AMD Direct Capture" }] }
+description = "How Rubylight captures frames from Windows. Automatic picks the fastest method for each display."
+details = "Automatic uses Direct driver push on Rubylight virtual displays, Windows Graphics Capture on physical displays, and falls back to Desktop Duplication if WGC stalls on exclusive fullscreen. AMD Direct Capture reads directly from Radeon drivers on connected displays. No method captures driver frame-generation frames."
+control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "idd-push", label = "Direct driver push" }, { value = "ddx", label = "Desktop Duplication" }, { value = "wgc", label = "Windows Graphics Capture" }, { value = "amd", label = "AMD Direct Capture" }] }
 aliases = { match = "case", spellings = { dxgi = "ddx" } }
-doc_summary = "Automatic uses direct driver push on virtual displays and WGC on physical monitors (falling back to Desktop Duplication on stalled exclusive fullscreen). Constant rate (`wgcc`) encodes on every stream tick. AMD Direct Capture (`amd`) reads Radeon output directly."
+doc_summary = "Automatic uses direct driver push on virtual displays and WGC on physical monitors (falling back to Desktop Duplication on stalled exclusive fullscreen). AMD Direct Capture (`amd`) reads Radeon output directly."
 
 [[setting]]
 key = "capture_window"
@@ -2262,22 +2263,6 @@ description = "Troubleshooting: wait time in microseconds between capture checks
 control = { kind = "number", min = 100, max = 1000, step = 50, unit = "µs" }
 
 [[setting]]
-key = "idd_push_fence_ring"
-part = "video_stream"
-type = "bool"
-default = true
-tier = "always-on"
-advanced = true
-category = "video"
-group = "Capture troubleshooting"
-label = "GPU fence transport"
-description = "Troubleshooting: synchronization method for Rubylight's virtual display driver. Turn off only when diagnosing virtual display glitches."
-details = "End all streams before changing. Off falls back to the keyed-mutex ring. On requires a compatible Rubylight virtual display driver and GPU compute color conversion. Physical displays are unaffected."
-control = { kind = "toggle" }
-visible_when = { read_in = "capture", default = "auto", values = ["auto", "idd-push"], lower = true }
-rust_accessor = { kind = "bool", method = "idd_push_fence_ring", doc = "Whether direct driver push (`idd-push`) uses the GPU fence ring (default true; false selects keyed-mutex ring)." }
-
-[[setting]]
 key = "capture_predictive_poll"
 part = "video_stream"
 type = "bool"
@@ -2291,7 +2276,7 @@ description = "Troubleshooting for Desktop Duplication: polls more frequently ju
 details = "Estimates the next frame arrival time from recent frame intervals."
 inactive_hint = "Applies only to Desktop Duplication capture (including fallback)."
 control = { kind = "toggle" }
-visible_when = { read_not_in = "capture", default = "auto", values = ["wgc", "wgcc", "idd-push", "amd"], lower = true }
+visible_when = { read_not_in = "capture", default = "auto", values = ["wgc", "idd-push", "amd"], lower = true }
 
 [[setting]]
 key = "wgc_slot_aligned_publish"

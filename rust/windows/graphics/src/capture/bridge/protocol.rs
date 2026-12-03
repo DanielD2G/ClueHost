@@ -218,15 +218,6 @@ pub(super) enum Back {
 /// The helper's returned slots, and the capture worker's wake.
 type Notify = (Arc<Mutex<Vec<usize>>>, Arc<crate::timing::Signal>);
 impl Lease {
-    /// A keyed-mutex frame-ring texture of Rubylight's display driver, handed
-    /// back with key 0.
-    pub(in crate::capture) fn ring(slot: usize, keyed: crate::compute::KeyedLease) -> Self {
-        Self {
-            slot,
-            back: Back::Keyed(keyed),
-            notify: None,
-        }
-    }
     /// A fence-ring slot of Rubylight's display driver.
     pub(in crate::capture) fn fenced(slot: usize, lent: super::idd_push::Lent) -> Self {
         Self {

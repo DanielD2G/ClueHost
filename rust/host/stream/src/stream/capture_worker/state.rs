@@ -28,10 +28,8 @@ pub(in crate::stream) struct CaptureKey {
     wgc_drain: bool,
     wgc_cursor: bool,
     wgc_helper_scheduling: bool,
-    idd_fence_ring: bool,
     idd_hardware_cursor: bool,
     background: bool,
-    constant_rate: bool,
     /// Isolates live-switchable owner streams (plus joined guests of the same
     /// owner) from unrelated background, Remote Monitor, or owner sessions.
     switch_scope: Option<String>,
@@ -44,7 +42,6 @@ impl CaptureKey {
         hdr: bool,
         config: &Config,
         phase: &str,
-        constant_rate: bool,
     ) -> Self {
         let capture_window = butterpollo_media_policy::app_window::settings(config).is_some();
         let is_window_target = butterpollo_win_graphics::capture::WindowTarget::parse(output)
@@ -81,10 +78,8 @@ impl CaptureKey {
             wgc_cursor: !matches!(kind, "ddx" | "dxgi") && config::wgc_cursor_capture(config),
             wgc_helper_scheduling: !matches!(kind, "ddx" | "dxgi")
                 && config::wgc_helper_streaming_scope(config),
-            idd_fence_ring: config.idd_push_fence_ring(),
             idd_hardware_cursor: config::idd_hardware_cursor(config),
             background: butterpollo_session::background::enabled(config),
-            constant_rate,
             switch_scope: None,
         }
     }
@@ -278,19 +273,19 @@ mod tests {
 
         // Plain display streams with slot-aligned publish off share one capture across sessions.
         assert_eq!(
-            CaptureKey::new("wgc", r"\\.\DISPLAY1", false, &display_cfg, "sess-a", false),
-            CaptureKey::new("wgc", r"\\.\DISPLAY1", false, &display_cfg, "sess-b", false),
+            CaptureKey::new("wgc", r"\\.\DISPLAY1", false, &display_cfg, "sess-a"),
+            CaptureKey::new("wgc", r"\\.\DISPLAY1", false, &display_cfg, "sess-b"),
         );
 
         // A `capture_window=window` stream never shares a capture with a display stream or
         // another session's window capture.
         assert_ne!(
-            CaptureKey::new("wgc", r"\\.\DISPLAY1", false, &display_cfg, "sess-a", false),
-            CaptureKey::new("wgc", r"\\.\DISPLAY1", false, &window_cfg, "sess-a", false),
+            CaptureKey::new("wgc", r"\\.\DISPLAY1", false, &display_cfg, "sess-a"),
+            CaptureKey::new("wgc", r"\\.\DISPLAY1", false, &window_cfg, "sess-a"),
         );
         assert_ne!(
-            CaptureKey::new("wgc", r"\\.\DISPLAY1", false, &window_cfg, "sess-a", false),
-            CaptureKey::new("wgc", r"\\.\DISPLAY1", false, &window_cfg, "sess-b", false),
+            CaptureKey::new("wgc", r"\\.\DISPLAY1", false, &window_cfg, "sess-a"),
+            CaptureKey::new("wgc", r"\\.\DISPLAY1", false, &window_cfg, "sess-b"),
         );
 
         // Explicit `window:` targets are also isolated per session.
@@ -301,7 +296,6 @@ mod tests {
                 false,
                 &display_cfg,
                 "sess-a",
-                false,
             ),
             CaptureKey::new(
                 "wgc",
@@ -309,7 +303,6 @@ mod tests {
                 false,
                 &display_cfg,
                 "sess-b",
-                false,
             ),
         );
     }

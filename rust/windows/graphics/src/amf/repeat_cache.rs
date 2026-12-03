@@ -63,7 +63,6 @@ pub(super) fn repeat_source_matches(
     image_acquired: Instant,
     cached_origin: u64,
     image_origin: u64,
-    image_repeat: bool,
     image_desktop_updated: bool,
     same_constants: bool,
     same_cursor: bool,
@@ -73,9 +72,7 @@ pub(super) fn repeat_source_matches(
         && same_constants
         && same_cursor
         && (cached_acquired == image_acquired
-            || ((image_repeat || !image_desktop_updated)
-                && cached_origin != 0
-                && cached_origin == image_origin))
+            || (!image_desktop_updated && cached_origin != 0 && cached_origin == image_origin))
 }
 
 impl CachedConverted {
@@ -106,7 +103,6 @@ impl CachedConverted {
             image.acquired,
             self.origin,
             image.origin,
-            image.repeat,
             image.desktop_updated,
             self.constants == *constants,
             same_cursor,
@@ -124,42 +120,37 @@ mod tests {
         let t1 = t0 + Duration::from_millis(16);
         // Static repeat of the same capture texture and timestamp reuses conversion.
         assert!(repeat_source_matches(
-            true, true, t0, t0, 0, 0, false, true, true, true
-        ));
-        // Constant-rate capture repeat (`image_repeat` + matching nonzero `origin`)
-        // also reuses conversion even though `acquired` advances per slot.
-        assert!(repeat_source_matches(
-            true, true, t0, t1, 42, 42, true, true, true, true
+            true, true, t0, t0, 0, 0, true, true, true
         ));
         // Static-desktop cursor-only update (`!image_desktop_updated` + matching nonzero `origin`)
         // with `client_cursor` leaving the pointer out reuses conversion too.
         assert!(repeat_source_matches(
-            true, true, t0, t1, 42, 42, false, false, true, true
+            true, true, t0, t1, 42, 42, false, true, true
         ));
         // Any mismatch or fresh frame forces a fresh conversion.
         assert!(!repeat_source_matches(
-            false, true, t0, t0, 0, 0, false, true, true, true
+            false, true, t0, t0, 0, 0, true, true, true
         ));
         assert!(!repeat_source_matches(
-            true, false, t0, t0, 0, 0, false, true, true, true
+            true, false, t0, t0, 0, 0, true, true, true
         ));
         assert!(!repeat_source_matches(
-            true, true, t0, t1, 0, 0, false, true, true, true
+            true, true, t0, t1, 0, 0, true, true, true
         ));
         assert!(!repeat_source_matches(
-            true, true, t0, t1, 0, 0, true, true, true, true
+            true, true, t0, t1, 0, 0, false, true, true
         ));
         assert!(!repeat_source_matches(
-            true, true, t0, t1, 42, 43, true, true, true, true
+            true, true, t0, t1, 42, 43, false, true, true
         ));
         assert!(!repeat_source_matches(
-            true, true, t0, t1, 42, 42, false, true, true, true
+            true, true, t0, t1, 42, 42, true, true, true
         ));
         assert!(!repeat_source_matches(
-            true, true, t0, t0, 0, 0, false, true, false, true
+            true, true, t0, t0, 0, 0, true, false, true
         ));
         assert!(!repeat_source_matches(
-            true, true, t0, t0, 0, 0, false, true, true, false
+            true, true, t0, t0, 0, 0, true, true, false
         ));
     }
 

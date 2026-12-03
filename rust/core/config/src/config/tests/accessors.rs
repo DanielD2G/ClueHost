@@ -410,17 +410,6 @@ webrtc_media_port = 99999
 }
 
 #[test]
-fn direct_driver_push_defaults_to_the_fence_ring_unless_turned_off() {
-    let fence = |text: &str| super::Config::parse(text).unwrap().idd_push_fence_ring();
-    assert!(fence(""));
-    assert!(fence("port = 47989"));
-    assert!(fence("idd_push_fence_ring = true"));
-    assert!(!fence("idd_push_fence_ring = false"));
-    assert!(!fence("idd_push_fence_ring = off"));
-    assert!(super::Config::default().idd_push_fence_ring());
-}
-
-#[test]
 fn hardware_metrics_defaults_and_file_interval_bounds() {
     let defaults = super::Config::default();
     assert!(defaults.hardware_metrics());

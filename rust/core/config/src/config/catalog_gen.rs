@@ -441,10 +441,6 @@ impl Config {
     pub fn couch_menu(&self) -> bool {
         self.boolean("couch_menu", true)
     }
-    /// Whether direct driver push (`idd-push`) uses the GPU fence ring (default true; false selects keyed-mutex ring).
-    pub fn idd_push_fence_ring(&self) -> bool {
-        self.boolean("idd_push_fence_ring", true)
-    }
     /// Whether Nightjar clients are offered packed full chroma (`packed_444`, on unless turned off).
     pub fn packed_444(&self) -> bool {
         self.boolean("packed_444", true)
