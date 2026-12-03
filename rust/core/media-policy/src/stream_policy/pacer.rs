@@ -471,6 +471,9 @@ impl Pacer {
             // With several updates a period, half a cycle late (a missed
             // refresh of a display at twice the source's rate) is the most:
             // later than that, it is the next update.
+            let recent_miss = phase.missed.is_some_and(|missed| {
+                now.saturating_duration_since(missed) <= SourcePhase::MISS_HOLD
+            });
             let detection = if phase.multiple > 1 {
                 Duration::from_nanos(phase.cycle_ns() / 2) + Self::PREDICTED_NOTICE
             } else {
@@ -518,14 +521,15 @@ impl Pacer {
                 // it, 12.5 ms old. At one update a period the notice only
                 // delayed stale claims: a 60 Hz game frame that misses a
                 // 120 Hz refresh comes half a period late.
-                let notice = if phase.multiple > 1 {
-                    Self::PREDICTED_NOTICE
+                let (notice, max_hold) = if phase.multiple == 2 && !recent_miss {
+                    let notice = Self::PREDICTED_NOTICE.min(self.period / 5);
+                    (notice, self.period / 5 - notice)
+                } else if phase.multiple > 1 {
+                    (Self::PREDICTED_NOTICE, self.period / 4)
                 } else {
-                    Duration::ZERO
+                    (Duration::ZERO, self.period / 4)
                 };
-                let bound = self
-                    .last_claim
-                    .map(|last| last + self.period + self.period / 4);
+                let bound = self.last_claim.map(|last| last + self.period + max_hold);
                 let mut deadline = bound
                     .filter(|bound| *bound + notice < next + detection)
                     .map_or(next + detection, |bound| bound + notice);

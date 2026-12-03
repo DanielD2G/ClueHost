@@ -87,21 +87,21 @@ pub struct Wgc {
 
 /// Smooths future WGC `SystemRelativeTime` timestamps back into monotonic past
 /// `captured` instants (`<= now`) by tracking a bounded sliding window of the
-/// DWM scanout-to-callback lead. Past timestamps pass through unchanged, and
-/// wide-spread jittery future leads anchor to the window's minimum lead instead
-/// of subtracting a volatile maximum lead.
+/// DWM scanout-to-callback lead. Past timestamps pass through unchanged,
+/// sustained wide-spread jittery future leads anchor to the window's minimum
+/// lead instead of subtracting a volatile maximum lead, and an isolated late
+/// callback outlier does not flip the bias for dozens of subsequent frames.
 #[derive(Default)]
 pub(super) struct FutureStampFilter {
     last_stamp: Option<Instant>,
     last_captured: Option<Instant>,
-    bucket_max: Duration,
-    previous_max: Duration,
-    bucket_min: Duration,
-    previous_min: Duration,
-    samples: u8,
+    leads: [Duration; Self::WINDOW],
+    lead_next: usize,
+    lead_count: usize,
 }
 
 impl FutureStampFilter {
+    const WINDOW: usize = 16;
     const MAX_LEAD: Duration = Duration::from_millis(50);
     const MAX_GAP: Duration = Duration::from_millis(100);
     const MAX_SPREAD: Duration = Duration::from_micros(3600);
@@ -136,28 +136,25 @@ impl FutureStampFilter {
             return captured;
         };
         if !contiguous {
-            self.bucket_max = lead;
-            self.previous_max = lead;
-            self.bucket_min = lead;
-            self.previous_min = lead;
-            self.samples = 1;
-        } else if self.samples >= 32 {
-            self.previous_max = self.bucket_max;
-            self.bucket_max = lead;
-            self.previous_min = self.bucket_min;
-            self.bucket_min = lead;
-            self.samples = 1;
+            self.leads[0] = lead;
+            self.lead_next = 1;
+            self.lead_count = 1;
         } else {
-            self.bucket_max = self.bucket_max.max(lead);
-            self.bucket_min = self.bucket_min.min(lead);
-            self.samples += 1;
+            self.leads[self.lead_next] = lead;
+            self.lead_next = (self.lead_next + 1) % Self::WINDOW;
+            self.lead_count = (self.lead_count + 1).min(Self::WINDOW);
         }
-        let max_lead = self.bucket_max.max(self.previous_max);
-        let min_lead = self.bucket_min.min(self.previous_min);
-        let bias = if max_lead.saturating_sub(min_lead) <= Self::MAX_SPREAD {
-            max_lead
-        } else {
+        let samples = &self.leads[..self.lead_count];
+        let max_lead = samples.iter().copied().max().unwrap_or(lead);
+        let min_lead = samples.iter().copied().min().unwrap_or(lead);
+        let wide = samples
+            .iter()
+            .filter(|&&sample| max_lead.saturating_sub(sample) > Self::MAX_SPREAD)
+            .count();
+        let bias = if wide >= 2 || (self.lead_count <= 2 && wide >= 1) {
             min_lead
+        } else {
+            max_lead
         };
         let mut candidate = stamp.checked_sub(bias).unwrap_or(now).min(now);
         if self.last_stamp.is_some_and(|prev| stamp > prev)

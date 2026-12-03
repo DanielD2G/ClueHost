@@ -743,5 +743,41 @@ fn jittery_future_dwm_leads_stay_monotonic_and_avoid_multi_ms_backward_bias() {
     }
 }
 
+#[test]
+fn isolated_late_callback_on_steady_future_dwm_leads_preserves_bias() {
+    let base = Instant::now() + Duration::from_secs(10);
+    // 60 fps stream on a 120 Hz monitor (16.667 ms steps on an 8.333 ms vblank grid)
+    // with steady +5.8 ms future DWM stamps and an isolated 5 ms late callback.
+    let period = Duration::from_nanos(16_666_667);
+    let steady_lead = Duration::from_micros(5800);
+    let mut filter = wgc::FutureStampFilter::default();
+    let mut adjusted = Vec::new();
+    for frame in 0..80u32 {
+        let vblank = base + period * frame;
+        let now = if frame == 40 {
+            vblank + Duration::from_millis(5)
+        } else {
+            vblank
+        };
+        let stamp = vblank + steady_lead;
+        let captured = filter.adjust(now, now, Some(stamp));
+        assert!(captured <= now, "frame {frame} exceeded now");
+        // Bias must remain at +5.8 ms (keeping captured at vblank), rather than
+        // dropping to min_lead (+0.8 ms) and clamping frame 40 or 41..79 to `now`.
+        assert_eq!(
+            captured, vblank,
+            "frame {frame} drifted/clamped away from vblank (bias flipped to min_lead)"
+        );
+        adjusted.push(captured);
+    }
+    for (idx, pair) in adjusted.windows(2).enumerate() {
+        let delta = pair[1].duration_since(pair[0]);
+        assert_eq!(
+            delta, period,
+            "interval {idx} broke 60 fps cadence after isolated callback jitter: {delta:?}"
+        );
+    }
+}
+
 mod gpu_selection_tests;
 mod native_tests;
