@@ -7,8 +7,6 @@
 
 mod apps;
 mod assets;
-// The settings pages use these rows; until they land only the tests do.
-#[allow(dead_code)]
 mod form;
 mod logs;
 mod maintenance;

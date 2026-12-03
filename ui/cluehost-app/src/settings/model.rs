@@ -203,10 +203,6 @@ impl SettingsModel {
         }
     }
 
-    pub fn is_connected(&self) -> bool {
-        self.connected
-    }
-
     /// A `settings.set` success: the edits it sent become the host's values. An edit made
     /// after the save began stays unless it equals what was saved.
     pub fn on_saved(&mut self, result: &Value) {

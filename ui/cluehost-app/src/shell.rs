@@ -7,6 +7,7 @@ use crate::logs::LogsView;
 use crate::maintenance::MaintenanceView;
 use crate::pairing::model::{Mode, REQUEST_CHIP};
 use crate::pairing::{PairingEvent, PairingView};
+use crate::settings::{SchemaLoad, SettingsView};
 use crate::theme::Theme;
 use crate::titlebar::{self, title_bar};
 use crate::widgets::{dot, icon, shadow, Dot, Icon};
@@ -19,22 +20,27 @@ use gpui::{
 };
 use std::time::Duration;
 
-/// Secciones de la app. Las demás llegan en etapas siguientes.
+/// Secciones de la app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
     Pairing,
     Apps,
+    Video,
+    Display,
+    Input,
+    Audio,
+    Advanced,
     Logs,
     Maintenance,
 }
 
-/// The sections that exist.
-#[cfg(test)]
-const SECTIONS: [Section; 4] = [
-    Section::Pairing,
-    Section::Apps,
-    Section::Logs,
-    Section::Maintenance,
+/// The settings pages, each rendered from its schema section.
+const SETTINGS: [Section; 5] = [
+    Section::Video,
+    Section::Display,
+    Section::Input,
+    Section::Audio,
+    Section::Advanced,
 ];
 
 impl Section {
@@ -42,6 +48,11 @@ impl Section {
         match self {
             Section::Pairing => "Pair",
             Section::Apps => "Apps",
+            Section::Video => "Video",
+            Section::Display => "Display",
+            Section::Input => "Input",
+            Section::Audio => "Audio",
+            Section::Advanced => "Advanced",
             Section::Logs => "Logs",
             Section::Maintenance => "Maintenance",
         }
@@ -51,44 +62,45 @@ impl Section {
         match self {
             Section::Pairing => Icon::Link,
             Section::Apps => Icon::Apps,
+            Section::Video => Icon::Videocam,
+            Section::Display => Icon::Monitor,
+            Section::Input => Icon::Esports,
+            Section::Audio => Icon::Volume,
+            Section::Advanced => Icon::Tune,
             Section::Logs => Icon::Description,
             Section::Maintenance => Icon::Build,
         }
     }
-}
 
-/// Las secciones que todavía no existen: se ven en el nav, apagadas e inertes.
-const UPCOMING: [(Icon, &str); 5] = [
-    (Icon::Videocam, "Video"),
-    (Icon::Monitor, "Display"),
-    (Icon::Esports, "Input"),
-    (Icon::Volume, "Audio"),
-    (Icon::Tune, "Advanced"),
-];
-
-/// One entry of the nav: a working section or one still to come.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum NavItem {
-    Active(Section),
-    Upcoming(usize),
+    /// The schema section a settings page shows.
+    pub fn settings_id(self) -> Option<&'static str> {
+        match self {
+            Section::Video => Some("video"),
+            Section::Display => Some("display"),
+            Section::Input => Some("input"),
+            Section::Audio => Some("audio"),
+            Section::Advanced => Some("advanced"),
+            _ => None,
+        }
+    }
 }
 
 /// The nav, top to bottom.
-const NAV: [NavItem; 9] = [
-    NavItem::Active(Section::Pairing),
-    NavItem::Active(Section::Apps),
-    NavItem::Upcoming(0),
-    NavItem::Upcoming(1),
-    NavItem::Upcoming(2),
-    NavItem::Upcoming(3),
-    NavItem::Upcoming(4),
-    NavItem::Active(Section::Logs),
-    NavItem::Active(Section::Maintenance),
+const NAV: [Section; 9] = [
+    Section::Pairing,
+    Section::Apps,
+    Section::Video,
+    Section::Display,
+    Section::Input,
+    Section::Audio,
+    Section::Advanced,
+    Section::Logs,
+    Section::Maintenance,
 ];
 
 /// The section the window opens on. Test-only: with `CLUEHOST_PIPE` set,
-/// `CLUEHOST_TEST_SECTION=apps|logs|maintenance` opens on that section (captures without
-/// input automation).
+/// `CLUEHOST_TEST_SECTION=apps|video|display|input|audio|advanced|logs|maintenance` opens
+/// on that section (captures without input automation).
 fn initial_section() -> Section {
     let wanted =
         std::env::var_os("CLUEHOST_PIPE").and_then(|_| std::env::var("CLUEHOST_TEST_SECTION").ok());
@@ -96,7 +108,11 @@ fn initial_section() -> Section {
         Some("apps") => Section::Apps,
         Some("logs") => Section::Logs,
         Some("maintenance") => Section::Maintenance,
-        _ => Section::Pairing,
+        Some(id) => SETTINGS
+            .into_iter()
+            .find(|s| s.settings_id() == Some(id))
+            .unwrap_or(Section::Pairing),
+        None => Section::Pairing,
     }
 }
 
@@ -130,6 +146,10 @@ pub struct Shell {
     apps: Entity<AppsView>,
     logs: Entity<LogsView>,
     maintenance: Entity<MaintenanceView>,
+    /// One page per entry of [`SETTINGS`], in that order.
+    settings: Vec<Entity<SettingsView>>,
+    /// Drops a `settings.schema` answer from an earlier connection.
+    schema_generation: u64,
     /// Lo que el marco muestra de Emparejar: el modo y si hay píldora.
     seen: (Mode, bool),
 }
@@ -150,7 +170,17 @@ impl Shell {
         let apps = cx.new(|_| AppsView::new(client.clone()));
         let logs = cx.new(|cx| LogsView::new(client.clone(), window, cx));
         let maintenance = cx.new(|_| MaintenanceView::new(client.clone(), window.window_handle()));
+        let settings: Vec<Entity<SettingsView>> = SETTINGS
+            .iter()
+            .map(|s| {
+                let id = s.settings_id().expect("a settings section");
+                cx.new(|cx| SettingsView::new(client.clone(), id, cx))
+            })
+            .collect();
         let section = initial_section();
+        for (s, view) in SETTINGS.iter().zip(&settings) {
+            view.update(cx, |v, cx| v.set_selected(section == *s, cx));
+        }
         logs.update(cx, |l, cx| l.set_selected(section == Section::Logs, cx));
         maintenance.update(cx, |m, cx| {
             m.set_selected(section == Section::Maintenance, cx)
@@ -194,7 +224,37 @@ impl Shell {
             apps,
             logs,
             maintenance,
+            settings,
+            schema_generation: 0,
         }
+    }
+
+    fn settings_view(&self, section: Section) -> Option<&Entity<SettingsView>> {
+        SETTINGS
+            .iter()
+            .position(|s| *s == section)
+            .and_then(|i| self.settings.get(i))
+    }
+
+    /// `settings.schema`, once per connection, handed to every settings page.
+    fn load_schema(&mut self, cx: &mut Context<Self>) {
+        self.schema_generation += 1;
+        let generation = self.schema_generation;
+        let client = self.client.clone();
+        cx.spawn(async move |this, cx| {
+            let result = client.call("settings.schema", serde_json::json!({})).await;
+            let load = SchemaLoad::from_result(result);
+            this.update(cx, |shell, cx| {
+                if shell.schema_generation != generation {
+                    return;
+                }
+                for view in &shell.settings {
+                    view.update(cx, |v, cx| v.set_schema(load.clone(), cx));
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Switches the section; Logs and Maintenance poll only while they're shown.
@@ -208,6 +268,9 @@ impl Shell {
         self.maintenance.update(cx, |m, cx| {
             m.set_selected(section == Section::Maintenance, cx)
         });
+        for (s, view) in SETTINGS.iter().zip(&self.settings) {
+            view.update(cx, |v, cx| v.set_selected(section == *s, cx));
+        }
         cx.notify();
     }
 
@@ -251,6 +314,14 @@ impl Shell {
                     self.logs.update(cx, |l, cx| l.set_connected(connected, cx));
                     self.maintenance
                         .update(cx, |m, cx| m.set_connected(connected, cx));
+                    for view in &self.settings {
+                        view.update(cx, |v, cx| v.set_connected(connected, cx));
+                    }
+                    if connected {
+                        self.load_schema(cx);
+                    } else {
+                        self.schema_generation += 1;
+                    }
                     cx.notify();
                 }
             }
@@ -258,6 +329,9 @@ impl Shell {
                 self.pairing
                     .update(cx, |p, cx| p.on_host_event(&name, &data, cx));
                 self.apps.update(cx, |a, cx| a.on_host_event(&name, cx));
+                for view in &self.settings {
+                    view.update(cx, |v, cx| v.on_host_event(&name, &data, cx));
+                }
             }
         }
     }
@@ -290,15 +364,7 @@ impl Shell {
                     .child("ClueHost"),
             )
             .when(waiting, |d| d.child(self.render_request_pill(animate, cx)))
-            .children(NAV.map(|item| match item {
-                NavItem::Active(s) => self.render_nav_item(s, cx).into_any_element(),
-                NavItem::Upcoming(i) => {
-                    let (glyph, label) = UPCOMING[i];
-                    nav_pill(glyph, label, Theme::TEXT_FAINT)
-                        .id(SharedString::from(label))
-                        .into_any_element()
-                }
-            }))
+            .children(NAV.map(|s| self.render_nav_item(s, cx)))
     }
 
     fn render_nav_item(&self, s: Section, cx: &mut Context<Self>) -> impl IntoElement {
@@ -381,11 +447,14 @@ impl Shell {
     }
 
     fn render_section(&self) -> gpui::AnyView {
+        if let Some(view) = self.settings_view(self.section) {
+            return view.clone().into();
+        }
         match self.section {
-            Section::Pairing => self.pairing.clone().into(),
             Section::Apps => self.apps.clone().into(),
             Section::Logs => self.logs.clone().into(),
             Section::Maintenance => self.maintenance.clone().into(),
+            _ => self.pairing.clone().into(),
         }
     }
 
@@ -488,9 +557,12 @@ impl Shell {
                                     .bottom_0()
                                     .left_0()
                                     .w_full()
-                                    // Logs scrolls its own list, so it gets a fixed height.
+                                    // Logs and the settings pages scroll on their own (a
+                                    // list, a sticky save bar), so they get a fixed height.
                                     .map(|d| {
-                                        if self.section == Section::Logs {
+                                        if self.section == Section::Logs
+                                            || self.section.settings_id().is_some()
+                                        {
                                             d.flex().flex_col()
                                         } else {
                                             d.overflow_y_scroll()
@@ -537,32 +609,38 @@ mod tests {
 
     #[test]
     fn all_sections_active() {
-        assert_eq!(
-            SECTIONS,
-            [
-                Section::Pairing,
-                Section::Apps,
-                Section::Logs,
-                Section::Maintenance
-            ]
-        );
         assert_eq!(Section::Apps.icon(), Icon::Apps);
         assert_eq!(Section::Logs.title(), "Logs");
         assert_eq!(Section::Logs.icon(), Icon::Description);
         assert_eq!(Section::Maintenance.title(), "Maintenance");
         assert_eq!(Section::Maintenance.icon(), Icon::Build);
-        // Only the settings pages (Task 4) are still to come.
         assert_eq!(
-            UPCOMING.map(|(_, label)| label),
-            ["Video", "Display", "Input", "Audio", "Advanced"]
+            SETTINGS.map(Section::settings_id).iter().flatten().count(),
+            5
         );
-        // The nav keeps its order and lists every section once.
-        let labels = NAV.map(|item| match item {
-            NavItem::Active(s) => s.title(),
-            NavItem::Upcoming(i) => UPCOMING[i].1,
-        });
+    }
+
+    #[test]
+    fn nav_has_settings_sections_active() {
+        let settings = [
+            (Section::Video, "Video", "video", Icon::Videocam),
+            (Section::Display, "Display", "display", Icon::Monitor),
+            (Section::Input, "Input", "input", Icon::Esports),
+            (Section::Audio, "Audio", "audio", Icon::Volume),
+            (Section::Advanced, "Advanced", "advanced", Icon::Tune),
+        ];
+        for (section, title, id, glyph) in settings {
+            assert_eq!(section.title(), title);
+            assert_eq!(section.settings_id(), Some(id));
+            assert_eq!(section.icon(), glyph);
+            // Routable: in the nav exactly once, with its page.
+            assert_eq!(NAV.iter().filter(|&&s| s == section).count(), 1);
+            assert!(SETTINGS.contains(&section));
+        }
+        assert_eq!(Section::Apps.settings_id(), None);
+        // Nothing is still to come: the nav is every section, in order.
         assert_eq!(
-            labels,
+            NAV.map(Section::title),
             [
                 "Pair",
                 "Apps",
@@ -575,9 +653,6 @@ mod tests {
                 "Maintenance"
             ]
         );
-        for s in SECTIONS {
-            assert_eq!(NAV.iter().filter(|&&i| i == NavItem::Active(s)).count(), 1);
-        }
     }
 
     #[test]

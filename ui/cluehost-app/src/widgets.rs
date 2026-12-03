@@ -193,7 +193,7 @@ pub fn pref_row() -> Div {
 }
 
 /// Rótulo de sección: texto tenue a la izquierda y un dato (la cuenta) a la derecha.
-pub fn section_label(text: &'static str, aside: impl Into<SharedString>) -> Div {
+pub fn section_label(text: impl Into<SharedString>, aside: impl Into<SharedString>) -> Div {
     div()
         .flex()
         .justify_between()
@@ -203,7 +203,7 @@ pub fn section_label(text: &'static str, aside: impl Into<SharedString>) -> Div 
         .mx(px(2.))
         .text_size(px(14.))
         .text_color(Theme::TEXT_DIM)
-        .child(text)
+        .child(text.into())
         .child(aside.into())
 }
 
