@@ -38,7 +38,7 @@ test('every key in the tier lists is a setting, and no key has two tiers', () =>
   assert.deepEqual([GAMES_PAGE_KEYS.length, ALWAYS_ON.length, DIAGNOSTICS.length], [15, 0, 0]);
   // No expert tier: those settings are everyday ones in their topic tab.
   assert.equal('EXPERT_KEYS' in tiers, false);
-  assert.equal(tierOf('amd_preanalysis'), 'everyday');
+  assert.equal(tierOf('amd_quality'), 'everyday');
 });
 
 test('no topic tab starts with more than 12 settings outside its folded groups', () => {
@@ -88,7 +88,7 @@ test('every setting but the Debug switches and launcher options shows in its top
   }
   // Former expert settings sit in their own group with the others.
   const picture = layoutOf('picture');
-  assert.ok(picture.groups.find((group) => group.name === 'AMD AMF').settings.some((setting) => setting.key === 'amd_preanalysis'));
+  assert.ok(picture.groups.find((group) => group.name === 'AMD AMF').settings.some((setting) => setting.key === 'amd_quality'));
   assert.ok(picture.groups.find((group) => group.name === 'Bitrate and network').settings.some((setting) => setting.key === 'bitrate_adaptation'));
   assert.ok(layoutOf('pc').groups.find((group) => group.name === 'Tray').settings.some((setting) => setting.key === 'hide_tray_controls'));
   const advanced = layoutOf('advanced');
@@ -100,8 +100,8 @@ test('every setting but the Debug switches and launcher options shows in its top
 });
 
 test('a setting its choices hide stays out of the tab even when changed', () => {
-  const layout = layoutOf('picture', { changed: (setting) => setting.key === 'amd_preanalysis', visible: (setting) => setting.key !== 'amd_preanalysis' });
-  assert.ok(!keysOf(layout.groups).includes('amd_preanalysis'));
+  const layout = layoutOf('picture', { changed: (setting) => setting.key === 'amd_quality', visible: (setting) => setting.key !== 'amd_quality' });
+  assert.ok(!keysOf(layout.groups).includes('amd_quality'));
 });
 
 test('the Games tab lists the launchers as one row to the Games page unless asked for them', () => {
@@ -127,16 +127,16 @@ function byKeyCount(group) {
 }
 
 test('a setting is found where it shows: links, older anchors and the quick switcher', () => {
-  const amf = byKey.get('amd_preanalysis');
+  const amf = byKey.get('amd_quality');
   assert.deepEqual(placeOf(amf), { tab: 'picture', group: 'AMD AMF' });
   assert.equal(placeText(amf), 'Picture › AMD AMF');
-  assert.equal(settingHref(amf), '/settings/picture?setting=amd_preanalysis');
-  assert.equal(settingLink('amd_preanalysis'), '/settings/picture?setting=amd_preanalysis');
+  assert.equal(settingHref(amf), '/settings/picture?setting=amd_quality');
+  assert.equal(settingLink('amd_quality'), '/settings/picture?setting=amd_quality');
   assert.equal(settingHref(byKey.get('stream_preset')), '/settings/picture?setting=stream_preset');
   assert.equal(settingHref(byKey.get('steam_enabled')), '/settings/games?setting=steam_enabled');
   assert.equal(placeText(byKey.get('stream_preset')), 'Picture › Preset');
   const found = results(amf.label, { apps: [], clients: [] }).find((group) => group.id === 'settings');
-  const entry = found.entries.find((candidate) => candidate.id === 'setting:amd_preanalysis');
+  const entry = found.entries.find((candidate) => candidate.id === 'setting:amd_quality');
   assert.match(entry.detail ?? '', /^Picture › AMD AMF$/);
   assert.match(entry.href, /^\/settings\/picture\?setting=/);
   // Anchors of the former Expert section lead back to the topic group; a group of Debug switches leads to them.

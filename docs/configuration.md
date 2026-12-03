@@ -1258,40 +1258,8 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Frame pacing: Display phase lock | `phase_lock` | `true` | Sync host capture timing to the client's display refresh so frames arrive right before scanout. Turn off if a client's refresh is unstable. |
 | Frame pacing: Static screen refresh rate | `minimum_fps_target` | `20` fps | How often to re-send an unchanged screen (does not limit game FPS). Lower values save bandwidth on static desktops. |
 | Frame pacing: Lock to launch frame rate | `limit_framerate` | `false` | Encode at the FPS requested at app launch instead of higher stream rates requested afterward. Keep off so 120/240 Hz clients work. |
-| AMD AMF: Encoding profile | `amd_usage` | `ultralowlatency` (Ultra low latency) | Base AMD AMF profile. Ultra low latency is recommended; other profiles queue frames at 4K and add noticeable delay. |
 | AMD AMF: Quality preset | `amd_quality` | `speed` (Speed) | Balances encode speed against image quality. Speed gives lowest latency; Quality slows 4K encoding significantly, especially on AV1. |
-| AMD AMF: Rate control | `amd_rc` | `vbr_latency` (Latency-constrained VBR) | How AMF enforces the bitrate. Latency-constrained VBR is recommended; unsupported modes fail the stream and quality modes add delay. |
-| AMD AMF: Peak bitrate multiplier | `amd_peak_bitrate_ratio` | `0` (Driver default) | Maximum bitrate bursts allowed as a multiple of the target bitrate. Does not cap single recovery keyframes. |
-| AMD AMF: Rate-control buffer (VBV) | `amd_vbv_buffer_frames` | `0` (Driver default) | Encoder buffer size in frames. Smaller buffers reduce traffic bursts at the cost of picture quality. |
-| AMD AMF: Max frame size | `amd_max_frame_size` | `auto` (Automatic (follow network)) | Caps single-frame size (including recovery keyframes) to fit error correction. Tight caps reduce quality; Driver default allows huge spikes. |
-| AMD AMF: Quality VBR target | `amd_qvbr_quality_level` | `0` | Target quality level for Quality VBR from 1 (lowest) to 51 (highest). Set to 0 for driver default. |
-| AMD AMF: Pre-analysis | `amd_preanalysis` | `false` | Inspects frames before encoding to improve bitrate allocation. Adds ~20 ms of latency on 4K SDR streams and is disabled in HDR. |
-| AMD AMF: Adaptive quantization (VBAQ) | `amd_vbaq` | empty (Default (HEVC/AV1 on, H.264 off)) | Gives smooth areas more bits to reduce blocking. Default enables it for HEVC/AV1 and disables it for H.264. |
-| AMD AMF: Strict buffer limits (HRD) | `amd_enforce_hrd` | `false` | Strictly enforces the decoder buffer model to flatten bitrate spikes. May reduce image quality on some GPUs. |
-| AMD AMF: H.264 entropy coding | `amd_coder` | `auto` (Driver default) | H.264 only. CABAC gives better quality; CAVLC is easier for very old devices to decode. |
-| AMD AMF: Long-term reference frames | `amd_ltr_frames` | `4` frames | Number of reference frames kept so packet loss recovers with a small frame instead of a full keyframe. Set to 0 only if a decoder freezes. |
-| AMD AMF: High-motion quality boost | `amd_high_motion_quality_boost` | `auto` (Driver default) | Asks the AMD driver to improve detail during fast motion where supported. |
-| AMD AMF: SmartAccess Video | `amd_smart_access_video` | `auto` (Driver default) | Share encoding across AMD integrated and discrete GPUs where supported. Set to Off if troubleshooting driver freezes. |
-| AMD AMF: Split-frame encoding | `amd_split_frame` | `auto` (Automatic) | Split HEVC and AV1 frames across dual encoder engines on supported AMD GPUs. |
-| AMD AMF: AV1 latency mode | `amd_av1_latency_mode` | `auto` (Driver default) | Balances AV1 encode speed against GPU power use. Driver default already selects lowest latency with the default profile. |
-| AMD AMF: AV1 screen content tools | `amd_av1_screen_content` | `auto` (Driver default) | AV1 only. Enables coding tools designed to sharpen desktop text and UI elements. |
-| AMD AMF: AV1 tiles | `amd_av1_tiles` | `0` (Automatic) | Number of parallel tiles per AV1 frame. Automatic follows the client's request up to 4; forcing an unsupported count fails the stream. |
 | NVIDIA NVENC: Quality preset | `nvenc_preset` | `1` (P1 (fastest)) | Higher presets (P1-P7) improve compression at the same bitrate but add encode latency. P1 is fastest. |
-| NVIDIA NVENC: Rate control | `nvenc_rate_control` | `cbr` (Constant bitrate) | Constant bitrate (CBR) keeps network traffic steady. Variable bitrate (VBR) lets complex scenes burst higher, which can drop packets on weak links. |
-| NVIDIA NVENC: VBR target quality | `nvenc_target_quality` | `0` | Target quality for Variable bitrate (lower is sharper and uses more bandwidth). Set to 0 for automatic. |
-| NVIDIA NVENC: Peak bitrate multiplier | `nvenc_peak_bitrate_ratio` | `1.5` (1.5× stream bitrate) | Maximum bitrate burst allowed in Variable bitrate mode. Higher values improve busy scenes but create larger network bursts. |
-| NVIDIA NVENC: Multi-pass encoding | `nvenc_twopass` | `quarter_res` (Quarter resolution) | Runs a quick analysis pass to smooth bitrate and prevent spikes. Quarter resolution is recommended; Off can cause packet loss. |
-| NVIDIA NVENC: Spatial adaptive quantization | `nvenc_spatial_aq` | `true` | Gives flat areas more bits to reduce visible blocking with no latency penalty. Recommended for game streaming. |
-| NVIDIA NVENC: Temporal adaptive quantization | `nvenc_temporal_aq` | `false` | Allocates extra bits to parts of the picture that stay static across frames. Unsupported GPUs ignore it with a warning. |
-| NVIDIA NVENC: Split-frame encoding | `nvenc_split_encode` | `auto` (Automatic) | Splits HEVC and AV1 frames across multiple NVENC engines for higher speed. Turn off or use Driver decides if seams appear at low bitrates. |
-| NVIDIA NVENC: Frame size headroom (%) | `nvenc_vbv_increase` | `0` % | Allows single frames to exceed the average bitrate budget by this percentage. Improves busy scenes but can cause packet loss on weaker networks. |
-| NVIDIA NVENC: Weighted prediction | `nvenc_weighted_prediction` | `false` | Improves quality during fades and lighting transitions. Disables HEVC split-frame encoding and requires GPU compute color conversion off. |
-| NVIDIA NVENC: Use CAVLC for H.264 | `nvenc_h264_cavlc` | `false` | Use simpler CAVLC entropy coding instead of CABAC for H.264 (requires ~10% more bitrate for equal quality). |
-| NVIDIA NVENC: Insert filler data | `nvenc_insert_filler_data` | `false` | Pads simple frames with dummy data to maintain a strict constant bitrate. Wastes bandwidth; leave off unless required by your network. |
-| NVIDIA NVENC: H.264 minimum QP | `nvenc_min_qp_h264` | `0` (off) | Minimum quantization parameter for H.264 (0-51; 0 disables). |
-| NVIDIA NVENC: HEVC minimum QP | `nvenc_min_qp_hevc` | `0` (off) | Minimum quantization parameter for HEVC (0-51; 0 disables). |
-| NVIDIA NVENC: AV1 minimum QP | `nvenc_min_qp_av1` | `0` (off) | Minimum quantization parameter for AV1 (0-255; 0 disables). |
-| NVIDIA NVENC: Maximum GPU clocks while streaming | `nvenc_latency_over_power` | `true` | Sets NVIDIA power management to Prefer maximum performance for Rubylight so encoding stays fast even in light games or desktop use. |
 | Mode substitutions: Mode substitutions (JSON) | `dd_mode_remapping` | `{"mixed": [], "resolution_only": [], "refresh_rate_only": []}` | Remap requested resolution and FPS to custom display modes before applying. |
 | RTSS: RTSS install folder | `rtss_install_path` | empty | Folder where RivaTuner Statistics Server (RTSS) is installed. Leave empty to auto-detect in Program Files. |
 | RTSS: RTSS sync mode | `rtss_frame_limit_type` | `async` (Asynchronous) | RTSS frame-limiting timing mode (virtual displays choose their own unless overridden). |

@@ -575,10 +575,8 @@ impl Encoder {
             let range = OutputRange::configure(config.codec, config.full_range(), |name, full| {
                 e.property_raw(name, gpu::boolean(full))
             });
-            let requested_ltr =
-                butterpollo_media_policy::encoder_policy::amf_ltr_requested(options, config);
-            let ltr_count =
-                butterpollo_media_policy::encoder_policy::amf_ltr_frames(options, config);
+            let requested_ltr = butterpollo_media_policy::encoder_policy::amf_ltr_requested(config);
+            let ltr_count = butterpollo_media_policy::encoder_policy::amf_ltr_frames(config);
             if ltr_count < requested_ltr {
                 tracing::info!(
                     requested_ltr,
@@ -589,7 +587,7 @@ impl Encoder {
                 );
             }
             e.configure_ltr(ltr_count);
-            e.request_split_frame(options);
+            e.request_split_frame();
             e.apply_probe_properties(options)?;
             let hevc_request = if allow_hevc_intra_refresh {
                 butterpollo_media_policy::encoder_policy::amf_hevc_intra_refresh(config)

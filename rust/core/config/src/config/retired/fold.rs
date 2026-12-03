@@ -1,5 +1,5 @@
 //! Folding earlier multi-key settings into their current single-setting representations.
-use super::super::retired_gen::{FOLDED_KEYS, LIBRARY_SYNC_OPTIONS, MIN_QP, RENAMED_KEYS};
+use super::super::retired_gen::{FOLDED_KEYS, LIBRARY_SYNC_OPTIONS, RENAMED_KEYS};
 use super::super::{parse_boolean, parse_integer, unquote};
 use std::collections::BTreeMap;
 
@@ -31,8 +31,6 @@ pub const PYROWAVE_FEC: &str = "pyrowave_critical_fec_percentage";
 pub const DD_DISCONNECT_BEHAVIOR: &str = "dd_disconnect_behavior";
 /// The setting folded into [`DD_DISCONNECT_BEHAVIOR`].
 pub const DD_REVERT_ON_DISCONNECT: &str = "dd_config_revert_on_disconnect";
-/// The retired Minimum quantizer switch of NVIDIA NVENC.
-pub const MIN_QP_SWITCH: &str = "nvenc_enable_min_qp";
 /// Updates (`off`, `tell_me`, `install`).
 pub const UPDATES: &str = "updates";
 pub const AUTO_UPDATE: &str = "auto_update";
@@ -410,44 +408,11 @@ pub fn fold_disconnect_behavior(layer: &mut serde_json::Map<String, serde_json::
     true
 }
 
-/// Whether a saved Minimum quantizer switch was on.
-pub fn min_qp_switch_on(value: &str) -> bool {
-    parse_boolean(value).unwrap_or(false)
-}
-
-/// The minimum QPs of a layer holding the retired Minimum quantizer switch.
-pub fn fold_min_qp(
-    layer: &mut serde_json::Map<String, serde_json::Value>,
-    held: impl Fn(&str) -> bool,
-    reset: bool,
-) -> bool {
-    let Some(switch) = layer.remove(MIN_QP_SWITCH) else {
-        return false;
-    };
-    let on = match &switch {
-        serde_json::Value::String(text) => min_qp_switch_on(text),
-        serde_json::Value::Null => false,
-        other => min_qp_switch_on(&other.to_string()),
-    };
-    for &(key, default) in MIN_QP {
-        if on {
-            if !layer.contains_key(key) && !held(key) {
-                layer.insert(key.to_owned(), default.into());
-            }
-        } else if reset {
-            layer.insert(key.to_owned(), serde_json::Value::Null);
-        } else {
-            layer.insert(key.to_owned(), 0.into());
-        }
-    }
-    true
-}
-
 /// Retired/renamed keys that already existed before v7.0.0 folded
 /// `nvenc_enable_min_qp` and the per-launcher `library_*` sync switches.
 /// Kept as a frozen list so keys retired in 7.1+ (such as
 /// `playnite_focus_exit_on_first`) never mark a v7.0.x config as pre-7.0
-/// and wipe active `nvenc_min_qp_*` or re-enable per-launcher sync.
+/// and re-enable per-launcher sync.
 const PRE_7_0_RETIRED_KEYS: &[&str] = &[
     // Folded before v7.0.0:
     "dd_hdr_request_override",
@@ -476,31 +441,11 @@ pub fn holds_retired_settings(values: &BTreeMap<String, String>) -> bool {
     })
 }
 
-/// Whether a configuration file predates v7.0.0's `nvenc_min_qp_*` and
-/// `library_*` sync migrations.
+/// Whether a configuration file predates v7.0.0's `library_*` sync migrations.
 pub fn predates_7_0_migrations(values: &BTreeMap<String, String>) -> bool {
     values
         .keys()
         .any(|key| PRE_7_0_RETIRED_KEYS.contains(&key.as_str()))
-}
-
-/// The minimum QPs of a configuration file ([`fold_min_qp`] over its settings).
-pub fn fold_min_qp_values(values: &mut BTreeMap<String, String>, old_file: bool) -> bool {
-    let on = match values.remove(MIN_QP_SWITCH) {
-        Some(switch) => min_qp_switch_on(&switch),
-        None if old_file => false,
-        None => return false,
-    };
-    for &(key, default) in MIN_QP {
-        if on {
-            values
-                .entry(key.to_owned())
-                .or_insert_with(|| default.to_string());
-        } else {
-            values.remove(key);
-        }
-    }
-    true
 }
 
 /// Updates for what one layer saved.

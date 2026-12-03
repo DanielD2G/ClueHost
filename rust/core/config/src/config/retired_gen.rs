@@ -11,7 +11,6 @@ pub const RETIRED_VALUES: &[(&str, &str, &str)] = &[
 /// Settings saved under an earlier name and the name the host reads now.
 pub const RENAMED_KEYS: &[(&str, &str)] = &[
     ("rtss_path", "rtss_install_path"),
-    ("nvenc_force_split_encode", "nvenc_split_encode"),
     ("rtx_hdr_peak_brightness", "hdr_peak_brightness"),
     (
         "frame_limiter_auto_virtual_framegen",
@@ -105,6 +104,43 @@ pub const REMOVED_KEYS: &[&str] = &[
     "legacy_ordering",
     "envvar_compatibility_mode",
     "lossless_scaling_legacy_auto_detect",
+    "nvenc_force_split_encode",
+    "nvenc_enable_min_qp",
+    "amd_usage",
+    "amd_rc",
+    "amd_peak_bitrate_ratio",
+    "amd_vbv_buffer_frames",
+    "amd_max_frame_size",
+    "amd_qvbr_quality_level",
+    "amd_preanalysis",
+    "amd_vbaq",
+    "amd_enforce_hrd",
+    "amd_coder",
+    "amd_ltr_frames",
+    "amd_high_motion_quality_boost",
+    "amd_smart_access_video",
+    "amd_split_frame",
+    "amd_av1_latency_mode",
+    "amd_av1_screen_content",
+    "amd_av1_tiles",
+    "nvenc_rate_control",
+    "nvenc_target_quality",
+    "nvenc_peak_bitrate_ratio",
+    "nvenc_twopass",
+    "nvenc_spatial_aq",
+    "nvenc_temporal_aq",
+    "nvenc_split_encode",
+    "nvenc_latency_over_power",
+    "nvidia_virtual_display_vsync",
+    "nvenc_vbv_increase",
+    "nvenc_weighted_prediction",
+    "nvenc_h264_cavlc",
+    "nvenc_insert_filler_data",
+    "nvenc_min_qp_h264",
+    "nvenc_min_qp_hevc",
+    "nvenc_min_qp_av1",
+    "amd_av1_cdf_update",
+    "amd_av1_cdf_frame_end",
 ];
 
 /// Prefixes of removed Quick Sync and software encoders.
@@ -121,16 +157,8 @@ pub const FOLDED_KEYS: &[&str] = &[
     "remote_monitor_disconnect_on_stream_end",
     "remote_monitor_disconnect_on_client_disconnect",
     "dd_config_revert_on_disconnect",
-    "nvenc_enable_min_qp",
     "auto_update",
     "playnite_focus_exit_on_first",
-];
-
-/// Minimum QP keys and their old defaults when the retired switch was on.
-pub const MIN_QP: &[(&str, i64)] = &[
-    ("nvenc_min_qp_h264", 19),
-    ("nvenc_min_qp_hevc", 23),
-    ("nvenc_min_qp_av1", 23),
 ];
 
 /// App record keys Rubylight no longer reads.

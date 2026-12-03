@@ -345,7 +345,7 @@ test("with Automatic, the encoder settings of this PC's GPU are shown", async t 
   const preset = setting(page, 'nvenc_preset');
   await preset.waitFor();
   assert.equal(await preset.locator('.dependency').count(), 0, 'NVENC settings are in effect, not conditional');
-  assert.equal(await setting(page, 'amd_usage').count(), 0);
+  assert.equal(await setting(page, 'amd_quality').count(), 0);
   assert.equal(await setting(page, 'qsv_preset').count(), 0);
   assert.equal(await setting(page, 'sw_preset').count(), 0);
   assert.deepEqual(await setting(page, 'encoder').getByRole('combobox').locator('option').allInnerTexts(),
@@ -353,14 +353,10 @@ test("with Automatic, the encoder settings of this PC's GPU are shown", async t 
   if (process.env.BUTTERPOLLO_TEST_ARTIFACTS) {
     await page.screenshot({ path: path.join(process.env.BUTTERPOLLO_TEST_ARTIFACTS, 'settings-encoders-nvenc-desktop.png'), fullPage: true });
   }
-  // Target quality follows variable bitrate.
-  assert.equal(await setting(page, 'nvenc_target_quality').count(), 0);
-  await setting(page, 'nvenc_rate_control').getByRole('combobox').selectOption('vbr');
-  await setting(page, 'nvenc_target_quality').waitFor();
   // Choosing AMF swaps the groups.
   await setting(page, 'encoder').getByRole('combobox').selectOption('amf');
   await fold(page, 'AMD AMF').locator(':scope > summary').click();
-  await setting(page, 'amd_usage').waitFor();
+  await setting(page, 'amd_quality').waitFor();
   assert.equal(await setting(page, 'nvenc_preset').count(), 0);
 });
 
@@ -403,7 +399,7 @@ test('editing a dependency does not hide unsaved child settings and review keeps
 
 
 test('six tabs show every setting, fold the long groups, and keep customized counts visible', async t => {
-  const { page, writes } = await fixture(t, { fec_percentage: 30, amd_usage: 'webcam', custom_setting: 'keep' });
+  const { page, writes } = await fixture(t, { fec_percentage: 30, amd_quality: 'quality', custom_setting: 'keep' });
   await page.goto(base + '/settings/video');
   await page.waitForURL(base + '/settings/picture');
   const groups = page.getByRole('navigation', { name: 'Settings tabs' });
@@ -412,7 +408,7 @@ test('six tabs show every setting, fold the long groups, and keep customized cou
   const amf = fold(page, 'AMD AMF');
   assert.equal(await amf.evaluate(node => node.open), true);
   assert.match(await amf.locator(':scope > summary').innerText(), /1 customized/);
-  assert.equal(await fold(page, 'Capture troubleshooting').evaluate(node => node.open), false);
+  assert.equal(await fold(page, 'Frame pacing').evaluate(node => node.open), false);
   // No second fold: every other setting is on the page.
   assert.equal(await page.locator('main details.advanced').count(), 0);
   assert.equal(await setting(page, 'max_bitrate').isVisible(), true);

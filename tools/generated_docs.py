@@ -136,9 +136,6 @@ def compile_pred_fn(rule, used_rules):
 def compile_caution_fn(rule, used_rules):
     if 'ref' in rule:
         used_rules.add(rule['ref'])
-        if rule['ref'] == 'amfUsageCaution':
-            used_rules.add('read')
-            return "(values) => amfUsageCaution(read(values, 'amd_usage', 'ultralowlatency'))"
         return rule['ref']
     collect_refs(rule['when'], used_rules)
     return f'(values) => ({compile_pred(rule["when"])} ? {ts_str(rule["message"])} : undefined)'
@@ -476,14 +473,6 @@ def render_rust_retired(cat, _existing):
     lines.extend([
         '];',
         '',
-        '/// Minimum QP keys and their old defaults when the retired switch was on.',
-        'pub const MIN_QP: &[(&str, i64)] = &[',
-    ])
-    for item in ret['min_qp']:
-        lines.append(f'    ({rs_str(item["key"])}, {item["default"]}),')
-    lines.extend([
-        '];',
-        '',
         '/// App record keys Rubylight no longer reads.',
         'pub const REMOVED_APP_KEYS: &[&str] = &['
         + ', '.join(rs_str(k) for k in ret['removed_app_keys']) + '];',
@@ -582,19 +571,6 @@ def render_web_rules(cat, _existing):
         '',
         'export function pyrowaveCustomFec(values: Values): boolean {',
         '  return values.pyrowave_critical_fec_percentage != null && Number(values.pyrowave_critical_fec_percentage) !== Number(values.fec_percentage ?? 20);',
-        '}',
-        '',
-        'export function amfUsageCaution(usage: string): string | undefined {',
-        '  switch (usage) {',
-        "    case 'lowlatency_high_quality':",
-        "      return 'Slower than Ultra low latency: about 0.4 ms more per HEVC frame and 0.9 ms per AV1 frame at 1440p120 (RX 7900 XT).';",
-        "    case 'auto':",
-        '      return "Adds delay: the driver\'s default is its transcoding profile, which leaves the low-latency modes off and queues frames at 4K.";',
-        "    case 'transcoding': case 'lowlatency': case 'high_quality':",
-        "      return 'Adds delay: this profile queues frames at 4K. Ultra low latency is the fastest.';",
-        '    default:',
-        '      return undefined;',
-        '  }',
         '}',
         '',
         'export function rtssReflexCaution(values: Values): string | undefined {',

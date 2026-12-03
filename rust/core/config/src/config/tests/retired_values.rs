@@ -364,7 +364,8 @@ fn settings_under_an_earlier_name_are_read_under_the_current_one() {
     // What the host used before through its fallbacks, now under the
     // names the console shows.
     assert_eq!(c.get("rtss_install_path", ""), "D:\\Tools\\RTSS");
-    assert_eq!(c.get("nvenc_split_encode", "auto"), "driver_decides");
+    assert!(!c.values.contains_key("nvenc_split_encode"));
+    assert!(!c.values.contains_key("nvenc_force_split_encode"));
     assert_eq!(c.integer("hdr_peak_brightness", 0), 1400);
     assert_eq!(c.get("virtual_display_refresh", ""), "vrr");
     assert!(!c.values.contains_key("experimental_packed_444"));
@@ -376,13 +377,12 @@ fn settings_under_an_earlier_name_are_read_under_the_current_one() {
     assert_eq!(c.port().unwrap(), 48123);
     // With both names set the host read the current one; it stays.
     let both = Config::parse(
-            "rtss_install_path = C:\\RTSS\nrtss_path = D:\\RTSS\nnvenc_split_encode = disabled\nnvenc_force_split_encode = forced\nhdr_peak_brightness = 1000\nrtx_hdr_peak_brightness = 1400\n",
+            "rtss_install_path = C:\\RTSS\nrtss_path = D:\\RTSS\nhdr_peak_brightness = 1000\nrtx_hdr_peak_brightness = 1400\n",
         )
         .unwrap();
     assert_eq!(both.get("rtss_install_path", ""), "C:\\RTSS");
-    assert_eq!(both.get("nvenc_split_encode", ""), "disabled");
     assert_eq!(both.integer("hdr_peak_brightness", 0), 1000);
-    assert_eq!(both.values.len(), 3);
+    assert_eq!(both.values.len(), 2);
     assert_eq!(current_name("rtss_path"), "rtss_install_path");
     assert_eq!(current_name("rtss_install_path"), "rtss_install_path");
     assert_eq!(current_name("port"), "port");
@@ -492,10 +492,10 @@ fn a_saved_configuration_holds_settings_under_their_current_names() {
 
 #[test]
 fn a_setting_sent_under_an_earlier_name_is_saved_under_the_current_one() {
-    let mut config = Config::parse("nvenc_split_encode = disabled\n").unwrap();
-    change(&mut config, "nvenc_force_split_encode", "forced").unwrap();
-    assert_eq!(config.get("nvenc_split_encode", ""), "forced");
-    assert!(!config.values.contains_key("nvenc_force_split_encode"));
+    let mut config = Config::parse("hdr_peak_brightness = 1000\n").unwrap();
+    change(&mut config, "rtx_hdr_peak_brightness", "1400").unwrap();
+    assert_eq!(config.get("hdr_peak_brightness", ""), "1400");
+    assert!(!config.values.contains_key("rtx_hdr_peak_brightness"));
     // Sent together, the current name wins, as in the file.
     let mut object = serde_json::Map::new();
     object.insert("rtss_path".into(), "D:\\Old".into());

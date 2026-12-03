@@ -75,19 +75,6 @@ export function pyrowaveCustomFec(values: Values): boolean {
   return values.pyrowave_critical_fec_percentage != null && Number(values.pyrowave_critical_fec_percentage) !== Number(values.fec_percentage ?? 20);
 }
 
-export function amfUsageCaution(usage: string): string | undefined {
-  switch (usage) {
-    case 'lowlatency_high_quality':
-      return 'Slower than Ultra low latency: about 0.4 ms more per HEVC frame and 0.9 ms per AV1 frame at 1440p120 (RX 7900 XT).';
-    case 'auto':
-      return "Adds delay: the driver's default is its transcoding profile, which leaves the low-latency modes off and queues frames at 4K.";
-    case 'transcoding': case 'lowlatency': case 'high_quality':
-      return 'Adds delay: this profile queues frames at 4K. Ultra low latency is the fastest.';
-    default:
-      return undefined;
-  }
-}
-
 export function rtssReflexCaution(values: Values): string | undefined {
   const encoders = values[NATIVE_ENCODERS];
   const reflex = read(values, 'rtss_frame_limit_type', 'async').toLowerCase().replace(/[^a-z0-9]/g, '') === 'nvidiareflex';
@@ -156,11 +143,6 @@ export const gripOptions: Option[] = [
   { value: 'touchpad', label: 'Touchpad click' },
   { value: 'misc', label: 'Share (Xbox) / Mute (DualSense)' },
 ];
-export const tristate: Option[] = [
-  { value: 'auto', label: 'Driver default' },
-  { value: 'enabled', label: 'On' },
-  { value: 'disabled', label: 'Off' },
-];
 export const adjust: Option[] = [
   { value: 'disabled', label: 'Keep current' },
   { value: 'auto', label: 'Match device' },
@@ -190,5 +172,3 @@ export const rotations: Option[] = [
 ];
 
 export const switchWords: Aliases = { match: 'case', spellings: { '0': 'disabled', '1': 'enabled', true: 'enabled', yes: 'enabled', enable: 'enabled', on: 'enabled', false: 'disabled', no: 'disabled', disable: 'disabled', off: 'disabled' } };
-export const coderWords: Aliases = { spellings: { ac: 'cabac', vlc: 'cavlc' } };
-export const splitWords: Aliases = { match: 'case', spellings: { '0': 'disabled', '1': 'enabled', true: 'enabled', yes: 'enabled', enable: 'enabled', on: 'enabled', false: 'disabled', no: 'disabled', disable: 'disabled', off: 'disabled' } };
