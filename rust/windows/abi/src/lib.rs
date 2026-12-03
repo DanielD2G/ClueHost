@@ -69,10 +69,10 @@ mod tests {
 
     #[test]
     fn precompiled_shaders_embed_valid_dxbc() {
-        let vertex = shaders::shader_bytecode(b"vertex\0", b"vs_5_0\0")
-            .expect("vertex shader bytecode embedded");
-        assert!(vertex.starts_with(b"DXBC"), "expected DXBC magic header");
-        assert!(shaders::shader_bytecode(b"missing\0", b"ps_5_0\0").is_none());
+        let compute = shaders::shader_bytecode(b"yuv420_cs\0", b"cs_5_0\0")
+            .expect("compute shader bytecode embedded");
+        assert!(compute.starts_with(b"DXBC"), "expected DXBC magic header");
+        assert!(shaders::shader_bytecode(b"missing\0", b"cs_5_0\0").is_none());
         for (entry, target) in [
             (&b"vertex\0"[..], &b"vs_5_0\0"[..]),
             (&b"prepare\0"[..], &b"ps_5_0\0"[..]),

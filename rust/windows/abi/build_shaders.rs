@@ -39,18 +39,9 @@ const CACHE_DIR_ENV: &str = "BUTTERPOLLO_SHADER_CACHE_DIR";
 const CACHE_SCHEMA_VERSION: &[u8] = b"rl-dxbc-v1\0";
 
 #[cfg(any(windows, test))]
-const ENTRIES: [(&str, &str); 41] = [
-    ("vertex", "vs_5_0"),
-    ("luma", "ps_5_0"),
-    ("chroma", "ps_5_0"),
-    ("pyro_y", "ps_5_0"),
-    ("pyro_u", "ps_5_0"),
-    ("pyro_v", "ps_5_0"),
-    ("pyro_444", "ps_5_0"),
+const ENTRIES: [(&str, &str); 19] = [
     ("yuv420_cs", "cs_5_0"),
     ("chroma_pack_cs", "cs_5_0"),
-    ("chroma_pack_y", "ps_5_0"),
-    ("chroma_pack_uv", "ps_5_0"),
     ("pyro_cs", "cs_5_0"),
     ("yuv420_focus_cs", "cs_5_0"),
     ("focus_map_cs", "cs_5_0"),
@@ -59,20 +50,8 @@ const ENTRIES: [(&str, &str); 41] = [
     ("yuv420_menu_cs", "cs_5_0"),
     ("chroma_pack_menu_cs", "cs_5_0"),
     ("pyro_menu_cs", "cs_5_0"),
-    ("menu_luma", "ps_5_0"),
-    ("menu_chroma", "ps_5_0"),
-    ("menu_chroma_pack_y", "ps_5_0"),
-    ("menu_chroma_pack_uv", "ps_5_0"),
-    ("menu_pyro_y", "ps_5_0"),
-    ("menu_pyro_u", "ps_5_0"),
-    ("menu_pyro_v", "ps_5_0"),
-    ("menu_pyro_444", "ps_5_0"),
     // NVENC's native 4:4:4 input (`gpu_color::Layout::Ayuv`, `Planes444`,
     // and `compute::OutputLayout::Ayuv`).
-    ("yuv444_ayuv", "ps_5_0"),
-    ("yuv444_planes", "ps_5_0"),
-    ("menu_yuv444_ayuv", "ps_5_0"),
-    ("menu_yuv444_planes", "ps_5_0"),
     ("yuv444_ayuv_cs", "cs_5_0"),
     ("yuv444_ayuv_menu_cs", "cs_5_0"),
     ("yuv444_ayuv_focus_cs", "cs_5_0"),
@@ -86,8 +65,6 @@ const ENTRIES: [(&str, &str); 41] = [
     ("frame_warp_hud_cs", "cs_5_0"),
     ("frame_warp_score_cs", "cs_5_0"),
     ("frame_warp_bits_cs", "cs_5_0"),
-    // AMF video converter's HLG input (`amf::vpe`).
-    ("hlg_scene_cs", "cs_5_0"),
 ];
 
 #[cfg(all(windows, not(test)))]
