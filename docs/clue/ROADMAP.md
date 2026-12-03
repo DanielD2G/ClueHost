@@ -53,7 +53,7 @@ Mediciones de Clue (TB323FU a 165 Hz, HEVC 150 Mbps, Vibepollo P1 con split-fram
 | F2 follow-present | Implementado, apagado por defecto | En el host, −2 ms de present→snapshot. Con reloj sincronizado (F3), captura→pantalla no cambia (±1 ms entre rondas) |
 | F3 captureTiming | Hecho (instrumentación) | ClueHost manda el present de DWM y Clue (`feat/capture-timing`) negocia, sincroniza el reloj y registra captura→completo (p50 ~5 ms) y captura→pantalla. Falta el reporte de fase de vsync y el feedback por frame |
 | Solo Windows | Hecho (archivos enteros) | Rama `clue/windows-only` integrada. Quedan bloques `#ifdef` en archivos compartidos y submódulos de Linux |
-| App nativa, etapa 1 | Hecho | `cluehost-app.exe` (Rust/GPUI) con pipe de control `\.\pipe\ClueHost.Control`, bandeja y la sección Emparejar (diseño "Momento"). `install.sh` la instala. A/B: el host no cambia (hostLatency 1.7 / 2.0 ms en los dos builds) |
+| App nativa, etapa 1 | Hecho | `cluehost-app.exe` (Rust/GPUI) con pipe de control `\\.\pipe\ClueHost.Control`, bandeja y la sección Emparejar (diseño "Momento"). `install.sh` la instala. A/B: el host no cambia (hostLatency 1.7 / 2.0 ms en los dos builds) |
 
 Informes: [measurements/2026-12-02-f0-f1-f2.md](measurements/2026-12-02-f0-f1-f2.md), [measurements/2026-12-02-f3-capture-timing.md](measurements/2026-12-02-f3-capture-timing.md) y [measurements/2026-12-03-native-ui-stage1.md](measurements/2026-12-03-native-ui-stage1.md).
 
