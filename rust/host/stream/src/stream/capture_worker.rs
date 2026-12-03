@@ -206,8 +206,23 @@ fn release_deferred_capture<C>(mut released: impl FnMut() -> bool, deferred: Opt
     drop(capture);
 }
 
+trait CursorPolicyTarget {
+    fn set_cursor_capture(&mut self, enabled: bool) -> Result<()>;
+    fn set_hardware_cursor(&mut self, enabled: bool);
+}
+
+impl CursorPolicyTarget for Capture {
+    fn set_cursor_capture(&mut self, enabled: bool) -> Result<()> {
+        Capture::set_cursor_capture(self, enabled)
+    }
+
+    fn set_hardware_cursor(&mut self, enabled: bool) {
+        Capture::set_hardware_cursor(self, enabled);
+    }
+}
+
 fn apply_cursor_policy(
-    capture: &mut Capture,
+    capture: &mut impl CursorPolicyTarget,
     policies: &CursorPolicyTracker,
     last_rev: &mut u64,
     force: bool,
@@ -647,7 +662,6 @@ impl Media {
                 let mut fullscreen_exited_since: Option<Instant> = None;
                 let mut stall = PhysicalWgcStall::default();
                 let mut origin = 0u64;
-                let mut cursor_policy_rev = 0u64;
                 while !worker_stop.load(Ordering::Acquire) {
                     apply_cursor_policy(
                         active_capture.as_mut().expect("active capture"),
@@ -756,6 +770,12 @@ impl Media {
                                     target = next.clone();
                                     *worker_active_output.write().unwrap() = next.0.clone();
                                     capture.set_claim_grid(worker_grid.clone());
+                                    apply_cursor_policy(
+                                        capture,
+                                        &worker_cursor_policies,
+                                        &mut cursor_policy_rev,
+                                        true,
+                                    );
                                     *worker_backend.lock().unwrap() = capture.backend();
                                     last_frame = Instant::now();
                                     target_rev = next_rev;
@@ -819,6 +839,12 @@ impl Media {
                             }
                             opened_display = worker_targets.display_target();
                             capture.set_claim_grid(worker_grid.clone());
+                            apply_cursor_policy(
+                                capture,
+                                &worker_cursor_policies,
+                                &mut cursor_policy_rev,
+                                true,
+                            );
                             *worker_backend.lock().unwrap() = capture.backend();
                             last_frame = Instant::now();
                             target_rev = reopened_rev;
@@ -939,6 +965,12 @@ impl Media {
                                     }
                                     opened_display = worker_targets.display_target();
                                     capture.set_claim_grid(worker_grid.clone());
+                                    apply_cursor_policy(
+                                        capture,
+                                        &worker_cursor_policies,
+                                        &mut cursor_policy_rev,
+                                        true,
+                                    );
                                     *worker_backend.lock().unwrap() = capture.backend();
                                     last_frame = Instant::now();
                                     continue;
@@ -1016,6 +1048,12 @@ impl Media {
                                 }
                                 opened_display = worker_targets.display_target();
                                 capture.set_claim_grid(worker_grid.clone());
+                                apply_cursor_policy(
+                                    capture,
+                                    &worker_cursor_policies,
+                                    &mut cursor_policy_rev,
+                                    true,
+                                );
                                 *worker_backend.lock().unwrap() = capture.backend();
                                 last_frame = Instant::now();
                                 continue;
@@ -1139,6 +1177,12 @@ impl Media {
                             }
                             opened_display = worker_targets.display_target();
                             capture.set_claim_grid(worker_grid.clone());
+                            apply_cursor_policy(
+                                capture,
+                                &worker_cursor_policies,
+                                &mut cursor_policy_rev,
+                                true,
+                            );
                             *worker_backend.lock().unwrap() = capture.backend();
                             last_frame = Instant::now();
                         }
@@ -1394,6 +1438,114 @@ mod tests {
         assert_eq!(
             flowing.on_empty_poll(Duration::from_secs(3600), true, "wgc", true),
             (None, PhysicalWgcRecovery::None)
+        );
+    }
+
+    #[test]
+    fn apply_cursor_policy_reapplies_unchanged_revision_when_forced_after_reopen() {
+        #[derive(Debug, PartialEq, Eq)]
+        struct FakeCapture {
+            wgc_cursor_capture: bool,
+            idd_hardware_cursor: bool,
+        }
+        impl CursorPolicyTarget for FakeCapture {
+            fn set_cursor_capture(&mut self, enabled: bool) -> Result<()> {
+                self.wgc_cursor_capture = enabled;
+                Ok(())
+            }
+            fn set_hardware_cursor(&mut self, enabled: bool) {
+                self.idd_hardware_cursor = enabled;
+            }
+        }
+
+        let latest = Latest::new();
+        let consumer = latest.subscribe(Weak::new()).unwrap();
+        let tracker = CursorPolicyTracker::default();
+        tracker.update(
+            &consumer,
+            state::CursorPolicy {
+                idd_hardware_cursor: false,
+                wgc_cursor_capture: true,
+            },
+        );
+
+        let mut last_rev = 0u64;
+        let mut initial = FakeCapture {
+            wgc_cursor_capture: false,
+            idd_hardware_cursor: true,
+        };
+        apply_cursor_policy(&mut initial, &tracker, &mut last_rev, true);
+        assert_eq!(last_rev, 1);
+        assert_eq!(
+            initial,
+            FakeCapture {
+                wgc_cursor_capture: true,
+                idd_hardware_cursor: false,
+            }
+        );
+
+        // Simulate reopen / in-place switch: a fresh Capture starts from static config defaults
+        // while `CursorPolicyTracker` revision has not changed.
+        let mut reopened = FakeCapture {
+            wgc_cursor_capture: false,
+            idd_hardware_cursor: true,
+        };
+        apply_cursor_policy(&mut reopened, &tracker, &mut last_rev, false);
+        assert_eq!(
+            reopened,
+            FakeCapture {
+                wgc_cursor_capture: false,
+                idd_hardware_cursor: true,
+            },
+            "non-forced poll skips unchanged revision"
+        );
+
+        apply_cursor_policy(&mut reopened, &tracker, &mut last_rev, true);
+        assert_eq!(
+            reopened,
+            FakeCapture {
+                wgc_cursor_capture: true,
+                idd_hardware_cursor: false,
+            },
+            "forced apply after reopen must re-apply unchanged revision"
+        );
+    }
+
+    #[test]
+    fn every_set_claim_grid_in_capture_worker_reapplies_cursor_policy() {
+        let source = include_str!("capture_worker.rs").replace("\r\n", "\n");
+        let prod = &source[..source
+            .find("#[cfg(test)]")
+            .expect("capture_worker.rs test module")];
+        assert_eq!(
+            prod.matches("let mut cursor_policy_rev = 0u64;").count(),
+            1,
+            "cursor_policy_rev must be declared once without inner loop shadowing"
+        );
+        let needle = "capture.set_claim_grid(worker_grid.clone());";
+        let mut start = 0usize;
+        let mut count = 0usize;
+        while let Some(offset) = prod[start..].find(needle) {
+            count += 1;
+            let after = &prod[start + offset + needle.len()..];
+            let compact: String = after
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .take(100)
+                .collect();
+            assert!(
+                compact.starts_with(
+                    "apply_cursor_policy(capture,&worker_cursor_policies,&mutcursor_policy_rev,true,);"
+                ) || compact.starts_with(
+                    "apply_cursor_policy(capture,&worker_cursor_policies,&mutcursor_policy_rev,true);"
+                ),
+                "set_claim_grid site #{count} must immediately call apply_cursor_policy(..., true), found: {compact}"
+            );
+            start += offset + needle.len();
+        }
+        assert_eq!(
+            count, 6,
+            "expected initial open + 5 reopen/switch set_claim_grid sites"
         );
     }
 }

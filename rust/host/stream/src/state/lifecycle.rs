@@ -89,7 +89,7 @@ impl<'a> AppStop<'a> {
 
 /// Drops `displays` first so Windows restores display topology (e.g. turning
 /// HDMI monitors back on after Exclusive mode) before releasing `audio`.
-fn drop_displays_then_audio<D, A>(
+pub(crate) fn drop_displays_then_audio<D, A>(
     take_displays: impl FnOnce() -> D,
     take_audio: impl FnOnce() -> A,
 ) {
@@ -719,10 +719,24 @@ mod drop_outside_lock_tests {
             "stream/audio.rs must replace app_audio and drop previous outside the lock"
         );
 
-        // #217: displays must drop strictly before audio in stop_app and reap_paused_display.
+        // #217: displays must drop strictly before audio in stop_app, reap_paused_display,
+        // runtime::release_displays, and nvhttp/launch_steps.rs (AppStop::Replaced).
         assert!(
             stop_app.contains("drop_displays_then_audio("),
             "stop_app must drop displays before audio via drop_displays_then_audio"
+        );
+        let runtime = include_str!("../runtime.rs").replace("\r\n", "\n");
+        let release_displays = &runtime[runtime.find("pub fn release_displays(").unwrap()
+            ..runtime.find("struct RestoreHotkey").unwrap()];
+        assert!(
+            !release_displays.contains("drop((audio, displays))")
+                && release_displays.contains("drop_displays_then_audio("),
+            "runtime::release_displays must drop displays before audio via drop_displays_then_audio"
+        );
+        assert!(
+            !launch_steps.contains("drop((audio, displays))")
+                && launch_steps.contains("drop_displays_then_audio("),
+            "nvhttp/launch_steps.rs must drop displays before audio via drop_displays_then_audio"
         );
         let reap = &lifecycle[lifecycle.find("pub fn reap_paused_display(").unwrap()
             ..lifecycle.find("fn reap_idle_audio(").unwrap()];

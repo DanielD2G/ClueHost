@@ -494,65 +494,94 @@ pub(super) fn release_cursor_wake() {
     }
 }
 
-fn restore_mouse_keys_if_saved() {
-    let Some(mut saved) = SAVED_MOUSE_KEYS.lock().unwrap().take() else {
+fn restore_mouse_keys_in(
+    saved_slot: &Mutex<Option<MOUSEKEYS>>,
+    mut set_mouse_keys: impl FnMut(&mut MOUSEKEYS) -> bool,
+) {
+    let mut guard = saved_slot.lock().unwrap();
+    let Some(mut saved) = guard.take() else {
         return;
     };
     saved.cbSize = size_of::<MOUSEKEYS>() as u32;
-    // SAFETY: `saved` is a valid initialized `MOUSEKEYS` struct with `cbSize` set.
-    let _ = unsafe {
-        SystemParametersInfoW(
-            SPI_SETMOUSEKEYS,
-            saved.cbSize,
-            Some((&mut saved as *mut MOUSEKEYS).cast()),
-            SPIF_SENDCHANGE,
-        )
-    };
+    let _ = set_mouse_keys(&mut saved);
 }
 
-fn enable_mouse_keys_fallback() {
+fn restore_mouse_keys_if_saved() {
+    restore_mouse_keys_in(&SAVED_MOUSE_KEYS, |saved| {
+        // SAFETY: `saved` is a valid initialized `MOUSEKEYS` struct with `cbSize` set.
+        unsafe {
+            SystemParametersInfoW(
+                SPI_SETMOUSEKEYS,
+                saved.cbSize,
+                Some((saved as *mut MOUSEKEYS).cast()),
+                SPIF_SENDCHANGE,
+            )
+        }
+        .is_ok()
+    });
+}
+
+fn enable_mouse_keys_fallback_in(
+    saved_slot: &Mutex<Option<MOUSEKEYS>>,
+    wake_users: &AtomicUsize,
+    mut get_mouse_keys: impl FnMut(&mut MOUSEKEYS) -> bool,
+    mut set_mouse_keys: impl FnMut(&mut MOUSEKEYS) -> bool,
+) {
+    let mut guard = saved_slot.lock().unwrap();
+    if wake_users.load(Ordering::Acquire) == 0 {
+        return;
+    }
     let mut mk = MOUSEKEYS {
         cbSize: size_of::<MOUSEKEYS>() as u32,
         ..Default::default()
     };
-    // SAFETY: `mk` is a live `MOUSEKEYS` buffer with `cbSize` initialized.
-    if unsafe {
-        SystemParametersInfoW(
-            SPI_GETMOUSEKEYS,
-            mk.cbSize,
-            Some((&mut mk as *mut MOUSEKEYS).cast()),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        )
-    }
-    .is_err()
-    {
+    if !get_mouse_keys(&mut mk) {
         return;
     }
     if mk.dwFlags & MKF_MOUSEKEYSON != 0 {
         return;
     }
-    {
-        let mut saved = SAVED_MOUSE_KEYS.lock().unwrap();
-        if saved.is_none() {
-            *saved = Some(mk);
-        }
-    }
+    let prior = mk;
     mk.dwFlags |= MKF_MOUSEKEYSON | MKF_AVAILABLE;
-    // SAFETY: `mk` is a live `MOUSEKEYS` buffer with `cbSize` initialized.
-    if unsafe {
-        SystemParametersInfoW(
-            SPI_SETMOUSEKEYS,
-            mk.cbSize,
-            Some((&mut mk as *mut MOUSEKEYS).cast()),
-            SPIF_SENDCHANGE,
-        )
-    }
-    .is_ok()
-    {
+    if set_mouse_keys(&mut mk) {
+        if guard.is_none() {
+            *guard = Some(prior);
+        }
         tracing::info!(
             "enabled Windows Mouse Keys fallback to keep the OS cursor visible without a physical mouse"
         );
     }
+}
+
+fn enable_mouse_keys_fallback() {
+    enable_mouse_keys_fallback_in(
+        &SAVED_MOUSE_KEYS,
+        &CURSOR_WAKE_USERS,
+        |mk| {
+            // SAFETY: `mk` is a live `MOUSEKEYS` buffer with `cbSize` initialized.
+            unsafe {
+                SystemParametersInfoW(
+                    SPI_GETMOUSEKEYS,
+                    mk.cbSize,
+                    Some((mk as *mut MOUSEKEYS).cast()),
+                    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+                )
+            }
+            .is_ok()
+        },
+        |mk| {
+            // SAFETY: `mk` is a live `MOUSEKEYS` buffer with `cbSize` initialized.
+            unsafe {
+                SystemParametersInfoW(
+                    SPI_SETMOUSEKEYS,
+                    mk.cbSize,
+                    Some((mk as *mut MOUSEKEYS).cast()),
+                    SPIF_SENDCHANGE,
+                )
+            }
+            .is_ok()
+        },
+    );
 }
 
 /// Wakes Windows' suppressed hardware/software cursor when mouse moves fall back to
@@ -862,5 +891,95 @@ mod tests {
         assert!(has_mouse_move(&move_only));
         assert!(!has_mouse_move(&click_only));
         assert!(!has_mouse_move(&[]));
+    }
+
+    #[test]
+    fn mouse_keys_fallback_skips_when_cursor_wake_users_already_released() {
+        let saved = Mutex::new(None);
+        let users = AtomicUsize::new(0);
+        let mut set_called = false;
+        enable_mouse_keys_fallback_in(
+            &saved,
+            &users,
+            |_| true,
+            |_| {
+                set_called = true;
+                true
+            },
+        );
+        assert!(!set_called);
+        assert!(saved.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn mouse_keys_fallback_serializes_concurrent_enable_and_restore() {
+        use std::sync::{Arc, atomic::AtomicBool, mpsc};
+
+        let saved = Arc::new(Mutex::new(None));
+        let users = Arc::new(AtomicUsize::new(1));
+        let os_mouse_keys = Arc::new(Mutex::new(MOUSEKEYS {
+            cbSize: size_of::<MOUSEKEYS>() as u32,
+            ..Default::default()
+        }));
+
+        let (enable_entered_tx, enable_entered_rx) = mpsc::channel();
+        let (allow_enable_finish_tx, allow_enable_finish_rx) = mpsc::channel();
+        let (restore_started_tx, restore_started_rx) = mpsc::channel();
+        let restore_completed = Arc::new(AtomicBool::new(false));
+
+        let saved_en = saved.clone();
+        let users_en = users.clone();
+        let os_en = os_mouse_keys.clone();
+        let enabler = std::thread::spawn(move || {
+            enable_mouse_keys_fallback_in(
+                &saved_en,
+                &users_en,
+                |mk| {
+                    *mk = *os_en.lock().unwrap();
+                    true
+                },
+                |mk| {
+                    enable_entered_tx.send(()).unwrap();
+                    allow_enable_finish_rx.recv().unwrap();
+                    *os_en.lock().unwrap() = *mk;
+                    true
+                },
+            );
+        });
+
+        enable_entered_rx.recv().unwrap();
+
+        // Stream exits concurrently while `enable_mouse_keys_fallback_in` is inside SPI_SETMOUSEKEYS.
+        users.store(0, Ordering::Release);
+        let saved_re = saved.clone();
+        let os_re = os_mouse_keys.clone();
+        let done_flag = restore_completed.clone();
+        let restorer = std::thread::spawn(move || {
+            restore_started_tx.send(()).unwrap();
+            restore_mouse_keys_in(&saved_re, |mk| {
+                *os_re.lock().unwrap() = *mk;
+                true
+            });
+            done_flag.store(true, Ordering::Release);
+        });
+
+        restore_started_rx.recv().unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+        assert!(
+            !restore_completed.load(Ordering::Acquire),
+            "restore must serialize behind SAVED_MOUSE_KEYS while enable is in flight"
+        );
+
+        allow_enable_finish_tx.send(()).unwrap();
+        enabler.join().unwrap();
+        restorer.join().unwrap();
+
+        assert!(restore_completed.load(Ordering::Acquire));
+        assert_eq!(
+            os_mouse_keys.lock().unwrap().dwFlags & MKF_MOUSEKEYSON,
+            0,
+            "Windows Mouse Keys must be restored OFF after concurrent stream exit"
+        );
+        assert!(saved.lock().unwrap().is_none());
     }
 }
