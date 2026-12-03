@@ -7,6 +7,7 @@
 
 // standard includes
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <optional>
@@ -41,6 +42,13 @@ namespace control {
     bool required = false;
   };
 
+  /// The host's active log file. The log rotates by reopening the same name, so `generation`
+  /// tells file instances apart; it must be read before the file is opened.
+  struct log_source_t {
+    std::filesystem::path path;  ///< logging::current_log_file(); empty when there is none.
+    std::uint64_t generation = 0;  ///< logging::current_log_generation().
+  };
+
   /**
    * @brief Functions the maintenance commands call into the host through. Faked in tests.
    */
@@ -49,8 +57,8 @@ namespace control {
     std::function<vdd_status_t()> vdd;
     std::function<warp_status_t()> warp;
     std::function<vigem_status_t()> vigem;
-    /// The host's own current log file (logging::current_log_file()); empty when there is none.
-    std::function<std::filesystem::path()> log_file;
+    /// The host's own current log file. Called before each open.
+    std::function<log_source_t()> log_file;
   };
 
   /**

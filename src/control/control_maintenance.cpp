@@ -60,18 +60,22 @@ namespace control {
       }
 
       log_chunk chunk;
-      const auto path = b.log_file ? b.log_file() : std::filesystem::path {};
-      if (!path.empty()) {
-        const auto name = path.filename().u8string();
-        chunk.file_id.assign(name.begin(), name.end());
-        std::ifstream file(path, std::ios::binary);
+      const auto source = b.log_file ? b.log_file() : log_source_t {};
+      if (!source.path.empty()) {
+        // "<name>#<generation>": a rotation reopens the same name, so the name alone is not enough.
+        const auto name = source.path.filename().u8string();
+        const std::string file_id = std::string(name.begin(), name.end()) + "#" + std::to_string(source.generation);
+        std::ifstream file(source.path, std::ios::binary);
         if (file) {
           file.seekg(0, std::ios::end);
           const auto end = file.tellg();
           const std::uint64_t size = end > 0 ? static_cast<std::uint64_t>(end) : 0;
-          chunk = read_log_chunk(file, size, chunk.file_id, offset, client_file_id, LOG_INITIAL_BYTES, LOG_MAX_BYTES);
+          chunk = read_log_chunk(file, size, file_id, offset, client_file_id, LOG_INITIAL_BYTES, LOG_MAX_BYTES);
         } else {
-          chunk.reset = !offset || client_file_id != chunk.file_id;
+          // Briefly missing (mid-rotation) or unreadable: keep the client where it is.
+          chunk.next_offset = offset.value_or(0);
+          chunk.file_id = client_file_id.empty() ? file_id : client_file_id;
+          chunk.reset = !offset;
         }
       } else {
         chunk.reset = !offset || !client_file_id.empty();

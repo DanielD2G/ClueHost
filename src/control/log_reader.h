@@ -34,8 +34,8 @@ namespace control {
    * another file, or the file shrank) returns the whole lines of the last `initial_bytes` with
    * `reset` set. Reads at most `max_bytes` and stops at the last complete line; a line longer
    * than `max_bytes` is cut so the reader never stalls. The UTF-8 BOM is dropped. Each line
-   * "[ts]: Level: msg" becomes {level, "[ts] msg"}; other lines continue the previous entry's level.
-   * Empty lines are skipped. Also stops early once the lines would serialize past MAX_LOG_REPLY_BYTES.
+   * "[ts]: Level: msg" becomes {level, "[ts] msg"}; other lines continue the previous entry's level
+   * (for a chunk that starts with one, the last entry in the 4 KiB before `offset`). Empty lines are skipped. Also stops early once the lines would serialize past MAX_LOG_REPLY_BYTES.
    */
   log_chunk read_log_chunk(std::istream &file, std::uint64_t file_size, const std::string &file_id,
                            std::optional<std::uint64_t> offset, const std::string &client_file_id,

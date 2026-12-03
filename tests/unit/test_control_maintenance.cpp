@@ -37,6 +37,7 @@ namespace {
     control::warp_status_t warp;
     control::vigem_status_t vigem;
     std::filesystem::path log_path;
+    std::uint64_t generation = 0;
 
     fixture_t() {
       control::maintenance_backend_t b;
@@ -44,7 +45,7 @@ namespace {
       b.vdd = [this] { return control::vdd_status_t {vdd_status, vdd_selection}; };
       b.warp = [this] { return warp; };
       b.vigem = [this] { return vigem; };
-      b.log_file = [this] { return log_path; };
+      b.log_file = [this] { return control::log_source_t {log_path, generation}; };
       control::register_maintenance_commands(d, b);
     }
 
@@ -133,6 +134,22 @@ TEST(LogReader, parses_levels_and_continuations) {
   ASSERT_EQ(orphan.lines.size(), 1u);
   EXPECT_EQ(orphan.lines[0]["level"], "info");
   EXPECT_EQ(orphan.lines[0]["text"], "loose text");
+}
+
+TEST(LogReader, continuation_at_chunk_start_keeps_previous_level) {
+  const auto first = line("Info", "i") + line("Error", "adapter:");
+  const auto content = first + "Device Name : GPU\n" + line("Info", "after");
+  const auto c = read(content, first.size(), "a.log");
+  ASSERT_EQ(c.lines.size(), 2u);
+  EXPECT_EQ(c.lines[0], (nlohmann::json {{"level", "error"}, {"text", "Device Name : GPU"}}));
+  EXPECT_EQ(c.lines[1]["level"], "info");
+
+  // Further back than the lookback window: falls back to info.
+  const auto far = line("Error", "e") + std::string(5000, 'x') + "\n";
+  const auto content2 = far + "tail\n";
+  const auto c2 = read(content2, far.size(), "a.log");
+  ASSERT_EQ(c2.lines.size(), 1u);
+  EXPECT_EQ(c2.lines[0]["level"], "info");
 }
 
 TEST(LogReader, strips_bom) {
@@ -230,7 +247,7 @@ TEST(ControlMaintenance, logs_read_reads_the_host_log) {
   }
   auto r = f.call("logs.read");
   ASSERT_TRUE(r["ok"].get<bool>()) << r.dump();
-  EXPECT_EQ(r["result"]["file_id"], "sunshine-1.log");
+  EXPECT_EQ(r["result"]["file_id"], "sunshine-1.log#0");
   EXPECT_TRUE(r["result"]["reset"].get<bool>());
   EXPECT_EQ(r["result"]["lines"].size(), 2u);
   const auto offset = r["result"]["next_offset"].get<std::uint64_t>();
@@ -239,7 +256,7 @@ TEST(ControlMaintenance, logs_read_reads_the_host_log) {
     std::ofstream out(f.log_path, std::ios::binary | std::ios::app);
     out << line("Warning", "c");
   }
-  r = f.call("logs.read", {{"offset", offset}, {"file_id", "sunshine-1.log"}});
+  r = f.call("logs.read", {{"offset", offset}, {"file_id", "sunshine-1.log#0"}});
   EXPECT_FALSE(r["result"]["reset"].get<bool>());
   ASSERT_EQ(r["result"]["lines"].size(), 1u);
   EXPECT_EQ(r["result"]["lines"][0]["level"], "warning");
@@ -248,6 +265,51 @@ TEST(ControlMaintenance, logs_read_reads_the_host_log) {
   EXPECT_EQ(f.call("logs.read", {{"offset", "x"}})["error"]["code"], "invalid_args");
   EXPECT_EQ(f.call("logs.read", {{"file_id", 3}})["error"]["code"], "invalid_args");
   std::filesystem::remove_all(dir);
+}
+
+TEST(ControlMaintenance, logs_read_resets_when_the_log_rotates) {
+  fixture_t f;
+  const auto dir = std::filesystem::temp_directory_path() / "cluehost_test_logs_rotate";
+  std::filesystem::create_directories(dir);
+  f.log_path = dir / "sunshine-1.log";
+  {
+    std::ofstream out(f.log_path, std::ios::binary | std::ios::trunc);
+    out << line("Info", "a") << line("Info", "b");
+  }
+  auto r = f.call("logs.read")["result"];
+  const auto offset = r["next_offset"].get<std::uint64_t>();
+  const auto file_id = r["file_id"].get<std::string>();
+
+  // Rotation: same name, reopened truncated, and it grows past the client's offset before the next poll.
+  f.generation = 1;
+  {
+    std::ofstream out(f.log_path, std::ios::binary | std::ios::trunc);
+    for (int i = 0; i < 10; ++i) {
+      out << line("Warning", "new " + std::to_string(i));
+    }
+  }
+  r = f.call("logs.read", {{"offset", offset}, {"file_id", file_id}})["result"];
+  EXPECT_TRUE(r["reset"].get<bool>());
+  EXPECT_EQ(r["file_id"], "sunshine-1.log#1");
+  ASSERT_EQ(r["lines"].size(), 10u);
+  EXPECT_EQ(r["lines"][0]["text"], "[2026-12-03 01:18:08.883] new 0");
+  std::filesystem::remove_all(dir);
+}
+
+TEST(ControlMaintenance, logs_read_keeps_the_client_offset_when_the_log_cannot_be_opened) {
+  fixture_t f;
+  f.log_path = std::filesystem::temp_directory_path() / "cluehost_test_logs_missing" / "sunshine-1.log";
+  auto r = f.call("logs.read", {{"offset", 1234}, {"file_id", "sunshine-1.log#0"}});
+  ASSERT_TRUE(r["ok"].get<bool>()) << r.dump();
+  EXPECT_EQ(r["result"]["next_offset"], 1234);
+  EXPECT_EQ(r["result"]["file_id"], "sunshine-1.log#0");
+  EXPECT_FALSE(r["result"]["reset"].get<bool>());
+  EXPECT_EQ(r["result"]["lines"], nlohmann::json::array());
+
+  r = f.call("logs.read");
+  EXPECT_EQ(r["result"]["next_offset"], 0);
+  EXPECT_EQ(r["result"]["file_id"], "sunshine-1.log#0");
+  EXPECT_TRUE(r["result"]["reset"].get<bool>());
 }
 
 TEST(ControlMaintenance, logs_read_without_a_log_file_is_empty) {

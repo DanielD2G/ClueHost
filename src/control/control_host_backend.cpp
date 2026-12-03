@@ -26,8 +26,8 @@
 
 #ifdef _WIN32
   #include "src/display_helper_integration.h"
-  #include "src/platform/windows/clue_vdd_health.h"
   #include "src/platform/windows/audio_devices.h"
+  #include "src/platform/windows/clue_vdd_health.h"
   #include "src/platform/windows/misc.h"
   #include "src/platform/windows/virtual_display.h"
 #endif
@@ -230,7 +230,11 @@ namespace control {
   make_real_maintenance_backend() {
     maintenance_backend_t b;
     b.version = [] { return std::string {PROJECT_VERSION}; };
-    b.log_file = [] { return logging::current_log_file(); };
+    b.log_file = [] {
+      // Generation first: a rotation after this read only causes an extra reset.
+      const auto generation = logging::current_log_generation();
+      return log_source_t {logging::current_log_file(), generation};
+    };
 #ifdef _WIN32
     b.vdd = [] {
       const auto snapshot = proc::vDisplayDriverStatusSnapshot();

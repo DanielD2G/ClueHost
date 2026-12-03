@@ -53,8 +53,8 @@
   #include <shobjidl.h>
 
   #include "src/control/control_apps.h"
-  #include "src/control/control_maintenance.h"
   #include "src/control/control_commands.h"
+  #include "src/control/control_maintenance.h"
   #include "src/control/control_settings.h"
   #include "src/display_helper_integration.h"
   #include "src/platform/windows/control_pipe_server.h"

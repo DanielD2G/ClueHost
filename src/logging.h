@@ -8,6 +8,7 @@
 #include <boost/log/common.hpp>
 #include <boost/log/expressions.hpp>
 #include <boost/log/sinks.hpp>
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <vector>
@@ -129,6 +130,12 @@ namespace logging {
    * @brief Get the currently active log file path.
    */
   [[nodiscard]] std::filesystem::path current_log_file();
+
+  /**
+   * @brief Count of rotations of the active log file, which reopen it under the same name.
+   * @details Read it before opening current_log_file(): a change means a new file instance.
+   */
+  [[nodiscard]] std::uint64_t current_log_generation();
 
   /**
    * @brief Get the directory containing Sunshine log files (session folder or log file parent).
