@@ -54,6 +54,7 @@ Mediciones de Clue (TB323FU a 165 Hz, HEVC 150 Mbps, Vibepollo P1 con split-fram
 | F3 captureTiming | Hecho (instrumentación) | ClueHost manda el present de DWM y Clue (`feat/capture-timing`) negocia, sincroniza el reloj y registra captura→completo (p50 ~5 ms) y captura→pantalla. Falta el reporte de fase de vsync y el feedback por frame |
 | Solo Windows | Hecho (archivos enteros) | Rama `clue/windows-only` integrada. Quedan bloques `#ifdef` en archivos compartidos y submódulos de Linux |
 | App nativa, etapa 1 | Hecho | `cluehost-app.exe` (Rust/GPUI) con pipe de control `\\.\pipe\ClueHost.Control`, bandeja y la sección Emparejar (diseño "Momento"). `install.sh` la instala. A/B: el host no cambia (hostLatency 1.7 / 2.0 ms en los dos builds) |
+| App nativa, etapas 2–4 | Hecho | Páginas Apps, Video, Display, Input, Audio, Advanced, Logs y Maintenance, en inglés. Los ajustes salen de `assets/clue/settings_schema.json` (comandos `settings.*`, `devices.*`); apps por `apps.*` con portadas en base64; logs por `logs.read` (offset + `file_id` que cambia al rotar); estado por `maintenance.status`; buscar actualizaciones contra GitHub releases (solo aviso y link). `cluehostctl call <cmd> [json]` para probar el pipe a mano |
 
 Informes: [measurements/2026-12-02-f0-f1-f2.md](measurements/2026-12-02-f0-f1-f2.md), [measurements/2026-12-02-f3-capture-timing.md](measurements/2026-12-02-f3-capture-timing.md) y [measurements/2026-12-03-native-ui-stage1.md](measurements/2026-12-03-native-ui-stage1.md).
 

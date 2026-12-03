@@ -204,3 +204,12 @@ Cada etapa deja todo funcionando. La web sigue disponible hasta la etapa 5.
 - Nombres finales de los comandos del pipe y formato de errores.
 - Cómo se detecta el SID del usuario de la consola para el SDDL.
 - Formato del paquete de release (instalador NSIS existente o zip portable) y cómo se publica el SHA-256.
+
+## Cambios
+
+- **2026-12-03, etapas 2–4:**
+  - La app está en inglés (pedido del usuario), con el tono del cliente Clue en Android.
+  - Sin barra de título nativa: la app dibuja la suya (franja de arrastre y botones minimizar/maximizar/cerrar).
+  - La limpieza de los parsers del web UI pasa a la etapa 5, junto con el resto del borrado de la web.
+  - Los logs se leen por sondeo (`logs.read` con offset), no por eventos.
+  - Actualizaciones: solo buscar la última release en GitHub y abrir su página; no descarga ni instala.
