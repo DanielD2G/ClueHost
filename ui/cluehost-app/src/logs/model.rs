@@ -12,14 +12,6 @@ pub const EMPTY_LOG: &str = "No log lines yet.";
 pub const NO_MATCHES: &str = "No lines match.";
 pub const EXPORTED: &str = "Log saved.";
 pub const DISCONNECTED_HINT: &str = "Not connected to the host. Showing the last lines received.";
-/// Lines at least this long get the full text in a tooltip: the row cuts them with "…".
-pub const LONG_LINE_CHARS: usize = 80;
-
-/// Whether a row's text may be cut at the edge, so it needs its tooltip.
-pub fn is_long_line(text: &str) -> bool {
-    text.chars().nth(LONG_LINE_CHARS - 1).is_some()
-}
-
 /// Tracks the last `logs.read` error so a persistent one is logged once, not every second.
 #[derive(Debug, Default)]
 pub struct ErrorLog {
@@ -233,14 +225,6 @@ impl LogModel {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn long_lines_are_detected_by_chars() {
-        assert!(!is_long_line(&"a".repeat(LONG_LINE_CHARS - 1)));
-        assert!(is_long_line(&"a".repeat(LONG_LINE_CHARS)));
-        assert!(!is_long_line(&"é".repeat(LONG_LINE_CHARS - 1)));
-        assert!(!is_long_line(""));
-    }
 
     #[test]
     fn persistent_error_logs_once_until_it_changes() {

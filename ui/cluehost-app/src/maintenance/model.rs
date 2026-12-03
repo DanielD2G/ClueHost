@@ -39,6 +39,17 @@ pub struct RestartWait {
 }
 
 impl RestartWait {
+    /// The wait after a restart request settled. `dropped`: the pipe dropped under the
+    /// request. None when the host already dropped and came back (nothing left to wait for).
+    pub fn start(dropped: bool, connected: bool) -> Option<RestartWait> {
+        if dropped && connected {
+            return None;
+        }
+        Some(RestartWait {
+            saw_disconnect: dropped || !connected,
+        })
+    }
+
     /// Feeds a connection change in; true when the wait is over (reconnected after a drop).
     pub fn on_connected(&mut self, connected: bool) -> bool {
         if !connected {
@@ -164,6 +175,20 @@ mod tests {
         assert!(!version_changed(None, &a));
         assert!(!version_changed(Some(&a), &a));
         assert!(version_changed(Some(&a), &b));
+    }
+
+    #[test]
+    fn restart_wait_start() {
+        // Pipe dropped and already back: no wait.
+        assert_eq!(RestartWait::start(true, true), None);
+        // Dropped, not back yet: ends on reconnect.
+        let mut w = RestartWait::start(true, false).unwrap();
+        assert!(w.on_connected(true));
+        // Answered while still connected: waits for a drop and a return.
+        let mut w = RestartWait::start(false, true).unwrap();
+        assert!(!w.on_connected(true));
+        assert!(!w.on_connected(false));
+        assert!(w.on_connected(true));
     }
 
     #[test]

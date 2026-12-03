@@ -155,11 +155,10 @@ impl MaintenanceView {
     /// Shows "Restarting…" until the host reconnects, or for at most 30 s.
     fn begin_restart_wait(&mut self, dropped: bool, cx: &mut Context<Self>) {
         self.confirm_restart = false;
-        let mut wait = RestartWait::default();
-        if dropped || !self.connected {
-            wait.on_connected(false);
+        self.restart_wait = RestartWait::start(dropped, self.connected);
+        if self.restart_wait.is_none() {
+            return;
         }
-        self.restart_wait = Some(wait);
         self.restart_generation += 1;
         let generation = self.restart_generation;
         cx.spawn(async move |this, cx| {

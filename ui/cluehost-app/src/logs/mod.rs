@@ -134,7 +134,11 @@ impl LogsView {
                         cx.notify();
                     }
                     Some(false) => {}
-                    None => eprintln!("logs.read: unexpected response"),
+                    None => {
+                        if self.read_errors.should_log("unexpected response") {
+                            eprintln!("logs.read: unexpected response");
+                        }
+                    }
                 }
             }
             Err(e) => {
@@ -368,7 +372,6 @@ impl LogsView {
         } else {
             div().flex_none().w(px(14.)).into_any_element()
         };
-        let long = is_long_line(&line.text);
         let full = line.text.clone();
         div()
             .id(("log-line", i))
@@ -379,11 +382,9 @@ impl LogsView {
             .h(px(ROW_HEIGHT))
             .px(px(14.))
             .whitespace_nowrap()
-            // A long line is cut with "…" and shown whole in a tooltip.
-            .when(long, |d| {
-                d.tooltip(move |window, cx| {
-                    Tooltip::new(SharedString::from(full.clone())).build(window, cx)
-                })
+            // A long line is cut with "…": hovering any row shows it whole.
+            .tooltip(move |window, cx| {
+                Tooltip::new(SharedString::from(full.clone())).build(window, cx)
             })
             .child(lead)
             .child(
