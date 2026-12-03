@@ -116,7 +116,7 @@ def capture_integrity(log, requested_capture=None, requested_source=None,
         if 'stream configured' in line:
             sources.append({key: fields.get('source_' + key) for key in ('width', 'height', 'refresh_hz', 'pixel')})
     failures = []
-    requested_capture = 'ddx' if requested_capture == 'dxgi' else requested_capture
+    requested_capture = 'ddx' if requested_capture in ('dxgi', 'dda') else requested_capture
     fallback = bool(requested_capture not in (None, '', 'auto') and backends
                     and any(backend != requested_capture for backend in backends))
     if requested_capture is not None and not backends:

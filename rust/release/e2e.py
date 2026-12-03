@@ -58,7 +58,7 @@ not measured (host_claims null) instead of failing.
 The stream stops at the first sign of an AMD video-engine hang (gpu_hang.py)
 and exits with EXIT_GPU_HANG, its result.json naming the evidence in gpu_hang.
 """
-import argparse, json, os, pathlib, shutil, subprocess, sys, time
+import argparse, json, os, pathlib, re, shutil, subprocess, sys, time
 import xml.etree.ElementTree as ET
 import requests
 import demo_content
@@ -80,6 +80,17 @@ def _is_admin():
         return False
     import ctypes
     return bool(ctypes.windll.shell32.IsUserAnAdmin())
+
+
+def _virtual_display_output(log_tail):
+    for pattern in (
+        r'stream display selection\b[^\r\n]*\bvirtual_display=true\b[^\r\n]*\boutput=("?\\\\\.\\DISPLAY\d+"?)',
+        r'capture backend opened\b[^\r\n]*\boutput=("?\\\\\.\\DISPLAY\d+"?)',
+    ):
+        match = re.search(pattern, log_tail)
+        if match:
+            return match.group(1).strip('"')
+    return None
 
 
 def _active_displays():
@@ -290,7 +301,7 @@ try:
     elif config.get('output_name', '').startswith('window:'):
         window_source = window_source_size(config['output_name']) or dict(width=display['width'], height=args.noise_height or 128)
 
-    known_displays = set(_active_displays()) if virtual_display else set()
+    log_offset = log.stat().st_size if (virtual_display and log.exists()) else 0
     host_env = dict(env, BUTTERPOLLO_TIMING_RECORD=str(case / 'record')) if args.record else env
     if args.record:
         (case / 'record').mkdir()
@@ -353,10 +364,10 @@ try:
     while receiver.poll() is None:
         watch()
         if time.monotonic() > deadline: raise subprocess.TimeoutExpired(receiver.args, int(args.seconds) + 120)
-        if virtual_display and not player and motion is None:
-            new_displays = [d for d in _active_displays() if d not in known_displays]
-            if new_displays:
-                motion = spawn([str(motion_probe), new_displays[0], fixture_seconds, str(case / 'motion.json'), str(motion_rate), *strip], 'motion.log', env=motion_env)
+        if virtual_display and not player and motion is None and log.exists():
+            vdd_output = _virtual_display_output(log.read_bytes()[log_offset:].decode(errors='replace'))
+            if vdd_output and vdd_output in _active_displays():
+                motion = spawn([str(motion_probe), vdd_output, fixture_seconds, str(case / 'motion.json'), str(motion_rate), *strip], 'motion.log', env=motion_env)
         if player and not player.started:
             if demo_content.stream_starts(log.read_text(errors='replace')) > opened:
                 player.resume()
