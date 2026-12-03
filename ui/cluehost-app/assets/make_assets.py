@@ -40,6 +40,8 @@ ICONS = {
     "minimize": "M5 13v-2h14v2z",
     "maximize": "M5 21q-.825 0-1.412-.587T3 19V5q0-.825.588-1.412T5 3h14q.825 0 1.413.588T21 5v14q0 .825-.587 1.413T19 21zm0-2h14V5H5z",
     "restore": "M7 5V3h14v14h-2V5zM3 21V7h14v14zm2-2h10V9H5z",
+    # Abre una lista (selector de los ajustes).
+    "expand": "M12 15.4l-6-6L7.4 8l4.6 4.6L16.6 8L18 9.4z",
     "close": "M6.4 19L5 17.6l5.6-5.6L5 6.4L6.4 5l5.6 5.6L17.6 5L19 6.4L13.4 12l5.6 5.6l-1.4 1.4l-5.6-5.6z",
 }
 

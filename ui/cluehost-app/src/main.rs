@@ -6,7 +6,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod assets;
+// The settings pages use these rows; until they land only the tests do.
+#[allow(dead_code)]
+mod form;
 mod pairing;
+mod settings;
 mod shell;
 mod single_instance;
 mod theme;

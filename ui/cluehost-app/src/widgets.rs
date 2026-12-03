@@ -31,6 +31,7 @@ pub enum Icon {
     Maximize,
     Restore,
     Close,
+    Expand,
 }
 
 impl Icon {
@@ -56,6 +57,7 @@ impl Icon {
             Icon::Maximize => "icons/maximize.svg",
             Icon::Restore => "icons/restore.svg",
             Icon::Close => "icons/close.svg",
+            Icon::Expand => "icons/expand.svg",
         }
     }
 }

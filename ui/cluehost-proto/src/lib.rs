@@ -6,7 +6,8 @@ use std::fmt;
 
 pub const PROTOCOL_VERSION: u32 = 1;
 pub const PIPE_NAME: &str = r"\\.\pipe\ClueHost.Control";
-pub const MAX_LINE_BYTES: usize = 1 << 20;
+/// Longest line either side accepts: 4 MiB, so a 2 MiB cover fits in base64 with room to spare.
+pub const MAX_LINE_BYTES: usize = 4 << 20;
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct Request {
@@ -115,6 +116,13 @@ pub fn decode_line(line: &str) -> Result<Incoming, DecodeError> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn max_line_fits_a_2mib_cover_in_base64() {
+        assert_eq!(MAX_LINE_BYTES, 4 * 1024 * 1024);
+        let cover_b64 = (2 * 1024 * 1024usize).div_ceil(3) * 4;
+        assert!(cover_b64 + 1024 < MAX_LINE_BYTES);
+    }
 
     #[test]
     fn encodes_request_as_single_line() {

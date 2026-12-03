@@ -31,6 +31,7 @@ static FILES: &[(&str, &[u8])] = embedded![
     "icons/maximize.svg",
     "icons/restore.svg",
     "icons/close.svg",
+    "icons/expand.svg",
     "bg/rest.png",
     "bg/stage.png",
 ];
@@ -64,6 +65,8 @@ mod tests {
     fn serves_icons_and_backgrounds() {
         let svg = AppAssets.load("icons/link.svg").unwrap().unwrap();
         assert!(svg.starts_with(b"<svg"));
+        let expand = AppAssets.load(crate::widgets::Icon::Expand.path()).unwrap().unwrap();
+        assert!(expand.starts_with(b"<svg"));
         let png = AppAssets.load("bg/stage.png").unwrap().unwrap();
         assert!(png.starts_with(b"\x89PNG"));
     }

@@ -263,3 +263,23 @@ async fn oversized_line_drops_connection() {
     wait_state(&rx, is_disconnected).await;
     let _ = writer.await;
 }
+
+#[tokio::test]
+async fn three_mib_response_round_trips() {
+    let name = unique_pipe();
+    let server = new_server(&name);
+    let (h, rx) = ClientHandle::spawn(&name, Duration::from_millis(100));
+    let mut srv = Srv::handshake(server).await;
+    wait_state(&rx, is_connected).await;
+
+    let big = "A".repeat(3 * 1024 * 1024);
+    let sent = big.clone();
+    let t = tokio::spawn(async move {
+        let req = srv.read_req().await;
+        srv.reply_ok(&req["id"], json!({"png_base64": sent})).await;
+        srv
+    });
+    let got = h.call("apps.get_cover", json!({"uuid": "u"})).await.unwrap();
+    assert_eq!(got["png_base64"].as_str().map(str::len), Some(big.len()));
+    let _srv = t.await.unwrap();
+}
