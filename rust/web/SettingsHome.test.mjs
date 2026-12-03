@@ -145,7 +145,7 @@ test('always-on and diagnostic lists are retired and Debug switches is empty', (
 });
 
 test('the trailing groups start collapsed, and each one exists', () => {
-  assert.deepEqual([...TRAILING_GROUPS].sort(), ['AMD AMF', 'Console', 'Key remapping', 'Mode substitutions', 'NVIDIA NVENC', 'Ports and addresses', 'RTSS'].sort());
+  assert.deepEqual([...TRAILING_GROUPS].sort(), ['AMD AMF', 'Console', 'Key remapping', 'NVIDIA NVENC', 'Ports and addresses', 'RTSS'].sort());
   // A group shows in a topic tab under the name its settings came from, once one of them is changed.
   const groups = new Set(schema.settings.map(setting => (setting.origin ? setting.origin.group : setting.group)));
   for (const group of TRAILING_GROUPS) assert.ok(groups.has(group), group);
