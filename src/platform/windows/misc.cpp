@@ -462,6 +462,11 @@ namespace platf {
     return probe.available_profiles() != 0;
   }
 
+  bool is_vigem_required(const std::string &gamepad) {
+    const bool vhf_allowed = gamepad == "auto" || gamepad.starts_with("vhf");
+    return !vhf_allowed || !is_virtual_gamepad_driver_available();
+  }
+
   bool is_vigem_installed(std::string *version_out) {
     // Check for ViGEmBus.sys presence in System32\\drivers
     WCHAR sys_dir[MAX_PATH] = {0};

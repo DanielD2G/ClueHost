@@ -130,9 +130,7 @@ namespace confighttp {
    * @return `true` unless a selected VHF backend is ready to provide controllers.
    */
   static bool is_vigem_required() {
-    const bool vhf_allowed = config::input.gamepad == "auto" ||
-                             config::input.gamepad.starts_with("vhf");
-    return !vhf_allowed || !platf::is_virtual_gamepad_driver_available();
+    return platf::is_vigem_required(config::input.gamepad);
   }
 #endif
 

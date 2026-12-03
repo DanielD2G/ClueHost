@@ -477,6 +477,21 @@ sunshine_add_test_target(
 )
 
 sunshine_add_test_target(
+    NAME test_fast_control_maintenance
+    CATEGORY fast
+    TEST_SOURCES
+        "${CMAKE_CURRENT_LIST_DIR}/tests_main.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/unit/test_control_maintenance.cpp"
+    PRODUCT_SOURCES
+        "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/control/control_protocol.cpp"
+        "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/control/log_reader.cpp"
+        "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/control/control_maintenance.cpp"
+    DEFINITIONS
+    LINK_LIBRARIES GTest::gtest nlohmann_json::nlohmann_json
+    DEPENDENCIES
+)
+
+sunshine_add_test_target(
     NAME test_fast_config_store
     CATEGORY fast
     TEST_SOURCES

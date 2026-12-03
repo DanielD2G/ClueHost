@@ -53,6 +53,7 @@
   #include <shobjidl.h>
 
   #include "src/control/control_apps.h"
+  #include "src/control/control_maintenance.h"
   #include "src/control/control_commands.h"
   #include "src/control/control_settings.h"
   #include "src/display_helper_integration.h"
@@ -1144,6 +1145,7 @@ int main(int argc, char *argv[]) {
   control::register_host_commands(control_dispatcher, control::make_real_host_backend());
   control::register_settings_commands(control_dispatcher, control::make_real_settings_backend());
   control::register_apps_commands(control_dispatcher, control::make_real_apps_backend());
+  control::register_maintenance_commands(control_dispatcher, control::make_real_maintenance_backend());
   auto control_server = std::make_shared<control::pipe_server_t>("ClueHost.Control", control_dispatcher);
   if (control_server->start()) {
     // broadcast() only enqueues, as the event sink contract requires.

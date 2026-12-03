@@ -183,6 +183,13 @@ namespace platf {
   bool is_virtual_gamepad_driver_available();
 
   /**
+   * @brief Report whether ViGEmBus is needed for the configured gamepad backend.
+   * @param gamepad The `gamepad` setting (config::input.gamepad).
+   * @return `true` unless a selected VHF backend is ready to provide controllers.
+   */
+  bool is_vigem_required(const std::string &gamepad);
+
+  /**
    * @brief Check whether the Sunshine Vulkan HDR implicit layer is registered for the system.
    * @details Requires enabled DWORD values for the shipped x64 and x86 manifests in their
    *          respective registry views, and both manifest/DLL pairs on disk.

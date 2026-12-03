@@ -10,6 +10,7 @@
 // local includes
 #include "control_apps.h"
 #include "control_commands.h"
+#include "control_maintenance.h"
 #include "control_settings.h"
 #include "src/apps_store.h"
 #include "src/config.h"
@@ -25,8 +26,10 @@
 
 #ifdef _WIN32
   #include "src/display_helper_integration.h"
+  #include "src/platform/windows/clue_vdd_health.h"
   #include "src/platform/windows/audio_devices.h"
   #include "src/platform/windows/misc.h"
+  #include "src/platform/windows/virtual_display.h"
 #endif
 
 namespace control {
@@ -220,6 +223,30 @@ namespace control {
       // As the web UI's saveApp does: a running app picks up its edited overrides.
       (void) proc::proc.update_active_app_live_rtx_hdr_overrides(uuid);
     };
+    return b;
+  }
+
+  maintenance_backend_t
+  make_real_maintenance_backend() {
+    maintenance_backend_t b;
+    b.version = [] { return std::string {PROJECT_VERSION}; };
+    b.log_file = [] { return logging::current_log_file(); };
+#ifdef _WIN32
+    b.vdd = [] {
+      const auto snapshot = proc::vDisplayDriverStatusSnapshot();
+      return vdd_status_t {static_cast<int>(snapshot.status), static_cast<int>(snapshot.selection)};
+    };
+    b.warp = [] {
+      const auto health = clue::vdd_health::query();
+      return warp_status_t {health.driver_host_found, health.software_rendering, health.handle_count, clue::vdd_health::problem_message(health)};
+    };
+    b.vigem = [] {
+      vigem_status_t v;
+      v.installed = platf::is_vigem_installed(&v.version);
+      v.required = platf::is_vigem_required(config::input.gamepad);
+      return v;
+    };
+#endif
     return b;
   }
 }  // namespace control
