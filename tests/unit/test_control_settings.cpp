@@ -173,6 +173,34 @@ TEST(control_settings, get_reports_bools_as_the_parser_reads_them) {
   }
 }
 
+TEST(control_settings, get_reports_log_level_names_as_option_values) {
+  auto doc = small_schema();
+  doc["sections"][0]["groups"][0]["fields"].push_back(nlohmann::json::parse(R"(
+    {"key": "min_log_level", "kind": "select", "label": "Log level", "default": "2",
+     "options": [{"value": "0", "label": "Verbose"}, {"value": "1", "label": "Debug"},
+                 {"value": "2", "label": "Info"}, {"value": "3", "label": "Warning"},
+                 {"value": "4", "label": "Error"}, {"value": "5", "label": "Fatal only"},
+                 {"value": "6", "label": "None"}]})"));
+  fixture_t f(doc);
+  // The parser (config.cpp) accepts these names as well as the digits.
+  for (const auto &[raw, expected] : std::vector<std::pair<std::string, std::string>> {
+         {"verbose", "0"},
+         {"debug", "1"},
+         {"info", "2"},
+         {"warning", "3"},
+         {"error", "4"},
+         {"fatal", "5"},
+         {"none", "6"},
+         {"3", "3"},
+       }) {
+    f.file = {{"min_log_level", raw}};
+    const auto value = f.call("settings.get")["result"]["values"]["min_log_level"];
+    EXPECT_EQ(value, expected) << raw;
+    // What get reports must be accepted back by set.
+    EXPECT_TRUE(f.set({{"min_log_level", value}})["ok"].get<bool>()) << raw;
+  }
+}
+
 TEST(control_settings, set_rejects_unknown_key) {
   fixture_t f;
   const auto r = f.set({{"max_bitrate", "100"}, {"nope", "1"}});

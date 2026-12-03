@@ -251,9 +251,27 @@ namespace control {
 
   std::string settings_schema_t::normalize_read(const std::string &key, const std::string &value) const {
     auto it = fields_.find(key);
-    if (it == fields_.end() || it->second.kind != kind_e::boolean) {
+    if (it == fields_.end()) {
       return value;
     }
-    return parser_reads_true(value) ? "enabled" : "disabled";
+    if (it->second.kind == kind_e::boolean) {
+      return parser_reads_true(value) ? "enabled" : "disabled";
+    }
+    if (key == "min_log_level") {
+      // config.cpp also accepts these names; report them as the schema's digit options.
+      static const std::map<std::string, std::string> names {
+        {"verbose", "0"},
+        {"debug", "1"},
+        {"info", "2"},
+        {"warning", "3"},
+        {"error", "4"},
+        {"fatal", "5"},
+        {"none", "6"},
+      };
+      if (auto name = names.find(value); name != names.end()) {
+        return name->second;
+      }
+    }
+    return value;
   }
 }  // namespace control
