@@ -1,0 +1,66 @@
+//! Recursos embebidos en el binario: íconos Material Symbols rellenos y el glow del fondo.
+//! Los genera `assets/make_assets.py`. Lo demás lo resuelve el paquete de gpui-component.
+
+use gpui::{AssetSource, Result, SharedString};
+use std::borrow::Cow;
+
+macro_rules! embedded {
+    ($($path:literal),* $(,)?) => {
+        &[$(($path, include_bytes!(concat!("../assets/", $path)) as &[u8])),*]
+    };
+}
+
+static FILES: &[(&str, &[u8])] = embedded![
+    "icons/link.svg",
+    "icons/apps.svg",
+    "icons/videocam.svg",
+    "icons/monitor.svg",
+    "icons/esports.svg",
+    "icons/volume.svg",
+    "icons/tune.svg",
+    "icons/description.svg",
+    "icons/build.svg",
+    "icons/more.svg",
+    "icons/warning.svg",
+    "icons/check.svg",
+    "icons/tablet.svg",
+    "icons/edit.svg",
+    "icons/linkoff.svg",
+    "icons/cloudoff.svg",
+    "bg/rest.png",
+    "bg/stage.png",
+];
+
+pub struct AppAssets;
+
+impl AssetSource for AppAssets {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        match FILES.iter().find(|(p, _)| *p == path) {
+            Some((_, bytes)) => Ok(Some(Cow::Borrowed(bytes))),
+            None => gpui::assets::Assets.load(path),
+        }
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        let mut out: Vec<SharedString> = FILES
+            .iter()
+            .filter(|(p, _)| p.starts_with(path))
+            .map(|(p, _)| SharedString::from(*p))
+            .collect();
+        out.extend(gpui::assets::Assets.list(path)?);
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn serves_icons_and_backgrounds() {
+        let svg = AppAssets.load("icons/link.svg").unwrap().unwrap();
+        assert!(svg.starts_with(b"<svg"));
+        let png = AppAssets.load("bg/stage.png").unwrap().unwrap();
+        assert!(png.starts_with(b"\x89PNG"));
+    }
+}

@@ -5,11 +5,13 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod assets;
 mod pairing;
 mod shell;
 mod single_instance;
 mod theme;
 mod tray;
+mod widgets;
 
 use cluehost_client::ClientHandle;
 use gpui::{
@@ -35,6 +37,7 @@ fn main() {
     let pipe = std::env::var("CLUEHOST_PIPE").unwrap_or_else(|_| cluehost_proto::PIPE_NAME.into());
 
     gpui::application()
+        .with_assets(assets::AppAssets)
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx: &mut App| {
             gpui::init(cx);
@@ -101,7 +104,7 @@ fn open_main_window(
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
-            size(px(960.), px(640.)),
+            size(px(1000.), px(720.)),
             cx,
         ))),
         window_min_size: Some(size(px(800.), px(560.))),

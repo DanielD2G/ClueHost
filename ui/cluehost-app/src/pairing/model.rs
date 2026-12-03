@@ -1,27 +1,47 @@
-//! Lógica pura de la sección Emparejar: validación, textos y transiciones de estado.
+//! Lógica pura de la sección Emparejar: validación, textos, modo (reposo o escena)
+//! y transiciones de estado.
 
 use cluehost_proto::{Client, ErrorBody};
 use serde_json::Value;
+use std::time::Duration;
 
 /// Cantidad de casillas del PIN.
 pub const PIN_LEN: usize = 4;
 /// Largo máximo del nombre del dispositivo, en caracteres, tras `trim`.
 pub const NAME_MAX: usize = 64;
+/// Cuánto se ve el éxito en la escena antes de volver al reposo.
+pub const SUCCESS_FLASH: Duration = Duration::from_millis(1500);
 
+// Textos, tal cual el mockup "Momento" y la tabla de errores del plan.
 pub const TITLE: &str = "Emparejar";
-pub const PENDING_BANNER: &str =
-    "Un dispositivo quiere emparejarse. Ingresá el PIN que muestra la tablet.";
-pub const PIN_LABEL: &str = "PIN";
 pub const NAME_LABEL: &str = "Nombre del dispositivo";
 pub const NAME_DEFAULT: &str = "Tablet";
 pub const PAIR_BUTTON: &str = "Emparejar";
+pub const LATER_BUTTON: &str = "Ahora no";
+pub const BACK: &str = "Volver";
+pub const ESC_KEY: &str = "Esc";
 pub const PAIRED_OK: &str = "Listo, dispositivo emparejado.";
-pub const EMPTY_LIST: &str = "Todavía no hay dispositivos emparejados.";
+pub const STAGE_CHIP: &str = "Un dispositivo quiere emparejarse";
+pub const STAGE_TITLE: &str = "Escribí el PIN que muestra la tablet";
+pub const STAGE_HINT: &str = "Se envía solo al completar los 4 dígitos.";
+pub const STAGE_BUSY: &str = "Emparejando…";
+pub const NAME_NEEDED: &str = "Escribí un nombre para el dispositivo.";
+pub const WAITING_TITLE: &str = "Esperando solicitud";
+pub const WAITING_BODY: &str = "Abrí Clue en la tablet y elegí esta PC.";
+pub const REQUEST_CHIP: &str = "1 solicitud";
+pub const REQUEST_TITLE: &str = "Un dispositivo quiere emparejarse.";
+pub const REQUEST_BODY: &str = "Ingresá el PIN que muestra la tablet.";
+pub const OPEN_PIN: &str = "Ingresar PIN";
+pub const OFFLINE_CHIP: &str = "Sin conexión";
+pub const OFFLINE_TITLE: &str = "Sin conexión al host";
+pub const OFFLINE_BODY: &str = "Revisá que el servicio de ClueHost esté corriendo en esta PC.";
+pub const PAIRED_LABEL: &str = "Dispositivos emparejados";
+pub const EMPTY_LIST: &str = "Ningún dispositivo emparejado.";
 pub const CONNECTED_BADGE: &str = "Conectado";
+pub const RENAME: &str = "Renombrar";
 pub const UNPAIR: &str = "Desemparejar";
 pub const UNPAIR_ALL: &str = "Desemparejar todos";
-pub const UNPAIR_ALL_CONFIRM: &str =
-    "¿Desemparejar todos los dispositivos? Van a tener que volver a emparejarse.";
+pub const CANCEL: &str = "Cancelar";
 
 /// Exactamente 4 dígitos ASCII (otros dígitos Unicode no valen).
 pub fn pin_is_valid(pin: &str) -> bool {
@@ -31,6 +51,20 @@ pub fn pin_is_valid(pin: &str) -> bool {
 /// Entre 1 y 64 caracteres después de `trim`.
 pub fn name_is_valid(name: &str) -> bool {
     (1..=NAME_MAX).contains(&name.trim().chars().count())
+}
+
+/// El renombre en línea se confirma solo con un nombre válido; si no, sigue abierto.
+pub fn rename_can_commit(name: &str) -> bool {
+    name_is_valid(name)
+}
+
+/// Pregunta de la confirmación de "Desemparejar todos", según cuántos hay.
+pub fn unpair_all_confirm(n: usize) -> String {
+    if n == 1 {
+        "¿Desemparejar el dispositivo? Va a tener que pedir PIN de nuevo.".to_owned()
+    } else {
+        format!("¿Desemparejar los {n} dispositivos? Van a tener que pedir PIN de nuevo.")
+    }
 }
 
 /// Texto para el usuario de un código de error del host o del transporte.
@@ -62,6 +96,24 @@ pub enum Message {
     Error(&'static str),
 }
 
+/// Qué muestra la ventana: el marco con nav (reposo) o la escena del PIN a pantalla completa.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Reposo,
+    Stage,
+}
+
+/// La línea bajo las casillas del PIN.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StageLine {
+    /// Indicación tenue.
+    Hint(&'static str),
+    /// Llamada en curso (tenue).
+    Busy(&'static str),
+    /// Glifo de advertencia y texto blanco.
+    Alert(&'static str),
+}
+
 #[derive(Debug, Default)]
 pub struct PairingModel {
     /// Hay un dispositivo esperando el PIN.
@@ -72,12 +124,157 @@ pub struct PairingModel {
     pub message: Option<Message>,
     /// El cliente del pipe está conectado al host (sin conexión no hay acciones).
     pub connected: bool,
+    /// El pedido se cerró con "Ahora no" o Esc. No hay rechazo en el protocolo: sigue
+    /// pendiente y queda como píldora en el nav.
+    pub dismissed: bool,
+    /// Hay una llamada de la lista en curso (desemparejar, renombrar, desemparejar todos).
+    pub list_busy: bool,
+    /// Sube con cada PIN rechazado; la vista lo usa para reiniciar la sacudida.
+    pub shake: u64,
+    /// Ficha del destello de éxito activo, si hay.
+    success: Option<u64>,
+    flash_seq: u64,
 }
 
 impl PairingModel {
+    /// Escena mientras hay un pedido sin cerrar y conexión, o mientras se ve el éxito.
+    pub fn mode(&self) -> Mode {
+        let asking = self.pending && !self.dismissed;
+        if self.connected && (asking || self.success.is_some()) {
+            Mode::Stage
+        } else {
+            Mode::Reposo
+        }
+    }
+
+    /// Pedido cerrado localmente que sigue pendiente: la píldora "1 solicitud".
+    pub fn has_waiting_request(&self) -> bool {
+        self.connected && self.pending && self.dismissed
+    }
+
+    /// Llegó un pedido (evento `pairing.pin_required` o `pairing.pending` al conectar).
+    /// Abre la escena aunque antes se hubiera cerrado. Mientras se envía un PIN se
+    /// ignora (el resultado del envío decide), y devuelve `false`.
+    pub fn start_pending(&mut self) -> bool {
+        if self.busy {
+            return false;
+        }
+        self.pending = true;
+        self.dismissed = false;
+        self.success = None;
+        self.message = None;
+        true
+    }
+
+    /// "Ahora no" o Esc: cierra la escena. Durante el éxito, vuelve al reposo antes.
+    pub fn dismiss(&mut self) {
+        if self.success.take().is_some() {
+            return;
+        }
+        if self.pending {
+            self.dismissed = true;
+            if matches!(self.message, Some(Message::Error(_))) {
+                self.message = None;
+            }
+        }
+    }
+
+    /// La píldora del nav vuelve a abrir la escena.
+    pub fn reopen(&mut self) {
+        self.dismissed = false;
+    }
+
     /// El botón Emparejar se habilita con PIN y nombre válidos, conectado y sin otra llamada.
     pub fn can_submit(&self, pin: &str, name: &str) -> bool {
         self.connected && !self.busy && pin_is_valid(pin) && name_is_valid(name)
+    }
+
+    /// Al completar el 4.º dígito se envía solo, con las mismas condiciones del botón.
+    pub fn should_auto_submit(&self, pin: &str, name: &str) -> bool {
+        self.can_submit(pin, name)
+    }
+
+    pub fn begin_submit(&mut self) {
+        self.busy = true;
+        self.message = None;
+    }
+
+    /// Resultado de `pairing.submit_pin`. Si salió bien devuelve la ficha del destello
+    /// de éxito, para vencerlo con [`Self::expire_success`] tras [`SUCCESS_FLASH`].
+    pub fn on_submit_result(&mut self, result: &Result<Value, ErrorBody>) -> Option<u64> {
+        self.busy = false;
+        match result {
+            Ok(_) => {
+                self.pending = false;
+                self.dismissed = false;
+                self.message = Some(Message::Ok(PAIRED_OK));
+                self.flash_seq += 1;
+                self.success = Some(self.flash_seq);
+                self.success
+            }
+            Err(e) => {
+                if e.code == "no_pending_pairing" {
+                    self.pending = false;
+                }
+                self.shake += 1;
+                self.message = Some(Message::Error(error_text(&e.code)));
+                None
+            }
+        }
+    }
+
+    pub fn is_success(&self) -> bool {
+        self.success.is_some()
+    }
+
+    /// Vence el destello si sigue siendo el de `token`. Devuelve si cambió algo.
+    pub fn expire_success(&mut self, token: u64) -> bool {
+        if self.success == Some(token) {
+            self.success = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Se tecleó un dígito: el error anterior deja de valer.
+    pub fn on_typing(&mut self) {
+        if matches!(self.message, Some(Message::Error(_))) {
+            self.message = None;
+        }
+    }
+
+    pub fn stage_line(&self, pin_complete: bool, name_valid: bool) -> StageLine {
+        if self.busy {
+            return StageLine::Busy(STAGE_BUSY);
+        }
+        if let Some(Message::Error(text)) = self.message {
+            return StageLine::Alert(text);
+        }
+        if pin_complete && !name_valid {
+            return StageLine::Alert(NAME_NEEDED);
+        }
+        StageLine::Hint(STAGE_HINT)
+    }
+
+    /// Empieza una llamada de la lista. No si hay otra llamada en curso. Limpia un error
+    /// viejo pero deja un aviso de éxito reciente.
+    pub fn begin_list_call(&mut self) -> bool {
+        if self.busy || self.list_busy {
+            return false;
+        }
+        self.list_busy = true;
+        if matches!(self.message, Some(Message::Error(_))) {
+            self.message = None;
+        }
+        true
+    }
+
+    pub fn on_list_result(&mut self, result: &Result<Value, ErrorBody>) {
+        self.list_busy = false;
+        if let Err(e) = result {
+            self.message = Some(Message::Error(error_text(&e.code)));
+        }
     }
 
     /// Al perder la conexión no hay pedido pendiente ni llamada que esperar; la lista
@@ -86,23 +283,10 @@ impl PairingModel {
         self.connected = connected;
         if !connected {
             self.pending = false;
+            self.dismissed = false;
             self.busy = false;
-        }
-    }
-
-    pub fn on_submit_result(&mut self, result: &Result<Value, ErrorBody>) {
-        self.busy = false;
-        match result {
-            Ok(_) => {
-                self.pending = false;
-                self.message = Some(Message::Ok(PAIRED_OK));
-            }
-            Err(e) => {
-                if e.code == "no_pending_pairing" {
-                    self.pending = false;
-                }
-                self.message = Some(Message::Error(error_text(&e.code)));
-            }
+            self.list_busy = false;
+            self.success = None;
         }
     }
 }
@@ -115,14 +299,31 @@ pub struct PinEntry {
 }
 
 impl PinEntry {
-    /// Texto tecleado: cada dígito ASCII va a la casilla activa y avanza; lo demás se ignora.
-    pub fn type_text(&mut self, text: &str) {
-        for c in text.chars().filter(char::is_ascii_digit) {
-            self.digits[self.active] = Some(c);
-            if self.active + 1 < PIN_LEN {
-                self.active += 1;
-            }
+    /// Un dígito ASCII va a la casilla activa y avanza; lo demás se ignora. Devuelve si
+    /// con este dígito el PIN quedó completo (para el autoenvío).
+    pub fn push(&mut self, c: char) -> bool {
+        if !c.is_ascii_digit() {
+            return false;
         }
+        self.digits[self.active] = Some(c);
+        if self.active + 1 < PIN_LEN {
+            self.active += 1;
+        }
+        self.is_complete()
+    }
+
+    /// Texto tecleado, dígito por dígito. Devuelve si el PIN quedó completo con él.
+    #[cfg(test)]
+    pub fn type_text(&mut self, text: &str) -> bool {
+        let mut complete = false;
+        for c in text.chars() {
+            complete = self.push(c) || complete;
+        }
+        complete
+    }
+
+    pub fn is_complete(&self) -> bool {
+        self.digits.iter().all(Option::is_some)
     }
 
     /// Borra la casilla activa; si ya estaba vacía, vuelve a la anterior y la borra.
@@ -359,6 +560,7 @@ mod tests {
                 connected: true,
             }],
             message: None,
+            ..Default::default()
         };
         m.set_connected(false);
         assert!(!m.connected);
@@ -367,5 +569,242 @@ mod tests {
         assert_eq!(m.clients.len(), 1);
         m.set_connected(true);
         assert!(m.connected);
+    }
+
+    fn connected() -> PairingModel {
+        PairingModel {
+            connected: true,
+            ..Default::default()
+        }
+    }
+
+    fn err(code: &str) -> Result<serde_json::Value, ErrorBody> {
+        Err(ErrorBody {
+            code: code.into(),
+            message: "x".into(),
+        })
+    }
+
+    #[test]
+    fn mode_is_stage_only_when_pending_not_dismissed_and_connected() {
+        let mut m = connected();
+        assert_eq!(m.mode(), Mode::Reposo);
+        assert!(m.start_pending());
+        assert_eq!(m.mode(), Mode::Stage);
+        m.dismiss();
+        assert_eq!(m.mode(), Mode::Reposo);
+        m.reopen();
+        assert_eq!(m.mode(), Mode::Stage);
+        m.set_connected(false);
+        assert_eq!(m.mode(), Mode::Reposo);
+    }
+
+    #[test]
+    fn dismissed_request_stays_as_a_waiting_request() {
+        let mut m = connected();
+        assert!(!m.has_waiting_request());
+        m.start_pending();
+        assert!(!m.has_waiting_request(), "en escena no hay píldora");
+        m.dismiss();
+        assert!(m.pending, "no hay rechazo: el pedido sigue pendiente");
+        assert!(m.has_waiting_request());
+        m.reopen();
+        assert!(!m.has_waiting_request());
+    }
+
+    #[test]
+    fn dismiss_clears_a_stage_error() {
+        let mut m = connected();
+        m.start_pending();
+        m.begin_submit();
+        m.on_submit_result(&err("pin_rejected"));
+        m.dismiss();
+        assert_eq!(m.message, None);
+    }
+
+    #[test]
+    fn new_pin_required_clears_a_previous_dismissal() {
+        let mut m = connected();
+        m.start_pending();
+        m.dismiss();
+        assert!(m.start_pending());
+        assert!(!m.dismissed);
+        assert_eq!(m.mode(), Mode::Stage);
+    }
+
+    #[test]
+    fn pin_required_is_ignored_while_a_submit_is_in_flight() {
+        let mut m = connected();
+        m.start_pending();
+        m.begin_submit();
+        m.message = None;
+        assert!(!m.start_pending());
+        assert!(m.busy, "la llamada sigue en curso");
+    }
+
+    #[test]
+    fn push_reports_when_the_pin_becomes_complete() {
+        let mut p = PinEntry::default();
+        assert!(!p.push('1'));
+        assert!(!p.push('x'), "lo que no es dígito no cuenta");
+        assert!(!p.push('2'));
+        assert!(!p.push('3'));
+        assert!(p.push('4'));
+        assert!(p.is_complete());
+        assert_eq!(p.value(), "1234");
+    }
+
+    #[test]
+    fn auto_submit_needs_complete_pin_valid_name_and_idle() {
+        let mut m = connected();
+        m.start_pending();
+        assert!(m.should_auto_submit("1234", "Tablet"));
+        assert!(!m.should_auto_submit("123", "Tablet"));
+        assert!(!m.should_auto_submit("1234", "  "));
+        m.begin_submit();
+        assert!(!m.should_auto_submit("1234", "Tablet"));
+    }
+
+    #[test]
+    fn success_flashes_on_stage_then_expires_to_reposo() {
+        let mut m = connected();
+        m.start_pending();
+        m.begin_submit();
+        let token = m.on_submit_result(&Ok(json!({}))).expect("flash token");
+        assert!(!m.pending);
+        assert!(m.is_success());
+        assert_eq!(m.mode(), Mode::Stage, "el éxito se ve en la escena");
+        assert!(m.expire_success(token));
+        assert!(!m.is_success());
+        assert_eq!(m.mode(), Mode::Reposo);
+        assert_eq!(
+            m.message,
+            Some(Message::Ok(PAIRED_OK)),
+            "el aviso queda en reposo"
+        );
+    }
+
+    #[test]
+    fn a_stale_flash_timer_does_not_cut_a_newer_flash() {
+        let mut m = connected();
+        m.start_pending();
+        m.begin_submit();
+        let old = m.on_submit_result(&Ok(json!({}))).unwrap();
+        m.start_pending();
+        m.begin_submit();
+        let new = m.on_submit_result(&Ok(json!({}))).unwrap();
+        assert!(!m.expire_success(old));
+        assert!(m.is_success());
+        assert!(m.expire_success(new));
+    }
+
+    #[test]
+    fn dismiss_during_success_returns_to_reposo() {
+        let mut m = connected();
+        m.start_pending();
+        m.begin_submit();
+        m.on_submit_result(&Ok(json!({})));
+        m.dismiss();
+        assert!(!m.is_success());
+        assert_eq!(m.mode(), Mode::Reposo);
+    }
+
+    #[test]
+    fn each_submit_error_bumps_the_shake_and_typing_clears_it() {
+        let mut m = connected();
+        m.start_pending();
+        let before = m.shake;
+        m.begin_submit();
+        m.on_submit_result(&err("pin_rejected"));
+        assert_eq!(m.shake, before + 1);
+        m.begin_submit();
+        m.on_submit_result(&err("pin_rejected"));
+        assert_eq!(m.shake, before + 2);
+        m.on_typing();
+        assert_eq!(m.message, None);
+        // Escribir no borra un aviso de éxito.
+        m.message = Some(Message::Ok(PAIRED_OK));
+        m.on_typing();
+        assert_eq!(m.message, Some(Message::Ok(PAIRED_OK)));
+    }
+
+    #[test]
+    fn stage_line_texts() {
+        let mut m = connected();
+        m.start_pending();
+        assert_eq!(m.stage_line(false, true), StageLine::Hint(STAGE_HINT));
+        assert_eq!(m.stage_line(true, false), StageLine::Alert(NAME_NEEDED));
+        m.begin_submit();
+        assert_eq!(m.stage_line(true, true), StageLine::Busy(STAGE_BUSY));
+        m.on_submit_result(&err("pin_rejected"));
+        assert_eq!(
+            m.stage_line(false, true),
+            StageLine::Alert("El PIN no coincide. Probá de nuevo desde la tablet.")
+        );
+    }
+
+    #[test]
+    fn list_calls_respect_busy() {
+        let mut m = connected();
+        m.busy = true;
+        assert!(!m.begin_list_call(), "no mientras se envía el PIN");
+        m.busy = false;
+        assert!(m.begin_list_call());
+        assert!(m.list_busy);
+        assert!(!m.begin_list_call(), "una a la vez");
+        m.on_list_result(&Ok(json!({})));
+        assert!(!m.list_busy);
+        assert!(m.begin_list_call());
+    }
+
+    #[test]
+    fn list_calls_keep_a_fresh_success_message() {
+        let mut m = connected();
+        m.message = Some(Message::Ok(PAIRED_OK));
+        assert!(m.begin_list_call());
+        assert_eq!(m.message, Some(Message::Ok(PAIRED_OK)));
+        m.on_list_result(&Ok(json!({})));
+        assert_eq!(m.message, Some(Message::Ok(PAIRED_OK)));
+
+        // Un error viejo sí se limpia, y uno nuevo se muestra.
+        m.message = Some(Message::Error("viejo"));
+        assert!(m.begin_list_call());
+        assert_eq!(m.message, None);
+        m.on_list_result(&err("not_found"));
+        assert_eq!(
+            m.message,
+            Some(Message::Error("Algo salió mal. Mirá el log de ClueHost."))
+        );
+    }
+
+    #[test]
+    fn rename_commit_needs_a_valid_name() {
+        assert!(rename_can_commit("Tele"));
+        assert!(!rename_can_commit("   "));
+        assert!(!rename_can_commit(&"x".repeat(65)));
+    }
+
+    #[test]
+    fn unpair_all_confirmation_counts_devices() {
+        assert_eq!(
+            unpair_all_confirm(1),
+            "¿Desemparejar el dispositivo? Va a tener que pedir PIN de nuevo."
+        );
+        assert_eq!(
+            unpair_all_confirm(3),
+            "¿Desemparejar los 3 dispositivos? Van a tener que pedir PIN de nuevo."
+        );
+    }
+
+    #[test]
+    fn disconnect_ends_flash_and_list_call() {
+        let mut m = connected();
+        m.start_pending();
+        m.begin_submit();
+        m.on_submit_result(&Ok(json!({})));
+        m.begin_list_call();
+        m.set_connected(false);
+        assert!(!m.is_success());
+        assert!(!m.list_busy);
     }
 }

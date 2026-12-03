@@ -1,11 +1,19 @@
-//! Marco de la ventana: nav a la izquierda, contenido de la sección y pie de estado.
+//! Marco de la ventana (diseño "Momento"). En reposo: nav de secciones a la izquierda,
+//! contenido sobre el glow del fondo y pie de estado. Durante un pedido de emparejamiento
+//! la sección Emparejar ocupa la ventana entera (la escena del PIN).
 
+use crate::pairing::model::{Mode, REQUEST_CHIP};
 use crate::pairing::{PairingEvent, PairingView};
 use crate::theme::Theme;
+use crate::widgets::{dot, icon, shadow, Dot, Icon};
 use cluehost_client::{ClientEvent, ClientHandle, ConnectionState};
 use cluehost_proto::{Hello, PROTOCOL_VERSION};
 use gpui::prelude::*;
-use gpui::{div, px, AnyWindowHandle, Context, Entity, SharedString, Window};
+use gpui::{
+    div, img, px, Animation, AnimationExt, AnyWindowHandle, Context, Entity, ObjectFit, Rgba,
+    SharedString, StyledImage, Window,
+};
+use std::time::Duration;
 
 /// Secciones de la app. Las demás llegan en etapas siguientes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -14,14 +22,30 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 1] = [Section::Pairing];
-
     pub fn title(self) -> &'static str {
         match self {
             Section::Pairing => "Emparejar",
         }
     }
+
+    fn icon(self) -> Icon {
+        match self {
+            Section::Pairing => Icon::Link,
+        }
+    }
 }
+
+/// Las secciones que todavía no existen: se ven en el nav, apagadas e inertes.
+const UPCOMING: [(Icon, &str); 8] = [
+    (Icon::Apps, "Apps"),
+    (Icon::Videocam, "Video"),
+    (Icon::Monitor, "Display"),
+    (Icon::Esports, "Entrada"),
+    (Icon::Volume, "Audio"),
+    (Icon::Tune, "Avanzado"),
+    (Icon::Description, "Logs"),
+    (Icon::Build, "Mantenimiento"),
+];
 
 /// Texto del pie para un estado de conexión, y el aviso de versión si corresponde.
 pub fn status_text(state: &ConnectionState) -> (String, Option<&'static str>) {
@@ -65,6 +89,8 @@ impl Shell {
             PairingEvent::WantsAttention => shell.bring_pairing_forward(cx),
         })
         .detach();
+        // El modo (reposo o escena) y la píldora del nav dependen del estado de Emparejar.
+        cx.observe(&pairing, |_, _, cx| cx.notify()).detach();
         cx.spawn(async move |this, cx| {
             while let Ok(event) = events.recv().await {
                 if this
@@ -110,21 +136,16 @@ impl Shell {
         });
     }
 
-    pub fn show_section(&mut self, s: Section, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.section != s {
-            self.section = s;
-            cx.notify();
-        }
-    }
-
     fn on_client_event(&mut self, event: ClientEvent, cx: &mut Context<Self>) {
         match event {
             ClientEvent::State(state) => {
                 if self.connection != state {
-                    let connected = matches!(state, ConnectionState::Connected(_));
+                    let host = match &state {
+                        ConnectionState::Connected(hello) => Some(hello.host_name.clone()),
+                        _ => None,
+                    };
                     self.connection = state;
-                    self.pairing
-                        .update(cx, |p, cx| p.set_connected(connected, cx));
+                    self.pairing.update(cx, |p, cx| p.set_host(host, cx));
                     cx.notify();
                 }
             }
@@ -136,51 +157,116 @@ impl Shell {
     }
 
     fn render_nav(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let waiting = self.pairing.read(cx).has_waiting_request();
         div()
+            .id("nav")
             .flex()
             .flex_col()
-            .w(px(220.))
-            .h_full()
             .flex_none()
+            .w(px(248.))
+            .h_full()
+            .overflow_y_scroll()
             .bg(Theme::SURFACE)
             .border_r_1()
             .border_color(Theme::DIVIDER)
-            .px(px(12.))
-            .pt(px(20.))
-            .gap(px(4.))
+            .px(px(14.))
+            .py(px(22.))
+            .gap(px(2.))
             .child(
                 div()
-                    .px(px(12.))
+                    .pt(px(4.))
+                    .px(px(18.))
                     .pb(px(16.))
-                    .text_size(px(18.))
+                    .font_family(Theme::FONT_DISPLAY)
+                    .text_size(px(20.))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(Theme::TEXT)
                     .child("ClueHost"),
             )
-            .children(Section::ALL.into_iter().map(|s| {
-                let selected = s == self.section;
+            .when(waiting, |d| d.child(self.render_request_pill(cx)))
+            .child(self.render_nav_item(Section::Pairing, cx))
+            .children(UPCOMING.iter().map(|&(glyph, label)| {
+                nav_pill(glyph, label, Theme::TEXT_FAINT).id(SharedString::from(label))
+            }))
+    }
+
+    fn render_nav_item(&self, s: Section, cx: &mut Context<Self>) -> impl IntoElement {
+        let selected = s == self.section;
+        nav_pill(
+            s.icon(),
+            s.title(),
+            if selected {
+                Theme::TEXT
+            } else {
+                Theme::TEXT_DIM
+            },
+        )
+        .id(SharedString::from(s.title()))
+        .cursor_pointer()
+        .map(|d| {
+            if selected {
+                d.bg(Theme::NAV_SELECTED)
+            } else {
+                d.hover(|d| d.bg(Theme::ROW))
+            }
+        })
+        .on_click(cx.listener(move |shell, _, _, cx| {
+            if shell.section != s {
+                shell.section = s;
+                cx.notify();
+            }
+        }))
+    }
+
+    /// "1 solicitud": el pedido cerrado con "Ahora no". Late y reabre la escena.
+    fn render_request_pill(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        // Fondo opaco de superficie bajo el chip translúcido: el pulso es una sombra y se
+        // pinta entera bajo la píldora.
+        div()
+            .id("request-pill")
+            .mx(px(4.))
+            .mb(px(12.))
+            .rounded(px(20.))
+            .bg(Theme::SURFACE)
+            .cursor_pointer()
+            .on_click(cx.listener(|shell, _, window, cx| {
+                shell.section = Section::Pairing;
+                shell.pairing.update(cx, |p, cx| p.reopen(window, cx));
+                cx.notify();
+            }))
+            .child(
                 div()
-                    .id(SharedString::from(s.title()))
                     .flex()
                     .items_center()
-                    .h(px(44.))
+                    .gap(px(10.))
+                    .h(px(40.))
                     .px(px(16.))
-                    .rounded_full()
+                    .rounded(px(20.))
+                    .bg(Theme::CHIP)
+                    .hover(|d| d.bg(Theme::CHIP_HOVER))
                     .text_size(px(15.))
-                    .cursor_pointer()
-                    .when(selected, |d| {
-                        d.bg(Theme::ROW)
-                            .text_color(Theme::ACCENT)
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                    })
-                    .when(!selected, |d| {
-                        d.text_color(Theme::TEXT_DIM).hover(|d| d.bg(Theme::ROW))
-                    })
-                    .on_click(
-                        cx.listener(move |shell, _, window, cx| shell.show_section(s, window, cx)),
-                    )
-                    .child(s.title())
-            }))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(dot(Dot::Request))
+                    .child(REQUEST_CHIP),
+            )
+            .with_animation(
+                "request-pulse",
+                Animation::new(Duration::from_millis(2200))
+                    .repeat()
+                    .with_max_fps(30.),
+                |d, t| {
+                    // 0 → 70 %: el halo crece 10 px y se apaga; después, quieto.
+                    let p = (t / 0.7).min(1.);
+                    let alpha = Theme::GLOW_SOFT.a * (1. - p);
+                    d.shadow(vec![shadow(
+                        Rgba {
+                            a: alpha,
+                            ..Theme::GLOW_SOFT
+                        },
+                        px(0.),
+                        px(10. * p),
+                    )])
+                },
+            )
     }
 
     fn render_section(&self) -> impl IntoElement {
@@ -191,78 +277,97 @@ impl Shell {
 
     fn render_footer(&self) -> impl IntoElement {
         let (text, warning) = status_text(&self.connection);
-        let dot = match self.connection {
-            ConnectionState::Connected(_) => Theme::ACCENT,
-            _ => Theme::TEXT_DIM,
+        let lead = match self.connection {
+            ConnectionState::Connected(_) => Dot::Ok,
+            _ => Dot::Off,
         };
         div()
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(10.))
-            .h(px(36.))
-            .px(px(20.))
+            .gap(px(12.))
+            .h(px(48.))
+            .px(px(24.))
             .bg(Theme::SURFACE)
             .border_t_1()
             .border_color(Theme::DIVIDER)
-            .text_size(px(13.))
+            .text_size(px(14.))
             .text_color(Theme::TEXT_DIM)
-            .child(div().size(px(8.)).rounded_full().bg(dot))
+            .child(dot(lead))
             .child(text)
             .when_some(warning, |d, w| {
-                d.child(div().text_color(Theme::TEXT_DIM).child("·"))
-                    .child(div().text_color(Theme::ACCENT).child(w))
+                d.child("·").child(div().text_color(Theme::TEXT).child(w))
             })
     }
 }
 
-/// Tarjeta con título, al estilo de Clue.
-pub fn card(title: &'static str) -> gpui::Div {
+/// Ítem del nav: 48 px, radio 26, ícono relleno y etiqueta de 18.
+fn nav_pill(glyph: Icon, label: &'static str, color: Rgba) -> gpui::Div {
     div()
         .flex()
-        .flex_col()
+        .flex_none()
+        .items_center()
+        .gap(px(14.))
         .w_full()
-        .max_w(px(640.))
-        .min_h(px(160.))
-        .p(px(24.))
-        .gap(px(16.))
-        .bg(Theme::CARD)
-        .rounded(Theme::CARD_RADIUS)
-        .child(
-            div()
-                .text_size(px(20.))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(Theme::TEXT)
-                .child(title),
-        )
+        .h(px(48.))
+        .px(px(18.))
+        .rounded(Theme::NAV_RADIUS)
+        .text_size(px(18.))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(color)
+        .whitespace_nowrap()
+        .child(icon(glyph, px(24.), color))
+        .child(label)
 }
 
 impl Render for Shell {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+        let root = div()
             .flex()
             .flex_col()
             .size_full()
             .bg(Theme::BG)
-            .font_family("Segoe UI")
-            .text_color(Theme::TEXT)
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .child(self.render_nav(cx))
-                    .child(
-                        div()
-                            .id("content")
-                            .flex_1()
-                            .h_full()
-                            .overflow_y_scroll()
-                            .p(px(32.))
-                            .child(self.render_section()),
-                    ),
-            )
-            .child(self.render_footer())
+            .font_family(Theme::FONT_TEXT)
+            .text_color(Theme::TEXT);
+        if self.pairing.read(cx).mode() == Mode::Stage {
+            return root.child(self.pairing.clone());
+        }
+        root.child(
+            div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .child(self.render_nav(cx))
+                .child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .child(
+                            img("bg/rest.png")
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .size_full()
+                                .object_fit(ObjectFit::Fill),
+                        )
+                        .child(
+                            div()
+                                .id("content")
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .size_full()
+                                .overflow_y_scroll()
+                                .pt(px(34.))
+                                .px(px(48.))
+                                .pb(px(28.))
+                                .child(self.render_section()),
+                        ),
+                ),
+        )
+        .child(self.render_footer())
     }
 }
 
