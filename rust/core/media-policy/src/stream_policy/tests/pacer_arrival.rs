@@ -745,3 +745,174 @@ fn one_to_one_120hz_jittery_wgc_avoids_false_faster_latch_and_prediction_holds()
         );
     }
 }
+
+#[test]
+fn one_to_one_60fps_on_120hz_vblank_grid_never_holds_past_allowed_during_credit_deficit() {
+    // Wave 3B vdd-hevc-1080p60-wgc regression: a 60.035 fps source on a 120 Hz
+    // vblank grid (8.33 / 25.00 ms beats) paying off a credit deficit has
+    // `allowed - now > period / 4`. That must never enter predictive holds on a
+    // 1:1 source (previously held 8.33 ms beats 21-25 ms, creating 4.32% >+-4ms).
+    let start = Instant::now();
+    let period_ms = 1000.0 / 60.0;
+    let period = Duration::from_secs_f64(period_ms / 1000.0);
+    let source_rate = Duration::from_secs_f64(1.0 / 60.035);
+    let vblank_ms = 1000.0 / 120.0;
+
+    // 1. Direct Pacer::decide check with credit deficit (allowed - now > period / 4).
+    let mut direct = Pacer::new(start, period)
+        .with_source_phase(true)
+        .with_spacing(0.75);
+    direct.observe_source_rate(Some(source_rate));
+    direct.claimed(start);
+    direct.claimed(start + Duration::from_millis(8));
+    direct.claimed(start + Duration::from_millis(16));
+    let presented = start + Duration::from_millis(25);
+    let now = presented + Duration::from_micros(100);
+    let allowed = direct.allowed_at(now);
+    assert!(
+        allowed.saturating_duration_since(now) > period / 4,
+        "precondition: expected credit deficit > period / 4"
+    );
+    for interval in [period, period.mul_f64(0.90)] {
+        assert_eq!(
+            direct.decide(now, presented, Some(interval)),
+            Pace::WaitUntil(allowed),
+            "1:1 source under credit deficit must not hold past allowed (interval={interval:?})"
+        );
+    }
+
+    // 2. Full 60.035 fps simulation on a 120 Hz vblank grid with 8.33 / 25.00 ms
+    // beats during credit repayment (`allowed - now > period / 4`).
+    // Drain credit to `-0.95` at startup (`~14 ms` repayment deficit, decaying
+    // at `0.167 ms/frame` over ~80 frames), then run 60.035 fps on the 120 Hz
+    // vblank grid with an 8.33 / 25.00 ms beat during repayment (i = 38, well
+    // past Freshness/SourcePhase warmup).
+    let mut captures = Vec::with_capacity(600);
+    let mut t = 0.0f64;
+    let steady_base = 75.0 + period_ms;
+    for i in 0..600usize {
+        let raw = steady_base + i as f64 * (1000.0 / 60.035);
+        let beat = if i == 38 || i == 46 { -8.333 } else { 0.0 };
+        let vblank_idx = ((raw + beat + 0.1) / vblank_ms).ceil();
+        t = (vblank_idx * vblank_ms).max(t + 1.0);
+        captures.push(t);
+    }
+
+    let ns = |ms: f64| (ms * 1e6).round() as u64;
+    let at = |ms: f64| start + Duration::from_nanos(ns(ms));
+    let ms = |instant: Instant| instant.duration_since(start).as_secs_f64() * 1000.0;
+
+    let mut pacer = Pacer::new(start, period)
+        .with_source_phase(true)
+        .with_spacing(0.75);
+    for k in 0..7usize {
+        pacer.claimed(at(k as f64 * 12.5));
+    }
+
+    let mut cadence = crate::capture_policy::Freshness::default();
+    let mut newest: Option<f64> = None;
+    let mut deadline: Option<f64> = None;
+    let mut interval: Option<Duration> = None;
+    let mut held_past_allowed = 0usize;
+    let mut deficit_beats_seen = 0usize;
+    let mut claims = Vec::new();
+    let mut published = 0.0f64;
+
+    let evaluate = |now: f64,
+                    newest: &mut Option<f64>,
+                    deadline: &mut Option<f64>,
+                    pacer: &mut Pacer,
+                    claims: &mut Vec<f64>,
+                    held_past_allowed: &mut usize,
+                    count_holds: bool,
+                    interval: Option<Duration>| {
+        if let Some(pres) = *newest {
+            let now_i = at(now);
+            let allowed = pacer.allowed_at(now_i);
+            match pacer.decide(now_i, at(pres), interval) {
+                Pace::Claim => {
+                    pacer.claimed(now_i);
+                    claims.push(now);
+                    *newest = None;
+                    *deadline = None;
+                }
+                Pace::WaitUntil(wait_until) => {
+                    if count_holds && wait_until > allowed {
+                        *held_past_allowed += 1;
+                    }
+                    *deadline = Some(ms(wait_until).max(now + 0.001));
+                }
+            }
+        }
+    };
+
+    for (idx, &pres) in captures.iter().enumerate() {
+        let count_holds = idx >= 20;
+        published = published.max(pres + 0.15);
+        while let Some(d) = deadline.filter(|d| *d < published) {
+            evaluate(
+                d,
+                &mut newest,
+                &mut deadline,
+                &mut pacer,
+                &mut claims,
+                &mut held_past_allowed,
+                count_holds,
+                interval,
+            );
+            if deadline == Some(d) {
+                break;
+            }
+        }
+        cadence.observe_focus(ns(pres), ns(published - pres), None);
+        pacer.observe_extension(cadence.extends_picture());
+        interval = cadence.picture_interval().map(Duration::from_nanos);
+        pacer.observe_source_rate(cadence.mean_interval().map(Duration::from_nanos));
+        pacer.observe_picture(
+            cadence
+                .picture_start()
+                .map(|nanos| start + Duration::from_nanos(nanos)),
+            cadence.late_picture_interval().map(Duration::from_nanos),
+        );
+        if !cadence.extends_picture() {
+            pacer.observe_source(at(pres));
+        }
+        if count_holds
+            && pacer
+                .allowed_at(at(published))
+                .saturating_duration_since(at(published))
+                > period / 4
+        {
+            deficit_beats_seen += 1;
+        }
+        newest = Some(pres);
+        evaluate(
+            published,
+            &mut newest,
+            &mut deadline,
+            &mut pacer,
+            &mut claims,
+            &mut held_past_allowed,
+            count_holds,
+            interval,
+        );
+    }
+
+    assert!(
+        deficit_beats_seen > 0,
+        "test must exercise allowed - now > period / 4 during 60.035 fps captures"
+    );
+    assert_eq!(
+        held_past_allowed, 0,
+        "{held_past_allowed} frames held past allowed"
+    );
+    let steady_claims = &claims[20..];
+    let bad_intervals = steady_claims
+        .windows(2)
+        .filter(|w| (w[1] - w[0] - period_ms).abs() > 4.0)
+        .count();
+    assert_eq!(
+        bad_intervals, 0,
+        "{bad_intervals} claim intervals deviated by >4 ms from {period_ms:.3} ms"
+    );
+}

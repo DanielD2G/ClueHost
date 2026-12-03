@@ -589,8 +589,8 @@ impl Pacer {
             return Pace::Claim;
         }
         // A long pause is a static desktop, not the source cadence. A 1:1 or
-        // slower source whose claim slot is imminent has no surplus frames to
-        // hold past `allowed` for.
+        // slower source has no surplus frames to hold past `allowed` for, even
+        // during credit repayment.
         if self.prediction
             && let Some(interval) = source_interval.filter(|interval| {
                 *interval >= self.prediction_floor && *interval <= self.period * 4
@@ -598,8 +598,7 @@ impl Pacer {
             && !(interval >= self.period.mul_f64(0.875)
                 && self
                     .source_rate
-                    .is_some_and(|rate| rate >= self.period.mul_f64(0.90))
-                && allowed.saturating_duration_since(now) <= self.period / 4)
+                    .is_some_and(|rate| rate >= self.period.mul_f64(0.90)))
         {
             let (since, late) = self.picture_due(presented, interval);
             let next = since + interval;
