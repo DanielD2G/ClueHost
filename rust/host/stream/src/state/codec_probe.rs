@@ -369,7 +369,7 @@ impl Host {
         for probed in Codec::ALL.into_iter().chain(Codec::NATIVE_444) {
             let (codec, hdr, bit) = (probed.id, probed.hdr, probed.bit());
             let mode = config.integer(if codec == 1 { "hevc_mode" } else { "av1_mode" }, 0);
-            if matches!(codec, 1 | 2) && (mode == 1 || (hdr && mode == 2)) {
+            if matches!(codec, 1 | 2) && mode == 1 {
                 outcomes.push((probed, Outcome::Disabled));
                 continue;
             }

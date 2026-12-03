@@ -36,11 +36,6 @@ pub const UPDATES: &str = "updates";
 pub const AUTO_UPDATE: &str = "auto_update";
 /// How often to check, in seconds.
 pub const UPDATE_CHECK_INTERVAL: &str = "update_check_interval";
-/// Confirm game focus attempts (`playnite_focus_attempts`).
-pub const PLAYNITE_FOCUS_ATTEMPTS: &str = "playnite_focus_attempts";
-/// The retired Playnite stop-after-first-confirmation switch folded into
-/// [`PLAYNITE_FOCUS_ATTEMPTS`].
-pub const PLAYNITE_FOCUS_EXIT_ON_FIRST: &str = "playnite_focus_exit_on_first";
 
 /// Fold the launchers' `<launcher>_<option>` settings into the shared
 /// `library_<option>` one (`LIBRARY_SYNC_OPTIONS`).
@@ -513,50 +508,4 @@ pub fn folded_in_layer(option: &str, request: &str) -> Option<&'static str> {
         "force_on" | "force_off" => None,
         option => folded_hdr(Some(option), request),
     }
-}
-
-/// Playnite focus attempts for the retired `playnite_focus_exit_on_first` switch.
-/// Returns `Some("1")` when the switch was on and `playnite_focus_attempts` did not
-/// already disable focusing (`<= 0`).
-pub fn folded_playnite_focus(
-    attempts: Option<&str>,
-    exit_on_first: Option<&str>,
-) -> Option<&'static str> {
-    if exit_on_first.and_then(parse_boolean) != Some(true) {
-        return None;
-    }
-    if attempts
-        .and_then(parse_integer)
-        .is_some_and(|count| count <= 0)
-    {
-        return None;
-    }
-    Some("1")
-}
-
-/// [`folded_playnite_focus`] over a JSON layer.
-/// `held` is the host's current `playnite_focus_attempts` value when applying a
-/// partial update, so sending `{"playnite_focus_exit_on_first": true}` respects
-/// an already-disabled (`<= 0`) `playnite_focus_attempts` unless the update
-/// itself explicitly supplies `playnite_focus_attempts`.
-pub fn fold_playnite_focus(
-    layer: &mut serde_json::Map<String, serde_json::Value>,
-    held: Option<&str>,
-) -> bool {
-    let Some(exit_on_first) = layer.remove(PLAYNITE_FOCUS_EXIT_ON_FIRST) else {
-        return false;
-    };
-    let text = |value: &serde_json::Value| match value {
-        serde_json::Value::String(text) => Some(text.clone()),
-        serde_json::Value::Null => None,
-        other => Some(other.to_string()),
-    };
-    let attempts = match layer.get(PLAYNITE_FOCUS_ATTEMPTS) {
-        Some(value) => text(value),
-        None => held.map(str::to_owned),
-    };
-    if folded_playnite_focus(attempts.as_deref(), text(&exit_on_first).as_deref()).is_some() {
-        layer.insert(PLAYNITE_FOCUS_ATTEMPTS.to_owned(), 1.into());
-    }
-    true
 }

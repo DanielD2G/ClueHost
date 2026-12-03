@@ -285,9 +285,8 @@ impl Host {
 pub(super) fn packed_modes_allowed(config: &Config) -> u8 {
     PACKED_MODES
         .into_iter()
-        .filter(|&(codec, ten_bit)| {
-            let mode = config.integer(if codec == 1 { "hevc_mode" } else { "av1_mode" }, 0);
-            !(mode == 1 || (ten_bit && mode == 2))
+        .filter(|&(codec, _)| {
+            config.integer(if codec == 1 { "hevc_mode" } else { "av1_mode" }, 0) != 1
         })
         .fold(0, |modes, (codec, ten_bit)| {
             modes | rubylight_protocol::packed444::mode_bit(codec, ten_bit)

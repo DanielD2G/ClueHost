@@ -1225,7 +1225,6 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Bitrate and network: Packet pacing | `packet_pacing` | `auto` | Controls how evenly video packets are spaced on the network. Set a fixed Kbps limit only for networks that drop traffic bursts. |
 | Bitrate and network: Adaptive bitrate | `bitrate_adaptation` | `on` | Automatically lowers bitrate on congestion and restores it when stable: `off`, `on` (packet loss), or `delay` (packet loss + rising latency). See [Adaptive bitrate](#adaptive-bitrate). |
 | Frame limiter: Limit FPS on physical monitors | `frame_limiter_enable` | `false` | Also cap game FPS to the stream rate when streaming physical monitors for smoother pacing. Virtual displays are already capped automatically. |
-| Frame limiter: Frame limiter | `frame_limiter_provider` | `auto` (Automatic (RTSS)) | Caps game FPS using RivaTuner Statistics Server (RTSS) for smooth pacing. Choose None to disable all automatic frame limiting. |
 | Frame limiter: Custom FPS cap | `frame_limiter_fps_limit` | `0` fps | Fixed FPS limit applied while streaming. Set to 0 to match the stream's frame rate automatically (supports decimals like 59.94). |
 | Frame limiter: Virtual display refresh rate | `virtual_display_refresh` | `legacy` (2× stream rate) | Refresh rate for virtual displays (default 2x stream rate; 480 Hz or 1000 Hz smooths capped games). Off disables automatic FPS capping. |
 | Encoder: Video encoder | `encoder` | `auto` (Automatic) | Warning: selecting an encoder your GPU lacks causes all streams to fail. Automatic picks your GPU's native encoder (AMD AMF or NVIDIA NVENC). |
@@ -1246,24 +1245,21 @@ Every setting in the console, with its key and the default an unset key uses, in
 | After a stream: Paused display timeout | `dd_paused_virtual_display_timeout_secs` | `7200` s | Seconds to keep a disconnected virtual display active while paused (0 keeps until app exits). |
 | After a stream: Keep monitors off while paused | `dd_hold_layout_while_paused` | `false` | With Exclusive layout, keep physical monitors off while a device is disconnected until reconnect or timeout. |
 | After a stream: Display restore delay | `dd_config_revert_delay` | `3000` ms | Wait time after disconnect before restoring your monitors, allowing quick reconnects without screen flicker. |
-| After a stream: Always restore saved layout | `dd_always_restore_from_golden` | `false` | Always restore the monitor layout saved under **Advanced → Troubleshoot** after each stream. |
 | After a stream: Excluded displays | `dd_snapshot_exclude_devices` | none | JSON list of display device IDs skipped when restoring the saved layout. |
 | After a stream: Emergency restore hotkey | `dd_snapshot_restore_hotkey` | empty | Key (F1-F24, letter, or digit) that ends all streams and restores your monitors if displays ever get stuck. |
 | After a stream: Restore hotkey modifiers | `dd_snapshot_restore_hotkey_modifiers` | `ctrl+alt+shift` | Modifier keys held with the emergency restore hotkey (ctrl, alt, shift, win joined with +). Set to none for a single-key trigger. |
 | Remote monitors: Mute remote monitors | `remote_monitor_mute_audio` | `false` | Send video and input without audio when a device connects as an extra remote monitor. |
 | Remote monitors: Remove remote monitor | `remove_remote_monitor` | `never` | Choose when to remove a remote monitor from Windows: never, when the stream ends, or immediately on disconnect. |
-| Codecs: HEVC (H.265) codec | `hevc_mode` | `0` (Automatic) | Control whether clients can stream with HEVC and HDR over HEVC. Automatic advertises what your GPU supports. |
-| Codecs: AV1 codec | `av1_mode` | `0` (Automatic) | Control whether clients can stream with AV1 and HDR over AV1. Automatic advertises what your GPU supports. |
+| Codecs: HEVC (H.265) codec | `hevc_mode` | `0` (Enabled) | Allow clients to stream with HEVC (H.265) and HDR over HEVC when your GPU supports them. |
+| Codecs: AV1 codec | `av1_mode` | `0` (Enabled) | Allow clients to stream with AV1 and HDR over AV1 when your GPU supports them. |
 | Frame pacing: Frame pacing | `frame_pacing` | `arrival` (On arrival (lowest latency)) | On arrival encodes each frame immediately for lowest latency. Fixed grid encodes on a fixed timer, which adds delay. |
 | Frame pacing: Display phase lock | `phase_lock` | `true` | Sync host capture timing to the client's display refresh so frames arrive right before scanout. Turn off if a client's refresh is unstable. |
 | Frame pacing: Static screen refresh rate | `minimum_fps_target` | `20` fps | How often to re-send an unchanged screen (does not limit game FPS). Lower values save bandwidth on static desktops. |
 | Frame pacing: Lock to launch frame rate | `limit_framerate` | `false` | Encode at the FPS requested at app launch instead of higher stream rates requested afterward. Keep off so 120/240 Hz clients work. |
 | AMD AMF: Quality preset | `amd_quality` | `speed` (Speed) | Balances encode speed against image quality. Speed gives lowest latency; Quality slows 4K encoding significantly, especially on AV1. |
 | NVIDIA NVENC: Quality preset | `nvenc_preset` | `1` (P1 (fastest)) | Higher presets (P1-P7) improve compression at the same bitrate but add encode latency. P1 is fastest. |
-| Mode substitutions: Mode substitutions (JSON) | `dd_mode_remapping` | `{"mixed": [], "resolution_only": [], "refresh_rate_only": []}` | Remap requested resolution and FPS to custom display modes before applying. |
 | RTSS: RTSS install folder | `rtss_install_path` | empty | Folder where RivaTuner Statistics Server (RTSS) is installed. Leave empty to auto-detect in Program Files. |
-| RTSS: RTSS sync mode | `rtss_frame_limit_type` | `async` (Asynchronous) | RTSS frame-limiting timing mode (virtual displays choose their own unless overridden). |
-| RTSS: Apply RTSS mode to virtual displays | `rtss_allow_virtual_display_override` | `false` | Use your chosen RTSS sync mode on virtual displays instead of the automatic mode. |
+| RTSS: RTSS sync mode | `rtss_frame_limit_type` | `async` (Asynchronous) | RTSS frame-limiting timing mode (virtual displays choose their own automatically). |
 
 ### Sound & controls
 
@@ -1309,10 +1305,6 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Controllers: Use DualSense for touchpads | `touchpad_as_ds4` | `true` | With Automatic controller type, emulate a DualSense when a touchpad is present so games can read it. Turn off for Xbox-only games. |
 | Controllers: Motion server port | `dsu_server_port` | `26760` | UDP port for the DSU motion server (1024-65535). Requires a restart. |
 | Controllers: Allow LAN access to motion server | `dsu_server_lan` | `false` | Warning: unauthenticated. Allows emulators on other PCs on your local network to read controller input over DSU. |
-| Controllers: Audio haptics curve | `audio_haptics_curve` | `linear` (Linear) | Linear matches volume directly, Soft boosts quiet bass, and Punchy emphasizes strong impacts. |
-| Controllers: Audio haptics noise gate | `audio_haptics_gate` | `-50` dBFS | Minimum bass level (dBFS) needed to trigger haptics. Raise this if background music causes constant humming. |
-| Controllers: DualSense haptics gain | `dualsense_haptics_gain` | `1`× | Strength multiplier (0-4) for native DualSense waveform haptics over USB/IP. Standard rumble and adaptive triggers are unchanged. |
-| Controllers: Hold Back for Guide | `back_button_timeout` | `-1` ms | Hold the Back/Select button for this long to trigger the Guide/Home button. Set to -1 to disable. |
 | Couch menu: Couch menu | `couch_menu` | `true` | On-screen overlay menu rendered by this PC so any client can change audio and stream options mid-game. |
 | Couch menu: Couch menu triggers | `couch_menu_open_with` | `controller,keyboard,touch` | Enabled input methods for opening the couch menu (controller, keyboard, touch). |
 | Couch menu: Controller shortcut | `couch_menu_controller_chord` | `l3+r3` | Controller buttons held together to open the couch menu, joined with `+` (default `l3+r3`). |
@@ -1355,7 +1347,6 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Playnite: Excluded categories | `playnite_exclude_categories` | none | JSON list of Playnite category names to exclude from sync. |
 | Playnite: Excluded library plugins | `playnite_exclude_plugins` | none | JSON list of Playnite library plugin IDs to exclude from sync. |
 | Playnite: Replace older recent games | `playnite_autosync_require_replacement` | `true` | Keep the recent-games list at a fixed size by removing older synced games when new ones are added. |
-| Playnite: Post-exit wait | `playnite_exit_wait_secs` | `15` s | Seconds to keep streaming the desktop after a Playnite game closes before ending the stream. Raise if games restart through a launcher. |
 | Game folders: Game folders | `library_local_folders` | none | Folders containing one game per subfolder (such as D:\Games) for games not managed by a launcher. |
 | Game folders: Excluded folders | `library_local_exclude` | none | Subfolders inside your Game folders to skip during scanning, by name or full path. |
 | Covers: SteamGridDB API key | `steamgriddb_api_key` | none | Automatically fetch cover art from SteamGridDB for apps without covers. Sends app names or Steam IDs to SteamGridDB. |
@@ -1367,8 +1358,6 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Commands around every app: Global prep commands | `global_prep_cmd` | none | Commands run before any app starts (do) and after it exits (undo). If a do command fails, the app will not launch. |
 | Commands around every app: Global pause/resume commands | `global_state_cmd` | none | Commands run whenever any stream resumes (do) or pauses (undo), before the app's own state commands. |
 | Commands from devices: Quick PC commands | `server_cmd` | none | Custom commands devices with PC commands permission can run from their stream menu ([stream menu commands](#stream-menu-commands)). |
-| Playnite launch focus: Focus confirmation checks | `playnite_focus_attempts` | `3` | Number of 1-second checks to keep bringing a launched Playnite game to the foreground over launchers. Set to 0 to disable. |
-| Playnite launch focus: Focus check timeout | `playnite_focus_timeout_secs` | `15` s | Maximum seconds to keep refocusing a launching Playnite game. Raise for slow-starting games; set to 0 to disable. |
 
 Earlier releases kept these five options once for each launcher, under `<launcher>_auto_sync`, `<launcher>_autosync_remove_uninstalled`, `<launcher>_sync_all_installed`, `<launcher>_recent_games` and `<launcher>_recent_max_age_days` (`steam`, `epic`, `battlenet`, `microsoft`, `ea`, `ubisoft`, `gog`, `library_local` and `playnite`). Rubylight folds them into the shared settings when it loads a configuration: the shared value is the one every launcher agreed on, and a launcher whose value differed keeps its own key, which the sync still reads in place of the shared value. Saving a different value for a shared setting applies it to every launcher again.
 

@@ -60,7 +60,6 @@ fn overrides_allow_stream_input_display_and_encoder_keys_but_not_host_settings()
         "keyboard",
         "gamepad",
         "dd_hdr_option",
-        "dd_mode_remapping",
         "encoder",
         "amd_quality",
         "encoder_focus",

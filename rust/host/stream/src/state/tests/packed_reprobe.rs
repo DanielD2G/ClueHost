@@ -108,11 +108,11 @@ fn saves_during_the_probe_narrow_its_result_or_probe_again() {
     f.host.codecs.store(CODECS, Ordering::Release);
     save(&f, "av1_mode", "0", probe);
     until("the probe started", || PROBING.load(Ordering::Acquire));
-    // AV1 SDR only: the running probe skips 10-bit AV1.
-    save(&f, "av1_mode", "2", probe);
+    // Turning AV1 off stops its probe; enabling HEVC probes HEVC in the follow-up.
+    save(&f, "av1_mode", "1", probe);
     save(&f, "hevc_mode", "0", probe);
     RELEASE.store(true, Ordering::Release);
-    let expected = mode_bit(1, false) | mode_bit(1, true) | mode_bit(2, false);
+    let expected = mode_bit(1, false) | mode_bit(1, true);
     until("the narrowed and follow-up results are offered", || {
         offered(&f) == expected
     });
@@ -242,12 +242,12 @@ fn a_save_probes_only_the_modes_it_newly_allows() {
     f.host.codecs.store(CODECS, Ordering::Release);
     {
         let mut config = f.host.config.write().unwrap();
-        config.values.insert("hevc_mode".into(), "2".into());
+        config.values.insert("hevc_mode".into(), "1".into());
     }
-    let offered_before = mode_bit(1, false) | mode_bit(2, false) | mode_bit(2, true);
+    let offered_before = mode_bit(2, false) | mode_bit(2, true);
     f.host.packed_modes.store(offered_before, Ordering::Release);
     save(&f, "hevc_mode", "0", probe);
-    until("HEVC 10-bit is probed", || {
+    until("HEVC modes are probed", || {
         offered(&f) == rubylight_protocol::packed444::ALL_MODES
     });
     until("the probe finished", || {

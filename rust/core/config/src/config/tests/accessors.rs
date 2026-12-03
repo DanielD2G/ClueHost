@@ -123,46 +123,19 @@ fn pyrowave_encode_overlap_is_retired_and_dropped_on_load_and_save() {
 }
 
 #[test]
-fn playnite_focus_exit_on_first_folds_into_playnite_focus_attempts() {
-    // True folds into playnite_focus_attempts = 1 in sunshine.conf and removes the retired key.
+fn retired_playnite_focus_keys_are_dropped() {
     let parsed =
         super::Config::parse("playnite_focus_attempts = 5\nplaynite_focus_exit_on_first = true\n")
             .unwrap();
-    assert_eq!(parsed.get("playnite_focus_attempts", ""), "1");
-    assert_eq!(parsed.get("playnite_focus_exit_on_first", ""), "");
-
-    // False drops the retired key and preserves playnite_focus_attempts.
-    let parsed_off =
-        super::Config::parse("playnite_focus_attempts = 5\nplaynite_focus_exit_on_first = false\n")
-            .unwrap();
-    assert_eq!(parsed_off.get("playnite_focus_attempts", ""), "5");
-    assert_eq!(parsed_off.get("playnite_focus_exit_on_first", ""), "");
-
-    // Zero keeps focusing disabled even when exit_on_first was true.
-    let parsed_zero =
-        super::Config::parse("playnite_focus_attempts = 0\nplaynite_focus_exit_on_first = true\n")
-            .unwrap();
-    assert_eq!(parsed_zero.get("playnite_focus_attempts", ""), "0");
-    assert_eq!(parsed_zero.get("playnite_focus_exit_on_first", ""), "");
-
-    // JSON save and app/device override layers migrate identically.
-    let mut config = super::Config::default();
-    let saved = serde_json::json!({ "playnite_focus_exit_on_first": true });
-    config.update(saved.as_object().unwrap()).unwrap();
-    assert_eq!(config.get("playnite_focus_attempts", ""), "1");
-    assert_eq!(config.get("playnite_focus_exit_on_first", ""), "");
-
+    assert!(!parsed.values.contains_key("playnite_focus_attempts"));
+    assert!(!parsed.values.contains_key("playnite_focus_exit_on_first"));
     let mut overrides =
         serde_json::json!({ "playnite_focus_attempts": 4, "playnite_focus_exit_on_first": true })
             .as_object()
             .unwrap()
             .clone();
     assert!(super::migrate_overrides(&mut overrides));
-    assert_eq!(
-        overrides.get("playnite_focus_attempts"),
-        Some(&serde_json::json!(1))
-    );
-    assert!(!overrides.contains_key("playnite_focus_exit_on_first"));
+    assert!(overrides.is_empty());
 }
 
 #[test]

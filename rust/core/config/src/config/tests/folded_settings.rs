@@ -539,36 +539,5 @@ fn v7_0_config_with_playnite_focus_exit_on_first_preserves_library_sync() {
             !config.values.contains_key("playnite_focus_exit_on_first"),
             "{text}"
         );
-        assert_eq!(
-            config.integer("playnite_focus_attempts", 4),
-            if exit_on_first == "true" { 1 } else { 4 },
-            "{text}"
-        );
     }
-}
-
-#[test]
-fn partial_update_with_playnite_focus_exit_on_first_respects_disabled_attempts() {
-    use super::Config;
-    let mut config = Config::parse("playnite_focus_attempts = 0\n").unwrap();
-    let sent = serde_json::json!({"playnite_focus_exit_on_first": true});
-    config.update(sent.as_object().unwrap()).unwrap();
-    assert_eq!(config.integer("playnite_focus_attempts", 4), 0);
-    assert!(!config.values.contains_key("playnite_focus_exit_on_first"));
-
-    // Explicitly supplying attempts > 0 or resetting to null in the same update still folds to 1.
-    let sent = serde_json::json!({
-        "playnite_focus_attempts": 4,
-        "playnite_focus_exit_on_first": true,
-    });
-    config.update(sent.as_object().unwrap()).unwrap();
-    assert_eq!(config.integer("playnite_focus_attempts", 4), 1);
-
-    let mut disabled = Config::parse("playnite_focus_attempts = 0\n").unwrap();
-    let sent = serde_json::json!({
-        "playnite_focus_attempts": serde_json::Value::Null,
-        "playnite_focus_exit_on_first": true,
-    });
-    disabled.update(sent.as_object().unwrap()).unwrap();
-    assert_eq!(disabled.integer("playnite_focus_attempts", 4), 1);
 }

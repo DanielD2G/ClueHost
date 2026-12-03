@@ -185,17 +185,17 @@ test('an incomplete number cannot silently reset a setting and undo restores its
 test('JSON errors remain recoverable when an advanced setting is no longer on screen', async t => {
   const { page, writes } = await fixture(t);
   await page.goto(base + '/settings/picture');
-  await search(page, 'dd_mode_remapping');
-  const input = setting(page, 'dd_mode_remapping').getByRole('textbox');
-  await input.fill('{broken');
+  await search(page, 'keybindings');
+  const input = setting(page, 'keybindings').getByRole('textbox');
+  await input.fill('[broken');
   await page.getByRole('link', { name: /^This PC/ }).click();
   await page.getByRole('button', { name: 'Review errors', exact: true }).click();
-  assert.equal(await input.inputValue(), '{broken');
+  assert.equal(await input.inputValue(), '[broken');
   assert.equal(await page.getByRole('button', { name: 'Save changes' }).isDisabled(), true);
-  await input.fill('{"mixed": []}');
+  await input.fill('[16, 160]');
   assert.equal(await input.evaluate(node => node === document.activeElement), true);
   await save(page);
-  assert.deepEqual(writes, [{ dd_mode_remapping: { mixed: [] } }]);
+  assert.deepEqual(writes, [{ keybindings: [16, 160] }]);
 });
 
 test('search finds menu choices and category context, and explains hidden dependencies', async t => {

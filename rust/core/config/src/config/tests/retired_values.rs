@@ -212,31 +212,27 @@ fn the_permanent_virtual_display_settings_go_without_a_report() {
 const REMOVED_FEATURES: &str = "encoder = quicksync\nframe_limiter_provider = nvidia-control-panel\nrtss_frame_limit_type = nvidia-reflex\nqsv_preset = slow\nsw_preset = fast\nmin_threads = 4\nframe_limiter_disable_vsync = true\nrtss_disable_vsync_ullm = true\ndd_wa_dummy_plug_hdr10 = true\nport = 48123\n";
 
 #[test]
-fn removed_encoders_and_nvidia_limiters_migrate_with_one_report() {
+fn removed_encoders_migrate_with_one_report_and_removed_limiter_provider_drops() {
     let (config, retired) = Config::parse_retiring(REMOVED_FEATURES).unwrap();
     assert_eq!(config.get("encoder", ""), "auto");
-    assert_eq!(config.get("frame_limiter_provider", ""), "auto");
+    assert!(!config.values.contains_key("frame_limiter_provider"));
     // RTSS's Reflex mode came back with NVENC, so it stays.
     assert_eq!(config.get("rtss_frame_limit_type", ""), "nvidia-reflex");
     assert_eq!(config.port().unwrap(), 48123);
-    // The removed encoders' and the NVIDIA driver's own settings go quietly.
-    assert_eq!(config.values.len(), 4, "{:?}", config.values);
+    // The removed encoders' and retired provider settings go quietly.
+    assert_eq!(config.values.len(), 3, "{:?}", config.values);
     assert_eq!(
         retired
             .iter()
             .map(|r| (r.key.as_str(), r.value.as_str(), r.current))
             .collect::<Vec<_>>(),
-        [
-            ("encoder", "quicksync", "auto"),
-            ("frame_limiter_provider", "nvidia-control-panel", "auto"),
-        ]
+        [("encoder", "quicksync", "auto"),]
     );
     let warning = retired_warning(&retired).unwrap();
     assert!(
         warning.contains("encoder quicksync is now auto"),
         "{warning}"
     );
-    assert!(warning.contains("frame_limiter_provider nvidia-control-panel is now auto"));
     // What the host writes back reads without a report.
     let (again, retired) = Config::parse_retiring(&config.text()).unwrap();
     assert_eq!(again.values, config.values);
@@ -271,16 +267,7 @@ fn every_encoder_the_host_no_longer_has_selects_automatically() {
         assert_eq!(config.get("encoder", ""), kept);
         assert!(retired.is_empty(), "{kept}");
     }
-    for (key, old, current) in [
-        ("frame_limiter_provider", "nvcp", "auto"),
-        ("frame_limiter_provider", "NVIDIA", "auto"),
-    ] {
-        let config = Config::parse(&format!("{key} = {old}\n")).unwrap();
-        assert_eq!(config.get(key, ""), current, "{key} {old}");
-    }
     for (key, kept) in [
-        ("frame_limiter_provider", "rtss"),
-        ("frame_limiter_provider", "none"),
         ("rtss_frame_limit_type", "back-edge-sync"),
         ("rtss_frame_limit_type", "nvidia-reflex"),
         ("rtss_frame_limit_type", "reflex"),
@@ -301,7 +288,7 @@ fn every_encoder_the_host_no_longer_has_selects_automatically() {
     assert_eq!(
         app,
         serde_json::json!({"name": "Game", "frame-generation-mode": "none",
-                "config-overrides": {"encoder": "auto", "frame_limiter_provider": "auto"}})
+                "config-overrides": {"encoder": "auto"}})
     );
     assert!(!migrate_app(app.as_object_mut().unwrap()));
 }

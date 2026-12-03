@@ -141,6 +141,19 @@ pub const REMOVED_KEYS: &[&str] = &[
     "nvenc_min_qp_av1",
     "amd_av1_cdf_update",
     "amd_av1_cdf_frame_end",
+    "playnite_focus_exit_on_first",
+    "frame_limiter_provider",
+    "rtss_allow_virtual_display_override",
+    "absolute_left_release_delay",
+    "back_button_timeout",
+    "dualsense_haptics_gain",
+    "audio_haptics_curve",
+    "audio_haptics_gate",
+    "playnite_exit_wait_secs",
+    "playnite_focus_attempts",
+    "playnite_focus_timeout_secs",
+    "dd_always_restore_from_golden",
+    "dd_mode_remapping",
 ];
 
 /// Prefixes of removed Quick Sync and software encoders.
@@ -158,7 +171,6 @@ pub const FOLDED_KEYS: &[&str] = &[
     "remote_monitor_disconnect_on_client_disconnect",
     "dd_config_revert_on_disconnect",
     "auto_update",
-    "playnite_focus_exit_on_first",
 ];
 
 /// App record keys Rubylight no longer reads.

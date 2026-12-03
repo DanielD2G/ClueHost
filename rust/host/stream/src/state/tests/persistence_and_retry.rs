@@ -28,7 +28,7 @@ fn settings_of_removed_encoders_and_limiters_migrate_with_one_warning() {
     {
         let config = first.host.config.read().unwrap();
         assert_eq!(config.get("encoder", ""), "auto");
-        assert_eq!(config.get("frame_limiter_provider", ""), "auto");
+        assert!(!config.values.contains_key("frame_limiter_provider"));
         assert!(!config.values.contains_key("qsv_preset"));
         // NVENC is an encoder again: its settings stay.
         assert_eq!(config.get("nvenc_preset", ""), "4");
@@ -41,11 +41,6 @@ fn settings_of_removed_encoders_and_limiters_migrate_with_one_warning() {
         warnings[0]
             .message
             .contains("encoder quicksync is now auto")
-    );
-    assert!(
-        warnings[0]
-            .message
-            .contains("frame_limiter_provider nvidia-control-panel is now auto")
     );
     let saved = std::fs::read_to_string(&path).unwrap();
     assert!(saved.contains("encoder = auto"), "{saved}");

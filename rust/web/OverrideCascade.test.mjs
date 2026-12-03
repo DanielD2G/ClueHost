@@ -33,7 +33,7 @@ const layers = ({ pair, app, device, host = {} } = {}) => [
 
 test('every card is a setting the catalog lets a layer override, and the #140 keys are all there', () => {
   const catalog = read('../core/config/settings.toml');
-  assert.ok(allowed.length > 100);
+  assert.ok(allowed.length > 90);
   for (const key of lib.CASCADE_KEYS) {
     assert.ok(allowed.includes(key), `${key} is override_allowed`);
     assert.ok(lib.cascadeSetting(key), `${key} has a catalog entry`);
@@ -42,7 +42,7 @@ test('every card is a setting the catalog lets a layer override, and the #140 ke
   assert.equal(new Set(lib.CASCADE_KEYS).size, lib.CASCADE_KEYS.length);
   assert.deepEqual(lib.CASCADE_GROUPS.map(group => group.title), ['Display', 'Stream and codec', 'Sound', 'Input']);
   for (const key of ['dd_resolution_option', 'dd_refresh_rate_option', 'dd_hdr_option', 'virtual_display_refresh', 'dd_activate_virtual_display',
-    'max_bitrate', 'fec_percentage', 'hevc_mode', 'av1_mode', 'phase_lock', 'frame_limiter_enable', 'frame_limiter_provider', 'frame_limiter_fps_limit',
+    'max_bitrate', 'fec_percentage', 'hevc_mode', 'av1_mode', 'phase_lock', 'frame_limiter_enable', 'frame_limiter_fps_limit',
     'virtual_sink', 'audio_capture_mode', 'stream_mic', 'mouse_mode', 'controller']) {
     assert.ok(lib.CASCADE_KEYS.includes(key), key);
   }
@@ -81,7 +81,8 @@ test('values read in words, and a control stores what the host reads', () => {
   assert.equal(lib.shown(lock, 'false'), 'Off');
   assert.equal(lib.shown(bitrate, 40000), '40000 Kbps');
   assert.equal(lib.shown(fec, 10), '10%');
-  assert.equal(lib.shown(lib.cascadeSetting('hevc_mode'), 2), 'SDR only');
+  assert.equal(lib.shown(lib.cascadeSetting('hevc_mode'), 1), 'Off');
+  assert.equal(lib.shown(lib.cascadeSetting('hevc_mode'), 2), 'Enabled');
   assert.equal(lib.shown(lib.cascadeSetting('dd_manual_resolution'), ''), 'Not set');
   assert.equal(lib.controlText(lock, false), 'off');
   assert.equal(lib.controlText(lock, undefined), '');

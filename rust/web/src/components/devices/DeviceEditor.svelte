@@ -21,7 +21,6 @@
     COUCH_OPEN_WITH_OPTIONS,
     GAMEPAD_OPTIONS,
     validCouchHold,
-    validReleaseDelay,
     savingEndsStream,
     toDraft,
     validDisplayMode,
@@ -231,11 +230,6 @@
   $effect(() => {
     if (couchInvalid) couchOpen = true;
   });
-  const delayInvalid = $derived(!validReleaseDelay(draft.release_delay));
-  let touchOpen = $state(untrack(() => delayInvalid));
-  $effect(() => {
-    if (delayInvalid) touchOpen = true;
-  });
   $effect(() => {
     if (modeInvalid) displayOpen = true;
   });
@@ -248,7 +242,7 @@
 
   async function save(event: SubmitEvent) {
     event.preventDefault();
-    if (!changed || nameMissing || modeInvalid || delayInvalid || couchInvalid || cascadeInvalid || saving || disabled) return;
+    if (!changed || nameMissing || modeInvalid || couchInvalid || cascadeInvalid || saving || disabled) return;
     saving = true;
     // Edits made while the request is out stay unsaved.
     const submitted = $state.snapshot(draft);
@@ -442,29 +436,6 @@
   </section>
   </details>
 
-  <details class="override" bind:open={touchOpen}><summary>Touch and pen</summary>
-  <section>
-    <div class="form-grid">
-      <Field
-        label="Touch and pen click delay"
-        id="{uid}-release-delay"
-        hint="Delay (0 to 1000 ms) before releasing a touch or pen tap. Raise if a game misses taps; leave empty to use the host default (10 ms)."
-        error={delayInvalid ? 'Enter a whole number from 0 to 1000, or leave it empty.' : undefined}
-      >
-        <input
-          id="{uid}-release-delay"
-          class="input num"
-          type="text"
-          inputmode="numeric"
-          placeholder="10"
-          aria-invalid={delayInvalid ? 'true' : undefined}
-          bind:value={draft.release_delay}
-        />
-      </Field>
-    </div>
-  </section>
-  </details>
-
   <details class="override" bind:open={presetOpen}><summary>Stream preset</summary>
   <section>
     <div class="form-grid">
@@ -557,7 +528,7 @@
   </details>
 
   <footer>
-    <Button type="submit" variant="primary" busy={saving} disabled={!changed || nameMissing || modeInvalid || delayInvalid || couchInvalid || cascadeInvalid || disabled}>Save</Button>
+    <Button type="submit" variant="primary" busy={saving} disabled={!changed || nameMissing || modeInvalid || couchInvalid || cascadeInvalid || disabled}>Save</Button>
     <Button disabled={!hasEdits || saving} onclick={discard}>Discard</Button>
     <span class="status muted">
       {#if savingEndsStream(client.connected, saved, draft)}

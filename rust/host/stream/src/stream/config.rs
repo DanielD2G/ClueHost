@@ -165,10 +165,7 @@ pub fn effective_config(h: &Shared, launch: &Launch) -> Result<Config> {
             ("dd-configuration-option", "dd_configuration_option"),
             ("prefer-10bit-sdr", "prefer_sdr_10bit"),
             ("phase-lock", "phase_lock"),
-            // How long a touch or pen tap holds its left-button release back
-            // (the host's `absolute_left_release_delay`), and whether native
-            // pen/touch injection is used for this app (`native_pen_touch`).
-            ("absolute-left-release-delay", "absolute_left_release_delay"),
+            // Whether native pen/touch injection is used for this app (`native_pen_touch`).
             ("native-pen-touch", "native_pen_touch"),
             // Host audio, night mode, headphone surround and the couch menu for
             // this app (the console's Sound and couch menu panel).

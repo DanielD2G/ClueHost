@@ -60,7 +60,6 @@ export const CASCADE_GROUPS: readonly CascadeGroup[] = [
       'av1_mode',
       'phase_lock',
       'frame_limiter_enable',
-      'frame_limiter_provider',
       'frame_limiter_fps_limit',
     ],
   },

@@ -1,17 +1,12 @@
 use super::*;
 #[test]
-fn advertised_limiter_flags_follow_manual_provider_virtual_policy_and_fractional_limits() {
+fn advertised_limiter_flags_follow_manual_virtual_policy_and_fractional_limits() {
     for (text, virtual_display, expected) in [
         ("", false, (false, true, 0)),
         ("", true, (true, true, 0)),
         ("virtual_display_refresh=disabled", true, (false, false, 0)),
         (
-            "frame_limiter_enable=true\nframe_limiter_provider=none",
-            false,
-            (false, true, 0),
-        ),
-        (
-            "frame_limiter_enable=true\nframe_limiter_provider=rtss\nframe_limiter_fps_limit=59.94",
+            "frame_limiter_enable=true\nframe_limiter_fps_limit=59.94",
             false,
             (true, true, 59940),
         ),
@@ -288,20 +283,6 @@ fn only_an_available_provider_keeps_the_automatic_cap() {
         false,
     );
     assert!(asked.enabled && !asked.follows_display);
-    // Asking for RTSS by name also stays and fails visibly on the stream's card.
-    let named_rtss = resolve(
-        "frame_limiter_provider=rtss\nvirtual_display_refresh=1000hz",
-        true,
-        false,
-    );
-    assert!(named_rtss.enabled && named_rtss.follows_display);
-    // `none` turns all limiting off on purpose.
-    let none = resolve(
-        "frame_limiter_provider=none\nvirtual_display_refresh=1000hz",
-        true,
-        false,
-    );
-    assert!(!none.enabled && !none.follows_display);
     // A monitor stream has no automatic cap to stand down.
     let monitor = resolve("", false, false);
     assert!(!monitor.enabled && !monitor.follows_display);

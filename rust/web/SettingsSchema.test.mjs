@@ -90,7 +90,8 @@ test('the default is shown only when the saved value would differ from it', () =
   // Spellings the host reads as the default.
   assert.equal(differsFromDefault(settings.get('stream_audio'), {}, { stream_audio: 'enabled' }), false);
   assert.equal(differsFromDefault(settings.get('hevc_mode'), {}, { hevc_mode: '0' }), false);
-  assert.equal(differsFromDefault(settings.get('hevc_mode'), {}, { hevc_mode: 3 }), true);
+  assert.equal(differsFromDefault(settings.get('hevc_mode'), {}, { hevc_mode: 3 }), false);
+  assert.equal(differsFromDefault(settings.get('hevc_mode'), {}, { hevc_mode: 1 }), true);
 });
 
 test('spellings the host reads as an option show as that option', () => {
@@ -110,7 +111,9 @@ test('spellings the host reads as an option show as that option', () => {
     ['rtss_frame_limit_type', 'front-edge-sync', 'front edge sync'],
     ['rtss_frame_limit_type', 'back_edge_sync', 'back edge sync'],
     ['rtss_frame_limit_type', 'nvidia-reflex', 'nvidia reflex'],
-    ['frame_limiter_provider', 'disabled', 'none'],
+    ['hevc_mode', '2', '0'],
+    ['hevc_mode', '3', '0'],
+    ['av1_mode', 2, '0'],
     // config.rs log_level; the fallback console writes numbers.
     ['min_log_level', 0, 'verbose'],
     ['min_log_level', 'trace', 'verbose'],
@@ -239,7 +242,6 @@ test('Automatic uses AMF on AMD and NVENC on NVIDIA GPUs, or on the chosen graph
 test('the encoders offered are Automatic, AMD AMF, NVIDIA NVENC and PyroWave', () => {
   assert.deepEqual(settings.get('encoder').control.options.map(option => option.value), ['auto', 'amf', 'nvenc', 'pyrowave']);
   assert.deepEqual(Object.keys(settings.get('encoder').aliases.spellings).sort(), ['amdvce', 'amdvce_experimental', 'amdvce_ffmpeg', 'amdvce_legacy', 'nvenc_experimental', 'nvenc_legacy']);
-  assert.deepEqual(settings.get('frame_limiter_provider').control.options.map(option => option.value), ['auto', 'rtss', 'none']);
   assert.deepEqual(settings.get('rtss_frame_limit_type').control.options.map(option => option.value), ['async', 'front edge sync', 'back edge sync', 'nvidia reflex']);
   for (const setting of schema.settings) assert.doesNotMatch(setting.key, /^(qsv_|sw_)|^(min_threads|frame_limiter_disable_vsync|dd_wa_dummy_plug_hdr10)$/, setting.key);
 });
@@ -309,10 +311,6 @@ test('host commands are shown as elevated only when the host would elevate them'
   assert.equal(toServerCommands([{ name: 'a', cmd: 'a', elevated: true }])[0].elevated, true);
 });
 
-test('empty mode substitutions read as none, not a built-in configuration', () => {
-  assert.equal(describeDefault(settings.get('dd_mode_remapping')).text, 'None');
-});
-
 test('an unset virtual display mode keeps the OS-dependent default without hiding an explicit per-device choice', () => {
   const key = 'virtual_display_mode';
   const setting = settings.get(key);
@@ -379,7 +377,6 @@ test('library counts and time limits reject fractions instead of saving values t
   // These are Config::integer inputs in core/src/steam.rs and core/src/playnite.rs.
   for (const key of [
     'library_recent_games', 'library_recent_max_age_days', 'playnite_autosync_delete_after_days',
-    'playnite_focus_attempts', 'playnite_focus_timeout_secs', 'playnite_exit_wait_secs',
   ]) {
     const setting = settings.get(key);
     assert.equal(numberError(setting, '2.5'), 'Enter a whole number.', key);
@@ -628,27 +625,18 @@ test('haptics from game audio are off by default, unlabelled, and their options 
   // Generated haptics go out with game vibration, so they hide with it.
   assert.equal(toggle.visibleWhen({ forward_rumble: false }), false);
   assert.equal(toggle.visibleWhen({ controller: 'disabled' }), false);
-  const defaults = { audio_haptics_strength: 100, audio_haptics_curve: 'linear', audio_haptics_gate: -50 };
-  for (const [key, value] of Object.entries(defaults)) {
-    const setting = settings.get(key);
-    assert.equal(setting.default, value, key);
-    assert.equal(setting.category, 'input', key);
-    assert.equal(setting.advanced, true, key);
-    assert.equal(setting.visibleWhen({}), false, key);
-    assert.equal(setting.visibleWhen({ audio_haptics: 'on' }), true, key);
-    assert.equal(setting.visibleWhen({ audio_haptics: 'on', forward_rumble: 'off' }), false, key);
-    assert.equal(differsFromDefault(setting, {}, {}), false, key);
-  }
-  // The ranges the host checks on save (audio_haptics::check).
   const strength = settings.get('audio_haptics_strength');
+  assert.equal(strength.default, 100);
+  assert.equal(strength.category, 'input');
+  assert.equal(strength.advanced, true);
+  assert.equal(strength.visibleWhen({}), false);
+  assert.equal(strength.visibleWhen({ audio_haptics: 'on' }), true);
+  assert.equal(strength.visibleWhen({ audio_haptics: 'on', forward_rumble: 'off' }), false);
+  assert.equal(differsFromDefault(strength, {}, {}), false);
   assert.equal(numberError(strength, '0'), '');
   assert.equal(numberError(strength, '200'), '');
   assert.notEqual(numberError(strength, '201'), '');
-  const gate = settings.get('audio_haptics_gate');
-  assert.equal(numberError(gate, '-80'), '');
-  assert.notEqual(numberError(gate, '-9'), '');
-  assert.deepEqual(settings.get('audio_haptics_curve').control.options.map(option => option.value), ['linear', 'soft', 'punchy']);
-  const draft = { audio_haptics: true, audio_haptics_strength: 150, audio_haptics_curve: 'punchy', audio_haptics_gate: -40 };
+  const draft = { audio_haptics: true, audio_haptics_strength: 150 };
   const sent = computeChanges(settings, draft, {});
   assert.deepEqual(sent, draft);
   assert.deepEqual(computeChanges(settings, draft, sent), {});
@@ -900,8 +888,6 @@ test('a row that does nothing in the current setup says why', () => {
   // [key, values that make it do nothing, values where it applies]
   for (const [key, inert, applies] of [
     ['auto_capture_sink', { virtual_sink: 'Speakers' }, {}],
-    ['frame_limiter_enable', { frame_limiter_provider: 'none' }, {}],
-    ['frame_limiter_fps_limit', { frame_limiter_provider: 'disabled' }, {}],
     ['playnite_sync_categories', { playnite_enabled: true, library_auto_sync: true, library_sync_all_installed: true },
       { playnite_enabled: true, library_auto_sync: true, library_sync_all_installed: false }],
     ['playnite_sync_plugins', { playnite_enabled: true, library_auto_sync: true },
@@ -1011,7 +997,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 230);
+  assert.equal(parts.length, 218);
 });
 
 test('Phase lock is a visible Picture / Frame pacing toggle that defaults on and is overridable', () => {

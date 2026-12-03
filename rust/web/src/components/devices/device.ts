@@ -126,10 +126,6 @@ export interface Draft {
   gamepad: string;
   /** The controller type exactly as stored, sent back while its choice is untouched. */
   stored_gamepad?: unknown;
-  /** The device's touch and pen click delay in milliseconds (`absolute_left_release_delay`) as the field shows it; empty follows the host. */
-  release_delay: string;
-  /** That delay exactly as stored, sent back while the field is untouched. */
-  stored_release_delay?: unknown;
   /** The device's sound overrides (`stream_audio`, `play_audio_on_pc`, `audio_passthrough`, `audio_night_mode`, `audio_headphone_surround`) as the selects show them; empty follows the host. */
   audio: Record<AudioOverride, '' | 'on' | 'off'>;
   /** Those overrides exactly as stored, sent back while their choice is untouched. */
@@ -307,18 +303,6 @@ function shownGamepad(value: unknown): string {
   return gamepadSetting?.aliases?.spellings?.[name] ?? name;
 }
 
-/** Whether a click delay is empty (the host's) or a whole number of milliseconds from 0 to 1000, as the host reads it. */
-export function validReleaseDelay(value: string): boolean {
-  if (value.trim() === '') return true;
-  return /^\d{1,4}$/.test(value.trim()) && Number(value) <= 1000;
-}
-
-/** A stored click delay as the field shows it: anything but a number as written, so the editor flags it. */
-function shownReleaseDelay(value: unknown): string {
-  if (value === undefined || value === null) return '';
-  return typeof value === 'string' ? value.trim() : String(value);
-}
-
 export function toDraft(client: Client): Draft {
   const sdr = flag(client.prefer_10bit_sdr);
   const stored = client.config_overrides;
@@ -350,8 +334,6 @@ export function toDraft(client: Client): Draft {
   }
   const storedGamepad = other.gamepad ?? undefined;
   delete other.gamepad;
-  const storedReleaseDelay = other.absolute_left_release_delay ?? undefined;
-  delete other.absolute_left_release_delay;
   return {
     name: client.name,
     enabled: flag(client.enabled) !== false,
@@ -379,8 +361,6 @@ export function toDraft(client: Client): Draft {
     stored_display: storedDisplay,
     gamepad: shownGamepad(storedGamepad),
     stored_gamepad: storedGamepad,
-    release_delay: shownReleaseDelay(storedReleaseDelay),
-    stored_release_delay: storedReleaseDelay,
     audio: Object.fromEntries(AUDIO_OVERRIDES.map((key) => [key, shownAudio(storedAudio[key])])) as Record<
       AudioOverride,
       '' | 'on' | 'off'
@@ -487,13 +467,6 @@ function overrides(draft: Draft): Record<string, unknown> | null {
   }
   const gamepadUntouched = draft.stored_gamepad !== undefined && shownGamepad(draft.stored_gamepad) === draft.gamepad;
   const gamepad = gamepadUntouched ? { gamepad: draft.stored_gamepad } : draft.gamepad ? { gamepad: draft.gamepad } : {};
-  const delayUntouched =
-    draft.stored_release_delay !== undefined && shownReleaseDelay(draft.stored_release_delay) === draft.release_delay;
-  const delay = delayUntouched
-    ? { absolute_left_release_delay: draft.stored_release_delay }
-    : draft.release_delay.trim() && validReleaseDelay(draft.release_delay)
-      ? { absolute_left_release_delay: Number(draft.release_delay) }
-      : {};
   const next = {
     ...draft.other_overrides,
     ...display,
@@ -501,7 +474,6 @@ function overrides(draft: Draft): Record<string, unknown> | null {
     ...audioSink,
     ...couch,
     ...gamepad,
-    ...delay,
     ...preset,
   };
   return Object.keys(next).length > 0 ? next : null;

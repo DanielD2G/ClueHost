@@ -291,7 +291,7 @@ impl Policy {
             always_send_scancodes: config.boolean("always_send_scancodes", true),
             high_resolution_scrolling: config.boolean("high_resolution_scrolling", true),
             forward_rumble: config.boolean("forward_rumble", true),
-            dualsense_haptics_gain: crate::dualsense::haptics_gain(config),
+            dualsense_haptics_gain: crate::dualsense::HAPTICS_GAIN_DEFAULT,
             motion_as_ds4: config.boolean("motion_as_ds4", true),
             touchpad_as_ds4: config.boolean("touchpad_as_ds4", true),
             ds4_back_as_touchpad_click: config.boolean("ds4_back_as_touchpad_click", true),
@@ -305,14 +305,8 @@ impl Policy {
                 ms => Some(Duration::from_millis(ms.min(60000) as u64)),
             },
             repeat_period,
-            // Sunshine's 10 ms; a negative value keeps it, as for key repeat.
-            left_release_delay: Duration::from_millis(
-                match config.integer("absolute_left_release_delay", 10) {
-                    ms if ms < 0 => 10,
-                    ms => ms.min(1000) as u64,
-                },
-            ),
-            back_button_timeout: back_button_timeout(config),
+            left_release_delay: Duration::from_millis(10),
+            back_button_timeout: None,
             back_grips: BACK_GRIP_KEYS.map(|key| grip_target(key, config.get(key, "none"))),
             steam_deck: deck_pad(config.get("steam_deck_controller", "auto")),
             session_pad: match config.get("gamepad", "auto") {
@@ -466,12 +460,9 @@ pub fn pad_back_grips(profile: u16, identity: Option<(u16, u16)>) -> u32 {
     }
 }
 
-/// `back_button_timeout`: how long Select is held before the host presses
-/// Guide (see [`BackButton`]), `None` when off (any negative value).
-pub fn back_button_timeout(config: &Config) -> Option<Duration> {
-    u64::try_from(config.integer("back_button_timeout", -1))
-        .ok()
-        .map(|ms| Duration::from_millis(ms.min(60000)))
+/// Back-to-Home emulation is retired (`None`).
+pub fn back_button_timeout(_config: &Config) -> Option<Duration> {
+    None
 }
 
 /// Back-to-Home emulation, advanced by the input worker without blocking it.

@@ -23,7 +23,7 @@ hardware_metrics = [
   "gpu_vram_usage_percent",
 ]
 settings_30_order = ["pen_barrel_roll", "touch_mode", "touch_sensitivity", "touch_gestures", "client_cursor", "webhooks", "dd_rotation_option", "dd_manual_rotation", "nucleus_path", "nucleus_coop_players"]
-override_order = ["controller", "gamepad", "ds4_back_as_touchpad_click", "motion_as_ds4", "touchpad_as_ds4", "back_button_timeout", "back_grip_r4", "back_grip_l4", "back_grip_r5", "back_grip_l5", "steam_deck_controller", "keyboard", "key_repeat_delay", "key_repeat_frequency", "always_send_scancodes", "key_rightalt_to_key_win", "mouse", "high_resolution_scrolling", "absolute_left_release_delay", "native_pen_touch", "mouse_mode", "native_touchpad", "keybindings", "couch_menu", "couch_menu_open_with", "couch_menu_controller_chord", "couch_menu_hold_ms", "couch_menu_corner_hold_ms", "couch_menu_keyboard_chord", "audio_haptics", "audio_haptics_strength", "audio_haptics_curve", "audio_haptics_gate", "dualsense_haptics_gain", "audio_sink", "audio_capture_mode", "audio_sink_capture_only", "audio_night_mode", "audio_headphone_surround", "virtual_sink", "stream_audio", "play_audio_on_pc", "stream_mic", "adapter_name", "adapter_pnp_id", "dd_configuration_option", "dd_resolution_option", "dd_manual_resolution", "dd_refresh_rate_option", "dd_manual_refresh_rate", "dd_hdr_option", "dd_config_revert_delay", "dd_disconnect_behavior", "dd_hold_layout_while_paused", "dd_paused_virtual_display_timeout_secs", "dd_always_restore_from_golden", "dd_snapshot_exclude_devices", "dd_snapshot_restore_hotkey", "dd_snapshot_restore_hotkey_modifiers", "dd_activate_virtual_display", "dd_virtual_display_scale", "dd_mode_remapping", "max_bitrate", "phase_lock", "minimum_fps_target", "stream_preset", "fec_percentage", "packet_pacing", "bitrate_adaptation", "pyrowave_critical_fec_percentage", "hevc_mode", "av1_mode", "capture", "capture_window", "capture_window_exe", "capture_window_title", "capture_window_closed", "capture_window_frame", "encoder", "playnite_focus_attempts", "playnite_focus_timeout_secs", "frame_limiter_enable", "frame_limiter_provider", "frame_limiter_fps_limit", "virtual_display_refresh", "rtss_frame_limit_type", "amd_quality", "nvenc_preset", "encoder_focus", "hdr_peak_brightness", "rtx_hdr", "rtx_hdr_sdr_brightness", "rtx_hdr_contrast", "rtx_hdr_saturation", "rtx_hdr_middle_gray", "rtx_video", "rtx_video_intensity", "hdr_dynamic_metadata", "hdr_sdr_tone_map", "keyboard_follows_focus", "text_input_surrounding_text", "keyboard_layout", "touch_mode", "touch_sensitivity", "touch_gestures", "client_cursor", "dd_rotation_option", "dd_manual_rotation"]
+override_order = ["controller", "gamepad", "ds4_back_as_touchpad_click", "motion_as_ds4", "touchpad_as_ds4", "back_grip_r4", "back_grip_l4", "back_grip_r5", "back_grip_l5", "steam_deck_controller", "keyboard", "key_repeat_delay", "key_repeat_frequency", "always_send_scancodes", "key_rightalt_to_key_win", "mouse", "high_resolution_scrolling", "native_pen_touch", "mouse_mode", "native_touchpad", "keybindings", "couch_menu", "couch_menu_open_with", "couch_menu_controller_chord", "couch_menu_hold_ms", "couch_menu_corner_hold_ms", "couch_menu_keyboard_chord", "audio_haptics", "audio_haptics_strength", "audio_sink", "audio_capture_mode", "audio_sink_capture_only", "audio_night_mode", "audio_headphone_surround", "virtual_sink", "stream_audio", "play_audio_on_pc", "stream_mic", "adapter_name", "adapter_pnp_id", "dd_configuration_option", "dd_resolution_option", "dd_manual_resolution", "dd_refresh_rate_option", "dd_manual_refresh_rate", "dd_hdr_option", "dd_config_revert_delay", "dd_disconnect_behavior", "dd_hold_layout_while_paused", "dd_paused_virtual_display_timeout_secs", "dd_snapshot_exclude_devices", "dd_snapshot_restore_hotkey", "dd_snapshot_restore_hotkey_modifiers", "dd_activate_virtual_display", "dd_virtual_display_scale", "max_bitrate", "phase_lock", "minimum_fps_target", "stream_preset", "fec_percentage", "packet_pacing", "bitrate_adaptation", "pyrowave_critical_fec_percentage", "hevc_mode", "av1_mode", "capture", "capture_window", "capture_window_exe", "capture_window_title", "capture_window_closed", "capture_window_frame", "encoder", "frame_limiter_enable", "frame_limiter_fps_limit", "virtual_display_refresh", "rtss_frame_limit_type", "amd_quality", "nvenc_preset", "encoder_focus", "hdr_peak_brightness", "rtx_hdr", "rtx_hdr_sdr_brightness", "rtx_hdr_contrast", "rtx_hdr_saturation", "rtx_hdr_middle_gray", "rtx_video", "rtx_video_intensity", "hdr_dynamic_metadata", "hdr_sdr_tone_map", "keyboard_follows_focus", "text_input_surrounding_text", "keyboard_layout", "touch_mode", "touch_sensitivity", "touch_gestures", "client_cursor", "dd_rotation_option", "dd_manual_rotation"]
 restart_order = ["port", "address_family", "bind_address", "enable_discovery", "sunshine_name", "upnp", "stream_mic", "origin_web_ui_allowed", "internet_play", "internet_play_stun_servers", "webrtc_server", "webrtc_port", "webrtc_media_port", "enable_dsu_server", "dsu_server_port", "dsu_server_lan", "system_tray", "hide_tray_controls", "log_path", "hevc_mode", "av1_mode", "encoder", "adapter_name", "adapter_pnp_id", "output_name", "file_state", "credentials_file", "file_apps", "cert", "pkey"]
 
 [web]
@@ -35,7 +35,6 @@ diagnostics = []
 games_page_keys = ["steam_enabled", "steam_include_tools", "steam_exclude_games", "library_epic_enabled", "epic_exclude_games", "library_battlenet_enabled", "battlenet_exclude_games", "library_microsoft_enabled", "microsoft_exclude_games", "library_ea_enabled", "ea_exclude_games", "library_ubisoft_enabled", "ubisoft_exclude_games", "library_gog_enabled", "gog_exclude_games"]
 origin_category = {}
 trailing_groups = [
-  "Mode substitutions",
   "Key remapping",
   "AMD AMF",
   "NVIDIA NVENC",
@@ -79,7 +78,6 @@ folded_groups = [
   "Ubisoft Connect options",
   "GOG options",
   "Playnite",
-  "Playnite launch focus",
   "Game folders",
   "Covers",
   "Play together",
@@ -268,7 +266,6 @@ keys = [
   "packet_pacing",
   "bitrate_adaptation",
   "frame_limiter_enable",
-  "frame_limiter_provider",
   "frame_limiter_fps_limit",
   "virtual_display_refresh",
   "encoder",
@@ -289,7 +286,6 @@ keys = [
   "dd_paused_virtual_display_timeout_secs",
   "dd_hold_layout_while_paused",
   "dd_config_revert_delay",
-  "dd_always_restore_from_golden",
   "dd_snapshot_exclude_devices",
   "dd_snapshot_restore_hotkey",
   "dd_snapshot_restore_hotkey_modifiers",
@@ -303,10 +299,8 @@ keys = [
   "limit_framerate",
   "amd_quality",
   "nvenc_preset",
-  "dd_mode_remapping",
   "rtss_install_path",
   "rtss_frame_limit_type",
-  "rtss_allow_virtual_display_override",
 ]
 
 [[docs.sections]]
@@ -352,10 +346,6 @@ keys = [
   "touchpad_as_ds4",
   "dsu_server_port",
   "dsu_server_lan",
-  "audio_haptics_curve",
-  "audio_haptics_gate",
-  "dualsense_haptics_gain",
-  "back_button_timeout",
   "couch_menu",
   "couch_menu_open_with",
   "couch_menu_controller_chord",
@@ -399,7 +389,6 @@ keys = [
   "playnite_exclude_categories",
   "playnite_exclude_plugins",
   "playnite_autosync_require_replacement",
-  "playnite_exit_wait_secs",
   "library_local_folders",
   "library_local_exclude",
   "steamgriddb_api_key",
@@ -411,8 +400,6 @@ keys = [
   "global_prep_cmd",
   "global_state_cmd",
   "server_cmd",
-  "playnite_focus_attempts",
-  "playnite_focus_timeout_secs",
 ]
 
 [[docs.sections]]
@@ -593,6 +580,19 @@ removed = [
   "nvenc_min_qp_av1",
   "amd_av1_cdf_update",
   "amd_av1_cdf_frame_end",
+  "playnite_focus_exit_on_first",
+  "frame_limiter_provider",
+  "rtss_allow_virtual_display_override",
+  "absolute_left_release_delay",
+  "back_button_timeout",
+  "dualsense_haptics_gain",
+  "audio_haptics_curve",
+  "audio_haptics_gate",
+  "playnite_exit_wait_secs",
+  "playnite_focus_attempts",
+  "playnite_focus_timeout_secs",
+  "dd_always_restore_from_golden",
+  "dd_mode_remapping",
 ]
 removed_prefixes = ["qsv_", "sw_"]
 folded = [
@@ -606,7 +606,6 @@ folded = [
   "remote_monitor_disconnect_on_client_disconnect",
   "dd_config_revert_on_disconnect",
   "auto_update",
-  "playnite_focus_exit_on_first",
 ]
 removed_app_keys = ["frame-gen-limiter-fix"]
 renamed_app_switches = [
@@ -1607,21 +1606,6 @@ control = { kind = "toggle" }
 visible_when = { ref = "mouseOn" }
 
 [[setting]]
-key = "absolute_left_release_delay"
-part = "basics_io"
-type = "int"
-default = 10
-override_allowed = true
-advanced = true
-category = "input"
-group = "Mouse, pen and touch"
-label = "Touch and pen click delay"
-description = "Delay in milliseconds before releasing a touch or pen tap (0 to 1000). Raise if games miss taps or treat them as drags."
-inactive_hint = "Enable Mouse input to use this setting. Paired devices also need Mouse permission."
-control = { kind = "number", min = 0, max = 1000, step = 1, unit = "ms" }
-visible_when = { ref = "mouseOn" }
-
-[[setting]]
 key = "mouse_mode"
 part = "basics_io"
 type = "enum"
@@ -1807,66 +1791,6 @@ description = "Intensity of audio-driven haptics (0 disables). Values above 100%
 inactive_hint = "Enable Audio-to-haptics to use this setting."
 control = { kind = "number", min = 0, max = 200, step = 5, unit = "%" }
 visible_when = { ref = "audioHapticsOn" }
-
-[[setting]]
-key = "audio_haptics_curve"
-part = "basics_io"
-type = "enum"
-default = "linear"
-override_allowed = true
-category = "input"
-group = "Controllers"
-label = "Audio haptics curve"
-description = "Linear matches volume directly, Soft boosts quiet bass, and Punchy emphasizes strong impacts."
-inactive_hint = "Enable Audio-to-haptics to use this setting."
-control = { kind = "select", options = [{ value = "linear", label = "Linear" }, { value = "soft", label = "Soft" }, { value = "punchy", label = "Punchy" }] }
-visible_when = { ref = "audioHapticsOn" }
-
-[[setting]]
-key = "audio_haptics_gate"
-part = "basics_io"
-type = "int"
-default = -50
-override_allowed = true
-category = "input"
-group = "Controllers"
-label = "Audio haptics noise gate"
-description = "Minimum bass level (dBFS) needed to trigger haptics. Raise this if background music causes constant humming."
-inactive_hint = "Enable Audio-to-haptics to use this setting."
-control = { kind = "number", min = -80, max = -10, step = 1, unit = "dBFS" }
-visible_when = { ref = "audioHapticsOn" }
-
-[[setting]]
-key = "dualsense_haptics_gain"
-part = "basics_io"
-type = "int"
-default = 1
-override_allowed = true
-advanced = true
-category = "input"
-group = "Controllers"
-label = "DualSense haptics gain"
-description = "Strength multiplier for native DualSense waveform haptics (USB/IP). Standard rumble and adaptive triggers are unchanged."
-details = "Range 0 to 4 (default 1.0). Values above 1.0 can clip loud haptic effects. Requires usbip-win2 and takes effect on the next connection."
-inactive_hint = "Enable Controller input and Controller vibration to use this setting."
-control = { kind = "number", min = 0, max = 4, step = 0.1, unit = "×" }
-visible_when = { ref = "rumbleOn" }
-doc_default = "`1`×"
-doc_summary = "Strength multiplier (0-4) for native DualSense waveform haptics over USB/IP. Standard rumble and adaptive triggers are unchanged."
-
-[[setting]]
-key = "back_button_timeout"
-part = "basics_io"
-type = "int"
-default = -1
-override_allowed = true
-category = "input"
-group = "Controllers"
-label = "Hold Back for Guide"
-description = "Hold the Back/Select button for this long to trigger the Guide/Home button. Set to -1 to disable."
-inactive_hint = "Enable Controller input to use this setting. Paired devices also need Controllers permission."
-control = { kind = "number", min = -1, max = 60000, step = 1, unit = "ms" }
-visible_when = { ref = "controllerOn" }
 
 [[setting]]
 key = "couch_menu"
@@ -2181,9 +2105,10 @@ restart = true
 category = "video"
 group = "Codecs"
 label = "HEVC (H.265) codec"
-description = "Control whether clients can stream with HEVC and HDR over HEVC. Automatic advertises what your GPU supports."
-details = "Profiles that fail the startup GPU probe are never advertised. Off disables HEVC completely; SDR only disables HDR over HEVC."
-control = { kind = "select", options = [{ value = "0", label = "Automatic" }, { value = "1", label = "Off" }, { value = "2", label = "SDR only" }, { value = "3", label = "SDR and HDR" }] }
+description = "Allow clients to stream with HEVC (H.265) and HDR over HEVC when your GPU supports them."
+details = "Profiles that fail the startup GPU probe are never advertised. Off disables HEVC completely."
+control = { kind = "select", options = [{ value = "0", label = "Enabled" }, { value = "1", label = "Off" }] }
+aliases = { spellings = { "2" = "0", "3" = "0" } }
 
 [[setting]]
 key = "av1_mode"
@@ -2195,9 +2120,10 @@ restart = true
 category = "video"
 group = "Codecs"
 label = "AV1 codec"
-description = "Control whether clients can stream with AV1 and HDR over AV1. Automatic advertises what your GPU supports."
-details = "Profiles that fail the startup GPU probe are never advertised. Off disables AV1 completely; SDR only disables HDR over AV1."
-control = { kind = "select", options = [{ value = "0", label = "Automatic" }, { value = "1", label = "Off" }, { value = "2", label = "SDR only" }, { value = "3", label = "SDR and HDR" }] }
+description = "Allow clients to stream with AV1 and HDR over AV1 when your GPU supports them."
+details = "Profiles that fail the startup GPU probe are never advertised. Off disables AV1 completely."
+control = { kind = "select", options = [{ value = "0", label = "Enabled" }, { value = "1", label = "Off" }] }
+aliases = { spellings = { "2" = "0", "3" = "0" } }
 
 [[setting]]
 key = "rtx_video"
@@ -2715,23 +2641,6 @@ required_when = { read_eq = "dd_refresh_rate_option", default = "auto", value = 
 doc_default = "empty"
 
 [[setting]]
-key = "dd_mode_remapping"
-part = "display_screen"
-type = "json"
-default = { mixed = [], resolution_only = [], refresh_rate_only = [] }
-override_allowed = true
-advanced = true
-category = "display"
-group = "Mode substitutions"
-label = "Mode substitutions (JSON)"
-description = "Replace specific client resolution or FPS requests with custom display modes. Invalid rules prevent streams from starting."
-details = "Each entry maps requested_resolution and requested_fps to final_resolution and final_refresh_rate (320x200 to 7680x4320, 1 to 1000 Hz). First match wins."
-inactive_hint = "Set Display resolution to Match device or Display refresh rate to Match stream to apply."
-control = { kind = "json" }
-visible_when = { any = [{ read_eq = "dd_resolution_option", default = "auto", value = "auto" }, { read_eq = "dd_refresh_rate_option", default = "auto", value = "auto" }] }
-doc_summary = "Remap requested resolution and FPS to custom display modes before applying."
-
-[[setting]]
 key = "dd_disconnect_behavior"
 part = "display_screen"
 type = "enum"
@@ -2788,20 +2697,6 @@ description = "With Exclusive layout, keep physical monitors off during disconne
 details = "Monitors remain off until the device reconnects or the restore/paused timeout expires. Helpful for HDMI displays that re-announce themselves while asleep."
 control = { kind = "toggle" }
 doc_summary = "With Exclusive layout, keep physical monitors off while a device is disconnected until reconnect or timeout."
-
-[[setting]]
-key = "dd_always_restore_from_golden"
-part = "display_screen"
-type = "bool"
-default = false
-override_allowed = true
-category = "display"
-group = "After a stream"
-label = "Always restore saved layout"
-description = "Restore your saved Troubleshoot monitor layout after every stream instead of the layout active just before the stream."
-details = "Only applies when all monitors in the saved layout are currently connected."
-control = { kind = "toggle" }
-doc_summary = "Always restore the monitor layout saved under **Advanced → Troubleshoot** after each stream."
 
 [[setting]]
 key = "dd_snapshot_exclude_devices"
@@ -2902,24 +2797,8 @@ category = "frame-limiting"
 group = "Frame limiter"
 label = "Limit FPS on physical monitors"
 description = "Also cap game FPS to the stream rate when streaming physical monitors for smoother pacing. Virtual displays are already capped automatically."
-details = "Requires RTSS (see Frame limiter). Without this, automatic capping turns off if the display refresh is below 1.5x the cap to avoid periodic stutter."
-inactive_hint = "Set Frame limiter to Automatic or RTSS to use this setting."
+details = "Requires RTSS. Without this, automatic capping turns off if the display refresh is below 1.5x the cap to avoid periodic stutter."
 control = { kind = "toggle" }
-visible_when = { ref = "rtss" }
-
-[[setting]]
-key = "frame_limiter_provider"
-part = "display_extras"
-type = "enum"
-default = "auto"
-override_allowed = true
-category = "frame-limiting"
-group = "Frame limiter"
-label = "Frame limiter"
-description = "Caps game FPS using RivaTuner Statistics Server (RTSS) for smooth pacing. Choose None to disable all automatic frame limiting."
-details = "Automatic uses RTSS silently when installed and skips limiting if missing. RTSS warns if RTSS is not installed. Previous RTSS limits are restored after streaming."
-control = { kind = "select", options = [{ value = "auto", label = "Automatic (RTSS)" }, { value = "rtss", label = "RTSS" }, { value = "none", label = "None" }] }
-aliases = { match = "letters", spellings = { disabled = "none" } }
 
 [[setting]]
 key = "frame_limiter_fps_limit"
@@ -2931,9 +2810,7 @@ category = "frame-limiting"
 group = "Frame limiter"
 label = "Custom FPS cap"
 description = "Fixed FPS limit applied while streaming. Set to 0 to match the stream's frame rate automatically (supports decimals like 59.94)."
-inactive_hint = "Set Frame limiter to Automatic or RTSS to use this setting."
 control = { kind = "number", min = 0, max = 1000, step = 0.001, unit = "fps" }
-visible_when = { ref = "rtss" }
 
 [[setting]]
 key = "virtual_display_refresh"
@@ -2958,9 +2835,7 @@ category = "frame-limiting"
 group = "RTSS"
 label = "RTSS install folder"
 description = "Folder where RivaTuner Statistics Server (RTSS) is installed. Leave empty to auto-detect in Program Files."
-inactive_hint = "Set Frame limiter to Automatic or RTSS (RTSS must be installed)."
 control = { kind = "text", placeholder = "C:\\Program Files (x86)\\RivaTuner Statistics Server", mono = true, browse = "directory" }
-visible_when = { ref = "rtss" }
 
 [[setting]]
 key = "rtss_frame_limit_type"
@@ -2973,27 +2848,10 @@ group = "RTSS"
 label = "RTSS sync mode"
 description = "Timing mode used by RTSS when capping FPS. Virtual displays and frame-generation games select their own optimal mode automatically."
 details = "Virtual displays and frame-generation games use NVIDIA Reflex on NVIDIA GPUs and Front edge sync on other GPUs."
-inactive_hint = "Set Frame limiter to Automatic or RTSS (RTSS must be installed)."
 control = { kind = "select", options = [{ value = "async", label = "Asynchronous" }, { value = "front edge sync", label = "Front edge sync" }, { value = "back edge sync", label = "Back edge sync" }, { value = "nvidia reflex", label = "NVIDIA Reflex (NVIDIA only)" }] }
 aliases = { match = "letters" }
-visible_when = { ref = "rtss" }
 caution_when = { ref = "rtssReflexCaution" }
-doc_summary = "RTSS frame-limiting timing mode (virtual displays choose their own unless overridden)."
-
-[[setting]]
-key = "rtss_allow_virtual_display_override"
-part = "display_extras"
-type = "bool"
-default = false
-advanced = true
-category = "frame-limiting"
-group = "RTSS"
-label = "Apply RTSS mode to virtual displays"
-description = "Use your chosen RTSS sync mode on virtual displays instead of the automatic mode."
-details = "Apps marked as using game-provided frame generation keep Front edge sync / Reflex to prevent high input latency."
-inactive_hint = "Set Frame limiter to Automatic or RTSS (RTSS must be installed)."
-control = { kind = "toggle" }
-visible_when = { ref = "rtss" }
+doc_summary = "RTSS frame-limiting timing mode (virtual displays choose their own automatically)."
 
 [[setting]]
 key = "dd_hdr_option"
@@ -3605,53 +3463,6 @@ label = "Playnite Fullscreen app"
 description = "Add a Playnite (Fullscreen) entry to your library so you can browse and launch games directly from your device."
 inactive_hint = "Enable Playnite integration and install the Rubylight plugin in Playnite."
 control = { kind = "toggle" }
-visible_when = { ref = "playnite" }
-
-[[setting]]
-key = "playnite_exit_wait_secs"
-part = "library"
-type = "int"
-default = 15
-advanced = true
-category = "library"
-group = "Playnite"
-label = "Post-exit wait"
-description = "Seconds to keep streaming the desktop after a Playnite game closes before ending the stream. Raise if games restart through a launcher."
-details = "Range 0 to 300 seconds (0 ends immediately). Separate from App shutdown timeout. Applies to the next game launched."
-inactive_hint = "Enable Playnite integration and install the Rubylight plugin in Playnite."
-control = { kind = "number", min = 0, max = 300, step = 1, unit = "s" }
-visible_when = { ref = "playnite" }
-
-[[setting]]
-key = "playnite_focus_attempts"
-part = "library"
-type = "int"
-default = 3
-override_allowed = true
-advanced = true
-category = "library"
-group = "Playnite launch focus"
-label = "Focus confirmation checks"
-description = "Number of 1-second checks to keep bringing a launched Playnite game to the foreground over launchers. Set to 0 to disable."
-details = "Helps ensure controller and keyboard input reaches the game when splash screens or store launchers steal focus."
-inactive_hint = "Enable Playnite integration to use launch focus settings."
-control = { kind = "number", min = 0, step = 1 }
-visible_when = { ref = "playnite" }
-
-[[setting]]
-key = "playnite_focus_timeout_secs"
-part = "library"
-type = "int"
-default = 15
-override_allowed = true
-advanced = true
-category = "library"
-group = "Playnite launch focus"
-label = "Focus check timeout"
-description = "Maximum seconds to keep refocusing a launching Playnite game. Raise for slow-starting games; set to 0 to disable."
-details = "Setting 0 disables automatic refocusing even if Focus confirmation checks is above 0."
-inactive_hint = "Enable Playnite integration to use launch focus settings."
-control = { kind = "number", min = 0, step = 1, unit = "s" }
 visible_when = { ref = "playnite" }
 
 [[setting]]
