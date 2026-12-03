@@ -213,8 +213,14 @@ namespace control {
     b.new_uuid = [] {
       return uuid_util::uuid_t::generate().string();
     };
-    b.write_cover = [](const std::string &uuid, const std::string &bytes, const std::string &ext) {
-      return apps_store::write_cover(uuid, bytes, ext, MAX_COVER_REPLY_BYTES);
+    b.stage_cover = [](const std::string &uuid, const std::string &bytes, const std::string &ext) {
+      return apps_store::stage_cover(uuid, bytes, ext, MAX_COVER_REPLY_BYTES);
+    };
+    b.commit_cover = [](const std::string &uuid, const std::string &staged) {
+      return apps_store::commit_cover(uuid, staged);
+    };
+    b.discard_cover = [](const std::string &staged) {
+      apps_store::discard_cover(staged);
     };
     b.read_cover = [](const std::string &image_path) {
       return apps_store::read_cover(image_path);

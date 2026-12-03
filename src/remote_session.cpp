@@ -58,6 +58,7 @@ namespace remote_session {
       control_identity_t {control_e::disconnect_monitor, disconnect_monitor_id, 0, 2147483602, "9a1c5a25-58fe-40e0-b9aa-7d3f00000002"},
       control_identity_t {control_e::disconnect_input, disconnect_input_id, 0, 2147483603, "9a1c5a25-58fe-40e0-b9aa-7d3f00000003"},
       control_identity_t {control_e::terminate, terminate_id, secondary_terminate_id, 2147483604, "9a1c5a25-58fe-40e0-b9aa-7d3f00000004"},
+      // The monitor and input uuids are mirrored in src/apps_store.h (REMOTE_MONITOR_UUID, REMOTE_INPUT_UUID).
       control_identity_t {control_e::monitor, monitor_id, secondary_monitor_id, 2147483605, "9a1c5a25-58fe-40e0-b9aa-7d3f00000005"},
       control_identity_t {control_e::input, input_id, secondary_input_id, 2147483606, "9a1c5a25-58fe-40e0-b9aa-7d3f00000006"},
       control_identity_t {control_e::running_game, running_game_id, 0, 0, "9a1c5a25-58fe-40e0-b9aa-7d3f00000007"},

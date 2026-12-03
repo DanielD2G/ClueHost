@@ -3,6 +3,8 @@
  * @brief Reads and writes the real apps.json and cover files for the control channel.
  */
 // standard includes
+#include <atomic>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -32,6 +34,8 @@ namespace apps_store {
       throw std::runtime_error("the apps file is not a JSON object");
     }
     const auto original = tree;
+    // A null or numeric uuid would make migrate_apps throw: drop it so a new one is generated.
+    tree = drop_invalid_uuids(std::move(tree));
     // Same normalization the web UI's app list does: every app gets a uuid (so the pipe can
     // address it) and the remote-session apps exist unless the user removed them.
     proc::migrate_apps(&tree, nullptr);
@@ -55,28 +59,45 @@ namespace apps_store {
     }
   }
 
-  std::string write_cover(const std::string &uuid, const std::string &bytes, const std::string &ext, std::size_t max_png_bytes) {
 #ifdef _WIN32
-    const auto dir = platf::appdata() / "covers";
-    std::error_code ec;
-    fs::create_directories(dir, ec);
-    if (ec) {
-      throw std::runtime_error("could not create the covers folder: " + ec.message());
+  namespace {
+    fs::path covers_dir() {
+      const auto dir = platf::appdata() / "covers";
+      std::error_code ec;
+      fs::create_directories(dir, ec);
+      if (ec) {
+        throw std::runtime_error("could not create the covers folder: " + ec.message());
+      }
+      return dir;
     }
+
+    /// A file name part no other set_cover in this process uses at the same time.
+    std::string unique_suffix() {
+      static std::atomic<std::uint64_t> counter {0};
+      return std::to_string(++counter);
+    }
+  }  // namespace
+#endif
+
+  std::string stage_cover(const std::string &uuid, const std::string &bytes, const std::string &ext, std::size_t max_png_bytes) {
+#ifdef _WIN32
+    const auto dir = covers_dir();
+    std::error_code ec;
     // The caller checked that uuid only holds letters, digits, '-' and '_'.
-    const auto src = dir / ("app_" + uuid + "_src." + ext);
-    const auto staged = dir / ("app_" + uuid + "_new.png");
-    const auto dst = dir / ("app_" + uuid + ".png");
+    const auto suffix = unique_suffix();
+    const auto src = dir / ("app_" + uuid + "_src_" + suffix + "." + ext);
+    const auto staged = dir / ("app_" + uuid + "_new_" + suffix + ".png");
     {
       std::ofstream out(src, std::ios::binary | std::ios::trunc);
       out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
       if (!out) {
+        out.close();
         fs::remove(src, ec);
         throw std::runtime_error("could not write the cover");
       }
     }
 
-    // Convert to a staged file first, so a failure keeps the current cover.
+    // Convert to a staged file, so a failure keeps the current cover.
     const bool converted = platf::img::convert_to_png_96dpi(src.wstring(), staged.wstring());
     fs::remove(src, ec);
     if (!converted) {
@@ -88,6 +109,20 @@ namespace apps_store {
       fs::remove(staged, ec);
       throw control::command_error("too_large", "the cover is too large once converted to PNG");
     }
+    return staged.string();
+#else
+    (void) uuid;
+    (void) bytes;
+    (void) ext;
+    (void) max_png_bytes;
+    throw std::runtime_error("covers are only supported on Windows");
+#endif
+  }
+
+  std::string commit_cover(const std::string &uuid, const std::string &staged) {
+#ifdef _WIN32
+    const auto dst = covers_dir() / ("app_" + uuid + ".png");
+    std::error_code ec;
     fs::copy_file(staged, dst, fs::copy_options::overwrite_existing, ec);
     std::error_code ignored;
     fs::remove(staged, ignored);
@@ -97,11 +132,14 @@ namespace apps_store {
     return dst.string();
 #else
     (void) uuid;
-    (void) bytes;
-    (void) ext;
-    (void) max_png_bytes;
+    (void) staged;
     throw std::runtime_error("covers are only supported on Windows");
 #endif
+  }
+
+  void discard_cover(const std::string &staged) {
+    std::error_code ignored;
+    fs::remove(staged, ignored);
   }
 
   std::optional<std::string> read_cover(const std::string &image_path) {

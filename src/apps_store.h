@@ -18,13 +18,18 @@
 #include <nlohmann/json.hpp>
 
 namespace apps_store {
-  /// Uuids of the synthetic Remote Monitor / Remote Input apps (see remote_session.cpp).
+  /// Uuids of the synthetic Remote Monitor / Remote Input apps. Keep in step with the
+  /// control_identity_t table in src/remote_session.cpp (monitor and input entries).
   inline constexpr std::string_view REMOTE_MONITOR_UUID = "9a1c5a25-58fe-40e0-b9aa-7d3f00000005";
   inline constexpr std::string_view REMOTE_INPUT_UUID = "9a1c5a25-58fe-40e0-b9aa-7d3f00000006";
 
   /// The key a deleted system app is kept under in "removed-system-apps" ("desktop", "input",
   /// "monitor"), or nullopt for an ordinary app. Same rule as confighttp's deleteApp.
   std::optional<std::string> system_key(const nlohmann::json &app);
+
+  /// Removes "uuid" from apps whose uuid is not a non-empty string (null, a number, ""), so
+  /// proc::migrate_apps generates a new one instead of throwing.
+  nlohmann::json drop_invalid_uuids(nlohmann::json file_tree);
 
   /// Index of the app with this uuid in file_tree["apps"].
   std::optional<std::size_t> find_index(const nlohmann::json &file_tree, std::string_view uuid);
@@ -57,9 +62,16 @@ namespace apps_store {
   /// Throws std::invalid_argument (rejected change) or std::runtime_error (write failed).
   void store(nlohmann::json file_tree);
 
-  /// Write a cover (PNG or JPEG bytes) for the app, convert it to PNG and return its image-path.
-  /// Throws control::command_error (invalid_image / too_large) or std::runtime_error.
-  std::string write_cover(const std::string &uuid, const std::string &bytes, const std::string &ext, std::size_t max_png_bytes);
+  /// Convert a cover (PNG or JPEG bytes) for the app to a staged PNG and return the staged path.
+  /// Takes no lock. Throws control::command_error (invalid_image / too_large) or std::runtime_error.
+  std::string stage_cover(const std::string &uuid, const std::string &bytes, const std::string &ext, std::size_t max_png_bytes);
+
+  /// Move a staged cover into place as the app's cover and return its image-path. The staged
+  /// file is gone afterwards, also when this throws (std::runtime_error).
+  std::string commit_cover(const std::string &uuid, const std::string &staged);
+
+  /// Delete a staged cover.
+  void discard_cover(const std::string &staged);
 
   /// The validated PNG an image-path points to, or nullopt when there is none.
   std::optional<std::string> read_cover(const std::string &image_path);

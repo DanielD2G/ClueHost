@@ -45,6 +45,26 @@ namespace apps_store {
     return std::nullopt;
   }
 
+  nlohmann::json drop_invalid_uuids(nlohmann::json file_tree) {
+    if (!file_tree.is_object()) {
+      return file_tree;
+    }
+    const auto apps = file_tree.find("apps");
+    if (apps == file_tree.end() || !apps->is_array()) {
+      return file_tree;
+    }
+    for (auto &app : *apps) {
+      if (!app.is_object()) {
+        continue;
+      }
+      const auto it = app.find("uuid");
+      if (it != app.end() && (!it->is_string() || it->get_ref<const std::string &>().empty())) {
+        app.erase(it);
+      }
+    }
+    return file_tree;
+  }
+
   std::optional<std::size_t> find_index(const nlohmann::json &file_tree, std::string_view uuid) {
     if (uuid.empty() || !file_tree.is_object()) {
       return std::nullopt;

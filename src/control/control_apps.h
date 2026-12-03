@@ -35,8 +35,14 @@ namespace control {
     /// Writes the tree (apps_store::store). std::invalid_argument means the change was rejected.
     std::function<void(nlohmann::json file_tree)> store;
     std::function<std::string()> new_uuid;
-    /// Writes the cover bytes for the app and returns the image-path to record. May throw command_error.
-    std::function<std::string(const std::string &uuid, const std::string &bytes, const std::string &ext)> write_cover;
+    /// Converts the cover bytes to a staged PNG (host-named) and returns its path. Called without
+    /// the apps lock, because the conversion is slow. May throw command_error.
+    std::function<std::string(const std::string &uuid, const std::string &bytes, const std::string &ext)> stage_cover;
+    /// Moves a staged cover into place for the app and returns the image-path to record. Called
+    /// with the apps lock held. Consumes the staged file, also when it throws.
+    std::function<std::string(const std::string &uuid, const std::string &staged)> commit_cover;
+    /// Deletes a staged cover that won't be committed (the app vanished meanwhile).
+    std::function<void(const std::string &staged)> discard_cover;
     /// The PNG bytes behind an image-path, or nullopt.
     std::function<std::optional<std::string>(const std::string &image_path)> read_cover;
     /// Called after an app was saved (optional).

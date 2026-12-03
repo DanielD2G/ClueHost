@@ -308,18 +308,44 @@ namespace control {
         throw command_error("invalid_image", "the cover must be a PNG or JPEG image");
       }
       {
+        // Fail fast on an unknown uuid before the (slow) conversion.
         auto lock = c->lock();
-        auto tree = c->load();
-        const auto index = c->require(tree, uuid);
+        c->require(c->load(), uuid);
+      }
+      // Convert without the apps lock: the client launch path (nvhttp) takes the same lock.
+      std::string staged;
+      try {
+        staged = c->b_.stage_cover(uuid, *bytes, *ext);
+      } catch (const command_error &) {
+        throw;
+      } catch (const std::exception &e) {
+        throw command_error("write_failed", e.what());
+      }
+      {
+        auto lock = c->lock();
+        nlohmann::json tree;
+        std::optional<std::size_t> index;
+        try {
+          tree = c->load();
+          index = apps_store::find_index(tree, uuid);
+        } catch (...) {
+          c->b_.discard_cover(staged);
+          throw;
+        }
+        if (!index) {
+          // The app was deleted while its cover was being converted.
+          c->b_.discard_cover(staged);
+          throw command_error("not_found", "no app with that uuid");
+        }
         std::string image_path;
         try {
-          image_path = c->b_.write_cover(uuid, *bytes, *ext);
+          image_path = c->b_.commit_cover(uuid, staged);
         } catch (const command_error &) {
           throw;
         } catch (const std::exception &e) {
           throw command_error("write_failed", e.what());
         }
-        tree["apps"][index]["image-path"] = image_path;
+        tree["apps"][*index]["image-path"] = image_path;
         c->store(std::move(tree));
       }
       publish_event("apps.changed");

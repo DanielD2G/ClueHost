@@ -51,14 +51,130 @@ def clean(text):
     return text
 
 
+# ---------------------------------------------------------------- sentence case
+#
+# App copy is US English sentence case. Field and group labels from the web
+# locale are often Title Case, so they are rewritten: the first word keeps a
+# capital, later words are lowercased unless they are in KEEP_WORDS, part of a
+# KEEP_PHRASES phrase, or all caps in the source (two or more letters).
+# Option labels are left alone (they are mostly product names).
+
+KEEP_WORDS = {
+    "ClueHost", "Windows", "Steam", "Xbox", "DualSense", "DualShock", "Switch", "Pro",
+    "Intel", "AMD", "NVIDIA", "NVENC", "AMF", "HEVC", "AV1", "H.264", "HDR", "SDR", "RTX",
+    "VSYNC", "VRR", "RTSS", "Reflex", "DS4", "IP", "IPv4", "IPv6", "LAN", "UPnP", "FPS",
+    "Hz", "KiB", "MiB", "VHF", "DXGI", "DDX", "ViGEm", "UI", "ID", "Home/Guide",
+    "Back/Select", "Alt", "PIN", "AC-3",
+    # Product names that appear in the current labels.
+    "OpenGL", "Vulkan", "PyroWave", "SyncLimiter", "Moonlight", "GPU", "CPU",
+}
+# Words kept capitalized only inside these phrases ("Quick" and "Sync" alone are ordinary words).
+KEEP_PHRASES = [
+    ("Intel", "Quick", "Sync"),
+    ("Lossless", "Scaling"),
+]
+WORD_MAP = {"Id": "ID"}
+
+# Explicit labels for anything the rule gets wrong; keyed by setting key or "group:<id>".
+LABEL_OVERRIDES = {
+    "nvenc_realtime_hags": "Use realtime priority in hardware-accelerated GPU scheduling",
+    "sw_preset": "Software preset",
+    "sw_tune": "Software tune",
+}
+
+_EDGE = re.compile(r"^([^A-Za-z0-9]*)(.*?)([^A-Za-z0-9]*)$")
+
+
+def _keep_case(core):
+    letters = re.sub(r"[^A-Za-z]", "", core)
+    return core in KEEP_WORDS or (len(letters) >= 2 and letters.isupper())
+
+
+def _case_word(core):
+    """A non-first word: kept, mapped, or lowercased (parts split on '/' and '-')."""
+    if core in WORD_MAP:
+        return WORD_MAP[core]
+    if _keep_case(core):
+        return core
+    parts = re.split(r"([/-])", core)
+    if len(parts) > 1:
+        return "".join(p if p in "/-" else _case_word(p) for p in parts)
+    return core.lower()
+
+
+def _phrase_kept(cores):
+    """Indexes of words that sit inside a KEEP_PHRASES phrase."""
+    kept = set()
+    for phrase in KEEP_PHRASES:
+        n = len(phrase)
+        for i in range(len(cores) - n + 1):
+            if tuple(cores[i:i + n]) == phrase:
+                kept.update(range(i, i + n))
+    return kept
+
+
+def sentence_case(text):
+    words = text.split(" ")
+    split = [_EDGE.match(w).groups() for w in words]
+    kept = _phrase_kept([core for _, core, _ in split])
+    out = []
+    for i, (lead, core, trail) in enumerate(split):
+        if i not in kept:
+            core = _case_word(core)
+        out.append(lead + core + trail)
+    result = " ".join(out)
+    return result[:1].upper() + result[1:]
+
+
+def label_problems(text):
+    """Capitalized non-first words that the keep rules do not allow (the self-check)."""
+    split = [_EDGE.match(w).groups()[1] for w in text.split(" ")]
+    kept = _phrase_kept(split)
+    bad = []
+    for i, core in enumerate(split):
+        if i == 0 or i in kept:
+            continue
+        for part in ([core] if _keep_case(core) else re.split(r"[/-]", core)):
+            if part[:1].isupper() and not _keep_case(part):
+                bad.append(part)
+    return bad
+
+
+def self_check():
+    """The sentence-case rule on known inputs; raises SystemExit on a mismatch."""
+    cases = {
+        "Maximum Bitrate": "Maximum bitrate",
+        "HEVC Support": "HEVC support",
+        "Display Id": "Display ID",
+        "Audio Sink": "Audio sink",
+        "Remote Monitor": "Remote monitor",
+        "Map Right Alt key to Windows key": "Map right Alt key to Windows key",
+        "Home/Guide Button Emulation Timeout": "Home/Guide button emulation timeout",
+        "Native Pen/Touch Support": "Native pen/touch support",
+        "Session History DB Size Limit (MiB)": "Session history DB size limit (MiB)",
+        "Use legacy Lossless Scaling detection": "Use legacy Lossless Scaling detection",
+        "Intel Quick Sync Support": "Intel Quick Sync support",
+        "Quick Sync": "Quick sync",
+        "Auto-Activate ClueHost Display": "Auto-activate ClueHost display",
+    }
+    for given, want in cases.items():
+        got = sentence_case(given)
+        if got != want:
+            raise SystemExit(f"sentence_case({given!r}) = {got!r}, want {want!r}")
+        if label_problems(got):
+            raise SystemExit(f"self-check flags {got!r}: {label_problems(got)}")
+
+
 def field_label(key, label_key=None):
+    if key in LABEL_OVERRIDES:
+        return LABEL_OVERRIDES[key]
     for candidate in ([label_key] if label_key else []) + [
         f"ui.settings.fields.{key}.label",
         f"config.{key}",
     ]:
         text = lookup(candidate)
         if text:
-            return clean(text)
+            return sentence_case(clean(text))
     raise SystemExit(f"no English label for {key}")
 
 
@@ -111,13 +227,15 @@ def option_label(key, value, label_key):
 
 
 def group_label(group_id, label):
-    """An explicit label wins; otherwise the web group's title."""
+    """An override wins, then an explicit label, then the web group's title."""
+    if f"group:{group_id}" in LABEL_OVERRIDES:
+        return LABEL_OVERRIDES[f"group:{group_id}"]
     if label:
-        return label
+        return sentence_case(label)
     text = lookup(f"ui.settings.groups.{group_id}.title")
     if not text:
         raise SystemExit(f"no English title for group {group_id}")
-    return clean(text)
+    return sentence_case(clean(text))
 
 
 # ---------------------------------------------------------------- defaults
@@ -557,7 +675,24 @@ def build_field(spec):
     return out
 
 
+def check_labels(doc):
+    """No field or group label has a capitalized non-first word outside the keep rules."""
+    problems = []
+    for section in doc["sections"]:
+        for group in section["groups"]:
+            labels = [("group " + group["id"], group["label"])]
+            labels += [(field["key"], field["label"]) for field in group["fields"]]
+            for where, label in labels:
+                bad = label_problems(label)
+                if bad:
+                    problems.append(f"{where}: {label!r} ({', '.join(bad)})")
+    if problems:
+        raise SystemExit("labels are not sentence case (add an override or a keep word):\n  "
+                         + "\n  ".join(problems))
+
+
 def main():
+    self_check()
     sections = []
     seen = set()
     for section_id, section_label, groups in SECTIONS:
@@ -572,6 +707,7 @@ def main():
             out_groups.append({"id": group_id, "label": group_label(group_id, fallback), "fields": built})
         sections.append({"id": section_id, "label": section_label, "groups": out_groups})
     doc = {"version": 1, "sections": sections}
+    check_labels(doc)
     text = json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(text, encoding="utf-8", newline="\n")

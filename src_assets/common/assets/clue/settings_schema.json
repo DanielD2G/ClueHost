@@ -12,7 +12,7 @@
             {
               "key": "hevc_mode",
               "kind": "select",
-              "label": "HEVC Support",
+              "label": "HEVC support",
               "description": "Allows the client to request HEVC Main or HEVC Main10 video streams. HEVC is more CPU-intensive to encode, so enabling this may reduce performance when using software encoding.",
               "default": "0",
               "options": [
@@ -38,7 +38,7 @@
             {
               "key": "av1_mode",
               "kind": "select",
-              "label": "AV1 Support",
+              "label": "AV1 support",
               "description": "Allows the client to request AV1 Main 8-bit or 10-bit video streams. AV1 is more CPU-intensive to encode, so enabling this may reduce performance when using software encoding.",
               "default": "0",
               "options": [
@@ -70,7 +70,7 @@
             {
               "key": "max_bitrate",
               "kind": "int",
-              "label": "Maximum Bitrate",
+              "label": "Maximum bitrate",
               "description": "The maximum bitrate (in Kbps) that ClueHost will encode the stream at. If set to 0, it will always use the bitrate requested by Moonlight.",
               "default": "0",
               "min": 0,
@@ -122,7 +122,7 @@
             {
               "key": "output_name",
               "kind": "display_output",
-              "label": "Display Id",
+              "label": "Display ID",
               "description": "Leave blank to let ClueHost choose the display. Otherwise use an exact device name.",
               "default": "",
               "restart": false
@@ -130,7 +130,7 @@
             {
               "key": "adapter_name",
               "kind": "display_adapter",
-              "label": "Adapter Name",
+              "label": "Adapter name",
               "description": "Choose the GPU used for capture. Automatic selection is recommended. Windows stores the selected GPU's persistent device identity so adapters with identical names remain distinct. Physical capture requires an active display on that GPU; virtual-display mode can create the capture target there when no physical output is active.",
               "default": "",
               "restart": false
@@ -260,7 +260,7 @@
             {
               "key": "keyboard",
               "kind": "bool",
-              "label": "Enable Keyboard Input",
+              "label": "Enable keyboard input",
               "description": "Allows guests to control the host system with the keyboard",
               "default": "enabled",
               "restart": false
@@ -268,7 +268,7 @@
             {
               "key": "mouse",
               "kind": "bool",
-              "label": "Enable Mouse Input",
+              "label": "Enable mouse input",
               "description": "Allows guests to control the host system with the mouse",
               "default": "enabled",
               "restart": false
@@ -276,7 +276,7 @@
             {
               "key": "controller",
               "kind": "bool",
-              "label": "Enable Gamepad Input",
+              "label": "Enable gamepad input",
               "description": "Allows guests to control the host system with a gamepad / controller",
               "default": "enabled",
               "restart": false
@@ -284,7 +284,7 @@
             {
               "key": "gamepad",
               "kind": "select",
-              "label": "Emulated Gamepad Type",
+              "label": "Emulated gamepad type",
               "description": "Choose which type of gamepad to emulate on the host. The ClueHost Virtual Gamepad options use ClueHost's own driver instead of ViGEmBus. Automatic presents a DualSense to PlayStation clients and an Xbox Series controller otherwise. Xbox Series and Xbox One are the options Windows places on the XInput path, so they are the ones games that support only XInput can see. DualShock 4 and DualSense add the touchpad, motion, battery, lightbar, and (DualSense) adaptive triggers. DualSense with waveform haptics presents a wired USB DualSense and its controller audio endpoint to Windows games, regardless of the physical client connection. It requires the optional DualSense USB audio and haptics installer component and a Moonlight client with waveform support. The Steam Controller option presents a Steam Controller (2026); a client that reads the real controller's firmware attributes relays them, so Steam sees the real firmware build and offers an update only when the real controller needs one. Do not start a Steam Controller firmware update from Steam while streaming: the update would target this virtual controller, not the real one. Update with the controller connected directly to a PC.",
               "default": "auto",
               "options": [
@@ -354,7 +354,7 @@
             {
               "key": "native_pen_touch",
               "kind": "bool",
-              "label": "Native Pen/Touch Support",
+              "label": "Native pen/touch support",
               "description": "When enabled, ClueHost will pass through native pen/touch events from Moonlight clients. This can be useful to disable for older applications without native pen/touch support.",
               "default": "enabled",
               "restart": false
@@ -362,7 +362,7 @@
             {
               "key": "high_resolution_scrolling",
               "kind": "bool",
-              "label": "High Resolution Scrolling Support",
+              "label": "High resolution scrolling support",
               "description": "When enabled, ClueHost will pass through high resolution scroll events from Moonlight clients. This can be useful to disable for older applications that scroll too fast with high resolution scroll events. When VHF is active for mouse input, scrolling uses whole detents.",
               "default": "enabled",
               "restart": false
@@ -382,7 +382,7 @@
             {
               "key": "stream_audio",
               "kind": "bool",
-              "label": "Stream Audio",
+              "label": "Stream audio",
               "description": "Whether to stream audio or not. Disabling this can be useful for streaming headless displays as second monitors.",
               "default": "enabled",
               "restart": false
@@ -390,7 +390,7 @@
             {
               "key": "audio_sink",
               "kind": "audio_sink",
-              "label": "Audio Sink",
+              "label": "Audio sink",
               "description": "Leave blank to select the host audio output automatically.",
               "default": "",
               "restart": false
@@ -398,7 +398,7 @@
             {
               "key": "virtual_sink",
               "kind": "audio_sink",
-              "label": "Virtual Sink",
+              "label": "Virtual sink",
               "description": "Manually specify a virtual audio device to use. If unset, the device is chosen automatically. We strongly recommend leaving this field blank to use automatic device selection!",
               "default": "",
               "restart": false
@@ -575,7 +575,7 @@
         },
         {
           "id": "display_remote_monitor",
-          "label": "Remote Monitor",
+          "label": "Remote monitor",
           "fields": [
             {
               "key": "virtual_display_max_clients",
@@ -599,7 +599,7 @@
             {
               "key": "remote_monitor_mute_audio",
               "kind": "bool",
-              "label": "Mute audio on Remote Monitor",
+              "label": "Mute audio on remote monitor",
               "description": "Send picture and input without sending game or desktop audio to the Remote Monitor client.",
               "default": "disabled",
               "restart": false
@@ -607,7 +607,7 @@
             {
               "key": "remote_monitor_disconnect_on_stream_end",
               "kind": "bool",
-              "label": "Remove it when the Remote Monitor stream ends",
+              "label": "Remove it when the remote monitor stream ends",
               "description": "Remove the client's extra monitor when its stream finishes. Leave this off to keep the monitor ready for Resume.",
               "default": "disabled",
               "restart": false
@@ -938,7 +938,7 @@
             {
               "key": "keyboard_mouse_backend",
               "kind": "select",
-              "label": "Keyboard and Mouse Input Backend",
+              "label": "Keyboard and mouse input backend",
               "description": "Auto prefers VHF when a compatible virtual input driver is available and otherwise uses Windows SendInput. Choose Windows SendInput to always use standard Windows input. VHF requires ClueHost running as SYSTEM or an elevated administrator and also falls back to SendInput if unavailable. VHF uses Windows keyboard repeat and whole wheel detents. Unicode, unsupported keys, and absolute pointer positions outside the primary display use SendInput; mixed input may affect dragging on secondary displays. Restart ClueHost after changing this setting.",
               "default": "auto",
               "options": [
@@ -992,7 +992,7 @@
             {
               "key": "ds4_back_as_touchpad_click",
               "kind": "bool",
-              "label": "Map Back/Select to Touchpad Click",
+              "label": "Map Back/Select to touchpad click",
               "description": "When forcing DS4 emulation, map Back/Select to Touchpad Click",
               "default": "enabled",
               "restart": false
@@ -1000,7 +1000,7 @@
             {
               "key": "always_send_scancodes",
               "kind": "bool",
-              "label": "Always Send Scancodes",
+              "label": "Always send scancodes",
               "description": "Sending scancodes enhances compatibility with games and apps but may result in incorrect keyboard input from certain clients that aren't using a US English keyboard layout. Enable if keyboard input is not working at all in certain applications. Disable if keys on the client are generating the wrong input on the host.",
               "default": "enabled",
               "restart": false
@@ -1014,7 +1014,7 @@
             {
               "key": "back_button_timeout",
               "kind": "int",
-              "label": "Home/Guide Button Emulation Timeout",
+              "label": "Home/Guide button emulation timeout",
               "description": "If the Back/Select button is held down for the specified number of milliseconds, a Home/Guide button press is emulated. If set to a value < 0 (default), holding the Back/Select button will not emulate the Home/Guide button.",
               "default": "-1",
               "min": -1,
@@ -1046,7 +1046,7 @@
             {
               "key": "key_rightalt_to_key_win",
               "kind": "bool",
-              "label": "Map Right Alt key to Windows key",
+              "label": "Map right Alt key to Windows key",
               "description": "It may be possible that you cannot send the Windows Key from Moonlight directly. In those cases it may be useful to make ClueHost think the Right Alt key is the Windows key",
               "default": "disabled",
               "restart": false
@@ -1054,7 +1054,7 @@
             {
               "key": "key_repeat_delay",
               "kind": "int",
-              "label": "Key Repeat Delay",
+              "label": "Key repeat delay",
               "description": "Control how fast keys will repeat themselves. The initial delay in milliseconds before repeating keys. When VHF is active for keyboard input, Windows controls key repeat.",
               "default": "500",
               "min": 0,
@@ -1064,7 +1064,7 @@
             {
               "key": "key_repeat_frequency",
               "kind": "text",
-              "label": "Key Repeat Frequency",
+              "label": "Key repeat frequency",
               "description": "How often keys repeat every second. This configurable option supports decimals. When VHF is active for keyboard input, Windows controls key repeat.",
               "default": "24.9",
               "restart": false
@@ -1108,7 +1108,7 @@
             {
               "key": "audio_sink_capture_only",
               "kind": "bool",
-              "label": "Capture Audio Sink Only",
+              "label": "Capture audio sink only",
               "description": "Capture the selected Audio Sink without changing Windows default output devices. Route the desired app audio to that device in Windows first. Requires an explicit Audio Sink; virtual sink routing still takes precedence. Disabled by default.",
               "default": "disabled",
               "restart": false
@@ -1116,7 +1116,7 @@
             {
               "key": "install_steam_audio_drivers",
               "kind": "bool",
-              "label": "Install Steam Audio Drivers",
+              "label": "Install Steam audio drivers",
               "description": "If Steam is installed, this will automatically install the Steam Streaming Speakers driver to support 5.1/7.1 surround sound and muting host audio.",
               "default": "enabled",
               "restart": false
@@ -1146,7 +1146,7 @@
             {
               "key": "rtx_hdr_peak_brightness",
               "kind": "int",
-              "label": "Peak Brightness (nits)",
+              "label": "Peak brightness (nits)",
               "description": "Client display peak luminance in nits (400–2000, default 1000). This value is used consistently for RTX HDR conversion, virtual-display EDID, and HDR10 stream metadata.",
               "default": "1000",
               "min": 400,
@@ -1157,7 +1157,7 @@
             {
               "key": "rtx_hdr_sdr_brightness",
               "kind": "int",
-              "label": "SDR Brightness",
+              "label": "SDR brightness",
               "description": "Brightness boost for desktop/non-matching frames in RTX HDR streams (0–100, 0 = neutral). HDR streams that are not opted into RTX HDR are unchanged.",
               "default": "0",
               "min": 0,
@@ -1168,7 +1168,7 @@
             {
               "key": "rtx_hdr_middle_gray",
               "kind": "int",
-              "label": "Middle Gray",
+              "label": "Middle gray",
               "description": "Mid-tone brightness target (10–100, default 50). Higher values brighten the overall image.",
               "default": "50",
               "min": 10,
@@ -1259,7 +1259,7 @@
             {
               "key": "pyrowave",
               "kind": "bool",
-              "label": "PyroWave Support",
+              "label": "PyroWave support",
               "description": "Allows PyroWave-capable clients to request PyroWave, an intra-only GPU wavelet codec. Each frame is coded on its own in well under a millisecond and a lost frame never needs a keyframe, but a clean picture needs hundreds of Mbps, so use it on wired LANs only. Critical packets use the PyroWave Critical FEC Percentage setting. Requires a compatible Vulkan GPU.",
               "default": "enabled",
               "restart": false
@@ -1273,7 +1273,7 @@
             {
               "key": "minimum_fps_target",
               "kind": "text",
-              "label": "Minimum FPS Target",
+              "label": "Minimum FPS target",
               "description": "Controls idle-frame timing. Defaults to 20 FPS. Zero uses the stream frame interval in asynchronous encoders, including PyroWave. Actual frame delivery depends on the capture and encoder path.",
               "default": "20",
               "restart": false
@@ -1281,7 +1281,7 @@
             {
               "key": "min_threads",
               "kind": "int",
-              "label": "Minimum CPU Thread Count",
+              "label": "Minimum CPU thread count",
               "description": "Increasing the value slightly reduces encoding efficiency, but the tradeoff is usually worth it to gain the use of more CPU cores for encoding. The ideal value is the lowest value that can reliably encode at your desired streaming settings on your hardware.",
               "default": "2",
               "min": 1,
@@ -1291,7 +1291,7 @@
             {
               "key": "qp",
               "kind": "int",
-              "label": "Quantization Parameter",
+              "label": "Quantization parameter",
               "description": "Some devices may not support Constant Bit Rate. For those devices, QP is used instead. Higher value means more compression, but less quality.",
               "default": "28",
               "min": 0,
@@ -1313,7 +1313,7 @@
             {
               "key": "video_max_batch_size_kb",
               "kind": "select",
-              "label": "Max Video Batch Size",
+              "label": "Max video batch size",
               "description": "Maximum size in KiB for each outgoing video send batch. The default is 64 KiB. Lower values can improve stream stability on cheaper switches, routers, and Wi-Fi gear, at the cost of less than 1 ms of extra host-side delay. PyroWave resolves its batch size automatically.",
               "default": "64",
               "options": [
@@ -1335,7 +1335,7 @@
             {
               "key": "pyrowave_critical_fec_percentage",
               "kind": "int",
-              "label": "PyroWave Critical FEC Percentage",
+              "label": "PyroWave critical FEC percentage",
               "description": "Error correction for the first few percent of each PyroWave frame, which carries its coarsest detail. Losing any of it drops the whole frame, while a loss elsewhere only blurs a small area for one frame, so only these packets get error correction packets, at least 2 per frame. 20 (default) costs well under 1% of the bitrate. 0 disables it, allowing larger frames. The FEC Percentage setting does not apply to PyroWave.",
               "default": "20",
               "min": 0,
@@ -1390,7 +1390,7 @@
             {
               "key": "nvenc_intra_refresh",
               "kind": "bool",
-              "label": "Intra Refresh",
+              "label": "Intra refresh",
               "description": "Use periodic intra refresh instead of full keyframes when supported. Automatic leaves the encoder default.",
               "default": "disabled",
               "restart": false
@@ -1417,7 +1417,7 @@
             {
               "key": "nvenc_realtime_hags",
               "kind": "bool",
-              "label": "Use realtime priority in hardware accelerated gpu scheduling",
+              "label": "Use realtime priority in hardware-accelerated GPU scheduling",
               "description": "Currently NVIDIA drivers may freeze in encoder when HAGS is enabled, realtime priority is used and VRAM utilization is close to maximum. Disabling this option lowers the priority to high, sidestepping the freeze at the cost of reduced capture performance when the GPU is heavily loaded. Alternatively, you can swap your capture method to Windows.Graphics.Capture in advanced settings tab. This also mitigates this freezing issue without any performance hit.",
               "default": "enabled",
               "restart": false
@@ -1455,7 +1455,7 @@
             {
               "key": "sw_preset",
               "kind": "select",
-              "label": "SW Presets",
+              "label": "Software preset",
               "description": "Optimize the trade-off between encoding speed (encoded frames per second) and compression efficiency (quality per bit in the bitstream). Defaults to superfast.",
               "default": "superfast",
               "options": [
@@ -1501,7 +1501,7 @@
             {
               "key": "sw_tune",
               "kind": "select",
-              "label": "SW Tune",
+              "label": "Software tune",
               "description": "Tuning options, which are applied after the preset. Defaults to zerolatency.",
               "default": "zerolatency",
               "options": [
@@ -1557,7 +1557,7 @@
             {
               "key": "address_family",
               "kind": "select",
-              "label": "Address Family",
+              "label": "Address family",
               "description": "Set the address family used by ClueHost",
               "default": "ipv4",
               "options": [
@@ -1602,7 +1602,7 @@
             {
               "key": "ping_timeout",
               "kind": "int",
-              "label": "Ping Timeout",
+              "label": "Ping timeout",
               "description": "How long to wait in milliseconds for data from moonlight before shutting down the stream",
               "default": "10000",
               "min": 0,
@@ -1612,7 +1612,7 @@
             {
               "key": "control_peer_timeout",
               "kind": "int",
-              "label": "Control Peer Timeout",
+              "label": "Control peer timeout",
               "description": "Host ENet control retry timeout in milliseconds (0 to 86399999). 0 keeps the default thresholds of 5 and 30 seconds. To tolerate network drops, also raise Ping Timeout and use a client with a matching retry window. Explicit termination is unaffected.",
               "default": "0",
               "min": 0,
@@ -1637,7 +1637,7 @@
             {
               "key": "lan_encryption_mode",
               "kind": "select",
-              "label": "LAN Encryption Mode",
+              "label": "LAN encryption mode",
               "description": "This determines when encryption will be used when streaming over your local network. Encryption can reduce streaming performance, particularly on less powerful hosts and clients.",
               "default": "0",
               "options": [
@@ -1659,7 +1659,7 @@
             {
               "key": "wan_encryption_mode",
               "kind": "select",
-              "label": "WAN Encryption Mode",
+              "label": "WAN encryption mode",
               "description": "This determines when encryption will be used when streaming over the Internet. Encryption can reduce streaming performance, particularly on less powerful hosts and clients.",
               "default": "1",
               "options": [
@@ -1687,7 +1687,7 @@
             {
               "key": "sunshine_name",
               "kind": "text",
-              "label": "ClueHost Name",
+              "label": "ClueHost name",
               "description": "The name displayed by Moonlight. If not specified, the PC's hostname is used",
               "default": "",
               "restart": false
@@ -1703,7 +1703,7 @@
             {
               "key": "min_log_level",
               "kind": "select",
-              "label": "Log Level",
+              "label": "Log level",
               "description": "The minimum log level printed to standard out",
               "default": "2",
               "options": [
@@ -1747,7 +1747,7 @@
             {
               "key": "realtime_stats_enabled",
               "kind": "bool",
-              "label": "Enable Realtime Stats",
+              "label": "Enable realtime stats",
               "description": "Collect live host metrics (CPU, GPU, RAM, VRAM, network) for the Stats page. Disabling stops the background sampler entirely and also omits host metrics from session history samples.",
               "default": "enabled",
               "restart": false
@@ -1755,7 +1755,7 @@
             {
               "key": "realtime_stats_poll_interval_ms",
               "kind": "int",
-              "label": "Update Frequency (ms)",
+              "label": "Update frequency (ms)",
               "description": "How often host stats are sampled and the dashboard refreshes, in milliseconds. Lower values are smoother but use slightly more CPU.",
               "default": "2000",
               "min": 250,
@@ -1770,7 +1770,7 @@
             {
               "key": "realtime_stats_history_retention_seconds",
               "kind": "int",
-              "label": "Chart Retention",
+              "label": "Chart retention",
               "description": "How far back the live history charts keep data.",
               "default": "300",
               "min": 30,
@@ -1785,7 +1785,7 @@
             {
               "key": "realtime_stats_max_history_points",
               "kind": "int",
-              "label": "Max Chart Points",
+              "label": "Max chart points",
               "description": "Upper bound on the number of data points kept for the live charts, regardless of retention window.",
               "default": "300",
               "min": 30,
@@ -1800,7 +1800,7 @@
             {
               "key": "realtime_stats_pause_when_hidden",
               "kind": "bool",
-              "label": "Pause When Tab Hidden",
+              "label": "Pause when tab hidden",
               "description": "Stop polling while the browser tab is in the background to save resources; resumes automatically when you return.",
               "default": "enabled",
               "restart": false,
@@ -1812,7 +1812,7 @@
             {
               "key": "realtime_stats_show_active_sessions",
               "kind": "bool",
-              "label": "Show Active Sessions Card",
+              "label": "Show active sessions card",
               "description": "",
               "default": "enabled",
               "restart": false,
@@ -1824,7 +1824,7 @@
             {
               "key": "realtime_stats_show_host_stats",
               "kind": "bool",
-              "label": "Show Host Stats Card",
+              "label": "Show host stats card",
               "description": "",
               "default": "enabled",
               "restart": false,
@@ -1836,7 +1836,7 @@
             {
               "key": "realtime_stats_show_host_charts",
               "kind": "bool",
-              "label": "Show History Charts Card",
+              "label": "Show history charts card",
               "description": "",
               "default": "enabled",
               "restart": false,
@@ -1848,7 +1848,7 @@
             {
               "key": "realtime_stats_show_session_history",
               "kind": "bool",
-              "label": "Show Session History Card",
+              "label": "Show session history card",
               "description": "",
               "default": "enabled",
               "restart": false,
@@ -1860,7 +1860,7 @@
             {
               "key": "session_history_enabled",
               "kind": "bool",
-              "label": "Persist Session History",
+              "label": "Persist session history",
               "description": "Store stream sessions, samples, and events in the local history database. Disable this to stop recording new history entirely.",
               "default": "enabled",
               "restart": false
@@ -1868,7 +1868,7 @@
             {
               "key": "session_history_ttl_days",
               "kind": "int",
-              "label": "Session History Retention (days)",
+              "label": "Session history retention (days)",
               "description": "Automatically delete ended sessions older than this many days. Set 0 to disable age-based pruning.",
               "default": "0",
               "min": 0,
@@ -1882,7 +1882,7 @@
             {
               "key": "session_history_db_size_limit_mb",
               "kind": "int",
-              "label": "Session History DB Size Limit (MiB)",
+              "label": "Session history DB size limit (MiB)",
               "description": "Approximate live size limit for the session history database. Oldest ended sessions are pruned when the database grows past this limit. Set 0 to disable size-based pruning.",
               "default": "0",
               "min": 0,

@@ -7,8 +7,10 @@
 #include "src/control/control_commands.h"
 
 #include <gtest/gtest.h>
+#include <atomic>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -54,6 +56,9 @@ namespace {
       std::string uuid, bytes, ext;
     };
     std::vector<cover_write_t> cover_writes;
+    std::vector<std::string> cover_commits;  // staged paths moved into place
+    std::vector<std::string> cover_discards;  // staged paths deleted
+    std::function<void()> while_staging;  // runs inside stage_cover
     std::optional<std::string> cover_bytes;
     std::string store_throws;  // "invalid" / "runtime" / ""
     int next_uuid = 0;
@@ -73,10 +78,18 @@ namespace {
         tree = std::move(t);
       };
       b.new_uuid = [this] { return "new-" + std::to_string(++next_uuid); };
-      b.write_cover = [this](const std::string &uuid, const std::string &bytes, const std::string &ext) {
+      b.stage_cover = [this](const std::string &uuid, const std::string &bytes, const std::string &ext) {
         cover_writes.push_back({uuid, bytes, ext});
+        if (while_staging) {
+          while_staging();
+        }
+        return "C:/covers/staged_" + std::to_string(cover_writes.size()) + ".png";
+      };
+      b.commit_cover = [this](const std::string &uuid, const std::string &staged) {
+        cover_commits.push_back(staged);
         return "C:/covers/app_" + uuid + ".png";
       };
+      b.discard_cover = [this](const std::string &staged) { cover_discards.push_back(staged); };
       b.read_cover = [this](const std::string &) { return cover_bytes; };
       b.saved = [this](const std::string &uuid) { saved.push_back(uuid); };
       control::register_apps_commands(d, b);
@@ -181,6 +194,34 @@ TEST(ControlApps, reorder_keeps_unlisted_at_end) {
   const auto t = apps_store::reorder(sample_tree(), {"o-1", "missing", "g-1", "o-1"});
   EXPECT_EQ(uuids_of(t), (std::vector<std::string> {"o-1", "g-1", "d-1", MONITOR, INPUT}));
   EXPECT_EQ(t["apps"][1]["prep-cmd"], sample_tree()["apps"][1]["prep-cmd"]);
+}
+
+TEST(ControlApps, drop_invalid_uuids_clears_non_string_and_empty) {
+  nlohmann::json tree {
+    {"env", {{"PATH", "x"}}},
+    {"apps", nlohmann::json::array({
+      {{"name", "Null"}, {"uuid", nullptr}, {"cmd", "a.exe"}},
+      {{"name", "Number"}, {"uuid", 42}},
+      {{"name", "Empty"}, {"uuid", ""}},
+      {{"name", "Object"}, {"uuid", {{"x", 1}}}},
+      {{"name", "Good"}, {"uuid", "g-1"}},
+      {{"name", "None"}},
+      "not-an-object",
+    })},
+  };
+  const auto out = apps_store::drop_invalid_uuids(tree);
+  for (std::size_t i = 0; i < 4; ++i) {
+    EXPECT_FALSE(out["apps"][i].contains("uuid")) << i;
+    EXPECT_EQ(out["apps"][i]["name"], tree["apps"][i]["name"]);
+  }
+  EXPECT_EQ(out["apps"][0]["cmd"], "a.exe");
+  EXPECT_EQ(out["apps"][4]["uuid"], "g-1");
+  EXPECT_FALSE(out["apps"][5].contains("uuid"));
+  EXPECT_EQ(out["apps"][6], "not-an-object");
+  EXPECT_EQ(out["env"], tree["env"]);
+  // Nothing to drop: unchanged.
+  EXPECT_EQ(apps_store::drop_invalid_uuids(sample_tree()), sample_tree());
+  EXPECT_EQ(apps_store::drop_invalid_uuids(nlohmann::json::object()), nlohmann::json::object());
 }
 
 TEST(ControlApps, base64_round_trip_and_strictness) {
@@ -339,6 +380,37 @@ TEST(ControlApps, set_cover_writes_and_records_image_path) {
   // The uuid becomes part of a file name: only uuid characters are accepted.
   EXPECT_EQ(fixture_t::code(f.call("apps.set_cover", {{"uuid", "..\\x"}, {"png_or_jpeg_base64", control::base64_encode(PNG_BYTES)}})), "invalid_args");
   EXPECT_EQ(f.cover_writes.size(), 2u);
+  EXPECT_EQ(f.cover_commits, (std::vector<std::string> {"C:/covers/staged_1.png", "C:/covers/staged_2.png"}));
+  EXPECT_TRUE(f.cover_discards.empty());
+}
+
+TEST(ControlApps, set_cover_converts_outside_the_apps_lock) {
+  fixture_t f;
+  std::atomic<bool> lock_was_free {false};
+  f.while_staging = [&] {
+    // Another thread (the client launch path) must be able to take the apps lock meanwhile.
+    std::thread other([&] {
+      if (f.mutex.try_lock()) {
+        lock_was_free = true;
+        f.mutex.unlock();
+      }
+    });
+    other.join();
+  };
+  ASSERT_TRUE(f.call("apps.set_cover", {{"uuid", "g-1"}, {"png_or_jpeg_base64", control::base64_encode(PNG_BYTES)}})["ok"].get<bool>());
+  EXPECT_TRUE(lock_was_free);
+}
+
+TEST(ControlApps, set_cover_discards_staged_file_when_app_vanished) {
+  fixture_t f;
+  // The app is deleted while its cover is being converted.
+  f.while_staging = [&] { f.tree["apps"].erase(1); };
+  const auto r = f.call("apps.set_cover", {{"uuid", "g-1"}, {"png_or_jpeg_base64", control::base64_encode(PNG_BYTES)}});
+  EXPECT_EQ(fixture_t::code(r), "not_found");
+  EXPECT_EQ(f.cover_discards, (std::vector<std::string> {"C:/covers/staged_1.png"}));
+  EXPECT_TRUE(f.cover_commits.empty());
+  EXPECT_TRUE(f.stored.empty());
+  EXPECT_EQ(f.apps_changed(), 0);
 }
 
 TEST(ControlApps, get_cover) {
