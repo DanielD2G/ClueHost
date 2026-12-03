@@ -77,8 +77,6 @@
       "client/app/src/main/java/com/limelight/binding/input/driver/Xbox360Controller.java",
       "client/app/src/main/java/com/limelight/binding/input/driver/Xbox360WirelessDongle.java",
       "client/app/src/main/java/com/limelight/binding/input/driver/XboxOneController.java",
-      "client/app/src/main/java/com/limelight/binding/input/evdev/EvdevCaptureProviderShim.java",
-      "client/app/src/main/java/com/limelight/binding/input/evdev/EvdevListener.java",
       "client/app/src/main/java/com/limelight/binding/input/touch/AbsoluteTouchContext.java",
       "client/app/src/main/java/com/limelight/binding/input/touch/RelativeTouchContext.java",
       "client/app/src/main/java/com/limelight/binding/input/touch/TouchContext.java",
@@ -160,11 +158,7 @@
       "client/app/src/main/java/com/limelight/utils/SpinnerDialog.java",
       "client/app/src/main/java/com/limelight/utils/TvChannelHelper.java",
       "client/app/src/main/java/com/limelight/utils/UiHelper.java",
-      "client/app/src/main/java/com/limelight/utils/Vector2d.java",
-      "client/app/src/root/java/com.limelight/binding/input/evdev/EvdevCaptureProvider.java",
-      "client/app/src/root/java/com.limelight/binding/input/evdev/EvdevEvent.java",
-      "client/app/src/root/java/com.limelight/binding/input/evdev/EvdevReader.java",
-      "client/app/src/root/java/com.limelight/binding/input/evdev/EvdevTranslator.java"
+      "client/app/src/main/java/com/limelight/utils/Vector2d.java"
     ]
   },
   "raw_config_read": {

@@ -1,4 +1,4 @@
-"""Run after assembleNonRootDebug, or select an APK with --apk.
+"""Run after assembleDebug, or select an APK with --apk.
 
 Needs Python 3 and an Android 35+ AVD (Google APIs, not Google Play).
 Uses a disposable, read-only AVD session and a loopback serverinfo fixture.
@@ -1005,8 +1005,8 @@ def main():
     global DEBUGGABLE, SHOTS, LOGS, PACKAGE, SERIAL
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apk", type=Path,
-                        default=ROOT / "app/build/outputs/apk/nonRoot/debug/app-nonRoot-debug.apk",
-                        help="APK to install; defaults to the nonRoot debug build")
+                        default=ROOT / "app/build/outputs/apk/debug/app-debug.apk",
+                        help="APK to install; defaults to the debug build")
     parser.add_argument("--avd", default=os.environ.get("NIGHTJAR_AVD", "sunset"),
                         help="Existing rootable AVD name (default: NIGHTJAR_AVD or sunset)")
     parser.add_argument("--port", type=int, default=5554,

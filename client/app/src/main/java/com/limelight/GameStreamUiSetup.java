@@ -243,7 +243,7 @@ final class GameStreamUiSetup {
         game.overlays.attachOverlayPlacement((android.view.ViewGroup) game.streamView.getParent());
         game.overlays.updatePerformanceOverlay();
 
-        game.inputCaptureProvider = InputCaptureManager.getInputCaptureProvider(game, game);
+        game.inputCaptureProvider = InputCaptureManager.getInputCaptureProvider(game);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             game.streamView.setOnCapturedPointerListener((view, motionEvent) ->
                     game.touchInput.handleMotionEvent(view, motionEvent));
