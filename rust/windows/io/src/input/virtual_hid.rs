@@ -12,12 +12,17 @@ use butterpollo_input_policy::{
 };
 use std::{
     sync::{
-        Mutex,
-        atomic::{AtomicBool, Ordering},
+        Mutex, OnceLock,
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
-use windows::Win32::UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*};
+use windows::Win32::UI::{
+    Accessibility::MOUSEKEYS, Input::KeyboardAndMouse::*, WindowsAndMessaging::*,
+};
+
+const MKF_MOUSEKEYSON: u32 = 0x0000_0001;
+const MKF_AVAILABLE: u32 = 0x0000_0002;
 
 /// How long a device that failed to plug waits before a stream may try again.
 const RETRY: Duration = Duration::from_secs(30);
@@ -457,6 +462,140 @@ pub fn single_display() -> bool {
     unsafe { GetSystemMetrics(SM_CMONITORS) == 1 }
 }
 
+const CURSOR_WAKE_INTERVAL_MS: u64 = 250;
+static WAKE_EPOCH: OnceLock<Instant> = OnceLock::new();
+static LAST_CURSOR_WAKE_MS: AtomicU64 = AtomicU64::new(0);
+static CURSOR_WAKE_USERS: AtomicUsize = AtomicUsize::new(0);
+static SAVED_MOUSE_KEYS: Mutex<Option<MOUSEKEYS>> = Mutex::new(None);
+
+/// Pure decision helper for whether Windows may be suppressing the OS cursor after a
+/// `SendInput` mouse move (`CURSOR_SUPPRESSED` or no physical/virtual mouse present).
+pub(super) const fn should_wake_suppressed_cursor(cursor_flags: u32, mouse_present: bool) -> bool {
+    cursor_flags == CURSOR_SUPPRESSED.0 || !mouse_present
+}
+
+/// Whether `inputs` contains at least one mouse move (`MOUSEEVENTF_MOVE`).
+pub(super) fn has_mouse_move(inputs: &[INPUT]) -> bool {
+    inputs.iter().any(|input| {
+        input.r#type == INPUT_MOUSE
+            // SAFETY: `input.Anonymous.mi` is valid when `input.r#type == INPUT_MOUSE`.
+            && unsafe { input.Anonymous.mi.dwFlags }.contains(MOUSEEVENTF_MOVE)
+    })
+}
+
+pub(super) fn acquire_cursor_wake() {
+    CURSOR_WAKE_USERS.fetch_add(1, Ordering::AcqRel);
+}
+
+pub(super) fn release_cursor_wake() {
+    let prev = CURSOR_WAKE_USERS.fetch_sub(1, Ordering::AcqRel);
+    if prev == 1 {
+        restore_mouse_keys_if_saved();
+    }
+}
+
+fn restore_mouse_keys_if_saved() {
+    let Some(mut saved) = SAVED_MOUSE_KEYS.lock().unwrap().take() else {
+        return;
+    };
+    saved.cbSize = size_of::<MOUSEKEYS>() as u32;
+    // SAFETY: `saved` is a valid initialized `MOUSEKEYS` struct with `cbSize` set.
+    let _ = unsafe {
+        SystemParametersInfoW(
+            SPI_SETMOUSEKEYS,
+            saved.cbSize,
+            Some((&mut saved as *mut MOUSEKEYS).cast()),
+            SPIF_SENDCHANGE,
+        )
+    };
+}
+
+fn enable_mouse_keys_fallback() {
+    let mut mk = MOUSEKEYS {
+        cbSize: size_of::<MOUSEKEYS>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `mk` is a live `MOUSEKEYS` buffer with `cbSize` initialized.
+    if unsafe {
+        SystemParametersInfoW(
+            SPI_GETMOUSEKEYS,
+            mk.cbSize,
+            Some((&mut mk as *mut MOUSEKEYS).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    }
+    .is_err()
+    {
+        return;
+    }
+    if mk.dwFlags & MKF_MOUSEKEYSON != 0 {
+        return;
+    }
+    {
+        let mut saved = SAVED_MOUSE_KEYS.lock().unwrap();
+        if saved.is_none() {
+            *saved = Some(mk);
+        }
+    }
+    mk.dwFlags |= MKF_MOUSEKEYSON | MKF_AVAILABLE;
+    // SAFETY: `mk` is a live `MOUSEKEYS` buffer with `cbSize` initialized.
+    if unsafe {
+        SystemParametersInfoW(
+            SPI_SETMOUSEKEYS,
+            mk.cbSize,
+            Some((&mut mk as *mut MOUSEKEYS).cast()),
+            SPIF_SENDCHANGE,
+        )
+    }
+    .is_ok()
+    {
+        tracing::info!(
+            "enabled Windows Mouse Keys fallback to keep the OS cursor visible without a physical mouse"
+        );
+    }
+}
+
+/// Wakes Windows' suppressed hardware/software cursor when mouse moves fall back to
+/// `SendInput` on Windows 11 systems with no physical mouse (`SM_MOUSEPRESENT == 0`) or
+/// while `CURSOR_SUPPRESSED` is active (`IsCursorVisible == 0` in IddCx). Throttled to
+/// avoid overhead on 1000 Hz pointer polling.
+pub(super) fn wake_suppressed_cursor_if_needed() {
+    if cfg!(test) {
+        return;
+    }
+    let now_ms = WAKE_EPOCH.get_or_init(Instant::now).elapsed().as_millis() as u64 + 1;
+    let prev = LAST_CURSOR_WAKE_MS.load(Ordering::Relaxed);
+    if now_ms.saturating_sub(prev) < CURSOR_WAKE_INTERVAL_MS
+        || LAST_CURSOR_WAKE_MS
+            .compare_exchange(prev, now_ms, Ordering::Relaxed, Ordering::Relaxed)
+            .is_err()
+    {
+        return;
+    }
+    let mut ci = CURSORINFO {
+        cbSize: size_of::<CURSORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `ci` is a live `CURSORINFO` buffer with `cbSize` initialized.
+    let cursor_flags = if unsafe { GetCursorInfo(&mut ci) }.is_ok() {
+        ci.flags.0
+    } else {
+        0
+    };
+    // SAFETY: GetSystemMetrics takes a metric constant and borrows nothing.
+    let mouse_present = unsafe { GetSystemMetrics(SM_MOUSEPRESENT) != 0 };
+    if !should_wake_suppressed_cursor(cursor_flags, mouse_present) {
+        restore_mouse_keys_if_saved();
+        return;
+    }
+    if MOUSE.ready() {
+        let _ = MOUSE.with(|mouse| mouse.motion(0, 0));
+    }
+    if !mouse_present {
+        enable_mouse_keys_fallback();
+    }
+}
+
 /// The device serial, fixed so Windows keeps one device instance for the mouse and one for the
 /// touchpad across streams and host restarts. A serial per host process made every restart a
 /// new device and left the old one behind as a ghost (793 mice on the RX 7900 XT PC by
@@ -684,5 +823,44 @@ mod tests {
         worker.join().unwrap();
         assert!(!result);
         assert!(!RACE_SLOT.ready_flag.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn suppressed_cursor_wake_triggers_on_suppression_or_mouseless_desktop() {
+        assert!(!should_wake_suppressed_cursor(0, true));
+        assert!(!should_wake_suppressed_cursor(CURSOR_SHOWING.0, true));
+        assert!(should_wake_suppressed_cursor(CURSOR_SUPPRESSED.0, true));
+        assert!(should_wake_suppressed_cursor(CURSOR_SHOWING.0, false));
+        assert!(should_wake_suppressed_cursor(CURSOR_SUPPRESSED.0, false));
+
+        let move_only = [INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dx: 5,
+                    dy: 0,
+                    mouseData: 0,
+                    dwFlags: MOUSEEVENTF_MOVE,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        }];
+        let click_only = [INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dx: 0,
+                    dy: 0,
+                    mouseData: 0,
+                    dwFlags: MOUSEEVENTF_LEFTDOWN,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        }];
+        assert!(has_mouse_move(&move_only));
+        assert!(!has_mouse_move(&click_only));
+        assert!(!has_mouse_move(&[]));
     }
 }

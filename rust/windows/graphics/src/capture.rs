@@ -195,12 +195,20 @@ impl Capture {
         }
         Ok(())
     }
-    /// Toggle OS cursor compositing on live in-process WGC captures.
+    /// Toggle OS cursor compositing on live WGC captures (in-process or user-session helper).
     pub fn set_cursor_capture(&mut self, enabled: bool) -> Result<()> {
-        if let Self::Wgc(w) = self {
-            w.set_cursor_capture(enabled)?;
+        match self {
+            Self::Wgc(w) => w.set_cursor_capture(enabled)?,
+            Self::WgcWorker(worker) => worker.set_cursor_capture(enabled)?,
+            _ => {}
         }
         Ok(())
+    }
+    /// Arm or disarm opt-in hardware cursor separation on live `idd-push` captures (`#262` / `#216`).
+    pub fn set_hardware_cursor(&mut self, enabled: bool) {
+        if let Self::IddPush(session) = self {
+            session.set_hardware_cursor(enabled);
+        }
     }
     /// AMD Direct Capture's last present (index and flip time) and the
     /// presents it skipped; `None` for other captures.

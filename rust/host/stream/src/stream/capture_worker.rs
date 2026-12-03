@@ -4,8 +4,8 @@
 mod state;
 
 use super::*;
-pub(super) use state::CaptureKey;
-use state::{ClaimGridTracker, Targets};
+pub(super) use state::{CaptureKey, CursorPolicy};
+use state::{ClaimGridTracker, CursorPolicyTracker, Targets};
 
 /// How long a physical display's Windows Graphics Capture may deliver at most
 /// two frames after opening before recovery runs (first a clean WGC reopen,
@@ -123,6 +123,7 @@ pub(super) struct Source {
     pub(super) backend: Arc<Mutex<&'static str>>,
     pub(super) grid: Arc<Mutex<butterpollo_win_graphics::capture::ClaimGrid>>,
     claim_grids: ClaimGridTracker,
+    cursor_policies: Arc<CursorPolicyTracker>,
     targets: Arc<Targets>,
     pub(super) stop: Arc<AtomicBool>,
     pub(super) thread: Option<thread::JoinHandle<()>>,
@@ -205,6 +206,30 @@ fn release_deferred_capture<C>(mut released: impl FnMut() -> bool, deferred: Opt
     drop(capture);
 }
 
+fn apply_cursor_policy(
+    capture: &mut Capture,
+    policies: &CursorPolicyTracker,
+    last_rev: &mut u64,
+    force: bool,
+) {
+    let (rev, desired) = policies.snapshot();
+    if !force && rev == *last_rev {
+        return;
+    }
+    *last_rev = rev;
+    let Some(policy) = desired else {
+        return;
+    };
+    if let Err(error) = capture.set_cursor_capture(policy.wgc_cursor_capture) {
+        tracing::debug!(
+            error = %format!("{error:#}"),
+            wgc_cursor_capture = policy.wgc_cursor_capture,
+            "live WGC cursor capture update failed"
+        );
+    }
+    capture.set_hardware_cursor(policy.idd_hardware_cursor);
+}
+
 impl Drop for Source {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
@@ -231,6 +256,18 @@ impl Source {
     ) {
         self.claim_grids
             .update(&self.grid, consumer, period, anchor);
+    }
+
+    pub(super) fn update_cursor_policy(
+        &self,
+        consumer: &Arc<capture::Consumer>,
+        policy: state::CursorPolicy,
+    ) {
+        self.cursor_policies.update(consumer, policy);
+    }
+
+    pub(super) fn remove_cursor_policy(&self, consumer: &Arc<capture::Consumer>) {
+        self.cursor_policies.remove(consumer);
     }
 
     pub(super) fn output(&self) -> String {
@@ -306,6 +343,8 @@ impl Media {
             period: rate.period(),
         }));
         let worker_grid = grid.clone();
+        let cursor_policies = Arc::new(CursorPolicyTracker::default());
+        let worker_cursor_policies = cursor_policies.clone();
         let backend = Arc::new(Mutex::new(""));
         let worker_backend = backend.clone();
         let active_output = Arc::new(std::sync::RwLock::new(output.clone()));
@@ -341,6 +380,7 @@ impl Media {
                 // Duplicate the desktop that is showing, including the secure
                 // desktop of a UAC prompt or the lock screen.
                 butterpollo_win_io::input::follow_input_desktop();
+                let mut cursor_policy_rev = 0u64;
                 let opened = open_first(
                     || worker_targets.capture_target(),
                     |target| {
@@ -372,6 +412,12 @@ impl Media {
                 {
                     let capture = active_capture.as_mut().expect("active capture");
                     capture.set_claim_grid(worker_grid.clone());
+                    apply_cursor_policy(
+                        capture,
+                        &worker_cursor_policies,
+                        &mut cursor_policy_rev,
+                        true,
+                    );
                     *worker_backend.lock().unwrap() = capture.backend();
                     tracing::info!(requested=%kind, backend=capture.backend(), output=%target.0, "capture backend opened");
                 }
@@ -601,7 +647,14 @@ impl Media {
                 let mut fullscreen_exited_since: Option<Instant> = None;
                 let mut stall = PhysicalWgcStall::default();
                 let mut origin = 0u64;
+                let mut cursor_policy_rev = 0u64;
                 while !worker_stop.load(Ordering::Acquire) {
+                    apply_cursor_policy(
+                        active_capture.as_mut().expect("active capture"),
+                        &worker_cursor_policies,
+                        &mut cursor_policy_rev,
+                        false,
+                    );
                     if Instant::now() >= check_target
                         || worker_targets.target_revision() != target_rev
                     {
@@ -1117,6 +1170,7 @@ impl Media {
             backend,
             grid,
             claim_grids: ClaimGridTracker::default(),
+            cursor_policies,
             targets,
             stop,
             thread: Some(thread),

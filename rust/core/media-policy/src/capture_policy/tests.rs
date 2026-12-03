@@ -571,3 +571,21 @@ fn pointer_only_updates_on_animating_desktop_do_not_split_pictures() {
     cadence.observe_capture(idle_cursor, 100_000, None, false);
     assert!(cadence.new_source_picture());
 }
+
+#[test]
+fn idd_hardware_cursor_respects_client_cursor_and_stream_gating() {
+    let cfg = butterpollo_config::config::Config::default();
+    assert!(idd_hardware_cursor(&cfg));
+    let off = butterpollo_config::config::Config::parse("client_cursor = false\n").unwrap();
+    assert!(!idd_hardware_cursor(&off));
+    let on = butterpollo_config::config::Config::parse("client_cursor = true\n").unwrap();
+    assert!(idd_hardware_cursor(&on));
+
+    // Trackpad mode (neither client_cursor 0x5540 nor frame_warp 0x5543 active) must disarm
+    // hardware cursor separation so DWM renders the OS cursor in the stream.
+    assert!(!idd_hardware_cursor_for_stream(true, false, false));
+    assert!(!idd_hardware_cursor_for_stream(false, true, false));
+    assert!(idd_hardware_cursor_for_stream(true, true, false));
+    assert!(idd_hardware_cursor_for_stream(false, false, true));
+    assert!(idd_hardware_cursor_for_stream(true, false, true));
+}

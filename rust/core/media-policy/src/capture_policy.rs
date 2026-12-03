@@ -560,10 +560,22 @@ pub fn merge_focus(earlier: Option<bool>, later: Option<bool>) -> Option<bool> {
         _ => None,
     }
 }
-/// Whether `idd-push` should opt into `rubylight-vdisplay` hardware cursor separation.
-/// Always armed because cursor-aware features such as Frame Warp are always enabled.
-pub fn idd_hardware_cursor(_config: &butterpollo_config::config::Config) -> bool {
-    true
+/// Whether `idd-push` may opt into `rubylight-vdisplay` hardware cursor separation based on
+/// static config (`client_cursor` enabled). Live stream transitions additionally gate on
+/// [`idd_hardware_cursor_for_stream`] so Trackpad mode (`client_cursor == false`) without
+/// Frame Warp leaves DWM software cursor compositing active (`#262`).
+pub fn idd_hardware_cursor(config: &butterpollo_config::config::Config) -> bool {
+    config.boolean("client_cursor", true)
+}
+
+/// Whether an active `idd-push` stream should keep VDD hardware cursor separation armed.
+#[must_use]
+pub const fn idd_hardware_cursor_for_stream(
+    config_client_cursor: bool,
+    client_cursor_active: bool,
+    frame_warp_active: bool,
+) -> bool {
+    (config_client_cursor && client_cursor_active) || frame_warp_active
 }
 #[cfg(test)]
 mod tests;
