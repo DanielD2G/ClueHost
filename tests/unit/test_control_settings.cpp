@@ -223,6 +223,13 @@ TEST(control_settings, set_rejects_text_that_would_break_the_file) {
   EXPECT_EQ(error_code(f.set({{"sunshine_name", "a\rb"}})), "invalid_value");
   EXPECT_EQ(error_code(f.set({{"sunshine_name", "[unclosed"}})), "invalid_value");
   EXPECT_EQ(error_code(f.set({{"output_name", std::string("a\0b", 3)}})), "invalid_value");
+  // '#' starts a comment and surrounding whitespace is trimmed when the file is read back.
+  const auto hash = f.set({{"sunshine_name", "PC #2"}});
+  EXPECT_EQ(error_code(hash), "invalid_value");
+  EXPECT_NE(hash["error"]["message"].get<std::string>().find("#"), std::string::npos);
+  EXPECT_EQ(error_code(f.set({{"sunshine_name", " PC"}})), "invalid_value");
+  EXPECT_EQ(error_code(f.set({{"sunshine_name", "PC "}})), "invalid_value");
+  EXPECT_EQ(error_code(f.set({{"sunshine_name", "PC\t"}})), "invalid_value");
   EXPECT_TRUE(f.applied.empty());
 
   ASSERT_TRUE(f.set({{"sunshine_name", "Living room PC"}})["ok"].get<bool>());

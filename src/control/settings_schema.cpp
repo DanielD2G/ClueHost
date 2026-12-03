@@ -225,6 +225,14 @@ namespace control {
         if (std::any_of(value.begin(), value.end(), [](unsigned char c) { return c < 0x20 || c == 0x7f; })) {
           return key + ": must be a single line of text";
         }
+        // '#' starts a comment and surrounding spaces are trimmed when the file is read back,
+        // so such a value would be saved but not read as written.
+        if (value.find('#') != std::string::npos) {
+          return key + ": can't contain #";
+        }
+        if (!value.empty() && (value.front() == ' ' || value.back() == ' ')) {
+          return key + ": can't start or end with a space";
+        }
         if (!value.empty() && value.front() == '[' && value.back() != ']') {
           return key + ": can't start with '[' unless it ends with ']'";
         }

@@ -164,7 +164,9 @@ namespace control {
       return array_or_log("adapters", [] {
         nlohmann::json out = nlohmann::json::array();
 #ifdef _WIN32
-        // adapter_name stores the DXGI description; apply pairs the PnP id on save.
+        // adapter_name stores the DXGI description; apply pairs the PnP id on save. Adapters are
+        // deduplicated by description: with two identical GPUs, the first one enumerated is the one
+        // pinned (pnp_id_for_adapter also takes the first match).
         std::set<std::string> seen;
         for (const auto &gpu : platf::enumerate_gpus()) {
           if (!gpu.description.empty() && seen.insert(gpu.description).second) {

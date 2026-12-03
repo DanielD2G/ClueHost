@@ -581,7 +581,7 @@
               "key": "virtual_display_max_clients",
               "kind": "int",
               "label": "Virtual screen limit",
-              "description": "Allow 1 to 8 managed virtual screens (default 4). Each additional Remote Monitor screen uses a slot. Linux also limits the number to its provisioned private outputs. Lowering the limit keeps existing displays until their owners release them.",
+              "description": "Allow 1 to 8 managed virtual screens (default 4). Each additional Remote Monitor screen uses a slot. Lowering the limit keeps existing displays until their owners release them.",
               "default": "4",
               "min": 1,
               "max": 8,
@@ -809,7 +809,7 @@
               "key": "frame_limiter_provider",
               "kind": "select",
               "label": "Frame limiter provider",
-              "description": "Used by manual limiting and automatic virtual-screen game smoothness. On Linux, Automatic uses the frame-generation-capable Proton limiter and presents MangoHUD; on Windows it prefers RTSS, then NVIDIA Control Panel.",
+              "description": "Used by manual limiting and automatic virtual-screen game smoothness. Automatic prefers RTSS, then NVIDIA Control Panel.",
               "default": "auto",
               "options": [
                 {
@@ -1260,7 +1260,7 @@
               "key": "pyrowave",
               "kind": "bool",
               "label": "PyroWave Support",
-              "description": "Allows PyroWave-capable clients to request PyroWave, an intra-only GPU wavelet codec. Each frame is coded on its own in well under a millisecond and a lost frame never needs a keyframe, but a clean picture needs hundreds of Mbps, so use it on wired LANs only. Critical packets use the PyroWave Critical FEC Percentage setting. Requires a compatible Vulkan GPU; Windows uses Direct3D 11 interop, while Linux supports RGB DMA-BUF and BGRA system-memory capture.",
+              "description": "Allows PyroWave-capable clients to request PyroWave, an intra-only GPU wavelet codec. Each frame is coded on its own in well under a millisecond and a lost frame never needs a keyframe, but a clean picture needs hundreds of Mbps, so use it on wired LANs only. Critical packets use the PyroWave Critical FEC Percentage setting. Requires a compatible Vulkan GPU.",
               "default": "enabled",
               "restart": false
             }
@@ -1274,7 +1274,7 @@
               "key": "minimum_fps_target",
               "kind": "text",
               "label": "Minimum FPS Target",
-              "description": "Controls idle-frame timing. Defaults to 20 FPS. Zero uses the stream frame interval in asynchronous encoders, including PyroWave; macOS ScreenCaptureKit uses one fifth of the stream FPS, with a minimum of 10 FPS. Actual frame delivery depends on the capture and encoder path.",
+              "description": "Controls idle-frame timing. Defaults to 20 FPS. Zero uses the stream frame interval in asynchronous encoders, including PyroWave. Actual frame delivery depends on the capture and encoder path.",
               "default": "20",
               "restart": false
             },
@@ -1312,13 +1312,24 @@
             },
             {
               "key": "video_max_batch_size_kb",
-              "kind": "int",
+              "kind": "select",
               "label": "Max Video Batch Size",
               "description": "Maximum size in KiB for each outgoing video send batch. The default is 64 KiB. Lower values can improve stream stability on cheaper switches, routers, and Wi-Fi gear, at the cost of less than 1 ms of extra host-side delay. PyroWave resolves its batch size automatically.",
               "default": "64",
-              "min": 1,
-              "max": 64,
-              "step": 1,
+              "options": [
+                {
+                  "value": "64",
+                  "label": "64 KiB (default)"
+                },
+                {
+                  "value": "32",
+                  "label": "32 KiB"
+                },
+                {
+                  "value": "16",
+                  "label": "16 KiB"
+                }
+              ],
               "restart": false
             },
             {
@@ -1565,7 +1576,7 @@
               "key": "port",
               "kind": "int",
               "label": "Port",
-              "description": "Choose the base TCP and UDP port for Moonlight and the Web UI. WAN access exposes the Web UI to the internet.",
+              "description": "Choose the base TCP and UDP port that Moonlight connects to.",
               "default": "47989",
               "min": 1029,
               "max": 65514,
@@ -1613,7 +1624,7 @@
         },
         {
           "id": "network_security",
-          "label": "Stream and browser security",
+          "label": "Stream security",
           "fields": [
             {
               "key": "enable_pairing",

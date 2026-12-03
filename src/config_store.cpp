@@ -81,11 +81,11 @@ namespace config_store {
     // Apply an opt-out before publishing it. On failure, the caller can retry
     // without a saved "off" setting that still permits the DLL to load.
     if (reconcile_vulkan_hdr_layer && !should_register && !platf::set_vulkan_hdr_layer_enabled(false)) {
-      throw std::runtime_error("Could not disable the Vulkan HDR layer in Windows. Run Vibepollo as a service or as administrator and try again.");
+      throw std::runtime_error("Couldn't turn off the Vulkan HDR layer in Windows. Make sure ClueHost runs as a service, then try again.");
     }
 #endif
     if (file_handler::write_file(config::sunshine.config_file.c_str(), contents) != 0) {
-      throw std::runtime_error("Could not save the configuration file.");
+      throw std::runtime_error("Couldn't write the config file. Make sure ClueHost runs as a service.");
     }
 #ifdef _WIN32
     // Apply an opt-in only after it has been saved.

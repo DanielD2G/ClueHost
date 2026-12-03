@@ -62,7 +62,33 @@ def field_label(key, label_key=None):
     raise SystemExit(f"no English label for {key}")
 
 
+# Written for ClueHost where the web text only makes sense for the web UI or other platforms.
+DESCRIPTION_OVERRIDES = {
+    "port": "Choose the base TCP and UDP port that Moonlight connects to.",
+    "frame_limiter_provider": "Used by manual limiting and automatic virtual-screen game smoothness. "
+                              "Automatic prefers RTSS, then NVIDIA Control Panel.",
+    "minimum_fps_target": "Controls idle-frame timing. Defaults to 20 FPS. Zero uses the stream frame "
+                          "interval in asynchronous encoders, including PyroWave. Actual frame delivery "
+                          "depends on the capture and encoder path.",
+    "pyrowave": "Allows PyroWave-capable clients to request PyroWave, an intra-only GPU wavelet codec. "
+                "Each frame is coded on its own in well under a millisecond and a lost frame never needs "
+                "a keyframe, but a clean picture needs hundreds of Mbps, so use it on wired LANs only. "
+                "Critical packets use the PyroWave Critical FEC Percentage setting. Requires a compatible "
+                "Vulkan GPU.",
+}
+
+# Sentences about other platforms or the web UI do not apply to the Windows native app.
+OFF_TOPIC_SENTENCE = re.compile(r"\b(Linux|macOS|Mac|ScreenCaptureKit|Wayland|KDE|Web UI|web UI|WebUI)\b")
+
+
+def windows_only(text):
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    return " ".join(s for s in sentences if not OFF_TOPIC_SENTENCE.search(s)).strip()
+
+
 def field_description(key, desc_key=None):
+    if key in DESCRIPTION_OVERRIDES:
+        return DESCRIPTION_OVERRIDES[key]
     for candidate in ([desc_key] if desc_key else []) + [
         f"ui.settings.fields.{key}.description_windows",
         f"ui.settings.fields.{key}.description",
@@ -71,7 +97,7 @@ def field_description(key, desc_key=None):
     ]:
         text = lookup(candidate)
         if text:
-            return clean(text)
+            return windows_only(clean(text))
     return ""
 
 
@@ -84,9 +110,14 @@ def option_label(key, value, label_key):
     return clean(text.replace("{value}", value))
 
 
-def group_label(group_id, fallback):
+def group_label(group_id, label):
+    """An explicit label wins; otherwise the web group's title."""
+    if label:
+        return label
     text = lookup(f"ui.settings.groups.{group_id}.title")
-    return clean(text) if text else fallback
+    if not text:
+        raise SystemExit(f"no English title for group {group_id}")
+    return clean(text)
 
 
 # ---------------------------------------------------------------- defaults
@@ -423,7 +454,12 @@ SECTIONS = [
             I("fec_percentage", 0, 255, 1,
               label="ui.settings.fields.fec_percentage.label",
               desc="ui.settings.fields.fec_percentage.description"),
-            I("video_max_batch_size_kb", 1, 64, 1),
+            # The parser falls back to 64 for anything but 16, 32 or 64.
+            S("video_max_batch_size_kb", [
+                ("64", "=64 KiB (default)"),
+                ("32", "=32 KiB"),
+                ("16", "=16 KiB"),
+            ]),
             I("pyrowave_critical_fec_percentage", 0, 255, 1),
         ]),
         ("encoder_nvenc", None, [
@@ -455,7 +491,7 @@ SECTIONS = [
             I("ping_timeout", 0, None, 1),
             I("control_peer_timeout", 0, 86399999, 1),
         ]),
-        ("network_security", None, [
+        ("network_security", "Stream security", [
             B("enable_pairing"),
             S("lan_encryption_mode", ENCRYPTION),
             S("wan_encryption_mode", ENCRYPTION),
