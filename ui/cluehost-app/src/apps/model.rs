@@ -26,6 +26,9 @@ pub const COVER_ERROR: &str = "Use a PNG or JPEG under 2 MB.";
 pub const COVER_UNREADABLE: &str = "Couldn't read that file.";
 pub const NAME_NEEDED: &str = "Enter a name for the app.";
 pub const NAME_TOO_LONG: &str = "Use a shorter name.";
+pub const COVER_NOT_SAVED: &str = "Couldn't save the cover.";
+/// Local code: `apps.save` went through but gave no uuid to put the cover on.
+pub const NO_UUID: &str = "no_uuid";
 
 /// The host takes names of 1 to 100 bytes.
 pub const NAME_MAX_BYTES: usize = 100;
@@ -43,6 +46,7 @@ pub fn error_text(code: &str) -> &'static str {
         "not_found" => "That app no longer exists.",
         "invalid_args" => "Check the name and the command.",
         "invalid_image" | "too_large" => COVER_ERROR,
+        NO_UUID => COVER_NOT_SAVED,
         "disconnected" | "timeout" => "Couldn't reach ClueHost.",
         _ => "Something went wrong. Check the ClueHost log.",
     }
@@ -137,6 +141,12 @@ pub fn moved_order(apps: &[AppEntry], uuid: &str, dir: Direction) -> Option<Vec<
     Some(order)
 }
 
+/// Whether the panel editing `uuid` sits in that app's row: only for an app that is in the
+/// list. A new app's panel, or one whose app is gone, goes on top of the list.
+pub fn panel_in_row(uuid: Option<&str>, apps: &[AppEntry]) -> bool {
+    uuid.is_some_and(|u| apps.iter().any(|a| a.uuid == u))
+}
+
 /// Why a name can't be saved, if it can't. Counted after `trim`, in bytes, as the host does.
 pub fn name_error(name: &str) -> Option<&'static str> {
     let name = name.trim();
@@ -160,6 +170,8 @@ pub enum CoverFormat {
 pub struct PendingCover {
     pub format: CoverFormat,
     pub bytes: Vec<u8>,
+    /// `bytes` in base64, made off the UI thread when the file was read.
+    pub base64: String,
 }
 
 /// PNG or JPEG by magic bytes, at most 2 MiB. Anything else gets [`COVER_ERROR`] and is
@@ -256,7 +268,7 @@ const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012
 
 /// Standard base64 with padding.
 pub fn base64_encode(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    let mut out = Vec::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
         let b = [
             chunk[0],
@@ -264,15 +276,14 @@ pub fn base64_encode(bytes: &[u8]) -> String {
             chunk.get(2).copied().unwrap_or(0),
         ];
         let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
-        for (k, shift) in [18, 12, 6, 0].into_iter().enumerate() {
-            if k <= chunk.len() {
-                out.push(B64[((n >> shift) & 63) as usize] as char);
-            } else {
-                out.push('=');
-            }
+        let mut quad = [b'='; 4];
+        for (k, slot) in quad.iter_mut().enumerate().take(chunk.len() + 1) {
+            *slot = B64[((n >> (18 - 6 * k)) & 63) as usize];
         }
+        out.extend_from_slice(&quad);
     }
-    out
+    // Only bytes from the base64 alphabet and '=' went in.
+    String::from_utf8(out).expect("base64 is ASCII")
 }
 
 /// Standard base64; padding optional, ASCII whitespace ignored. `None` on anything else.
@@ -461,6 +472,21 @@ mod tests {
         );
         assert_eq!(parse_saved_uuid(&json!({ "uuid": "x" })), Some("x".into()));
         assert_eq!(delete_confirm("Steam"), "Delete Steam?");
+    }
+
+    #[test]
+    fn editor_target_present_in_list() {
+        let apps = vec![app("a", true), app("b", false)];
+        assert!(panel_in_row(Some("b"), &apps));
+        // A new app's panel, and one whose app was deleted elsewhere, go on top.
+        assert!(!panel_in_row(None, &apps));
+        assert!(!panel_in_row(Some("gone"), &apps));
+        assert!(!panel_in_row(Some("b"), &[]));
+    }
+
+    #[test]
+    fn save_without_uuid_reports_the_cover() {
+        assert_eq!(error_text(NO_UUID), "Couldn't save the cover.");
     }
 
     #[test]

@@ -50,6 +50,8 @@ struct Editor {
     cover_preview: Option<Arc<Image>>,
     error: Option<&'static str>,
     saving: bool,
+    /// Counts saves, so a late answer only settles the save it belongs to.
+    save_seq: u64,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -75,6 +77,9 @@ pub struct AppsView {
     cover_generation: u64,
     /// A delete or reorder is on its way.
     busy: bool,
+    /// Tags delete and reorder calls: only the latest one clears `busy`, even across a
+    /// reconnect.
+    call_generation: u64,
     /// The last delete or reorder failed.
     message: Option<&'static str>,
     menu_for: Option<String>,
@@ -100,6 +105,7 @@ impl AppsView {
             list_generation: 0,
             cover_generation: 0,
             busy: false,
+            call_generation: 0,
             message: None,
             menu_for: None,
             menu_closed: None,
@@ -120,6 +126,7 @@ impl AppsView {
             self.menu_for = None;
             self.confirm_delete = None;
             self.busy = false;
+            self.call_generation += 1;
             if let Some(editor) = &mut self.editor {
                 editor.saving = false;
             }
@@ -217,10 +224,18 @@ impl AppsView {
         }
         self.busy = true;
         self.message = None;
+        self.call_generation += 1;
+        let call = self.call_generation;
+        // An `apps.list` already on its way predates this change (and the optimistic
+        // reorder): drop its answer.
+        self.list_generation += 1;
         let client = self.client.clone();
         cx.spawn(async move |this, cx| {
             let result = client.call(cmd, args).await;
             this.update(cx, |this, cx| {
+                if this.call_generation != call {
+                    return; // from before a reconnect; a newer call owns `busy`
+                }
                 this.busy = false;
                 if let Err(e) = &result {
                     log_error(cmd, e);
@@ -341,6 +356,7 @@ impl AppsView {
             cover_preview: None,
             error: None,
             saving: false,
+            save_seq: 0,
             _subscriptions: subscriptions,
         });
         cx.notify();
@@ -378,7 +394,9 @@ impl AppsView {
         };
         editor.saving = true;
         editor.error = None;
-        let token = editor.token;
+        // A save that outlives a reconnect must not settle a newer save of the same panel.
+        editor.save_seq += 1;
+        let (token, seq) = (editor.token, editor.save_seq);
         let cover = editor.cover.clone();
         let client = self.client.clone();
         cx.spawn(async move |this, cx| {
@@ -389,14 +407,18 @@ impl AppsView {
             };
             let covered = match (&saved, &uuid, cover) {
                 (Ok(_), Some(uuid), Some(cover)) => {
-                    let b64 = base64_encode(&cover.bytes);
-                    let args = json!({ "uuid": uuid, "png_or_jpeg_base64": b64 });
+                    let args = json!({ "uuid": uuid, "png_or_jpeg_base64": cover.base64 });
                     client.call("apps.set_cover", args).await.map(|_| ())
                 }
+                // Saved, but with no uuid to put the cover on.
+                (Ok(_), None, Some(_)) => Err(ErrorBody {
+                    code: NO_UUID.to_owned(),
+                    message: "apps.save answered without a uuid".to_owned(),
+                }),
                 _ => Ok(()),
             };
             this.update(cx, |this, cx| {
-                this.on_saved(token, saved.map(|_| uuid), covered, cx)
+                this.on_saved((token, seq), saved.map(|_| uuid), covered, cx)
             })
             .ok();
         })
@@ -406,12 +428,15 @@ impl AppsView {
 
     fn on_saved(
         &mut self,
-        token: u64,
+        (token, seq): (u64, u64),
         saved: Result<Option<String>, ErrorBody>,
         covered: Result<(), ErrorBody>,
         cx: &mut Context<Self>,
     ) {
-        let current = self.editor.as_mut().filter(|e| e.token == token);
+        let current = self
+            .editor
+            .as_mut()
+            .filter(|e| e.token == token && e.save_seq == seq);
         match (saved, covered) {
             (Ok(_), Ok(())) => {
                 if current.is_some() {
@@ -548,7 +573,12 @@ impl AppsView {
 
     fn render_rows(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let list = div().flex().flex_col().gap(px(8.));
-        let adding = self.editor.as_ref().is_some_and(|e| e.uuid.is_none());
+        // A new app, or an app that isn't in the list (deleted elsewhere, or just made and
+        // not reloaded yet): the panel goes on top instead of in a row, so it never vanishes.
+        let adding = self
+            .editor
+            .as_ref()
+            .is_some_and(|e| !panel_in_row(e.uuid.as_deref(), &self.apps));
         let list = list.when(adding, |d| d.child(self.render_editor(window, cx)));
         if self.apps.is_empty() {
             return list
@@ -916,7 +946,12 @@ fn read_cover(path: &Path) -> Result<PendingCover, &'static str> {
     }
     let bytes = std::fs::read(path).map_err(|_| COVER_UNREADABLE)?;
     let format = check_cover(&bytes)?;
-    Ok(PendingCover { format, bytes })
+    let base64 = base64_encode(&bytes);
+    Ok(PendingCover {
+        format,
+        bytes,
+        base64,
+    })
 }
 
 fn to_image(bytes: Vec<u8>) -> Image {
