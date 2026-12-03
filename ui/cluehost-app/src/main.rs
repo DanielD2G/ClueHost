@@ -10,6 +10,7 @@ mod pairing;
 mod shell;
 mod single_instance;
 mod theme;
+mod titlebar;
 mod tray;
 mod widgets;
 
@@ -20,7 +21,7 @@ use gpui::{
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use shell::Shell;
-use single_instance::{acquire, Instance, APP_MUTEX};
+use single_instance::{acquire, instance_name, Instance};
 use std::time::Duration;
 use tray::{Tray, TrayCommand};
 use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE, SW_SHOW};
@@ -29,12 +30,13 @@ const RETRY: Duration = Duration::from_secs(2);
 const TRAY_POLL: Duration = Duration::from_millis(100);
 
 fn main() {
-    let signal = match acquire(APP_MUTEX) {
+    let alt_pipe = std::env::var("CLUEHOST_PIPE").ok();
+    let signal = match acquire(&instance_name(alt_pipe.as_deref())) {
         Instance::Primary(signal) => signal,
         // Ya había una: le pedimos que se muestre (lo hizo `acquire`) y salimos.
         Instance::Secondary => return,
     };
-    let pipe = std::env::var("CLUEHOST_PIPE").unwrap_or_else(|_| cluehost_proto::PIPE_NAME.into());
+    let pipe = alt_pipe.unwrap_or_else(|| cluehost_proto::PIPE_NAME.into());
 
     gpui::application()
         .with_assets(assets::AppAssets)
@@ -44,13 +46,13 @@ fn main() {
             gpui::component::Theme::change(gpui::component::ThemeMode::Dark, None, cx);
 
             let tray = Tray::new()
-                .inspect_err(|e| eprintln!("no se pudo crear el ícono de la bandeja: {e}"))
+                .inspect_err(|e| eprintln!("could not create the tray icon: {e}"))
                 .ok();
             let (client, events) = ClientHandle::spawn(&pipe, RETRY);
             let window = match open_main_window(client.clone(), events, tray.is_some(), cx) {
                 Ok(window) => window,
                 Err(e) => {
-                    eprintln!("no se pudo abrir la ventana: {e:#}");
+                    eprintln!("could not open the window: {e:#}");
                     cx.quit();
                     return;
                 }
@@ -108,8 +110,11 @@ fn open_main_window(
             cx,
         ))),
         window_min_size: Some(size(px(800.), px(560.))),
+        // Sin la barra de Windows: la dibuja `titlebar.rs`. El título queda para la barra
+        // de tareas y Alt+Tab.
         titlebar: Some(TitlebarOptions {
             title: Some("ClueHost".into()),
+            appears_transparent: true,
             ..Default::default()
         }),
         ..Default::default()

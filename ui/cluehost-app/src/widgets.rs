@@ -27,6 +27,10 @@ pub enum Icon {
     Edit,
     LinkOff,
     CloudOff,
+    Minimize,
+    Maximize,
+    Restore,
+    Close,
 }
 
 impl Icon {
@@ -48,6 +52,10 @@ impl Icon {
             Icon::Edit => "icons/edit.svg",
             Icon::LinkOff => "icons/linkoff.svg",
             Icon::CloudOff => "icons/cloudoff.svg",
+            Icon::Minimize => "icons/minimize.svg",
+            Icon::Maximize => "icons/maximize.svg",
+            Icon::Restore => "icons/restore.svg",
+            Icon::Close => "icons/close.svg",
         }
     }
 }

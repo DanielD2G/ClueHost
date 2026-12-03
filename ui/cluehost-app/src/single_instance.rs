@@ -12,6 +12,17 @@ use windows_sys::Win32::System::Threading::{
 /// Nombre del mutex de la app; el evento es `<APP_MUTEX>.Show`.
 pub const APP_MUTEX: &str = "Local\\ClueHost.App";
 
+/// Nombre de instancia única para un pipe. El pipe por defecto usa [`APP_MUTEX`]; un pipe
+/// alternativo (`CLUEHOST_PIPE`, servidor falso de pruebas) es otro host, así que su app
+/// es otra instancia y no le pasa la posta a la que ya corre contra el host real.
+pub fn instance_name(pipe: Option<&str>) -> String {
+    match pipe {
+        None => APP_MUTEX.to_owned(),
+        // `\` no vale en el nombre después de `Local\`.
+        Some(p) => format!("{APP_MUTEX}.{}", p.replace('\\', "_")),
+    }
+}
+
 pub enum Instance {
     Primary(ShowSignal),
     Secondary,
@@ -95,6 +106,15 @@ mod tests {
     use super::*;
     use std::sync::mpsc;
     use std::time::Duration;
+
+    #[test]
+    fn alternate_pipe_is_its_own_instance() {
+        assert_eq!(instance_name(None), APP_MUTEX);
+        let alt = instance_name(Some(r"\\.\pipe\ClueHost.Test"));
+        assert_eq!(alt, r"Local\ClueHost.App.__._pipe_ClueHost.Test");
+        assert!(!alt[r"Local\".len()..].contains('\\'));
+        assert_ne!(instance_name(Some("ClueHost.Test")), APP_MUTEX);
+    }
 
     #[test]
     fn second_instance_signals_first() {

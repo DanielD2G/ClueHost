@@ -5,6 +5,7 @@
 use crate::pairing::model::{Mode, REQUEST_CHIP};
 use crate::pairing::{PairingEvent, PairingView};
 use crate::theme::Theme;
+use crate::titlebar::{self, title_bar};
 use crate::widgets::{dot, icon, shadow, Dot, Icon};
 use cluehost_client::{ClientEvent, ClientHandle, ConnectionState};
 use cluehost_proto::{Hello, PROTOCOL_VERSION};
@@ -24,7 +25,7 @@ pub enum Section {
 impl Section {
     pub fn title(self) -> &'static str {
         match self {
-            Section::Pairing => "Emparejar",
+            Section::Pairing => "Pair",
         }
     }
 
@@ -40,20 +41,20 @@ const UPCOMING: [(Icon, &str); 8] = [
     (Icon::Apps, "Apps"),
     (Icon::Videocam, "Video"),
     (Icon::Monitor, "Display"),
-    (Icon::Esports, "Entrada"),
+    (Icon::Esports, "Input"),
     (Icon::Volume, "Audio"),
-    (Icon::Tune, "Avanzado"),
+    (Icon::Tune, "Advanced"),
     (Icon::Description, "Logs"),
-    (Icon::Build, "Mantenimiento"),
+    (Icon::Build, "Maintenance"),
 ];
 
 /// Texto del pie para un estado de conexión, y el aviso de versión si corresponde.
 pub fn status_text(state: &ConnectionState) -> (String, Option<&'static str>) {
     match state {
-        ConnectionState::Connecting => ("Conectando…".to_owned(), None),
-        ConnectionState::Disconnected => ("ClueHost no está corriendo".to_owned(), None),
+        ConnectionState::Connecting => ("Connecting…".to_owned(), None),
+        ConnectionState::Disconnected => ("ClueHost isn't running".to_owned(), None),
         ConnectionState::Connected(hello) => (
-            format!("Conectado a {} · {}", hello.host_name, hello.version),
+            format!("Connected to {} · {}", hello.host_name, hello.version),
             protocol_warning(hello),
         ),
     }
@@ -62,8 +63,8 @@ pub fn status_text(state: &ConnectionState) -> (String, Option<&'static str>) {
 fn protocol_warning(hello: &Hello) -> Option<&'static str> {
     use std::cmp::Ordering;
     match hello.protocol.cmp(&PROTOCOL_VERSION) {
-        Ordering::Less => Some("Esta app es más nueva que el host"),
-        Ordering::Greater => Some("Esta app es más vieja que el host"),
+        Ordering::Less => Some("This app is newer than the host"),
+        Ordering::Greater => Some("This app is older than the host"),
         Ordering::Equal => None,
     }
 }
@@ -346,52 +347,67 @@ fn nav_pill(glyph: Icon, label: &'static str, color: Rgba) -> gpui::Div {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // La barra de título propia va encima de todo, en reposo y en la escena.
         let root = div()
-            .flex()
-            .flex_col()
+            .relative()
             .size_full()
             .bg(Theme::BG)
             .font_family(Theme::FONT_TEXT)
             .text_color(Theme::TEXT);
-        if self.pairing.read(cx).mode() == Mode::Stage {
-            return root.child(self.pairing.clone());
-        }
-        root.child(
-            div()
-                .flex()
-                .flex_1()
-                .min_h_0()
-                .child(self.render_nav(window.is_window_active(), cx))
-                .child(
-                    div()
-                        .relative()
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .child(
-                            img("bg/rest.png")
-                                .absolute()
-                                .top_0()
-                                .left_0()
-                                .size_full()
-                                .object_fit(ObjectFit::Fill),
-                        )
-                        .child(
-                            div()
-                                .id("content")
-                                .absolute()
-                                .top_0()
-                                .left_0()
-                                .size_full()
-                                .overflow_y_scroll()
-                                .pt(px(34.))
-                                .px(px(48.))
-                                .pb(px(28.))
-                                .child(self.render_section()),
-                        ),
-                ),
-        )
-        .child(self.render_footer())
+        let body = if self.pairing.read(cx).mode() == Mode::Stage {
+            div().size_full().child(self.pairing.clone())
+        } else {
+            self.render_rest(window, cx)
+        };
+        root.child(body).child(title_bar(window.is_maximized()))
+    }
+}
+
+impl Shell {
+    fn render_rest(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.render_nav(window.is_window_active(), cx))
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .child(
+                                img("bg/rest.png")
+                                    .absolute()
+                                    .top_0()
+                                    .left_0()
+                                    .size_full()
+                                    .object_fit(ObjectFit::Fill),
+                            )
+                            // El contenido empieza bajo la franja de la barra de título: lo
+                            // que se desplace nunca queda debajo del arrastre ni de los botones.
+                            .child(
+                                div()
+                                    .id("content")
+                                    .absolute()
+                                    .top(titlebar::HEIGHT)
+                                    .bottom_0()
+                                    .left_0()
+                                    .w_full()
+                                    .overflow_y_scroll()
+                                    .pt(px(6.))
+                                    .px(px(48.))
+                                    .pb(px(28.))
+                                    .child(self.render_section()),
+                            ),
+                    ),
+            )
+            .child(self.render_footer())
     }
 }
 
@@ -411,15 +427,15 @@ mod tests {
     fn footer_texts() {
         assert_eq!(
             status_text(&ConnectionState::Connecting),
-            ("Conectando…".into(), None)
+            ("Connecting…".into(), None)
         );
         assert_eq!(
             status_text(&ConnectionState::Disconnected),
-            ("ClueHost no está corriendo".into(), None)
+            ("ClueHost isn't running".into(), None)
         );
         assert_eq!(
             status_text(&hello(PROTOCOL_VERSION)),
-            ("Conectado a ESCRITORIO · 2026.12.1".into(), None)
+            ("Connected to ESCRITORIO · 2026.12.1".into(), None)
         );
     }
 
@@ -427,11 +443,11 @@ mod tests {
     fn protocol_mismatch_warns() {
         assert_eq!(
             status_text(&hello(PROTOCOL_VERSION - 1)).1,
-            Some("Esta app es más nueva que el host")
+            Some("This app is newer than the host")
         );
         assert_eq!(
             status_text(&hello(PROTOCOL_VERSION + 1)).1,
-            Some("Esta app es más vieja que el host")
+            Some("This app is older than the host")
         );
     }
 }

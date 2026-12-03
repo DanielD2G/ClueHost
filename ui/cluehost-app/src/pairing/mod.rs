@@ -194,7 +194,7 @@ impl PairingView {
                         this.model.clients = clients;
                         cx.notify();
                     }
-                    Ok(None) => eprintln!("clients.list: respuesta inesperada"),
+                    Ok(None) => eprintln!("clients.list: unexpected response"),
                     Err(e) => log_error("clients.list", &e),
                 }
             })
@@ -412,7 +412,7 @@ impl PairingView {
         } else {
             self.render_stage_form(window, cx)
         };
-        let status = format!("{} · conectado", self.host.clone().unwrap_or_default());
+        let status = format!("{} · connected", self.host.clone().unwrap_or_default());
         div()
             .id("stage")
             .relative()

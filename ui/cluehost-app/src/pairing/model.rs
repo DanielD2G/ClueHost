@@ -13,35 +13,35 @@ pub const NAME_MAX: usize = 64;
 pub const SUCCESS_FLASH: Duration = Duration::from_millis(1500);
 
 // Textos, tal cual el mockup "Momento" y la tabla de errores del plan.
-pub const TITLE: &str = "Emparejar";
-pub const NAME_LABEL: &str = "Nombre del dispositivo";
+pub const TITLE: &str = "Pair";
+pub const NAME_LABEL: &str = "Device name";
 pub const NAME_DEFAULT: &str = "Tablet";
-pub const PAIR_BUTTON: &str = "Emparejar";
-pub const LATER_BUTTON: &str = "Ahora no";
-pub const BACK: &str = "Volver";
+pub const PAIR_BUTTON: &str = "Pair";
+pub const LATER_BUTTON: &str = "Not now";
+pub const BACK: &str = "Back";
 pub const ESC_KEY: &str = "Esc";
-pub const PAIRED_OK: &str = "Listo, dispositivo emparejado.";
-pub const STAGE_CHIP: &str = "Un dispositivo quiere emparejarse";
-pub const STAGE_TITLE: &str = "Escribí el PIN que muestra la tablet";
-pub const STAGE_HINT: &str = "Se envía solo al completar los 4 dígitos.";
-pub const STAGE_BUSY: &str = "Emparejando…";
-pub const NAME_NEEDED: &str = "Escribí un nombre para el dispositivo.";
-pub const WAITING_TITLE: &str = "Esperando solicitud";
-pub const WAITING_BODY: &str = "Abrí Clue en la tablet y elegí esta PC.";
-pub const REQUEST_CHIP: &str = "1 solicitud";
-pub const REQUEST_TITLE: &str = "Un dispositivo quiere emparejarse.";
-pub const REQUEST_BODY: &str = "Ingresá el PIN que muestra la tablet.";
-pub const OPEN_PIN: &str = "Ingresar PIN";
-pub const OFFLINE_CHIP: &str = "Sin conexión";
-pub const OFFLINE_TITLE: &str = "Sin conexión al host";
-pub const OFFLINE_BODY: &str = "Revisá que el servicio de ClueHost esté corriendo en esta PC.";
-pub const PAIRED_LABEL: &str = "Dispositivos emparejados";
-pub const EMPTY_LIST: &str = "Ningún dispositivo emparejado.";
-pub const CONNECTED_BADGE: &str = "Conectado";
-pub const RENAME: &str = "Renombrar";
-pub const UNPAIR: &str = "Desemparejar";
-pub const UNPAIR_ALL: &str = "Desemparejar todos";
-pub const CANCEL: &str = "Cancelar";
+pub const PAIRED_OK: &str = "Done, device paired.";
+pub const STAGE_CHIP: &str = "A device wants to pair";
+pub const STAGE_TITLE: &str = "Enter the PIN shown on your tablet";
+pub const STAGE_HINT: &str = "Sends automatically after the 4th digit.";
+pub const STAGE_BUSY: &str = "Pairing…";
+pub const NAME_NEEDED: &str = "Enter a name for the device.";
+pub const WAITING_TITLE: &str = "Waiting for a request";
+pub const WAITING_BODY: &str = "Open Clue on your tablet and pick this PC.";
+pub const REQUEST_CHIP: &str = "1 request";
+pub const REQUEST_TITLE: &str = "A device wants to pair.";
+pub const REQUEST_BODY: &str = "Enter the PIN shown on your tablet.";
+pub const OPEN_PIN: &str = "Enter PIN";
+pub const OFFLINE_CHIP: &str = "Offline";
+pub const OFFLINE_TITLE: &str = "Not connected to the host";
+pub const OFFLINE_BODY: &str = "Check that the ClueHost service is running on this PC.";
+pub const PAIRED_LABEL: &str = "Paired devices";
+pub const EMPTY_LIST: &str = "No paired devices.";
+pub const CONNECTED_BADGE: &str = "Connected";
+pub const RENAME: &str = "Rename";
+pub const UNPAIR: &str = "Unpair";
+pub const UNPAIR_ALL: &str = "Unpair all";
+pub const CANCEL: &str = "Cancel";
 
 /// Exactamente 4 dígitos ASCII (otros dígitos Unicode no valen).
 pub fn pin_is_valid(pin: &str) -> bool {
@@ -58,25 +58,23 @@ pub fn rename_can_commit(name: &str) -> bool {
     name_is_valid(name)
 }
 
-/// Pregunta de la confirmación de "Desemparejar todos", según cuántos hay.
+/// Pregunta de la confirmación de "Unpair all", según cuántos hay.
 pub fn unpair_all_confirm(n: usize) -> String {
     if n == 1 {
-        "¿Desemparejar el dispositivo? Va a tener que pedir PIN de nuevo.".to_owned()
+        "Unpair this device? It will need a new PIN to pair again.".to_owned()
     } else {
-        format!("¿Desemparejar los {n} dispositivos? Van a tener que pedir PIN de nuevo.")
+        format!("Unpair all {n} devices? They will need a new PIN to pair again.")
     }
 }
 
 /// Texto para el usuario de un código de error del host o del transporte.
 pub fn error_text(code: &str) -> &'static str {
     match code {
-        "no_pending_pairing" => {
-            "No hay ningún dispositivo esperando. Iniciá el emparejamiento desde la tablet."
-        }
-        "pin_rejected" => "El PIN no coincide. Probá de nuevo desde la tablet.",
-        "invalid_args" => "Revisá el PIN (4 números) y el nombre.",
-        "disconnected" | "timeout" => "No se pudo hablar con ClueHost.",
-        _ => "Algo salió mal. Mirá el log de ClueHost.",
+        "no_pending_pairing" => "There's no pairing request. Start pairing from your tablet.",
+        "pin_rejected" => "That PIN doesn't match. Check it on your tablet.",
+        "invalid_args" => "Check the PIN (4 digits) and the name.",
+        "disconnected" | "timeout" => "Couldn't reach ClueHost.",
+        _ => "Something went wrong. Check the ClueHost log.",
     }
 }
 
@@ -124,7 +122,7 @@ pub struct PairingModel {
     pub message: Option<Message>,
     /// El cliente del pipe está conectado al host (sin conexión no hay acciones).
     pub connected: bool,
-    /// El pedido se cerró con "Ahora no" o Esc. No hay rechazo en el protocolo: sigue
+    /// El pedido se cerró con "Not now" o Esc. No hay rechazo en el protocolo: sigue
     /// pendiente y queda como píldora en el nav.
     pub dismissed: bool,
     /// Hay una llamada de la lista en curso (desemparejar, renombrar, desemparejar todos).
@@ -147,7 +145,7 @@ impl PairingModel {
         }
     }
 
-    /// Pedido cerrado localmente que sigue pendiente: la píldora "1 solicitud".
+    /// Pedido cerrado localmente que sigue pendiente: la píldora "1 request".
     pub fn has_waiting_request(&self) -> bool {
         self.connected && self.pending && self.dismissed
     }
@@ -174,7 +172,7 @@ impl PairingModel {
         true
     }
 
-    /// "Ahora no" o Esc: cierra la escena. Durante el éxito, vuelve al reposo antes.
+    /// "Not now" o Esc: cierra la escena. Durante el éxito, vuelve al reposo antes.
     pub fn dismiss(&mut self) {
         if self.success.take().is_some() {
             return;
@@ -402,7 +400,7 @@ mod tests {
     fn error_text_for_no_pending() {
         assert_eq!(
             error_text("no_pending_pairing"),
-            "No hay ningún dispositivo esperando. Iniciá el emparejamiento desde la tablet."
+            "There's no pairing request. Start pairing from your tablet."
         );
     }
 
@@ -410,7 +408,7 @@ mod tests {
     fn error_text_fallback() {
         assert_eq!(
             error_text("whatever"),
-            "Algo salió mal. Mirá el log de ClueHost."
+            "Something went wrong. Check the ClueHost log."
         );
     }
 
@@ -418,17 +416,14 @@ mod tests {
     fn error_text_table() {
         assert_eq!(
             error_text("pin_rejected"),
-            "El PIN no coincide. Probá de nuevo desde la tablet."
+            "That PIN doesn't match. Check it on your tablet."
         );
         assert_eq!(
             error_text("invalid_args"),
-            "Revisá el PIN (4 números) y el nombre."
+            "Check the PIN (4 digits) and the name."
         );
-        assert_eq!(
-            error_text("disconnected"),
-            "No se pudo hablar con ClueHost."
-        );
-        assert_eq!(error_text("timeout"), "No se pudo hablar con ClueHost.");
+        assert_eq!(error_text("disconnected"), "Couldn't reach ClueHost.");
+        assert_eq!(error_text("timeout"), "Couldn't reach ClueHost.");
     }
 
     #[test]
@@ -529,10 +524,7 @@ mod tests {
         m.on_submit_result(&Ok(json!({})));
         assert!(!m.busy);
         assert!(!m.pending);
-        assert_eq!(
-            m.message,
-            Some(Message::Ok("Listo, dispositivo emparejado."))
-        );
+        assert_eq!(m.message, Some(Message::Ok("Done, device paired.")));
 
         m.busy = true;
         m.pending = true;
@@ -545,7 +537,7 @@ mod tests {
         assert_eq!(
             m.message,
             Some(Message::Error(
-                "El PIN no coincide. Probá de nuevo desde la tablet."
+                "That PIN doesn't match. Check it on your tablet."
             ))
         );
 
@@ -747,7 +739,7 @@ mod tests {
         m.on_submit_result(&err("pin_rejected"));
         assert_eq!(
             m.stage_line(false, true),
-            StageLine::Alert("El PIN no coincide. Probá de nuevo desde la tablet.")
+            StageLine::Alert("That PIN doesn't match. Check it on your tablet.")
         );
     }
 
@@ -781,7 +773,9 @@ mod tests {
         m.on_list_result(&err("not_found"));
         assert_eq!(
             m.message,
-            Some(Message::Error("Algo salió mal. Mirá el log de ClueHost."))
+            Some(Message::Error(
+                "Something went wrong. Check the ClueHost log."
+            ))
         );
     }
 
@@ -796,11 +790,11 @@ mod tests {
     fn unpair_all_confirmation_counts_devices() {
         assert_eq!(
             unpair_all_confirm(1),
-            "¿Desemparejar el dispositivo? Va a tener que pedir PIN de nuevo."
+            "Unpair this device? It will need a new PIN to pair again."
         );
         assert_eq!(
             unpair_all_confirm(3),
-            "¿Desemparejar los 3 dispositivos? Van a tener que pedir PIN de nuevo."
+            "Unpair all 3 devices? They will need a new PIN to pair again."
         );
     }
 

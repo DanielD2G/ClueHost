@@ -57,6 +57,10 @@ impl Theme {
     pub const ROW_DIM: Rgba = white(0x0A);
     /// Fila o botón secundario bajo el puntero, casilla del PIN con dígito: blanco 12 %.
     pub const ROW_HOVER: Rgba = white(0x1F);
+    /// Botón de la ventana bajo el puntero: blanco 8 %.
+    pub const CAPTION_HOVER: Rgba = white(0x14);
+    /// Cerrar bajo el puntero: blanco 14 % (sin rojo: la identidad no tiene color de error).
+    pub const CAPTION_CLOSE_HOVER: Rgba = white(0x24);
     /// Divisor: blanco 12 %.
     pub const DIVIDER: Rgba = white(0x1F);
     /// Chip de estado: blanco 20 %.
@@ -124,5 +128,7 @@ mod tests {
         assert_eq!(u32::from(Theme::ON_PRIMARY), 0x0B0F14FF);
         assert_eq!(u32::from(Theme::PRIMARY_PRESS), 0xFFFFFFCC);
         assert_eq!(u32::from(Theme::PRIMARY_OFF), 0xFFFFFF66);
+        assert_eq!(u32::from(Theme::CAPTION_HOVER), 0xFFFFFF14);
+        assert_eq!(u32::from(Theme::CAPTION_CLOSE_HOVER), 0xFFFFFF24);
     }
 }

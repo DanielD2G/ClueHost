@@ -24,9 +24,9 @@ pub struct Tray {
 impl Tray {
     /// Debe llamarse en el hilo principal (el de la ventana).
     pub fn new() -> Result<Self, String> {
-        let open = MenuItem::new("Abrir", true, None);
-        let restart = MenuItem::new("Reiniciar host", true, None);
-        let quit = MenuItem::new("Salir", true, None);
+        let open = MenuItem::new("Open", true, None);
+        let restart = MenuItem::new("Restart host", true, None);
+        let quit = MenuItem::new("Quit", true, None);
         let menu = Menu::new();
         menu.append_items(&[&open, &restart, &PredefinedMenuItem::separator(), &quit])
             .map_err(|e| e.to_string())?;
@@ -46,7 +46,7 @@ impl Tray {
     }
 
     /// Vacía los canales de tray-icon y devuelve lo que pidió el usuario.
-    /// Un clic izquierdo (o doble clic) en el ícono equivale a "Abrir".
+    /// Un clic izquierdo (o doble clic) en el ícono equivale a "Open".
     pub fn poll(&self) -> Vec<TrayCommand> {
         let mut out = Vec::new();
         while let Ok(event) = MenuEvent::receiver().try_recv() {

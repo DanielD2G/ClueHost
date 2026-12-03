@@ -27,6 +27,10 @@ static FILES: &[(&str, &[u8])] = embedded![
     "icons/edit.svg",
     "icons/linkoff.svg",
     "icons/cloudoff.svg",
+    "icons/minimize.svg",
+    "icons/maximize.svg",
+    "icons/restore.svg",
+    "icons/close.svg",
     "bg/rest.png",
     "bg/stage.png",
 ];
