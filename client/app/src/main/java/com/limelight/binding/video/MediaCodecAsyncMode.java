@@ -485,23 +485,8 @@ final class MediaCodecAsyncMode {
         boolean cpuTime = false;
         try {
             while (active && !r.stopping) {
-                if (startHintsRequested) {
-                    startHintsRequested = false;
-                    if (performanceHints != null) {
-                        performanceHints.close();
-                    }
-                    performanceHints = new DecoderPerformanceHints(r.context, r.prefs.phonePerformanceHints, r.refreshRate);
-                    hintsActive = performanceHints.isActive();
-                    cpuTime = hintsActive && r.prefs.phonePerformanceHints &&
-                            MediaCodecHelper.debugSwitch(DecoderPerformanceHints.CPU_TIME_SWITCH, true);
-                }
-
-                if (r.codecRecoveryType.get() != MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE) {
-                    quiesceRequested = false;
-                    r.recovery.doCodecRecoveryIfRequired(MediaCodecDecoderRenderer.CR_FLAG_RENDER_THREAD);
-                    continue;
-                }
-
+                boolean initHints = false;
+                boolean doRecovery = false;
                 int outIndex = -1;
                 long workStartNs = 0;
                 long ptsUs = 0;
@@ -528,9 +513,16 @@ final class MediaCodecAsyncMode {
                     if (!active || r.stopping) {
                         break;
                     }
+                    if (startHintsRequested) {
+                        startHintsRequested = false;
+                        initHints = true;
+                    }
                     if (r.codecRecoveryType.get() != MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE || quiesceRequested) {
                         quiesceRequested = false;
-                    } else {
+                        if (r.codecRecoveryType.get() != MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE) {
+                            doRecovery = true;
+                        }
+                    } else if (!initHints) {
                         PendingOutput item = pendingOutputs.pollFirst();
                         if (item != null) {
                             outIndex = item.index;
@@ -543,10 +535,22 @@ final class MediaCodecAsyncMode {
                     }
                 }
 
-                if (!haveItem) {
-                    if (r.codecRecoveryType.get() != MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE) {
-                        r.recovery.doCodecRecoveryIfRequired(MediaCodecDecoderRenderer.CR_FLAG_RENDER_THREAD);
+                if (initHints) {
+                    if (performanceHints != null) {
+                        performanceHints.close();
                     }
+                    performanceHints = new DecoderPerformanceHints(r.context, r.prefs.phonePerformanceHints, r.refreshRate);
+                    hintsActive = performanceHints.isActive();
+                    cpuTime = hintsActive && r.prefs.phonePerformanceHints &&
+                            MediaCodecHelper.debugSwitch(DecoderPerformanceHints.CPU_TIME_SWITCH, true);
+                }
+
+                if (doRecovery) {
+                    r.recovery.doCodecRecoveryIfRequired(MediaCodecDecoderRenderer.CR_FLAG_RENDER_THREAD);
+                    continue;
+                }
+
+                if (!haveItem) {
                     continue;
                 }
 

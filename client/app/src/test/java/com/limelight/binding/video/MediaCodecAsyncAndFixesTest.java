@@ -684,4 +684,151 @@ public class MediaCodecAsyncAndFixesTest {
         assertEquals(((10 & 0x1F) << 3) | 0x05, dvvc[3] & 0xFF); // level 10, rpu=1, el=0, bl=1
         assertEquals(0x10, dvvc[4] & 0xFF); // bl_signal_compatibility_id = 1 (HDR10)
     }
+
+    @Test
+    public void asyncDrainLoopHandlesStartHintsAndQuiesceUnderPendingOutputsLock() throws Exception {
+        renderer = createRenderer(PreferenceConfiguration.FRAME_PACING_MIN_LATENCY);
+        renderer.asyncMode.prepareForSetup(MoonBridge.VIDEO_FORMAT_H265);
+        MediaCodec codec = MediaCodec.createDecoderByType("video/hevc");
+        AsyncShadowCodec.instance = codec;
+        renderer.videoDecoder = codec;
+        renderer.videoFormat = MoonBridge.VIDEO_FORMAT_H265;
+        renderer.initialWidth = 1920;
+        renderer.initialHeight = 1080;
+        renderer.refreshRate = 60;
+        renderer.streamFrameRateMilliHz = 60_000;
+        renderer.asyncMode.registerCallback(codec);
+
+        Object pendingOutputs = ReflectionHelpers.getField(renderer.asyncMode, "pendingOutputs");
+        Thread drainThread = ReflectionHelpers.getField(renderer.asyncMode, "drainThread");
+        assertNotNull(drainThread);
+
+        for (int i = 0; i < 20; i++) {
+            final int slot = i % 4;
+            renderer.asyncMode.startPerformanceHints();
+            renderer.asyncMode.requestQuiesce();
+            MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+            info.set(0, 16, (i + 1) * 16_667L, 0);
+            CountDownLatch released = new CountDownLatch(1);
+            AsyncShadowCodec.releaseLatch = released;
+            AsyncShadowCodec.callbackHandler.post(() ->
+                    AsyncShadowCodec.callback.onOutputBufferAvailable(codec, slot, info));
+            assertTrue("frame " + i + " must drain without lost wakeups", released.await(3, TimeUnit.SECONDS));
+        }
+
+        // Wait briefly for drainThread to loop back to wait() and consume flags under lock.
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        while (System.nanoTime() < deadline) {
+            boolean hintsPending;
+            boolean quiescePending;
+            synchronized (pendingOutputs) {
+                hintsPending = ReflectionHelpers.getField(renderer.asyncMode, "startHintsRequested");
+                quiescePending = ReflectionHelpers.getField(renderer.asyncMode, "quiesceRequested");
+            }
+            if (!hintsPending && !quiescePending) {
+                break;
+            }
+            Thread.sleep(5);
+        }
+        synchronized (pendingOutputs) {
+            assertFalse("startHintsRequested must be consumed under pendingOutputs lock",
+                    (boolean) ReflectionHelpers.getField(renderer.asyncMode, "startHintsRequested"));
+            assertFalse("quiesceRequested must be consumed under pendingOutputs lock",
+                    (boolean) ReflectionHelpers.getField(renderer.asyncMode, "quiesceRequested"));
+        }
+        assertTrue("drainThread must stay alive", drainThread.isAlive());
+    }
+
+    @Test
+    public void outputProgressWatchdogEscalatesIdrFlushResetAndIgnoresIdle() throws Exception {
+        renderer = createRenderer(PreferenceConfiguration.FRAME_PACING_MIN_LATENCY);
+        MediaCodec codec = MediaCodec.createDecoderByType("video/hevc");
+        AsyncShadowCodec.instance = codec;
+        renderer.videoDecoder = codec;
+        renderer.videoFormat = MoonBridge.VIDEO_FORMAT_H265;
+        renderer.activeDecoderName = "c2.test.hevc";
+        renderer.initialWidth = 1920;
+        renderer.initialHeight = 1080;
+        renderer.refreshRate = 60;
+        renderer.streamFrameRateMilliHz = 60_000;
+        renderer.numFramesIn = 10;
+        renderer.numFramesOut = 10;
+
+        // Baseline tick syncs counters.
+        renderer.recovery.onOutputProgressTick();
+
+        // Idle ticks (deltaIn == 0 && deltaOut == 0) must never trigger IDR, flush, or reset.
+        for (int i = 0; i < 10; i++) {
+            renderer.recovery.onOutputProgressTick();
+            assertFalse(renderer.recovery.pendingStallIdr.get());
+            assertEquals(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE, renderer.codecRecoveryType.get());
+            assertFalse(renderer.hangResetPending);
+        }
+
+        // Stall escalation: deltaIn > 0, deltaOut == 0 -> T+2s IDR -> T+4s FLUSH -> T+6s RESET.
+        renderer.numFramesIn += 5;
+        renderer.recovery.onOutputProgressTick(); // T+1s
+        assertFalse(renderer.recovery.pendingStallIdr.get());
+        assertEquals(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE, renderer.codecRecoveryType.get());
+
+        renderer.numFramesIn += 5;
+        renderer.recovery.onOutputProgressTick(); // T+2s -> IDR
+        assertTrue("T+2s stall must request IDR", renderer.recovery.pendingStallIdr.get());
+        assertEquals(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE, renderer.codecRecoveryType.get());
+
+        // Non-IDR P-frame consumes the pending IDR request and returns DR_NEED_IDR.
+        byte[] pFrame = new byte[] {0, 0, 0, 1, 0x02, 0x01, 0x11, 0x22};
+        assertEquals(MoonBridge.DR_NEED_IDR, renderer.submitDecodeUnit(
+                pFrame, pFrame.length, MoonBridge.BUFFER_TYPE_PICDATA,
+                2, MoonBridge.FRAME_TYPE_PFRAME, (char) 0, 1000L, 1100L, 1_000_000L, 1000L));
+        assertFalse("DR_NEED_IDR return must consume pendingStallIdr", renderer.recovery.pendingStallIdr.get());
+
+        // An arriving IDR clears any pending IDR request without dropping itself.
+        renderer.recovery.pendingStallIdr.set(true);
+        byte[] vps = new byte[] {0, 0, 0, 1, 0x40, 0x01};
+        assertEquals(MoonBridge.DR_OK, renderer.submitDecodeUnit(
+                vps, vps.length, MoonBridge.BUFFER_TYPE_VPS,
+                3, MoonBridge.FRAME_TYPE_IDR, (char) 0, 2000L, 2100L, 2_000_000L, 2000L));
+        assertFalse("Arriving IDR must clear pendingStallIdr", renderer.recovery.pendingStallIdr.get());
+
+        renderer.numFramesIn += 5;
+        renderer.recovery.onOutputProgressTick(); // T+3s
+        assertEquals(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE, renderer.codecRecoveryType.get());
+
+        renderer.numFramesIn += 5;
+        renderer.recovery.onOutputProgressTick(); // T+4s -> FLUSH
+        assertEquals("T+4s stall must trigger flush",
+                MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_FLUSH, renderer.codecRecoveryType.get());
+
+        // Simulate flush completion without output progress yet.
+        renderer.codecRecoveryType.set(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE);
+
+        renderer.numFramesIn += 5;
+        renderer.recovery.onOutputProgressTick(); // T+5s
+        assertEquals(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE, renderer.codecRecoveryType.get());
+
+        renderer.numFramesIn += 5;
+        renderer.recovery.onOutputProgressTick(); // T+6s -> RESET
+        assertEquals("T+6s stall must escalate to reset",
+                MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_RESET, renderer.codecRecoveryType.get());
+        assertTrue(renderer.hangResetPending);
+        assertTrue(renderer.recoveryAfterFailure);
+
+        // Clear reset state and verify output progress (deltaOut > 0) resets the stall counter.
+        renderer.codecRecoveryType.set(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE);
+        renderer.hangResetPending = false;
+        renderer.recoveryAfterFailure = false;
+        renderer.numFramesIn += 5;
+        renderer.recovery.onOutputProgressTick(); // T+1s
+        renderer.numFramesIn += 5;
+        renderer.recovery.onOutputProgressTick(); // T+2s -> IDR
+        assertTrue(renderer.recovery.pendingStallIdr.get());
+        renderer.numFramesIn += 5;
+        renderer.numFramesOut += 5;
+        renderer.recovery.onOutputProgressTick(); // deltaOut > 0 resets stallSeconds to 0
+        assertFalse(renderer.recovery.pendingStallIdr.get());
+        renderer.numFramesIn += 5;
+        renderer.recovery.onOutputProgressTick(); // T+1s again, NOT T+4s flush
+        assertEquals(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE, renderer.codecRecoveryType.get());
+    }
 }
