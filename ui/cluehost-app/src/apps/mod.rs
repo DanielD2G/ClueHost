@@ -456,7 +456,7 @@ impl AppsView {
                 log_error("apps.save", &e);
                 if let Some(editor) = current {
                     editor.saving = false;
-                    editor.error = Some(error_text(&e.code));
+                    editor.error = Some(save_error_text(&e.code, &e.message));
                 }
             }
         }

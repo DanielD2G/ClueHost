@@ -318,6 +318,62 @@ TEST(ControlApps, save_unknown_uuid_is_not_found) {
   EXPECT_TRUE(f.stored.empty());
 }
 
+TEST(ControlApps, save_rejects_command_changes_on_elevated_apps) {
+  for (const auto &flag : {nlohmann::json(true), nlohmann::json("true"), nlohmann::json("TRUE"), nlohmann::json("1"), nlohmann::json("yes"), nlohmann::json("enabled"), nlohmann::json(1)}) {
+    fixture_t f;
+    f.tree["apps"][1]["elevated"] = flag;
+    for (const auto &[key, value] : {std::pair {"cmd", "evil.exe"}, std::pair {"working_dir", "C:\\Evil"}}) {
+      nlohmann::json app {{"uuid", "g-1"}, {"name", "Game"}};
+      app[key] = value;
+      const auto r = f.call("apps.save", {{"app", app}});
+      EXPECT_EQ(fixture_t::code(r), "invalid_args") << flag.dump() << " " << key;
+      EXPECT_EQ(r["error"].value("message", std::string {}), "Edit elevated apps in the web UI.");
+    }
+    EXPECT_TRUE(f.stored.empty()) << flag.dump();
+    EXPECT_EQ(f.tree["apps"][1]["cmd"], "game.exe");
+
+    // Renaming alone, or resending the same values, is fine.
+    const auto r = f.call("apps.save", {{"app", {{"uuid", "g-1"}, {"name", "Renamed"}, {"cmd", "game.exe"}, {"working_dir", "C:\\Games"}}}});
+    ASSERT_TRUE(r["ok"].get<bool>()) << r.dump();
+    EXPECT_EQ(f.tree["apps"][1]["name"], "Renamed");
+    EXPECT_EQ(f.tree["apps"][1]["elevated"], flag);
+  }
+}
+
+TEST(ControlApps, save_rejects_command_changes_when_a_prep_command_is_elevated) {
+  fixture_t f;
+  f.tree["apps"][1]["prep-cmd"][0]["elevated"] = true;
+  EXPECT_EQ(fixture_t::code(f.call("apps.save", {{"app", {{"uuid", "g-1"}, {"name", "Game"}, {"working_dir", "C:\\Evil"}}}})), "invalid_args");
+  f.tree["apps"][1]["prep-cmd"][0]["elevated"] = false;
+  f.tree["apps"][1]["state-cmd"] = nlohmann::json::array({{{"do", "x"}, {"elevated", "true"}}});
+  EXPECT_EQ(fixture_t::code(f.call("apps.save", {{"app", {{"uuid", "g-1"}, {"name", "Game"}, {"cmd", "evil.exe"}}}})), "invalid_args");
+  EXPECT_TRUE(f.stored.empty());
+}
+
+TEST(ControlApps, save_allows_command_changes_on_non_elevated_apps) {
+  fixture_t f;
+  for (const auto &flag : {nlohmann::json(false), nlohmann::json("false"), nlohmann::json("0"), nlohmann::json(nullptr)}) {
+    f.tree["apps"][1]["elevated"] = flag;
+    const auto r = f.call("apps.save", {{"app", {{"uuid", "g-1"}, {"name", "Game"}, {"cmd", "new.exe"}, {"working_dir", "C:\\New"}}}});
+    EXPECT_TRUE(r["ok"].get<bool>()) << flag.dump() << " " << r.dump();
+  }
+}
+
+TEST(ControlApps, save_rejects_a_new_app_named_desktop) {
+  fixture_t f;
+  for (const auto &name : {"Desktop", "desktop", "  DESKTOP  "}) {
+    const auto r = f.call("apps.save", {{"app", {{"name", name}, {"cmd", "x.exe"}}}});
+    EXPECT_EQ(fixture_t::code(r), "invalid_args") << name;
+    EXPECT_EQ(r["error"].value("message", std::string {}), "That name is reserved.");
+    // Renaming another app to Desktop would turn it into a system app too.
+    EXPECT_EQ(fixture_t::code(f.call("apps.save", {{"app", {{"uuid", "g-1"}, {"name", name}}}})), "invalid_args") << name;
+  }
+  EXPECT_TRUE(f.stored.empty());
+  // The Desktop app itself keeps its name, and "Desktop 2" is an ordinary name.
+  EXPECT_TRUE(f.call("apps.save", {{"app", {{"uuid", "d-1"}, {"name", "Desktop"}}}})["ok"].get<bool>());
+  EXPECT_TRUE(f.call("apps.save", {{"app", {{"name", "Desktop 2"}}}})["ok"].get<bool>());
+}
+
 TEST(ControlApps, store_errors_map_to_codes) {
   fixture_t f;
   f.store_throws = "invalid";

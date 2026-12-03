@@ -4,6 +4,7 @@
  */
 // standard includes
 #include <array>
+#include <cctype>
 #include <cstdint>
 #include <memory>
 #include <stdexcept>
@@ -100,6 +101,101 @@ namespace control {
         edit[wire] = value;
       }
       return edit;
+    }
+
+    /// Truthy the way the launcher reads "elevated" (util::get_non_string_json_value<bool>),
+    /// plus "enabled" and non-zero numbers, to err on the safe side.
+    bool truthy_flag(const nlohmann::json &node, const char *key) {
+      if (!node.is_object()) {
+        return false;
+      }
+      const auto it = node.find(key);
+      if (it == node.end()) {
+        return false;
+      }
+      if (it->is_boolean()) {
+        return it->get<bool>();
+      }
+      if (it->is_number()) {
+        return it->get<double>() != 0;
+      }
+      if (it->is_string()) {
+        std::string lowered;
+        for (const unsigned char ch : it->get_ref<const std::string &>()) {
+          lowered.push_back(static_cast<char>(std::tolower(ch)));
+        }
+        lowered = trim(lowered);
+        return lowered == "true" || lowered == "1" || lowered == "yes" || lowered == "enabled";
+      }
+      return false;
+    }
+
+    /// True when launching the app runs something elevated: the app itself, or one of its own
+    /// prep or state commands (those run in the app's working directory).
+    bool runs_elevated(const nlohmann::json &app) {
+      if (truthy_flag(app, "elevated")) {
+        return true;
+      }
+      for (const char *list : {"prep-cmd", "state-cmd"}) {
+        const auto it = app.find(list);
+        if (it == app.end() || !it->is_array()) {
+          continue;
+        }
+        for (const auto &entry : *it) {
+          if (truthy_flag(entry, "elevated")) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+
+    std::string string_or_empty(const nlohmann::json &node, const char *key) {
+      const auto it = node.find(key);
+      return it != node.end() && it->is_string() ? it->get<std::string>() : std::string {};
+    }
+
+    bool is_reserved_name(std::string_view name) {
+      constexpr std::string_view reserved = "desktop";
+      const auto trimmed = trim(name);
+      if (trimmed.size() != reserved.size()) {
+        return false;
+      }
+      for (std::size_t i = 0; i < trimmed.size(); ++i) {
+        if (std::tolower(static_cast<unsigned char>(trimmed[i])) != reserved[i]) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    /**
+     * @brief Reject edits the pipe must not make. A local unprivileged process can reach the
+     *        pipe, so it may not change what an elevated app runs (that would run its command
+     *        elevated on the next launch), and may not create a second "Desktop" (that name
+     *        makes an app a system app).
+     */
+    void check_edit_allowed(const nlohmann::json &tree, const nlohmann::json &edit) {
+      const auto uuid = string_or_empty(edit, "uuid");
+      const nlohmann::json *existing = nullptr;
+      if (!uuid.empty()) {
+        if (const auto index = apps_store::find_index(tree, uuid)) {
+          existing = &tree["apps"][*index];
+        }
+      }
+
+      const auto name = string_or_empty(edit, "name");
+      if (is_reserved_name(name) && (existing == nullptr || !is_reserved_name(string_or_empty(*existing, "name")))) {
+        throw command_error("invalid_args", "That name is reserved.");
+      }
+
+      if (existing != nullptr && runs_elevated(*existing)) {
+        for (const auto &[wire, stored] : {std::pair {"cmd", "cmd"}, std::pair {"working_dir", "working-dir"}}) {
+          if (edit.contains(wire) && edit[wire].get<std::string>() != string_or_empty(*existing, stored)) {
+            throw command_error("invalid_args", "Edit elevated apps in the web UI.");
+          }
+        }
+      }
     }
 
     /// "png" / "jpg" from the magic bytes, or nullopt.
@@ -239,6 +335,7 @@ namespace control {
       {
         auto lock = c->lock();
         auto tree = c->load();
+        check_edit_allowed(tree, edit);
         const auto new_uuid = edit.value("uuid", std::string {}).empty() ? c->b_.new_uuid() : std::string {};
         try {
           tree = apps_store::upsert(std::move(tree), edit, new_uuid);

@@ -52,6 +52,24 @@ pub fn error_text(code: &str) -> &'static str {
     }
 }
 
+/// `apps.save` rejections whose host message is written for the user.
+pub const ELEVATED_APP: &str = "Edit elevated apps in the web UI.";
+pub const RESERVED_NAME: &str = "That name is reserved.";
+
+/// Text for the user from an `apps.save` error: the host's own words when it wrote them for
+/// the user, otherwise [`error_text`] of the code.
+pub fn save_error_text(code: &str, message: &str) -> &'static str {
+    if code == "invalid_args" {
+        if let Some(known) = [ELEVATED_APP, RESERVED_NAME]
+            .into_iter()
+            .find(|known| *known == message)
+        {
+            return known;
+        }
+    }
+    error_text(code)
+}
+
 /// One row of `apps.list`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppEntry {
@@ -391,6 +409,27 @@ mod tests {
         assert_eq!(COVER_ERROR, "Use a PNG or JPEG under 2 MB.");
         assert_eq!(error_text("too_large"), COVER_ERROR);
         assert_eq!(error_text("invalid_image"), COVER_ERROR);
+    }
+
+    #[test]
+    fn save_error_shows_host_words_written_for_the_user() {
+        assert_eq!(
+            save_error_text("invalid_args", "Edit elevated apps in the web UI."),
+            "Edit elevated apps in the web UI."
+        );
+        assert_eq!(
+            save_error_text("invalid_args", "That name is reserved."),
+            "That name is reserved."
+        );
+        // Technical host messages keep the generic text.
+        assert_eq!(
+            save_error_text("invalid_args", "the name must be 1 to 100 bytes"),
+            "Check the name and the command."
+        );
+        assert_eq!(
+            save_error_text("not_found", "That name is reserved."),
+            "That app no longer exists."
+        );
     }
 
     #[test]
