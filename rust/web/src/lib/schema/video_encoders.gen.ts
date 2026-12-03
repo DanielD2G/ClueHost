@@ -217,18 +217,6 @@ export const settings: Setting[] = [
     visibleWhen: amf,
   },
   {
-    key: 'amd_vpe',
-    label: 'Hardware color conversion (VPE)',
-    description: "Use AMD's video converter instead of Rubylight shaders for color conversion and scaling. Falls back to shaders on failure.",
-    details: 'Applies to SDR, HDR10, and HLG YUV 4:2:0 streams without software cursor, couch menu, HDR brightness adjustments, or 4:4:4 chroma.',
-    category: 'encoders',
-    group: 'AMD AMF',
-    control: { kind: 'toggle' },
-    default: false,
-    inactiveHint: 'Applies when encoding with AMD AMF.',
-    visibleWhen: amf,
-  },
-  {
     key: 'amd_smart_access_video',
     label: 'SmartAccess Video',
     description: 'Share encoding across AMD integrated and discrete GPUs where supported. Set to Off if troubleshooting driver freezes.',

@@ -181,9 +181,6 @@ impl SessionThread<'_> {
         let mut nvenc_on_compute = encoder
             .as_ref()
             .is_some_and(|encoder| encoder.converts_on_compute() && encoder.backend() == "nvenc");
-        // AMF's video converter refused a long run of frames for a lasting reason: the rest of
-        // the session encodes without it, converting on the compute queue.
-        let mut vpe_gave_way = false;
         let mut base_config = c.clone();
         let mut runtime_config = c.clone();
         s.phase_sync
@@ -502,18 +499,6 @@ impl SessionThread<'_> {
             rebuild_encoder |= encoder
                 .as_ref()
                 .is_none_or(|encoder| !encoder.matches_capture_device(&raw_image));
-            if !vpe_gave_way
-                && encoder
-                    .as_ref()
-                    .is_some_and(|encoder| encoder.converter_gave_way())
-            {
-                vpe_gave_way = true;
-                rebuild_encoder = true;
-                tracing::info!(
-                    client = %s.launch.client.name,
-                    "amd_vpe: the converter refused every frame for a lasting reason; rebuilding the encoder without it for the rest of the session"
-                );
-            }
             if compute_demotion.demoted() && compute_demotion.retry_due(Instant::now()) {
                 rebuild_encoder = true;
                 s.launch.warnings.clear("encoder_compute_recovery");
@@ -648,7 +633,6 @@ impl SessionThread<'_> {
                     &mut compute_demotion,
                     &mut converting_on_compute,
                     &mut nvenc_on_compute,
-                    vpe_gave_way,
                     &inline_sender,
                     &mut focus,
                     &mut enhancer,

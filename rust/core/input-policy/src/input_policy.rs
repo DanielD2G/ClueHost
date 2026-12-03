@@ -217,13 +217,6 @@ pub struct Policy {
     /// DualShock 4 chosen by name on ViGEmBus, for controllers without a
     /// touchpad button, as Vibepollo's manual DS4 does.
     pub ds4_back_as_touchpad_click: bool,
-    /// `gamepad_feedback_fast_poll`: poll pad feedback every 2 ms for a
-    /// moment after feedback came, not every 8 ms. Off until measured.
-    pub feedback_fast_poll: bool,
-    /// `gamepad_driver_host_priority`: the gamepad driver's WUDFHost at high
-    /// priority while a VHF pad is plugged. Off until measured: it changes
-    /// another process.
-    pub driver_host_priority: bool,
     /// None: the host does not repeat held keys.
     pub repeat_delay: Option<Duration>,
     pub repeat_period: Duration,
@@ -302,8 +295,6 @@ impl Policy {
             motion_as_ds4: config.boolean("motion_as_ds4", true),
             touchpad_as_ds4: config.boolean("touchpad_as_ds4", true),
             ds4_back_as_touchpad_click: config.boolean("ds4_back_as_touchpad_click", true),
-            feedback_fast_poll: config.boolean("gamepad_feedback_fast_poll", false),
-            driver_host_priority: config.boolean("gamepad_driver_host_priority", false),
             // As in Vibepollo: 0 turns host key repeat off and a negative
             // value keeps the default. Clamping 0 to an immediate repeat
             // typed two or three characters per tap for imported profiles
@@ -380,7 +371,6 @@ impl Policy {
             && other.controller
             && self.steam_deck == other.steam_deck
             && self.dualsense_haptics_gain == other.dualsense_haptics_gain
-            && self.feedback_fast_poll == other.feedback_fast_poll
     }
     /// The pad controller `kind` with `capabilities` gets from the driver's `available`
     /// profiles, `configured` naming one or 0 for Automatic. `steam_running`: whether Steam was

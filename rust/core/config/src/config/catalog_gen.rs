@@ -134,7 +134,6 @@ pub const OVERRIDE_ALLOWED: &[&str] = &[
     "amd_ltr_frames",
     "amd_smart_access_video",
     "amd_split_frame",
-    "amd_vpe",
     "amd_high_motion_quality_boost",
     "amd_av1_screen_content",
     "amd_av1_latency_mode",
@@ -638,17 +637,5 @@ impl Config {
     /// Video datagrams the WebRTC media thread drops per thousand (`webrtc_loss_permille`, 0 to 1000, 0 by default).
     pub fn webrtc_loss_permille(&self) -> u32 {
         self.integer("webrtc_loss_permille", 0).clamp(0, 1000) as u32
-    }
-    /// Whether the AMF encoder skips an output query while its oldest frame cannot be finished yet (`amd_output_prediction`, off by default).
-    pub fn amd_output_prediction(&self) -> bool {
-        self.boolean("amd_output_prediction", false)
-    }
-    /// Whether a thread of its own waits in AMF's output query (`amd_output_thread`, on by default).
-    pub fn amd_output_thread(&self) -> bool {
-        self.boolean("amd_output_thread", true)
-    }
-    /// Whether the stream thread also wakes on NVENC's D3D12 output fence (`nvenc_output_event`, on by default).
-    pub fn nvenc_output_event(&self) -> bool {
-        self.boolean("nvenc_output_event", true)
     }
 }

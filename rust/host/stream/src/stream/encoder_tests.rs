@@ -60,9 +60,6 @@ impl EncoderOutput for MockEncoder {
     fn device_removed(&self) -> Option<DeviceLost> {
         self.removed
     }
-    fn output_due(&self) -> Option<Instant> {
-        self.due
-    }
     fn output_event(&self) -> Option<&butterpollo_win_graphics::timing::Signal> {
         self.event.as_ref()
     }

@@ -30,9 +30,6 @@ fn config_default_snapshot_covers_all_generated_typed_accessors() {
     assert_eq!(c.clipboard_image_max_bytes(), 16 * 1024 * 1024);
     assert!(c.webrtc_pacing());
     assert!(c.webrtc_rtx());
-    assert!(!c.amd_output_prediction());
-    assert!(c.amd_output_thread());
-    assert!(c.nvenc_output_event());
     assert_eq!(c.webrtc_loss_permille(), 0);
     assert_eq!(c.webrtc_port(), WEBRTC_PORT);
     assert_eq!(c.webrtc_media_port(), WEBRTC_MEDIA_PORT);
@@ -75,7 +72,7 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
             toml_restarts.insert(key);
         }
     }
-    assert_eq!(toml_keys.len(), 304);
+    assert_eq!(toml_keys.len(), 298);
 
     let generated_overrides: BTreeSet<&str> = super::super::catalog_gen::OVERRIDE_ALLOWED
         .iter()
@@ -86,7 +83,7 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
         super::super::catalog_gen::OVERRIDE_ALLOWED.len()
     );
     assert_eq!(generated_overrides, toml_overrides);
-    assert_eq!(generated_overrides.len(), 150);
+    assert_eq!(generated_overrides.len(), 149);
     for key in &generated_overrides {
         assert!(override_allowed(key), "{key}");
         assert!(!retired_name(key), "{key} is retired yet overridable");
@@ -101,7 +98,7 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
     assert_eq!(SETTINGS_30.len(), 12);
     assert_eq!(RETIRED_VALUES.len(), 2);
     assert_eq!(RENAMED_KEYS.len(), 5);
-    assert_eq!(REMOVED_KEYS.len(), 22);
+    assert_eq!(REMOVED_KEYS.len(), 28);
     assert_eq!(REMOVED_PREFIXES.len(), 2);
     assert_eq!(FOLDED_KEYS.len(), 12);
     assert_eq!(MIN_QP.len(), 3);

@@ -169,8 +169,7 @@ fn sdr_bt2020_gpu_matches_reference_primaries_and_transfer() -> Result<()> {
 #[test]
 #[ignore = "requires D3D11 P010 conversion and D3D12 compute"]
 fn hdr_chroma_is_filtered_in_light_on_every_path() -> Result<()> {
-    use butterpollo_media_policy::amf_vpe::{Source, Transfer};
-    use butterpollo_media_policy::image_quality as q;
+    use butterpollo_media_policy::image_quality::{self as q, Source, Transfer};
     let _com = ComGuard::new()?;
     let gpu = Device::new("")?;
     let compute = crate::compute::Compute::for_device(&gpu.device)?;

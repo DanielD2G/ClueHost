@@ -339,7 +339,6 @@ pub(super) fn rebuild_encoder_now(
     compute_demotion: &mut ComputeDemotion,
     converting_on_compute: &mut bool,
     nvenc_on_compute: &mut bool,
-    vpe_gave_way: bool,
     inline_sender: &InlineSender,
     focus: &mut crate::stream_focus::Focus,
     enhancer: &mut crate::nvidia_enhance::Enhancer,
@@ -381,9 +380,6 @@ pub(super) fn rebuild_encoder_now(
         );
     }
     let mut tuning = runtime_config.clone();
-    if vpe_gave_way {
-        tuning.values.insert("amd_vpe".into(), "false".into());
-    }
     if compute_demotion.demoted() {
         tuning
             .values

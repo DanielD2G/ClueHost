@@ -1273,7 +1273,6 @@ Every setting in the console, with its key and the default an unset key uses, in
 | AMD AMF: High-motion quality boost | `amd_high_motion_quality_boost` | `auto` (Driver default) | Asks the AMD driver to improve detail during fast motion where supported. |
 | AMD AMF: SmartAccess Video | `amd_smart_access_video` | `auto` (Driver default) | Share encoding across AMD integrated and discrete GPUs where supported. Set to Off if troubleshooting driver freezes. |
 | AMD AMF: Split-frame encoding | `amd_split_frame` | `auto` (Automatic) | Split HEVC and AV1 frames across dual encoder engines on supported AMD GPUs. |
-| AMD AMF: Hardware color conversion (VPE) | `amd_vpe` | `false` (Off) | Use AMD AMF's hardware video converter instead of shaders for YUV 4:2:0 color conversion and scaling. |
 | AMD AMF: AV1 latency mode | `amd_av1_latency_mode` | `auto` (Driver default) | Balances AV1 encode speed against GPU power use. Driver default already selects lowest latency with the default profile. |
 | AMD AMF: AV1 screen content tools | `amd_av1_screen_content` | `auto` (Driver default) | AV1 only. Enables coding tools designed to sharpen desktop text and UI elements. |
 | AMD AMF: AV1 tiles | `amd_av1_tiles` | `0` (Automatic) | Number of parallel tiles per AV1 frame. Automatic follows the client's request up to 4; forcing an unsupported count fails the stream. |

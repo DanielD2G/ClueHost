@@ -339,7 +339,6 @@ impl Encoder {
                 ((*(*context).pVtbl).Release.unwrap())(context);
                 return Err(e);
             }
-            let d3d12_free = d3d12.is_none();
             let compute = match (d3d12, compute) {
                 (Some(interface), Some(converter)) => Some(Box::new(ComputeInput {
                     converter,
@@ -384,9 +383,6 @@ impl Encoder {
                 compute,
                 dynamic: None,
                 graphics_stats: None,
-                vpe: None,
-                vpe_kept: None,
-                reencode_pool: submit::ReencodePool::default(),
                 last_query: None,
                 last_submit: None,
                 last_accepted: None,
@@ -401,7 +397,6 @@ impl Encoder {
                 unit_held: false,
                 unit_idr_reported: false,
                 focus: Default::default(),
-                prediction: output::Prediction::new(options.amd_output_prediction()),
                 output_thread: None,
                 repeat: false,
                 last_converted: None,
@@ -518,16 +513,13 @@ impl Encoder {
                     );
                 }
             }
-            // QueryOutput waits in the driver and returns the moment a frame is
-            // encoded; no host timer is involved. With `amd_output_thread` a dedicated
-            // thread owns blocking queries, so use a 50 ms timeout to avoid 1 kHz
-            // driver wake-up churn while staying well inside teardown bounds.
-            let query_timeout = if options.amd_output_thread() {
-                OUTPUT_THREAD_QUERY_TIMEOUT
-            } else {
-                QUERY_TIMEOUT
-            };
-            let _ = e.property("QueryTimeout", int(query_timeout.as_millis() as i64));
+            // QueryOutput runs on the dedicated `amf-output` thread, so use a 50 ms
+            // timeout to avoid 1 kHz driver wake-up churn while staying well inside
+            // teardown bounds.
+            let _ = e.property(
+                "QueryTimeout",
+                int(OUTPUT_THREAD_QUERY_TIMEOUT.as_millis() as i64),
+            );
             if config.ten_bit() {
                 e.property("ColorBitDepth", int(10))?;
                 if config.codec == 1 {
@@ -668,52 +660,31 @@ impl Encoder {
                     .and_then(|n| usize::try_from(n).ok()),
                 None => None,
             };
-            // Keep learned depth-1 timed overlap when `amd_output_thread` is active (with a
-            // tighter 500 us event wake margin instead of forcing unconditional depth-2 queuing,
-            // which double-queued frames behind split-frame dual-VCN at 4K240).
-            e.backlog = AmfBacklog::new(lookahead).with_output_thread(options.amd_output_thread());
+            // Keep learned depth-1 timed overlap with the dedicated `amf-output` thread
+            // (tighter 500 us event wake margin instead of forcing unconditional depth-2
+            // queuing, which double-queued frames behind split-frame dual-VCN at 4K240).
+            e.backlog = AmfBacklog::new(lookahead).with_output_thread(true);
             tracing::debug!(
                 ?lookahead,
-                output_thread = options.amd_output_thread(),
                 limit = e.backlog.limit(),
                 "AMF application backlog initialized"
             );
             e.frame_cap
                 .observe(e.read(rate_control::frame_cap_name(e.codec)));
             e.dynamic = e.enable_dynamic(options);
-            // AMF's video converter shares the encoder's D3D11 context;
-            // `Encoder::new_gpu` leaves the compute queue out for it.
-            if d3d12_free && butterpollo_media_policy::amf_vpe::wanted(options) {
-                match vpe::Vpe::new(factory, context, &e.config) {
-                    Ok(converter) => {
-                        tracing::info!(
-                            engine = converter.engine,
-                            "AMF video converter on (amd_vpe): frames convert in AMF, the shader converts the rest"
-                        );
-                        e.vpe = Some(Box::new(converter));
-                    }
-                    Err(error) => {
-                        let error = format!("{error:#}");
-                        tracing::warn!(%error, "AMF video converter unavailable; the shader conversion converts every frame");
-                        e.warnings.set("encoder_vpe", &format!("AMD hardware colour conversion is unavailable ({error}); converting with Rubylight's shaders. Update the AMD driver, or turn the setting off."));
-                    }
-                }
-            }
             e.log_effective();
-            if options.amd_output_thread() {
-                // The component is initialized, and `Encoder::drop` joins the
-                // thread before it terminates the component. Extract bitstream
-                // bytes and release AMFBuffer on the output thread whenever
-                // neither unit logging nor focus feedback needs the raw buffer.
-                let extract =
-                    e.unit_log.is_none() && e.focus.verify.is_none() && e.focus.fixed.is_none();
-                e.output_thread = Some(output_thread::OutputThread::for_component(
-                    e.component,
-                    e.codec,
-                    e.slice_blocks > 0,
-                    extract,
-                )?);
-            }
+            // The component is initialized, and `Encoder::drop` joins the
+            // thread before it terminates the component. Extract bitstream
+            // bytes and release AMFBuffer on the output thread whenever
+            // neither unit logging nor focus feedback needs the raw buffer.
+            let extract =
+                e.unit_log.is_none() && e.focus.verify.is_none() && e.focus.fixed.is_none();
+            e.output_thread = Some(output_thread::OutputThread::for_component(
+                e.component,
+                e.codec,
+                e.slice_blocks > 0,
+                extract,
+            )?);
             Ok(e)
         }
     }

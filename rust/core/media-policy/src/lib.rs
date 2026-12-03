@@ -123,7 +123,6 @@ pub(crate) type TestWarnings = RecordedWarnings;
 
 pub mod adaptive_bitrate;
 pub mod adaptive_pacing;
-pub mod amf_vpe;
 pub mod app_window;
 pub mod arrival_gaps;
 pub mod audio;

@@ -50,14 +50,9 @@ pub(super) const OUTPUT_POLL: Duration = Duration::from_micros(100);
 /// 250 ms limit without waking every 100 µs.
 pub(super) const OUTPUT_EVENT_WATCHDOG: Duration = Duration::from_millis(5);
 
-/// The next output poll while frames are in flight: one output poll from
-/// now, or later when the encoder knows its oldest frame cannot be done
-/// sooner (`amd_output_prediction`).
-pub(super) fn next_output_poll(encoder: Option<&impl EncoderOutput>, now: Instant) -> Instant {
-    let poll = now + OUTPUT_POLL;
-    encoder
-        .and_then(|encoder| encoder.output_due())
-        .map_or(poll, |due| due.max(poll))
+/// The next output poll while frames are in flight.
+pub(super) fn next_output_poll(_encoder: Option<&impl EncoderOutput>, now: Instant) -> Instant {
+    now + OUTPUT_POLL
 }
 
 /// The wait deadline and wake event for a pending encoder before `deadline`:
@@ -117,9 +112,7 @@ pub(super) fn wait_for_output(
     let Some(encoder) = encoder.filter(|encoder| recovery.pending(*encoder)) else {
         return Ok(());
     };
-    if let Some(due) = encoder.output_due().filter(|due| *due > Instant::now()) {
-        timer.until(due);
-    } else if let Some(event) = encoder.output_event() {
+    if let Some(event) = encoder.output_event() {
         timer.until_or_event(Instant::now() + OUTPUT_EVENT_WATCHDOG, Some(event))?;
     } else if !encoder.poll_blocks() {
         timer.until(Instant::now() + OUTPUT_POLL);
@@ -319,10 +312,6 @@ pub(super) trait EncoderOutput {
     fn device_removed(&self) -> Option<DeviceLost> {
         None
     }
-    /// The earliest a poll can find output, when the encoder predicts it.
-    fn output_due(&self) -> Option<Instant> {
-        None
-    }
     /// An event that ends a wait for output, armed by this call.
     fn output_event(&self) -> Option<&butterpollo_win_graphics::timing::Signal> {
         None
@@ -355,9 +344,6 @@ impl EncoderOutput for Encoder {
     }
     fn device_removed(&self) -> Option<DeviceLost> {
         self.device_removed()
-    }
-    fn output_due(&self) -> Option<Instant> {
-        self.output_due()
     }
     fn output_event(&self) -> Option<&butterpollo_win_graphics::timing::Signal> {
         self.output_event()

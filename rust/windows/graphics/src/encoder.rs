@@ -152,7 +152,6 @@ impl Encoder {
         // including when recovery selects a different codec.
         warnings.clear("encoder_intra_refresh");
         warnings.clear("hdr_dynamic_metadata");
-        warnings.clear("encoder_vpe");
         require_encoding_gpu(&image.gpu)?;
         let mut config = config.clone();
         config.sdr_tone_map = tuning.hdr_sdr_tone_map();
@@ -227,27 +226,10 @@ impl Encoder {
                 Err(error) => return Err(nvenc_failed(error, &image.gpu.display.adapter)),
             }
         } else {
-            // AMF's video converter (`amd_vpe`) runs on the encoder's D3D11
-            // context, which a compute-queue encoder does not have.
-            let vpe = match crate::amf::vpe_wanted_for(tuning, config) {
-                Ok(wanted) => wanted,
-                Err(refusal) => {
-                    tracing::info!(
-                        reason = refusal.code(),
-                        "amd_vpe is on, but AMF's video converter cannot write this stream's layout; converting with the shaders"
-                    );
-                    false
-                }
-            };
             // Colour conversion on a compute queue keeps running beside a
             // game that fills the GPU's graphics queue.
             // AMF rejects 4:4:4 regardless of which queue converts the input.
-            let compute = if vpe {
-                tracing::info!(
-                    "amd_vpe is on: AMF converts on the encoder's D3D11 context instead of the compute queue"
-                );
-                None
-            } else if !config.yuv444
+            let compute = if !config.yuv444
                 && crate::compute::enabled(tuning)
                 && crate::compute::shareable(&image.texture)
             {
@@ -305,14 +287,6 @@ impl Encoder {
             Self::Pyrowave(e) => e.encode_gpu(image, idr, bitrate),
         }
     }
-    /// AMF's video converter (`amd_vpe`) gave way: rebuild without it, so conversion can
-    /// return to the compute queue.
-    pub fn converter_gave_way(&self) -> bool {
-        match self {
-            Self::Amf(e) => e.vpe_gave_way(),
-            Self::Nvenc(_) | Self::Pyrowave(_) => false,
-        }
-    }
     /// Whether this encoder's frames are converted on a compute queue.
     pub fn converts_on_compute(&self) -> bool {
         match self {
@@ -359,20 +333,12 @@ impl Encoder {
             Self::Pyrowave(e) => e.output_event(),
         }
     }
-    /// A poll can wait in the driver: AMF's QueryOutput blocks for its
-    /// timeout unless `amd_output_thread` queries; the others return at once.
+    /// A poll can wait in the driver: AMF's output thread owns QueryOutput,
+    /// and the others return at once.
     pub fn poll_blocks(&self) -> bool {
         match self {
             Self::Amf(e) => e.poll_blocks(),
             Self::Nvenc(_) | Self::Pyrowave(_) => false,
-        }
-    }
-    /// The earliest a poll can find output (`amd_output_prediction`); the
-    /// caller's next output poll waits for it. `None` polls as before.
-    pub fn output_due(&self) -> Option<std::time::Instant> {
-        match self {
-            Self::Amf(e) => e.output_due(),
-            Self::Nvenc(_) | Self::Pyrowave(_) => None,
         }
     }
     /// When the encoder accepted the input of the last encode call, after

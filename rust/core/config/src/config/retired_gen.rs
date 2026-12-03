@@ -68,6 +68,12 @@ pub const REMOVED_KEYS: &[&str] = &[
     "amd_lowlatency_mode",
     "pyrowave_encode_overlap",
     "vdd_in_driver_encode",
+    "amd_vpe",
+    "amd_output_prediction",
+    "amd_output_thread",
+    "nvenc_output_event",
+    "gamepad_feedback_fast_poll",
+    "gamepad_driver_host_priority",
 ];
 
 /// Prefixes of removed Quick Sync and software encoders.

@@ -724,7 +724,6 @@ impl Converter {
     }
 }
 mod hdr_stats;
-mod hlg_scene;
 mod menu;
 
 #[cfg(test)]
@@ -746,7 +745,6 @@ mod pointer_mode_tests {
 mod planar;
 mod view_cache;
 pub(crate) use hdr_stats::HdrStats;
-pub(crate) use hlg_scene::HlgScene;
 pub(crate) use planar::{PlanarConverter, planar_textures};
 #[cfg(test)]
 mod tests;

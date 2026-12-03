@@ -299,10 +299,6 @@ test('each encoder group shows for its encoder, and Automatic shows the one for 
   assert.equal(settings.get('nvenc_target_quality').visibleWhen({ encoder: 'amf', nvenc_rate_control: 'vbr' }), false);
   assert.equal(settings.get('nvenc_min_qp_hevc').visibleWhen(nv), true);
   assert.equal(settings.get('nvenc_min_qp_hevc').visibleWhen({ encoder: 'amf' }), false);
-  // amf_vpe.rs: off unless asked for, and only where AMF encodes.
-  assert.equal(settings.get('amd_vpe').default, false);
-  assert.equal(settings.get('amd_vpe').visibleWhen({ encoder: 'amf' }), true);
-  assert.equal(settings.get('amd_vpe').visibleWhen(nv), false);
 });
 
 test('encoder focus shows in the Encoder group for AMF and for NVENC', () => {
@@ -1223,7 +1219,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 289);
+  assert.equal(parts.length, 288);
 });
 
 test('Phase lock is a visible Picture / Frame pacing toggle that defaults on and is overridable', () => {

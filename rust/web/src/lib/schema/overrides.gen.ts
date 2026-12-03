@@ -106,7 +106,6 @@ export const OVERRIDE_ALLOWED: readonly string[] = [
   'amd_ltr_frames',
   'amd_smart_access_video',
   'amd_split_frame',
-  'amd_vpe',
   'amd_high_motion_quality_boost',
   'amd_av1_screen_content',
   'amd_av1_latency_mode',
