@@ -224,9 +224,7 @@ impl Encoder {
             match crate::timing::Signal::new() {
                 Ok(event) => encoder.output_event = OutputEvent::D3d12(event),
                 Err(error) => {
-                    tracing::warn!(
-                        "NVENC output event unavailable ({error:#}); polling for output"
-                    )
+                    tracing::warn!("NVENC output event unavailable ({error:#}); polling for output")
                 }
             }
         } else if encoder.session.initialize.enableEncodeAsync != 0 {

@@ -503,12 +503,7 @@ mod active {
             }
             if let Some((source, origin, enhanced)) = &self.last {
                 let same_source = std::ptr::eq(source.as_ptr(), Arc::as_ptr(&image));
-                if can_reuse_cached(
-                    same_source,
-                    *origin,
-                    image.origin,
-                    image.desktop_updated,
-                ) {
+                if can_reuse_cached(same_source, *origin, image.origin, image.desktop_updated) {
                     return (
                         reuse_cached_enhanced(enhanced, &image, wanted, same_source),
                         changed,

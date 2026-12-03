@@ -761,13 +761,7 @@ impl SessionThread<'_> {
                 capture_tick,
             )?;
             // After the frame went out, off its path: Frame Warp's passes.
-            frame_warp.frame(
-                h,
-                s,
-                &image,
-                fresh,
-                (stream.width, stream.height),
-            );
+            frame_warp.frame(h, s, &image, fresh, (stream.width, stream.height));
         }
         Ok(())
     }

@@ -378,11 +378,7 @@ impl Ring {
         for _ in 0..layout.slot_count {
             let (texture, shared) =
                 compute.share_texture(&device, layout.width, layout.height, format)?;
-            ring.fences
-                .imports
-                .lock()
-                .unwrap()
-                .push(texture.clone());
+            ring.fences.imports.lock().unwrap().push(texture.clone());
             ring.slots.push(Slot {
                 texture: Arc::new(texture),
                 shared,

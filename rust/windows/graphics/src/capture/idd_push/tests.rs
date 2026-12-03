@@ -199,9 +199,8 @@ fn fence_startup_failure_distinguishes_missing_pixels_from_failed_handoff() {
         acquired: 1,
         ..idle
     };
-    let check = |elapsed, counters| {
-        fence_failure_reason(waiting, false, elapsed, counters, false, false)
-    };
+    let check =
+        |elapsed, counters| fence_failure_reason(waiting, false, elapsed, counters, false, false);
     assert_eq!(
         check(FENCE_HANDOFF_TIMEOUT, idle),
         None,

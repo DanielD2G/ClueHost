@@ -451,9 +451,8 @@ fn shared_capture_separates_explicit_wgc_intervals_without_splitting_ddx() {
 #[test]
 fn shared_capture_respects_compute_overrides_and_independent_frame_phases() {
     let config = Config::default();
-    let key = |config: &Config, phase: &str| {
-        CaptureKey::new("wgc", "display", false, config, phase)
-    };
+    let key =
+        |config: &Config, phase: &str| CaptureKey::new("wgc", "display", false, config, phase);
     let default = key(&config, "first");
     assert_eq!(default, key(&config, "second"));
     let mut helper = config.clone();

@@ -450,12 +450,7 @@ impl TimingsWindow {
         }
     }
 
-    pub(super) fn record_claim_age(
-        &mut self,
-        fresh: bool,
-        image: &GpuImage,
-        begin: Instant,
-    ) {
+    pub(super) fn record_claim_age(&mut self, fresh: bool, image: &GpuImage, begin: Instant) {
         if self.timings_logged && fresh && self.claim_ages.len() < 4096 {
             let micros = |d: Duration| d.as_micros().min(u128::from(u64::MAX)) as u64;
             self.claim_ages.push((

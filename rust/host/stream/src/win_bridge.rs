@@ -6,9 +6,7 @@ use butterpollo_session::session::Warnings;
 use butterpollo_win_display::{
     display::{
         self, RenderAdapter,
-        rubylight_vdd::{
-            self, MonitorStatus, SetFenceRingRequest, SetHardwareCursorRequest,
-        },
+        rubylight_vdd::{self, MonitorStatus, SetFenceRingRequest, SetHardwareCursorRequest},
     },
     display_recovery::{self, RecoveryHooks},
 };

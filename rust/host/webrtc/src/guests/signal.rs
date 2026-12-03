@@ -636,12 +636,7 @@ fn start(
         ));
     }
     let link = butterpollo_win_io::net::routed_link(peer);
-    let configured_kbps = h
-        .config
-        .read()
-        .unwrap()
-        .manual_pacing_kbps()
-        .unwrap_or(0);
+    let configured_kbps = h.config.read().unwrap().manual_pacing_kbps().unwrap_or(0);
     let options = TransportOptions {
         pacing: Pacing::Paced {
             configured_kbps,

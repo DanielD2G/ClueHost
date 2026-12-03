@@ -278,10 +278,8 @@ fn gpu_downscale_coverage_matches_independent_reference() -> Result<()> {
                     d3d12.convert(&opened, crate::compute::format(pixel), None, &source)?;
                 converted.wait()?;
                 let compute_pass = readback_compute(&compute, &converted.texture)?;
-                for (name, actual) in [
-                    ("D3D11 compute", &d3d11),
-                    ("D3D12 compute", &compute_pass),
-                ] {
+                for (name, actual) in [("D3D11 compute", &d3d11), ("D3D12 compute", &compute_pass)]
+                {
                     assert_eq!(actual.len(), expected.len());
                     for (index, (a, e)) in actual.iter().zip(&expected).enumerate() {
                         assert!(

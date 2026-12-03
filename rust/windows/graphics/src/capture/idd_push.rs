@@ -185,7 +185,13 @@ impl Session {
             generation: next_generation(status.ring_generation),
         };
         let frame = Arc::new(crate::timing::Signal::new()?);
-        let ring = Self::make_ring(&gpu, compute.clone(), layout, zero_copy, Some(remote.clone()))?;
+        let ring = Self::make_ring(
+            &gpu,
+            compute.clone(),
+            layout,
+            zero_copy,
+            Some(remote.clone()),
+        )?;
         let now = Instant::now();
         let mut session = Self {
             gpu,

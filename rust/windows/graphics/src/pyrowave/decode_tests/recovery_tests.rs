@@ -104,11 +104,7 @@ fn lose_the_d3d12_device(loss: Loss) -> Result<std::time::Duration> {
     let (source, reference) = picture(&config, 0, Scene::Chart);
     let image = GpuImage::upload_settled(&gpu, &source)?;
     let mut decoder = Decoder::new(&gpu, &config)?;
-    let mut encoder = Encoder::new_gpu_options(
-        &config,
-        &image,
-        &Config::default(),
-    )?;
+    let mut encoder = Encoder::new_gpu_options(&config, &image, &Config::default())?;
     encode_and_decode(
         &gpu,
         &mut decoder,

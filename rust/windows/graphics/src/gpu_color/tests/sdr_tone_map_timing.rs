@@ -126,10 +126,7 @@ fn gpu_sdr_tone_map_timing() -> Result<()> {
                 })?;
                 arm[1] += stats["gpu"]["p50_ms"].as_f64().context("no median")? / 2.;
             }
-            for (index, path) in ["D3D12 compute", "D3D11 compute"]
-                .into_iter()
-                .enumerate()
-            {
+            for (index, path) in ["D3D12 compute", "D3D11 compute"].into_iter().enumerate() {
                 let [off, on] = [times[0][index], times[1][index]];
                 println!(
                     "| {content} | {width}x{height} | {} | {path} | {off:.3} | {on:.3} | {:+.3} |",

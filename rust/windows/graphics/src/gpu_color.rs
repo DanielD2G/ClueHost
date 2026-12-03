@@ -4,11 +4,7 @@ use crate::capture::{Device, GpuImage, Pixel};
 use anyhow::{Context, Result, bail};
 use std::{borrow::Cow, sync::Arc};
 use windows::{
-    Win32::Graphics::{
-        Direct3D::Fxc::*,
-        Direct3D11::*,
-        Dxgi::Common::*,
-    },
+    Win32::Graphics::{Direct3D::Fxc::*, Direct3D11::*, Dxgi::Common::*},
     core::PCSTR,
 };
 
@@ -520,13 +516,12 @@ impl Converter {
             let count = if u1.is_some() { 2 } else { 1 };
             context.CSSetUnorderedAccessViews(0, count, Some(uavs.as_ptr()), None);
             let groups_x = self.width.div_ceil(16);
-            let groups_y = if !matches!(self.layout, Layout::Ayuv | Layout::Planes444)
-                && packing == 2
-            {
-                (self.height / 2).div_ceil(16)
-            } else {
-                self.height.div_ceil(16)
-            };
+            let groups_y =
+                if !matches!(self.layout, Layout::Ayuv | Layout::Planes444) && packing == 2 {
+                    (self.height / 2).div_ceil(16)
+                } else {
+                    self.height.div_ceil(16)
+                };
             context.Dispatch(groups_x, groups_y, 1);
             if let Some(menu) = &menu {
                 menu.dispatch(context);
