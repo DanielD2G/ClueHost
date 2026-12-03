@@ -208,6 +208,18 @@ key = "link_probe"
 replacement = ""
 reason = "Pre-stream automatic link probe measured worse and was removed"
 
+[[retired]]
+platform = "desktop"
+key = "beam_race"
+replacement = ""
+reason = "Experimental PyroWave beam-racing presenter missed its default-on gate and was removed"
+
+[[retired]]
+platform = "desktop"
+key = "beam_race_margin_ms"
+replacement = ""
+reason = "Experimental PyroWave beam-racing presenter missed its default-on gate and was removed"
+
 [[renamed]]
 platform = "android"
 old = "checkbox_auto_bitrate"
@@ -4168,20 +4180,6 @@ override_allowed = true
 key = "early_decode"
 rust_type = "bool"
 default_expr = "false"
-scope = "layer"
-override_allowed = true
-
-[[desktop_setting]]
-key = "beam_race"
-rust_type = "bool"
-default_expr = "false"
-scope = "layer"
-override_allowed = true
-
-[[desktop_setting]]
-key = "beam_race_margin_ms"
-rust_type = "u32"
-default_expr = "0"
 scope = "layer"
 override_allowed = true
 

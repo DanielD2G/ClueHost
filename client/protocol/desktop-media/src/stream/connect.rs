@@ -16,11 +16,9 @@ mod early;
 mod run;
 pub use early::env_flag;
 pub(super) use early::{
-    BEAM_RACE_NO_GPU, BEAM_RACE_NOT_WIRED, BeamRace, EARLY_NO_RECORDS, EarlyState, beam_race,
-    early_decode, early_state, flag_value, race_request, race_runs, takes_rfi, video_capabilities,
+    EARLY_NO_RECORDS, EarlyState, early_decode, early_state, flag_value, takes_rfi,
+    video_capabilities,
 };
-#[cfg(test)]
-pub(super) use early::{MAX_RACE_SLICES, RaceRequest, beam_race_for, beam_slices, slices_override};
 mod worker;
 use worker::ConnectError;
 #[cfg(test)]
@@ -302,10 +300,6 @@ pub(super) fn hint_env(name: &str) -> Option<u32> {
         eprintln!("nightjar: {name}={text:?} is not a number, so it is ignored");
     }
     parsed
-}
-
-pub(super) fn hint_override(name: &str, value: u32) -> u32 {
-    hint_env(name).unwrap_or(value)
 }
 
 pub(super) use core_preflight::LinkHints;

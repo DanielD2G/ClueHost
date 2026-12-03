@@ -261,14 +261,13 @@ fn the_wireless_hint_goes_only_to_a_rubylight_host_on_a_wireless_route_when_the_
 }
 
 #[test]
-fn the_link_speed_hint_is_left_out_when_the_setting_is_off_but_beam_race_and_pace_keep_the_real_speed() {
+fn the_link_speed_hint_is_left_out_when_the_setting_is_off_but_pace_keeps_the_real_speed() {
     // On: the host is told the routed speed.
     let on = link_hints(true, 2500, None, 2100, None);
     assert_eq!(on, LinkHints { link_mbps: 2500, sent_link_mbps: 2500, pace_mbps: 2100 });
-    // Off: nothing is sent, the beam race still sees a wired link and the pace stays.
+    // Off: nothing is sent, and the pace stays.
     let off = link_hints(false, 2500, None, 2100, None);
     assert_eq!(off, LinkHints { link_mbps: 2500, sent_link_mbps: 0, pace_mbps: 2100 });
-    assert_eq!(beam_race_for(None, true, off.link_mbps, true), BeamRace::On);
     // An unknown speed is never sent, on or off.
     assert_eq!(link_hints(true, 0, None, 0, None).sent_link_mbps, 0);
     // A variable naming the speed wins over the setting, and the pace variable over the measurement.
@@ -400,21 +399,19 @@ fn a_vrr_stream_without_v_sync_checks_its_display_for_the_present_mode() {
     assert!(!checks_display_for_present_mode(false, pacing, false, true, None), "no VRR, no MAILBOX");
     assert!(!checks_display_for_present_mode(vrr, PacingMode::Vsync, false, true, None), "V-Sync is FIFO");
     let vrr_pacing = present::VrrPacing::new(false, PacingMode::Immediate, present::VrrSync::Off, PacingMode::Immediate).with_present_check(true);
-    assert_eq!(display_probe(false, &vrr_pacing), Some("display check"));
+    assert_eq!(display_probe(&vrr_pacing), Some("display check"));
 }
 
 #[test]
-fn the_scan_line_is_read_for_the_beam_race_the_display_check_and_vrr_sync_scan() {
+fn the_scan_line_is_read_for_the_display_check_and_vrr_sync_scan() {
     use present::{VrrPacing, VrrSync};
     let vrr = |check, sync| VrrPacing::new(check, PacingMode::Vsync, sync, PacingMode::Immediate);
-    assert_eq!(display_probe(false, &vrr(true, VrrSync::Off)), Some("display check"), "every VRR stream that tears");
-    assert_eq!(display_probe(true, &vrr(true, VrrSync::Off)), Some("beam race"));
-    assert_eq!(display_probe(true, &vrr(false, VrrSync::Off)), Some("beam race"));
+    assert_eq!(display_probe(&vrr(true, VrrSync::Off)), Some("display check"), "every VRR stream that tears");
     // NIGHTJAR_VRR_SYNC=scan waits on the beam, so it reads the scan line with the check off.
-    assert_eq!(display_probe(false, &vrr(false, VrrSync::Scan)), Some("display check"));
-    assert_eq!(display_probe(false, &vrr(false, VrrSync::Blank)), Some("display check"), "blank reads the scan line too");
-    assert_eq!(display_probe(false, &vrr(false, VrrSync::Present1)), None, "present1 reads no beam");
-    assert_eq!(display_probe(false, &vrr(false, VrrSync::Off)), None, "a default stream without VRR does none of it");
+    assert_eq!(display_probe(&vrr(false, VrrSync::Scan)), Some("display check"));
+    assert_eq!(display_probe(&vrr(false, VrrSync::Blank)), Some("display check"), "blank reads the scan line too");
+    assert_eq!(display_probe(&vrr(false, VrrSync::Present1)), None, "present1 reads no beam");
+    assert_eq!(display_probe(&vrr(false, VrrSync::Off)), None, "a default stream without VRR does none of it");
 }
 
 #[test]
@@ -448,72 +445,11 @@ fn early_decode_without_records_is_reported_not_silent() {
 }
 
 #[test]
-fn beam_race_line_names_a_host_that_sends_no_row_order() {
-    assert_eq!(race_line(100, 300, 0), "100 frames in 300 slices, 0 not in row order");
-    assert!(race_line(0, 0, 7).contains("not sending the row order"));
-    assert!(!race_line(90, 270, 10).contains("not sending"));
-}
-
-#[test]
-fn beam_race_needs_the_setting_and_a_wired_link() {
-    // The environment override is for measurement runs; these cases are the settings.
-    if std::env::var_os("NIGHTJAR_BEAM_RACE").is_some() { return; }
-    assert_eq!(beam_race(false, 1000, true), BeamRace::Off);
-    assert_eq!(beam_race(true, 1000, true), BeamRace::On);
-    assert_eq!(beam_race(true, 0, true), BeamRace::NotWired);
-}
-
-#[test]
-fn beam_race_needs_the_gpu_decoder_and_says_why_it_is_off() {
-    // The forced value is the measurement override; the GPU decoder is needed either way.
-    assert_eq!(beam_race_for(None, true, 1000, false), BeamRace::NoGpuDecoder);
-    assert_eq!(beam_race_for(Some(true), false, 0, false), BeamRace::NoGpuDecoder);
-    assert_eq!(beam_race_for(Some(true), false, 0, true), BeamRace::On);
-    assert_eq!(beam_race_for(Some(false), true, 1000, true), BeamRace::Off);
-    assert_eq!(beam_race_for(None, false, 1000, false), BeamRace::Off, "the setting off says nothing");
-    assert!(BeamRace::NoGpuDecoder.reason().unwrap().contains("CPU"));
-    assert!(BeamRace::NotWired.reason().unwrap().contains("wired"));
-    assert_eq!((BeamRace::On.reason(), BeamRace::Off.reason()), (None, None));
-}
-
-#[test]
 fn the_environment_switches_take_a_few_spellings_and_refuse_the_rest() {
     for on in ["1", "true", "TRUE", "yes", "On", " 1 "] { assert_eq!(flag_value(on), Some(true), "{on:?}"); }
     for off in ["0", "false", "No", "OFF"] { assert_eq!(flag_value(off), Some(false), "{off:?}"); }
     // Not a switch: said on stderr by `env_flag` and ignored, so the setting decides.
     for junk in ["", "2", "ture", "enable", "1 0"] { assert_eq!(flag_value(junk), None, "{junk:?}"); }
-    assert_eq!(slices_override("4"), Some(4));
-    assert_eq!(slices_override("7"), Some(MAX_RACE_SLICES));
-    for bad in ["0", "8", "16", "four", "-1", ""] { assert_eq!(slices_override(bad), None, "{bad:?}"); }
-    assert_eq!(beam_race_for(None, false, 1000, true), BeamRace::Off, "a refused value leaves the setting in charge");
-}
-
-#[test]
-fn the_beam_race_off_asks_for_nothing() {
-    // Whatever turned it off (the setting, `NIGHTJAR_BEAM_RACE=0`, a link or decoder that cannot race):
-    // no row order from the host, no slices (so no probe, no slice handoff), early decode as the user set it.
-    for beam in [BeamRace::Off, BeamRace::NotWired, BeamRace::NoGpuDecoder] {
-        for early in [false, true] {
-            assert_eq!(race_request(beam, early, 1080), RaceRequest { row_order: false, early_decode: early, slices: 0 }, "{beam:?}");
-        }
-    }
-    for early in [EarlyState::Off, EarlyState::On, EarlyState::NoRecords] {
-        assert!(!race_runs(0, early), "no slices asked for: the presenter never probes or follows a slice ({early:?})");
-    }
-    assert!(race_runs(4, EarlyState::On));
-    assert!(!race_runs(4, EarlyState::NoRecords), "asked for, but the host sends no records to slice");
-    let on = race_request(BeamRace::On, false, 1080);
-    assert!(on.row_order && on.early_decode && on.slices > 0, "on asks for all of it: {on:?}");
-    // The default settings never turn it on, on any link.
-    assert!(!crate::config::Settings::default().beam_race);
-    assert_eq!(beam_race_for(None, false, 1000, true), BeamRace::Off);
-}
-
-#[test]
-fn beam_slices_are_four_or_three_at_4k() {
-    if std::env::var_os("NIGHTJAR_BEAM_RACE_SLICES").is_some() { return; }
-    assert_eq!(beam_slices(1080), 4);
-    assert_eq!(beam_slices(2160), 3);
 }
 
 #[test]

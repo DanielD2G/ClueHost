@@ -12,9 +12,6 @@ pub use skipped_picture::*;
 pub enum PacingMode {
     HostTimes,
     Immediate,
-    /// Immediate, with the slices of a frame presented ahead of the beam (B10 step 4). Never
-    /// chosen by `pacing`: the stream switches to it when the display's probe allows.
-    BeamRace,
     Vsync,
 }
 
@@ -23,7 +20,6 @@ impl PacingMode {
         match self {
             PacingMode::HostTimes => "VRR, PC frame times",
             PacingMode::Immediate => "Immediate",
-            PacingMode::BeamRace => "Beam race",
             PacingMode::Vsync => "V-Sync",
         }
     }
@@ -672,14 +668,6 @@ impl Pacer {
             hold_us,
             late,
         )
-    }
-
-    /// The raced frame number of the next picture and when it is due, if one is waiting.
-    #[cfg(any(windows, test))]
-    pub fn front_race(&self) -> Option<(u64, u64)> {
-        super::super::pipeline::lock(&self.pending)
-            .front()
-            .map(|p| (p.decoded.race_seq, p.present_us))
     }
 
     /// When the next picture is due, if one is waiting.

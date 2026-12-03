@@ -33,9 +33,6 @@ impl Display {
 pub enum PacingMode {
     HostTimes,
     Immediate,
-    /// Immediate, with the slices of a frame presented ahead of the beam (B10 step 4). Never
-    /// chosen by `pacing`: the stream switches to it when the display's probe allows.
-    BeamRace,
     Vsync,
 }
 
@@ -44,7 +41,6 @@ impl PacingMode {
         match self {
             PacingMode::HostTimes => "VRR, PC frame times",
             PacingMode::Immediate => "Immediate",
-            PacingMode::BeamRace => "Beam race",
             PacingMode::Vsync => "V-Sync",
         }
     }

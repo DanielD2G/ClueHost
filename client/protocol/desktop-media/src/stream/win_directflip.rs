@@ -33,7 +33,7 @@ pub fn directflip_wanted(setting: Option<&str>) -> bool {
 /// Whether DXGI waitable-swapchain waiting is permitted for this present.
 ///
 /// Strictly gated to blocking V-Sync presents (`is_vsync && !no_wait && !blank_present`);
-/// `Immediate`, `HostTimes`, `BeamRace`, and `NoWait` (`DXGI_PRESENT_DO_NOT_WAIT`) modes must
+/// `Immediate`, `HostTimes`, and `NoWait` (`DXGI_PRESENT_DO_NOT_WAIT`) modes must
 /// never wait on `GetFrameLatencyWaitableObject`.
 pub const fn waitable_wait_allowed(is_vsync: bool, no_wait: bool, blank_present: bool) -> bool {
     is_vsync && !no_wait && !blank_present
@@ -65,7 +65,7 @@ pub struct WaitableLatencyState {
     /// `Present` has consumed it yet (prevents double-waiting after early exits or refused presents).
     waited_for_next_present: bool,
     /// Count of actual `Present`s executed without a preceding wait (e.g. while in `Immediate`,
-    /// `HostTimes`, `BeamRace`, or `NoWait` modes), drained non-blockingly when blocking V-Sync resumes.
+    /// `HostTimes`, or `NoWait` modes), drained non-blockingly when blocking V-Sync resumes.
     unwaited_presents: u32,
 }
 
@@ -363,7 +363,7 @@ mod credit_tests {
     fn waitable_latency_enforces_strict_1_to_1_vsync_credit_gating() {
         // Gated strictly to blocking V-Sync presents.
         assert!(waitable_wait_allowed(true, false, false));
-        assert!(!waitable_wait_allowed(false, false, false), "Immediate/HostTimes/BeamRace must not wait");
+        assert!(!waitable_wait_allowed(false, false, false), "Immediate/HostTimes must not wait");
         assert!(!waitable_wait_allowed(true, true, false), "NoWait mode must not wait");
         assert!(!waitable_wait_allowed(true, false, true), "blank_present must not wait");
 

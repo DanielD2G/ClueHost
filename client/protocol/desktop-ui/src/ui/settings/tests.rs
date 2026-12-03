@@ -19,7 +19,7 @@ fn reset_all_keeps_the_language_and_the_settings_without_a_row() {
         overlay: true,
         overlay_mode: crate::config::OverlayMode::Debug,
         language: Language::German,
-        beam_race: true,
+        early_decode: true,
         ui_zoom: 150,
         multi_controller: false,
         deadzone: 12,
@@ -27,7 +27,7 @@ fn reset_all_keeps_the_language_and_the_settings_without_a_row() {
         ..Settings::default()
     };
     let reset = reset_to_defaults(&changed);
-    assert_eq!(reset, Settings { language: Language::German, beam_race: true, ..Settings::default() });
+    assert_eq!(reset, Settings { language: Language::German, early_decode: true, ..Settings::default() });
 }
 
 #[test]

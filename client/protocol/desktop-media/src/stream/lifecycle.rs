@@ -348,13 +348,6 @@ impl Streaming {
             keeper_on: false,
             keeper_repeats: lfc_repeats,
             flip_guard: present::FlipGuard::default(),
-            race_scan: None,
-            racer: race::Racer::default(),
-            predictor: None,
-            latency: race::Latency::default(),
-            race_margin_ms: hint_override("NIGHTJAR_BEAM_RACE_MARGIN_MS", settings.beam_race_margin_ms),
-            race_present: env_flag("NIGHTJAR_BEAM_RACE_PRESENT").unwrap_or(true),
-            race_setup: None,
             overlay_visible: settings.overlay,
             #[cfg(target_os = "linux")]
             kms: None,
@@ -426,7 +419,6 @@ impl Streaming {
             display_change: None,
             last_arrival: None,
             taken_frames: VecDeque::new(),
-            taken_slices: VecDeque::new(),
             jitter_ms: -1.0,
             focused: false,
             microphone_muted: connecting.plan.microphone_muted,
@@ -545,7 +537,6 @@ impl Streaming {
         self.skipped_picture = None;
         phase::reset_display_timing();
         self.taken_frames.clear();
-        self.taken_slices.clear();
         clear_shared_pictures(&self.shared);
         self.upscaler = None;
         #[cfg(target_os = "macos")]
@@ -609,32 +600,6 @@ impl Streaming {
                 )
             );
         }
-        if self.facts.beam_race {
-            let c = &self.shared.counters;
-            eprintln!(
-                "nightjar: beam race: {}",
-                race_line(
-                    c.race_frames.load(Ordering::Relaxed),
-                    c.race_slices.load(Ordering::Relaxed),
-                    c.race_unordered.load(Ordering::Relaxed)
-                )
-            );
-            eprintln!("nightjar: beam race: presenter, {}", self.raced_line());
-            eprintln!(
-                "nightjar: beam race: present timing, wake {} us, call p50 {} us p95 {} us (slowest {} us), spread {} us, margin {} us ahead of the beam",
-                self.latency.wake_us(),
-                self.latency.call_us(),
-                self.latency.call_p95_us(),
-                self.latency.slowest_call_us(),
-                self.latency.spread_us(),
-                self.latency.margin_us(self.race_margin_ms)
-            );
-            let skipped = self.racer.totals.skipped;
-            eprintln!(
-                "nightjar: beam race: frames not raced: {} with under 1 ms to gain, {} not in slices, {} with the first slice missed",
-                skipped[0], skipped[1], skipped[2]
-            );
-        }
         if self.vrr.sync == present::VrrSync::Scan || self.vrr.distrusted || self.keeper.is_some() {
             let (waits, ns) = self.scan_waits;
             eprintln!(
@@ -670,13 +635,12 @@ impl Streaming {
     }
 }
 
-/// Drains pictures and slice pins held inside [`Shared`] so detached threads holding
-/// `Arc<Shared>` (such as `start_host_abr`) can never drop GPU frames or plane-set pins
+/// Drains pictures held inside [`Shared`] so detached threads holding
+/// `Arc<Shared>` (such as `start_host_abr`) can never drop GPU frames
 /// after teardown or renderer destruction.
 fn clear_shared_pictures(shared: &Shared) {
     lock(&shared.frames).clear();
     lock(&shared.pacer_backlog).clear();
-    lock(&shared.slices).clear();
 }
 
 #[cfg(test)]
@@ -684,7 +648,7 @@ mod pipeline_finish_cleanup_tests {
     use super::*;
 
     #[test]
-    fn clear_shared_pictures_drains_frames_pacer_backlog_and_slices_with_detached_arc() {
+    fn clear_shared_pictures_drains_frames_and_pacer_backlog_with_detached_arc() {
         let shared = Shared::new(Arc::new(|| {}), 4);
         let detached = shared.clone();
         lock(&shared.frames).push_back(present::tests::decoded(1));
@@ -695,25 +659,11 @@ mod pipeline_finish_cleanup_tests {
             late: false,
             uploaded: false,
         });
-        // Unix (Linux and macOS): gpu_planes::Pin is a unit struct without a live D3D11 device.
-        #[cfg(unix)]
-        lock(&shared.slices).push_back(pyrowave::SliceReady {
-            seq: 1,
-            band: pyrowave::BandReady {
-                slice: 0,
-                first_row: 0,
-                end_row: 64,
-                fence_value: 1,
-                ready_us: 1,
-            },
-            pin: gpu_planes::Pin,
-        });
 
         clear_shared_pictures(&shared);
         drop(shared);
 
         assert!(lock(&detached.frames).is_empty());
         assert!(lock(&detached.pacer_backlog).is_empty());
-        assert!(lock(&detached.slices).is_empty());
     }
 }

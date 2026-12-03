@@ -5,10 +5,7 @@
 use std::sync::Arc;
 
 use super::super::*;
-use super::{
-    BEAM_RACE_NO_GPU, BEAM_RACE_NOT_WIRED, BeamRace, EARLY_NO_RECORDS, EarlyState, beam_race,
-    early_decode, early_state, race_request, race_runs, video_capabilities,
-};
+use super::{EARLY_NO_RECORDS, EarlyState, early_decode, early_state, video_capabilities};
 use super::{
     ConnectError, JumboPreflight, JumboSkip, Location, asks_replace, audio_configuration,
     check_resume, frame_warp_for, hint_env, http_cause, input_only_small_refused_text,
@@ -312,16 +309,7 @@ pub(crate) fn connect(
     if interrupt.is_interrupted() {
         return Err("Cancelled.".into());
     }
-    let beam = beam_race(settings.beam_race, link_mbps, plan.gpu_decoder.is_some());
-    match beam {
-        BeamRace::NotWired => eprintln!("{BEAM_RACE_NOT_WIRED}"),
-        BeamRace::NoGpuDecoder => eprintln!("{BEAM_RACE_NO_GPU}"),
-        BeamRace::On => {
-            eprintln!("nightjar: beam race is on (experimental): asking the host for the row order")
-        }
-        BeamRace::Off => {}
-    }
-    let race_ask = race_request(beam, early_decode(settings.early_decode), height);
+    let early = early_decode(settings.early_decode);
     if punched && location == Location::Remote {
         eprintln!(
             "nightjar: streaming over a direct internet path: remote with {packet_size} byte packets"
@@ -377,7 +365,7 @@ pub(crate) fn connect(
         pyrowave_pace_mbps: pace_mbps as i32,
         client_wireless,
         pyrowave_records_supported: plan.info.capabilities.has(Feature::PyroWaveRecords),
-        pyrowave_row_order: race_ask.row_order,
+        pyrowave_row_order: false,
         encryption_flags: ENCFLG_ALL,
         remote_input_aes_key: ri_key,
         remote_input_aes_iv: iv,
@@ -408,7 +396,6 @@ pub(crate) fn connect(
         rtsp_session_url: launched.rtsp_session_url,
         server_codec_mode_support: if scm != 0 { scm } else { SCM_H264 },
     };
-    let (early, slices) = (race_ask.early_decode, race_ask.slices);
     let watch = roam_watch(settings, &plan.record.address, &shared);
     let roam_shared = shared.clone();
     let usb_ask_started = settings.usb_forwarding && plan.info.capabilities.has(Feature::NativeApi);
@@ -446,7 +433,6 @@ pub(crate) fn connect(
         Box::new(
             pipeline::Decoder::new(shared.clone(), plan.hardware)
                 .with_early_decode(early)
-                .with_beam_race(slices)
                 .with_gpu_decoder(plan.gpu_decoder)
                 .with_dmabuf(plan.dmabuf)
                 .with_kms_planes(plan.kms_planes)
@@ -631,17 +617,6 @@ pub(crate) fn connect(
             outcome.negotiated_video_format & VIDEO_FORMAT_MASK_PYROWAVE != 0,
             outcome.pyrowave_records_enabled,
         ) == EarlyState::NoRecords,
-        beam_race_off: beam.reason(),
-        race_slices: slices,
-        pace_mbps,
-        beam_race: race_runs(
-            slices,
-            early_state(
-                early,
-                outcome.negotiated_video_format & VIDEO_FORMAT_MASK_PYROWAVE != 0,
-                outcome.pyrowave_records_enabled,
-            ),
-        ),
         color_notice: color_notice(&offer, outcome.negotiated_video_format),
         pyrowave_fallback: None,
         pyrowave_link,

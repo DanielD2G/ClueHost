@@ -107,7 +107,6 @@ pub mod phase;
 mod text_field;
 mod clipboard_sync;
 pub mod scanline;
-pub mod race;
 pub mod race_probe;
 pub mod lfc;
 pub mod scan_sync;
@@ -374,19 +373,6 @@ pub struct Streaming {
     keeper_repeats: bool,
     /// The flip history of `VrrSync::Blank`: its last present and how each present was latched.
     flip_guard: present::FlipGuard,
-    /// The picture on the display's beam, while racing it is possible (see `sync_race`).
-    race_scan: Option<race::Scan>,
-    /// The frame in flight under the raced presenter, and what it plans from.
-    racer: race::Racer<gpu_planes::Pin>,
-    predictor: Option<race::Predictor>,
-    latency: race::Latency,
-    /// The user's margin ahead of the beam in ms, 0 for the automatic one.
-    race_margin_ms: u32,
-    /// False under `NIGHTJAR_BEAM_RACE_PRESENT=0`: the display is probed and the picture's age at the
-    /// middle row is recorded, but whole pictures are presented (the A side of an A/B run).
-    race_present: bool,
-    /// The stream's setup as the last frame showed it, which slice draws need before a frame has.
-    race_setup: Option<session::VideoSetup>,
     pub overlay_visible: bool,
     /// The pictures on a display plane when Nightjar draws straight to the display.
     #[cfg(target_os = "linux")]
@@ -508,10 +494,9 @@ pub struct Streaming {
     stream_sizes: render::StreamSizes,
     display_change: Option<Instant>,
     last_arrival: Option<(u32, u64)>,
-    /// Emptied buffers `pump` swaps with the decoder's queues, so taking a frame allocates nothing
+    /// Emptied buffer `pump` swaps with the decoder's queue, so taking a frame allocates nothing
     /// and holds the decoder's lock only for the swap.
     taken_frames: VecDeque<pipeline::Decoded>,
-    taken_slices: VecDeque<pyrowave::SliceReady>,
     jitter_ms: f64,
     focused: bool,
     pub microphone_muted: bool,

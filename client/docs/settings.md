@@ -684,4 +684,4 @@ Rarely needed settings, last in the section list. The search finds them like any
 | Latency benchmark | More | | Open | Tests this computer's decode and display timing without a PC. |
 | Export latency CSV | More | | Export | Saves the last stream's latency measurements to a CSV file you choose. |
 
-Beam racing and early decode for PyroWave have no row on the Settings page. Both are off by default and are set with the `beam_race` and `early_decode` keys in `settings.json`, or the `NIGHTJAR_BEAM_RACE` and `NIGHTJAR_EARLY_DECODE` environment variables; see [beam racing](beam-racing.md) and [early decode](early-decode.md).
+Early decode for PyroWave has no row on the Settings page. It is off by default and is set with the `early_decode` key in `settings.json`, or the `NIGHTJAR_EARLY_DECODE` environment variable; see [early decode](early-decode.md).

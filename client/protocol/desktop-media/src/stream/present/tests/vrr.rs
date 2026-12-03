@@ -153,7 +153,6 @@ fn only_a_display_that_scans_at_its_own_rate_turns_a_vrr_stream_to_v_sync() {
         for mode in [
             PacingMode::Immediate,
             PacingMode::HostTimes,
-            PacingMode::BeamRace,
             PacingMode::Vsync,
         ] {
             assert_eq!(
@@ -183,11 +182,6 @@ fn the_vrr_sync_switch_sets_the_sync_interval_of_tearing_modes_only() {
     );
     for sync in [VrrSync::Off, VrrSync::Present1, VrrSync::Scan] {
         assert_eq!(sync_interval(PacingMode::Vsync, sync), 1);
-        assert_eq!(
-            sync_interval(PacingMode::BeamRace, sync),
-            0,
-            "slices need tearing"
-        );
     }
     assert_eq!(sync_interval(PacingMode::Immediate, VrrSync::Off), 0);
     assert_eq!(

@@ -208,15 +208,20 @@ fn retired_debug_keys_are_ignored_in_settings_and_dropped_from_overrides() {
 }
 
 #[test]
-fn beam_race_is_off_unless_the_file_says_otherwise() {
-    assert!(!Settings::default().beam_race);
-    let old: Settings = serde_json::from_str("{\"early_decode\": true}").unwrap();
-    assert!(!old.beam_race, "a settings file from before the beam race keeps it off");
-    let on: Settings = serde_json::from_str("{\"beam_race\": true}").unwrap();
-    assert!(on.beam_race);
-    assert_eq!(old.beam_race_margin_ms, 0, "the margin is automatic unless the file sets one");
-    let margin: Settings = serde_json::from_str("{\"beam_race_margin_ms\": 2}").unwrap();
-    assert_eq!(margin.beam_race_margin_ms, 2);
+fn retired_beam_race_fields_are_ignored_on_load_and_omitted_on_save() {
+    let settings: Settings =
+        serde_json::from_str(r#"{"beam_race": true, "beam_race_margin_ms": 2, "fps": 120}"#)
+            .unwrap();
+    assert_eq!(settings.fps, 120);
+    let saved = serde_json::to_value(&settings).unwrap();
+    assert!(saved.get("beam_race").is_none());
+    assert!(saved.get("beam_race_margin_ms").is_none());
+
+    let overrides: Overrides =
+        serde_json::from_str(r#"{"beam_race": true, "beam_race_margin_ms": 2, "fps": 90}"#)
+            .unwrap();
+    assert!(!overrides.has(&["beam_race", "beam_race_margin_ms"]));
+    assert_eq!(overrides.apply(&Settings::default()).fps, 90);
 }
 
 #[test]

@@ -1,6 +1,6 @@
 # Early decode
 
-[Nightjar docs](index.md) › [Engineering notes](index.md#engineering-notes) · [Beam racing](beam-racing.md) · [PyroWave GPU decoding](pyrowave-decode.md)
+[Nightjar docs](index.md) › [Engineering notes](index.md#engineering-notes) · [PyroWave GPU decoding](pyrowave-decode.md)
 
 The Nightjar desktop client can decode the blocks of a PyroWave frame while the rest of the
 frame is still arriving. It is the `early_decode` setting (off by default) or
@@ -240,13 +240,11 @@ Without a link, `cargo test -p nightjar-desktop --release --bin nightjar -- --ig
 --nocapture cpu_costs_of_a_pyrowave_frame` prints the CPU pieces early decode moves: entropy
 decode time per megabyte of blocks, the plane clear and the half conversion of a 1080p frame.
 
-## Step 3 and 4, built
+## Step 3 and 4, historical note
 
-The host's row order (`pyrowaveRowOrder`) and the client's slice decodes are in: with the
-`beam_race` setting on, the first quarter of a 1080p frame is decoded 1.65 ms (p50) after its first
-packet while the frame takes 6.48 ms to arrive (loopback, 399 Mbps, 3589 frames, all row ordered).
-[beam-racing.md](beam-racing.md) has the design, the measurements and what is still open. The list
-below is the plan as it stood before that.
+The host's row order (`pyrowaveRowOrder`) was measured with an experimental beam-racing slice
+presenter, which missed its default-on gate and was later removed. The list below is the plan as it
+stood before that.
 
 ## Next steps (not part of this change)
 

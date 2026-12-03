@@ -367,12 +367,12 @@ fn ctrl_f_leaves_an_open_dialog_alone() {
     assert_eq!(f.ctx.memory(|m| m.focused()), before, "the dialog keeps the focus");
 }
 
-/// A PC's own value without a row on the page (beam racing) still counts, and Clear all clears it.
+/// A PC's own value without a row on the page (early decode) still counts, and Clear all clears it.
 #[test]
 fn a_pcs_value_without_a_row_counts_and_clears() {
     let mut f = Frames::new(record("PC", true, false), Reach::Online);
     f.size = vec2(1280.0, 4000.0);
-    f.hosts.list[0].record.settings = Some(serde_json::from_str(r#"{"beam_race":true}"#).unwrap());
+    f.hosts.list[0].record.settings = Some(serde_json::from_str(r#"{"early_decode":true}"#).unwrap());
     let id = f.hosts.list[0].id;
     f.l.open_host_settings(id, &f.hosts.list[0]);
     f.settle();
