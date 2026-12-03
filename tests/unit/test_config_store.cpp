@@ -92,3 +92,10 @@ TEST(ConfigStoreDecide, decide_hot_apply_keys_apply_during_stream) {
   expect_result(decide_apply({"hardware_metrics", "max_bitrate"}, true), false, true, false);
   expect_result(decide_apply({"session_history_enabled"}, true), false, true, false);
 }
+
+TEST(ConfigStoreDecide, normalized_keys_match_what_the_merge_writes) {
+  const config_store::patch_t patch {{" port", "1"}, {"-max_bitrate", "5"}, {"hardware_metrics", std::nullopt}, {"  ", "x"}};
+  EXPECT_EQ(config_store::normalized_keys(patch), (std::set<std::string> {"port", "max_bitrate", "hardware_metrics"}));
+  // A key the merge writes as "port" still needs a restart.
+  expect_result(decide_apply(config_store::normalized_keys({{" port", "1"}}), false), false, false, true);
+}

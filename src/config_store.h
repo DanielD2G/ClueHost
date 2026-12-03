@@ -48,6 +48,10 @@ namespace config_store {
   /// True when every key can be applied while a stream is running.
   bool can_hot_apply_during_session(const std::set<std::string> &keys);
 
+  /// The keys as merge_config_text writes them (config::normalize_config_key), without the
+  /// ones that normalize to nothing. Restart and hot-apply rules match these.
+  std::set<std::string> normalized_keys(const patch_t &patch);
+
   /// Pure decision: restart wins, otherwise apply now when idle or hot-appliable, otherwise defer.
   apply_result decide_apply(const std::set<std::string> &changed, bool streaming);
 

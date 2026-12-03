@@ -226,6 +226,17 @@ namespace config_store {
     return true;
   }
 
+  std::set<std::string> normalized_keys(const patch_t &patch) {
+    std::set<std::string> out;
+    for (const auto &[key, value] : patch) {
+      auto normalized = config::normalize_config_key(key);
+      if (!normalized.empty()) {
+        out.insert(std::move(normalized));
+      }
+    }
+    return out;
+  }
+
   apply_result decide_apply(const std::set<std::string> &changed, bool streaming) {
     apply_result result;
     for (const auto &key : changed) {

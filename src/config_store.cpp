@@ -117,11 +117,9 @@ namespace config_store {
     normalize_adapter_config_patch(patch_tree);
 
     patch_t text_patch;
-    std::set<std::string> changed_keys;
     for (auto it = patch_tree.begin(); it != patch_tree.end(); ++it) {
       const std::string &key = it.key();
       const nlohmann::json &value = it.value();
-      changed_keys.insert(key);
       if (value.is_null() || (value.is_string() && value.get_ref<const std::string &>().empty())) {
         text_patch[key] = std::nullopt;
       } else if (value.is_string()) {
@@ -137,6 +135,7 @@ namespace config_store {
       persist_config(merge_config_text(original, text_patch), patch_tree.contains("vulkan_hdr_layer"));
     }
 
-    return apply_changes(changed_keys);
+    // Decide on the keys as they were written, so " port" still needs a restart.
+    return apply_changes(normalized_keys(text_patch));
   }
 }  // namespace config_store
