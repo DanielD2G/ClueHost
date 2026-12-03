@@ -68,6 +68,8 @@ public class MediaCodecAsyncAndFixesTest {
         static final List<Integer> releasedIndices = Collections.synchronizedList(new ArrayList<>());
         static final List<Boolean> releasedRenders = Collections.synchronizedList(new ArrayList<>());
         static volatile CountDownLatch releaseLatch;
+        static volatile CountDownLatch releaseEnteredLatch;
+        static volatile CountDownLatch allowReleaseLatch;
         static volatile RuntimeException setCallbackFailure;
 
         static void reset() {
@@ -82,6 +84,8 @@ public class MediaCodecAsyncAndFixesTest {
             releasedIndices.clear();
             releasedRenders.clear();
             releaseLatch = null;
+            releaseEnteredLatch = null;
+            allowReleaseLatch = null;
             setCallbackFailure = null;
         }
 
@@ -163,6 +167,16 @@ public class MediaCodecAsyncAndFixesTest {
 
         @Implementation
         public void releaseOutputBuffer(int index, long renderTimestampNs) {
+            CountDownLatch entered = releaseEnteredLatch;
+            if (entered != null) entered.countDown();
+            CountDownLatch allow = allowReleaseLatch;
+            if (allow != null) {
+                try {
+                    allow.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
             releasedIndices.add(index);
             releasedRenders.add(true);
             CountDownLatch latch = releaseLatch;
@@ -171,6 +185,16 @@ public class MediaCodecAsyncAndFixesTest {
 
         @Implementation
         public void releaseOutputBuffer(int index, boolean render) {
+            CountDownLatch entered = releaseEnteredLatch;
+            if (entered != null) entered.countDown();
+            CountDownLatch allow = allowReleaseLatch;
+            if (allow != null) {
+                try {
+                    allow.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
             releasedIndices.add(index);
             releasedRenders.add(render);
             CountDownLatch latch = releaseLatch;
@@ -460,24 +484,78 @@ public class MediaCodecAsyncAndFixesTest {
         MediaFormat updatedFormat = MediaFormat.createVideoFormat("video/hevc", 1280, 720);
         renderer.outputFormat = initialFormat;
 
+        CountDownLatch releaseEntered = new CountDownLatch(1);
+        CountDownLatch allowRelease = new CountDownLatch(1);
         CountDownLatch released = new CountDownLatch(1);
+        AsyncShadowCodec.releaseEnteredLatch = releaseEntered;
+        AsyncShadowCodec.allowReleaseLatch = allowRelease;
         AsyncShadowCodec.releaseLatch = released;
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
         info.set(0, 16, 1000L, 0);
 
-        // Enqueue an output frame and an immediately following format change on the callback thread.
-        CountDownLatch formatApplied = new CountDownLatch(1);
-        AsyncShadowCodec.callbackHandler.post(() -> {
-            AsyncShadowCodec.callback.onOutputBufferAvailable(codec, 7, info);
-            AsyncShadowCodec.callback.onOutputFormatChanged(codec, updatedFormat);
-            // Before drainPendingOutputs runs on the next message, outputFormat must not have jumped ahead.
-            assertSame(initialFormat, renderer.outputFormat);
-            AsyncShadowCodec.callbackHandler.post(formatApplied::countDown);
-        });
+        // Enqueue an output frame and wait until drainThread enters releaseOutputBuffer, then
+        // enqueue a format change on callbackHandler while frame 7 is still draining.
+        AsyncShadowCodec.callbackHandler.post(() -> AsyncShadowCodec.callback.onOutputBufferAvailable(codec, 7, info));
+        assertTrue("drainThread should start releasing frame 7", releaseEntered.await(5, TimeUnit.SECONDS));
 
+        CountDownLatch formatEnqueued = new CountDownLatch(1);
+        AsyncShadowCodec.callbackHandler.post(() -> {
+            AsyncShadowCodec.callback.onOutputFormatChanged(codec, updatedFormat);
+            assertSame("format change queued after frame 7 must not apply before frame 7 finishes",
+                    initialFormat, renderer.outputFormat);
+            formatEnqueued.countDown();
+        });
+        assertTrue(formatEnqueued.await(5, TimeUnit.SECONDS));
+        assertSame(initialFormat, renderer.outputFormat);
+
+        allowRelease.countDown();
         assertTrue(released.await(5, TimeUnit.SECONDS));
-        assertTrue(formatApplied.await(5, TimeUnit.SECONDS));
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (renderer.outputFormat != updatedFormat && System.nanoTime() < deadline) {
+            Thread.sleep(2);
+        }
         assertSame("queued format change must apply in FIFO order after preceding frames", updatedFormat, renderer.outputFormat);
+    }
+
+    @Test
+    public void asyncCallbacksDoNotBlockBehindSlowOutputDrain() throws Exception {
+        renderer = createRenderer(PreferenceConfiguration.FRAME_PACING_MIN_LATENCY);
+        renderer.asyncMode.prepareForSetup(MoonBridge.VIDEO_FORMAT_H265);
+        MediaCodec codec = MediaCodec.createDecoderByType("video/hevc");
+        AsyncShadowCodec.instance = codec;
+        renderer.videoDecoder = codec;
+        renderer.videoFormat = MoonBridge.VIDEO_FORMAT_H265;
+        renderer.initialWidth = 1920;
+        renderer.initialHeight = 1080;
+        renderer.refreshRate = 120;
+        renderer.streamFrameRateMilliHz = 120_000;
+        renderer.asyncMode.registerCallback(codec);
+
+        CountDownLatch releaseEntered = new CountDownLatch(1);
+        CountDownLatch allowRelease = new CountDownLatch(1);
+        CountDownLatch released = new CountDownLatch(1);
+        AsyncShadowCodec.releaseEnteredLatch = releaseEntered;
+        AsyncShadowCodec.allowReleaseLatch = allowRelease;
+        AsyncShadowCodec.releaseLatch = released;
+
+        MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+        info.set(0, 16, 1000L, 0);
+        AsyncShadowCodec.callbackHandler.post(() -> AsyncShadowCodec.callback.onOutputBufferAvailable(codec, 5, info));
+        assertTrue("drainThread should enter releaseOutputBuffer", releaseEntered.await(5, TimeUnit.SECONDS));
+
+        // While drainThread is blocked inside releaseOutputBuffer, callbackHandler must still run
+        // MediaCodec.Callback notifications immediately without waiting for drainThread.
+        CountDownLatch callbackRan = new CountDownLatch(1);
+        AsyncShadowCodec.callbackHandler.post(() -> {
+            AsyncShadowCodec.callback.onInputBufferAvailable(codec, 9);
+            callbackRan.countDown();
+        });
+        assertTrue("callbackHandler must remain unblocked while output drain is busy",
+                callbackRan.await(2, TimeUnit.SECONDS));
+        assertEquals(9, renderer.asyncMode.pollInputIndexImmediate());
+
+        allowRelease.countDown();
+        assertTrue(released.await(5, TimeUnit.SECONDS));
     }
 
     @Test
