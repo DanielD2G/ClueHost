@@ -62,10 +62,12 @@ pub fn toggle_row(
 }
 
 /// Row with a pill that opens a list in the menu style of the "⋯" menu. The page keeps
-/// which select is open: `on_toggle` flips it. A press on the closed pill opens the list; any
-/// press outside the open list (the pill included) closes it, so the pill has no handler
-/// while open and one press never closes and reopens. `on_pick` gets the chosen value and
-/// the page closes the list.
+/// which select is open (see [`OpenSelect`]). A press on the closed pill calls
+/// `on_open(key)`; any press outside the open list (the pill included) calls
+/// `on_close(key)`, so the pill has no handler while open and one press never closes and
+/// reopens. Both get this row's key, so pressing pill B while A is open ends with B open
+/// whichever handler runs first, as long as closing only closes that key. `on_pick` gets the
+/// chosen value and the page closes the list.
 #[allow(clippy::too_many_arguments)]
 pub fn select_row(
     key: &str,
@@ -74,11 +76,12 @@ pub fn select_row(
     current: &str,
     open: bool,
     enabled: bool,
-    on_toggle: impl Fn(&mut Window, &mut App) + Clone + 'static,
+    on_open: impl Fn(&str, &mut Window, &mut App) + 'static,
+    on_close: impl Fn(&str, &mut Window, &mut App) + 'static,
     on_pick: impl Fn(&str, &mut Window, &mut App) + Clone + 'static,
 ) -> impl IntoElement {
     let shown = option_label(options, current).to_string();
-    let toggle = on_toggle.clone();
+    let (open_key, close_key) = (key.to_string(), key.to_string());
     let pill = div()
         .id(SharedString::from(format!("select-{key}")))
         .flex()
@@ -101,7 +104,9 @@ pub fn select_row(
             } else if enabled {
                 d.cursor_pointer()
                     .hover(|d| d.bg(Theme::ROW_HOVER))
-                    .on_mouse_down(MouseButton::Left, move |_, window, cx| toggle(window, cx))
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        on_open(&open_key, window, cx)
+                    })
             } else {
                 d.opacity(0.55)
             }
@@ -133,12 +138,37 @@ pub fn select_row(
                         .bg(Theme::SURFACE_95)
                         .border_1()
                         .border_color(Theme::DIALOG_BORDER)
-                        .on_mouse_down_out(move |_, window, cx| on_toggle(window, cx))
+                        .on_mouse_down_out(move |_, window, cx| on_close(&close_key, window, cx))
                         .children(items),
                 ),
         ))
     });
     row(key, &text, None).child(div().relative().flex_none().child(pill).children(list))
+}
+
+/// Which select of a page is open. `close` only closes the given key, so a close and an
+/// open from the same press land on the open one in either order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OpenSelect(Option<String>);
+
+impl OpenSelect {
+    pub fn open(&mut self, key: &str) {
+        self.0 = Some(key.to_string());
+    }
+
+    pub fn close(&mut self, key: &str) {
+        if self.is_open(key) {
+            self.0 = None;
+        }
+    }
+
+    pub fn close_all(&mut self) {
+        self.0 = None;
+    }
+
+    pub fn is_open(&self, key: &str) -> bool {
+        self.0.as_deref() == Some(key)
+    }
 }
 
 fn option_item(
@@ -338,6 +368,26 @@ mod tests {
         assert!(!is_partial_int("--3", true));
         // Longer than an i64 can hold.
         assert!(!is_partial_int("1234567890123456789", false));
+    }
+
+    #[test]
+    fn open_select_is_order_independent() {
+        let mut a_then_b = OpenSelect::default();
+        a_then_b.open("a");
+        // Pressing pill B while A is open: close(a) and open(b), in either order.
+        a_then_b.close("a");
+        a_then_b.open("b");
+        let mut b_then_a = OpenSelect::default();
+        b_then_a.open("a");
+        b_then_a.open("b");
+        b_then_a.close("a");
+        assert_eq!(a_then_b, b_then_a);
+        assert!(b_then_a.is_open("b") && !b_then_a.is_open("a"));
+        b_then_a.close("b");
+        assert!(!b_then_a.is_open("b"));
+        b_then_a.open("c");
+        b_then_a.close_all();
+        assert!(!b_then_a.is_open("c"));
     }
 
     #[test]

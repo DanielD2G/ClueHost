@@ -33,7 +33,8 @@ pub struct SettingsModel {
     /// Unsaved edits, ordered so the patch is deterministic.
     edits: BTreeMap<String, String>,
     connected: bool,
-    saving: bool,
+    /// The edits sent by the save awaiting its reply; `Some` while saving.
+    in_flight: Option<BTreeMap<String, String>>,
     last_result: Option<SaveOutcome>,
     last_error: Option<String>,
 }
@@ -54,6 +55,16 @@ impl SettingsModel {
     /// edits stay, except the ones the new values made redundant.
     pub fn load(&mut self, values: HashMap<String, String>) {
         self.loaded = values;
+        self.prune_redundant_edits();
+    }
+
+    /// Leaves saving without settling anything; edits equal to the host's values go.
+    fn end_save(&mut self) {
+        self.in_flight = None;
+        self.prune_redundant_edits();
+    }
+
+    fn prune_redundant_edits(&mut self) {
         let redundant: Vec<String> = self
             .edits
             .iter()
@@ -65,11 +76,12 @@ impl SettingsModel {
         }
     }
 
-    /// Records an edit; editing back to the host's value drops it.
+    /// Records an edit; editing back to the host's value drops it. While a save is in
+    /// flight the edit is always kept: the reply decides which edits it settled.
     pub fn edit(&mut self, key: &str, value: String) {
         self.last_result = None;
         self.last_error = None;
-        if self.same_as_loaded(key, &value) {
+        if self.in_flight.is_none() && self.same_as_loaded(key, &value) {
             self.edits.remove(key);
         } else {
             self.edits.insert(key.to_string(), value);
@@ -123,7 +135,7 @@ impl SettingsModel {
     }
 
     pub fn can_save(&self) -> bool {
-        self.is_dirty() && self.connected && !self.saving && self.edits_valid()
+        self.is_dirty() && self.connected && self.in_flight.is_none() && self.edits_valid()
     }
 
     /// The patch to send, marking the model as saving; `None` when it can't save now.
@@ -131,14 +143,14 @@ impl SettingsModel {
         if !self.can_save() {
             return None;
         }
-        self.saving = true;
+        self.in_flight = Some(self.edits.clone());
         self.last_result = None;
         self.last_error = None;
         Some(self.patch())
     }
 
     pub fn is_saving(&self) -> bool {
-        self.saving
+        self.in_flight.is_some()
     }
 
     /// The first validation message of the current value of `key`, if it was edited.
@@ -149,7 +161,10 @@ impl SettingsModel {
 
     pub fn visible(&self, field: &Field) -> bool {
         match &field.visible_when {
-            Some((key, equals)) => self.value(key) == equals,
+            Some((key, equals)) => match self.schema.field(key) {
+                Some(controller) => same_value(controller, self.value(key), equals),
+                None => self.value(key) == equals,
+            },
             None => true,
         }
     }
@@ -158,7 +173,8 @@ impl SettingsModel {
         match &field.kind {
             FieldKind::Bool => (value != "enabled" && value != "disabled").then_some(INVALID_BOOL),
             FieldKind::Int { min, max, .. } => {
-                let Ok(n) = value.parse::<i64>() else {
+                // Only an optional minus and digits: no "+5", no "007", no spaces.
+                let Some(n) = value.parse::<i64>().ok().filter(|n| n.to_string() == value) else {
                     return Some(INVALID_NUMBER);
                 };
                 if min.is_some_and(|m| n < m) {
@@ -182,8 +198,8 @@ impl SettingsModel {
     pub fn set_connected(&mut self, connected: bool) {
         self.connected = connected;
         if !connected {
-            // The reply to an in-flight save is lost with the connection.
-            self.saving = false;
+            // The reply to an in-flight save is lost with the connection; the edits stay.
+            self.end_save();
         }
     }
 
@@ -191,8 +207,13 @@ impl SettingsModel {
         self.connected
     }
 
-    /// A `settings.set` success: the edits become the host's values.
+    /// A `settings.set` success: the edits it sent become the host's values. An edit made
+    /// after the save began stays unless it equals what was saved.
     pub fn on_saved(&mut self, result: &Value) {
+        // A reply to a save the model already gave up on (disconnect) settles nothing.
+        let Some(sent) = self.in_flight.take() else {
+            return;
+        };
         let flag = |name: &str| result.get(name).and_then(Value::as_bool).unwrap_or(false);
         self.last_result = Some(if flag("restart_required") {
             SaveOutcome::RestartRequired
@@ -202,15 +223,18 @@ impl SettingsModel {
             SaveOutcome::AppliedNow
         });
         self.last_error = None;
-        self.saving = false;
-        for (k, v) in std::mem::take(&mut self.edits) {
+        for (k, v) in sent {
             self.loaded.insert(k, v);
         }
+        self.prune_redundant_edits();
     }
 
     /// A `settings.set` failure: the edits stay so the user can fix them and retry.
     pub fn on_save_failed(&mut self, code: &str, message: &str) {
-        self.saving = false;
+        if self.in_flight.is_none() {
+            return;
+        }
+        self.end_save();
         self.last_result = None;
         self.last_error = Some(if code == "invalid_value" && !message.is_empty() {
             message.to_string()
@@ -460,6 +484,111 @@ mod tests {
     }
 
     #[test]
+    fn edit_during_save_survives_the_reply() {
+        let mut m = model();
+        m.edit("max_bitrate", "30000".into());
+        m.begin_save();
+        m.edit("max_bitrate", "40000".into());
+        m.edit("hevc_mode", "2".into());
+        m.on_saved(&json!({"applied_now": true}));
+        assert!(m.is_dirty());
+        assert!(m.is_edited("max_bitrate"));
+        assert_eq!(m.value("max_bitrate"), "40000");
+        assert!(m.can_save());
+        // The next save sends the later edits against the saved value.
+        assert_eq!(
+            m.patch(),
+            json!({"values": {"hevc_mode": "2", "max_bitrate": "40000"}})
+        );
+    }
+
+    #[test]
+    fn edit_during_save_back_to_the_old_value_is_kept() {
+        let mut m = model();
+        m.load(loaded(&[("max_bitrate", "10000")]));
+        m.edit("max_bitrate", "30000".into());
+        m.begin_save();
+        m.edit("max_bitrate", "10000".into());
+        m.on_saved(&json!({"applied_now": true}));
+        assert_eq!(m.value("max_bitrate"), "10000");
+        assert!(m.can_save());
+    }
+
+    #[test]
+    fn edit_equal_to_the_saved_value_is_settled() {
+        let mut m = model();
+        m.edit("max_bitrate", "30000".into());
+        m.begin_save();
+        m.edit("max_bitrate", "3000".into());
+        m.edit("max_bitrate", "30000".into());
+        m.on_saved(&json!({"applied_now": true}));
+        assert!(!m.is_dirty());
+        assert_eq!(m.value("max_bitrate"), "30000");
+    }
+
+    #[test]
+    fn reload_during_save_does_not_lose_the_sent_value() {
+        let mut m = model();
+        m.edit("max_bitrate", "30000".into());
+        m.begin_save();
+        m.load(loaded(&[("hevc_mode", "1")]));
+        m.on_saved(&json!({"applied_now": true}));
+        assert_eq!(m.value("max_bitrate"), "30000");
+        assert_eq!(m.value("hevc_mode"), "1");
+        assert!(!m.is_dirty());
+    }
+
+    #[test]
+    fn failed_or_dropped_save_keeps_every_edit() {
+        let mut m = model();
+        m.edit("max_bitrate", "30000".into());
+        m.begin_save();
+        m.edit("hevc_mode", "2".into());
+        m.on_save_failed("internal", "boom");
+        assert!(m.is_edited("max_bitrate") && m.is_edited("hevc_mode"));
+        assert!(m.can_save());
+
+        m.begin_save();
+        m.set_connected(false);
+        assert!(!m.is_saving());
+        assert!(m.is_edited("max_bitrate") && m.is_edited("hevc_mode"));
+        m.set_connected(true);
+        assert!(m.can_save());
+        // A late reply after a reconnect settles nothing.
+        m.on_saved(&json!({"applied_now": true}));
+        assert!(m.is_edited("max_bitrate"));
+        assert_eq!(m.result_text(), None);
+    }
+
+    #[test]
+    fn int_rejects_non_canonical_numbers() {
+        let m = model();
+        let f = field(&m, "max_bitrate");
+        for bad in ["+5", "007", " 5", "5 ", "-0", "1e3"] {
+            assert_eq!(
+                SettingsModel::validate(&f, bad),
+                Some(INVALID_NUMBER),
+                "{bad}"
+            );
+        }
+        assert_eq!(SettingsModel::validate(&f, "5"), None);
+        assert_eq!(SettingsModel::validate(&f, "0"), None);
+    }
+
+    #[test]
+    fn visible_when_reads_a_bool_controller_by_meaning() {
+        let mut m = model();
+        let mut f = field(&m, "sunshine_name");
+        f.visible_when = Some(("stream_audio".into(), "enabled".into()));
+        m.load(loaded(&[("stream_audio", "true")]));
+        assert!(m.visible(&f));
+        m.load(loaded(&[("stream_audio", "1")]));
+        assert!(m.visible(&f));
+        m.edit("stream_audio", "disabled".into());
+        assert!(!m.visible(&f));
+    }
+
+    #[test]
     fn saving_blocks_a_second_save() {
         let mut m = model();
         m.edit("max_bitrate", "30000".into());
@@ -518,6 +647,7 @@ mod tests {
         // Edits stay, and saving can be retried.
         assert!(m.is_dirty());
         assert!(m.can_save());
+        m.begin_save();
         m.on_save_failed("disconnected", "pipe closed");
         assert_eq!(m.error_text(), Some(SAVE_FAILED));
         m.edit("max_bitrate", "31000".into());
