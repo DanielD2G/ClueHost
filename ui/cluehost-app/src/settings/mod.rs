@@ -13,7 +13,7 @@ use crate::form::{
 };
 use crate::theme::Theme;
 use crate::widgets::{alert, button, icon, section_label, Icon, Kind, Size};
-use cluehost_client::ClientHandle;
+use cluehost_client::{ClientHandle, SLOW_CALL_TIMEOUT};
 use cluehost_proto::ErrorBody;
 use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::prelude::*;
@@ -479,7 +479,9 @@ impl SettingsView {
         let generation = self.save_generation;
         let client = self.client.clone();
         cx.spawn(async move |this, cx| {
-            let result = client.call("settings.set", patch).await;
+            let result = client
+                .call_with_timeout("settings.set", patch, SLOW_CALL_TIMEOUT)
+                .await;
             this.update(cx, |this, cx| {
                 if this.save_generation != generation {
                     return;

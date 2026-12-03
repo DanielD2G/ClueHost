@@ -286,6 +286,40 @@ async fn unanswered_call_times_out() {
 }
 
 #[tokio::test]
+async fn call_with_timeout_outlives_the_client_timeout() {
+    let name = unique_pipe();
+    let server = new_server(&name);
+    let (h, rx) = ClientHandle::spawn_with_timeout(
+        &name,
+        Duration::from_millis(100),
+        Duration::from_millis(200),
+    );
+    let mut srv = Srv::handshake(server).await;
+    wait_state(&rx, is_connected).await;
+
+    let server_task = tokio::spawn(async move {
+        let req = srv.read_req().await;
+        // Past the client's 200 ms, within the call's own 2 s.
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        srv.reply_ok(&req["id"], json!({"saved": true})).await;
+        srv
+    });
+    let result = h
+        .call_with_timeout("settings.set", json!({}), Duration::from_secs(2))
+        .await;
+    assert_eq!(result.unwrap(), json!({"saved": true}));
+    let mut srv = server_task.await.unwrap();
+
+    // A short per-call timeout still expires.
+    let err = h
+        .call_with_timeout("apps.set_cover", json!({}), Duration::from_millis(100))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "timeout");
+    assert_eq!(srv.read_req().await["cmd"], "apps.set_cover");
+}
+
+#[tokio::test]
 async fn oversized_line_drops_connection() {
     let name = unique_pipe();
     let server = new_server(&name);

@@ -7,7 +7,7 @@ pub mod model;
 use crate::form::text_input;
 use crate::theme::Theme;
 use crate::widgets::{alert, button, chip, icon, pref_row, Icon, Kind, Size};
-use cluehost_client::ClientHandle;
+use cluehost_client::{ClientHandle, SLOW_CALL_TIMEOUT};
 use cluehost_proto::ErrorBody;
 use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::prelude::*;
@@ -408,7 +408,10 @@ impl AppsView {
             let covered = match (&saved, &uuid, cover) {
                 (Ok(_), Some(uuid), Some(cover)) => {
                     let args = json!({ "uuid": uuid, "png_or_jpeg_base64": cover.base64 });
-                    client.call("apps.set_cover", args).await.map(|_| ())
+                    client
+                        .call_with_timeout("apps.set_cover", args, SLOW_CALL_TIMEOUT)
+                        .await
+                        .map(|_| ())
                 }
                 // Saved, but with no uuid to put the cover on.
                 (Ok(_), None, Some(_)) => Err(ErrorBody {

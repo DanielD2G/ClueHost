@@ -24,6 +24,10 @@ use windows_sys::Win32::Storage::FileSystem::{
 /// Plazo de una llamada sin respuesta.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Plazo para llamadas que escriben a disco o convierten imagenes (`settings.set`,
+/// `apps.set_cover`), con `call_with_timeout`.
+pub const SLOW_CALL_TIMEOUT: Duration = Duration::from_secs(30);
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum ConnectionState {
     Connecting,
@@ -42,6 +46,8 @@ pub enum ClientEvent {
 struct CallMsg {
     cmd: String,
     args: Value,
+    /// `None`: el plazo del cliente.
+    timeout: Option<Duration>,
     reply: oneshot::Sender<Result<Value, ErrorBody>>,
 }
 
@@ -99,10 +105,30 @@ impl ClientHandle {
 
     /// Error code "disconnected" si no hay conexion; sin respuesta a tiempo, "timeout".
     pub async fn call(&self, cmd: &str, args: Value) -> Result<Value, ErrorBody> {
+        self.send_call(cmd, args, None).await
+    }
+
+    /// Como `call`, con plazo propio para esta llamada.
+    pub async fn call_with_timeout(
+        &self,
+        cmd: &str,
+        args: Value,
+        timeout: Duration,
+    ) -> Result<Value, ErrorBody> {
+        self.send_call(cmd, args, Some(timeout)).await
+    }
+
+    async fn send_call(
+        &self,
+        cmd: &str,
+        args: Value,
+        timeout: Option<Duration>,
+    ) -> Result<Value, ErrorBody> {
         let (reply, rx) = oneshot::channel();
         let msg = CallMsg {
             cmd: cmd.to_owned(),
             args,
+            timeout,
             reply,
         };
         if self.tx.send(msg).is_err() {
@@ -234,7 +260,7 @@ impl Worker {
                             }
                             pending.insert(id, Pending {
                                 reply: Reply::User(m.reply),
-                                deadline: Instant::now() + self.call_timeout,
+                                deadline: Instant::now() + m.timeout.unwrap_or(self.call_timeout),
                             });
                         }
                     },
