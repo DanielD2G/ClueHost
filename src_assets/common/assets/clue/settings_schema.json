@@ -575,7 +575,7 @@
         },
         {
           "id": "display_remote_monitor",
-          "label": "Remote monitor",
+          "label": "Remote Monitor",
           "fields": [
             {
               "key": "virtual_display_max_clients",
@@ -599,7 +599,7 @@
             {
               "key": "remote_monitor_mute_audio",
               "kind": "bool",
-              "label": "Mute audio on remote monitor",
+              "label": "Mute audio on Remote Monitor",
               "description": "Send picture and input without sending game or desktop audio to the Remote Monitor client.",
               "default": "disabled",
               "restart": false
@@ -607,7 +607,7 @@
             {
               "key": "remote_monitor_disconnect_on_stream_end",
               "kind": "bool",
-              "label": "Remove it when the remote monitor stream ends",
+              "label": "Remove it when the Remote Monitor stream ends",
               "description": "Remove the client's extra monitor when its stream finishes. Leave this off to keep the monitor ready for Resume.",
               "default": "disabled",
               "restart": false

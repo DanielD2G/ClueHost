@@ -72,6 +72,8 @@ KEEP_WORDS = {
 KEEP_PHRASES = [
     ("Intel", "Quick", "Sync"),
     ("Lossless", "Scaling"),
+    ("Remote", "Monitor"),  # feature and app-tile names
+    ("Remote", "Input"),
 ]
 WORD_MAP = {"Id": "ID"}
 
@@ -147,7 +149,9 @@ def self_check():
         "HEVC Support": "HEVC support",
         "Display Id": "Display ID",
         "Audio Sink": "Audio sink",
-        "Remote Monitor": "Remote monitor",
+        "Remote Monitor": "Remote Monitor",
+        "Mute Audio On Remote Input": "Mute audio on Remote Input",
+        "Remote Desktop": "Remote desktop",
         "Map Right Alt key to Windows key": "Map right Alt key to Windows key",
         "Home/Guide Button Emulation Timeout": "Home/Guide button emulation timeout",
         "Native Pen/Touch Support": "Native pen/touch support",
