@@ -35,7 +35,7 @@ test('every key in the tier lists is a setting, and no key has two tiers', () =>
       assert.equal(tierOf(key), name, key);
     }
   }
-  assert.deepEqual([GAMES_PAGE_KEYS.length, ALWAYS_ON.length, DIAGNOSTICS.length], [15, 17, 4]);
+  assert.deepEqual([GAMES_PAGE_KEYS.length, ALWAYS_ON.length, DIAGNOSTICS.length], [15, 0, 0]);
   // No expert tier: those settings are everyday ones in their topic tab.
   assert.equal('EXPERT_KEYS' in tiers, false);
   assert.equal(tierOf('amd_preanalysis'), 'everyday');
@@ -95,11 +95,8 @@ test('every setting but the Debug switches and launcher options shows in its top
   assert.equal('expertGroups' in advanced, false);
   assert.ok(keysOf(advanced.groups).includes('min_log_level'));
   assert.ok(!advanced.groups.some((group) => group.name.includes(' › ')));
-  // Debug switches hold the always-on and diagnostic settings, and nothing else.
-  assert.deepEqual(keysOf(advanced.groups.filter((group) => group.name === DEBUG_GROUP)).sort(), [...ALWAYS_ON, ...DIAGNOSTICS].sort());
-  // A Debug switch that was turned off also shows where it came from.
-  const warp = layoutOf('picture', { changed: (setting) => setting.key === 'frame_warp' });
-  assert.ok(warp.groups.find((group) => group.name === 'Frame pacing')?.settings.some((setting) => setting.key === 'frame_warp'));
+  // Debug switches is empty once always-on and diagnostic keys are retired.
+  assert.deepEqual(keysOf(advanced.groups.filter((group) => group.name === DEBUG_GROUP)), []);
 });
 
 test('a setting its choices hide stays out of the tab even when changed', () => {
@@ -137,7 +134,6 @@ test('a setting is found where it shows: links, older anchors and the quick swit
   assert.equal(settingLink('amd_preanalysis'), '/settings/picture?setting=amd_preanalysis');
   assert.equal(settingHref(byKey.get('stream_preset')), '/settings/picture?setting=stream_preset');
   assert.equal(settingHref(byKey.get('steam_enabled')), '/settings/games?setting=steam_enabled');
-  assert.equal(placeText(byKey.get('frame_warp')), 'Advanced › Debug switches');
   assert.equal(placeText(byKey.get('stream_preset')), 'Picture › Preset');
   const found = results(amf.label, { apps: [], clients: [] }).find((group) => group.id === 'settings');
   const entry = found.entries.find((candidate) => candidate.id === 'setting:amd_preanalysis');
@@ -150,7 +146,7 @@ test('a setting is found where it shows: links, older anchors and the quick swit
   assert.deepEqual(movedAnchor('advanced', 'advanced-logging'), { tab: 'advanced', anchor: 'logging' });
   assert.equal(movedAnchor('advanced', 'logging'), null);
   assert.equal(movedAnchor('advanced', 'debug-switches'), null);
-  assert.deepEqual(movedAnchor('picture', 'capture-troubleshooting'), { tab: 'advanced', anchor: 'debug-switches' });
+  assert.equal(movedAnchor('picture', 'capture-troubleshooting'), null);
   assert.equal(movedAnchor('picture', 'hdr'), null);
   assert.equal(movedAnchor('games', 'steam-options'), null);
   assert.equal(movedAnchor('games', 'app-behavior'), null);
@@ -177,12 +173,10 @@ test('the page decides "changed" with askedFor: stored values, unsaved edits, an
   const page = await readFile(new URL('./src/pages/Settings.svelte', import.meta.url), 'utf8');
   assert.match(page, /askedFor\(setting, edits, config, pending\)/);
   const asked = (stored, edits = {}, pending = new Set()) => (setting) => askedFor(setting, edits, stored, pending);
-  const stored = { bitrate_adaptation: 'delay', frame_warp: 'disabled' };
-  const advanced = layoutOf('advanced', { changed: asked(stored) });
-  assert.ok(keysOf(advanced.groups).includes('frame_warp'));
-  const picture = layoutOf('picture', { changed: asked(stored) });
-  assert.ok(keysOf(picture.groups).includes('frame_warp'));
-  assert.ok(!keysOf(layoutOf('picture', { changed: asked({}) }).groups).includes('frame_warp'));
+  const stored = { bitrate_adaptation: 'delay', epic_exclude_games: ['Foo'] };
+  const games = layoutOf('games', { changed: asked(stored) });
+  assert.ok(keysOf(games.groups).includes('epic_exclude_games'));
+  assert.ok(!keysOf(layoutOf('games', { changed: asked({}) }).groups).includes('epic_exclude_games'));
   const edited = layoutOf('picture', { changed: asked({}, {}, new Set(['stream_preset'])) });
   assert.ok(keysOf(edited.groups).includes('stream_preset'));
 });
@@ -199,10 +193,6 @@ test('a changed launcher option shows in the Games tab', () => {
   assert.ok(keysOf(layout.groups).includes('epic_exclude_games'));
 });
 
-test('turning off QR pairing shows it beside Allow pairing; HDR dynamic metadata and the NVENC power choice are everyday', () => {
-  const network = layoutOf('network', { changed: (setting) => setting.key === 'qr_pairing' });
-  const pairing = network.groups.find((group) => group.name === 'Pairing');
-  assert.ok(pairing.settings.some((setting) => setting.key === 'qr_pairing'));
-  assert.ok(pairing.settings.some((setting) => setting.key === 'enable_pairing'));
+test('HDR dynamic metadata and the NVENC power choice are everyday', () => {
   for (const key of ['hdr_dynamic_metadata', 'nvenc_latency_over_power']) assert.equal(tierOf(key), 'everyday', key);
 });

@@ -84,8 +84,6 @@ fn overrides_allow_stream_input_display_and_encoder_keys_but_not_host_settings()
         "amd_quality",
         "encoder_focus",
         "hdr_dynamic_metadata",
-        "hdr_dolby_vision",
-        "hdr_hlg",
         "frame_limiter_fps_limit",
         "packet_pacing",
     ] {
@@ -252,8 +250,7 @@ fn nvenc_settings_are_kept_and_overridable() {
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
         })
         .collect();
-    assert!(keys.len() >= 17, "{keys:?}");
-    assert!(keys.contains("nvenc_realtime_hags"), "{keys:?}");
+    assert!(keys.len() >= 15, "{keys:?}");
     for key in keys {
         assert!(super::override_allowed(key), "{key}");
         assert!(!super::removed(key), "{key}");

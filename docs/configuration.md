@@ -1396,7 +1396,6 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Play together: Guest join behavior | `guest_join` | `off` (Off (join normally)) | Controls whether another paired device joining an active game becomes a guest (`off`, `ask`, or `allow`). |
 | Play together: Default guest permissions | `guest_permission` | `controller` (Controller only) | Default input access for guests unless changed per guest. Controller is safest for co-op; full input allows operating Windows. |
 | Lossless Scaling: Lossless Scaling path | `lossless_scaling_path` | empty | Path to LosslessScaling.exe or its install folder. Leave empty to auto-detect in Steam and standard locations. |
-| Lossless Scaling: Use Lossless Scaling auto-scale | `lossless_scaling_legacy_auto_detect` | `false` | Let Lossless Scaling trigger automatically instead of Rubylight sending its shortcut key. Try this if scaling fails to activate. |
 | Commands around every app: Global prep commands | `global_prep_cmd` | none | Commands run before any app starts (do) and after it exits (undo). If a do command fails, the app will not launch. |
 | Commands around every app: Global pause/resume commands | `global_state_cmd` | none | Commands run whenever any stream resumes (do) or pauses (undo), before the app's own state commands. |
 | Commands from devices: Quick PC commands | `server_cmd` | none | Custom commands devices with PC commands permission can run from their stream menu ([stream menu commands](#stream-menu-commands)). |
@@ -1465,36 +1464,6 @@ The Games tab lists these as one row, Game sources, with a link to the Games pag
 | Console: Remembered sign-in duration | `remember_me_refresh_token_ttl_seconds` | `604800` s | How long Keep me signed in stays active in a browser (up to 366 days). Lower on shared PCs. |
 | Logging: Log level | `min_log_level` | `info` (Information) | Detail level written to the Rubylight log. Applies immediately; use Debug when reporting issues. |
 | Logging: Log file path | `log_path` | `logs/butterpollo.log` | File path for the Rubylight log. Relative paths are stored inside the configuration folder. |
-| Compatibility: Legacy app ordering | `legacy_ordering` | `false` | Adds invisible characters to app names so older Moonlight clients keep custom ordering. Can break scripts that match app names. |
-| Compatibility: Integer FPS for commands | `envvar_compatibility_mode` | `false` | Pass SUNSHINE_CLIENT_FPS as a whole number (such as 60 instead of 59.940) for scripts that do not accept decimals. |
-
-#### Debug switches
-
-On for everyone, or for troubleshooting only. Turning one off is rarely needed.
-
-| Setting | Key | Default | What it does |
-| --- | --- | --- | --- |
-| Picture › HDR: Dolby Vision | `hdr_dolby_vision` | `true` | Offer Dolby Vision to compatible clients: profile 8.1 (8.4 with HLG) on HEVC HDR and profile 10.1 on AV1 HDR streams. |
-| Picture › HDR: HLG HDR | `hdr_hlg` | `true` | Offer Hybrid Log-Gamma (HLG) HDR to compatible clients on HEVC, AV1, and PyroWave streams. Other clients use HDR10. |
-| Picture › Codecs: 4:4:4 full color | `packed_444` | `true` | Allow Nightjar clients to request 4:4:4 full-resolution color over HEVC or AV1 for sharper colored text. Only activates when the client asks. |
-| Picture › Codecs: PyroWave codec | `pyrowave` | `true` | Allow compatible clients to request PyroWave, an ultra-low-latency GPU codec that requires high bandwidth and fast wired Ethernet. |
-| Picture › Bitrate and network: Pace packets after loss | `keyframe_loss_pacing` | `true` | Automatically space packets more evenly for the rest of the stream after a lost keyframe or repeated packet loss, without lowering bitrate. |
-| Picture › Frame pacing: Steady grid timing | `wgc_pacing_smoothing` | `true` | Keep Fixed grid pacing on a consistent clock so one late frame does not delay subsequent frames. |
-| Picture › Frame pacing: Dynamic resolution and FPS | `stream_reconfigure` | `true` | Allow compatible clients to change stream resolution or frame rate mid-stream without reconnecting (such as unfolding a phone). |
-| Picture › Frame pacing: Frame Warp | `frame_warp` | `true` | Allow Nightjar clients to use Frame Warp for instant camera-turn response. See [Frame Warp](frame-warp.md). |
-| Picture › Capture troubleshooting: Zero-copy GPU encoding | `wgc_direct_encoder_input` | `true` | Troubleshooting: hand captured frames directly to the encoder in GPU memory. Turning off copies frames through RAM, adding latency and CPU load. |
-| Picture › Capture troubleshooting: GPU compute color conversion | `gpu_compute_conversion` | `true` | Troubleshooting: run frame copy and color conversion on the GPU compute queue so encoding does not stall behind games. |
-| Picture › NVIDIA NVENC: Frame time guard | `nvenc_frame_budget_guard` | `true` | Automatically drops to a faster NVENC preset if the selected preset cannot keep up with the stream resolution and FPS. |
-| Picture › NVIDIA NVENC: Realtime GPU priority (HAGS) | `nvenc_realtime_hags` | `true` | Run encoding at realtime GPU priority when Hardware-Accelerated GPU Scheduling is enabled so heavy games do not starve NVENC. |
-| Sound & controls › Sound: Audio passthrough (PCM / Dolby) | `audio_passthrough` | `true` | Allow clients to request uncompressed PCM, Dolby Digital, or Dolby Digital Plus instead of Opus for TVs and AV receivers. |
-| Sound & controls › Sound: 7.1.4 surround audio | `audio_surround_714` | `true` | Allow clients to request 7.1.4 surround audio with height channels. Height channels stay silent unless your playback device supports them. |
-| Network › Streams: Seamless network roaming | `client_roaming` | `true` | Keep a stream alive when a client switches networks (for example, Wi-Fi to mobile data) without reconnecting. |
-| Network › Streams: Bandwidth test | `bandwidth_probe` | `true` | Allow paired devices to run a brief download test to estimate network speed before choosing a bitrate. |
-| Network › Pairing: QR code pairing | `qr_pairing` | `true` | Always on (listed under Debug switches). Displays a 3-minute one-time QR code on Home and Devices for Nightjar pairing. |
-| Picture › Capture troubleshooting: Capture poll interval | `capture_poll_interval_us` | `500` µs | Troubleshooting: wait time in microseconds between capture checks when idle. Lower values use more CPU; default is 500 µs. |
-| Picture › Capture troubleshooting: Predictive capture polling | `capture_predictive_poll` | `false` | Troubleshooting for Desktop Duplication: polls more frequently just before the next frame is due. Leave off unless testing. |
-| Picture › Capture troubleshooting: Sync capture to encode | `wgc_slot_aligned_publish` | `false` | With Windows Graphics Capture, waits until right before encoding to grab the newest frame. Helpful when monitor Hz is much higher than stream FPS. |
-| Picture › Bitrate and network: Packet burst limit | `video_max_batch_size_kb` | `64` (64 KiB) | Troubleshooting: maximum video packet burst sent at once. Smaller bursts can help sensitive Wi-Fi routers at higher CPU cost. |
 <!-- END GENERATED SETTINGS -->
 
 ## Further reference

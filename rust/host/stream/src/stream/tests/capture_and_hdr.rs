@@ -470,14 +470,6 @@ fn shared_capture_respects_compute_overrides_and_independent_frame_phases() {
         .values
         .insert("wgc_compute_copy".into(), "true".into());
     assert_eq!(default, key(&changed, "first"));
-    changed
-        .values
-        .insert("gpu_compute_conversion".into(), "false".into());
-    assert_ne!(default, key(&changed, "first"));
-    changed
-        .values
-        .insert("wgc_slot_aligned_publish".into(), "true".into());
-    assert_ne!(key(&changed, "first"), key(&changed, "second"));
 }
 #[test]
 fn gamestream_hdr_falls_back_to_sdr_only_when_display_and_source_stay_sdr() {

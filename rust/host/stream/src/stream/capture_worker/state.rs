@@ -15,13 +15,11 @@ pub(in crate::stream) struct CaptureKey {
     hdr: bool,
     adapter: String,
     adapter_id: String,
-    phase: String,
     /// A session following an app window (`capture_window = window`) or targeting a specific
     /// window must not share a capture source with a plain display stream or another session's
     /// window target.
     capture_window: bool,
     window_session: String,
-    compute: bool,
     wgc_compute: bool,
     wgc_user_helper: bool,
     wgc_high_rate: bool,
@@ -57,12 +55,6 @@ impl CaptureKey {
             hdr,
             adapter: config::adapter_name(config).into(),
             adapter_id: config::adapter_pnp_id(config).into(),
-            phase: if config::wgc_slot_aligned_publish(config) {
-                phase
-            } else {
-                ""
-            }
-            .into(),
             capture_window,
             window_session: if capture_window || is_window_target {
                 phase
@@ -70,7 +62,6 @@ impl CaptureKey {
                 ""
             }
             .into(),
-            compute: config::gpu_compute_conversion(config),
             wgc_compute: config::wgc_compute_copy(config),
             wgc_user_helper: config::wgc_user_helper(config),
             wgc_high_rate: !matches!(kind, "ddx" | "dxgi") && config::wgc_high_rate_capture(config),
@@ -267,9 +258,8 @@ mod tests {
 
     #[test]
     fn capture_key_separates_window_capture_and_window_targets_from_shared_display_streams() {
-        let display_cfg = Config::parse("wgc_slot_aligned_publish=false\n").unwrap();
-        let window_cfg =
-            Config::parse("wgc_slot_aligned_publish=false\ncapture_window=window\n").unwrap();
+        let display_cfg = Config::default();
+        let window_cfg = Config::parse("capture_window=window\n").unwrap();
 
         // Plain display streams with slot-aligned publish off share one capture across sessions.
         assert_eq!(

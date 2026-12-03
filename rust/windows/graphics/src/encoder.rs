@@ -145,6 +145,15 @@ impl Encoder {
         tuning: &butterpollo_config::config::Config,
         warnings: &std::sync::Arc<dyn WarningSink>,
     ) -> Result<Self> {
+        Self::new_gpu_reported_with_compute(config, image, tuning, warnings, true)
+    }
+    pub fn new_gpu_reported_with_compute(
+        config: &Negotiated,
+        image: &GpuImage,
+        tuning: &butterpollo_config::config::Config,
+        warnings: &std::sync::Arc<dyn WarningSink>,
+        allow_compute: bool,
+    ) -> Result<Self> {
         warnings.clear("encoder_conversion");
         warnings.clear("encoder_frame_size");
         // A replacement encoder establishes its own refresh policy. Discard
@@ -174,12 +183,13 @@ impl Encoder {
                 image,
                 tuning,
                 warnings.clone(),
+                allow_compute,
             )?))
         } else if backend(&image.gpu, tuning)? == "nvenc" {
             // As on AMF: convert on the compute queue and encode on its D3D12
             // device, or on the graphics queue when that is unavailable.
             let compute = if crate::nvenc::supports_compute(config)
-                && crate::compute::enabled(tuning)
+                && allow_compute
                 && crate::compute::shareable(&image.texture)
             {
                 match crate::compute::Compute::for_device(&image.gpu.device) {
@@ -190,7 +200,7 @@ impl Encoder {
                     }
                 }
             } else {
-                if crate::nvenc::supports_compute(config) && crate::compute::enabled(tuning) {
+                if crate::nvenc::supports_compute(config) && allow_compute {
                     warnings.set("encoder_conversion", "NVENC compute conversion unavailable: the capture texture cannot be shared. Converting on the graphics queue; lower game GPU load or update the NVIDIA driver if frames are delayed.");
                 }
                 None
@@ -230,7 +240,7 @@ impl Encoder {
             // game that fills the GPU's graphics queue.
             // AMF rejects 4:4:4 regardless of which queue converts the input.
             let compute = if !config.yuv444
-                && crate::compute::enabled(tuning)
+                && allow_compute
                 && crate::compute::shareable(&image.texture)
             {
                 match crate::compute::Compute::for_device(&image.gpu.device) {
@@ -241,7 +251,7 @@ impl Encoder {
                     }
                 }
             } else {
-                if !config.yuv444 && crate::compute::enabled(tuning) {
+                if !config.yuv444 && allow_compute {
                     warnings.set("encoder_conversion", "AMF compute conversion unavailable: the capture texture cannot be shared. Converting on the graphics queue; lower game GPU load or update the AMD driver if frames are delayed.");
                 }
                 None

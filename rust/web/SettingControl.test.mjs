@@ -174,7 +174,6 @@ test('hardware metrics are on by default with a bounded interval and an optional
 
 test('integer controls with larger increments accept any whole number and reject fractions', () => {
   for (const [key, whole, fractional] of [
-    ['capture_poll_interval_us', 501, 500.5],
     ['dd_config_revert_delay', 150, 150.5],
   ]) {
     const setting = schema.settings.find(setting => setting.key === key);

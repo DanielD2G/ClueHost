@@ -367,7 +367,8 @@ fn settings_under_an_earlier_name_are_read_under_the_current_one() {
     assert_eq!(c.get("nvenc_split_encode", "auto"), "driver_decides");
     assert_eq!(c.integer("hdr_peak_brightness", 0), 1400);
     assert_eq!(c.get("virtual_display_refresh", ""), "vrr");
-    assert!(!c.packed_444());
+    assert!(!c.values.contains_key("experimental_packed_444"));
+    assert!(!c.values.contains_key("packed_444"));
     for (old, _) in RENAMED_KEYS {
         assert!(!c.values.contains_key(*old), "{old}");
     }
@@ -512,18 +513,17 @@ fn a_setting_sent_under_an_earlier_name_is_saved_under_the_current_one() {
     assert!(!config.values.contains_key("rtss_install_path"));
 }
 
-/// A Vibepollo or earlier Rubylight file that holds the renamed settings: the
-/// host reads them under their current names (`virtual_display_refresh`,
-/// `packed_444`) with the same meaning, and saves them under those.
+/// A Vibepollo or earlier Rubylight file that holds `frame_limiter_auto_virtual_framegen`
+/// (renamed to `virtual_display_refresh`) and `experimental_packed_444` (retired and dropped).
 #[test]
-fn the_virtual_display_refresh_and_full_chroma_keep_their_values_under_new_names() {
+fn the_virtual_display_refresh_keeps_its_value_and_packed_444_is_dropped() {
     let c = Config::parse(
         "# Vibepollo\nframe_limiter_auto_virtual_framegen = enabled\nexperimental_packed_444 = false\n",
     )
     .unwrap();
-    assert!(!c.packed_444());
     assert_eq!(c.get("virtual_display_refresh", ""), "enabled");
-    assert_eq!(c.get("packed_444", ""), "false");
+    assert!(!c.values.contains_key("packed_444"));
+    assert!(!c.values.contains_key("experimental_packed_444"));
     let text = c.text();
     assert!(
         !text.contains("frame_limiter_auto_virtual_framegen"),
@@ -540,11 +540,11 @@ fn the_virtual_display_refresh_and_full_chroma_keep_their_values_under_new_names
     .unwrap();
     change(&mut config, "experimental_packed_444", "false").unwrap();
     assert_eq!(config.get("virtual_display_refresh", ""), "disabled");
-    assert!(!config.packed_444());
+    assert!(!config.values.contains_key("packed_444"));
     assert!(!config.values.contains_key("experimental_packed_444"));
-    // An app or a device may still set both.
-    assert!(override_allowed("virtual_display_refresh") && override_allowed("packed_444"));
-    assert_eq!(current_name("experimental_packed_444"), "packed_444");
+    assert!(override_allowed("virtual_display_refresh"));
+    assert!(!override_allowed("packed_444"));
+    assert!(removed("experimental_packed_444") && removed("packed_444"));
     assert_eq!(
         current_name("frame_limiter_auto_virtual_framegen"),
         "virtual_display_refresh"
@@ -657,15 +657,13 @@ fn an_app_record_is_brought_to_the_current_names() {
             "virtual-display": true,
             "gen1-framegen-fix": true,
             "config-overrides": {
-                "packed_444": false,
                 "virtual_display_refresh": "enabled",
                 // Alone, it folds over the host's Display HDR when applied.
                 "dd_hdr_request_override": "force_on",
                 "max_bitrate": 50000
             },
             "device-overrides": {"tv": {"config-overrides": {
-                "dd_hdr_option": "disabled",
-                "packed_444": true
+                "dd_hdr_option": "disabled"
             }}}
         })
     );

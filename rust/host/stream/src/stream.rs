@@ -754,7 +754,13 @@ impl Media {
         rtx_hdr_peak: Option<u16>,
     ) -> Result<()> {
         let stream = s.effective_config();
-        *encoder = Some(wb::new_encoder_gpu(&stream, first, c, &s.launch.warnings)?);
+        *encoder = Some(wb::new_encoder_gpu(
+            &stream,
+            first,
+            c,
+            &s.launch.warnings,
+            true,
+        )?);
         *s.encoder.write().unwrap() = encoder.as_ref().unwrap().backend().into();
         let source_refresh_hz =
             butterpollo_win_display::display::mode(&first.gpu.display.display_name)

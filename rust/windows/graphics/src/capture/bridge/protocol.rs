@@ -125,7 +125,6 @@ pub(super) fn capture_config(config: &Config) -> Config {
     const KEYS: &[&str] = &[
         "adapter_name",
         "adapter_pnp_id",
-        "gpu_compute_conversion",
         "wgc_compute_copy",
         "wgc_high_rate_capture",
         "wgc_drain_to_newest",
@@ -150,7 +149,7 @@ pub(super) fn handoff(
     config: &Config,
     warnings: &dyn butterpollo_media_policy::WarningSink,
 ) -> Option<crate::compute::Handoff> {
-    if !config.boolean("wgc_compute_copy", true) || !crate::compute::enabled(config) {
+    if !config.boolean("wgc_compute_copy", true) {
         return None;
     }
     match crate::compute::Compute::for_device(&gpu.device)

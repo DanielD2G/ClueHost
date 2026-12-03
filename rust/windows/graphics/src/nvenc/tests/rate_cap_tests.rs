@@ -481,11 +481,7 @@ fn a_driver_that_ignores_lower_vbv_on_keyframes_restores_target_vbv_and_one_fram
     // Subframe slice delivery keeps `frame_cap` unscaled so slice block sizing stays fixed.
     reset();
     let h264_4k = Negotiated { codec: 0, ..stream };
-    let mut sliced = session_with(
-        &h264_4k,
-        ApiVersion(13, 0),
-        "nvenc_vbv_increase = 400\nvideo_slice_delivery = 4\n",
-    )?;
+    let mut sliced = session_with(&h264_4k, ApiVersion(13, 0), "nvenc_vbv_increase = 400\n")?;
     assert!(sliced.subframe);
     let slot = input(&mut sliced, 22)?;
     assert_eq!(

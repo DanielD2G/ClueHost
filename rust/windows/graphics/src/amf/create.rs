@@ -162,12 +162,11 @@ impl Encoder {
         effective_config.intra_refresh =
             butterpollo_media_policy::encoder_policy::amf_intra_refresh(config)
                 || intra_refresh::av1_forced(config);
-        let slice_blocks =
-            butterpollo_media_policy::encoder_policy::slice_delivery(options, config);
+        let slice_blocks = butterpollo_media_policy::encoder_policy::slice_delivery(config);
         if slice_blocks > 0 && effective_config.intra_refresh {
             effective_config.intra_refresh = false;
             tracing::warn!(
-                "video_slice_delivery is on: intra refresh is off for this stream and a lost frame is recovered with a keyframe"
+                "slice delivery is on: intra refresh is off for this stream and a lost frame is recovered with a keyframe"
             );
         }
         if config.intra_refresh && !effective_config.intra_refresh && slice_blocks == 0 {
@@ -389,9 +388,7 @@ impl Encoder {
                 input_full: 0,
                 drain_telemetry: submit::QueueDrainTelemetry::default(),
                 unit_log: None,
-                slice_blocks: butterpollo_media_policy::encoder_policy::slice_delivery(
-                    options, config,
-                ),
+                slice_blocks: butterpollo_media_policy::encoder_policy::slice_delivery(config),
                 slices_joined: false,
                 units: Default::default(),
                 unit_held: false,

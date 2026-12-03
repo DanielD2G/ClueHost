@@ -58,14 +58,13 @@ export const CASCADE_GROUPS: readonly CascadeGroup[] = [
       'fec_percentage',
       'hevc_mode',
       'av1_mode',
-      'packed_444',
       'phase_lock',
       'frame_limiter_enable',
       'frame_limiter_provider',
       'frame_limiter_fps_limit',
     ],
   },
-  { id: 'sound', title: 'Sound', keys: ['play_audio_on_pc', 'audio_capture_mode', 'virtual_sink', 'stream_mic', 'audio_surround_714'] },
+  { id: 'sound', title: 'Sound', keys: ['play_audio_on_pc', 'audio_capture_mode', 'virtual_sink', 'stream_mic'] },
   { id: 'input', title: 'Input', keys: ['mouse_mode', 'controller'] },
 ];
 

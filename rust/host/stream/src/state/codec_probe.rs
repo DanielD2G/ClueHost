@@ -480,8 +480,7 @@ impl Host {
             .store(flags | pyrowave, std::sync::atomic::Ordering::Release);
         self.publish_standard_codecs(config, flags, crate::win_bridge::probe_packed);
         let mut retry_pyrowave = None;
-        if config.boolean("pyrowave", true) && !self.stop.load(std::sync::atomic::Ordering::Acquire)
-        {
+        if !self.stop.load(std::sync::atomic::Ordering::Acquire) {
             let result = if busy() {
                 Err(butterpollo_win_graphics::codec_probe::Interrupted.into())
             } else {

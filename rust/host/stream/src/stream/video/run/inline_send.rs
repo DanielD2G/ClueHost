@@ -136,7 +136,7 @@ impl InlineSender {
             streaming: None,
             slice_spare: Vec::new(),
             send_drop: butterpollo_media_policy::stream_policy::SendDrop::from_env(),
-            batch_kb: config::video_max_batch_size_kb(c),
+            batch_kb: 64,
             pacing_config: crate::video_send::recovery::PacingConfig::from_config(c, false),
         }
     }

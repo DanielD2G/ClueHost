@@ -54,7 +54,6 @@ impl SessionThread<'_> {
             focus_verify,
             gpu_adapter,
         } = capture;
-        let mut staging = None;
         let trace_send = tracing::enabled!(target: "pacing", tracing::Level::TRACE);
         let Started {
             automatic_pacing,
@@ -95,7 +94,7 @@ impl SessionThread<'_> {
         let mut cadence = butterpollo_media_policy::stream_policy::Cadence::new(
             Instant::now(),
             rates.period,
-            config::wgc_pacing_smoothing(&c),
+            true,
         );
         // VRR claims each frame as it arrives, but no faster than the
         // stream rate. The encoder budgets every frame from that rate,
@@ -113,8 +112,6 @@ impl SessionThread<'_> {
             || butterpollo_media_policy::stream_policy::Pacing::from_config(&c)
                 == butterpollo_media_policy::stream_policy::Pacing::Arrival;
         let source_phase_eligible = vrr || config::frame_pacing_predictive(&c);
-        // Read once: the setting is the session's, and a lookup a frame costs.
-        let direct_encoder_input = config::wgc_direct_encoder_input(&c);
         let new_pacer = |rates: &butterpollo_media_policy::reconfigure::Rates, cfg: &Config| {
             let predictive = config::frame_pacing_predictive(cfg);
             butterpollo_media_policy::stream_policy::Pacer::new(Instant::now(), rates.period)
@@ -295,11 +292,6 @@ impl SessionThread<'_> {
                     || calibration_due.is_some_and(|due| Instant::now() >= due)
                 {
                     base_config = effective_config(&h, &s.launch)?;
-                    if s.config.vrr_low_latency {
-                        base_config
-                            .values
-                            .insert("wgc_slot_aligned_publish".into(), "false".into());
-                    }
                     config_version = version;
                     runtime_config = base_config.clone();
                     s.phase_sync
@@ -358,7 +350,7 @@ impl SessionThread<'_> {
                 cadence = butterpollo_media_policy::stream_policy::Cadence::new(
                     Instant::now(),
                     rates.period,
-                    config::wgc_pacing_smoothing(&runtime_config),
+                    true,
                 );
                 pacer = new_pacer(&rates, &runtime_config);
                 phase_locked = false;
@@ -372,7 +364,6 @@ impl SessionThread<'_> {
                 release_capture_resources(
                     encoder,
                     &mut last_image,
-                    &mut staging,
                     &mut enhancer,
                     &mut frame_warp,
                     &mut pacer,
@@ -452,7 +443,6 @@ impl SessionThread<'_> {
                 release_capture_resources(
                     encoder,
                     &mut last_image,
-                    &mut staging,
                     &mut enhancer,
                     &mut frame_warp,
                     &mut pacer,
@@ -643,7 +633,6 @@ impl SessionThread<'_> {
                         raw_image = fresh_raw;
                         image = fresh_img;
                         metadata_due = Instant::now();
-                        staging = None;
                         rebuild_encoder = false;
                     }
                     RebuildOutcome::Continue => continue,
@@ -661,7 +650,6 @@ impl SessionThread<'_> {
                     &progress,
                     latest,
                     active,
-                    |img| img.readback(&mut staging),
                     &mut stream,
                     resolution_cap,
                     &mut switching,
@@ -701,7 +689,6 @@ impl SessionThread<'_> {
                     rebuilt,
                     peer,
                     period,
-                    direct_encoder_input,
                 )? {
                     EncodeStep::Encoded {
                         output,
@@ -789,10 +776,9 @@ impl SessionThread<'_> {
 /// Releases the encoder, held GPU frames/passes, and capture generation so Windows can recreate
 /// the capture device cleanly even while waiting on a video peer.
 #[allow(clippy::too_many_arguments)]
-fn release_capture_resources<S>(
+fn release_capture_resources(
     encoder: &mut Option<Encoder>,
     last_image: &mut Option<std::sync::Weak<GpuImage>>,
-    staging: &mut Option<S>,
     enhancer: &mut crate::nvidia_enhance::Enhancer,
     frame_warp: &mut crate::stream::frame_warp::VideoFrameWarp,
     pacer: &mut butterpollo_media_policy::stream_policy::Pacer,
@@ -810,7 +796,6 @@ fn release_capture_resources<S>(
         drop(released);
     }
     *last_image = None;
-    *staging = None;
     enhancer.reset();
     frame_warp.reset();
     pacer.reset_source_phase();

@@ -59,15 +59,6 @@ fn a_shared_folder_is_a_folder_on_a_drive() {
 }
 
 #[test]
-fn webrtc_video_is_paced_unless_the_measurement_switch_turns_it_off() {
-    let mut config = super::Config::default();
-    assert!(config.webrtc_pacing());
-    let saved = serde_json::json!({"webrtc_pacing": "false"});
-    config.update(saved.as_object().unwrap()).unwrap();
-    assert!(!config.webrtc_pacing());
-}
-
-#[test]
 fn file_transfer_is_off_with_4_gib_uploads_paced_at_50_mbps_while_streaming() {
     let mut config = super::Config::default();
     assert!(!config.file_transfer());
@@ -113,17 +104,6 @@ fn usb_forwarding_is_off_with_4_devices_at_once() {
     let saved = serde_json::json!({"usb_max_devices": 1});
     config.update(saved.as_object().unwrap()).unwrap();
     assert_eq!(config.usb_max_devices(), 1);
-}
-
-#[test]
-fn webrtc_rtx_is_on_and_datagram_loss_is_off_until_set() {
-    let mut config = super::Config::default();
-    assert!(config.webrtc_rtx());
-    assert_eq!(config.webrtc_loss_permille(), 0);
-    let saved = serde_json::json!({"webrtc_rtx": "false", "webrtc_loss_permille": "1500"});
-    config.update(saved.as_object().unwrap()).unwrap();
-    assert!(!config.webrtc_rtx());
-    assert_eq!(config.webrtc_loss_permille(), 1000);
 }
 
 #[test]
@@ -211,38 +191,6 @@ fn the_stream_resolution_cap_is_native_until_set_and_refuses_other_text() {
 }
 
 #[test]
-fn audio_passthrough_is_on_unless_turned_off() {
-    assert!(super::Config::default().audio_passthrough());
-    for (text, on) in [
-        ("audio_passthrough = true\n", true),
-        ("audio_passthrough = disabled\n", false),
-        ("audio_passthrough = 0\n", false),
-    ] {
-        assert_eq!(
-            super::Config::parse(text).unwrap().audio_passthrough(),
-            on,
-            "{text}"
-        );
-    }
-}
-
-#[test]
-fn client_roaming_is_on_unless_turned_off() {
-    assert!(super::Config::default().client_roaming());
-    for (text, on) in [
-        ("client_roaming = true\n", true),
-        ("client_roaming = off\n", false),
-        ("client_roaming = 0\n", false),
-    ] {
-        assert_eq!(
-            super::Config::parse(text).unwrap().client_roaming(),
-            on,
-            "{text}"
-        );
-    }
-}
-
-#[test]
 fn hdr_dynamic_metadata_is_on_unless_turned_off() {
     assert!(super::Config::default().hdr_dynamic_metadata());
     for (text, on) in [
@@ -315,39 +263,6 @@ fn the_update_check_time_is_a_time_of_day_and_unset_otherwise() {
 }
 
 #[test]
-fn frame_warp_is_on_unless_turned_off() {
-    assert!(super::Config::default().frame_warp());
-    for (text, on) in [
-        ("frame_warp = true\n", true),
-        ("frame_warp = disabled\n", false),
-        ("frame_warp = 0\n", false),
-    ] {
-        assert_eq!(
-            super::Config::parse(text).unwrap().frame_warp(),
-            on,
-            "{text}"
-        );
-    }
-    assert!(super::override_allowed("frame_warp"));
-}
-
-#[test]
-fn the_bandwidth_probe_is_on_unless_turned_off() {
-    assert!(super::Config::default().bandwidth_probe());
-    for (text, on) in [
-        ("bandwidth_probe = true\n", true),
-        ("bandwidth_probe = disabled\n", false),
-        ("bandwidth_probe = 0\n", false),
-    ] {
-        assert_eq!(
-            super::Config::parse(text).unwrap().bandwidth_probe(),
-            on,
-            "{text}"
-        );
-    }
-}
-
-#[test]
 fn keyboard_layout_takes_client_us_or_a_klid() {
     use super::KeyboardLayoutSetting::{Client, Klid, Us};
     let layout = |text: &str| super::Config::parse(text).unwrap().keyboard_layout();
@@ -413,7 +328,6 @@ webrtc_media_port = 99999
 fn hardware_metrics_defaults_and_file_interval_bounds() {
     let defaults = super::Config::default();
     assert!(defaults.hardware_metrics());
-    assert!(defaults.packed_444());
     assert_eq!(defaults.hardware_metrics_interval(), 1000);
     assert!(defaults.list("hardware_metrics_selection").is_empty());
     for (value, expected) in [

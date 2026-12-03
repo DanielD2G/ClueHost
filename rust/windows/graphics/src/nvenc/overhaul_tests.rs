@@ -558,13 +558,6 @@ fn rate_control_hardens_ull_vbv_multipass_budget_and_in_place_reconfigure() -> R
         });
         assert_eq!(over.poll()?.len(), 1);
         drop(over);
-
-        reset_driver();
-        let cfg_str = "nvenc_twopass = quarter_res\nnvenc_frame_budget_guard = false\n";
-        let kept = open_session(&uhd, api, cfg_str, None)?;
-        let mp = with_state(|d| d.initialized.unwrap().1.rcParams.multiPass);
-        assert_eq!(mp, _NV_ENC_MULTI_PASS_NV_ENC_TWO_PASS_QUARTER_RESOLUTION);
-        drop(kept);
     }
     let mut cfg = NV_ENC_CONFIG {
         frameIntervalP: 1,
@@ -662,7 +655,15 @@ fn recovery_tuning_enforces_split_exclusions_dpb_rfi_and_intra_refresh() -> Resu
     assert!(recovery_tuning::verify_split_invariants(ApiVersion(12, 1), 1, &bad).is_err());
 
     reset_driver();
-    let sliced = open_session(&h264, ApiVersion(13, 0), "video_slice_delivery = 2\n", None)?;
+    let h264_uhd = Negotiated {
+        codec: 0,
+        width: 3840,
+        height: 2160,
+        intra_refresh: true,
+        references: 1,
+        ..Default::default()
+    };
+    let sliced = open_session(&h264_uhd, ApiVersion(13, 0), "", None)?;
     assert!(sliced.subframe);
     // SAFETY: H.264 union member is active.
     let ir = unsafe { with_state(|d| d.initialized.unwrap().1.encodeCodecConfig.h264Config) };

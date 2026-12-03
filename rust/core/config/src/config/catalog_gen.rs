@@ -95,17 +95,13 @@ pub const OVERRIDE_ALLOWED: &[&str] = &[
     "max_bitrate",
     "phase_lock",
     "minimum_fps_target",
-    "stream_reconfigure",
     "stream_preset",
     "fec_percentage",
     "packet_pacing",
-    "keyframe_loss_pacing",
     "bitrate_adaptation",
-    "video_max_batch_size_kb",
     "pyrowave_critical_fec_percentage",
     "hevc_mode",
     "av1_mode",
-    "packed_444",
     "capture",
     "capture_window",
     "capture_window_exe",
@@ -152,10 +148,7 @@ pub const OVERRIDE_ALLOWED: &[&str] = &[
     "nvenc_min_qp_av1",
     "nvenc_h264_cavlc",
     "nvenc_insert_filler_data",
-    "nvenc_frame_budget_guard",
-    "nvenc_realtime_hags",
     "encoder_focus",
-    "frame_warp",
     "hdr_peak_brightness",
     "rtx_hdr",
     "rtx_hdr_sdr_brightness",
@@ -166,10 +159,6 @@ pub const OVERRIDE_ALLOWED: &[&str] = &[
     "rtx_video_intensity",
     "hdr_dynamic_metadata",
     "hdr_sdr_tone_map",
-    "hdr_dolby_vision",
-    "hdr_hlg",
-    "audio_passthrough",
-    "audio_surround_714",
     "keyboard_follows_focus",
     "text_input_surrounding_text",
     "keyboard_layout",
@@ -204,7 +193,6 @@ pub const RESTART_KEYS: &[&str] = &[
     "log_path",
     "hevc_mode",
     "av1_mode",
-    "pyrowave",
     "encoder",
     "adapter_name",
     "adapter_pnp_id",
@@ -213,21 +201,18 @@ pub const RESTART_KEYS: &[&str] = &[
     "file_state",
     "credentials_file",
     "file_apps",
-    "vibeshine_file_state",
     "cert",
     "pkey",
 ];
 
 /// Every 3.0 setting with its default, as `sunshine.conf` would spell it.
 pub const SETTINGS_30: &[(&str, &str)] = &[
-    ("audio_surround_714", "true"),
     ("pen_barrel_roll", "true"),
     ("touch_mode", "client"),
     ("touch_sensitivity", "100"),
     ("touch_gestures", "true"),
     ("client_cursor", "true"),
     ("webhooks", "[]"),
-    ("qr_pairing", "true"),
     ("dd_rotation_option", "disabled"),
     ("dd_manual_rotation", "0"),
     ("nucleus_path", ""),
@@ -413,18 +398,6 @@ impl Config {
         );
         (mib * MIB) as u64
     }
-    /// Client roaming (`client_roaming`, on by default).
-    pub fn client_roaming(&self) -> bool {
-        self.boolean("client_roaming", true)
-    }
-    /// `GET /bandwidth-probe` for paired devices (`bandwidth_probe`, on by default).
-    pub fn bandwidth_probe(&self) -> bool {
-        self.boolean("bandwidth_probe", true)
-    }
-    /// PCM, Dolby Digital (AC3) and Dolby Digital Plus (E-AC3) audio for clients that pick one (`audio_passthrough`, on by default).
-    pub fn audio_passthrough(&self) -> bool {
-        self.boolean("audio_passthrough", true)
-    }
     /// Show the device's keyboard when a text field on the host gets the focus (`keyboard_follows_focus`, on by default).
     pub fn keyboard_follows_focus(&self) -> bool {
         self.boolean("keyboard_follows_focus", true)
@@ -441,10 +414,6 @@ impl Config {
     pub fn couch_menu(&self) -> bool {
         self.boolean("couch_menu", true)
     }
-    /// Whether Nightjar clients are offered packed full chroma (`packed_444`, on unless turned off).
-    pub fn packed_444(&self) -> bool {
-        self.boolean("packed_444", true)
-    }
     /// HDR10+ and HDR Vivid dynamic metadata in HDR streams (`hdr_dynamic_metadata`, on by default).
     pub fn hdr_dynamic_metadata(&self) -> bool {
         self.boolean("hdr_dynamic_metadata", true)
@@ -453,21 +422,9 @@ impl Config {
     pub fn hdr_sdr_tone_map(&self) -> bool {
         self.boolean("hdr_sdr_tone_map", false)
     }
-    /// The Dolby Vision offer on HEVC and AV1 HDR streams (`hdr_dolby_vision`, on by default).
-    pub fn hdr_dolby_vision(&self) -> bool {
-        self.boolean("hdr_dolby_vision", true)
-    }
-    /// The HLG offer on HEVC and AV1 HDR streams (`hdr_hlg`, on by default).
-    pub fn hdr_hlg(&self) -> bool {
-        self.boolean("hdr_hlg", true)
-    }
     /// Whether phase lock (0x5530) aligns captures to the client's display refresh (`phase_lock`, on by default).
     pub fn phase_lock(&self) -> bool {
         self.boolean("phase_lock", true)
-    }
-    /// Let devices use Frame Warp (`frame_warp`, on by default).
-    pub fn frame_warp(&self) -> bool {
-        self.boolean("frame_warp", true)
     }
     /// Adaptive bitrate: `off`, `on` (default) or `delay`.
     pub fn bitrate_adaptation(&self) -> BitrateAdaptation {
@@ -543,10 +500,6 @@ impl Config {
     pub fn launch_curtain(&self) -> bool {
         self.boolean("launch_curtain", false)
     }
-    /// 7.1.4 surround sound (on by default).
-    pub fn audio_surround_714(&self) -> bool {
-        self.boolean("audio_surround_714", true)
-    }
     /// Stylus barrel roll, 0x5500000B (on by default).
     pub fn pen_barrel_roll(&self) -> bool {
         self.boolean("pen_barrel_roll", true)
@@ -580,10 +533,6 @@ impl Config {
     /// Let a device draw the cursor itself (on by default).
     pub fn client_cursor(&self) -> bool {
         self.boolean("client_cursor", true)
-    }
-    /// Pairing by QR code instead of a PIN (on by default).
-    pub fn qr_pairing(&self) -> bool {
-        self.boolean("qr_pairing", true)
     }
     /// `dd_rotation_option`: `disabled` (the default), `auto` or `manual`.
     pub fn dd_rotation_option(&self) -> DisplayAdjust {
@@ -621,17 +570,5 @@ impl Config {
             4,
             1..=4,
         ) as u32
-    }
-    /// Whether the WebRTC media thread paces video (the default).
-    pub fn webrtc_pacing(&self) -> bool {
-        self.boolean("webrtc_pacing", true)
-    }
-    /// Whether the WebRTC offer carries NACK and RTX (`webrtc_rtx`, on by default).
-    pub fn webrtc_rtx(&self) -> bool {
-        self.boolean("webrtc_rtx", true)
-    }
-    /// Video datagrams the WebRTC media thread drops per thousand (`webrtc_loss_permille`, 0 to 1000, 0 by default).
-    pub fn webrtc_loss_permille(&self) -> u32 {
-        self.integer("webrtc_loss_permille", 0).clamp(0, 1000) as u32
     }
 }

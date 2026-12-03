@@ -37,18 +37,6 @@ export const settings: Setting[] = [
     visibleWhen: streamsAudio,
   },
   {
-    key: 'audio_passthrough',
-    label: 'Audio passthrough (PCM / Dolby)',
-    description: 'Allow clients to request uncompressed PCM, Dolby Digital, or Dolby Digital Plus instead of Opus for TVs and AV receivers.',
-    details: 'PCM supports stereo through 7.1.4 (~1.5 Mbps per stereo pair). Dolby Digital and Dolby Digital Plus support stereo and 5.1 with 32 ms frames (slightly higher latency than Opus).',
-    category: 'audio',
-    group: 'Sound',
-    control: { kind: 'toggle' },
-    default: true,
-    inactiveHint: 'Enable Stream audio to use this setting.',
-    visibleWhen: streamsAudio,
-  },
-  {
     key: 'audio_night_mode',
     label: 'Night mode',
     description: 'Reduces loud spikes and boosts quiet dialogue for comfortable low-volume listening.',

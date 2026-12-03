@@ -412,79 +412,10 @@ mod tests {
     use butterpollo_config::config::Config;
 
     #[test]
-    fn hardware_cursor_opt_in_requires_capability_and_consumer_setting() {
+    fn hardware_cursor_opt_in_requires_driver_capability() {
         let default_cfg = Config::default();
         assert!(wants_hardware_cursor(CAP_HARDWARE_CURSOR, &default_cfg));
         assert!(!wants_hardware_cursor(0, &default_cfg));
-
-        let client_cursor_only =
-            Config::parse("client_cursor = true\nframe_warp = false\n").unwrap();
-        assert!(wants_hardware_cursor(
-            CAP_HARDWARE_CURSOR,
-            &client_cursor_only
-        ));
-
-        let frame_warp_only = Config::parse("client_cursor = false\nframe_warp = true\n").unwrap();
-        assert!(wants_hardware_cursor(CAP_HARDWARE_CURSOR, &frame_warp_only));
-
-        let focus_centre_only =
-            Config::parse("client_cursor = false\nframe_warp = false\nencoder_focus = centre\n")
-                .unwrap();
-        assert!(wants_hardware_cursor(
-            CAP_HARDWARE_CURSOR,
-            &focus_centre_only
-        ));
-
-        let focus_static_only =
-            Config::parse("client_cursor = false\nframe_warp = false\nencoder_focus = static\n")
-                .unwrap();
-        assert!(!wants_hardware_cursor(
-            CAP_HARDWARE_CURSOR,
-            &focus_static_only
-        ));
-
-        let mut rtx_video_only =
-            Config::parse("client_cursor = false\nframe_warp = false\nrtx_video = true\n").unwrap();
-        // Unoffered (e.g. AMD host or missing component): does not arm.
-        assert!(!wants_hardware_cursor(CAP_HARDWARE_CURSOR, &rtx_video_only));
-        // Offered with intensity = 0: does not arm.
-        rtx_video_only.values.insert(
-            butterpollo_media_policy::nvidia_enhance::OFFERED_KEY.into(),
-            butterpollo_media_policy::nvidia_enhance::ALL.to_string(),
-        );
-        rtx_video_only
-            .values
-            .insert("rtx_video_intensity".into(), "0".into());
-        assert!(!wants_hardware_cursor(CAP_HARDWARE_CURSOR, &rtx_video_only));
-        // Offered with positive intensity: arms.
-        rtx_video_only
-            .values
-            .insert("rtx_video_intensity".into(), "75".into());
-        assert!(wants_hardware_cursor(CAP_HARDWARE_CURSOR, &rtx_video_only));
-
-        let mut rtx_hdr_only =
-            Config::parse("client_cursor = false\nframe_warp = false\nrtx_hdr = true\n").unwrap();
-        rtx_hdr_only.values.insert(
-            butterpollo_media_policy::nvidia_enhance::OFFERED_KEY.into(),
-            butterpollo_media_policy::nvidia_enhance::ALL.to_string(),
-        );
-        // Host rtx_hdr with RTX_HDR offered runs and arms hardware cursor separation.
-        assert!(wants_hardware_cursor(CAP_HARDWARE_CURSOR, &rtx_hdr_only));
-        // With runtime override marker and RTX_HDR offered: also arms.
-        rtx_hdr_only.values.insert(
-            butterpollo_media_policy::nvidia_enhance::marker("rtx_hdr"),
-            "true".into(),
-        );
-        assert!(wants_hardware_cursor(CAP_HARDWARE_CURSOR, &rtx_hdr_only));
-        // Without RTX_HDR offered: does not arm.
-        rtx_hdr_only.values.insert(
-            butterpollo_media_policy::nvidia_enhance::OFFERED_KEY.into(),
-            butterpollo_media_policy::nvidia_enhance::RTX_VIDEO.to_string(),
-        );
-        assert!(!wants_hardware_cursor(CAP_HARDWARE_CURSOR, &rtx_hdr_only));
-
-        let both_off = Config::parse("client_cursor = false\nframe_warp = false\n").unwrap();
-        assert!(!wants_hardware_cursor(CAP_HARDWARE_CURSOR, &both_off));
     }
 
     #[test]

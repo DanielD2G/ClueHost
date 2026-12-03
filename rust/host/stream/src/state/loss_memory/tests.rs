@@ -454,7 +454,6 @@ fn explicit_policies_and_pyrowave_neither_inherit_nor_consume_probes() {
     let c = f.client(0x071f1f00);
     seed(&f, &c);
     for text in [
-        "keyframe_loss_pacing=false",
         "pacing_max_bitrate_kbps=80000",
         "host_adaptive_pacing=true",
     ] {

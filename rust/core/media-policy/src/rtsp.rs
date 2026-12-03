@@ -56,6 +56,10 @@ pub struct Negotiated {
     pub references: u32,
     #[serde(default)]
     pub intra_refresh: bool,
+    /// True for transports that require whole access units (e.g. WebRTC) and must not use
+    /// slice delivery.
+    #[serde(default)]
+    pub whole_frames: bool,
     #[serde(default)]
     pub vrr_low_latency: bool,
     #[serde(default)]
@@ -144,6 +148,7 @@ impl Default for Negotiated {
             slices: 1,
             references: 0,
             intra_refresh: false,
+            whole_frames: false,
             vrr_low_latency: false,
             pyrowave_records: false,
             pyrowave_client_link_mbps: 0,
@@ -222,6 +227,7 @@ impl Negotiated {
             hdr,
             slices: 1,
             references: 1,
+            whole_frames: true,
             min_fec: 0,
             audio_channels: channels,
             audio_packet_ms: 5,

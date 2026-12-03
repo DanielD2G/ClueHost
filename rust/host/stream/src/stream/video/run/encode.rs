@@ -56,7 +56,6 @@ pub(super) fn encode_frame(
     progress: &crate::stall_watch::Progress,
     latest: &Source,
     active: &mut Encoder,
-    mut readback: impl FnMut(&GpuImage) -> Result<butterpollo_win_graphics::capture::Image>,
     stream: &mut butterpollo_media_policy::rtsp::Negotiated,
     resolution_cap: Option<(u32, u32)>,
     switching: &mut Option<(butterpollo_media_policy::reconfigure::Mode, Instant)>,
@@ -96,7 +95,6 @@ pub(super) fn encode_frame(
     rebuilt: bool,
     peer: SocketAddr,
     period: Duration,
-    direct_encoder_input: bool,
 ) -> Result<EncodeStep> {
     let SessionThread { m, s, .. } = *thread;
     // RTX HDR uses its own SDR white and scale; otherwise follow Windows' SDR brightness for HDR
@@ -308,11 +306,7 @@ pub(super) fn encode_frame(
         crate::soak_fault::check("encoder failure")?;
         #[cfg(debug_assertions)]
         crate::soak_fault::check("DXGI_ERROR_DEVICE_REMOVED")?;
-        Ok(if direct_encoder_input {
-            active.encode_gpu(presented_image, keyframe, bitrate)?
-        } else {
-            active.encode(&readback(presented_image)?, keyframe, bitrate)?
-        })
+        active.encode_gpu(presented_image, keyframe, bitrate)
     })();
     if let Some(at) = encode_trace_started {
         tracing::trace!(

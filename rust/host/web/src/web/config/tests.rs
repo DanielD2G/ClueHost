@@ -315,12 +315,10 @@ fn only_a_save_with_a_restart_bound_setting_asks_for_a_restart() {
             .as_bool()
             .unwrap()
     };
-    assert!(!restart(json!({"packed_444": false})));
-    // Under its earlier name too.
-    assert!(!restart(json!({"experimental_packed_444": false})));
+    assert!(!restart(json!({"phase_lock": false})));
     // HEVC support changes the codecs only the startup probe advertises.
     assert!(restart(json!({"hevc_mode": "1"})));
-    assert!(restart(json!({"packed_444": false, "av1_mode": "1"})));
+    assert!(restart(json!({"phase_lock": false, "av1_mode": "1"})));
     assert!(restart(json!({"sunshine_name": "Renamed host"})));
     // Read where they are used: the updater's next check, the console's language.
     assert!(!restart(json!({"updates": "install"})));
@@ -340,28 +338,19 @@ fn restart_keys_are_current_names_listed_once() {
     }
 }
 
-/// The console's save reaches the offered packed modes: turning full
-/// chroma off withdraws them before the save answers.
+/// The console's save reaches the offered packed modes: turning HEVC off
+/// withdraws its packed modes before the save answers.
 #[test]
-fn saving_full_chroma_off_withdraws_its_modes_at_once() {
+fn saving_hevc_off_withdraws_its_packed_modes_at_once() {
     use std::sync::atomic::Ordering;
     let fixture = Fixture::new();
     let host = &fixture.host;
-    host.config
-        .write()
-        .unwrap()
-        .values
-        .insert("packed_444".into(), "true".into());
     host.packed_modes
         .store(rubylight_protocol::packed444::ALL_MODES, Ordering::Release);
-    handle(
-        host,
-        "PATCH",
-        "/api/config",
-        &json!({"experimental_packed_444": false}),
-    )
-    .unwrap();
-    assert_eq!(host.packed_modes.load(Ordering::Acquire), 0);
+    handle(host, "PATCH", "/api/config", &json!({"hevc_mode": "1"})).unwrap();
+    let av1_only = rubylight_protocol::packed444::mode_bit(2, false)
+        | rubylight_protocol::packed444::mode_bit(2, true);
+    assert_eq!(host.packed_modes.load(Ordering::Acquire), av1_only);
 }
 
 #[test]

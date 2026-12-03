@@ -91,24 +91,14 @@ pub fn tristate(config: &Config, key: &str, default: Option<bool>) -> Option<boo
         },
     }
 }
-/// `video_slice_delivery = auto | off | 2 | 4`: how many blocks an H.264 or
-/// HEVC P-frame is sent in, each as soon as its slices leave the encoder. 0 is
-/// off (always for AV1): frame output and the whole-frame send. `auto`, the
-/// default, decides from the stream the client asked for
-/// ([`auto_slice_blocks`]).
-pub fn slice_delivery(config: &Config, stream: &Negotiated) -> u8 {
-    const KEY: &str = "video_slice_delivery";
-    let blocks = match config.get(KEY, "auto") {
-        "auto" => auto_slice_blocks(stream),
-        "off" | "0" => 0,
-        "2" => 2,
-        "4" => 4,
-        other => {
-            butterpollo_config::config::fallback(KEY, other, "auto");
-            auto_slice_blocks(stream)
-        }
-    };
-    if stream.codec > 1 { 0 } else { blocks }
+/// How many blocks an H.264 or HEVC P-frame is sent in, each as soon as its slices
+/// leave the encoder. 0 is off (always for AV1 or whole-frame transports such as WebRTC).
+pub fn slice_delivery(stream: &Negotiated) -> u8 {
+    if stream.whole_frames || stream.codec > 1 {
+        0
+    } else {
+        auto_slice_blocks(stream)
+    }
 }
 
 /// Pictures of at least this many pixels are sliced by `auto`: three
@@ -431,7 +421,7 @@ pub fn amf(config: &Config, stream: &Negotiated) -> Result<Vec<Property>> {
     if codec > 2 {
         bail!("invalid AMF codec");
     }
-    let blocks = slice_delivery(config, stream);
+    let blocks = slice_delivery(stream);
     // Refresh stripes and slice output interact; slice delivery wins.
     let intra_refresh = amf_intra_refresh(stream) && blocks == 0;
     let prefix = match codec {

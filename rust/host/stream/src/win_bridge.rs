@@ -268,7 +268,8 @@ pub(crate) fn new_encoder_gpu(
     image: &GpuImage,
     config: &Config,
     warnings: &Arc<Warnings>,
+    allow_compute: bool,
 ) -> Result<Encoder> {
     let sink: Arc<dyn WarningSink> = warnings.clone();
-    Encoder::new_gpu_reported(stream, image, config, &sink)
+    Encoder::new_gpu_reported_with_compute(stream, image, config, &sink, allow_compute)
 }

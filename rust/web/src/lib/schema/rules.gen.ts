@@ -72,12 +72,7 @@ export function rtss(values: Values): boolean {
 }
 
 export function pyrowaveCustomFec(values: Values): boolean {
-  return on(values, 'pyrowave', true) && values.pyrowave_critical_fec_percentage != null && Number(values.pyrowave_critical_fec_percentage) !== Number(values.fec_percentage ?? 20);
-}
-
-export function keyframeLossPacing(values: Values): boolean {
-  const pacing = read(values, 'packet_pacing', 'auto');
-  return pacing !== 'always' && !(pacing !== 'off' && Number(pacing) > 0);
+  return values.pyrowave_critical_fec_percentage != null && Number(values.pyrowave_critical_fec_percentage) !== Number(values.fec_percentage ?? 20);
 }
 
 export function amfUsageCaution(usage: string): string | undefined {

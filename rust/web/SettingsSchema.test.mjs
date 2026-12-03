@@ -53,7 +53,6 @@ test('one error correction percentage serves every codec', () => {
   assert.equal(pyrowave.visibleWhen({ pyrowave_critical_fec_percentage: 20 }), false);
   assert.equal(pyrowave.visibleWhen({ fec_percentage: 30, pyrowave_critical_fec_percentage: 30 }), false);
   assert.equal(pyrowave.visibleWhen({ pyrowave_critical_fec_percentage: 40 }), true);
-  assert.equal(pyrowave.visibleWhen({ pyrowave: false, pyrowave_critical_fec_percentage: 40 }), false);
 });
 
 test('HDR dynamic metadata defaults on and ships HDR Vivid as a normal feature', () => {
@@ -69,32 +68,6 @@ test('HDR dynamic metadata defaults on and ships HDR Vivid as a normal feature',
   assert.equal(differsFromDefault(setting, {}, { hdr_dynamic_metadata: false }), true);
 });
 
-test('Dolby Vision is a live setting, without an Experimental label, that says why packed 4:4:4 streams go without it', () => {
-  const setting = settings.get('hdr_dolby_vision');
-  assert.equal(setting.default, true);
-  assert.equal(setting.control.kind, 'toggle');
-  assert.deepEqual([setting.category, setting.group], ['hdr', 'HDR']);
-  assert.equal(setting.label, 'Dolby Vision');
-  assert.doesNotMatch(`${setting.label} ${setting.description}`, /Experimental/i);
-  assert.match(setting.description, /profile 10\.1 on AV1 HDR streams/);
-  assert.match(setting.details, /Packed 4:4:4 streams carry static HDR10 instead: the device unpacks the packed picture itself/);
-  assert.doesNotMatch(`${setting.label} ${setting.description} ${setting.details}`, /Foundation|dovi_tool|quietvoid/);
-  assert.equal(pending.some(candidate => candidate.key === 'hdr_dolby_vision'), false);
-  assert.equal(differsFromDefault(setting, {}, { hdr_dolby_vision: false }), true);
-});
-
-test('HLG is a live, normal setting that leaves packed 4:4:4 streams on HDR10', () => {
-  const setting = settings.get('hdr_hlg');
-  assert.equal(setting.default, true);
-  assert.equal(setting.control.kind, 'toggle');
-  assert.deepEqual([setting.category, setting.group], ['hdr', 'HDR']);
-  assert.equal(setting.label, 'HLG HDR');
-  assert.match(setting.details, /Packed 4:4:4 streams stay HDR10/);
-  assert.doesNotMatch(`${setting.label} ${setting.description} ${setting.details}`, /experimental|Foundation/i);
-  assert.equal(pending.some(candidate => candidate.key === 'hdr_hlg'), false);
-  assert.equal(differsFromDefault(setting, {}, { hdr_hlg: false }), true);
-});
-
 test('descriptions stay to two short sentences and keep the finer points behind More', () => {
   for (const setting of schema.settings) {
     assert(setting.description.length <= 180, `${setting.key}: ${setting.description.length} characters`);
@@ -102,13 +75,10 @@ test('descriptions stay to two short sentences and keep the finer points behind 
     if (setting.details !== undefined) assert(setting.details.trim().length > 20, setting.key);
   }
   for (const category of schema.categories) assert(category.description.length <= 48, category.id);
-  // Moved, not dropped: the measured PyroWave rates are still there.
-  assert.match(settings.get('pyrowave').details, /277 Mbps for 720p60, 399 Mbps for 1080p60 or 1593 Mbps for 4K60/);
 });
 
 test('search finds words that moved behind More, and configuration keys', () => {
   const find = (query, key) => matchesSetting(settings.get(key), categoryOf(settings.get(key)), searchWords(query));
-  assert.equal(find('1593 Mbps', 'pyrowave'), true);
   assert.equal(find('usbip-win2', 'gamepad'), true);
   assert.equal(find('fec_percentage', 'fec_percentage'), true);
   assert.equal(find('fec percentage', 'fec_percentage'), true);
@@ -222,21 +192,6 @@ test('every alias names one of its setting\'s options', () => {
   }
 });
 
-test('capture-specific controls follow the selected method and remain available for Automatic', () => {
-  const predictive = settings.get('capture_predictive_poll');
-  const aligned = settings.get('wgc_slot_aligned_publish');
-  for (const [capture, polling, alignment] of [
-    ['auto', true, true], ['idd-push', false, false],
-    ['wgc', false, true],
-    ['ddx', true, false], ['dxgi', true, false],
-    // AMD Direct Capture falls back to WGC, never to Desktop Duplication.
-    ['amd', false, true],
-  ]) {
-    assert.equal(predictive.visibleWhen({ capture }), polling, capture);
-    assert.equal(aligned.visibleWhen({ capture }), alignment, capture);
-  }
-});
-
 test('a saved alias is written back only when the edit means something else', () => {
   const vbaq = settings.get('amd_vbaq');
   // Choosing the option the alias already means sends nothing.
@@ -343,8 +298,8 @@ test('the NVENC group holds exactly the settings the NVENC encoder reads, with i
   // nvenc.rs Tuning::new defaults.
   for (const [key, value] of [
     ['nvenc_preset', '1'], ['nvenc_twopass', 'quarter_res'], ['nvenc_rate_control', 'cbr'], ['nvenc_target_quality', 0], ['nvenc_peak_bitrate_ratio', '1.5'],
-    ['nvenc_spatial_aq', true], ['nvenc_temporal_aq', false], ['nvenc_split_encode', 'auto'], ['nvenc_frame_budget_guard', true],
-    ['nvenc_realtime_hags', true], ['nvenc_latency_over_power', true],
+    ['nvenc_spatial_aq', true], ['nvenc_temporal_aq', false], ['nvenc_split_encode', 'auto'],
+    ['nvenc_latency_over_power', true],
     ['nvenc_vbv_increase', 0], ['nvenc_weighted_prediction', false], ['nvenc_h264_cavlc', false], ['nvenc_insert_filler_data', false],
     ['nvenc_min_qp_h264', 0], ['nvenc_min_qp_hevc', 0], ['nvenc_min_qp_av1', 0],
   ]) {
@@ -421,43 +376,21 @@ test('an unset virtual display mode keeps the OS-dependent default without hidin
 });
 
 test('settings for one client or capture quirk stay out of the basic view', () => {
-  // limit_framerate matters only to Artemis Warp, stream_reconfigure only to Rubylight clients.
-  for (const key of ['limit_framerate', 'stream_reconfigure']) assert.equal(settings.get(key).advanced, true, key);
+  assert.equal(settings.get('limit_framerate').advanced, true);
   assert.equal(settings.get('stream_preset').advanced, false);
   assert.equal(settings.get('max_bitrate').advanced, false);
 });
 
-test('capture quirks sit together in an advanced troubleshooting group and stay available', () => {
-  // Performance paths stay here; the timing diagnostics moved to Debug switches.
-  const keys = ['wgc_direct_encoder_input', 'gpu_compute_conversion'];
-  for (const key of ['capture_poll_interval_us', 'capture_predictive_poll', 'wgc_slot_aligned_publish']) {
-    assert.equal(settings.get(key).group, 'Debug switches', key);
-    assert.equal(settings.get(key).advanced, true, key);
-  }
-  // They are on for everyone (ALWAYS_ON): Debug switches in the console, and their own group in the part file.
-  for (const key of keys) {
-    assert.equal(settings.get(key).group, 'Capture troubleshooting', key);
-    assert.equal(settings.get(key).advanced, true, key);
-    assert.equal(shipped.get(key).group, 'Debug switches', key);
-    assert.equal(shipped.get(key).origin.group, 'Capture troubleshooting', key);
-  }
-  const grouped = [...settings.values()].filter(setting => setting.group === 'Capture troubleshooting');
-  assert.deepEqual(grouped.map(setting => setting.key).sort(), [...keys].sort());
-  assert.equal(settings.get('capture').group, 'Capture');
-});
-
-test('the troubleshooting fold counts customized and unsaved settings and opens for unsaved ones', () => {
+test('foldStatus counts customized and unsaved settings and opens for unsaved ones', () => {
   const { foldStatus } = values;
-  const group = [...settings.values()].filter(setting => setting.group === 'Capture troubleshooting');
+  const group = [...settings.values()].filter(setting => setting.group === 'Frame pacing');
   const none = foldStatus(group, {}, {}, new Set());
   assert.deepEqual(none, { customized: 0, unsaved: 0, mustOpen: false });
-  // wgc_direct_encoder_input defaults on, so storing false customizes it.
-  const stored = foldStatus(group, {}, { wgc_direct_encoder_input: false }, new Set());
+  const stored = foldStatus(group, {}, { phase_lock: false }, new Set());
   assert.deepEqual(stored, { customized: 1, unsaved: 0, mustOpen: false });
-  const edited = foldStatus(group, { wgc_direct_encoder_input: false }, {}, new Set(['wgc_direct_encoder_input']));
+  const edited = foldStatus(group, { phase_lock: false }, {}, new Set(['phase_lock']));
   assert.deepEqual(edited, { customized: 1, unsaved: 1, mustOpen: true });
-  // An edit back to the default is unsaved but no longer customized.
-  const reverted = foldStatus(group, { wgc_direct_encoder_input: true }, { wgc_direct_encoder_input: false }, new Set(['wgc_direct_encoder_input']));
+  const reverted = foldStatus(group, { phase_lock: true }, { phase_lock: false }, new Set(['phase_lock']));
   assert.deepEqual(reverted, { customized: 0, unsaved: 1, mustOpen: true });
 });
 
@@ -466,9 +399,8 @@ test('bitrate and pacing controllers say which one wins', () => {
   const says = (key, pattern) => assert.match(settings.get(key).details, pattern, key);
   says('bitrate_adaptation', /Client-managed bitrate overrides this/);
   says('packet_pacing', /fixed pacing cap/);
-  says('keyframe_loss_pacing', /Packet pacing is not fixed or adaptive/);
   // The retired host bitrate controller no longer switches the others off.
-  for (const key of ['packet_pacing', 'keyframe_loss_pacing', 'bitrate_adaptation']) {
+  for (const key of ['packet_pacing', 'bitrate_adaptation']) {
     const setting = settings.get(key);
     assert.doesNotMatch(`${setting.details} ${setting.inactiveHint ?? ''}`, /Adapt bitrate on this PC/, key);
     assert.equal(setting.visibleWhen?.({ host_adaptive_bitrate: true }) ?? true, true, key);
@@ -568,7 +500,7 @@ test('every launcher has its switch and games to leave out in a group of its own
 
 test('integer tuning steps reject fractions without forcing multiples of the arrow increment', () => {
   // Both are Config::integer inputs, in host/src/stream.rs and host/src/state.rs.
-  for (const key of ['capture_poll_interval_us', 'dd_config_revert_delay']) {
+  for (const key of ['dd_config_revert_delay']) {
     const setting = settings.get(key);
     assert.equal(numberError(setting, '501.5'), 'Enter a whole number.', key);
     assert.equal(numberError(setting, '501'), '', key);
@@ -675,7 +607,6 @@ test('shared folders are a live list beside file transfer, empty by default', ()
 
 // The 3.0 settings whose features have shipped (settings30.rs keeps the same list).
 const live = [
-  'audio_surround_714',
   'dd_rotation_option',
   'dd_manual_rotation',
   // Input: pen barrel roll, the device-drawn cursor and touch profiles.
@@ -690,12 +621,11 @@ const live = [
 ];
 
 test('settings still pending stay out of the console, and shipped ones are in it', () => {
-  assert.equal(pending.length, 12);
+  assert.equal(pending.length, 10);
   for (const setting of pending) {
     const shipped = live.includes(setting.key);
     assert.equal(setting.pending === true, !shipped, setting.key);
-    // Always-on keys are pending as switches but readable under Debug switches.
-    assert.equal(settings.has(setting.key), shipped || setting.key === 'qr_pairing', setting.key);
+    assert.equal(settings.has(setting.key), shipped, setting.key);
     assert.ok(schema.categories.some(category => category.id === setting.category), setting.key);
   }
 });
@@ -714,21 +644,6 @@ test('touch profiles are unlabelled and their options show only as a mouse or tr
   }
 });
 
-test('QR pairing is always on: only a troubleshooting switch, on by default, no Experimental label', () => {
-  const setting = pending.find(item => item.key === 'qr_pairing');
-  assert.equal(shipped.get('qr_pairing').group, 'Debug switches');
-  assert.match(shipped.get('qr_pairing').description, /when troubleshooting/);
-  assert.equal(setting.default, true);
-  assert.doesNotMatch(setting.label + setting.description, /Experimental/);
-});
-
-test('7.1.4 surround is unlabelled and says the heights need a 7.1.4 device', () => {
-  const setting = settings.get('audio_surround_714');
-  assert.doesNotMatch(setting.label, /Experimental/);
-  assert.match(setting.description, /Height channels stay silent/);
-  assert.equal(setting.default, true);
-});
-
 test('display rotation is unlabelled, off by default, and its angle shows only when chosen', () => {
   const option = settings.get('dd_rotation_option');
   const angle = settings.get('dd_manual_rotation');
@@ -745,36 +660,13 @@ test('display rotation is unlabelled, off by default, and its angle shows only w
   assert.equal(angle.visibleWhen({}), false);
 });
 
-test('PCM and Dolby Digital audio defaults on, keeps Opus for other devices and follows Stream audio', () => {
-  const setting = settings.get('audio_passthrough');
-  assert.equal(setting.default, true);
-  assert.equal(setting.control.kind, 'toggle');
-  assert.equal(setting.category, 'audio');
-  assert.match(setting.description, /instead of Opus/);
-  assert.match(setting.details, /PCM supports stereo/);
-  assert.equal(setting.visibleWhen({}), true);
-  assert.equal(setting.visibleWhen({ stream_audio: false }), false);
-  assert.equal(differsFromDefault(setting, {}, {}), false);
-  assert.equal(differsFromDefault(setting, {}, { audio_passthrough: false }), true);
-});
-
-test('the bandwidth test is live in the console, not pending', () => {
-  for (const [key, category, value] of [['bandwidth_probe', 'network', true]]) {
-    const setting = settings.get(key);
-    assert.equal(setting?.category, category, key);
-    assert.equal(setting.default, value, key);
-    assert.equal(setting.pending, undefined, key);
-    assert.equal(pending.some(candidate => candidate.key === key), false, key);
-  }
-});
-
 test('pending keys are unique, and Foundation ports are neither credited in the console nor Experimental', () => {
   const keys = pending.map(setting => setting.key);
   assert.equal(new Set(keys).size, keys.length);
   for (const setting of pending) {
     assert.doesNotMatch(`${setting.label} ${setting.description} ${setting.details ?? ''}`, /Foundation|Annex/, setting.key);
   }
-  for (const key of ['hdr_dynamic_metadata', 'audio_passthrough']) {
+  for (const key of ['hdr_dynamic_metadata']) {
     const setting = settings.get(key) ?? pending.find(candidate => candidate.key === key);
     assert.doesNotMatch(`${setting.label} ${setting.description} ${setting.details ?? ''}`, /Experimental/, key);
   }
@@ -951,15 +843,6 @@ test('retired PyroWave encode overlap and Playnite focus-exit-on-first settings 
   assert.equal(settings.has('playnite_focus_exit_on_first'), false);
 });
 
-test('Frame Warp is a live Frame pacing switch, on by default, without an Experimental label', () => {
-  const setting = settings.get('frame_warp');
-  assert.deepEqual([setting.category, setting.group, setting.control.kind, setting.default], ['video', 'Frame pacing', 'toggle', true]);
-  assert.equal(setting.label, 'Frame Warp');
-  assert.equal(setting.pending, undefined);
-  assert.equal(pending.some(candidate => candidate.key === 'frame_warp'), false);
-  assert.doesNotMatch(`${setting.label} ${setting.description} ${setting.details ?? ''}`, /Experimental/);
-});
-
 test('the mouse input method and device touchpads sit with the mouse, on Automatic and on', () => {
   const method = settings.get('mouse_mode');
   assert.deepEqual([method.category, method.group, method.default], ['input', 'Mouse, pen and touch', 'auto']);
@@ -1080,7 +963,7 @@ test('"Applies after a restart" marks exactly the settings the host answers a sa
   assert.deepEqual(marked, restartKeys.filter(key => settings.has(key)).sort());
   // The profile's file paths are read once and have no row of their own.
   assert.deepEqual(restartKeys.filter(key => !settings.has(key)).sort(),
-    ['cert', 'credentials_file', 'file_apps', 'file_state', 'pkey', 'vibeshine_file_state']);
+    ['cert', 'credentials_file', 'file_apps', 'file_state', 'pkey']);
   // Settings read where they are used save without the restart notice.
   for (const key of ['updates', 'locale', 'packed_444', 'stream_audio', 'min_log_level']) assert.equal(restartKeys.includes(key), false, key);
   assert(restartKeys.includes('port'));
@@ -1099,8 +982,6 @@ test('a row that does nothing in the current setup says why', () => {
     ['auto_capture_sink', { virtual_sink: 'Speakers' }, {}],
     ['frame_limiter_enable', { frame_limiter_provider: 'none' }, {}],
     ['frame_limiter_fps_limit', { frame_limiter_provider: 'disabled' }, {}],
-    ['keyframe_loss_pacing', { packet_pacing: 'always' }, {}],
-    ['keyframe_loss_pacing', { packet_pacing: '50000' }, {}],
     ['playnite_sync_categories', { playnite_enabled: true, library_auto_sync: true, library_sync_all_installed: true },
       { playnite_enabled: true, library_auto_sync: true, library_sync_all_installed: false }],
     ['playnite_sync_plugins', { playnite_enabled: true, library_auto_sync: true },
@@ -1140,7 +1021,7 @@ test('removed and renamed settings are gone from the console under their old nam
     assert.equal(pending.some(setting => setting.key === key), false, key);
   }
   assert.ok(settings.has('virtual_display_refresh'));
-  assert.ok(settings.has('packed_444'));
+  assert.equal(settings.has('packed_444'), false);
   // NVIDIA Reflex warns where the host has no NVIDIA encoder: it limits with front edge sync there.
   const type = settings.get('rtss_frame_limit_type');
   const { NATIVE_ENCODERS } = types;
@@ -1214,7 +1095,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 287);
+  assert.equal(parts.length, 263);
 });
 
 test('Phase lock is a visible Picture / Frame pacing toggle that defaults on and is overridable', () => {

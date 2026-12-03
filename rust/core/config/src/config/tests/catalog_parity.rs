@@ -5,19 +5,12 @@ use std::collections::BTreeSet;
 #[test]
 fn config_default_snapshot_covers_all_generated_typed_accessors() {
     let c = Config::default();
-    assert!(c.packed_444());
     assert!(c.hardware_metrics());
     assert_eq!(c.hardware_metrics_interval(), 1000);
-    assert!(c.client_roaming());
     assert!(c.hdr_dynamic_metadata());
-    assert!(c.audio_passthrough());
-    assert!(c.bandwidth_probe());
-    assert!(c.frame_warp());
     assert!(c.phase_lock());
     assert!(c.keyboard_follows_focus());
     assert!(!c.text_input_surrounding_text());
-    assert!(c.hdr_dolby_vision());
-    assert!(c.hdr_hlg());
     assert!(!c.webrtc_server());
     assert!(!c.file_transfer());
     assert!(!c.usb_forwarding());
@@ -27,22 +20,17 @@ fn config_default_snapshot_covers_all_generated_typed_accessors() {
     assert_eq!(c.file_transfer_max_bytes(), 4096 * 1024 * 1024);
     assert!(c.clipboard_image());
     assert_eq!(c.clipboard_image_max_bytes(), 16 * 1024 * 1024);
-    assert!(c.webrtc_pacing());
-    assert!(c.webrtc_rtx());
-    assert_eq!(c.webrtc_loss_permille(), 0);
     assert_eq!(c.webrtc_port(), WEBRTC_PORT);
     assert_eq!(c.webrtc_media_port(), WEBRTC_MEDIA_PORT);
     assert!(!c.dsu_server_lan());
     assert_eq!(c.remove_remote_monitor(), RemoveRemoteMonitor::Never);
     assert_eq!(c.bitrate_adaptation(), BitrateAdaptation::On);
     assert_eq!(c.updates(), UpdatesMode::TellMe);
-    assert!(c.audio_surround_714());
     assert!(c.pen_barrel_roll());
     assert_eq!(c.touch_mode(), TouchMode::Client);
     assert_eq!(c.touch_sensitivity(), 100);
     assert!(c.touch_gestures());
     assert!(c.client_cursor());
-    assert!(c.qr_pairing());
     assert_eq!(c.dd_rotation_option(), DisplayAdjust::Disabled);
     assert_eq!(c.dd_manual_rotation(), 0);
     assert_eq!(c.nucleus_path(), None);
@@ -71,7 +59,7 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
             toml_restarts.insert(key);
         }
     }
-    assert_eq!(toml_keys.len(), 297);
+    assert_eq!(toml_keys.len(), 268);
 
     let generated_overrides: BTreeSet<&str> = super::super::catalog_gen::OVERRIDE_ALLOWED
         .iter()
@@ -82,7 +70,7 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
         super::super::catalog_gen::OVERRIDE_ALLOWED.len()
     );
     assert_eq!(generated_overrides, toml_overrides);
-    assert_eq!(generated_overrides.len(), 149);
+    assert_eq!(generated_overrides.len(), 138);
     for key in &generated_overrides {
         assert!(override_allowed(key), "{key}");
         assert!(!retired_name(key), "{key} is retired yet overridable");
@@ -91,13 +79,13 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
     let generated_restarts: BTreeSet<&str> = RESTART_KEYS.iter().copied().collect();
     assert_eq!(generated_restarts.len(), RESTART_KEYS.len());
     assert_eq!(generated_restarts, toml_restarts);
-    assert_eq!(generated_restarts.len(), 33);
+    assert_eq!(generated_restarts.len(), 31);
 
     assert_eq!(HARDWARE_METRICS.len(), 15);
-    assert_eq!(SETTINGS_30.len(), 12);
+    assert_eq!(SETTINGS_30.len(), 10);
     assert_eq!(RETIRED_VALUES.len(), 3);
-    assert_eq!(RENAMED_KEYS.len(), 5);
-    assert_eq!(REMOVED_KEYS.len(), 29);
+    assert_eq!(RENAMED_KEYS.len(), 4);
+    assert_eq!(REMOVED_KEYS.len(), 59);
     assert_eq!(REMOVED_PREFIXES.len(), 2);
     assert_eq!(FOLDED_KEYS.len(), 12);
     assert_eq!(MIN_QP.len(), 3);

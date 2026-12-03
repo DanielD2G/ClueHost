@@ -161,9 +161,7 @@ mod tests {
         let device = Device::new("")?;
         let compute = crate::compute::Compute::for_device(&device.device)?;
         for (compute_on, label) in [(true, "d3d12"), (false, "d3d11")] {
-            let options = butterpollo_config::config::Config::parse(&format!(
-                "gpu_compute_conversion={compute_on}\nhdr_dynamic_metadata=true\n"
-            ))?;
+            let options = butterpollo_config::config::Config::parse("hdr_dynamic_metadata=true\n")?;
             for (codec, hdr) in [(0, false), (1, true), (2, true)] {
                 let config = butterpollo_media_policy::rtsp::Negotiated {
                     width: 1920,

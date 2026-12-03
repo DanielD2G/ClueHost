@@ -169,7 +169,6 @@ impl Media {
     ) -> Result<Arc<Source>> {
         let kind = prepared.capture();
         let output = prepared.prepared_display_target().0;
-        let aligned = config::wgc_slot_aligned_publish(config);
         // The user's Capture method, not the resolved backend: an explicit method is
         // never moved to another backend (`capture_policy::automatic_capture`).
         let automatic = butterpollo_media_policy::capture_policy::automatic_capture(
@@ -267,7 +266,7 @@ impl Media {
                 *worker_active_output.write().unwrap() = target.0.clone();
                 {
                     let capture = active_capture.as_mut().expect("active capture");
-                    capture.set_claim_grid(worker_grid.clone(), aligned);
+                    capture.set_claim_grid(worker_grid.clone());
                     *worker_backend.lock().unwrap() = capture.backend();
                     tracing::info!(requested=%kind, backend=capture.backend(), output=%target.0, "capture backend opened");
                 }
@@ -484,8 +483,7 @@ impl Media {
                 let mut user_desktop = kind == "wgc"
                     && butterpollo_win_graphics::capture::wgc_desktop_available();
                 let mut on_primary = false;
-                let poll_interval =
-                    Duration::from_micros(config::capture_poll_interval_us(&capture_config));
+                let poll_interval = Duration::from_micros(500);
                 let mut last_frame = Instant::now();
                 // When to ask again whether a frozen display's picture is one
                 // Windows Graphics Capture cannot see; see the `Ok(None)` arm.
@@ -593,7 +591,7 @@ impl Media {
                                     tracing::info!(from = %target.0, to = %next.0, "capture switched target on its device");
                                     target = next.clone();
                                     *worker_active_output.write().unwrap() = next.0.clone();
-                                    capture.set_claim_grid(worker_grid.clone(), aligned);
+                                    capture.set_claim_grid(worker_grid.clone());
                                     *worker_backend.lock().unwrap() = capture.backend();
                                     last_frame = Instant::now();
                                     target_rev = next_rev;
@@ -643,7 +641,7 @@ impl Media {
                                 capture_warnings.clear("capture_backend");
                             }
                             opened_display = worker_targets.display_target();
-                            capture.set_claim_grid(worker_grid.clone(), aligned);
+                            capture.set_claim_grid(worker_grid.clone());
                             *worker_backend.lock().unwrap() = capture.backend();
                             last_frame = Instant::now();
                             target_rev = reopened_rev;
@@ -758,21 +756,14 @@ impl Media {
                                         capture_warnings.set("capture_backend", DUPLICATION_WARNING);
                                     }
                                     opened_display = worker_targets.display_target();
-                                    capture.set_claim_grid(worker_grid.clone(), aligned);
+                                    capture.set_claim_grid(worker_grid.clone());
                                     *worker_backend.lock().unwrap() = capture.backend();
                                     last_frame = Instant::now();
                                     continue;
                                 }
                             }
                             let capture = active_capture.as_ref().expect("active capture");
-                            let interval = if config::capture_predictive_poll(&capture_config)
-                                && capture.backend() == "ddx"
-                            {
-                                worker.poll_interval(poll_interval)
-                            } else {
-                                poll_interval
-                            };
-                            let interval = capture.wait_interval(last_frame.elapsed(), interval);
+                            let interval = capture.wait_interval(last_frame.elapsed(), poll_interval);
                             let now = Instant::now();
                             let deadline = now + interval;
                             let until = capture
@@ -875,7 +866,7 @@ impl Media {
                                 capture_warnings.clear("capture_backend");
                             }
                             opened_display = worker_targets.display_target();
-                            capture.set_claim_grid(worker_grid.clone(), aligned);
+                            capture.set_claim_grid(worker_grid.clone());
                             *worker_backend.lock().unwrap() = capture.backend();
                             last_frame = Instant::now();
                         }

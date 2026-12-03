@@ -231,54 +231,15 @@ fn av1_that_asked_for_intra_refresh_is_configured_as_a_stream_that_never_asked()
 }
 
 #[test]
-fn slice_delivery_follows_the_setting_on_avc_or_hevc() {
-    let set = |value: &str| Config::parse(&format!("video_slice_delivery={value}\n")).unwrap();
-    let stream = |codec, width, height| Negotiated {
-        codec,
-        width,
-        height,
-        ..Default::default()
-    };
-    for (value, small, large) in [
-        ("off", 0, 0),
-        ("0", 0, 0),
-        ("2", 2, 2),
-        ("4", 4, 4),
-        ("auto", 0, 4),
-        // Unknown values take the default.
-        ("3", 0, 4),
-        ("on", 0, 4),
-    ] {
-        for codec in [0, 1] {
-            assert_eq!(
-                slice_delivery(&set(value), &stream(codec, 1920, 1080)),
-                small,
-                "{value}"
-            );
-            assert_eq!(
-                slice_delivery(&set(value), &stream(codec, 3840, 2160)),
-                large,
-                "{value}"
-            );
-        }
-        assert_eq!(
-            slice_delivery(&set(value), &stream(2, 3840, 2160)),
-            0,
-            "AV1 is never sliced"
-        );
-    }
-}
-
-#[test]
-fn auto_slice_delivery_is_on_for_4k_class_pictures_only() {
-    let blocks = |width, height| {
+fn slice_delivery_is_on_for_4k_class_avc_and_hevc_pictures_only() {
+    let blocks = |codec, width, height| {
         let stream = Negotiated {
-            codec: 1,
+            codec,
             width,
             height,
             ..Default::default()
         };
-        slice_delivery(&Config::default(), &stream)
+        slice_delivery(&stream)
     };
     // The 1080p and 1440p encodes leave too little slice lead to gain from.
     for (width, height) in [
@@ -288,7 +249,9 @@ fn auto_slice_delivery_is_on_for_4k_class_pictures_only() {
         (3440, 1440),
         (0, 0),
     ] {
-        assert_eq!(blocks(width, height), 0, "{width}x{height}");
+        for codec in [0, 1] {
+            assert_eq!(blocks(codec, width, height), 0, "{codec} {width}x{height}");
+        }
     }
     for (width, height) in [
         (3840, 2160),
@@ -297,8 +260,20 @@ fn auto_slice_delivery_is_on_for_4k_class_pictures_only() {
         (5120, 1440),
         (7680, 4320),
     ] {
-        assert_eq!(blocks(width, height), 4, "{width}x{height}");
+        for codec in [0, 1] {
+            assert_eq!(blocks(codec, width, height), 4, "{codec} {width}x{height}");
+        }
+        assert_eq!(blocks(2, width, height), 0, "AV1 is never sliced");
     }
+    // Whole-frame transports such as WebRTC never slice even at 4K.
+    let webrtc = Negotiated {
+        codec: 1,
+        width: 3840,
+        height: 2160,
+        whole_frames: true,
+        ..Default::default()
+    };
+    assert_eq!(slice_delivery(&webrtc), 0);
 }
 
 #[test]
@@ -311,22 +286,10 @@ fn auto_slice_delivery_keeps_the_intra_refresh_the_stream_would_use() {
         references,
         ..Default::default()
     };
-    let auto = Config::default();
-    assert_eq!(
-        slice_delivery(&auto, &stream(1, 2)),
-        0,
-        "HEVC refresh stays"
-    );
-    assert_eq!(
-        slice_delivery(&auto, &stream(0, 2)),
-        0,
-        "H.264 refresh stays"
-    );
+    assert_eq!(slice_delivery(&stream(1, 2)), 0, "HEVC refresh stays");
+    assert_eq!(slice_delivery(&stream(0, 2)), 0, "H.264 refresh stays");
     // H.264 with one reference recovers with keyframes anyway.
-    assert_eq!(slice_delivery(&auto, &stream(0, 1)), 4);
-    // An explicit setting still wins over refresh.
-    let four = Config::parse("video_slice_delivery=4\n").unwrap();
-    assert_eq!(slice_delivery(&four, &stream(1, 2)), 4);
+    assert_eq!(slice_delivery(&stream(0, 1)), 4);
 }
 
 #[test]
@@ -337,50 +300,43 @@ fn slice_delivery_asks_for_slice_output_with_at_least_one_slice_per_block() {
             .find(|p| p.name == name)
             .map(|p| (p.value, p.required))
     };
-    let on = Config::parse("video_slice_delivery=4\n").unwrap();
     for (codec, prefix) in [(0, ""), (1, "Hevc")] {
         let slices = format!("{prefix}SlicesPerFrame");
         let mode = format!("{prefix}OutputMode");
         for (client, expected) in [(1, 4), (2, 4), (4, 4), (8, 8)] {
-            let stream = Negotiated {
+            let large = Negotiated {
                 codec,
+                width: 3840,
+                height: 2160,
                 slices: client,
                 ..Default::default()
             };
-            let properties = amf(&on, &stream).unwrap();
+            let properties = amf(&Config::default(), &large).unwrap();
             assert_eq!(find(&properties, &mode), Some((Value::Integer(1), true)));
             assert_eq!(
                 find(&properties, &slices),
                 Some((Value::Integer(expected), true))
             );
-            let off = amf(&Config::default(), &stream).unwrap();
-            assert_eq!(find(&off, &mode), None, "frame output is the default");
+            let small = Negotiated {
+                codec,
+                width: 1920,
+                height: 1080,
+                slices: client,
+                ..Default::default()
+            };
+            let off = amf(&Config::default(), &small).unwrap();
+            assert_eq!(find(&off, &mode), None, "frame output is the default at 1080p");
         }
     }
     let av1 = Negotiated {
         codec: 2,
+        width: 3840,
+        height: 2160,
         slices: 4,
         ..Default::default()
     };
-    let properties = amf(&on, &av1).unwrap();
+    let properties = amf(&Config::default(), &av1).unwrap();
     assert!(properties.iter().all(|p| !p.name.contains("OutputMode")));
-}
-
-#[test]
-fn slice_delivery_turns_intra_refresh_off() {
-    let on = Config::parse("video_slice_delivery=2\n").unwrap();
-    for codec in [0, 1] {
-        let stream = Negotiated {
-            codec,
-            intra_refresh: true,
-            references: 2,
-            ..Default::default()
-        };
-        let refresh =
-            |properties: &[Property]| properties.iter().any(|p| p.name.contains("IntraRefresh"));
-        assert!(refresh(&amf(&Config::default(), &stream).unwrap()));
-        assert!(!refresh(&amf(&on, &stream).unwrap()));
-    }
 }
 
 #[test]

@@ -125,11 +125,9 @@ fn defaults_stay_latency_first_with_spatial_aq_and_the_budget_guard_on() {
     assert!(default.frame_budget_guard);
     assert!(!default.temporal_aq && !default.cavlc && !default.filler);
     assert_eq!(default.min_qp, None);
-    let off = tuning(
-        "nvenc_spatial_aq = false\nnvenc_frame_budget_guard = false\n",
-        1,
-    );
-    assert!(!off.spatial_aq && !off.frame_budget_guard);
+    let off = tuning("nvenc_spatial_aq = false\n", 1);
+    assert!(!off.spatial_aq);
+    assert!(off.frame_budget_guard);
 }
 #[test]
 fn foundation_settings_parse_with_codec_bounds_and_fall_back_on_unknown_values() {
@@ -201,16 +199,29 @@ fn foundation_settings_parse_with_codec_bounds_and_fall_back_on_unknown_values()
 #[test]
 fn slice_delivery_follows_the_amf_setting_with_a_slice_per_block() {
     assert_eq!(tuning("", 1).slice_blocks, 0, "auto is off at 1080p");
-    let four = tuning("video_slice_delivery = 4\n", 0);
+    let four_stream = Negotiated {
+        codec: 0,
+        width: 3840,
+        height: 2160,
+        ..Default::default()
+    };
+    let four = Tuning::new(&Config::default(), &four_stream).unwrap();
     assert_eq!(four.slice_blocks, 4);
     assert_eq!(four.subframe_slices(1), 4);
     assert_eq!(four.subframe_slices(8), 8);
-    assert_eq!(
-        tuning("video_slice_delivery = 2\n", 1).subframe_slices(0),
-        2
-    );
     // AV1 returns tiles, which slice delivery does not stream.
-    assert_eq!(tuning("video_slice_delivery = 4\n", 2).slice_blocks, 0);
+    let av1_stream = Negotiated {
+        codec: 2,
+        width: 3840,
+        height: 2160,
+        ..Default::default()
+    };
+    assert_eq!(
+        Tuning::new(&Config::default(), &av1_stream)
+            .unwrap()
+            .slice_blocks,
+        0
+    );
 }
 #[test]
 fn a_fixed_slice_mode_is_set_only_where_it_cannot_block_split_encoding() {

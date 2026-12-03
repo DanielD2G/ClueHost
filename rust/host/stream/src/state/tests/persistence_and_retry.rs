@@ -524,7 +524,7 @@ fn a_profile_with_earlier_setting_names_loads_under_the_current_ones() {
     {
         let config = f.host.config.read().unwrap();
         assert_eq!(config.get("virtual_display_refresh", ""), "enabled");
-        assert!(!config.packed_444());
+        assert!(!config.values.contains_key("packed_444"));
         assert_eq!(config.get("dd_hdr_option", ""), "force_on");
         for old in [
             "frame_limiter_auto_virtual_framegen",
@@ -541,7 +541,7 @@ fn a_profile_with_earlier_setting_names_loads_under_the_current_ones() {
     assert_eq!(app.extra["virtual-display"], json!(true));
     assert_eq!(
         app.extra["config-overrides"],
-        json!({"dd_hdr_option": "force_off", "packed_444": true})
+        json!({"dd_hdr_option": "force_off"})
     );
     assert_eq!(
         app.extra["device-overrides"]["tv"]["config-overrides"],

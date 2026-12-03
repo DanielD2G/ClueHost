@@ -237,7 +237,6 @@ const RESTART_KEYS: &[&str] = &[
     // GPU these choose; the driver settings panel follows that GPU too.
     "hevc_mode",
     "av1_mode",
-    "pyrowave",
     "encoder",
     "adapter_name",
     "adapter_pnp_id",
@@ -248,7 +247,6 @@ const RESTART_KEYS: &[&str] = &[
     "file_state",
     "credentials_file",
     "file_apps",
-    "vibeshine_file_state",
     "cert",
     "pkey",
 ];
@@ -434,7 +432,7 @@ fn metadata(
         "pc_addresses": addresses,
         "paired_devices": shared.paired.read().unwrap().clients.len(),
         "enable_pairing": config.boolean("enable_pairing", true),
-        "qr_pairing": config.qr_pairing(),
+        "qr_pairing": true,
         "warnings": butterpollo_stream::host_warnings::visible(&shared.directory, &shared.warnings),
         "encoder_status": {
             "state": if probing { "checking" } else if codecs == 0 { "failed" } else { "ready" },

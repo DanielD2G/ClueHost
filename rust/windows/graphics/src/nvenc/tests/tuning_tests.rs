@@ -96,15 +96,6 @@ fn the_frame_budget_guard_lowers_a_slow_preset_unless_turned_off() -> Result<()>
     )?;
     assert!(same_preset(initialized().0.presetGUID, 1));
     drop(encoder);
-    reset();
-    let encoder = session_with(
-        &uhd,
-        ApiVersion(13, 0),
-        "nvenc_preset = 4\nnvenc_frame_budget_guard = false\n",
-    )?;
-    assert!(same_preset(initialized().0.presetGUID, 4));
-    assert!(encoder.budget.unwrap().estimated_ms > encoder.budget.unwrap().budget_ms);
-    drop(encoder);
     assert_clean();
     Ok(())
 }

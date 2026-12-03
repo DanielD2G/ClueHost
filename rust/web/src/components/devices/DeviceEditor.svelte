@@ -378,17 +378,6 @@
         </select>
       </Field>
       <Field
-        label="Audio passthrough (PCM / Dolby)"
-        id="{uid}-passthrough"
-        hint="Allow this device to request uncompressed PCM, Dolby Digital, or Dolby Digital Plus instead of Opus."
-      >
-        <select id="{uid}-passthrough" class="select" bind:value={draft.audio.audio_passthrough}>
-          <option value="">Use the host setting</option>
-          <option value="on">On</option>
-          <option value="off">Off</option>
-        </select>
-      </Field>
-      <Field
         label="Audio output device"
         id="{uid}-audio-sink"
         hint="Windows playback device to capture for this device when PC audio stays active or no virtual speakers are used."

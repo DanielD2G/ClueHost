@@ -255,7 +255,6 @@ fn virtual_display_refresh_and_hdr_request_integrate_across_policies() {
         framegen::virtual_refresh(&config),
         framegen::VirtualRefresh::Disabled
     );
-    assert_eq!(current_name("experimental_packed_444"), "packed_444");
     assert_eq!(
         current_name("frame_limiter_auto_virtual_framegen"),
         "virtual_display_refresh"

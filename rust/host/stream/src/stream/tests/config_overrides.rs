@@ -2,23 +2,6 @@
 
 use super::super::*;
 
-#[test]
-fn webrtc_launches_take_whole_frames_whatever_the_host_asks_for() {
-    let f = crate::state::test_support::Fixture::new();
-    f.host
-        .config
-        .write()
-        .unwrap()
-        .values
-        .insert("video_slice_delivery".into(), "on".into());
-    let client = f.client(u32::MAX);
-    let mut launch = f.launch(client, Role::Stream);
-    let moonlight = effective_config(&f.host, &launch).unwrap();
-    assert_eq!(moonlight.get("video_slice_delivery", ""), "on");
-    launch.transport = butterpollo_session::session::Transport::WebRtc;
-    let webrtc = effective_config(&f.host, &launch).unwrap();
-    assert_eq!(webrtc.get("video_slice_delivery", ""), "off");
-}
 // Issue #73: a decoder that freezes on long-term references takes 0 for itself, whatever the
 // client's budget, and the host's other devices keep theirs.
 #[test]

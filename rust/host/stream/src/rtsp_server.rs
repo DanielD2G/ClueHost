@@ -190,8 +190,6 @@ async fn connection(
             use crate::stream::audio_encoder::{check_announce, dolby_codecs, launch_channels};
             let directory = ffmpeg_directory(&h);
             let channels = launch_channels(&launch.options);
-            let passthrough = crate::stream::effective_config(&h, &launch)
-                .is_ok_and(|config| config.audio_passthrough());
             let announced = (req.method == "ANNOUNCE")
                 .then(|| Negotiated::from_sdp(&req.body).ok())
                 .flatten();
@@ -204,10 +202,6 @@ async fn connection(
                 #[cfg(any(test, feature = "test-support"))]
                 if panics {
                     panic!("the test's FFmpeg probe panics");
-                }
-                if !passthrough {
-                    // The ANNOUNCE's offer check refuses any codec but Opus first.
-                    return Ok((0, announced.map(|_| Ok(()))));
                 }
                 let directory = directory?;
                 Ok((
@@ -260,10 +254,9 @@ async fn connection(
                     // network, and audio and video are required where mandatory.
                     let mic = takes_mic(&config, &media);
                     // Probes are answered only for sessions offered roaming here.
-                    launch.roaming_offered.store(
-                        config.client_roaming(),
-                        std::sync::atomic::Ordering::Release,
-                    );
+                    launch
+                        .roaming_offered
+                        .store(true, std::sync::atomic::Ordering::Release);
                     body = rtsp::describe_with_options(
                         input_capabilities,
                         if encryption_mode == 0 { 5 } else { 7 },
@@ -272,7 +265,7 @@ async fn connection(
                         flags & 0x10000 != 0,
                         flags & 0x800000 != 0,
                         mic,
-                        config.client_roaming(),
+                        true,
                         offers_link_notice(&config),
                         config.phase_lock(),
                     )
@@ -300,23 +293,21 @@ async fn connection(
                         body.splice(at..at, format!("a=fmtp:97 surround-params={custom}\r\na=fmtp:97 surround-params={custom}\r\n").bytes());
                     }
                     // Last: the lines after an m= line describe its stream.
-                    if config.packed_444() {
-                        let modes = h.packed_modes.load(std::sync::atomic::Ordering::Acquire);
-                        if modes != 0 {
-                            use rubylight_protocol::packed444;
-                            body.extend_from_slice(
-                                format!(
-                                    "a={}:{}\r\na={}:{}\r\na={}:{}\r\n",
-                                    packed444::VERSION_ATTRIBUTE,
-                                    packed444::VERSION,
-                                    packed444::MODES_ATTRIBUTE,
-                                    modes,
-                                    packed444::LAYERED_MODES_ATTRIBUTE,
-                                    modes & packed444::LAYERED_MODES
-                                )
-                                .as_bytes(),
-                            );
-                        }
+                    let modes = h.packed_modes.load(std::sync::atomic::Ordering::Acquire);
+                    if modes != 0 {
+                        use rubylight_protocol::packed444;
+                        body.extend_from_slice(
+                            format!(
+                                "a={}:{}\r\na={}:{}\r\na={}:{}\r\n",
+                                packed444::VERSION_ATTRIBUTE,
+                                packed444::VERSION,
+                                packed444::MODES_ATTRIBUTE,
+                                modes,
+                                packed444::LAYERED_MODES_ATTRIBUTE,
+                                modes & packed444::LAYERED_MODES
+                            )
+                            .as_bytes(),
+                        );
                     }
                     body.extend_from_slice(
                         crate::extensions::stream_offered(&h, &config, dolby, &launch)
@@ -502,10 +493,6 @@ async fn connection(
                         note_codec_refusal(&launch.warnings, Some(detail));
                     } else {
                         if negotiated.chroma_packing != 0 {
-                            anyhow::ensure!(
-                                config.packed_444(),
-                                "experimental packed 4:4:4 is disabled on the host"
-                            );
                             let mode = rubylight_protocol::packed444::mode_bit(
                                 negotiated.codec,
                                 negotiated.ten_bit(),

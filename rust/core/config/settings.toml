@@ -22,28 +22,26 @@ hardware_metrics = [
   "gpu_vram_used_mb",
   "gpu_vram_usage_percent",
 ]
-settings_30_order = ["audio_surround_714", "pen_barrel_roll", "touch_mode", "touch_sensitivity", "touch_gestures", "client_cursor", "webhooks", "qr_pairing", "dd_rotation_option", "dd_manual_rotation", "nucleus_path", "nucleus_coop_players"]
-override_order = ["controller", "gamepad", "ds4_back_as_touchpad_click", "motion_as_ds4", "touchpad_as_ds4", "back_button_timeout", "back_grip_r4", "back_grip_l4", "back_grip_r5", "back_grip_l5", "steam_deck_controller", "keyboard", "key_repeat_delay", "key_repeat_frequency", "always_send_scancodes", "key_rightalt_to_key_win", "mouse", "high_resolution_scrolling", "absolute_left_release_delay", "native_pen_touch", "mouse_mode", "native_touchpad", "keybindings", "couch_menu", "couch_menu_open_with", "couch_menu_controller_chord", "couch_menu_hold_ms", "couch_menu_corner_hold_ms", "couch_menu_keyboard_chord", "audio_haptics", "audio_haptics_strength", "audio_haptics_curve", "audio_haptics_gate", "dualsense_haptics_gain", "audio_sink", "audio_capture_mode", "audio_sink_capture_only", "audio_night_mode", "audio_headphone_surround", "virtual_sink", "stream_audio", "play_audio_on_pc", "stream_mic", "adapter_name", "adapter_pnp_id", "dd_configuration_option", "dd_resolution_option", "dd_manual_resolution", "dd_refresh_rate_option", "dd_manual_refresh_rate", "dd_hdr_option", "dd_config_revert_delay", "dd_disconnect_behavior", "dd_hold_layout_while_paused", "dd_paused_virtual_display_timeout_secs", "dd_always_restore_from_golden", "dd_snapshot_exclude_devices", "dd_snapshot_restore_hotkey", "dd_snapshot_restore_hotkey_modifiers", "dd_activate_virtual_display", "dd_virtual_display_scale", "dd_mode_remapping", "max_bitrate", "phase_lock", "minimum_fps_target", "stream_reconfigure", "stream_preset", "fec_percentage", "packet_pacing", "keyframe_loss_pacing", "bitrate_adaptation", "video_max_batch_size_kb", "pyrowave_critical_fec_percentage", "hevc_mode", "av1_mode", "packed_444", "capture", "capture_window", "capture_window_exe", "capture_window_title", "capture_window_closed", "capture_window_frame", "encoder", "playnite_focus_attempts", "playnite_focus_timeout_secs", "frame_limiter_enable", "frame_limiter_provider", "frame_limiter_fps_limit", "virtual_display_refresh", "rtss_frame_limit_type", "amd_usage", "amd_rc", "amd_peak_bitrate_ratio", "amd_vbv_buffer_frames", "amd_max_frame_size", "amd_qvbr_quality_level", "amd_enforce_hrd", "amd_quality", "amd_preanalysis", "amd_vbaq", "amd_coder", "amd_ltr_frames", "amd_smart_access_video", "amd_split_frame", "amd_high_motion_quality_boost", "amd_av1_screen_content", "amd_av1_latency_mode", "nvenc_preset", "nvenc_twopass", "nvenc_rate_control", "nvenc_target_quality", "nvenc_peak_bitrate_ratio", "nvenc_spatial_aq", "nvenc_temporal_aq", "nvenc_vbv_increase", "nvenc_split_encode", "nvenc_weighted_prediction", "nvenc_min_qp_h264", "nvenc_min_qp_hevc", "nvenc_min_qp_av1", "nvenc_h264_cavlc", "nvenc_insert_filler_data", "nvenc_frame_budget_guard", "nvenc_realtime_hags", "encoder_focus", "frame_warp", "hdr_peak_brightness", "rtx_hdr", "rtx_hdr_sdr_brightness", "rtx_hdr_contrast", "rtx_hdr_saturation", "rtx_hdr_middle_gray", "rtx_video", "rtx_video_intensity", "hdr_dynamic_metadata", "hdr_sdr_tone_map", "hdr_dolby_vision", "hdr_hlg", "audio_passthrough", "audio_surround_714", "keyboard_follows_focus", "text_input_surrounding_text", "keyboard_layout", "touch_mode", "touch_sensitivity", "touch_gestures", "client_cursor", "dd_rotation_option", "dd_manual_rotation"]
-restart_order = ["port", "address_family", "bind_address", "enable_discovery", "sunshine_name", "upnp", "stream_mic", "origin_web_ui_allowed", "internet_play", "internet_play_stun_servers", "webrtc_server", "webrtc_port", "webrtc_media_port", "enable_dsu_server", "dsu_server_port", "dsu_server_lan", "system_tray", "hide_tray_controls", "log_path", "hevc_mode", "av1_mode", "pyrowave", "encoder", "adapter_name", "adapter_pnp_id", "output_name", "nvenc_latency_over_power", "file_state", "credentials_file", "file_apps", "vibeshine_file_state", "cert", "pkey"]
+settings_30_order = ["pen_barrel_roll", "touch_mode", "touch_sensitivity", "touch_gestures", "client_cursor", "webhooks", "dd_rotation_option", "dd_manual_rotation", "nucleus_path", "nucleus_coop_players"]
+override_order = ["controller", "gamepad", "ds4_back_as_touchpad_click", "motion_as_ds4", "touchpad_as_ds4", "back_button_timeout", "back_grip_r4", "back_grip_l4", "back_grip_r5", "back_grip_l5", "steam_deck_controller", "keyboard", "key_repeat_delay", "key_repeat_frequency", "always_send_scancodes", "key_rightalt_to_key_win", "mouse", "high_resolution_scrolling", "absolute_left_release_delay", "native_pen_touch", "mouse_mode", "native_touchpad", "keybindings", "couch_menu", "couch_menu_open_with", "couch_menu_controller_chord", "couch_menu_hold_ms", "couch_menu_corner_hold_ms", "couch_menu_keyboard_chord", "audio_haptics", "audio_haptics_strength", "audio_haptics_curve", "audio_haptics_gate", "dualsense_haptics_gain", "audio_sink", "audio_capture_mode", "audio_sink_capture_only", "audio_night_mode", "audio_headphone_surround", "virtual_sink", "stream_audio", "play_audio_on_pc", "stream_mic", "adapter_name", "adapter_pnp_id", "dd_configuration_option", "dd_resolution_option", "dd_manual_resolution", "dd_refresh_rate_option", "dd_manual_refresh_rate", "dd_hdr_option", "dd_config_revert_delay", "dd_disconnect_behavior", "dd_hold_layout_while_paused", "dd_paused_virtual_display_timeout_secs", "dd_always_restore_from_golden", "dd_snapshot_exclude_devices", "dd_snapshot_restore_hotkey", "dd_snapshot_restore_hotkey_modifiers", "dd_activate_virtual_display", "dd_virtual_display_scale", "dd_mode_remapping", "max_bitrate", "phase_lock", "minimum_fps_target", "stream_preset", "fec_percentage", "packet_pacing", "bitrate_adaptation", "pyrowave_critical_fec_percentage", "hevc_mode", "av1_mode", "capture", "capture_window", "capture_window_exe", "capture_window_title", "capture_window_closed", "capture_window_frame", "encoder", "playnite_focus_attempts", "playnite_focus_timeout_secs", "frame_limiter_enable", "frame_limiter_provider", "frame_limiter_fps_limit", "virtual_display_refresh", "rtss_frame_limit_type", "amd_usage", "amd_rc", "amd_peak_bitrate_ratio", "amd_vbv_buffer_frames", "amd_max_frame_size", "amd_qvbr_quality_level", "amd_enforce_hrd", "amd_quality", "amd_preanalysis", "amd_vbaq", "amd_coder", "amd_ltr_frames", "amd_smart_access_video", "amd_split_frame", "amd_high_motion_quality_boost", "amd_av1_screen_content", "amd_av1_latency_mode", "nvenc_preset", "nvenc_twopass", "nvenc_rate_control", "nvenc_target_quality", "nvenc_peak_bitrate_ratio", "nvenc_spatial_aq", "nvenc_temporal_aq", "nvenc_vbv_increase", "nvenc_split_encode", "nvenc_weighted_prediction", "nvenc_min_qp_h264", "nvenc_min_qp_hevc", "nvenc_min_qp_av1", "nvenc_h264_cavlc", "nvenc_insert_filler_data", "encoder_focus", "hdr_peak_brightness", "rtx_hdr", "rtx_hdr_sdr_brightness", "rtx_hdr_contrast", "rtx_hdr_saturation", "rtx_hdr_middle_gray", "rtx_video", "rtx_video_intensity", "hdr_dynamic_metadata", "hdr_sdr_tone_map", "keyboard_follows_focus", "text_input_surrounding_text", "keyboard_layout", "touch_mode", "touch_sensitivity", "touch_gestures", "client_cursor", "dd_rotation_option", "dd_manual_rotation"]
+restart_order = ["port", "address_family", "bind_address", "enable_discovery", "sunshine_name", "upnp", "stream_mic", "origin_web_ui_allowed", "internet_play", "internet_play_stun_servers", "webrtc_server", "webrtc_port", "webrtc_media_port", "enable_dsu_server", "dsu_server_port", "dsu_server_lan", "system_tray", "hide_tray_controls", "log_path", "hevc_mode", "av1_mode", "encoder", "adapter_name", "adapter_pnp_id", "output_name", "nvenc_latency_over_power", "file_state", "credentials_file", "file_apps", "cert", "pkey"]
 
 [web]
 main_budget = 12
 debug_group = "Debug switches"
 update_keys = ["updates"]
-always_on = ["qr_pairing", "client_roaming", "bandwidth_probe", "audio_passthrough", "audio_surround_714", "wgc_direct_encoder_input", "gpu_compute_conversion", "packed_444", "pyrowave", "hdr_dolby_vision", "hdr_hlg", "wgc_pacing_smoothing", "stream_reconfigure", "frame_warp", "keyframe_loss_pacing", "nvenc_frame_budget_guard", "nvenc_realtime_hags"]
-diagnostics = ["capture_poll_interval_us", "capture_predictive_poll", "wgc_slot_aligned_publish", "video_max_batch_size_kb"]
+always_on = []
+diagnostics = []
 games_page_keys = ["steam_enabled", "steam_include_tools", "steam_exclude_games", "library_epic_enabled", "epic_exclude_games", "library_battlenet_enabled", "battlenet_exclude_games", "library_microsoft_enabled", "microsoft_exclude_games", "library_ea_enabled", "ea_exclude_games", "library_ubisoft_enabled", "ubisoft_exclude_games", "library_gog_enabled", "gog_exclude_games"]
-origin_category = { qr_pairing = "network" }
+origin_category = {}
 trailing_groups = [
   "Mode substitutions",
   "Key remapping",
-  "Capture troubleshooting",
   "AMD AMF",
   "NVIDIA NVENC",
   "RTSS",
   "Ports and addresses",
   "Console",
-  "Debug switches",
 ]
 folded_groups = [
   "Updates",
@@ -93,7 +91,6 @@ folded_groups = [
   "File transfer",
   "Shared folders",
   "Clipboard",
-  "Compatibility",
 ]
 
 [web.launcher_groups]
@@ -450,7 +447,6 @@ keys = [
   "guest_join",
   "guest_permission",
   "lossless_scaling_path",
-  "lossless_scaling_legacy_auto_detect",
   "global_prep_cmd",
   "global_state_cmd",
   "server_cmd",
@@ -516,36 +512,8 @@ keys = [
   "remember_me_refresh_token_ttl_seconds",
   "min_log_level",
   "log_path",
-  "legacy_ordering",
-  "envvar_compatibility_mode",
 ]
 
-[[docs.sections]]
-heading = "#### Debug switches"
-before_note = "On for everyone, or for troubleshooting only. Turning one off is rarely needed."
-keys = [
-  "hdr_dolby_vision",
-  "hdr_hlg",
-  "packed_444",
-  "pyrowave",
-  "keyframe_loss_pacing",
-  "wgc_pacing_smoothing",
-  "stream_reconfigure",
-  "frame_warp",
-  "wgc_direct_encoder_input",
-  "gpu_compute_conversion",
-  "nvenc_frame_budget_guard",
-  "nvenc_realtime_hags",
-  "audio_passthrough",
-  "audio_surround_714",
-  "client_roaming",
-  "bandwidth_probe",
-  "qr_pairing",
-  "capture_poll_interval_us",
-  "capture_predictive_poll",
-  "wgc_slot_aligned_publish",
-  "video_max_batch_size_kb",
-]
 
 [retired]
 values = [
@@ -558,7 +526,6 @@ renamed = [
   { old = "nvenc_force_split_encode", current = "nvenc_split_encode" },
   { old = "rtx_hdr_peak_brightness", current = "hdr_peak_brightness" },
   { old = "frame_limiter_auto_virtual_framegen", current = "virtual_display_refresh" },
-  { old = "experimental_packed_444", current = "packed_444" },
 ]
 library_prefixes = ["steam", "epic", "battlenet", "microsoft", "ea", "ubisoft", "gog", "library_local", "playnite"]
 library_history_prefixes = ["steam", "battlenet", "playnite"]
@@ -599,6 +566,36 @@ removed = [
   "gamepad_feedback_fast_poll",
   "gamepad_driver_host_priority",
   "idd_push_fence_ring",
+  "experimental_packed_444",
+  "wgc_direct_encoder_input",
+  "gpu_compute_conversion",
+  "wgc_pacing_smoothing",
+  "stream_reconfigure",
+  "keyframe_loss_pacing",
+  "nvenc_frame_budget_guard",
+  "nvenc_realtime_hags",
+  "packed_444",
+  "hdr_dolby_vision",
+  "hdr_hlg",
+  "client_roaming",
+  "bandwidth_probe",
+  "audio_passthrough",
+  "audio_surround_714",
+  "qr_pairing",
+  "pyrowave",
+  "frame_warp",
+  "capture_predictive_poll",
+  "wgc_slot_aligned_publish",
+  "capture_poll_interval_us",
+  "video_max_batch_size_kb",
+  "video_slice_delivery",
+  "webrtc_pacing",
+  "webrtc_rtx",
+  "webrtc_loss_permille",
+  "vibeshine_file_state",
+  "legacy_ordering",
+  "envvar_compatibility_mode",
+  "lossless_scaling_legacy_auto_detect",
 ]
 removed_prefixes = ["qsv_", "sw_"]
 folded = [
@@ -851,28 +848,6 @@ label = "Log file path"
 description = "File path for the Rubylight log. Relative paths are stored inside the configuration folder."
 control = { kind = "text", placeholder = "Standard log file", mono = true }
 doc_default = "`logs/butterpollo.log`"
-
-[[setting]]
-key = "legacy_ordering"
-part = "basics_core"
-type = "bool"
-default = false
-category = "advanced"
-group = "Compatibility"
-label = "Legacy app ordering"
-description = "Adds invisible characters to app names so older Moonlight clients keep custom ordering. Can break scripts that match app names."
-control = { kind = "toggle" }
-
-[[setting]]
-key = "envvar_compatibility_mode"
-part = "basics_core"
-type = "bool"
-default = false
-category = "advanced"
-group = "Compatibility"
-label = "Integer FPS for commands"
-description = "Pass SUNSHINE_CLIENT_FPS as a whole number (such as 60 instead of 59.940) for scripts that do not accept decimals."
-control = { kind = "toggle" }
 
 [[setting]]
 key = "usb_forwarding"
@@ -1195,20 +1170,6 @@ details = "Custom values range from 1000 to 300000 milliseconds."
 control = { kind = "number", min = 1000, max = 300000, step = 1, unit = "ms", presets = [{ value = 5000, label = "5 seconds" }, { value = 10000, label = "10 seconds" }, { value = 30000, label = "30 seconds" }, { value = 60000, label = "1 minute" }, { value = 300000, label = "5 minutes" }] }
 
 [[setting]]
-key = "client_roaming"
-part = "basics_core"
-type = "bool"
-default = true
-tier = "always-on"
-category = "network"
-group = "Streams"
-label = "Seamless network roaming"
-description = "Keep a stream alive when a client switches networks (for example, Wi-Fi to mobile data) without reconnecting."
-details = "Used by compatible clients like Nightjar. The client authenticates its new address with the stream key before traffic switches over. Turning off stops roaming immediately."
-control = { kind = "toggle" }
-rust_accessor = { kind = "bool", method = "client_roaming", doc = "Client roaming (`client_roaming`, on by default)." }
-
-[[setting]]
 key = "dscp_tagging"
 part = "basics_core"
 type = "bool"
@@ -1219,19 +1180,6 @@ label = "Prioritize stream traffic (DSCP)"
 description = "Marks local stream packets so supported routers and Wi-Fi prioritize video and audio. Turn off if your router stutters or drops marked packets."
 details = "Applies to local connections only via Windows qWAVE (DSCP 40 for video, DSCP 56 for audio) when requested by the client. Takes effect on the next stream."
 control = { kind = "toggle" }
-
-[[setting]]
-key = "bandwidth_probe"
-part = "basics_core"
-type = "bool"
-default = true
-tier = "always-on"
-category = "network"
-group = "Streams"
-label = "Bandwidth test"
-description = "Allow paired devices to run a brief download test to estimate network speed before choosing a bitrate."
-control = { kind = "toggle" }
-rust_accessor = { kind = "bool", method = "bandwidth_probe", doc = "`GET /bandwidth-probe` for paired devices (`bandwidth_probe`, on by default)." }
 
 [[setting]]
 key = "origin_web_ui_allowed"
@@ -1326,23 +1274,6 @@ details = "Reconnect to apply. Game only requires a verified game process (other
 inactive_hint = "Enable Stream audio to use this setting."
 control = { kind = "select", options = [{ value = "system", label = "System audio" }, { value = "game", label = "Game only (stereo)" }] }
 visible_when = { ref = "streamsAudio" }
-
-[[setting]]
-key = "audio_passthrough"
-part = "basics_io"
-type = "bool"
-default = true
-override_allowed = true
-tier = "always-on"
-category = "audio"
-group = "Sound"
-label = "Audio passthrough (PCM / Dolby)"
-description = "Allow clients to request uncompressed PCM, Dolby Digital, or Dolby Digital Plus instead of Opus for TVs and AV receivers."
-details = "PCM supports stereo through 7.1.4 (~1.5 Mbps per stereo pair). Dolby Digital and Dolby Digital Plus support stereo and 5.1 with 32 ms frames (slightly higher latency than Opus)."
-inactive_hint = "Enable Stream audio to use this setting."
-control = { kind = "toggle" }
-visible_when = { ref = "streamsAudio" }
-rust_accessor = { kind = "bool", method = "audio_passthrough", doc = "PCM, Dolby Digital (AC3) and Dolby Digital Plus (E-AC3) audio for clients that pick one (`audio_passthrough`, on by default)." }
 
 [[setting]]
 key = "audio_night_mode"
@@ -2250,94 +2181,6 @@ control = { kind = "text" }
 visible_when = { ref = "streamsWindow" }
 
 [[setting]]
-key = "capture_poll_interval_us"
-part = "video_stream"
-type = "int"
-default = 500
-tier = "diagnostic"
-advanced = true
-category = "video"
-group = "Capture troubleshooting"
-label = "Capture poll interval"
-description = "Troubleshooting: wait time in microseconds between capture checks when idle. Lower values use more CPU; default is 500 µs."
-control = { kind = "number", min = 100, max = 1000, step = 50, unit = "µs" }
-
-[[setting]]
-key = "capture_predictive_poll"
-part = "video_stream"
-type = "bool"
-default = false
-tier = "diagnostic"
-advanced = true
-category = "video"
-group = "Capture troubleshooting"
-label = "Predictive capture polling"
-description = "Troubleshooting for Desktop Duplication: polls more frequently just before the next frame is due. Leave off unless testing."
-details = "Estimates the next frame arrival time from recent frame intervals."
-inactive_hint = "Applies only to Desktop Duplication capture (including fallback)."
-control = { kind = "toggle" }
-visible_when = { read_not_in = "capture", default = "auto", values = ["wgc", "idd-push", "amd"], lower = true }
-
-[[setting]]
-key = "wgc_slot_aligned_publish"
-part = "video_stream"
-type = "bool"
-default = false
-tier = "diagnostic"
-advanced = true
-category = "video"
-group = "Capture troubleshooting"
-label = "Sync capture to encode"
-description = "With Windows Graphics Capture, waits until right before encoding to grab the newest frame. Helpful when monitor Hz is much higher than stream FPS."
-details = "Applies to Windows Graphics Capture only. Ignored during Variable Refresh Rate (VRR) streams."
-inactive_hint = "Applies only to Windows Graphics Capture (non-VRR streams)."
-control = { kind = "toggle" }
-visible_when = { read_not_in = "capture", default = "auto", values = ["ddx", "dxgi", "idd-push"], lower = true }
-
-[[setting]]
-key = "wgc_direct_encoder_input"
-part = "video_stream"
-type = "bool"
-default = true
-tier = "always-on"
-advanced = true
-category = "video"
-group = "Capture troubleshooting"
-label = "Zero-copy GPU encoding"
-description = "Troubleshooting: hand captured frames directly to the encoder in GPU memory. Turning off copies frames through RAM, adding latency and CPU load."
-control = { kind = "toggle" }
-
-[[setting]]
-key = "gpu_compute_conversion"
-part = "video_stream"
-type = "bool"
-default = true
-tier = "always-on"
-advanced = true
-category = "video"
-group = "Capture troubleshooting"
-label = "GPU compute color conversion"
-description = "Troubleshooting: run frame copy and color conversion on the GPU compute queue so encoding does not stall behind games."
-details = "Uses Direct3D 12 compute queues for direct driver push, Desktop Duplication, and WGC (NVENC weighted prediction is unavailable in D3D12 mode). Unshareable textures and 4:4:4 streams still use the graphics queue."
-control = { kind = "toggle" }
-
-[[setting]]
-key = "packed_444"
-part = "video_stream"
-type = "bool"
-default = true
-override_allowed = true
-tier = "always-on"
-advanced = true
-category = "video"
-group = "Codecs"
-label = "4:4:4 full color"
-description = "Allow Nightjar clients to request 4:4:4 full-resolution color over HEVC or AV1 for sharper colored text. Only activates when the client asks."
-details = "Packs 4:4:4 color into a standard 4:2:0 stream that Nightjar unpacks; stock Moonlight is unaffected. Sharper text and UI at the cost of ~1-2 ms extra encode time."
-control = { kind = "toggle" }
-rust_accessor = { kind = "bool", method = "packed_444", doc = "Whether Nightjar clients are offered packed full chroma (`packed_444`, on unless turned off)." }
-
-[[setting]]
 key = "hevc_mode"
 part = "video_stream"
 type = "enum"
@@ -2364,20 +2207,6 @@ label = "AV1 codec"
 description = "Control whether clients can stream with AV1 and HDR over AV1. Automatic advertises what your GPU supports."
 details = "Profiles that fail the startup GPU probe are never advertised. Off disables AV1 completely; SDR only disables HDR over AV1."
 control = { kind = "select", options = [{ value = "0", label = "Automatic" }, { value = "1", label = "Off" }, { value = "2", label = "SDR only" }, { value = "3", label = "SDR and HDR" }] }
-
-[[setting]]
-key = "pyrowave"
-part = "video_stream"
-type = "bool"
-default = true
-restart = true
-tier = "always-on"
-category = "video"
-group = "Codecs"
-label = "PyroWave codec"
-description = "Allow compatible clients to request PyroWave, an ultra-low-latency GPU codec that requires high bandwidth and fast wired Ethernet."
-details = "PyroWave encodes each frame independently. Measured targets are 277 Mbps for 720p60, 399 Mbps for 1080p60 or 1593 Mbps for 4K60 for clean pictures (detail drops below 139, 187, or 747 Mbps). 4K60 requires faster than 1 Gbps Ethernet; use HEVC or AV1 on slower links."
-control = { kind = "toggle" }
 
 [[setting]]
 key = "rtx_video"
@@ -2455,36 +2284,6 @@ control = { kind = "toggle" }
 rust_accessor = { kind = "bool", method = "hdr_sdr_tone_map", doc = "BT.2446 Method B for SDR streams of an HDR desktop (`hdr_sdr_tone_map`, off by default)." }
 
 [[setting]]
-key = "hdr_dolby_vision"
-part = "video_stream"
-type = "bool"
-default = true
-override_allowed = true
-tier = "always-on"
-category = "hdr"
-group = "HDR"
-label = "Dolby Vision"
-description = "Offer Dolby Vision to compatible clients: profile 8.1 (8.4 with HLG) on HEVC HDR and profile 10.1 on AV1 HDR streams."
-details = "Includes per-frame brightness metadata; clients without Dolby Vision see standard HDR10 or HLG. Packed 4:4:4 streams carry static HDR10 instead: the device unpacks the packed picture itself, so Dolby Vision cannot tone-map the packed layout."
-control = { kind = "toggle" }
-rust_accessor = { kind = "bool", method = "hdr_dolby_vision", doc = "The Dolby Vision offer on HEVC and AV1 HDR streams (`hdr_dolby_vision`, on by default)." }
-
-[[setting]]
-key = "hdr_hlg"
-part = "video_stream"
-type = "bool"
-default = true
-override_allowed = true
-tier = "always-on"
-category = "hdr"
-group = "HDR"
-label = "HLG HDR"
-description = "Offer Hybrid Log-Gamma (HLG) HDR to compatible clients on HEVC, AV1, and PyroWave streams. Other clients use HDR10."
-details = "Graded for a 1000-nit reference display. HEVC HLG streams carry HDR Vivid metadata when dynamic metadata is enabled. Packed 4:4:4 streams stay HDR10."
-control = { kind = "toggle" }
-rust_accessor = { kind = "bool", method = "hdr_hlg", doc = "The HLG offer on HEVC and AV1 HDR streams (`hdr_hlg`, on by default)." }
-
-[[setting]]
 key = "frame_pacing"
 part = "video_stream"
 type = "enum"
@@ -2497,20 +2296,6 @@ details = "On arrival still caps encoding to the stream's frame rate. Ignored du
 control = { kind = "select", options = [{ value = "arrival", label = "On arrival (lowest latency)" }, { value = "grid", label = "Fixed grid" }] }
 aliases = { match = "case", spellings = { fixed = "grid" } }
 caution_when = { when = { read_eq = "frame_pacing", default = "arrival", value = "grid" }, message = "Adds latency because frames wait for the next timer slot." }
-
-[[setting]]
-key = "wgc_pacing_smoothing"
-part = "video_stream"
-type = "bool"
-default = true
-tier = "always-on"
-category = "video"
-group = "Frame pacing"
-label = "Steady grid timing"
-description = "Keep Fixed grid pacing on a consistent clock so one late frame does not delay subsequent frames."
-inactive_hint = "Set Frame pacing to Fixed grid to use this setting (ignored in VRR streams)."
-control = { kind = "toggle" }
-visible_when = { ref = "gridPacing" }
 
 [[setting]]
 key = "phase_lock"
@@ -2553,36 +2338,6 @@ details = "When off, streams follow the client's requested stream FPS while stay
 control = { kind = "toggle" }
 
 [[setting]]
-key = "stream_reconfigure"
-part = "video_stream"
-type = "bool"
-default = true
-override_allowed = true
-tier = "always-on"
-category = "video"
-group = "Frame pacing"
-label = "Dynamic resolution and FPS"
-description = "Allow compatible clients to change stream resolution or frame rate mid-stream without reconnecting (such as unfolding a phone)."
-details = "Restarts the encoder with a keyframe at the new size while scaling the PC display output to fit. Unsupported clients are unaffected."
-control = { kind = "toggle" }
-
-[[setting]]
-key = "frame_warp"
-part = "video_stream"
-type = "bool"
-default = true
-override_allowed = true
-tier = "always-on"
-category = "video"
-group = "Frame pacing"
-label = "Frame Warp"
-description = "Allow Nightjar clients to shift the latest frame for instant camera turn response before the next host frame arrives. No overhead unless requested."
-details = "Tracks per-game camera sensitivity and static HUD regions only when a client enables Frame Warp."
-control = { kind = "toggle" }
-doc_summary = "Allow Nightjar clients to use Frame Warp for instant camera-turn response. See [Frame Warp](frame-warp.md)."
-rust_accessor = { kind = "bool", method = "frame_warp", doc = "Let devices use Frame Warp (`frame_warp`, on by default)." }
-
-[[setting]]
 key = "max_bitrate"
 part = "video_stream"
 type = "int"
@@ -2618,25 +2373,10 @@ group = "Bitrate and network"
 label = "PyroWave error correction"
 description = "Legacy separate error correction value for PyroWave. Reset to default to follow Error correction (FEC)."
 details = "Protects critical low-frequency image data on newer clients or full frames on older ones. Set to 0 to disable."
-inactive_hint = "Enable PyroWave codec to use this setting."
 control = { kind = "number", min = 0, max = 255, step = 1, unit = "%" }
 visible_when = { ref = "pyrowaveCustomFec" }
 doc_default = "follows `fec_percentage`"
 doc_summary = "Legacy PyroWave error correction override; reset to follow Error correction (FEC)."
-
-[[setting]]
-key = "video_max_batch_size_kb"
-part = "video_stream"
-type = "enum"
-default = 64
-override_allowed = true
-tier = "diagnostic"
-category = "video"
-group = "Bitrate and network"
-label = "Packet burst limit"
-description = "Troubleshooting: maximum video packet burst sent at once. Smaller bursts can help sensitive Wi-Fi routers at higher CPU cost."
-details = "Standard codecs also cap bursts to ~1 ms of paced traffic. PyroWave uses its own batching."
-control = { kind = "select", options = [{ value = "64", label = "64 KiB" }, { value = "32", label = "32 KiB" }, { value = "16", label = "16 KiB" }] }
 
 [[setting]]
 key = "packet_pacing"
@@ -2651,23 +2391,6 @@ label = "Packet pacing"
 description = "Controls how evenly video packets are spaced on the network. Set a fixed Kbps limit only for networks that drop traffic bursts."
 details = "Automatic enables adaptive pacing on Wi-Fi/cellular clients (H.264/HEVC/AV1) and route pacing on wired links. Always uses adaptive pacing for all streams including PyroWave. Off uses route pacing with loss fallback. A numeric value in Kbps sets a fixed pacing cap. Reconnect to apply."
 control = { kind = "text", placeholder = "120000", presets = [{ value = "auto", label = "Automatic (adaptive for Wi-Fi devices)" }, { value = "always", label = "Always adaptive" }, { value = "off", label = "Off" }] }
-
-[[setting]]
-key = "keyframe_loss_pacing"
-part = "video_stream"
-type = "bool"
-default = true
-override_allowed = true
-tier = "always-on"
-advanced = true
-category = "video"
-group = "Bitrate and network"
-label = "Pace packets after loss"
-description = "Automatically space packets more evenly for the rest of the stream after a lost keyframe or repeated packet loss, without lowering bitrate."
-details = "Active when Packet pacing is not fixed or adaptive. Triggers on an unrecoverable keyframe or 3 lost frames within 2 seconds (remembers client-reported loss per route for 24 hours; clear under Devices). Paces at 2x encoder bitrate plus FEC headroom."
-inactive_hint = "Controlled automatically when Packet pacing is fixed or adaptive."
-control = { kind = "toggle" }
-visible_when = { ref = "keyframeLossPacing" }
 
 [[setting]]
 key = "bitrate_adaptation"
@@ -3218,40 +2941,6 @@ control = { kind = "select", options = [{ value = "auto", label = "Automatic" },
 aliases = { spellings = { true = "enabled", forced = "enabled", false = "disabled" } }
 visible_when = { ref = "nvenc" }
 doc_summary = "Splits HEVC and AV1 frames across multiple NVENC engines for higher speed. Turn off or use Driver decides if seams appear at low bitrates."
-
-[[setting]]
-key = "nvenc_frame_budget_guard"
-part = "video_encoders"
-type = "bool"
-default = true
-override_allowed = true
-tier = "always-on"
-advanced = true
-category = "encoders"
-group = "NVIDIA NVENC"
-label = "Frame time guard"
-description = "Automatically drops to a faster NVENC preset if the selected preset cannot keep up with the stream resolution and FPS."
-details = "Accounts for the GPU's encoder engine count and logs when a preset downgrade occurs."
-inactive_hint = "Applies when encoding with NVIDIA NVENC."
-control = { kind = "toggle" }
-visible_when = { ref = "nvenc" }
-
-[[setting]]
-key = "nvenc_realtime_hags"
-part = "video_encoders"
-type = "bool"
-default = true
-override_allowed = true
-tier = "always-on"
-advanced = true
-category = "encoders"
-group = "NVIDIA NVENC"
-label = "Realtime GPU priority (HAGS)"
-description = "Run encoding at realtime GPU priority when Hardware-Accelerated GPU Scheduling is enabled so heavy games do not starve NVENC."
-details = "Requires administrator rights; otherwise runs at high priority with a log warning. Without HAGS, NVIDIA always runs at realtime priority."
-inactive_hint = "Applies when encoding with NVIDIA NVENC."
-control = { kind = "toggle" }
-visible_when = { ref = "nvenc" }
 
 [[setting]]
 key = "nvenc_latency_over_power"
@@ -4541,18 +4230,6 @@ description = "Path to LosslessScaling.exe or its install folder. Leave empty to
 control = { kind = "text", placeholder = "Found automatically", mono = true, browse = "executable" }
 
 [[setting]]
-key = "lossless_scaling_legacy_auto_detect"
-part = "library"
-type = "bool"
-default = false
-category = "library"
-group = "Lossless Scaling"
-label = "Use Lossless Scaling auto-scale"
-description = "Let Lossless Scaling trigger automatically instead of Rubylight sending its shortcut key. Try this if scaling fails to activate."
-details = "When off, Rubylight minimizes Lossless Scaling, focuses the game, and sends the configured hotkey up to three times. Can be overridden per app."
-control = { kind = "toggle" }
-
-[[setting]]
 key = "guest_join"
 part = "library"
 type = "enum"
@@ -4578,22 +4255,6 @@ description = "Default input access for guests unless changed per guest. Control
 details = "View only shares video and audio. Controller adds a separate player gamepad. Full input also allows keyboard, mouse, clipboard, USB, and microphone."
 control = { kind = "select", options = [{ value = "view", label = "View only" }, { value = "controller", label = "Controller only" }, { value = "controller-keyboard-mouse", label = "Controller, keyboard, and mouse" }] }
 visible_when = { str_trim_neq = "guest_join", default = "off", value = "off" }
-
-[[setting]]
-key = "audio_surround_714"
-part = "extensions"
-type = "bool"
-default = true
-override_allowed = true
-tier = "always-on"
-settings_30 = true
-settings_30_default = "true"
-category = "audio"
-group = "Sound"
-label = "7.1.4 surround audio"
-description = "Allow clients to request 7.1.4 surround audio with height channels. Height channels stay silent unless your playback device supports them."
-control = { kind = "toggle" }
-rust_accessor = { kind = "bool", method = "audio_surround_714", doc = "7.1.4 surround sound (on by default)." }
 
 [[setting]]
 key = "pen_barrel_roll"
@@ -4687,24 +4348,6 @@ description = "URLs notified when devices pair, apps start or stop, and streams 
 control = { kind = "text", placeholder = "[{\"url\": \"https://…\", \"events\": [\"app.started\"], \"secret\": \"…\"}]", mono = true }
 
 [[setting]]
-key = "qr_pairing"
-part = "extensions"
-type = "bool"
-default = true
-tier = "always-on"
-pending = true
-settings_30 = true
-settings_30_default = "true"
-category = "general"
-group = "Pairing"
-label = "QR code pairing"
-description = "Display a one-time QR code on Home and Devices so Nightjar can pair by scanning instead of typing a PIN."
-details = "Contains a single-use PIN, passphrase (expires after 3 minutes), and this PC's certificate fingerprint."
-control = { kind = "toggle" }
-doc_summary = "Always on (listed under Debug switches). Displays a 3-minute one-time QR code on Home and Devices for Nightjar pairing."
-rust_accessor = { kind = "bool", method = "qr_pairing", doc = "Pairing by QR code instead of a PIN (on by default)." }
-
-[[setting]]
 key = "dd_rotation_option"
 part = "extensions"
 type = "enum"
@@ -4768,33 +4411,6 @@ control = { kind = "number", min = 1, max = 4, step = 1 }
 rust_accessor = { kind = "ranged_int", method = "nucleus_coop_players", ret = "u32", min = 1, max = 4, doc = "The most players a co-op session gets (1 to 4, 4 by default)." }
 
 [[setting]]
-key = "video_slice_delivery"
-part = "outside_console"
-type = "string"
-default = "auto"
-
-[[setting]]
-key = "webrtc_pacing"
-part = "outside_console"
-type = "bool"
-default = true
-rust_accessor = { kind = "bool", method = "webrtc_pacing", doc = "Whether the WebRTC media thread paces video (the default)." }
-
-[[setting]]
-key = "webrtc_rtx"
-part = "outside_console"
-type = "bool"
-default = true
-rust_accessor = { kind = "bool", method = "webrtc_rtx", doc = "Whether the WebRTC offer carries NACK and RTX (`webrtc_rtx`, on by default)." }
-
-[[setting]]
-key = "webrtc_loss_permille"
-part = "outside_console"
-type = "int"
-default = 0
-rust_accessor = { kind = "clamped_int", method = "webrtc_loss_permille", ret = "u32", min = 0, max = 1000, doc = "Video datagrams the WebRTC media thread drops per thousand (`webrtc_loss_permille`, 0 to 1000, 0 by default)." }
-
-[[setting]]
 key = "file_state"
 part = "outside_console"
 type = "string"
@@ -4806,13 +4422,6 @@ key = "file_apps"
 part = "outside_console"
 type = "string"
 default = "apps.json"
-restart = true
-
-[[setting]]
-key = "vibeshine_file_state"
-part = "outside_console"
-type = "string"
-default = "vibeshine_state.json"
 restart = true
 
 [[setting]]

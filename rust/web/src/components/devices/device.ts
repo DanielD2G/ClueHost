@@ -231,7 +231,6 @@ export const DISPLAY_OVERRIDE_OPTIONS = Object.fromEntries(
 export const AUDIO_OVERRIDES = [
   'stream_audio',
   'play_audio_on_pc',
-  'audio_passthrough',
   'audio_night_mode',
   'audio_headphone_surround',
 ] as const;

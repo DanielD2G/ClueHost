@@ -200,7 +200,6 @@ fn repeated_distinct_unrecoverable_frames_reduce_pacing_without_changing_bitrate
 #[test]
 fn repeated_loss_guard_preserves_disabled_manual_and_adaptive_owners() {
     for text in [
-        "keyframe_loss_pacing=false",
         "pacing_max_bitrate_kbps=80000",
         "host_adaptive_pacing=true",
     ] {

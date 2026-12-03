@@ -560,19 +560,10 @@ pub fn merge_focus(earlier: Option<bool>, later: Option<bool>) -> Option<bool> {
         _ => None,
     }
 }
-/// Whether `idd-push` should opt into `rubylight-vdisplay` hardware cursor separation
-/// for `config`. Arms whenever any cursor-aware consumer (`client_cursor`, `frame_warp`,
-/// `encoder_focus = centre`, or an offered and enabled NVIDIA image enhancement) can use
-/// the separated pointer; otherwise DWM keeps compositing the OS cursor into the swap
-/// chain untouched.
-pub fn idd_hardware_cursor(config: &butterpollo_config::config::Config) -> bool {
-    let focus_uses_cursor =
-        crate::encoder_focus::Requested::parse(config.get("encoder_focus", "off"))
-            == Ok(crate::encoder_focus::Requested::Centre);
-    config.client_cursor()
-        || config.frame_warp()
-        || focus_uses_cursor
-        || crate::nvidia_enhance::any_runs(config)
+/// Whether `idd-push` should opt into `rubylight-vdisplay` hardware cursor separation.
+/// Always armed because cursor-aware features such as Frame Warp are always enabled.
+pub fn idd_hardware_cursor(_config: &butterpollo_config::config::Config) -> bool {
+    true
 }
 #[cfg(test)]
 mod tests;

@@ -753,11 +753,7 @@ pub(super) fn run_with(
     let mut batch = Batch::default();
     batch.waits = Some(Default::default());
     batch.dont_fragment = crate::stream::video_refuses_fragmentation();
-    let batch_kb = match c.integer("video_max_batch_size_kb", 64) {
-        16 => 16,
-        32 => 32,
-        _ => 64,
-    };
+    let batch_kb = 64;
     let pacing_config = recovery::PacingConfig::from_config(&c, false);
     let outage = SendOutage::from_env();
     let mut transport = Transport {

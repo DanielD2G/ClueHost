@@ -441,16 +441,6 @@ export const settings: Setting[] = [
     default: '',
   },
   {
-    key: 'lossless_scaling_legacy_auto_detect',
-    label: 'Use Lossless Scaling auto-scale',
-    description: 'Let Lossless Scaling trigger automatically instead of Rubylight sending its shortcut key. Try this if scaling fails to activate.',
-    details: 'When off, Rubylight minimizes Lossless Scaling, focuses the game, and sends the configured hotkey up to three times. Can be overridden per app.',
-    category: 'library',
-    group: 'Lossless Scaling',
-    control: { kind: 'toggle' },
-    default: false,
-  },
-  {
     key: 'guest_join',
     label: 'Guest join behavior',
     description: 'Controls what happens when another paired device joins your active game. Ask player lets you approve each guest; Off joins normally.',
