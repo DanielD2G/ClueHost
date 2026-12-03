@@ -7,6 +7,111 @@ use super::*;
 pub(super) use state::CaptureKey;
 use state::{ClaimGridTracker, Targets};
 
+/// How long a physical display's Windows Graphics Capture may deliver at most
+/// two frames after opening before recovery runs (first a clean WGC reopen,
+/// then Desktop Duplication when automatic capture permits). Chosen >=
+/// `FULLSCREEN_STALL` so an exclusive-fullscreen game takes its own reversible
+/// fallback first.
+const PHYSICAL_WGC_STALL: Duration = Duration::from_secs(2);
+/// How often a stalled physical monitor WGC logs empty-poll diagnostics while
+/// waiting for frames after opening.
+const PHYSICAL_WGC_DIAG_INTERVAL: Duration = Duration::from_millis(500);
+const PHYSICAL_WGC_DUPLICATION_WARNING: &str = "Windows Graphics Capture delivered no new frames after opening, so this display is captured with Desktop Duplication for this session. Desktop Duplication costs what it always costs: HDR and capture timing can differ, and a turned monitor or a display another GPU drives cannot be captured that way. The next stream starts on the Capture method setting again.";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PhysicalWgcDiag {
+    frames: u64,
+    empty_polls: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PhysicalWgcRecovery {
+    None,
+    ReopenWgc,
+    FallbackDdx,
+}
+
+#[derive(Debug)]
+struct PhysicalWgcStall {
+    frames_since_open: u64,
+    empty_polls: u64,
+    next_diag_at: Duration,
+    reopen_tried: bool,
+    ddx_tried: bool,
+    switched_to_ddx: bool,
+}
+
+impl Default for PhysicalWgcStall {
+    fn default() -> Self {
+        Self {
+            frames_since_open: 0,
+            empty_polls: 0,
+            next_diag_at: PHYSICAL_WGC_DIAG_INTERVAL,
+            reopen_tried: false,
+            ddx_tried: false,
+            switched_to_ddx: false,
+        }
+    }
+}
+
+impl PhysicalWgcStall {
+    fn on_open(&mut self) {
+        self.frames_since_open = 0;
+        self.empty_polls = 0;
+        self.next_diag_at = PHYSICAL_WGC_DIAG_INTERVAL;
+    }
+
+    fn reset_all(&mut self) {
+        *self = Self::default();
+    }
+
+    fn on_frame(&mut self) {
+        self.frames_since_open = self.frames_since_open.saturating_add(1);
+        if self.frames_since_open > 2 {
+            self.empty_polls = 0;
+            self.reopen_tried = false;
+            self.ddx_tried = false;
+        }
+    }
+
+    fn on_empty_poll(
+        &mut self,
+        idle: Duration,
+        is_physical_display: bool,
+        backend: &str,
+        automatic: bool,
+    ) -> (Option<PhysicalWgcDiag>, PhysicalWgcRecovery) {
+        if !is_physical_display || backend != "wgc" || self.frames_since_open > 2 {
+            return (None, PhysicalWgcRecovery::None);
+        }
+        self.empty_polls = self.empty_polls.saturating_add(1);
+        let recovery_pending = !self.reopen_tried || (automatic && !self.ddx_tried);
+        let diag = if recovery_pending && idle >= self.next_diag_at {
+            while self.next_diag_at <= idle {
+                self.next_diag_at = self.next_diag_at.saturating_add(PHYSICAL_WGC_DIAG_INTERVAL);
+            }
+            Some(PhysicalWgcDiag {
+                frames: self.frames_since_open,
+                empty_polls: self.empty_polls,
+            })
+        } else {
+            None
+        };
+        let recovery = if idle < PHYSICAL_WGC_STALL {
+            PhysicalWgcRecovery::None
+        } else if !self.reopen_tried {
+            self.reopen_tried = true;
+            PhysicalWgcRecovery::ReopenWgc
+        } else if automatic && !self.ddx_tried {
+            self.ddx_tried = true;
+            PhysicalWgcRecovery::FallbackDdx
+        } else {
+            PhysicalWgcRecovery::None
+        };
+        (diag, recovery)
+    }
+}
+
 pub(super) struct Source {
     pub(super) warnings: Arc<butterpollo_session::session::Warnings>,
     pub(super) latest: Arc<Latest>,
@@ -494,6 +599,7 @@ impl Media {
                 let mut duplication_tried = false;
                 let mut switched_to_duplication = false;
                 let mut fullscreen_exited_since: Option<Instant> = None;
+                let mut stall = PhysicalWgcStall::default();
                 let mut origin = 0u64;
                 while !worker_stop.load(Ordering::Acquire) {
                     if Instant::now() >= check_target
@@ -513,7 +619,7 @@ impl Media {
                             user_desktop,
                             current_backend,
                             &kind,
-                            switched_to_duplication,
+                            switched_to_duplication || stall.switched_to_ddx,
                         );
                         user_desktop = available;
                         let now = Instant::now();
@@ -589,6 +695,11 @@ impl Media {
                                     drop(active_capture.replace(switched));
                                     let capture = active_capture.as_mut().expect("active capture");
                                     tracing::info!(from = %target.0, to = %next.0, "capture switched target on its device");
+                                    if next.0 != target.0 {
+                                        stall.reset_all();
+                                    } else {
+                                        stall.on_open();
+                                    }
                                     target = next.clone();
                                     *worker_active_output.write().unwrap() = next.0.clone();
                                     capture.set_claim_grid(worker_grid.clone());
@@ -607,8 +718,9 @@ impl Media {
                             || returned
                         {
                             let previous_output = target.0.clone();
-                            let want_duplication =
-                                switched_to_duplication && next.0 == previous_output;
+                            let want_duplication = (switched_to_duplication
+                                || stall.switched_to_ddx)
+                                && next.0 == previous_output;
                             let lost = active_capture.take().expect("active capture");
                             progress.mark(crate::stall_watch::Phase::Reopen);
                             let (reopened, reopened_rev);
@@ -618,7 +730,7 @@ impl Media {
                                 &previous_output,
                                 reopen_backend_for_output(
                                     &kind,
-                                    switched_to_duplication,
+                                    switched_to_duplication || stall.switched_to_ddx,
                                     &next.0,
                                     &previous_output,
                                 ),
@@ -632,13 +744,25 @@ impl Media {
                                 switched_to_duplication = false;
                                 duplication_tried = false;
                                 fullscreen_exited_since = None;
+                                stall.reset_all();
                                 capture_warnings.clear("capture_backend");
                             } else if want_duplication && capture.backend() == "ddx" {
-                                capture_warnings.set("capture_backend", DUPLICATION_WARNING);
-                            } else if switched_to_duplication {
+                                capture_warnings.set(
+                                    "capture_backend",
+                                    if stall.switched_to_ddx {
+                                        PHYSICAL_WGC_DUPLICATION_WARNING
+                                    } else {
+                                        DUPLICATION_WARNING
+                                    },
+                                );
+                                stall.on_open();
+                            } else if switched_to_duplication || stall.switched_to_ddx {
                                 switched_to_duplication = false;
                                 fullscreen_exited_since = None;
+                                stall.reset_all();
                                 capture_warnings.clear("capture_backend");
+                            } else {
+                                stall.on_open();
                             }
                             opened_display = worker_targets.display_target();
                             capture.set_claim_grid(worker_grid.clone());
@@ -677,6 +801,7 @@ impl Media {
                     match captured {
                         Ok(Some(image)) => {
                             last_frame = Instant::now();
+                            stall.on_frame();
                             capture_warnings.clear("capture_recovery");
                             let (captured, focus, desktop_updated) =
                                 (image.captured, image.focus, image.desktop_updated);
@@ -749,11 +874,15 @@ impl Media {
                                         switched_to_duplication = false;
                                         duplication_tried = false;
                                         fullscreen_exited_since = None;
+                                        stall.reset_all();
                                         capture_warnings.clear("capture_backend");
                                     } else if capture.backend() == "ddx" {
                                         switched_to_duplication = true;
                                         fullscreen_exited_since = None;
+                                        stall.on_open();
                                         capture_warnings.set("capture_backend", DUPLICATION_WARNING);
+                                    } else {
+                                        stall.on_open();
                                     }
                                     opened_display = worker_targets.display_target();
                                     capture.set_claim_grid(worker_grid.clone());
@@ -761,6 +890,82 @@ impl Media {
                                     last_frame = Instant::now();
                                     continue;
                                 }
+                            }
+                            let (diag, stall_recovery) =
+                                stall.on_empty_poll(idle, display, current_backend, automatic);
+                            if let Some(diag) = diag {
+                                tracing::info!(
+                                    output = %target.0,
+                                    requested = %kind,
+                                    automatic,
+                                    frames_since_open = diag.frames,
+                                    empty_polls = diag.empty_polls,
+                                    idle_ms = idle.as_millis() as u64,
+                                    reopen_tried = stall.reopen_tried,
+                                    ddx_tried = stall.ddx_tried,
+                                    "physical monitor WGC delivered no new frame after opening"
+                                );
+                            }
+                            if stall_recovery != PhysicalWgcRecovery::None {
+                                let chosen = match stall_recovery {
+                                    PhysicalWgcRecovery::ReopenWgc => {
+                                        tracing::warn!(
+                                            output = %target.0,
+                                            requested = %kind,
+                                            frames_since_open = stall.frames_since_open,
+                                            empty_polls = stall.empty_polls,
+                                            idle_ms = idle.as_millis() as u64,
+                                            "physical monitor WGC stalled after opening; reopening capture"
+                                        );
+                                        kind.as_str()
+                                    }
+                                    PhysicalWgcRecovery::FallbackDdx => {
+                                        tracing::warn!(
+                                            output = %target.0,
+                                            requested = %kind,
+                                            frames_since_open = stall.frames_since_open,
+                                            empty_polls = stall.empty_polls,
+                                            idle_ms = idle.as_millis() as u64,
+                                            "physical monitor WGC remained stalled after reopen; falling back to Desktop Duplication"
+                                        );
+                                        "ddx"
+                                    }
+                                    PhysicalWgcRecovery::None => unreachable!(),
+                                };
+                                let previous_output = target.0.clone();
+                                let lost = active_capture.take().expect("active capture");
+                                progress.mark(crate::stall_watch::Phase::Reopen);
+                                let reopened;
+                                (reopened, on_primary, target, target_rev) =
+                                    match reopen(lost, &target, &previous_output, chosen) {
+                                        Ok(capture) => capture,
+                                        Err(_) if worker_stop.load(Ordering::Acquire) => {
+                                            return Ok(());
+                                        }
+                                        Err(error) => return Err(error),
+                                    };
+                                let capture = active_capture.insert(reopened);
+                                if target.0 != previous_output {
+                                    switched_to_duplication = false;
+                                    duplication_tried = false;
+                                    fullscreen_exited_since = None;
+                                    stall.reset_all();
+                                    capture_warnings.clear("capture_backend");
+                                } else if stall_recovery == PhysicalWgcRecovery::FallbackDdx
+                                    && capture.backend() == "ddx"
+                                {
+                                    stall.switched_to_ddx = true;
+                                    stall.on_open();
+                                    capture_warnings
+                                        .set("capture_backend", PHYSICAL_WGC_DUPLICATION_WARNING);
+                                } else {
+                                    stall.on_open();
+                                }
+                                opened_display = worker_targets.display_target();
+                                capture.set_claim_grid(worker_grid.clone());
+                                *worker_backend.lock().unwrap() = capture.backend();
+                                last_frame = Instant::now();
+                                continue;
                             }
                             let capture = active_capture.as_ref().expect("active capture");
                             let interval = capture.wait_interval(last_frame.elapsed(), poll_interval);
@@ -846,7 +1051,7 @@ impl Media {
                                 lost,
                                 &target,
                                 &previous_output,
-                                reopen_backend(&kind, switched_to_duplication),
+                                reopen_backend(&kind, switched_to_duplication || stall.switched_to_ddx),
                             ) {
                                 Ok(capture) => capture,
                                 Err(_) if worker_stop.load(Ordering::Acquire) => return Ok(()),
@@ -857,13 +1062,27 @@ impl Media {
                                 switched_to_duplication = false;
                                 duplication_tried = false;
                                 fullscreen_exited_since = None;
+                                stall.reset_all();
                                 capture_warnings.clear("capture_backend");
-                            } else if switched_to_duplication && capture.backend() == "ddx" {
-                                capture_warnings.set("capture_backend", DUPLICATION_WARNING);
-                            } else if switched_to_duplication {
+                            } else if (switched_to_duplication || stall.switched_to_ddx)
+                                && capture.backend() == "ddx"
+                            {
+                                capture_warnings.set(
+                                    "capture_backend",
+                                    if stall.switched_to_ddx {
+                                        PHYSICAL_WGC_DUPLICATION_WARNING
+                                    } else {
+                                        DUPLICATION_WARNING
+                                    },
+                                );
+                                stall.on_open();
+                            } else if switched_to_duplication || stall.switched_to_ddx {
                                 switched_to_duplication = false;
                                 fullscreen_exited_since = None;
+                                stall.reset_all();
                                 capture_warnings.clear("capture_backend");
+                            } else {
+                                stall.on_open();
                             }
                             opened_display = worker_targets.display_target();
                             capture.set_claim_grid(worker_grid.clone());
@@ -1048,5 +1267,79 @@ mod tests {
         )
         .unwrap_err();
         failure_keeps_capture_until_release(expired, "did not release the lost capture device");
+    }
+
+    #[test]
+    fn physical_wgc_stall_reopens_then_falls_back_to_ddx_without_disrupting_active_or_window_streams()
+     {
+        let mut stall = PhysicalWgcStall::default();
+        // Window capture, non-WGC backends, and sessions where >= 3 frames have flowed never trigger.
+        assert_eq!(
+            stall.on_empty_poll(Duration::from_secs(5), false, "wgc", true),
+            (None, PhysicalWgcRecovery::None)
+        );
+        assert_eq!(
+            stall.on_empty_poll(Duration::from_secs(5), true, "ddx", true),
+            (None, PhysicalWgcRecovery::None)
+        );
+
+        // Deliver 2 frames then stall (Laptop 780M OLED CreateForMonitor behavior).
+        stall.on_frame();
+        stall.on_frame();
+        assert_eq!(
+            stall.on_empty_poll(Duration::from_millis(400), true, "wgc", true),
+            (None, PhysicalWgcRecovery::None)
+        );
+        let (diag, recovery) = stall.on_empty_poll(Duration::from_millis(500), true, "wgc", true);
+        assert_eq!(
+            diag,
+            Some(PhysicalWgcDiag {
+                frames: 2,
+                empty_polls: 2,
+            })
+        );
+        assert_eq!(recovery, PhysicalWgcRecovery::None);
+
+        // At 2s with <= 2 frames: first recovery attempts clean WGC reopen.
+        let (diag, recovery) = stall.on_empty_poll(PHYSICAL_WGC_STALL, true, "wgc", true);
+        assert!(diag.is_some());
+        assert_eq!(recovery, PhysicalWgcRecovery::ReopenWgc);
+
+        // After reopen, if still <= 2 frames for >= 2s under automatic capture: fallback to DDX.
+        stall.on_open();
+        stall.on_frame();
+        let (_, recovery) = stall.on_empty_poll(PHYSICAL_WGC_STALL, true, "wgc", true);
+        assert_eq!(recovery, PhysicalWgcRecovery::FallbackDdx);
+
+        // Once DDX fallback has been tried (or DDX wasn't viable and WGC remained), no loop.
+        stall.on_open();
+        let (diag, recovery) = stall.on_empty_poll(PHYSICAL_WGC_STALL, true, "wgc", true);
+        assert_eq!((diag, recovery), (None, PhysicalWgcRecovery::None));
+
+        // Explicit `capture = wgc` (`automatic = false`) reopens once but never switches to DDX.
+        let mut explicit = PhysicalWgcStall::default();
+        explicit.on_frame();
+        assert_eq!(
+            explicit
+                .on_empty_poll(PHYSICAL_WGC_STALL, true, "wgc", false)
+                .1,
+            PhysicalWgcRecovery::ReopenWgc
+        );
+        explicit.on_open();
+        explicit.on_frame();
+        assert_eq!(
+            explicit.on_empty_poll(PHYSICAL_WGC_STALL, true, "wgc", false),
+            (None, PhysicalWgcRecovery::None)
+        );
+
+        // Once 3+ frames flow, static-screen idle (hours of zero damage) never triggers recovery.
+        let mut flowing = PhysicalWgcStall::default();
+        flowing.on_frame();
+        flowing.on_frame();
+        flowing.on_frame();
+        assert_eq!(
+            flowing.on_empty_poll(Duration::from_secs(3600), true, "wgc", true),
+            (None, PhysicalWgcRecovery::None)
+        );
     }
 }
