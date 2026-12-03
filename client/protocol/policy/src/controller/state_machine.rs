@@ -319,7 +319,10 @@ pub fn usb_guide_hold_step(
         }
     }
 
-    if guide && (button_flags & !button::SPECIAL) != 0 && hold.chord() {
+    if guide
+        && (button_flags & !(button::SPECIAL | crate::sc26_hid::TOUCH_ONLY_FLAGS)) != 0
+        && hold.chord()
+    {
         schedule_hold = false;
         cancel_hold = true;
     }
