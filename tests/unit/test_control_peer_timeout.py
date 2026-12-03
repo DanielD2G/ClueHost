@@ -21,7 +21,7 @@ root = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else pathlib.Path(__file__
 compiler = sys.argv[2] if len(sys.argv) > 2 else "c++"
 config = (root / "src/config.cpp").read_text()
 stream = (root / "src/stream.cpp").read_text()
-http = (root / "src/confighttp.cpp").read_text()
+store = (root / "src/config_store_text.cpp").read_text()
 
 
 def between(source, start, end):
@@ -43,7 +43,7 @@ initializers = between(config, "  stream_t stream {", "    APPS_JSON_PATH,")
 publication_state = between(config, "    std::atomic<std::uint32_t> g_control_peer_timeout_ms", "\n") + "\n"
 getter = function(config, "  std::chrono::milliseconds get_control_peer_timeout() {")
 publication = between(config, "    g_control_peer_timeout_ms.store(", "\n") + "\n"
-hot_policy = between(http, "    bool can_hot_apply_during_session(", "\n  }  // namespace")
+hot_policy = function(store, "  bool can_hot_apply_during_session(")
 hot_entry = between(config, "  void apply_config_now(const display_transition::before_mutation_f &before_display_mutation) {", "    try {")
 hot_install = between(config, "      auto install_effective_configuration = [&] {", "        if (sunshine.session_history_enabled")
 default_stream = between(config, "    const stream_t default_stream =", "    const input_t default_input =")

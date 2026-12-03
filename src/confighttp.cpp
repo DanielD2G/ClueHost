@@ -48,6 +48,7 @@
 #endif
 // local includes
 #include "config.h"
+#include "config_store.h"
 #include "config_http_log_policy.h"
 #include "config_http_login_limiter.h"
 #include "host_stream_control.h"
@@ -438,16 +439,11 @@ namespace confighttp {
     }
 
     bool has_active_stream_sessions() {
-      return rtsp_stream::session_count() > 0 || webrtc_stream::has_active_or_pending_sessions();
+      return config_store::has_active_stream_sessions();
     }
 
     bool is_rtx_hdr_live_key(std::string_view key) {
-      return key == "rtx_hdr" ||
-             key == "rtx_hdr_sdr_brightness" ||
-             key == "rtx_hdr_contrast" ||
-             key == "rtx_hdr_saturation" ||
-             key == "rtx_hdr_middle_gray" ||
-             key == "rtx_hdr_peak_brightness";
+      return config_store::is_rtx_hdr_live_key(key);
     }
 
 #if defined(_WIN32) || defined(__linux__)
@@ -460,88 +456,7 @@ namespace confighttp {
 #endif
 
     void normalize_adapter_config_pair(nlohmann::json &config_object) {
-      if (!config_object.is_object()) {
-        return;
-      }
-
-      const auto adapter_name = config_object.find("adapter_name");
-      if (adapter_name == config_object.end() ||
-          !adapter_name->is_string() ||
-          adapter_name->get_ref<const std::string &>().empty()) {
-        config_object.erase("adapter_pnp_id");
-        return;
-      }
-
-      const auto adapter_pnp_id = config_object.find("adapter_pnp_id");
-      if (adapter_pnp_id == config_object.end() ||
-          !adapter_pnp_id->is_string() ||
-          adapter_pnp_id->get_ref<const std::string &>().empty()) {
-        config_object.erase("adapter_pnp_id");
-      }
-    }
-
-    void normalize_adapter_config_patch(nlohmann::json &patch_object) {
-      if (!patch_object.is_object()) {
-        return;
-      }
-
-      const auto adapter_name = patch_object.find("adapter_name");
-      if (adapter_name == patch_object.end()) {
-        // A PnP identity cannot independently replace half of the pair.
-        patch_object.erase("adapter_pnp_id");
-        return;
-      }
-
-      const bool name_is_nonempty =
-        adapter_name->is_string() &&
-        !adapter_name->get_ref<const std::string &>().empty();
-      const auto adapter_pnp_id = patch_object.find("adapter_pnp_id");
-      const bool pnp_is_nonempty =
-        adapter_pnp_id != patch_object.end() &&
-        adapter_pnp_id->is_string() &&
-        !adapter_pnp_id->get_ref<const std::string &>().empty();
-      if (!name_is_nonempty || !pnp_is_nonempty) {
-        // A name-only patch explicitly selects legacy matching and must clear
-        // any persistent identity inherited from the existing file.
-        patch_object["adapter_pnp_id"] = nullptr;
-      }
-    }
-
-    bool can_hot_apply_during_session(const std::set<std::string> &keys) {
-      if (keys.empty()) {
-        return false;
-      }
-
-      for (const auto &key : keys) {
-        if (key.rfind("app_focus_", 0) == 0 || key.rfind("playnite_", 0) == 0) {
-          continue;
-        }
-
-        if (key.rfind("steam_", 0) == 0) {
-          continue;
-        }
-
-        if (key == "hardware_metrics" || key == "hardware_metrics_interval" || key.rfind("realtime_stats_", 0) == 0) {
-          continue;
-        }
-
-        if (is_rtx_hdr_live_key(key)) {
-          continue;
-        }
-
-        if (key == "session_history_enabled") {
-          return false;
-        }
-
-        if (key == "session_history_ttl_days" ||
-            key == "session_history_db_size_limit_mb") {
-          continue;
-        }
-
-        return false;
-      }
-
-      return true;
+      config_store::normalize_adapter_config_pair(config_object);
     }
 
   }  // namespace
@@ -1253,8 +1168,6 @@ namespace confighttp {
     }
   }
 
-  // Serialize registry changes with config saves, including deferred reloads.
-  std::mutex config_write_mutex;
 
   bool read_vulkan_hdr_layer_preference() {
     std::ifstream file {config::sunshine.config_file, std::ios::binary};
@@ -1276,7 +1189,7 @@ namespace confighttp {
       return;
     }
     try {
-      const std::lock_guard lock {config_write_mutex};
+      const std::lock_guard lock {config_store::write_mutex()};
       nlohmann::json out;
       out["installed"] = platf::is_vulkan_hdr_layer_registered();
       out["enabled"] = read_vulkan_hdr_layer_preference();
@@ -1297,7 +1210,7 @@ namespace confighttp {
       return;
     }
     try {
-      const std::lock_guard lock {config_write_mutex};
+      const std::lock_guard lock {config_store::write_mutex()};
       if (!read_vulkan_hdr_layer_preference()) {
         bad_request(response, request, "The Vulkan HDR layer is disabled in Settings.");
         return;
@@ -2690,14 +2603,12 @@ namespace confighttp {
       if (disable_fullscreen) {
         try {
           {
-            const std::lock_guard lock {config_write_mutex};
-            auto current_cfg = config::parse_config(file_handler::read_file(config::sunshine.config_file.c_str()));
-            current_cfg["playnite_fullscreen_entry_enabled"] = "false";
-            std::stringstream config_stream;
-            for (const auto &kv : current_cfg) {
-              config_stream << kv.first << " = " << kv.second << std::endl;
-            }
-            file_handler::write_file(config::sunshine.config_file.c_str(), config_stream.str());
+            const std::lock_guard lock {config_store::write_mutex()};
+            const auto original = file_handler::read_file(config::sunshine.config_file.c_str());
+            file_handler::write_file(
+              config::sunshine.config_file.c_str(),
+              config_store::merge_config_text(original, {{"playnite_fullscreen_entry_enabled", "false"}})
+            );
           }
           config::apply_config_now();
           disabled_fullscreen_flag = true;
@@ -3507,26 +3418,6 @@ namespace confighttp {
     send_response(response, output_tree);
   }
 
-  void persist_config(const std::string &contents, [[maybe_unused]] bool reconcile_vulkan_hdr_layer) {
-#ifdef _WIN32
-    const bool should_register = reconcile_vulkan_hdr_layer && config::vulkan_hdr_layer_preference(contents);
-    // Apply an opt-out before publishing it. On failure, the caller can retry
-    // without a saved "off" setting that still permits the DLL to load.
-    if (reconcile_vulkan_hdr_layer && !should_register && !platf::set_vulkan_hdr_layer_enabled(false)) {
-      throw std::runtime_error("Could not disable the Vulkan HDR layer in Windows. Run Vibepollo as a service or as administrator and try again.");
-    }
-#endif
-    if (file_handler::write_file(config::sunshine.config_file.c_str(), contents) != 0) {
-      throw std::runtime_error("Could not save the configuration file.");
-    }
-#ifdef _WIN32
-    // Apply an opt-in only after it has been saved.
-    if (should_register && !platf::set_vulkan_hdr_layer_enabled(true)) {
-      BOOST_LOG(warning) << "The Vulkan HDR layer is enabled but its Windows registration could not be applied.";
-    }
-#endif
-  }
-
   /**
    * @brief Save the configuration settings.
    * @param response The HTTP response object.
@@ -3570,45 +3461,20 @@ namespace confighttp {
       }
       {
 #ifdef _WIN32
-        const std::lock_guard lock {config_write_mutex};
+        const std::lock_guard lock {config_store::write_mutex()};
         const bool reconcile_vulkan_hdr_layer =
           input_tree.contains("vulkan_hdr_layer") ||
           (read_vulkan_hdr_layer_preference() != config::vulkan_hdr_layer_preference(config_stream.str()));
 #else
         constexpr bool reconcile_vulkan_hdr_layer = false;
 #endif
-        persist_config(config_stream.str(), reconcile_vulkan_hdr_layer);
+        config_store::persist_config(config_stream.str(), reconcile_vulkan_hdr_layer);
       }
 
-      // Detect restart-required keys
-      static const std::set<std::string> restart_required_keys = {
-        "port",
-        "address_family",
-        "upnp",
-        "pkey",
-        "cert"
-      };
-      bool restart_required = false;
-      for (const auto &k : changed_keys) {
-        if (restart_required_keys.count(k)) {
-          restart_required = true;
-          break;
-        }
-      }
-
-      bool applied_now = false;
-      bool deferred = false;
-
-      if (!restart_required) {
-        if (can_hot_apply_during_session(changed_keys) || !has_active_stream_sessions()) {
-          // Apply immediately
-          config::apply_config_now();
-          applied_now = true;
-        } else {
-          config::mark_deferred_reload();
-          deferred = true;
-        }
-      }
+      const auto result = config_store::apply_changes(changed_keys);
+      const bool applied_now = result.applied_now;
+      const bool deferred = result.deferred;
+      const bool restart_required = result.restart_required;
 
       output_tree["status"] = true;
       output_tree["appliedNow"] = applied_now;
@@ -3646,79 +3512,11 @@ namespace confighttp {
         bad_request(response, request, "PATCH body must be a JSON object");
         return;
       }
-      normalize_adapter_config_patch(patch_tree);
-
-#ifdef _WIN32
-      std::unique_lock vulkan_lock {config_write_mutex};
-#endif
-      // Load existing config into a map
-      std::unordered_map<std::string, std::string> current = config::parse_config(
-        file_handler::read_file(config::sunshine.config_file.c_str())
-      );
-
-      // Track which keys are being modified to detect restart requirements
-      std::set<std::string> changed_keys;
-
-      for (auto it = patch_tree.begin(); it != patch_tree.end(); ++it) {
-        const std::string key = it.key();
-        const nlohmann::json &val = it.value();
-        changed_keys.insert(key);
-
-        // Remove key when explicitly null or empty string
-        if (val.is_null() || (val.is_string() && val.get<std::string>().empty())) {
-          auto curIt = current.find(key);
-          if (curIt != current.end()) {
-            current.erase(curIt);
-          }
-          continue;
-        }
-
-        // Persist value: strings are raw, non-strings are dumped as JSON
-        if (val.is_string()) {
-          current[key] = val.get<std::string>();
-        } else {
-          current[key] = val.dump();
-        }
-      }
-
-      // Write back full merged config file
-      std::stringstream config_stream;
-      for (const auto &kv : current) {
-        config_stream << kv.first << " = " << kv.second << std::endl;
-      }
-      persist_config(config_stream.str(), patch_tree.contains("vulkan_hdr_layer"));
-#ifdef _WIN32
-      vulkan_lock.unlock();
-#endif
-
-      // Detect restart-required keys
-      static const std::set<std::string> restart_required_keys = {
-        "port",
-        "address_family",
-        "upnp",
-        "pkey",
-        "cert"
-      };
-      bool restart_required = false;
-      for (const auto &k : changed_keys) {
-        if (restart_required_keys.count(k)) {
-          restart_required = true;
-          break;
-        }
-      }
-
-      bool applied_now = false;
-      bool deferred = false;
-      if (!restart_required) {
-        if (can_hot_apply_during_session(changed_keys) || !has_active_stream_sessions()) {
-          // Apply immediately
-          config::apply_config_now();
-          applied_now = true;
-        } else {
-          config::mark_deferred_reload();
-          deferred = true;
-        }
-      }
+      // Merges into the file text, keeping comments, unknown keys and order.
+      const auto result = config_store::patch(patch_tree);
+      const bool applied_now = result.applied_now;
+      const bool deferred = result.deferred;
+      const bool restart_required = result.restart_required;
 
       output_tree["status"] = true;
       output_tree["appliedNow"] = applied_now;
