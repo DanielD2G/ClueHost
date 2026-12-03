@@ -10,6 +10,8 @@ mod assets;
 // The settings pages use these rows; until they land only the tests do.
 #[allow(dead_code)]
 mod form;
+mod logs;
+mod maintenance;
 mod pairing;
 mod settings;
 mod shell;
@@ -29,7 +31,9 @@ use shell::Shell;
 use single_instance::{acquire, instance_name, Instance};
 use std::time::Duration;
 use tray::{Tray, TrayCommand};
-use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE, SW_SHOW};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    IsIconic, IsWindowVisible, ShowWindow, SW_HIDE, SW_SHOW,
+};
 
 const RETRY: Duration = Duration::from_secs(2);
 const TRAY_POLL: Duration = Duration::from_millis(100);
@@ -179,4 +183,26 @@ fn set_visible(window: &Window, visible: bool) {
         // SAFETY: HWND vivo, de la ventana de GPUI que tenemos prestada.
         unsafe { ShowWindow(hwnd, if visible { SW_SHOW } else { SW_HIDE }) };
     }
+}
+
+/// The window is on screen: not hidden in the tray and not minimized. Pages that poll the
+/// host stop while it isn't.
+pub fn window_shown(window: &Window) -> bool {
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return false;
+    };
+    match handle.as_raw() {
+        RawWindowHandle::Win32(h) => {
+            let hwnd = h.hwnd.get() as windows_sys::Win32::Foundation::HWND;
+            // SAFETY: HWND vivo, de la ventana de GPUI que tenemos prestada.
+            unsafe { IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 }
+        }
+        _ => false,
+    }
+}
+
+/// [`window_shown`] from a task: false once the window is gone.
+pub fn window_handle_shown(window: AnyWindowHandle, cx: &mut gpui::AsyncApp) -> bool {
+    cx.update_window(window, |_, window, _| window_shown(window))
+        .unwrap_or(false)
 }

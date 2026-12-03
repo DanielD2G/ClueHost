@@ -3,6 +3,8 @@
 //! la sección Emparejar ocupa la ventana entera (la escena del PIN).
 
 use crate::apps::AppsView;
+use crate::logs::LogsView;
+use crate::maintenance::MaintenanceView;
 use crate::pairing::model::{Mode, REQUEST_CHIP};
 use crate::pairing::{PairingEvent, PairingView};
 use crate::theme::Theme;
@@ -22,16 +24,26 @@ use std::time::Duration;
 pub enum Section {
     Pairing,
     Apps,
+    Logs,
+    Maintenance,
 }
 
-/// The sections that exist, in nav order.
-const SECTIONS: [Section; 2] = [Section::Pairing, Section::Apps];
+/// The sections that exist.
+#[cfg(test)]
+const SECTIONS: [Section; 4] = [
+    Section::Pairing,
+    Section::Apps,
+    Section::Logs,
+    Section::Maintenance,
+];
 
 impl Section {
     pub fn title(self) -> &'static str {
         match self {
             Section::Pairing => "Pair",
             Section::Apps => "Apps",
+            Section::Logs => "Logs",
+            Section::Maintenance => "Maintenance",
         }
     }
 
@@ -39,28 +51,51 @@ impl Section {
         match self {
             Section::Pairing => Icon::Link,
             Section::Apps => Icon::Apps,
+            Section::Logs => Icon::Description,
+            Section::Maintenance => Icon::Build,
         }
     }
 }
 
 /// Las secciones que todavía no existen: se ven en el nav, apagadas e inertes.
-const UPCOMING: [(Icon, &str); 7] = [
+const UPCOMING: [(Icon, &str); 5] = [
     (Icon::Videocam, "Video"),
     (Icon::Monitor, "Display"),
     (Icon::Esports, "Input"),
     (Icon::Volume, "Audio"),
     (Icon::Tune, "Advanced"),
-    (Icon::Description, "Logs"),
-    (Icon::Build, "Maintenance"),
+];
+
+/// One entry of the nav: a working section or one still to come.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NavItem {
+    Active(Section),
+    Upcoming(usize),
+}
+
+/// The nav, top to bottom.
+const NAV: [NavItem; 9] = [
+    NavItem::Active(Section::Pairing),
+    NavItem::Active(Section::Apps),
+    NavItem::Upcoming(0),
+    NavItem::Upcoming(1),
+    NavItem::Upcoming(2),
+    NavItem::Upcoming(3),
+    NavItem::Upcoming(4),
+    NavItem::Active(Section::Logs),
+    NavItem::Active(Section::Maintenance),
 ];
 
 /// The section the window opens on. Test-only: with `CLUEHOST_PIPE` set,
-/// `CLUEHOST_TEST_SECTION=apps` opens on Apps (captures without input automation).
+/// `CLUEHOST_TEST_SECTION=apps|logs|maintenance` opens on that section (captures without
+/// input automation).
 fn initial_section() -> Section {
     let wanted =
         std::env::var_os("CLUEHOST_PIPE").and_then(|_| std::env::var("CLUEHOST_TEST_SECTION").ok());
     match wanted.as_deref() {
         Some("apps") => Section::Apps,
+        Some("logs") => Section::Logs,
+        Some("maintenance") => Section::Maintenance,
         _ => Section::Pairing,
     }
 }
@@ -93,6 +128,8 @@ pub struct Shell {
     window: AnyWindowHandle,
     pairing: Entity<PairingView>,
     apps: Entity<AppsView>,
+    logs: Entity<LogsView>,
+    maintenance: Entity<MaintenanceView>,
     /// Lo que el marco muestra de Emparejar: el modo y si hay píldora.
     seen: (Mode, bool),
 }
@@ -111,6 +148,13 @@ impl Shell {
     ) -> Self {
         let pairing = cx.new(|cx| PairingView::new(client.clone(), window, cx));
         let apps = cx.new(|_| AppsView::new(client.clone()));
+        let logs = cx.new(|cx| LogsView::new(client.clone(), window, cx));
+        let maintenance = cx.new(|_| MaintenanceView::new(client.clone(), window.window_handle()));
+        let section = initial_section();
+        logs.update(cx, |l, cx| l.set_selected(section == Section::Logs, cx));
+        maintenance.update(cx, |m, cx| {
+            m.set_selected(section == Section::Maintenance, cx)
+        });
         cx.subscribe(&pairing, |shell, _, event: &PairingEvent, cx| match event {
             PairingEvent::WantsAttention => shell.bring_pairing_forward(cx),
         })
@@ -143,12 +187,28 @@ impl Shell {
         Shell {
             client,
             connection: ConnectionState::Connecting,
-            section: initial_section(),
+            section,
             window: window.window_handle(),
             seen: frame_state(pairing.read(cx)),
             pairing,
             apps,
+            logs,
+            maintenance,
         }
+    }
+
+    /// Switches the section; Logs and Maintenance poll only while they're shown.
+    fn set_section(&mut self, section: Section, cx: &mut Context<Self>) {
+        if self.section == section {
+            return;
+        }
+        self.section = section;
+        self.logs
+            .update(cx, |l, cx| l.set_selected(section == Section::Logs, cx));
+        self.maintenance.update(cx, |m, cx| {
+            m.set_selected(section == Section::Maintenance, cx)
+        });
+        cx.notify();
     }
 
     /// Asa al cliente del pipe, para que las secciones hagan llamadas.
@@ -165,7 +225,7 @@ impl Shell {
     /// Muestra la ventana en Emparejar y enfoca el PIN. El foco va después de `SW_SHOW`
     /// (GPUI no sabe que la ventana estaba oculta) y fuera de esta actualización.
     fn bring_pairing_forward(&mut self, cx: &mut Context<Self>) {
-        self.section = Section::Pairing;
+        self.set_section(Section::Pairing, cx);
         cx.notify();
         let (window, pairing) = (self.window, self.pairing.clone());
         cx.defer(move |cx| {
@@ -188,6 +248,9 @@ impl Shell {
                     let connected = host.is_some();
                     self.pairing.update(cx, |p, cx| p.set_host(host, cx));
                     self.apps.update(cx, |a, cx| a.set_connected(connected, cx));
+                    self.logs.update(cx, |l, cx| l.set_connected(connected, cx));
+                    self.maintenance
+                        .update(cx, |m, cx| m.set_connected(connected, cx));
                     cx.notify();
                 }
             }
@@ -227,9 +290,14 @@ impl Shell {
                     .child("ClueHost"),
             )
             .when(waiting, |d| d.child(self.render_request_pill(animate, cx)))
-            .children(SECTIONS.map(|s| self.render_nav_item(s, cx)))
-            .children(UPCOMING.iter().map(|&(glyph, label)| {
-                nav_pill(glyph, label, Theme::TEXT_FAINT).id(SharedString::from(label))
+            .children(NAV.map(|item| match item {
+                NavItem::Active(s) => self.render_nav_item(s, cx).into_any_element(),
+                NavItem::Upcoming(i) => {
+                    let (glyph, label) = UPCOMING[i];
+                    nav_pill(glyph, label, Theme::TEXT_FAINT)
+                        .id(SharedString::from(label))
+                        .into_any_element()
+                }
             }))
     }
 
@@ -253,12 +321,7 @@ impl Shell {
                 d.hover(|d| d.bg(Theme::ROW))
             }
         })
-        .on_click(cx.listener(move |shell, _, _, cx| {
-            if shell.section != s {
-                shell.section = s;
-                cx.notify();
-            }
-        }))
+        .on_click(cx.listener(move |shell, _, _, cx| shell.set_section(s, cx)))
     }
 
     /// "1 solicitud": el pedido cerrado con "Ahora no". Late y reabre la escena.
@@ -273,7 +336,7 @@ impl Shell {
             .bg(Theme::SURFACE)
             .cursor_pointer()
             .on_click(cx.listener(|shell, _, window, cx| {
-                shell.section = Section::Pairing;
+                shell.set_section(Section::Pairing, cx);
                 shell.pairing.update(cx, |p, cx| p.reopen(window, cx));
                 cx.notify();
             }))
@@ -321,6 +384,8 @@ impl Shell {
         match self.section {
             Section::Pairing => self.pairing.clone().into(),
             Section::Apps => self.apps.clone().into(),
+            Section::Logs => self.logs.clone().into(),
+            Section::Maintenance => self.maintenance.clone().into(),
         }
     }
 
@@ -423,7 +488,14 @@ impl Shell {
                                     .bottom_0()
                                     .left_0()
                                     .w_full()
-                                    .overflow_y_scroll()
+                                    // Logs scrolls its own list, so it gets a fixed height.
+                                    .map(|d| {
+                                        if self.section == Section::Logs {
+                                            d.flex().flex_col()
+                                        } else {
+                                            d.overflow_y_scroll()
+                                        }
+                                    })
                                     .pt(px(6.))
                                     .px(px(48.))
                                     .pb(px(28.))
@@ -464,14 +536,48 @@ mod tests {
     }
 
     #[test]
-    fn nav_has_apps_active() {
-        assert_eq!(SECTIONS, [Section::Pairing, Section::Apps]);
-        assert_eq!(Section::Apps.title(), "Apps");
+    fn all_sections_active() {
+        assert_eq!(
+            SECTIONS,
+            [
+                Section::Pairing,
+                Section::Apps,
+                Section::Logs,
+                Section::Maintenance
+            ]
+        );
         assert_eq!(Section::Apps.icon(), Icon::Apps);
-        assert!(UPCOMING
-            .iter()
-            .all(|&(glyph, label)| label != "Apps" && glyph != Icon::Apps));
-        assert_eq!(UPCOMING.len(), 7);
+        assert_eq!(Section::Logs.title(), "Logs");
+        assert_eq!(Section::Logs.icon(), Icon::Description);
+        assert_eq!(Section::Maintenance.title(), "Maintenance");
+        assert_eq!(Section::Maintenance.icon(), Icon::Build);
+        // Only the settings pages (Task 4) are still to come.
+        assert_eq!(
+            UPCOMING.map(|(_, label)| label),
+            ["Video", "Display", "Input", "Audio", "Advanced"]
+        );
+        // The nav keeps its order and lists every section once.
+        let labels = NAV.map(|item| match item {
+            NavItem::Active(s) => s.title(),
+            NavItem::Upcoming(i) => UPCOMING[i].1,
+        });
+        assert_eq!(
+            labels,
+            [
+                "Pair",
+                "Apps",
+                "Video",
+                "Display",
+                "Input",
+                "Audio",
+                "Advanced",
+                "Logs",
+                "Maintenance"
+            ]
+        );
+        for s in SECTIONS {
+            assert_eq!(NAV.iter().filter(|&&i| i == NavItem::Active(s)).count(), 1);
+        }
     }
 
     #[test]
