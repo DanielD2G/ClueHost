@@ -250,6 +250,12 @@ TEST(control_settings, set_rejects_text_that_would_break_the_file) {
   EXPECT_EQ(error_code(f.set({{"sunshine_name", "a\nb=c"}})), "invalid_value");
   EXPECT_EQ(error_code(f.set({{"sunshine_name", "a\rb"}})), "invalid_value");
   EXPECT_EQ(error_code(f.set({{"sunshine_name", "[unclosed"}})), "invalid_value");
+  // Any leading '[' is read as a list; "[[x]" has a closing ']' but still breaks the file.
+  for (const auto *bracketed : {"[[x]", "[x]", "[]", "[a]]"}) {
+    const auto r = f.set({{"sunshine_name", bracketed}});
+    EXPECT_EQ(error_code(r), "invalid_value") << bracketed;
+    EXPECT_NE(r["error"]["message"].get<std::string>().find("can't start with ["), std::string::npos) << bracketed;
+  }
   EXPECT_EQ(error_code(f.set({{"output_name", std::string("a\0b", 3)}})), "invalid_value");
   // '#' starts a comment and surrounding whitespace is trimmed when the file is read back.
   const auto hash = f.set({{"sunshine_name", "PC #2"}});
@@ -261,6 +267,7 @@ TEST(control_settings, set_rejects_text_that_would_break_the_file) {
   EXPECT_TRUE(f.applied.empty());
 
   ASSERT_TRUE(f.set({{"sunshine_name", "Living room PC"}})["ok"].get<bool>());
+  ASSERT_TRUE(f.set({{"sunshine_name", "PC [2]"}})["ok"].get<bool>());
   ASSERT_TRUE(f.set({{"output_name", "\\\\.\\DISPLAY1"}})["ok"].get<bool>());
 }
 

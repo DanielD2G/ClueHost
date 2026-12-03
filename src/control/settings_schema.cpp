@@ -217,8 +217,9 @@ namespace control {
         return std::nullopt;
       case kind_e::text:
         // The value goes on one `key = value` line of the config file. A control character
-        // would end or corrupt the line, and a leading '[' without a closing ']' would make
-        // the parser read the following lines as part of a list.
+        // would end or corrupt the line, and a leading '[' makes the parser read the value as a
+        // list, which with unbalanced brackets swallows the following lines. No schema text
+        // field is list-valued, so a leading '[' is never needed.
         if (value.size() > MAX_TEXT_BYTES) {
           return key + ": is too long";
         }
@@ -233,8 +234,8 @@ namespace control {
         if (!value.empty() && (value.front() == ' ' || value.back() == ' ')) {
           return key + ": can't start or end with a space";
         }
-        if (!value.empty() && value.front() == '[' && value.back() != ']') {
-          return key + ": can't start with '[' unless it ends with ']'";
+        if (!value.empty() && value.front() == '[') {
+          return key + ": can't start with [";
         }
         return std::nullopt;
     }

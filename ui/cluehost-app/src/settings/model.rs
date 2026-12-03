@@ -16,6 +16,31 @@ pub const ABOVE_MAX: &str = "This is above the maximum.";
 pub const INVALID_OPTION: &str = "Pick one of the options.";
 pub const INVALID_BOOL: &str = "Turn it on or off.";
 pub const SINGLE_LINE: &str = "Use a single line.";
+pub const TEXT_TOO_LONG: &str = "This is too long.";
+pub const NO_HASH: &str = "Can't contain #.";
+pub const NO_EDGE_SPACE: &str = "Can't start or end with a space.";
+pub const NO_LEADING_BRACKET: &str = "Can't start with [.";
+
+/// The host's limit on a text value, in bytes.
+pub const MAX_TEXT_BYTES: usize = 4096;
+
+/// The host's rules for a text value on one `key = value` line of the config file
+/// (`settings_schema_t::validate`, text kinds), in the same order.
+fn text_error(value: &str) -> Option<&'static str> {
+    if value.len() > MAX_TEXT_BYTES {
+        Some(TEXT_TOO_LONG)
+    } else if value.chars().any(|c| c < '\u{20}' || c == '\u{7f}') {
+        Some(SINGLE_LINE)
+    } else if value.contains('#') {
+        Some(NO_HASH)
+    } else if value.starts_with(' ') || value.ends_with(' ') {
+        Some(NO_EDGE_SPACE)
+    } else if value.starts_with('[') {
+        Some(NO_LEADING_BRACKET)
+    } else {
+        None
+    }
+}
 
 /// How the host applied the last save.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,7 +216,7 @@ impl SettingsModel {
             FieldKind::Text
             | FieldKind::DisplayOutput
             | FieldKind::DisplayAdapter
-            | FieldKind::AudioSink => value.contains(['\n', '\r']).then_some(SINGLE_LINE),
+            | FieldKind::AudioSink => text_error(value),
         }
     }
 
@@ -438,6 +463,26 @@ mod tests {
         assert_eq!(SettingsModel::validate(&t, "Living room"), None);
         assert_eq!(SettingsModel::validate(&t, ""), None);
         assert_eq!(SettingsModel::validate(&t, "a\nb"), Some(SINGLE_LINE));
+    }
+
+    #[test]
+    fn validate_text_mirrors_the_host_rules() {
+        let m = model();
+        let t = field(&m, "sunshine_name");
+        let v = |value: &str| SettingsModel::validate(&t, value);
+        assert_eq!(v("a\rb"), Some(SINGLE_LINE));
+        assert_eq!(v("a\tb"), Some(SINGLE_LINE));
+        assert_eq!(v("a\u{7f}"), Some(SINGLE_LINE));
+        assert_eq!(v("PC #2"), Some(NO_HASH));
+        assert_eq!(v(" PC"), Some(NO_EDGE_SPACE));
+        assert_eq!(v("PC "), Some(NO_EDGE_SPACE));
+        for bracketed in ["[[x]", "[x]", "[unclosed", "[]"] {
+            assert_eq!(v(bracketed), Some(NO_LEADING_BRACKET), "{bracketed}");
+        }
+        assert_eq!(v(&"x".repeat(MAX_TEXT_BYTES)), None);
+        assert_eq!(v(&"x".repeat(MAX_TEXT_BYTES + 1)), Some(TEXT_TOO_LONG));
+        assert_eq!(v("PC [2]"), None);
+        assert_eq!(v(r"\\.\DISPLAY1"), None);
     }
 
     #[test]
