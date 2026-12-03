@@ -1,0 +1,62 @@
+/**
+ * @file src/control/control_apps.h
+ * @brief apps.* commands for the local control channel.
+ */
+// macros
+#pragma once
+
+// standard includes
+#include <cstddef>
+#include <functional>
+#include <mutex>
+#include <optional>
+#include <string>
+
+// lib includes
+#include <nlohmann/json.hpp>
+
+// local includes
+#include "control_protocol.h"
+
+namespace control {
+  /// Largest decoded cover apps.set_cover accepts.
+  inline constexpr std::size_t MAX_COVER_UPLOAD_BYTES = 2u << 20;
+  /// Largest PNG apps.get_cover returns: its base64 plus the envelope must fit in one line.
+  inline constexpr std::size_t MAX_COVER_REPLY_BYTES = (MAX_LINE_BYTES - 4096) / 4 * 3;
+
+  /**
+   * @brief Functions the apps commands call into the host through. Faked in tests.
+   */
+  struct apps_backend_t {
+    /// Locks apps.json for a read-modify-write (confighttp::apps_file_mutex()).
+    std::function<std::unique_lock<std::recursive_mutex>()> lock;
+    /// The apps.json tree (apps_store::load).
+    std::function<nlohmann::json()> load;
+    /// Writes the tree (apps_store::store). std::invalid_argument means the change was rejected.
+    std::function<void(nlohmann::json file_tree)> store;
+    std::function<std::string()> new_uuid;
+    /// Writes the cover bytes for the app and returns the image-path to record. May throw command_error.
+    std::function<std::string(const std::string &uuid, const std::string &bytes, const std::string &ext)> write_cover;
+    /// The PNG bytes behind an image-path, or nullopt.
+    std::function<std::optional<std::string>(const std::string &image_path)> read_cover;
+    /// Called after an app was saved (optional).
+    std::function<void(const std::string &uuid)> saved;
+  };
+
+  /**
+   * @brief Register apps.list, apps.save, apps.delete, apps.reorder, apps.set_cover and
+   *        apps.get_cover on the dispatcher.
+   */
+  void
+  register_apps_commands(dispatcher_t &d, apps_backend_t backend);
+
+  /**
+   * @brief Build the backend wired to the real host (defined in control_host_backend.cpp, app only).
+   */
+  apps_backend_t
+  make_real_apps_backend();
+
+  /// Strict standard base64 (padding optional). nullopt on any other character.
+  std::optional<std::string> base64_decode(std::string_view text);
+  std::string base64_encode(std::string_view bytes);
+}  // namespace control

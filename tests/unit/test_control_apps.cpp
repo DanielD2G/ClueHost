@@ -1,0 +1,373 @@
+/**
+ * @file tests/unit/test_control_apps.cpp
+ * @brief Tests for the apps.json transforms and the apps.* control commands.
+ */
+#include "src/apps_store.h"
+#include "src/control/control_apps.h"
+#include "src/control/control_commands.h"
+
+#include <gtest/gtest.h>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+  const std::string MONITOR {apps_store::REMOTE_MONITOR_UUID};
+  const std::string INPUT {apps_store::REMOTE_INPUT_UUID};
+
+  nlohmann::json sample_tree() {
+    return nlohmann::json {
+      {"env", {{"PATH", "x"}}},
+      {"apps", nlohmann::json::array({
+        {{"name", "Desktop"}, {"uuid", "d-1"}, {"image-path", "desktop.png"}},
+        {{"name", "Game"}, {"uuid", "g-1"}, {"cmd", "game.exe"}, {"working-dir", "C:\\Games"},
+         {"prep-cmd", nlohmann::json::array({{{"do", "a"}, {"undo", "b"}, {"elevated", false}}})},
+         {"config-overrides", {{"max_bitrate", "50000"}}},
+         {"exclude-global-prep-cmd", true}},
+        {{"name", "Remote Monitor"}, {"uuid", MONITOR}, {"image-path", "remote-session/monitor.png"}},
+        {{"name", "Remote Input"}, {"uuid", INPUT}},
+        {{"name", "Other"}, {"uuid", "o-1"}},
+      })},
+    };
+  }
+
+  std::vector<std::string> uuids_of(const nlohmann::json &tree) {
+    std::vector<std::string> out;
+    for (const auto &app : tree["apps"]) {
+      out.push_back(app.value("uuid", std::string {}));
+    }
+    return out;
+  }
+
+  // A 1x1 PNG header is enough: the fake writer never decodes it.
+  const std::string PNG_BYTES = std::string("\x89PNG\r\n\x1a\n", 8) + "rest-of-png";
+  const std::string JPEG_BYTES = std::string("\xff\xd8\xff\xe0", 4) + "rest-of-jpeg";
+
+  struct fixture_t {
+    control::dispatcher_t d;
+    std::recursive_mutex mutex;
+    nlohmann::json tree = sample_tree();
+    std::vector<nlohmann::json> stored;
+    std::vector<std::string> events;
+    std::vector<std::string> saved;
+    struct cover_write_t {
+      std::string uuid, bytes, ext;
+    };
+    std::vector<cover_write_t> cover_writes;
+    std::optional<std::string> cover_bytes;
+    std::string store_throws;  // "invalid" / "runtime" / ""
+    int next_uuid = 0;
+
+    fixture_t() {
+      control::apps_backend_t b;
+      b.lock = [this] { return std::unique_lock {mutex}; };
+      b.load = [this] { return tree; };
+      b.store = [this](nlohmann::json t) {
+        if (store_throws == "invalid") {
+          throw std::invalid_argument("monitor profile rejected");
+        }
+        if (store_throws == "runtime") {
+          throw std::runtime_error("disk full");
+        }
+        stored.push_back(t);
+        tree = std::move(t);
+      };
+      b.new_uuid = [this] { return "new-" + std::to_string(++next_uuid); };
+      b.write_cover = [this](const std::string &uuid, const std::string &bytes, const std::string &ext) {
+        cover_writes.push_back({uuid, bytes, ext});
+        return "C:/covers/app_" + uuid + ".png";
+      };
+      b.read_cover = [this](const std::string &) { return cover_bytes; };
+      b.saved = [this](const std::string &uuid) { saved.push_back(uuid); };
+      control::register_apps_commands(d, b);
+      control::set_event_sink([this](std::string line) { events.push_back(std::move(line)); });
+    }
+
+    ~fixture_t() {
+      control::set_event_sink(nullptr);
+    }
+
+    nlohmann::json call(const std::string &cmd, nlohmann::json args = nlohmann::json::object()) {
+      nlohmann::json req {{"id", 1}, {"cmd", cmd}, {"args", std::move(args)}};
+      return nlohmann::json::parse(d.handle_line(req.dump()));
+    }
+
+    static std::string code(const nlohmann::json &resp) {
+      return resp.contains("error") ? resp["error"].value("code", std::string {}) : std::string {};
+    }
+
+    int apps_changed() const {
+      int n = 0;
+      for (const auto &e : events) {
+        n += nlohmann::json::parse(e).value("event", std::string {}) == "apps.changed";
+      }
+      return n;
+    }
+  };
+}  // namespace
+
+// ---- pure transforms ----
+
+TEST(ControlApps, summarize_marks_system_apps) {
+  const auto s = apps_store::summarize(sample_tree());
+  ASSERT_EQ(s["apps"].size(), 5u);
+  EXPECT_TRUE(s["apps"][0]["system"].get<bool>());  // Desktop
+  EXPECT_FALSE(s["apps"][1]["system"].get<bool>());
+  EXPECT_TRUE(s["apps"][2]["system"].get<bool>());  // Remote Monitor
+  EXPECT_TRUE(s["apps"][3]["system"].get<bool>());  // Remote Input
+  EXPECT_FALSE(s["apps"][4]["system"].get<bool>());
+
+  const auto &game = s["apps"][1];
+  EXPECT_EQ(game["uuid"], "g-1");
+  EXPECT_EQ(game["name"], "Game");
+  EXPECT_EQ(game["cmd"], "game.exe");
+  EXPECT_EQ(game["working_dir"], "C:\\Games");
+  EXPECT_FALSE(game["has_cover"].get<bool>());
+  EXPECT_TRUE(s["apps"][0]["has_cover"].get<bool>());
+  EXPECT_EQ(s["apps"][4]["cmd"], "");
+  EXPECT_EQ(s["apps"][4]["working_dir"], "");
+  EXPECT_EQ(game.size(), 6u);  // only the summary fields
+}
+
+TEST(ControlApps, summarize_tolerates_malformed_entries) {
+  const auto s = apps_store::summarize(nlohmann::json {{"apps", nlohmann::json::array({
+    42, {{"name", 7}, {"uuid", "x"}, {"image-path", ""}}})}});
+  ASSERT_EQ(s["apps"].size(), 1u);
+  EXPECT_EQ(s["apps"][0]["name"], "");
+  EXPECT_FALSE(s["apps"][0]["has_cover"].get<bool>());
+  EXPECT_EQ(apps_store::summarize(nlohmann::json::object())["apps"], nlohmann::json::array());
+}
+
+TEST(ControlApps, upsert_merges_and_keeps_fields) {
+  auto t = apps_store::upsert(sample_tree(), {{"uuid", "g-1"}, {"name", "Renamed"}}, "unused");
+  const auto &game = t["apps"][1];
+  EXPECT_EQ(game["name"], "Renamed");
+  EXPECT_EQ(game["cmd"], "game.exe");  // absent from the edit: untouched
+  EXPECT_EQ(game["working-dir"], "C:\\Games");
+  EXPECT_EQ(t["env"], sample_tree()["env"]);
+  EXPECT_EQ(uuids_of(t), uuids_of(sample_tree()));
+
+  t = apps_store::upsert(t, {{"uuid", "g-1"}, {"name", "R"}, {"cmd", ""}, {"working_dir", "D:\\"}}, "unused");
+  EXPECT_EQ(t["apps"][1]["cmd"], "");
+  EXPECT_EQ(t["apps"][1]["working-dir"], "D:\\");
+  EXPECT_FALSE(t["apps"][1].contains("working_dir"));
+
+  EXPECT_THROW(apps_store::upsert(sample_tree(), {{"uuid", "nope"}, {"name", "x"}}, "unused"), std::out_of_range);
+}
+
+TEST(ControlApps, upsert_keeps_remote_session_name) {
+  const auto t = apps_store::upsert(sample_tree(), {{"uuid", MONITOR}, {"name", "Mine"}, {"cmd", "x"}}, "unused");
+  EXPECT_EQ(t["apps"][2]["name"], "Remote Monitor");
+  EXPECT_EQ(t["apps"][2]["cmd"], "x");
+}
+
+TEST(ControlApps, remove_system_app_records_removed_system_apps) {
+  auto t = apps_store::remove(sample_tree(), "d-1");
+  EXPECT_EQ(uuids_of(t), (std::vector<std::string> {"g-1", MONITOR, INPUT, "o-1"}));
+  EXPECT_EQ(t["removed-system-apps"]["desktop"]["uuid"], "d-1");
+
+  t = apps_store::remove(t, MONITOR);
+  t = apps_store::remove(t, INPUT);
+  EXPECT_EQ(t["removed-system-apps"]["monitor"]["uuid"], MONITOR);
+  EXPECT_EQ(t["removed-system-apps"]["input"]["uuid"], INPUT);
+  EXPECT_EQ(t["removed-system-apps"]["desktop"]["uuid"], "d-1");
+
+  t = apps_store::remove(t, "o-1");
+  EXPECT_EQ(t["removed-system-apps"].size(), 3u);
+  EXPECT_EQ(uuids_of(t), (std::vector<std::string> {"g-1"}));
+}
+
+TEST(ControlApps, reorder_keeps_unlisted_at_end) {
+  const auto t = apps_store::reorder(sample_tree(), {"o-1", "missing", "g-1", "o-1"});
+  EXPECT_EQ(uuids_of(t), (std::vector<std::string> {"o-1", "g-1", "d-1", MONITOR, INPUT}));
+  EXPECT_EQ(t["apps"][1]["prep-cmd"], sample_tree()["apps"][1]["prep-cmd"]);
+}
+
+TEST(ControlApps, base64_round_trip_and_strictness) {
+  EXPECT_EQ(control::base64_encode(""), "");
+  EXPECT_EQ(control::base64_encode("f"), "Zg==");
+  EXPECT_EQ(control::base64_encode("fo"), "Zm8=");
+  EXPECT_EQ(control::base64_encode("foo"), "Zm9v");
+  EXPECT_EQ(control::base64_decode("Zm9vYmFy"), "foobar");
+  EXPECT_EQ(control::base64_decode("Zg=="), "f");
+  EXPECT_EQ(control::base64_decode("Zg"), "f");
+  EXPECT_EQ(control::base64_decode("Zm8"), "fo");
+  EXPECT_EQ(control::base64_decode(""), "");
+  EXPECT_FALSE(control::base64_decode("Zm9v!"));
+  EXPECT_FALSE(control::base64_decode("Zm 9v"));
+  EXPECT_FALSE(control::base64_decode("Z"));
+  EXPECT_FALSE(control::base64_decode("Zg=a"));
+  EXPECT_FALSE(control::base64_decode("Zg==Zg=="));
+  std::string all;
+  for (int i = 0; i < 256; ++i) {
+    all.push_back(static_cast<char>(i));
+  }
+  EXPECT_EQ(control::base64_decode(control::base64_encode(all)), all);
+}
+
+// ---- commands ----
+
+TEST(ControlApps, list_returns_summary) {
+  fixture_t f;
+  const auto r = f.call("apps.list");
+  ASSERT_TRUE(r["ok"].get<bool>()) << r.dump();
+  EXPECT_EQ(r["result"], apps_store::summarize(sample_tree()));
+  EXPECT_TRUE(f.stored.empty());
+}
+
+TEST(ControlApps, save_preserves_unknown_fields) {
+  fixture_t f;
+  const auto before = f.tree["apps"][1];
+  const auto r = f.call("apps.save", {{"app", {{"uuid", "g-1"}, {"name", "New name"}, {"cmd", "game.exe"}, {"working_dir", "C:\\Games"}}}});
+  ASSERT_TRUE(r["ok"].get<bool>()) << r.dump();
+  EXPECT_EQ(r["result"], (nlohmann::json {{"uuid", "g-1"}}));
+  ASSERT_EQ(f.stored.size(), 1u);
+  auto expected = before;
+  expected["name"] = "New name";
+  EXPECT_EQ(f.tree["apps"][1], expected);
+  EXPECT_EQ(f.tree["apps"][1]["prep-cmd"], before["prep-cmd"]);
+  EXPECT_EQ(f.tree["apps"][1]["config-overrides"], before["config-overrides"]);
+  EXPECT_EQ(f.tree["apps"][1]["exclude-global-prep-cmd"], true);
+  EXPECT_EQ(f.tree["env"], sample_tree()["env"]);
+  EXPECT_EQ(f.saved, (std::vector<std::string> {"g-1"}));
+}
+
+TEST(ControlApps, save_new_assigns_uuid_and_appends) {
+  fixture_t f;
+  const auto r = f.call("apps.save", {{"app", {{"name", "  Fresh  "}, {"cmd", "fresh.exe"}, {"working_dir", ""}}}});
+  ASSERT_TRUE(r["ok"].get<bool>()) << r.dump();
+  EXPECT_EQ(r["result"]["uuid"], "new-1");
+  ASSERT_EQ(f.tree["apps"].size(), 6u);
+  const auto &app = f.tree["apps"][5];
+  EXPECT_EQ(app["uuid"], "new-1");
+  EXPECT_EQ(app["name"], "Fresh");  // trimmed
+  EXPECT_EQ(app["cmd"], "fresh.exe");
+  EXPECT_EQ(app["working-dir"], "");
+
+  // An empty uuid also means "new".
+  const auto r2 = f.call("apps.save", {{"app", {{"uuid", ""}, {"name", "Second"}}}});
+  ASSERT_TRUE(r2["ok"].get<bool>()) << r2.dump();
+  EXPECT_EQ(r2["result"]["uuid"], "new-2");
+  EXPECT_EQ(f.tree["apps"][6]["name"], "Second");
+}
+
+TEST(ControlApps, save_rejects_empty_name) {
+  fixture_t f;
+  for (const auto &name : {std::string {}, std::string {"   "}, std::string(101, 'x'), std::string {"a\nb"}, std::string {"a\x7f"}}) {
+    const auto r = f.call("apps.save", {{"app", {{"name", name}, {"cmd", "x"}}}});
+    EXPECT_EQ(fixture_t::code(r), "invalid_args") << name;
+  }
+  EXPECT_EQ(fixture_t::code(f.call("apps.save", {{"app", {{"cmd", "x"}}}})), "invalid_args");
+  EXPECT_EQ(fixture_t::code(f.call("apps.save", {{"app", {{"name", 5}}}})), "invalid_args");
+  EXPECT_EQ(fixture_t::code(f.call("apps.save", {{"app", "x"}})), "invalid_args");
+  EXPECT_EQ(fixture_t::code(f.call("apps.save")), "invalid_args");
+  EXPECT_EQ(fixture_t::code(f.call("apps.save", {{"app", {{"name", "ok"}, {"cmd", 1}}}})), "invalid_args");
+  EXPECT_EQ(fixture_t::code(f.call("apps.save", {{"app", {{"name", "ok"}, {"cmd", "a\nb"}}}})), "invalid_args");
+  EXPECT_EQ(fixture_t::code(f.call("apps.save", {{"app", {{"name", "ok"}, {"working_dir", std::string("a\0b", 3)}}}})), "invalid_args");
+  EXPECT_EQ(fixture_t::code(f.call("apps.save", {{"app", {{"name", "ok"}, {"uuid", 3}}}})), "invalid_args");
+  EXPECT_TRUE(f.stored.empty());
+  EXPECT_TRUE(f.events.empty());
+  // 100 bytes is fine.
+  EXPECT_TRUE(f.call("apps.save", {{"app", {{"name", std::string(100, 'x')}}}})["ok"].get<bool>());
+}
+
+TEST(ControlApps, save_unknown_uuid_is_not_found) {
+  fixture_t f;
+  EXPECT_EQ(fixture_t::code(f.call("apps.save", {{"app", {{"uuid", "gone"}, {"name", "x"}}}})), "not_found");
+  EXPECT_TRUE(f.stored.empty());
+}
+
+TEST(ControlApps, store_errors_map_to_codes) {
+  fixture_t f;
+  f.store_throws = "invalid";
+  EXPECT_EQ(fixture_t::code(f.call("apps.save", {{"app", {{"uuid", "g-1"}, {"name", "x"}}}})), "invalid_args");
+  f.store_throws = "runtime";
+  EXPECT_EQ(fixture_t::code(f.call("apps.delete", {{"uuid", "g-1"}})), "write_failed");
+  EXPECT_TRUE(f.events.empty());
+}
+
+TEST(ControlApps, delete_and_reorder) {
+  fixture_t f;
+  EXPECT_EQ(fixture_t::code(f.call("apps.delete", {{"uuid", "gone"}})), "not_found");
+  EXPECT_EQ(fixture_t::code(f.call("apps.delete")), "invalid_args");
+  ASSERT_TRUE(f.call("apps.delete", {{"uuid", "d-1"}})["ok"].get<bool>());
+  EXPECT_EQ(f.tree["removed-system-apps"]["desktop"]["name"], "Desktop");
+
+  EXPECT_EQ(fixture_t::code(f.call("apps.reorder", {{"uuids", "x"}})), "invalid_args");
+  EXPECT_EQ(fixture_t::code(f.call("apps.reorder", {{"uuids", nlohmann::json::array({1})}})), "invalid_args");
+  ASSERT_TRUE(f.call("apps.reorder", {{"uuids", nlohmann::json::array({"o-1", INPUT})}})["ok"].get<bool>());
+  EXPECT_EQ(uuids_of(f.tree), (std::vector<std::string> {"o-1", INPUT, "g-1", MONITOR}));
+}
+
+TEST(ControlApps, set_cover_rejects_non_image) {
+  fixture_t f;
+  const auto r = f.call("apps.set_cover", {{"uuid", "g-1"}, {"png_or_jpeg_base64", control::base64_encode("GIF89a-not-allowed")}});
+  EXPECT_EQ(fixture_t::code(r), "invalid_image");
+  EXPECT_EQ(fixture_t::code(f.call("apps.set_cover", {{"uuid", "g-1"}, {"png_or_jpeg_base64", ""}})), "invalid_image");
+  EXPECT_EQ(fixture_t::code(f.call("apps.set_cover", {{"uuid", "g-1"}, {"png_or_jpeg_base64", "not base64!"}})), "invalid_args");
+  EXPECT_EQ(fixture_t::code(f.call("apps.set_cover", {{"uuid", "g-1"}})), "invalid_args");
+  EXPECT_TRUE(f.cover_writes.empty());
+  EXPECT_TRUE(f.stored.empty());
+  EXPECT_TRUE(f.events.empty());
+}
+
+TEST(ControlApps, set_cover_rejects_over_2mib) {
+  fixture_t f;
+  auto big = PNG_BYTES + std::string(control::MAX_COVER_UPLOAD_BYTES - PNG_BYTES.size() + 1, 'x');
+  const auto r = f.call("apps.set_cover", {{"uuid", "g-1"}, {"png_or_jpeg_base64", control::base64_encode(big)}});
+  EXPECT_EQ(fixture_t::code(r), "too_large");
+  EXPECT_TRUE(f.cover_writes.empty());
+
+  big.pop_back();  // exactly 2 MiB is accepted
+  const auto ok = f.call("apps.set_cover", {{"uuid", "g-1"}, {"png_or_jpeg_base64", control::base64_encode(big)}});
+  EXPECT_TRUE(ok["ok"].get<bool>()) << fixture_t::code(ok);
+}
+
+TEST(ControlApps, set_cover_writes_and_records_image_path) {
+  fixture_t f;
+  ASSERT_TRUE(f.call("apps.set_cover", {{"uuid", "g-1"}, {"png_or_jpeg_base64", control::base64_encode(PNG_BYTES)}})["ok"].get<bool>());
+  ASSERT_TRUE(f.call("apps.set_cover", {{"uuid", "o-1"}, {"png_or_jpeg_base64", control::base64_encode(JPEG_BYTES)}})["ok"].get<bool>());
+  ASSERT_EQ(f.cover_writes.size(), 2u);
+  EXPECT_EQ(f.cover_writes[0].uuid, "g-1");
+  EXPECT_EQ(f.cover_writes[0].bytes, PNG_BYTES);
+  EXPECT_EQ(f.cover_writes[0].ext, "png");
+  EXPECT_EQ(f.cover_writes[1].ext, "jpg");
+  EXPECT_EQ(f.tree["apps"][1]["image-path"], "C:/covers/app_g-1.png");
+  EXPECT_EQ(f.tree["apps"][1]["prep-cmd"], sample_tree()["apps"][1]["prep-cmd"]);
+
+  EXPECT_EQ(fixture_t::code(f.call("apps.set_cover", {{"uuid", "gone"}, {"png_or_jpeg_base64", control::base64_encode(PNG_BYTES)}})), "not_found");
+  // The uuid becomes part of a file name: only uuid characters are accepted.
+  EXPECT_EQ(fixture_t::code(f.call("apps.set_cover", {{"uuid", "..\\x"}, {"png_or_jpeg_base64", control::base64_encode(PNG_BYTES)}})), "invalid_args");
+  EXPECT_EQ(f.cover_writes.size(), 2u);
+}
+
+TEST(ControlApps, get_cover) {
+  fixture_t f;
+  EXPECT_EQ(f.call("apps.get_cover", {{"uuid", "g-1"}})["result"], (nlohmann::json {{"png_base64", ""}}));  // no image-path
+  f.cover_bytes = PNG_BYTES;
+  EXPECT_EQ(f.call("apps.get_cover", {{"uuid", "d-1"}})["result"]["png_base64"], control::base64_encode(PNG_BYTES));
+  f.cover_bytes.reset();
+  EXPECT_EQ(f.call("apps.get_cover", {{"uuid", "d-1"}})["result"]["png_base64"], "");
+  f.cover_bytes = std::string(control::MAX_COVER_REPLY_BYTES + 1, 'x');
+  EXPECT_EQ(fixture_t::code(f.call("apps.get_cover", {{"uuid", "d-1"}})), "too_large");
+  EXPECT_EQ(fixture_t::code(f.call("apps.get_cover", {{"uuid", "gone"}})), "not_found");
+  EXPECT_EQ(fixture_t::code(f.call("apps.get_cover")), "invalid_args");
+  EXPECT_LT(control::base64_encode(std::string(control::MAX_COVER_REPLY_BYTES, 'x')).size() + 100, control::MAX_LINE_BYTES);
+}
+
+TEST(ControlApps, mutations_publish_apps_changed) {
+  fixture_t f;
+  f.call("apps.list");
+  f.call("apps.get_cover", {{"uuid", "g-1"}});
+  EXPECT_EQ(f.apps_changed(), 0);
+  ASSERT_TRUE(f.call("apps.save", {{"app", {{"name", "N"}}}})["ok"].get<bool>());
+  EXPECT_EQ(f.apps_changed(), 1);
+  ASSERT_TRUE(f.call("apps.reorder", {{"uuids", nlohmann::json::array({"new-1"})}})["ok"].get<bool>());
+  EXPECT_EQ(f.apps_changed(), 2);
+  ASSERT_TRUE(f.call("apps.set_cover", {{"uuid", "new-1"}, {"png_or_jpeg_base64", control::base64_encode(PNG_BYTES)}})["ok"].get<bool>());
+  EXPECT_EQ(f.apps_changed(), 3);
+  ASSERT_TRUE(f.call("apps.delete", {{"uuid", "new-1"}})["ok"].get<bool>());
+  EXPECT_EQ(f.apps_changed(), 4);
+  EXPECT_EQ(f.stored.size(), 4u);
+  EXPECT_EQ(f.events.size(), 4u);
+}

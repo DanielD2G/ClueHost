@@ -8,9 +8,12 @@
 #include <thread>
 
 // local includes
+#include "control_apps.h"
 #include "control_commands.h"
 #include "control_settings.h"
+#include "src/apps_store.h"
 #include "src/config.h"
+#include "src/confighttp.h"
 #include "src/config_store.h"
 #include "src/file_handler.h"
 #include "src/logging.h"
@@ -18,6 +21,7 @@
 #include "src/platform/common.h"
 #include "src/process.h"
 #include "src/rtsp.h"
+#include "src/uuid.h"
 
 #ifdef _WIN32
   #include "src/display_helper_integration.h"
@@ -187,6 +191,34 @@ namespace control {
 #endif
         return out;
       });
+    };
+    return b;
+  }
+
+  apps_backend_t
+  make_real_apps_backend() {
+    apps_backend_t b;
+    b.lock = [] {
+      return std::unique_lock {confighttp::apps_file_mutex()};
+    };
+    b.load = [] {
+      return apps_store::load();
+    };
+    b.store = [](nlohmann::json file_tree) {
+      apps_store::store(std::move(file_tree));
+    };
+    b.new_uuid = [] {
+      return uuid_util::uuid_t::generate().string();
+    };
+    b.write_cover = [](const std::string &uuid, const std::string &bytes, const std::string &ext) {
+      return apps_store::write_cover(uuid, bytes, ext, MAX_COVER_REPLY_BYTES);
+    };
+    b.read_cover = [](const std::string &image_path) {
+      return apps_store::read_cover(image_path);
+    };
+    b.saved = [](const std::string &uuid) {
+      // As the web UI's saveApp does: a running app picks up its edited overrides.
+      (void) proc::proc.update_active_app_live_rtx_hdr_overrides(uuid);
     };
     return b;
   }
