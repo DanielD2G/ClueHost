@@ -96,14 +96,13 @@ pub(super) fn poll_fits(
 }
 
 /// After a poll that returned nothing while the encoder is full: an encoder
-/// that predicts its output sleeps until then, one with an output event
-/// (AMF's output thread, NVENC's D3D12 fence, PyroWave) until it with a 5 ms
-/// stall-watchdog bound. One whose poll waits in the driver (AMF's QueryOutput)
-/// polls again at once; one whose poll returns at once (NVENC without the fence)
-/// sleeps one output poll, as the waits with room in the encoder do, where
-/// polling again at once spun a core at the stream thread's priority for as
-/// long as the encoder stayed full. Nothing waits once no frame is pending,
-/// such as after a device loss.
+/// with an output event (AMF's output thread, NVENC's D3D12 fence, PyroWave)
+/// sleeps on it with a 5 ms stall-watchdog bound. One whose poll waits in the
+/// driver (AMF's QueryOutput) polls again at once; one whose poll returns at
+/// once (NVENC without the fence) sleeps one output poll, as the waits with
+/// room in the encoder do, where polling again at once spun a core at the
+/// stream thread's priority for as long as the encoder stayed full. Nothing
+/// waits once no frame is pending, such as after a device loss.
 pub(super) fn wait_for_output(
     timer: &butterpollo_win_graphics::timing::Timer,
     recovery: &EncoderRecovery,
