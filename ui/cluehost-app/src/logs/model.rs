@@ -11,6 +11,36 @@ pub const JUMP_TO_LATEST: &str = "Jump to latest";
 pub const EMPTY_LOG: &str = "No log lines yet.";
 pub const NO_MATCHES: &str = "No lines match.";
 pub const EXPORTED: &str = "Log saved.";
+pub const DISCONNECTED_HINT: &str = "Not connected to the host. Showing the last lines received.";
+/// Lines at least this long get the full text in a tooltip: the row cuts them with "…".
+pub const LONG_LINE_CHARS: usize = 80;
+
+/// Whether a row's text may be cut at the edge, so it needs its tooltip.
+pub fn is_long_line(text: &str) -> bool {
+    text.chars().nth(LONG_LINE_CHARS - 1).is_some()
+}
+
+/// Tracks the last `logs.read` error so a persistent one is logged once, not every second.
+#[derive(Debug, Default)]
+pub struct ErrorLog {
+    last: Option<String>,
+}
+
+impl ErrorLog {
+    /// True when `text` differs from the error logged last, and should be printed.
+    pub fn should_log(&mut self, text: &str) -> bool {
+        if self.last.as_deref() == Some(text) {
+            return false;
+        }
+        self.last = Some(text.to_owned());
+        true
+    }
+
+    /// A good read ends the streak: the same error later is news again.
+    pub fn clear(&mut self) {
+        self.last = None;
+    }
+}
 pub const EXPORT_FAILED: &str = "Couldn't save the file.";
 /// The file name the save dialog suggests.
 pub const EXPORT_FILE_NAME: &str = "cluehost-log.txt";
@@ -203,6 +233,24 @@ impl LogModel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_lines_are_detected_by_chars() {
+        assert!(!is_long_line(&"a".repeat(LONG_LINE_CHARS - 1)));
+        assert!(is_long_line(&"a".repeat(LONG_LINE_CHARS)));
+        assert!(!is_long_line(&"é".repeat(LONG_LINE_CHARS - 1)));
+        assert!(!is_long_line(""));
+    }
+
+    #[test]
+    fn persistent_error_logs_once_until_it_changes() {
+        let mut log = ErrorLog::default();
+        assert!(log.should_log("a"));
+        assert!(!log.should_log("a"));
+        assert!(log.should_log("b"));
+        log.clear();
+        assert!(log.should_log("b"));
+    }
 
     fn chunk(offset: u64, file: &str, reset: bool, lines: &[(&str, &str)]) -> Value {
         json!({

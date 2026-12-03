@@ -23,6 +23,31 @@ pub const NOT_INSTALLED: &str = "Not installed";
 pub const NEEDED_FOR_GAMEPADS: &str = "Needed for gamepads";
 pub const RESTART_FAILED: &str = "Couldn't restart the host.";
 pub const UNKNOWN: &str = "Unknown";
+pub const RESTARTING: &str = "Restarting…";
+
+/// True when a new status carries a different host version than the last one, so a cached
+/// update-check result no longer applies. The first status never counts as a change.
+pub fn version_changed(old: Option<&Status>, new: &Status) -> bool {
+    old.is_some_and(|o| o.version != new.version)
+}
+
+/// After a successful "Restart": the card says "Restarting…" until the host has gone away
+/// and come back (or the page gives up after 30 s).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RestartWait {
+    saw_disconnect: bool,
+}
+
+impl RestartWait {
+    /// Feeds a connection change in; true when the wait is over (reconnected after a drop).
+    pub fn on_connected(&mut self, connected: bool) -> bool {
+        if !connected {
+            self.saw_disconnect = true;
+            return false;
+        }
+        self.saw_disconnect
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Warp {
@@ -125,6 +150,29 @@ pub fn vigem_text(vigem: &Vigem) -> (String, Option<&'static str>) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn version_change_detection() {
+        let a = Status {
+            version: "1.0".into(),
+            ..Status::default()
+        };
+        let b = Status {
+            version: "1.1".into(),
+            ..Status::default()
+        };
+        assert!(!version_changed(None, &a));
+        assert!(!version_changed(Some(&a), &a));
+        assert!(version_changed(Some(&a), &b));
+    }
+
+    #[test]
+    fn restart_wait_ends_on_reconnect_only() {
+        let mut wait = RestartWait::default();
+        assert!(!wait.on_connected(true), "still connected: not over");
+        assert!(!wait.on_connected(false));
+        assert!(wait.on_connected(true));
+    }
 
     #[test]
     fn vdd_status_text() {

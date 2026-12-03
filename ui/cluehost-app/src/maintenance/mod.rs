@@ -16,6 +16,8 @@ use serde_json::json;
 use std::time::Duration;
 
 const POLL: Duration = Duration::from_secs(5);
+/// How long "Restarting…" waits for the host to come back.
+const RESTART_WAIT_MAX: Duration = Duration::from_secs(30);
 
 /// Test-only (with `CLUEHOST_PIPE` set): run "Check for updates" once the status is in.
 /// For captures without input automation.
@@ -31,6 +33,9 @@ pub struct MaintenanceView {
     confirm_restart: bool,
     restarting: bool,
     restart_failed: bool,
+    /// Set after a successful restart request, until the host is back.
+    restart_wait: Option<RestartWait>,
+    restart_generation: u64,
     checking: bool,
     release: Option<ReleaseCheck>,
     test_check: bool,
@@ -48,6 +53,8 @@ impl MaintenanceView {
             confirm_restart: false,
             restarting: false,
             restart_failed: false,
+            restart_wait: None,
+            restart_generation: 0,
             checking: false,
             release: None,
             test_check: std::env::var_os("CLUEHOST_PIPE").is_some()
@@ -70,6 +77,11 @@ impl MaintenanceView {
             self.confirm_restart = false;
             self.restarting = false;
         }
+        if let Some(wait) = &mut self.restart_wait {
+            if wait.on_connected(connected) {
+                self.restart_wait = None;
+            }
+        }
         self.sync_poll(cx);
         cx.notify();
     }
@@ -91,6 +103,9 @@ impl MaintenanceView {
                 let alive = this.update(cx, |this, cx| match result.map(|v| parse_status(&v)) {
                     Ok(Some(status)) => {
                         if this.status.as_ref() != Some(&status) {
+                            if version_changed(this.status.as_ref(), &status) {
+                                this.release = None;
+                            }
                             this.status = Some(status);
                             cx.notify();
                         }
@@ -121,9 +136,9 @@ impl MaintenanceView {
             this.update(cx, |this, cx| {
                 this.restarting = false;
                 match result {
-                    Ok(_) => this.confirm_restart = false,
+                    Ok(_) => this.begin_restart_wait(false, cx),
                     // The host may drop the pipe before it answers: that's the restart.
-                    Err(e) if e.code == "disconnected" => this.confirm_restart = false,
+                    Err(e) if e.code == "disconnected" => this.begin_restart_wait(true, cx),
                     Err(e) => {
                         eprintln!("host.restart: {}: {}", e.code, e.message);
                         this.restart_failed = true;
@@ -135,6 +150,28 @@ impl MaintenanceView {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Shows "Restarting…" until the host reconnects, or for at most 30 s.
+    fn begin_restart_wait(&mut self, dropped: bool, cx: &mut Context<Self>) {
+        self.confirm_restart = false;
+        let mut wait = RestartWait::default();
+        if dropped || !self.connected {
+            wait.on_connected(false);
+        }
+        self.restart_wait = Some(wait);
+        self.restart_generation += 1;
+        let generation = self.restart_generation;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(RESTART_WAIT_MAX).await;
+            this.update(cx, |this, cx| {
+                if this.restart_generation == generation && this.restart_wait.take().is_some() {
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// "Check for updates": the request runs on a background thread.
@@ -231,6 +268,11 @@ impl MaintenanceView {
 
     fn render_restart(&self, cx: &mut Context<Self>) -> AnyElement {
         let enabled = self.connected && !self.restarting;
+        if self.restart_wait.is_some() {
+            return card("card-restart", RESTART_TITLE)
+                .child(value(RESTARTING))
+                .into_any_element();
+        }
         if self.confirm_restart {
             return card_with_details(
                 "card-restart",

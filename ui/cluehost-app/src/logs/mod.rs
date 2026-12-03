@@ -9,11 +9,11 @@ use crate::widgets::{alert, button, icon, Icon, Kind, Size};
 use cluehost_client::ClientHandle;
 use cluehost_proto::ErrorBody;
 use gpui::component::input::{Input, InputEvent, InputState};
+use gpui::component::tooltip::Tooltip;
 use gpui::prelude::*;
 use gpui::{
-    div, px, uniform_list, AnyElement, AnyWindowHandle, Context, Entity, Focusable,
-    ListHorizontalSizingBehavior, SharedString, Subscription, Task, UniformListScrollHandle,
-    Window,
+    div, px, uniform_list, AnyElement, AnyWindowHandle, Context, Entity, Focusable, SharedString,
+    Subscription, Task, UniformListScrollHandle, Window,
 };
 use model::*;
 use serde_json::Value;
@@ -26,6 +26,8 @@ const FONT_MONO: &str = "Cascadia Mono";
 const ROW_HEIGHT: f32 = 22.;
 const LEVEL_WIDTH: f32 = 64.;
 const SEARCH_WIDTH: f32 = 260.;
+/// How long "Log saved." stays up.
+const EXPORTED_FOR: Duration = Duration::from_secs(4);
 
 pub struct LogsView {
     client: ClientHandle,
@@ -38,12 +40,12 @@ pub struct LogsView {
     query: String,
     /// Indices into the model of the lines that pass the filter and the search.
     shown: Vec<usize>,
-    /// Position in `shown` of the longest line: the list takes its width from it.
-    widest: Option<usize>,
     scroll: UniformListScrollHandle,
     poll: Option<Task<()>>,
     /// The last export: done, or the error.
     export_result: Option<Result<(), ()>>,
+    export_generation: u64,
+    read_errors: ErrorLog,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -68,16 +70,22 @@ impl LogsView {
             search,
             query: String::new(),
             shown: Vec::new(),
-            widest: None,
             scroll: UniformListScrollHandle::new(),
             poll: None,
             export_result: None,
+            export_generation: 0,
+            read_errors: ErrorLog::default(),
             _subscriptions: vec![on_search],
         }
     }
 
     pub fn set_selected(&mut self, selected: bool, cx: &mut Context<Self>) {
         self.selected = selected;
+        if !selected && matches!(self.export_result, Some(Ok(()))) {
+            self.export_result = None;
+            self.export_generation += 1;
+            cx.notify();
+        }
         self.sync_poll(cx);
     }
 
@@ -118,15 +126,23 @@ impl LogsView {
 
     fn on_read(&mut self, result: Result<Value, ErrorBody>, cx: &mut Context<Self>) {
         match result {
-            Ok(v) => match self.model.apply(&v) {
-                Some(true) => {
-                    self.refilter(false);
-                    cx.notify();
+            Ok(v) => {
+                self.read_errors.clear();
+                match self.model.apply(&v) {
+                    Some(true) => {
+                        self.refilter(false);
+                        cx.notify();
+                    }
+                    Some(false) => {}
+                    None => eprintln!("logs.read: unexpected response"),
                 }
-                Some(false) => {}
-                None => eprintln!("logs.read: unexpected response"),
-            },
-            Err(e) => eprintln!("logs.read: {}: {}", e.code, e.message),
+            }
+            Err(e) => {
+                let text = format!("{}: {}", e.code, e.message);
+                if self.read_errors.should_log(&text) {
+                    eprintln!("logs.read: {text}");
+                }
+            }
         }
     }
 
@@ -141,12 +157,6 @@ impl LogsView {
     fn refilter(&mut self, jump: bool) {
         let follow = jump || self.at_end();
         self.shown = self.model.filtered(self.filter, &self.query);
-        self.widest = self
-            .shown
-            .iter()
-            .enumerate()
-            .max_by_key(|(_, &ix)| self.model.line(ix).map_or(0, |l| l.text.chars().count()))
-            .map(|(pos, _)| pos);
         if follow && !self.shown.is_empty() {
             self.scroll.scroll_to_bottom();
         }
@@ -176,8 +186,29 @@ impl LogsView {
                 if let Err(e) = &written {
                     eprintln!("log export: {e}");
                 }
+                let saved = written.is_ok();
                 this.export_result = Some(written.map_err(|_| ()));
+                if saved {
+                    this.clear_export_later(cx);
+                }
                 cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// "Log saved." goes away after 4 s; a newer export or leaving the page cancels it.
+    fn clear_export_later(&mut self, cx: &mut Context<Self>) {
+        self.export_generation += 1;
+        let generation = self.export_generation;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(EXPORTED_FOR).await;
+            this.update(cx, |this, cx| {
+                if this.export_generation == generation {
+                    this.export_result = None;
+                    cx.notify();
+                }
             })
             .ok();
         })
@@ -319,8 +350,6 @@ impl LogsView {
             }),
         )
         .track_scroll(&self.scroll)
-        .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
-        .with_width_from_item(self.widest)
         .size_full()
         // The "Jump to latest" chip depends on where the list is.
         .on_scroll(cx.listener(|_, _, _, cx| cx.notify()));
@@ -339,13 +368,23 @@ impl LogsView {
         } else {
             div().flex_none().w(px(14.)).into_any_element()
         };
+        let long = is_long_line(&line.text);
+        let full = line.text.clone();
         div()
+            .id(("log-line", i))
             .flex()
+            .w_full()
             .items_center()
             .gap(px(8.))
             .h(px(ROW_HEIGHT))
             .px(px(14.))
             .whitespace_nowrap()
+            // A long line is cut with "…" and shown whole in a tooltip.
+            .when(long, |d| {
+                d.tooltip(move |window, cx| {
+                    Tooltip::new(SharedString::from(full.clone())).build(window, cx)
+                })
+            })
             .child(lead)
             .child(
                 div()
@@ -356,7 +395,9 @@ impl LogsView {
             )
             .child(
                 div()
-                    .flex_none()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
                     .text_color(Theme::TEXT)
                     .child(line.text.clone()),
             )
@@ -404,6 +445,16 @@ impl Render for LogsView {
             .size_full()
             .child(self.render_header(cx))
             .child(self.render_toolbar(window, cx))
+            .when(!self.connected, |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .mb(px(8.))
+                        .text_size(px(14.))
+                        .text_color(Theme::TEXT_DIM)
+                        .child(DISCONNECTED_HINT),
+                )
+            })
             .child(self.render_list(cx))
     }
 }

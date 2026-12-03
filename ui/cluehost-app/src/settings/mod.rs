@@ -38,6 +38,17 @@ pub const SEARCH_PLACEHOLDER: &str = "Search settings";
 pub const NO_MATCHES: &str = "No settings match your search.";
 /// The empty value of an audio device: the host uses Windows' default device.
 pub const DEFAULT_DEVICE: &str = "Default";
+pub const NOT_CONNECTED: &str = "Not connected to the host.";
+
+/// The label of a device row's empty value: the virtual sink is picked by the host when
+/// empty, every other audio device falls back to Windows' default.
+pub fn empty_sink_label(key: &str) -> &'static str {
+    if key == "virtual_sink" {
+        AUTOMATIC
+    } else {
+        DEFAULT_DEVICE
+    }
+}
 
 /// How long the save result stays in the bar.
 const RESULT_FOR: Duration = Duration::from_secs(4);
@@ -220,6 +231,8 @@ pub struct SettingsView {
     collapsed: HashSet<String>,
     test_edit: Option<String>,
     _subscriptions: Vec<Subscription>,
+    /// Kept apart: a new schema clears the input subscriptions, not the search field's.
+    _search_subscription: Option<Subscription>,
 }
 
 impl SettingsView {
@@ -249,6 +262,7 @@ impl SettingsView {
             collapsed: HashSet::new(),
             test_edit,
             _subscriptions: Vec::new(),
+            _search_subscription: None,
         }
     }
 
@@ -569,7 +583,7 @@ impl SettingsView {
         }
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(SEARCH_PLACEHOLDER));
         let sub = cx.subscribe_in(&search, window, |_, _, _: &InputEvent, _, cx| cx.notify());
-        self._subscriptions.push(sub);
+        self._search_subscription = Some(sub);
         self.search = Some(search.clone());
         search
     }
@@ -591,7 +605,7 @@ impl SettingsView {
         let devices = match field.kind {
             FieldKind::DisplayOutput => Some((&self.displays, AUTOMATIC)),
             FieldKind::DisplayAdapter => Some((&self.adapters, AUTOMATIC)),
-            FieldKind::AudioSink => Some((&self.sinks, DEFAULT_DEVICE)),
+            FieldKind::AudioSink => Some((&self.sinks, empty_sink_label(key))),
             _ => None,
         };
         let options = match (&field.kind, devices) {
@@ -733,6 +747,7 @@ impl SettingsView {
                 .into_any_element()
         };
         let schema = match &self.schema {
+            None if !self.connected => return note(NOT_CONNECTED),
             None => return note(LOADING),
             Some(SchemaLoad::Unsupported) => {
                 return alert(UNSUPPORTED).text_size(px(15.)).into_any_element()
@@ -758,7 +773,7 @@ impl SettingsView {
             _ => String::new(),
         };
         let mut groups = Vec::new();
-        for (i, group) in section.groups.iter().enumerate() {
+        for group in section.groups.iter() {
             let model = self.model.as_ref().expect("values are loaded");
             let fields: Vec<&Field> = filter_fields(group, &query)
                 .into_iter()
@@ -771,7 +786,7 @@ impl SettingsView {
             let expanded = !collapsible || !self.collapsed.contains(&group.id);
             // The first group's label sits right under the title (or the search field).
             let element = self.render_group(group, &fields, collapsible, expanded, window, cx);
-            groups.push(if i == 0 && !advanced {
+            groups.push(if groups.is_empty() && !advanced {
                 div().mt(px(-18.)).child(element).into_any_element()
             } else {
                 element
@@ -784,6 +799,8 @@ impl SettingsView {
     }
 
     fn render_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // Edits of a page the schema no longer has can't be saved from here.
+        self.section()?;
         let model = self.model.as_ref()?;
         let dirty = model.is_dirty();
         let message: Option<AnyElement> = if let Some(error) = model.error_text() {
@@ -975,6 +992,12 @@ mod tests {
         let collapsed = initially_collapsed(&section("advanced"));
         assert_eq!(collapsed, HashSet::from(["b".to_string(), "c".to_string()]));
         assert!(initially_collapsed(&section("video")).is_empty());
+    }
+
+    #[test]
+    fn empty_sink_label_by_key() {
+        assert_eq!(empty_sink_label("audio_sink"), "Default");
+        assert_eq!(empty_sink_label("virtual_sink"), "Automatic");
     }
 
     #[test]
