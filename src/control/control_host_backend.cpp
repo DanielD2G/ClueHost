@@ -230,11 +230,8 @@ namespace control {
   make_real_maintenance_backend() {
     maintenance_backend_t b;
     b.version = [] { return std::string {PROJECT_VERSION}; };
-    b.log_file = [] {
-      // Generation first: a rotation after this read only causes an extra reset.
-      const auto generation = logging::current_log_generation();
-      return log_source_t {logging::current_log_file(), generation};
-    };
+    b.log_file = [] { return logging::current_log_file(); };
+    b.log_generation = [] { return logging::current_log_generation(); };
 #ifdef _WIN32
     b.vdd = [] {
       const auto snapshot = proc::vDisplayDriverStatusSnapshot();

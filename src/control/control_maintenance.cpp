@@ -60,17 +60,26 @@ namespace control {
       }
 
       log_chunk chunk;
-      const auto source = b.log_file ? b.log_file() : log_source_t {};
-      if (!source.path.empty()) {
+      const auto generation = [&b] { return b.log_generation ? b.log_generation() : std::uint64_t {0}; };
+      const auto before = generation();
+      const auto path = b.log_file ? b.log_file() : std::filesystem::path {};
+      if (!path.empty()) {
         // "<name>#<generation>": a rotation reopens the same name, so the name alone is not enough.
-        const auto name = source.path.filename().u8string();
-        const std::string file_id = std::string(name.begin(), name.end()) + "#" + std::to_string(source.generation);
-        std::ifstream file(source.path, std::ios::binary);
+        // Labelled with the generation read before opening. When it is odd (rotation in progress)
+        // or changed by the time the file is open, the opened instance is uncertain: send a fresh
+        // tail. The label then differs from the next stable (even) value, so the next poll resets
+        // again instead of applying this offset to another file.
+        const auto name = path.filename().u8string();
+        const std::string file_id = std::string(name.begin(), name.end()) + "#" + std::to_string(before);
+        std::ifstream file(path, std::ios::binary);
         if (file) {
+          const auto after = generation();
+          const bool stable = before == after && before % 2 == 0;
           file.seekg(0, std::ios::end);
           const auto end = file.tellg();
           const std::uint64_t size = end > 0 ? static_cast<std::uint64_t>(end) : 0;
-          chunk = read_log_chunk(file, size, file_id, offset, client_file_id, LOG_INITIAL_BYTES, LOG_MAX_BYTES);
+          chunk = read_log_chunk(file, size, file_id, stable ? offset : std::nullopt, client_file_id,
+                                 LOG_INITIAL_BYTES, LOG_MAX_BYTES);
         } else {
           // Briefly missing (mid-rotation) or unreadable: keep the client where it is.
           chunk.next_offset = offset.value_or(0);

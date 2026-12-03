@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 #include <sstream>
 #include <string>
+#include <vector>
 
 namespace {
   control::log_chunk read(const std::string &content, std::optional<std::uint64_t> offset, const std::string &client_id,
@@ -38,6 +39,7 @@ namespace {
     control::vigem_status_t vigem;
     std::filesystem::path log_path;
     std::uint64_t generation = 0;
+    std::vector<std::uint64_t> generation_reads;  // when set, consumed one per read instead of `generation`
 
     fixture_t() {
       control::maintenance_backend_t b;
@@ -45,7 +47,15 @@ namespace {
       b.vdd = [this] { return control::vdd_status_t {vdd_status, vdd_selection}; };
       b.warp = [this] { return warp; };
       b.vigem = [this] { return vigem; };
-      b.log_file = [this] { return control::log_source_t {log_path, generation}; };
+      b.log_file = [this] { return log_path; };
+      b.log_generation = [this] {
+        if (generation_reads.empty()) {
+          return generation;
+        }
+        const auto g = generation_reads.front();
+        generation_reads.erase(generation_reads.begin());
+        return g;
+      };
       control::register_maintenance_commands(d, b);
     }
 
@@ -281,7 +291,7 @@ TEST(ControlMaintenance, logs_read_resets_when_the_log_rotates) {
   const auto file_id = r["file_id"].get<std::string>();
 
   // Rotation: same name, reopened truncated, and it grows past the client's offset before the next poll.
-  f.generation = 1;
+  f.generation = 2;
   {
     std::ofstream out(f.log_path, std::ios::binary | std::ios::trunc);
     for (int i = 0; i < 10; ++i) {
@@ -290,9 +300,46 @@ TEST(ControlMaintenance, logs_read_resets_when_the_log_rotates) {
   }
   r = f.call("logs.read", {{"offset", offset}, {"file_id", file_id}})["result"];
   EXPECT_TRUE(r["reset"].get<bool>());
-  EXPECT_EQ(r["file_id"], "sunshine-1.log#1");
+  EXPECT_EQ(r["file_id"], "sunshine-1.log#2");
   ASSERT_EQ(r["lines"].size(), 10u);
   EXPECT_EQ(r["lines"][0]["text"], "[2026-12-03 01:18:08.883] new 0");
+  std::filesystem::remove_all(dir);
+}
+
+TEST(ControlMaintenance, logs_read_resets_when_the_log_rotates_while_opening) {
+  fixture_t f;
+  const auto dir = std::filesystem::temp_directory_path() / "cluehost_test_logs_race";
+  std::filesystem::create_directories(dir);
+  f.log_path = dir / "sunshine-1.log";
+  std::string content;
+  for (int i = 0; i < 10; ++i) {
+    content += line("Info", std::to_string(i));
+  }
+  {
+    std::ofstream out(f.log_path, std::ios::binary | std::ios::trunc);
+    out << content;
+  }
+  const auto first = line("Info", "0").size();
+
+  // A whole rotation lands between the two reads: same label as the client, but reset.
+  f.generation_reads = {0, 2};
+  auto r = f.call("logs.read", {{"offset", first}, {"file_id", "sunshine-1.log#0"}})["result"];
+  EXPECT_TRUE(r["reset"].get<bool>());
+  EXPECT_EQ(r["file_id"], "sunshine-1.log#0");  // the next poll sees #2 and resets again
+  EXPECT_EQ(r["lines"].size(), 10u);
+  EXPECT_EQ(r["next_offset"], content.size());
+
+  // Read mid-rotation (odd, unchanged): reset with a label no stable generation matches.
+  f.generation_reads = {1, 1};
+  r = f.call("logs.read", {{"offset", first}, {"file_id", "sunshine-1.log#0"}})["result"];
+  EXPECT_TRUE(r["reset"].get<bool>());
+  EXPECT_EQ(r["file_id"], "sunshine-1.log#1");
+
+  // Stable: the offset is honoured.
+  f.generation = 2;
+  r = f.call("logs.read", {{"offset", first}, {"file_id", "sunshine-1.log#2"}})["result"];
+  EXPECT_FALSE(r["reset"].get<bool>());
+  EXPECT_EQ(r["lines"].size(), 9u);
   std::filesystem::remove_all(dir);
 }
 

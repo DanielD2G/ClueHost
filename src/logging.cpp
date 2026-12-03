@@ -68,7 +68,8 @@ namespace logging {
     inline std::string log_basename;
     inline std::string session_label;
     inline bool session_mode_enabled = false;
-    /// Bumped each time the active file is rotated and reopened under the same name.
+    /// Rotation counter for the active file, which is reopened under the same name. Bumped once
+    /// before the rename and once after the reopen: an odd value means a rotation is in progress.
     inline std::atomic<std::uint64_t> log_generation {0};
   }  // namespace detail
 }  // namespace logging
@@ -302,6 +303,7 @@ namespace {
       }
       stream_->flush();
       stream_.reset();
+      logging::detail::log_generation.fetch_add(1);  // odd: rotation in progress
 
       rollover_counter_ += 1;
       std::error_code remove_existing;
@@ -324,8 +326,7 @@ namespace {
       }
       bytes_written_ = 0;
       open_stream();
-      // After the new file exists: a reader that sees the new value opens the new file.
-      logging::detail::log_generation.fetch_add(1);
+      logging::detail::log_generation.fetch_add(1);  // even again: the new file is in place
     }
 
     std::filesystem::path root_;

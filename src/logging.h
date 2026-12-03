@@ -132,8 +132,9 @@ namespace logging {
   [[nodiscard]] std::filesystem::path current_log_file();
 
   /**
-   * @brief Count of rotations of the active log file, which reopen it under the same name.
-   * @details Read it before opening current_log_file(): a change means a new file instance.
+   * @brief Rotation counter of the active log file, which is reopened under the same name.
+   * @details Seqlock-style: odd while a rotation is in progress. A reader that reads the same even
+   *          value before and after opening current_log_file() has opened that file instance.
    */
   [[nodiscard]] std::uint64_t current_log_generation();
 
