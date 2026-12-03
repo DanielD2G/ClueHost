@@ -74,6 +74,12 @@ pub struct Shell {
     section: Section,
     window: AnyWindowHandle,
     pairing: Entity<PairingView>,
+    /// Lo que el marco muestra de Emparejar: el modo y si hay píldora.
+    seen: (Mode, bool),
+}
+
+fn frame_state(p: &PairingView) -> (Mode, bool) {
+    (p.mode(), p.has_waiting_request())
 }
 
 impl Shell {
@@ -90,7 +96,19 @@ impl Shell {
         })
         .detach();
         // El modo (reposo o escena) y la píldora del nav dependen del estado de Emparejar.
-        cx.observe(&pairing, |_, _, cx| cx.notify()).detach();
+        // Solo se redibuja el marco cuando cambian; no en cada cuadro de una animación de
+        // la sección (cada cuadro notifica a la vista de Emparejar).
+        cx.observe(&pairing, |shell, pairing, cx| {
+            let seen = frame_state(pairing.read(cx));
+            if seen != shell.seen {
+                shell.seen = seen;
+                cx.notify();
+            }
+        })
+        .detach();
+        // La píldora late solo con la ventana activa.
+        cx.observe_window_activation(window, |_, _, cx| cx.notify())
+            .detach();
         cx.spawn(async move |this, cx| {
             while let Ok(event) = events.recv().await {
                 if this
@@ -107,6 +125,7 @@ impl Shell {
             connection: ConnectionState::Connecting,
             section: Section::Pairing,
             window: window.window_handle(),
+            seen: frame_state(pairing.read(cx)),
             pairing,
         }
     }
@@ -156,8 +175,9 @@ impl Shell {
         }
     }
 
-    fn render_nav(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_nav(&self, active: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let waiting = self.pairing.read(cx).has_waiting_request();
+        let animate = self.pairing.read(cx).should_animate(active);
         div()
             .id("nav")
             .flex()
@@ -182,7 +202,7 @@ impl Shell {
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child("ClueHost"),
             )
-            .when(waiting, |d| d.child(self.render_request_pill(cx)))
+            .when(waiting, |d| d.child(self.render_request_pill(animate, cx)))
             .child(self.render_nav_item(Section::Pairing, cx))
             .children(UPCOMING.iter().map(|&(glyph, label)| {
                 nav_pill(glyph, label, Theme::TEXT_FAINT).id(SharedString::from(label))
@@ -218,10 +238,10 @@ impl Shell {
     }
 
     /// "1 solicitud": el pedido cerrado con "Ahora no". Late y reabre la escena.
-    fn render_request_pill(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_request_pill(&self, animate: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
         // Fondo opaco de superficie bajo el chip translúcido: el pulso es una sombra y se
         // pinta entera bajo la píldora.
-        div()
+        let pill = div()
             .id("request-pill")
             .mx(px(4.))
             .mb(px(12.))
@@ -247,26 +267,30 @@ impl Shell {
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(dot(Dot::Request))
                     .child(REQUEST_CHIP),
-            )
-            .with_animation(
-                "request-pulse",
-                Animation::new(Duration::from_millis(2200))
-                    .repeat()
-                    .with_max_fps(30.),
-                |d, t| {
-                    // 0 → 70 %: el halo crece 10 px y se apaga; después, quieto.
-                    let p = (t / 0.7).min(1.);
-                    let alpha = Theme::GLOW_SOFT.a * (1. - p);
-                    d.shadow(vec![shadow(
-                        Rgba {
-                            a: alpha,
-                            ..Theme::GLOW_SOFT
-                        },
-                        px(0.),
-                        px(10. * p),
-                    )])
-                },
-            )
+            );
+        if !animate {
+            return pill.into_any_element();
+        }
+        pill.with_animation(
+            "request-pulse",
+            Animation::new(Duration::from_millis(2200))
+                .repeat()
+                .with_max_fps(30.),
+            |d, t| {
+                // 0 → 70 %: el halo crece 10 px y se apaga; después, quieto.
+                let p = (t / 0.7).min(1.);
+                let alpha = Theme::GLOW_SOFT.a * (1. - p);
+                d.shadow(vec![shadow(
+                    Rgba {
+                        a: alpha,
+                        ..Theme::GLOW_SOFT
+                    },
+                    px(0.),
+                    px(10. * p),
+                )])
+            },
+        )
+        .into_any_element()
     }
 
     fn render_section(&self) -> impl IntoElement {
@@ -321,7 +345,7 @@ fn nav_pill(glyph: Icon, label: &'static str, color: Rgba) -> gpui::Div {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let root = div()
             .flex()
             .flex_col()
@@ -337,7 +361,7 @@ impl Render for Shell {
                 .flex()
                 .flex_1()
                 .min_h_0()
-                .child(self.render_nav(cx))
+                .child(self.render_nav(window.is_window_active(), cx))
                 .child(
                     div()
                         .relative()

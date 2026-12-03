@@ -69,6 +69,8 @@ impl PairingView {
                     InputEvent::Change | InputEvent::Focus | InputEvent::Blur => cx.notify(),
                 },
             );
+        // Al activarse o desactivarse la ventana, las animaciones arrancan o se quedan quietas.
+        let activation = cx.observe_window_activation(window, |_, _, cx| cx.notify());
         PairingView {
             client,
             model: PairingModel::default(),
@@ -82,7 +84,7 @@ impl PairingView {
             menu_closed: None,
             confirm_unpair_all: false,
             list_generation: 0,
-            _subscriptions: vec![subscription],
+            _subscriptions: vec![subscription, activation],
         }
     }
 
@@ -93,6 +95,11 @@ impl PairingView {
     /// Pedido cerrado con "Ahora no": la píldora "1 solicitud" del nav.
     pub fn has_waiting_request(&self) -> bool {
         self.model.has_waiting_request()
+    }
+
+    /// Ver [`PairingModel::should_animate`].
+    pub fn should_animate(&self, window_active: bool) -> bool {
+        self.model.should_animate(window_active)
     }
 
     /// Cambio de conexión del pipe: al conectar pide el pedido pendiente y la lista.
@@ -557,6 +564,7 @@ impl PairingView {
     fn render_pin(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let focused = self.pin_focus.is_focused(window);
         let busy = self.model.busy;
+        let animate = self.model.should_animate(window.is_window_active());
         let row = div()
             .id("pin")
             .track_focus(&self.pin_focus)
@@ -606,7 +614,7 @@ impl PairingView {
                             .text_color(if busy { Theme::TEXT_DIM } else { Theme::TEXT })
                             .map(|d| match digit {
                                 Some(c) => d.child(c.to_string()),
-                                None if active => d.child(caret()),
+                                None if active => d.child(caret(animate)),
                                 None => d,
                             }),
                     )
@@ -691,7 +699,7 @@ impl PairingView {
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(TITLE),
             )
-            .child(self.render_hero(cx))
+            .child(self.render_hero(self.model.should_animate(window.is_window_active()), cx))
             .children(self.render_message())
             .child(section_label(PAIRED_LABEL, count.to_string()))
             .child(self.render_rows(window, cx))
@@ -699,7 +707,7 @@ impl PairingView {
             .into_any_element()
     }
 
-    fn render_hero(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_hero(&self, animate: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let (lead, chip_text, title, body, glyph, still): (_, SharedString, _, _, _, _) =
             if !self.model.connected {
                 (
@@ -779,7 +787,7 @@ impl PairingView {
                         )))
                     }),
             )
-            .child(beacon(glyph, still))
+            .child(beacon(glyph, still || !animate))
     }
 
     fn render_message(&self) -> Option<impl IntoElement> {
@@ -1052,19 +1060,20 @@ fn shake_offset(t: f32) -> f32 {
 }
 
 /// Cursor de la casilla activa: barra de acento que parpadea.
-fn caret() -> impl IntoElement {
-    div()
-        .w(px(2.))
-        .h(px(40.))
-        .rounded(px(1.))
-        .bg(Theme::ACCENT)
-        .with_animation(
-            "caret",
-            Animation::new(Duration::from_millis(1050))
-                .repeat()
-                .with_steps(2),
-            |d, t| d.opacity(if t < 0.5 { 1. } else { 0. }),
-        )
+/// Quieto (siempre visible) con la ventana inactiva.
+fn caret(animate: bool) -> AnyElement {
+    let bar = div().w(px(2.)).h(px(40.)).rounded(px(1.)).bg(Theme::ACCENT);
+    if !animate {
+        return bar.into_any_element();
+    }
+    bar.with_animation(
+        "caret",
+        Animation::new(Duration::from_millis(1050))
+            .repeat()
+            .with_steps(2),
+        |d, t| d.opacity(if t < 0.5 { 1. } else { 0. }),
+    )
+    .into_any_element()
 }
 
 /// Faro del estado: núcleo con el glifo y dos aros que respiran (quietos sin conexión).

@@ -152,6 +152,14 @@ impl PairingModel {
         self.connected && self.pending && self.dismissed
     }
 
+    /// Las animaciones (faro, pulso de la píldora, cursor) corren solo mientras hay un
+    /// pedido a la vista (escena o píldora) y la ventana está activa. En reposo sin
+    /// pedido, o con la ventana detrás de otra (un juego en streaming), todo queda quieto
+    /// para no redibujar.
+    pub fn should_animate(&self, window_active: bool) -> bool {
+        window_active && (self.mode() == Mode::Stage || self.has_waiting_request())
+    }
+
     /// Llegó un pedido (evento `pairing.pin_required` o `pairing.pending` al conectar).
     /// Abre la escena aunque antes se hubiera cerrado. Mientras se envía un PIN se
     /// ignora (el resultado del envío decide), y devuelve `false`.
@@ -806,5 +814,19 @@ mod tests {
         m.set_connected(false);
         assert!(!m.is_success());
         assert!(!m.list_busy);
+    }
+
+    #[test]
+    fn animates_only_for_a_request_in_an_active_window() {
+        let mut m = connected();
+        assert!(!m.should_animate(true), "reposo sin pedido: todo quieto");
+        m.start_pending();
+        assert!(m.should_animate(true), "escena con la ventana activa");
+        assert!(!m.should_animate(false), "ventana inactiva: cuadro quieto");
+        m.dismiss();
+        assert!(m.should_animate(true), "pedido esperando en el nav");
+        assert!(!m.should_animate(false));
+        m.set_connected(false);
+        assert!(!m.should_animate(true), "sin conexión: quieto");
     }
 }
