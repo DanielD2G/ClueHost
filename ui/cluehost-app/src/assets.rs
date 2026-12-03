@@ -32,6 +32,10 @@ static FILES: &[(&str, &[u8])] = embedded![
     "icons/restore.svg",
     "icons/close.svg",
     "icons/expand.svg",
+    "icons/arrowup.svg",
+    "icons/arrowdown.svg",
+    "icons/delete.svg",
+    "icons/image.svg",
     "bg/rest.png",
     "bg/stage.png",
 ];
@@ -65,8 +69,20 @@ mod tests {
     fn serves_icons_and_backgrounds() {
         let svg = AppAssets.load("icons/link.svg").unwrap().unwrap();
         assert!(svg.starts_with(b"<svg"));
-        let expand = AppAssets.load(crate::widgets::Icon::Expand.path()).unwrap().unwrap();
+        let expand = AppAssets
+            .load(crate::widgets::Icon::Expand.path())
+            .unwrap()
+            .unwrap();
         assert!(expand.starts_with(b"<svg"));
+        for glyph in [
+            crate::widgets::Icon::ArrowUp,
+            crate::widgets::Icon::ArrowDown,
+            crate::widgets::Icon::Delete,
+            crate::widgets::Icon::Image,
+        ] {
+            let svg = AppAssets.load(glyph.path()).unwrap().unwrap();
+            assert!(svg.starts_with(b"<svg"));
+        }
         let png = AppAssets.load("bg/stage.png").unwrap().unwrap();
         assert!(png.starts_with(b"\x89PNG"));
     }

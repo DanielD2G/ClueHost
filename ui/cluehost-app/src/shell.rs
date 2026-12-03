@@ -2,6 +2,7 @@
 //! contenido sobre el glow del fondo y pie de estado. Durante un pedido de emparejamiento
 //! la sección Emparejar ocupa la ventana entera (la escena del PIN).
 
+use crate::apps::AppsView;
 use crate::pairing::model::{Mode, REQUEST_CHIP};
 use crate::pairing::{PairingEvent, PairingView};
 use crate::theme::Theme;
@@ -20,25 +21,30 @@ use std::time::Duration;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
     Pairing,
+    Apps,
 }
+
+/// The sections that exist, in nav order.
+const SECTIONS: [Section; 2] = [Section::Pairing, Section::Apps];
 
 impl Section {
     pub fn title(self) -> &'static str {
         match self {
             Section::Pairing => "Pair",
+            Section::Apps => "Apps",
         }
     }
 
     fn icon(self) -> Icon {
         match self {
             Section::Pairing => Icon::Link,
+            Section::Apps => Icon::Apps,
         }
     }
 }
 
 /// Las secciones que todavía no existen: se ven en el nav, apagadas e inertes.
-const UPCOMING: [(Icon, &str); 8] = [
-    (Icon::Apps, "Apps"),
+const UPCOMING: [(Icon, &str); 7] = [
     (Icon::Videocam, "Video"),
     (Icon::Monitor, "Display"),
     (Icon::Esports, "Input"),
@@ -47,6 +53,17 @@ const UPCOMING: [(Icon, &str); 8] = [
     (Icon::Description, "Logs"),
     (Icon::Build, "Maintenance"),
 ];
+
+/// The section the window opens on. Test-only: with `CLUEHOST_PIPE` set,
+/// `CLUEHOST_TEST_SECTION=apps` opens on Apps (captures without input automation).
+fn initial_section() -> Section {
+    let wanted =
+        std::env::var_os("CLUEHOST_PIPE").and_then(|_| std::env::var("CLUEHOST_TEST_SECTION").ok());
+    match wanted.as_deref() {
+        Some("apps") => Section::Apps,
+        _ => Section::Pairing,
+    }
+}
 
 /// Texto del pie para un estado de conexión, y el aviso de versión si corresponde.
 pub fn status_text(state: &ConnectionState) -> (String, Option<&'static str>) {
@@ -75,6 +92,7 @@ pub struct Shell {
     section: Section,
     window: AnyWindowHandle,
     pairing: Entity<PairingView>,
+    apps: Entity<AppsView>,
     /// Lo que el marco muestra de Emparejar: el modo y si hay píldora.
     seen: (Mode, bool),
 }
@@ -92,6 +110,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Self {
         let pairing = cx.new(|cx| PairingView::new(client.clone(), window, cx));
+        let apps = cx.new(|_| AppsView::new(client.clone()));
         cx.subscribe(&pairing, |shell, _, event: &PairingEvent, cx| match event {
             PairingEvent::WantsAttention => shell.bring_pairing_forward(cx),
         })
@@ -124,10 +143,11 @@ impl Shell {
         Shell {
             client,
             connection: ConnectionState::Connecting,
-            section: Section::Pairing,
+            section: initial_section(),
             window: window.window_handle(),
             seen: frame_state(pairing.read(cx)),
             pairing,
+            apps,
         }
     }
 
@@ -165,13 +185,16 @@ impl Shell {
                         _ => None,
                     };
                     self.connection = state;
+                    let connected = host.is_some();
                     self.pairing.update(cx, |p, cx| p.set_host(host, cx));
+                    self.apps.update(cx, |a, cx| a.set_connected(connected, cx));
                     cx.notify();
                 }
             }
             ClientEvent::HostEvent { name, data } => {
                 self.pairing
                     .update(cx, |p, cx| p.on_host_event(&name, &data, cx));
+                self.apps.update(cx, |a, cx| a.on_host_event(&name, cx));
             }
         }
     }
@@ -204,7 +227,7 @@ impl Shell {
                     .child("ClueHost"),
             )
             .when(waiting, |d| d.child(self.render_request_pill(animate, cx)))
-            .child(self.render_nav_item(Section::Pairing, cx))
+            .children(SECTIONS.map(|s| self.render_nav_item(s, cx)))
             .children(UPCOMING.iter().map(|&(glyph, label)| {
                 nav_pill(glyph, label, Theme::TEXT_FAINT).id(SharedString::from(label))
             }))
@@ -294,9 +317,10 @@ impl Shell {
         .into_any_element()
     }
 
-    fn render_section(&self) -> impl IntoElement {
+    fn render_section(&self) -> gpui::AnyView {
         match self.section {
-            Section::Pairing => self.pairing.clone(),
+            Section::Pairing => self.pairing.clone().into(),
+            Section::Apps => self.apps.clone().into(),
         }
     }
 
@@ -437,6 +461,17 @@ mod tests {
             status_text(&hello(PROTOCOL_VERSION)),
             ("Connected to ESCRITORIO · 2026.12.1".into(), None)
         );
+    }
+
+    #[test]
+    fn nav_has_apps_active() {
+        assert_eq!(SECTIONS, [Section::Pairing, Section::Apps]);
+        assert_eq!(Section::Apps.title(), "Apps");
+        assert_eq!(Section::Apps.icon(), Icon::Apps);
+        assert!(UPCOMING
+            .iter()
+            .all(|&(glyph, label)| label != "Apps" && glyph != Icon::Apps));
+        assert_eq!(UPCOMING.len(), 7);
     }
 
     #[test]

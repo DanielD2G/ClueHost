@@ -32,6 +32,10 @@ pub enum Icon {
     Restore,
     Close,
     Expand,
+    ArrowUp,
+    ArrowDown,
+    Delete,
+    Image,
 }
 
 impl Icon {
@@ -58,6 +62,10 @@ impl Icon {
             Icon::Restore => "icons/restore.svg",
             Icon::Close => "icons/close.svg",
             Icon::Expand => "icons/expand.svg",
+            Icon::ArrowUp => "icons/arrowup.svg",
+            Icon::ArrowDown => "icons/arrowdown.svg",
+            Icon::Delete => "icons/delete.svg",
+            Icon::Image => "icons/image.svg",
         }
     }
 }

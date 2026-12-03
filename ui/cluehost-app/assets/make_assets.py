@@ -43,6 +43,11 @@ ICONS = {
     # Abre una lista (selector de los ajustes).
     "expand": "M12 15.4l-6-6L7.4 8l4.6 4.6L16.6 8L18 9.4z",
     "close": "M6.4 19L5 17.6l5.6-5.6L5 6.4L6.4 5l5.6 5.6L17.6 5L19 6.4L13.4 12l5.6 5.6l-1.4 1.4l-5.6-5.6z",
+    # Página Apps: menú de fila (subir, bajar, borrar) y portada que falta.
+    "arrowup": "M11 20V7.825l-5.6 5.6L4 12l8-8l8 8l-1.4 1.425l-5.6-5.6V20z",
+    "arrowdown": "M11 4v12.175l-5.6-5.6L4 12l8 8l8-8l-1.4-1.425l-5.6 5.6V4z",
+    "delete": "M7 21q-.825 0-1.412-.587T5 19V6H4V4h5V3h6v1h5v2h-1v13q0 .825-.587 1.413T17 21zm2-4h2V8H9zm4 0h2V8h-2z",
+    "image": "M5 21q-.825 0-1.412-.587T3 19V5q0-.825.588-1.412T5 3h14q.825 0 1.413.588T21 5v14q0 .825-.587 1.413T19 21zm1-4h12l-3.75-5l-3 4L9 13z",
 }
 
 BG = (0x0B, 0x0F, 0x14)
