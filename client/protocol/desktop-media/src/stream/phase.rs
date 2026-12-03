@@ -170,6 +170,12 @@ pub struct HeldAnchor {
     /// otherwise count one picture's turn from the aim and the next one's from the display, and every
     /// other hold would land a refresh off: holds of 3 and 1 in turn, the residual 3% at 60 fps.
     late: u32,
+    /// Persistent compositor pipeline delay (0 or 1 refresh, e.g. windowed DWM composition): once
+    /// two consecutive pictures are observed at `aimed + 1`, `shown_at` subtracts this offset so
+    /// the next aim stays on the display's `+held` grid instead of adding `+1` every frame.
+    compose_offset: u32,
+    /// Whether the previous observed picture landed after its aim (`raw_diff > 0`).
+    prev_late: bool,
     /// Since when pictures came a refresh early for their turn, in the clock's ticks.
     early_since: Option<u64>,
 }
@@ -206,11 +212,23 @@ impl HeldAnchor {
     #[cfg_attr(not(windows), allow(dead_code))] // Only Windows counts refreshes.
     pub fn last_refresh(&mut self, present_count: u32, present_refresh: u32, sync_refresh: u32, stale: bool) -> Option<u32> {
         if self.picture == 0 || present_refresh == 0 { return None; }
-        if present_count == self.picture {
-            self.shown_at = Some(present_refresh);
-            self.late = self.aimed.map_or(0, |aimed| (present_refresh.wrapping_sub(aimed) as i32).clamp(0, 1) as u32);
-        }
         if self.shown_at.is_some() { return self.shown_at; }
+        if present_count == self.picture {
+            let raw_diff = self.aimed.map_or(0, |aimed| (present_refresh.wrapping_sub(aimed) as i32).clamp(0, 1) as u32);
+            if raw_diff == 0 {
+                self.compose_offset = 0;
+                self.prev_late = false;
+                self.late = 0;
+            } else if self.prev_late || self.compose_offset > 0 {
+                self.compose_offset = raw_diff;
+                self.late = 0;
+            } else {
+                self.prev_late = true;
+                self.late = raw_diff;
+            }
+            self.shown_at = Some(present_refresh.wrapping_sub(self.compose_offset));
+            return self.shown_at;
+        }
         let aimed = self.aimed.map(|aimed| aimed.wrapping_add(self.late));
         let waiting = (self.picture.wrapping_sub(present_count) as i32) > 0;
         if !waiting { return aimed; }
