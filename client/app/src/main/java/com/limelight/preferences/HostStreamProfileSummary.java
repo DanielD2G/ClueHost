@@ -319,8 +319,7 @@ final class HostStreamProfileSummary {
     }
 
     static String vrrText(HostStreamSettings activity, PreferenceConfiguration config) {
-        return activity.getResources().getStringArray(R.array.vrr_choice_names)[
-                VrrChoice.of(config.vrr && DisplayFrameRatePolicy.vrrOffered(activity), config.realVrr)];
+        return onOff(activity, config.vrr && DisplayFrameRatePolicy.vrrOffered(activity));
     }
 
     static String enhancementText(HostStreamSettings activity, Boolean choice) {

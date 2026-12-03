@@ -55,8 +55,8 @@ public class PreviewGeometryTest {
     }
 
     @Test
-    public void theBalancedChoicesShowOneFramePerRefreshEachWaitingLonger() {
-        int[] waiting = {PreviewPacing.BALANCED, PreviewPacing.BALANCED_EVERY, PreviewPacing.SMOOTHNESS};
+    public void theBalancedAndSmoothestChoicesShowOneFramePerRefresh() {
+        int[] waiting = {PreviewPacing.BALANCED, PreviewPacing.SMOOTHNESS};
         for (int choice : waiting) {
             for (int frame = 0; frame < PreviewPacing.FRAMES; frame++) {
                 float shown = PreviewPacing.shown(choice, frame);
@@ -64,17 +64,13 @@ public class PreviewGeometryTest {
             }
             assertEquals(1f, gap(choice, 0), E);
         }
-        assertTrue(PreviewPacing.shown(PreviewPacing.BALANCED, 0) < PreviewPacing.shown(PreviewPacing.BALANCED_EVERY, 0));
-        assertTrue(PreviewPacing.shown(PreviewPacing.BALANCED_EVERY, 0) < PreviewPacing.shown(PreviewPacing.SMOOTHNESS, 0));
+        assertTrue(PreviewPacing.shown(PreviewPacing.BALANCED, 0) < PreviewPacing.shown(PreviewPacing.SMOOTHNESS, 0));
     }
 
     @Test
-    public void theFpsLimitSpacesFramesWiderThanTheRefreshAndThePcsTimesKeepItsPace() {
+    public void theFpsLimitSpacesFramesWiderThanTheRefresh() {
         assertEquals(PreviewPacing.CAP_INTERVAL, gap(PreviewPacing.CAP_FPS, 0), E);
         assertTrue(PreviewPacing.CAP_INTERVAL > 1f);
-        assertEquals(1f, gap(PreviewPacing.HOST, 0), E);
-        float first = PreviewPacing.shown(PreviewPacing.HOST, 0);
-        assertTrue("a moment later, before the next refresh", first > 0f && first < 1f);
     }
 
     @Test

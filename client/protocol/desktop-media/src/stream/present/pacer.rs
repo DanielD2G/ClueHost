@@ -26,11 +26,17 @@ impl PacingMode {
 }
 
 pub fn pacing(settings: &crate::config::Settings, tearing_supported: bool) -> (PacingMode, bool) {
+    pacing_for(settings, tearing_supported, false)
+}
+
+pub fn pacing_for(
+    settings: &crate::config::Settings,
+    tearing_supported: bool,
+    packed_444: bool,
+) -> (PacingMode, bool) {
     let vrr = settings.vrr && tearing_supported;
     let mode = if vrr {
-        // `experimental_packed_444` is the stream's pick here: the launch's settings hold "Sharper
-        // colored text" as `full_chroma::decide` resolved it, packed full chroma or not.
-        if settings.present_at_host_times && !(cfg!(windows) && settings.experimental_packed_444) {
+        if !(cfg!(windows) && packed_444) {
             PacingMode::HostTimes
         } else {
             PacingMode::Immediate
@@ -42,10 +48,9 @@ pub fn pacing(settings: &crate::config::Settings, tearing_supported: bool) -> (P
 }
 
 /// The pacing without VRR: V-Sync, or immediate when the settings turn V-Sync off and the frame
-/// pacing is the lowest latency (every other frame pacing waits for the refresh, and so do the
-/// PC's frame times, whose pictures go out for a refresh).
+/// pacing is the lowest latency (every other frame pacing waits for the refresh).
 pub fn without_vrr(settings: &crate::config::Settings) -> PacingMode {
-    if settings.vsync || settings.frame_pacing.forces_vsync() || settings.host_frame_times {
+    if settings.vsync || settings.frame_pacing.forces_vsync() {
         PacingMode::Vsync
     } else {
         PacingMode::Immediate

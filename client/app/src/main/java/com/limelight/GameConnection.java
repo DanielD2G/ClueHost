@@ -609,9 +609,7 @@ final class GameConnection {
         game.surfaceCreated = true;
         if (game.streamRecovery.resumeStoppedStreamIfNeeded()) return;
         game.videoOutput.updateCompositorHeartbeat();
-        LimeLog.info("Video surface: " + (game.prefConfig.useTextureView ? "TextureView" : "SurfaceView")
-                + ", pacing: " + game.prefConfig.framePacing + ", newest frame: " + game.prefConfig.dropLateFrames);
-        if (game.prefConfig.useTextureView) { game.videoOutput.logDisplayRefreshPolicy(game.videoOutput.getVideoDisplay()); return; }
+        LimeLog.info("Video surface: SurfaceView, pacing: " + game.prefConfig.framePacing);
         game.videoOutput.voteSurfaceFrameRate(surface);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) surface.setProducerThrottlingEnabled(false);
     }

@@ -87,32 +87,8 @@ fn host_times_show_a_picture_at_once_while_the_decoder_is_behind() {
     assert_eq!(got, (s.present_us, s.hold_us));
 }
 
-/// The PC's frame times without VRR wait for the refresh, whatever the V-Sync setting says, and a
-/// VRR stream keeps its own pacing.
 #[test]
-fn the_pcs_frame_times_without_vrr_wait_for_the_refresh() {
-    let host = crate::config::Settings {
-        vrr: false,
-        vsync: false,
-        host_frame_times: true,
-        ..Default::default()
-    };
-    assert_eq!(pacing(&host, true), (PacingMode::Vsync, false));
-    assert_eq!(without_vrr(&host), PacingMode::Vsync);
-    let vrr = crate::config::Settings {
-        host_frame_times: true,
-        ..Default::default()
-    };
-    assert_eq!(
-        pacing(&vrr, true),
-        (PacingMode::HostTimes, true),
-        "VRR's own On"
-    );
-    assert_eq!(
-        without_vrr(&vrr),
-        PacingMode::Vsync,
-        "and its fall back on a fixed refresh"
-    );
+fn refresh_grid_computes_quarter_lead_and_half_slack() {
     let grid = refresh_grid(1_000, 8_333_333);
     assert_eq!(
         (

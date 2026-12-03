@@ -54,10 +54,10 @@ pub(in crate::stream) fn takes_rfi(backend: Hardware) -> bool {
         backend,
         VULKAN_RFI
             .get_or_init(|| env_flag("NIGHTJAR_VULKAN_RFI"))
-            .unwrap_or_else(crate::media::vulkan_rfi_setting),
+            .unwrap_or(false),
         VIDEOTOOLBOX_RFI
             .get_or_init(|| env_flag("NIGHTJAR_VIDEOTOOLBOX_RFI"))
-            .unwrap_or_else(crate::media::videotoolbox_rfi_setting),
+            .unwrap_or(false),
     )
 }
 

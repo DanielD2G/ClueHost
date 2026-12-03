@@ -10,9 +10,9 @@ use rubylight_protocol::control::Reconfigure;
 
 use super::{
     color_probe, overlay, pipeline, present::PacingMode, rate_change, recovery,
-    MSG_AVG_DECODE_TIME, MSG_HOST_NOT_PNG, MSG_HOST_UNCONVERTIBLE_IMAGE,
+    MSG_HOST_NOT_PNG, MSG_HOST_UNCONVERTIBLE_IMAGE,
     MSG_HOST_UNREADABLE_IMAGE, MSG_IMAGE_CLIPBOARD_FORBIDDEN, MSG_IMAGE_CLIPBOARD_NO_ANSWER,
-    MSG_IMAGE_TOO_LARGE, MSG_LOCAL_NOT_PNG, MSG_MS_UNIT, MSG_SHORTCUT_NEEDS_SYSTEM_KEYS,
+    MSG_IMAGE_TOO_LARGE, MSG_LOCAL_NOT_PNG, MSG_SHORTCUT_NEEDS_SYSTEM_KEYS,
     MSG_SHORTCUT_NOT_TAKING_INPUT,
 };
 use crate::config::{HostRecord, OverlayCorner, OverlayMode, QualityMode, Settings};
@@ -355,18 +355,6 @@ pub(super) fn statistics_csv(rows: &VecDeque<String>) -> String {
         csv.push_str(row);
     }
     csv
-}
-
-/// Android's post-stream toast: "Average decode time: 3 ms [HEVC]". Whole milliseconds as
-/// Android shows them, a tenth below 10 ms, where a GPU decoder spends under one.
-pub(super) fn decode_time_text(total_us: u64, frames: u64, codec: &str) -> Option<String> {
-    if frames == 0 {
-        return None;
-    }
-    let ms = total_us as f64 / frames as f64 / 1000.0;
-    let number = if ms < 10.0 { format!("{ms:.1}") } else { format!("{ms:.0}") };
-    let number = if crate::strings::current().decimal_comma() { number.replace('.', ",") } else { number };
-    Some(format!("{} {} [{codec}]", tr(MSG_AVG_DECODE_TIME), trf(MSG_MS_UNIT, &[&number])))
 }
 
 /// What the stream menu says when the PC's image clipboard refused or failed (`send`: this

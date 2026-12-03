@@ -63,7 +63,6 @@ pub struct PlatformHooks {
     /// Returns `None` while the GPU probe is still in progress, `Some(true)` if AI enhancement is
     /// supported, `Some(false)` if unavailable.
     pub enhance_probe: fn(usize) -> Option<bool>,
-    pub clear_scan_sync: fn(),
     pub metalfx_supported: fn() -> bool,
     pub offers_714: fn() -> bool,
     pub self_update_checks: fn() -> bool,
@@ -99,7 +98,6 @@ const DEFAULT_HOOKS: PlatformHooks = PlatformHooks {
     #[cfg(not(test))]
     pyrowave_probe: |_, _, _| Some(Err("PyroWave GPU probing is not available on this platform".to_owned())),
     enhance_probe: |_| Some(false),
-    clear_scan_sync: || {},
     metalfx_supported: || false,
     offers_714: || cfg!(windows),
     self_update_checks: || cfg!(windows),

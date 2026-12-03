@@ -18,16 +18,6 @@ fn a_notice_joins_the_one_still_showing_once_and_replaces_one_that_went() {
 }
 
 #[test]
-fn the_decode_time_after_streaming_reads_as_androids_toast() {
-    assert_eq!(decode_time_text(0, 0, "HEVC"), None, "nothing decoded, nothing said");
-    assert_eq!(decode_time_text(2_340 * 60, 60, "HEVC").as_deref(), Some("Average decode time: 2.3 ms [HEVC]"));
-    assert_eq!(decode_time_text(12_600 * 10, 10, "AV1 10-bit").as_deref(), Some("Average decode time: 13 ms [AV1 10-bit]"));
-    crate::strings::set(crate::strings::Lang::De);
-    assert_eq!(decode_time_text(2_340 * 60, 60, "H.264").as_deref(), Some("Mittlere Dekodierzeit: 2,3 ms [H.264]"));
-    crate::strings::set(crate::strings::Lang::En);
-}
-
-#[test]
 fn the_latency_csv_has_the_statistics_header_and_rows() {
     let rows: VecDeque<String> = ["1000,60.000,60.000,60.000,0.000,2.000,1.500,0.200,3.000,9.000,20000\n".to_owned()].into();
     let csv = statistics_csv(&rows);
@@ -172,7 +162,7 @@ fn the_hdr_format_choice_masks_what_desktop_asks_for() {
             hdr_format: choice,
             ..Default::default()
         };
-        settings_hdr_format(&settings, i32::from(ALL), both, true)
+        settings_hdr_format(&settings, i32::from(ALL), both, true, false)
     };
     assert_eq!(asked(HdrFormatChoice::Auto), DV_101);
     assert_eq!(asked(HdrFormatChoice::NoDolbyVision), 0);
@@ -323,28 +313,13 @@ fn a_reconnect_keeps_the_bitrate_the_stream_settled_on() {
 }
 
 #[test]
-fn frames_waiting_for_the_decoder_reach_the_engine() {
-    let config = |decode_queue_frames| {
-        let settings = Settings { decode_queue_frames, ..Default::default() };
-        session_config(&settings, AppRole::Stream, StreamConfig::default(), Location::Auto, true).decode_queue_bound
-    };
-    assert_eq!(config(15), 15);
-    assert_eq!(config(5), 5);
-}
-
-#[test]
-fn the_input_and_priority_settings_reach_the_engine() {
+fn fixed_engine_defaults_reach_the_session_config() {
     let on = session_config(&Settings::default(), AppRole::Stream, StreamConfig::default(), Location::Local, true);
-    assert!(on.unbatched_input && on.network_priority);
-    // The desktop keeps the decode priority on (NIGHTJAR_DECODE_PRIORITY=0 for A/B runs).
-    assert!(on.receive_decode_priority);
+    assert!(on.unbatched_input && on.network_priority && on.receive_decode_priority && on.receive_coalescing);
+    assert_eq!(on.decode_queue_bound, nightjar_policy::settings_catalog_gen::DECODE_QUEUE_FRAMES_DEFAULT as usize);
     assert_eq!((on.location, on.network_grace), (Location::Local, Duration::from_millis(3000)));
-    for (unbatched_input, network_priority) in [(false, true), (true, false), (false, false)] {
-        let settings = Settings { unbatched_input, network_priority, network_grace_ms: 0, ..Default::default() };
-        let config = session_config(&settings, AppRole::Stream, StreamConfig::default(), Location::Auto, true);
-        assert_eq!((config.unbatched_input, config.network_priority), (unbatched_input, network_priority));
-        assert_eq!(config.network_grace, Duration::ZERO);
-    }
+    let zero_grace = Settings { network_grace_ms: 0, ..Default::default() };
+    assert_eq!(session_config(&zero_grace, AppRole::Stream, StreamConfig::default(), Location::Auto, true).network_grace, Duration::ZERO);
 }
 
 #[test]
@@ -368,17 +343,12 @@ fn every_tearing_vrr_stream_checks_its_display_not_only_the_beam_race() {
     };
     // The default settings: VRR on, the swap chain tears, Real VRR.
     assert!(checks(&Settings::default(), true, None), "a fixed refresh display would tear on every present unchecked");
-    let host_times = Settings { present_at_host_times: true, ..Default::default() };
-    assert!(checks(&host_times, true, None));
-    assert!(checks(&Settings { vsync: false, ..host_times.clone() }, true, None), "host times turn immediate");
-    // Nothing to check: V-Sync already waits, VRR is off, the chain cannot tear, or V-Sync is
-    // off in the settings and the stream is immediate already.
+    assert!(checks(&Settings { vsync: false, ..Default::default() }, true, None), "host times turn immediate");
+    // Nothing to check: V-Sync already waits, VRR is off, or the chain cannot tear.
     assert!(!checks(&Settings::default(), false, None));
     let off = Settings { vrr: false, vsync: false, ..Default::default() };
     assert_eq!(present::pacing(&off, true).0, PacingMode::Immediate);
     assert!(!checks(&off, true, None), "tearing asked for without VRR is the user's choice");
-    let shown_when_decoded = Settings { vsync: false, present_at_host_times: false, ..Default::default() };
-    assert!(!checks(&shown_when_decoded, true, None), "V-Sync and Real VRR off: immediate either way");
     assert!(!checks(&Settings::default(), true, Some(false)), "NIGHTJAR_VRR_CHECK=0");
     assert!(checks(&Settings::default(), true, Some(true)));
 }
@@ -387,10 +357,8 @@ fn every_tearing_vrr_stream_checks_its_display_not_only_the_beam_race() {
 /// display, unchecked. The check now runs for its present mode.
 #[test]
 fn a_vrr_stream_without_v_sync_checks_its_display_for_the_present_mode() {
-    // Real VRR off: frames shown when decoded, which needs no pacing check without V-Sync.
-    let settings = Settings { vsync: false, present_at_host_times: false, ..Default::default() };
-    let (pacing, vrr) = present::pacing(&settings, true);
-    let pacing_check = checks_display_for_vrr(vrr, pacing, present::without_vrr(&settings), None);
+    let (pacing, vrr) = (PacingMode::Immediate, true);
+    let pacing_check = checks_display_for_vrr(vrr, pacing, PacingMode::Immediate, None);
     assert!(!pacing_check);
     assert!(checks_display_for_present_mode(vrr, pacing, pacing_check, true, None), "Wayland keeps MAILBOX for VRR");
     assert!(!checks_display_for_present_mode(vrr, pacing, pacing_check, false, None), "IMMEDIATE already (X11, gamescope)");

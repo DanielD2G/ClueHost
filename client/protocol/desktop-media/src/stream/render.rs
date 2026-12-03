@@ -72,7 +72,7 @@ impl Streaming {
             && std::mem::replace(&mut self.held_logged, self.vrr.refreshes) != self.vrr.refreshes {
             eprintln!("nightjar: pacing: fractional V-Sync, each picture shown for {} refreshes", self.vrr.refreshes);
         }
-        if let Some(probe) = probe { Self::distrust_scan_line(&mut self.vrr, probe, self.settings.vrr_wait); }
+        if let Some(probe) = probe { Self::distrust_scan_line(&mut self.vrr, probe); }
         let interval = self.vrr.step(&mut self.pacer.mode, probe.map(race_probe::RaceProbe::verdict), now);
         // MAILBOX for VRR on Wayland only while the display refreshes on present; a fixed refresh
         // one tears like any stream without V-Sync (`prefers_immediate`). SDL picks the mode

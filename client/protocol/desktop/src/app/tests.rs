@@ -5,11 +5,10 @@ use super::*;
 #[test]
 fn windows_only_uses_scrgb_swapchain_for_hdr_10bit_sdr_and_ai_on_hdr_display() {
     let default = config::Settings::default();
-    // PyroWave, 4:4:4, packed 4:4:4 and shader upscaling in 8-bit SDR stay on 8-bit BGRA.
+    // PyroWave, 4:4:4 and shader upscaling in 8-bit SDR stay on 8-bit BGRA.
     let sdr_shaders = config::Settings {
         codec: config::CodecPreference::PyroWave,
         prefer_yuv444: true,
-        experimental_packed_444: true,
         ..default.clone()
     };
     let ai = config::Settings { upscaling: config::Upscaling::Ai, ..default.clone() };

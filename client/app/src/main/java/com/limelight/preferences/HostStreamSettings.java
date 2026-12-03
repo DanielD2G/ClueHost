@@ -296,7 +296,6 @@ public class HostStreamSettings extends NightjarActivity {
         boolean followedScreen = config.resolutionFollowsScreen;
         values.applyTo(config);
         config.vrr &= DisplayFrameRatePolicy.vrrOffered(this);
-        config.resolveHostFrameTimes();
         if (config.resolutionFollowsScreen && !followedScreen) {
             String nativeResolution = PreferenceConfiguration.nativeResolution(this);
             if (nativeResolution != null) {
@@ -516,11 +515,6 @@ public class HostStreamSettings extends NightjarActivity {
 
     PreferenceConfiguration effective() {
         PreferenceConfiguration config = baseConfig();
-        if (overrides.has(HostStreamProfile.Field.PACING)) {
-            PreferenceConfiguration main = PreferenceConfiguration.readPreferences(this);
-            config.gridHostFrameTimes = main.gridHostFrameTimes;
-            config.dropLateFrames = main.dropLateFrames;
-        }
         applyWithScreen(overrides, config, overrides.pacing != null ? overrides.pacing : below.values.pacing);
         config.automaticBitrate &= overrides.bitrate == null;
         return config;

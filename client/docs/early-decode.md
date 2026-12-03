@@ -3,8 +3,8 @@
 [Nightjar docs](index.md) › [Engineering notes](index.md#engineering-notes) · [PyroWave GPU decoding](pyrowave-decode.md)
 
 The Nightjar desktop client can decode the blocks of a PyroWave frame while the rest of the
-frame is still arriving. It is the `early_decode` setting (off by default) or
-`NIGHTJAR_EARLY_DECODE=1` for a measurement run. Nothing changes on the wire, so it works
+frame is still arriving. It is off by default and enabled with `NIGHTJAR_EARLY_DECODE=1` for
+a measurement run. Nothing changes on the wire, so it works
 against any host that sends PyroWave record framing, Vibepollo-compatible hosts included.
 
 This document records what the bitstream allows, what was built, what it can and cannot gain
@@ -156,9 +156,7 @@ the receive path packet by packet, and the decoder takes them as they come.
 
 ### nightjar-desktop
 
-- `Settings::early_decode` (default false; a settings file without the key stays off) and the
-  `NIGHTJAR_EARLY_DECODE` override. There is no toggle in the settings screen yet (the screen
-  is being reworked elsewhere); it is a file or environment setting for now.
+- `NIGHTJAR_EARLY_DECODE=1` enables early decode (default off; no UI toggle or config key).
 - `stream::pyrowave::Decoder::chunk` feeds `Records` and decodes each record as it completes
   into the planes (with a first chunk the planes are cleared and the frame state resets).
   `Decoder::coefficients` then decides: if the chunks add up to exactly this frame's envelope

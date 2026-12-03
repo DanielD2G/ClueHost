@@ -130,10 +130,6 @@ pub(crate) mod stage_times;
 #[cfg(any(target_os = "linux", test))]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) mod gpu_clocks;
-// The GPU hold asks amdgpu for a stable pstate on Linux's render nodes; its sysfs reading is tested everywhere.
-#[cfg(any(target_os = "linux", test))]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) mod gpu_hold;
 #[cfg(windows)]
 mod d3d11;
 #[cfg(windows)]
@@ -218,8 +214,6 @@ use state::*;
 use types::*;
 
 // Kept in `stream/mod.rs` so `desktop-config`'s `strings::tests` scans every marked stream literal.
-const MSG_AVG_DECODE_TIME: &str = en("Average decode time:");
-const MSG_MS_UNIT: &str = en("{} ms");
 const MSG_IMAGE_TOO_LARGE: &str = en("The image is too large for the PC’s clipboard: {}");
 const MSG_LOCAL_NOT_PNG: &str = en("The image on this device’s clipboard is no valid PNG: {}");
 const MSG_HOST_NOT_PNG: &str = en("The PC sent no valid PNG image: {}");
@@ -377,10 +371,6 @@ pub struct Streaming {
     /// The pictures on a display plane when Nightjar draws straight to the display.
     #[cfg(target_os = "linux")]
     pub kms: Option<kms_scanout::Scanout>,
-    /// The AMD GPUs held at their peak power state for this stream (`high_performance_gpu_power`);
-    /// dropped with the stream, which releases them.
-    #[cfg(target_os = "linux")]
-    _gpu_hold: Option<gpu_hold::GpuHold>,
     pub overlay_mode: OverlayMode,
     pub overlay_corner: OverlayCorner,
     /// The overlay as last kept in the settings; see `take_overlay_change`.

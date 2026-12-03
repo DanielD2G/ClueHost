@@ -278,7 +278,6 @@ pub(crate) fn register_hooks() {
             stream::enhance::settings_probe(device as *mut std::ffi::c_void)
                 .map(|cap| cap.is_some())
         },
-        clear_scan_sync: stream::scan_sync::clear_all,
         metalfx_supported: stream::metalfx_supported,
         offers_714: stream::offers_714,
         audio_playback_devices: stream::audio_playback_devices,
@@ -520,7 +519,7 @@ pub(crate) fn choose_renderer_gpu(
     let gpu = handheld::starts_on_gpu(settings.renderer, settings.renderer == config::Renderer::Auto && (gpu || gpu_for_vulkan_video(vulkan_video, vulkan_choice)));
     // Straight to the display, OpenGL keeps DRM master where the video planes can share it.
     #[cfg(target_os = "linux")]
-    let gpu = match kms::active().then(|| kms::renderer_for(settings.renderer, settings.video_planes)).flatten() {
+    let gpu = match kms::active().then(|| kms::renderer_for(settings.renderer, true)).flatten() {
         Some(gpu) => gpu,
         None => gpu,
     };

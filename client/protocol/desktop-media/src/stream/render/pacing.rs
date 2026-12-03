@@ -15,7 +15,7 @@ impl Streaming {
     pub(super) fn vsync_refreshes(&mut self) -> u32 {
         let Some(refresh_hz) = self.plan.display.reported_refresh_hz() else { return 1 };
         let fps = f64::from(self.shared.fps_millihz.load(Ordering::Relaxed)) / 1000.0;
-        let vrr = present::fractional_vsync_stands_aside(self.plan.vrr, self.pacer.mode, self.settings.host_frame_times);
+        let vrr = present::fractional_vsync_stands_aside(self.plan.vrr, self.pacer.mode, false);
         let refreshes = nightjar_policy::vsync::refreshes_per_frame(f64::from(refresh_hz), fps, vrr, self.settings.fractional_vsync);
         if refreshes <= 1 { return refreshes; }
         match self.held_times() {
@@ -167,14 +167,8 @@ impl Streaming {
     /// Turns Tear-free VRR to sync interval 1 once the display check finds presents to an idle
     /// display that start no scan (`scan_sync::UNTRUSTED_MISSES`), or a stream of this run found
     /// that on the same display, and says so once (`present::VrrPacing::distrust_scan`).
-    pub(super) fn distrust_scan_line(vrr: &mut present::VrrPacing, probe: &race_probe::RaceProbe, wait: crate::config::VrrWait) {
+    pub(super) fn distrust_scan_line(vrr: &mut present::VrrPacing, probe: &race_probe::RaceProbe) {
         let display = probe.display_id();
-        // Nightjar's wait does not take the display check's switch to Windows V-Sync, so choosing
-        // it forgets a display an earlier stream found not refreshing on present: Automatic starts
-        // afresh there. (A wait that would cost the next picture its turn still presents with sync
-        // interval 1, `scan_sync::scan_wait`; that is the wait's own budget, not this verdict.)
-        if wait == crate::config::VrrWait::Scan
-            && let Some(display) = display { scan_sync::clear_untrusted(display); }
         let scan = vrr.sync == present::VrrSync::Scan;
         if !scan || vrr.sync_forced { return; }
         let check = probe.restart_check();

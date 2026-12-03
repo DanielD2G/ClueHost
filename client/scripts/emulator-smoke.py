@@ -1141,14 +1141,11 @@ def main():
             find("Connect to your PC")
             screenshot("01-launch")
             native = native_resolution()
-            latency_switches = ("checkbox_codec_low_latency", "checkbox_vendor_low_latency",
-                                "checkbox_phone_performance_hints", "checkbox_drop_late_frames",
-                                "checkbox_unbatched_input", "checkbox_network_priority")
+            latency_switches = ("checkbox_phone_performance_hints",)
             prefs(f"{PACKAGE}_preferences", lambda root: pref_value(root, "prefs_version") == "4" and
                   pref_value(root, "list_resolution") == native and pref_value(root, "frame_pacing") == "latency" and
-                  all(pref_value(root, key) == "true" for key in latency_switches) and
-                  pref_value(root, "checkbox_gpu_max_clocks") in (None, "false"),
-                  f"Fresh install is not at native {native} with every latency setting on and GPU clocks left alone")
+                  all(pref_value(root, key) == "true" for key in latency_switches),
+                  f"Fresh install is not at native {native} with every latency setting on")
             tap("android:id/button1")
             # Settings, App, Help opens the bundled help, which needs no network.
             open_help()
