@@ -161,6 +161,29 @@ if (-not $NoDrivers) {
 $missing = @($required | Where-Object { -not (Test-Path (Join-Path $stage $_)) })
 if ($missing) { throw "The stage is missing: $($missing -join ', ')" }
 
+# Who signed each driver catalog, for the installer: it shows the certificates installing
+# trusts, and notes which stores had them before, so the uninstaller can undo only what it did
+# (ui/cluehost-setup/src/certs.rs). One line each: <package>|<thumbprint>|<subject>|<1 if self-signed>.
+if (-not $NoDrivers) {
+    $signers = foreach ($package in @(
+            @{ Name = 'display'; Catalog = 'drivers\sunshine\SunshineVirtualDisplayDriver.cat' },
+            @{ Name = 'gamepad'; Catalog = 'drivers\vhf-gamepad\driver\VibeshineVhfGamepad.cat' })) {
+        $signer = (Get-AuthenticodeSignature -LiteralPath (Join-Path $stage $package.Catalog)).SignerCertificate
+        if ($null -ne $signer) {
+            "$($package.Name)|$($signer.Thumbprint)|$($signer.Subject)|$([int]($signer.Subject -eq $signer.Issuer))"
+            Write-Host "$($package.Name) driver signed by $($signer.Subject) ($($signer.Thumbprint))"
+        } elseif ($package.Name -eq 'display') {
+            throw "$($package.Catalog) isn't signed: ClueHost can't stream without the virtual display driver."
+        } else {
+            # The pinned VHF producer release is unsigned by design: whoever packages it signs it.
+            # Unsigned, Windows won't install it; the installer says so and leaves it out.
+            Write-Warning "$($package.Catalog) isn't signed: this setup can't install the virtual gamepad (controllers)."
+            "$($package.Name)|unsigned||"
+        }
+    }
+    Set-Content -Path (Join-Path $stage 'drivers\signers.txt') -Value $signers -Encoding ascii
+}
+
 # 4. Pack, then build the setup with the payload compiled in.
 $packer = Join-Path $OutDir 'cluehost-pack.exe'
 Copy-Item (Join-Path $release 'cluehost-setup.exe') $packer -Force
