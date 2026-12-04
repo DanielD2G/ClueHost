@@ -130,7 +130,7 @@ namespace {
   }
 
   std::wstring build_restore_task_name(const std::wstring &username) {
-    return L"VibepolloDisplayRestore";
+    return L"ClueHostDisplayRestore";
   }
 
   // Trigger a more robust Explorer/shell refresh so that desktop/taskbar icons
@@ -5241,7 +5241,7 @@ namespace {
   }
 
   bool create_restore_scheduled_task() {
-    BOOST_LOG(info) << "Attempting to create scheduled task 'VibepolloDisplayRestore'...";
+    BOOST_LOG(info) << "Attempting to create scheduled task 'ClueHostDisplayRestore'...";
 
     const DWORD active_session_id = WTSGetActiveConsoleSessionId();
 
@@ -5276,7 +5276,7 @@ namespace {
       return false;
     }
 
-    const auto existing_state = display_helper::read_restore_task_state(root_folder, L"VibepolloDisplayRestore");
+    const auto existing_state = display_helper::read_restore_task_state(root_folder, L"ClueHostDisplayRestore");
     if (!display_helper::can_manage_restore_task(existing_state)) {
       BOOST_LOG(info) << "Preserving restore task state: " << display_helper::restore_task_state_name(existing_state);
       root_folder->Release();
@@ -5298,7 +5298,7 @@ namespace {
     IRegistrationInfo *reg_info = nullptr;
     hr = task->get_RegistrationInfo(&reg_info);
     if (SUCCEEDED(hr)) {
-      reg_info->put_Author(_bstr_t(L"Vibepollo Display Helper"));
+      reg_info->put_Author(_bstr_t(L"ClueHost Display Helper"));
       reg_info->put_Description(_bstr_t(L"Automatically restores display settings after reboot"));
       reg_info->Release();
     }
@@ -5395,7 +5395,7 @@ namespace {
     hr = trigger->QueryInterface(IID_ILogonTrigger, (void **) &logon_trigger);
     trigger->Release();
     if (SUCCEEDED(hr)) {
-      logon_trigger->put_Id(_bstr_t(L"VibepolloDisplayHelperLogonTrigger"));
+      logon_trigger->put_Id(_bstr_t(L"ClueHostDisplayHelperLogonTrigger"));
       logon_trigger->put_Enabled(VARIANT_TRUE);
       if (has_username) {
         logon_trigger->put_UserId(_bstr_t(username.c_str()));
