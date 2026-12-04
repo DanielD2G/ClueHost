@@ -16,13 +16,27 @@
 | The desktop app (`cluehost-app.exe`), `cluehostctl.exe`, and the other ClueHost tools the build has (Xbox mode, the game library's launcher and optimizer, the updater) | the install folder |
 | Start menu and desktop shortcuts | all users |
 | Start with Windows: `cluehost-app.exe --background` waits in the tray | `HKLM\...\Run\ClueHost` |
-| The virtual display driver, and the virtual gamepad driver when the build has it | through the bundled driver scripts |
+| The virtual display driver with its Vulkan HDR layer, and the virtual gamepad driver (see [Drivers](#drivers)) | through the bundled driver scripts |
 | Firewall rules for the host and its capture helper, Private networks | Windows Defender Firewall |
 | `config\sunshine.conf` with ClueHost's defaults, only if there is none | `config\` |
 | `uninstall.exe`, and an entry in **Installed apps** | the install folder, `HKLM\...\Uninstall\ClueHost` |
-| `Version` and `InstallPath`, for the app and its updater | `HKLM\SOFTWARE\ClueHost` |
+| `Version` and `InstallPath`, for the app and its updater; `GamepadCertificate` (see [Drivers](#drivers)) | `HKLM\SOFTWARE\ClueHost` |
 
 The service runs the install folder's binaries as SYSTEM, so the folder doesn't inherit permissions from `C:\` (where Authenticated Users can modify). Every install sets them: SYSTEM and Administrators have full control, Users can read and run. `config\credentials` (the host's keys) is SYSTEM and Administrators only. The desktop app doesn't write to the folder.
+
+### Drivers
+
+Every driver ClueHost uses ships in the setup; nothing comes from Vibepollo. They install through `drivers\install-bundled-drivers.ps1` and each package's own `install.ps1`, the same scripts Vibepollo's MSI ran.
+
+- **Virtual display** (Sunshine Virtual Display driver, from the pinned `libvirtualdisplay` release). Its catalog is signed with the producer's own certificate, `CN=Sunshine Virtual Display Release Signing`; the driver's script adds it to LocalMachine `Root` and `TrustedPublisher` without asking, as Vibepollo's MSI did, and its uninstall takes it out again.
+- **Vulkan HDR layer**, for 64-bit and 32-bit games: `drivers\sunshine\vulkan-layer\VkLayer_sunshine_hdr.dll` and `VkLayer_sunshine_hdr_x86.dll`, registered under `HKLM\SOFTWARE\Khronos\Vulkan\ImplicitLayers` in the 64-bit and 32-bit registry views by the display driver's script.
+- **Virtual gamepad** (VHF, pinned `libvirtualgamepad` package): gamepads, and also keyboard and mouse. Its catalog is signed with the producer's test certificate, `CN=Nonary Nightly VHF Gamepad Signing`, which Windows has to trust in `Root` and `TrustedPublisher` before it installs the driver. That trust is machine-wide and lasting, and could authorize other code signed with that key, so the package's script adds it only with consent for that exact thumbprint:
+  - The **Virtual gamepad** switch on the install screen, off by default. It shows only when the certificate isn't trusted yet.
+  - Silent: `--trust-gamepad-certificate <thumbprint>`, the `catalog_signer_thumbprint` in `drivers\vhf-gamepad\release-lock.json` (today `7F1868BF86698A8674F40E686B02C8C702BD3B88`). A silent install without it leaves the gamepad driver out. Once the certificate is trusted, updates install it with no switch.
+  - Without the gamepad driver ClueHost still works: gamepads use ViGEmBus if the PC has it, and keyboard and mouse use `SendInput`.
+  - The installer writes the thumbprint it had trusted to `HKLM\SOFTWARE\ClueHost\GamepadCertificate`. The package's own uninstall leaves the certificate trusted, so `uninstall.exe` takes it out of both stores.
+
+Not shipped: **ViGEmBus** (upstream no longer bundles it, and the host uses the VHF gamepad first), **USB/IP** (only used with `gamepad = usbip_ds5`), and **SudoVDA** (the legacy display driver).
 
 ### Next to Vibepollo
 
@@ -46,7 +60,7 @@ Four screens, one main action each. <kbd>Enter</kbd> presses it, <kbd>Esc</kbd> 
 
 | Screen | Install | Uninstall |
 |---|---|---|
-| Start | Location (**Change**), **Start with Windows**, **Install** (or **Update**) | **Keep settings and paired devices**, **Remove** |
+| Start | Location (**Change**), **Start with Windows**, **Virtual gamepad** (only when its certificate needs consent), **Install** (or **Update**) | **Keep settings and paired devices**, **Remove** |
 | Working | progress bar and five steps | the same steps, removing |
 | Done | **Open ClueHost**, or **Restart now** when a driver needs it | **Close**, or **Restart now** |
 | Failed | the error, **Open log**, **Close** | the same |
@@ -56,7 +70,8 @@ All the screens are in [`installer/screenshots`](installer/screenshots).
 ## Command line
 
 ```text
-ClueHostSetup.exe [--silent] [--dir <folder>] [--no-autostart] [--launch] [--allow-downgrade] [--skip-drivers] [--log <file>]
+ClueHostSetup.exe [--silent] [--dir <folder>] [--no-autostart] [--launch] [--allow-downgrade]
+                  [--trust-gamepad-certificate <thumbprint>] [--skip-drivers] [--log <file>]
 uninstall.exe     [--silent] [--keep-config] [--log <file>]
 ClueHostSetup.exe --uninstall ...   same as uninstall.exe
 ```
@@ -68,6 +83,7 @@ ClueHostSetup.exe --uninstall ...   same as uninstall.exe
 | `--no-autostart` | Don't start the app with Windows; the service starts manually. |
 | `--launch` | Open the app when it finishes, as the signed-in user (not elevated). |
 | `--allow-downgrade` (also `/allow-downgrade`) | Install over a newer version (rolling back). |
+| `--trust-gamepad-certificate <thumbprint>` | Agree to trust the virtual gamepad driver's certificate (see [Drivers](#drivers)). Only its exact thumbprint counts. |
 | `--skip-drivers` (also `/skip-drivers`) | Don't install or remove drivers. |
 | `--log <file>` (also `/log`) | Log file. Default: `%TEMP%\ClueHostSetup.log` (the elevated user's TEMP). |
 | `--keep-config` | Uninstall: keep `config\` (settings, paired devices, apps). |
@@ -130,6 +146,10 @@ The version is SemVer: `0.1.0`, or a prerelease such as `0.1.0-rc.1`. It appears
 
 1. Builds the Rust workspace in `ui\` (release).
 2. Stages the install: `cmake --install` of the `application`, `assets`, `virtual_display_driver` and `virtual_gamepad_driver` components, plus `sunshinesvc.exe` and the Rust binaries. `cluehost-setup.exe` without a payload becomes `uninstall.exe`.
+   - The drivers come from the build tree's driver refresh targets, which the CMake target `cluehost_setup` runs first:
+     - `refresh_sunshine_virtual_display_driver_assets` downloads the pinned display driver and the x64 Vulkan layer, and builds the x86 layer with MSVC (`VsDevCmd -arch=x86`).
+     - `refresh_sunshine_virtual_gamepad_driver_assets` brings the VHF package; configure with `-DSUNSHINE_BUNDLE_VHF_GAMEPAD_DRIVER=ON` and the pinned package, as CI does.
+   - The check in step 4 fails if the display driver, either Vulkan layer or the VHF package is missing. `-NoDrivers` builds a test setup without them, which must run with `--skip-drivers`.
    - It always ships `cluehost-app.exe` and `cluehostctl.exe`.
    - It ships `cluehost-xbox-mode.exe`, `cluehost-launch.exe`, `cluehost-optimize.exe` and `cluehost-updater.exe` once their crates are in the workspace.
 3. Drops what ClueHost doesn't ship: Vibepollo's MSI scripts, the Playnite plugin and launcher, the SudoVDA driver, the CLI diagnostics.
@@ -138,7 +158,8 @@ The version is SemVer: `0.1.0`, or a prerelease such as `0.1.0-rc.1`. It appears
 ### Not done yet
 
 - **Signing.** For now the setup and `uninstall.exe` ship unsigned, so SmartScreen warns. The release pipeline can sign the outer `ClueHostSetup-*.exe` after `build.ps1`. Signing the binaries inside would need a hook in `build.ps1` between staging and packing.
-- **The gamepad driver.** The pinned VHF gamepad driver is unsigned until CI signs it (Vibepollo does it with SignPath). Without a signed catalog Windows should refuse it on a clean PC; the driver script then reports a warning and the installer finishes with it instead of failing (not tested on a clean PC).
+- **Signing the gamepad driver.** The pinned VHF package is signed with its producer's test certificate, hence the consent switch. A catalog signed by ClueHost (SignPath, or a certificate kept as a CI secret) would make it install like any driver, with no switch.
+- **A clean PC.** The drivers haven't been installed by this setup on a clean PC yet (they were never installed on the development PC, which has other sessions' installs).
 - **Releases.** The release pipeline (its own branch) publishes the setup and its `.sha256`.
 
 ## Testing it without touching the real install
@@ -163,7 +184,9 @@ For example, a test install that uninstalls cleanly:
 C:\Temp\clue-t1\uninstall.exe --silent --test-id t1 --skip-drivers
 ```
 
-`cargo test -p cluehost-setup` covers the arguments, the config defaults and top-up, the payload (safe paths, `config\` kept, stale files removed) and the progress spans.
+`cargo test -p cluehost-setup` covers the arguments, the config defaults and top-up, the payload (safe paths, `config\` kept, stale files removed), the progress spans, versions, and the gamepad consent (which thumbprint, the driver script's arguments).
+
+To try the driver step without installing a driver, use a `--payload` folder whose `drivers\install-bundled-drivers.ps1`, `drivers\sunshine\install.ps1` and `drivers\vhf-gamepad\install.ps1` only log their arguments, with a made-up `catalog_signer_thumbprint` in `release-lock.json`.
 
 ## What was left out
 
@@ -176,8 +199,9 @@ The installer from Vibepollo (WiX MSI and a WPF bootstrapper) had these options.
 | Remove settings when uninstalling | Kept, reversed: **Keep settings and paired devices**, `--keep-config`. |
 | Firewall rule checkbox | Always on. Without it Clue can't find the host. |
 | Virtual display driver choice (Sunshine driver or legacy SudoVDA) | Always the Sunshine virtual display driver. SudoVDA isn't shipped. |
-| Gamepad driver checkbox and the certificate consent page | Installed when the build has it. No certificate prompt: it waits for a signed driver. |
+| Gamepad driver checkbox and the certificate consent page | One switch, **Virtual gamepad**, shown only while its certificate isn't trusted; `--trust-gamepad-certificate`. |
 | DualSense USB/IP transport | Left out. Clue uses the virtual gamepad driver. |
+| ViGEmBus | Not shipped, as upstream. Used if the PC already has it. |
 | Tools components (audio-info, dxgi-info) | Left out. |
 | Add to PATH | Left out. |
 | Migrate the config from Sunshine or Apollo | Left out. ClueHost has its own config; an install.sh install is upgraded in place. |

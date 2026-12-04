@@ -119,7 +119,7 @@ ClueHost installs on its own: Vibepollo (Apollo) is not needed. If Vibepollo is 
 > [!NOTE]
 > There is no published release yet. Build `ClueHostSetup-<version>.exe` from source (see [The installer](docs/clue/installer.md)), or take it from the Windows CI build once the release pipeline lands.
 
-1. **Install**: run `ClueHostSetup-<version>.exe` and press **Install**. It installs to `C:\ClueHost` the host, `ClueHostService`, the desktop app (Start menu and desktop shortcuts, starts with Windows in the tray), the virtual display and gamepad drivers, and the firewall rule (Private networks). Running it over an existing install updates it and keeps the config and the paired devices.
+1. **Install**: run `ClueHostSetup-<version>.exe` and press **Install**. It installs to `C:\ClueHost` the host, `ClueHostService`, the desktop app (Start menu and desktop shortcuts, starts with Windows in the tray), the virtual display driver, the virtual gamepad driver (it asks first, see [Drivers](docs/clue/installer.md#drivers)), and the firewall rule (Private networks). Running it over an existing install updates it and keeps the config and the paired devices.
 2. **Open** ClueHost from the last screen of the installer, or from the Start menu.
 3. **Pair**: open Clue on the tablet (same network, and Windows must see it as a Private network) and pick **ClueHost**. Clue shows a 4-digit PIN: type it on the app's **Pair** page with a name for the device and press <kbd>Enter</kbd>.
 
