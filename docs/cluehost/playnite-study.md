@@ -2,6 +2,14 @@
 
 Fecha: 2026-12-04 · Rama: `feat/playnite-study-4bd7e7` (basada en `origin/master` `0f226c53d`) · Estado: **estudio de viabilidad, nada implementado**.
 
+## Decisión (2026-12-04)
+
+- **Integración propia, en Rust**, dentro de `ui/` (crate `cluehost-library` + página en `cluehost-app` + helpers `cluehost-launch` / `cluehost-optimize`).
+- **De Playnite no se reusa código, binarios ni plugins**: solo la arquitectura y el conocimiento de dónde guarda los datos cada tienda. Por prolijidad, el crate lleva un `NOTICE` que da crédito a Playnite (MIT) como referencia. **No se mira código GPL** (Legendary, Heroic) ni AGPL.
+- **Excepción acotada en C++:** el host es dueño de `apps.json` y del ciclo de vida de la sesión. Necesita el comando `apps.sync` y un gancho al arrancar que ejecute `cluehost-optimize revert-pending`. Toda la lógica vive en Rust y el host solo la invoca.
+- `tools/playnite_launcher` y `steam_process_tracker` se mantienen hasta que el helper Rust los reemplace; después se borran junto con el resto de Steam/Playnite en la etapa 5.
+- Esto actualiza el "no objetivo" del spec de la UI nativa: la biblioteca de juegos ahora es objetivo, pero en la app, no en el host.
+
 ## Veredicto en 30 segundos
 
 - **Es viable, con dificultad media.** El 80 % del valor (juegos *instalados* de todas las tiendas, con portada, publicados a Clue y lanzables) sale de leer archivos locales y el registro. No hace falta login en ninguna tienda para eso.
