@@ -1286,8 +1286,12 @@ impl PairingView {
                 .into_any_element(),
             );
         }
-        main.push(self.render_devices_card(window, cx));
-        let side = vec![
+        // Offline, what's under the notice is out of date: it fades, as the mockup's.
+        let faded = |el: AnyElement| -> AnyElement {
+            if connected { el } else { div().opacity(Theme::DISABLED).child(el).into_any_element() }
+        };
+        main.push(faded(self.render_devices_card(window, cx)));
+        let side: Vec<AnyElement> = vec![
             library::section(
                 sh(HOW_TO_PAIR, None, None),
                 steps(
@@ -1325,6 +1329,7 @@ impl PairingView {
                     )),
             ),
         ];
+        let side = side.into_iter().map(faded).collect();
         div()
             .flex()
             .flex_col()
