@@ -40,7 +40,7 @@
     <circle cx="54" cy="54" r="4.5" fill="#3DDC97"/>
   </g>
   <text x="92" y="327" class="i" style="font-weight:600">ClueHost app</text>
-  <text x="92" y="348" class="m">pair · apps · settings · logs · tray</text>
+  <text x="92" y="348" class="m">pair · apps · settings</text>
   <text x="396" y="327" class="m" text-anchor="end">named pipe</text>
   <text x="396" y="348" class="m" text-anchor="end">ClueHost.Control</text>
 

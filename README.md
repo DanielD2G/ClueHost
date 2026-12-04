@@ -158,7 +158,7 @@ The web UI from Vibepollo is still served by the host for anything the app does 
 You need [MSYS2](https://www.msys2.org) (UCRT64) with the packages listed in [docs/building.md](docs/building.md#windows), Node.js and npm (web UI), the .NET SDK (Playnite plugin) and [Rust](https://rustup.rs) (the desktop app, pinned in [`ui/rust-toolchain.toml`](ui/rust-toolchain.toml)).
 
 ```bash
-# MSYS2 UCRT64 shell, from the repository root
+# In an MSYS2 UCRT64 shell
 git clone --recurse-submodules https://github.com/DanielD2G/ClueHost.git
 cd ClueHost
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -176,7 +176,7 @@ cargo run --release --manifest-path scripts/icons/clue-icons/Cargo.toml
 
 ## Documentation
 
-| | |
+| Document | What it covers |
 |---|---|
 | [Roadmap and status](docs/clue/ROADMAP.md) | Phases, what is done and how the host is measured (Spanish) |
 | [Measurements](docs/clue/measurements/) | Every A/B run behind the numbers above (Spanish) |
