@@ -169,6 +169,15 @@ if (-not $NoDrivers) {
             @{ Name = 'display'; Catalog = 'drivers\sunshine\SunshineVirtualDisplayDriver.cat' },
             @{ Name = 'gamepad'; Catalog = 'drivers\vhf-gamepad\driver\VibeshineVhfGamepad.cat' })) {
         $signer = (Get-AuthenticodeSignature -LiteralPath (Join-Path $stage $package.Catalog)).SignerCertificate
+        if ($null -ne $signer -and $package.Name -eq 'gamepad' -and $signer.Subject -eq $signer.Issuer) {
+            # Self-signed: its install.ps1 trusts only the thumbprint pinned in it
+            # (sign-gamepad.ps1, tools/clue/new-signing-cert.ps1). Another would never install.
+            $script = Get-Content -Raw -LiteralPath (Join-Path $stage 'drivers\vhf-gamepad\install.ps1')
+            $pin = [regex]::Match($script, "(?m)^\`$pinnedGamepadSignerThumbprint = '([0-9A-Fa-f]{40})'").Groups[1].Value
+            if ($signer.Thumbprint -ine $pin) {
+                throw "$($package.Catalog) is signed by $($signer.Thumbprint), not the certificate pinned in its install.ps1 ('$pin')."
+            }
+        }
         if ($null -ne $signer) {
             "$($package.Name)|$($signer.Thumbprint)|$($signer.Subject)|$([int]($signer.Subject -eq $signer.Issuer))"
             Write-Host "$($package.Name) driver signed by $($signer.Subject) ($($signer.Thumbprint))"

@@ -103,10 +103,6 @@ fn run() -> i32 {
     }
 
     let job = Job::from_args(&args);
-    if args.mode() == Mode::Gamepad && args.silent && job.gamepad_consent.is_some() && !job.trust_gamepad {
-        logln!("the virtual gamepad needs --trust-gamepad-certificate {}", job.gamepad_consent.as_deref().unwrap_or_default());
-        return code::BAD_ARGS;
-    }
     if args.mode() == Mode::Install && job.payload.is_none() {
         let msg = "This program has no files to install. Run ClueHostSetup.exe, or uninstall.exe --uninstall.";
         logln!("{msg}");
@@ -225,31 +221,23 @@ fn message_box(text: &str) {
 /// installs see no window, so this and `docs/clue/installer.md` are where they're stated).
 fn help_text(job: &Job) -> String {
     let mut text = String::from(
-        "ClueHostSetup.exe [--silent] [--dir <folder>] [--no-autostart] [--launch] [--allow-downgrade]\n\
-         \x20   [--trust-gamepad-certificate <thumbprint>] [--log <file>]\n\
-         ClueHostSetup.exe --gamepad-only [--silent] [--trust-gamepad-certificate <thumbprint>]\n\
+        "ClueHostSetup.exe [--silent] [--dir <folder>] [--no-autostart] [--launch] [--allow-downgrade] [--log <file>]\n\
+         ClueHostSetup.exe --gamepad-only [--silent]\n\
          uninstall.exe [--silent] [--keep-config] [--log <file>]\n\n\
          Exit codes: 0 done, 3010 restart needed, 1603 failed, 1602 cancelled, 1618 another setup is \
          running, 1638 a newer version is installed, 1639 bad command line.\n",
     );
-    match job.signers.display.as_ref().and_then(|s| s.thumbprint().map(|t| (s, t))) {
-        Some((signer, thumbprint)) => text.push_str(&format!(
-            "\nInstalling, also with --silent, installs the virtual display driver ClueHost needs and trusts \
-             its signing certificate on this PC ({}): {} {thumbprint}.\n",
-            signer.stores().join(" and "),
-            match signer {
-                certs::Signer::Signed { subject, .. } => subject.as_str(),
-                certs::Signer::Unsigned => "",
-            },
-        )),
-        None => text.push_str("\nInstalling also installs the virtual display driver and trusts its signing certificate on this PC.\n"),
-    }
-    if let Some(thumbprint) = &job.gamepad_consent {
-        text.push_str(&format!(
-            "\nThe virtual gamepad driver (controllers) installs only with consent to trust its certificate, \
-             {thumbprint}: the switch in the window, or --trust-gamepad-certificate {thumbprint}.\n"
-        ));
-    }
+    text.push_str("\nInstalling, also with --silent, installs these drivers and trusts their signing certificates on this PC:\n");
+    let line = |name: &str, signer: Option<&certs::Signer>| match signer {
+        Some(s @ certs::Signer::Signed { subject, thumbprint, .. }) => {
+            format!("- {name}: {subject} {thumbprint} ({})\n", s.stores().join(" and "))
+        }
+        Some(certs::Signer::Unsigned) => format!("- {name}: not in this build (its driver isn't signed)\n"),
+        None => format!("- {name}\n"),
+    };
+    text.push_str(&line("virtual display", job.signers.display.as_ref()));
+    text.push_str(&line("virtual gamepad (controllers)", job.signers.gamepad.as_ref()));
+    text.push_str("Uninstalling takes them out of the stores installing added them to.\n");
     text.push_str("\nMore in docs/clue/installer.md.");
     text
 }

@@ -123,10 +123,9 @@ pub struct Job {
     pub no_start: bool,
     pub no_shortcuts: bool,
     pub payload: Option<Source>,
-    /// The gamepad certificate thumbprint the person must consent to (see `gamepad.rs`).
-    pub gamepad_consent: Option<String>,
-    /// They did: install the gamepad and trust that certificate.
-    pub trust_gamepad: bool,
+    /// The gamepad package's bundled self-signed certificate, which its script is told to trust
+    /// (see `gamepad.rs`).
+    pub gamepad_signer: Option<String>,
     /// Who signed the driver packages (`certs.rs`).
     pub signers: Signers,
 }
@@ -148,7 +147,7 @@ impl Job {
             Mode::Install => payload.clone(),
             Mode::Uninstall => None,
         };
-        let gamepad_consent = crate::gamepad::consent_needed(drivers.as_ref());
+        let gamepad_signer = crate::gamepad::local_signer(drivers.as_ref());
         let signers = Signers::read(drivers.as_ref());
         let autostart = match &existing {
             _ if args.no_autostart => false,
@@ -165,12 +164,7 @@ impl Job {
             skip_drivers: args.skip_drivers,
             no_start: args.no_start,
             no_shortcuts: args.no_shortcuts,
-            trust_gamepad: trust_from_args(
-                gamepad_consent.as_deref(),
-                args.trust_gamepad_certificate.as_deref(),
-                args.silent,
-            ),
-            gamepad_consent,
+            gamepad_signer,
             signers,
             payload,
         }
@@ -188,8 +182,17 @@ impl Job {
     /// The display driver's signer, when installing would add it to a store that doesn't
     /// have it yet: the window says so before installing.
     pub fn display_trust_to_add(&self) -> Option<&Signer> {
-        let signer = self.signers.display.as_ref().filter(|_| !self.skip_drivers)?;
-        let rec = Record::before_install(signer, certs::DISPLAY_CATALOG)?;
+        Self::trust_to_add(self.signers.display.as_ref(), certs::DISPLAY_CATALOG, self.skip_drivers)
+    }
+
+    /// The same for the gamepad driver's signer.
+    pub fn gamepad_trust_to_add(&self) -> Option<&Signer> {
+        Self::trust_to_add(self.signers.gamepad.as_ref(), certs::GAMEPAD_CATALOG, self.skip_drivers)
+    }
+
+    fn trust_to_add<'a>(signer: Option<&'a Signer>, catalog: &str, skip_drivers: bool) -> Option<&'a Signer> {
+        let signer = signer.filter(|_| !skip_drivers)?;
+        let rec = Record::before_install(signer, catalog)?;
         (!rec.added.is_empty()).then_some(signer)
     }
 
@@ -438,11 +441,8 @@ fn delete_tree(dir: &Path, keep_config: bool) -> Vec<PathBuf> {
 /// scripts. Notes first which stores already had each signer, for the uninstaller.
 fn run_drivers(job: &Job, display: bool, outcome: &mut Outcome) -> Result<(), String> {
     let script = job.dir.join(r"drivers\install-bundled-drivers.ps1");
-    let packaged = job.dir.join(r"drivers\vhf-gamepad\install.ps1").is_file() && !job.gamepad_unsigned();
-    // A certificate the person didn't agree to trust means no gamepad driver: its script would
-    // refuse it anyway. Keyboard and mouse then use SendInput; controllers don't work.
-    let declined = job.gamepad_consent.is_some() && !job.trust_gamepad;
-    let gamepad = packaged && !declined;
+    // Without a signed gamepad package, keyboard and mouse use SendInput; controllers don't work.
+    let gamepad = job.dir.join(r"drivers\vhf-gamepad\install.ps1").is_file() && !job.gamepad_unsigned();
     let product = plan::product_key(&job.names);
     let note = |signer: Option<&Signer>, catalog: &str| {
         if let Some(rec) = signer.and_then(|s| Record::before_install(s, catalog)) {
@@ -454,23 +454,20 @@ fn run_drivers(job: &Job, display: bool, outcome: &mut Outcome) -> Result<(), St
     }
     if gamepad {
         note(job.signers.gamepad.as_ref(), certs::GAMEPAD_CATALOG);
-        if let Some(thumbprint) = job.gamepad_consent.as_deref() {
-            logln!("drivers: trusting the gamepad certificate {thumbprint}, as agreed");
+        if let Some(thumbprint) = job.gamepad_signer.as_deref() {
+            logln!("drivers: the gamepad script may trust its certificate {thumbprint}");
         }
     }
-    let script_args = driver_args(display, packaged, job.gamepad_consent.as_deref(), job.trust_gamepad);
+    let script_args = driver_args(display, gamepad, job.gamepad_signer.as_deref());
     let script_args: Vec<&str> = script_args.iter().map(String::as_str).collect();
     let out = system::powershell_file(&script, &script_args).map_err(|e| format!("Couldn't run the driver setup: {e}"))?;
     read_driver_output(&out.text, outcome);
     if job.gamepad_unsigned() {
         logln!("drivers: this build's virtual gamepad driver isn't signed; not installing it");
         outcome.warnings.push("This build's virtual gamepad driver isn't signed, so controllers won't work.".into());
-    } else if !packaged {
+    } else if !gamepad {
         logln!("drivers: this build has no virtual gamepad driver package");
         outcome.warnings.push("This build doesn't include the virtual gamepad driver.".into());
-    } else if declined {
-        logln!("drivers: virtual gamepad not installed (its certificate wasn't trusted)");
-        outcome.warnings.push("Controllers won't work until the virtual gamepad is installed.".into());
     }
     Ok(())
 }
@@ -487,9 +484,6 @@ pub fn install_gamepad(job: &Job, report: &mut dyn FnMut(Report)) -> Result<Outc
     if job.gamepad_unsigned() || !job.dir.join(r"drivers\vhf-gamepad\install.ps1").is_file() {
         return Err("This ClueHost has no signed virtual gamepad driver to install.".into());
     }
-    if job.gamepad_consent.is_some() && !job.trust_gamepad {
-        return Err("The virtual gamepad needs its certificate trusted on this PC.".into());
-    }
     run_drivers(job, false, &mut outcome)?;
     report(Report::gamepad(Phase::Finish, 1.));
     if let Some(w) = outcome.warnings.iter().find(|w| w.contains("gamepad")) {
@@ -499,15 +493,14 @@ pub fn install_gamepad(job: &Job, report: &mut dyn FnMut(Report)) -> Result<Outc
 }
 
 /// The arguments for `drivers\install-bundled-drivers.ps1`: the virtual display (never the
-/// legacy SudoVDA) when `display`, and the gamepad when the build has it and its certificate,
-/// if it needs consent, was agreed to (then only that thumbprint may be trusted).
-fn driver_args(display: bool, packaged: bool, consent: Option<&str>, trust: bool) -> Vec<String> {
-    let gamepad = packaged && (consent.is_none() || trust);
+/// legacy SudoVDA) when `display`, and the gamepad when `gamepad`, naming its bundled certificate
+/// so its script may trust that one (and only that one, if it's the thumbprint pinned there).
+fn driver_args(display: bool, gamepad: bool, signer: Option<&str>) -> Vec<String> {
     let mut args: Vec<String> = vec!["-InstallSudovda".into(), "0".into(), "-InstallVirtualDisplay".into()];
     args.push(if display { "1" } else { "0" }.into());
     args.push("-InstallGamepad".into());
     args.push(if gamepad { "1" } else { "0" }.into());
-    if let (true, Some(thumbprint)) = (gamepad, consent) {
+    if let (true, Some(thumbprint)) = (gamepad, signer) {
         for a in ["-AllowLocalGamepadCertificateTrust", "1", "-ConsentCertificateThumbprint", thumbprint] {
             args.push(a.into());
         }
@@ -515,42 +508,29 @@ fn driver_args(display: bool, packaged: bool, consent: Option<&str>, trust: bool
     args
 }
 
-/// Whether the gamepad's certificate counts as agreed to: the exact thumbprint on the command
-/// line, else the switch's default in the window (never in a silent run).
-fn trust_from_args(needed: Option<&str>, given: Option<&str>, silent: bool) -> bool {
-    match (needed, given) {
-        (Some(needed), Some(given)) => needed.eq_ignore_ascii_case(given),
-        (Some(_), None) => crate::gamepad::TRUST_BY_DEFAULT && !silent,
-        (None, _) => false,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn the_gamepad_needs_its_certificate_agreed_to() {
-        const T: &str = "7F1868BF86698A8674F40E686B02C8C702BD3B88";
+    fn the_gamepad_script_is_told_its_certificate() {
+        const T: &str = "00000000000000000000000000000000000000AB";
         let joined = |v: Vec<String>| v.join(" ");
         let base = "-InstallSudovda 0 -InstallVirtualDisplay 1 -InstallGamepad";
-        // Already trusted (or publisher-signed): installed, nothing to trust.
-        assert_eq!(joined(driver_args(true, true, None, false)), format!("{base} 1"));
-        // Agreed to: installed, and only that thumbprint is trusted.
+        // A bundled self-signed certificate: named, so its script may trust it.
         assert_eq!(
-            joined(driver_args(true, true, Some(T), true)),
+            joined(driver_args(true, true, Some(T))),
             format!("{base} 1 -AllowLocalGamepadCertificateTrust 1 -ConsentCertificateThumbprint {T}")
         );
-        // Declined, or not in this build: no gamepad, nothing trusted.
-        assert_eq!(joined(driver_args(true, true, Some(T), false)), format!("{base} 0"));
-        assert_eq!(joined(driver_args(true, false, Some(T), true)), format!("{base} 0"));
+        // Publisher-signed: nothing to trust.
+        assert_eq!(joined(driver_args(true, true, None)), format!("{base} 1"));
+        // Not in this build (or unsigned): no gamepad, nothing named.
+        assert_eq!(joined(driver_args(true, false, Some(T))), format!("{base} 0"));
         // --gamepad-only: the gamepad, not the display driver.
-        assert_eq!(joined(driver_args(false, true, None, false)), "-InstallSudovda 0 -InstallVirtualDisplay 0 -InstallGamepad 1");
-
-        assert!(trust_from_args(Some(T), Some(&T.to_ascii_lowercase()), true));
-        assert!(!trust_from_args(Some(T), Some("00000000000000000000000000000000000000AB"), false));
-        assert!(!trust_from_args(Some(T), None, true), "a silent run never trusts on its own");
-        assert!(!trust_from_args(None, Some(T), false), "nothing to trust");
+        assert_eq!(
+            joined(driver_args(false, true, Some(T))),
+            format!("-InstallSudovda 0 -InstallVirtualDisplay 0 -InstallGamepad 1 -AllowLocalGamepadCertificateTrust 1 -ConsentCertificateThumbprint {T}")
+        );
     }
 
     #[test]

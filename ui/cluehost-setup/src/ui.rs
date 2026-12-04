@@ -55,6 +55,8 @@ pub struct Setup {
     vibepollo: bool,
     /// The display driver's signer, when installing adds it to a store (shown before installing).
     display_notice: Option<crate::certs::Signer>,
+    /// The same for the gamepad driver's signer.
+    gamepad_notice: Option<crate::certs::Signer>,
     preview: bool,
     focus: FocusHandle,
     mark: Arc<Image>,
@@ -108,6 +110,7 @@ impl Setup {
         let mut s = Setup {
             vibepollo: plan::vibepollo_installed(),
             display_notice: job.display_trust_to_add().cloned(),
+            gamepad_notice: job.gamepad_trust_to_add().cloned(),
             job,
             mode,
             launch,
@@ -153,13 +156,14 @@ impl Setup {
                 subject: "CN=Sunshine Virtual Display Release Signing".into(),
                 self_signed: true,
             });
-            self.job.signers.gamepad = Some(Signer::Signed {
-                thumbprint: "7F1868BF86698A8674F40E686B02C8C702BD3B88".into(),
-                subject: "CN=Nonary Nightly VHF Gamepad Signing".into(),
+            // A made-up thumbprint: ClueHost's real one is pinned once its certificate exists.
+            let gamepad = Signer::Signed {
+                thumbprint: "C1E0405700000000000000000000000000000000".into(),
+                subject: "CN=ClueHost Driver Signing".into(),
                 self_signed: true,
-            });
-            self.job.gamepad_consent = Some("7F1868BF86698A8674F40E686B02C8C702BD3B88".into());
-            self.job.trust_gamepad = crate::gamepad::TRUST_BY_DEFAULT;
+            };
+            self.job.signers.gamepad = Some(gamepad.clone());
+            self.gamepad_notice = Some(gamepad);
             self.vibepollo = false;
         }
         if which == "update" {
@@ -284,13 +288,7 @@ impl Setup {
     /// The screen's one main action (also Enter).
     fn primary(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.screen {
-            Screen::Start => {
-                // Enter presses the one button: in --gamepad-only that is "Trust and install".
-                if self.mode == Mode::Gamepad {
-                    self.job.trust_gamepad = true;
-                }
-                self.start(cx)
-            }
+            Screen::Start => self.start(cx),
             Screen::Working => {}
             Screen::Done if self.outcome.restart_required => {
                 if !self.preview {
@@ -464,15 +462,6 @@ impl Setup {
             .into_any_element()
     }
 
-    /// The gamepad's certificate, for the window: who and the thumbprint to compare.
-    fn gamepad_certificate(&self) -> Option<Vec<String>> {
-        let thumbprint = self.job.gamepad_consent.as_deref()?;
-        Some(match &self.job.signers.gamepad {
-            Some(signer @ crate::certs::Signer::Signed { .. }) if signer.thumbprint() == Some(thumbprint) => signer.describe(),
-            _ => vec![crate::certs::grouped(thumbprint)],
-        })
-    }
-
     /// A one-line note under the card: an icon and dim text, tinted by its tone.
     fn note(which: Icon, color: gpui::Rgba, text: impl Into<SharedString>) -> Div {
         div()
@@ -508,7 +497,7 @@ impl Setup {
                     _ => ("Update ClueHost".to_string(), "Settings and paired devices stay.".to_string()),
                 };
                 // The driver rows need the room: no mark above the title then.
-                let drivers_listed = self.display_notice.is_some() || self.job.gamepad_consent.is_some() || self.job.gamepad_unsigned();
+                let drivers_listed = self.display_notice.is_some() || self.gamepad_notice.is_some() || self.job.gamepad_unsigned();
                 let lead = if drivers_listed { div().into_any_element() } else { self.mark_lead() };
                 body.push(self.heading(lead, title, sub).into_any_element());
                 let change = (!self.updating()).then(|| {
@@ -548,26 +537,16 @@ impl Setup {
                         None,
                     ));
                 }
-                // Only when the gamepad driver's certificate isn't trusted yet: the person decides.
-                if self.job.gamepad_consent.is_some() {
-                    let view = view.clone();
-                    let trust = switch("gamepad", self.job.trust_gamepad, "Virtual gamepad", move |on, _, cx| {
-                        let on = *on;
-                        let _ = view.update(cx, |s, cx| {
-                            s.job.trust_gamepad = on;
-                            cx.notify();
-                        });
-                    })
-                    .into_any_element();
+                if let Some(signer) = &self.gamepad_notice {
                     rows.push(Self::detail_row(
-                        "Virtual gamepad",
-                        "Without it, controllers don't work (ViGEm isn't included). Turning it on trusts its test certificate on this PC:",
-                        self.gamepad_certificate(),
-                        Some(trust),
+                        "Virtual gamepad driver",
+                        "For controllers. Installing trusts ClueHost's certificate on this PC:",
+                        Some(signer.describe()),
+                        None,
                     ));
                 } else if self.job.gamepad_unsigned() {
                     rows.push(Self::detail_row(
-                        "Virtual gamepad",
+                        "Virtual gamepad driver",
                         "Not in this build: its driver isn't signed, so controllers won't work.",
                         None,
                         None,
@@ -594,29 +573,21 @@ impl Setup {
                     self.heading(self.mark_lead(), "Install the virtual gamepad", "Controllers on Clue need this driver.")
                         .into_any_element(),
                 );
-                // The button names what it does: pressing it is the consent.
-                let label = if self.job.gamepad_consent.is_some() {
+                if let Some(signer) = &self.gamepad_notice {
                     body.push(
                         Self::card(vec![Self::detail_row(
-                            "Its driver's test certificate",
-                            "Installing trusts this certificate on this PC, in Root and TrustedPublisher:",
-                            self.gamepad_certificate(),
+                            "Its driver's certificate",
+                            "Installing trusts ClueHost's certificate on this PC, in Root and TrustedPublisher:",
+                            Some(signer.describe()),
                             None,
                         )])
                         .into_any_element(),
                     );
-                    "Trust and install"
-                } else {
-                    "Install"
-                };
+                }
                 foot.push(cancel.into_any_element());
                 foot.push(
-                    btn("primary", label, BtnKind::Primary, move |_, _, cx| {
-                        let _ = view.update(cx, |s, cx| {
-                            // The window's consent: the person pressed "Trust and install".
-                            s.job.trust_gamepad = true;
-                            s.start(cx);
-                        });
+                    btn("primary", "Install", BtnKind::Primary, move |_, _, cx| {
+                        let _ = view.update(cx, |s, cx| s.start(cx));
                     })
                     .into_any_element(),
                 );

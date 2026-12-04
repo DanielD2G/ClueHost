@@ -9,8 +9,6 @@
 //!   --uninstall         remove ClueHost (the default when the binary is `uninstall.exe`)
 //!   --keep-config       with --uninstall: keep settings and paired devices
 //!   --allow-downgrade   install over a newer version (the app's roll back)
-//!   --trust-gamepad-certificate <thumbprint>
-//!                       consent to trust the virtual gamepad driver's certificate (gamepad.rs)
 //!   --gamepad-only      install only the virtual gamepad driver, from the install folder
 //!   --help, /?          the switches, and the certificates installing trusts
 //!
@@ -48,7 +46,6 @@ pub struct Args {
     pub log: Option<PathBuf>,
     pub keep_config: bool,
     pub allow_downgrade: bool,
-    pub trust_gamepad_certificate: Option<String>,
     pub test_id: Option<String>,
     pub port: Option<u16>,
     pub skip_drivers: bool,
@@ -100,13 +97,6 @@ impl Args {
                 "--log" | "/log" => out.log = Some(PathBuf::from(value("--log")?)),
                 "--keep-config" => out.keep_config = true,
                 "--allow-downgrade" | "/allow-downgrade" => out.allow_downgrade = true,
-                "--trust-gamepad-certificate" => {
-                    let t = value("--trust-gamepad-certificate")?;
-                    if !crate::gamepad::is_thumbprint(&t) {
-                        return Err("--trust-gamepad-certificate takes the certificate's 40-digit thumbprint".into());
-                    }
-                    out.trust_gamepad_certificate = Some(t);
-                }
                 "--test-id" => {
                     let id = value("--test-id")?;
                     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
@@ -165,7 +155,6 @@ impl Args {
         pair("--test-id", self.test_id.clone());
         pair("--port", self.port.map(|p| p.to_string()));
         pair("--payload", self.payload.as_ref().map(|p| p.display().to_string()));
-        pair("--trust-gamepad-certificate", self.trust_gamepad_certificate.clone());
         v
     }
 }

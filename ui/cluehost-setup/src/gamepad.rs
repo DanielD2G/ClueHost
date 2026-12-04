@@ -1,48 +1,32 @@
 //! The virtual gamepad's certificate (VHF: gamepads, and keyboard and mouse).
 //!
-//! The pinned VHF package is signed with its producer's self-signed test certificate, shipped
-//! next to the driver (`driver\VibeshineVhfGamepad.cer`). Windows installs the driver only if
-//! that certificate is in LocalMachine `Root` and `TrustedPublisher`. That trust is machine-wide
-//! and lasting, so the package's own script adds it only with the person's consent for that exact
-//! thumbprint: here, the "Virtual gamepad" switch or `--trust-gamepad-certificate <thumbprint>`.
-//! A package signed by a publisher Windows already trusts needs no consent.
+//! The pinned VHF package comes unsigned from its producer; the build signs it with ClueHost's
+//! own self-signed code-signing certificate and ships the public half next to the driver
+//! (`driver\VibeshineVhfGamepad.cer`). Windows installs the driver only if that certificate is in
+//! LocalMachine `Root` and `TrustedPublisher`, and the package's own script adds it there only
+//! when told the exact thumbprint (`-ConsentCertificateThumbprint`), and only for the thumbprint
+//! pinned in that script. Like the display driver's certificate, the window shows it before
+//! installing: installing is the consent, so there is no switch for it.
 
 use crate::payload::Source;
-use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ};
-use winreg::RegKey;
 
 const LOCK: &str = r"drivers\vhf-gamepad\release-lock.json";
 const LOCAL_CERT: &str = r"drivers\vhf-gamepad\driver\VibeshineVhfGamepad.cer";
 
-/// Whether the switch starts on. Pending a product decision; off means nothing is trusted
-/// unless the person turns it on.
-pub const TRUST_BY_DEFAULT: bool = false;
-
-/// The thumbprint the person must consent to, or `None` when there is nothing to ask: no
-/// gamepad in the payload, a publisher-signed package, or a certificate already trusted.
-pub fn consent_needed(payload: Option<&Source>) -> Option<String> {
+/// The thumbprint of the self-signed certificate bundled with the gamepad package, which its
+/// script needs named to trust it. `None` without a gamepad package or with a package signed by a
+/// publisher Windows already trusts.
+pub fn local_signer(payload: Option<&Source>) -> Option<String> {
     let payload = payload?;
     payload.read(LOCAL_CERT)?;
     let lock = String::from_utf8(payload.read(LOCK)?).ok()?;
     let thumbprint = json_string(&lock, "catalog_signer_thumbprint")?.to_ascii_uppercase();
-    if !is_thumbprint(&thumbprint) {
-        return None;
-    }
-    (!trusted(&thumbprint)).then_some(thumbprint)
+    is_thumbprint(&thumbprint).then_some(thumbprint)
 }
 
 /// A SHA-1 certificate thumbprint: 40 hex digits.
 pub fn is_thumbprint(s: &str) -> bool {
     s.len() == 40 && s.chars().all(|c| c.is_ascii_hexdigit())
-}
-
-/// The certificate is in both LocalMachine stores the driver needs.
-fn trusted(thumbprint: &str) -> bool {
-    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
-    ["Root", "TrustedPublisher"].iter().all(|store| {
-        let path = format!(r"SOFTWARE\Microsoft\SystemCertificates\{store}\Certificates\{thumbprint}");
-        hklm.open_subkey_with_flags(path, KEY_READ).is_ok()
-    })
 }
 
 /// The string value of `"key": "value"` in a small JSON file (no escapes in the values we read).
@@ -76,28 +60,29 @@ mod tests {
     }
 
     #[test]
-    fn a_package_without_a_gamepad_asks_nothing() {
+    fn a_package_without_a_gamepad_has_no_signer() {
         let dir = std::env::temp_dir().join(format!("cluehost-gamepad-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        assert_eq!(consent_needed(Some(&Source::Dir(dir.clone()))), None);
-        assert_eq!(consent_needed(None), None);
+        assert_eq!(local_signer(Some(&Source::Dir(dir.clone()))), None);
+        assert_eq!(local_signer(None), None);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
-    fn an_untrusted_local_certificate_asks_for_its_thumbprint() {
+    fn a_bundled_certificate_gives_its_thumbprint() {
         let dir = std::env::temp_dir().join(format!("cluehost-gamepad-test2-{}", std::process::id()));
         let driver = dir.join(r"drivers\vhf-gamepad\driver");
         std::fs::create_dir_all(&driver).unwrap();
-        std::fs::write(driver.join("VibeshineVhfGamepad.cer"), b"cert").unwrap();
-        // A thumbprint no store has.
         std::fs::write(
             dir.join(LOCK),
-            r#"{"catalog_signer_thumbprint": "00000000000000000000000000000000000000AB"}"#,
+            r#"{"catalog_signer_thumbprint": "00000000000000000000000000000000000000ab"}"#,
         )
         .unwrap();
+        // No .cer: a publisher-signed package, nothing to name.
+        assert_eq!(local_signer(Some(&Source::Dir(dir.clone()))), None);
+        std::fs::write(driver.join("VibeshineVhfGamepad.cer"), b"cert").unwrap();
         assert_eq!(
-            consent_needed(Some(&Source::Dir(dir.clone()))).as_deref(),
+            local_signer(Some(&Source::Dir(dir.clone()))).as_deref(),
             Some("00000000000000000000000000000000000000AB")
         );
         std::fs::remove_dir_all(dir).unwrap();
