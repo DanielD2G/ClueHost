@@ -46,6 +46,8 @@ mod shader;
 mod upscale;
 #[cfg(target_os = "macos")]
 mod metalfx;
+#[cfg(target_os = "macos")]
+mod macos_activity;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub mod macos_vt;
 #[cfg(any(target_os = "macos", test, feature = "test-support"))]
@@ -266,6 +268,10 @@ pub struct Streaming {
     macos_display_link: Option<macos_metal_present::native::DisplayLinkLatch>,
     #[cfg(target_os = "macos")]
     macos_display_link_probed: bool,
+    /// `NSProcessInfo` latency-critical activity token inhibiting App Nap and timer coalescing
+    /// while streaming (nightjar#274).
+    #[cfg(target_os = "macos")]
+    _macos_activity: Option<macos_activity::LatencyActivity>,
     /// AI enhancement (`config::Upscaling::Ai`) for the current picture shape and output size.
     #[cfg(windows)]
     enhancer: Option<enhance::Enhancer>,

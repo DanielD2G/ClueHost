@@ -294,6 +294,8 @@ impl Streaming {
             macos_display_link: None,
             #[cfg(target_os = "macos")]
             macos_display_link_probed: false,
+            #[cfg(target_os = "macos")]
+            _macos_activity: macos_activity::LatencyActivity::begin(),
             #[cfg(windows)]
             enhancer: None,
             #[cfg(windows)]
@@ -538,6 +540,7 @@ impl Streaming {
         #[cfg(target_os = "macos")]
         {
             self.metalfx = None;
+            self._macos_activity = None;
         }
         #[cfg(windows)]
         {

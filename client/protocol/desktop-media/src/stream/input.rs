@@ -59,6 +59,7 @@ pub(super) fn mic_only_handles(kind: SDL_EventType) -> bool {
             | SDL_EVENT_WINDOW_FOCUS_GAINED
             | SDL_EVENT_AUDIO_DEVICE_ADDED
             | SDL_EVENT_AUDIO_DEVICE_REMOVED
+            | SDL_EVENT_AUDIO_DEVICE_FORMAT_CHANGED
             // For Nightjar's own chords only (mic_only_chord); no key goes to the PC.
             | SDL_EVENT_KEY_DOWN
             | SDL_EVENT_KEY_UP
@@ -370,6 +371,11 @@ impl Streaming {
                         self.session.input(|q| pads.announce_new(q));
                     }
                     self.route_microphones(pads);
+                }
+                SDL_EVENT_AUDIO_DEVICE_FORMAT_CHANGED => {
+                    self.shared
+                        .audio_devices_changed
+                        .fetch_add(1, Ordering::AcqRel);
                 }
                 _ => {
                     // A controller event the input filter applied while the loop waited in the
