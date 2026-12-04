@@ -10,8 +10,8 @@ use crate::motion::{menu_presence, rise, MenuMotion};
 use crate::theme::Theme;
 use crate::widgets::{
     alert, button, centered_state, chip, confirm_popover, field_frame, group_rows, hint, icon,
-    icon_button, icon_tile, menu_item, menu_panel, row, section_header, segments, Dot, Icon, Kind,
-    Size, StateLead,
+    icon_button, icon_tile, just_closed, menu_item, menu_panel, row, section_header, segments, Dot,
+    Icon, Kind, Size, StateLead,
 };
 use cluehost_client::ClientHandle;
 use cluehost_proto::ErrorBody;
@@ -56,6 +56,8 @@ pub struct PairingView {
     /// El menú se cerró con el mismo clic que llega al "⋯": no reabrirlo.
     menu_closed: Option<(String, Instant)>,
     confirm_unpair_all: bool,
+    /// When the Unpair all popover last closed on a press outside it.
+    unpair_all_closed: Option<Instant>,
     /// The device whose "Unpair" waits for its confirm popover.
     confirm_unpair: Option<String>,
     /// Test-only: close the first request as "Not now" would, to capture the rail badge.
@@ -93,6 +95,7 @@ impl PairingView {
             menu_for: None,
             menu_closed: None,
             confirm_unpair_all: false,
+            unpair_all_closed: None,
             confirm_unpair: None,
             test_dismiss: std::env::var_os("CLUEHOST_PIPE").is_some()
                 && std::env::var_os(TEST_DISMISS_ENV).is_some_and(|v| v == "1"),
@@ -437,6 +440,13 @@ impl PairingView {
             self.render_stage_form(window, cx)
         };
         let status = format!("{} · connected", self.host.clone().unwrap_or_default());
+        // The hint steps aside while the middle line says "Pairing…" or shows an error.
+        let hint_shown = !success
+            && matches!(
+                self.model
+                    .stage_line(self.pin.is_complete(), name_is_valid(&self.name_value(cx))),
+                StageLine::Hint(_)
+            );
         div()
             .id("stage")
             .relative()
@@ -478,7 +488,7 @@ impl PairingView {
                     .child(crate::widgets::dot(Dot::Ok))
                     .child(status),
             )
-            .when(!success, |d| {
+            .when(hint_shown, |d| {
                 d.child(
                     div()
                         .absolute()
@@ -917,6 +927,36 @@ impl PairingView {
                     .child(el),
             ))
         };
+        let popover = p.shown.then(|| {
+            let (confirm_uuid, closed_uuid) = (c.uuid.clone(), c.uuid.clone());
+            confirm_popover(
+                SharedString::from(format!("unpair-confirm-{}", c.uuid)),
+                unpair_confirm(&c.name),
+                UNPAIR,
+                // Dimmed while a rename or another unpair is on its way.
+                enabled && self.model.can_list_call(),
+                p,
+                cx.listener(|this, _, _, cx| {
+                    this.confirm_unpair = None;
+                    cx.notify();
+                }),
+                cx.listener(move |this, _, _, cx| {
+                    if this.list_call("clients.unpair", json!({ "uuid": confirm_uuid }), cx) {
+                        this.confirm_unpair = None;
+                    }
+                    cx.notify();
+                }),
+                cx.listener(move |this, _, _, cx| {
+                    this.confirm_unpair = None;
+                    // The press may be on this row's "⋯": don't open its menu on the click.
+                    this.menu_closed = Some((closed_uuid.clone(), Instant::now()));
+                    cx.notify();
+                }),
+                window,
+                cx,
+            )
+            .into_any_element()
+        });
         div()
             .relative()
             .flex_none()
@@ -933,34 +973,7 @@ impl PairingView {
             .when(m.shown, |d| {
                 d.child(below(self.render_menu(c, m, cx).into_any_element()))
             })
-            .when(p.shown, |d| {
-                let (confirm_uuid, name) = (c.uuid.clone(), c.name.clone());
-                d.child(below(
-                    confirm_popover(
-                        SharedString::from(format!("unpair-confirm-{}", c.uuid)),
-                        unpair_confirm(&name),
-                        UNPAIR,
-                        enabled,
-                        p,
-                        cx.listener(|this, _, _, cx| {
-                            this.confirm_unpair = None;
-                            cx.notify();
-                        }),
-                        cx.listener(move |this, _, _, cx| {
-                            if this.list_call("clients.unpair", json!({ "uuid": confirm_uuid }), cx)
-                            {
-                                this.confirm_unpair = None;
-                            }
-                            cx.notify();
-                        }),
-                        cx.listener(|this, _, _, cx| {
-                            this.confirm_unpair = None;
-                            cx.notify();
-                        }),
-                    )
-                    .into_any_element(),
-                ))
-            })
+            .children(popover.map(below))
     }
 
     fn render_menu(
@@ -1022,6 +1035,32 @@ impl PairingView {
             window,
             cx,
         );
+        let popover = p.shown.then(|| {
+            confirm_popover(
+                "unpair-all-popover",
+                unpair_all_confirm(n),
+                UNPAIR_ALL,
+                enabled && self.model.can_list_call(),
+                p,
+                cx.listener(|this, _, _, cx| {
+                    this.confirm_unpair_all = false;
+                    cx.notify();
+                }),
+                cx.listener(|this, _, _, cx| {
+                    if this.list_call("clients.unpair_all", json!({}), cx) {
+                        this.confirm_unpair_all = false;
+                    }
+                    cx.notify();
+                }),
+                cx.listener(|this, _, _, cx| {
+                    this.confirm_unpair_all = false;
+                    this.unpair_all_closed = Some(Instant::now());
+                    cx.notify();
+                }),
+                window,
+                cx,
+            )
+        });
         Some(
             div()
                 .flex()
@@ -1037,6 +1076,10 @@ impl PairingView {
                                 Size::Regular,
                                 enabled,
                                 cx.listener(|this, _, _, cx| {
+                                    // The press that closed the popover over this button.
+                                    if just_closed(&mut this.unpair_all_closed) {
+                                        return;
+                                    }
                                     this.confirm_unpair_all = true;
                                     this.menu_for = None;
                                     this.confirm_unpair = None;
@@ -1045,43 +1088,30 @@ impl PairingView {
                             )
                             .icon(Icon::LinkOff),
                         )
-                        .when(p.shown, |d| {
-                            d.child(
-                                div().absolute().right_0().top_full().child(deferred(
-                                    anchored()
-                                        .anchor(Anchor::TopRight)
-                                        .snap_to_window_with_margin(px(8.))
-                                        .child(confirm_popover(
-                                            "unpair-all-popover",
-                                            unpair_all_confirm(n),
-                                            UNPAIR_ALL,
-                                            enabled,
-                                            p,
-                                            cx.listener(|this, _, _, cx| {
-                                                this.confirm_unpair_all = false;
-                                                cx.notify();
-                                            }),
-                                            cx.listener(|this, _, _, cx| {
-                                                if this.list_call(
-                                                    "clients.unpair_all",
-                                                    json!({}),
-                                                    cx,
-                                                ) {
-                                                    this.confirm_unpair_all = false;
-                                                }
-                                                cx.notify();
-                                            }),
-                                            cx.listener(|this, _, _, cx| {
-                                                this.confirm_unpair_all = false;
-                                                cx.notify();
-                                            }),
-                                        )),
-                                )),
-                            )
-                        }),
+                        .children(popover.map(|el| {
+                            div().absolute().right_0().top_full().child(deferred(
+                                anchored()
+                                    .anchor(Anchor::TopRight)
+                                    .snap_to_window_with_margin(px(8.))
+                                    .child(el),
+                            ))
+                        })),
                 )
                 .into_any_element(),
         )
+    }
+
+    /// Leaving the page closes its menu and popovers (a pairing request can switch pages
+    /// without a click).
+    pub fn set_selected(&mut self, selected: bool, cx: &mut Context<Self>) {
+        if !selected
+            && (self.menu_for.is_some() || self.confirm_unpair.is_some() || self.confirm_unpair_all)
+        {
+            self.menu_for = None;
+            self.confirm_unpair = None;
+            self.confirm_unpair_all = false;
+            cx.notify();
+        }
     }
 }
 

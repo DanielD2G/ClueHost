@@ -9,8 +9,8 @@ pub mod releases;
 use crate::motion::{menu_presence, rise};
 use crate::theme::Theme;
 use crate::widgets::{
-    button, chip, confirm_popover, header_actions, icon_button, icon_tile, info_card, meta_line,
-    option_card, page_header, section_header, Dot, Icon, Kind, Size,
+    button, chip, confirm_popover, header_actions, icon_button, icon_tile, info_card, just_closed,
+    meta_line, option_card, page_header, section_header, Dot, Icon, Kind, Size,
 };
 use cluehost_client::ClientHandle;
 use gpui::prelude::*;
@@ -21,9 +21,13 @@ use gpui::{
 use model::*;
 use releases::ReleaseCheck;
 use serde_json::json;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const POLL: Duration = Duration::from_secs(5);
+/// Below this content width the two columns stack. What the window spends beside the
+/// content: the rail and the page's side padding.
+const STACK_BELOW: f32 = 760.;
+const CHROME_WIDTH: f32 = 64. + 2. * 40.;
 /// How long "Restarting…" waits for the host to come back.
 const RESTART_WAIT_MAX: Duration = Duration::from_secs(30);
 
@@ -52,6 +56,8 @@ pub struct MaintenanceView {
     release: Option<ReleaseCheck>,
     test_check: bool,
     host_name: Option<String>,
+    /// When the restart popover last closed on a press outside it.
+    restart_closed: Option<Instant>,
 }
 
 impl MaintenanceView {
@@ -74,6 +80,7 @@ impl MaintenanceView {
             test_check: std::env::var_os("CLUEHOST_PIPE").is_some()
                 && std::env::var_os(TEST_CHECK_ENV).is_some_and(|v| v == "1"),
             host_name: None,
+            restart_closed: None,
         }
     }
 
@@ -157,6 +164,8 @@ impl MaintenanceView {
                     Err(e) => {
                         eprintln!("host.restart: {}: {}", e.code, e.message);
                         this.restart_failed = true;
+                        // Close the popover so the side card's error shows; Power retries.
+                        this.confirm_restart = false;
                     }
                 }
                 cx.notify();
@@ -241,6 +250,30 @@ impl MaintenanceView {
             window,
             cx,
         );
+        let popover = p.shown.then(|| {
+            confirm_popover(
+                "restart-popover",
+                RESTART_CONFIRM,
+                RESTART,
+                enabled,
+                p,
+                cx.listener(|this, _, _, cx| {
+                    this.confirm_restart = false;
+                    this.restart_failed = false;
+                    cx.notify();
+                }),
+                cx.listener(|this, _, _, cx| this.restart(cx)),
+                cx.listener(|this, _, _, cx| {
+                    this.confirm_restart = false;
+                    this.restart_failed = false;
+                    // The press may be on Power: don't reopen on its click.
+                    this.restart_closed = Some(Instant::now());
+                    cx.notify();
+                }),
+                window,
+                cx,
+            )
+        });
         page_header()
             .child(meta_line(meta_text(
                 self.version().as_deref(),
@@ -277,6 +310,9 @@ impl MaintenanceView {
                                     self.confirm_restart,
                                     enabled,
                                     cx.listener(|this, _, _, cx| {
+                                        if just_closed(&mut this.restart_closed) {
+                                            return;
+                                        }
                                         this.confirm_restart = !this.confirm_restart;
                                         this.restart_failed = false;
                                         cx.notify();
@@ -285,31 +321,14 @@ impl MaintenanceView {
                                 .large()
                                 .tooltip(RESTART_TITLE),
                             )
-                            .when(p.shown, |d| {
-                                d.child(
-                                    div().absolute().right_0().top_full().child(deferred(
-                                        anchored()
-                                            .anchor(Anchor::TopRight)
-                                            .snap_to_window_with_margin(px(8.))
-                                            .child(confirm_popover(
-                                                "restart-popover",
-                                                RESTART_CONFIRM,
-                                                RESTART,
-                                                enabled,
-                                                p,
-                                                cx.listener(|this, _, _, cx| {
-                                                    this.confirm_restart = false;
-                                                    cx.notify();
-                                                }),
-                                                cx.listener(|this, _, _, cx| this.restart(cx)),
-                                                cx.listener(|this, _, _, cx| {
-                                                    this.confirm_restart = false;
-                                                    cx.notify();
-                                                }),
-                                            )),
-                                    )),
-                                )
-                            }),
+                            .children(popover.map(|el| {
+                                div().absolute().right_0().top_full().child(deferred(
+                                    anchored()
+                                        .anchor(Anchor::TopRight)
+                                        .snap_to_window_with_margin(px(8.))
+                                        .child(el),
+                                ))
+                            })),
                     ),
             )
     }
@@ -454,6 +473,7 @@ impl MaintenanceView {
 
 impl Render for MaintenanceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let stacked = f32::from(window.viewport_size().width) - CHROME_WIDTH < STACK_BELOW;
         let options = div()
             .flex()
             .flex_col()
@@ -487,7 +507,10 @@ impl Render for MaintenanceView {
                 2,
                 div()
                     .flex()
-                    .items_start()
+                    // Side by side when there's room; the update card goes under the
+                    // options in a narrow window.
+                    .when(stacked, |d| d.flex_col())
+                    .when(!stacked, |d| d.items_start())
                     .gap(px(20.))
                     .child(options)
                     .child(div().flex_1().min_w_0().child(self.render_side(cx))),

@@ -26,10 +26,11 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 const POLL: Duration = Duration::from_secs(1);
+/// Test-only (with `CLUEHOST_PIPE` set): open the search with this query, for captures.
+const TEST_SEARCH_ENV: &str = "CLUEHOST_TEST_LOGS_SEARCH";
 const FONT_MONO: &str = "Cascadia Mono";
 const ROW_HEIGHT: f32 = 22.;
 const LEVEL_WIDTH: f32 = 64.;
-const SEARCH_WIDTH: f32 = 260.;
 /// The floating "Jump to latest" pill, centered over the end of the list.
 const JUMP_WIDTH: f32 = 180.;
 /// How long "Log saved." stays up.
@@ -54,6 +55,7 @@ pub struct LogsView {
     export_result: Option<Result<(), ()>>,
     export_generation: u64,
     read_errors: ErrorLog,
+    test_search: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -84,6 +86,9 @@ impl LogsView {
             export_result: None,
             export_generation: 0,
             read_errors: ErrorLog::default(),
+            test_search: std::env::var_os("CLUEHOST_PIPE")
+                .and_then(|_| std::env::var(TEST_SEARCH_ENV).ok())
+                .filter(|q| !q.is_empty()),
             _subscriptions: vec![on_search],
         }
     }
@@ -244,13 +249,21 @@ impl LogsView {
     /// Closing the search clears it, so every line shows again.
     fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search_open = false;
+        // `set_value` sends no change event: clear the filter here too, or the list (and
+        // Export) would stay filtered with no field showing it.
         self.search.update(cx, |s, cx| s.set_value("", window, cx));
+        self.query.clear();
+        self.refilter(true);
         cx.notify();
     }
 
     /// DroidDeck's page header: the title, the level pills, then on the right the search
     /// (a field while open) and the square Export button.
-    fn render_header(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    fn render_header(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
         let focused = self.search.read(cx).focus_handle(cx).is_focused(window);
         let tabs: Vec<_> = LevelFilter::ALL
             .map(|f| {
@@ -273,7 +286,23 @@ impl LogsView {
                 }
             }))
             .child(page_title(TITLE).mr(px(10.)))
-            .child(pill_tabs("log-filters", tabs))
+            // While searching, the field takes the pills' place, as on Settings.
+            .child(if self.search_open {
+                field_frame(focused, 14.)
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(10.))
+                    .child(icon(Icon::Search, px(20.), Theme::TEXT_DIM))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(&self.search).appearance(false)),
+                    )
+                    .into_any_element()
+            } else {
+                pill_tabs("log-filters", tabs, window, cx).into_any_element()
+            })
             .child(
                 header_actions()
                     .when_some(self.export_result, |d, result| {
@@ -288,20 +317,6 @@ impl LogsView {
                                 .child(EXPORTED),
                             Err(()) => div().text_size(px(14.)).child(alert(EXPORT_FAILED)),
                         })
-                    })
-                    .when(self.search_open, |d| {
-                        d.child(
-                            field_frame(focused, 14.)
-                                .w(px(SEARCH_WIDTH))
-                                .gap(px(10.))
-                                .child(icon(Icon::Search, px(20.), Theme::TEXT_DIM))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .child(Input::new(&self.search).appearance(false)),
-                                ),
-                        )
                     })
                     .child(
                         icon_button(
@@ -475,6 +490,13 @@ impl LogsView {
 
 impl Render for LogsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(q) = self.test_search.take() {
+            self.open_search(window, cx);
+            self.search
+                .update(cx, |s, cx| s.set_value(q.clone(), window, cx));
+            self.query = q;
+            self.refilter(true);
+        }
         div()
             .id("logs")
             .flex()

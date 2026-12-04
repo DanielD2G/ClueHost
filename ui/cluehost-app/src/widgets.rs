@@ -132,6 +132,7 @@ pub fn tracked(text: &str) -> String {
 pub fn page_title(text: impl Into<SharedString>) -> Div {
     div()
         .flex()
+        .flex_none()
         .items_center()
         .min_h(px(44.))
         .font_family(Theme::FONT_DISPLAY)
@@ -418,6 +419,7 @@ impl Button {
 
 impl RenderOnce for Button {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (focus, ring) = keyboard_focus(self.id.clone(), self.enabled, window, cx);
         let (h, pad, text_size, radius, glyph) = match self.size {
             Size::Large => (px(52.), px(22.), px(16.), px(14.), px(22.)),
             Size::Regular => (px(44.), px(18.), px(15.), Theme::ROW_RADIUS, px(20.)),
@@ -450,10 +452,12 @@ impl RenderOnce for Button {
             .text_color(ink)
             .whitespace_nowrap()
             .when_some(self.icon, |d, g| d.child(icon(g, glyph, ink)))
-            .child(self.text);
+            .child(self.text)
+            .when(ring, |d| d.shadow(vec![focus_ring()]));
         let base = track_hover(base, &hover);
         if self.enabled {
-            base.cursor_pointer()
+            base.track_focus(&focus)
+                .cursor_pointer()
                 .active(move |s| s.bg(pressed))
                 .on_click(move |e, window, cx| on_click(e, window, cx))
         } else {
@@ -514,6 +518,7 @@ impl IconButton {
 
 impl RenderOnce for IconButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (focus, ring) = keyboard_focus(self.id.clone(), self.enabled, window, cx);
         let hover = hovered(self.id.clone(), window, cx);
         let t = ease_to(
             (self.id.clone(), "hover"),
@@ -552,10 +557,13 @@ impl RenderOnce for IconButton {
                     mix(Theme::TEXT_DIM, Theme::TEXT, 0.6 + 0.4 * t)
                 },
             ))
-            .when_some(self.tooltip, |d, text| d.tooltip(tooltip(text)));
+            .when_some(self.tooltip.clone(), |d, text| d.tooltip(tooltip(text)))
+            .when_some(self.tooltip, |d, text| d.aria_label(text))
+            .when(ring, |d| d.shadow(vec![focus_ring()]));
         let base = track_hover(base, &hover);
         if self.enabled {
-            base.cursor_pointer()
+            base.track_focus(&focus)
+                .cursor_pointer()
                 .on_click(move |e, window, cx| on_click(e, window, cx))
         } else {
             base.opacity(Theme::DISABLED)
@@ -682,14 +690,42 @@ impl RenderOnce for Toggle {
 // ---------- Pill tabs ----------
 
 /// DroidDeck's settings tabs: a row of outlined pills (graphite, line border); the selected
-/// one is navy (14 % blue) with a blue border and a short blue bar under its label.
-pub fn pill_tabs(id: impl Into<ElementId>, tabs: Vec<Tab>) -> Stateful<Div> {
+/// one is navy (14 % blue) with a blue border and a short blue bar under its label. The row
+/// takes the room left in a header and scrolls sideways when the window is too narrow for
+/// it, so the header's buttons always stay in view.
+pub fn pill_tabs(
+    id: impl Into<ElementId>,
+    tabs: Vec<Tab>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    let id: ElementId = id.into();
+    let scroll = window
+        .use_keyed_state(motion::child_id(id.clone(), "scroll"), cx, |_, _| {
+            gpui::ScrollHandle::new()
+        })
+        .read(cx)
+        .clone();
+    // A newly selected tab scrolls into view (a narrow window can hide the last ones).
+    let selected = tabs.iter().position(|t| t.selected);
+    let shown = window.use_keyed_state(motion::child_id(id.clone(), "shown"), cx, |_, _| None);
+    if *shown.read(cx) != selected {
+        shown.update(cx, |v, _| *v = selected);
+        if let Some(ix) = selected {
+            scroll.scroll_to_item(ix);
+        }
+    }
     div()
-        .id(id.into())
+        .id(id)
         .flex()
-        .flex_none()
+        .flex_1()
+        .min_w_0()
         .items_center()
         .gap(px(10.))
+        // Room for the focus ring, which the scroll would clip.
+        .p(px(3.))
+        .overflow_x_scroll()
+        .track_scroll(&scroll)
         .children(tabs)
 }
 
@@ -746,6 +782,7 @@ impl RenderOnce for Tab {
             window,
             cx,
         );
+        let (focus, ring) = keyboard_focus(self.id.clone(), true, window, cx);
         let rest = mix(Theme::SURFACE_VARIANT, Theme::TAB_HOVER, hot);
         let on_click = self.on_click.clone();
         let el = div()
@@ -756,8 +793,8 @@ impl RenderOnce for Tab {
             .items_center()
             .justify_center()
             .h(px(TAB_HEIGHT))
-            .min_w(px(104.))
-            .px(px(22.))
+            .min_w(px(92.))
+            .px(px(20.))
             .rounded_full()
             .bg(mix(rest, Theme::SELECTED, on))
             .border_1()
@@ -766,6 +803,8 @@ impl RenderOnce for Tab {
             .font_weight(gpui::FontWeight::BOLD)
             .text_color(mix(Theme::TEXT_DIM, Theme::TEXT, on.max(hot)))
             .whitespace_nowrap()
+            .track_focus(&focus)
+            .when(ring, |d| d.shadow(vec![focus_ring()]))
             .cursor_pointer()
             .on_click(move |e, window, cx| on_click(e, window, cx))
             .child(self.label)
@@ -786,15 +825,43 @@ pub fn confirm_popover(
     action: impl Into<SharedString>,
     enabled: bool,
     m: motion::MenuMotion,
-    on_cancel: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_cancel: impl Fn(&(), &mut Window, &mut App) + 'static,
     on_confirm: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_dismiss: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
 ) -> Stateful<Div> {
     let id: ElementId = id.into();
     let live = !m.closing;
+    // The popover takes the focus when it opens, so Esc reaches it even when nothing on the
+    // page had the focus (a pointer click on a rail item focuses nothing).
+    let focus = window
+        .use_keyed_state(motion::child_id(id.clone(), "focus"), cx, |_, cx| {
+            cx.focus_handle()
+        })
+        .read(cx)
+        .clone();
+    let focused_once =
+        window.use_keyed_state(motion::child_id(id.clone(), "opened"), cx, |_, _| false);
+    if live && !*focused_once.read(cx) {
+        focused_once.update(cx, |v, _| *v = true);
+        window.focus(&focus, cx);
+    }
+    let on_cancel = Rc::new(on_cancel);
+    let on_escape = on_cancel.clone();
     div()
         .id(id.clone())
-        .when(live, |d| d.occlude().on_mouse_down_out(on_dismiss))
+        .track_focus(&focus)
+        .when(live, |d| {
+            d.occlude().on_mouse_down_out(on_dismiss).on_key_down(
+                move |e: &gpui::KeyDownEvent, window, cx| {
+                    if e.keystroke.key == "escape" {
+                        on_escape(&(), window, cx);
+                        cx.stop_propagation();
+                    }
+                },
+            )
+        })
         .flex()
         .flex_col()
         .w(px(380.))
@@ -831,7 +898,7 @@ pub fn confirm_popover(
                     Kind::Text,
                     Size::Regular,
                     live,
-                    on_cancel,
+                    move |_, window, cx| on_cancel(&(), window, cx),
                 ))
                 .child(button(
                     motion::child_id(id, "confirm"),
@@ -1375,9 +1442,50 @@ impl RenderOnce for Hint {
     }
 }
 
+/// A button's focus handle, a Tab stop (Enter or Space then clicks it), and whether to
+/// show the focus ring: only when it was reached from the keyboard.
+fn keyboard_focus(
+    id: ElementId,
+    enabled: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> (gpui::FocusHandle, bool) {
+    let focus = window
+        .use_keyed_state(motion::child_id(id, "focus"), cx, |_, cx| {
+            cx.focus_handle().tab_stop(true)
+        })
+        .read(cx)
+        .clone();
+    let ring = enabled && focus.is_focused(window) && window.last_input_was_keyboard();
+    (focus, ring)
+}
+
+/// The keyboard focus ring around a button: a 2 px accent halo.
+pub fn focus_ring() -> BoxShadow {
+    shadow(Theme::ACCENT, px(0.), px(2.))
+}
+
+/// True when `slot` holds a close from the last half second, and empties it. A popover that
+/// closes on the mouse-down over its own trigger uses it so the click that follows doesn't
+/// open it again.
+pub fn just_closed(slot: &mut Option<std::time::Instant>) -> bool {
+    slot.take()
+        .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(500))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn just_closed_takes_a_recent_close_once() {
+        use std::time::{Duration, Instant};
+        let mut slot = Some(Instant::now());
+        assert!(just_closed(&mut slot));
+        assert!(slot.is_none() && !just_closed(&mut slot));
+        let mut old = Instant::now().checked_sub(Duration::from_secs(2));
+        assert!(!just_closed(&mut old));
+    }
 
     #[test]
     fn tracked_uppercases_and_spaces_letters() {

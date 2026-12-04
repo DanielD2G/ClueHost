@@ -134,6 +134,43 @@ pub fn count_matches(
         .count()
 }
 
+/// Why a tab shows a centered state instead of its fields.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Blocker {
+    NotConnected,
+    /// Loading the schema (0) or the values (1): the lit segments of the progress.
+    Loading(usize),
+    Problem(&'static str),
+}
+
+impl Blocker {
+    pub fn render(self) -> gpui::Div {
+        let (lead, text) = match self {
+            Blocker::NotConnected => (
+                StateLead::Glyph(Icon::CloudOff, Theme::TEXT_DIM),
+                NOT_CONNECTED,
+            ),
+            Blocker::Loading(done) => (StateLead::Loading(done), LOADING),
+            Blocker::Problem(text) => (StateLead::Glyph(Icon::Warning, Theme::WARNING), text),
+        };
+        centered_state(lead, text, None, None)
+    }
+}
+
+/// What a search with no hits shows: "no matches" (None) when some tab could search, else
+/// why none could: still loading if any tab is, otherwise the first tab's reason.
+pub fn empty_search_state(blockers: &[Option<Blocker>]) -> Option<Blocker> {
+    if blockers.iter().any(Option::is_none) {
+        return None;
+    }
+    blockers
+        .iter()
+        .flatten()
+        .find(|b| matches!(b, Blocker::Loading(_)))
+        .or_else(|| blockers.iter().flatten().next())
+        .copied()
+}
+
 /// The groups that start collapsed on a page: on Advanced, every one but the first.
 pub fn initially_collapsed(section: &SchemaSection) -> HashSet<String> {
     if section.id != "advanced" {
@@ -337,6 +374,28 @@ impl SettingsView {
             self.query = query;
             self.open.close_all();
             cx.notify();
+        }
+    }
+
+    /// Why this tab can't show its fields right now, if it can't.
+    pub fn blocker(&self) -> Option<Blocker> {
+        match &self.schema {
+            None if !self.connected => return Some(Blocker::NotConnected),
+            None => return Some(Blocker::Loading(0)),
+            Some(SchemaLoad::Unsupported) => return Some(Blocker::Problem(UNSUPPORTED)),
+            Some(SchemaLoad::Failed) => return Some(Blocker::Problem(LOAD_FAILED)),
+            Some(SchemaLoad::Ready(schema)) => {
+                if schema.section(self.section_id).is_none() {
+                    return Some(Blocker::Problem(LOAD_FAILED));
+                }
+            }
+        }
+        if self.values_loaded {
+            None
+        } else if self.values_failed {
+            Some(Blocker::Problem(LOAD_FAILED))
+        } else {
+            Some(Blocker::Loading(1))
         }
     }
 
@@ -802,37 +861,18 @@ impl SettingsView {
     fn render_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         // In search results a tab that can't show fields shows nothing (the page says when
         // nothing matches anywhere).
-        let searching = !self.query.is_empty();
-        let state = |lead: StateLead, text: &'static str| {
-            if searching {
+        if let Some(blocker) = self.blocker() {
+            if !self.query.is_empty() {
                 return div().into_any_element();
             }
-            centered_state(lead, text, None, None).into_any_element()
-        };
-        let problem =
-            |text: &'static str| state(StateLead::Glyph(Icon::Warning, Theme::WARNING), text);
-        let schema = match &self.schema {
-            None if !self.connected => {
-                return state(
-                    StateLead::Glyph(Icon::CloudOff, Theme::TEXT_DIM),
-                    NOT_CONNECTED,
-                )
-            }
-            None => return state(StateLead::Loading(0), LOADING),
-            Some(SchemaLoad::Unsupported) => return problem(UNSUPPORTED),
-            Some(SchemaLoad::Failed) => return problem(LOAD_FAILED),
-            Some(SchemaLoad::Ready(schema)) => schema.clone(),
+            return blocker.render().into_any_element();
+        }
+        let Some(SchemaLoad::Ready(schema)) = self.schema.clone() else {
+            return div().into_any_element();
         };
         let Some(section) = schema.section(self.section_id) else {
-            return problem(LOAD_FAILED);
+            return div().into_any_element();
         };
-        if !self.values_loaded {
-            return if self.values_failed {
-                problem(LOAD_FAILED)
-            } else {
-                state(StateLead::Loading(1), LOADING)
-            };
-        }
         let advanced = section.id == "advanced";
         let query = self.query.clone();
         let mut groups = Vec::new();
@@ -1078,6 +1118,26 @@ mod tests {
         assert_eq!(hits("nothing"), [0, 0, 0]);
         // Hidden fields don't count.
         assert_eq!(count_matches(&tabs[0], "", |f| f.key != "hevc_mode"), 1);
+    }
+
+    #[test]
+    fn a_search_with_no_hits_says_why() {
+        use Blocker::*;
+        // Some tab could search: plain "no matches".
+        assert_eq!(empty_search_state(&[None, Some(Loading(1))]), None);
+        // None could: loading wins, else the first reason.
+        assert_eq!(
+            empty_search_state(&[Some(Problem(UNSUPPORTED)), Some(Loading(1))]),
+            Some(Loading(1))
+        );
+        assert_eq!(
+            empty_search_state(&[Some(NotConnected), Some(NotConnected)]),
+            Some(NotConnected)
+        );
+        assert_eq!(
+            empty_search_state(&[Some(Problem(UNSUPPORTED)), Some(Problem(LOAD_FAILED))]),
+            Some(Problem(UNSUPPORTED))
+        );
     }
 
     #[test]

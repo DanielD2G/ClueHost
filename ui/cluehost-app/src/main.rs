@@ -112,10 +112,16 @@ fn open_main_window(
     has_tray: bool,
     cx: &mut App,
 ) -> gpui::Result<AnyWindowHandle> {
+    // Test-only (with `CLUEHOST_PIPE` set): open this many px wide (800 or more), for
+    // captures at the narrowest window without resizing it by hand.
+    let width = std::env::var_os("CLUEHOST_PIPE")
+        .and_then(|_| std::env::var("CLUEHOST_TEST_WIDTH").ok())
+        .and_then(|w| w.parse::<f32>().ok())
+        .map_or(1000., |w| w.max(800.));
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
-            size(px(1000.), px(720.)),
+            size(px(width), px(720.)),
             cx,
         ))),
         window_min_size: Some(size(px(800.), px(560.))),

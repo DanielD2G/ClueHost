@@ -138,6 +138,16 @@ impl AppsView {
         }
     }
 
+    /// Leaving the page closes its menu and delete popover: a pairing request can switch
+    /// pages without a click.
+    pub fn set_selected(&mut self, selected: bool, cx: &mut Context<Self>) {
+        if !selected && (self.menu_for.is_some() || self.confirm_delete.is_some()) {
+            self.menu_for = None;
+            self.confirm_delete = None;
+            cx.notify();
+        }
+    }
+
     /// Pipe connection changes. Connecting loads the list; an open panel keeps its edits
     /// and can't save until the host is back.
     pub fn set_connected(&mut self, connected: bool, cx: &mut Context<Self>) {
@@ -790,6 +800,30 @@ impl AppsView {
                     .child(el),
             ))
         };
+        let popover = p.shown.then(|| {
+            let (uuid, closed_uuid) = (app.uuid.clone(), app.uuid.clone());
+            confirm_popover(
+                SharedString::from(format!("delete-confirm-{}", app.uuid)),
+                delete_confirm(&app.name),
+                DELETE,
+                self.connected && !self.busy,
+                p,
+                cx.listener(|this, _, _, cx| {
+                    this.confirm_delete = None;
+                    cx.notify();
+                }),
+                cx.listener(move |this, _, _, cx| this.delete(uuid.clone(), cx)),
+                cx.listener(move |this, _, _, cx| {
+                    this.confirm_delete = None;
+                    // The press may be on this tile's "⋯": don't open its menu on the click.
+                    this.menu_closed = Some((closed_uuid.clone(), Instant::now()));
+                    cx.notify();
+                }),
+                window,
+                cx,
+            )
+            .into_any_element()
+        });
         div()
             .relative()
             .flex_none()
@@ -808,28 +842,7 @@ impl AppsView {
                     self.render_menu(index, app, m, cx).into_any_element(),
                 ))
             })
-            .when(p.shown, |d| {
-                let uuid = app.uuid.clone();
-                d.child(below(
-                    confirm_popover(
-                        SharedString::from(format!("delete-confirm-{}", app.uuid)),
-                        delete_confirm(&app.name),
-                        DELETE,
-                        self.connected && !self.busy,
-                        p,
-                        cx.listener(|this, _, _, cx| {
-                            this.confirm_delete = None;
-                            cx.notify();
-                        }),
-                        cx.listener(move |this, _, _, cx| this.delete(uuid.clone(), cx)),
-                        cx.listener(|this, _, _, cx| {
-                            this.confirm_delete = None;
-                            cx.notify();
-                        }),
-                    )
-                    .into_any_element(),
-                ))
-            })
+            .children(popover.map(below))
     }
 
     fn render_menu(

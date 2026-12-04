@@ -9,7 +9,9 @@ use crate::maintenance::MaintenanceView;
 use crate::motion::{self, ease_to, fade, hovered, mix, spring_to, track_hover};
 use crate::pairing::model::{Mode, REQUEST_CHIP};
 use crate::pairing::{PairingEvent, PairingView};
-use crate::settings::{SchemaLoad, SettingsView, NO_MATCHES, SEARCH_PLACEHOLDER};
+use crate::settings::{
+    empty_search_state, SchemaLoad, SettingsView, NO_MATCHES, SEARCH_PLACEHOLDER,
+};
 use crate::theme::Theme;
 use crate::titlebar::{self, title_bar};
 use crate::widgets::{
@@ -378,6 +380,10 @@ impl Shell {
         self.maintenance.update(cx, |m, cx| {
             m.set_selected(section == Section::Maintenance, cx)
         });
+        self.apps
+            .update(cx, |a, cx| a.set_selected(section == Section::Apps, cx));
+        self.pairing
+            .update(cx, |p, cx| p.set_selected(section == Section::Pairing, cx));
         self.sync_settings_selection(cx);
         cx.notify();
     }
@@ -702,7 +708,7 @@ impl Shell {
                 )
                 .into_any_element()
         } else {
-            pill_tabs("settings-tabs", tabs).into_any_element()
+            pill_tabs("settings-tabs", tabs, window, cx).into_any_element()
         };
         let header = page_header()
             .id("settings-header")
@@ -757,12 +763,18 @@ impl Shell {
                     .overflow_y_scroll()
                     .children(self.settings.iter().cloned())
                     .when(hits == 0, |d| {
-                        d.child(centered_state(
-                            StateLead::Glyph(Icon::Search, Theme::TEXT_DIM),
-                            NO_MATCHES,
-                            None,
-                            None,
-                        ))
+                        // Offline, unsupported or still loading says so, not "no matches".
+                        let blockers: Vec<_> =
+                            self.settings.iter().map(|v| v.read(cx).blocker()).collect();
+                        d.child(match empty_search_state(&blockers) {
+                            Some(blocker) => blocker.render(),
+                            None => centered_state(
+                                StateLead::Glyph(Icon::Search, Theme::TEXT_DIM),
+                                NO_MATCHES,
+                                None,
+                                None,
+                            ),
+                        })
                     })
                     .child(div().h(px(12.))),
             )
@@ -890,6 +902,22 @@ impl Shell {
                     .min_w_0()
                     .h_full()
                     .bg(Theme::BG)
+                    // A protocol mismatch stays in sight, in the empty left of the title bar
+                    // (plain text: no hitbox, so the strip still drags the window).
+                    .children(status_text(&self.connection).1.map(|warning| {
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left(px(40.))
+                            .h(titlebar::HEIGHT)
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .text_size(px(13.))
+                            .text_color(Theme::WARNING)
+                            .child(icon(Icon::Warning, px(16.), Theme::WARNING))
+                            .child(warning)
+                    }))
                     // The content starts under the title bar strip: whatever scrolls never
                     // ends up under the drag area or the caption buttons.
                     .child(

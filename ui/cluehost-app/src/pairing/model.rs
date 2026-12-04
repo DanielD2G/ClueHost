@@ -269,6 +269,11 @@ impl PairingModel {
 
     /// Empieza una llamada de la lista. No si hay otra llamada en curso. Limpia un error
     /// viejo pero deja un aviso de éxito reciente.
+    /// Whether a list call (rename, unpair) can start now.
+    pub fn can_list_call(&self) -> bool {
+        !self.busy && !self.list_busy
+    }
+
     pub fn begin_list_call(&mut self) -> bool {
         if self.busy || self.list_busy {
             return false;
@@ -751,10 +756,13 @@ mod tests {
     fn list_calls_respect_busy() {
         let mut m = connected();
         m.busy = true;
+        assert!(!m.can_list_call());
         assert!(!m.begin_list_call(), "no mientras se envía el PIN");
         m.busy = false;
+        assert!(m.can_list_call());
         assert!(m.begin_list_call());
         assert!(m.list_busy);
+        assert!(!m.can_list_call(), "la confirmación se atenúa");
         assert!(!m.begin_list_call(), "una a la vez");
         m.on_list_result(&Ok(json!({})));
         assert!(!m.list_busy);
