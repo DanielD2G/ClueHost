@@ -4,25 +4,79 @@ use serde_json::Value;
 
 pub const TITLE: &str = "Maintenance";
 pub const VERSION_TITLE: &str = "Version";
-pub const VDD_TITLE: &str = "Virtual display driver";
-pub const WARP_TITLE: &str = "Software rendering";
-pub const VIGEM_TITLE: &str = "Gamepad driver (ViGEm)";
-pub const RESTART_TITLE: &str = "Restart host";
+pub const DRIVERS_TITLE: &str = "Drivers";
 pub const UPDATES_TITLE: &str = "Updates";
+pub const SECTIONS: &str = "Sections";
+pub const HOST_TITLE: &str = "Host";
+pub const VDD_TITLE: &str = "Virtual display driver";
+pub const VDD_ABOUT: &str = "Creates the screen a stream shows.";
+pub const WARP_TITLE: &str = "Software rendering";
+pub const WARP_OK: &str = "Windows draws the screen with the GPU.";
+pub const VIGEM_TITLE: &str = "Gamepad driver (ViGEm)";
+pub const VIGEM_ABOUT: &str = "Turns a client's gamepad into a controller on this PC.";
+pub const RESTART_TITLE: &str = "Restart host";
+pub const RESTART_ABOUT: &str = "Ends any stream and starts the host again.";
 pub const RESTART: &str = "Restart";
-pub const RESTART_CONFIRM: &str = "Restart the host? Any stream will end.";
+pub const RESTART_ASK: &str = "Restart the host?";
+pub const RESTART_BODY: &str = "Any stream will end. The host is back in a few seconds.";
 pub const CHECK_UPDATES: &str = "Check for updates";
 pub const CHECKING: &str = "Checking…";
+pub const NOT_CHECKED: &str = "Not checked yet.";
 pub const OPEN_RELEASE: &str = "Open release page";
 pub const NOT_DETECTED: &str = "Not detected";
+pub const DETECTED: &str = "Detected";
 pub const WARP_FIX: &str = "Restart the PC to fix it.";
 /// When the host reports software rendering without a message.
 pub const WARP_FALLBACK: &str = "Windows is drawing the screen without the GPU.";
 pub const NOT_INSTALLED: &str = "Not installed";
 pub const NEEDED_FOR_GAMEPADS: &str = "Needed for gamepads";
 pub const RESTART_FAILED: &str = "Couldn't restart the host.";
+pub const RESTART_FAILED_BODY: &str = "Check the host log, then try again.";
 pub const UNKNOWN: &str = "Unknown";
 pub const RESTARTING: &str = "Restarting…";
+pub const CONNECTED: &str = "Connected";
+pub const OFFLINE: &str = "Offline";
+pub const OFFLINE_TITLE: &str = "Host not connected";
+pub const OFFLINE_BODY: &str = "Start ClueHost on this PC; the status shows up here.";
+pub const HINT_TITLE: &str = "Read live";
+pub const HINT_BODY: &str = "The status refreshes every 5 seconds while this page is open.";
+
+/// The sections of the list column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Section {
+    Version,
+    Drivers,
+    Updates,
+}
+
+impl Section {
+    pub const ALL: [Section; 3] = [Section::Version, Section::Drivers, Section::Updates];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Section::Version => VERSION_TITLE,
+            Section::Drivers => DRIVERS_TITLE,
+            Section::Updates => UPDATES_TITLE,
+        }
+    }
+
+    /// A `CLUEHOST_TEST_MAINTENANCE_SECTION` value.
+    pub fn from_id(id: &str) -> Option<Section> {
+        Section::ALL.into_iter().find(|s| s.title().eq_ignore_ascii_case(id))
+    }
+
+    pub fn index(self) -> usize {
+        Section::ALL.iter().position(|s| *s == self).unwrap_or(0)
+    }
+}
+
+/// How many drivers need attention: the display driver not ready, software rendering on,
+/// a needed gamepad driver missing.
+pub fn driver_issues(status: &Status) -> usize {
+    usize::from(!vdd_is_ready(&status.vdd))
+        + usize::from(status.warp.software_rendering)
+        + usize::from(!status.vigem.installed && status.vigem.required)
+}
 
 /// True when a new status carries a different host version than the last one, so a cached
 /// update-check result no longer applies. The first status never counts as a change.
@@ -160,6 +214,29 @@ pub fn vigem_text(vigem: &Vigem) -> (String, Option<&'static str>) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn sections_map_to_their_titles() {
+        assert_eq!(Section::ALL.map(Section::title), ["Version", "Drivers", "Updates"]);
+        assert_eq!(Section::from_id("drivers"), Some(Section::Drivers));
+        assert_eq!(Section::from_id("nope"), None);
+        assert_eq!(Section::Updates.index(), 2);
+    }
+
+    #[test]
+    fn driver_issues_count_what_needs_attention() {
+        let mut s = Status {
+            vdd: "ready".into(),
+            ..Status::default()
+        };
+        assert_eq!(driver_issues(&s), 0);
+        s.vigem.required = true;
+        assert_eq!(driver_issues(&s), 1);
+        s.vigem.installed = true;
+        s.warp.software_rendering = true;
+        s.vdd = "failed".into();
+        assert_eq!(driver_issues(&s), 2);
+    }
 
     #[test]
     fn version_change_detection() {

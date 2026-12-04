@@ -6,7 +6,7 @@
 use super::{empty_search_state, SchemaLoad, SettingsView};
 use crate::keys;
 use crate::library::{
-    btn, caps_label, empty_state, filter_frame, kbds, list_column, sel_pill, strip_hero, BtnKind,
+    btn, foot_hint, caps_label, empty_state, filter_frame, kbds, list_column, sel_pill, strip_hero, BtnKind,
     LIST_PAD_TOP, LIST_W, ROW_H,
 };
 use crate::motion::{self, child_id, ease_to, fade, hovered, mix, rise, track_hover};
@@ -376,7 +376,7 @@ impl SettingsPage {
             .pb(px(12.))
             .child(cats)
             .children(toc);
-        list_column(head, body, Some(foot_hint().into_any_element())).into_any_element()
+        list_column(head, body, Some(foot_hint(HINT_TITLE, HINT_BODY).into_any_element())).into_any_element()
     }
 
     fn render_results(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -504,37 +504,6 @@ fn cat_row(
                 .child(count.to_string()),
         );
     track_hover(el, &hover)
-}
-
-/// The list's foot (`.foothint`): an info glyph, what applies when, in a line-bordered box.
-fn foot_hint() -> gpui::Div {
-    div()
-        .flex()
-        .flex_none()
-        .gap(px(10.))
-        .m(px(12.))
-        .py(px(12.))
-        .px(px(14.))
-        .border_1()
-        .border_color(Theme::LINE)
-        .rounded(px(12.))
-        .text_size(px(12.))
-        .text_color(Theme::TEXT_DIM)
-        .child(div().flex_none().mt(px(1.)).child(icon(Icon::Info, px(16.), Theme::ACCENT)))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .min_w_0()
-                .child(
-                    div()
-                        .text_size(px(12.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(Theme::TEXT)
-                        .child(HINT_TITLE),
-                )
-                .child(HINT_BODY),
-        )
 }
 
 #[cfg(test)]

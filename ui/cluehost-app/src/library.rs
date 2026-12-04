@@ -844,6 +844,38 @@ pub fn sel_pill(id: impl Into<ElementId>, top: Option<f32>, window: &mut Window,
     })
 }
 
+/// A list's foot (`.foothint`): an info glyph, a bold line and a dim one, in a line-bordered
+/// box.
+pub fn foot_hint(title: &str, body: &str) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .gap(px(10.))
+        .m(px(12.))
+        .py(px(12.))
+        .px(px(14.))
+        .border_1()
+        .border_color(Theme::LINE)
+        .rounded(px(12.))
+        .text_size(px(12.))
+        .text_color(Theme::TEXT_DIM)
+        .child(div().flex_none().mt(px(1.)).child(icon(Icon::Info, px(16.), Theme::ACCENT)))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(Theme::TEXT)
+                        .child(title.to_owned()),
+                )
+                .child(body.to_owned()),
+        )
+}
+
 /// The foot's button (`.addbtn`): 36 px, tracked UPPERCASE 600 12.5, a + glyph.
 pub fn add_button(
     id: impl Into<ElementId>,

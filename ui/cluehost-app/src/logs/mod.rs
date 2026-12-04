@@ -8,7 +8,7 @@ pub mod model;
 
 use crate::keys;
 use crate::library::{
-    btn, caps_label, card, filter_frame, highlighted, kbds, list_column, sel_pill, status_chip,
+    btn, foot_hint, caps_label, card, filter_frame, highlighted, kbds, list_column, sel_pill, status_chip,
     strip_hero, toast, ChipTone, LIST_PAD_TOP, LIST_W, ROW_H,
 };
 use crate::motion::{child_id, ease_to, fade, hovered, rise, track_hover, HOVER_MS};
@@ -377,7 +377,7 @@ impl LogsView {
                 )
                 .children(rows),
         );
-        list_column(head, body, Some(foot_hint().into_any_element())).into_any_element()
+        list_column(head, body, Some(foot_hint(HINT_TITLE, HINT_BODY).into_any_element())).into_any_element()
     }
 
     fn render_detail(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -529,37 +529,6 @@ impl Render for LogsView {
             .child(detail)
             .children(saved)
     }
-}
-
-/// The list's foot (`.foothint`).
-fn foot_hint() -> gpui::Div {
-    div()
-        .flex()
-        .flex_none()
-        .gap(px(10.))
-        .m(px(12.))
-        .py(px(12.))
-        .px(px(14.))
-        .border_1()
-        .border_color(Theme::LINE)
-        .rounded(px(12.))
-        .text_size(px(12.))
-        .text_color(Theme::TEXT_DIM)
-        .child(div().flex_none().mt(px(1.)).child(icon(Icon::Info, px(16.), Theme::ACCENT)))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .min_w_0()
-                .child(
-                    div()
-                        .text_size(px(12.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(Theme::TEXT)
-                        .child(HINT_TITLE),
-                )
-                .child(HINT_BODY),
-        )
 }
 
 /// Where the save dialog opens: Documents, else the user folder.
