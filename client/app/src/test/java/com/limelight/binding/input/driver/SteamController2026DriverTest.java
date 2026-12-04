@@ -661,4 +661,92 @@ public class SteamController2026DriverTest {
         assertEquals(SteamController2026Driver.SETTING_STEAM_WATCHDOG_ENABLE, stopReports.get(2)[9]);
         assertEquals(1, stopReports.get(2)[10]);
     }
+
+    @Test
+    public void idlePuckStaysOpenWithoutAnnouncingUntilControllerLinksAndHandlesDisconnect() throws Exception {
+        UsbDevice puck = sc26Device("/dev/bus/usb/001/032", SteamController2026Driver.PRODUCT_ID_PUCK);
+        UsbDeviceConnection conn = Shadow.newInstanceOf(UsbDeviceConnection.class);
+        SteamController2026Driver driver = new SteamController2026Driver(puck, conn, 6, listener);
+        assertTrue(driver.isPuck());
+        assertFalse("idle puck must start unlinked", driver.isLinked());
+
+        // Hold reads so the puck stays open and idle without failing fast.
+        UsbPads.Connection.readGate = new java.util.concurrent.CountDownLatch(1);
+        assertTrue(driver.start());
+        try {
+            UsbPads.await(UsbPads.Connection.readHeld::get);
+            assertFalse("idle puck must not announce before a controller links", listener.has("added"));
+            assertFalse(driver.isLinked());
+            assertEquals("idle puck must not send lizard-disable or attribute probes",
+                    0, UsbPads.Connection.controlOuts.size());
+
+            // Stray battery or disconnect report while idle keeps puck unlinked and silent.
+            byte[] batt = new byte[SteamController2026Driver.BATTERY_REPORT_SIZE];
+            batt[0] = SteamController2026Driver.BATTERY_REPORT_ID;
+            batt[1] = 2;
+            batt[2] = 80;
+            driver.handleReport(batt, batt.length);
+            driver.handleReport(new byte[]{
+                    SteamController2026Driver.WIRELESS_EVENT_REPORT_ID,
+                    SteamController2026Driver.WIRELESS_EVENT_DISCONNECT
+            }, 2);
+            assertFalse(driver.isLinked());
+            assertFalse(listener.has("added"));
+            assertFalse(listener.has("removed"));
+
+            // Controller links via wireless 0x45 input report: transitions linked, probes, and announces.
+            byte[] wirelessInput = new byte[SteamController2026Driver.INPUT_REPORT_WIRELESS_SIZE];
+            wirelessInput[0] = SteamController2026Driver.INPUT_REPORT_WIRELESS_ID;
+            ByteBuffer.wrap(wirelessInput, 2, 4).order(ByteOrder.LITTLE_ENDIAN)
+                    .putInt(SteamController2026Driver.SC26_BTN_A);
+            driver.handleReport(wirelessInput, wirelessInput.length);
+            assertTrue(driver.isLinked());
+            assertEquals(1, listener.count("added"));
+            assertTrue(listener.has("state"));
+            assertTrue("linking must disable lizard mode on hardware",
+                    UsbPads.Connection.controlOuts.size() >= 2);
+
+            // Wireless disconnect (0x46, 1) announces removal while keeping the USB puck open.
+            driver.handleReport(new byte[]{
+                    SteamController2026Driver.WIRELESS_EVENT_REPORT_ID,
+                    SteamController2026Driver.WIRELESS_EVENT_DISCONNECT
+            }, 2);
+            assertFalse(driver.isLinked());
+            assertTrue(driver.isPuckStillOpen());
+            assertEquals(1, listener.count("removed"));
+            assertEquals("USB puck handle must remain open across wireless disconnect",
+                    0, UsbPads.Connection.closes.get());
+
+            // Re-linking via 0x79 connect event announces again cleanly.
+            driver.handleReport(new byte[]{
+                    SteamController2026Driver.WIRELESS_EVENT_ALT_REPORT_ID,
+                    SteamController2026Driver.WIRELESS_EVENT_CONNECT
+            }, 2);
+            assertTrue(driver.isLinked());
+            assertEquals(2, listener.count("added"));
+        } finally {
+            UsbPads.releaseReads();
+            driver.stop();
+            UsbPads.await(() -> UsbPads.Connection.closes.get() == 1);
+        }
+    }
+
+    @Test
+    public void idlePuckStopDoesNotNotifyRemovedOrRestoreLizardMode() throws Exception {
+        UsbDevice puck = sc26Device("/dev/bus/usb/001/033", SteamController2026Driver.PRODUCT_ID_PUCK);
+        UsbDeviceConnection conn = Shadow.newInstanceOf(UsbDeviceConnection.class);
+        SteamController2026Driver driver = new SteamController2026Driver(puck, conn, 7, listener);
+        UsbPads.Connection.readGate = new java.util.concurrent.CountDownLatch(1);
+        assertTrue(driver.start());
+        UsbPads.await(UsbPads.Connection.readHeld::get);
+
+        UsbPads.Connection.inputReport = null;
+        UsbPads.releaseReads();
+        driver.stop();
+        UsbPads.await(() -> UsbPads.Connection.closes.get() == 1);
+        assertFalse("idle puck must never call deviceAdded", listener.has("added"));
+        assertFalse("idle puck must never call deviceRemoved", listener.has("removed"));
+        assertEquals("idle puck must not send lizard restore reports on stop",
+                0, UsbPads.Connection.controlOuts.size());
+    }
 }

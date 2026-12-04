@@ -175,6 +175,12 @@ final class ControllerDeviceClassifier {
         UsbManager usbManager = (UsbManager) context.getSystemService(Context.USB_SERVICE);
         if (usbManager != null) {
             for (UsbDevice dev : usbManager.getDeviceList().values()) {
+                // Wireless SC26 puck (28de:1304) stays enumerated when no controller is linked;
+                // do not inflate the launch mask ahead of an actual controller link (nightjar#279).
+                if (com.limelight.binding.input.driver.SteamController2026Driver.isPuckDevice(
+                        dev.getVendorId(), dev.getProductId())) {
+                    continue;
+                }
                 // Skip devices already counted as joystick InputDevices, while letting SC26 count
                 // even when its kernel boot mouse/keyboard InputDevice is present.
                 boolean isSc26 = com.limelight.binding.input.driver.SteamController2026Driver.canClaimDevice(dev);

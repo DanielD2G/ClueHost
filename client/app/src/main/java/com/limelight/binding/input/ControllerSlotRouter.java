@@ -612,6 +612,8 @@ final class ControllerSlotRouter {
         int count = 0;
         for (UsbDevice device : usbManager.getDeviceList().values()) {
             if (com.limelight.binding.input.driver.SteamController2026Driver.canClaimDevice(device)
+                    && !com.limelight.binding.input.driver.SteamController2026Driver.isPuckDevice(
+                            device.getVendorId(), device.getProductId())
                     && usbManager.hasPermission(device)
                     && !com.limelight.binding.usb.UsbForwarding.isForwardingDevice(device)
                     && !handler.failedUsbDevices.contains(device.getDeviceId())) {

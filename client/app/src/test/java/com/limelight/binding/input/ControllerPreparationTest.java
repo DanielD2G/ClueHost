@@ -692,6 +692,17 @@ public class ControllerPreparationTest {
             assertEquals("SC26 must still be counted in gcmap despite kernel boot mouse InputDevice",
                     1, ControllerDeviceClassifier.getAttachedControllerMask(activity.get()));
 
+            // An idle wireless puck (28de:1304) must NOT inflate gcmap before a controller links.
+            android.hardware.usb.UsbDevice puck = org.robolectric.shadow.api.Shadow.newInstanceOf(android.hardware.usb.UsbDevice.class);
+            ReflectionHelpers.setField(puck, "mName", "/dev/bus/usb/001/100");
+            ReflectionHelpers.setField(puck, "mVendorId", com.limelight.binding.input.driver.SteamController2026Driver.VALVE_VENDOR_ID);
+            ReflectionHelpers.setField(puck, "mProductId", com.limelight.binding.input.driver.SteamController2026Driver.PRODUCT_ID_PUCK);
+            ReflectionHelpers.setField(puck, "mConfigurations", new android.hardware.usb.UsbConfiguration[0]);
+            ReflectionHelpers.setField(puck, "mInterfaces", new android.hardware.usb.UsbInterface[]{vendorIf});
+            usbManager(activity.get()).addOrUpdateUsbDevice(puck, true);
+            assertEquals("Idle wireless puck must not add a phantom slot to gcmap",
+                    1, ControllerDeviceClassifier.getAttachedControllerMask(activity.get()));
+
             // 1. Default Steam mode: sends 0x5500_0008 before LI_CTYPE_STEAM arrival and keeps 0x4000 & 0x40_0000.
             byte[] fakeAttrs = new byte[com.limelight.binding.input.driver.SteamController2026Driver.STEAM_ATTRIBUTES_BYTES];
             fakeAttrs[12] = 0x01; // non-zero valid_mask
