@@ -6,7 +6,13 @@ if ([Security.Cryptography.X509Certificates.X509Certificate2]::GetCertContentTyp
     throw 'The public certificate must contain one raw certificate, never PKCS12/private-key material.'
 }
 $certificate = [Security.Cryptography.X509Certificates.X509Certificate2]::new($certificateBytes)
-if ($certificate.HasPrivateKey -or $certificate.Subject -cne $certificate.Issuer -or $certificate.Subject -cne 'CN=Nonary Nightly VHF Gamepad Signing' -or $certificate.NotBefore.ToUniversalTime() -gt [DateTime]::UtcNow -or $certificate.NotAfter.ToUniversalTime() -lt [DateTime]::UtcNow) {
+# ClueHost's own signer: its subject, and the exact thumbprint the gamepad's install.ps1 pins.
+$pinSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../src_assets/windows/drivers/vhf-gamepad/install.ps1') -Raw
+$pinnedThumbprint = [regex]::Match($pinSource, "(?m)^\`$pinnedGamepadSignerThumbprint = '([0-9A-Fa-f]{40})'").Groups[1].Value
+if (-not $pinnedThumbprint -or $certificate.Thumbprint -ine $pinnedThumbprint) {
+    throw "The bundled gamepad certificate $($certificate.Thumbprint) isn't the signer pinned in install.ps1 ('$pinnedThumbprint')."
+}
+if ($certificate.HasPrivateKey -or $certificate.Subject -cne $certificate.Issuer -or $certificate.Subject -cne 'CN=ClueHost Driver Signing' -or $certificate.NotBefore.ToUniversalTime() -gt [DateTime]::UtcNow -or $certificate.NotAfter.ToUniversalTime() -lt [DateTime]::UtcNow) {
     throw 'Expected a current, self-issued public daily gamepad certificate with the pinned subject.'
 }
 $constraints = @($certificate.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.19' })
