@@ -9,6 +9,7 @@
 #pragma once
 
 // standard includes
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -34,7 +35,8 @@ namespace apps_store {
   /// Index of the app with this uuid in file_tree["apps"].
   std::optional<std::size_t> find_index(const nlohmann::json &file_tree, std::string_view uuid);
 
-  /// {"apps":[{uuid,name,cmd,working_dir,has_cover,system}]}. has_cover = a non-empty image-path.
+  /// {"apps":[{uuid,name,cmd,working_dir,has_cover,system,library_key}]}. has_cover = a
+  /// non-empty image-path; library_key is "" for apps the game library doesn't manage.
   nlohmann::json summarize(const nlohmann::json &file_tree);
 
   /**
@@ -45,6 +47,34 @@ namespace apps_store {
    *          An edit whose uuid isn't in the file throws std::out_of_range.
    */
   nlohmann::json upsert(nlohmann::json file_tree, const nlohmann::json &edit, const std::string &new_uuid);
+
+  /// Field that marks an app as managed by the desktop app's game library, holding its stable
+  /// key ("steam:292030", "xbox:Microsoft.Limitless", …).
+  inline constexpr const char *LIBRARY_KEY_FIELD = "library-key";
+  /// Seconds the host waits for a library launcher to close its game when the session ends.
+  inline constexpr int LIBRARY_EXIT_TIMEOUT_SECS = 30;
+
+  /// What sync_library did.
+  struct library_sync_t {
+    nlohmann::json file_tree;
+    /// {key: uuid} for every entry of the sync, so the caller can put covers on them.
+    nlohmann::json uuids = nlohmann::json::object();
+    int added = 0;
+    int updated = 0;
+    int removed = 0;
+  };
+
+  /**
+   * @brief Reconcile the library-managed apps with `entries` ([{key, name, cmd, working_dir,
+   *        undo}], already validated, keys unique).
+   * @details A managed app whose key is listed gets the entry's name, cmd and working-dir, the
+   *          launcher's fixed settings (auto-detach and wait-all off, exit-timeout
+   *          LIBRARY_EXIT_TIMEOUT_SECS) and a single non-elevated prep-cmd whose undo is the
+   *          entry's (none when it is empty); its uuid, cover, position and other fields stay.
+   *          A managed app whose key is not listed is removed. New keys are appended with
+   *          new_uuid(). Apps without a library key are never touched.
+   */
+  library_sync_t sync_library(nlohmann::json file_tree, const nlohmann::json &entries, const std::function<std::string()> &new_uuid);
 
   /// Remove the app with this uuid. A system app is recorded under removed-system-apps.
   nlohmann::json remove(nlohmann::json file_tree, const std::string &uuid);

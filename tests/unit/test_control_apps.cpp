@@ -139,7 +139,8 @@ TEST(ControlApps, summarize_marks_system_apps) {
   EXPECT_TRUE(s["apps"][0]["has_cover"].get<bool>());
   EXPECT_EQ(s["apps"][4]["cmd"], "");
   EXPECT_EQ(s["apps"][4]["working_dir"], "");
-  EXPECT_EQ(game.size(), 6u);  // only the summary fields
+  EXPECT_EQ(game["library_key"], "");
+  EXPECT_EQ(game.size(), 7u);  // only the summary fields
 }
 
 TEST(ControlApps, summarize_tolerates_malformed_entries) {
@@ -498,4 +499,141 @@ TEST(ControlApps, mutations_publish_apps_changed) {
   EXPECT_EQ(f.apps_changed(), 4);
   EXPECT_EQ(f.stored.size(), 4u);
   EXPECT_EQ(f.events.size(), 4u);
+}
+
+// ---- apps.sync (the desktop app's game library) ----
+
+namespace {
+  nlohmann::json lib_entry(const std::string &key, const std::string &name, const std::string &undo = "revert.exe") {
+    return {{"key", key}, {"name", name}, {"cmd", "launch.exe --key " + key}, {"working_dir", "C:/Launch"}, {"undo", undo}};
+  }
+
+  const nlohmann::json *find_by_key(const nlohmann::json &tree, const std::string &key) {
+    for (const auto &app : tree["apps"]) {
+      if (app.value(apps_store::LIBRARY_KEY_FIELD, std::string {}) == key) {
+        return &app;
+      }
+    }
+    return nullptr;
+  }
+}  // namespace
+
+TEST(ControlApps, sync_library_adds_updates_and_removes_only_managed_apps) {
+  int n = 0;
+  auto first = apps_store::sync_library(sample_tree(), nlohmann::json::array({lib_entry("steam:1", "One"), lib_entry("xbox:Two", "Two")}), [&n] {
+    return "lib-" + std::to_string(++n);
+  });
+  EXPECT_EQ(first.added, 2);
+  EXPECT_EQ(first.updated, 0);
+  EXPECT_EQ(first.removed, 0);
+  ASSERT_EQ(first.file_tree["apps"].size(), 7u);
+  EXPECT_EQ(first.uuids["steam:1"], "lib-1");
+  EXPECT_EQ(first.uuids["xbox:Two"], "lib-2");
+
+  const auto &one = *find_by_key(first.file_tree, "steam:1");
+  EXPECT_EQ(one["name"], "One");
+  EXPECT_EQ(one["cmd"], "launch.exe --key steam:1");
+  EXPECT_EQ(one["working-dir"], "C:/Launch");
+  EXPECT_EQ(one["auto-detach"], false);
+  EXPECT_EQ(one["wait-all"], false);
+  EXPECT_EQ(one["exit-timeout"], apps_store::LIBRARY_EXIT_TIMEOUT_SECS);
+  ASSERT_EQ(one["prep-cmd"].size(), 1u);
+  EXPECT_EQ(one["prep-cmd"][0]["undo"], "revert.exe");
+  EXPECT_EQ(one["prep-cmd"][0]["do"], "");
+  EXPECT_EQ(one["prep-cmd"][0]["elevated"], false);
+
+  // The user put a cover on One and moved it first; the next sync keeps both, renames it,
+  // drops Two and adds Three.
+  auto tree = first.file_tree;
+  for (auto &app : tree["apps"]) {
+    if (app.value(apps_store::LIBRARY_KEY_FIELD, std::string {}) == "steam:1") {
+      app["image-path"] = "C:/covers/one.png";
+    }
+  }
+  tree = apps_store::reorder(std::move(tree), {"lib-1"});
+  auto second = apps_store::sync_library(std::move(tree), nlohmann::json::array({lib_entry("steam:1", "One renamed", ""), lib_entry("epic:3", "Three")}), [&n] {
+    return "lib-" + std::to_string(++n);
+  });
+  EXPECT_EQ(second.added, 1);
+  EXPECT_EQ(second.updated, 1);
+  EXPECT_EQ(second.removed, 1);
+  const auto &apps = second.file_tree["apps"];
+  ASSERT_EQ(apps.size(), 7u);
+  EXPECT_EQ(apps[0]["uuid"], "lib-1");
+  EXPECT_EQ(apps[0]["name"], "One renamed");
+  EXPECT_EQ(apps[0]["image-path"], "C:/covers/one.png");
+  EXPECT_FALSE(apps[0].contains("prep-cmd"));  // empty undo: no prep command
+  EXPECT_EQ(find_by_key(second.file_tree, "xbox:Two"), nullptr);
+  EXPECT_EQ(apps.back()["uuid"], "lib-3");
+  EXPECT_EQ(second.uuids.size(), 2u);
+
+  // The hand-made apps are exactly as they were.
+  for (const auto &uuid : {"d-1", "g-1", "o-1"}) {
+    const auto before = apps_store::find_index(sample_tree(), uuid);
+    const auto after = apps_store::find_index(second.file_tree, uuid);
+    ASSERT_TRUE(before && after);
+    EXPECT_EQ(sample_tree()["apps"][*before], second.file_tree["apps"][*after]);
+  }
+  EXPECT_EQ(second.file_tree["env"], sample_tree()["env"]);
+}
+
+TEST(ControlApps, sync_library_with_no_entries_removes_every_managed_app) {
+  auto tree = sample_tree();
+  tree["apps"].push_back({{"uuid", "m-1"}, {"name", "Managed"}, {apps_store::LIBRARY_KEY_FIELD, "steam:9"}});
+  const auto r = apps_store::sync_library(tree, nlohmann::json::array(), [] {
+    return std::string("unused");
+  });
+  EXPECT_EQ(r.removed, 1);
+  EXPECT_EQ(r.file_tree["apps"], sample_tree()["apps"]);
+}
+
+TEST(ControlApps, sync_command_reports_uuids_and_publishes_once) {
+  fixture_t f;
+  const auto r = f.call("apps.sync", {{"entries", nlohmann::json::array({lib_entry("steam:1", "  One  "), lib_entry("gog:2", "Two")})}});
+  ASSERT_TRUE(r["ok"].get<bool>()) << r.dump();
+  EXPECT_EQ(r["result"]["added"], 2);
+  EXPECT_EQ(r["result"]["uuids"]["steam:1"], "new-1");
+  EXPECT_EQ(f.apps_changed(), 1);
+  ASSERT_EQ(f.stored.size(), 1u);
+  EXPECT_EQ((*find_by_key(f.tree, "steam:1"))["name"], "One");
+
+  const auto list = f.call("apps.list");
+  int managed = 0;
+  for (const auto &app : list["result"]["apps"]) {
+    managed += !app["library_key"].get<std::string>().empty();
+  }
+  EXPECT_EQ(managed, 2);
+}
+
+TEST(ControlApps, sync_command_validates_entries) {
+  fixture_t f;
+  const auto bad = [&f](nlohmann::json entries) {
+    return fixture_t::code(f.call("apps.sync", {{"entries", std::move(entries)}}));
+  };
+  EXPECT_EQ(fixture_t::code(f.call("apps.sync")), "invalid_args");
+  EXPECT_EQ(bad("x"), "invalid_args");
+  EXPECT_EQ(bad(nlohmann::json::array({1})), "invalid_args");
+  for (const auto &key : {"", "nocolon", ":id", "steam:", "steam:a\nb"}) {
+    EXPECT_EQ(bad(nlohmann::json::array({lib_entry(key, "Game")})), "invalid_args") << key;
+  }
+  EXPECT_EQ(bad(nlohmann::json::array({lib_entry("steam:" + std::string(300, '1'), "Game")})), "invalid_args");
+  EXPECT_EQ(bad(nlohmann::json::array({lib_entry("steam:1", "A"), lib_entry("steam:1", "B")})), "invalid_args");
+  EXPECT_EQ(bad(nlohmann::json::array({lib_entry("steam:1", "")})), "invalid_args");
+  EXPECT_EQ(bad(nlohmann::json::array({lib_entry("steam:1", std::string(101, 'x'))})), "invalid_args");
+  EXPECT_EQ(bad(nlohmann::json::array({lib_entry("steam:1", "Desktop")})), "invalid_args");
+  auto no_cmd = lib_entry("steam:1", "Game");
+  no_cmd["cmd"] = "";
+  EXPECT_EQ(bad(nlohmann::json::array({no_cmd})), "invalid_args");
+  auto multiline = lib_entry("steam:1", "Game");
+  multiline["undo"] = "a\nb";
+  EXPECT_EQ(bad(nlohmann::json::array({multiline})), "invalid_args");
+  EXPECT_TRUE(f.stored.empty());
+  EXPECT_EQ(f.apps_changed(), 0);
+}
+
+TEST(ControlApps, sync_command_refuses_to_repoint_an_elevated_managed_app) {
+  fixture_t f;
+  f.tree["apps"].push_back({{"uuid", "m-1"}, {"name", "Managed"}, {apps_store::LIBRARY_KEY_FIELD, "steam:9"}, {"elevated", true}});
+  EXPECT_EQ(fixture_t::code(f.call("apps.sync", {{"entries", nlohmann::json::array({lib_entry("steam:9", "Managed")})}})), "invalid_args");
+  EXPECT_TRUE(f.stored.empty());
 }
