@@ -35,7 +35,16 @@ Las tablas de abajo son la foto de la auditoría. Esta sección agrega lo que se
 - **D8:** cómo identificar la red en el tuner.
 - **D10:** el orden de las propuestas del roadmap.
 - **D11:** las pruebas de color a ojo.
-- **D14:** el hilo de envío con prioridad alta y la detección del enlace del mando.
+- **D14:** el hilo de envío con prioridad alta (la detección del enlace del mando quedó descartada, ver abajo).
+
+**Criterio: nos centramos en Clue y ClueHost.** Lo que no aporte a los dos productos se descarta, en vez de quedar como pendiente. Lo pidió Daniel con estas palabras: "esas cosas ya dan igual. Nos centramos en clue".
+
+**Descartado o cerrado**
+
+| Qué | Estado | Evidencia |
+|---|---|---|
+| C3: [Clue#1](https://github.com/DanielD2G/Clue/pull/1), el autotuner viejo | Cerrado el 2026-12-04 con un comentario: queda reemplazado por el plan de `docs/clue/bitrate-tuner-study.md` | La rama `clue/bitrate-tuner` se conserva, porque el estudio reutiliza la búsqueda, el guardado por PC y red, la UI y las pruebas |
+| C16: detectar el enlace del mando (USB, BT o 2,4 GHz) y la parte de D14 que lo preguntaba | Descartado | El diagnóstico de mandos Bluetooth (worktree `adoring-hodgkin-931aa6`, rama local `claude/adoring-hodgkin-931aa6`, un commit sin push) se descarta. Se comprobó que solo contiene `measurements/2026-10-19-mandos-bluetooth.md`, `tools/controller/*` y artefactos de build ignorados. **Falta borrarlos:** el permiso del entorno bloqueó `git worktree remove` y `git branch -D`, así que los tiene que borrar Daniel |
 
 **En curso**
 
@@ -133,7 +142,7 @@ La implementación está hecha y se probó con un stream real: entrar, desconect
 |---|---|---|---|---|---|---|---|---|
 | C1 | [Clue#11](https://github.com/DanielD2G/Clue/pull/11): bloquear el cliente en horizontal | Pedido de Daniel | Sin probar: borrador, build en verde, MERGEABLE | El cuerpo del PR dice "Not tested: inside a live stream" | Con un stream activo y auto-rotate apagado, poner `user_rotation` en 0, 1, 2 y 3 y confirmar que `dumpsys window` dice ROTATION_90 o ROTATION_270. Probar también el diálogo del PIN y la POCO Pad. Ojo: la propiedad `PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY` deja de servir con targetSdk 37 | Host libre | S | Permiso (host y tablet) |
 | C2 | Panel inferior de la Library | Sesión `clue-library-detail` | En curso | `origin/feat/library-detail-panel-6e91a5`: 2 commits (`40007015`, `c8302943`), sin PR | Lo sigue esa sesión | — | — | En curso |
-| C3 | [Clue#1](https://github.com/DanielD2G/Clue/pull/1): autotuner viejo | Octubre de 2026 | Superado | 9 commits, CONFLICTING, 61 commits detrás de `main`, sin checks. El estudio del tuner dice "no mergearlo como está. Abrir uno nuevo desde `main` … Al abrirlo, cerrar el viejo con un link" | Cerrarlo cuando se abra el PR de la fase 1 (C5). El estudio reutiliza `BitrateSearch`, `TunerStore`, `TunerOffer`, la UI, los contadores del decoder y las pruebas | C5 | XS | Decisión (D8) |
+| C3 | [Clue#1](https://github.com/DanielD2G/Clue/pull/1): autotuner viejo | Octubre de 2026 | Superado | 9 commits, CONFLICTING, 61 commits detrás de `main`, sin checks. El estudio del tuner dice "no mergearlo como está. Abrir uno nuevo desde `main` … Al abrirlo, cerrar el viejo con un link" | **Cerrado el 2026-12-04.** La rama `clue/bitrate-tuner` se conserva: el estudio reutiliza `BitrateSearch`, `TunerStore`, `TunerOffer`, la UI, los contadores del decoder y las pruebas | — | — | Cerrado |
 
 ### 2.2 Bitrate tuner (estudio `docs/clue/bitrate-tuner-study.md`, en ClueHost)
 
@@ -160,7 +169,7 @@ Ya están hechos: H0 (identidad, firma, valores por defecto), H1 (trazas, overla
 | C13 | Pruebas en la POCO Pad y de calidad de imagen | PR #3, PR #5, mediciones | Sin probar | Presentador en la POCO Pad y en el Wi-Fi de casa (`2026-11-13-presenter-keep-if-ready.md:54-55`). 165 Hz en la POCO Pad sin la categoría game. 144 fps a 144 Hz (`165hz.md:55-56`). Calidad de AV1 con contenido real (`av1-bitrate.md:30`). Sobrecarga de las trazas, objetivo ≤1 % de CPU (`baseline-clue-0.1.md:47-49`) | Correrlas y escribir los resultados | POCO Pad disponible | M | Permiso (dispositivos) |
 | C14 | H3: hilo de envío con prioridad alta (T4) y envío en el hilo que llama (T6) | Plan H3 | Sin empezar | No está en la rama del fork de moonlight-common-c. La línea base dice que la ganancia (≤0,3 ms) no se puede validar | Implementarlo o dejar escrito que se descarta | — | S (descartar) / M | Decisión (D14) |
 | C15 | H3: documento de resultados (T7) y medición de T5 | Plan H3 | A medias | `2026-10-19-h3-input.md` no existe. El resultado con 10 % de pérdida de T5 (redundancia) solo está en el mensaje de `21ebc909` | Escribir el documento con lo que ya está medido | — | S | Ejecutar |
-| C16 | Detectar el enlace del mando (USB, BT o 2,4 GHz), su frecuencia de reporte y recomendar | Spec §H3.4 | Sin empezar | No hay código. La rama local `claude/adoring-hodgkin-931aa6` (sin push) tiene el diagnóstico de mandos Bluetooth (el G8+ queda limitado a 25 Hz por su firmware BLE) y herramientas en `ClueClient/tools/controller/` | Decidir si se hace. Mientras tanto, guardar el diagnóstico (ver la sección de borrables) | — | M | Decisión (D14) |
+| C16 | Detectar el enlace del mando (USB, BT o 2,4 GHz), su frecuencia de reporte y recomendar | Spec §H3.4 | Sin empezar | No hay código. La rama local `claude/adoring-hodgkin-931aa6` (sin push) tiene el diagnóstico de mandos Bluetooth (el G8+ queda limitado a 25 Hz por su firmware BLE) y herramientas en `ClueClient/tools/controller/` | **Descartado** (criterio: foco en Clue y ClueHost). El diagnóstico se descarta | — | — | Descartado |
 | C17 | H5: `recvmmsg`, buffers de socket y aviso de 2,4 GHz o RSSI bajo | Spec §H5 | Sin empezar | No hay `recvmmsg` ni código de RSSI | Todo | — | M | Ejecutar |
 | C18 | H4: documentar el objetivo "0 audio perdido en 10 min". Audio de menor latencia en el host | Spec §H4 y propuesta del roadmap | El cliente está hecho, falta el documento. El host no tiene nada | AAudio EXCLUSIVE está activo por defecto (`clue_aaudio.c:280`). El roadmap califica el audio del host como "Aceptable" (WASAPI unos 10 ms, Opus 5 ms) | Medición de 10 minutos. Decidir si se busca bajar la latencia del lado del host | — | S / M | Ejecutar (medición) y Decisión (D10) |
 | C19 | DroidDeck: comparar con `sweep.sh` con el overlay prendido y apagado. Menús de pulsación larga en juegos | Spec DroidDeck y PR #6 | Sin probar | No hay documento | Medir y verificar | — | S | Permiso (tablet) |
@@ -185,7 +194,7 @@ Ya están hechos: H0 (identidad, firma, valores por defecto), H1 (trazas, overla
 Primero lo que está en riesgo de perderse, después lo que desbloquea otras cosas y lo que está a un paso de terminar.
 
 1. **H19: commitear y pushear el crate `ui/cluehost-library`.** Hoy existe solo como cambios sin commitear en un worktree. Es XS y evita perder unas 2.200 líneas.
-2. **C4: pushear el estudio del bitrate tuner** (`feat/bitrate-tuner-study-1180c3`) y abrir un PR de docs. Por la misma razón, guardar la rama local `claude/adoring-hodgkin-931aa6` de Clue (diagnóstico de mandos BT) si se la quiere conservar.
+2. **C4: pushear el estudio del bitrate tuner** (`feat/bitrate-tuner-study-1180c3`) y abrir un PR de docs.
 3. **H12 y H13: dejar el CI del host en verde.** Uno es una línea en un test de Python y el otro es un test de componentes. Destraba ver con claridad cualquier PR.
 4. **H11: mergear `ClueHost#2`.** El cliente ya publica los modos (`Clue#8`). Destraba H1, H20, H25, H26 y H27, y trae `AGENTS.md` y `docs/cluehost/` a `master`.
 5. **H4 y después H3: autostart de la app y merge de `ClueHost#5`.** Sin autostart, apagar el tray del host deja la PC sin icono ni aviso de PIN después de reiniciar.
@@ -197,7 +206,7 @@ Primero lo que está en riesgo de perderse, después lo que desbloquea otras cos
 11. **C15: escribir el documento de resultados de H3** con lo que ya está medido.
 12. **H1, H2 y H8: etapas 5 y 6 de la UI nativa**, después de D3.
 13. **H6 y H7: pipeline de release e instalador**, después de D1 y D2. Incluye H28.
-14. **C5 y C6: fases 0 y 1 del bitrate tuner**, después de D8. Cerrar `Clue#1` al abrir el PR nuevo.
+14. **C5 y C6: fases 0 y 1 del bitrate tuner**, después de D8. `Clue#1` ya está cerrado.
 15. **H20 y H21: página Library y helper de lanzamiento**, después de D6.
 16. El resto: H5, H18, H25 a H27, H31, H33, H35, C12 a C19, y las propuestas del roadmap cuando se decidan.
 
@@ -212,13 +221,13 @@ Primero lo que está en riesgo de perderse, después lo que desbloquea otras cos
 - **D5.** ¿Quién avisa de las actualizaciones: el host, la app o los dos?
 - **D6.** La biblioteca de juegos, ¿va en una página nueva o como parte de Apps?
 - **D7.** ¿Se hace la optimización NVIDIA por juego, con qué consentimiento? ¿Se usa SteamGridDB con una API key tuya?
-- **D8.** Tuner: ¿con qué se identifica "esta red" si no se pide el permiso de ubicación? ¿Cerramos `Clue#1` cuando se abra el PR de la fase 1?
+- **D8.** Tuner: ¿con qué se identifica "esta red" si no se pide el permiso de ubicación? (`Clue#1` ya está cerrado.)
 - **D9.** ¿Damos por cerrados el evento `host.status_changed` (H10) y el nombre del dispositivo en el cliente (C27)?
 - **D10.** ¿Cuáles de estas propuestas del roadmap se encaran, y en qué orden: alinear con el vsync, LTR con FEC adaptativo, envío por slices o IddCx, protocolo `x-clue-*` y audio de menor latencia en el host?
 - **D11.** Colores: ¿hacemos juntos las dos pruebas a ojo? ¿Recomendamos en la guía el modo vívido de la tablet o HDR?
 - **D12.** Los mockups `cluehost-steam`: ¿se guardan en `docs/` o se borran?
 - **D13.** Las entradas "Coming soon" del Quick Menu: ¿se portan de Artemis o se esconden?
-- **D14.** H3: ¿se descarta el hilo de envío con prioridad alta? ¿Se hace la detección del enlace del mando?
+- **D14.** H3: ¿se descarta el hilo de envío con prioridad alta? (La detección del enlace del mando quedó descartada.)
 - **D15.** Los 25 idiomas que nombran a Moonlight: ¿se traducen, se corrigen a mano o se dejan solo inglés y español?
 - **D16.** ¿Seguimos usando el test de red y el STUN de Moonlight o los reemplazamos?
 - **Aprobaciones pendientes:** merge de `ClueHost#2`, reinstalar el host, reiniciar la PC, suspender la PC y usar la tablet para las pruebas (H17, H25, H34 a H37, C1, C10, C11, C13, C19).
@@ -247,11 +256,11 @@ Comprobado con `git cherry` contra `origin/master` y `origin/main`: "0 únicos" 
 
 | Qué | Contenido | Qué se pierde |
 |---|---|---|
-| [Clue#1](https://github.com/DanielD2G/Clue/pull/1) y la rama `clue/bitrate-tuner` | Autotuner viejo, en conflicto | Nada que el estudio no planee reutilizar. Conviene cerrarlo cuando se abra la fase 1 (D8) y mantener la rama hasta entonces |
+| [Clue#1](https://github.com/DanielD2G/Clue/pull/1) y la rama `clue/bitrate-tuner` | Autotuner viejo, en conflicto | El PR ya está cerrado (2026-12-04). La rama se mantiene, porque el estudio reutiliza partes |
 | Worktree `agent-adf0e03c96114a904` | Los primeros 8 de los 9 commits de `clue/bitrate-tuner` | Nada |
 | Worktrees `agent-a34add9a…`, `agent-a5ba1b92…`, `agent-ac4907f6…`, `bold-ptolemy-ba3ee7`, `capture-timing`, `clue-165hz-3b1658` (`ci/apk-builds`), `friendly-bell-3c98ad` (`measure/tb323fu-queue-present`), `launcher-ui`, `droiddeck-look-985b4d`, `launch-modes`, `xbox-mode` y `clue-readme-docs-30ad32` | 0 únicos, sin cambios sueltos | Nada |
 | Worktree `clue-pc-env` (`tools/clue-pc-env`) | 1 commit, equivalente ya en `main` | Nada |
-| Worktree `adoring-hodgkin-931aa6` (`claude/adoring-hodgkin-931aa6`) | 1 commit sin push: diagnóstico de mandos BT, 11 archivos, 655 líneas (`measurements/2026-10-19-mandos-bluetooth.md` y `tools/controller/*`) | **El diagnóstico de mandos.** Pushearlo o mergearlo como docs antes de borrarlo (C16) |
+| Worktree `adoring-hodgkin-931aa6` (`claude/adoring-hodgkin-931aa6`) | 1 commit sin push: diagnóstico de mandos BT, 11 archivos, 655 líneas (`measurements/2026-10-19-mandos-bluetooth.md` y `tools/controller/*`) | Nada que se quiera conservar: Daniel pidió descartarlo. Está pendiente de borrar, porque el permiso del entorno bloqueó el borrado |
 | Ramas remotas mergeadas: `ci/apk-builds`, `clue/bitrate-300-av1`, `clue/h0-h1`, `clue/launcher-ui`, `feat/clue-165hz-3b1658`, `feat/clue-readme-docs-30ad32`, `feat/droiddeck-look-985b4d`, `feat/launch-modes`, `fix/shortest-path-host-address` y `docs/credit-droiddeck` | Ya en `main` | Nada |
 | Checkout principal `C:\Users\Daniel\Documents\Clue` en `main` | 47 commits detrás de `origin/main`. El submódulo `moonlight-common-c` está modificado | Revisar el submódulo antes de hacer `git pull` |
 
