@@ -176,8 +176,9 @@ pub fn is_newer(installed: &str, ours: &str) -> bool {
     }
 }
 
-/// `HKLM\SOFTWARE\<product>`: `Version` and `InstallPath`, for the app and its updater.
-fn product_key(names: &Names) -> String {
+/// `HKLM\SOFTWARE\<product>`: `Version` and `InstallPath`, for the app and its updater, and
+/// `Certificates` (`certs.rs`).
+pub fn product_key(names: &Names) -> String {
     format!(r"SOFTWARE\{}", names.product)
 }
 
@@ -197,8 +198,6 @@ pub struct Registration<'a> {
     pub version: &'a str,
     pub autostart: bool,
     pub size_kb: u32,
-    /// The gamepad certificate this install trusted (kept from an earlier install when `None`).
-    pub gamepad_certificate: Option<&'a str>,
 }
 
 pub fn register(r: &Registration) -> std::io::Result<()> {
@@ -223,22 +222,7 @@ pub fn register(r: &Registration) -> std::io::Result<()> {
     let (product, _) = hklm.create_subkey(product_key(r.names))?;
     product.set_value("Version", &r.version)?;
     product.set_value("InstallPath", &r.dir.display().to_string())?;
-    if let Some(thumbprint) = r.gamepad_certificate {
-        product.set_value(GAMEPAD_CERTIFICATE, &thumbprint)?;
-    }
     Ok(())
-}
-
-/// Where `register` keeps the thumbprint of the gamepad certificate an install trusted.
-const GAMEPAD_CERTIFICATE: &str = "GamepadCertificate";
-
-/// The gamepad certificate an install of this product trusted, for the uninstaller to take back.
-pub fn gamepad_certificate(names: &Names) -> Option<String> {
-    RegKey::predef(HKEY_LOCAL_MACHINE)
-        .open_subkey_with_flags(product_key(names), KEY_READ)
-        .and_then(|k| k.get_value::<String, _>(GAMEPAD_CERTIFICATE))
-        .ok()
-        .filter(|t| crate::gamepad::is_thumbprint(t))
 }
 
 pub fn unregister(names: &Names) {

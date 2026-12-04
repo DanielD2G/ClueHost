@@ -11,6 +11,8 @@
 //!   --allow-downgrade   install over a newer version (the app's roll back)
 //!   --trust-gamepad-certificate <thumbprint>
 //!                       consent to trust the virtual gamepad driver's certificate (gamepad.rs)
+//!   --gamepad-only      install only the virtual gamepad driver, from the install folder
+//!   --help, /?          the switches, and the certificates installing trusts
 //!
 //! Test-only switches, so a test install never touches the real one:
 //!   --test-id <id>      own names: service ClueHostService-<id>, firewall rule ClueHost-<id>,
@@ -30,11 +32,15 @@ use std::path::PathBuf;
 pub enum Mode {
     Install,
     Uninstall,
+    /// `--gamepad-only`: the virtual gamepad driver, from the install folder.
+    Gamepad,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Args {
     pub uninstall: bool,
+    pub gamepad_only: bool,
+    pub help: bool,
     pub silent: bool,
     pub dir: Option<PathBuf>,
     pub no_autostart: bool,
@@ -59,7 +65,9 @@ pub struct Args {
 
 impl Args {
     pub fn mode(&self) -> Mode {
-        if self.uninstall {
+        if self.gamepad_only {
+            Mode::Gamepad
+        } else if self.uninstall {
             Mode::Uninstall
         } else {
             Mode::Install
@@ -83,6 +91,8 @@ impl Args {
             };
             match arg.to_ascii_lowercase().as_str() {
                 "--uninstall" | "/uninstall" => out.uninstall = true,
+                "--gamepad-only" => out.gamepad_only = true,
+                "--help" | "-h" | "/?" | "/help" => out.help = true,
                 "--silent" | "/silent" | "/quiet" | "/qn" | "/s" => out.silent = true,
                 "--dir" => out.dir = Some(PathBuf::from(value("--dir")?)),
                 "--no-autostart" => out.no_autostart = true,
@@ -135,6 +145,7 @@ impl Args {
             }
         };
         flag(self.uninstall, "--uninstall");
+        flag(self.gamepad_only, "--gamepad-only");
         flag(self.silent, "--silent");
         flag(self.no_autostart, "--no-autostart");
         flag(self.launch, "--launch");
@@ -178,6 +189,13 @@ mod tests {
     fn uninstall_exe_uninstalls() {
         assert_eq!(parse(&[], "uninstall").unwrap().mode(), Mode::Uninstall);
         assert_eq!(parse(&["--uninstall"], "ClueHostSetup").unwrap().mode(), Mode::Uninstall);
+    }
+
+    #[test]
+    fn gamepad_only_wins_over_the_uninstaller_name() {
+        assert_eq!(parse(&["--gamepad-only"], "uninstall").unwrap().mode(), Mode::Gamepad);
+        assert_eq!(parse(&["--gamepad-only"], "ClueHostSetup").unwrap().mode(), Mode::Gamepad);
+        assert!(parse(&["/?"], "x").unwrap().help);
     }
 
     #[test]

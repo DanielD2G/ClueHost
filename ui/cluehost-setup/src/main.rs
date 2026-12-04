@@ -10,6 +10,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod args;
+mod certs;
 mod conf;
 mod gamepad;
 mod log;
@@ -76,6 +77,11 @@ fn run() -> i32 {
         };
     }
 
+    if args.help {
+        message_box(&help_text(&Job::from_args(&args)));
+        return code::OK;
+    }
+
     if args.preview.is_some() {
         // Captures only: sample data, nothing installed, no elevation.
         return ui::run(Job::from_args(&args), &args);
@@ -97,6 +103,10 @@ fn run() -> i32 {
     }
 
     let job = Job::from_args(&args);
+    if args.mode() == Mode::Gamepad && args.silent && job.gamepad_consent.is_some() && !job.trust_gamepad {
+        logln!("the virtual gamepad needs --trust-gamepad-certificate {}", job.gamepad_consent.as_deref().unwrap_or_default());
+        return code::BAD_ARGS;
+    }
     if args.mode() == Mode::Install && job.payload.is_none() {
         let msg = "This program has no files to install. Run ClueHostSetup.exe, or uninstall.exe --uninstall.";
         logln!("{msg}");
@@ -155,6 +165,7 @@ fn silent(job: &Job, args: &Args) -> i32 {
     let result = match args.mode() {
         Mode::Install => steps::install(job, &mut report),
         Mode::Uninstall => steps::uninstall(job, &mut report),
+        Mode::Gamepad => steps::install_gamepad(job, &mut report),
     };
     match result {
         Ok(outcome) => {
@@ -208,4 +219,37 @@ fn message_box(text: &str) {
     let (text, title) = (w(text), w("ClueHost Setup"));
     // SAFETY: two valid NUL-terminated strings; no owner window.
     unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONWARNING) };
+}
+
+/// `--help`: the public switches, and the certificates installing makes Windows trust (silent
+/// installs see no window, so this and `docs/clue/installer.md` are where they're stated).
+fn help_text(job: &Job) -> String {
+    let mut text = String::from(
+        "ClueHostSetup.exe [--silent] [--dir <folder>] [--no-autostart] [--launch] [--allow-downgrade]\n\
+         \x20   [--trust-gamepad-certificate <thumbprint>] [--log <file>]\n\
+         ClueHostSetup.exe --gamepad-only [--silent] [--trust-gamepad-certificate <thumbprint>]\n\
+         uninstall.exe [--silent] [--keep-config] [--log <file>]\n\n\
+         Exit codes: 0 done, 3010 restart needed, 1603 failed, 1602 cancelled, 1618 another setup is \
+         running, 1638 a newer version is installed, 1639 bad command line.\n",
+    );
+    match job.signers.display.as_ref().and_then(|s| s.thumbprint().map(|t| (s, t))) {
+        Some((signer, thumbprint)) => text.push_str(&format!(
+            "\nInstalling, also with --silent, installs the virtual display driver ClueHost needs and trusts \
+             its signing certificate on this PC ({}): {} {thumbprint}.\n",
+            signer.stores().join(" and "),
+            match signer {
+                certs::Signer::Signed { subject, .. } => subject.as_str(),
+                certs::Signer::Unsigned => "",
+            },
+        )),
+        None => text.push_str("\nInstalling also installs the virtual display driver and trusts its signing certificate on this PC.\n"),
+    }
+    if let Some(thumbprint) = &job.gamepad_consent {
+        text.push_str(&format!(
+            "\nThe virtual gamepad driver (controllers) installs only with consent to trust its certificate, \
+             {thumbprint}: the switch in the window, or --trust-gamepad-certificate {thumbprint}.\n"
+        ));
+    }
+    text.push_str("\nMore in docs/clue/installer.md.");
+    text
 }
