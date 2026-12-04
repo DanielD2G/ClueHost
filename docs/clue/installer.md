@@ -15,7 +15,7 @@
 | `ClueHostService` (display name `ClueHost`), automatic start, restarts if it crashes | Windows services |
 | The desktop app (`cluehost-app.exe`), `cluehostctl.exe`, and `cluehost-xbox-mode.exe` once the workspace has it | the install folder |
 | Start menu and desktop shortcuts | all users |
-| Start with Windows: `cluehost-app.exe --tray` waits in the tray | `HKLM\...\Run\ClueHost` |
+| Start with Windows: `cluehost-app.exe --background` waits in the tray | `HKLM\...\Run\ClueHost` |
 | The virtual display driver, and the virtual gamepad driver when the build has it | through the bundled driver scripts |
 | Firewall rules for the host and its capture helper, Private networks | Windows Defender Firewall |
 | `config\sunshine.conf` with ClueHost's defaults, only if there is none | `config\` |
@@ -33,7 +33,7 @@ Running the installer over an existing install updates it:
 - `config\` is never replaced: `sunshine.conf`, the paired devices, the certificates, `apps.json` and the covers stay. A key ClueHost needs and the file lacks is added at the end (today, `system_tray = disabled`).
 - Files the previous version installed and this one doesn't are removed (`install-manifest.txt` lists them). Anything else in the folder stays.
 - "Start with Windows" keeps its previous value.
-- A `tools/clue/install.sh` install in `C:\ClueHost` is detected and upgraded in place. Files from Vibepollo's layout that ClueHost doesn't ship are removed (`scripts\`, `plugins\`, `drivers\sudovda\`, `tools\playnite-launcher.exe`, `tools\audio-info.exe`, `tools\dxgi-info.exe`). The service created by `setup-admin.ps1` is reconfigured, not duplicated.
+- A `tools/clue/install.sh` install in `C:\ClueHost` is detected and upgraded in place. Files from Vibepollo's layout that ClueHost doesn't ship are removed (`scripts\`, `plugins\`, `drivers\sudovda\`, `tools\playnite-launcher.exe`, `tools\audio-info.exe`, `tools\dxgi-info.exe`). The service created by `setup-admin.ps1` is reconfigured, not duplicated. The per-user Run value and Start menu shortcut that `install.sh` adds for the app are removed, since the installer adds them for every user.
 - A file that is still in use is renamed to `<file>.old` and deleted at the next restart.
 
 ## Screens

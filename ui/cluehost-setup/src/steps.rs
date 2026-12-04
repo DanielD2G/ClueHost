@@ -241,6 +241,7 @@ pub fn install(job: &Job, report: &mut dyn FnMut(Report)) -> Result<Outcome, Str
     }
     plan::set_run_at_login(&job.names, &job.app(), job.autostart)
         .map_err(|e| format!("Couldn't set ClueHost to start with Windows: {e}"))?;
+    plan::remove_script_login_entries(&job.names, &job.dir);
     let size_kb = (folder_size(&job.dir) / 1024).min(u32::MAX as u64) as u32;
     plan::register(&plan::Registration {
         names: &job.names,
@@ -318,6 +319,7 @@ pub fn uninstall(job: &Job, report: &mut dyn FnMut(Report)) -> Result<Outcome, S
         let _ = std::fs::remove_file(lnk);
     }
     let _ = plan::set_run_at_login(&job.names, &job.app(), false);
+    plan::remove_script_login_entries(&job.names, &job.dir);
     plan::unregister(&job.names);
 
     report(Report::removing(Phase::Drivers, 0.));

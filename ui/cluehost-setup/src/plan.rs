@@ -4,8 +4,9 @@
 //! touches the real one: its own service, firewall rules, uninstall entry, shortcuts and Run
 //! value.
 
+use crate::logln;
 use std::path::{Path, PathBuf};
-use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE};
+use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE};
 use winreg::RegKey;
 
 pub const DEFAULT_DIR: &str = r"C:\ClueHost";
@@ -148,16 +149,44 @@ pub fn unregister(names: &Names) {
     let _ = hklm.delete_subkey_all(names.uninstall_key());
 }
 
+/// The app's flag to start in the tray without showing the window.
+pub const BACKGROUND_ARG: &str = "--background";
+
 /// The app starts with Windows (in the tray) for every user when `on`.
 pub fn set_run_at_login(names: &Names, app: &Path, on: bool) -> std::io::Result<()> {
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
     let run = hklm.open_subkey_with_flags(RUN_KEY, KEY_READ | KEY_WRITE)?;
     if on {
-        run.set_value(&names.product, &format!("\"{}\" --tray", app.display()))
+        run.set_value(&names.product, &format!("\"{}\" {BACKGROUND_ARG}", app.display()))
     } else {
         match run.delete_value(&names.product) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             other => other,
+        }
+    }
+}
+
+/// `tools/clue/install.sh` adds the app for the user who ran it: a Run value in HKCU and a
+/// Start menu shortcut in their own Programs folder. The installer does both for every user,
+/// so these would start the app twice and list it twice. Removes them for the user running
+/// the installer (the elevated one, usually the same person). The Run value goes only if it
+/// starts the app in `dir`.
+pub fn remove_script_login_entries(names: &Names, dir: &Path) {
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    if let Ok(run) = hkcu.open_subkey_with_flags(RUN_KEY, KEY_READ | KEY_WRITE) {
+        if let Ok(value) = run.get_value::<String, _>(&names.product) {
+            let app = dir.join("cluehost-app.exe").display().to_string().to_lowercase();
+            if value.to_lowercase().contains(&app) && run.delete_value(&names.product).is_ok() {
+                logln!("removed the per-user Run value {}", names.product);
+            }
+        }
+    }
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        let lnk = PathBuf::from(appdata)
+            .join(r"Microsoft\Windows\Start Menu\Programs")
+            .join(names.shortcut_file());
+        if std::fs::remove_file(&lnk).is_ok() {
+            logln!("removed the per-user shortcut {}", lnk.display());
         }
     }
 }
