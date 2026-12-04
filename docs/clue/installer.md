@@ -1,0 +1,165 @@
+# The ClueHost installer
+
+`ClueHostSetup-<version>.exe` installs ClueHost on a clean PC, ready to pair with Clue. Vibepollo is not needed. The code is in [`ui/cluehost-setup`](../../ui/cluehost-setup).
+
+<p align="center">
+  <img src="installer/screenshots/install.png" width="49%" alt="The install screen: the location, Start with Windows, and Install.">
+  <img src="installer/screenshots/progress.png" width="49%" alt="Installing: a progress bar and five steps.">
+</p>
+
+## What it installs
+
+| Piece | Where |
+|---|---|
+| The host (`sunshine.exe`, its DLLs, `tools\`, `assets\`) | `C:\ClueHost` by default |
+| `ClueHostService` (display name `ClueHost`), automatic start, restarts if it crashes | Windows services |
+| The desktop app (`cluehost-app.exe`), `cluehostctl.exe`, and `cluehost-xbox-mode.exe` once the workspace has it | the install folder |
+| Start menu and desktop shortcuts | all users |
+| Start with Windows: `cluehost-app.exe --tray` waits in the tray | `HKLM\...\Run\ClueHost` |
+| The virtual display driver, and the virtual gamepad driver when the build has it | through the bundled driver scripts |
+| Firewall rules for the host and its capture helper, Private networks | Windows Defender Firewall |
+| `config\sunshine.conf` with ClueHost's defaults, only if there is none | `config\` |
+| `uninstall.exe`, and an entry in **Installed apps** | the install folder, `HKLM\...\Uninstall\ClueHost` |
+
+### Next to Vibepollo
+
+Both stay installed. ClueHost has its own service (`ClueHostService`), folder, firewall rules and base port (**57989**; Vibepollo keeps 47989). Both use the same drivers. The driver scripts stop Vibepollo's service while they update a driver and start it again. If Vibepollo is installed, uninstalling ClueHost leaves the drivers alone.
+
+### Updates
+
+Running the installer over an existing install updates it:
+
+- The service and the app stop, the files are replaced, and the service starts again.
+- `config\` is never replaced: `sunshine.conf`, the paired devices, the certificates, `apps.json` and the covers stay. A key ClueHost needs and the file lacks is added at the end (today, `system_tray = disabled`).
+- Files the previous version installed and this one doesn't are removed (`install-manifest.txt` lists them). Anything else in the folder stays.
+- "Start with Windows" keeps its previous value.
+- A `tools/clue/install.sh` install in `C:\ClueHost` is detected and upgraded in place. Files from Vibepollo's layout that ClueHost doesn't ship are removed (`scripts\`, `plugins\`, `drivers\sudovda\`, `tools\playnite-launcher.exe`, `tools\audio-info.exe`, `tools\dxgi-info.exe`). The service created by `setup-admin.ps1` is reconfigured, not duplicated.
+- A file that is still in use is renamed to `<file>.old` and deleted at the next restart.
+
+## Screens
+
+Four screens, one main action each. <kbd>Enter</kbd> presses it, <kbd>Esc</kbd> closes. The window can't be closed while it is working.
+
+| Screen | Install | Uninstall |
+|---|---|---|
+| Start | Location (**Change**), **Start with Windows**, **Install** (or **Update**) | **Keep settings and paired devices**, **Remove** |
+| Working | progress bar and five steps | the same steps, removing |
+| Done | **Open ClueHost**, or **Restart now** when a driver needs it | **Close**, or **Restart now** |
+| Failed | the error, **Open log**, **Close** | the same |
+
+All the screens are in [`installer/screenshots`](installer/screenshots).
+
+## Command line
+
+```text
+ClueHostSetup.exe [--silent] [--dir <folder>] [--no-autostart] [--launch] [--log <file>]
+uninstall.exe     [--silent] [--keep-config] [--log <file>]
+ClueHostSetup.exe --uninstall ...   same as uninstall.exe
+```
+
+| Switch | What it does |
+|---|---|
+| `--silent` (also `/S`, `/silent`, `/quiet`, `/qn`) | No window. Progress goes to the log. |
+| `--dir <folder>` | Install folder. Default: `C:\ClueHost`, or the folder of the existing install. |
+| `--no-autostart` | Don't start the app with Windows; the service starts manually. |
+| `--launch` | Open the app when it finishes, as the signed-in user (not elevated). |
+| `--log <file>` | Log file. Default: `%TEMP%\ClueHostSetup.log` (the elevated user's TEMP). |
+| `--keep-config` | Uninstall: keep `config\` (settings, paired devices, apps). |
+
+It asks for elevation (UAC) itself if it doesn't have it.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Done. |
+| 3010 | Done, Windows must restart (a driver, or a file that was in use). |
+| 1 | Failed. The log says why. |
+| 2 | Bad command line. |
+| 1223 | The UAC prompt was declined. |
+| 1602 | Cancelled from the window. |
+
+### Silent update from the app
+
+This is the contract for the update flow in the desktop app (the host update study, `docs/clue/host-update-study.md`):
+
+1. Download `ClueHostSetup-<version>.exe` and its `.sha256` from the GitHub release, and check the hash.
+2. Run `ClueHostSetup-<version>.exe --silent --launch` with `ShellExecute` and the `runas` verb, and exit the app. The installer stops anything running from the install folder anyway.
+3. The installer replaces the files, keeps `config\`, starts the service and, with `--launch`, opens the new app.
+4. 3010 means the update is done but a restart is pending; 1 leaves the log in `%TEMP%\ClueHostSetup.log`. With `--launch` the new app opens in both 0 and 3010.
+
+It updates in place: the folder, autostart and service stay as they were.
+
+## Build it
+
+The installer embeds the whole install as a zip. To build it you need a CMake build of the host (see [Build from source](../../README.md#build-from-source)), Rust (`rustup`; `ui/rust-toolchain.toml` picks the version) and the MSYS2 UCRT64 `cmake`:
+
+```bash
+cmake --build build --target cluehost_setup
+```
+
+or, from PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\windows\clue-setup\build.ps1 -BuildDir build
+```
+
+The output is `build\cluehost-setup\ClueHostSetup-<version>.exe` and `.exe.sha256`. The version defaults to today's date (`yyyy.M.d`); pass `-Version` to set it. [`build.ps1`](../../packaging/windows/clue-setup/build.ps1) documents each step:
+
+1. Builds the Rust workspace in `ui\` (release).
+2. Stages the install: `cmake --install` of the `application`, `assets`, `virtual_display_driver` and `virtual_gamepad_driver` components, plus `sunshinesvc.exe` and the Rust binaries. `cluehost-setup.exe` without a payload becomes `uninstall.exe`.
+3. Drops what ClueHost doesn't ship: Vibepollo's MSI scripts, the Playnite plugin and launcher, the SudoVDA driver, the CLI diagnostics.
+4. Checks the stage, zips it, and builds `cluehost-setup` again with the zip compiled in (`CLUEHOST_SETUP_PAYLOAD`).
+
+The Windows CI job runs the same script after it strips the binaries and uploads `cluehost-setup-<matrix>` as an artifact. The WiX MSI steps and their SignPath signing are unchanged.
+
+### Not done yet
+
+- **Signing.** The setup and `uninstall.exe` are unsigned, so SmartScreen warns. The repository has no signing secrets.
+- **The gamepad driver.** The pinned VHF gamepad driver is unsigned until CI signs it (Vibepollo does it with SignPath). Without a signed catalog Windows should refuse it on a clean PC; the driver script then reports a warning and the installer finishes with it instead of failing (not tested on a clean PC).
+- **Releases.** Nothing publishes the setup to a GitHub release yet.
+
+## Testing it without touching the real install
+
+These switches are for development. They let several test installs live next to the real one:
+
+| Switch | What it does |
+|---|---|
+| `--test-id <id>` | Names become `ClueHostService-<id>`, `ClueHost (<id>)` and the firewall rules, the Run value, the uninstall key and the shortcuts get the same suffix. Default folder: `C:\ClueHost-<id>`. |
+| `--port <n>` | Port written to a new `sunshine.conf`. |
+| `--skip-drivers` | Don't install or remove drivers. |
+| `--no-start` | Don't start the service. |
+| `--no-shortcuts` | No shortcuts. |
+| `--payload <folder or zip>` | Install from there instead of the embedded payload (`uninstall.exe` can then install). |
+| `--preview <screen>` | Show a screen with sample data, no elevation, no changes: `install`, `update`, `progress`, `done`, `done-restart`, `done-warning`, `failed`, `uninstall`, `removing`, `removed`. |
+| `--pack <folder> <zip>` | Build a payload zip (used by `build.ps1`). |
+
+For example, a test install that uninstalls cleanly:
+
+```powershell
+.\ClueHostSetup-2026.12.4.exe --silent --test-id t1 --dir C:\Temp\clue-t1 --port 58989 --skip-drivers --no-start
+C:\Temp\clue-t1\uninstall.exe --silent --test-id t1 --skip-drivers
+```
+
+`cargo test -p cluehost-setup` covers the arguments, the config defaults and top-up, the payload (safe paths, `config\` kept, stale files removed) and the progress spans.
+
+## What was left out
+
+The installer from Vibepollo (WiX MSI and a WPF bootstrapper) had these options. ClueHost is Windows-only and NVIDIA-only, so most of them have one right answer:
+
+| Option | Now |
+|---|---|
+| Install folder | Kept: **Change** on the first screen, `--dir`. |
+| Start the app with Windows | Kept: **Start with Windows**, `--no-autostart`. |
+| Remove settings when uninstalling | Kept, reversed: **Keep settings and paired devices**, `--keep-config`. |
+| Firewall rule checkbox | Always on. Without it Clue can't find the host. |
+| Virtual display driver choice (Sunshine driver or legacy SudoVDA) | Always the Sunshine virtual display driver. SudoVDA isn't shipped. |
+| Gamepad driver checkbox and the certificate consent page | Installed when the build has it. No certificate prompt: it waits for a signed driver. |
+| DualSense USB/IP transport | Left out. Clue uses the virtual gamepad driver. |
+| Tools components (audio-info, dxgi-info) | Left out. |
+| Add to PATH | Left out. |
+| Migrate the config from Sunshine or Apollo | Left out. ClueHost has its own config; an install.sh install is upgraded in place. |
+| Playnite plugin and launcher | Left out. The game library is ClueHost's own. |
+| Docs, website and support shortcuts | Left out. Only the ClueHost shortcut. |
+| Uninstall: remove the display driver, remove the gamepad driver, factory reset | Automatic: the drivers go unless Vibepollo still uses them. **Keep settings** replaces factory reset. |
+| Save logs | Always: `%TEMP%\ClueHostSetup.log`. |

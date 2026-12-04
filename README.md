@@ -114,25 +114,23 @@ Measured with a Lenovo Legion Tab (TB323FU) at 165 Hz, HEVC at 150 Mbps, over ho
 
 ## Install and pair with Clue
 
-> [!NOTE]
-> There is no installer or release yet. ClueHost is built from source and installed **next to an existing Vibepollo (Apollo) install**, whose virtual display and gamepad drivers it reuses. It listens on base port **57989**, so Vibepollo keeps 47989 and both can stay installed.
+ClueHost installs on its own: Vibepollo (Apollo) is not needed. If Vibepollo is installed, both can stay: ClueHost listens on base port **57989** (Vibepollo keeps 47989) and has its own service, `ClueHostService`. It needs Windows 10 or 11 and an NVIDIA GPU.
 
-1. **Build** ClueHost (see [Build from source](#build-from-source)).
-2. **Install** it to `C:\ClueHost` from an MSYS2 UCRT64 shell. This also builds and copies the desktop app, and creates a config with the name `ClueHost`:
-   ```bash
-   tools/clue/install.sh
-   ```
-3. **Set up** the firewall rule (Private networks) and `ClueHostService` once, from an elevated PowerShell:
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File tools\clue\setup-admin.ps1
-   ```
-   Add `-ManualApollo` to set Vibepollo's service to manual start, so only one host runs at a time.
-4. **Start** the host and open the app:
-   ```powershell
-   Start-Service ClueHostService
-   C:\ClueHost\cluehost-app.exe
-   ```
-5. **Pair**: open Clue on the tablet (same network, and Windows must see it as a Private network) and pick **ClueHost**. Clue shows a 4-digit PIN: type it on the app's **Pair** page with a name for the device and press <kbd>Enter</kbd>.
+> [!NOTE]
+> There is no published release yet. Build `ClueHostSetup-<version>.exe` from source (see [The installer](docs/clue/installer.md)), or take it from the `cluehost-setup-*` artifact of a Windows CI run.
+
+1. **Install**: run `ClueHostSetup-<version>.exe` and press **Install**. It installs to `C:\ClueHost` the host, `ClueHostService`, the desktop app (Start menu and desktop shortcuts, starts with Windows in the tray), the virtual display and gamepad drivers, and the firewall rule (Private networks). Running it over an existing install updates it and keeps the config and the paired devices.
+2. **Open** ClueHost from the last screen of the installer, or from the Start menu.
+3. **Pair**: open Clue on the tablet (same network, and Windows must see it as a Private network) and pick **ClueHost**. Clue shows a 4-digit PIN: type it on the app's **Pair** page with a name for the device and press <kbd>Enter</kbd>.
+
+To remove it, use **Settings > Apps > Installed apps > ClueHost**. It can keep the settings and paired devices for a later install.
+
+<details>
+<summary>Developer install, without the installer</summary>
+
+From an MSYS2 UCRT64 shell, after [building](#build-from-source), `tools/clue/install.sh` copies the build to `C:\ClueHost`. Then, once, from an elevated PowerShell, `tools\clue\setup-admin.ps1` creates the firewall rule and `ClueHostService` (`-ManualApollo` sets Vibepollo's service to manual start). This path reuses the drivers of an existing Vibepollo install. The installer can later upgrade such an install in place.
+
+</details>
 
 ## The desktop app
 
