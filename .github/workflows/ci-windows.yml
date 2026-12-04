@@ -148,7 +148,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           python .github/scripts/vhf_release_identity.py --source-commit $env:RELEASE_COMMIT --github-env $env:GITHUB_ENV
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Get-Content $env:GITHUB_ENV | Where-Object { $_ -match '^VHF_[A-Z_]+=' } | ForEach-Object {
+          Get-Content $env:GITHUB_ENV | Where-Object { $_ -match '^VHF_[A-Z0-9_]+=' } | ForEach-Object {
             $name, $value = $_ -split '=', 2
             Set-Item "Env:$name" $value
           }
