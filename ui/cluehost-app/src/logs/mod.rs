@@ -1,5 +1,5 @@
 //! Logs page: the host log, read with `logs.read` every second while the page is shown,
-//! the window is on screen and the host is connected. Level chips, a search field, a
+//! the window is on screen and the host is connected. Level pills, a search button, a
 //! virtualized list that follows the end, and "Export…" to a file the app writes.
 
 pub mod model;
@@ -7,8 +7,8 @@ pub mod model;
 use crate::motion::{child_id, ease_to, fade, hovered, mix, rise, track_hover, HOVER_MS};
 use crate::theme::Theme;
 use crate::widgets::{
-    alert, button, field_frame, group, icon, page_title, soft_shadow, tab, tab_strip, Icon, Kind,
-    Size,
+    alert, centered_state, field_frame, group, header_actions, icon, icon_button, page_header,
+    page_title, pill_tabs, soft_shadow, tab, Icon, StateLead,
 };
 use cluehost_client::ClientHandle;
 use cluehost_proto::ErrorBody;
@@ -16,8 +16,8 @@ use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::tooltip::Tooltip;
 use gpui::prelude::*;
 use gpui::{
-    div, px, uniform_list, AnyElement, AnyWindowHandle, Context, Entity, Focusable, SharedString,
-    Subscription, Task, UniformListScrollHandle, Window,
+    div, px, uniform_list, AnyElement, AnyWindowHandle, Context, Entity, Focusable, KeyDownEvent,
+    SharedString, Subscription, Task, UniformListScrollHandle, Window,
 };
 use model::*;
 use serde_json::Value;
@@ -30,6 +30,8 @@ const FONT_MONO: &str = "Cascadia Mono";
 const ROW_HEIGHT: f32 = 22.;
 const LEVEL_WIDTH: f32 = 64.;
 const SEARCH_WIDTH: f32 = 260.;
+/// The floating "Jump to latest" pill, centered over the end of the list.
+const JUMP_WIDTH: f32 = 180.;
 /// How long "Log saved." stays up.
 const EXPORTED_FOR: Duration = Duration::from_secs(4);
 
@@ -41,6 +43,8 @@ pub struct LogsView {
     model: LogModel,
     filter: LevelFilter,
     search: Entity<InputState>,
+    /// The search field is up (the header button toggles it).
+    search_open: bool,
     query: String,
     /// Indices into the model of the lines that pass the filter and the search.
     shown: Vec<usize>,
@@ -72,6 +76,7 @@ impl LogsView {
             model: LogModel::default(),
             filter: LevelFilter::All,
             search,
+            search_open: false,
             query: String::new(),
             shown: Vec::new(),
             scroll: UniformListScrollHandle::new(),
@@ -230,19 +235,47 @@ impl LogsView {
 
     // ---------- Render ----------
 
-    fn render_header(&self, cx: &mut Context<Self>) -> gpui::Div {
-        div()
-            .flex()
+    fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search_open = true;
+        self.search.update(cx, |s, cx| s.focus(window, cx));
+        cx.notify();
+    }
+
+    /// Closing the search clears it, so every line shows again.
+    fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search_open = false;
+        self.search.update(cx, |s, cx| s.set_value("", window, cx));
+        cx.notify();
+    }
+
+    /// DroidDeck's page header: the title, the level pills, then on the right the search
+    /// (a field while open) and the square Export button.
+    fn render_header(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let focused = self.search.read(cx).focus_handle(cx).is_focused(window);
+        let tabs: Vec<_> = LevelFilter::ALL
+            .map(|f| {
+                tab(
+                    SharedString::from(format!("filter-{}", f.label())),
+                    f.label(),
+                    self.filter == f,
+                    cx.listener(move |this, _, _, cx| this.set_filter(f, cx)),
+                )
+            })
+            .into_iter()
+            .collect();
+        page_header()
+            .id("logs-header")
             .flex_none()
-            .items_center()
-            .justify_between()
-            .mb(px(12.))
-            .child(page_title(TITLE))
+            .capture_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
+                if e.keystroke.key == "escape" && this.search_open {
+                    this.close_search(window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(page_title(TITLE).mr(px(10.)))
+            .child(pill_tabs("log-filters", tabs))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(14.))
+                header_actions()
                     .when_some(self.export_result, |d, result| {
                         d.child(match result {
                             Ok(()) => div()
@@ -256,42 +289,52 @@ impl LogsView {
                             Err(()) => div().text_size(px(14.)).child(alert(EXPORT_FAILED)),
                         })
                     })
-                    .child(button(
-                        "export-log",
-                        EXPORT,
-                        Kind::Secondary,
-                        Size::Small,
-                        !self.shown.is_empty(),
-                        cx.listener(|this, _, _, cx| this.export(cx)),
-                    )),
-            )
-    }
-
-    fn render_toolbar(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
-        let focused = self.search.read(cx).focus_handle(cx).is_focused(window);
-        let tabs: Vec<_> = LevelFilter::ALL
-            .map(|f| {
-                tab(
-                    SharedString::from(format!("filter-{}", f.label())),
-                    f.label(),
-                    self.filter == f,
-                    cx.listener(move |this, _, _, cx| this.set_filter(f, cx)),
-                )
-            })
-            .into_iter()
-            .collect();
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(10.))
-            .mb(px(12.))
-            .child(tab_strip("log-filters", tabs))
-            .child(div().flex_1())
-            .child(
-                field_frame(focused, 12.)
-                    .w(px(SEARCH_WIDTH))
-                    .child(Input::new(&self.search).appearance(false)),
+                    .when(self.search_open, |d| {
+                        d.child(
+                            field_frame(focused, 14.)
+                                .w(px(SEARCH_WIDTH))
+                                .gap(px(10.))
+                                .child(icon(Icon::Search, px(20.), Theme::TEXT_DIM))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(Input::new(&self.search).appearance(false)),
+                                ),
+                        )
+                    })
+                    .child(
+                        icon_button(
+                            "logs-search",
+                            if self.search_open {
+                                Icon::Close
+                            } else {
+                                Icon::Search
+                            },
+                            self.search_open,
+                            true,
+                            cx.listener(|this, _, window, cx| {
+                                if this.search_open {
+                                    this.close_search(window, cx)
+                                } else {
+                                    this.open_search(window, cx)
+                                }
+                            }),
+                        )
+                        .large()
+                        .tooltip(SEARCH_PLACEHOLDER),
+                    )
+                    .child(
+                        icon_button(
+                            "export-log",
+                            Icon::Download,
+                            false,
+                            !self.shown.is_empty(),
+                            cx.listener(|this, _, _, cx| this.export(cx)),
+                        )
+                        .large()
+                        .tooltip(EXPORT),
+                    ),
             )
     }
 
@@ -304,18 +347,21 @@ impl LogsView {
             .font_family(FONT_MONO)
             .text_size(px(12.5));
         if self.shown.is_empty() {
-            let text = if self.model.is_empty() {
-                EMPTY_LOG
+            let (glyph, text) = if self.model.is_empty() {
+                (Icon::Description, EMPTY_LOG)
             } else {
-                NO_MATCHES
+                (Icon::Search, NO_MATCHES)
             };
             return frame
                 .items_center()
                 .justify_center()
                 .font_family(Theme::FONT_TEXT)
-                .text_size(px(14.))
-                .text_color(Theme::TEXT_DIM)
-                .child(text)
+                .child(centered_state(
+                    StateLead::Glyph(glyph, Theme::TEXT_DIM),
+                    text,
+                    None,
+                    None,
+                ))
                 .into_any_element();
         }
         let list = uniform_list(
@@ -399,20 +445,25 @@ impl LogsView {
         let chip = div()
             .id("jump-latest")
             .absolute()
-            .bottom(px(14.))
-            .right(px(18.))
+            .bottom(px(18.))
+            .left_0()
+            .right_0()
+            .mx_auto()
+            .w(px(JUMP_WIDTH))
             .flex()
             .items_center()
-            .h(px(32.))
-            .px(px(14.))
-            .rounded(Theme::FIELD_RADIUS)
+            .justify_center()
+            .gap(px(8.))
+            .h(px(40.))
+            .rounded_full()
             .bg(mix(Theme::ACCENT, Theme::ACCENT_2, hot))
             .shadow(vec![soft_shadow()])
             .font_family(Theme::FONT_TEXT)
-            .text_size(px(13.))
+            .text_size(px(14.))
             .font_weight(gpui::FontWeight::BOLD)
             .text_color(Theme::ON_ACCENT)
             .cursor_pointer()
+            .child(icon(Icon::ArrowDown, px(18.), Theme::ON_ACCENT))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.scroll.scroll_to_bottom();
                 cx.notify();
@@ -429,8 +480,7 @@ impl Render for LogsView {
             .flex()
             .flex_col()
             .size_full()
-            .child(rise("logs-header", 0, self.render_header(cx)))
-            .child(rise("logs-toolbar", 1, self.render_toolbar(window, cx)))
+            .child(rise("logs-header", 0, self.render_header(window, cx)))
             .when(!self.connected, |d| {
                 d.child(
                     div()

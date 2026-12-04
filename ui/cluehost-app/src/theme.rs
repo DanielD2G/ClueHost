@@ -62,18 +62,12 @@ impl Theme {
     pub const TAB_HOVER: Rgba = alpha(ACCENT_RGB, 16);
     /// Menu and popover border: accent at 22 %.
     pub const MENU_BORDER: Rgba = alpha(ACCENT_RGB, 22);
-    /// A destructive confirm row: coral at 8 %.
-    pub const DANGER_TINT: Rgba = alpha(0xFF8A80, 8);
     /// Edge of a destructive confirm sheet: coral at 45 %.
     pub const DANGER_LINE: Rgba = alpha(0xFF8A80, 45);
-    /// The one glow of the app, behind the PIN card: accent at 12 %.
-    pub const HERO_GLOW: Rgba = alpha(ACCENT_RGB, 12);
     /// Rail item and caption button under the pointer: white 5 %.
     pub const HOVER: Rgba = alpha(WHITE_RGB, 5);
     /// Menu item, list row and secondary button under the pointer: white 7 %.
     pub const HOVER_STRONG: Rgba = alpha(WHITE_RGB, 7);
-    /// The toggle knob: white.
-    pub const KNOB: Rgba = hex(WHITE_RGB, 0xFF);
     /// Soft drop shadow under menus and popovers: black 55 %.
     pub const SHADOW: Rgba = alpha(0x000000, 55);
     /// Opacity of anything disabled.
@@ -84,8 +78,6 @@ impl Theme {
     pub const GROUP_RADIUS: Pixels = px(14.);
     /// Row, menu and tab-strip radius: 12 px.
     pub const ROW_RADIUS: Pixels = px(12.);
-    /// Inner tab radius: 9 px.
-    pub const TAB_RADIUS: Pixels = px(9.);
     /// Value chip, input and button radius: 10 px.
     pub const FIELD_RADIUS: Pixels = px(10.);
     /// Menu item radius: 8 px.

@@ -13,7 +13,6 @@ pub const NAME_MAX: usize = 64;
 pub const SUCCESS_FLASH: Duration = Duration::from_millis(1500);
 
 // Textos, tal cual el mockup "Momento" y la tabla de errores del plan.
-pub const TITLE: &str = "Pair";
 pub const NAME_LABEL: &str = "Device name";
 pub const NAME_DEFAULT: &str = "Tablet";
 pub const PAIR_BUTTON: &str = "Pair";
@@ -41,7 +40,7 @@ pub const CONNECTED_BADGE: &str = "Connected";
 pub const RENAME: &str = "Rename";
 pub const UNPAIR: &str = "Unpair";
 pub const UNPAIR_ALL: &str = "Unpair all";
-pub const CANCEL: &str = "Cancel";
+pub const MORE: &str = "More";
 
 /// Exactamente 4 dígitos ASCII (otros dígitos Unicode no valen).
 pub fn pin_is_valid(pin: &str) -> bool {
@@ -56,6 +55,11 @@ pub fn name_is_valid(name: &str) -> bool {
 /// El renombre en línea se confirma solo con un nombre válido; si no, sigue abierto.
 pub fn rename_can_commit(name: &str) -> bool {
     name_is_valid(name)
+}
+
+/// Pregunta del popover que confirma quitar un dispositivo.
+pub fn unpair_confirm(name: &str) -> String {
+    format!("Unpair {name}?")
 }
 
 /// Pregunta de la confirmación de "Unpair all", según cuántos hay.
@@ -784,6 +788,11 @@ mod tests {
         assert!(rename_can_commit("Tele"));
         assert!(!rename_can_commit("   "));
         assert!(!rename_can_commit(&"x".repeat(65)));
+    }
+
+    #[test]
+    fn unpair_confirmation_names_the_device() {
+        assert_eq!(unpair_confirm("Pixel Tab"), "Unpair Pixel Tab?");
     }
 
     #[test]

@@ -13,10 +13,8 @@ macro_rules! embedded {
 static FILES: &[(&str, &[u8])] = embedded![
     "icons/link.svg",
     "icons/apps.svg",
-    "icons/videocam.svg",
     "icons/monitor.svg",
     "icons/esports.svg",
-    "icons/volume.svg",
     "icons/tune.svg",
     "icons/description.svg",
     "icons/build.svg",
@@ -36,6 +34,13 @@ static FILES: &[(&str, &[u8])] = embedded![
     "icons/arrowdown.svg",
     "icons/delete.svg",
     "icons/image.svg",
+    "icons/search.svg",
+    "icons/add.svg",
+    "icons/refresh.svg",
+    "icons/download.svg",
+    "icons/settings.svg",
+    "icons/power.svg",
+    "icons/info.svg",
 ];
 
 pub struct AppAssets;
@@ -77,6 +82,13 @@ mod tests {
             crate::widgets::Icon::ArrowDown,
             crate::widgets::Icon::Delete,
             crate::widgets::Icon::Image,
+            crate::widgets::Icon::Search,
+            crate::widgets::Icon::Add,
+            crate::widgets::Icon::Refresh,
+            crate::widgets::Icon::Download,
+            crate::widgets::Icon::Settings,
+            crate::widgets::Icon::Power,
+            crate::widgets::Icon::Info,
         ] {
             let svg = AppAssets.load(glyph.path()).unwrap().unwrap();
             assert!(svg.starts_with(b"<svg"));

@@ -16,10 +16,8 @@ use std::rc::Rc;
 pub enum Icon {
     Link,
     Apps,
-    Videocam,
     Monitor,
     Esports,
-    Volume,
     Tune,
     Description,
     Build,
@@ -39,6 +37,13 @@ pub enum Icon {
     ArrowDown,
     Delete,
     Image,
+    Search,
+    Add,
+    Refresh,
+    Download,
+    Settings,
+    Power,
+    Info,
 }
 
 impl Icon {
@@ -46,10 +51,8 @@ impl Icon {
         match self {
             Icon::Link => "icons/link.svg",
             Icon::Apps => "icons/apps.svg",
-            Icon::Videocam => "icons/videocam.svg",
             Icon::Monitor => "icons/monitor.svg",
             Icon::Esports => "icons/esports.svg",
-            Icon::Volume => "icons/volume.svg",
             Icon::Tune => "icons/tune.svg",
             Icon::Description => "icons/description.svg",
             Icon::Build => "icons/build.svg",
@@ -69,6 +72,13 @@ impl Icon {
             Icon::ArrowDown => "icons/arrowdown.svg",
             Icon::Delete => "icons/delete.svg",
             Icon::Image => "icons/image.svg",
+            Icon::Search => "icons/search.svg",
+            Icon::Add => "icons/add.svg",
+            Icon::Refresh => "icons/refresh.svg",
+            Icon::Download => "icons/download.svg",
+            Icon::Settings => "icons/settings.svg",
+            Icon::Power => "icons/power.svg",
+            Icon::Info => "icons/info.svg",
         }
     }
 }
@@ -159,35 +169,6 @@ pub fn section_header(title: impl AsRef<str>, aside: impl Into<SharedString>) ->
         .when(!aside.is_empty(), |d| d.child(aside))
 }
 
-/// The two lines on the left of a row: a 15 px semibold label over a 12.5 px dim hint.
-pub fn row_text(label: impl Into<SharedString>, hint: Option<SharedString>) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_w_0()
-        .gap(px(2.))
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .text_size(px(15.))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(Theme::TEXT)
-                .child(label.into()),
-        )
-        .when_some(hint.filter(|h| !h.is_empty()), |d, h| {
-            d.child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(12.5))
-                    .text_color(Theme::TEXT_DIM)
-                    .child(h),
-            )
-        })
-}
-
 // ---------- Groups and rows ----------
 
 /// A setting group: graphite surface, 1 px line border, radius 14. Fill it with
@@ -241,16 +222,6 @@ pub fn row() -> Div {
         .py(px(11.))
         .text_size(px(15.))
         .text_color(Theme::TEXT)
-}
-
-/// A one-line note inside a group (an empty list).
-pub fn empty_row(text: impl Into<SharedString>) -> AnyElement {
-    group_rows([row()
-        .text_size(px(14.))
-        .text_color(Theme::TEXT_DIM)
-        .child(text.into())
-        .into_any_element()])
-    .into_any_element()
 }
 
 // ---------- Status ----------
@@ -342,21 +313,25 @@ pub fn alert(text: impl Into<SharedString>) -> Div {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// Signal-blue fill, dark text. One per screen.
+    /// Signal-blue fill, dark bold text, usually with an icon. One per screen.
     Primary,
-    /// Graphite fill with a line border.
+    /// DroidDeck's "Open" / "Pair": a dark rounded square, graphite fill, line border.
     Secondary,
-    /// A destructive action: coral text and outline.
+    /// A destructive action: coral text on an outlined button.
     Destructive,
-    /// The final confirm of a destructive action: coral fill.
-    Danger,
+    /// A text button with no box until hovered (Cancel in a confirm popover).
+    Text,
+    /// The coral text action of a confirm popover (Stop, Unpair, Delete).
+    TextDanger,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Size {
-    /// 48 px, text 16.
+    /// 52 px, radius 14, text 16: header actions.
+    Large,
+    /// 44 px, radius 12, text 15: row and dialog actions.
     Regular,
-    /// 40 px, text 14.
+    /// 36 px, radius 10, text 14: inline actions.
     Small,
 }
 
@@ -373,6 +348,7 @@ pub fn button(
     Button {
         id: id.into(),
         text: text.into(),
+        icon: None,
         kind,
         size,
         enabled,
@@ -384,6 +360,7 @@ pub fn button(
 pub struct Button {
     id: ElementId,
     text: SharedString,
+    icon: Option<Icon>,
     kind: Kind,
     size: Size,
     enabled: bool,
@@ -391,6 +368,12 @@ pub struct Button {
 }
 
 impl Button {
+    /// An icon before the label (DroidDeck's primary "🖥 Install & open desktop").
+    pub fn icon(mut self, glyph: Icon) -> Self {
+        self.icon = Some(glyph);
+        self
+    }
+
     /// Rest fill, hover fill, pressed fill, border and text colors.
     fn colors(&self) -> (Rgba, Rgba, Rgba, Option<Rgba>, Rgba) {
         match self.kind {
@@ -409,18 +392,25 @@ impl Button {
                 Theme::TEXT,
             ),
             Kind::Destructive => (
+                Theme::SURFACE_VARIANT,
+                mix(Theme::SURFACE_VARIANT, Theme::ERROR, 0.10),
+                mix(Theme::SURFACE_VARIANT, Theme::ERROR, 0.18),
+                Some(Theme::DANGER_LINE),
+                Theme::ERROR,
+            ),
+            Kind::Text => (
+                clear(Theme::TEXT),
+                Theme::HOVER_STRONG,
+                Theme::HOVER,
+                None,
+                Theme::TEXT,
+            ),
+            Kind::TextDanger => (
                 clear(Theme::ERROR),
                 fade(Theme::ERROR, 0.10),
                 fade(Theme::ERROR, 0.18),
-                Some(fade(Theme::ERROR, 0.6)),
-                Theme::ERROR,
-            ),
-            Kind::Danger => (
-                Theme::ERROR,
-                mix(Theme::ERROR, Theme::TEXT, 0.15),
-                mix(Theme::ERROR, Theme::BG, 0.15),
                 None,
-                Theme::ON_ACCENT,
+                Theme::ERROR,
             ),
         }
     }
@@ -428,9 +418,10 @@ impl Button {
 
 impl RenderOnce for Button {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (h, pad, text_size) = match self.size {
-            Size::Regular => (px(48.), px(24.), px(16.)),
-            Size::Small => (px(40.), px(16.), px(14.)),
+        let (h, pad, text_size, radius, glyph) = match self.size {
+            Size::Large => (px(52.), px(22.), px(16.), px(14.), px(22.)),
+            Size::Regular => (px(44.), px(18.), px(15.), Theme::ROW_RADIUS, px(20.)),
+            Size::Small => (px(36.), px(14.), px(14.), Theme::FIELD_RADIUS, px(18.)),
         };
         let (rest, hot, pressed, border, ink) = self.colors();
         let hover = hovered(self.id.clone(), window, cx);
@@ -448,15 +439,17 @@ impl RenderOnce for Button {
             .flex_none()
             .items_center()
             .justify_center()
+            .gap(px(10.))
             .h(h)
             .px(pad)
-            .rounded(Theme::FIELD_RADIUS)
+            .rounded(radius)
             .bg(mix(rest, hot, t))
             .when_some(border, |d, b| d.border_1().border_color(b))
             .text_size(text_size)
-            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .font_weight(gpui::FontWeight::BOLD)
             .text_color(ink)
             .whitespace_nowrap()
+            .when_some(self.icon, |d, g| d.child(icon(g, glyph, ink)))
             .child(self.text);
         let base = track_hover(base, &hover);
         if self.enabled {
@@ -469,7 +462,13 @@ impl RenderOnce for Button {
     }
 }
 
-/// A round 40 px icon button (the "⋯" of a row). `open` keeps it lit.
+/// Side of a header's square icon button (DroidDeck's top-right copy and refresh).
+pub const SQUARE: f32 = 52.;
+/// Side of the smaller square icon button in a row or on a card.
+pub const SQUARE_SMALL: f32 = 40.;
+
+/// DroidDeck's square icon button: a graphite rounded square with a line border and only
+/// an icon, named by its tooltip. `open` keeps it lit while its menu or popover is up.
 pub fn icon_button(
     id: impl Into<ElementId>,
     glyph: Icon,
@@ -482,6 +481,8 @@ pub fn icon_button(
         glyph,
         open,
         enabled,
+        side: SQUARE_SMALL,
+        tooltip: None,
         on_click: Rc::new(on_click),
     }
 }
@@ -492,7 +493,23 @@ pub struct IconButton {
     glyph: Icon,
     open: bool,
     enabled: bool,
+    side: f32,
+    tooltip: Option<SharedString>,
     on_click: ClickHandler,
+}
+
+impl IconButton {
+    /// The 52 px header size.
+    pub fn large(mut self) -> Self {
+        self.side = SQUARE;
+        self
+    }
+
+    /// What the button does, shown on hover (it has no label).
+    pub fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(text.into());
+        self
+    }
 }
 
 impl RenderOnce for IconButton {
@@ -506,24 +523,36 @@ impl RenderOnce for IconButton {
             cx,
         );
         let on_click = self.on_click.clone();
+        let large = self.side >= SQUARE;
         let base = div()
             .id(self.id.clone())
             .flex()
             .flex_none()
             .items_center()
             .justify_center()
-            .size(px(40.))
-            .rounded(Theme::FIELD_RADIUS)
-            .bg(fade(Theme::HOVER_STRONG, t))
+            .size(px(self.side))
+            .rounded(if large { px(14.) } else { Theme::ROW_RADIUS })
+            .bg(mix(
+                Theme::SURFACE_VARIANT,
+                mix(Theme::SURFACE_VARIANT, Theme::TEXT, 0.07),
+                t,
+            ))
+            .border_1()
+            .border_color(if self.open {
+                Theme::ACCENT
+            } else {
+                mix(Theme::LINE2, Theme::TEXT_DIM, t * 0.5)
+            })
             .child(icon(
                 self.glyph,
-                px(22.),
+                px(if large { 24. } else { 20. }),
                 if self.open {
                     Theme::ACCENT
                 } else {
-                    mix(Theme::TEXT_DIM, Theme::TEXT, t)
+                    mix(Theme::TEXT_DIM, Theme::TEXT, 0.6 + 0.4 * t)
                 },
-            ));
+            ))
+            .when_some(self.tooltip, |d, text| d.tooltip(tooltip(text)));
         let base = track_hover(base, &hover);
         if self.enabled {
             base.cursor_pointer()
@@ -534,52 +563,12 @@ impl RenderOnce for IconButton {
     }
 }
 
-/// A clickable row in a group: white 7 % under the pointer, tweened.
-pub fn hover_row(
-    id: impl Into<ElementId>,
-    content: Div,
-    enabled: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> HoverRow {
-    HoverRow {
-        id: id.into(),
-        content,
-        enabled,
-        on_click: Rc::new(on_click),
-    }
-}
-
-#[derive(IntoElement)]
-pub struct HoverRow {
-    id: ElementId,
-    content: Div,
-    enabled: bool,
-    on_click: ClickHandler,
-}
-
-impl RenderOnce for HoverRow {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let hover = hovered(self.id.clone(), window, cx);
-        let t = ease_to(
-            (self.id.clone(), "hover"),
-            self.enabled && hover.on,
-            motion::HOVER_MS,
-            window,
-            cx,
-        );
-        let on_click = self.on_click.clone();
-        let el = self
-            .content
-            .id(self.id.clone())
-            .bg(fade(Theme::HOVER_STRONG, t));
-        let el = track_hover(el, &hover);
-        if self.enabled {
-            el.cursor_pointer()
-                .on_click(move |e, window, cx| on_click(e, window, cx))
-        } else {
-            el.opacity(Theme::DISABLED)
-        }
-    }
+/// A tooltip builder for `.tooltip(..)`: the gpui-component tooltip, in Graphite.
+pub fn tooltip(
+    text: impl Into<SharedString>,
+) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
+    let text: SharedString = text.into();
+    move |window, cx| gpui::component::tooltip::Tooltip::new(text.clone()).build(window, cx)
 }
 
 // ---------- Toggle ----------
@@ -587,7 +576,7 @@ impl RenderOnce for HoverRow {
 type ChangeHandler = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
 
 /// DroidDeck's `ToggleSwitch`: a 52×30 round track (signal blue on, graphite off) with a
-/// 22 px white knob 4 px in, which slides 22 px on a slightly bouncy spring while the
+/// 22 px knob 4 px in (gray off, near-black on blue), which slides 22 px on a slightly bouncy spring while the
 /// track color tweens 180 ms.
 pub fn toggle(
     id: impl Into<ElementId>,
@@ -683,28 +672,24 @@ impl RenderOnce for Toggle {
                             .left(px(x - 1.))
                             .size(px(KNOB))
                             .rounded_full()
-                            .bg(Theme::KNOB),
+                            // DroidDeck: a gray knob off, a near-black one on blue.
+                            .bg(mix(Theme::TEXT_DIM, Theme::ON_ACCENT, track)),
                     ),
             )
     }
 }
 
-// ---------- Tab strip ----------
+// ---------- Pill tabs ----------
 
-/// DroidDeck's `TabStrip`: a graphite strip with a line border, radius 12 and 3 px in; the
-/// selected tab is signal blue with dark bold text, a tab under the pointer gets 16 % blue.
-pub fn tab_strip(id: impl Into<ElementId>, tabs: Vec<Tab>) -> Stateful<Div> {
+/// DroidDeck's settings tabs: a row of outlined pills (graphite, line border); the selected
+/// one is navy (14 % blue) with a blue border and a short blue bar under its label.
+pub fn pill_tabs(id: impl Into<ElementId>, tabs: Vec<Tab>) -> Stateful<Div> {
     div()
         .id(id.into())
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(2.))
-        .p(px(3.))
-        .rounded(Theme::ROW_RADIUS)
-        .bg(Theme::SURFACE_VARIANT)
-        .border_1()
-        .border_color(Theme::LINE2)
+        .gap(px(10.))
         .children(tabs)
 }
 
@@ -730,6 +715,9 @@ pub struct Tab {
     on_click: ClickHandler,
 }
 
+/// Height of a pill tab.
+pub const TAB_HEIGHT: f32 = 42.;
+
 impl RenderOnce for Tab {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let hover = hovered(self.id.clone(), window, cx);
@@ -747,31 +735,385 @@ impl RenderOnce for Tab {
             window,
             cx,
         );
-        let fill = mix(fade(Theme::TAB_HOVER, hot), Theme::ACCENT, on);
-        let ink = mix(Theme::TEXT_DIM, Theme::ON_ACCENT, on);
+        let bar = ease_to(
+            (self.id.clone(), "bar"),
+            self.selected,
+            if self.selected {
+                motion::BAR_IN_MS
+            } else {
+                motion::BAR_OUT_MS
+            },
+            window,
+            cx,
+        );
+        let rest = mix(Theme::SURFACE_VARIANT, Theme::TAB_HOVER, hot);
         let on_click = self.on_click.clone();
         let el = div()
             .id(self.id.clone())
+            .relative()
             .flex()
             .flex_none()
             .items_center()
-            .h(px(32.))
-            .px(px(14.))
-            .rounded(Theme::TAB_RADIUS)
-            .bg(fill)
-            .text_size(px(13.5))
-            .font_weight(if self.selected {
-                gpui::FontWeight::BOLD
-            } else {
-                gpui::FontWeight::SEMIBOLD
-            })
-            .text_color(ink)
+            .justify_center()
+            .h(px(TAB_HEIGHT))
+            .min_w(px(104.))
+            .px(px(22.))
+            .rounded_full()
+            .bg(mix(rest, Theme::SELECTED, on))
+            .border_1()
+            .border_color(mix(Theme::LINE2, Theme::ACCENT, on))
+            .text_size(px(14.5))
+            .font_weight(gpui::FontWeight::BOLD)
+            .text_color(mix(Theme::TEXT_DIM, Theme::TEXT, on.max(hot)))
             .whitespace_nowrap()
             .cursor_pointer()
             .on_click(move |e, window, cx| on_click(e, window, cx))
-            .child(self.label);
+            .child(self.label)
+            .when(bar > 0., |d| d.child(motion::shown_bar(bar, false)));
         track_hover(el, &hover)
     }
+}
+
+// ---------- Confirm popover ----------
+
+/// DroidDeck's destructive confirm ("Stop session?"): a card with a 1.5 px coral edge, the
+/// question in bold, then Cancel and the coral action as text buttons. Anchor it under the
+/// button that asked, like a menu; `m` fades and drops it.
+#[allow(clippy::too_many_arguments)]
+pub fn confirm_popover(
+    id: impl Into<ElementId>,
+    title: impl Into<SharedString>,
+    action: impl Into<SharedString>,
+    enabled: bool,
+    m: motion::MenuMotion,
+    on_cancel: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_confirm: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_dismiss: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let id: ElementId = id.into();
+    let live = !m.closing;
+    div()
+        .id(id.clone())
+        .when(live, |d| d.occlude().on_mouse_down_out(on_dismiss))
+        .flex()
+        .flex_col()
+        .w(px(380.))
+        .mt(px(8.))
+        .relative()
+        .top(m.drop())
+        .opacity(m.progress)
+        .px(px(24.))
+        .pt(px(20.))
+        .pb(px(14.))
+        .rounded(Theme::GROUP_RADIUS)
+        .bg(Theme::SURFACE)
+        .border(px(1.5))
+        .border_color(fade(Theme::ERROR, 0.75))
+        .shadow(vec![soft_shadow()])
+        .child(
+            div()
+                .font_family(Theme::FONT_DISPLAY)
+                .text_size(px(19.))
+                .line_height(px(26.))
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(Theme::TEXT)
+                .child(title.into()),
+        )
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .gap(px(6.))
+                .mt(px(14.))
+                .child(button(
+                    motion::child_id(id.clone(), "cancel"),
+                    CANCEL,
+                    Kind::Text,
+                    Size::Regular,
+                    live,
+                    on_cancel,
+                ))
+                .child(button(
+                    motion::child_id(id, "confirm"),
+                    action,
+                    Kind::TextDanger,
+                    Size::Regular,
+                    live && enabled,
+                    on_confirm,
+                )),
+        )
+}
+
+/// The Cancel of every confirm popover.
+pub const CANCEL: &str = "Cancel";
+
+// ---------- Tiles and states ----------
+
+/// DroidDeck's icon tile: a 44 px graphite rounded square with a glyph (a list row's lead,
+/// an option card's icon). `accent` tints it navy with a blue glyph.
+pub fn icon_tile(glyph: Icon, accent: bool) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(44.))
+        .rounded(Theme::ROW_RADIUS)
+        .bg(if accent {
+            Theme::SELECTED
+        } else {
+            Theme::SURFACE_VARIANT
+        })
+        .child(icon(
+            glyph,
+            px(22.),
+            if accent {
+                Theme::ACCENT
+            } else {
+                Theme::TEXT_DIM
+            },
+        ))
+}
+
+/// DroidDeck's segmented progress (`4.webp`): four 40 px bars, the first `done` lit blue
+/// and the next one half lit. Static: it shows how far a load got, it doesn't spin.
+pub fn segments(done: usize) -> Div {
+    div().flex().gap(px(6.)).children((0..4).map(move |i| {
+        let track = div()
+            .relative()
+            .w(px(40.))
+            .h(px(3.))
+            .rounded(px(2.))
+            .bg(Theme::LINE2);
+        if i < done {
+            track.bg(Theme::ACCENT)
+        } else if i == done {
+            track.child(
+                div()
+                    .absolute()
+                    .left(px(12.))
+                    .top_0()
+                    .w(px(16.))
+                    .h(px(3.))
+                    .rounded(px(2.))
+                    .bg(Theme::ACCENT),
+            )
+        } else {
+            track
+        }
+    }))
+}
+
+/// What a centered state shows under its title.
+pub enum StateLead {
+    /// A glyph in a 72 px round graphite core.
+    Glyph(Icon, Rgba),
+    /// Loading: the segmented bar, `done` of four.
+    Loading(usize),
+}
+
+/// DroidDeck's centered composition (empty, loading and error states): a glyph, a title,
+/// a dim subtitle and at most one button, centered in the space it gets.
+pub fn centered_state(
+    lead: StateLead,
+    title: impl Into<SharedString>,
+    subtitle: Option<SharedString>,
+    action: Option<AnyElement>,
+) -> Div {
+    let (glyph, bar) = match lead {
+        StateLead::Glyph(g, color) => (
+            Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(72.))
+                    .mb(px(18.))
+                    .rounded_full()
+                    .bg(Theme::SURFACE_VARIANT)
+                    .border_1()
+                    .border_color(Theme::LINE2)
+                    .child(icon(g, px(32.), color)),
+            ),
+            None,
+        ),
+        StateLead::Loading(done) => (None, Some(segments(done).mt(px(18.)))),
+    };
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .w_full()
+        .py(px(48.))
+        .children(glyph)
+        .child(
+            div()
+                .font_family(Theme::FONT_DISPLAY)
+                .text_size(px(20.))
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(Theme::TEXT)
+                .child(title.into()),
+        )
+        .when_some(subtitle, |d, s| {
+            d.child(
+                div()
+                    .mt(px(6.))
+                    .text_size(px(14.5))
+                    .text_color(Theme::TEXT_DIM)
+                    .child(s),
+            )
+        })
+        .children(bar)
+        .when_some(action, |d, a| d.child(div().mt(px(22.)).child(a)))
+}
+
+/// A page header (DroidDeck): the big title (or a dim meta line) on the left, then
+/// whatever the page adds, its actions pushed to the right with `header_actions`.
+pub fn page_header() -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(14.))
+        .min_h(px(SQUARE))
+        .mb(px(18.))
+}
+
+/// The right end of a page header: its square buttons and primary action.
+pub fn header_actions() -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(12.))
+        .ml_auto()
+}
+
+/// The dim meta line that stands in for a title (`12.webp`: "DroidDeck 0.7.11 · …").
+pub fn meta_line(text: impl Into<SharedString>) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .text_size(px(15.))
+        .text_color(Theme::TEXT_DIM)
+        .child(text.into())
+}
+
+/// DroidDeck's update-channel card: an icon tile, a title with an inline blue meta after
+/// it, a dim subtitle, and the control on the right (added by the caller).
+pub fn option_card(
+    id: impl Into<ElementId>,
+    tile: Div,
+    title: impl Into<SharedString>,
+    meta: Option<(SharedString, Rgba)>,
+    subtitle: Option<AnyElement>,
+) -> Stateful<Div> {
+    div()
+        .id(id.into())
+        .flex()
+        .items_center()
+        .gap(px(16.))
+        .min_h(px(76.))
+        .px(px(16.))
+        .py(px(14.))
+        .rounded(Theme::GROUP_RADIUS)
+        .bg(Theme::SURFACE)
+        .border_1()
+        .border_color(Theme::LINE)
+        .child(tile)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap(px(4.))
+                .child(
+                    div()
+                        .flex()
+                        .items_baseline()
+                        .gap(px(10.))
+                        .min_w_0()
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_size(px(16.5))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(Theme::TEXT)
+                                .child(title.into()),
+                        )
+                        .when_some(meta, |d, (text, color)| {
+                            d.child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(14.))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(color)
+                                    .child(text),
+                            )
+                        }),
+                )
+                .when_some(subtitle, |d, s| {
+                    d.child(
+                        div()
+                            .text_size(px(14.))
+                            .text_color(Theme::TEXT_DIM)
+                            .child(s),
+                    )
+                }),
+        )
+}
+
+/// DroidDeck's side info card ("Can't update in place"): a dim dot and label, a big
+/// title, the body under it, and optional actions at the bottom.
+pub fn info_card(
+    dot_color: Rgba,
+    label: impl Into<SharedString>,
+    title: impl Into<SharedString>,
+    body: Option<AnyElement>,
+) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .px(px(26.))
+        .py(px(24.))
+        .rounded(Theme::GROUP_RADIUS)
+        .bg(Theme::SURFACE)
+        .border_1()
+        .border_color(Theme::LINE)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .text_size(px(14.5))
+                .text_color(Theme::TEXT_DIM)
+                .child(div().size(px(7.)).rounded_full().bg(dot_color))
+                .child(label.into()),
+        )
+        .child(
+            div()
+                .mt(px(10.))
+                .font_family(Theme::FONT_DISPLAY)
+                .text_size(px(24.))
+                .line_height(px(30.))
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(Theme::TEXT)
+                .child(title.into()),
+        )
+        .when_some(body, |d, b| {
+            d.child(
+                div()
+                    .mt(px(12.))
+                    .text_size(px(15.))
+                    .line_height(px(22.))
+                    .text_color(Theme::TEXT_DIM)
+                    .child(b),
+            )
+        })
 }
 
 // ---------- Menus ----------
@@ -819,11 +1161,6 @@ pub fn shadow(color: Rgba, blur: Pixels, spread: Pixels) -> BoxShadow {
         spread_radius: spread,
         inset: false,
     }
-}
-
-/// The one glow of the app, under the Pair page's hero card.
-pub fn hero_glow() -> Vec<BoxShadow> {
-    vec![shadow(Theme::HERO_GLOW, px(48.), px(2.))]
 }
 
 /// DroidDeck's `MenuItem`: radius 8, white 7 % under the pointer with a 2 px nudge to the

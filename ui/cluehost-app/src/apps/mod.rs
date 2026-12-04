@@ -1,15 +1,19 @@
-//! Apps page: the apps the host offers to Clue, each a row with its cover, name, command
-//! and a "⋯" menu (Edit, Move up, Move down, Delete). "Add app" and Edit open an inline
-//! panel in the dialog style; Delete asks inline. `apps.changed` reloads the list.
+//! Apps page: the apps the host offers to Clue, as a grid of tiles with the cover on top,
+//! the name and command under it, and a "⋯" menu (Edit, Move up, Move down, Delete) on hover.
+//! "Add app" and Edit open the editor in place of the grid; Delete asks in a coral popover.
+//! `apps.changed` reloads the list.
 
 pub mod model;
 
 use crate::form::text_input;
-use crate::motion::{menu_presence, rise, MenuMotion};
+use crate::motion::{
+    child_id, ease_to, fade, hovered, menu_presence, mix, rise, track_hover, MenuMotion, HOVER_MS,
+};
 use crate::theme::Theme;
 use crate::widgets::{
-    alert, button, chip, empty_row, field_frame, group, group_rows, icon, icon_button, menu_item,
-    menu_panel, page_title, row, row_corners, row_text, Icon, Kind, Size,
+    alert, button, centered_state, confirm_popover, field_frame, group_rows, header_actions, icon,
+    icon_button, menu_item, menu_panel, page_header, page_title, row, shadow, Icon, Kind, Size,
+    StateLead,
 };
 use cluehost_client::{ClientHandle, SLOW_CALL_TIMEOUT};
 use cluehost_proto::ErrorBody;
@@ -29,6 +33,16 @@ use std::time::{Duration, Instant};
 
 const THUMB: f32 = 48.;
 const LABEL_WIDTH: f32 = 132.;
+/// The grid's tiles: at least this wide, this far apart, the cover art this tall.
+const TILE_MIN: f32 = 200.;
+const TILE_GAP: f32 = 16.;
+const ART_HEIGHT: f32 = 116.;
+/// What the window spends beside the grid: the rail and the page's side padding.
+const CHROME_WIDTH: f32 = 64. + 2. * 40.;
+
+/// Test-only (with `CLUEHOST_PIPE` set): light this tile (a uuid, or `first`) as if the
+/// pointer were on it. For the capture of the hover state without input automation.
+const TEST_HOVER_ENV: &str = "CLUEHOST_TEST_APPS_HOVER";
 
 /// Test-only (with `CLUEHOST_PIPE` set): open the edit panel for this uuid, or `new`,
 /// once the list is in. For captures without input automation.
@@ -93,6 +107,7 @@ pub struct AppsView {
     editor: Option<Editor>,
     editor_tokens: u64,
     test_edit: Option<String>,
+    test_hover: Option<String>,
 }
 
 impl AppsView {
@@ -117,6 +132,9 @@ impl AppsView {
             editor: None,
             editor_tokens: 0,
             test_edit,
+            test_hover: std::env::var_os("CLUEHOST_PIPE")
+                .and_then(|_| std::env::var(TEST_HOVER_ENV).ok())
+                .filter(|v| !v.is_empty()),
         }
     }
 
@@ -548,121 +566,269 @@ impl AppsView {
 
     // ---------- Render ----------
 
+    /// The header: the title and "Add app"; while the editor is open, its title with Cancel
+    /// and Save (one primary per screen).
     fn render_header(&self, cx: &mut Context<Self>) -> gpui::Div {
-        // One primary per screen: while the panel (with Save) is open, "Add app" steps aside.
-        let show_add = self.editor.is_none();
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .mb(px(12.))
-            .child(page_title(TITLE))
-            .when(show_add, |d| {
-                d.child(button(
+        if let Some(editor) = &self.editor {
+            return page_header()
+                .child(page_title(if editor.uuid.is_some() {
+                    EDIT_APP_TITLE
+                } else {
+                    NEW_APP_TITLE
+                }))
+                .child(
+                    header_actions()
+                        .child(button(
+                            "editor-cancel",
+                            CANCEL,
+                            Kind::Secondary,
+                            Size::Large,
+                            true,
+                            cx.listener(|this, _, _, cx| this.close_editor(cx)),
+                        ))
+                        .child(
+                            button(
+                                "editor-save",
+                                SAVE,
+                                Kind::Primary,
+                                Size::Large,
+                                self.can_save(cx),
+                                cx.listener(|this, _, _, cx| this.save(cx)),
+                            )
+                            .icon(Icon::Check),
+                        ),
+                );
+        }
+        page_header().child(page_title(TITLE)).child(
+            header_actions().child(
+                button(
                     "add-app",
                     ADD_APP,
                     Kind::Primary,
-                    Size::Small,
+                    Size::Large,
                     self.connected,
                     cx.listener(|this, _, window, cx| {
                         this.open_editor(EditForm::new_app(), window, cx)
                     }),
-                ))
-            })
+                )
+                .icon(Icon::Add),
+            ),
+        )
     }
 
-    fn render_rows(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        // A new app, or an app that isn't in the list (deleted elsewhere, or just made and
-        // not reloaded yet): the panel goes on top instead of in a row, so it never vanishes.
-        let adding = self
-            .editor
-            .as_ref()
-            .is_some_and(|e| !panel_in_row(e.uuid.as_deref(), &self.apps));
-        let list = div().flex().flex_col().gap(px(12.)).when(adding, |d| {
-            d.child(group().child(self.render_editor(window, cx, 0, 1)))
-        });
+    /// DroidDeck's tile grid (`15.webp`), as many columns as the window holds.
+    fn render_grid(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if self.apps.is_empty() {
-            return list
-                .when(self.loaded && !adding, |d| d.child(empty_row(EMPTY_LIST)))
+            if !self.loaded {
+                return if self.connected {
+                    centered_state(StateLead::Loading(1), crate::settings::LOADING, None, None)
+                } else {
+                    centered_state(
+                        StateLead::Glyph(Icon::CloudOff, Theme::TEXT_DIM),
+                        crate::pairing::model::OFFLINE_TITLE,
+                        None,
+                        None,
+                    )
+                }
                 .into_any_element();
+            }
+            return centered_state(
+                StateLead::Glyph(Icon::Apps, Theme::TEXT_DIM),
+                EMPTY_LIST,
+                None,
+                Some(
+                    button(
+                        "add-app-empty",
+                        ADD_APP,
+                        Kind::Secondary,
+                        Size::Regular,
+                        self.connected,
+                        cx.listener(|this, _, window, cx| {
+                            this.open_editor(EditForm::new_app(), window, cx)
+                        }),
+                    )
+                    .icon(Icon::Add)
+                    .into_any_element(),
+                ),
+            )
+            .into_any_element();
         }
-        let rows: Vec<AnyElement> = self
-            .apps
-            .iter()
-            .enumerate()
-            .map(|(i, app)| self.render_row(i, app, window, cx))
-            .collect();
-        list.child(group_rows(rows)).into_any_element()
-    }
-
-    fn render_row(
-        &self,
-        index: usize,
-        app: &AppEntry,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let editing = self
-            .editor
-            .as_ref()
-            .is_some_and(|e| e.uuid.as_deref() == Some(app.uuid.as_str()));
-        if editing {
-            return self.render_editor(window, cx, index, self.apps.len());
-        }
-        if self.confirm_delete.as_deref() == Some(app.uuid.as_str()) {
-            return self.render_confirm(app, index, self.apps.len(), cx);
-        }
-        let enabled = self.connected;
-        let open = self.menu_for.as_deref() == Some(app.uuid.as_str());
-        row()
-            .py(px(9.))
-            .when(!enabled, |d| d.opacity(Theme::DISABLED))
-            .child(thumb(self.covers.get(&app.uuid)))
-            .child(row_text(
-                app.name.clone(),
-                (!app.cmd.is_empty()).then(|| SharedString::from(app.cmd.clone())),
-            ))
-            .when(app.system, |d| d.child(chip(None, SYSTEM_CHIP)))
-            .child(self.render_more(index, app, open, enabled && !self.busy, window, cx))
+        let width = f32::from(window.viewport_size().width) - CHROME_WIDTH;
+        let cols = grid_columns(width, TILE_MIN, TILE_GAP);
+        let tile_w =
+            ((width - TILE_GAP * (cols - 1) as f32) / cols as f32).max(TILE_MIN.min(width));
+        div()
+            .flex()
+            .flex_wrap()
+            .gap(px(TILE_GAP))
+            .children(
+                self.apps
+                    .iter()
+                    .enumerate()
+                    .map(|(i, app)| self.render_tile(i, app, tile_w, window, cx)),
+            )
             .into_any_element()
     }
 
+    fn render_tile(
+        &self,
+        index: usize,
+        app: &AppEntry,
+        width: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let enabled = self.connected;
+        let open = self.menu_for.as_deref() == Some(app.uuid.as_str());
+        let asking = self.confirm_delete.as_deref() == Some(app.uuid.as_str());
+        let id = SharedString::from(format!("tile-{}", app.uuid));
+        let hover = hovered(id.clone(), window, cx);
+        let forced = self.test_hover.as_deref() == Some(app.uuid.as_str());
+        let lit = enabled && (hover.on || open || asking || forced);
+        let t = ease_to(child_id(id.clone(), "lift"), lit, HOVER_MS, window, cx);
+        let tile = div()
+            .id(id)
+            .relative()
+            .top(px(-3. * t))
+            .flex()
+            .flex_col()
+            .w(px(width))
+            .rounded(Theme::GROUP_RADIUS)
+            .bg(Theme::SURFACE)
+            .border_1()
+            .border_color(mix(Theme::LINE, Theme::ACCENT, t * 0.8))
+            .when(t > 0., |d| d.shadow(vec![glow(t)]))
+            .when(!enabled, |d| d.opacity(Theme::DISABLED))
+            .child(cover_art(self.covers.get(&app.uuid)))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .px(px(16.))
+                    .pt(px(12.))
+                    .pb(px(16.))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(16.))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(Theme::TEXT)
+                            .child(app.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .min_h(px(20.))
+                            .text_size(px(14.))
+                            .text_color(Theme::TEXT_DIM)
+                            .child(app.cmd.clone()),
+                    ),
+            )
+            .when(app.system, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(10.))
+                        .right(px(10.))
+                        .flex()
+                        .items_center()
+                        .h(px(28.))
+                        .px(px(12.))
+                        .rounded_full()
+                        .bg(Theme::ACCENT)
+                        .text_size(px(13.))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(Theme::ON_ACCENT)
+                        .child(SYSTEM_CHIP),
+                )
+            })
+            .when(lit, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(10.))
+                        .left(px(10.))
+                        .opacity(t)
+                        .child(self.render_more(index, app, open, asking, enabled, window, cx)),
+                )
+            });
+        track_hover(tile, &hover).into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn render_more(
         &self,
         index: usize,
         app: &AppEntry,
         open: bool,
+        asking: bool,
         enabled: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let uuid = app.uuid.clone();
         let more_id = SharedString::from(format!("more-{}", app.uuid));
+        let enabled = enabled && !self.busy;
         let m = menu_presence(
-            crate::motion::child_id(more_id.clone(), "menu"),
+            child_id(more_id.clone(), "menu"),
             open && enabled,
             window,
             cx,
         );
+        let p = menu_presence(
+            child_id(more_id.clone(), "confirm"),
+            asking && self.connected,
+            window,
+            cx,
+        );
+        let below = |el: AnyElement| {
+            div().absolute().left_0().top_full().child(deferred(
+                anchored()
+                    .anchor(Anchor::TopLeft)
+                    .snap_to_window_with_margin(px(8.))
+                    .child(el),
+            ))
+        };
         div()
             .relative()
             .flex_none()
-            .child(icon_button(
-                more_id,
-                Icon::More,
-                open,
-                enabled,
-                cx.listener(move |this, _, _, cx| this.toggle_menu(&uuid, cx)),
-            ))
-            .when(m.shown, |d| {
-                d.child(
-                    div().absolute().right_0().top_full().child(deferred(
-                        anchored()
-                            .anchor(Anchor::TopRight)
-                            .snap_to_window_with_margin(px(8.))
-                            .child(self.render_menu(index, app, m, cx)),
-                    )),
+            .child(
+                icon_button(
+                    more_id,
+                    Icon::More,
+                    open || asking,
+                    enabled,
+                    cx.listener(move |this, _, _, cx| this.toggle_menu(&uuid, cx)),
                 )
+                .tooltip(MORE),
+            )
+            .when(m.shown, |d| {
+                d.child(below(
+                    self.render_menu(index, app, m, cx).into_any_element(),
+                ))
+            })
+            .when(p.shown, |d| {
+                let uuid = app.uuid.clone();
+                d.child(below(
+                    confirm_popover(
+                        SharedString::from(format!("delete-confirm-{}", app.uuid)),
+                        delete_confirm(&app.name),
+                        DELETE,
+                        self.connected && !self.busy,
+                        p,
+                        cx.listener(|this, _, _, cx| {
+                            this.confirm_delete = None;
+                            cx.notify();
+                        }),
+                        cx.listener(move |this, _, _, cx| this.delete(uuid.clone(), cx)),
+                        cx.listener(|this, _, _, cx| {
+                            this.confirm_delete = None;
+                            cx.notify();
+                        }),
+                    )
+                    .into_any_element(),
+                ))
             })
     }
 
@@ -703,56 +869,9 @@ impl AppsView {
             .children(items)
     }
 
-    /// The confirm sheet in place of the row: coral tint; only its last button is filled.
-    fn render_confirm(
-        &self,
-        app: &AppEntry,
-        index: usize,
-        count: usize,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let uuid = app.uuid.clone();
-        row_corners(row(), index, count)
-            .gap(px(8.))
-            .bg(Theme::DANGER_TINT)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(delete_confirm(&app.name)),
-            )
-            .child(button(
-                "delete-cancel",
-                CANCEL,
-                Kind::Secondary,
-                Size::Small,
-                true,
-                cx.listener(|this, _, _, cx| {
-                    this.confirm_delete = None;
-                    cx.notify();
-                }),
-            ))
-            .child(button(
-                "delete-confirm",
-                DELETE,
-                Kind::Danger,
-                Size::Small,
-                self.connected && !self.busy,
-                cx.listener(move |this, _, _, cx| this.delete(uuid.clone(), cx)),
-            ))
-            .into_any_element()
-    }
-
-    /// The edit panel's content: inside the app's row, or in a group of its own on top.
-    fn render_editor(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-        index: usize,
-        count: usize,
-    ) -> AnyElement {
+    /// The editor in place of the grid: the fields as grouped rows (Save and Cancel are in
+    /// the header).
+    fn render_editor(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(editor) = &self.editor else {
             return div().into_any_element();
         };
@@ -764,110 +883,82 @@ impl AppsView {
             .cover_preview
             .as_ref()
             .or_else(|| editor.uuid.as_ref().and_then(|uuid| self.covers.get(uuid)));
-        let can_save = self.can_save(cx);
-        row_corners(div(), index, count)
-            .id("app-editor")
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .p(px(18.))
-            .bg(Theme::HIGHLIGHT)
-            .child(
-                div()
-                    .mb(px(4.))
-                    .font_family(Theme::FONT_DISPLAY)
-                    .text_size(px(18.))
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .child(if editor.uuid.is_some() {
-                        EDIT_APP_TITLE
-                    } else {
-                        NEW_APP_TITLE
-                    }),
-            )
-            .child(field_line(NAME_LABEL, &editor.name, window, cx))
-            .when_some(name_error, |d, e| {
-                d.child(
-                    div()
-                        .pl(px(LABEL_WIDTH))
-                        .text_size(px(12.5))
-                        .child(alert(e).gap(px(6.))),
-                )
-            })
-            .child(
-                field_line(COMMAND_LABEL, &editor.cmd, window, cx).child(button(
+        let fields = group_rows([
+            field_line(NAME_LABEL, &editor.name, window, cx).into_any_element(),
+            field_line(COMMAND_LABEL, &editor.cmd, window, cx)
+                .child(button(
                     "browse-command",
                     BROWSE,
                     Kind::Secondary,
-                    Size::Small,
+                    Size::Regular,
                     true,
                     cx.listener(|this, _, window, cx| {
                         this.browse(BrowseTarget::Command, window, cx)
                     }),
-                )),
-            )
-            .child(
-                field_line(WORKING_DIR_LABEL, &editor.working_dir, window, cx).child(button(
+                ))
+                .into_any_element(),
+            field_line(WORKING_DIR_LABEL, &editor.working_dir, window, cx)
+                .child(button(
                     "browse-folder",
                     BROWSE,
                     Kind::Secondary,
-                    Size::Small,
+                    Size::Regular,
                     true,
                     cx.listener(|this, _, window, cx| {
                         this.browse(BrowseTarget::Folder, window, cx)
                     }),
-                )),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(label(COVER_LABEL))
-                    .child(thumb(cover))
-                    .when(cover.is_none(), |d| {
-                        d.child(
-                            div()
-                                .text_size(px(14.))
-                                .text_color(Theme::TEXT_DIM)
-                                .child(NO_COVER),
-                        )
-                    })
-                    .child(div().flex_1())
-                    .child(button(
-                        "choose-cover",
-                        CHOOSE_IMAGE,
-                        Kind::Secondary,
-                        Size::Small,
-                        true,
-                        cx.listener(|this, _, _, cx| this.choose_cover(cx)),
-                    )),
-            )
-            .when_some(editor.error, |d, e| {
-                d.child(div().text_size(px(14.)).child(alert(e)))
+                ))
+                .into_any_element(),
+        ]);
+        let cover_card = group_rows([row()
+            .gap(px(14.))
+            .child(label(COVER_LABEL))
+            .child(thumb(cover))
+            .when(cover.is_none(), |d| {
+                d.child(
+                    div()
+                        .text_size(px(14.))
+                        .text_color(Theme::TEXT_DIM)
+                        .child(NO_COVER),
+                )
             })
+            .child(div().flex_1())
             .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(px(12.))
-                    .mt(px(8.))
-                    .child(button(
-                        "editor-cancel",
-                        CANCEL,
-                        Kind::Secondary,
-                        Size::Small,
-                        true,
-                        cx.listener(|this, _, _, cx| this.close_editor(cx)),
-                    ))
-                    .child(button(
-                        "editor-save",
-                        SAVE,
-                        Kind::Primary,
-                        Size::Small,
-                        can_save,
-                        cx.listener(|this, _, _, cx| this.save(cx)),
-                    )),
+                button(
+                    "choose-cover",
+                    CHOOSE_IMAGE,
+                    Kind::Secondary,
+                    Size::Regular,
+                    true,
+                    cx.listener(|this, _, _, cx| this.choose_cover(cx)),
+                )
+                .icon(Icon::Image),
             )
+            .into_any_element()]);
+        div()
+            .id("app-editor")
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+                if e.keystroke.key == "escape" {
+                    this.close_editor(cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(fields)
+            .when_some(name_error, |d, e| {
+                d.child(
+                    div()
+                        .px(px(4.))
+                        .text_size(px(14.))
+                        .child(alert(e).gap(px(6.))),
+                )
+            })
+            .child(cover_card)
+            .when_some(editor.error, |d, e| {
+                d.child(div().px(px(4.)).text_size(px(14.)).child(alert(e)))
+            })
             .into_any_element()
     }
 }
@@ -888,8 +979,15 @@ impl Render for AppsView {
                     self.open_editor(form, window, cx);
                 }
             }
+            if self.test_hover.as_deref() == Some("first") {
+                self.test_hover = self.apps.first().map(|a| a.uuid.clone());
+            }
         }
-        let rows = self.render_rows(window, cx);
+        let body = if self.editor.is_some() {
+            self.render_editor(window, cx)
+        } else {
+            self.render_grid(window, cx)
+        };
         div()
             .id("apps")
             .flex()
@@ -915,7 +1013,7 @@ impl Render for AppsView {
                         .child(alert(m)),
                 )
             })
-            .child(rise("apps-list", 1, div().child(rows)))
+            .child(rise("apps-list", 1, div().pt(px(4.)).child(body)))
     }
 }
 
@@ -985,20 +1083,42 @@ fn field_line(
     cx: &App,
 ) -> gpui::Div {
     let focused = state.read(cx).focus_handle(cx).is_focused(window);
-    div()
-        .flex()
-        .items_center()
-        .gap(px(12.))
-        .child(label(text))
-        .child(
-            field_frame(focused, 12.)
-                .flex_1()
-                .min_w_0()
-                .h(px(40.))
-                .child(Input::new(state).appearance(false)),
-        )
+    row().gap(px(14.)).child(label(text)).child(
+        field_frame(focused, 12.)
+            .flex_1()
+            .min_w_0()
+            .h(px(40.))
+            .child(Input::new(state).appearance(false)),
+    )
 }
 
 fn log_error(cmd: &str, e: &ErrorBody) {
     eprintln!("{cmd}: {}: {}", e.code, e.message);
+}
+
+/// The tile's accent halo under the pointer, `t` of the way in.
+fn glow(t: f32) -> gpui::BoxShadow {
+    shadow(fade(Theme::ACCENT, 0.28 * t), px(26.), px(0.))
+}
+
+/// The cover filling the top of a tile, or the image glyph on graphite.
+fn cover_art(cover: Option<&Arc<Image>>) -> AnyElement {
+    let frame = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .w_full()
+        .h(px(ART_HEIGHT))
+        .overflow_hidden()
+        .rounded_t(Theme::GROUP_RADIUS - px(1.))
+        .bg(Theme::SURFACE_VARIANT);
+    match cover {
+        Some(image) => frame
+            .child(img(image.clone()).size_full().object_fit(ObjectFit::Cover))
+            .into_any_element(),
+        None => frame
+            .child(icon(Icon::Image, px(32.), Theme::TEXT_DIM))
+            .into_any_element(),
+    }
 }

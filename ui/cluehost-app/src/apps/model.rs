@@ -18,6 +18,7 @@ pub const CHOOSE_IMAGE: &str = "Choose image…";
 pub const NO_COVER: &str = "No image";
 pub const SAVE: &str = "Save";
 pub const CANCEL: &str = "Cancel";
+pub const MORE: &str = "More";
 pub const EDIT: &str = "Edit";
 pub const MOVE_UP: &str = "Move up";
 pub const MOVE_DOWN: &str = "Move down";
@@ -159,10 +160,13 @@ pub fn moved_order(apps: &[AppEntry], uuid: &str, dir: Direction) -> Option<Vec<
     Some(order)
 }
 
-/// Whether the panel editing `uuid` sits in that app's row: only for an app that is in the
-/// list. A new app's panel, or one whose app is gone, goes on top of the list.
-pub fn panel_in_row(uuid: Option<&str>, apps: &[AppEntry]) -> bool {
-    uuid.is_some_and(|u| apps.iter().any(|a| a.uuid == u))
+/// How many tiles fit in a row of the grid: as many of at least `min` wide as `width` holds
+/// with `gap` between them, and never fewer than one.
+pub fn grid_columns(width: f32, min: f32, gap: f32) -> usize {
+    if width.is_nan() || width <= 0. || min <= 0. {
+        return 1;
+    }
+    (((width + gap) / (min + gap)).floor() as usize).max(1)
 }
 
 /// Why a name can't be saved, if it can't. Counted after `trim`, in bytes, as the host does.
@@ -514,13 +518,13 @@ mod tests {
     }
 
     #[test]
-    fn editor_target_present_in_list() {
-        let apps = vec![app("a", true), app("b", false)];
-        assert!(panel_in_row(Some("b"), &apps));
-        // A new app's panel, and one whose app was deleted elsewhere, go on top.
-        assert!(!panel_in_row(None, &apps));
-        assert!(!panel_in_row(Some("gone"), &apps));
-        assert!(!panel_in_row(Some("b"), &[]));
+    fn grid_fits_as_many_tiles_as_the_width_holds() {
+        // 4 x 200 + 3 x 16 = 848.
+        assert_eq!(grid_columns(848., 200., 16.), 4);
+        assert_eq!(grid_columns(847., 200., 16.), 3);
+        assert_eq!(grid_columns(120., 200., 16.), 1);
+        assert_eq!(grid_columns(0., 200., 16.), 1);
+        assert_eq!(grid_columns(f32::NAN, 200., 16.), 1);
     }
 
     #[test]

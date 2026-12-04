@@ -1,17 +1,17 @@
 //! The Pair section, in DroidDeck's Graphite. Two modes:
-//! - Rest: a status card ("Waiting for a request"), paired devices as rows in a group
-//!   with a "⋯" menu, and "Unpair all" with an inline confirm.
-//! - Scene: while a request is up, the whole window asks for the PIN (no rail, no footer).
-//!   It sends on the 4th digit; Esc or "Not now" close it locally.
+//! - Rest: a hero ("Waiting for a request"), paired devices as rows in a group with a "⋯"
+//!   button, and "Unpair all"; both unpairs end in a coral confirm popover.
+//! - Scene: while a request is up, the whole window asks for the PIN (no rail). It sends
+//!   on the 4th digit; Esc (the keycap at the bottom right) closes it locally.
 
 pub mod model;
 
 use crate::motion::{menu_presence, rise, MenuMotion};
 use crate::theme::Theme;
 use crate::widgets::{
-    alert, button, chip, empty_row, field_frame, group, group_rows, hero_glow, hint, hover_row,
-    icon, icon_button, menu_item, menu_panel, page_title, row, section_header, Dot, Icon, Kind,
-    Size, INNER_RADIUS,
+    alert, button, centered_state, chip, confirm_popover, field_frame, group_rows, hint, icon,
+    icon_button, icon_tile, menu_item, menu_panel, row, section_header, segments, Dot, Icon, Kind,
+    Size, StateLead,
 };
 use cluehost_client::ClientHandle;
 use cluehost_proto::ErrorBody;
@@ -24,6 +24,10 @@ use gpui::{
 use model::*;
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
+
+/// Test-only (with `CLUEHOST_PIPE` set): `1` closes the first request at once, as "Not
+/// now" would, so the rail shows its request item for a capture.
+const TEST_DISMISS_ENV: &str = "CLUEHOST_TEST_DISMISS_REQUEST";
 
 /// La sección pide que la ventana se muestre con el PIN enfocado.
 pub enum PairingEvent {
@@ -52,6 +56,10 @@ pub struct PairingView {
     /// El menú se cerró con el mismo clic que llega al "⋯": no reabrirlo.
     menu_closed: Option<(String, Instant)>,
     confirm_unpair_all: bool,
+    /// The device whose "Unpair" waits for its confirm popover.
+    confirm_unpair: Option<String>,
+    /// Test-only: close the first request as "Not now" would, to capture the rail badge.
+    test_dismiss: bool,
     /// Respuestas de `clients.list` viejas se descartan.
     list_generation: u64,
     _subscriptions: Vec<Subscription>,
@@ -85,6 +93,9 @@ impl PairingView {
             menu_for: None,
             menu_closed: None,
             confirm_unpair_all: false,
+            confirm_unpair: None,
+            test_dismiss: std::env::var_os("CLUEHOST_PIPE").is_some()
+                && std::env::var_os(TEST_DISMISS_ENV).is_some_and(|v| v == "1"),
             list_generation: 0,
             _subscriptions: vec![subscription, activation],
         }
@@ -116,6 +127,7 @@ impl PairingView {
             self.rename = None;
             self.menu_for = None;
             self.confirm_unpair_all = false;
+            self.confirm_unpair = None;
         }
         cx.notify();
     }
@@ -156,6 +168,12 @@ impl PairingView {
             self.pin.clear();
             self.menu_for = None;
             self.confirm_unpair_all = false;
+            self.confirm_unpair = None;
+            if std::mem::take(&mut self.test_dismiss) {
+                self.model.dismiss();
+                cx.notify();
+                return;
+            }
             cx.emit(PairingEvent::WantsAttention);
         }
         cx.notify();
@@ -346,6 +364,7 @@ impl PairingView {
         } else {
             Some(uuid.to_owned())
         };
+        self.confirm_unpair = None;
         self.confirm_unpair_all = false;
         cx.notify();
     }
@@ -404,6 +423,9 @@ impl PairingView {
 
     // ---------- Scene ----------
 
+    /// The PIN scene in DroidDeck's centered composition (`4.webp`): a big glyph, the title
+    /// and a dim line, the PIN boxes and the name, a hint at the bottom, the connection at
+    /// the bottom left and "Esc Not now" as a keycap at the bottom right.
     fn render_stage(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if std::mem::take(&mut self.focus_pin_on_render) {
             window.focus(&self.pin_focus, cx);
@@ -436,24 +458,11 @@ impl PairingView {
                     .items_center()
                     .justify_center()
                     .px(px(24.))
-                    .pb(px(24.))
+                    .pb(px(40.))
                     .child(rise(
                         if success { "stage-done" } else { "stage-card" },
                         0,
-                        // The PIN card is the hero of the page: the app's one glow.
-                        div()
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .px(px(44.))
-                            .pt(px(32.))
-                            .pb(px(36.))
-                            .rounded(Theme::GROUP_RADIUS)
-                            .bg(Theme::SURFACE)
-                            .border_1()
-                            .border_color(Theme::LINE)
-                            .shadow(hero_glow())
-                            .child(column),
+                        div().flex().flex_col().items_center().child(column),
                     )),
             )
             .child(
@@ -464,12 +473,26 @@ impl PairingView {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .text_size(px(13.))
+                    .text_size(px(14.))
                     .text_color(Theme::TEXT_DIM)
                     .child(crate::widgets::dot(Dot::Ok))
                     .child(status),
             )
-            .child(div().absolute().right(px(28.)).bottom(px(22.)).child(hint(
+            .when(!success, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom(px(26.))
+                        .flex()
+                        .justify_center()
+                        .text_size(px(14.))
+                        .text_color(Theme::TEXT_DIM)
+                        .child(STAGE_HINT),
+                )
+            })
+            .child(div().absolute().right(px(28.)).bottom(px(20.)).child(hint(
                 "esc-hint",
                 ESC_KEY,
                 if success { BACK } else { LATER_BUTTON },
@@ -481,22 +504,30 @@ impl PairingView {
     fn render_stage_form(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let name_valid = name_is_valid(&self.name_value(cx));
         let line = match self.model.stage_line(self.pin.is_complete(), name_valid) {
-            StageLine::Hint(t) | StageLine::Busy(t) => div()
-                .text_color(Theme::TEXT_DIM)
-                .child(t)
-                .into_any_element(),
-            StageLine::Alert(t) => alert(t).into_any_element(),
+            StageLine::Hint(_) => None,
+            StageLine::Busy(t) => Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(12.))
+                    .text_color(Theme::TEXT_DIM)
+                    .child(t)
+                    .child(segments(2))
+                    .into_any_element(),
+            ),
+            StageLine::Alert(t) => Some(alert(t).into_any_element()),
         };
         let can_submit = self.can_submit(cx);
+        let animate = self.model.should_animate(window.is_window_active());
         div()
             .flex()
             .flex_col()
             .items_center()
-            .child(chip(Some(Dot::Request), STAGE_CHIP))
+            .child(beacon(Icon::Tablet, !animate))
             .child(
                 div()
-                    .mt(px(16.))
-                    .mb(px(28.))
+                    .mt(px(18.))
                     .font_family(Theme::FONT_DISPLAY)
                     .text_size(px(28.))
                     .line_height(px(36.))
@@ -504,83 +535,55 @@ impl PairingView {
                     .text_color(Theme::TEXT)
                     .child(STAGE_TITLE),
             )
+            .child(
+                div()
+                    .mt(px(6.))
+                    .mb(px(26.))
+                    .text_size(px(15.))
+                    .text_color(Theme::TEXT_DIM)
+                    .child(STAGE_CHIP),
+            )
             .child(self.render_pin(window, cx))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .min_h(px(24.))
-                    .mt(px(14.))
-                    .mb(px(16.))
+                    .min_h(px(28.))
+                    .my(px(14.))
                     .text_size(px(14.))
-                    .child(line),
+                    .children(line),
             )
             .child(self.render_name_row(window, cx))
             .child(
-                div()
-                    .flex()
-                    .gap(px(12.))
-                    .mt(px(24.))
-                    .child(button(
+                div().mt(px(22.)).child(
+                    button(
                         "pair",
                         PAIR_BUTTON,
                         Kind::Primary,
-                        Size::Regular,
+                        Size::Large,
                         can_submit,
                         cx.listener(|this, _, _, cx| this.submit(cx)),
-                    ))
-                    .child(button(
-                        "later",
-                        LATER_BUTTON,
-                        Kind::Secondary,
-                        Size::Regular,
-                        true,
-                        cx.listener(|this, _, _, cx| this.dismiss(cx)),
-                    )),
+                    )
+                    .icon(Icon::Link),
+                ),
             )
             .into_any_element()
     }
 
     fn render_success(&self, cx: &App) -> AnyElement {
         let name = self.name_value(cx);
-        div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .px(px(40.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(96.))
-                    .rounded_full()
-                    .bg(Theme::SURFACE_VARIANT)
-                    .border_1()
-                    .border_color(Theme::LINE2)
-                    .child(icon(Icon::Check, px(56.), Theme::GOOD)),
-            )
-            .child(
-                div()
-                    .mt(px(20.))
-                    .mb(px(6.))
-                    .font_family(Theme::FONT_DISPLAY)
-                    .text_size(px(28.))
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .child(PAIRED_OK),
-            )
-            .child(
-                div()
-                    .text_size(px(15.))
-                    .text_color(Theme::TEXT_DIM)
-                    .child(if name.is_empty() {
-                        NAME_DEFAULT.to_owned()
-                    } else {
-                        name
-                    }),
-            )
-            .into_any_element()
+        centered_state(
+            StateLead::Glyph(Icon::Check, Theme::GOOD),
+            PAIRED_OK,
+            Some(SharedString::from(if name.is_empty() {
+                NAME_DEFAULT.to_owned()
+            } else {
+                name
+            })),
+            None,
+        )
+        .into_any_element()
     }
 
     fn render_pin(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -687,15 +690,17 @@ impl PairingView {
             .w_full()
             .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
                 if e.keystroke.key == "escape"
-                    && (this.menu_for.is_some() || this.confirm_unpair_all)
+                    && (this.menu_for.is_some()
+                        || this.confirm_unpair_all
+                        || this.confirm_unpair.is_some())
                 {
                     this.menu_for = None;
                     this.confirm_unpair_all = false;
+                    this.confirm_unpair = None;
                     cx.stop_propagation();
                     cx.notify();
                 }
             }))
-            .child(rise("pair-title", 0, page_title(TITLE).mb(px(12.))))
             .child(rise("pair-hero", 1, self.render_hero(animate, cx)))
             .children(self.render_message())
             .child(rise(
@@ -708,12 +713,14 @@ impl PairingView {
                     .child(self.render_rows(window, cx)),
             ))
             .children(
-                self.render_unpair_all(cx)
-                    .map(|el| rise("pair-unpair-all", 3, div().mt(px(12.)).child(el))),
+                self.render_unpair_all(window, cx)
+                    .map(|el| rise("pair-unpair-all", 3, div().mt(px(14.)).child(el))),
             )
             .into_any_element()
     }
 
+    /// DroidDeck's hero (`15.webp`): a status chip over a big bold title and a dim line, the
+    /// primary action under them, and the device glyph on the right. No card around it.
     fn render_hero(&self, animate: bool, cx: &mut Context<Self>) -> gpui::Div {
         let (lead, chip_text, title, body, glyph, still): (_, SharedString, _, _, _, _) =
             if !self.model.connected {
@@ -745,20 +752,12 @@ impl PairingView {
                     false,
                 )
             };
-        // The status card is the hero of the page: the app's one glow.
         div()
-            .relative()
             .flex()
             .items_center()
             .gap(px(28.))
-            .min_h(px(164.))
-            .px(px(30.))
-            .py(px(24.))
-            .rounded(Theme::GROUP_RADIUS)
-            .bg(Theme::SURFACE)
-            .border_1()
-            .border_color(Theme::LINE)
-            .shadow(hero_glow())
+            .pt(px(6.))
+            .pb(px(30.))
             .child(
                 div()
                     .flex()
@@ -769,29 +768,34 @@ impl PairingView {
                     .child(chip(Some(lead), chip_text))
                     .child(
                         div()
-                            .mt(px(14.))
-                            .mb(px(6.))
+                            .mt(px(16.))
+                            .mb(px(8.))
                             .font_family(Theme::FONT_DISPLAY)
-                            .text_size(px(24.))
-                            .line_height(px(30.))
+                            .text_size(px(40.))
+                            .line_height(px(48.))
                             .font_weight(gpui::FontWeight::BOLD)
                             .child(title),
                     )
                     .child(
                         div()
-                            .text_size(px(14.5))
+                            .text_size(px(16.))
                             .text_color(Theme::TEXT_DIM)
                             .child(body),
                     )
                     .when(self.model.has_waiting_request(), |d| {
-                        d.child(div().mt(px(18.)).child(button(
-                            "open-pin",
-                            OPEN_PIN,
-                            Kind::Primary,
-                            Size::Small,
-                            true,
-                            cx.listener(|this, _, window, cx| this.reopen(window, cx)),
-                        )))
+                        d.child(
+                            div().mt(px(22.)).child(
+                                button(
+                                    "open-pin",
+                                    OPEN_PIN,
+                                    Kind::Primary,
+                                    Size::Large,
+                                    true,
+                                    cx.listener(|this, _, window, cx| this.reopen(window, cx)),
+                                )
+                                .icon(Icon::Tablet),
+                            ),
+                        )
                     }),
             )
             .child(beacon(glyph, still || !animate))
@@ -807,13 +811,19 @@ impl PairingView {
                 .child(t),
             Message::Error(t) => alert(t),
         };
-        Some(line.mt(px(14.)).mx(px(2.)).text_size(px(14.)))
+        Some(line.mb(px(10.)).mx(px(2.)).text_size(px(14.)))
     }
 
     fn render_rows(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let enabled = self.model.connected;
         if self.model.clients.is_empty() {
-            return empty_row(EMPTY_LIST);
+            return centered_state(
+                StateLead::Glyph(Icon::Tablet, Theme::TEXT_DIM),
+                EMPTY_LIST,
+                Some(WAITING_BODY.into()),
+                None,
+            )
+            .into_any_element();
         }
         let rows: Vec<AnyElement> = self
             .model
@@ -822,8 +832,9 @@ impl PairingView {
             .map(|c| {
                 let editing = self.rename.as_ref().filter(|r| r.uuid == c.uuid);
                 let row = row()
+                    .gap(px(14.))
                     .when(!enabled, |d| d.opacity(Theme::DISABLED))
-                    .child(device_glyph());
+                    .child(icon_tile(Icon::Tablet, c.connected && enabled));
                 match editing {
                     Some(r) => {
                         let can_commit = rename_can_commit(r.input.read(cx).value().as_ref());
@@ -840,13 +851,16 @@ impl PairingView {
                                 }))
                                 .child(rename_field(&r.input, window, cx)),
                         )
-                        .child(icon_button(
-                            "rename-ok",
-                            Icon::Check,
-                            false,
-                            can_commit,
-                            cx.listener(|this, _, _, cx| this.commit_rename(cx)),
-                        ))
+                        .child(
+                            icon_button(
+                                "rename-ok",
+                                Icon::Check,
+                                false,
+                                can_commit,
+                                cx.listener(|this, _, _, cx| this.commit_rename(cx)),
+                            )
+                            .tooltip(RENAME),
+                        )
                         .into_any_element()
                     }
                     None => {
@@ -856,6 +870,7 @@ impl PairingView {
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
+                                .text_size(px(16.))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .child(c.name.clone()),
                         )
@@ -887,25 +902,64 @@ impl PairingView {
             window,
             cx,
         );
+        let asking = self.confirm_unpair.as_deref() == Some(c.uuid.as_str());
+        let p = menu_presence(
+            crate::motion::child_id(more_id.clone(), "confirm"),
+            asking && enabled,
+            window,
+            cx,
+        );
+        let below = |el: AnyElement| {
+            div().absolute().right_0().top_full().child(deferred(
+                anchored()
+                    .anchor(Anchor::TopRight)
+                    .snap_to_window_with_margin(px(8.))
+                    .child(el),
+            ))
+        };
         div()
             .relative()
             .flex_none()
-            .child(icon_button(
-                more_id,
-                Icon::More,
-                open,
-                enabled,
-                cx.listener(move |this, _, _, cx| this.toggle_menu(&uuid, cx)),
-            ))
-            .when(m.shown, |d| {
-                d.child(
-                    div().absolute().right_0().top_full().child(deferred(
-                        anchored()
-                            .anchor(Anchor::TopRight)
-                            .snap_to_window_with_margin(px(8.))
-                            .child(self.render_menu(c, m, cx)),
-                    )),
+            .child(
+                icon_button(
+                    more_id,
+                    Icon::More,
+                    open || asking,
+                    enabled,
+                    cx.listener(move |this, _, _, cx| this.toggle_menu(&uuid, cx)),
                 )
+                .tooltip(MORE),
+            )
+            .when(m.shown, |d| {
+                d.child(below(self.render_menu(c, m, cx).into_any_element()))
+            })
+            .when(p.shown, |d| {
+                let (confirm_uuid, name) = (c.uuid.clone(), c.name.clone());
+                d.child(below(
+                    confirm_popover(
+                        SharedString::from(format!("unpair-confirm-{}", c.uuid)),
+                        unpair_confirm(&name),
+                        UNPAIR,
+                        enabled,
+                        p,
+                        cx.listener(|this, _, _, cx| {
+                            this.confirm_unpair = None;
+                            cx.notify();
+                        }),
+                        cx.listener(move |this, _, _, cx| {
+                            if this.list_call("clients.unpair", json!({ "uuid": confirm_uuid }), cx)
+                            {
+                                this.confirm_unpair = None;
+                            }
+                            cx.notify();
+                        }),
+                        cx.listener(|this, _, _, cx| {
+                            this.confirm_unpair = None;
+                            cx.notify();
+                        }),
+                    )
+                    .into_any_element(),
+                ))
             })
     }
 
@@ -942,8 +996,9 @@ impl PairingView {
                     "menu-unpair",
                     UNPAIR,
                     cx.listener(move |this, _, _, cx| {
+                        // The final word goes to the confirm popover.
                         this.menu_for = None;
-                        this.list_call("clients.unpair", json!({ "uuid": unpair_uuid }), cx);
+                        this.confirm_unpair = Some(unpair_uuid.clone());
                         cx.notify();
                     }),
                 )
@@ -953,75 +1008,79 @@ impl PairingView {
             )
     }
 
-    fn render_unpair_all(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// "Unpair all": a destructive outlined button on the right under the list; its
+    /// confirm popover opens under it.
+    fn render_unpair_all(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let n = self.model.clients.len();
         if n == 0 {
             return None;
         }
         let enabled = self.model.connected;
-        if self.confirm_unpair_all {
-            let question = unpair_all_confirm(n);
-            // The confirm sheet: a coral-edged group; only its last button is filled coral.
-            return Some(
-                group()
-                    .border_color(Theme::DANGER_LINE)
-                    .child(
-                        row()
-                            .gap(px(8.))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child(question),
-                            )
-                            .child(button(
-                                "unpair-all-cancel",
-                                CANCEL,
-                                Kind::Secondary,
-                                Size::Small,
-                                true,
-                                cx.listener(|this, _, _, cx| {
-                                    this.confirm_unpair_all = false;
-                                    cx.notify();
-                                }),
-                            ))
-                            .child(button(
-                                "unpair-all-confirm",
+        let p = menu_presence(
+            "unpair-all-confirm",
+            self.confirm_unpair_all && enabled,
+            window,
+            cx,
+        );
+        Some(
+            div()
+                .flex()
+                .justify_end()
+                .child(
+                    div()
+                        .relative()
+                        .child(
+                            button(
+                                "unpair-all",
                                 UNPAIR_ALL,
-                                Kind::Danger,
-                                Size::Small,
+                                Kind::Destructive,
+                                Size::Regular,
                                 enabled,
                                 cx.listener(|this, _, _, cx| {
-                                    if this.list_call("clients.unpair_all", json!({}), cx) {
-                                        this.confirm_unpair_all = false;
-                                    }
+                                    this.confirm_unpair_all = true;
+                                    this.menu_for = None;
+                                    this.confirm_unpair = None;
                                     cx.notify();
                                 }),
-                            )),
-                    )
-                    .into_any_element(),
-            );
-        }
-        Some(
-            group_rows([hover_row(
-                "unpair-all",
-                row()
-                    .rounded(INNER_RADIUS)
-                    .text_color(Theme::ERROR)
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(icon(Icon::LinkOff, px(20.), Theme::ERROR))
-                    .child(UNPAIR_ALL),
-                enabled,
-                cx.listener(|this, _, _, cx| {
-                    this.confirm_unpair_all = true;
-                    this.menu_for = None;
-                    cx.notify();
-                }),
-            )
-            .into_any_element()])
-            .into_any_element(),
+                            )
+                            .icon(Icon::LinkOff),
+                        )
+                        .when(p.shown, |d| {
+                            d.child(
+                                div().absolute().right_0().top_full().child(deferred(
+                                    anchored()
+                                        .anchor(Anchor::TopRight)
+                                        .snap_to_window_with_margin(px(8.))
+                                        .child(confirm_popover(
+                                            "unpair-all-popover",
+                                            unpair_all_confirm(n),
+                                            UNPAIR_ALL,
+                                            enabled,
+                                            p,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.confirm_unpair_all = false;
+                                                cx.notify();
+                                            }),
+                                            cx.listener(|this, _, _, cx| {
+                                                if this.list_call(
+                                                    "clients.unpair_all",
+                                                    json!({}),
+                                                    cx,
+                                                ) {
+                                                    this.confirm_unpair_all = false;
+                                                }
+                                                cx.notify();
+                                            }),
+                                            cx.listener(|this, _, _, cx| {
+                                                this.confirm_unpair_all = false;
+                                                cx.notify();
+                                            }),
+                                        )),
+                                )),
+                            )
+                        }),
+                )
+                .into_any_element(),
         )
     }
 }
@@ -1141,19 +1200,6 @@ fn beacon(glyph: Icon, still: bool) -> impl IntoElement {
                     },
                 )),
         )
-}
-
-/// A paired device's glyph on a graphite tile.
-fn device_glyph() -> impl IntoElement {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(38.))
-        .rounded(Theme::FIELD_RADIUS)
-        .bg(Theme::SURFACE_VARIANT)
-        .child(icon(Icon::Tablet, px(20.), Theme::TEXT_DIM))
 }
 
 /// The inline rename field: the shared field frame, its ring dimmed while the name isn't

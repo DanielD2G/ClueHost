@@ -1,6 +1,7 @@
-//! The window frame (DroidDeck's Graphite). At rest: the side rail of sections on the left,
-//! the page on the flat background and the status footer. During a pairing request the Pair
-//! section fills the whole window (the PIN scene).
+//! The window frame (DroidDeck's Graphite). At rest: a narrow icon rail on the left (the
+//! ClueHost mark, the sections, the connection dot at the bottom) and the page on the flat
+//! background. Settings is one page with pill tabs and a search that reaches every tab.
+//! During a pairing request the Pair section fills the whole window (the PIN scene).
 
 use crate::apps::AppsView;
 use crate::logs::LogsView;
@@ -8,20 +9,28 @@ use crate::maintenance::MaintenanceView;
 use crate::motion::{self, ease_to, fade, hovered, mix, spring_to, track_hover};
 use crate::pairing::model::{Mode, REQUEST_CHIP};
 use crate::pairing::{PairingEvent, PairingView};
-use crate::settings::{SchemaLoad, SettingsView};
+use crate::settings::{SchemaLoad, SettingsView, NO_MATCHES, SEARCH_PLACEHOLDER};
 use crate::theme::Theme;
 use crate::titlebar::{self, title_bar};
-use crate::widgets::{dot, icon, shadow, Dot, Icon};
+use crate::widgets::{
+    centered_state, field_frame, header_actions, icon, icon_button, page_header, page_title,
+    pill_tabs, shadow, tab, tooltip, Dot, Icon, StateLead,
+};
 use cluehost_client::{ClientEvent, ClientHandle, ConnectionState};
 use cluehost_proto::{Hello, PROTOCOL_VERSION};
+use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::prelude::*;
 use gpui::{
-    div, px, Animation, AnimationExt, AnyWindowHandle, Context, Entity, Pixels, SharedString,
-    Window,
+    div, img, px, Animation, AnimationExt, AnyWindowHandle, Context, Entity, Focusable, Image,
+    ImageFormat, KeyDownEvent, Pixels, SharedString, Subscription, Window,
 };
+use std::sync::Arc;
 use std::time::Duration;
 
-/// Secciones de la app.
+/// The ClueHost mark at the top of the rail (the launcher icon).
+const MARK_PNG: &[u8] = include_bytes!("../assets/clue.png");
+
+/// The app's sections. The five settings sections are the tabs of one Settings page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
     Pairing,
@@ -35,14 +44,17 @@ pub enum Section {
     Maintenance,
 }
 
-/// The settings pages, each rendered from its schema section.
-const SETTINGS: [Section; 5] = [
+/// The settings tabs, each rendered from its schema section.
+pub const SETTINGS: [Section; 5] = [
     Section::Video,
     Section::Display,
     Section::Input,
     Section::Audio,
     Section::Advanced,
 ];
+
+/// The Settings page's title.
+pub const SETTINGS_TITLE: &str = "Settings";
 
 impl Section {
     pub fn title(self) -> &'static str {
@@ -59,21 +71,7 @@ impl Section {
         }
     }
 
-    fn icon(self) -> Icon {
-        match self {
-            Section::Pairing => Icon::Link,
-            Section::Apps => Icon::Apps,
-            Section::Video => Icon::Videocam,
-            Section::Display => Icon::Monitor,
-            Section::Input => Icon::Esports,
-            Section::Audio => Icon::Volume,
-            Section::Advanced => Icon::Tune,
-            Section::Logs => Icon::Description,
-            Section::Maintenance => Icon::Build,
-        }
-    }
-
-    /// The schema section a settings page shows.
+    /// The schema section a settings tab shows.
     pub fn settings_id(self) -> Option<&'static str> {
         match self {
             Section::Video => Some("video"),
@@ -84,28 +82,76 @@ impl Section {
             _ => None,
         }
     }
+
+    /// The rail item that shows this section.
+    pub fn rail(self) -> Rail {
+        match self {
+            Section::Pairing => Rail::Pair,
+            Section::Apps => Rail::Apps,
+            Section::Logs => Rail::Logs,
+            Section::Maintenance => Rail::Maintenance,
+            _ => Rail::Settings,
+        }
+    }
 }
 
-/// The nav, top to bottom.
-const NAV: [Section; 9] = [
-    Section::Pairing,
-    Section::Apps,
-    Section::Video,
-    Section::Display,
-    Section::Input,
-    Section::Audio,
-    Section::Advanced,
-    Section::Logs,
-    Section::Maintenance,
+/// The items of the icon rail, top to bottom.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rail {
+    Pair,
+    Apps,
+    Settings,
+    Logs,
+    Maintenance,
+}
+
+pub const RAIL: [Rail; 5] = [
+    Rail::Pair,
+    Rail::Apps,
+    Rail::Settings,
+    Rail::Logs,
+    Rail::Maintenance,
 ];
+
+impl Rail {
+    /// Its tooltip.
+    pub fn title(self) -> &'static str {
+        match self {
+            Rail::Pair => "Pair",
+            Rail::Apps => "Apps",
+            Rail::Settings => SETTINGS_TITLE,
+            Rail::Logs => "Logs",
+            Rail::Maintenance => "Maintenance",
+        }
+    }
+
+    pub fn icon(self) -> Icon {
+        match self {
+            Rail::Pair => Icon::Link,
+            Rail::Apps => Icon::Apps,
+            Rail::Settings => Icon::Settings,
+            Rail::Logs => Icon::Description,
+            Rail::Maintenance => Icon::Build,
+        }
+    }
+
+    fn index(self) -> usize {
+        RAIL.iter().position(|r| *r == self).unwrap_or(0)
+    }
+}
 
 /// The section the window opens on. Test-only: with `CLUEHOST_PIPE` set,
 /// `CLUEHOST_TEST_SECTION=apps|video|display|input|audio|advanced|logs|maintenance` opens
-/// on that section (captures without input automation).
+/// on that section (a settings id opens Settings on that tab).
 fn initial_section() -> Section {
     let wanted =
         std::env::var_os("CLUEHOST_PIPE").and_then(|_| std::env::var("CLUEHOST_TEST_SECTION").ok());
-    match wanted.as_deref() {
+    section_for_id(wanted.as_deref())
+}
+
+/// The page a `CLUEHOST_TEST_SECTION` value opens: a page id, or a settings tab's schema id.
+fn section_for_id(wanted: Option<&str>) -> Section {
+    match wanted {
         Some("apps") => Section::Apps,
         Some("logs") => Section::Logs,
         Some("maintenance") => Section::Maintenance,
@@ -117,7 +163,10 @@ fn initial_section() -> Section {
     }
 }
 
-/// Texto del pie para un estado de conexión, y el aviso de versión si corresponde.
+/// Test-only (with `CLUEHOST_PIPE` set): open the settings search with this query.
+const TEST_QUERY_ENV: &str = "CLUEHOST_TEST_SETTINGS_QUERY";
+
+/// The connection line (the rail dot's tooltip), and the version warning if there is one.
 pub fn status_text(state: &ConnectionState) -> (String, Option<&'static str>) {
     match state {
         ConnectionState::Connecting => ("Connecting…".to_owned(), None),
@@ -138,23 +187,40 @@ fn protocol_warning(hello: &Hello) -> Option<&'static str> {
     }
 }
 
+/// The rail dot for a connection state.
+pub fn status_dot(state: &ConnectionState) -> Dot {
+    match (state, status_text(state).1) {
+        (ConnectionState::Connected(_), None) => Dot::Ok,
+        (ConnectionState::Connected(_), Some(_)) | (ConnectionState::Connecting, _) => Dot::Warn,
+        (ConnectionState::Disconnected, _) => Dot::Off,
+    }
+}
+
 pub struct Shell {
     client: ClientHandle,
     connection: ConnectionState,
     section: Section,
+    /// The settings tab the rail's Settings item opens.
+    settings_tab: Section,
     window: AnyWindowHandle,
     pairing: Entity<PairingView>,
     apps: Entity<AppsView>,
     logs: Entity<LogsView>,
     maintenance: Entity<MaintenanceView>,
-    /// One page per entry of [`SETTINGS`], in that order.
+    /// One tab per entry of [`SETTINGS`], in that order.
     settings: Vec<Entity<SettingsView>>,
+    /// The settings search: open, its field, and the query every tab filters by.
+    search_open: bool,
+    search: Entity<InputState>,
+    query: String,
     /// Drops a `settings.schema` answer from an earlier connection.
     schema_generation: u64,
-    /// Lo que el marco muestra de Emparejar: el modo y si hay píldora.
+    /// What the frame shows of Pair: the mode and whether there is a waiting request.
     seen: (Mode, bool),
     /// The last section change went down the rail: the pill's bottom edge leads.
     glide_down: bool,
+    mark: Arc<Image>,
+    _search_subscription: Subscription,
 }
 
 fn frame_state(p: &PairingView) -> (Mode, bool) {
@@ -162,7 +228,7 @@ fn frame_state(p: &PairingView) -> (Mode, bool) {
 }
 
 impl Shell {
-    /// Crea el marco y empieza a escuchar los eventos del cliente del pipe.
+    /// Builds the frame and starts listening to the pipe client's events.
     pub fn new(
         client: ClientHandle,
         events: async_channel::Receiver<ClientEvent>,
@@ -177,10 +243,16 @@ impl Shell {
             .iter()
             .map(|s| {
                 let id = s.settings_id().expect("a settings section");
-                cx.new(|cx| SettingsView::new(client.clone(), id, cx))
+                let title = s.title();
+                cx.new(|cx| SettingsView::new(client.clone(), id, title, cx))
             })
             .collect();
         let section = initial_section();
+        let settings_tab = if section.settings_id().is_some() {
+            section
+        } else {
+            Section::Video
+        };
         for (s, view) in SETTINGS.iter().zip(&settings) {
             view.update(cx, |v, cx| v.set_selected(section == *s, cx));
         }
@@ -188,13 +260,32 @@ impl Shell {
         maintenance.update(cx, |m, cx| {
             m.set_selected(section == Section::Maintenance, cx)
         });
+        let test_query = std::env::var_os("CLUEHOST_PIPE")
+            .and_then(|_| std::env::var(TEST_QUERY_ENV).ok())
+            .filter(|q| !q.is_empty());
+        let search = cx.new(|cx| {
+            let state = InputState::new(window, cx).placeholder(SEARCH_PLACEHOLDER);
+            match &test_query {
+                Some(q) => state.default_value(q.clone()),
+                None => state,
+            }
+        });
+        let search_subscription = cx.subscribe_in(
+            &search,
+            window,
+            |shell, state, event: &InputEvent, _, cx| {
+                if let InputEvent::Change = event {
+                    let query = state.read(cx).value().trim().to_string();
+                    shell.set_query(query, cx);
+                }
+            },
+        );
         cx.subscribe(&pairing, |shell, _, event: &PairingEvent, cx| match event {
             PairingEvent::WantsAttention => shell.bring_pairing_forward(cx),
         })
         .detach();
-        // El modo (reposo o escena) y la píldora del nav dependen del estado de Emparejar.
-        // Solo se redibuja el marco cuando cambian; no en cada cuadro de una animación de
-        // la sección (cada cuadro notifica a la vista de Emparejar).
+        // The mode (rest or scene) and the rail's request item depend on Pair's state. The
+        // frame redraws only when they change, not on every frame of a Pair animation.
         cx.observe(&pairing, |shell, pairing, cx| {
             let seen = frame_state(pairing.read(cx));
             if seen != shell.seen {
@@ -203,7 +294,7 @@ impl Shell {
             }
         })
         .detach();
-        // La píldora late solo con la ventana activa.
+        // The request item pulses only while the window is active.
         cx.observe_window_activation(window, |_, _, cx| cx.notify())
             .detach();
         cx.spawn(async move |this, cx| {
@@ -212,15 +303,16 @@ impl Shell {
                     .update(cx, |shell, cx| shell.on_client_event(event, cx))
                     .is_err()
                 {
-                    break; // la vista ya no existe
+                    break; // the view is gone
                 }
             }
         })
         .detach();
-        Shell {
+        let mut shell = Shell {
             client,
             connection: ConnectionState::Connecting,
             section,
+            settings_tab,
             window: window.window_handle(),
             seen: frame_state(pairing.read(cx)),
             pairing,
@@ -228,9 +320,19 @@ impl Shell {
             logs,
             maintenance,
             settings,
+            search_open: false,
+            search,
+            query: String::new(),
             schema_generation: 0,
             glide_down: false,
+            mark: Arc::new(Image::from_bytes(ImageFormat::Png, MARK_PNG.to_vec())),
+            _search_subscription: search_subscription,
+        };
+        if let Some(q) = test_query {
+            shell.search_open = true;
+            shell.set_query(q, cx);
         }
+        shell
     }
 
     fn settings_view(&self, section: Section) -> Option<&Entity<SettingsView>> {
@@ -240,7 +342,7 @@ impl Shell {
             .and_then(|i| self.settings.get(i))
     }
 
-    /// `settings.schema`, once per connection, handed to every settings page.
+    /// `settings.schema`, once per connection, handed to every settings tab.
     fn load_schema(&mut self, cx: &mut Context<Self>) {
         self.schema_generation += 1;
         let generation = self.schema_generation;
@@ -266,33 +368,72 @@ impl Shell {
         if self.section == section {
             return;
         }
-        let at = |s: Section| NAV.iter().position(|n| *n == s).unwrap_or(0);
-        self.glide_down = at(section) > at(self.section);
+        self.glide_down = section.rail().index() > self.section.rail().index();
         self.section = section;
+        if section.settings_id().is_some() {
+            self.settings_tab = section;
+        }
         self.logs
             .update(cx, |l, cx| l.set_selected(section == Section::Logs, cx));
         self.maintenance.update(cx, |m, cx| {
             m.set_selected(section == Section::Maintenance, cx)
         });
-        for (s, view) in SETTINGS.iter().zip(&self.settings) {
-            view.update(cx, |v, cx| v.set_selected(section == *s, cx));
-        }
+        self.sync_settings_selection(cx);
         cx.notify();
     }
 
-    /// Asa al cliente del pipe, para que las secciones hagan llamadas.
-    #[allow(dead_code)] // Emparejar recibe su propia copia; queda para las secciones siguientes.
+    /// The tabs that are on screen: the current one, or all of them while a search shows
+    /// results from every tab (each loads its device lists when it comes on screen).
+    fn sync_settings_selection(&mut self, cx: &mut Context<Self>) {
+        let on_settings = self.section.settings_id().is_some();
+        let searching = on_settings && !self.query.is_empty();
+        for (s, view) in SETTINGS.iter().zip(&self.settings) {
+            let shown = searching || self.section == *s;
+            view.update(cx, |v, cx| v.set_selected(shown, cx));
+        }
+    }
+
+    /// The settings search query changed: every tab filters by it.
+    fn set_query(&mut self, query: String, cx: &mut Context<Self>) {
+        if self.query == query {
+            return;
+        }
+        self.query = query;
+        for view in &self.settings {
+            let q = self.query.clone();
+            view.update(cx, |v, cx| v.set_query(q, cx));
+        }
+        self.sync_settings_selection(cx);
+        cx.notify();
+    }
+
+    fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search_open = true;
+        self.search.update(cx, |s, cx| s.focus(window, cx));
+        cx.notify();
+    }
+
+    /// Closing the search clears it: the tabs show everything again.
+    fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search_open = false;
+        self.search.update(cx, |s, cx| s.set_value("", window, cx));
+        self.set_query(String::new(), cx);
+        cx.notify();
+    }
+
+    /// Handle to the pipe client, for the sections' calls.
+    #[allow(dead_code)] // Pair gets its own copy; kept for the sections that follow.
     pub fn client(&self) -> &ClientHandle {
         &self.client
     }
 
-    #[allow(dead_code)] // idem: las secciones siguientes.
+    #[allow(dead_code)] // idem: the sections that follow.
     pub fn connection(&self) -> &ConnectionState {
         &self.connection
     }
 
-    /// Muestra la ventana en Emparejar y enfoca el PIN. El foco va después de `SW_SHOW`
-    /// (GPUI no sabe que la ventana estaba oculta) y fuera de esta actualización.
+    /// Shows the window on Pair and focuses the PIN. The focus goes after `SW_SHOW` (gpui
+    /// doesn't know the window was hidden) and outside this update.
     fn bring_pairing_forward(&mut self, cx: &mut Context<Self>) {
         self.set_section(Section::Pairing, cx);
         cx.notify();
@@ -315,6 +456,8 @@ impl Shell {
                     };
                     self.connection = state;
                     let connected = host.is_some();
+                    self.maintenance
+                        .update(cx, |m, cx| m.set_host_name(host.clone(), cx));
                     self.pairing.update(cx, |p, cx| p.set_host(host, cx));
                     self.apps.update(cx, |a, cx| a.set_connected(connected, cx));
                     self.logs.update(cx, |l, cx| l.set_connected(connected, cx));
@@ -342,60 +485,62 @@ impl Shell {
         }
     }
 
-    fn render_nav(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    // ---------- Rail ----------
+
+    fn render_rail(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let waiting = self.pairing.read(cx).has_waiting_request();
         let animate = self
             .pairing
             .read(cx)
             .should_animate(window.is_window_active());
         div()
-            .id("nav")
+            .id("rail")
             .flex()
             .flex_col()
             .flex_none()
-            .w(NAV_WIDTH)
+            .items_center()
+            .w(RAIL_WIDTH)
             .h_full()
-            .overflow_y_scroll()
             .bg(Theme::SURFACE)
             .border_r_1()
             .border_color(Theme::LINE)
-            .px(px(12.))
-            .pt(px(22.))
-            .pb(px(16.))
+            .pt(px(10.))
+            .pb(px(18.))
             .child(
-                div()
-                    .pt(px(4.))
-                    .px(px(14.))
-                    .pb(px(18.))
-                    .font_family(Theme::FONT_DISPLAY)
-                    .text_size(px(20.))
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .child("ClueHost"),
+                img(self.mark.clone())
+                    .flex_none()
+                    .size(px(30.))
+                    .rounded(px(8.)),
             )
+            .child(div().h(px(26.)))
+            .child(self.render_rail_items(window, cx))
             .when(waiting, |d| {
-                d.child(self.render_request_pill(animate, window, cx))
+                d.child(div().h(px(18.)))
+                    .child(self.render_request_item(animate, window, cx))
             })
-            .child(self.render_nav_items(window, cx))
+            .child(div().flex_1())
+            .child(self.render_status_dot())
     }
 
     /// The items over the gliding pill (DroidDeck's `ChipGlide` on the side rail): when the
     /// selection moves, the pill's leading edge springs ahead and the trailing edge follows,
     /// so it stretches toward the new item and settles there.
-    fn render_nav_items(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let index = NAV.iter().position(|s| *s == self.section).unwrap_or(0);
+    fn render_rail_items(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let index = self.section.rail().index();
         let (top, bottom) = pill_span(index);
         let (top_spring, bottom_spring) = if self.glide_down {
             (motion::GLIDE_TRAIL, motion::GLIDE_LEAD)
         } else {
             (motion::GLIDE_LEAD, motion::GLIDE_TRAIL)
         };
-        let top = spring_to("nav-pill-top", top, top_spring, window, cx);
-        let bottom = spring_to("nav-pill-bottom", bottom, bottom_spring, window, cx);
-        let items: Vec<NavItem> = NAV
+        let top = spring_to("rail-pill-top", top, top_spring, window, cx);
+        let bottom = spring_to("rail-pill-bottom", bottom, bottom_spring, window, cx);
+        let current = self.section.rail();
+        let items: Vec<RailItem> = RAIL
             .iter()
-            .map(|&s| NavItem {
-                section: s,
-                selected: s == self.section,
+            .map(|&r| RailItem {
+                rail: r,
+                selected: r == current,
                 shell: cx.weak_entity(),
             })
             .collect();
@@ -403,30 +548,32 @@ impl Shell {
             .relative()
             .flex()
             .flex_col()
-            .gap(px(NAV_GAP))
+            .gap(px(RAIL_GAP))
+            .w(px(RAIL_ITEM))
             .child(
                 div()
                     .absolute()
                     .left_0()
                     .right_0()
                     .top(px(top))
-                    .h(px((bottom - top).max(NAV_ITEM_HEIGHT * 0.5)))
+                    .h(px((bottom - top).max(RAIL_ITEM * 0.5)))
                     .rounded(Theme::RAIL_RADIUS)
                     .bg(Theme::SELECTED),
             )
             .children(items)
     }
 
-    /// "1 request": the request closed with "Not now". Pulses and reopens the scene.
-    fn render_request_pill(
+    /// "1 request": a request closed with "Not now". An icon with a badge dot that pulses;
+    /// it reopens the scene.
+    fn render_request_item(
         &self,
         animate: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        let hover = hovered("request-pill", window, cx);
+        let hover = hovered("request-item", window, cx);
         let t = ease_to(
-            motion::child_id("request-pill", "hot"),
+            motion::child_id("request-item", "hot"),
             hover.on,
             motion::HOVER_MS,
             window,
@@ -434,13 +581,14 @@ impl Shell {
         );
         // The pulse is a box shadow, which gpui paints as a whole blurred rectangle under
         // the element: an opaque backing keeps it from showing through the translucent fill.
-        let pill = div()
-            .id("request-pill")
-            .mx(px(2.))
-            .mb(px(14.))
+        let item = div()
+            .id("request-item")
+            .relative()
+            .size(px(RAIL_ITEM))
             .rounded(Theme::RAIL_RADIUS)
             .bg(Theme::SURFACE)
             .cursor_pointer()
+            .tooltip(tooltip(REQUEST_CHIP))
             .on_click(cx.listener(|shell, _, window, cx| {
                 shell.set_section(Section::Pairing, cx);
                 shell.pairing.update(cx, |p, cx| p.reopen(window, cx));
@@ -448,26 +596,33 @@ impl Shell {
             }))
             .child(
                 div()
+                    .size_full()
                     .flex()
                     .items_center()
-                    .gap(px(10.))
-                    .h(px(40.))
-                    .px(px(14.))
+                    .justify_center()
                     .rounded(Theme::RAIL_RADIUS)
                     .bg(mix(Theme::SELECTED, Theme::TAB_HOVER, t))
                     .border_1()
                     .border_color(Theme::MENU_BORDER)
-                    .text_size(px(14.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(Theme::ACCENT)
-                    .child(dot(Dot::Request))
-                    .child(REQUEST_CHIP),
+                    .child(icon(Icon::Tablet, px(22.), Theme::ACCENT)),
+            )
+            // DroidDeck's railBadge: a dot on the top-right corner, ringed by the rail.
+            .child(
+                div()
+                    .absolute()
+                    .top(px(7.))
+                    .right(px(7.))
+                    .size(px(11.))
+                    .rounded_full()
+                    .bg(Theme::ACCENT)
+                    .border_2()
+                    .border_color(Theme::SURFACE),
             );
-        let pill = track_hover(pill, &hover);
+        let item = track_hover(item, &hover);
         if !animate {
-            return pill.into_any_element();
+            return item.into_any_element();
         }
-        pill.with_animation(
+        item.with_animation(
             "request-pulse",
             Animation::new(Duration::from_millis(2200))
                 .repeat()
@@ -485,10 +640,31 @@ impl Shell {
         .into_any_element()
     }
 
+    /// The connection at the bottom of the rail: a dot, its line in the tooltip.
+    fn render_status_dot(&self) -> impl IntoElement {
+        let (text, warning) = status_text(&self.connection);
+        let text = match warning {
+            Some(w) => format!("{text} · {w}"),
+            None => text,
+        };
+        div()
+            .id("status-dot")
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(32.))
+            .tooltip(tooltip(text))
+            .child(
+                div()
+                    .size(px(10.))
+                    .rounded_full()
+                    .bg(status_dot(&self.connection).color()),
+            )
+    }
+
+    // ---------- Pages ----------
+
     fn render_section(&self) -> gpui::AnyView {
-        if let Some(view) = self.settings_view(self.section) {
-            return view.clone().into();
-        }
         match self.section {
             Section::Apps => self.apps.clone().into(),
             Section::Logs => self.logs.clone().into(),
@@ -497,63 +673,136 @@ impl Shell {
         }
     }
 
-    fn render_footer(&self) -> impl IntoElement {
-        let (text, warning) = status_text(&self.connection);
-        let lead = match (&self.connection, warning) {
-            (ConnectionState::Connected(_), None) => Dot::Ok,
-            (ConnectionState::Connected(_), Some(_)) | (ConnectionState::Connecting, _) => {
-                Dot::Warn
-            }
-            (ConnectionState::Disconnected, _) => Dot::Off,
+    /// The Settings page: "Settings", the tab pills (or the search field) and the search
+    /// button in one header row; under it the current tab, or every tab's matches.
+    fn render_settings(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        let tabs: Vec<_> = SETTINGS
+            .iter()
+            .map(|&s| {
+                tab(
+                    SharedString::from(format!("tab-{}", s.title())),
+                    s.title(),
+                    !self.search_open && self.settings_tab == s,
+                    cx.listener(move |shell, _, _, cx| shell.set_section(s, cx)),
+                )
+            })
+            .collect();
+        let focused = self.search.read(cx).focus_handle(cx).is_focused(window);
+        let middle = if self.search_open {
+            field_frame(focused, 14.)
+                .flex_1()
+                .min_w_0()
+                .gap(px(10.))
+                .child(icon(Icon::Search, px(20.), Theme::TEXT_DIM))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(Input::new(&self.search).appearance(false)),
+                )
+                .into_any_element()
+        } else {
+            pill_tabs("settings-tabs", tabs).into_any_element()
+        };
+        let header = page_header()
+            .id("settings-header")
+            .capture_key_down(cx.listener(|shell, e: &KeyDownEvent, window, cx| {
+                if e.keystroke.key == "escape" && shell.search_open {
+                    shell.close_search(window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(page_title(SETTINGS_TITLE).mr(px(10.)))
+            .child(middle)
+            .child(
+                header_actions().child(
+                    icon_button(
+                        "settings-search",
+                        if self.search_open {
+                            Icon::Close
+                        } else {
+                            Icon::Search
+                        },
+                        self.search_open,
+                        true,
+                        cx.listener(|shell, _, window, cx| {
+                            if shell.search_open {
+                                shell.close_search(window, cx)
+                            } else {
+                                shell.open_search(window, cx)
+                            }
+                        }),
+                    )
+                    .large()
+                    .tooltip(SEARCH_PLACEHOLDER),
+                ),
+            );
+        let body = if self.query.is_empty() {
+            let view = self
+                .settings_view(self.settings_tab)
+                .expect("a settings tab")
+                .clone();
+            div().flex().flex_col().flex_1().min_h_0().child(view)
+        } else {
+            let hits: usize = self
+                .settings
+                .iter()
+                .map(|v| v.read(cx).search_hits(cx))
+                .sum();
+            div().flex().flex_col().flex_1().min_h_0().child(
+                div()
+                    .id("settings-results")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .children(self.settings.iter().cloned())
+                    .when(hits == 0, |d| {
+                        d.child(centered_state(
+                            StateLead::Glyph(Icon::Search, Theme::TEXT_DIM),
+                            NO_MATCHES,
+                            None,
+                            None,
+                        ))
+                    })
+                    .child(div().h(px(12.))),
+            )
         };
         div()
             .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(10.))
-            .h(px(40.))
-            .px(px(20.))
-            .bg(Theme::SURFACE)
-            .border_t_1()
-            .border_color(Theme::LINE)
-            .text_size(px(13.))
-            .text_color(Theme::TEXT_DIM)
-            .child(dot(lead))
-            .child(text)
-            .when_some(warning, |d, w| {
-                d.child("·")
-                    .child(div().text_color(Theme::WARNING).child(w))
-            })
+            .flex_col()
+            .size_full()
+            .child(header)
+            .child(body)
     }
 }
 
-/// Width of the side rail.
-const NAV_WIDTH: Pixels = px(224.);
-/// Height of a rail item.
-const NAV_ITEM_HEIGHT: f32 = 44.;
+/// Width of the icon rail.
+const RAIL_WIDTH: Pixels = px(64.);
+/// Side of a rail item's hit area.
+const RAIL_ITEM: f32 = 52.;
 /// Space between two rail items.
-const NAV_GAP: f32 = 4.;
+const RAIL_GAP: f32 = 6.;
 
 /// Top and bottom of the rail pill on item `index`.
 fn pill_span(index: usize) -> (f32, f32) {
-    let top = index as f32 * (NAV_ITEM_HEIGHT + NAV_GAP);
-    (top, top + NAV_ITEM_HEIGHT)
+    let top = index as f32 * (RAIL_ITEM + RAIL_GAP);
+    (top, top + RAIL_ITEM)
 }
 
-/// A rail item (DroidDeck's `RailItem`): icon and label, signal blue while selected (the
-/// pill behind it is the shell's), dim otherwise; white 5 % under the pointer and a slight
-/// shrink while pressed. Colors tween.
+/// A rail item (DroidDeck's `RailItem`): a 22 px icon in a 52 px square, signal blue while
+/// selected (the pill behind it is the shell's), dim otherwise, white 5 % under the
+/// pointer; its name is the tooltip. Colors tween.
 #[derive(IntoElement)]
-struct NavItem {
-    section: Section,
+struct RailItem {
+    rail: Rail,
     selected: bool,
     shell: gpui::WeakEntity<Shell>,
 }
 
-impl RenderOnce for NavItem {
+impl RenderOnce for RailItem {
     fn render(self, window: &mut Window, cx: &mut gpui::App) -> impl IntoElement {
-        let s = self.section;
-        let id = SharedString::from(s.title());
+        let r = self.rail;
+        let id = SharedString::from(format!("rail-{}", r.title()));
         let hover = hovered(id.clone(), window, cx);
         let hot = ease_to(
             motion::child_id(id.clone(), "hot"),
@@ -569,32 +818,37 @@ impl RenderOnce for NavItem {
             window,
             cx,
         );
-        let ink = mix(Theme::TEXT_DIM, Theme::ACCENT, on);
+        let ink = mix(mix(Theme::TEXT_DIM, Theme::TEXT, hot), Theme::ACCENT, on);
         let shell = self.shell.clone();
         let item = div()
             .id(id)
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(12.))
-            .w_full()
-            .h(px(NAV_ITEM_HEIGHT))
-            .px(px(14.))
+            .justify_center()
+            .size(px(RAIL_ITEM))
             .rounded(Theme::RAIL_RADIUS)
             .bg(fade(Theme::HOVER, hot))
-            .text_size(px(15.))
-            .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(ink)
-            .whitespace_nowrap()
             .cursor_pointer()
-            // gpui can't scale an element: pressing pulls the content in a little instead
-            // of DroidDeck's scale to 0.95.
-            .active(|d| d.pl(px(16.)).text_size(px(14.5)))
+            .tooltip(tooltip(r.title()))
+            // gpui can't scale an element: pressing shrinks the icon a little instead of
+            // DroidDeck's scale to 0.95.
+            .active(|d| d.p(px(1.)))
             .on_click(move |_, _, cx| {
-                shell.update(cx, |shell, cx| shell.set_section(s, cx)).ok();
+                shell
+                    .update(cx, |shell, cx| {
+                        let target = match r {
+                            Rail::Pair => Section::Pairing,
+                            Rail::Apps => Section::Apps,
+                            Rail::Settings => shell.settings_tab,
+                            Rail::Logs => Section::Logs,
+                            Rail::Maintenance => Section::Maintenance,
+                        };
+                        shell.set_section(target, cx)
+                    })
+                    .ok();
             })
-            .child(icon(s.icon(), px(22.), ink))
-            .child(s.title());
+            .child(icon(r.icon(), px(22.), ink));
         track_hover(item, &hover)
     }
 }
@@ -619,52 +873,47 @@ impl Render for Shell {
 
 impl Shell {
     fn render_rest(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        let settings = self.section.settings_id().is_some();
+        let page = if settings {
+            self.render_settings(window, cx).into_any_element()
+        } else {
+            self.render_section().into_any_element()
+        };
         div()
             .flex()
-            .flex_col()
             .size_full()
+            .child(self.render_rail(window, cx))
             .child(
                 div()
-                    .flex()
+                    .relative()
                     .flex_1()
-                    .min_h_0()
-                    .child(self.render_nav(window, cx))
+                    .min_w_0()
+                    .h_full()
+                    .bg(Theme::BG)
+                    // The content starts under the title bar strip: whatever scrolls never
+                    // ends up under the drag area or the caption buttons.
                     .child(
                         div()
-                            .relative()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .bg(Theme::BG)
-                            // The content starts under the title bar strip: whatever scrolls
-                            // never ends up under the drag area or the buttons.
-                            .child(
-                                div()
-                                    .id("content")
-                                    .absolute()
-                                    .top(titlebar::HEIGHT)
-                                    .bottom_0()
-                                    .left_0()
-                                    .w_full()
-                                    // Logs and the settings pages scroll on their own (a
-                                    // list, a sticky save bar), so they get a fixed height.
-                                    .map(|d| {
-                                        if self.section == Section::Logs
-                                            || self.section.settings_id().is_some()
-                                        {
-                                            d.flex().flex_col()
-                                        } else {
-                                            d.overflow_y_scroll()
-                                        }
-                                    })
-                                    .pt(px(2.))
-                                    .px(px(40.))
-                                    .pb(px(24.))
-                                    .child(self.render_section()),
-                            ),
+                            .id("content")
+                            .absolute()
+                            .top(titlebar::HEIGHT)
+                            .bottom_0()
+                            .left_0()
+                            .w_full()
+                            // Logs and Settings scroll on their own (a list, a sticky save
+                            // bar), so they get a fixed height.
+                            .map(|d| {
+                                if self.section == Section::Logs || settings {
+                                    d.flex().flex_col()
+                                } else {
+                                    d.overflow_y_scroll()
+                                }
+                            })
+                            .px(px(40.))
+                            .pb(px(24.))
+                            .child(page),
                     ),
             )
-            .child(self.render_footer())
     }
 }
 
@@ -681,7 +930,7 @@ mod tests {
     }
 
     #[test]
-    fn footer_texts() {
+    fn status_texts() {
         assert_eq!(
             status_text(&ConnectionState::Connecting),
             ("Connecting…".into(), None)
@@ -697,51 +946,68 @@ mod tests {
     }
 
     #[test]
-    fn all_sections_active() {
-        assert_eq!(Section::Apps.icon(), Icon::Apps);
-        assert_eq!(Section::Logs.title(), "Logs");
-        assert_eq!(Section::Logs.icon(), Icon::Description);
-        assert_eq!(Section::Maintenance.title(), "Maintenance");
-        assert_eq!(Section::Maintenance.icon(), Icon::Build);
-        assert_eq!(
-            SETTINGS.map(Section::settings_id).iter().flatten().count(),
-            5
-        );
+    fn status_dots() {
+        assert_eq!(status_dot(&hello(PROTOCOL_VERSION)), Dot::Ok);
+        assert_eq!(status_dot(&hello(PROTOCOL_VERSION + 1)), Dot::Warn);
+        assert_eq!(status_dot(&ConnectionState::Connecting), Dot::Warn);
+        assert_eq!(status_dot(&ConnectionState::Disconnected), Dot::Off);
     }
 
     #[test]
-    fn nav_has_settings_sections_active() {
-        let settings = [
-            (Section::Video, "Video", "video", Icon::Videocam),
-            (Section::Display, "Display", "display", Icon::Monitor),
-            (Section::Input, "Input", "input", Icon::Esports),
-            (Section::Audio, "Audio", "audio", Icon::Volume),
-            (Section::Advanced, "Advanced", "advanced", Icon::Tune),
+    fn rail_is_five_icons_with_one_settings_item() {
+        assert_eq!(
+            RAIL.map(Rail::title),
+            ["Pair", "Apps", "Settings", "Logs", "Maintenance"]
+        );
+        assert_eq!(Rail::Settings.icon(), Icon::Settings);
+        assert_eq!(Rail::Logs.icon(), Icon::Description);
+        assert_eq!(Rail::Maintenance.icon(), Icon::Build);
+        // Every settings tab lights the one Settings item; the others their own.
+        for s in SETTINGS {
+            assert_eq!(s.rail(), Rail::Settings);
+        }
+        assert_eq!(Section::Pairing.rail(), Rail::Pair);
+        assert_eq!(Section::Apps.rail(), Rail::Apps);
+        assert_eq!(Section::Logs.rail(), Rail::Logs);
+        assert_eq!(Section::Maintenance.rail(), Rail::Maintenance);
+    }
+
+    #[test]
+    fn settings_tabs_map_to_schema_sections() {
+        let tabs = [
+            (Section::Video, "Video", "video"),
+            (Section::Display, "Display", "display"),
+            (Section::Input, "Input", "input"),
+            (Section::Audio, "Audio", "audio"),
+            (Section::Advanced, "Advanced", "advanced"),
         ];
-        for (section, title, id, glyph) in settings {
+        for (section, title, id) in tabs {
             assert_eq!(section.title(), title);
             assert_eq!(section.settings_id(), Some(id));
-            assert_eq!(section.icon(), glyph);
-            // Routable: in the nav exactly once, with its page.
-            assert_eq!(NAV.iter().filter(|&&s| s == section).count(), 1);
-            assert!(SETTINGS.contains(&section));
+            assert_eq!(SETTINGS.iter().filter(|&&s| s == section).count(), 1);
         }
         assert_eq!(Section::Apps.settings_id(), None);
-        // Nothing is still to come: the nav is every section, in order.
-        assert_eq!(
-            NAV.map(Section::title),
-            [
-                "Pair",
-                "Apps",
-                "Video",
-                "Display",
-                "Input",
-                "Audio",
-                "Advanced",
-                "Logs",
-                "Maintenance"
-            ]
-        );
+        assert_eq!(SETTINGS.map(Section::title), tabs.map(|t| t.1));
+    }
+
+    #[test]
+    fn test_section_ids_open_each_page_and_settings_tab() {
+        assert_eq!(section_for_id(None), Section::Pairing);
+        assert_eq!(section_for_id(Some("apps")), Section::Apps);
+        assert_eq!(section_for_id(Some("logs")), Section::Logs);
+        assert_eq!(section_for_id(Some("maintenance")), Section::Maintenance);
+        for s in SETTINGS {
+            assert_eq!(section_for_id(s.settings_id()), s);
+        }
+        assert_eq!(section_for_id(Some("nope")), Section::Pairing);
+    }
+
+    #[test]
+    fn the_rail_pill_spans_one_item() {
+        assert_eq!(pill_span(0), (0., RAIL_ITEM));
+        let (top, bottom) = pill_span(2);
+        assert_eq!(top, 2. * (RAIL_ITEM + RAIL_GAP));
+        assert_eq!(bottom - top, RAIL_ITEM);
     }
 
     #[test]

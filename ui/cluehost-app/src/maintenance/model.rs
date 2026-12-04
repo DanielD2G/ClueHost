@@ -11,7 +11,6 @@ pub const RESTART_TITLE: &str = "Restart host";
 pub const UPDATES_TITLE: &str = "Updates";
 pub const RESTART: &str = "Restart";
 pub const RESTART_CONFIRM: &str = "Restart the host? Any stream will end.";
-pub const CANCEL: &str = "Cancel";
 pub const CHECK_UPDATES: &str = "Check for updates";
 pub const CHECKING: &str = "Checking…";
 pub const OPEN_RELEASE: &str = "Open release page";

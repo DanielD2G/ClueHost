@@ -14,14 +14,14 @@ use crate::form::{
 use crate::motion::{self, child_id, ease_to, fade, rise, shown_bar};
 use crate::theme::Theme;
 use crate::widgets::{
-    alert, button, caret, field_frame, group_rows, icon, page_title, row_corners, section_header,
-    soft_shadow, Icon, Kind, Size,
+    alert, button, caret, centered_state, group_rows, icon, row_corners, section_header,
+    soft_shadow, Icon, Kind, Size, StateLead,
 };
 use cluehost_client::{ClientHandle, SLOW_CALL_TIMEOUT};
 use cluehost_proto::ErrorBody;
-use gpui::component::input::{Input, InputEvent, InputState};
+use gpui::component::input::{InputEvent, InputState};
 use gpui::prelude::*;
-use gpui::{div, px, AnyElement, Context, Entity, Focusable, SharedString, Subscription, Window};
+use gpui::{div, px, AnyElement, Context, Entity, SharedString, Subscription, Window};
 use model::{is_on, values_from_get, SettingsModel};
 use schema::{parse_schema, Field, FieldKind, Schema, SchemaGroup, SchemaSection};
 use serde_json::{json, Value};
@@ -99,7 +99,7 @@ enum Devices {
     Failed,
 }
 
-/// Matches a field against the Advanced search: every word of the query must appear in the
+/// Matches a field against the settings search: every word of the query must appear in the
 /// label or the key, ignoring case. An empty query matches everything.
 pub fn field_matches(field: &Field, query: &str) -> bool {
     let label = field.label.to_lowercase();
@@ -117,6 +117,21 @@ pub fn filter_fields<'a>(group: &'a SchemaGroup, query: &str) -> Vec<&'a Field> 
         .iter()
         .filter(|f| field_matches(f, query))
         .collect()
+}
+
+/// How many fields of `section` the search shows: those that match `query` and that
+/// `visible` lets through. The header search runs this over every tab.
+pub fn count_matches(
+    section: &SchemaSection,
+    query: &str,
+    visible: impl Fn(&Field) -> bool,
+) -> usize {
+    section
+        .groups
+        .iter()
+        .flat_map(|g| filter_fields(g, query))
+        .filter(|f| visible(f))
+        .count()
 }
 
 /// The groups that start collapsed on a page: on Advanced, every one but the first.
@@ -232,17 +247,23 @@ pub struct SettingsView {
     sinks: Devices,
     inputs: HashMap<String, Entity<InputState>>,
     open: OpenSelect,
-    search: Option<Entity<InputState>>,
+    /// The settings search (from the page header): every word must match.
+    query: String,
+    /// The tab's name, before a group's in search results.
+    tab_title: &'static str,
     collapsed: HashSet<String>,
     test_edit: Option<String>,
     test_open: Option<String>,
     _subscriptions: Vec<Subscription>,
-    /// Kept apart: a new schema clears the input subscriptions, not the search field's.
-    _search_subscription: Option<Subscription>,
 }
 
 impl SettingsView {
-    pub fn new(client: ClientHandle, section_id: &'static str, _cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        client: ClientHandle,
+        section_id: &'static str,
+        tab_title: &'static str,
+        _cx: &mut Context<Self>,
+    ) -> Self {
         let test_edit = std::env::var_os("CLUEHOST_PIPE")
             .and_then(|_| std::env::var(TEST_EDIT_ENV).ok())
             .filter(|v| !v.is_empty());
@@ -264,14 +285,14 @@ impl SettingsView {
             sinks: Devices::Loading,
             inputs: HashMap::new(),
             open: OpenSelect::default(),
-            search: None,
+            query: String::new(),
+            tab_title,
             collapsed: HashSet::new(),
             test_edit,
             test_open: std::env::var_os("CLUEHOST_PIPE")
                 .and_then(|_| std::env::var(TEST_OPEN_ENV).ok())
                 .filter(|v| !v.is_empty()),
             _subscriptions: Vec::new(),
-            _search_subscription: None,
         }
     }
 
@@ -308,6 +329,26 @@ impl SettingsView {
         if opened {
             self.refresh_devices(cx);
         }
+    }
+
+    /// The settings search query, shared by every tab (see [`field_matches`]).
+    pub fn set_query(&mut self, query: String, cx: &mut Context<Self>) {
+        if self.query != query {
+            self.query = query;
+            self.open.close_all();
+            cx.notify();
+        }
+    }
+
+    /// How many fields of this tab the search shows (0 until its values are in).
+    pub fn search_hits(&self, _cx: &gpui::App) -> usize {
+        let (Some(section), Some(model)) = (self.section(), self.model.as_ref()) else {
+            return 0;
+        };
+        if !self.values_loaded {
+            return 0;
+        }
+        count_matches(section, &self.query, |f| model.visible(f))
     }
 
     /// This connection's `settings.schema`. A new schema equal to the old one keeps the page
@@ -604,17 +645,6 @@ impl SettingsView {
         }
     }
 
-    fn ensure_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
-        if let Some(search) = &self.search {
-            return search.clone();
-        }
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(SEARCH_PLACEHOLDER));
-        let sub = cx.subscribe_in(&search, window, |_, _, _: &InputEvent, _, cx| cx.notify());
-        self._search_subscription = Some(sub);
-        self.search = Some(search.clone());
-        search
-    }
-
     fn render_field(
         &mut self,
         field: &Field,
@@ -739,7 +769,13 @@ impl SettingsView {
                 }));
             motion::track_hover(el, &hover).into_any_element()
         } else {
-            section_header(&group.label, "").into_any_element()
+            // Search results come from every tab: the tab goes before the group.
+            let label = if self.query.is_empty() {
+                group.label.clone()
+            } else {
+                format!("{} · {}", self.tab_title, group.label)
+            };
+            section_header(label, "").into_any_element()
         };
         let count = fields.len();
         let rows: Vec<AnyElement> = if expanded {
@@ -764,24 +800,25 @@ impl SettingsView {
     }
 
     fn render_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let note = |text: &'static str| {
-            div()
-                .mt(px(16.))
-                .mx(px(2.))
-                .text_size(px(14.))
-                .text_color(Theme::TEXT_DIM)
-                .child(text)
-                .into_any_element()
+        // In search results a tab that can't show fields shows nothing (the page says when
+        // nothing matches anywhere).
+        let searching = !self.query.is_empty();
+        let state = |lead: StateLead, text: &'static str| {
+            if searching {
+                return div().into_any_element();
+            }
+            centered_state(lead, text, None, None).into_any_element()
         };
-        let problem = |text: &'static str| {
-            div()
-                .mt(px(16.))
-                .child(alert(text).text_size(px(14.)))
-                .into_any_element()
-        };
+        let problem =
+            |text: &'static str| state(StateLead::Glyph(Icon::Warning, Theme::WARNING), text);
         let schema = match &self.schema {
-            None if !self.connected => return note(NOT_CONNECTED),
-            None => return note(LOADING),
+            None if !self.connected => {
+                return state(
+                    StateLead::Glyph(Icon::CloudOff, Theme::TEXT_DIM),
+                    NOT_CONNECTED,
+                )
+            }
+            None => return state(StateLead::Loading(0), LOADING),
             Some(SchemaLoad::Unsupported) => return problem(UNSUPPORTED),
             Some(SchemaLoad::Failed) => return problem(LOAD_FAILED),
             Some(SchemaLoad::Ready(schema)) => schema.clone(),
@@ -793,14 +830,11 @@ impl SettingsView {
             return if self.values_failed {
                 problem(LOAD_FAILED)
             } else {
-                note(LOADING)
+                state(StateLead::Loading(1), LOADING)
             };
         }
         let advanced = section.id == "advanced";
-        let query = match (&self.search, advanced) {
-            (Some(search), true) => search.read(cx).value().trim().to_string(),
-            _ => String::new(),
-        };
+        let query = self.query.clone();
         let mut groups = Vec::new();
         for group in section.groups.iter() {
             let model = self.model.as_ref().expect("values are loaded");
@@ -824,7 +858,8 @@ impl SettingsView {
             });
         }
         if groups.is_empty() {
-            return note(NO_MATCHES);
+            // Only a search can empty a tab; the page shows "no matches" for all of them.
+            return div().into_any_element();
         }
         div().flex().flex_col().children(groups).into_any_element()
     }
@@ -903,25 +938,19 @@ impl SettingsView {
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_inputs(window, cx);
-        let title = match self.section() {
-            Some(section) => section.label.clone(),
-            None => default_title(self.section_id).to_string(),
-        };
-        let search = (self.section_id == "advanced" && self.values_loaded)
-            .then(|| self.ensure_search(window, cx));
-        let search = search.map(|state| {
-            let focused = state.read(cx).focus_handle(cx).is_focused(window);
-            rise(
-                "settings-search",
-                0,
-                field_frame(focused, 14.)
-                    .mt(px(4.))
-                    .mb(px(4.))
-                    .child(Input::new(&state).appearance(false)),
-            )
-        });
         let body = self.render_body(window, cx);
         let bar = self.render_bar(cx);
+        if !self.query.is_empty() {
+            // One block of the page's search results: this tab's matches and, with unsaved
+            // edits, its save bar under them.
+            let shown = self.search_hits(cx) > 0;
+            return div()
+                .id(SharedString::from(format!("settings-{}", self.section_id)))
+                .flex()
+                .flex_col()
+                .when(shown, |d| d.child(body).children(bar))
+                .into_any_element();
+        }
         div()
             .id(SharedString::from(format!("settings-{}", self.section_id)))
             .flex()
@@ -936,12 +965,11 @@ impl Render for SettingsView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .child(page_title(title).mb(px(4.)))
-                    .children(search)
                     .child(body)
                     .child(div().h(px(12.))),
             )
             .children(bar)
+            .into_any_element()
     }
 }
 
@@ -975,17 +1003,6 @@ fn edited_mark(
         .when(bar > 0., |d| d.child(shown_bar(bar, true)))
         .into_any_element()
 }
-/// The page title before the schema is in.
-fn default_title(section_id: &str) -> &'static str {
-    match section_id {
-        "video" => "Video",
-        "display" => "Display",
-        "input" => "Input",
-        "audio" => "Audio",
-        _ => "Advanced",
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1032,6 +1049,35 @@ mod tests {
         assert!(keys("bitrate qp").is_empty());
         assert_eq!(keys("  ").len(), 3);
         assert_eq!(keys("").len(), 3);
+    }
+
+    #[test]
+    fn search_matches_across_every_tab() {
+        let section = |id: &str, fields: Vec<Field>| SchemaSection {
+            id: id.into(),
+            label: id.into(),
+            groups: vec![group("g", fields)],
+        };
+        let tabs = [
+            section(
+                "video",
+                vec![
+                    field("max_bitrate", "Maximum bitrate"),
+                    field("hevc_mode", "HEVC support"),
+                ],
+            ),
+            section("audio", vec![field("audio_bitrate", "Audio bitrate")]),
+            section("input", vec![field("mouse", "Enable mouse")]),
+        ];
+        let hits = |q: &str| -> Vec<usize> {
+            tabs.iter().map(|s| count_matches(s, q, |_| true)).collect()
+        };
+        // One query, hits on two tabs.
+        assert_eq!(hits("bitrate"), [1, 1, 0]);
+        assert_eq!(hits("hevc"), [1, 0, 0]);
+        assert_eq!(hits("nothing"), [0, 0, 0]);
+        // Hidden fields don't count.
+        assert_eq!(count_matches(&tabs[0], "", |f| f.key != "hevc_mode"), 1);
     }
 
     #[test]

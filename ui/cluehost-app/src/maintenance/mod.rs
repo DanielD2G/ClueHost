@@ -1,18 +1,23 @@
-//! Maintenance page: one card each for the host version, the virtual display driver,
-//! software rendering (WARP), the gamepad driver, restarting the host and the update check.
+//! Maintenance page (DroidDeck `12.webp`): a meta line and square buttons (check for
+//! updates, restart) on top, option cards for the host version, the virtual display driver,
+//! software rendering (WARP) and the gamepad driver, and a side card for the update check.
 //! `maintenance.status` is read when the page opens and every 5 s while it's on screen.
 
 pub mod model;
 pub mod releases;
 
-use crate::motion::rise;
+use crate::motion::{menu_presence, rise};
 use crate::theme::Theme;
 use crate::widgets::{
-    alert, button, chip, group_rows, page_title, row, Dot, Kind, Size, INNER_RADIUS,
+    button, chip, confirm_popover, header_actions, icon_button, icon_tile, info_card, meta_line,
+    option_card, page_header, section_header, Dot, Icon, Kind, Size,
 };
 use cluehost_client::ClientHandle;
 use gpui::prelude::*;
-use gpui::{div, px, AnyElement, AnyWindowHandle, Context, SharedString, Task, Window};
+use gpui::{
+    anchored, deferred, div, px, Anchor, AnyElement, AnyWindowHandle, Context, KeyDownEvent,
+    SharedString, Task, Window,
+};
 use model::*;
 use releases::ReleaseCheck;
 use serde_json::json;
@@ -46,6 +51,7 @@ pub struct MaintenanceView {
     checking: bool,
     release: Option<ReleaseCheck>,
     test_check: bool,
+    host_name: Option<String>,
 }
 
 impl MaintenanceView {
@@ -67,6 +73,7 @@ impl MaintenanceView {
             release: None,
             test_check: std::env::var_os("CLUEHOST_PIPE").is_some()
                 && std::env::var_os(TEST_CHECK_ENV).is_some_and(|v| v == "1"),
+            host_name: None,
         }
     }
 
@@ -206,30 +213,134 @@ impl MaintenanceView {
         cx.notify();
     }
 
-    // ---------- Render ----------
+    /// The host's name, from the shell's connection, for the meta line.
+    pub fn set_host_name(&mut self, host: Option<String>, cx: &mut Context<Self>) {
+        if self.host_name != host {
+            self.host_name = host;
+            cx.notify();
+        }
+    }
 
-    fn render_version(&self) -> AnyElement {
-        let version = self
-            .status
+    fn version(&self) -> Option<String> {
+        self.status
             .as_ref()
             .map(|s| s.version.clone())
             .filter(|v| !v.is_empty())
-            .unwrap_or_else(|| UNKNOWN.to_owned());
-        card("card-version", VERSION_TITLE)
-            .child(value(version))
-            .into_any_element()
+    }
+
+    // ---------- Render ----------
+
+    /// DroidDeck's `12.webp` header: a dim meta line on the left, then the state of the
+    /// update check and the square buttons (check for updates, restart) on the right.
+    fn render_header(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        let enabled = self.connected && !self.restarting && self.restart_wait.is_none();
+        let can_check = !self.checking && self.status.is_some();
+        let p = menu_presence(
+            "restart-confirm",
+            self.confirm_restart && enabled,
+            window,
+            cx,
+        );
+        page_header()
+            .child(meta_line(meta_text(
+                self.version().as_deref(),
+                self.host_name.as_deref(),
+            )))
+            .child(
+                header_actions()
+                    .when(self.checking, |d| {
+                        d.child(
+                            div()
+                                .text_size(px(15.))
+                                .text_color(Theme::TEXT_DIM)
+                                .child(CHECKING),
+                        )
+                    })
+                    .child(
+                        icon_button(
+                            "check-updates",
+                            Icon::Refresh,
+                            false,
+                            can_check,
+                            cx.listener(|this, _, _, cx| this.check_updates(cx)),
+                        )
+                        .large()
+                        .tooltip(CHECK_UPDATES),
+                    )
+                    .child(
+                        div()
+                            .relative()
+                            .child(
+                                icon_button(
+                                    "restart-host",
+                                    Icon::Power,
+                                    self.confirm_restart,
+                                    enabled,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.confirm_restart = !this.confirm_restart;
+                                        this.restart_failed = false;
+                                        cx.notify();
+                                    }),
+                                )
+                                .large()
+                                .tooltip(RESTART_TITLE),
+                            )
+                            .when(p.shown, |d| {
+                                d.child(
+                                    div().absolute().right_0().top_full().child(deferred(
+                                        anchored()
+                                            .anchor(Anchor::TopRight)
+                                            .snap_to_window_with_margin(px(8.))
+                                            .child(confirm_popover(
+                                                "restart-popover",
+                                                RESTART_CONFIRM,
+                                                RESTART,
+                                                enabled,
+                                                p,
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.confirm_restart = false;
+                                                    cx.notify();
+                                                }),
+                                                cx.listener(|this, _, _, cx| this.restart(cx)),
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.confirm_restart = false;
+                                                    cx.notify();
+                                                }),
+                                            )),
+                                    )),
+                                )
+                            }),
+                    ),
+            )
+    }
+
+    fn render_version(&self) -> AnyElement {
+        let version = self.version().unwrap_or_else(|| UNKNOWN.to_owned());
+        option_card(
+            "card-version",
+            icon_tile(Icon::Info, true),
+            VERSION_TITLE,
+            Some((version.into(), Theme::ACCENT)),
+            None,
+        )
+        .into_any_element()
     }
 
     fn render_vdd(&self) -> AnyElement {
         let status = self.status.as_ref().map_or("unknown", |s| s.vdd.as_str());
-        let aside = if vdd_is_ready(status) {
-            chip(Some(Dot::Ok), vdd_status_text(status)).into_any_element()
-        } else {
-            alert(vdd_status_text(status))
-                .text_size(px(14.))
-                .into_any_element()
-        };
-        card("card-vdd", VDD_TITLE).child(aside).into_any_element()
+        let ready = vdd_is_ready(status);
+        option_card(
+            "card-vdd",
+            icon_tile(Icon::Monitor, ready),
+            VDD_TITLE,
+            None,
+            None,
+        )
+        .child(chip(
+            Some(if ready { Dot::Ok } else { Dot::Warn }),
+            vdd_status_text(status),
+        ))
+        .into_any_element()
     }
 
     fn render_warp(&self) -> AnyElement {
@@ -238,203 +349,173 @@ impl MaintenanceView {
             .as_ref()
             .map_or(WarpText::NotDetected, |s| warp_text(&s.warp));
         match text {
-            WarpText::NotDetected => card("card-warp", WARP_TITLE)
-                .child(value(NOT_DETECTED))
-                .into_any_element(),
-            WarpText::Problem(problem) => card_with_details(
+            WarpText::NotDetected => option_card(
                 "card-warp",
+                icon_tile(Icon::Tune, false),
                 WARP_TITLE,
-                vec![
-                    alert(problem).text_size(px(14.)).into_any_element(),
-                    detail(WARP_FIX).into_any_element(),
-                ],
+                Some((NOT_DETECTED.into(), Theme::TEXT_DIM)),
+                None,
+            )
+            .into_any_element(),
+            WarpText::Problem(problem) => option_card(
+                "card-warp",
+                icon_tile(Icon::Warning, false),
+                WARP_TITLE,
+                Some((WARP_FIX.into(), Theme::WARNING)),
+                Some(SharedString::from(problem).into_any_element()),
             )
             .into_any_element(),
         }
     }
 
     fn render_vigem(&self) -> AnyElement {
-        let Some(status) = &self.status else {
-            return card("card-vigem", VIGEM_TITLE)
-                .child(value(UNKNOWN))
-                .into_any_element();
+        let (text, note) = match &self.status {
+            None => (UNKNOWN.to_owned(), None),
+            Some(status) => vigem_text(&status.vigem),
         };
-        match vigem_text(&status.vigem) {
-            (text, Some(note)) => card_with_details(
-                "card-vigem",
-                VIGEM_TITLE,
-                vec![detail(note).into_any_element()],
-            )
-            .child(alert(text).text_size(px(14.)))
-            .into_any_element(),
-            (text, None) => card("card-vigem", VIGEM_TITLE)
-                .child(value(text))
-                .into_any_element(),
-        }
+        let problem = note.is_some();
+        option_card(
+            "card-vigem",
+            icon_tile(Icon::Esports, false),
+            VIGEM_TITLE,
+            Some((
+                text.into(),
+                if problem {
+                    Theme::WARNING
+                } else {
+                    Theme::ACCENT
+                },
+            )),
+            note.map(|n| SharedString::from(n).into_any_element()),
+        )
+        .into_any_element()
     }
 
-    fn render_restart(&self, cx: &mut Context<Self>) -> AnyElement {
-        let enabled = self.connected && !self.restarting;
+    /// The side card: a restart in progress or failed, else the update check.
+    fn render_side(&self, cx: &mut Context<Self>) -> AnyElement {
         if self.restart_wait.is_some() {
-            return card("card-restart", RESTART_TITLE)
-                .child(value(RESTARTING))
-                .into_any_element();
+            return info_card(Theme::WARNING, RESTART_TITLE, RESTARTING, None).into_any_element();
         }
-        if self.confirm_restart {
-            // The confirm sheet: coral tint; only its last button is filled coral.
-            return card_with_details(
-                "card-restart",
-                RESTART_CONFIRM,
-                self.restart_failed
-                    .then(|| alert(RESTART_FAILED).text_size(px(14.)).into_any_element())
-                    .into_iter()
-                    .collect(),
-            )
-            .bg(Theme::DANGER_TINT)
-            // The first row of its group.
-            .rounded_t(INNER_RADIUS)
-            .child(button(
-                "restart-cancel",
-                CANCEL,
-                Kind::Secondary,
-                Size::Small,
-                true,
-                cx.listener(|this, _, _, cx| {
-                    this.confirm_restart = false;
-                    this.restart_failed = false;
-                    cx.notify();
-                }),
-            ))
-            .child(button(
-                "restart-confirm",
-                RESTART,
-                Kind::Danger,
-                Size::Small,
-                enabled,
-                cx.listener(|this, _, _, cx| this.restart(cx)),
-            ))
-            .into_any_element();
+        if self.restart_failed {
+            return info_card(Theme::ERROR, RESTART_TITLE, RESTART_FAILED, None).into_any_element();
         }
-        // Ends any stream, so never the primary button.
-        card("card-restart", RESTART_TITLE)
-            .child(button(
-                "restart-host",
-                RESTART,
-                Kind::Destructive,
-                Size::Small,
-                enabled,
-                cx.listener(|this, _, _, cx| {
-                    this.confirm_restart = true;
-                    this.restart_failed = false;
-                    cx.notify();
-                }),
-            ))
-            .into_any_element()
-    }
-
-    fn render_updates(&self, cx: &mut Context<Self>) -> AnyElement {
-        let details: Vec<AnyElement> = match &self.release {
-            None => Vec::new(),
-            Some(check @ ReleaseCheck::Failed) => {
-                vec![alert(check.text()).text_size(px(14.)).into_any_element()]
-            }
-            Some(check) => vec![detail(check.text()).into_any_element()],
-        };
         let can_check = !self.checking && self.status.is_some();
+        let (dot, title) = match &self.release {
+            None => (
+                Theme::TEXT_DIM,
+                SharedString::from(
+                    self.version()
+                        .map_or_else(|| UNKNOWN.to_owned(), |v| format!("ClueHost {v}")),
+                ),
+            ),
+            Some(check @ ReleaseCheck::Failed) => (Theme::ERROR, check.text().into()),
+            Some(check @ ReleaseCheck::Available { .. }) => (Theme::ACCENT, check.text().into()),
+            Some(check) => (Theme::GOOD, check.text().into()),
+        };
         let release_url = match &self.release {
             Some(ReleaseCheck::Available { url, .. }) => Some(url.clone()),
             _ => None,
         };
-        card_with_details("card-updates", UPDATES_TITLE, details)
+        let actions = div()
+            .flex()
+            .flex_wrap()
+            .gap(px(12.))
             .when_some(release_url, |d, url| {
-                d.child(button(
-                    "open-release",
-                    OPEN_RELEASE,
-                    Kind::Primary,
-                    Size::Small,
-                    true,
-                    move |_, _, cx| cx.open_url(&url),
-                ))
+                d.child(
+                    button(
+                        "open-release",
+                        OPEN_RELEASE,
+                        Kind::Primary,
+                        Size::Regular,
+                        true,
+                        move |_, _, cx| cx.open_url(&url),
+                    )
+                    .icon(Icon::Download),
+                )
             })
-            .child(button(
-                "check-updates",
-                if self.checking {
-                    CHECKING
-                } else {
-                    CHECK_UPDATES
-                },
-                Kind::Secondary,
-                Size::Small,
-                can_check,
-                cx.listener(|this, _, _, cx| this.check_updates(cx)),
-            ))
-            .into_any_element()
+            .child(
+                button(
+                    "check-updates-side",
+                    if self.checking {
+                        CHECKING
+                    } else {
+                        CHECK_UPDATES
+                    },
+                    Kind::Secondary,
+                    Size::Regular,
+                    can_check,
+                    cx.listener(|this, _, _, cx| this.check_updates(cx)),
+                )
+                .icon(Icon::Refresh),
+            );
+        info_card(dot, UPDATES_TITLE, title, Some(actions.into_any_element())).into_any_element()
     }
 }
 
 impl Render for MaintenanceView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // One group, one row per card; the actions come last.
-        let status = group_rows([
-            self.render_version(),
-            self.render_vdd(),
-            self.render_warp(),
-            self.render_vigem(),
-        ]);
-        let actions = group_rows([self.render_restart(cx), self.render_updates(cx)]);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let options = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .gap(px(14.))
+            .child(self.render_version())
+            .child(self.render_vdd())
+            .child(self.render_warp())
+            .child(self.render_vigem());
         div()
             .id("maintenance")
             .flex()
             .flex_col()
             .w_full()
-            .child(rise("maint-title", 0, page_title(TITLE).mb(px(16.))))
-            .child(rise("maint-status", 1, status))
-            .child(rise("maint-actions", 2, actions.mt(px(16.))))
+            .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+                if e.keystroke.key == "escape" && this.confirm_restart {
+                    this.confirm_restart = false;
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
+            .child(rise("maint-header", 0, self.render_header(window, cx)))
+            .child(rise(
+                "maint-section",
+                1,
+                section_header(TITLE, "").mb(px(4.)),
+            ))
+            .child(rise(
+                "maint-columns",
+                2,
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(20.))
+                    .child(options)
+                    .child(div().flex_1().min_w_0().child(self.render_side(cx))),
+            ))
     }
 }
 
-/// A row: the title on the left, then whatever goes on the right (added by the caller).
-fn card(id: &'static str, title: impl Into<SharedString>) -> gpui::Stateful<gpui::Div> {
-    card_with_details(id, title, Vec::new())
+/// The dim line at the top: "ClueHost 2.18.9 · DESKTOP-1".
+fn meta_text(version: Option<&str>, host: Option<&str>) -> String {
+    let mut text = format!("ClueHost {}", version.unwrap_or(UNKNOWN));
+    if let Some(host) = host.filter(|h| !h.is_empty()) {
+        text.push_str(" · ");
+        text.push_str(host);
+    }
+    text
 }
 
-/// A row whose title has lines under it.
-fn card_with_details(
-    id: &'static str,
-    title: impl Into<SharedString>,
-    details: Vec<AnyElement>,
-) -> gpui::Stateful<gpui::Div> {
-    row().id(id).child(
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .gap(px(4.))
-            .child(
-                div()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(title.into()),
-            )
-            .children(details),
-    )
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-/// The value on the right of a row.
-fn value(text: impl Into<SharedString>) -> impl IntoElement {
-    div()
-        .flex_none()
-        .pr(px(4.))
-        .text_size(px(14.))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(Theme::TEXT_DIM)
-        .child(text.into())
-}
-
-/// A dim line under a row's title.
-fn detail(text: impl Into<SharedString>) -> impl IntoElement {
-    div()
-        .text_size(px(12.5))
-        .text_color(Theme::TEXT_DIM)
-        .child(text.into())
+    #[test]
+    fn meta_line_names_the_version_and_the_host() {
+        assert_eq!(
+            meta_text(Some("2.18.9"), Some("DESK")),
+            "ClueHost 2.18.9 · DESK"
+        );
+        assert_eq!(meta_text(Some("2.18.9"), None), "ClueHost 2.18.9");
+        assert_eq!(meta_text(None, Some("")), "ClueHost Unknown");
+    }
 }
