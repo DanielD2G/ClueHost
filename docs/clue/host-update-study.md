@@ -1,6 +1,7 @@
 # Estudio: actualizar ClueHost desde Clue con un toque
 
-Fecha: 2026-12-04. Estado: estudio de viabilidad y diseño, sin implementar.
+Fecha: 2026-12-04. Estado: estudio de viabilidad y diseño, sin implementar. La implementación del actualizador
+queda en cola hasta que existan el instalador nuevo y el primer release (`0.1.0`).
 Base: `origin/master` en `6d5cef54a` (host) y `origin/main` en `88e41407` de `DanielD2G/Clue` (cliente).
 
 **Veredicto:** se puede hacer, y la parte del cliente es chica. Lo difícil no es la UI ni el protocolo: es que
@@ -27,7 +28,8 @@ Solo la app apunta al repo correcto. `DanielD2G/ClueHost` es público, es un for
 
 - La versión se resuelve en `cmake/prep/build_version.cmake`: primero `BUILD_VERSION`, después el tag del
   entorno y por último el tag numérico más alto que esté mergeado. Exige `X.Y.Z` estricto (líneas 173-176).
-  Hoy sale **`2.24.0`**, un tag heredado de Vibepollo. Los tests de `releases.rs` suponen CalVer `2026.12.x`.
+  Hoy sale **`2.24.0`**, un tag heredado de Vibepollo. Los tests de `releases.rs` suponen versiones `2026.12.x`.
+  La decisión para ClueHost es SemVer desde `0.1.0` (ver sección 5).
 - La app recibe la versión real por el pipe: `host.hello` y `maintenance.status`
   (`src/control/control_commands.cpp:63-69`, `control_maintenance.cpp:104-126`).
 - **El cliente no la recibe por ningún lado.** En `/serverinfo` (`src/nvhttp.cpp:4528-4760`), `appversion`
@@ -162,7 +164,7 @@ ejecución). La configuración tiene que quedar fuera del alcance de escritura d
  ─────────────                     ──────────────────────────                 ─────────────────────────────        ──────
                                     cada 12 h: lanza "updater check" ───────► consulta releases, baja manifiesto ──► api.github.com
                                                                               verifica la firma, escribe status.json
- sondeo serverinfo (1,5 s) ◄─────── ClueUpdateAvailable=2026.12.9
+ sondeo serverinfo (1,5 s) ◄─────── ClueUpdateAvailable=0.2.0
  badge "Update available"
  toca Update → GET /clue-update/v1 ► permiso, PC libre → token
  confirma → POST …/apply?token&version ► revalida todo, registra quién,
@@ -172,9 +174,9 @@ ejecución). La configuración tiene que quedar fuera del alcance de escritura d
                                                                               avisa al host: "installing"
  "Restarting…" (host caído)                                                   instalador /quiet /upgrade
                                     (el instalador detiene el servicio,        espera el código de salida
-                                     reemplaza binarios y lo arranca)          health check: pipe host.hello == 2026.12.9
+                                     reemplaza binarios y lo arranca)          health check: pipe host.hello == 0.2.0
  PC ONLINE otra vez ◄────────────── nuevo host lee last_result.json           si falla: reinstala la versión anterior
- "Updated to 2026.12.9"                                                       relanza la app de escritorio como el usuario
+ "Updated to 0.2.0"                                                       relanza la app de escritorio como el usuario
 ```
 
 ### 2.2 Quién detecta la actualización
@@ -199,9 +201,9 @@ Dos piezas, siguiendo el patrón de power actions:
 1,5 s y alcanzan para pintar el badge:
 
 ```xml
-<ClueHostVersion>2026.12.4</ClueHostVersion>
+<ClueHostVersion>0.1.0</ClueHostVersion>
 <ClueUpdateVersion>1</ClueUpdateVersion>          <!-- capacidad: el host entiende /clue-update/v1 -->
-<ClueUpdateAvailable>2026.12.9</ClueUpdateAvailable> <!-- vacío si está al día -->
+<ClueUpdateAvailable>0.2.0</ClueUpdateAvailable> <!-- vacío si está al día -->
 <ClueUpdateState>idle</ClueUpdateState>
 ```
 
@@ -211,7 +213,7 @@ Dos piezas, siguiendo el patrón de power actions:
   (texto plano corto, con tope de largo), `CheckedAt`, `State`, `Stage`, `Progress` (0-100), `LastResult`,
   `Allowed` (0/1), `BlockedReason` (`not_allowed`, `disabled`, `busy`, `needs_local_install`,
   `reboot_pending`, `client_too_old`) y, si `Allowed=1`, `UpdateToken` con `TokenLifetimeSeconds`.
-- `POST /clue-update/v1/apply?token=…&version=2026.12.9` devuelve 202 con `UpdateAccepted=1`. La versión
+- `POST /clue-update/v1/apply?token=…&version=0.2.0` devuelve 202 con `UpdateAccepted=1`. La versión
   no elige nada: es una afirmación ("actualizá a lo que me mostraste"). Si ya no coincide con la última
   verificada, el host responde 409. Errores: 401 sin identidad, 403 sin permiso, 409 ocupado o versión
   cambiada, 423 actualización en curso, 429 límite de frecuencia, 501 sin soporte.
@@ -226,14 +228,14 @@ la función igual que con dormir: si recibe un 404 o falta `ClueUpdateVersion`, 
 Respetando el lenguaje DroidDeck (sin pantallas nuevas):
 
 1. **Selector de host** (`HostPicker`): debajo del estado, una segunda línea en acento:
-   "Update available · 2026.12.9". Durante la actualización el estado pasa a **"Updating…"**, como
+   "Update available · 0.2.0". Durante la actualización el estado pasa a **"Updating…"**, como
    "Waking…".
 2. **Barra superior de la Library**: un botón de 44 dp junto a `action_sleep_pc` (ícono de flecha hacia
    abajo, fondo `clue_host_chip_bg`), visible solo con `ClueUpdateAvailable` no vacío. Más un punto de acento
    en el chip del host. Se muestra aunque `Allowed=0`: al tocarlo, el `StepOut` explica "Allow updates for
    this device in ClueHost on the PC".
 3. **Confirmación** (`StepOut` que crece desde el botón, como `confirmSleep`): "Update ClueHost to
-   2026.12.9?", la versión actual, el resumen de notas, "The host restarts; about a minute", y los botones
+   0.2.0?", la versión actual, el resumen de notas, "The host restarts; about a minute", y los botones
    Cancel / **Update** en acento. Si hay un juego abierto: "Ends <juego> first" (como hace dormir). Si el
    manifiesto exige un Clue más nuevo: "Update Clue first" (sección 6).
 4. **Progreso**: el mismo `StepOut` queda abierto con `SegmentedProgressView`, cuyos 4 segmentos encajan con
@@ -253,9 +255,9 @@ Respetando el lenguaje DroidDeck (sin pantallas nuevas):
    `lost_connection` de `AppView`. Lleva a la Library al selector con la fila en "Updating…", llama a
    `invalidateStateForComputer` para sondear rápido, y fija un tiempo límite de 5 min.
 5. Cuando la PC vuelve a `ONLINE`, Clue consulta el endpoint otra vez:
-   - `LastResult=succeeded` y `CurrentVersion` igual a la pedida: "ClueHost updated to 2026.12.9" y vuelve
+   - `LastResult=succeeded` y `CurrentVersion` igual a la pedida: "ClueHost updated to 0.2.0" y vuelve
      a abrir la Library.
-   - `rolled_back`: "Update failed. ClueHost went back to 2026.12.4" con el motivo corto.
+   - `rolled_back`: "Update failed. ClueHost went back to 0.1.0" con el motivo corto.
    - `succeeded` con `reboot_pending`: "Updated. Restart the PC to finish" (Clue no reinicia la PC).
    - Si se cumple el tiempo límite: "The host hasn't come back. Check the PC". Ese caso es el que hay que
      evitar con la vuelta atrás.
@@ -425,11 +427,11 @@ controla la PC.
 
    ```json
    {
-     "product": "ClueHost", "version": "2026.12.9", "channel": "stable",
+     "product": "ClueHost", "version": "0.2.0", "channel": "stable",
      "released_at": "2026-12-09T18:00:00Z",
-     "min_from_version": "2026.12.1", "min_client_version": "0.3.0",
+     "min_from_version": "0.1.0", "min_client_version": "0.3.0",
      "remote_update": true, "drivers_changed": false,
-     "files": [{ "name": "ClueHostSetup-2026.12.9.exe", "size": 48123456,
+     "files": [{ "name": "ClueHostSetup-0.2.0.exe", "size": 48123456,
                  "sha256": "…", "authenticode_thumbprint": "…" }]
    }
    ```
@@ -510,9 +512,16 @@ controla la PC.
 
 ## 5. Lo que falta antes de poder hacerlo
 
-1. **Versionado.** Elegir CalVer `AAAA.M.N` (por ejemplo `2026.12.1`), que encaja con el `X.Y.Z` de
-   CMake, con los tests de `releases.rs`, y es siempre mayor que los tags heredados `2.x`. Tags `v2026.12.1`.
-   En CI, pasar `BUILD_VERSION` desde el tag, para no depender de "el tag mergeado más alto".
+1. **Versionado (decidido: SemVer, desde `0.1.0`).** Tags `v0.1.0`; prereleases del canal de prueba
+   como `v0.2.0-beta.1`. Encaja con el `X.Y.Z[-pre]` que exige CMake. Hay una trampa: `0.1.0` es **menor**
+   que los tags heredados de Vibepollo (`2.24.0`), así que:
+   - CI tiene que pasar siempre `BUILD_VERSION` desde el tag, y `build_version.cmake` tiene que dejar de
+     tomar "el tag numérico mergeado más alto" (que hoy da `2.24.0`): solo tags de ClueHost, o
+     `0.0.0-dev` en builds locales;
+   - la PC hoy reporta `2.24.0`, así que cualquier comparación (`releases.rs`, el actualizador) vería
+     `0.1.0` como un downgrade. El primer release `0.1.0` se instala a mano, y el máximo histórico del
+     actualizador (`max_installed_version`) arranca desde ahí;
+   - los tests de `releases.rs`, que hoy suponen versiones `2026.12.x`, pasan a usar `0.x.y`.
 2. **Exponer la versión al cliente** (`ClueHostVersion` en `serverinfo` por HTTPS).
 3. **Apuntar el chequeo a `DanielD2G/ClueHost`** y unificarlo: `update.cpp`, `updates.ts`,
    `UpdateNotice.vue` y `releases.rs` pasan a leer una sola fuente (el `status.json` del actualizador), o
@@ -589,8 +598,8 @@ Esfuerzo aproximado en días de trabajo con agentes, sin contar la espera de ter
 
 | Fase | Qué | Esfuerzo | Depende de |
 |---|---|---|---|
-| **0. Bases** | CalVer y `BUILD_VERSION`; `ClueHostVersion` en `serverinfo`; chequeo apuntando a `DanielD2G/ClueHost` en una sola fuente; nombres de servicio; ACL de la instalación | 1-2 días | Nada |
-| **1. Releases** | Workflow de release (host, Rust, instalador); manifiesto; clave Ed25519 offline y comando de firma; release borrador; primer release `2026.12.x` instalado a mano | 3-5 días | Instalador con modo silencioso y actualización en el lugar (rama `installer-redesign`) |
+| **0. Bases** | SemVer `0.1.0`, `BUILD_VERSION` desde el tag e ignorar los tags heredados `2.x`; `ClueHostVersion` en `serverinfo`; chequeo apuntando a `DanielD2G/ClueHost` en una sola fuente; nombres de servicio; ACL de la instalación | 1-2 días | Nada |
+| **1. Releases** | Workflow de release (host, Rust, instalador); manifiesto; clave Ed25519 offline y comando de firma; release borrador; primer release `0.1.0` instalado a mano | 3-5 días | Instalador con modo silencioso y actualización en el lugar (rama `installer-redesign`) |
 | **2. MVP** | `cluehost-updater.exe` (consulta, aplica, verificación de salud, vuelta atrás con caché); `/clue-update/v1` y los campos de `serverinfo`; `allow_update` con casilla al emparejar; `update.*` por el pipe y Maintenance usándolos; en Clue, badge, botón, `StepOut` con 4 etapas, "Updating…" en el selector y resultado | 6-9 días | Fases 0 y 1 |
 | **3. Endurecer** | Authenticode con firmante fijado; atestaciones; historial en la app y Event Log; canal de prueba; drivers con 3010 y `reboot_pending`; prueba de instalar, actualizar y volver atrás en CI | 4-6 días | Firma de código |
 | **4. Clue (APK)** | Manifiesto de Clue, `min_client_version`, `PackageInstaller` con `USER_ACTION_NOT_REQUIRED`, `versionCode` desde CI y firma obligatoria | 3-4 días | Fase 2 |
@@ -643,5 +652,5 @@ escribible por el usuario, un actualizador como SYSTEM empeora la seguridad en v
   firmado con una clave Ed25519 fuera de GitHub, origen fijo, permiso `allow_update` apagado por defecto y
   carpetas protegidas. Lo que queda: una versión oficial con bugs, y el robo de la clave.
 - **Por dónde empezar:** fase 0. Arreglar la ACL de `C:\ClueHost` (hoy cualquier usuario puede reemplazar
-  binarios que corren como SYSTEM), adoptar CalVer, exponer `ClueHostVersion` y apuntar el chequeo a
+  binarios que corren como SYSTEM), adoptar SemVer `0.1.0` sin que ganen los tags heredados `2.x`, exponer `ClueHostVersion` y apuntar el chequeo a
   `DanielD2G/ClueHost`. En paralelo, pasarle a la sesión del instalador la tabla 3.6.
