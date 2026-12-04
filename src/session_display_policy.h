@@ -15,8 +15,9 @@ namespace proc::display_policy {
    * @brief Apply the screen layout of the launched entry.
    *
    * The launch modes are an explicit virtual target selection, including when the client's usual
-   * game preference is a physical display: Desktop replaces the user's monitor and Second screen
-   * keeps it on beside the new screen. Mirror is the opposite choice: the user's monitor itself. Every other app replaces the monitor, whatever layout the
+   * game preference is a physical display: Desktop and Xbox mode replace the user's monitor and
+   * Second screen keeps it on beside the new screen. Mirror is the opposite choice: the user's
+   * monitor itself. Every other app replaces the monitor, whatever layout the
    * client or the global configuration asks for. The neutral token leaves provider selection to
    * the configured driver.
    */
@@ -71,7 +72,7 @@ namespace proc::display_policy {
   inline std::string builtin_virtual_display_fallback(const std::string_view app_uuid, const bool created, const config::video_t &video) {
     const auto mode = launch_modes::from_uuid(app_uuid);
     if (!launch_modes::uses_virtual_screen(mode) || created) return {};
-    const std::string name = mode == launch_modes::mode_e::second_screen ? "Second screen" : "Desktop";
+    const std::string name {launch_modes::name(mode)};
     // Creation also fails while another stream is ending or a display restore
     // is running, so do not present a driver repair as the only cause.
     return name + (video.dd.use_sunshine_virtual_display_driver ?

@@ -1,6 +1,6 @@
 # Estudio: activar el "modo Xbox" de Windows desde ClueHost
 
-Fecha: 2026-12-04 · Rama: `feat/xbox-mode-study-129542` (basada en `origin/master` `0f226c53d`) · Estado: **estudio de viabilidad, nada implementado**. La investigación fue de solo lectura; después, con aprobación de Daniel, se corrió la prueba T1 (entrar y salir del modo dos veces, [§8](#8-prueba-en-vivo)).
+Fecha: 2026-12-04 · Rama: `feat/xbox-mode-study-129542` (basada en `origin/master` `0f226c53d`) · Estado: **estudio de viabilidad; la primera implementación está en [§11](#11-implementación)**. La investigación fue de solo lectura; después, con aprobación de Daniel, se corrió la prueba T1 (entrar y salir del modo dos veces, [§8](#8-prueba-en-vivo)).
 
 Nombres: Microsoft lo lanzó en 2025 como "Xbox full screen experience" (FSE) y lo rebautizó "Xbox mode" el 2026-04-30. Por dentro, Windows lo sigue llamando `GamingFullScreenExperience` y `GamingPosture`. En este documento "modo Xbox" y "FSE" son lo mismo.
 
@@ -473,3 +473,17 @@ Comunidad:
 - [Gist AutoHotkey "XBOX FSE + Moonlight"](https://gist.github.com/smromain/a1e722f05958d82e87aacfe94d35acf5) (el único antecedente con streaming; usa Win+F11 con esperas fijas)
 
 Las notas completas de la investigación web, con todas las citas, quedaron en la carpeta de notas compartida del grupo de sesiones (`xbox-mode-study/`). Ahí también están los logs, las capturas y los dos scripts de la prueba T1 (`xbox-mode-study/prueba-t1/`).
+
+## 11. Implementación
+
+Sobre este estudio y sobre el trabajo de los modos de inicio (`src/launch_modes.h`) quedó hecho el modo **Xbox mode**:
+
+- **Host.** Es un cuarto modo de inicio, con ID fijo `2147483623`. Usa la misma pantalla que Desktop (virtual, layout `exclusive`). El host lo publica solo si el driver de pantalla está bien, si `cluehost-xbox-mode.exe` está junto a `sunshine.exe` y si `IsGamingFullScreenExperienceSupported()` responde que sí (`src/platform/windows/xbox_mode.cpp`).
+- **Auxiliar.** `ui/cluehost-xbox-mode` (Rust) tiene tres comandos: `status`, `enter` y `exit`. El host corre `enter` como la última preparación de la sesión y `exit` como la primera al terminar, los dos con el token del usuario y sin elevar. Así reusa el ciclo de vida de los comandos de preparación de [§5.2](#52-dónde-entra-como-modo): la pantalla ya está lista al entrar, una desconexión no saca el modo, y el corte por inactividad sí.
+- **Ventanas.** `enter` guarda las ventanas abiertas (posición, tamaño, orden) en `%LOCALAPPDATA%\ClueHost\xbox-mode.json`. `exit` las vuelve a poner después de salir, y cierra la app de Xbox si no estaba abierta antes. Es la respuesta a los efectos de [§8.2](#82-efectos-secundarios-de-la-salida).
+- **Si el modo ya estaba puesto** antes de la sesión, `exit` lo deja puesto.
+- **Si el host se cuelga** con el modo activo, el modo queda puesto y el archivo guardado también. La siguiente sesión de Xbox mode lo encuentra y, al terminar, restaura aquellas ventanas. No hay todavía una reversión al arrancar el host ([§5.5](#55-recuperación-si-el-host-se-cuelga)).
+- **Si Windows pide confirmación** y nadie responde en 20 segundos, `enter` falla y el inicio del modo falla con él: el cliente todavía no muestra la pantalla en ese momento.
+- **Cliente.** Clue muestra el modo como un botón verde al final de la fila de modos (`LaunchModes.XBOX_ID`).
+
+Lo que sigue sin probar es lo mismo de [§8.3](#83-pruebas-pendientes): el modo sobre la pantalla virtual con un stream real (T2 a T6), y si `IsGamingFullScreenExperienceSupported()` responde igual cuando la llama el host, que corre como SYSTEM en la sesión del usuario. Si responde que no, el host vuelve a preguntar con la identidad del usuario; si aun así el modo no aparece en Clue, el log del host lo dice en nivel debug.

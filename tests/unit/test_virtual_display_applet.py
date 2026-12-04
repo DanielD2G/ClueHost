@@ -105,6 +105,11 @@ int main() {
     proc::display_policy::apply_builtin_virtual_display(mirror,MIRROR_MODE_UUID,config::video);
     assert(!mirror.virtual_display && !mirror.output_name_override && !mirror.virtual_display_layout_override && mirror.virtual_display_mode_override==Mode::disabled);
     assert(proc::display_policy::builtin_virtual_display_fallback(MIRROR_MODE_UUID,false,config::video).empty());
+    // Xbox mode gets Desktop's screen: virtual, and replacing the monitor.
+    Session xbox; xbox.virtual_display_layout_override=Layout::extended;
+    proc::display_policy::apply_builtin_virtual_display(xbox,XBOX_MODE_UUID,config::video);
+    assert(xbox.virtual_display && xbox.output_name_override=="sunshine:virtual_display" && xbox.virtual_display_layout_override==Layout::exclusive);
+    assert(proc::display_policy::builtin_virtual_display_fallback(XBOX_MODE_UUID,false,config::video).starts_with("Xbox mode could not create"));
    }
   }
   // A missing screen never blocks the stream: it falls back and only warns.

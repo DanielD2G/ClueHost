@@ -1,0 +1,416 @@
+//! The user's open windows. Leaving Xbox mode makes Windows minimize every window that was open
+//! before it, and leaves the Xbox app open; this module remembers the desktop to put it back.
+
+use crate::state::SavedWindow;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+use windows_sys::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, POINT, RECT};
+use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows_sys::Win32::UI::HiDpi::{
+    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, FindWindowW, GetClassNameW, GetForegroundWindow, GetWindow, GetWindowLongW,
+    GetWindowPlacement, GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindow,
+    IsWindowVisible, PostMessageW, SetForegroundWindow, SetWindowPlacement, SetWindowPos,
+    GWL_EXSTYLE, GW_OWNER, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWMAXIMIZED,
+    SW_SHOWNORMAL, WINDOWPLACEMENT, WM_CLOSE, WS_EX_TOOLWINDOW,
+};
+
+const XBOX_APP: &str = "XboxPcApp.exe";
+/// The desktop and the taskbars: Windows brings these back by itself.
+const SHELL_CLASSES: [&str; 4] = [
+    "Progman",
+    "WorkerW",
+    "Shell_TrayWnd",
+    "Shell_SecondaryTrayWnd",
+];
+
+/// What decides whether a window is one the user had open on the desktop.
+#[derive(Clone, Copy, Debug)]
+pub struct Candidate<'a> {
+    pub visible: bool,
+    /// A dialog or tool of another window, which comes back with its owner.
+    pub owned: bool,
+    pub tool_window: bool,
+    /// Hidden by Windows itself: another virtual desktop, a suspended app.
+    pub cloaked: bool,
+    pub minimized: bool,
+    pub titled: bool,
+    pub class: &'a str,
+}
+
+/// Only windows that were open and in view are put back; a window that was already minimized
+/// stays minimized.
+pub fn worth_restoring(window: &Candidate) -> bool {
+    window.visible
+        && !window.owned
+        && !window.tool_window
+        && !window.cloaked
+        && !window.minimized
+        && window.titled
+        && !SHELL_CLASSES.contains(&window.class)
+}
+
+/// The saved windows that still exist, from the one at the back to the one at the front, so that
+/// restoring them in this order rebuilds the stacking they had.
+pub fn back_to_front<'a>(
+    saved: &'a [SavedWindow],
+    still_open: impl Fn(&SavedWindow) -> bool + 'a,
+) -> impl Iterator<Item = &'a SavedWindow> {
+    saved.iter().rev().filter(move |window| still_open(window))
+}
+
+pub struct Snapshot {
+    pub windows: Vec<SavedWindow>,
+    pub foreground: Option<isize>,
+    pub xbox_app_running: bool,
+}
+
+/// Window coordinates are only comparable between two runs when Windows does not scale them.
+pub fn use_real_pixels() {
+    // SAFETY: a process-wide setting with no pointers involved.
+    unsafe {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+}
+
+pub fn snapshot() -> Snapshot {
+    let mut exe_names = ExeNames::default();
+    let mut windows = Vec::new();
+    let mut xbox_app_running = false;
+    for hwnd in top_level_windows() {
+        let pid = process_of(hwnd);
+        xbox_app_running |= exe_names.is(pid, XBOX_APP);
+        let class = class_of(hwnd);
+        let mut placement = empty_placement();
+        // SAFETY: plain queries on a window handle; a window that closed meanwhile makes them
+        // fail, and then it is skipped.
+        let candidate = unsafe {
+            if GetWindowPlacement(hwnd, &mut placement) == 0 {
+                continue;
+            }
+            Candidate {
+                visible: IsWindowVisible(hwnd) != 0,
+                owned: !GetWindow(hwnd, GW_OWNER).is_null(),
+                tool_window: GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW != 0,
+                cloaked: is_cloaked(hwnd),
+                minimized: IsIconic(hwnd) != 0,
+                titled: GetWindowTextLengthW(hwnd) > 0,
+                class: &class,
+            }
+        };
+        if !worth_restoring(&candidate) {
+            continue;
+        }
+        windows.push(SavedWindow {
+            hwnd: hwnd as isize,
+            pid,
+            show: if placement.showCmd == SW_SHOWMAXIMIZED as u32 {
+                SW_SHOWMAXIMIZED as u32
+            } else {
+                SW_SHOWNORMAL as u32
+            },
+            flags: placement.flags,
+            min: [placement.ptMinPosition.x, placement.ptMinPosition.y],
+            max: [placement.ptMaxPosition.x, placement.ptMaxPosition.y],
+            normal: [
+                placement.rcNormalPosition.left,
+                placement.rcNormalPosition.top,
+                placement.rcNormalPosition.right,
+                placement.rcNormalPosition.bottom,
+            ],
+        });
+    }
+    // SAFETY: a parameterless query.
+    let focused = unsafe { GetForegroundWindow() } as isize;
+    Snapshot {
+        foreground: windows.iter().any(|w| w.hwnd == focused).then_some(focused),
+        windows,
+        xbox_app_running,
+    }
+}
+
+/// Waits until the taskbar is back in view, which is when Windows has finished leaving Xbox mode
+/// (and has minimized the windows). Gives up after `timeout`.
+pub fn wait_for_shell(timeout: Duration) -> bool {
+    let class: Vec<u16> = "Shell_TrayWnd\0".encode_utf16().collect();
+    let deadline = Instant::now() + timeout;
+    loop {
+        // SAFETY: the class name is NUL-terminated; the handle is only queried.
+        let back = unsafe {
+            let taskbar = FindWindowW(class.as_ptr(), std::ptr::null());
+            !taskbar.is_null() && !is_cloaked(taskbar)
+        };
+        if back || Instant::now() >= deadline {
+            return back;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Puts the saved windows back where they were and how they were shown. Returns how many.
+pub fn restore(saved: &[SavedWindow], foreground: Option<isize>) -> usize {
+    let mut restored = 0;
+    for window in back_to_front(saved, still_open) {
+        let placement = WINDOWPLACEMENT {
+            flags: window.flags,
+            showCmd: window.show,
+            ptMinPosition: POINT {
+                x: window.min[0],
+                y: window.min[1],
+            },
+            ptMaxPosition: POINT {
+                x: window.max[0],
+                y: window.max[1],
+            },
+            rcNormalPosition: RECT {
+                left: window.normal[0],
+                top: window.normal[1],
+                right: window.normal[2],
+                bottom: window.normal[3],
+            },
+            ..empty_placement()
+        };
+        let hwnd = window.hwnd as HWND;
+        // SAFETY: the handle was just checked to be the same window of the same process.
+        unsafe {
+            SetWindowPlacement(hwnd, &placement);
+            SetWindowPos(
+                hwnd,
+                HWND_TOP,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+        restored += 1;
+    }
+    if let Some(focused) = saved.iter().find(|w| Some(w.hwnd) == foreground) {
+        if still_open(focused) {
+            // SAFETY: as above. Windows may refuse the focus change; the windows are back anyway.
+            unsafe {
+                SetForegroundWindow(focused.hwnd as HWND);
+            }
+        }
+    }
+    restored
+}
+
+/// Whether Windows minimized any of the saved windows (again) after they were restored.
+pub fn any_minimized(saved: &[SavedWindow]) -> bool {
+    saved
+        .iter()
+        .filter(|window| still_open(window))
+        // SAFETY: a plain query on a live window handle.
+        .any(|window| unsafe { IsIconic(window.hwnd as HWND) != 0 })
+}
+
+/// Closes the Xbox app that Xbox mode opened as its home.
+pub fn close_xbox_app() {
+    let mut exe_names = ExeNames::default();
+    for hwnd in top_level_windows() {
+        // SAFETY: plain queries and a posted message on a window handle.
+        unsafe {
+            if IsWindowVisible(hwnd) != 0
+                && GetWindow(hwnd, GW_OWNER).is_null()
+                && exe_names.is(process_of(hwnd), XBOX_APP)
+            {
+                PostMessageW(hwnd, WM_CLOSE, 0, 0);
+            }
+        }
+    }
+}
+
+fn empty_placement() -> WINDOWPLACEMENT {
+    WINDOWPLACEMENT {
+        length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+        flags: 0,
+        showCmd: 0,
+        ptMinPosition: POINT { x: 0, y: 0 },
+        ptMaxPosition: POINT { x: 0, y: 0 },
+        rcNormalPosition: RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        },
+    }
+}
+
+fn still_open(window: &SavedWindow) -> bool {
+    let hwnd = window.hwnd as HWND;
+    // SAFETY: IsWindow accepts any value; the process check rules out a reused handle.
+    unsafe { IsWindow(hwnd) != 0 && process_of(hwnd) == window.pid }
+}
+
+fn top_level_windows() -> Vec<HWND> {
+    unsafe extern "system" fn collect(hwnd: HWND, list: LPARAM) -> BOOL {
+        // SAFETY: `list` is the Vec passed to EnumWindows below, alive for the whole call.
+        (*(list as *mut Vec<HWND>)).push(hwnd);
+        1
+    }
+    let mut list: Vec<HWND> = Vec::new();
+    // SAFETY: the callback only runs during this call, with a pointer to `list`.
+    unsafe {
+        EnumWindows(Some(collect), &mut list as *mut Vec<HWND> as LPARAM);
+    }
+    list
+}
+
+fn process_of(hwnd: HWND) -> u32 {
+    let mut pid = 0;
+    // SAFETY: writes one u32.
+    unsafe {
+        GetWindowThreadProcessId(hwnd, &mut pid);
+    }
+    pid
+}
+
+fn class_of(hwnd: HWND) -> String {
+    let mut buffer = [0u16; 256];
+    // SAFETY: the buffer length is passed along.
+    let length = unsafe { GetClassNameW(hwnd, buffer.as_mut_ptr(), buffer.len() as i32) };
+    String::from_utf16_lossy(&buffer[..length.max(0) as usize])
+}
+
+/// # Safety
+/// `hwnd` must be a window handle; a stale one only makes the query fail.
+unsafe fn is_cloaked(hwnd: HWND) -> bool {
+    let mut cloaked = 0u32;
+    DwmGetWindowAttribute(
+        hwnd,
+        DWMWA_CLOAKED as u32,
+        (&mut cloaked as *mut u32).cast(),
+        std::mem::size_of::<u32>() as u32,
+    ) == 0
+        && cloaked != 0
+}
+
+/// Executable names by process, looked up once each.
+#[derive(Default)]
+struct ExeNames(HashMap<u32, Option<String>>);
+
+impl ExeNames {
+    fn is(&mut self, pid: u32, exe: &str) -> bool {
+        self.0
+            .entry(pid)
+            .or_insert_with(|| exe_name(pid))
+            .as_deref()
+            .is_some_and(|name| name.eq_ignore_ascii_case(exe))
+    }
+}
+
+fn exe_name(pid: u32) -> Option<String> {
+    // SAFETY: the handle is closed before returning; the buffer length is passed along.
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return None;
+        }
+        let mut buffer = [0u16; 1024];
+        let mut length = buffer.len() as u32;
+        let found = QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut length) != 0;
+        CloseHandle(process);
+        if !found {
+            return None;
+        }
+        let path = String::from_utf16_lossy(&buffer[..length as usize]);
+        path.rsplit(['\\', '/']).next().map(str::to_owned)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OPEN_WINDOW: Candidate = Candidate {
+        visible: true,
+        owned: false,
+        tool_window: false,
+        cloaked: false,
+        minimized: false,
+        titled: true,
+        class: "Notepad",
+    };
+
+    #[test]
+    fn an_open_window_in_view_is_restored() {
+        assert!(worth_restoring(&OPEN_WINDOW));
+    }
+
+    #[test]
+    fn windows_the_user_did_not_have_in_view_are_left_alone() {
+        for other in [
+            Candidate {
+                visible: false,
+                ..OPEN_WINDOW
+            },
+            Candidate {
+                owned: true,
+                ..OPEN_WINDOW
+            },
+            Candidate {
+                tool_window: true,
+                ..OPEN_WINDOW
+            },
+            Candidate {
+                cloaked: true,
+                ..OPEN_WINDOW
+            },
+            Candidate {
+                minimized: true,
+                ..OPEN_WINDOW
+            },
+            Candidate {
+                titled: false,
+                ..OPEN_WINDOW
+            },
+            Candidate {
+                class: "Shell_TrayWnd",
+                ..OPEN_WINDOW
+            },
+            Candidate {
+                class: "Progman",
+                ..OPEN_WINDOW
+            },
+        ] {
+            assert!(!worth_restoring(&other), "{other:?}");
+        }
+    }
+
+    fn saved(hwnd: isize) -> SavedWindow {
+        SavedWindow {
+            hwnd,
+            pid: 1,
+            show: 1,
+            flags: 0,
+            min: [0, 0],
+            max: [0, 0],
+            normal: [0, 0, 100, 100],
+        }
+    }
+
+    #[test]
+    fn windows_come_back_from_the_back_so_the_front_one_ends_on_top() {
+        let front_to_back = [saved(1), saved(2), saved(3)];
+        let order: Vec<isize> = back_to_front(&front_to_back, |_| true)
+            .map(|w| w.hwnd)
+            .collect();
+        assert_eq!(order, [3, 2, 1]);
+    }
+
+    #[test]
+    fn windows_closed_meanwhile_are_skipped() {
+        let front_to_back = [saved(1), saved(2), saved(3)];
+        let order: Vec<isize> = back_to_front(&front_to_back, |w| w.hwnd != 2)
+            .map(|w| w.hwnd)
+            .collect();
+        assert_eq!(order, [3, 1]);
+    }
+}

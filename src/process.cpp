@@ -77,6 +77,7 @@
   #include "platform/windows/playnite_integration.h"
   #include "platform/windows/display_helper_request_helpers.h"
   #include "platform/windows/virtual_display_cleanup.h"
+  #include "platform/windows/xbox_mode.h"
   #include "tools/playnite_launcher/focus_utils.h"
   #include "tools/playnite_launcher/lossless_scaling.h"
 
@@ -5088,8 +5089,9 @@ namespace proc {
     std::optional<std::string> staged_input_only_id;
     std::string staged_terminate_id;
 
-    // Launch modes: Desktop and Second screen (with the display driver) and Mirror, with their
-    // fixed IDs (src/launch_modes.h). The configured catalog never assigns those IDs.
+    // Launch modes: Mirror; Desktop and Second screen with the display driver; and Xbox mode when
+    // Windows supports it too. They have fixed IDs (src/launch_modes.h), which the configured
+    // catalog never assigns.
     {
       auto ctx = make_builtin_launch_mode(launch_modes::mode_e::mirror, config::sunshine, [&](const auto &value) {
         return parse_env_val(this_env, value);
@@ -5104,6 +5106,19 @@ namespace proc {
         auto ctx = make_builtin_launch_mode(mode, config::sunshine, [&](const auto &value) {
           return parse_env_val(this_env, value);
         });
+        ctx.idx = std::to_string(i++);
+        ids.insert(ctx.id);
+        apps.emplace_back(std::move(ctx));
+      }
+      if (const auto xbox_helper = platf::xbox_mode::helper(); !xbox_helper.empty()) {
+        auto ctx = make_builtin_launch_mode(
+          launch_modes::mode_e::xbox,
+          config::sunshine,
+          [&](const auto &value) {
+            return parse_env_val(this_env, value);
+          },
+          xbox_helper
+        );
         ctx.idx = std::to_string(i++);
         ids.insert(ctx.id);
         apps.emplace_back(std::move(ctx));
