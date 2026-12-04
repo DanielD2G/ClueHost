@@ -27,9 +27,16 @@ final class GameOnscreenControls {
                 game.prefConfig.sendControllers, touchControlsWithPad() || controllerBringsLayout()) && !movingGameButtons();
     }
 
-    /** A connected controller has an on-screen layout of its own (#154): the player keeps touch beside that pad. */
+    /** A connected controller has an on-screen layout of its own (#154 / nightjar#282): the player keeps touch beside that pad. */
     private boolean controllerBringsLayout() {
-        return game.physicalControllerConnected && ModernController.controllerBringsLayout(game, game.controllerModels);
+        return game.physicalControllerConnected
+                && ModernController.controllerBringsLayout(game, game.controllerModels, gameProfileKey());
+    }
+
+    private String gameProfileKey() {
+        if (game.app == null) return null;
+        return TouchLayout.profileKey(game.getIntent().getStringExtra(Game.EXTRA_PC_UUID),
+                game.app.getAppUuid(), game.app.getAppId());
     }
 
     /**
@@ -119,8 +126,7 @@ final class GameOnscreenControls {
     /** Builds the on-screen controller without showing it, so its layout can be edited while a gamepad hides it. */
     private void ensureModernController() {
         if (game.modernController != null) return;
-        String profile = TouchLayout.profileKey(game.getIntent().getStringExtra(Game.EXTRA_PC_UUID),
-                game.app.getAppUuid(), game.app.getAppId());
+        String profile = gameProfileKey();
         game.modernController = new ModernController(game,
                 (FrameLayout) game.streamView.getParent(), new HeldInputState.Sink() {
                     // The WASD stick: Windows virtual-key codes, sent like the PC keyboard's keys.

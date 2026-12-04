@@ -247,18 +247,14 @@ final class PadEditorPanel {
 
     /**
      * The Only with switch for the connected controller {@code name}, on when the layout is already its own; hidden
-     * without a controller. While it is on the layout is that controller's in every game, so the game switch rests.
+     * without a controller. Both Only with and Only for this game can be combined freely (nightjar#282).
      */
     void offerController(String name, boolean on) {
         if (name == null) return;
         thisController.setText(thisController.getContext().getString(R.string.pad_edit_this_controller, name));
         thisController.setVisibility(View.VISIBLE);
         thisController.setChecked(on);
-        thisGame.setEnabled(!on);
-        thisController.setOnCheckedChangeListener((button, checked) -> {
-            editor.setForController(checked);
-            thisGame.setEnabled(!checked);
-        });
+        thisController.setOnCheckedChangeListener((button, checked) -> editor.setForController(checked));
         // The layout showing is that controller's own: it can go without touching the other layouts.
         if (!on) return;
         MaterialButton forget = panel.findViewById(R.id.pad_editor_forget_controller);

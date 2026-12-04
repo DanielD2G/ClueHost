@@ -72,6 +72,8 @@ public final class ModernController {
     private List<String[]> controllers = Collections.emptyList();
     /** The controller whose own layout shows, or null while the layout for this game or all games shows. */
     private String controllerModel;
+    /** Whether {@link #controllerModel}'s active layout is scoped to {@link #gameKey} (nightjar#282). */
+    private boolean controllerPerGame;
     /** The controller the open editor's Only with switch saves for, or null when none is connected. */
     private String editTarget;
     private String editTargetName;
@@ -125,11 +127,21 @@ public final class ModernController {
     }
 
     private void load() {
-        // A connected controller's own layout first: the player saved it for that controller, in any game.
+        // Connected controller's own layout first: this controller in this game -> this controller across all games
+        // (nightjar#282), then this game's no-pad layout, then the layout shared by all games.
         controllerModel = chooseController();
+        controllerPerGame = false;
         if (controllerModel != null) {
-            perGame = false;
-            layout = PadLayout.parse(PadControllerLayouts.read(store, landscape, controllerModel));
+            String text = gameKey != null
+                    ? PadControllerLayouts.readForGame(store, landscape, controllerModel, gameKey) : null;
+            if (text != null) {
+                perGame = true;
+                controllerPerGame = true;
+            } else {
+                perGame = false;
+                text = PadControllerLayouts.read(store, landscape, controllerModel);
+            }
+            layout = PadLayout.parse(text);
             painter.setGlyph(layout.glyph());
             painter.setFacesSwapped(layout.facesSwapped());
             return;
@@ -150,22 +162,26 @@ public final class ModernController {
     }
 
     private String chooseController() {
-        return chooseController(store, controllers);
+        return chooseController(store, controllers, gameKey);
     }
 
-    private static String chooseController(SharedPreferences store, List<String[]> connected) {
+    private static String chooseController(SharedPreferences store, List<String[]> connected, String gameKey) {
         List<String> models = new ArrayList<>(connected.size());
         for (String[] pair : connected) models.add(pair[0]);
-        return PadControllerLayouts.choose(models, model -> PadControllerLayouts.has(store, model));
+        return PadControllerLayouts.choose(models, model -> PadControllerLayouts.hasAny(store, model, gameKey));
     }
 
     /**
-     * Whether one of the connected controllers brings a layout of its own: the player saved it to use touch with that
-     * controller, so a connected controller does not hide the controls then. False without any such layout.
+     * Whether one of the connected controllers brings a layout of its own (for all games or for {@code gameKey}):
+     * the player saved it to use touch with that controller, so a connected controller does not hide the controls then.
      */
     public static boolean controllerBringsLayout(Context context, List<String[]> connected) {
+        return controllerBringsLayout(context, connected, null);
+    }
+
+    public static boolean controllerBringsLayout(Context context, List<String[]> connected, String gameKey) {
         if (connected == null || connected.isEmpty()) return false;
-        return chooseController(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE), connected) != null;
+        return chooseController(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE), connected, gameKey) != null;
     }
 
     /**
@@ -612,15 +628,22 @@ public final class ModernController {
     }
 
     /**
-     * Removes the layout kept for the controller whose layout shows (#154) and closes the editor without saving: the
-     * layouts for this game and all games stay as they were, and the controls show the one that applies now.
+     * Removes the layout kept for the controller whose layout shows (#154 / nightjar#282) and closes the editor
+     * without saving: a per-game controller layout drops back to the controller's all-games layout (or the game/shared
+     * layout); an all-games controller layout drops back to the game/shared layout while leaving other games'
+     * controller layouts untouched.
      */
     void forgetControllerLayout() {
         if (controllerModel == null) return;
         SharedPreferences.Editor edit = store.edit();
-        PadControllerLayouts.remove(edit, controllerModel);
+        if (controllerPerGame && gameKey != null) {
+            PadControllerLayouts.removeForGame(edit, store, controllerModel, gameKey);
+        } else {
+            PadControllerLayouts.removeAllGames(edit, store, controllerModel);
+        }
         edit.apply();
         controllerModel = null;
+        controllerPerGame = false;
         finishEditing(false);
     }
 
@@ -636,8 +659,8 @@ public final class ModernController {
     }
 
     /**
-     * Keeps {@code draft} for {@code forController}, a controller model, when it is set; else for this game or all
-     * games. Saving a controller's layout for a game or all games instead takes that controller's own layout away.
+     * Keeps {@code draft} for {@code forController} (optionally scoped to this game when {@code forThisGame} is also
+     * set, nightjar#282), else for this game or all games without a controller scope.
      */
     void save(PadLayout draft, boolean forThisGame, String forController) {
         layout.copyFrom(draft);
@@ -646,13 +669,24 @@ public final class ModernController {
         if (forController != null) {
             String name = editTargetName != null && Objects.equals(forController, editTarget)
                     ? editTargetName : controllerName(forController);
-            PadControllerLayouts.save(edit, landscape, forController, name, text);
+            boolean scopedToGame = forThisGame && gameKey != null;
+            if (scopedToGame) {
+                PadControllerLayouts.save(edit, landscape, forController, gameKey, name, text);
+            } else {
+                PadControllerLayouts.save(edit, landscape, forController, null, name, text);
+                // Saving the controller's layout for all games drops this game's override in this orientation so the
+                // shared controller layout shows here immediately, matching how all-games no-pad saving works.
+                if (gameKey != null) {
+                    edit.remove(PadControllerLayouts.key(landscape, forController, gameKey));
+                }
+            }
             edit.apply();
             editTargetName = null;
             if (!Objects.equals(forController, chooseController())) {
                 load();
             } else {
-                perGame = false;
+                perGame = scopedToGame;
+                controllerPerGame = scopedToGame;
                 controllerModel = forController;
             }
             applyAppearance();
@@ -660,8 +694,13 @@ public final class ModernController {
         }
         editTargetName = null;
         if (controllerModel != null) {
-            PadControllerLayouts.remove(edit, controllerModel);
+            if (controllerPerGame && gameKey != null) {
+                PadControllerLayouts.removeForGame(edit, store, controllerModel, gameKey);
+            } else {
+                PadControllerLayouts.removeAllGames(edit, store, controllerModel);
+            }
             controllerModel = null;
+            controllerPerGame = false;
         }
         if (forThisGame && gameKey != null) {
             edit.putString(PadLayoutKeys.key(landscape, gameKey), text);
