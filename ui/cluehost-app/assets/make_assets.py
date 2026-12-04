@@ -2,19 +2,12 @@
 
 - icons/*.svg: Material Symbols rellenos (Apache-2.0), con los trazos exactos que trae
   inline el mockup `mockups/cluehost-app/option-2-momento.html`.
-- bg/rest.png y bg/stage.png: el glow radial #1C3550 sobre el fondo #0B0F14, horneado
-  porque GPUI no tiene degradado radial. Se dibujan estirados (ObjectFit::Fill), así que
-  el degradado se define relativo al tamaño, como en el CSS del mockup.
 
 Uso (desde la raíz del repo):  python3 ui/cluehost-app/assets/make_assets.py
-Solo usa la biblioteca estándar (PNG escrito a mano con zlib + struct).
+Solo usa la biblioteca estándar.
 """
 
-import math
 import os
-import random
-import struct
-import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -50,58 +43,6 @@ ICONS = {
     "image": "M5 21q-.825 0-1.412-.587T3 19V5q0-.825.588-1.412T5 3h14q.825 0 1.413.588T21 5v14q0 .825-.587 1.413T19 21zm1-4h12l-3.75-5l-3 4L9 13z",
 }
 
-BG = (0x0B, 0x0F, 0x14)
-GLOW = (0x1C, 0x35, 0x50)
-
-
-def write_png(path, w, h, pixel):
-    rng = random.Random(7)  # tramado fijo: el PNG sale igual en cada corrida
-    raw = bytearray()
-    for y in range(h):
-        raw.append(0)  # filtro "none"
-        for x in range(w):
-            for c in pixel(x, y):
-                # Tramado de ±0.5 para que el degradado oscuro no haga escalones.
-                raw.append(max(0, min(255, int(c + rng.random()))))
-    def chunk(tag, data):
-        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
-    png = b"\x89PNG\r\n\x1a\n"
-    png += chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
-    png += chunk(b"IDAT", zlib.compress(bytes(raw), 9))
-    png += chunk(b"IEND", b"")
-    with open(path, "wb") as f:
-        f.write(png)
-
-
-def over(a):
-    """El glow con alfa `a` sobre el fondo (degradado CSS a transparente: color fijo, alfa lineal)."""
-    return [b * (1 - a) + g * a for b, g in zip(BG, GLOW)]
-
-
-def rest(w, h):
-    # .content: radial-gradient(ellipse 90% 90% at 25% 30%, rgba(28,53,80,.75), transparent 70%)
-    cx, cy, rx, ry = 0.25 * w, 0.30 * h, 0.9 * w, 0.9 * h
-    def px(x, y):
-        t = math.hypot((x + 0.5 - cx) / rx, (y + 0.5 - cy) / ry)
-        return over(max(0.0, 0.75 * (1 - t / 0.70)))
-    return px
-
-
-def stage(w, h):
-    # .stage: radial-gradient(circle at 50% 44%, #1C3550 0%, rgba(28,53,80,.35) 34%, transparent 62%)
-    cx, cy = 0.5 * w, 0.44 * h
-    r = max(math.hypot(cx - ex, cy - ey) for ex in (0, w) for ey in (0, h))  # farthest-corner
-    def px(x, y):
-        t = math.hypot(x + 0.5 - cx, y + 0.5 - cy) / r
-        if t < 0.34:
-            a = 1 - (1 - 0.35) * t / 0.34
-        elif t < 0.62:
-            a = 0.35 * (1 - (t - 0.34) / 0.28)
-        else:
-            a = 0.0
-        return over(a)
-    return px
-
 
 def main():
     os.makedirs(os.path.join(HERE, "icons"), exist_ok=True)
@@ -109,10 +50,6 @@ def main():
         svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#fff" d="{d}"/></svg>\n'
         with open(os.path.join(HERE, "icons", f"{name}.svg"), "w", newline="\n") as f:
             f.write(svg)
-    os.makedirs(os.path.join(HERE, "bg"), exist_ok=True)
-    # Tamaños del mockup: contenido 752x640 (ventana 1000x688 menos nav 248 y pie 48); escena 1000x688.
-    write_png(os.path.join(HERE, "bg", "rest.png"), 752, 640, rest(752, 640))
-    write_png(os.path.join(HERE, "bg", "stage.png"), 1000, 688, stage(1000, 688))
 
 
 if __name__ == "__main__":

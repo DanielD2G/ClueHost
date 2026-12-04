@@ -1,4 +1,4 @@
-//! Recursos embebidos en el binario: íconos Material Symbols rellenos y el glow del fondo.
+//! Recursos embebidos en el binario: íconos Material Symbols rellenos.
 //! Los genera `assets/make_assets.py`. Lo demás lo resuelve el paquete de gpui-component.
 
 use gpui::{AssetSource, Result, SharedString};
@@ -36,8 +36,6 @@ static FILES: &[(&str, &[u8])] = embedded![
     "icons/arrowdown.svg",
     "icons/delete.svg",
     "icons/image.svg",
-    "bg/rest.png",
-    "bg/stage.png",
 ];
 
 pub struct AppAssets;
@@ -66,7 +64,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn serves_icons_and_backgrounds() {
+    fn serves_icons() {
         let svg = AppAssets.load("icons/link.svg").unwrap().unwrap();
         assert!(svg.starts_with(b"<svg"));
         let expand = AppAssets
@@ -83,7 +81,5 @@ mod tests {
             let svg = AppAssets.load(glyph.path()).unwrap().unwrap();
             assert!(svg.starts_with(b"<svg"));
         }
-        let png = AppAssets.load("bg/stage.png").unwrap().unwrap();
-        assert!(png.starts_with(b"\x89PNG"));
     }
 }
