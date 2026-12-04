@@ -11,19 +11,17 @@ use crate::form::{
     number_input, number_row, select_row, text_input, text_row, toggle_row, OpenSelect, RowText,
     AUTOMATIC,
 };
-use crate::theme::Theme;
 use crate::motion::{self, child_id, ease_to, fade, rise, shown_bar};
+use crate::theme::Theme;
 use crate::widgets::{
-    alert, button, caret, field_frame, group_rows, icon, page_title, section_header, soft_shadow,
-    Icon, Kind, Size,
+    alert, button, caret, field_frame, group_rows, icon, page_title, row_corners, section_header,
+    soft_shadow, Icon, Kind, Size,
 };
 use cluehost_client::{ClientHandle, SLOW_CALL_TIMEOUT};
 use cluehost_proto::ErrorBody;
 use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::prelude::*;
-use gpui::{
-    div, px, AnyElement, Context, Entity, Focusable, SharedString, Subscription, Window,
-};
+use gpui::{div, px, AnyElement, Context, Entity, Focusable, SharedString, Subscription, Window};
 use model::{is_on, values_from_get, SettingsModel};
 use schema::{parse_schema, Field, FieldKind, Schema, SchemaGroup, SchemaSection};
 use serde_json::{json, Value};
@@ -735,13 +733,15 @@ impl SettingsView {
         } else {
             section_header(&group.label, "").into_any_element()
         };
+        let count = fields.len();
         let rows: Vec<AnyElement> = if expanded {
             fields
                 .iter()
-                .map(|f| {
+                .enumerate()
+                .map(|(i, f)| {
                     let edited = self.model.as_ref().is_some_and(|m| m.is_edited(&f.key));
                     let field = self.render_field(f, window, cx);
-                    edited_mark(&f.key, edited, field, window, cx)
+                    edited_mark(&f.key, edited, field, (i, count), window, cx)
                 })
                 .collect()
         } else {
@@ -932,13 +932,13 @@ impl Render for SettingsView {
     }
 }
 
-
 /// An edited, unsaved row: DroidDeck's highlighted row (10 % signal blue) with its
 /// `shownBar` on the left edge, both fading in and out.
 fn edited_mark(
     key: &str,
     edited: bool,
     field: AnyElement,
+    (index, count): (usize, usize),
     window: &mut Window,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
@@ -955,7 +955,7 @@ fn edited_mark(
         cx,
     );
     let fill = ease_to(child_id(id, "fill"), edited, motion::HOVER_MS, window, cx);
-    div()
+    row_corners(div(), index, count)
         .relative()
         .bg(fade(Theme::HIGHLIGHT, fill))
         .child(field)

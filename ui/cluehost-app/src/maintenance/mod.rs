@@ -5,9 +5,11 @@
 pub mod model;
 pub mod releases;
 
-use crate::theme::Theme;
 use crate::motion::rise;
-use crate::widgets::{alert, button, chip, group_rows, page_title, row, Dot, Kind, Size};
+use crate::theme::Theme;
+use crate::widgets::{
+    alert, button, chip, group_rows, page_title, row, Dot, Kind, Size, INNER_RADIUS,
+};
 use cluehost_client::ClientHandle;
 use gpui::prelude::*;
 use gpui::{div, px, AnyElement, AnyWindowHandle, Context, SharedString, Task, Window};
@@ -289,6 +291,8 @@ impl MaintenanceView {
                     .collect(),
             )
             .bg(Theme::DANGER_TINT)
+            // The first row of its group.
+            .rounded_t(INNER_RADIUS)
             .child(button(
                 "restart-cancel",
                 CANCEL,

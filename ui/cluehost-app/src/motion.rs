@@ -119,11 +119,7 @@ pub fn child_id(id: impl Into<ElementId>, name: &'static str) -> ElementId {
 /// Whether the element keyed `id` is under the pointer, for hover tweens. Pair it with
 /// [`track_hover`] on that element.
 pub fn hovered(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> HoverState {
-    let state = window.use_keyed_state(
-        child_id(id, "hover"),
-        cx,
-        |_, _| false,
-    );
+    let state = window.use_keyed_state(child_id(id, "hover"), cx, |_, _| false);
     HoverState {
         on: *state.read(cx),
         state,
@@ -216,7 +212,10 @@ pub fn shown_bar(t: f32, vertical: bool) -> gpui::Div {
         .rounded(px(2.))
         .bg(fade(Theme::ACCENT, t));
     if vertical {
-        bar.left_0().top(gpui::relative(0.25)).h(gpui::relative(0.5)).w(px(3.))
+        bar.left_0()
+            .top(gpui::relative(0.25))
+            .h(gpui::relative(0.5))
+            .w(px(3.))
     } else {
         bar.bottom_0()
             .left(gpui::relative(0.32))

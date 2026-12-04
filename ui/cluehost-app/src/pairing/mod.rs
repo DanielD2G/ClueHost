@@ -11,16 +11,15 @@ use crate::theme::Theme;
 use crate::widgets::{
     alert, button, chip, empty_row, field_frame, group, group_rows, hero_glow, hint, hover_row,
     icon, icon_button, menu_item, menu_panel, page_title, row, section_header, Dot, Icon, Kind,
-    Size,
+    Size, INNER_RADIUS,
 };
 use cluehost_client::ClientHandle;
 use cluehost_proto::ErrorBody;
 use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::prelude::*;
 use gpui::{
-    anchored, deferred, div, px, Anchor, Animation, AnimationExt, AnyElement, App, Context,
-    Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, SharedString, Subscription,
-    Window,
+    anchored, deferred, div, px, Anchor, Animation, AnimationExt, AnyElement, App, Context, Entity,
+    EventEmitter, FocusHandle, Focusable, KeyDownEvent, SharedString, Subscription, Window,
 };
 use model::*;
 use serde_json::{json, Value};
@@ -1009,6 +1008,7 @@ impl PairingView {
             group_rows([hover_row(
                 "unpair-all",
                 row()
+                    .rounded(INNER_RADIUS)
                     .text_color(Theme::ERROR)
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(icon(Icon::LinkOff, px(20.), Theme::ERROR))
@@ -1063,7 +1063,6 @@ fn shake_offset(t: f32) -> f32 {
         })
         .unwrap_or(0.)
 }
-
 
 /// The caret of the active PIN box: a signal-blue bar that blinks.
 /// Still (always shown) with the window inactive.
@@ -1135,7 +1134,11 @@ fn beacon(glyph: Icon, still: bool) -> impl IntoElement {
                 .child(icon(
                     glyph,
                     px(32.),
-                    if still { Theme::TEXT_DIM } else { Theme::ACCENT },
+                    if still {
+                        Theme::TEXT_DIM
+                    } else {
+                        Theme::ACCENT
+                    },
                 )),
         )
 }

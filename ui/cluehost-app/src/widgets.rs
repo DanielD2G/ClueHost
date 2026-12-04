@@ -208,6 +208,17 @@ pub fn group_rows(rows: impl IntoIterator<Item = AnyElement>) -> Div {
     }))
 }
 
+/// Radius of a filled row's outer corners inside a group: the group's, less its border.
+/// gpui clips children to rectangles, so a row with a fill rounds its own corners.
+pub const INNER_RADIUS: Pixels = px(13.);
+
+/// `d` with the group's inner corners where it is the first (`index` 0) or last of
+/// `count` rows, for rows that paint a fill.
+pub fn row_corners(d: Div, index: usize, count: usize) -> Div {
+    d.when(index == 0, |d| d.rounded_t(INNER_RADIUS))
+        .when(index + 1 >= count, |d| d.rounded_b(INNER_RADIUS))
+}
+
 /// A row in a group (DroidDeck's `SettingsRow`): 14 px sides, 11 px top and bottom, the
 /// text on the left and the control on the right.
 pub fn row() -> Div {
@@ -499,7 +510,11 @@ impl RenderOnce for IconButton {
             .child(icon(
                 self.glyph,
                 px(22.),
-                if self.open { Theme::ACCENT } else { mix(Theme::TEXT_DIM, Theme::TEXT, t) },
+                if self.open {
+                    Theme::ACCENT
+                } else {
+                    mix(Theme::TEXT_DIM, Theme::TEXT, t)
+                },
             ));
         let base = track_hover(base, &hover);
         if self.enabled {
@@ -604,7 +619,9 @@ pub fn knob_x(on: f32) -> f32 {
 impl RenderOnce for Toggle {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let focus = window
-            .use_keyed_state(motion::child_id(self.id.clone(), "focus"), cx, |_, cx| cx.focus_handle())
+            .use_keyed_state(motion::child_id(self.id.clone(), "focus"), cx, |_, cx| {
+                cx.focus_handle()
+            })
             .read(cx)
             .clone();
         let focused = focus.is_focused(window) && window.last_input_was_keyboard();
@@ -908,7 +925,11 @@ impl RenderOnce for MenuItem {
                 d.child(icon(
                     g,
                     px(18.),
-                    if self.destructive { Theme::ERROR } else { Theme::TEXT_DIM },
+                    if self.destructive {
+                        Theme::ERROR
+                    } else {
+                        Theme::TEXT_DIM
+                    },
                 ))
             })
             .child(div().flex_1().min_w_0().truncate().child(self.label));
@@ -985,7 +1006,10 @@ mod tests {
 
     #[test]
     fn tracked_uppercases_and_spaces_letters() {
-        assert_eq!(tracked("Paired"), "P\u{200A}A\u{200A}I\u{200A}R\u{200A}E\u{200A}D");
+        assert_eq!(
+            tracked("Paired"),
+            "P\u{200A}A\u{200A}I\u{200A}R\u{200A}E\u{200A}D"
+        );
         assert_eq!(tracked(""), "");
         assert_eq!(tracked("a"), "A");
     }

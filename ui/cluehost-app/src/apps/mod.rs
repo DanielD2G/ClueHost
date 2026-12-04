@@ -5,11 +5,11 @@
 pub mod model;
 
 use crate::form::text_input;
-use crate::theme::Theme;
 use crate::motion::{menu_presence, rise, MenuMotion};
+use crate::theme::Theme;
 use crate::widgets::{
     alert, button, chip, empty_row, field_frame, group, group_rows, icon, icon_button, menu_item,
-    menu_panel, page_title, row, row_text, Icon, Kind, Size,
+    menu_panel, page_title, row, row_corners, row_text, Icon, Kind, Size,
 };
 use cluehost_client::{ClientHandle, SLOW_CALL_TIMEOUT};
 use cluehost_proto::ErrorBody;
@@ -578,13 +578,9 @@ impl AppsView {
             .editor
             .as_ref()
             .is_some_and(|e| !panel_in_row(e.uuid.as_deref(), &self.apps));
-        let list = div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .when(adding, |d| {
-                d.child(group().child(self.render_editor(window, cx)))
-            });
+        let list = div().flex().flex_col().gap(px(12.)).when(adding, |d| {
+            d.child(group().child(self.render_editor(window, cx, 0, 1)))
+        });
         if self.apps.is_empty() {
             return list
                 .when(self.loaded && !adding, |d| d.child(empty_row(EMPTY_LIST)))
@@ -611,10 +607,10 @@ impl AppsView {
             .as_ref()
             .is_some_and(|e| e.uuid.as_deref() == Some(app.uuid.as_str()));
         if editing {
-            return self.render_editor(window, cx);
+            return self.render_editor(window, cx, index, self.apps.len());
         }
         if self.confirm_delete.as_deref() == Some(app.uuid.as_str()) {
-            return self.render_confirm(app, cx);
+            return self.render_confirm(app, index, self.apps.len(), cx);
         }
         let enabled = self.connected;
         let open = self.menu_for.as_deref() == Some(app.uuid.as_str());
@@ -708,9 +704,15 @@ impl AppsView {
     }
 
     /// The confirm sheet in place of the row: coral tint; only its last button is filled.
-    fn render_confirm(&self, app: &AppEntry, cx: &mut Context<Self>) -> AnyElement {
+    fn render_confirm(
+        &self,
+        app: &AppEntry,
+        index: usize,
+        count: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let uuid = app.uuid.clone();
-        row()
+        row_corners(row(), index, count)
             .gap(px(8.))
             .bg(Theme::DANGER_TINT)
             .child(
@@ -744,7 +746,13 @@ impl AppsView {
     }
 
     /// The edit panel's content: inside the app's row, or in a group of its own on top.
-    fn render_editor(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_editor(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+        index: usize,
+        count: usize,
+    ) -> AnyElement {
         let Some(editor) = &self.editor else {
             return div().into_any_element();
         };
@@ -757,7 +765,7 @@ impl AppsView {
             .as_ref()
             .or_else(|| editor.uuid.as_ref().and_then(|uuid| self.covers.get(uuid)));
         let can_save = self.can_save(cx);
-        div()
+        row_corners(div(), index, count)
             .id("app-editor")
             .flex()
             .flex_col()

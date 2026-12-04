@@ -4,8 +4,8 @@
 
 pub mod model;
 
-use crate::theme::Theme;
 use crate::motion::rise;
+use crate::theme::Theme;
 use crate::widgets::{
     alert, button, field_frame, group, icon, page_title, soft_shadow, tab, tab_strip, Icon, Kind,
     Size,
@@ -431,7 +431,12 @@ impl Render for LogsView {
             .child(rise(
                 "logs-list",
                 2,
-                div().flex().flex_col().flex_1().min_h_0().child(self.render_list(cx)),
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.render_list(cx)),
             ))
     }
 }

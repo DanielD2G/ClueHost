@@ -152,12 +152,7 @@ impl RenderOnce for Select {
         } else {
             chip.opacity(Theme::DISABLED)
         };
-        let m = menu_presence(
-            motion::child_id(chip_id.clone(), "menu"),
-            open,
-            window,
-            cx,
-        );
+        let m = menu_presence(motion::child_id(chip_id.clone(), "menu"), open, window, cx);
         let list = m.shown.then(|| {
             let items = self.options.iter().map(|(value, label)| {
                 let pick = self.on_pick.clone();
@@ -312,32 +307,30 @@ fn row_frame(key: &str, text: &RowText, error: Option<&'static str>) -> Stateful
         ),
         None => None,
     };
-    row()
-        .id(SharedString::from(format!("row-{key}")))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .gap(px(2.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .min_w_0()
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child(text.label.clone()),
-                        )
-                        .when(text.restart, |d| d.child(badge(REQUIRES_RESTART))),
-                )
-                .children(under.map(|u| div().text_size(px(12.5)).child(u))),
-        )
+    row().id(SharedString::from(format!("row-{key}"))).child(
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .gap(px(2.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .min_w_0()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(text.label.clone()),
+                    )
+                    .when(text.restart, |d| d.child(badge(REQUIRES_RESTART))),
+            )
+            .children(under.map(|u| div().text_size(px(12.5)).child(u))),
+    )
 }
 
 /// A text field: graphite, line border, radius 10, a 2 px signal-blue ring while focused.
