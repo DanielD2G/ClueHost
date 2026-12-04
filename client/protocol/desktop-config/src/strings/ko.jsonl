@@ -1981,3 +1981,5 @@
 ["On a TV, Always sends Esc and the Windows key to the PC; hold BACK on the remote or press Ctrl+Alt+Shift+Tab for the Control Center.", "TV에서 항상을 선택하면 Esc와 Windows 키도 PC로 전송됩니다. 제어 센터를 열려면 리모컨의 BACK 버튼을 길게 누르거나 Ctrl+Alt+Shift+Tab을 누르세요."]
 ["{} opens the Control Center", "{}으로 제어 센터 열기"]
 ["Render the mouse cursor locally in Desktop pointer and Automatic modes for zero cursor lag.", "데스크톱 포인터 및 자동 모드에서 커서 지연을 없애기 위해 마우스 커서를 로컬에서 그립니다."]
+["Host order", "호스트 순서"]
+["Not added", "추가되지 않음"]

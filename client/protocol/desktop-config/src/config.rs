@@ -466,6 +466,7 @@ pub(super) mod labels {
     pub const TITLE: &str = en("Title");
     pub const LAST_PLAYED: &str = en("Last played");
     pub const PLAY_TIME: &str = en("Play time");
+    pub const HOST_ORDER: &str = en("Host order");
     pub const ASCENDING: &str = en("Ascending");
     pub const DESCENDING: &str = en("Descending");
     pub const SMALL: &str = en("Small");

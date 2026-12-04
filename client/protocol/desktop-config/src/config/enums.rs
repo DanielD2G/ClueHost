@@ -608,6 +608,7 @@ impl HomeEnumLabel for HomeSort {
             Self::Title => labels::TITLE,
             Self::LastPlayed => labels::LAST_PLAYED,
             Self::Playtime => labels::PLAY_TIME,
+            Self::HostOrder => labels::HOST_ORDER,
         }
     }
 }

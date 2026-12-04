@@ -1981,3 +1981,5 @@
 ["On a TV, Always sends Esc and the Windows key to the PC; hold BACK on the remote or press Ctrl+Alt+Shift+Tab for the Control Center.", "En un televisor, Siempre envía Esc y la tecla Windows al PC; mantén pulsado BACK en el mando o pulsa Ctrl+Alt+Shift+Tab para abrir el Centro de control."]
 ["{} opens the Control Center", "{} abre el Centro de control"]
 ["Render the mouse cursor locally in Desktop pointer and Automatic modes for zero cursor lag.", "Dibuja el cursor del ratón localmente en los modos Puntero de escritorio y Automático para cero retraso del cursor."]
+["Host order", "Orden del host"]
+["Not added", "Sin añadir"]
