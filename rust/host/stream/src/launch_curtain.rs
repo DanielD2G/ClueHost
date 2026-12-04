@@ -247,12 +247,20 @@ pub fn begin_for(h: &Shared, launch: &crate::state::Launch, resume: bool) {
     {
         return;
     }
-    let display = launch
-        .preparation
-        .lock()
-        .unwrap()
-        .as_ref()
-        .map(|prep| prep.prepared().display.clone());
+    #[cfg(any(test, feature = "test-support"))]
+    let native = h.reconnect_fixture.is_none();
+    #[cfg(not(any(test, feature = "test-support")))]
+    let native = true;
+    let display = native
+        .then(|| {
+            launch
+                .preparation
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|prep| prep.prepared().display.clone())
+        })
+        .flatten();
     h.curtain.begin_with_display(
         &launch.id,
         &launch.client.uuid,

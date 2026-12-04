@@ -696,7 +696,7 @@ pub(crate) fn format_audio_line(
     };
     parts.push(ch);
     if sample_rate_hz > 0 {
-        if sample_rate_hz % 1000 == 0 {
+        if sample_rate_hz.is_multiple_of(1000) {
             parts.push(format!("{} kHz", sample_rate_hz / 1000));
         } else {
             parts.push(format!("{:.1} kHz", f64::from(sample_rate_hz) / 1000.0));
