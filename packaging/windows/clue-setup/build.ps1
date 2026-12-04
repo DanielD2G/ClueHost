@@ -53,6 +53,8 @@ Set-StrictMode -Version 3
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 $BuildDir = (Resolve-Path $BuildDir).Path
 if (-not $OutDir) { $OutDir = Join-Path $BuildDir 'cluehost-setup' }
+# Absolute: the payload path reaches cargo's build script, which runs from the crate's folder.
+$OutDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir)
 if (-not $Version) { $Version = $env:BUILD_VERSION }
 if (-not $Version) {
     $versionFile = Join-Path $repo 'VERSION'
