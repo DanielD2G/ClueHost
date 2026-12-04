@@ -49,6 +49,15 @@ class ComposeTest(unittest.TestCase):
         self.assertIn('Interim installer', body)
         self.assertIn('interim installer inherited from Vibepollo', body)
 
+    def test_generated_headings_nest_under_changes(self):
+        sums = self.files('ClueHostSetup-0.2.0.exe')
+        generated = "## What's Changed\n* a change\n\n## New Contributors\n* someone"
+        notes = release_notes.compose('0.2.0', self.dist, sums, generated, signed=True)
+        # 0.2.0 has no curated notes, so the generated ones sit directly under "## Changes".
+        self.assertIn("\n### What's Changed\n", notes)
+        self.assertIn('\n### New Contributors\n', notes)
+        self.assertNotIn("\n## What's Changed", notes)
+
     def test_version_shape(self):
         for good in ('0.1.0', '0.1.0-rc.1', '12.3.45-rc.98'):
             self.assertTrue(release_notes.VERSION_RE.match(good), good)

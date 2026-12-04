@@ -115,6 +115,10 @@ def compose(version: str, dist: Path, sums: Path, generated: str, signed: bool) 
     if generated:
         if curated:
             lines += ['### Commits', '']
+        # GitHub's generated notes start at "## What's Changed": nest them under this section.
+        depth = 4 if curated else 3
+        generated = re.sub(r'^(#{1,4}) ', lambda m: '#' * min(6, len(m.group(1)) + depth - 2) + ' ',
+                           generated, flags=re.MULTILINE)
         lines += [generated, '']
     if not curated and not generated:
         lines += ['No changes listed.', '']
