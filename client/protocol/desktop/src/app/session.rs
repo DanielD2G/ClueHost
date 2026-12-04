@@ -433,6 +433,7 @@ impl App {
         let host = streaming.host_id;
         // The launcher didn't see the window move while the stream had it.
         self.gui.set_refresh(display_of(self.window).refresh_hz);
+        self.refresh_hdr_display();
         self.open_play.left_by_player = matches!(exit, Exit::User | Exit::CloseWindow);
         let renderer_lost = self.note_stream_end_device(&exit, &mut streaming);
         // Microphone only has no video; it is going once connected.

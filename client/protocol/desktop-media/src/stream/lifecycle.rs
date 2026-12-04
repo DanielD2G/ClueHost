@@ -340,6 +340,8 @@ impl Streaming {
             scan_waits: (0, 0),
             scan_tally: scan_sync::Tally::default(),
             scan_query: scan_sync::DrawQuery::new(),
+            #[cfg(windows)]
+            last_output_size: (0, 0),
             scan_settles: env_flag("NIGHTJAR_VRR_SETTLE") != Some(false),
             keeper: None,
             keeper_on: false,

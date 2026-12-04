@@ -15,8 +15,8 @@ fn hdr_enabled_at_startup_still_prepares_hdr10_for_the_first_stream() {
         };
         assert_eq!(handheld::renderer_switch(state.choice, now, settings.gpu_need(), settings.hdr, true, false),
             Some(RendererSwitch::ForHdr), "the launcher's scRGB output has never tried PQ");
-        assert_eq!(handheld::renderer_switch(state.choice, now, None, false, true, false), None,
-            "SDR streams keep the launcher's renderer");
+        assert_eq!(handheld::renderer_switch(state.choice, now, None, false, true, false), Some(RendererSwitch::ForSdr),
+            "SDR streams step back from an HDR swapchain");
         let prepared = RendererNow { made_for_hdr: true, ..now };
         assert_eq!(handheld::renderer_switch(state.choice, prepared, settings.gpu_need(), settings.hdr, true, false), None,
             "a prepared HDR stream does not rebuild again");
@@ -374,6 +374,18 @@ fn the_window_on_another_display_or_mode_is_told_apart() {
     assert!(another_display(SDL_EVENT_WINDOW_DISPLAY_CHANGED));
     assert!(another_display(SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED));
     assert!(!another_display(SDL_EVENT_WINDOW_MOVED) && !another_display(SDL_EVENT_WINDOW_RESIZED));
+}
+
+#[test]
+fn hdr_display_refreshes_on_hdr_display_hotplug_and_focus_events() {
+    assert!(app::refreshes_hdr_display(SDL_EVENT_WINDOW_HDR_STATE_CHANGED));
+    assert!(app::refreshes_hdr_display(SDL_EVENT_WINDOW_DISPLAY_CHANGED));
+    assert!(app::refreshes_hdr_display(SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED));
+    assert!(app::refreshes_hdr_display(SDL_EVENT_DISPLAY_ADDED));
+    assert!(app::refreshes_hdr_display(SDL_EVENT_DISPLAY_REMOVED));
+    assert!(app::refreshes_hdr_display(SDL_EVENT_WINDOW_FOCUS_GAINED));
+    assert!(!app::refreshes_hdr_display(SDL_EVENT_WINDOW_MOVED));
+    assert!(!app::refreshes_hdr_display(SDL_EVENT_KEY_DOWN));
 }
 
 #[test]

@@ -304,6 +304,43 @@ impl KeptDesc {
 /// Cached SRVs for one `ID3D11Texture2D` in the shared texture ring.
 type TextureViews = (usize, ID3D11Texture2D, std::collections::HashMap<u32, Planes>);
 
+/// Cached `ID3D11RenderTargetView` for SDL's swapchain back buffer (buffer 0), keyed by
+/// `(swapchain_ptr, output_size)`. Always dropped before `SDL_FlushRenderer` whenever the swap
+/// chain or output size changes and on explicit `release_back_buffer()` / `reset()` so DXGI
+/// `ResizeBuffers` always sees zero outstanding back-buffer references.
+#[derive(Default)]
+struct BackBufferRtv {
+    cached: Option<(usize, (i32, i32), ID3D11RenderTargetView)>,
+}
+
+impl BackBufferRtv {
+    /// Drops the cached RTV if it does not match `(swapchain, size)`. Call before
+    /// `SDL_FlushRenderer` so any queued `ResizeBuffers` sees zero outstanding references.
+    fn keep_if(&mut self, swapchain: usize, size: (i32, i32)) {
+        if !self.cached.as_ref().is_some_and(|(sc, sz, _)| *sc == swapchain && *sz == size) {
+            self.cached = None;
+        }
+    }
+
+    fn release(&mut self) {
+        self.cached = None;
+    }
+
+    fn get_or_create(
+        &mut self,
+        swapchain: usize,
+        size: (i32, i32),
+        create: impl FnOnce() -> Result<ID3D11RenderTargetView, String>,
+    ) -> Result<ID3D11RenderTargetView, String> {
+        self.keep_if(swapchain, size);
+        if self.cached.is_none() {
+            let rtv = create()?;
+            self.cached = Some((swapchain, size, rtv));
+        }
+        Ok(self.cached.as_ref().expect("populated above").2.clone())
+    }
+}
+
 /// The pass. It records on a deferred context, so SDL's cached immediate-context state holds.
 pub struct Direct {
     device: ID3D11Device,
@@ -332,6 +369,8 @@ pub struct Direct {
     bridge_id: Option<u64>,
     tracker: PeakTracker,
     source: Option<PeakSource>,
+    /// Cached back-buffer RTV for SDL's swapchain, released before any resize or non-direct frame.
+    back_buffer: BackBufferRtv,
     /// Frame Warp's HUD mask (`t2`).
     mask: super::frame_warp::D3d11Mask,
 }
@@ -400,6 +439,7 @@ impl Direct {
                 bridge_id: None,
                 tracker: PeakTracker::default(),
                 source: None,
+                back_buffer: BackBufferRtv::default(),
                 mask: Default::default(),
             })
         }
@@ -414,6 +454,7 @@ impl Direct {
         self.facts.clear();
         self.decoder_generation = super::pipeline::decoder_generation();
         self.bridge_id = None;
+        self.back_buffer.release();
     }
 
     /// Clears cached decoder texture SRVs (`views`) and descriptions (`facts`) whenever the
@@ -428,9 +469,11 @@ impl Direct {
         }
     }
 
-    /// No-op: back-buffer RTVs are acquired transiently after `SDL_FlushRenderer` and dropped
-    /// immediately after `ExecuteCommandList`, so nothing is retained across flushes or presents.
-    pub fn release_back_buffer(&mut self) {}
+    /// Drops the cached back-buffer RTV so SDL's `IDXGISwapChain::ResizeBuffers` sees zero
+    /// outstanding back-buffer references on window resize, display change, or non-direct frames.
+    pub fn release_back_buffer(&mut self) {
+        self.back_buffer.release();
+    }
 
     /// Converts `picture` to RGB in `target` (its whole size), for what SDL draws or upscales
     /// instead of a picture its own shaders would decode wrongly: 10-bit SDR as gamma-coded RGB,
@@ -650,16 +693,21 @@ impl Direct {
         unsafe {
             let properties = SDL_GetRendererProperties(renderer);
             let swapchain_raw = SDL_GetPointerProperty(properties, SDL_PROP_RENDERER_D3D11_SWAPCHAIN_POINTER, std::ptr::null_mut());
-            // SDL's clear has to land before the picture (it runs SDL's queue, including any
-            // ResizeBuffers). Acquire the back-buffer RTV only after SDL_FlushRenderer and drop it
-            // immediately after ExecuteCommandList so ResizeBuffers always sees zero references.
+            let mut output_size = (0, 0);
+            SDL_GetCurrentRenderOutputSize(renderer, &mut output_size.0, &mut output_size.1);
+            // Release any stale cached RTV before `SDL_FlushRenderer` so a queued `ResizeBuffers`
+            // sees zero outstanding references to buffer 0.
+            self.back_buffer.keep_if(swapchain_raw as usize, output_size);
             if !SDL_FlushRenderer(renderer) { return Err(format!("SDL_FlushRenderer: {}", crate::sdl::error())); }
-            let swapchain = windows::Win32::Graphics::Dxgi::IDXGISwapChain::from_raw_borrowed(&swapchain_raw).ok_or("the renderer has no swap chain")?;
-            let buffer = swapchain.GetBuffer::<ID3D11Texture2D>(0).map_err(|e| format!("the back buffer: {e}"))?;
-            let mut target = None;
-            self.device.CreateRenderTargetView(&buffer, None, Some(&mut target)).map_err(|e| format!("the back buffer's view: {e}"))?;
-            drop(buffer);
-            let target = target.ok_or("no back buffer view")?;
+            let device = &self.device;
+            let target = self.back_buffer.get_or_create(swapchain_raw as usize, output_size, || {
+                let swapchain = windows::Win32::Graphics::Dxgi::IDXGISwapChain::from_raw_borrowed(&swapchain_raw).ok_or("the renderer has no swap chain")?;
+                let buffer = swapchain.GetBuffer::<ID3D11Texture2D>(0).map_err(|e| format!("the back buffer: {e}"))?;
+                let mut target = None;
+                device.CreateRenderTargetView(&buffer, None, Some(&mut target)).map_err(|e| format!("the back buffer's view: {e}"))?;
+                drop(buffer);
+                target.ok_or_else(|| "no back buffer view".to_owned())
+            })?;
             let mut scale = 1.0;
             SDL_GetRenderColorScale(renderer, &mut scale);
             let output = Output {
@@ -878,6 +926,74 @@ mod tests {
             assert!(pass.views.is_none(), "bridge id change clears cached views");
             let _ = pass.facts.of(&tex);
             assert_eq!(pass.facts.queries, 3, "bridge id change clears cached facts");
+        }
+    }
+
+    #[test]
+    fn back_buffer_rtv_caches_per_swapchain_and_size_and_releases_cleanly() {
+        use windows::Win32::Foundation::HMODULE;
+        use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL_11_0};
+
+        // SAFETY: Plain D3D11 WARP calls on this thread.
+        unsafe {
+            let mut device = None;
+            D3D11CreateDevice(
+                None,
+                D3D_DRIVER_TYPE_WARP,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_FLAG(0),
+                Some(&[D3D_FEATURE_LEVEL_11_0]),
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                None,
+            )
+            .unwrap();
+            let device = device.unwrap();
+            let make_rtv = |w: u32, h: u32| -> ID3D11RenderTargetView {
+                let mut tex = None;
+                device
+                    .CreateTexture2D(
+                        &D3D11_TEXTURE2D_DESC {
+                            Width: w,
+                            Height: h,
+                            MipLevels: 1,
+                            ArraySize: 1,
+                            Format: DXGI_FORMAT_R16G16B16A16_FLOAT,
+                            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                            Usage: D3D11_USAGE_DEFAULT,
+                            BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
+                            ..Default::default()
+                        },
+                        None,
+                        Some(&mut tex),
+                    )
+                    .unwrap();
+                let mut rtv = None;
+                device.CreateRenderTargetView(tex.as_ref().unwrap(), None, Some(&mut rtv)).unwrap();
+                rtv.unwrap()
+            };
+
+            let mut cache = BackBufferRtv::default();
+            let mut creates = 0u32;
+            let first = cache.get_or_create(1, (3840, 2160), || { creates += 1; Ok(make_rtv(16, 16)) }).unwrap();
+            let second = cache.get_or_create(1, (3840, 2160), || { creates += 1; Ok(make_rtv(16, 16)) }).unwrap();
+            assert_eq!(creates, 1, "steady swapchain + size reuses cached RTV");
+            assert_eq!(first.as_raw(), second.as_raw());
+
+            // Output size change invalidates before flush and recreates.
+            cache.keep_if(1, (1920, 1080));
+            assert!(cache.cached.is_none());
+            let _ = cache.get_or_create(1, (1920, 1080), || { creates += 1; Ok(make_rtv(16, 16)) }).unwrap();
+            assert_eq!(creates, 2);
+
+            // Swapchain pointer change invalidates too.
+            let _ = cache.get_or_create(2, (1920, 1080), || { creates += 1; Ok(make_rtv(16, 16)) }).unwrap();
+            assert_eq!(creates, 3);
+
+            // Explicit release clears the cached RTV.
+            cache.release();
+            assert!(cache.cached.is_none());
         }
     }
 }
