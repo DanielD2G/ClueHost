@@ -109,6 +109,9 @@ jobs:
       build_tests: true
       retention_days: 30
       upload_for_signing: true
+    secrets:
+      CLUEHOST_GAMEPAD_PFX_BASE64: ${{ secrets.CLUEHOST_GAMEPAD_PFX_BASE64 }}
+      CLUEHOST_GAMEPAD_PFX_PASSWORD: ${{ secrets.CLUEHOST_GAMEPAD_PFX_PASSWORD }}
 
   sign:
     name: Sign the installer

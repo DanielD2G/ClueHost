@@ -32,6 +32,13 @@ on:
       signing_artifact_id:
         description: ID of the unzipped installer artifact, when upload_for_signing is set.
         value: ${{ jobs.build.outputs.signing_artifact_id }}
+    secrets:
+      # ClueHost's own certificate for the VHF gamepad package (tools/clue/new-signing-cert.ps1).
+      # Without them the gamepad driver is left out of the installer, as before.
+      CLUEHOST_GAMEPAD_PFX_BASE64:
+        required: false
+      CLUEHOST_GAMEPAD_PFX_PASSWORD:
+        required: false
 
 jobs:
   fetch_vhf_gamepad_release:
@@ -164,6 +171,17 @@ jobs:
             -OutDir $packageRoot
           "VHF_PACKAGE_ROOT=$packageRoot" >> $env:GITHUB_ENV
 
+      # Signs the pinned VHF package with ClueHost's certificate. Without the secrets or a pinned
+      # thumbprint the script warns and changes nothing; when it signs it points VHF_PACKAGE_ROOT
+      # at the signed package and sets CLUEHOST_GAMEPAD_SIGNED=true.
+      - name: Sign the VHF gamepad with ClueHost's certificate
+        if: hashFiles('packaging/windows/clue-setup/sign-gamepad.ps1') != ''
+        shell: pwsh
+        env:
+          CLUEHOST_GAMEPAD_PFX_BASE64: ${{ secrets.CLUEHOST_GAMEPAD_PFX_BASE64 }}
+          CLUEHOST_GAMEPAD_PFX_PASSWORD: ${{ secrets.CLUEHOST_GAMEPAD_PFX_PASSWORD }}
+        run: .\packaging\windows\clue-setup\sign-gamepad.ps1
+
       - name: Setup MSYS2
         id: setup-msys2
         uses: msys2/setup-msys2@4f806de0a5a7294ffabaff804b38a9b435a73bda  # v2.30.0
@@ -280,6 +298,11 @@ jobs:
             echo "Verified VHF producer package path is missing." >&2
             exit 1
           fi
+          vhf_local_arg=()
+          if [[ "${CLUEHOST_GAMEPAD_SIGNED:-}" == "true" ]]; then
+            # The package carries ClueHost's certificate; its producer identity was verified above.
+            vhf_local_arg=(-DSUNSHINE_ALLOW_LOCAL_VHF_GAMEPAD_TEST_PACKAGE=ON)
+          fi
           cmake \
             -B build \
             -G Ninja \
@@ -312,7 +335,8 @@ jobs:
             -DSUNSHINE_VHF_GAMEPAD_RELEASE_ASSET_SHA256="${VHF_ARCHIVE_SHA256}" \
             -DSUNSHINE_VHF_GAMEPAD_SOURCE_REVISION="${VHF_SOURCE_REVISION}" \
             -DSUNSHINE_VHF_GAMEPAD_DRIVER_VER="${VHF_DRIVER_VER}" \
-            -DSUNSHINE_VHF_GAMEPAD_PROTOCOL_VERSION="${VHF_PROTOCOL_VERSION}"
+            -DSUNSHINE_VHF_GAMEPAD_PROTOCOL_VERSION="${VHF_PROTOCOL_VERSION}" \
+            "${vhf_local_arg[@]}"
           echo "::add-matcher::.github/matchers/gcc.json"
           cmake --build build --target all --parallel "$CMAKE_BUILD_PARALLEL_LEVEL"
           echo "::remove-matcher owner=gcc::"

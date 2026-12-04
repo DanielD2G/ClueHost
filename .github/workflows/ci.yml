@@ -138,3 +138,6 @@ jobs:
       version: ${{ needs.checks.outputs.version }}
       build_tests: true
       retention_days: 7
+    secrets:
+      CLUEHOST_GAMEPAD_PFX_BASE64: ${{ secrets.CLUEHOST_GAMEPAD_PFX_BASE64 }}
+      CLUEHOST_GAMEPAD_PFX_PASSWORD: ${{ secrets.CLUEHOST_GAMEPAD_PFX_PASSWORD }}
