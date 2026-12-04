@@ -47,8 +47,8 @@ namespace release_selection {
 #ifdef _WIN32
     auto version = release["tag_name"].get<std::string>();
     if (version.starts_with('v')) version.erase(0, 1);
-    const bool package = asset(release, "VibepolloSetup.exe") || (!nightly &&
-      (asset(release, "VibepolloSetup-v" + version + ".exe") || asset(release, "VibepolloSetup-" + version + ".exe")));
+    const bool package = asset(release, "ClueHostSetup.exe") || (!nightly &&
+      (asset(release, "ClueHostSetup-v" + version + ".exe") || asset(release, "ClueHostSetup-" + version + ".exe")));
 #elif defined(__APPLE__)
 #if defined(__aarch64__) || defined(__arm64__) || defined(_M_ARM64)
     const bool package = macos_package(release, true);
