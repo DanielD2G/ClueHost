@@ -41,7 +41,11 @@ param(
     [switch]$SkipRustBuild,
     # Local test builds only: leave the driver packages out (a build tree that never ran the
     # driver refresh can't install them). Such a setup must run with --skip-drivers.
-    [switch]$NoDrivers
+    [switch]$NoDrivers,
+    # Don't run the build tree's driver refresh targets first: the caller already did. The CMake
+    # target `cluehost_setup` passes it (they are its dependencies; a nested build of the same
+    # tree from inside it isn't safe).
+    [switch]$NoDriverRefresh
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 3
@@ -103,6 +107,19 @@ if ($NoDrivers) {
     Write-Warning 'NoDrivers: this setup carries no driver packages. Test builds only.'
 } else {
     $components += 'virtual_display_driver', 'virtual_gamepad_driver'
+    if (-not $NoDriverRefresh) {
+        # The driver payload, prepared exactly as for the MSI (nothing is installed here): the
+        # pinned display driver and its x64 Vulkan layer, the x86 layer built from the pinned
+        # source (MSVC x86), and the VHF gamepad package (signed by sign-gamepad.ps1 when the
+        # build was configured with it). `cmake --install` copies what these leave in src_assets.
+        $refresh = @('refresh_sunshine_virtual_display_driver_assets')
+        # The gamepad target exists only in a build configured to bundle it.
+        $cache = Get-Content -Raw (Join-Path $BuildDir 'CMakeCache.txt')
+        if ($cache -match '(?m)^SUNSHINE_BUNDLE_VHF_GAMEPAD_DRIVER:BOOL=(ON|TRUE|1|YES)\s*$') {
+            $refresh += 'refresh_sunshine_virtual_gamepad_driver_assets'
+        }
+        Invoke-Checked $CMake (@('--build', $BuildDir, '--target') + $refresh)
+    }
 }
 foreach ($component in $components) {
     # A component the build doesn't have (the gamepad driver without its package) installs nothing.

@@ -160,7 +160,7 @@ The version is SemVer: `0.1.0`, or a prerelease such as `0.1.0-rc.1`. It appears
 
 1. Builds the Rust workspace in `ui\` (release).
 2. Stages the install: `cmake --install` of the `application`, `assets`, `virtual_display_driver` and `virtual_gamepad_driver` components, plus `sunshinesvc.exe` and the Rust binaries. `cluehost-setup.exe` without a payload becomes `uninstall.exe`.
-   - The drivers come from the build tree's driver refresh targets, which the CMake target `cluehost_setup` runs first:
+   - The drivers come from the build tree's driver refresh targets, which `build.ps1` runs first (the CMake target `cluehost_setup` runs them as its dependencies and passes `-NoDriverRefresh`):
      - `refresh_sunshine_virtual_display_driver_assets` downloads the pinned display driver and the x64 Vulkan layer, and builds the x86 layer with MSVC (`VsDevCmd -arch=x86`).
      - `refresh_sunshine_virtual_gamepad_driver_assets` brings the VHF package; configure with `-DSUNSHINE_BUNDLE_VHF_GAMEPAD_DRIVER=ON` and the pinned package, as CI does.
    - The check in step 4 fails if the display driver, either Vulkan layer or the VHF package is missing. `-NoDrivers` builds a test setup without them, which must run with `--skip-drivers`.

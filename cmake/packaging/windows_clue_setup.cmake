@@ -21,6 +21,7 @@ if(SUNSHINE_CARGO_EXECUTABLE)
                 -OutDir "${CMAKE_BINARY_DIR}/cluehost-setup"
                 -CMake "${CMAKE_COMMAND}"
                 -Cargo "${SUNSHINE_CARGO_EXECUTABLE}"
+                -NoDriverRefresh
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
         COMMENT "Building the ClueHost installer"
         USES_TERMINAL
