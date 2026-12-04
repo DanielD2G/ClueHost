@@ -44,6 +44,7 @@ public class AppGridAdapter extends GenericGridAdapter<AppView.AppObject> {
     private ComputerDetails computer;
     private final String uniqueId;
     private boolean showHiddenApps;
+    private boolean smallCards;
     private String searchQuery = "";
     private double scalingDivisor = 1.0;
 
@@ -138,6 +139,7 @@ public class AppGridAdapter extends GenericGridAdapter<AppView.AppObject> {
         else {
             dp = LARGE_WIDTH_DP;
         }
+        smallCards = prefs.smallIconMode;
 
         double scalingDivisor = ART_WIDTH_PX / (dp * (dpi / 160.0));
         if (scalingDivisor < 1.0) {
@@ -337,7 +339,7 @@ public class AppGridAdapter extends GenericGridAdapter<AppView.AppObject> {
             android.graphics.drawable.Drawable roleIcon = androidx.core.content.ContextCompat.getDrawable(
                     context, role == NvApp.Role.REMOTE_MONITOR ? R.drawable.ic_remote_monitor : R.drawable.ic_input_only);
             if (roleIcon != null) {
-                int size = Math.round(12 * context.getResources().getDisplayMetrics().density);
+                int size = Math.round((smallCards ? 10 : 12) * context.getResources().getDisplayMetrics().density);
                 roleIcon = roleIcon.mutate();
                 roleIcon.setBounds(0, 0, size, size);
             }

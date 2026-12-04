@@ -119,13 +119,14 @@ final class GameOverlays {
     }
 
     /**
-     * Puts the first-stream hint where it stands clear of the performance overlay: below it when that takes the
-     * top and shares the hint's columns, at the top otherwise. Nothing while the hint is not up.
+     * Puts the first-stream hint where it stands clear of the performance overlay and visible on-screen
+     * controls: below them when they share the hint's columns at the top, at the top otherwise.
      */
-    private void placeStreamMenuHint() {
+    void placeStreamMenuHint() {
         if (game.streamMenuHint != null && game.streamMenuHint.getVisibility() == View.VISIBLE &&
                 game.performanceOverlayScroll != null) {
-            com.limelight.ui.StreamMenuHint.place(game.streamMenuHint, game.performanceOverlayScroll);
+            com.limelight.ui.StreamMenuHint.place(
+                    game.streamMenuHint, game.performanceOverlayScroll, this::collectOverlayObstacles);
         }
     }
 

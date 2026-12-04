@@ -996,10 +996,8 @@ def assert_compact_overlay(name, controls_shown):
     controls = onscreen_controls(root, node, width, height)
     if controls_shown:
         assert len(controls) >= 4, f"{name}: the on-screen controls did not show ({len(controls)})"
-        # Phones stream controller layouts in landscape; portrait has no free spot to promise.
-        if width > height:
-            for control in controls:
-                assert not overlaps(rect, control), f"{name}: the compact overlay {rect} covers an on-screen control {control}"
+        for control in controls:
+            assert not overlaps(rect, control), f"{name}: the compact overlay {rect} covers an on-screen control {control}"
     return rect
 
 
@@ -1044,7 +1042,21 @@ def stream_ui_checks():
         assert not overlaps(bounds(hint), bounds(overlay)), "The hint covers the performance overlay"
         assert_clear_of_cutout(bounds(hint), width, height, "The hint")
         if not TV:
+            controls = onscreen_controls(root, overlay, width, height)
+            for control in controls:
+                assert not overlaps(bounds(hint), control), \
+                    f"stream-hint{suffix}: the hint {bounds(hint)} covers an on-screen control {control}"
             assert_compact_overlay("stream-compact-controls" + suffix, True)
+            compact_root = ET.fromstring(LOGS.joinpath("stream-compact-controls" + suffix + ".xml").read_bytes())
+            compact_hint = next((n for n in compact_root.iter("node") if n.get("resource-id") == hint_id), None)
+            if compact_hint is not None:
+                compact_overlay = next(n for n in compact_root.iter("node")
+                                       if n.get("resource-id") == f"{PACKAGE}:id/performanceOverlay")
+                assert not overlaps(bounds(compact_hint), bounds(compact_overlay)), \
+                    f"stream-compact-controls{suffix}: the hint covers the performance overlay"
+                for control in onscreen_controls(compact_root, compact_overlay, width, height):
+                    assert not overlaps(bounds(compact_hint), control), \
+                        f"stream-compact-controls{suffix}: the hint {bounds(compact_hint)} covers an on-screen control {control}"
 
     if TV:
         adb("shell", "input", "keyevent", "4")
