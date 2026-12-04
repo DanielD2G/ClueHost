@@ -661,8 +661,11 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
 
         ByteBuffer nextInputBuffer = decodeLoop.nextInputBuffer;
         String vividDecoder = vividSeiDropDecoder;
-        // Skip byte-by-byte HDR Vivid SEI scanning once the host confirms SDR (currentHdrMode == false).
-        boolean hdrPossible = !Boolean.FALSE.equals(currentHdrMode);
+        // Snapshot currentHdrMode once per frame so Vivid SEI skipping and HDR10+ parsing agree.
+        Boolean hdrMode = currentHdrMode;
+        boolean hdrPossible = !Boolean.FALSE.equals(hdrMode);
+        boolean hdr10PlusParse = vulkanHdr10Plus && Boolean.TRUE.equals(hdrMode);
+        boolean directHdr10PlusParse = directHdr10Plus && Boolean.TRUE.equals(hdrMode);
         int queuedLength = rpuTrimmedLength >= 0 ? rpuTrimmedLength :
                 (direct != null ? HdrBitstream.queuedLength(dolbyVision, direct, decodeUnitLength) :
                         HdrBitstream.queuedLength(dolbyVision, decodeUnitData, decodeUnitLength));
@@ -687,10 +690,10 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
         VulkanRendererBridge vulkan = vulkanRenderer;
         if (vulkan != null) {
             vulkan.noteFrameReceived(timestampUs, receiveTimeUs, enqueueTimeUs, receiveTimeNs, frameHostProcessingLatency);
-            if (vulkanHdr10Plus && Boolean.TRUE.equals(currentHdrMode)) {
+            if (hdr10PlusParse) {
                 noteVulkanHdr10Plus(vulkan, timestampUs, direct != null ? direct : null, decodeUnitData, decodeUnitLength);
             }
-        } else if (directHdr10Plus && Boolean.TRUE.equals(currentHdrMode)) {
+        } else if (directHdr10PlusParse) {
             MediaCodecHdrControl.noteDirectHdr10Plus(this, direct, decodeUnitData, queuedLength);
         }
         holdForInputSpacing();

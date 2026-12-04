@@ -117,7 +117,7 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_getPhaseLockL
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_getAudioStreamStats(
     env: JNIEnv,
     _: JClass,
-    out: jni::objects::JLongArray,
+    out: JLongArray,
 ) -> jboolean {
     if out.is_null() || env.get_array_length(&out).unwrap_or(0) < 5 {
         return JNI_FALSE;
