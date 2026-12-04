@@ -2,6 +2,7 @@
 # Installs the local ClueHost build next to the installed Vibepollo/Apollo, without touching it.
 #   - binaries and assets: cmake --install build --prefix C:/ClueHost
 #   - config: C:/ClueHost/config, created once (own identity, own ports, Clue's encoder settings);
+#     an existing one only gets missing keys ClueHost needs (system_tray = disabled) appended;
 #     apps.json is copied from Apollo so the same apps (e.g. "Clue Bitrate Test") exist.
 # ClueHost listens on base port 57989 (Apollo keeps 47989), under the name "ClueHost".
 # Usage: tools/clue/install.sh [build-dir=build] [prefix=C:/ClueHost]
@@ -50,6 +51,18 @@ min_log_level = debug
 steam_enabled = false
 EOF
 fi
+# Keys ClueHost needs that an older config may lack: appended only when the key is missing, so
+# whatever the user set stays as it is.
+ensure_key() { # key value comment
+  local conf="$cfg/sunshine.conf"
+  if ! grep -qE "^[[:space:]]*$1[[:space:]]*=" "$conf"; then
+    # Keep the last line intact if the file doesn't end in a newline.
+    [ -z "$(tail -c1 "$conf")" ] || echo >> "$conf"
+    printf '%s\n%s = %s\n' "$3" "$1" "$2" >> "$conf"
+  fi
+}
+# New configs get it here too.
+ensure_key system_tray disabled "# The desktop app (cluehost-app) owns the tray icon; the host's own would be a second one."
 # apps.json also carries the host identity (host_uuid, host_name): drop it so ClueHost gets its own.
 [ -f "$cfg/apps.json" ] || grep -vE '^\s*"host_(uuid|name)":' "$apollo_cfg/apps.json" > "$cfg/apps.json"
 echo "installed to $prefix (config: $cfg)"
