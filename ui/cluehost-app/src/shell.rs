@@ -408,7 +408,7 @@ impl Shell {
             Nav::Pair => self.pairing.update(cx, |p, cx| p.step(mv, window, cx)),
             Nav::Apps => self.apps.update(cx, |a, cx| a.step(mv, cx)),
             Nav::Settings => self.settings.update(cx, |s, cx| s.step(mv, cx)),
-            Nav::Logs => cx.propagate(),
+            Nav::Logs => self.logs.update(cx, |l, cx| l.step(mv, cx)),
             Nav::Maintenance => self.maintenance.update(cx, |m, cx| m.step(mv, cx)),
         }
     }

@@ -217,6 +217,21 @@ impl LogModel {
             .collect()
     }
 
+    /// How many lines each level filter shows with `query` ([`LevelFilter::ALL`] order),
+    /// in one pass.
+    pub fn counts(&self, query: &str) -> [usize; 4] {
+        let query = query.trim().to_lowercase();
+        let mut out = [0; 4];
+        for l in self.lines.iter().filter(|l| l.lower.contains(&query)) {
+            for (n, f) in out.iter_mut().zip(LevelFilter::ALL) {
+                if f.accepts(l.level) {
+                    *n += 1;
+                }
+            }
+        }
+        out
+    }
+
     /// The lines at `indices`, one per line as "Level: text", for the export file.
     pub fn export_text(&self, indices: &[usize]) -> String {
         let mut out = String::new();
@@ -382,5 +397,25 @@ mod tests {
         m.forget_position();
         assert_eq!(m.read_args(), json!({}));
         assert_eq!(m.len(), 1);
+    }
+
+    #[test]
+    fn counts_follow_the_filters_and_the_search() {
+        let mut m = LogModel::default();
+        for (level, text) in [
+            (Level::Debug, "nvenc bitrate"),
+            (Level::Info, "Client paired"),
+            (Level::Warning, "Audio sink not found"),
+            (Level::Error, "DXGI access lost"),
+        ] {
+            m.push(LogLine::new(level, text));
+        }
+        assert_eq!(m.counts(""), [4, 3, 2, 1]);
+        assert_eq!(m.counts("AUDIO"), [1, 1, 1, 0]);
+        assert_eq!(m.counts("nothing"), [0, 0, 0, 0]);
+        // The same as the filtered lists.
+        for (n, f) in m.counts("a").into_iter().zip(LevelFilter::ALL) {
+            assert_eq!(n, m.filtered(f, "a").len());
+        }
     }
 }
