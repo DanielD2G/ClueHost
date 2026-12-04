@@ -377,32 +377,140 @@ fn usb_steer_menu_steps_triggers_and_closes_on_guide_or_menu_combo() {
 
     // Opening the menu via Guide hold leaves SPECIAL still down on the first report: releasing it
     // does not immediately close the menu, and an already-held LT does not step.
-    let (clear, _, count) = states.steer_menu_with_triggers(2, button::SPECIAL, 0.8, 0.0);
+    let (clear, _, count) = states.steer_menu_with_triggers(2, button::SPECIAL, 0.8, 0.0, MENU_COMBO_MASK);
     assert!(clear);
     assert_eq!(count, 0);
-    let (_, _, count) = states.steer_menu_with_triggers(2, 0, 0.1, 0.0);
+    let (_, _, count) = states.steer_menu_with_triggers(2, 0, 0.1, 0.0, MENU_COMBO_MASK);
     assert_eq!(count, 0);
 
     // Pulling LT and RT steps once each and requires releasing below 0.25 before stepping again.
-    let (_, keys, count) = states.steer_menu_with_triggers(2, 0, 0.6, 0.7);
+    let (_, keys, count) = states.steer_menu_with_triggers(2, 0, 0.6, 0.7, MENU_COMBO_MASK);
     assert_eq!(&keys[..count], &[keycode::BUTTON_L2, keycode::BUTTON_R2]);
-    let (_, _, count) = states.steer_menu_with_triggers(2, 0, 0.4, 0.6);
+    let (_, _, count) = states.steer_menu_with_triggers(2, 0, 0.4, 0.6, MENU_COMBO_MASK);
     assert_eq!(count, 0, "hysteresis holds until <= 0.25");
-    let _ = states.steer_menu_with_triggers(2, 0, 0.1, 0.1);
-    let (_, keys, count) = states.steer_menu_with_triggers(2, 0, 0.6, 0.0);
+    let _ = states.steer_menu_with_triggers(2, 0, 0.1, 0.1, MENU_COMBO_MASK);
+    let (_, keys, count) = states.steer_menu_with_triggers(2, 0, 0.6, 0.0, MENU_COMBO_MASK);
     assert_eq!(&keys[..count], &[keycode::BUTTON_L2]);
 
     // A fresh Guide press-and-release inside the menu emits BUTTON_MODE to close it.
-    let (_, _, count) = states.steer_menu_with_triggers(2, button::SPECIAL, 0.0, 0.0);
+    let (_, _, count) = states.steer_menu_with_triggers(2, button::SPECIAL, 0.0, 0.0, MENU_COMBO_MASK);
     assert_eq!(count, 0);
-    let (_, keys, count) = states.steer_menu_with_triggers(2, 0, 0.0, 0.0);
+    let (_, keys, count) = states.steer_menu_with_triggers(2, 0, 0.0, 0.0, MENU_COMBO_MASK);
     assert_eq!(&keys[..count], &[keycode::BUTTON_MODE]);
 
     // Pressing MENU_COMBO_MASK suppresses LB/RB tile hotkeys and closes once released.
-    let (_, _, count) = states.steer_menu_with_triggers(2, button::PLAY | button::LB, 0.0, 0.0);
+    let (_, _, count) = states.steer_menu_with_triggers(2, button::PLAY | button::LB, 0.0, 0.0, MENU_COMBO_MASK);
     assert_eq!(count, 0, "LB in a Start chord does not fire a tile hotkey");
-    let (_, _, count) = states.steer_menu_with_triggers(2, MENU_COMBO_MASK, 0.0, 0.0);
+    let (_, _, count) = states.steer_menu_with_triggers(2, MENU_COMBO_MASK, 0.0, 0.0, MENU_COMBO_MASK);
     assert_eq!(count, 0);
-    let (_, keys, count) = states.steer_menu_with_triggers(2, 0, 0.0, 0.0);
+    let (_, keys, count) = states.steer_menu_with_triggers(2, 0, 0.0, 0.0, MENU_COMBO_MASK);
     assert_eq!(&keys[..count], &[keycode::BUTTON_MODE]);
+}
+
+/// The chosen menu combo arms the menu like the built-in one, never when it is the quit combo, and
+/// closes a menu a USB pad steers without its shoulders running their tiles on the way.
+#[test]
+fn chosen_menu_combo_arms_and_closes_a_steered_menu() {
+    let mask = menu_combo_mask("lb_rb_x_y", "off");
+    assert_eq!(mask, button::LB | button::RB | button::X | button::Y);
+    assert_eq!(menu_combo_mask("unset", "off"), 0, "Unset is no combo");
+    assert_eq!(menu_combo_mask("start_select_lb_rb", "off"), MENU_COMBO_MASK, "the default, as before the setting");
+    assert_eq!(menu_combo_mask("", "off"), MENU_COMBO_MASK);
+    assert_eq!(menu_combo_mask("start_select", "off"), button::PLAY | button::BACK);
+    assert_eq!(menu_combo_mask("lb_rb_a_b", "lb_rb_a_b"), 0, "the quit combo wins");
+    assert!(should_arm_menu_combo_with(mask, mask) && should_arm_menu_combo_with(MENU_COMBO_MASK, MENU_COMBO_MASK));
+    assert!(!should_arm_menu_combo_with(MENU_COMBO_MASK, mask), "the chosen combo replaces the default one");
+    assert!(should_arm_menu_combo_with(MENU_START_SELECT_MASK, MENU_START_SELECT_MASK));
+    assert!(!should_arm_menu_combo_with(MENU_COMBO_MASK, MENU_START_SELECT_MASK), "exactly the combo");
+    assert!(!should_arm_menu_combo_with(MENU_COMBO_MASK, 0), "Unset arms nothing");
+    assert!(!should_arm_menu_combo_with(button::LB | button::RB, mask));
+
+    let mut states = UsbInputStates::default();
+    let _ = states.steer_menu_with_triggers(4, 0, 0.0, 0.0, mask);
+    let mut held = 0;
+    let mut all = Vec::new();
+    for b in [button::LB, button::RB, button::X, button::Y] {
+        held |= b;
+        let (_, keys, count) = states.steer_menu_with_triggers(4, held, 0.0, 0.0, mask);
+        all.extend_from_slice(&keys[..count]);
+    }
+    assert_eq!(all, [keycode::BUTTON_MODE], "only the close goes out");
+    // A shoulder alone runs its tile when let go.
+    let _ = states.steer_menu_with_triggers(5, 0, 0.0, 0.0, mask);
+    let (_, _, count) = states.steer_menu_with_triggers(5, button::LB, 0.0, 0.0, mask);
+    assert_eq!(count, 0);
+    let (_, keys, count) = states.steer_menu_with_triggers(5, 0, 0.0, 0.0, mask);
+    assert_eq!(&keys[..count], [keycode::BUTTON_L1]);
+    // Start+Select closes a steered menu; Start or Select alone still reaches it on release.
+    let ss = MENU_START_SELECT_MASK;
+    let _ = states.steer_menu_with_triggers(7, 0, 0.0, 0.0, ss);
+    let (_, _, count) = states.steer_menu_with_triggers(7, button::PLAY, 0.0, 0.0, ss);
+    assert_eq!(count, 0);
+    let (_, keys, count) = states.steer_menu_with_triggers(7, ss, 0.0, 0.0, ss);
+    assert_eq!(&keys[..count], [keycode::BUTTON_MODE]);
+    // The built-in combo no longer closes a menu while one is chosen.
+    let _ = states.steer_menu_with_triggers(6, 0, 0.0, 0.0, mask);
+    let _ = states.steer_menu_with_triggers(6, MENU_COMBO_MASK, 0.0, 0.0, mask);
+    let (_, keys, count) = states.steer_menu_with_triggers(6, 0, 0.0, 0.0, mask);
+    assert!(!keys[..count].contains(&keycode::BUTTON_MODE), "{:?}", &keys[..count]);
+}
+
+#[test]
+fn android_menu_and_quit_combos_are_mutually_exclusive() {
+    let quit_combos = [
+        "select_lb_rb_y",
+        "start_lb_rb_a",
+        "start_lb_rb_b",
+        "lb_rb_x_y",
+        "lb_rb_a_b",
+    ];
+    let menu_combos = [
+        "start_select",
+        "start_select_lb_rb",
+        "select_lb_rb_y",
+        "start_lb_rb_a",
+        "start_lb_rb_b",
+        "lb_rb_x_y",
+        "lb_rb_a_b",
+    ];
+
+    // Android defaults: Start+Select+LB+RB opens the Control Center and quit is off.
+    assert_eq!(menu_combo_mask("start_select_lb_rb", "off"), MENU_COMBO_MASK);
+    assert_eq!(quit_combo_mask("off"), 0);
+
+    // Inactive/invalid quit strings never suppress the menu combo, even if both strings match.
+    for inactive_quit in ["", "off", "start_select_lb_rb", "unknown"] {
+        assert_eq!(quit_combo_mask(inactive_quit), 0, "quit={inactive_quit}");
+        assert_eq!(
+            menu_combo_mask("start_select_lb_rb", inactive_quit),
+            MENU_COMBO_MASK,
+            "quit={inactive_quit}"
+        );
+        assert_eq!(
+            menu_combo_mask(inactive_quit, inactive_quit),
+            MENU_COMBO_MASK,
+            "matching inactive quit={inactive_quit} must fall back to default menu combo"
+        );
+    }
+
+    // For every active quit combo, a conflicting menu combo yields to quit (0), while every other
+    // menu combo remains active and distinct from the quit combo.
+    for quit in quit_combos {
+        let qmask = quit_combo_mask(quit);
+        assert_ne!(qmask, 0, "quit={quit}");
+        assert_eq!(
+            menu_combo_mask("unset", quit),
+            0,
+            "unset stays off alongside quit={quit}"
+        );
+        for menu in menu_combos {
+            let mmask = menu_combo_mask(menu, quit);
+            if menu == quit {
+                assert_eq!(mmask, 0, "conflict ({menu}, {quit}) must let quit win");
+            } else {
+                assert_ne!(mmask, 0, "non-conflict ({menu}, {quit}) stays active");
+                assert_ne!(mmask, qmask, "({menu}, {quit}) masks must stay distinct");
+            }
+        }
+    }
 }

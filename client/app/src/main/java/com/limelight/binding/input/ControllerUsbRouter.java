@@ -323,7 +323,7 @@ final class ControllerUsbRouter {
                     }
                     context.inputMap = context.clickpadButtons(buttons);
                     int chordMappedButtons = chordButtonMask(context, buttons);
-                    if (chordMappedButtons != 0 && NightjarInputJni.shouldArmMenuCombo(chordMappedButtons)) {
+                    if (chordMappedButtons != 0 && NightjarInputJni.shouldArmMenuComboWith(chordMappedButtons, handler.menuComboMask)) {
                         context.menuComboPending = true;
                     }
                     if (quitChanged) handler.buttons.holdQuitCombo(context, chordQuitFlags);
@@ -403,9 +403,10 @@ final class ControllerUsbRouter {
         int count;
         int[] keys;
         synchronized (context) {
+            int steerButtons = chordButtonMask(context, buttons);
             count = NightjarInputJni.usbSteerMenuStep(
-                    handler.usbInputStateHandle, controllerId, buttons, leftTrigger, rightTrigger,
-                    context.steerKeysOut);
+                    handler.usbInputStateHandle, controllerId, steerButtons, leftTrigger, rightTrigger,
+                    handler.menuComboMask, context.steerKeysOut);
             if (context.steerKeysOut[0] != 0) {
                 context.menuComboPending = false;
                 context.quitComboPending = false;

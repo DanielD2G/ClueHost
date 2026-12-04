@@ -122,6 +122,35 @@ pub fn should_arm_menu_combo(held_buttons: u32) -> bool {
     held_buttons == MENU_COMBO_MASK
 }
 
+/// Start+Select as the Control Center combo (desktop Nightjar's default, Start+Back).
+pub const MENU_START_SELECT_MASK: u32 = button::PLAY | button::BACK;
+
+/// The buttons of the chosen "Buttons to show/hide the Control Center" (`list_gamepad_menu_combo`):
+/// `start_select_lb_rb`, the default, is [`MENU_COMBO_MASK`] as before the setting (so is a missing
+/// or unknown value); `start_select` is [`MENU_START_SELECT_MASK`]; `unset` is 0, no combo; the
+/// others are the quit combo's values, and 0 when the same as the quit combo, which then leaves.
+pub fn menu_combo_mask(menu: &str, quit: &str) -> u32 {
+    let mask = match menu {
+        "unset" => 0,
+        "start_select" => MENU_START_SELECT_MASK,
+        _ => match quit_combo_mask(menu) {
+            0 => MENU_COMBO_MASK,
+            mask => mask,
+        },
+    };
+    if mask != 0 && mask == quit_combo_mask(quit) {
+        0
+    } else {
+        mask
+    }
+}
+
+/// Whether the held buttons arm the Control Center: exactly the chosen combo (`menu`, from
+/// [`menu_combo_mask`]); never when it is 0 (Unset).
+pub fn should_arm_menu_combo_with(held_buttons: u32, menu: u32) -> bool {
+    menu != 0 && held_buttons == menu
+}
+
 /// Whether releasing buttons after `pending_exit` should open the stream menu now.
 pub fn should_open_menu_on_release(
     pending_exit: bool,
@@ -609,6 +638,8 @@ pub struct UsbMenuCaptureState {
     pub trigger_held: [Option<bool>; 2],
     pub guide_down: bool,
     pub combo_armed: bool,
+    /// The chosen Control Center combo's state while the menu is steered ([`super::menu_combo::Gate`]).
+    pub menu_gate: super::menu_combo::Gate,
 }
 
 /// Result of one [`UsbInputStates::capture_pad`] call.
@@ -628,15 +659,20 @@ pub struct UsbInputStates {
 
 impl UsbInputStates {
     pub fn steer_menu(&mut self, id: i32, buttons: u32) -> (bool, [i32; 13], usize) {
-        self.steer_menu_with_triggers(id, buttons, 0.0, 0.0)
+        self.steer_menu_with_triggers(id, buttons, 0.0, 0.0, MENU_COMBO_MASK)
     }
 
+    /// One report of a USB pad steering the open Control Center. `menu_combo` is the chosen "Buttons to
+    /// show/hide the Control Center" ([`menu_combo_mask`], 0 for none): it closes the menu.
+    /// [`MENU_COMBO_MASK`] works as the chord always has; another one's buttons do nothing in the menu
+    /// on the way ([`super::menu_combo::Gate`]).
     pub fn steer_menu_with_triggers(
         &mut self,
         id: i32,
         buttons: u32,
         left_trigger: f32,
         right_trigger: f32,
+        menu_combo: u32,
     ) -> (bool, [i32; 13], usize) {
         let entry = self.pads.entry(id).or_default();
         entry.capture_stick = None;
@@ -648,6 +684,7 @@ impl UsbInputStates {
             entry.trigger_held = [None; 2];
             entry.guide_down = false;
             entry.combo_armed = false;
+            entry.menu_gate = Default::default();
             clear_combos = true;
         }
         let pressed = buttons & !entry.menu_buttons;
@@ -667,18 +704,41 @@ impl UsbInputStates {
             entry.guide_down = false;
         }
         let chording = (buttons & (button::PLAY | button::BACK)) != 0;
-        if (buttons & MENU_COMBO_MASK) == MENU_COMBO_MASK {
+        // A chosen menu combo replaces the built-in one, here as when it opens the menu.
+        let built_in = menu_combo == MENU_COMBO_MASK;
+        if built_in && (buttons & MENU_COMBO_MASK) == MENU_COMBO_MASK {
             entry.combo_armed = true;
         } else if entry.combo_armed && (buttons & MENU_COMBO_MASK) == 0 {
             entry.combo_armed = false;
             close_menu = true;
         }
-        if pressed != 0 {
+        // The buttons whose keys go to the menu: every press, or with a chosen combo what its gate lets
+        // through, and a shoulder it held back, on release.
+        let mut emit = pressed;
+        if menu_combo != 0 && !built_in {
+            use super::menu_combo::Step;
+            emit = 0;
+            for bit in (0..32).map(|i| 1u32 << i) {
+                if pressed & bit != 0 {
+                    match entry.menu_gate.step(bit, true, menu_combo) {
+                        Step::Pass => emit |= bit,
+                        Step::Close => close_menu = true,
+                        Step::Swallow | Step::Replay => {}
+                    }
+                }
+                if released & bit != 0
+                    && entry.menu_gate.step(bit, false, menu_combo) == Step::Replay
+                {
+                    emit |= bit;
+                }
+            }
+        }
+        if emit != 0 {
             for &(flag, key_code) in &STEER_MENU_MAP {
                 if (flag == button::LB || flag == button::RB) && (chording || entry.combo_armed) {
                     continue;
                 }
-                if (pressed & flag) != 0 {
+                if (emit & flag) != 0 {
                     keys[count] = key_code;
                     count += 1;
                 }

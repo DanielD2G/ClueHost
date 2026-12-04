@@ -110,6 +110,7 @@ settings_fields!(
     plain mouse_speed,
     plain guide_hold_ms,
     plain gamepad_quit_combo,
+    plain gamepad_menu_combo,
     plain stream_menu_buttons,
     plain analog_scrolling,
     plain mouse_emulation_sensitivity,

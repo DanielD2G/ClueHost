@@ -4,9 +4,9 @@
 use std::ops::RangeInclusive;
 
 /// Total Android settings rows documented in `settings.toml`.
-pub const ANDROID_SETTING_COUNT: usize = 178;
+pub const ANDROID_SETTING_COUNT: usize = 179;
 /// Total Desktop `Settings` fields declared in `settings.toml`.
-pub const DESKTOP_SETTING_COUNT: usize = 124;
+pub const DESKTOP_SETTING_COUNT: usize = 125;
 
 /// Default Hold Guide to open the Control Center duration in milliseconds.
 pub const DEFAULT_GUIDE_MENU_HOLD_MS: u32 = 1000;
@@ -430,6 +430,12 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
     SharedSetting {
         android_key: "checkbox_gamepad_touchpad_as_mouse",
         desktop_key: "gamepad_touchpad_as_mouse",
+        tier: "more",
+        scope: "global",
+    },
+    SharedSetting {
+        android_key: "list_gamepad_menu_combo",
+        desktop_key: "gamepad_menu_combo",
         tier: "more",
         scope: "global",
     },

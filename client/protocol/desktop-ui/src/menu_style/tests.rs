@@ -392,7 +392,7 @@ fn the_sheet_lists_select_for_the_controls_when_back_opens_them() {
         let mut names = Vec::new();
         for _ in 0..3 {
             let output = run(&ctx, Vec::new(), |ui| {
-                sheet(ui, Style::Xbox, quit, back_opens, false, true);
+                sheet(ui, Style::Xbox, quit, Default::default(), back_opens, false, true);
             });
             let tree = output.platform_output.accesskit_update.expect("AccessKit is on");
             names.extend(tree.nodes.iter().filter_map(|(_, n)| n.label().or(n.value()).map(str::to_owned)));

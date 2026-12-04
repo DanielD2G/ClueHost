@@ -310,6 +310,124 @@ fn the_chosen_quit_combo_leaves_the_stream() {
     }
 }
 
+/// The Control Center combo opens the menu when its last button goes down, and does it again to
+/// close it: Start+Back by default, another chosen one in its place, none when Unset; a combo that
+/// is also the quit combo (a hand-edited file) still leaves the stream.
+#[test]
+fn the_chosen_menu_combo_shows_and_hides_the_menu() {
+    use crate::config::{GamepadMenuCombo, GamepadQuitCombo};
+    let _sdl = crate::sdl::TEST_LOCK.lock().unwrap();
+    use nightjar_core::control::HostCapabilities;
+    // SAFETY: SDL calls on this test's thread; the descriptor outlives the attach.
+    unsafe {
+        assert!(SDL_Init(SDL_INIT_GAMEPAD), "{}", crate::sdl::error());
+        let mut desc: SDL_VirtualJoystickDesc = std::mem::zeroed();
+        desc.version = std::mem::size_of::<SDL_VirtualJoystickDesc>() as u32;
+        desc.r#type = SDL_JOYSTICK_TYPE_GAMEPAD.0 as u16;
+        desc.naxes = SDL_GAMEPAD_AXIS_COUNT.0 as u16;
+        desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT.0 as u16;
+        desc.button_mask = (1u32 << SDL_GAMEPAD_BUTTON_COUNT.0) - 1;
+        desc.axis_mask = (1u32 << SDL_GAMEPAD_AXIS_COUNT.0) - 1;
+        desc.name = c"Nightjar test pad".as_ptr();
+        let id = SDL_AttachVirtualJoystick(&desc);
+        assert!(id.0 != 0, "{}", crate::sdl::error());
+        let mut pads = Gamepads::default();
+        pads.added(id).unwrap();
+        let mut queue = InputQueue::new(&HostCapabilities { app_version: [7, 1, 431, -1], feature_flags: 0x03, ..Default::default() });
+        pads.announce_all(&mut queue);
+        let press = |pads: &mut Gamepads, queue: &mut InputQueue, button: i32, down: bool| {
+            let event = SDL_Event { gbutton: SDL_GamepadButtonEvent { r#type: if down { SDL_EVENT_GAMEPAD_BUTTON_DOWN } else { SDL_EVENT_GAMEPAD_BUTTON_UP },
+                which: id, button: button as u8, down, ..Default::default() } };
+            pads.handle(&event, queue)
+        };
+        // Shoulders first so Start+Select alone (the built-in menu chord) is never all that is held.
+        let order = |mask: u32| {
+            let mut buttons: Vec<i32> = (0..32).filter(|b| mask & 1 << b != 0).collect();
+            buttons.sort_by_key(|b| ![SDL_GAMEPAD_BUTTON_LEFT_SHOULDER.0, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER.0].contains(b));
+            buttons
+        };
+        let hold = |pads: &mut Gamepads, queue: &mut InputQueue, combo: GamepadQuitCombo| {
+            let buttons = order(quit_mask(combo));
+            let actions: Vec<_> = buttons.iter().map(|b| press(pads, queue, *b, true)).collect();
+            for b in &buttons { press(pads, queue, *b, false); }
+            assert!(actions[..actions.len() - 1].iter().all(Option::is_none), "{combo:?}: {actions:?}");
+            assert_eq!(pads.pads[0].raw_buttons, 0);
+            *actions.last().unwrap()
+        };
+        let menu = |combo: GamepadQuitCombo| GamepadMenuCombo::ALL.into_iter().find(|m| m.quit() == Some(combo)).unwrap();
+        let start_back = |pads: &mut Gamepads, queue: &mut InputQueue| {
+            assert_eq!(press(pads, queue, SDL_GAMEPAD_BUTTON_START.0, true), None);
+            let action = press(pads, queue, SDL_GAMEPAD_BUTTON_BACK.0, true);
+            press(pads, queue, SDL_GAMEPAD_BUTTON_START.0, false);
+            press(pads, queue, SDL_GAMEPAD_BUTTON_BACK.0, false);
+            action
+        };
+        pads.quit_combo = GamepadQuitCombo::StartSelectLbRb;
+        // Start+Select by default, as before the setting: it opens the menu and, again, closes it.
+        assert_eq!(pads.menu_combo, GamepadMenuCombo::StartSelect);
+        assert_eq!(start_back(&mut pads, &mut queue), Some(Action::Menu));
+        assert_eq!(start_back(&mut pads, &mut queue), Some(Action::Menu));
+        // Unset: no chord opens the menu; the quit combo still leaves.
+        pads.menu_combo = GamepadMenuCombo::Unset;
+        assert_eq!(start_back(&mut pads, &mut queue), None, "Unset opens nothing");
+        for combo in GamepadQuitCombo::ALL {
+            let unset = hold(&mut pads, &mut queue, combo);
+            assert_eq!(unset, (combo == pads.quit_combo).then_some(Action::Quit), "{combo:?} with the menu combo Unset");
+        }
+        for chosen in GamepadQuitCombo::ALL.into_iter().filter(|&c| c != GamepadQuitCombo::StartSelectLbRb) {
+            pads.menu_combo = menu(chosen);
+            // Once to show the menu, once more to hide it: the stream toggles it on each Menu.
+            assert_eq!(hold(&mut pads, &mut queue, chosen), Some(Action::Menu), "{chosen:?} opens");
+            assert_eq!(hold(&mut pads, &mut queue, chosen), Some(Action::Menu), "{chosen:?} closes");
+            assert_eq!(hold(&mut pads, &mut queue, GamepadQuitCombo::StartSelectLbRb), Some(Action::Quit), "the quit combo still leaves with {chosen:?}");
+            assert_eq!(start_back(&mut pads, &mut queue), None, "Start+Back is replaced with {chosen:?}");
+        }
+        // Start+Select+LB+RB as the menu combo (with another quit combo): Start and Select first,
+        // as a player holds it, open nothing until the shoulders complete it.
+        pads.quit_combo = GamepadQuitCombo::LbRbAB;
+        pads.menu_combo = GamepadMenuCombo::StartSelectLbRb;
+        let held = [SDL_GAMEPAD_BUTTON_START.0, SDL_GAMEPAD_BUTTON_BACK.0, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER.0, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER.0];
+        let actions: Vec<_> = held.iter().map(|&b| press(&mut pads, &mut queue, b, true)).collect();
+        assert_eq!(actions, [None, None, None, Some(Action::Menu)]);
+        for b in held { press(&mut pads, &mut queue, b, false); }
+        // The same combination for both: it leaves, as the quit combo says.
+        pads.quit_combo = GamepadQuitCombo::LbRbXY;
+        pads.menu_combo = GamepadMenuCombo::LbRbXY;
+        assert_eq!(hold(&mut pads, &mut queue, GamepadQuitCombo::LbRbXY), Some(Action::Quit));
+        assert_eq!(menu_combo_mask(GamepadMenuCombo::LbRbXY, GamepadQuitCombo::LbRbXY), 0);
+        assert_eq!(menu_combo_mask(GamepadMenuCombo::Unset, GamepadQuitCombo::LbRbXY), 0);
+        assert_eq!(menu_combo_mask(GamepadMenuCombo::StartSelect, GamepadQuitCombo::LbRbXY), crate::shortcuts::stream_controls_mask());
+        assert_eq!(menu_combo_mask(GamepadMenuCombo::LbRbAB, GamepadQuitCombo::LbRbXY), quit_mask(GamepadQuitCombo::LbRbAB));
+        // The open menu holds back a chosen combo's buttons, but takes Start+Back as it always has.
+        assert_eq!(pads.menu_gate_mask(), 0, "the same combination for both is none");
+        pads.menu_combo = GamepadMenuCombo::LbRbAB;
+        assert_eq!(pads.menu_gate_mask(), quit_mask(GamepadQuitCombo::LbRbAB));
+        pads.menu_combo = GamepadMenuCombo::StartSelect;
+        assert_eq!(pads.menu_gate_mask(), 0);
+
+        // With Back opening the stream controls, a menu combo with Select still completes,
+        // Select before or after its other button.
+        pads.quit_combo = GamepadQuitCombo::StartSelectLbRb;
+        pads.menu_combo = GamepadMenuCombo::SelectLbRbY;
+        pads.back_opens_menu = true;
+        for reversed in [false, true] {
+            let mut buttons = order(quit_mask(GamepadQuitCombo::SelectLbRbY));
+            if reversed { buttons[2..].reverse(); }
+            let mut actions = Vec::new();
+            for b in &buttons { actions.push(press(&mut pads, &mut queue, *b, true)); }
+            for b in &buttons { actions.push(press(&mut pads, &mut queue, *b, false)); }
+            assert_eq!(actions[buttons.len() - 1], Some(Action::Menu), "{buttons:?}: {actions:?}");
+            assert_eq!(actions.iter().filter(|a| a.is_some()).count(), 1, "{buttons:?}: {actions:?}");
+            assert_eq!(pads.pads[0].raw_buttons, 0);
+        }
+        pads.back_opens_menu = false;
+
+        pads.close_all();
+        SDL_DetachVirtualJoystick(id);
+        SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+    }
+}
+
 /// Holding Guide for the chosen time opens the stream menu and the PC never sees it; a short
 /// press still reaches the PC whole, Guide in a chord goes through, and Off sends it on press
 /// (nightjar#63).

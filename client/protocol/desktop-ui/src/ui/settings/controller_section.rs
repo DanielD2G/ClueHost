@@ -95,12 +95,19 @@ pub(super) fn draw_controller_section(
     setting_row(ui, s, rows, &["controller_motion"], "Motion controls", "Sends controller gyro and accelerometer data for motion aiming. Turn off if games switch to wrong PlayStation button prompts.", |ui, s| toggle(ui, &mut s.controller_motion));
     setting_row(ui, s, rows, &["swap_face_buttons"], "Nintendo button layout", "Swaps A/B and X/Y so Nintendo controllers match the letters printed on their buttons.", |ui, s| toggle(ui, &mut s.swap_face_buttons));
     setting_row(ui, s, rows, &["gamepad_quit_combo"], "Stream exit shortcut", "Hold this button combo to exit the stream without opening the Control Center. Pick a combo your games do not use.", |ui, s| {
+        // The Control Center's combo is not offered here: one combination does one thing.
+        let menu = s.gamepad_menu_combo;
         Combo::from_id_salt("gamepad-quit-combo").selected_text(style.quit_combo(s.gamepad_quit_combo)).show_ui(ui, |ui| {
-            for combo in crate::config::GamepadQuitCombo::ALL {
+            for combo in crate::config::GamepadQuitCombo::ALL.into_iter().filter(|&combo| Some(combo) != menu.quit()) {
                 ui.selectable_value(&mut s.gamepad_quit_combo, combo, style.quit_combo(combo));
             }
         }).response
     });
+    // Reset (or a file) can give the exit shortcut the Control Center's combo; that one goes back to its
+    // default, Start+Select, which no exit shortcut is.
+    if s.gamepad_menu_combo.quit() == Some(s.gamepad_quit_combo) {
+        s.gamepad_menu_combo = crate::config::GamepadMenuCombo::default();
+    }
     setting_row(ui, s, rows, &["controller_mouse"], "Controller mouse mode", "Hold Start to toggle between gamepad and mouse mode. Turn off if triggered accidentally; the Control Center Mouse tile still works.", |ui, s| toggle(ui, &mut s.controller_mouse));
     rows.when(s.controller_mouse);
     setting_row(ui, s, rows, &["analog_scrolling"], "Mouse-mode scroll stick", "Choose which stick scrolls in controller mouse mode while the other moves the cursor.", |ui, s| {
@@ -134,6 +141,17 @@ pub(super) fn draw_controller_section(
     // How the stream menu opens and what it holds, as Android's Stream menu group. Android's
     // floating menu button has no desktop row: a window has a pointer and keys to open the menu.
     rows.group(en("Control Center"));
+    rows.when(s.controllers);
+    setting_row(ui, s, rows, &["gamepad_menu_combo"], "Buttons to show/hide the Control Center", "Hold this button combo to open the Control Center, and again to close it. Pick a combo your games do not use; the stream exit shortcut can’t be picked.", |ui, s| {
+        // The quit combo is not offered here: one combination does one thing.
+        let quit = s.gamepad_quit_combo;
+        Combo::from_id_salt("gamepad-menu-combo").selected_text(menu_combo_name(s.gamepad_menu_combo, style)).show_ui(ui, |ui| {
+            for combo in crate::config::GamepadMenuCombo::ALL.into_iter().filter(|combo| combo.quit() != Some(quit)) {
+                ui.selectable_value(&mut s.gamepad_menu_combo, combo, menu_combo_name(combo, style));
+            }
+        }).response
+    });
+    rows.always();
     setting_row(ui, s, rows, &["control_center_scale"], "Control Center size", "Adjusts the size of the in-stream Control Center without scaling the game video. Auto follows Interface scale.", |ui, s| {
         let name = |scale: u32| if scale == 0 {
             tr("Auto (follows Interface scale)").to_owned()

@@ -3,7 +3,7 @@
 
 use super::{
     AnalogScrolling, AudioChannels, CardSize, CodecPreference, DecoderPreference, DisplayOutput,
-    ErrorCorrection, FramePacing, GamepadQuitCombo, GraphicsCard, HomeGroup, HomeLayout,
+    ErrorCorrection, FramePacing, GamepadMenuCombo, GamepadQuitCombo, GraphicsCard, HomeGroup, HomeLayout,
     HomeOrder, HomeSort, HostDisplay, Language, MicEcho, MouseMode, OpenOnStart, OverlayCorner,
     OverlayMode, PyroWaveDecoder, QualityMode, ReduceMotion, Renderer, Settings, Theme, Upscaling,
     VideoScaling, WindowMode,
@@ -66,6 +66,7 @@ pub const DESKTOP_SETTING_KEYS: &[&str] = &[
     "back_as_guide",
     "guide_hold_ms",
     "gamepad_quit_combo",
+    "gamepad_menu_combo",
     "stream_menu_buttons",
     "controller_mouse",
     "analog_scrolling",
@@ -192,6 +193,7 @@ pub const DESKTOP_OVERRIDE_KEYS: &[&str] = &[
     "back_as_guide",
     "guide_hold_ms",
     "gamepad_quit_combo",
+    "gamepad_menu_combo",
     "stream_menu_buttons",
     "controller_mouse",
     "analog_scrolling",
@@ -291,6 +293,7 @@ pub(super) fn default_settings() -> Settings {
         back_as_guide: false,
         guide_hold_ms: 1000,
         gamepad_quit_combo: GamepadQuitCombo::StartSelectLbRb,
+        gamepad_menu_combo: GamepadMenuCombo::StartSelect,
         stream_menu_buttons: Default::default(),
         controller_mouse: true,
         analog_scrolling: AnalogScrolling::Right,

@@ -9,7 +9,7 @@
 use egui::{pos2, vec2, Color32, CornerRadius, FontId, Pos2, Rect, Stroke, Ui};
 use crate::pads_view::{PadBrand, PadsView};
 
-use crate::config::GamepadQuitCombo;
+use crate::config::{GamepadMenuCombo, GamepadQuitCombo};
 pub use crate::shortcuts::Press;
 use crate::shortcuts::{Action, Button, Chord, PadBinding};
 use crate::strings::tr;
@@ -158,10 +158,28 @@ impl Style {
     /// (`back_opens`), Select besides for the stream menu. The shortcut sheet and the Help
     /// page both list it so.
     pub fn stream_press(self, binding: &PadBinding, quit: GamepadQuitCombo, back_opens: bool) -> Vec<Piece> {
-        let mut pieces = self.press(binding.press, quit);
-        if binding.action == Action::StreamControls && back_opens {
-            pieces.push(Piece::Or);
+        self.stream_press_with(binding, quit, back_opens, GamepadMenuCombo::StartSelect)
+    }
+
+    /// [`Self::stream_press`] with the chosen "Buttons to show/hide the Control Center" (`menu`), which
+    /// the Control Center binding shows in place of Start+Select: another combination, or Off.
+    pub fn stream_press_with(self, binding: &PadBinding, quit: GamepadQuitCombo, back_opens: bool, menu: GamepadMenuCombo) -> Vec<Piece> {
+        let controls = binding.action == Action::StreamControls;
+        // No combo opens it when Unset, or when the exit shortcut took the chosen one (the exit wins).
+        let off = controls && (menu == GamepadMenuCombo::Unset || menu.quit() == Some(quit));
+        let mut pieces = match (controls, menu.quit()) {
+            _ if off => Vec::new(),
+            (true, Some(combo)) => self.press(crate::shortcuts::Press::QuitCombo, combo),
+            _ => self.press(binding.press, quit),
+        };
+        if controls && back_opens {
+            if !pieces.is_empty() {
+                pieces.push(Piece::Or);
+            }
             pieces.push(self.piece(Button::Back));
+        }
+        if pieces.is_empty() {
+            pieces.push(Piece::Word(tr("Off").to_owned()));
         }
         pieces
     }
@@ -568,6 +586,24 @@ mod tests {
         assert_eq!(Style::PlayStation.mouse_clicks(false), ("×", "○"));
         // With the Nintendo layout on, a Switch controller clicks with A (east) and B (south).
         assert_eq!(Style::Nintendo.mouse_clicks(true), ("A", "B"));
+    }
+
+    #[test]
+    fn the_control_center_binding_says_off_when_no_combo_opens_it() {
+        use crate::config::GamepadMenuCombo;
+        let binding = crate::shortcuts::pad_in(crate::shortcuts::Scope::Stream)
+            .find(|b| b.action == Action::StreamControls)
+            .expect("the Control Center has a controller binding");
+        let say = |menu, quit, back_opens| spoken(&Style::Xbox.stream_press_with(binding, quit, back_opens, menu));
+        let quit = GamepadQuitCombo::StartSelectLbRb;
+        assert_eq!(say(GamepadMenuCombo::LbRbAB, quit, false), spoken(&Style::Xbox.press(Press::QuitCombo, GamepadQuitCombo::LbRbAB)));
+        assert_eq!(say(GamepadMenuCombo::Unset, quit, false), tr("Off"));
+        // The exit shortcut took the chosen combo, so nothing opens the Control Center with it.
+        assert_eq!(say(GamepadMenuCombo::StartSelectLbRb, quit, false), tr("Off"));
+        // Back still opens it: only Back is listed, not "Off or Back".
+        let back = spoken(&[Style::Xbox.piece(Button::Back)]);
+        assert_eq!(say(GamepadMenuCombo::Unset, quit, true), back);
+        assert_eq!(say(GamepadMenuCombo::StartSelectLbRb, quit, true), back);
     }
 
     #[test]

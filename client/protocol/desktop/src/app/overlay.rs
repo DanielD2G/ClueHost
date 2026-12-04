@@ -127,6 +127,8 @@ pub(crate) struct StreamOverlay {
     pub(crate) hints: session_page::Hints,
     pub(crate) menu_page: stream_menu::Page,
     pub(crate) menu_hotkey: Option<nightjar_policy::stream_menu::Hotkey>,
+    /// The held buttons while the menu is open, for its show/hide combo (`menu_combo::Gate`).
+    pub(crate) menu_gate: nightjar_policy::controller::menu_combo::Gate,
     pub(crate) menu_hotkeys: Vec<nightjar_policy::stream_menu::Hotkey>,
     /// The game's cover from the launcher's PC, while the launch curtain is down.
     pub(crate) curtain_art: Option<nightjar_desktop_ui::hosts::Art>,
@@ -160,6 +162,7 @@ impl StreamOverlay {
             self.session_page_requested = false;
             self.menu_page = stream_menu::Page::Grid;
             self.menu_hotkey = None;
+            self.menu_gate = Default::default();
             streaming.pending_command = None;
             self.controller_audio.on_fold_closed();
             // Closed: the next frame the Control Center draws is an opening, back where it was left.
@@ -339,10 +342,10 @@ pub(crate) fn draw_overlay(gui: &mut Gui, window: *mut SDL_Window, renderer: *mu
             let from_menu = s.shortcut_sheet == Some(stream::Sheet::FromMenu);
             let style = glyphs::Style::of_brands(pads.pads.iter().map(gamepad::Pad::brand));
             let offered = s.controller_mouse_offered(pads);
-            let (quit, back_opens) = (pads.quit_combo(), pads.back_opens_menu());
+            let (quit, menu, back_opens) = (pads.quit_combo(), pads.menu_combo(), pads.back_opens_menu());
             let mut back = false;
             control_center::show_page(&ctx, s, overlay, pads, shortcuts.data.len(), tr("Shortcuts & help"), &title, |ui| {
-                back = menu_style::sheet(ui, style, quit, back_opens, offered, from_menu);
+                back = menu_style::sheet(ui, style, quit, menu, back_opens, offered, from_menu);
             });
             if back {
                 s.close_shortcut_sheet(window, pads);

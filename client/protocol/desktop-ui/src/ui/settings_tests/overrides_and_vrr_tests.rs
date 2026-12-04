@@ -365,7 +365,7 @@ fn the_controller_editor_keeps_every_key_and_default() {
     let keys: Vec<&str> = SECTION_KEYS[at].iter().flat_map(|row| row.iter().copied()).collect();
     assert_eq!(keys, ["controllers", "multi_controller", "deadzone", "trigger_deadzone", "disable_rumble", "rumble_feel",
         "stick_outer_deadzone", "controller_motion", "swap_face_buttons", "gamepad_quit_combo", "controller_mouse", "analog_scrolling", "mouse_fixed_step",
-        "mouse_emulation_sensitivity", "gamepad_touchpad_as_mouse", "background_controllers", "control_center_scale", "guide_hold_ms", "back_opens_menu", "back_as_guide",
+        "mouse_emulation_sensitivity", "gamepad_touchpad_as_mouse", "background_controllers", "gamepad_menu_combo", "control_center_scale", "guide_hold_ms", "back_opens_menu", "back_as_guide",
         "stream_menu_buttons", "controller_audio", "usb_forwarding"]);
     let d = Settings::default();
     assert!(d.controllers && d.multi_controller && d.controller_motion && d.controller_mouse);
@@ -374,6 +374,7 @@ fn the_controller_editor_keeps_every_key_and_default() {
     assert!(!d.background_controllers && !d.back_opens_menu && !d.back_as_guide && !d.controller_audio && !d.usb_forwarding);
     assert_eq!(d.rumble_feel, nightjar_policy::rumble::RumbleFeel::Standard);
     assert_eq!(d.gamepad_quit_combo, crate::config::GamepadQuitCombo::StartSelectLbRb);
+    assert_eq!(d.gamepad_menu_combo, crate::config::GamepadMenuCombo::StartSelect, "Start+Select by default, as before the setting");
     assert_eq!(d.analog_scrolling, crate::config::AnalogScrolling::Right);
     assert!(d.stream_menu_buttons.is_empty());
     // Controller is its own top-level section with its main rows above the fold; Mouse & keyboard has no controller_editor jump row.
@@ -486,4 +487,61 @@ fn lower_bitrate_open_screenshot() {
     assert!(f.placed.iter().any(|(t, ..)| t == "Off (fixed bitrate)"), "the list is open");
     assert!(!f.placed.iter().any(|(t, ..)| t == "When the network is busy"), "no longer a choice");
     f.shoot(&dir, "settings-lower-bitrate-open-1920x1080");
+}
+
+/// The exit shortcut reset (or loaded) onto the Control Center's combo: one combination never does
+/// both, so the Control Center goes back to its default, Start+Select, which no exit shortcut is.
+#[test]
+fn the_control_center_combo_gives_way_to_the_exit_shortcut() {
+    use crate::config::{GamepadMenuCombo, GamepadQuitCombo};
+    let mut f = settings_read_with(Settings {
+        gamepad_quit_combo: GamepadQuitCombo::LbRbAB,
+        gamepad_menu_combo: GamepadMenuCombo::StartSelectLbRb,
+        ..Settings::default()
+    });
+    open_folds(&mut f);
+    in_section(&mut f, "Controller");
+    assert_eq!(f.l.settings.gamepad_menu_combo, GamepadMenuCombo::StartSelectLbRb, "no clash, kept");
+    f.l.settings.gamepad_quit_combo = GamepadQuitCombo::default();
+    f.settle();
+    assert_eq!(f.l.settings.gamepad_menu_combo, GamepadMenuCombo::StartSelect);
+    assert_eq!(f.l.settings.gamepad_quit_combo, GamepadQuitCombo::StartSelectLbRb, "the exit shortcut keeps its reset");
+}
+
+#[test]
+fn desktop_menu_and_quit_combo_pickers_exclude_each_other() {
+    use crate::config::{GamepadMenuCombo, GamepadQuitCombo};
+    let mut f = settings_read_with(Settings {
+        gamepad_quit_combo: GamepadQuitCombo::StartSelectLbRb,
+        gamepad_menu_combo: GamepadMenuCombo::SelectLbRbY,
+        ..Settings::default()
+    });
+    f.size = vec2(1920.0, 1400.0);
+    open_folds(&mut f);
+    in_section(&mut f, "Controller");
+    let style = crate::glyphs::Style::Xbox;
+    let start_select = style.chord(&[style.start(), style.select()]);
+    let quit_label = style.quit_combo(GamepadQuitCombo::StartSelectLbRb);
+    let menu_label = style.quit_combo(GamepadQuitCombo::SelectLbRbY);
+    let other_label = style.quit_combo(GamepadQuitCombo::StartLbRbA);
+
+    // Open the Control Center combo picker: the active quit combo (Start+Select+LB+RB) is omitted.
+    let menu_at = f.placed.iter().find(|(t, ..)| t == &menu_label).expect("menu combo picker").1.center();
+    f.click_at(menu_at, egui::PointerButton::Primary);
+    f.settle();
+    assert!(f.placed.iter().any(|(t, ..)| t == "Unset"), "menu picker is open");
+    assert!(f.placed.iter().any(|(t, ..)| t == &start_select), "default Start+Select offered");
+    assert!(f.placed.iter().any(|(t, ..)| t == &other_label), "non-conflicting combo offered");
+    // The quit combo's label appears once on its own row, not as a second choice in the open menu dropdown.
+    assert_eq!(f.placed.iter().filter(|(t, ..)| t == &quit_label).count(), 1, "active quit combo omitted from menu picker");
+
+    // Close menu dropdown by pressing Escape, then open the quit combo picker: LB+RB+A+B is omitted.
+    f.press(egui::Key::Escape);
+    f.settle();
+    let quit_at = f.placed.iter().find(|(t, ..)| t == &quit_label).expect("quit combo picker").1.center();
+    f.click_at(quit_at, egui::PointerButton::Primary);
+    f.settle();
+    assert!(f.placed.iter().any(|(t, ..)| t == &other_label), "non-conflicting quit combo offered");
+    // The menu combo's label appears once on its own row, not as a second choice in the open quit dropdown.
+    assert_eq!(f.placed.iter().filter(|(t, ..)| t == &menu_label).count(), 1, "active menu combo omitted from quit picker");
 }

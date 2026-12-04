@@ -88,6 +88,15 @@ pub(super) fn reduce_motion_name(mode: ReduceMotion) -> &'static str {
     }
 }
 
+/// The Control Center combo's name: Unset, or its buttons as the connected controller names them.
+pub(in crate::ui) fn menu_combo_name(combo: crate::config::GamepadMenuCombo, style: crate::glyphs::Style) -> String {
+    match (combo, combo.quit()) {
+        (crate::config::GamepadMenuCombo::Unset, _) => tr("Unset").to_owned(),
+        (_, Some(quit)) => style.quit_combo(quit),
+        (_, None) => style.chord(&[style.start(), style.select()]),
+    }
+}
+
 /// What a row shows for its value, as its control says it: the default beside a Reset, and the
 /// value a PC's or game's own setting stands in for.
 pub(in crate::ui) fn value_text(key: &str, s: &Settings, display: &Display, style: crate::glyphs::Style) -> String {
@@ -142,6 +151,7 @@ pub(in crate::ui) fn value_text(key: &str, s: &Settings, display: &Display, styl
         "stick_outer_deadzone" => format!("{}%", s.stick_outer_deadzone),
         "trigger_deadzone" => format!("{}%", s.trigger_deadzone),
         "gamepad_quit_combo" => style.quit_combo(s.gamepad_quit_combo),
+        "gamepad_menu_combo" => menu_combo_name(s.gamepad_menu_combo, style),
         "disable_rumble" | "rumble_feel" => vibration_name(vibration_choice(s)).to_owned(),
         "stream_menu_buttons" if s.stream_menu_buttons.is_empty() => tr("Default").to_owned(),
         "stream_menu_buttons" => s.stream_menu_buttons.iter().map(|(key, id)| format!("{}: {}", key.cap(), stream_menu_button_name(Some(id)))).collect::<Vec<_>>().join(", "),
@@ -230,7 +240,7 @@ pub(in crate::ui) const ANDROID_KEYS: &[(&str, &str)] = &[
     // Controller
     ("controllers", "controllers"), ("controller_buttons", "controller_button_mapping"),
     ("controller_test", "controller_test"), ("swap_face_buttons", "checkbox_flip_face_buttons"),
-    ("gamepad_quit_combo", "list_gamepad_quit_combo"), ("deadzone", "seekbar_deadzone"),
+    ("gamepad_quit_combo", "list_gamepad_quit_combo"), ("gamepad_menu_combo", "list_gamepad_menu_combo"), ("deadzone", "seekbar_deadzone"),
     ("stick_outer_deadzone", "seekbar_stick_outer_deadzone"), ("trigger_deadzone", "seekbar_trigger_deadzone"),
     ("controller_motion", "checkbox_gamepad_motion_sensors"), ("disable_rumble", "list_rumble_feel"), ("rumble_feel", "list_rumble_feel"),
     ("controller_mouse", "checkbox_mouse_emulation"), ("analog_scrolling", "analog_scrolling"),

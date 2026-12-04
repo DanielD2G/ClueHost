@@ -151,6 +151,8 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     private boolean sensorsOffForFocus;
 
     final PreferenceConfiguration prefConfig;
+    /** The chosen "Buttons to show/hide the Control Center" as button flags; 0 when Unset. */
+    final int menuComboMask;
     final boolean touchpadButtonSession, onscreenOwnPlayerSession, steamControlsSession;
     volatile float steamPadTouchX = Float.NaN;
     final short deviceFallbackSlot;
@@ -181,6 +183,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         this.conn = conn;
         this.gestures = gestures;
         this.prefConfig = prefConfig;
+        this.menuComboMask = NightjarInputJni.menuComboMask(prefConfig.gamepadMenuCombo, prefConfig.gamepadQuitCombo);
         this.touchpadButtonSession = prefConfig.showTouchpadButton && !prefConfig.onlyL3R3;
         this.onscreenOwnPlayerSession = onscreenOwnsPlayerOne(prefConfig);
         this.steamControlsSession = prefConfig.oscSteamControls;

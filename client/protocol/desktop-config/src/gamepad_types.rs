@@ -1,7 +1,7 @@
 //! Pure controller mappings, constants, dead-zone math and quit-combo masks shared between
 //! saved configuration (`config`), UI settings and the SDL3 gamepad driver.
 
-use crate::config::GamepadQuitCombo;
+use crate::config::{GamepadMenuCombo, GamepadQuitCombo};
 use crate::strings::en;
 use nightjar_policy::controllers::Controllers;
 use nightjar_policy::gamepad_constants::{button, capability};
@@ -392,6 +392,17 @@ pub fn quit_mask(combo: GamepadQuitCombo) -> u32 {
         }
 }
 
+/// The physical buttons of the chosen Control Center combo, as [`quit_mask`]'s bits: Start+Back
+/// (the shortcut table's stream controls chord) by default; 0 when it is Unset or, from a
+/// hand-edited file, the same as the quit combo, which then still leaves.
+pub fn menu_combo_mask(menu: GamepadMenuCombo, quit: GamepadQuitCombo) -> u32 {
+    match menu {
+        GamepadMenuCombo::Unset => 0,
+        GamepadMenuCombo::StartSelect => crate::shortcuts::stream_controls_mask(),
+        combo => combo.quit().filter(|&combo| combo != quit).map_or(0, quit_mask),
+    }
+}
+
 pub fn invert(value: i16) -> i16 {
     -(value.max(-32767))
 }
@@ -403,5 +414,41 @@ pub fn host_buttons(buttons: u32, controller_identity: bool) -> u32 {
         buttons
     } else {
         buttons & !button::C
+    }
+}
+
+#[cfg(test)]
+mod menu_combo_tests {
+    use super::*;
+
+    #[test]
+    fn desktop_defaults_and_mutual_exclusion_between_menu_and_quit_combos() {
+        let default_menu = GamepadMenuCombo::default();
+        let default_quit = GamepadQuitCombo::default();
+        assert_eq!(default_menu, GamepadMenuCombo::StartSelect);
+        assert_eq!(default_quit, GamepadQuitCombo::StartSelectLbRb);
+
+        let default_menu_mask = menu_combo_mask(default_menu, default_quit);
+        let default_quit_mask = quit_mask(default_quit);
+        assert_eq!(default_menu_mask, crate::shortcuts::stream_controls_mask());
+        assert_ne!(default_menu_mask, 0);
+        assert_ne!(default_quit_mask, 0);
+        assert_ne!(default_menu_mask, default_quit_mask);
+
+        for quit in GamepadQuitCombo::ALL {
+            let qmask = quit_mask(quit);
+            assert_ne!(qmask, 0, "{quit:?}");
+            for menu in GamepadMenuCombo::ALL {
+                let mmask = menu_combo_mask(menu, quit);
+                if menu == GamepadMenuCombo::Unset {
+                    assert_eq!(mmask, 0, "Unset with {quit:?}");
+                } else if menu.quit() == Some(quit) {
+                    assert_eq!(mmask, 0, "conflict ({menu:?}, {quit:?}) must yield to quit");
+                } else {
+                    assert_ne!(mmask, 0, "non-conflict ({menu:?}, {quit:?}) must stay active");
+                    assert_ne!(mmask, qmask, "({menu:?}, {quit:?}) masks must stay distinct");
+                }
+            }
+        }
     }
 }

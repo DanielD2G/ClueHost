@@ -189,7 +189,7 @@ impl Demo {
                         return;
                     }
                     if sub_page == Some(HELP) {
-                        menu_style::sheet(ui, crate::glyphs::Style::Xbox, crate::config::GamepadQuitCombo::default(), true, true, true);
+                        menu_style::sheet(ui, crate::glyphs::Style::Xbox, crate::config::GamepadQuitCombo::default(), Default::default(), true, true, true);
                         return;
                     }
                     if sub_page.is_some() {
