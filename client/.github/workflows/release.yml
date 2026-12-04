@@ -1298,6 +1298,40 @@ jobs:
           name: homebrew-cask
           path: homebrew/Casks/nightjar.rb
           if-no-files-found: error
+      - name: Publish Homebrew Cask to RamazanKara/homebrew-tap
+        if: ${{ env.PUBLISH_PAGES == 'true' && steps.homebrew.outputs.generated == 'true' }}
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "$HOMEBREW_TAP_TOKEN" ]; then
+            echo "::notice::HOMEBREW_TAP_TOKEN is not set; skipping push to RamazanKara/homebrew-tap (Casks/nightjar.rb is available as the homebrew-cask artifact)"
+            exit 0
+          fi
+          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$HOMEBREW_TAP_TOKEN" | base64 -w0)"
+          tap="$RUNNER_TEMP/homebrew-tap"
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3; do
+            rm -rf "$tap"
+            git -c "http.https://github.com/.extraheader=$auth_header" clone --depth=1 https://github.com/RamazanKara/homebrew-tap.git "$tap"
+            mkdir -p "$tap/Casks"
+            cp homebrew/Casks/nightjar.rb "$tap/Casks/nightjar.rb"
+            if [ -n "$(git -C "$tap" status --porcelain -- Casks/nightjar.rb)" ]; then
+              git -C "$tap" add Casks/nightjar.rb
+              git -C "$tap" commit -m "chore(nightjar): update Cask to v${VERSION}" \
+                -m "Signed-off-by: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>"
+              if git -C "$tap" -c "http.https://github.com/.extraheader=$auth_header" push origin HEAD; then
+                exit 0
+              fi
+              if [ "$attempt" = 3 ]; then
+                echo "::error::failed to push Casks/nightjar.rb to RamazanKara/homebrew-tap after 3 attempts"
+                exit 1
+              fi
+            else
+              echo "RamazanKara/homebrew-tap Casks/nightjar.rb is already up to date"
+              exit 0
+            fi
+          done
       - name: Publish webOS and Flatpak repositories to GitHub Pages
         if: ${{ env.PUBLISH_PAGES == 'true' }}
         run: |

@@ -13,11 +13,11 @@ python3 scripts/gen_homebrew_cask.py \
   --out path/to/homebrew-tap/Casks/nightjar.rb
 ```
 
-You can also pass `--arm64-zip` / `--x86_64-zip` (hashes computed directly from the ZIP archives) or explicit `--sha256-arm64` / `--sha256-x86_64` digests. The release workflow (`release.yml`) automatically generates `Casks/nightjar.rb` and uploads it as a `homebrew-cask` workflow artifact whenever both macOS builds succeed.
+You can also pass `--arm64-zip` / `--x86_64-zip` (hashes computed directly from the ZIP archives) or explicit `--sha256-arm64` / `--sha256-x86_64` digests. The release workflow (`release.yml`) automatically generates `Casks/nightjar.rb`, uploads it as a `homebrew-cask` workflow artifact whenever both macOS builds succeed, and pushes it to `RamazanKara/homebrew-tap` on stable releases when the `HOMEBREW_TAP_TOKEN` repository secret (a fine-grained PAT with `Contents: Read and write` on `RamazanKara/homebrew-tap`) is configured.
 
-## Installing from a self-hosted tap
+## Installing from `RamazanKara/homebrew-tap`
 
-Once `Casks/nightjar.rb` is published to `RamazanKara/homebrew-tap`, macOS users can install and update Nightjar with:
+macOS users can install and update Nightjar with:
 
 ```sh
 brew tap ramazankara/tap
