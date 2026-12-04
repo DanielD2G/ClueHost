@@ -39,9 +39,6 @@ namespace apps_store {
     if (uuid == REMOTE_MONITOR_UUID) {
       return "monitor";
     }
-    if (string_field(app, "name") == "Desktop") {
-      return "desktop";
-    }
     return std::nullopt;
   }
 

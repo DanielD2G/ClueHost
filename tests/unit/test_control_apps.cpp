@@ -124,7 +124,7 @@ namespace {
 TEST(ControlApps, summarize_marks_system_apps) {
   const auto s = apps_store::summarize(sample_tree());
   ASSERT_EQ(s["apps"].size(), 5u);
-  EXPECT_TRUE(s["apps"][0]["system"].get<bool>());  // Desktop
+  EXPECT_FALSE(s["apps"][0]["system"].get<bool>());  // "Desktop" is the built-in launch mode now
   EXPECT_FALSE(s["apps"][1]["system"].get<bool>());
   EXPECT_TRUE(s["apps"][2]["system"].get<bool>());  // Remote Monitor
   EXPECT_TRUE(s["apps"][3]["system"].get<bool>());  // Remote Input
@@ -175,18 +175,18 @@ TEST(ControlApps, upsert_keeps_remote_session_name) {
 }
 
 TEST(ControlApps, remove_system_app_records_removed_system_apps) {
+  // A configured "Desktop" is an ordinary app: Desktop is the built-in launch mode now.
   auto t = apps_store::remove(sample_tree(), "d-1");
   EXPECT_EQ(uuids_of(t), (std::vector<std::string> {"g-1", MONITOR, INPUT, "o-1"}));
-  EXPECT_EQ(t["removed-system-apps"]["desktop"]["uuid"], "d-1");
+  EXPECT_FALSE(t.contains("removed-system-apps"));
 
   t = apps_store::remove(t, MONITOR);
   t = apps_store::remove(t, INPUT);
   EXPECT_EQ(t["removed-system-apps"]["monitor"]["uuid"], MONITOR);
   EXPECT_EQ(t["removed-system-apps"]["input"]["uuid"], INPUT);
-  EXPECT_EQ(t["removed-system-apps"]["desktop"]["uuid"], "d-1");
 
   t = apps_store::remove(t, "o-1");
-  EXPECT_EQ(t["removed-system-apps"].size(), 3u);
+  EXPECT_EQ(t["removed-system-apps"].size(), 2u);
   EXPECT_EQ(uuids_of(t), (std::vector<std::string> {"g-1"}));
 }
 
@@ -365,11 +365,11 @@ TEST(ControlApps, save_rejects_a_new_app_named_desktop) {
     const auto r = f.call("apps.save", {{"app", {{"name", name}, {"cmd", "x.exe"}}}});
     EXPECT_EQ(fixture_t::code(r), "invalid_args") << name;
     EXPECT_EQ(r["error"].value("message", std::string {}), "That name is reserved.");
-    // Renaming another app to Desktop would turn it into a system app too.
+    // Renaming another app to Desktop would clash with the Desktop launch mode too.
     EXPECT_EQ(fixture_t::code(f.call("apps.save", {{"app", {{"uuid", "g-1"}, {"name", name}}}})), "invalid_args") << name;
   }
   EXPECT_TRUE(f.stored.empty());
-  // The Desktop app itself keeps its name, and "Desktop 2" is an ordinary name.
+  // An existing "Desktop" app keeps its name, and "Desktop 2" is an ordinary name.
   EXPECT_TRUE(f.call("apps.save", {{"app", {{"uuid", "d-1"}, {"name", "Desktop"}}}})["ok"].get<bool>());
   EXPECT_TRUE(f.call("apps.save", {{"app", {{"name", "Desktop 2"}}}})["ok"].get<bool>());
 }
@@ -388,7 +388,7 @@ TEST(ControlApps, delete_and_reorder) {
   EXPECT_EQ(fixture_t::code(f.call("apps.delete", {{"uuid", "gone"}})), "not_found");
   EXPECT_EQ(fixture_t::code(f.call("apps.delete")), "invalid_args");
   ASSERT_TRUE(f.call("apps.delete", {{"uuid", "d-1"}})["ok"].get<bool>());
-  EXPECT_EQ(f.tree["removed-system-apps"]["desktop"]["name"], "Desktop");
+  EXPECT_FALSE(f.tree.contains("removed-system-apps"));
 
   EXPECT_EQ(fixture_t::code(f.call("apps.reorder", {{"uuids", "x"}})), "invalid_args");
   EXPECT_EQ(fixture_t::code(f.call("apps.reorder", {{"uuids", nlohmann::json::array({1})}})), "invalid_args");

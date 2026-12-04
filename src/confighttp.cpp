@@ -1885,10 +1885,10 @@ namespace confighttp {
 
       nlohmann::json restorable = nlohmann::json::array();
       const auto &apps = file_tree["apps"];
-      for (const auto &[key, name] : std::array<std::pair<const char *, const char *>, 3> {{{"desktop", "Desktop"}, {"monitor", "Remote Monitor"}, {"input", "Remote Input"}}}) {
+      // Desktop is a built-in launch mode now (src/launch_modes.h), not a restorable app.
+      for (const auto &[key, name] : std::array<std::pair<const char *, const char *>, 2> {{{"monitor", "Remote Monitor"}, {"input", "Remote Input"}}}) {
         bool present = std::any_of(apps.begin(), apps.end(), [&](const auto &app) {
           if (!app.is_object()) return false;
-          if (std::string_view {key} == "desktop") return app.value("name", std::string {}) == "Desktop";
           const auto control = std::string_view {key} == "input" ? remote_session::control_e::input : remote_session::control_e::monitor;
           return app.value("uuid", std::string {}) == remote_session::synthetic_uuid(control);
         });
@@ -2510,8 +2510,7 @@ namespace confighttp {
         const auto &app = apps_node[*protected_index];
         const auto control = configurable_remote_session(app.value("uuid", std::string {}));
         const char *key = control == remote_session::control_e::input ? "input" :
-                          control == remote_session::control_e::monitor ? "monitor" :
-                          app.value("name", std::string {}) == "Desktop" ? "desktop" : nullptr;
+                          control == remote_session::control_e::monitor ? "monitor" : nullptr;
         if (key) {
           if (!file_tree.contains("removed-system-apps") || !file_tree["removed-system-apps"].is_object())
             file_tree["removed-system-apps"] = nlohmann::json::object();
@@ -2638,10 +2637,11 @@ namespace confighttp {
       auto file_tree = nlohmann::json::parse(file_handler::read_file(config::stream.file_apps.c_str()));
       auto &apps = file_tree["apps"];
       if (!apps.is_array()) throw std::invalid_argument("Apps configuration missing or invalid");
+      if (key != "input" && key != "monitor") throw std::invalid_argument("Unknown system application");
       const auto control = key == "input" ? remote_session::control_e::input : remote_session::control_e::monitor;
-      const auto uuid = key == "desktop" ? std::string {} : remote_session::synthetic_uuid(control);
+      const auto uuid = remote_session::synthetic_uuid(control);
       for (const auto &app : apps) {
-        if (app.is_object() && (key == "desktop" ? app.value("name", std::string {}) == "Desktop" : app.value("uuid", std::string {}) == uuid)) {
+        if (app.is_object() && app.value("uuid", std::string {}) == uuid) {
           bad_request(response, request, "System application already exists");
           return;
         }
@@ -2650,8 +2650,6 @@ namespace confighttp {
       if (file_tree.contains("removed-system-apps") && file_tree["removed-system-apps"].is_object() && file_tree["removed-system-apps"].contains(key)) {
         restored = file_tree["removed-system-apps"][key];
         file_tree["removed-system-apps"].erase(key);
-      } else if (key == "desktop") {
-        restored = {{"name", "Desktop"}, {"image-path", "desktop.png"}, {"uuid", uuid_util::uuid_t::generate().string()}};
       } else {
         restored = {{"name", key == "input" ? "Remote Input" : "Remote Monitor"}, {"uuid", uuid},
                     {"image-path", std::string {"remote-session/"} + std::string {*remote_session::synthetic_artwork_filename(control)}}};
@@ -6286,7 +6284,7 @@ namespace confighttp {
     register_api_route("^/api/apps/delete$", "POST", deleteApp);
     register_blocking_api_route("^/api/apps/launch$", "POST", launchApp, nullptr, true);
     register_api_route("^/api/apps/close$", "POST", closeApp);
-    register_api_route("^/api/apps/system/(desktop|monitor|input)/restore$", "POST", restoreSystemApp);
+    register_api_route("^/api/apps/system/(monitor|input)/restore$", "POST", restoreSystemApp);
 #if defined(_WIN32) || defined(__linux__)
     register_api_route("^/api/apps/rtx_hdr/live$", "POST", updateAppRtxHdrLive);
 #endif

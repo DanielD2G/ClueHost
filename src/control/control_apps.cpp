@@ -172,8 +172,8 @@ namespace control {
     /**
      * @brief Reject edits the pipe must not make. A local unprivileged process can reach the
      *        pipe, so it may not change what an elevated app runs (that would run its command
-     *        elevated on the next launch), and may not create a second "Desktop" (that name
-     *        makes an app a system app).
+     *        elevated on the next launch), and may not name an app "Desktop" (that is the
+     *        built-in Desktop launch mode).
      */
     void check_edit_allowed(const nlohmann::json &tree, const nlohmann::json &edit) {
       const auto uuid = string_or_empty(edit, "uuid");

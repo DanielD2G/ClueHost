@@ -23,7 +23,7 @@ namespace apps_store {
   inline constexpr std::string_view REMOTE_MONITOR_UUID = "9a1c5a25-58fe-40e0-b9aa-7d3f00000005";
   inline constexpr std::string_view REMOTE_INPUT_UUID = "9a1c5a25-58fe-40e0-b9aa-7d3f00000006";
 
-  /// The key a deleted system app is kept under in "removed-system-apps" ("desktop", "input",
+  /// The key a deleted system app is kept under in "removed-system-apps" ("input",
   /// "monitor"), or nullopt for an ordinary app. Same rule as confighttp's deleteApp.
   std::optional<std::string> system_key(const nlohmann::json &app);
 
