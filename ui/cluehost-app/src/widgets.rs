@@ -44,6 +44,19 @@ pub enum Icon {
     Settings,
     Power,
     Info,
+    Tick,
+    Play,
+    Videocam,
+    Volume,
+    Keyboard,
+    Tv,
+    Laptop,
+    Schedule,
+    Speed,
+    Lan,
+    Copy,
+    Hourglass,
+    Desktop,
 }
 
 impl Icon {
@@ -79,6 +92,19 @@ impl Icon {
             Icon::Settings => "icons/settings.svg",
             Icon::Power => "icons/power.svg",
             Icon::Info => "icons/info.svg",
+            Icon::Tick => "icons/tick.svg",
+            Icon::Play => "icons/play.svg",
+            Icon::Videocam => "icons/videocam.svg",
+            Icon::Volume => "icons/volume.svg",
+            Icon::Keyboard => "icons/keyboard.svg",
+            Icon::Tv => "icons/tv.svg",
+            Icon::Laptop => "icons/laptop.svg",
+            Icon::Schedule => "icons/schedule.svg",
+            Icon::Speed => "icons/speed.svg",
+            Icon::Lan => "icons/lan.svg",
+            Icon::Copy => "icons/copy.svg",
+            Icon::Hourglass => "icons/hourglass.svg",
+            Icon::Desktop => "icons/desktop.svg",
         }
     }
 }

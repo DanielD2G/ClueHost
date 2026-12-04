@@ -41,6 +41,19 @@ static FILES: &[(&str, &[u8])] = embedded![
     "icons/settings.svg",
     "icons/power.svg",
     "icons/info.svg",
+    "icons/tick.svg",
+    "icons/play.svg",
+    "icons/videocam.svg",
+    "icons/volume.svg",
+    "icons/keyboard.svg",
+    "icons/tv.svg",
+    "icons/laptop.svg",
+    "icons/schedule.svg",
+    "icons/speed.svg",
+    "icons/lan.svg",
+    "icons/copy.svg",
+    "icons/hourglass.svg",
+    "icons/desktop.svg",
 ];
 
 pub struct AppAssets;
@@ -89,6 +102,19 @@ mod tests {
             crate::widgets::Icon::Settings,
             crate::widgets::Icon::Power,
             crate::widgets::Icon::Info,
+            crate::widgets::Icon::Tick,
+            crate::widgets::Icon::Play,
+            crate::widgets::Icon::Videocam,
+            crate::widgets::Icon::Volume,
+            crate::widgets::Icon::Keyboard,
+            crate::widgets::Icon::Tv,
+            crate::widgets::Icon::Laptop,
+            crate::widgets::Icon::Schedule,
+            crate::widgets::Icon::Speed,
+            crate::widgets::Icon::Lan,
+            crate::widgets::Icon::Copy,
+            crate::widgets::Icon::Hourglass,
+            crate::widgets::Icon::Desktop,
         ] {
             let svg = AppAssets.load(glyph.path()).unwrap().unwrap();
             assert!(svg.starts_with(b"<svg"));

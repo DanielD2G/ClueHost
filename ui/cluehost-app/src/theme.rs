@@ -94,6 +94,18 @@ impl Theme {
     pub const FONT_TEXT: &str = "Segoe UI Variable Text";
     /// Big page title.
     pub const TITLE_SIZE: Pixels = px(27.);
+    /// Logs, keycaps, addresses and paths.
+    pub const FONT_MONO: &str = "Cascadia Mono";
+
+    // Library layout (the Steam-style "Library" mockup).
+    /// Soft status fills: chips, the pending row's tile, the Delete hover.
+    pub const GOOD_SOFT: Rgba = alpha(0x4CD37F, 14);
+    pub const WARNING_SOFT: Rgba = alpha(0xFFB547, 14);
+    pub const ERROR_SOFT: Rgba = alpha(0xFF8A80, 12);
+    /// Controls of the library layout: buttons, fields, selects, list rows.
+    pub const CTL_RADIUS: Pixels = px(8.);
+    /// Cards of the detail pane.
+    pub const CARD_RADIUS: Pixels = px(14.);
 }
 
 /// The gpui-component theme (tooltips, text inputs' caret and selection) in Graphite.
@@ -145,5 +157,9 @@ mod tests {
         assert_eq!(u32::from(Theme::MENU_BORDER), 0x1A9FFF38);
         assert_eq!(u32::from(Theme::HOVER), 0xFFFFFF0D);
         assert_eq!(u32::from(Theme::HOVER_STRONG), 0xFFFFFF12);
+        // The mockup's soft fills: 14 % → 36, 12 % → 31.
+        assert_eq!(u32::from(Theme::GOOD_SOFT), 0x4CD37F24);
+        assert_eq!(u32::from(Theme::WARNING_SOFT), 0xFFB54724);
+        assert_eq!(u32::from(Theme::ERROR_SOFT), 0xFF8A801F);
     }
 }

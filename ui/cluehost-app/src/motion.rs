@@ -29,7 +29,7 @@ pub const RISE_MS: u64 = 450;
 /// Delay between two rising groups.
 pub const RISE_STAGGER_MS: u64 = 60;
 /// How far rising content travels up.
-pub const RISE_FROM: f32 = 18.;
+pub const RISE_FROM: f32 = 8.;
 /// The highlight bar fading in ("shownBar").
 pub const BAR_IN_MS: u64 = 140;
 /// The highlight bar fading out.
@@ -85,6 +85,21 @@ pub fn spring_to(
 ) -> f32 {
     gpui::base::spring(id, target, policy, window, cx)
 }
+
+/// `target` approached by a tween of `ms` on the shared easing, keyed by `id` (the nav
+/// underline's `left .26s var(--ease)`).
+pub fn tween_to(
+    id: impl Into<TransitionId>,
+    target: f32,
+    ms: u64,
+    window: &mut Window,
+    cx: &mut App,
+) -> f32 {
+    gpui::base::transition(id, target, tween(ms), window, cx)
+}
+
+/// The nav underline gliding to the current section.
+pub const NAV_GLIDE_MS: u64 = 260;
 
 /// `a` mixed toward `b` by `t` (0..=1), channel by channel.
 pub fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
@@ -162,7 +177,7 @@ pub fn rise<E: Styled + IntoElement + 'static>(
             // The animation runs on linear time; the delay and the curve are applied here.
             let local = ((t * total - delay) / RISE_MS as f32).clamp(0., 1.);
             let e = curve.sample(local);
-            el.relative().top(px(RISE_FROM * (1. - e))).opacity(e)
+            el.relative().top(px(RISE_FROM * (1. - e))).opacity(0.35 + 0.65 * e)
         },
     )
 }
