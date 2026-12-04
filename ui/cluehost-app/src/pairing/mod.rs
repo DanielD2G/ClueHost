@@ -151,6 +151,8 @@ pub struct PairingView {
     selected: bool,
     test_dismiss: bool,
     test_select: Option<String>,
+    /// The device `CLUEHOST_TEST_RENAME` renames, on the next render (it needs the window).
+    test_rename: Option<String>,
     list_generation: u64,
     _subscriptions: Vec<Subscription>,
 }
@@ -198,6 +200,7 @@ impl PairingView {
             selected: false,
             test_dismiss: test_var(TEST_DISMISS_ENV).is_some_and(|v| v == "1"),
             test_select: test_var(TEST_SELECT_ENV),
+            test_rename: None,
             list_generation: 0,
             _subscriptions: subs,
         }
@@ -435,6 +438,9 @@ impl PairingView {
             return;
         };
         self.model.select(PairSel::Device(uuid.clone()));
+        if test_var(TEST_RENAME_ENV).is_some_and(|v| v == "1") {
+            self.test_rename = Some(uuid.clone());
+        }
         if test_var(TEST_MENU_ENV).is_some() {
             let y = 88. + 50. + row_top(&self.row_heights(), self.row_index(&PairSel::Device(uuid.clone()))) + 30.;
             self.menu = Some((MenuFor::Device(uuid.clone()), Spot::Point(gpui::point(px(180.), px(y)))));
@@ -728,8 +734,8 @@ impl PairingView {
     fn row_index(&self, sel: &PairSel) -> usize {
         let mut i = 1;
         match sel {
-            PairSel::Host => return 1,
-            PairSel::Request => return 3,
+            PairSel::Host => 1,
+            PairSel::Request => 3,
             PairSel::Device(uuid) => {
                 if !self.collapsed.contains("pc") {
                     i += 1;
@@ -1749,6 +1755,9 @@ impl PairingView {
 
 impl Render for PairingView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(uuid) = self.test_rename.take() {
+            self.start_rename(uuid, window, cx);
+        }
         let list = self.render_list(window, cx);
         let detail = self.render_detail(window, cx);
         let at_point = self.floating_at_point(window, cx);
