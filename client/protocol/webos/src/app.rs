@@ -743,7 +743,7 @@ impl<'a> App<'a> {
             sdl::MOUSEMOTION => {
                 let (x, y, xrel, yrel) = e.motion();
                 if self.streaming_input() {
-                    if self.stream_mouse_mode == MouseMode::Capture {
+                    if self.stream_mouse_mode != MouseMode::Absolute {
                         let dx = xrel.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
                         let dy = yrel.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
                         if dx != 0 || dy != 0 {
@@ -775,7 +775,7 @@ impl<'a> App<'a> {
                         } else {
                             self.held_mouse_buttons.remove(&button);
                         }
-                        let send_abs = self.stream_mouse_mode != MouseMode::Capture;
+                        let send_abs = self.stream_mouse_mode == MouseMode::Absolute;
                         self.with_input(|q| {
                             if send_abs {
                                 let _ = q.send_mouse_position(x as i16, y as i16, w as i16, h as i16);
@@ -3467,7 +3467,7 @@ impl StreamInputMode {
         }
         Self {
             cursor_hidden: true,
-            relative_mouse: mouse_mode == MouseMode::Capture,
+            relative_mouse: mouse_mode != MouseMode::Absolute,
             capture_meta: capture_system_keys,
         }
     }
@@ -3569,6 +3569,15 @@ mod tests {
                 cursor_hidden: true,
                 relative_mouse: false,
                 capture_meta: false,
+            }
+        );
+        // Automatic mode (no host cursor-shape surface on webOS) falls back to Captured (relative).
+        assert_eq!(
+            StreamInputMode::for_state(true, MouseMode::Automatic, true),
+            StreamInputMode {
+                cursor_hidden: true,
+                relative_mouse: true,
+                capture_meta: true,
             }
         );
     }
