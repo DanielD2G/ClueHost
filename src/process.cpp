@@ -4389,7 +4389,7 @@ namespace proc {
       std::int32_t value {};
       const auto [end, error] = std::from_chars(id.data(), id.data() + id.size(), value);
       return error == std::errc {} && end == id.data() + id.size() && value > 0 &&
-             remote_session::identify(value) == remote_session::control_e::none && !ids.contains(id) &&
+             remote_session::identify(value) == remote_session::control_e::none && !launch_modes::is_mode_id(value) && !ids.contains(id) &&
              !resolve_app_from_snapshot(apps, id, "");
     };
     ctx.id = available(primary) ? primary : indexed;
@@ -4589,8 +4589,43 @@ namespace proc {
     }
   }
 
+  /**
+   * @brief Version 3: drop the stock "Desktop" entry, now the built-in Desktop launch mode.
+   *
+   * Only the stock shape goes: named "Desktop" with nothing to run. A "Desktop" that runs a
+   * command or detached program is the user's own app and stays.
+   */
+  void migration_v3(nlohmann::json &fileTree) {
+    static const int this_version = 3;
+    int file_version = 0;
+    if (fileTree.contains("version") && fileTree["version"].is_number_integer()) {
+      file_version = fileTree["version"].get<int>();
+    }
+    if (file_version >= this_version) {
+      return;
+    }
+    if (fileTree.contains("apps") && fileTree["apps"].is_array()) {
+      auto &apps = fileTree["apps"];
+      const auto stock_desktop = [](const nlohmann::json &app) {
+        if (!app.is_object()) return false;
+        const auto name = app.value("name", nlohmann::json {});
+        const auto cmd = app.value("cmd", nlohmann::json {});
+        const auto detached = app.value("detached", nlohmann::json {});
+        return name.is_string() && name.get<std::string>() == "Desktop" &&
+               (cmd.is_null() || (cmd.is_string() && cmd.get<std::string>().empty())) &&
+               (detached.is_null() || (detached.is_array() && detached.empty()));
+      };
+      const auto before = apps.size();
+      apps.erase(std::remove_if(apps.begin(), apps.end(), stock_desktop), apps.end());
+      if (apps.size() != before) {
+        BOOST_LOG(info) << "Removed the stock Desktop app; Desktop is now a built-in launch mode.";
+      }
+    }
+    fileTree["version"] = this_version;
+  }
+
   void migrate(nlohmann::json &fileTree, const std::string &fileName, bool persist = true, bool *migrated = nullptr) {
-    int last_version = 2;
+    int last_version = 3;
 
     int file_version = 0;
     if (fileTree.contains("version")) {
@@ -4601,6 +4636,7 @@ namespace proc {
       const auto previous_file = file_handler::read_file(fileName.c_str());
       const auto previous = nlohmann::json::parse(previous_file);
       migration_v2(fileTree);
+      migration_v3(fileTree);
       if (const auto error = monitor_profile_changes_error(previous, fileTree, previous_file); !error.empty()) {
         throw std::invalid_argument(std::string {error});
       }
@@ -5052,17 +5088,18 @@ namespace proc {
     std::optional<std::string> staged_input_only_id;
     std::string staged_terminate_id;
 
-    // Virtual Display entry
+    // Launch modes: Desktop and Second screen, with their fixed IDs (src/launch_modes.h).
+    // The configured catalog never assigns those IDs, so they are always free here.
 #ifdef _WIN32
     if (vDisplayDriverStatus.load(std::memory_order_acquire) == VDISPLAY::DRIVER_STATUS::OK) {
-      auto ctx = make_builtin_virtual_display(config::sunshine, [&](const auto &value) {
-        return parse_env_val(this_env, value);
-      });
-      ctx.idx = std::to_string(i);
-
-      assign_unique_generated_app_id(ctx, i++, ids, apps);
-
-      apps.emplace_back(std::move(ctx));
+      for (const auto mode : {launch_modes::mode_e::desktop, launch_modes::mode_e::second_screen}) {
+        auto ctx = make_builtin_launch_mode(mode, config::sunshine, [&](const auto &value) {
+          return parse_env_val(this_env, value);
+        });
+        ctx.idx = std::to_string(i++);
+        ids.insert(ctx.id);
+        apps.emplace_back(std::move(ctx));
+      }
     }
 #endif
 

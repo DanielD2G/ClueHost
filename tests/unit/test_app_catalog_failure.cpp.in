@@ -2,7 +2,7 @@
 // migrations. Per-app conversion, monitor-profile checks and OS I/O are seams;
 // no service, display or live user files are accessed.
 #include "src/process_catalog.h"
-#include "src/legacy_generated_app_identities.h"
+#include "src/launch_modes.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cstdlib>
@@ -152,7 +152,7 @@ int main(int argc, char **argv) {
   for (const auto &entry : f.env) if (entry.get_name() == "CATALOG_MARKER") saw_new_env = entry.to_string() == "new-value";
   CHECK(saw_new_env);
   const auto migrated = nlohmann::json::parse(file_handler::read_file(file.string().c_str()));
-  CHECK(migrated.at("version") == 2 && migrated.at("apps").at(0).at("elevated") == true && migrated.at("apps").at(0).contains("uuid"));
+  CHECK(migrated.at("version") == 3 && migrated.at("apps").at(0).at("elevated") == true && migrated.at("apps").at(0).contains("uuid"));
   // A v2 document with a missing UUID needs a recovery migration after an
   // earlier app was parsed. Publish only the complete retry and write once.
   write(file, R"({"version":2,"env":{"CATALOG_MARKER":"retry-value"},"apps":[{"uuid":"kept","name":"First"},{"name":"Retry","elevated":"yes"}]})");
@@ -177,12 +177,16 @@ int main(int argc, char **argv) {
   config::sunshine.state_cmds.emplace_back("resume", "pause", false);
   write(file, R"({"version":2,"apps":[]})");
   fixture_t driver_ready; driver_ready.refresh(file);
-  CHECK(driver_ready.replacements == 1 && driver_ready.apps.size() == 3);
-  CHECK(driver_ready.apps[0].uuid == VIRTUAL_DISPLAY_UUID && driver_ready.apps[0].name == "Virtual Display");
+  CHECK(driver_ready.replacements == 1 && driver_ready.apps.size() == 4);
+  // Both launch modes, with their fixed IDs: Desktop (exclusive) and Second screen (extended).
+  CHECK(driver_ready.apps[0].uuid == VIRTUAL_DISPLAY_UUID && driver_ready.apps[0].name == "Desktop" && driver_ready.apps[0].id == "2147483620");
+  CHECK(driver_ready.apps[1].uuid == SECOND_SCREEN_MODE_UUID && driver_ready.apps[1].name == "Second screen" && driver_ready.apps[1].id == "2147483621");
+  CHECK(driver_ready.apps[0].virtual_display_layout_override == config::video_t::virtual_display_layout_e::exclusive);
+  CHECK(driver_ready.apps[1].virtual_display_layout_override == config::video_t::virtual_display_layout_e::extended);
   CHECK(driver_ready.apps[0].virtual_display && driver_ready.apps[0].image_path == "virtual_desktop.png");
   CHECK(driver_ready.apps[0].prep_cmds.size() == 1 && driver_ready.apps[0].prep_cmds[0].do_cmd == "prepare");
   CHECK(driver_ready.apps[0].state_cmds.size() == 1 && driver_ready.apps[0].state_cmds[0].do_cmd == "resume");
-  CHECK(driver_ready.apps[1].uuid == REMOTE_INPUT_UUID && driver_ready.apps[2].uuid == TERMINATE_APP_UUID);
+  CHECK(driver_ready.apps[2].uuid == REMOTE_INPUT_UUID && driver_ready.apps[3].uuid == TERMINATE_APP_UUID);
   // A failed migration write must preserve the previous catalog/environment,
   // even after the Windows virtual-display entry was prepared.
   fixture_t driver_failure; driver_failure.seed();

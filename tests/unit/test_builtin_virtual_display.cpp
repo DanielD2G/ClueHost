@@ -18,7 +18,9 @@ namespace {
     const auto app =
       proc::make_builtin_virtual_display(config::sunshine_t {}, identity);
     EXPECT_EQ(app.uuid, VIRTUAL_DISPLAY_UUID);
-    EXPECT_EQ(app.name, "Virtual Display");
+    EXPECT_EQ(app.name, "Desktop");
+    EXPECT_EQ(app.id, "2147483620");
+    EXPECT_EQ(app.virtual_display_layout_override, config::video_t::virtual_display_layout_e::exclusive);
     EXPECT_EQ(app.image_path, "virtual_desktop.png");
     EXPECT_TRUE(app.virtual_display);
     EXPECT_TRUE(app.virtual_screen);
@@ -194,5 +196,25 @@ namespace {
     first_cleanup.join();
     second_cleanup.join();
     EXPECT_EQ(ran, (std::vector<std::string> {"prepare", "undo"}));
+  }
+  TEST(BuiltinVirtualDisplay, SecondScreenAddsAScreenBesideTheMonitorWithItsFixedId) {
+    const auto app = proc::make_builtin_launch_mode(proc::launch_modes::mode_e::second_screen, config::sunshine_t {}, identity);
+    EXPECT_EQ(app.uuid, SECOND_SCREEN_MODE_UUID);
+    EXPECT_EQ(app.name, "Second screen");
+    EXPECT_EQ(app.id, "2147483621");
+    EXPECT_EQ(app.virtual_display_layout_override, config::video_t::virtual_display_layout_e::extended);
+    EXPECT_TRUE(app.virtual_display);
+    EXPECT_TRUE(app.virtual_screen);
+    EXPECT_EQ(app.output_name_override, "sunshine:virtual_display");
+  }
+
+  TEST(BuiltinVirtualDisplay, LaunchModesAreFoundByUuidAndReserveTheirIds) {
+    using proc::launch_modes::mode_e;
+    EXPECT_EQ(proc::launch_modes::from_uuid(VIRTUAL_DISPLAY_UUID), mode_e::desktop);
+    EXPECT_EQ(proc::launch_modes::from_uuid(SECOND_SCREEN_MODE_UUID), mode_e::second_screen);
+    EXPECT_EQ(proc::launch_modes::from_uuid("game"), mode_e::none);
+    EXPECT_TRUE(proc::launch_modes::is_mode_id(2147483620));
+    EXPECT_TRUE(proc::launch_modes::is_mode_id(2147483621));
+    EXPECT_FALSE(proc::launch_modes::is_mode_id(2147483619));
   }
 }  // namespace

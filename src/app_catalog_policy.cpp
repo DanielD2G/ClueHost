@@ -4,6 +4,7 @@
  */
 
 #include "app_catalog_policy.h"
+#include "launch_modes.h"
 #include "remote_session.h"
 
 #include <algorithm>
@@ -37,7 +38,8 @@ namespace proc::catalog {
         return false;
       }
       // Admission and routing must agree on all current and legacy controls.
-      return remote_session::configured_app_id(value);
+      // The launch modes' fixed IDs are never given to a configured app.
+      return remote_session::configured_app_id(value) && !launch_modes::is_mode_id(value);
     }
 
     bool unavailable_id(const std::string &id, const std::set<std::string> &occupied) {
