@@ -1,40 +1,45 @@
-//! Settings pages (Video, Display, Input, Audio, Advanced), rendered from the schema the
-//! host serves over `settings.schema`. One [`SettingsView`] per schema section. The Shell
-//! fetches the schema once per connection and hands it to every view ([`SettingsView::
-//! set_schema`]); each view then reads its values with `settings.get`, saves with
-//! `settings.set` and reloads on `settings.changed`, keeping its unsaved edits.
+//! Settings categories (Video, Display, Input, Audio, Advanced), rendered from the schema the
+//! host serves over `settings.schema`. One [`SettingsView`] per schema section; the
+//! [`page::SettingsPage`] fetches the schema once per connection and hands it to every view
+//! ([`SettingsView::set_schema`]); each view then reads its values with `settings.get`, saves
+//! with `settings.set` and reloads on `settings.changed`, keeping its unsaved edits.
+//!
+//! A view draws the Library's settings detail: the hero strip, then a section header and a
+//! card of rows per group, and the Save bar under them while there are unsaved edits. In
+//! search results it draws only its block (its matches, with crumbs) for the page's list.
 
 pub mod model;
+pub mod page;
 pub mod schema;
 
 use crate::form::{
     number_input, number_row, select_row, text_input, text_row, toggle_row, OpenSelect, RowText,
     AUTOMATIC,
 };
+use crate::library::{btn, card, sh, strip_hero, BtnKind, LIST_W};
 use crate::motion::{self, child_id, ease_to, fade, rise, shown_bar};
 use crate::theme::Theme;
-use crate::widgets::{
-    alert, button, caret, centered_state, group_rows, icon, row_corners, section_header,
-    soft_shadow, Icon, Kind, Size, StateLead,
-};
+use crate::widgets::{centered_state, icon, Icon, StateLead};
 use cluehost_client::{ClientHandle, SLOW_CALL_TIMEOUT};
 use cluehost_proto::ErrorBody;
 use gpui::component::input::{InputEvent, InputState};
 use gpui::prelude::*;
-use gpui::{div, px, AnyElement, Context, Entity, SharedString, Subscription, Window};
+use gpui::{
+    div, px, AnyElement, Context, Entity, ScrollHandle, SharedString, Subscription, Window,
+};
 use model::{is_on, values_from_get, SettingsModel};
 use schema::{parse_schema, Field, FieldKind, Schema, SchemaGroup, SchemaSection};
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
-
 pub const LOADING: &str = "Loading…";
 pub const UNSUPPORTED: &str = "This host doesn't support settings yet. Update ClueHost.";
 pub const LOAD_FAILED: &str = "Couldn't load the settings.";
 pub const DEVICES_FAILED: &str = "Couldn't list devices.";
 pub const DISCARD: &str = "Discard";
 pub const SAVE: &str = "Save";
+pub const UNSAVED: &str = "You have unsaved changes.";
 pub const SEARCH_PLACEHOLDER: &str = "Search settings";
 pub const NO_MATCHES: &str = "No settings match your search.";
 /// The empty value of an audio device: the host uses Windows' default device.
@@ -100,14 +105,15 @@ enum Devices {
 }
 
 /// Matches a field against the settings search: every word of the query must appear in the
-/// label or the key, ignoring case. An empty query matches everything.
+/// label, the description or the key, ignoring case. An empty query matches everything.
 pub fn field_matches(field: &Field, query: &str) -> bool {
     let label = field.label.to_lowercase();
+    let description = field.description.to_lowercase();
     let key = field.key.to_lowercase();
     query
         .split_whitespace()
         .map(str::to_lowercase)
-        .all(|word| label.contains(&word) || key.contains(&word))
+        .all(|word| label.contains(&word) || description.contains(&word) || key.contains(&word))
 }
 
 /// The fields of `group` that match `query` (see [`field_matches`]).
@@ -171,18 +177,6 @@ pub fn empty_search_state(blockers: &[Option<Blocker>]) -> Option<Blocker> {
         .copied()
 }
 
-/// The groups that start collapsed on a page: on Advanced, every one but the first.
-pub fn initially_collapsed(section: &SchemaSection) -> HashSet<String> {
-    if section.id != "advanced" {
-        return HashSet::new();
-    }
-    section
-        .groups
-        .iter()
-        .skip(1)
-        .map(|g| g.id.clone())
-        .collect()
-}
 
 /// A select's options, plus the current value when it isn't one of them (a hand-edited
 /// `sunshine.conf`), shown as "Custom: 7" so it is neither dropped nor mistaken for another.
@@ -288,7 +282,10 @@ pub struct SettingsView {
     query: String,
     /// The tab's name, before a group's in search results.
     tab_title: &'static str,
-    collapsed: HashSet<String>,
+    /// The detail's scroll: the page's "On this page" list scrolls it to a group.
+    scroll: ScrollHandle,
+    /// The group last picked in "On this page", until the next wheel scroll.
+    toc_pin: Option<usize>,
     test_edit: Option<String>,
     test_open: Option<String>,
     _subscriptions: Vec<Subscription>,
@@ -324,7 +321,8 @@ impl SettingsView {
             open: OpenSelect::default(),
             query: String::new(),
             tab_title,
-            collapsed: HashSet::new(),
+            scroll: ScrollHandle::new(),
+            toc_pin: None,
             test_edit,
             test_open: std::env::var_os("CLUEHOST_PIPE")
                 .and_then(|_| std::env::var(TEST_OPEN_ENV).ok())
@@ -429,10 +427,6 @@ impl SettingsView {
                 self.values_loaded = false;
                 self.inputs.clear();
                 self._subscriptions.clear();
-                self.collapsed = schema
-                    .section(self.section_id)
-                    .map(initially_collapsed)
-                    .unwrap_or_default();
             }
             self.schema = Some(load);
             self.refresh_values(cx);
@@ -707,13 +701,16 @@ impl SettingsView {
     fn render_field(
         &mut self,
         field: &Field,
+        crumb: Option<SharedString>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(model) = &self.model else {
             return div().into_any_element();
         };
-        let text = RowText::of(field);
+        let mut text = RowText::of(field);
+        text.crumb = crumb;
+        text.query = self.query.clone().into();
         let current = model.value(&field.key).to_string();
         let edit_error = model.edit_error(&field.key);
         let key = field.key.as_str();
@@ -765,6 +762,8 @@ impl SettingsView {
                     })
                     .ok();
                 },
+                window,
+                cx,
             )
             .into_any_element();
         }
@@ -775,7 +774,7 @@ impl SettingsView {
                     let value = if *on { "enabled" } else { "disabled" };
                     view.update(cx, |this, cx| this.edit(&toggle_key, value.to_string(), cx))
                         .ok();
-                })
+                }, window, cx)
                 .into_any_element()
             }
             FieldKind::Int { .. } => {
@@ -791,206 +790,288 @@ impl SettingsView {
         }
     }
 
-    fn render_group(
+
+    /// Whether it shows the Save bar (unsaved edits, or a save result).
+    pub fn has_bar(&self) -> bool {
+        self.section().is_some()
+            && self.model.as_ref().is_some_and(|m| {
+                m.is_dirty() || m.error_text().is_some() || m.result_text().is_some()
+            })
+    }
+
+    /// The category's name ("Video").
+    pub fn title(&self) -> &'static str {
+        self.tab_title
+    }
+
+    /// The groups with rows to show (the search applied), with their rows.
+    fn shown_groups(&self) -> Vec<(&SchemaGroup, Vec<&Field>)> {
+        let (Some(section), Some(model)) = (self.section(), self.model.as_ref()) else {
+            return Vec::new();
+        };
+        if !self.values_loaded {
+            return Vec::new();
+        }
+        section
+            .groups
+            .iter()
+            .map(|g| {
+                let fields: Vec<&Field> = filter_fields(g, &self.query)
+                    .into_iter()
+                    .filter(|f| model.visible(f))
+                    .collect();
+                (g, fields)
+            })
+            .filter(|(_, fields)| !fields.is_empty())
+            .collect()
+    }
+
+    /// How many settings the category has (shown ones once the values are in, every field
+    /// of its schema section before).
+    pub fn setting_count(&self) -> usize {
+        if self.values_loaded {
+            return self.shown_groups_unfiltered();
+        }
+        self.section()
+            .map_or(0, |s| s.groups.iter().map(|g| g.fields.len()).sum())
+    }
+
+    fn shown_groups_unfiltered(&self) -> usize {
+        let (Some(section), Some(model)) = (self.section(), self.model.as_ref()) else {
+            return 0;
+        };
+        count_matches(section, "", |f| model.visible(f))
+    }
+
+    /// The page's "On this page" list: each group with rows, and how many.
+    pub fn toc(&self) -> Vec<(String, usize)> {
+        self.shown_groups()
+            .into_iter()
+            .map(|(g, f)| (g.label.clone(), f.len()))
+            .collect()
+    }
+
+    /// The group "On this page" marks: the last one picked, else the first one at the top
+    /// of the scroll.
+    pub fn toc_on(&self) -> usize {
+        if let Some(i) = self.toc_pin {
+            return i;
+        }
+        // Child 0 of the scroll is the hero strip.
+        self.scroll.top_item().saturating_sub(1)
+    }
+
+    /// Scrolls group `index` (of [`Self::toc`]) to the top.
+    pub fn scroll_to_group(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.scroll.scroll_to_top_of_item(index + 1);
+        self.toc_pin = Some(index);
+        cx.notify();
+    }
+
+    /// Closes an open select; true if one was.
+    pub fn close_select(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.open == OpenSelect::default() {
+            return false;
+        }
+        self.open.close_all();
+        cx.notify();
+        true
+    }
+
+    /// The rows of `fields` in a card, crumbed "Video › Codecs" in search results.
+    fn render_card(
         &mut self,
         group: &SchemaGroup,
         fields: &[&Field],
-        collapsible: bool,
-        expanded: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let header = if collapsible {
-            let id = group.id.clone();
-            let header_id = SharedString::from(format!("group-{}", group.id));
-            let hover = motion::hovered(header_id.clone(), window, cx);
-            let hot = motion::ease_to(
-                child_id(header_id.clone(), "hot"),
-                hover.on,
-                motion::HOVER_MS,
-                window,
-                cx,
-            );
-            let el = section_header(&group.label, "")
-                // Collapsed headers stack closely; an open one keeps the full spacing.
-                .when(!expanded, |d| d.mt(px(4.)).mb(px(4.)))
-                .h(px(32.))
-                .text_color(motion::mix(Theme::TEXT_DIM, Theme::TEXT, hot))
-                .child(caret(header_id.clone(), expanded, px(16.), window, cx))
-                .id(header_id)
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if !this.collapsed.remove(&id) {
-                        this.collapsed.insert(id.clone());
-                    }
-                    this.open.close_all();
-                    cx.notify();
-                }));
-            motion::track_hover(el, &hover).into_any_element()
-        } else {
-            // Search results come from every tab: the tab goes before the group.
-            let label = if self.query.is_empty() {
-                group.label.clone()
-            } else {
-                format!("{} · {}", self.tab_title, group.label)
-            };
-            section_header(label, "").into_any_element()
-        };
-        let count = fields.len();
-        let rows: Vec<AnyElement> = if expanded {
-            fields
-                .iter()
-                .enumerate()
-                .map(|(i, f)| {
-                    let edited = self.model.as_ref().is_some_and(|m| m.is_edited(&f.key));
-                    let field = self.render_field(f, window, cx);
-                    edited_mark(&f.key, edited, field, (i, count), window, cx)
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        div()
-            .flex()
-            .flex_col()
-            .child(header)
-            .when(!rows.is_empty(), |d| d.child(group_rows(rows)))
-            .into_any_element()
+        let crumb: Option<SharedString> = (!self.query.trim().is_empty())
+            .then(|| format!("{} \u{203a} {}", self.tab_title, group.label).into());
+        let rows: Vec<AnyElement> = fields
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                let edited = self.model.as_ref().is_some_and(|m| m.is_edited(&f.key));
+                let field = self.render_field(f, crumb.clone(), window, cx);
+                edited_mark(&f.key, edited, field, i == 0, window, cx)
+            })
+            .collect();
+        card().children(rows).into_any_element()
     }
 
-    fn render_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        // In search results a tab that can't show fields shows nothing (the page says when
-        // nothing matches anywhere).
-        if let Some(blocker) = self.blocker() {
-            if !self.query.is_empty() {
-                return div().into_any_element();
-            }
-            return blocker.render().into_any_element();
-        }
-        let Some(SchemaLoad::Ready(schema)) = self.schema.clone() else {
-            return div().into_any_element();
+    /// The category hero strip: "N settings in G groups · A, B, C".
+    fn render_strip(&self, width: f32) -> AnyElement {
+        let groups = self.toc();
+        let count: usize = groups.iter().map(|(_, n)| n).sum();
+        let sub = if groups.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "{count} setting{} in {} group{} \u{b7} {}",
+                if count == 1 { "" } else { "s" },
+                groups.len(),
+                if groups.len() == 1 { "" } else { "s" },
+                groups.iter().map(|(l, _)| l.as_str()).collect::<Vec<_>>().join(", ")
+            )
         };
-        let Some(section) = schema.section(self.section_id) else {
-            return div().into_any_element();
-        };
-        let advanced = section.id == "advanced";
-        let query = self.query.clone();
-        let mut groups = Vec::new();
-        for group in section.groups.iter() {
-            let model = self.model.as_ref().expect("values are loaded");
-            let fields: Vec<&Field> = filter_fields(group, &query)
-                .into_iter()
-                .filter(|f| model.visible(f))
-                .collect();
-            if fields.is_empty() {
-                continue;
-            }
-            let collapsible = advanced && query.is_empty();
-            let expanded = !collapsible || !self.collapsed.contains(&group.id);
-            let element = self.render_group(group, &fields, collapsible, expanded, window, cx);
-            // DroidDeck's Rise, one group after the other.
-            let id = SharedString::from(format!("rise-{}", group.id));
-            // Not while searching: results that come and go would rise on every keystroke.
-            groups.push(if query.is_empty() {
-                rise(id, groups.len(), div().child(element)).into_any_element()
-            } else {
-                element
-            });
-        }
-        if groups.is_empty() {
-            // Only a search can empty a tab; the page shows "no matches" for all of them.
-            return div().into_any_element();
-        }
-        div().flex().flex_col().children(groups).into_any_element()
+        strip_hero(width, "Settings", self.tab_title, sub, None).into_any_element()
     }
 
-    fn render_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The Save bar: the save result or error, Discard and Save. Docked under the scroll on
+    /// the category page; a card under the block in search results.
+    fn render_bar(&self, docked: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         // Edits of a page the schema no longer has can't be saved from here.
         self.section()?;
         let model = self.model.as_ref()?;
         let dirty = model.is_dirty();
         let message: Option<AnyElement> = if let Some(error) = model.error_text() {
             Some(
-                alert(error.to_string())
-                    .text_size(px(14.))
-                    .into_any_element(),
-            )
-        } else {
-            model.result_text().map(|text| {
                 div()
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .text_size(px(14.))
-                    .text_color(Theme::TEXT)
+                    .min_w_0()
+                    .child(icon(Icon::Warning, px(18.), Theme::WARNING))
+                    .child(div().min_w_0().truncate().child(error.to_string()))
+                    .into_any_element(),
+            )
+        } else if let Some(text) = model.result_text() {
+            Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
                     .child(icon(Icon::Check, px(18.), Theme::GOOD))
                     .child(text)
+                    .into_any_element(),
+            )
+        } else {
+            dirty.then(|| {
+                div()
+                    .text_color(Theme::TEXT_DIM)
+                    .child(UNSAVED)
                     .into_any_element()
             })
         };
         if !dirty && message.is_none() {
             return None;
         }
-        Some(
-            rise(
-                "settings-bar-rise",
-                0,
-                div()
-                    .id("settings-bar")
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(10.))
-                    .h(px(64.))
-                    .mt(px(12.))
-                    .pl(px(18.))
-                    .pr(px(12.))
-                    .rounded(Theme::GROUP_RADIUS)
-                    .bg(Theme::SURFACE)
-                    .border_1()
-                    .border_color(Theme::LINE)
-                    .shadow(vec![soft_shadow()])
-                    .child(div().flex_1().min_w_0().truncate().children(message))
-                    .when(dirty, |d| {
-                        d.child(button(
-                            "settings-discard",
-                            DISCARD,
-                            Kind::Secondary,
-                            Size::Small,
-                            !model.is_saving(),
-                            cx.listener(|this, _, _, cx| this.discard(cx)),
-                        ))
-                        .child(button(
-                            "settings-save",
-                            SAVE,
-                            Kind::Primary,
-                            Size::Small,
-                            model.can_save(),
-                            cx.listener(|this, _, _, cx| this.save(cx)),
-                        ))
-                    }),
-            )
-            .into_any_element(),
-        )
+        let bar = div()
+            .id(SharedString::from(format!("settings-bar-{}", self.section_id)))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(8.))
+            .h(px(56.))
+            .bg(Theme::SURFACE)
+            .text_size(px(13.))
+            .child(div().flex_1().min_w_0().children(message))
+            .when(dirty, |d| {
+                d.child(
+                    btn(
+                        SharedString::from(format!("settings-discard-{}", self.section_id)),
+                        DISCARD,
+                        cx.listener(|this, _, _, cx| this.discard(cx)),
+                    )
+                    .kind(BtnKind::Ghost)
+                    .enabled(!model.is_saving()),
+                )
+                .child(
+                    btn(
+                        SharedString::from(format!("settings-save-{}", self.section_id)),
+                        SAVE,
+                        cx.listener(|this, _, _, cx| this.save(cx)),
+                    )
+                    .kind(BtnKind::Primary)
+                    .icon(Icon::Check)
+                    .enabled(model.can_save()),
+                )
+            });
+        let bar = if docked {
+            bar.px(px(40.)).border_t_1().border_color(Theme::LINE)
+        } else {
+            bar.mt(px(10.))
+                .pl(px(18.))
+                .pr(px(12.))
+                .rounded(Theme::CARD_RADIUS)
+                .border_1()
+                .border_color(Theme::LINE)
+        };
+        Some(rise(SharedString::from(format!("settings-bar-rise-{}", self.section_id)), 0, bar).into_any_element())
+    }
+
+    /// This category's block of the page's search results: its header with the hit count,
+    /// its matches with crumbs, and its Save bar while it has unsaved edits.
+    fn render_search_block(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let groups: Vec<(SchemaGroup, Vec<Field>)> = self
+            .shown_groups()
+            .into_iter()
+            .map(|(g, f)| (g.clone(), f.into_iter().cloned().collect()))
+            .collect();
+        let count: usize = groups.iter().map(|(_, f)| f.len()).sum();
+        let bar = self.render_bar(false, cx);
+        if count == 0 {
+            // Unsaved edits stay reachable while the search hides their rows.
+            return div().flex().flex_col().children(bar).into_any_element();
+        }
+        let crumb_rows: Vec<AnyElement> = {
+            let mut rows = Vec::new();
+            let mut first = true;
+            for (g, fields) in &groups {
+                let crumb: SharedString = format!("{} \u{203a} {}", self.tab_title, g.label).into();
+                for f in fields {
+                    let edited = self.model.as_ref().is_some_and(|m| m.is_edited(&f.key));
+                    let field = self.render_field(f, Some(crumb.clone()), window, cx);
+                    rows.push(edited_mark(&f.key, edited, field, first, window, cx));
+                    first = false;
+                }
+            }
+            rows
+        };
+        div()
+            .flex()
+            .flex_col()
+            .child(sh(self.tab_title, Some(count), None))
+            .child(card().children(crumb_rows))
+            .children(bar)
+            .into_any_element()
     }
 }
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_inputs(window, cx);
-        let body = self.render_body(window, cx);
-        let bar = self.render_bar(cx);
-        if !self.query.is_empty() {
-            // One block of the page's search results: this tab's matches and, with unsaved
-            // edits, its save bar under them.
-            let shown = self.search_hits(cx) > 0;
-            return div()
-                .id(SharedString::from(format!("settings-{}", self.section_id)))
-                .flex()
-                .flex_col()
-                .when(shown, |d| d.child(body).children(bar))
-                .into_any_element();
+        if !self.query.trim().is_empty() {
+            return self.render_search_block(window, cx);
         }
+        let width = (f32::from(window.viewport_size().width) - LIST_W).max(320.);
+        let strip = self.render_strip(width);
+        let mut children: Vec<AnyElement> = vec![strip];
+        if let Some(blocker) = self.blocker() {
+            children.push(blocker.render().min_h(px(320.)).into_any_element());
+        } else {
+            let groups: Vec<(SchemaGroup, Vec<Field>)> = self
+                .shown_groups()
+                .into_iter()
+                .map(|(g, f)| (g.clone(), f.into_iter().cloned().collect()))
+                .collect();
+            for (i, (g, fields)) in groups.iter().enumerate() {
+                let refs: Vec<&Field> = fields.iter().collect();
+                let card = self.render_card(g, &refs, window, cx);
+                let id = SharedString::from(format!("rise-{}-{}", self.section_id, g.id));
+                children.push(
+                    div()
+                        .flex_none()
+                        .pt(px(if i == 0 { 20. } else { 22. }))
+                        .px(px(40.))
+                        .child(rise(id, i, div().flex().flex_col().child(sh(&g.label, None, None)).child(card)))
+                        .into_any_element(),
+                );
+            }
+        }
+        children.push(div().flex_none().h(px(40.)).into_any_element());
+        let bar = self.render_bar(true, cx);
         div()
             .id(SharedString::from(format!("settings-{}", self.section_id)))
             .flex()
@@ -998,28 +1079,31 @@ impl Render for SettingsView {
             .size_full()
             .child(
                 div()
-                    .id(SharedString::from(format!(
-                        "settings-scroll-{}",
-                        self.section_id
-                    )))
+                    .id(SharedString::from(format!("settings-scroll-{}", self.section_id)))
+                    .flex()
+                    .flex_col()
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .child(body)
-                    .child(div().h(px(12.))),
+                    .track_scroll(&self.scroll)
+                    .on_scroll(cx.listener(|this, _, _, cx| {
+                        this.toc_pin = None;
+                        cx.notify();
+                    }))
+                    .children(children),
             )
             .children(bar)
             .into_any_element()
     }
 }
 
-/// An edited, unsaved row: DroidDeck's highlighted row (10 % signal blue) with its
-/// `shownBar` on the left edge, both fading in and out.
+/// A row of a card: a line above unless it's the first. Edited and unsaved, it takes
+/// DroidDeck's highlight (10 % signal blue) with its `shownBar` on the left edge, both fading.
 fn edited_mark(
     key: &str,
     edited: bool,
     field: AnyElement,
-    (index, count): (usize, usize),
+    first: bool,
     window: &mut Window,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
@@ -1036,8 +1120,9 @@ fn edited_mark(
         cx,
     );
     let fill = ease_to(child_id(id, "fill"), edited, motion::HOVER_MS, window, cx);
-    row_corners(div(), index, count)
+    div()
         .relative()
+        .when(!first, |d| d.border_t_1().border_color(Theme::LINE))
         .bg(fade(Theme::HIGHLIGHT, fill))
         .child(field)
         .when(bar > 0., |d| d.child(shown_bar(bar, true)))
@@ -1141,16 +1226,14 @@ mod tests {
     }
 
     #[test]
-    fn advanced_groups_start_collapsed_except_the_first() {
-        let section = |id: &str| SchemaSection {
-            id: id.into(),
-            label: id.into(),
-            groups: vec![group("a", vec![]), group("b", vec![]), group("c", vec![])],
-        };
-        let collapsed = initially_collapsed(&section("advanced"));
-        assert_eq!(collapsed, HashSet::from(["b".to_string(), "c".to_string()]));
-        assert!(initially_collapsed(&section("video")).is_empty());
+    fn search_reads_descriptions_too() {
+        let mut f = field("min_log_level", "Log level");
+        f.description = "How much the host writes to its log".into();
+        assert!(field_matches(&f, "writes"));
+        assert!(field_matches(&f, "LOG writes"));
+        assert!(!field_matches(&f, "bitrate"));
     }
+
 
     #[test]
     fn empty_sink_label_by_key() {
