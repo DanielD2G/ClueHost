@@ -106,6 +106,16 @@ fn runtime_bitrate_honours_the_host_ceiling() {
         runtime_bitrate_kbps_for(&pyrowave_capped, 3, 900_000),
         750_000
     );
+    for hw_codec in [0u8, 1, 2] {
+        assert_eq!(
+            runtime_bitrate_cap_reason(hw_codec),
+            "max_bitrate and the 2 Gbps runtime cap"
+        );
+    }
+    assert_eq!(
+        runtime_bitrate_cap_reason(3),
+        "max_bitrate and the 8 Gbps runtime cap"
+    );
 }
 
 #[test]

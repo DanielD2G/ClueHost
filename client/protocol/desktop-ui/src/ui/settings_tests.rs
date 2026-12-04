@@ -707,6 +707,31 @@ fn a_tv_leaves_out_the_settings_only_the_desktop_uses() {
     }
 }
 
+/// On a TV (webOS), Mouse mode hides Automatic, maps stored Automatic to Captured for display,
+/// and offers only Captured and Desktop pointer (matching runtime fallback).
+#[test]
+fn tv_mouse_mode_hides_automatic_and_displays_captured() {
+    use crate::config::MouseMode;
+    let mut f = settings_with(Settings { mouse_mode: MouseMode::Automatic, ..Settings::default() });
+    in_section(&mut f, "Mouse & keyboard");
+    assert!(shows(&f, "Automatic"), "desktop shows Automatic: {:?}", f.drawn);
+
+    f.l.tv = true;
+    f.settle();
+    assert!(shows(&f, "Captured"), "TV maps stored Automatic to Captured: {:?}", f.drawn);
+    assert!(!shows(&f, "Automatic"), "TV must not show Automatic as selected: {:?}", f.drawn);
+    assert_eq!(f.l.settings.mouse_mode, MouseMode::Automatic, "display mapping alone does not overwrite stored setting");
+
+    // Opening the Mouse mode combo on TV lists only Captured and Desktop pointer.
+    click_text(&mut f, "Captured");
+    assert!(shows(&f, "Desktop pointer"), "TV combo offers Desktop pointer: {:?}", f.drawn);
+    assert!(!shows(&f, "Automatic"), "TV combo must not offer Automatic: {:?}", f.drawn);
+
+    // Selecting Desktop pointer persists MouseMode::Absolute.
+    click_text(&mut f, "Desktop pointer");
+    assert_eq!(f.l.settings.mouse_mode, MouseMode::Absolute);
+}
+
 /// Main settings like `settings_with`, with the AccessKit tree on.
 fn settings_read_with(changed: Settings) -> Frames {
     let mut f = settings_with(changed);

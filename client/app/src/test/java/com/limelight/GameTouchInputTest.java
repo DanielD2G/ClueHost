@@ -492,6 +492,41 @@ public class GameTouchInputTest {
         Shadows.shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS);
     }
 
+    @Test
+    public void unrelatedInputDeviceHotplugKeepsBuiltInTouchpadCursorActive() {
+        RecordingConnection connection = new RecordingConnection();
+        Game game = game(connection);
+        PreferenceConfiguration config = touchConfig(game, TouchMode.TRACKPAD);
+        config.mouseMode = com.limelight.preferences.MouseModeChoice.AUTOMATIC;
+        config.localMouseCursor = true;
+        layout(game, 0, 0);
+        ReflectionHelpers.callInstanceMethod(game.touchInput, "initializeTouchContexts");
+
+        TrackpadPointer pointer = ReflectionHelpers.getField(game, "trackpadPointer");
+        assertFalse("no physical mouse yet", game.touchInput.physicalMouseAvailable());
+        assertFalse("local mouse cursor stays off before pointer input", pointer.isMouseLocalCursor());
+
+        // Built-in or DeX touchpad sends input (isExternal() == false, so hasExternalMouse() == false).
+        game.touchInput.notePhysicalMouseUsed();
+        assertTrue(game.touchInput.physicalMouseAvailable());
+        assertTrue(pointer.isMouseLocalCursor());
+
+        // Unrelated device hotplug (e.g. Bluetooth controller wake/sleep) must not clear the latch.
+        game.touchInput.onInputDevicesChanged();
+        assertTrue("unrelated hotplug must keep built-in/DeX touchpad active",
+                game.touchInput.physicalMouseAvailable());
+        assertTrue("unrelated hotplug must not disable mouseLocalCursor",
+                pointer.isMouseLocalCursor());
+
+        // Unplugging a previously attached external mouse does clear the latch and local mouse cursor.
+        ReflectionHelpers.setField(game.touchInput, "hadExternalMouse", true);
+        game.touchInput.onInputDevicesChanged();
+        assertFalse("removing an attached external mouse clears physicalMouseSeen",
+                game.touchInput.physicalMouseAvailable());
+        assertFalse("removing an attached external mouse disables mouseLocalCursor",
+                pointer.isMouseLocalCursor());
+    }
+
     static com.limelight.ui.DesktopGestures enableZoom(Game game) {
         StreamView stream = ReflectionHelpers.getField(game, "streamView");
         com.limelight.ui.DesktopGestures desktop = new com.limelight.ui.DesktopGestures(game, stream,

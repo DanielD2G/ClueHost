@@ -845,3 +845,22 @@ fn startup_hooks_propagate_internet_play_setting_to_core() {
 
     std::fs::remove_dir_all(dir).ok();
 }
+
+#[test]
+fn overlay_diagnostics_has_single_report_a_problem_control() {
+    let pages = include_str!("app/control_center/pages.rs");
+    let start = pages.find("\"export_statistics\" =>").expect("export_statistics arm");
+    let rest = &pages[start..];
+    let end = rest.find("\"help\" =>").expect("help arm follows export_statistics");
+    let arm = &rest[..end];
+    assert_eq!(
+        arm.matches("tr(\"Copy diagnostics\")").count(),
+        1,
+        "diagnostics fold should keep one Copy diagnostics button"
+    );
+    assert_eq!(
+        arm.matches("tr(\"Report a problem\")").count(),
+        1,
+        "Overlay and diagnostics should expose exactly one Report a problem action"
+    );
+}

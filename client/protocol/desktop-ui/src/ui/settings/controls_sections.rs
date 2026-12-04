@@ -36,15 +36,26 @@ pub(super) fn draw_controls_sections(
         &mut open_controllers,
     );
     rows.section(ui, en("Mouse & keyboard"));
+    let tv = rows.tv;
     setting_row(ui, s, rows, &["mouse_mode"], "Mouse mode", "Automatic captures the mouse when a game takes it and gives you a desktop pointer drawn by this device when the PC shows its pointer; on PCs that can’t report their pointer it stays Captured. Pick Captured or Desktop pointer to keep one mode for every game.", |ui, s| {
-        Combo::from_id_salt("mouse")
-            .selected_text(mouse_name(s.mouse_mode))
+        // On a TV (webOS), Automatic falls back to Captured at runtime: show Captured or Desktop pointer only.
+        let current = if tv && s.mouse_mode == MouseMode::Automatic { MouseMode::Capture } else { s.mouse_mode };
+        let mut choice = current;
+        let response = Combo::from_id_salt("mouse")
+            .selected_text(mouse_name(current))
             .show_ui(ui, |ui| {
                 for mode in [MouseMode::Automatic, MouseMode::Capture, MouseMode::Absolute] {
-                    ui.selectable_value(&mut s.mouse_mode, mode, mouse_name(mode));
+                    if tv && mode == MouseMode::Automatic {
+                        continue;
+                    }
+                    ui.selectable_value(&mut choice, mode, mouse_name(mode));
                 }
             })
-            .response
+            .response;
+        if choice != current {
+            s.mouse_mode = choice;
+        }
+        response
     });
     rows.group(en("Touch & mouse"));
     // Automatic moves the PC's pointer as Captured does while a game holds it.

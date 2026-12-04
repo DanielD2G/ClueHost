@@ -636,11 +636,13 @@ pub fn set_client_bitrate(s: &Session, requested: u32, applied: u32) {
 /// The stream card's notes once a client's bitrate is in force: `applied` is
 /// `requested` after the caps (Stream Doctor's step-down passes the same twice).
 pub fn client_bitrate_set(s: &Session, requested: u32, applied: u32) {
+    let reason =
+        butterpollo_media_policy::stream_policy::runtime_bitrate_cap_reason(s.config.codec);
     butterpollo_media_policy::stream_policy::report_bitrate(
         &s.launch.warnings,
         requested,
         applied,
-        "max_bitrate and the 2 Gbps runtime cap",
+        &reason,
     );
     // The card warns about a PyroWave stream below the level where the project's test
     // scenes kept detail at launch; a runtime change sets or clears it the same way.

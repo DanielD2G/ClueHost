@@ -372,6 +372,23 @@ pub fn runtime_bitrate_kbps(config: &Config, requested: u32) -> u32 {
     runtime_bitrate_kbps_for(config, 0, requested)
 }
 
+/// Reason text for [`report_bitrate`] when a runtime bitrate request is capped
+/// by `max_bitrate` or the active codec's runtime cap (2 Gbps for H.264/HEVC/AV1,
+/// 8 Gbps for PyroWave).
+pub fn runtime_bitrate_cap_reason(codec: u8) -> String {
+    let cap_kbps = codec_runtime_cap_kbps(codec);
+    if cap_kbps.is_multiple_of(1_000_000) {
+        format!(
+            "max_bitrate and the {} Gbps runtime cap",
+            cap_kbps / 1_000_000
+        )
+    } else if cap_kbps.is_multiple_of(1_000) {
+        format!("max_bitrate and the {} Mbps runtime cap", cap_kbps / 1_000)
+    } else {
+        format!("max_bitrate and the {cap_kbps} Kbps runtime cap")
+    }
+}
+
 /// The bitrate a client may set during a stream for `codec`: `max_bitrate`
 /// caps it, up to `rtsp::max_bitrate_kbps_for(codec)` (2 Gbps for H.264/HEVC/AV1,
 /// 8 Gbps for PyroWave), with AMF/NVENC enforcing each GPU driver's real

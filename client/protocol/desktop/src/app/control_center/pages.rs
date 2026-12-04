@@ -565,14 +565,9 @@ impl Host<'_> {
                             );
                         });
                     ui.add_space(theme::space::XS);
-                    ui.horizontal_wrapped(|ui| {
-                        if menu_style::button(ui, tr("Copy diagnostics")).clicked() {
-                            s.copy_report(&s.diagnostics_text(VERSION, renderer_name));
-                        }
-                        if menu_style::button(ui, tr("Report a problem")).clicked() {
-                            s.export_problem_report = true;
-                        }
-                    });
+                    if menu_style::button(ui, tr("Copy diagnostics")).clicked() {
+                        s.copy_report(&s.diagnostics_text(VERSION, renderer_name));
+                    }
                 });
                 if menu_style::action(ui, Icon::Download, tr("Export statistics (last hour)"), None).clicked() {
                     s.export_statistics = true;

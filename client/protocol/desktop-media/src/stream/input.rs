@@ -196,7 +196,6 @@ impl Streaming {
                 }
                 #[cfg(windows)]
                 SDL_EVENT_WINDOW_RESIZED | SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED => {
-                    self.texture.release_back_buffers();
                     self.last_output_size = (0, 0);
                 }
                 SDL_EVENT_KEY_DOWN | SDL_EVENT_KEY_UP => self.key(&event.key, direct_motion::sent(event), window, pads),

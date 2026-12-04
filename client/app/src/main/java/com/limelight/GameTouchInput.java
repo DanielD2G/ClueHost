@@ -34,8 +34,11 @@ final class GameTouchInput {
     private final GamePhysicalTouchpad physicalTouchpad;
     private final GameFingerTouchHandler fingerTouch;
     // Set once a physical mouse/touchpad event arrives (covers built-in/DeX pointers where
-    // InputDevice.isExternal() may be false), cleared if an unplug leaves no external mouse.
+    // InputDevice.isExternal() may be false), cleared only when an attached external mouse is removed.
     private boolean physicalMouseSeen;
+    // Tracks whether an external USB/Bluetooth mouse was attached so unrelated device hotplug
+    // (e.g. a Bluetooth controller waking/sleeping) does not clear physicalMouseSeen for built-in/DeX touchpads.
+    private boolean hadExternalMouse;
 
     private int desktopHeldButtons;
     private MouseDeltaAccumulator desktopDeltaX = new MouseDeltaAccumulator();
@@ -52,7 +55,11 @@ final class GameTouchInput {
 
     // A USB or Bluetooth mouse, not a touchscreen or a virtual device.
     boolean hasExternalMouse() {
-        return mouseInput.hasExternalMouse();
+        boolean present = mouseInput.hasExternalMouse();
+        if (present) {
+            hadExternalMouse = true;
+        }
+        return present;
     }
 
     /** Whether a physical mouse or touchpad is attached or has sent input this stream. */
@@ -62,6 +69,7 @@ final class GameTouchInput {
 
     /** Called when a physical mouse/touchpad event arrives; engages Automatic mouse mode or Local mouse cursor lazily if needed. */
     void notePhysicalMouseUsed() {
+        hasExternalMouse();
         if (physicalMouseSeen) return;
         physicalMouseSeen = true;
         fingerTouch.syncMouseLocalCursor();
@@ -73,17 +81,23 @@ final class GameTouchInput {
 
     /** Called on the UI thread when input devices are added, changed, or removed. */
     void onInputDevicesChanged() {
+        boolean externalMouse = hasExternalMouse();
+        boolean externalMouseRemoved = hadExternalMouse && !externalMouse;
+        hadExternalMouse = externalMouse;
+        if (externalMouseRemoved) {
+            physicalMouseSeen = false;
+        }
         boolean automaticMode = game.prefConfig.mouseMode == MouseModeChoice.AUTOMATIC;
         boolean localMouse = game.prefConfig.localMouseCursor;
         if (!automaticMode && !localMouse) return;
-        if (hasExternalMouse()) {
+        if (externalMouse) {
             fingerTouch.syncMouseLocalCursor();
             if ((automaticMode && game.automaticMouse == null) || localMouse) {
                 updateHostCursorShapes();
             }
-        } else if (game.automaticMouse != null
-                || (localMouse && game.trackpadPointer != null && game.trackpadPointer.isMouseLocalCursor())) {
-            physicalMouseSeen = false;
+        } else if (externalMouseRemoved
+                && (game.automaticMouse != null
+                    || (localMouse && game.trackpadPointer != null && game.trackpadPointer.isMouseLocalCursor()))) {
             fingerTouch.syncMouseLocalCursor();
             updateHostCursorShapes();
         }

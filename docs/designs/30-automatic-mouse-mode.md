@@ -117,7 +117,7 @@ In automatic mode the client sends one enable for the whole stream, with bits 0 
   - the cursor is not `VISIBLE`, or
   - it is clipped to a lock, meaning both sides under 10 % of the picture or under 32 stream pixels, or
   - it is being re-centred: three or more host moves within 300 ms land within 0.2 % of the picture (at least 2 px) of each other.
-  
+
   These thresholds are the ones the reference reached through hardware testing.
 - **Absolute → Relative** happens on the first local mouse motion in a focused, captured window after the host wants relative. The switch is made **before** that motion is sent, and the motion goes out as relative. Until the mouse moves, both modes send the same thing: clicks and the wheel reach the game even over the letterbox, as relative mode would send them. A hide that the next motion undoes (Windows hiding the pointer while typing, a video player) therefore grabs nothing until the mouse moves. Entering relative is never held for a mouse button, because MMO camera drags rely on it.
 - **Relative → Absolute** happens on the state that makes the host stop wanting relative, or on the button release, once no button is held. No other condition and no delay.
@@ -241,7 +241,7 @@ In automatic mode the sprite hides on the state at once, with no `HIDE_DELAY`. W
   1. `SDL_WarpMouseInWindow(host position)` while still relative only moves SDL's internal position.
   2. `SDL_SetWindowRelativeMouseMode(false)` then warps the OS cursor there and flushes the motion queued by leaving relative mode.
   3. The one motion Windows reports for that warp is dropped by target.
-  
+
   The host's cursor is already at the target, so nothing is sent.
 - **Following host moves.** `SDL_WarpMouseInWindow` in absolute mode, with its motion dropped by target. Only when focused, with the mouse over the video, and with no switch pending.
 - **Confinement.** `SDL_SetWindowMouseRect` with the mapped clip when `clip_confines_cursor()`, otherwise `NULL`. Relative mode ignores it anyway (`SDL_HINT_MOUSE_RELATIVE_MODE_CENTER`).
