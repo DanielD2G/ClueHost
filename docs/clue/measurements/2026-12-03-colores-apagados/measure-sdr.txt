@@ -1,0 +1,1 @@
+22:25 sdr: vsync=16.6667ms | SF 1x=99.6% 2x=0.3% 3x+=0.1% sd=1.63ms | queue->present p50=19.76 p90=22.21 p99=26.36 | net[p50=0.00 p95=0.02 p99=0.13] decode[p50=2.70 p95=3.63 p99=4.17] out->release[p50=0.47 p95=0.76 p99=1.16] complete->screen[p50=19.97 p95=27.51 p99=28.63] | beat 0.0 (stream 154.6918 fps, panel 59.9967 Hz) s | 20261203-222530

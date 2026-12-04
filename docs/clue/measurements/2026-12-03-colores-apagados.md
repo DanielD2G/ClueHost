@@ -54,3 +54,40 @@ Ninguna se puede ver con una captura de pantalla, porque las dos están después
 ## Arreglo
 
 No hace falta cambiar código en el host ni en Clue: la cadena SDR es exacta y no tiene costo extra por frame. Si la diferencia es la causa 1, la solución que conserva lo que el usuario ve en la PC es **activar HDR en Clue**. La tablet soporta HDR10 y el host ya convierte el escritorio SDR a PQ (con RTX HDR TrueHDR si está activo). El costo por frame es un encode Main10 y la conversión a P010, que hay que medir contra la línea base antes de dejarlo como valor por defecto. Si la diferencia es la causa 2, alcanza con cambiar el ajuste de la tablet.
+
+## HDR medido
+
+Sesión Desktop real con **Enable HDR (Experimental)** activado en los ajustes de Clue. No cambié ningún valor por defecto en el código. Usé la misma resolución y los mismos fps que la línea base SDR: 3040×1904, HEVC, ~155 fps de stream sobre el panel a 60 Hz. En el host había un patrón animado ([`patron.html`](2026-12-03-colores-apagados/patron.html)). La latencia viene de la herramienta `measure.sh` de Clue (frametimeline de SurfaceFlinger y traza `ClueTrace`) y del log del host.
+
+### HDR10/PQ de punta a punta
+
+| Etapa | Evidencia |
+|---|---|
+| Host: pantalla virtual | Advanced Color activado durante la sesión |
+| Host: captura | `R16G16B16A16_FLOAT` (FP16) en vez de BGRA8 |
+| Host: colorspace | Rec. 2020 + ST 2084 (PQ), 10 bits, metadatos HDR con 1015 nits de pico |
+| Host: NVENC | HEVC P1 **Main10** |
+| Cliente: decoder `c2.qti` | `color-standard=6` (BT2020), `color-transfer=6` (ST2084) |
+| Cliente: Clue | `Display HDR mode enabled` |
+| Tablet: capa en SurfaceFlinger | dataspace `BT2020_ITU_PQ`, `whitePointNits≈606` |
+
+### Latencia SDR → HDR
+
+| Métrica | SDR | HDR |
+|---|---|---|
+| Encode NVENC (media, log del host) | 1.42 ms | 1.44 ms |
+| Snapshot → encode (host) | 0.13 ms | 0.14 ms |
+| Decode p50 / p95 / p99 | 2.70 / 3.63 / 4.17 ms | 2.72 / 3.59 / 4.11 ms |
+| Cola → pantalla p50 / p90 / p99 | 19.76 / 22.21 / 26.36 ms | 19.87 / 22.24 / 25.58 ms |
+| Cadencia de SF en 1× | 99.6 % | 99.8 % |
+
+Las diferencias quedan dentro del ruido entre corridas: **HDR no tiene un costo de latencia medible** ni en el host ni en el cliente. Las líneas crudas están en [`measure-sdr.txt`](2026-12-03-colores-apagados/measure-sdr.txt) y [`measure-hdr.txt`](2026-12-03-colores-apagados/measure-hdr.txt).
+
+### Capturas
+
+- [`screencap-sdr.png`](2026-12-03-colores-apagados/screencap-sdr.png): idéntica al patrón (±1), igual que en la medición de arriba.
+- [`screencap-hdr.png`](2026-12-03-colores-apagados/screencap-hdr.png): `screencap` convierte las capas HDR a sRGB con el tone mapper de SurfaceFlinger, así que **no muestra lo que emite el panel**. En esa conversión el blanco queda en `c8c9c9`, el gris `808080` en `666666`, el `e0e0e0` en `b1b1b1` y el `c04020` en `8d3d29`. Los primarios se ven menos saturados (rojo `b92623`, verde `57c83e`, azul `170bbe`). Con una captura no se puede saber si en el panel la imagen también se ve más oscura o si solo es un efecto de la conversión. Para saberlo hace falta medir el panel con un colorímetro o comparar a ojo.
+
+### Recomendación
+
+**No activar HDR por defecto.** Con HDR, Windows mapea el escritorio y los juegos SDR al sRGB exacto dentro del contenedor PQ: no ganan saturación ni brillo frente al stream SDR, que ya es exacto. Lo único que se agrega es una conversión de tono más en la tablet (SDR→PQ en el host, PQ→panel en SF), y no podemos verificar su resultado con capturas. El ajuste conviene **activarlo a mano para juegos con HDR nativo o RTX HDR**, porque su costo de latencia es nulo. Por lo tanto, la queja de colores apagados sigue teniendo las dos causas de arriba (la referencia realzada en la PC y el modo de color de la tablet), y HDR no la resuelve en el escritorio.
