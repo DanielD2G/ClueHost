@@ -75,8 +75,21 @@ if (-not $OutRoot) {
     $OutRoot = Join-Path $temp ('cluehost-vhf-signed-' + [Guid]::NewGuid().ToString('N'))
 }
 
-# A secret set through a pipe may keep its trailing newline; a password never ends in one.
-$password = "$env:CLUEHOST_GAMEPAD_PFX_PASSWORD".TrimEnd("`r", "`n")
+# The PFX from its base64 secret. A secret set through a pipe may carry a BOM and line breaks,
+# and certutil -encode adds -----BEGIN/END----- lines: none of that is key material.
+function ConvertFrom-PfxSecret([string]$Value) {
+    $text = [regex]::Replace($Value, '(?m)^-----(BEGIN|END)[^\r\n]*-----\s*$', '')
+    $text = [regex]::Replace($text, '\s', '').Replace([string][char]0xFEFF, '')
+    $bad = @($text.ToCharArray() | Where-Object { $_ -notmatch '[A-Za-z0-9+/=]' } | Sort-Object -Unique | ForEach-Object { 'U+{0:X4}' -f [int]$_ })
+    if ($bad.Count -or $text.Length % 4 -ne 0) {
+        # Which characters are wrong and how long it is: enough to fix the secret, nothing of the key.
+        throw "CLUEHOST_GAMEPAD_PFX_BASE64 isn't base64 ($($text.Length) characters after removing whitespace$(if ($bad.Count) { '; not base64: ' + ($bad -join ' ') })). Set it again with tools/clue/new-signing-cert.ps1's command, or: [Convert]::ToBase64String([IO.File]::ReadAllBytes('<pfx>')) | gh secret set CLUEHOST_GAMEPAD_PFX_BASE64"
+    }
+    return [Convert]::FromBase64String($text)
+}
+
+# A secret set through a pipe may keep a BOM and its trailing newline; a password has neither.
+$password = "$env:CLUEHOST_GAMEPAD_PFX_PASSWORD".TrimStart([char]0xFEFF).TrimEnd("`r", "`n")
 if (-not $fromSecret -and -not $password) {
     $secure = Read-Host -AsSecureString "Password for $PfxPath"
     $password = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
@@ -86,7 +99,7 @@ try {
     if ($fromSecret) {
         $dir = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
         $tempPfx = Join-Path $dir ('cluehost-gamepad-' + [Guid]::NewGuid().ToString('N') + '.pfx')
-        [IO.File]::WriteAllBytes($tempPfx, [Convert]::FromBase64String($env:CLUEHOST_GAMEPAD_PFX_BASE64))
+        [IO.File]::WriteAllBytes($tempPfx, (ConvertFrom-PfxSecret $env:CLUEHOST_GAMEPAD_PFX_BASE64))
         $PfxPath = $tempPfx
     }
     # sign_daily_gamepad.ps1 reads the password from this variable, never the command line.
