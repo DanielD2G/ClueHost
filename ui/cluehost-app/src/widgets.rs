@@ -146,7 +146,15 @@ pub fn section_header(title: impl AsRef<str>, aside: impl Into<SharedString>) ->
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(Theme::TEXT_DIM)
         .whitespace_nowrap()
-        .child(tracked(title.as_ref()))
+        // Hair spaces would make a screen reader spell the title out: the label carries
+        // the plain title.
+        .child(
+            div()
+                .id(SharedString::from(format!("section-{}", title.as_ref())))
+                .role(gpui::Role::Heading)
+                .aria_label(SharedString::from(title.as_ref().to_string()))
+                .child(tracked(title.as_ref())),
+        )
         .child(div().flex_1().h(px(1.)).bg(Theme::LINE))
         .when(!aside.is_empty(), |d| d.child(aside))
 }
@@ -768,13 +776,14 @@ impl RenderOnce for Tab {
 
 // ---------- Menus ----------
 
-/// DroidDeck's `AnchoredMenu` panel: graphite at 95 % with a 22 % signal-blue border,
+/// DroidDeck's `AnchoredMenu` panel: opaque graphite (no backdrop blur here, so no translucency) with a 22 % signal-blue border,
 /// radius 12, a big soft shadow and 6 px in. `m` fades it and drops it into place (gpui
 /// can't scale an element, so a 6 px drop stands in for the scale from 0.94).
 pub fn menu_panel(id: impl Into<ElementId>, m: motion::MenuMotion) -> Stateful<Div> {
     div()
         .id(id.into())
-        .occlude()
+        // A closing menu lets clicks through to what it is fading off.
+        .when(!m.closing, |d| d.occlude())
         .flex()
         .flex_col()
         .min_w(px(220.))
@@ -784,7 +793,7 @@ pub fn menu_panel(id: impl Into<ElementId>, m: motion::MenuMotion) -> Stateful<D
         .opacity(m.progress)
         .p(px(6.))
         .rounded(Theme::ROW_RADIUS)
-        .bg(Theme::SURFACE_VARIANT_95)
+        .bg(Theme::SURFACE_VARIANT)
         .border_1()
         .border_color(Theme::MENU_BORDER)
         .shadow(vec![soft_shadow()])
@@ -964,40 +973,69 @@ pub fn field_frame(focused: bool, pad: f32) -> Div {
     }
 }
 
-/// A keycap and its label (the Esc hint), like DroidDeck's bumper keys.
+/// A keycap and its label (the Esc hint), like DroidDeck's bumper keys. The label brightens
+/// on the shared hover tween.
 pub fn hint(
     id: impl Into<ElementId>,
     key: &'static str,
     label: &'static str,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .gap(px(10.))
-        .text_size(px(14.))
-        .text_color(Theme::TEXT_DIM)
-        .cursor_pointer()
-        .hover(|d| d.text_color(Theme::TEXT))
-        .on_click(on_click)
-        .child(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .h(px(28.))
-                .px(px(8.))
-                .rounded(px(7.))
-                .bg(Theme::SURFACE_VARIANT)
-                .border_1()
-                .border_color(Theme::LINE2)
-                .text_size(px(12.))
-                .font_weight(gpui::FontWeight::BOLD)
-                .child(key),
-        )
-        .child(label)
+) -> Hint {
+    Hint {
+        id: id.into(),
+        key,
+        label,
+        on_click: Rc::new(on_click),
+    }
+}
+
+#[derive(IntoElement)]
+pub struct Hint {
+    id: ElementId,
+    key: &'static str,
+    label: &'static str,
+    on_click: ClickHandler,
+}
+
+impl RenderOnce for Hint {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let hover = hovered(self.id.clone(), window, cx);
+        let t = ease_to(
+            motion::child_id(self.id.clone(), "hot"),
+            hover.on,
+            motion::HOVER_MS,
+            window,
+            cx,
+        );
+        let on_click = self.on_click.clone();
+        let el = div()
+            .id(self.id)
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .text_size(px(14.))
+            .text_color(mix(Theme::TEXT_DIM, Theme::TEXT, t))
+            .cursor_pointer()
+            .on_click(move |e, window, cx| on_click(e, window, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .h(px(28.))
+                    .px(px(8.))
+                    .rounded(px(7.))
+                    .bg(Theme::SURFACE_VARIANT)
+                    .border_1()
+                    .border_color(Theme::LINE2)
+                    .text_size(px(12.))
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .child(self.key),
+            )
+            .child(self.label);
+        track_hover(el, &hover)
+    }
 }
 
 #[cfg(test)]

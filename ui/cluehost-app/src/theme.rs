@@ -32,8 +32,6 @@ impl Theme {
     pub const SURFACE: Rgba = hex(0x121417, 0xFF);
     /// Fields, chips, menus, the tab strip and the off track of a toggle `#1A1D22`.
     pub const SURFACE_VARIANT: Rgba = hex(0x1A1D22, 0xFF);
-    /// Menus and popovers: `#1A1D22` at 95 %.
-    pub const SURFACE_VARIANT_95: Rgba = alpha(0x1A1D22, 95);
     /// Group border, row dividers and the section hairline `#262A31`.
     pub const LINE: Rgba = hex(0x262A31, 0xFF);
     /// Field, chip and tab-strip border `#343A43`.
@@ -148,12 +146,11 @@ mod tests {
 
     #[test]
     fn derived_alphas() {
-        // 14 % → 36/255, 10 % → 26, 16 % → 41, 22 % → 56, 95 % → 242, 5 % → 13, 7 % → 18.
+        // 14 % → 36/255, 10 % → 26, 16 % → 41, 22 % → 56, 5 % → 13, 7 % → 18.
         assert_eq!(u32::from(Theme::SELECTED), 0x1A9FFF24);
         assert_eq!(u32::from(Theme::HIGHLIGHT), 0x1A9FFF1A);
         assert_eq!(u32::from(Theme::TAB_HOVER), 0x1A9FFF29);
         assert_eq!(u32::from(Theme::MENU_BORDER), 0x1A9FFF38);
-        assert_eq!(u32::from(Theme::SURFACE_VARIANT_95), 0x1A1D22F2);
         assert_eq!(u32::from(Theme::HOVER), 0xFFFFFF0D);
         assert_eq!(u32::from(Theme::HOVER_STRONG), 0xFFFFFF12);
     }
