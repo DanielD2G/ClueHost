@@ -22,7 +22,8 @@ use gpui::component::tooltip::Tooltip;
 use gpui::prelude::*;
 use gpui::{
     div, px, uniform_list, AnyElement, AnyWindowHandle, Context, Entity, Focusable,
-    FontWeight, Rgba, SharedString, Subscription, Task, UniformListScrollHandle, Window,
+    FontWeight, Rgba, ScrollStrategy, ScrollEvent, SharedString, Subscription, Task,
+    UniformListScrollHandle, Window,
 };
 use model::*;
 use serde_json::Value;
@@ -63,15 +64,29 @@ pub fn level_color(level: Level) -> Rgba {
     }
 }
 
-/// The strip's summary: "1,204 lines · 3 warnings · 1 error".
-pub fn summary(lines: usize, warnings: usize, errors: usize) -> String {
+/// The strip's summary from the level filters' own counts (`LogModel::counts`), so each
+/// number is the one beside its filter: "1,204 lines · 3 warnings or worse · 1 error".
+pub fn summary(counts: [usize; 4]) -> String {
     let plural = |n: usize, one: &str, many: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {many}") };
+    let [lines, _, warnings, errors] = counts;
     format!(
         "{} \u{b7} {} \u{b7} {}",
         plural(lines, "line", "lines"),
-        plural(warnings, "warning", "warnings"),
+        plural(warnings, "warning or worse", "warnings or worse"),
         plural(errors, "error", "errors")
     )
+}
+
+/// Whether the list follows the end after a wheel turn of `dy` (up is positive): up stops
+/// it; down starts it again once the list is at its end (`at_end`, read the frame after).
+pub fn follow_after_wheel(follow: bool, dy: f32, at_end: Option<bool>) -> bool {
+    if dy > 0. {
+        false
+    } else if dy < 0. && at_end != Some(false) && at_end.is_some() {
+        true
+    } else {
+        follow
+    }
 }
 
 pub struct LogsView {
@@ -86,6 +101,11 @@ pub struct LogsView {
     /// Indices into the model of the lines that pass the filter and the search.
     shown: Vec<usize>,
     scroll: UniformListScrollHandle,
+    /// The list sticks to the newest line. Scrolling up stops it; scrolling back down to the
+    /// end, a new filter or search, or Jump to latest starts it again.
+    follow: bool,
+    /// A wheel turn down happened: the next frame checks whether it reached the end.
+    wheel_down: bool,
     poll: Option<Task<()>>,
     /// The last export: done, or the error.
     export_result: Option<Result<(), ()>>,
@@ -117,6 +137,8 @@ impl LogsView {
             query: String::new(),
             shown: Vec::new(),
             scroll: UniformListScrollHandle::new(),
+            follow: true,
+            wheel_down: false,
             poll: None,
             export_result: None,
             export_generation: 0,
@@ -239,18 +261,16 @@ impl LogsView {
 
     /// The list follows the end unless the user scrolled up.
     fn at_end(&self) -> bool {
-        self.scroll.0.borrow().deferred_scroll_to_item.is_some()
-            || self.scroll.is_scrolled_to_end().unwrap_or(true)
+        self.follow
     }
 
     /// Recomputes the shown lines. `jump` goes to the end (a new filter or search);
     /// otherwise the list stays put unless it was following the end.
     fn refilter(&mut self, jump: bool) {
-        let follow = jump || self.at_end();
-        self.shown = self.model.filtered(self.filter, &self.query);
-        if follow && !self.shown.is_empty() {
-            self.scroll.scroll_to_bottom();
+        if jump {
+            self.follow = true;
         }
+        self.shown = self.model.filtered(self.filter, &self.query);
     }
 
     fn set_filter(&mut self, filter: LevelFilter, cx: &mut Context<Self>) {
@@ -382,10 +402,10 @@ impl LogsView {
 
     fn render_detail(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let width = (f32::from(window.viewport_size().width) - LIST_W).max(320.);
-        let counts = self.model.counts("");
-        let warnings = counts[2] - counts[3];
+        // The same counts as the filters in the column, the search included.
+        let counts = self.model.counts(&self.query);
         let sub = if self.connected {
-            summary(counts[0], warnings, counts[3])
+            summary(counts)
         } else {
             DISCONNECTED_HINT.to_owned()
         };
@@ -394,7 +414,7 @@ impl LogsView {
             status_chip(ChipTone::Good, true, FOLLOWING).into_any_element()
         } else {
             btn("log-jump", JUMP_TO_LATEST, cx.listener(|t, _, _, cx| {
-                t.scroll.scroll_to_bottom();
+                t.follow = true;
                 cx.notify();
             }))
             .icon(Icon::ArrowDown)
@@ -456,8 +476,13 @@ impl LogsView {
         )
         .track_scroll(&self.scroll)
         .size_full()
-        // Jump to latest depends on where the list is.
-        .on_scroll(cx.listener(|_, _, _, cx| cx.notify()));
+        // Scrolling up leaves the end; down may come back to it.
+        .on_scroll(cx.listener(|t, e: &ScrollEvent, _, cx| {
+            let dy = f32::from(e.delta.pixel_delta(px(ROW_HEIGHT)).y);
+            t.follow = follow_after_wheel(t.follow, dy, None);
+            t.wheel_down |= dy < 0.;
+            cx.notify();
+        }));
         frame
             .font_family(Theme::FONT_MONO)
             .text_size(px(12.5))
@@ -513,6 +538,13 @@ impl Render for LogsView {
             self.query = q;
             self.refilter(true);
         }
+        if std::mem::take(&mut self.wheel_down) {
+            self.follow = follow_after_wheel(self.follow, -1., self.scroll.is_scrolled_to_end());
+        }
+        if self.follow && !self.shown.is_empty() {
+            // Every frame: a no-op while the last line is in view, a jump when lines arrive.
+            self.scroll.scroll_to_item(self.shown.len() - 1, ScrollStrategy::Bottom);
+        }
         let list = self.render_list_column(window, cx);
         let detail = self.render_detail(window, cx);
         let saved = match self.export_result {
@@ -547,8 +579,32 @@ mod tests {
 
     #[test]
     fn the_summary_counts_in_words() {
-        assert_eq!(summary(1, 0, 1), "1 line \u{b7} 0 warnings \u{b7} 1 error");
-        assert_eq!(summary(12, 3, 2), "12 lines \u{b7} 3 warnings \u{b7} 2 errors");
+        assert_eq!(summary([1, 1, 1, 1]), "1 line \u{b7} 1 warning or worse \u{b7} 1 error");
+        assert_eq!(summary([12, 9, 3, 2]), "12 lines \u{b7} 3 warnings or worse \u{b7} 2 errors");
+    }
+
+
+    #[test]
+    fn the_wheel_starts_and_stops_following() {
+        assert!(!follow_after_wheel(true, 30., Some(false)), "up leaves the end");
+        assert!(follow_after_wheel(true, 0., Some(false)), "no turn, no change");
+        assert!(!follow_after_wheel(false, -30., None), "down, end not known yet");
+        assert!(!follow_after_wheel(false, -30., Some(false)), "down, not at the end");
+        assert!(follow_after_wheel(false, -30., Some(true)), "down to the end follows again");
+    }
+
+    #[test]
+    fn every_summary_number_is_a_filter_count() {
+        let mut m = LogModel::default();
+        for level in [Level::Info, Level::Warning, Level::Warning, Level::Error] {
+            m.push(LogLine::new(level, "x"));
+        }
+        let c = m.counts("");
+        assert_eq!(c[2], 3, "the Warnings filter counts warnings and errors");
+        assert_eq!(
+            summary(c),
+            format!("{} lines \u{b7} {} warnings or worse \u{b7} {} error", c[0], c[2], c[3])
+        );
     }
 
     #[test]
