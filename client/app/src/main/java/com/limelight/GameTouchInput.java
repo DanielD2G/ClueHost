@@ -616,7 +616,8 @@ final class GameTouchInput {
 
     // Fingers beside the per-game touch controls reach the stream as one gesture of their own.
     boolean onTouchControlsPassthrough(View view, MotionEvent event) {
-        if (event.getActionMasked() == MotionEvent.ACTION_DOWN && game.overlays.isDebugOverlay() &&
+        if (game.externalPresentation == null && event.getActionMasked() == MotionEvent.ACTION_DOWN
+                && game.overlays.isDebugOverlay() &&
                 game.performanceOverlayScroll.getVisibility() == View.VISIBLE) {
             float x = event.getX() + game.gameTouchControls.getX(), y = event.getY() + game.gameTouchControls.getY();
             if (x >= game.performanceOverlayScroll.getX() && x < game.performanceOverlayScroll.getX() + game.performanceOverlayScroll.getWidth() &&

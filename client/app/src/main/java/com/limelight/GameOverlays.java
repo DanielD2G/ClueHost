@@ -35,6 +35,9 @@ final class GameOverlays {
     // The look last given to the overlay's views (Micro's size, the opacity), so a second's update leaves them alone.
     private Boolean styledMicro;
     private int styledOpacity = -1;
+    private Runnable detachOverlayPlacement;
+    private View attachedOverlayScroll;
+    private View.OnLayoutChangeListener overlayLayoutListener;
 
     private final Runnable expireStreamMenuHint = () -> dismissStreamMenuHint(true);
     private HardwareMetrics hardwareMetrics;
@@ -124,14 +127,98 @@ final class GameOverlays {
     }
 
     /**
+     * Binds the performance overlay to the active video display: the external HDMI {@link com.limelight.ui.StreamPresentation}
+     * when Video output renders there (nightjar#265), or the activity's own window otherwise.
+     */
+    void bindPerformanceOverlay() {
+        detachPerformanceOverlay();
+        View localScroll = game.findViewById(R.id.performanceOverlayScroll);
+        boolean external = game.externalPresentation != null;
+        if (external) {
+            if (localScroll != null) {
+                localScroll.setVisibility(View.GONE);
+            }
+            game.performanceOverlayScroll = game.externalPresentation.performanceOverlayScroll();
+            game.performanceOverlayView = game.externalPresentation.performanceOverlayView();
+        } else {
+            game.performanceOverlayScroll = localScroll;
+            game.performanceOverlayView = game.findViewById(R.id.performanceOverlay);
+        }
+        if (game.performanceOverlayScroll == null || game.performanceOverlayView == null) {
+            return;
+        }
+        applyPassiveFrameRateCategory();
+        com.limelight.ui.StreamGlass.dressHud(game.performanceOverlayScroll);
+        // AdaptiveLayout disables clipChildren on android.R.id.content while streaming; clipToOutline keeps
+        // the ScrollView's HWUI RenderNode clipped to its rounded GlassPanelDrawable bounds (nightjar#238).
+        game.performanceOverlayScroll.setClipToOutline(true);
+        if (external) {
+            game.performanceOverlayScroll.setOnTouchListener(null);
+        } else {
+            game.performanceOverlayScroll.setOnTouchListener((view, event) ->
+                    !isDebugOverlay() && game.touchInput.onOverlayTouch(view, event));
+        }
+        styledMicro = null;
+        styledOpacity = -1;
+        android.view.ViewGroup parent = external
+                ? game.externalPresentation.overlayContainer()
+                : (game.streamView != null ? (android.view.ViewGroup) game.streamView.getParent()
+                        : (android.view.ViewGroup) game.performanceOverlayScroll.getParent());
+        if (parent != null) {
+            attachOverlayPlacement(parent);
+        }
+    }
+
+    /** Cleanly removes placement listeners from the current performance overlay host. */
+    void detachPerformanceOverlay() {
+        if (detachOverlayPlacement != null) {
+            detachOverlayPlacement.run();
+            detachOverlayPlacement = null;
+        }
+        if (attachedOverlayScroll != null && overlayLayoutListener != null) {
+            attachedOverlayScroll.removeOnLayoutChangeListener(overlayLayoutListener);
+        }
+        attachedOverlayScroll = null;
+        overlayLayoutListener = null;
+    }
+
+    /**
+     * Tears down the external HDMI presentation overlay on disconnect/destroy so no placement listeners
+     * or dangling presentation views outlive the external display.
+     */
+    void teardownExternalOverlay() {
+        if (game.externalPresentation == null) {
+            return;
+        }
+        boolean boundToExternal = game.performanceOverlayScroll == game.externalPresentation.performanceOverlayScroll();
+        detachPerformanceOverlay();
+        game.externalPresentation.performanceOverlayScroll().setVisibility(View.GONE);
+        if (boundToExternal) {
+            View localScroll = game.findViewById(R.id.performanceOverlayScroll);
+            TextView localView = game.findViewById(R.id.performanceOverlay);
+            game.performanceOverlayScroll = localScroll;
+            game.performanceOverlayView = localView;
+            if (localScroll != null) {
+                localScroll.setVisibility(View.GONE);
+            }
+            styledMicro = null;
+            styledOpacity = -1;
+        }
+    }
+
+    /**
      * Puts the first-stream hint where it stands clear of the performance overlay and visible on-screen
      * controls: below them when they share the hint's columns at the top, at the top otherwise.
      */
     void placeStreamMenuHint() {
-        if (game.streamMenuHint != null && game.streamMenuHint.getVisibility() == View.VISIBLE &&
-                game.performanceOverlayScroll != null) {
-            com.limelight.ui.StreamMenuHint.place(
-                    game.streamMenuHint, game.performanceOverlayScroll, this::collectOverlayObstacles);
+        if (game.streamMenuHint != null && game.streamMenuHint.getVisibility() == View.VISIBLE) {
+            View localOverlay = game.externalPresentation == null
+                    ? game.performanceOverlayScroll
+                    : game.findViewById(R.id.performanceOverlayScroll);
+            if (localOverlay != null) {
+                com.limelight.ui.StreamMenuHint.place(
+                        game.streamMenuHint, localOverlay, this::collectOverlayObstacles);
+            }
         }
     }
 
@@ -205,9 +292,10 @@ final class GameOverlays {
      * less (PerformanceOverlay.textAlpha). The corner, its margin and the cutout insets stay as they are.
      */
     private void styleOverlay(boolean micro) {
+        if (game.performanceOverlayScroll == null || game.performanceOverlayView == null) return;
         int opacity = game.prefConfig != null ? game.prefConfig.overlayOpacity : PerformanceOverlay.OPACITY_DEFAULT;
         if (Boolean.valueOf(micro).equals(styledMicro) && opacity == styledOpacity) return;
-        float density = game.getResources().getDisplayMetrics().density;
+        float density = game.performanceOverlayScroll.getResources().getDisplayMetrics().density;
         if (!Boolean.valueOf(micro).equals(styledMicro)) {
             int horizontal = Math.round((micro ? 5 : 8) * density);
             int vertical = Math.round((micro ? 2 : 4) * density);
@@ -241,7 +329,7 @@ final class GameOverlays {
         android.view.ViewGroup parent = (android.view.ViewGroup) game.performanceOverlayScroll.getParent();
         java.util.List<android.graphics.Rect> probe = new java.util.ArrayList<>();
         collectOverlayObstacles(probe);
-        int margin = Math.round((probe.isEmpty() ? 12 : 8) * game.getResources().getDisplayMetrics().density);
+        int margin = Math.round((probe.isEmpty() ? 12 : 8) * game.performanceOverlayScroll.getResources().getDisplayMetrics().density);
         com.limelight.ui.OverlayPlacement.Spot spot = com.limelight.ui.OverlayPlacement.place(
                 game.performanceOverlayScroll, parent, this::collectOverlayObstacles, margin, corner);
         if (spot != null) alignOverlayText(spot);
@@ -250,12 +338,14 @@ final class GameOverlays {
     }
 
     void attachOverlayPlacement(android.view.ViewGroup parent) {
-        com.limelight.ui.OverlayPlacement.attach(game.performanceOverlayScroll, parent,
+        detachPerformanceOverlay();
+        detachOverlayPlacement = com.limelight.ui.OverlayPlacement.attach(game.performanceOverlayScroll, parent,
                 this::collectOverlayObstacles, () -> game.overlayCorner, this::alignOverlayText);
         // New statistics change the overlay's size, and its corner moves it; the hint follows both after the
         // layout that says where the overlay went, so the two never sit on each other.
-        game.performanceOverlayScroll.addOnLayoutChangeListener((view, left, top, right, bottom,
-                oldLeft, oldTop, oldRight, oldBottom) -> placeStreamMenuHint());
+        attachedOverlayScroll = game.performanceOverlayScroll;
+        overlayLayoutListener = (view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> placeStreamMenuHint();
+        game.performanceOverlayScroll.addOnLayoutChangeListener(overlayLayoutListener);
     }
 
     // Lines of different widths hug the side the overlay sits on. Set only when the side changes.
@@ -348,9 +438,10 @@ final class GameOverlays {
         return ((View) game.performanceOverlayView.getParent()).findViewById(R.id.performanceOverlayColumn2);
     }
 
-    // Only Debug mode scrolls (on touchscreens): Compact and Statistics always fit on screen via OverlayFit.
+    // Only Debug mode scrolls (on touchscreens): Compact, Statistics, and external HDMI output always fit on screen via OverlayFit.
     private boolean overlayCanScroll() {
         return isDebugOverlay()
+                && game.externalPresentation == null
                 && game.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN)
                 && !game.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);
     }
@@ -362,6 +453,7 @@ final class GameOverlays {
 
     // The on-screen gamepad, its layout button, per-game buttons and the key toolbar stay uncovered.
     private void collectOverlayObstacles(java.util.List<Rect> out) {
+        if (game.externalPresentation != null) return;
         View parent = (View) game.performanceOverlayScroll.getParent();
         if (game.modernController != null && game.prefConfig.onscreenController) game.modernController.collectVisibleBounds(out);
         if (game.micButton != null) com.limelight.ui.OverlayPlacement.addVisible(game.micButton, parent, out);

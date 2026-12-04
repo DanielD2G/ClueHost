@@ -256,15 +256,31 @@ public class StreamGlassTest {
             activity.setTheme(R.style.StreamTheme);
             GlassPanelDrawable panel = GlassPanelDrawable.hud(activity, new float[8]);
             int recipe = panel.fillColor();
+            int recipeAlpha = Color.alpha(recipe);
             panel.setFillOpacity(1f);
-            assertEquals("100% is opaque", 0xFF, Color.alpha(panel.fillColor()));
+            assertEquals("100% keeps the recipe fill alpha", recipeAlpha, Color.alpha(panel.fillColor()));
             assertEquals("in the recipe's colour", recipe & 0xFFFFFF, panel.fillColor() & 0xFFFFFF);
             panel.setFillOpacity(0.5f);
-            assertEquals(0x80, Color.alpha(panel.fillColor()));
-            // The PC keyboard as the desktop controls: the panel takes the setting, the keys stay opaque.
+            assertEquals("50% scales the recipe fill alpha", Math.round(recipeAlpha * 0.5f), Color.alpha(panel.fillColor()));
+            // Rubylight #145: the PC keyboard tray scales softer than the keys below 100% so the two layers stay translucent.
             PcKeyboardOverlay overlay = new PcKeyboardOverlay(activity, "auto", 50, 50, (vk, down, modifiers) -> { }, () -> { });
             assertEquals(1f, overlay.getAlpha(), 0);
-            assertEquals(0x80, Color.alpha(((GlassPanelDrawable) overlay.getBackground()).fillColor()));
+            float expectedTrayFactor = PcKeyboardOverlay.panelOpacity(50);
+            assertTrue("tray backdrop scales softer than key caps (0.5 * 0.6 = 0.30)", expectedTrayFactor < 0.30f);
+            assertEquals(Math.round(recipeAlpha * expectedTrayFactor),
+                    Color.alpha(((GlassPanelDrawable) overlay.getBackground()).fillColor()));
+            overlay.setOpacityPercent(100);
+            assertEquals("100% restores the recipe fill alpha", recipeAlpha,
+                    Color.alpha(((GlassPanelDrawable) overlay.getBackground()).fillColor()));
+        }
+
+        highContrast(true);
+        try (var controller = Robolectric.buildActivity(Stream.class).setup()) {
+            Activity activity = controller.get();
+            activity.setTheme(R.style.StreamTheme);
+            GlassPanelDrawable solid = GlassPanelDrawable.hud(activity, new float[8]);
+            solid.setFillOpacity(0.3f);
+            assertEquals("High Contrast HUD stays solid even when fill opacity is lowered", 0xFF, Color.alpha(solid.fillColor()));
         }
     }
 

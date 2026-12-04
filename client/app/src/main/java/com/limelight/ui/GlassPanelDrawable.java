@@ -97,8 +97,10 @@ public final class GlassPanelDrawable extends Drawable {
     }
 
     /**
-     * A user's opacity setting for the panel (0 to 1): the fill's own alpha, so 1 is opaque and the recipe's colour stays.
-     * Only the fill: what stands on the panel keeps its own.
+     * A user's opacity setting for the panel (0 to 1): scales the recipe fill's own alpha so 1 keeps the recipe
+     * and lower values let more of the stream through while keeping its colour. High Contrast ({@link GlassTier#SOLID})
+     * ignores reductions so its solid panel never drops below its contrast floor. Only the fill: what stands on the
+     * panel keeps its own.
      */
     public void setFillOpacity(float opacity) {
         fillOpacity = Math.max(0f, Math.min(1f, opacity));
@@ -108,7 +110,8 @@ public final class GlassPanelDrawable extends Drawable {
 
     private void setFill(int color) {
         baseFill = color;
-        int shown = fillOpacity < 0f ? color : ColorUtils.setAlphaComponent(color, Math.round(255 * fillOpacity));
+        int shown = (fillOpacity < 0f || (spec != null && spec.solid)) ? color
+                : ColorUtils.setAlphaComponent(color, Math.round(android.graphics.Color.alpha(color) * fillOpacity));
         fill.setColor(scaled(shown));
     }
 

@@ -524,6 +524,15 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
                 .getBoolean(JUMBO_FRAMES_PREF_STRING, false);
     }
 
+    /** Reads the live PC keyboard opacity setting (30–100%), falling back to {@code fallback} if unset. */
+    public static int readPcKeyboardOpacity(Context context, int fallback) {
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        int raw = prefs.contains(PC_KEYBOARD_OPACITY_PREF_STRING)
+                ? prefs.getInt(PC_KEYBOARD_OPACITY_PREF_STRING, fallback)
+                : fallback;
+        return Math.max(30, Math.min(100, raw));
+    }
+
     public static PreferenceConfiguration readPreferences(Context context) {
         return PreferenceReader.readGlobal(context);
     }
