@@ -6,6 +6,7 @@
 
 // standard includes
 #include <atomic>
+#include <functional>
 #include <thread>
 
 // local includes
@@ -27,6 +28,9 @@ namespace thread_pool_util {
     std::mutex _lock;
 
     std::atomic_bool _continue;
+
+    // Clue: per-worker setup (name, priority) run at the start of each worker thread.
+    std::function<void()> _on_thread_start;
 
   public:
     ThreadPool():
@@ -75,7 +79,8 @@ namespace thread_pool_util {
       return future;
     }
 
-    void start(int threads) {
+    void start(int threads, std::function<void()> on_thread_start = {}) {
+      _on_thread_start = std::move(on_thread_start);
       _continue.store(true, std::memory_order_release);
 
       _thread.resize(threads);
@@ -101,6 +106,9 @@ namespace thread_pool_util {
   public:
     void _main() {
       platf::set_thread_name("TaskPool::worker");
+      if (_on_thread_start) {
+        _on_thread_start();
+      }
       while (_continue.load(std::memory_order_acquire)) {
         if (auto task = this->pop()) {
           (*task)->run();

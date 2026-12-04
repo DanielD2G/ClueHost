@@ -915,6 +915,10 @@ namespace platf {
     int width, height;
     int logical_width, logical_height;
     std::string input_output_name;
+#ifdef __linux__
+    // Connector actually opened, used to verify explicit switches before delivering frames.
+    std::string captured_connector;
+#endif
 
   protected:
     // collect capture timing data (at loglevel debug)
@@ -978,7 +982,7 @@ namespace platf {
    * @brief Name the current thread for use with development tools.
    * @note On Linux this will be truncated after 15 characters.
    */
-  void set_thread_name(const std::string &name);
+  void set_thread_name(std::string_view name);
 
   void enable_mouse_keys();
 
@@ -1047,6 +1051,11 @@ namespace platf {
     // Output: a rejected segmented batch may be retried as individual packets.
     // Terminal errors, cancellation and exhausted pressure retries forbid that.
     bool allow_fallback {true};
+    // Windows only: a segmented message repeatedly would block. The video
+    // sender can try individual datagrams on a later frame.
+    bool segmented_send_would_block {false};
+    // Native error from the failed batch (zero when no socket error is available).
+    int socket_error {0};
 
     /**
      * @brief Returns a payload buffer descriptor for the given payload offset.
@@ -1081,6 +1090,10 @@ namespace platf {
     uint16_t target_port;
     boost::asio::ip::address &source_address;
     std::function<bool()> send_cancelled {};
+    // Windows video recovery attempts each datagram once on the shared sender.
+    bool retry_on_pressure {true};
+    // Native error from the failed datagram.
+    int socket_error {0};
   };
 
   bool send(send_info_t &send_info);

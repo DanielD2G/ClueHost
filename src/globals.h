@@ -14,6 +14,15 @@
 extern thread_pool_util::ThreadPool task_pool;
 
 /**
+ * @brief Clue: a dedicated single-threaded, high-priority pool for input work.
+ *
+ * Every input task (packet injection, key repeats, touch/pen repeats, controller
+ * timers and feedback) runs here, so input state stays serialized on one thread
+ * without queueing behind unrelated work on @ref task_pool.
+ */
+extern thread_pool_util::ThreadPool input_task_pool;
+
+/**
  * @brief A boolean flag to indicate whether the cursor should be displayed.
  */
 extern bool display_cursor;
@@ -57,5 +66,11 @@ namespace mail {
   MAIL(hdr);
   MAIL(dynamic_bitrate);  // Runtime encoder bitrate change (kbps), posted from the HTTP /bitrate handler
 #undef MAIL
+
+  // The main loop and HTTP teardown both view this process event without
+  // consuming it. Session-local shutdown events are independent.
+  inline safe::mail_raw_t::event_t<bool> process_shutdown_event() {
+    return man ? man->event<bool>(shutdown) : nullptr;
+  }
 
 }  // namespace mail

@@ -1,0 +1,18 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Patron color 2</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+body{display:grid;grid-template-columns:1fr 1fr;height:100vh}
+.p{display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(3,1fr)}
+.s{display:grid;grid-template-rows:1fr 1fr 1fr}
+.hue{background:linear-gradient(90deg,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)}
+.ramp{background:linear-gradient(90deg,#000,#fff)}
+.sky{background:radial-gradient(circle at 30% 40%,#ffd36b 0 8%,transparent 9%),linear-gradient(180deg,#1e3c8c 0%,#e8704a 60%,#3a1c4a 61%,#120a24 100%)}
+.mv{position:fixed;left:0;bottom:0;width:6vw;height:2vh;background:#fff;animation:m 1s linear infinite}@keyframes m{from{transform:translateX(0)}to{transform:translateX(94vw)}}
+</style></head><body>
+<div class="p">
+<div style="background:#000"></div><div style="background:#fff"></div><div style="background:#f00"></div><div style="background:#0f0"></div>
+<div style="background:#00f"></div><div style="background:#808080"></div><div style="background:#ff0"></div><div style="background:#0ff"></div>
+<div style="background:#f0f"></div><div style="background:#202020"></div><div style="background:#e0e0e0"></div><div style="background:#c04020"></div>
+</div>
+<div class="s"><div class="hue"></div><div class="sky"></div><div class="ramp"></div></div>
+<div class="mv"></div></body></html>

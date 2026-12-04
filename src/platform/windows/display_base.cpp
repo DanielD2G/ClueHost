@@ -35,21 +35,23 @@ typedef enum _D3DKMT_GPU_PREFERENCE_QUERY_STATE : DWORD {
   D3DKMT_GPU_PREFERENCE_STATE_USER_SPECIFIED_GPU  ///< A specific GPU is preferred.
 } D3DKMT_GPU_PREFERENCE_QUERY_STATE;
 
+#include "capture_initialization.h"
 #include "display.h"
 #include "display_output_monitor.h"
-#include "src/platform/windows/ipc/display_settings_client.h"
 #include "game_activity.h"
 #include "misc.h"
 #include "src/config.h"
 #include "src/display_device.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
+#include "src/platform/windows/ipc/display_settings_client.h"
 #if defined(SUNSHINE_ENABLE_FRAME_PUSH_CAPTURE) && SUNSHINE_ENABLE_FRAME_PUSH_CAPTURE
 #include "src/platform/windows/display_frame_push.h"
 #endif
 #include "src/platform/windows/frame_push_capture_policy.h"
 #include "src/platform/windows/virtual_display.h"
 #include "src/video.h"
+#include "clue_vdd_health.h"
 #include "utf_utils.h"
 #include "wgc_capture_policy.h"
 
@@ -470,6 +472,10 @@ namespace platf::dxgi {
     auto pacing_diag_last_log = std::chrono::steady_clock::now();
     logging::min_max_avg_periodic_logger<double> pacing_phase_error_logger(debug, "WGC pacing re-anchor phase error", "ms");
 
+    // Clue: DWM present (LastPresentTime) -> snapshot. hostLatency01ms starts at the snapshot, so
+    // this is the part of host latency the client never sees.
+    logging::min_max_avg_periodic_logger<double> clue_present_to_snapshot_logger(info, "Clue capture present->snapshot latency", "ms", 10s);
+
     // Keep the display awake during capture. If the display goes to sleep during
     // capture, best case is that capture stops until it powers back on. However,
     // worst case it will trigger us to reinit DD, waking the display back up in
@@ -488,6 +494,22 @@ namespace platf::dxgi {
       }
 
       if (auto diag_now = std::chrono::steady_clock::now(); diag_now - pacing_diag_last_log >= 10s) {
+        // Clue: the driver host falling back to WARP throttles full-screen motion to ~50 fps.
+        // Log once per state change; the client was already warned at launch if it was known.
+        {
+          static bool last_problem = false;
+          const auto vdd = clue::vdd_health::query();
+          const auto problem = clue::vdd_health::problem_message(vdd);
+          if (problem.has_value() != last_problem) {
+            if (problem) {
+              BOOST_LOG(error) << "Clue: virtual display driver health: handles=" << vdd.handle_count
+                               << " software_rendering=" << (vdd.software_rendering ? "yes" : "no") << " -- " << *problem;
+            } else {
+              BOOST_LOG(info) << "Clue: virtual display driver health is back to normal (handles=" << vdd.handle_count << ")";
+            }
+            last_problem = problem.has_value();
+          }
+        }
         if (pacing_bust_woke_late || pacing_bust_snapshot_miss || pacing_phase_preserved || pacing_phase_reanchored) {
           BOOST_LOG(debug) << "WGC pacing bust mix: woke_late(a)=" << pacing_bust_woke_late
                            << " snapshot_miss(b)=" << pacing_bust_snapshot_miss
@@ -627,6 +649,12 @@ namespace platf::dxgi {
         return capture_e::reinit;
       }
 
+      if (status == capture_e::ok && img_out && img_out->frame_timestamp && img_out->host_processing_timestamp &&
+          *img_out->host_processing_timestamp >= *img_out->frame_timestamp) {
+        clue_present_to_snapshot_logger.collect_and_log(
+          std::chrono::duration<double, std::milli>(*img_out->host_processing_timestamp - *img_out->frame_timestamp).count());
+      }
+
       switch (status) {
         case platf::capture_e::reinit:
           BOOST_LOG(debug) << "Capture restart: source=backend phase=snapshot";
@@ -686,6 +714,7 @@ namespace platf::dxgi {
    * @param enumeration_only Specifies whether this test is occurring for display enumeration.
    */
   bool test_dxgi_duplication(adapter_t &adapter, output_t &output, bool enumeration_only) {
+    capture_initialization_display_unavailable = false;
     D3D_FEATURE_LEVEL featureLevels[] {
       D3D_FEATURE_LEVEL_11_1,
       D3D_FEATURE_LEVEL_11_0,
@@ -877,6 +906,8 @@ namespace platf::dxgi {
       !selected_adapter_luid && !adapter_name.empty();
     bool configured_adapter_present = false;
     bool configured_adapter_has_output = false;
+    bool matched_attached_output = false;
+    bool enumeration_failed = false;
     adapter_t::pointer adapter_p;
     for (int tries = 0; tries < 2; ++tries) {
       for (int x = 0;; ++x) {
@@ -886,6 +917,7 @@ namespace platf::dxgi {
           break;
         }
         if (FAILED(enumerate_adapter_status) || !adapter_p) {
+          enumeration_failed = true;
           BOOST_LOG(error) << "Failed to enumerate DXGI adapter " << x
                            << " [0x" << util::hex(enumerate_adapter_status).to_string_view() << ']';
           break;
@@ -894,6 +926,7 @@ namespace platf::dxgi {
 
         DXGI_ADAPTER_DESC1 adapter_desc {};
         if (FAILED(adapter_tmp->GetDesc1(&adapter_desc))) {
+          enumeration_failed = true;
           continue;
         }
 
@@ -914,6 +947,7 @@ namespace platf::dxgi {
             break;
           }
           if (FAILED(enumerate_output_status) || !output_p) {
+            enumeration_failed = true;
             BOOST_LOG(error) << "Failed to enumerate DXGI output " << y
                              << " [0x" << util::hex(enumerate_output_status).to_string_view() << ']';
             break;
@@ -922,6 +956,7 @@ namespace platf::dxgi {
 
           DXGI_OUTPUT_DESC desc {};
           if (FAILED(output_tmp->GetDesc(&desc))) {
+            enumeration_failed = true;
             continue;
           }
 
@@ -933,6 +968,9 @@ namespace platf::dxgi {
             continue;
           }
 
+          if (desc.AttachedToDesktop) {
+            matched_attached_output = true;
+          }
           if (desc.AttachedToDesktop && (skip_dd_test || test_dxgi_duplication(adapter_tmp, output_tmp, false))) {
             output = std::move(output_tmp);
             captured_output_desc = desc;
@@ -1008,6 +1046,12 @@ namespace platf::dxgi {
             << "Configured adapter_name '" << config::video.adapter_name
             << "' has no display attached to the desktop. Capture will not switch GPUs.";
         }
+      }
+      // Missing configured hardware is an adapter error, not a headless desktop.
+      if (enumeration_failed) {
+        capture_initialization_display_unavailable = false;
+      } else if (!matched_attached_output && configured_adapter_present) {
+        capture_initialization_display_unavailable = true;
       }
       BOOST_LOG(error) << "Failed to locate an output device"sv;
       return -1;
@@ -1624,6 +1668,7 @@ namespace platf {
     const video::config_t &config,
     const std::optional<adapter_id_t> &required_adapter
   ) {
+    dxgi::capture_initialization_display_unavailable = false;
     std::optional<LUID> required_adapter_luid;
     if (required_adapter) {
       required_adapter_luid = LUID {
@@ -1673,24 +1718,28 @@ namespace platf {
 
     if (hwdevice_type == mem_type_e::dxgi) {
       if (prefer_wgc_backend) {
+        dxgi::capture_initialization_display_unavailable = false;
         auto disp = dxgi::display_wgc_ipc_vram_t::create(config, display_name, required_adapter_luid);
         if (disp || wgc_requested || frame_push_wgc_fallback) {
           return disp;
         }
       }
 
+      dxgi::capture_initialization_display_unavailable = false;
       auto disp = std::make_shared<dxgi::display_ddup_vram_t>();
       if (!disp->init(config, display_name, required_adapter_luid)) {
         return disp;
       }
     } else if (hwdevice_type == mem_type_e::system) {
       if (prefer_wgc_backend) {
+        dxgi::capture_initialization_display_unavailable = false;
         auto disp = dxgi::display_wgc_ipc_ram_t::create(config, display_name, required_adapter_luid);
         if (disp || wgc_requested || frame_push_wgc_fallback) {
           return disp;
         }
       }
 
+      dxgi::capture_initialization_display_unavailable = false;
       auto disp = std::make_shared<dxgi::display_ddup_ram_t>();
       if (!disp->init(config, display_name, required_adapter_luid)) {
         return disp;

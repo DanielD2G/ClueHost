@@ -1,0 +1,1 @@
+22:29 hdr: vsync=16.6667ms | SF 1x=99.8% 2x=0.2% 3x+=0.0% sd=1.18ms | queue->present p50=19.87 p90=22.24 p99=25.58 | net[p50=0.00 p95=0.00 p99=0.00] decode[p50=2.72 p95=3.59 p99=4.11] out->release[p50=0.46 p95=0.76 p99=1.10] complete->screen[p50=20.03 p95=27.51 p99=28.48] | beat 0.0 (stream 155.3378 fps, panel 59.9967 Hz) s | 20261203-222949

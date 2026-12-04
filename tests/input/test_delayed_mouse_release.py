@@ -70,6 +70,8 @@ struct worker_t {
   }
   void fire() { take_timer()(); }
 } task_pool;
+auto &input_task_pool = task_pool;  // Clue: production input runs on input_task_pool
+inline void clue_record_input_latency(std::chrono::steady_clock::time_point) {}
 namespace thread_pool_util { using ThreadPool = worker_t; }
 namespace task_pool_util { using TaskPool = worker_t; }
 #define DISABLE_LEFT_BUTTON_DELAY ((worker_t::task_id_t) 0x01)
@@ -127,6 +129,9 @@ struct gamepad_t {
   worker_t::task_id_t back_timeout_id = nullptr;
   platf::gamepad_state_t gamepad_state;
   bool guide_key_down = false;
+  bool synthetic_home_down = false;
+  worker_t::task_id_t home_release_id = nullptr;
+  std::uint64_t back_timeout_generation = 0, home_release_generation = 0;
   button_state_e back_button_state = button_state_e::NONE;
 };
 namespace util::endian {

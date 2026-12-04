@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<!--
+  Option 0 — Current. Faithful rebuild of the GPUI app at commit 851c6ba6f
+  (ref/current-pairing.png): left sidebar with "ClueHost" + one pill, one big card
+  with banner, PIN boxes, name field, primary button, device rows, status footer.
+  Variables mirror ui/cluehost-app/src/theme.rs (Theme::BG, SURFACE, ...).
+-->
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClueHost · Actual</title>
+<style>
+  :root{
+    --bg:#0B0F14; --surface:#151C27; --card:#1A2230;
+    --row:rgba(255,255,255,.08); --divider:rgba(255,255,255,.12);
+    --accent:#7CC4FF; --text:#FFFFFF; --text-dim:rgba(255,255,255,.70);
+    --focus-glow:#E8F1FF; --card-radius:14px; --row-height:56px;
+    --font:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:#000;font-family:var(--font);color:var(--text)}
+  body{min-height:100vh;display:grid;place-items:center;padding:24px}
+  .win{width:1000px;max-width:100%;height:720px;background:var(--bg);border:1px solid var(--divider);border-radius:8px;overflow:hidden;display:grid;grid-template-rows:32px 1fr 48px}
+  .titlebar{display:flex;align-items:center;gap:10px;padding:0 12px;font-size:13px;background:#000;color:var(--text)}
+  .titlebar .dot{width:14px;height:14px;border-radius:50%;background:var(--text-dim)}
+  .titlebar .ctl{margin-left:auto;display:flex;gap:28px;color:var(--text-dim);font-size:14px}
+  .main{display:grid;grid-template-columns:230px 1fr;min-height:0}
+  .nav{background:var(--surface);border-right:1px solid var(--divider);padding:28px 20px}
+  .nav h1{font-size:20px;font-weight:600;margin:0 0 24px 6px}
+  .pill{height:44px;border-radius:22px;background:var(--row);color:var(--accent);display:flex;align-items:center;padding:0 18px;font-size:16px}
+  .content{padding:34px;overflow:auto}
+  .card{background:var(--card);border-radius:var(--card-radius);padding:28px;max-width:660px}
+  .card h2{font-size:22px;font-weight:600;margin:0 0 20px}
+  .banner{border:1px solid var(--accent);background:rgba(124,196,255,.12);border-radius:12px;padding:16px 18px;font-size:15px}
+  .label{color:var(--text-dim);font-size:14px;margin:22px 0 10px}
+  .pin{display:flex;gap:12px}
+  .pin div{width:56px;height:56px;border-radius:10px;background:var(--row);border:1px solid rgba(255,255,255,.2);display:grid;place-items:center;font-size:24px}
+  .pin .active{border:2px solid var(--focus-glow);box-shadow:0 0 14px rgba(232,241,255,.5);background:rgba(255,255,255,.25)}
+  .field{width:330px;height:40px;border-radius:8px;background:var(--row);border:1px solid rgba(255,255,255,.2);display:flex;align-items:center;padding:0 22px;font-size:15px}
+  .btn{display:inline-flex;align-items:center;height:40px;padding:0 18px;border-radius:20px;font-size:16px;font-weight:600;border:0;font-family:inherit}
+  .btn.primary{background:rgba(124,196,255,.35);color:rgba(255,255,255,.35);margin-top:18px}
+  .btn.sec{background:var(--row);color:var(--text)}
+  hr{border:0;border-top:1px solid var(--divider);margin:24px 0}
+  .row{height:var(--row-height);background:var(--row);border-radius:var(--card-radius);display:flex;align-items:center;gap:12px;padding:0 10px 0 16px;margin-bottom:8px;font-size:16px}
+  .row .name{flex:1}
+  .chip{background:rgba(124,196,255,.16);color:var(--accent);border-radius:12px;padding:3px 10px;font-size:13px}
+  .right{display:flex;justify-content:flex-end;margin-top:6px}
+  .foot{background:var(--surface);border-top:1px solid var(--divider);display:flex;align-items:center;gap:12px;padding:0 20px;font-size:14px;color:var(--text-dim)}
+  .foot i{width:8px;height:8px;border-radius:50%;background:var(--accent)}
+</style>
+</head>
+<body>
+<div class="win">
+  <div class="titlebar"><span class="dot"></span>ClueHost<span class="ctl"><span>&#8211;</span><span>&#9633;</span><span>&#10005;</span></span></div>
+  <div class="main">
+    <nav class="nav"><h1>ClueHost</h1><div class="pill">Emparejar</div></nav>
+    <section class="content">
+      <div class="card">
+        <h2>Emparejar</h2>
+        <div class="banner">Un dispositivo quiere emparejarse. Ingresá el PIN que muestra la tablet.</div>
+        <div class="label">PIN</div>
+        <div class="pin"><div>3</div><div>3</div><div class="active"></div><div></div></div>
+        <div class="label">Nombre del dispositivo</div>
+        <div class="field">Tablet</div>
+        <button class="btn primary">Emparejar</button>
+        <hr>
+        <div class="row"><span class="name">Tablet de Daniel</span><span class="chip">Conectado</span><button class="btn sec">Desemparejar</button></div>
+        <div class="row"><span class="name">Tele del living</span><button class="btn sec">Desemparejar</button></div>
+        <div class="right"><button class="btn sec">Desemparejar todos</button></div>
+      </div>
+    </section>
+  </div>
+  <div class="foot"><i></i>Conectado a PC-DE-PRUEBA · 2026.12.1-test</div>
+</div>
+</body>
+</html>

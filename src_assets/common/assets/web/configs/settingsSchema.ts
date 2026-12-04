@@ -417,6 +417,9 @@ const virtualDisplayCustomizationFields = (): SettingsField[] => [
     labelKey: 'ui.settings.fields.wayland_hdr_compatibility.label',
     descriptionKey: 'ui.settings.fields.wayland_hdr_compatibility.description',
     visibleWhen: { key: 'virtual_display_mode', notEquals: 'disabled' },
+  }),  boolean('virtual_display_keep_while_paused', {
+    platform: 'macos',
+    visibleWhen: { key: 'virtual_display_mode', notEquals: 'disabled' },
   }),
 ];
 
@@ -631,7 +634,7 @@ export const settingsCategories: SettingsCategory[] = [
           extendedField('qsv_preset', { encoderFamily: 'intel', platform: 'windows' }),
           extendedField('amd_quality', { encoderFamily: 'amd', platform: 'windows' }),
           number('fec_percentage', {
-            min: 1,
+            min: 0,
             max: 255,
             step: 1,
             labelKey: 'ui.settings.fields.fec_percentage.label',
@@ -655,6 +658,7 @@ export const settingsCategories: SettingsCategory[] = [
             'dd_paused_virtual_display_timeout_secs',
             [
               option('0', 'ui.settings.options.paused_display_timeout.until_game_closes'),
+              option('600', 'ui.settings.options.paused_display_timeout.ten_minutes'),
               option('1800', 'ui.settings.options.paused_display_timeout.thirty_minutes'),
               option('3600', 'ui.settings.options.paused_display_timeout.one_hour'),
               option('7200', 'ui.settings.options.paused_display_timeout.two_hours'),
@@ -665,7 +669,7 @@ export const settingsCategories: SettingsCategory[] = [
               descriptionKey:
                 'ui.settings.fields.dd_paused_virtual_display_timeout_secs.description',
               warningKey: 'ui.settings.fields.dd_paused_virtual_display_timeout_secs.warning',
-              platform: ['windows', 'linux'],
+              platform: ['windows', 'linux', 'macos'],
               visibleWhen: { key: 'dd_config_revert_on_disconnect', equals: false },
             },
           ),
@@ -807,7 +811,7 @@ export const settingsCategories: SettingsCategory[] = [
           number('dd_paused_virtual_display_timeout_secs', {
             min: 0,
             step: 1,
-            platform: ['windows', 'linux'],
+            platform: ['windows', 'linux', 'macos'],
           }),
           text('dd_snapshot_restore_hotkey', { platform: 'windows' }),
           text('dd_snapshot_restore_hotkey_modifiers', { platform: 'windows' }),
@@ -989,7 +993,7 @@ export const settingsCategories: SettingsCategory[] = [
           number('minimum_fps_target', { min: 0, max: 1000, step: 0.1 }),
           extendedField('min_threads', { min: 1, step: 1 }),
           number('qp', { min: 0, max: 51, step: 1 }),
-          number('fec_percentage', { min: 1, max: 255, step: 1 }),
+          number('fec_percentage', { min: 0, max: 255, step: 1 }),
           number('video_max_batch_size_kb', { min: 1, step: 1 }),
           number('pyrowave_critical_fec_percentage', {
             min: 0,
@@ -1085,6 +1089,7 @@ export const settingsCategories: SettingsCategory[] = [
           extendedField('update_check_interval'),
           text('sunshine_name', { placeholderKey: 'ui.settings.placeholders.host_name' }),
           boolean('system_tray'),
+          boolean('lid_close_ends_streams', { platform: 'macos' }),
           boolean('hide_tray_controls'),
           boolean('envvar_compatibility_mode'),
           boolean('notify_pre_releases'),
@@ -1164,6 +1169,7 @@ export const settingsDefaults: Record<string, unknown> = {
   gamepad: 'auto',
   virtual_display_mode: 'per_client',
   virtual_display_layout: 'exclusive',
+  virtual_display_keep_while_paused: true,
   virtual_display_max_clients: 4,
   remote_monitor_mute_audio: false,
   remote_monitor_disconnect_on_stream_end: false,
@@ -1212,7 +1218,7 @@ export const settingsDefaults: Record<string, unknown> = {
   dd_config_revert_on_disconnect: false,
   dd_config_revert_delay: 3000,
   dd_always_restore_from_golden: true,
-  dd_paused_virtual_display_timeout_secs: 7200,
+  dd_paused_virtual_display_timeout_secs: 600,
   end_stream_hotkey: '',
   end_stream_hotkey_modifiers: 'ctrl+alt+shift',
   dd_snapshot_restore_hotkey: '',
@@ -1277,6 +1283,7 @@ export const settingsDefaults: Record<string, unknown> = {
   wan_encryption_mode: 1,
   csrf_allowed_origins: '',
   system_tray: true,
+  lid_close_ends_streams: true,
   notify_pre_releases: true,
   min_log_level: 2,
   global_prep_cmd: [],

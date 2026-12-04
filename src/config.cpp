@@ -862,7 +862,13 @@ namespace config {
       11,  // superfast
     },  // software
 
-    {},  // nv
+    [] {
+      // ClueHost fixed defaults (not shown in the native app; sunshine.conf can still override).
+      nvenc::nvenc_config nv;
+      nv.two_pass = nvenc::nvenc_two_pass::disabled;  // nvenc_twopass = disabled
+      nv.split_encode_mode = nvenc::split_encode_mode::enabled;  // nvenc_split_encode = enabled
+      return nv;
+    }(),  // nv
     true,  // nv_realtime_hags
     true,  // nv_opengl_vulkan_on_dxgi
     true,  // nv_sunshine_high_power_mode
@@ -925,7 +931,7 @@ namespace config {
       1000,  // rtx_hdr.peak_brightness
     },  // rtx_hdr
 
-    {},  // capture
+    "ddx"s,  // capture (ClueHost fixed default: Desktop Duplication)
     {},  // encoder
     {},  // adapter_name
     {},  // adapter_pnp_id
@@ -933,6 +939,7 @@ namespace config {
 
     video_t::virtual_display_mode_e::per_client,  // virtual_display_mode
     video_t::virtual_display_layout_e::exclusive,  // virtual_display_layout
+    true,  // virtual_display_keep_while_paused
 
     4,  // virtual_display_max_clients
     false,  // remote_monitor_mute_audio
@@ -952,7 +959,7 @@ namespace config {
       3s,  // config_revert_delay
       false,  // remove_virtual_display_after_restore (retain stable identities by default)
       {},  // config_revert_on_disconnect
-      7200,  // paused_virtual_display_timeout_secs (2 hours)
+      600,  // paused_virtual_display_timeout_secs (Clue: 10 minutes; also ends a session left with no stream, see clue_idle_session)
       true,  // always_restore_from_golden (uses session fallback until a golden snapshot exists)
       video_t::dd_t::helper_engine_e::automatic,  // display_helper_engine
       0,  // snapshot_restore_hotkey
@@ -963,7 +970,7 @@ namespace config {
 #endif
       0,  // end_stream_hotkey (disabled by default)
       0x7,  // end_stream_hotkey_modifiers (ctrl+alt+shift)
-      true,  // use_sunshine_virtual_display_driver
+      true,  // use_sunshine_virtual_display_driver (ClueHost fixed default)
       false,  // activate_virtual_display
       0,  // virtual_display_scale_percent
       0,  // virtual_display_permanent_count
@@ -977,7 +984,7 @@ namespace config {
     },  // display_device
 
     0,  // max_bitrate
-    20,  // minimum_fps_target (0 = framerate)
+    20,  // minimum_fps_target (FPS; 0 uses the capture/encoder path fallback)
     true,  // wgc_pacing_smoothing
     "1920x1080x60",  // fallback_mode
     false,  // ignore_encoder_probe_failure
@@ -1064,7 +1071,7 @@ namespace config {
   };
 
   frame_limiter_t frame_limiter {
-    false,  // enable
+    false,  // enable (ClueHost fixed default: frame_limiter_enable = disabled)
     "auto",  // provider
     0,  // fps_limit
     "custom",  // mangohud_preset
@@ -1096,7 +1103,7 @@ namespace config {
     #endif
 
     int default_min_log_level() {
-      if (version_compare::is_prerelease_channel(PROJECT_VERSION)) {
+      if (version_compare::is_prerelease_build(PROJECT_BUILD_CHANNEL, PROJECT_VERSION)) {
         return 1;
       }
       return 2;
@@ -1465,6 +1472,16 @@ namespace config {
     input = to_bool(tmp);
   }
 
+#ifdef _WIN32
+  bool vulkan_hdr_layer_preference(std::string_view file_content) {
+    auto vars = parse_config(file_content);
+    merge_config_overrides(vars, command_line_overrides);
+    bool enabled = default_video.dd.vulkan_hdr_layer;
+    bool_f(vars, "vulkan_hdr_layer", enabled);
+    return enabled;
+  }
+#endif
+
   void double_f(std::unordered_map<std::string, std::string> &vars, const std::string &name, double &input) {
     std::string tmp;
     string_f(vars, name, tmp);
@@ -1808,6 +1825,21 @@ namespace config {
     generic_f(vars, "nvenc_twopass", video.nv.two_pass, nv::twopass_from_view);
     bool_f(vars, "nvenc_h264_cavlc", video.nv.h264_cavlc);
     bool_f(vars, "nvenc_intra_refresh", video.nv.intra_refresh);
+    // Clue: expose the encoder's QP floor. A floor keeps rate control from picking an
+    // extremely low QP after static content, which otherwise produces a frame many times the
+    // per-frame budget at the next scene change (a send burst and a visible hitch).
+    bool_f(vars, "nvenc_enable_min_qp", video.nv.enable_min_qp);
+    {
+      int min_qp = (int) video.nv.min_qp_h264;
+      int_between_f(vars, "nvenc_min_qp_h264", min_qp, {0, 51});
+      video.nv.min_qp_h264 = (unsigned) min_qp;
+      min_qp = (int) video.nv.min_qp_hevc;
+      int_between_f(vars, "nvenc_min_qp_hevc", min_qp, {0, 51});
+      video.nv.min_qp_hevc = (unsigned) min_qp;
+      min_qp = (int) video.nv.min_qp_av1;
+      int_between_f(vars, "nvenc_min_qp_av1", min_qp, {0, 255});
+      video.nv.min_qp_av1 = (unsigned) min_qp;
+    }
     bool_f(vars, "nvenc_realtime_hags", video.nv_realtime_hags);
     bool_f(vars, "nvenc_opengl_vulkan_on_dxgi", video.nv_opengl_vulkan_on_dxgi);
     bool_f(vars, "nvenc_latency_over_power", video.nv_sunshine_high_power_mode);
@@ -1935,7 +1967,7 @@ namespace config {
     string_f(vars, "output_name", video.output_name);
 
     const auto virtual_display_mode_it = vars.find("virtual_display_mode");
-    const bool virtual_display_mode_specified =
+    [[maybe_unused]] const bool virtual_display_mode_specified =
       virtual_display_mode_it != vars.end() && !virtual_display_mode_it->second.empty();
     generic_f(vars, "virtual_display_mode", video.virtual_display_mode, virtual_display_mode_from_view);
 #ifdef _WIN32
@@ -1957,6 +1989,7 @@ namespace config {
     }
 #endif
     generic_f(vars, "virtual_display_layout", video.virtual_display_layout, virtual_display_layout_from_view);
+    bool_f(vars, "virtual_display_keep_while_paused", video.virtual_display_keep_while_paused);
     int_between_f(vars, "virtual_display_max_clients", video.virtual_display_max_clients, {1, 8});
     bool_f(vars, "remote_monitor_mute_audio", video.remote_monitor_mute_audio);
     bool_f(vars, "remote_monitor_disconnect_on_stream_end", video.remote_monitor_disconnect_on_stream_end);
@@ -2217,7 +2250,7 @@ namespace config {
     }
 #endif
 
-    int_between_f(vars, "fec_percentage", stream.fec_percentage, {1, 255});
+    int_between_f(vars, "fec_percentage", stream.fec_percentage, {0, 255});
     int_between_f(vars, "pacing_max_bitrate_kbps", stream.pacing_max_bitrate_kbps, {0, 10000000});
     int_between_f(vars, "packetsize", stream.packetsize, {0, PACKETSIZE_MAX});
     vars.erase("pyrowave_send_rate_mbps");
@@ -2285,6 +2318,7 @@ namespace config {
     bool_f(vars, "enable_input_only_mode", input.enable_input_only_mode);
 
     bool_f(vars, "system_tray", sunshine.system_tray);
+    bool_f(vars, "lid_close_ends_streams", sunshine.lid_close_ends_streams);
     bool_f(vars, "hide_tray_controls", sunshine.hide_tray_controls);
     bool_f(vars, "enable_pairing", sunshine.enable_pairing);
     bool_f(vars, "enable_discovery", sunshine.enable_discovery);
@@ -2630,6 +2664,7 @@ namespace config {
     std::shared_mutex g_apply_gate;  // writers=apply; readers=session start/resume
     std::shared_mutex g_output_override_mutex;
     std::optional<std::string> g_runtime_output_name_override;
+    std::optional<std::string> g_exclusive_private_capture;
     std::uint64_t g_next_runtime_output_override_lease {0};
     std::uint64_t g_runtime_output_override_lease {0};
 #ifdef _WIN32
@@ -3075,17 +3110,19 @@ namespace config {
     }
 #endif
 
-    std::uint64_t set_runtime_output_name_override_impl(std::optional<std::string> output_name) {
+    std::uint64_t set_runtime_output_name_override_impl(std::optional<std::string> output_name, std::optional<std::string> exclusive_private_capture = std::nullopt, bool replace_private_only = false) {
 #ifdef _WIN32
       bool should_schedule_deferred_reapply = false;
 #endif
       std::uint64_t lease = 0;
 
       std::unique_lock<std::shared_mutex> lock(g_output_override_mutex);
+      if (replace_private_only && !g_exclusive_private_capture) return 0;
       // Increment for every publication or clear. A recovery rollback can
       // therefore clear only the exact override it published, even if a
       // newer session selects the same device id.
       lease = ++g_next_runtime_output_override_lease;
+      g_exclusive_private_capture = std::move(exclusive_private_capture);
       if (!output_name) {
         g_runtime_output_name_override.reset();
         g_runtime_output_override_lease = 0;
@@ -3245,8 +3282,8 @@ namespace config {
     (void) set_runtime_output_name_override_impl(std::move(output_name));
   }
 
-  runtime_output_override_lease_t set_runtime_output_name_override_with_lease(std::string output_name) {
-    return set_runtime_output_name_override_impl(std::move(output_name));
+  runtime_output_override_lease_t set_runtime_output_name_override_with_lease(std::string output_name, std::optional<std::string> exclusive_private_capture) {
+    return set_runtime_output_name_override_impl(std::move(output_name), std::move(exclusive_private_capture));
   }
 
   bool clear_runtime_output_name_override_if_lease(runtime_output_override_lease_t lease) {
@@ -3257,6 +3294,7 @@ namespace config {
     std::unique_lock<std::shared_mutex> lock(g_output_override_mutex);
     bool cleared = false;
     if (g_runtime_output_override_lease == lease) {
+      g_exclusive_private_capture.reset();
       g_runtime_output_name_override.reset();
       g_runtime_output_override_lease = 0;
       cleared = true;
@@ -3298,6 +3336,15 @@ namespace config {
     }
   }
 #endif
+
+  runtime_output_override_lease_t replace_retained_private_capture(std::optional<std::string> physical_output) {
+    return set_runtime_output_name_override_impl(std::move(physical_output), std::nullopt, true);
+  }
+
+  std::optional<std::string> exclusive_private_capture_output() {
+    std::shared_lock<std::shared_mutex> lock(g_output_override_mutex);
+    return g_exclusive_private_capture;
+  }
 
   std::optional<std::string> runtime_output_name_override() {
     std::shared_lock<std::shared_mutex> lock(g_output_override_mutex);

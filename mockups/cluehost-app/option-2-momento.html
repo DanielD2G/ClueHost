@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<!--
+  Option 2 — Momento.
+  Two modes. Reposo: left sidebar of settings-nav pills (radius 26, selected white 14 %, icon + label,
+  all 9 sections), calm content: a large "Esperando solicitud" status block with chip, then paired devices
+  as preference rows (56 px, radius 14, white 8 %) with a "⋯" menu (Renombrar, Desemparejar) and a separate
+  dim "Desemparejar todos" row with inline confirmation; footer with the green status dot.
+  Solicitud: the whole window becomes a PIN stage (no nav, no footer): centered radial glow, headline,
+  4 boxes of 96 px, editable name row, white primary pill + secondary, "Esc" hint circle, thin status line.
+  Auto-submit at the 4th digit (demo: 1234 = éxito, otro = error). "Ahora no" leaves a pulsing "1 solicitud"
+  pill in the nav that reopens the stage.
+  Identity: only tokens from identity.md / tokens.json (white alphas derived; #3DDC97 only for online/success;
+  no error color: error = filled warning glyph in text-dim + shake + empty boxes + white text).
+  Components not in the product today (built from its vocabulary): PIN stage, "⋯" menu (surface 95 % + 1 px
+  white 16 %, like the Clue dialog), breathing beacon ring (glow #E8F1FF).
+  Proposed tokens: none.
+  Icons: Material Symbols (Apache-2.0), filled, via Iconify.
+-->
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClueHost · Momento</title>
+<style>
+  :root{
+    /* mirror ui/cluehost-app/src/theme.rs */
+    --bg:#0B0F14; --surface:#151C27; --card:#1A2230;
+    --row:rgba(255,255,255,.08); --divider:rgba(255,255,255,.12);
+    --accent:#7CC4FF; --text:#FFFFFF; --text-dim:rgba(255,255,255,.70);
+    --focus-glow:#E8F1FF; --card-radius:14px; --row-height:56px;
+    /* derived from identity.md */
+    --bg-glow:#1C3550; --card-grad-a:#26405C; --card-grad-b:#111822;
+    --surface-95:rgba(21,28,39,.95); --dialog-border:rgba(255,255,255,.16);
+    --row-dim:rgba(255,255,255,.04); --row-hover:rgba(255,255,255,.12);
+    --chip:rgba(255,255,255,.20); --nav-selected:rgba(255,255,255,.14);
+    --field-border:rgba(255,255,255,.20); --text-faint:rgba(255,255,255,.45);
+    --glow-soft:rgba(232,241,255,.45); --glow-faint:rgba(232,241,255,.18);
+    --accent-ring:rgba(124,196,255,.14);
+    --on-primary:#0B0F14; --primary-hover:rgba(255,255,255,.9); --primary-press:rgba(255,255,255,.8); --primary-off:rgba(255,255,255,.4);
+    --ok:#3DDC97;
+    --field-radius:16px; --dialog-radius:22px; --nav-radius:26px; --pill-radius:30px; --chip-radius:8px;
+    --font-display:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
+    --font:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:#000;font-family:var(--font);color:var(--text)}
+  body{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;overflow-x:hidden}
+  button,input{font-family:inherit;color:inherit}
+  .ic{width:24px;height:24px;flex:none;fill:currentColor}
+
+  /* ---------- preview switcher (outside the product) ---------- */
+  .preview{width:1000px;max-width:100%;display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:13px;color:var(--text-dim)}
+  .preview strong{font-weight:600;color:var(--text);margin-right:6px}
+  .preview button{height:30px;padding:0 14px;border-radius:15px;border:0;background:var(--row);font-size:13px;cursor:pointer}
+  .preview button:hover{background:var(--row-hover)}
+  .preview button[aria-pressed="true"]{background:var(--text);color:var(--on-primary);font-weight:600}
+  .preview .demo{margin-left:auto;color:var(--text-faint)}
+
+  /* ---------- window ---------- */
+  .win{width:1000px;max-width:100%;height:720px;background:var(--bg);border:1px solid var(--divider);border-radius:8px;overflow:hidden;display:grid;grid-template-rows:32px 1fr}
+  .titlebar{display:flex;align-items:center;gap:10px;padding:0 12px;font-size:13px;background:#000}
+  .titlebar .dot{width:14px;height:14px;border-radius:50%;background:var(--text-dim)}
+  .titlebar .ctl{margin-left:auto;display:flex;gap:28px;color:var(--text-dim);font-size:14px}
+  .app{position:relative;min-height:0}
+  .app[data-mode="stage"] .rest{display:none}
+  .app[data-mode="rest"] .stage{display:none}
+  .enter{animation:enter .32s ease-out}
+  @keyframes enter{from{opacity:.4;transform:scale(.985)}to{opacity:1;transform:none}}
+
+  /* ---------- REPOSO ---------- */
+  .rest{height:100%;display:grid;grid-template-columns:248px 1fr;grid-template-rows:1fr 48px}
+  .nav{background:var(--surface);border-right:1px solid var(--divider);padding:22px 14px;display:flex;flex-direction:column;gap:2px;min-height:0;overflow:auto}
+  .brand{font:600 20px var(--font-display);padding:4px 18px 16px}
+  .req-pill{display:flex;align-items:center;gap:10px;height:40px;margin:0 4px 12px;padding:0 16px;border:0;border-radius:20px;background:var(--chip);font:600 15px var(--font);cursor:pointer;animation:pulse 2.2s ease-out infinite}
+  .req-pill[hidden]{display:none}
+  .req-pill:hover{background:rgba(255,255,255,.26)}
+  @keyframes pulse{0%{box-shadow:0 0 0 0 var(--glow-soft)}70%{box-shadow:0 0 0 10px rgba(232,241,255,0)}100%{box-shadow:0 0 0 0 rgba(232,241,255,0)}}
+  .navi{display:flex;align-items:center;gap:14px;width:100%;height:48px;padding:0 18px;border:0;border-radius:var(--nav-radius);background:transparent;color:var(--text-dim);font:500 18px var(--font);text-align:left;cursor:pointer;white-space:nowrap}
+  .navi:hover{background:var(--row)}
+  .navi[aria-current="page"]{background:var(--nav-selected);color:var(--text)}
+  .navi:focus-visible,.req-pill:focus-visible{outline:2px solid rgba(255,255,255,.9);outline-offset:0}
+
+  .content{padding:34px 48px 28px;overflow:auto;min-width:0;background:radial-gradient(ellipse 90% 90% at 25% 30%,rgba(28,53,80,.75),transparent 70%),var(--bg)}
+  .content h1{font:600 24px var(--font-display);margin:0 0 20px}
+
+  .hero{position:relative;display:flex;align-items:center;gap:28px;min-height:168px;padding:26px 34px;border-radius:var(--card-radius);background:linear-gradient(300deg,var(--card-grad-b),var(--card-grad-a));overflow:hidden}
+  .hero-text{flex:1;min-width:0}
+  .hero h2{font:600 30px/1.15 var(--font-display);margin:14px 0 8px}
+  .hero p{margin:0;font-size:16px;color:var(--text-dim)}
+  .hero .btn{margin-top:18px}
+  .beacon{position:relative;width:120px;height:120px;flex:none;display:grid;place-items:center}
+  .beacon .core{position:relative;z-index:1;width:76px;height:76px;border-radius:50%;background:var(--row);border:1px solid var(--dialog-border);display:grid;place-items:center}
+  .beacon .core .ic{width:34px;height:34px}
+  .beacon::before,.beacon::after{content:"";position:absolute;inset:22px;border-radius:50%;border:1px solid var(--glow-soft);animation:ring 3.4s ease-out infinite}
+  .beacon::after{animation-delay:1.7s}
+  .beacon.still::before,.beacon.still::after{animation:none;opacity:.25}
+  .beacon.hot .core{box-shadow:0 0 22px var(--glow-soft);border-color:rgba(255,255,255,.9)}
+  @keyframes ring{0%{transform:scale(1);opacity:.7}100%{transform:scale(1.55);opacity:0}}
+
+  .chip{display:inline-flex;align-items:center;gap:7px;height:24px;padding:0 9px;border-radius:var(--chip-radius);background:var(--chip);font:500 13px var(--font);color:var(--text);white-space:nowrap}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;flex:none}
+  .dot.ok{background:var(--ok)}
+  .dot.req{background:var(--accent)}
+  .dot.off{border:1.5px solid var(--text-dim)}
+
+  .sec-label{display:flex;justify-content:space-between;align-items:baseline;margin:30px 2px 12px;font-size:14px;color:var(--text-dim)}
+  .list{display:flex;flex-direction:column;gap:8px}
+  .row{position:relative;display:flex;align-items:center;gap:14px;height:var(--row-height);padding:0 8px 0 18px;border-radius:var(--card-radius);background:var(--row);font-size:16px}
+  .row .lead{color:var(--text-dim)}
+  .row .name{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .row.muted{opacity:.55}
+  .row.fresh{animation:fresh 2.6s ease-out}
+  @keyframes fresh{0%,40%{box-shadow:0 0 0 2px rgba(255,255,255,.9),0 0 22px var(--glow-soft)}100%{box-shadow:0 0 0 2px rgba(255,255,255,0),0 0 22px rgba(232,241,255,0)}}
+  .rename{flex:1;min-width:0;height:40px;padding:0 14px;border-radius:var(--field-radius);background:var(--row);border:2px solid var(--accent);font-size:16px;outline:none}
+  .more{width:40px;height:40px;flex:none;border:0;border-radius:50%;background:transparent;color:var(--text-dim);display:grid;place-items:center;cursor:pointer}
+  .more:hover{background:var(--row);color:var(--text)}
+  .more[aria-expanded="true"]{background:var(--chip);color:var(--text)}
+  .more:disabled{cursor:default}
+  .more:focus-visible,.row-btn:focus-visible{outline:2px solid rgba(255,255,255,.9)}
+  .menu{position:absolute;right:8px;top:calc(100% - 2px);z-index:5;min-width:210px;padding:6px;border-radius:var(--card-radius);background:var(--surface-95);border:1px solid var(--dialog-border);backdrop-filter:blur(12px)}
+  .menu.up{top:auto;bottom:calc(100% - 2px)}
+  .menu button{display:flex;align-items:center;gap:12px;width:100%;height:44px;padding:0 12px;border:0;border-radius:10px;background:transparent;font-size:15px;text-align:left;cursor:pointer}
+  .menu button .ic{width:20px;height:20px;color:var(--text-dim)}
+  .menu button:hover,.menu button:focus-visible{background:var(--row);outline:none}
+
+  .row-dim{background:var(--row-dim);color:var(--text-dim)}
+  .row-btn{width:100%;margin-top:8px;border:0;cursor:pointer;text-align:left}
+  .row-btn:hover{background:var(--row);color:var(--text)}
+  .row-btn:disabled{cursor:default;opacity:.55}
+  .row-btn:disabled:hover{background:var(--row-dim);color:var(--text-dim)}
+  .row-btn .ic{width:20px;height:20px}
+  .confirm{margin-top:8px;padding-right:8px;gap:8px}
+  .confirm .txt{flex:1;min-width:0;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .row-empty{color:var(--text-dim)}
+
+  .foot{grid-column:1/-1;display:flex;align-items:center;gap:12px;padding:0 24px;background:var(--surface);border-top:1px solid var(--divider);font-size:14px;color:var(--text-dim)}
+
+  /* ---------- buttons ---------- */
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:48px;padding:0 28px;border:0;border-radius:var(--pill-radius);font:600 17px var(--font);cursor:pointer;white-space:nowrap}
+  .btn-sm{height:40px;padding:0 18px;font-size:15px}
+  .btn-primary{background:var(--text);color:var(--on-primary)}
+  .btn-primary:hover{background:var(--primary-hover)}
+  .btn-primary:active{background:var(--primary-press)}
+  .btn-primary:disabled{background:var(--primary-off);cursor:default}
+  .btn-sec{background:var(--row);color:var(--text)}
+  .btn-sec:hover{background:var(--row-hover)}
+  .btn:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+
+  /* ---------- SOLICITUD (stage) ---------- */
+  .stage{position:absolute;inset:0;display:grid;place-items:center;background:radial-gradient(circle at 50% 44%,var(--bg-glow) 0%,rgba(28,53,80,.35) 34%,transparent 62%),var(--bg)}
+  .stage-col{display:flex;flex-direction:column;align-items:center;text-align:center;padding:0 24px 40px;max-width:100%}
+  .stage h2{font:600 34px/1.2 var(--font-display);margin:18px 0 34px}
+  .pin{display:flex;gap:16px;outline:none}
+  .pinbox{position:relative;width:96px;height:96px;border-radius:16px;background:var(--row);border:1px solid var(--field-border);display:grid;place-items:center;font:600 46px var(--font-display);cursor:text;transition:background .15s,box-shadow .2s}
+  .pinbox.filled{background:var(--row-hover)}
+  .pinbox.active{border:2px solid var(--accent);box-shadow:0 0 0 4px var(--accent-ring),0 0 28px var(--glow-soft)}
+  .pinbox.active::after{content:"";width:2px;height:40px;border-radius:1px;background:var(--accent);animation:blink 1.05s steps(1) infinite}
+  @keyframes blink{50%{opacity:0}}
+  .stage[data-phase="busy"] .pinbox{color:var(--text-dim)}
+  .pin.shake{animation:shake .42s cubic-bezier(.36,.07,.19,.97)}
+  @keyframes shake{10%,90%{transform:translateX(-2px)}20%,80%{transform:translateX(5px)}30%,50%,70%{transform:translateX(-9px)}40%,60%{transform:translateX(9px)}}
+  .msg{display:flex;align-items:center;justify-content:center;gap:8px;min-height:26px;margin:16px 0 18px;font-size:15px;color:var(--text-dim)}
+  .msg.alert{color:var(--text)}
+  .msg .ic{width:20px;height:20px;color:var(--text-dim)}
+  .name-row{display:flex;align-items:center;gap:12px;width:432px;max-width:100%;height:var(--row-height);padding:0 18px;border-radius:var(--card-radius);background:var(--row);border:2px solid transparent;cursor:text}
+  .name-row:focus-within{border-color:var(--accent)}
+  .name-row label{color:var(--text-dim);font-size:15px;white-space:nowrap;cursor:text}
+  .name-row input{flex:1;min-width:0;height:100%;border:0;background:transparent;font-size:16px;text-align:right;outline:none}
+  .name-row .ic{width:20px;height:20px;color:var(--text-dim)}
+  .actions{display:flex;gap:12px;margin-top:28px}
+  .done{display:flex;flex-direction:column;align-items:center;text-align:center}
+  .done .check{width:84px;height:84px;color:var(--ok)}
+  .done h2{margin:20px 0 6px}
+  .done p{margin:0 0 30px;color:var(--text-dim);font-size:16px}
+  .stage[data-phase="success"] .form{display:none}
+  .stage:not([data-phase="success"]) .done{display:none}
+  .status-line{position:absolute;left:32px;bottom:30px;display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text-dim)}
+  .hint{position:absolute;right:32px;bottom:24px;display:flex;align-items:center;gap:10px;font-size:15px;border:0;background:transparent;cursor:pointer;padding:0}
+  .hint b{width:38px;height:38px;border-radius:50%;background:var(--text);color:var(--on-primary);display:grid;place-items:center;font:700 12px var(--font)}
+
+  @media (max-width:760px){
+    .rest{grid-template-columns:72px 1fr}
+    .nav{padding:16px 8px}
+    .brand,.navi span,.req-pill span{display:none}
+    .navi{justify-content:center;padding:0}
+    .req-pill{justify-content:center;margin:0 0 10px;padding:0}
+    .content{padding:22px 18px}
+    .beacon{display:none}
+    .hero{padding:22px}
+    .pinbox{width:60px;height:60px;font-size:30px}
+    .pin{gap:10px}
+    .stage h2{font-size:24px}
+    .status-line{left:16px}.hint{right:16px}
+    .preview .demo{margin-left:0}
+  }
+  @media (prefers-reduced-motion:reduce){
+    *,*::before,*::after{animation:none !important;transition:none !important}
+    .beacon::before,.beacon::after{opacity:.3}
+  }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M11 17H7q-2.075 0-3.537-1.463T2 12t1.463-3.537T7 7h4v2H7q-1.25 0-2.125.875T4 12t.875 2.125T7 15h4zm-3-4v-2h8v2zm5 4v-2h4q1.25 0 2.125-.875T20 12t-.875-2.125T17 9h-4V7h4q2.075 0 3.538 1.463T22 12t-1.463 3.538T17 17z"/></symbol>
+  <symbol id="i-apps" viewBox="0 0 24 24"><path d="M4.588 19.413Q4 18.825 4 18t.588-1.412T6 16t1.413.588T8 18t-.587 1.413T6 20t-1.412-.587m6 0Q10 18.825 10 18t.588-1.412T12 16t1.413.588T14 18t-.587 1.413T12 20t-1.412-.587m6 0Q16 18.825 16 18t.588-1.412T18 16t1.413.588T20 18t-.587 1.413T18 20t-1.412-.587m-12-6Q4 12.825 4 12t.588-1.412T6 10t1.413.588T8 12t-.587 1.413T6 14t-1.412-.587m6 0Q10 12.825 10 12t.588-1.412T12 10t1.413.588T14 12t-.587 1.413T12 14t-1.412-.587m6 0Q16 12.825 16 12t.588-1.412T18 10t1.413.588T20 12t-.587 1.413T18 14t-1.412-.587m-12-6Q4 6.825 4 6t.588-1.412T6 4t1.413.588T8 6t-.587 1.413T6 8t-1.412-.587m6 0Q10 6.825 10 6t.588-1.412T12 4t1.413.588T14 6t-.587 1.413T12 8t-1.412-.587m6 0Q16 6.825 16 6t.588-1.412T18 4t1.413.588T20 6t-.587 1.413T18 8t-1.412-.587"/></symbol>
+  <symbol id="i-videocam" viewBox="0 0 24 24"><path d="M4 20q-.825 0-1.412-.587T2 18V6q0-.825.588-1.412T4 4h12q.825 0 1.413.588T18 6v4.5l4-4v11l-4-4V18q0 .825-.587 1.413T16 20z"/></symbol>
+  <symbol id="i-monitor" viewBox="0 0 24 24"><path d="M6 21v-2l1-1H4q-.825 0-1.412-.587T2 16V5q0-.825.588-1.412T4 3h16q.825 0 1.413.588T22 5v11q0 .825-.587 1.413T20 18h-3l1 1v2z"/></symbol>
+  <symbol id="i-esports" viewBox="0 0 24 24"><path d="M4.55 19q-1.275 0-1.975-.888T2.05 15.950l1.05-7.5q.225-1.5 1.338-2.475T7.05 5h9.9q1.5 0 2.613.975T20.9 8.45l1.05 7.5q.175 1.275-.525 2.163T19.45 19q-.525 0-.975-.187t-.825-.563L15.4 16H8.6l-2.25 2.25q-.375.375-.825.563T4.55 19m13.163-6.288Q18 12.425 18 12t-.288-.712T17 11t-.712.288T16 12t.288.713T17 13t.713-.288m-2-3Q16 9.426 16 9t-.288-.712T15 8t-.712.288T14 9t.288.713T15 10t.713-.288M7.75 13h1.5v-1.75H11v-1.5H9.25V8h-1.5v1.75H6v1.5h1.75z"/></symbol>
+  <symbol id="i-volume" viewBox="0 0 24 24"><path d="M14 20.725v-2.05q2.25-.65 3.625-2.5t1.375-4.2t-1.375-4.2T14 5.275v-2.05q3.1.7 5.05 3.138T21 11.975t-1.95 5.613T14 20.725M3 15V9h4l5-5v16l-5-5zm11 1V7.950q1.175.55 1.838 1.65T16.5 12q0 1.275-.663 2.363T14 16"/></symbol>
+  <symbol id="i-tune" viewBox="0 0 24 24"><path d="M11 21v-6h2v2h8v2h-8v2zm-8-2v-2h6v2zm4-4v-2H3v-2h4V9h2v6zm4-2v-2h10v2zm4-4V3h2v2h4v2h-4v2zM3 7V5h10v2z"/></symbol>
+  <symbol id="i-description" viewBox="0 0 24 24"><path d="M8 18h8v-2H8zm0-4h8v-2H8zm-2 8q-.825 0-1.412-.587T4 20V4q0-.825.588-1.412T6 2h8l6 6v12q0 .825-.587 1.413T18 22zm7-13h5l-5-5z"/></symbol>
+  <symbol id="i-build" viewBox="0 0 24 24"><path d="m17.15 20.7l-6.05-6.1q-.5.2-1.012.3T9 15q-2.5 0-4.250-1.75T3 9q0-.9.25-1.712t.7-1.538L7.6 9.4l1.8-1.8l-3.65-3.65q.725-.45 1.538-.7T9 3q2.5 0 4.25 1.75T15 9q0 .575-.1 1.088t-.3 1.012l6.1 6.05q.3.3.3.725t-.3.725l-2.1 2.1q-.3.3-.725.3t-.725-.3"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><path d="M6 14q-.825 0-1.412-.587T4 12t.588-1.412T6 10t1.413.588T8 12t-.587 1.413T6 14m6 0q-.825 0-1.412-.587T10 12t.588-1.412T12 10t1.413.588T14 12t-.587 1.413T12 14m6 0q-.825 0-1.412-.587T16 12t.588-1.412T18 10t1.413.588T20 12t-.587 1.413T18 14"/></symbol>
+  <symbol id="i-warning" viewBox="0 0 24 24"><path d="M1 21L12 2l11 19zm11.713-3.287Q13 17.425 13 17t-.288-.712T12 16t-.712.288T11 17t.288.713T12 18t.713-.288M11 15h2v-5h-2z"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m10.6 16.6l7.05-7.05l-1.4-1.4l-5.65 5.65l-2.85-2.85l-1.4 1.4zM12 22q-2.075 0-3.9-.788t-3.175-2.137T2.788 15.9T2 12t.788-3.9t2.137-3.175T8.1 2.788T12 2t3.9.788t3.175 2.137T21.213 8.1T22 12t-.788 3.9t-2.137 3.175t-3.175 2.138T12 22"/></symbol>
+  <symbol id="i-tablet" viewBox="0 0 24 24"><path d="M5 23q-.825 0-1.412-.587T3 21V3q0-.825.588-1.412T5 1h14q.825 0 1.413.588T21 3v18q0 .825-.587 1.413T19 23zm5-3h4v-1h-4zm-5-4h14V6H5z"/></symbol>
+  <symbol id="i-tv" viewBox="0 0 24 24"><path d="M8 21v-2H4q-.825 0-1.412-.587T2 17V5q0-.825.588-1.412T4 3h16q.825 0 1.413.588T22 5v12q0 .825-.587 1.413T20 19h-4v2z"/></symbol>
+  <symbol id="i-laptop" viewBox="0 0 24 24"><path d="M0 20v-2h4v-1q-.825 0-1.412-.587T2 15V5q0-.825.588-1.412T4 3h16q.825 0 1.413.588T22 5v10q0 .825-.587 1.413T20 17v1h4v2z"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M3 21v-4.25L16.2 3.575q.3-.275.663-.425t.762-.15t.775.15t.65.45L20.425 5q.3.275.438.65T21 6.4q0 .4-.137.763t-.438.662L7.25 21zM17.6 7.8L19 6.4L17.6 5l-1.4 1.4z"/></symbol>
+  <symbol id="i-linkoff" viewBox="0 0 24 24"><path d="m19.25 16.45l-1.5-1.55q1-.275 1.625-1.063T20 12q0-1.25-.875-2.125T17 9h-4V7h4q2.075 0 3.538 1.463T22 12q0 1.425-.737 2.625T19.25 16.45M15.85 13l-2-2H16v2zm3.95 9.6L1.4 4.2l1.4-1.4l18.4 18.4zM11 17H7q-2.075 0-3.537-1.463T2 12q0-1.725 1.050-3.075t2.7-1.775L7.6 9H7q-1.25 0-2.125.875T4 12t.875 2.125T7 15h4zm-3-4v-2h1.625l1.975 2z"/></symbol>
+  <symbol id="i-cloudoff" viewBox="0 0 24 24"><path d="M19.8 22.6L17.15 20H6.5q-2.3 0-3.9-1.6T1 14.5q0-1.925 1.188-3.425T5.25 9.15q.075-.2.15-.387t.15-.413L1.4 4.2l1.4-1.4l18.4 18.4zm1.8-3.850L8.05 5.225q.875-.6 1.863-.912T12 4q2.925 0 4.963 2.038T19 11q1.725.2 2.863 1.488T23 15.5q0 .975-.375 1.813T21.6 18.75"/></symbol>
+</svg>
+
+<div class="preview" role="group" aria-label="Estado de vista previa">
+  <strong>Estado de vista previa</strong>
+  <button type="button" data-preview="reposo">Reposo</button>
+  <button type="button" data-preview="solicitud">Solicitud</button>
+  <button type="button" data-preview="error">Error</button>
+  <button type="button" data-preview="exito">Éxito</button>
+  <button type="button" data-preview="sinconexion">Sin conexión</button>
+  <button type="button" data-preview="vacio">Vacío</button>
+  <span class="demo">Demo: 1234 empareja, otro PIN da error</span>
+</div>
+
+<div class="win">
+  <div class="titlebar"><span class="dot"></span>ClueHost<span class="ctl"><span>&#8211;</span><span>&#9633;</span><span>&#10005;</span></span></div>
+
+  <div class="app" id="app" data-mode="rest">
+    <!-- REPOSO -->
+    <div class="rest" id="rest">
+      <nav class="nav" aria-label="Secciones">
+        <div class="brand">ClueHost</div>
+        <button class="req-pill" id="reqPill" type="button" hidden><i class="dot req"></i><span>1 solicitud</span></button>
+        <button class="navi" type="button" aria-current="page"><svg class="ic" aria-hidden="true"><use href="#i-link"/></svg><span>Emparejar</span></button>
+        <button class="navi" type="button" title="Próximamente"><svg class="ic" aria-hidden="true"><use href="#i-apps"/></svg><span>Apps</span></button>
+        <button class="navi" type="button" title="Próximamente"><svg class="ic" aria-hidden="true"><use href="#i-videocam"/></svg><span>Video</span></button>
+        <button class="navi" type="button" title="Próximamente"><svg class="ic" aria-hidden="true"><use href="#i-monitor"/></svg><span>Display</span></button>
+        <button class="navi" type="button" title="Próximamente"><svg class="ic" aria-hidden="true"><use href="#i-esports"/></svg><span>Entrada</span></button>
+        <button class="navi" type="button" title="Próximamente"><svg class="ic" aria-hidden="true"><use href="#i-volume"/></svg><span>Audio</span></button>
+        <button class="navi" type="button" title="Próximamente"><svg class="ic" aria-hidden="true"><use href="#i-tune"/></svg><span>Avanzado</span></button>
+        <button class="navi" type="button" title="Próximamente"><svg class="ic" aria-hidden="true"><use href="#i-description"/></svg><span>Logs</span></button>
+        <button class="navi" type="button" title="Próximamente"><svg class="ic" aria-hidden="true"><use href="#i-build"/></svg><span>Mantenimiento</span></button>
+      </nav>
+
+      <main class="content" id="content">
+        <h1>Emparejar</h1>
+        <section class="hero" id="hero" aria-live="polite">
+          <div class="hero-text">
+            <span class="chip"><i class="dot ok"></i>PC-DE-PRUEBA</span>
+            <h2>Esperando solicitud</h2>
+            <p>Abrí Clue en la tablet y elegí esta PC.</p>
+          </div>
+          <div class="beacon"><div class="core"><svg class="ic" aria-hidden="true"><use href="#i-tablet"/></svg></div></div>
+        </section>
+        <div class="sec-label"><span>Dispositivos emparejados</span><span id="count">3</span></div>
+        <div class="list" id="list"></div>
+        <div id="allSlot"></div>
+      </main>
+
+      <footer class="foot" id="foot"><i class="dot ok"></i>Conectado a PC-DE-PRUEBA · 2026.12.1-test</footer>
+    </div>
+
+    <!-- SOLICITUD -->
+    <section class="stage" id="stage" data-phase="typing" aria-label="Solicitud de emparejamiento">
+      <div class="stage-col">
+        <div class="form">
+          <span class="chip"><i class="dot req"></i>Un dispositivo quiere emparejarse</span>
+          <h2>Escribí el PIN que muestra la tablet</h2>
+          <div class="pin" id="pin" tabindex="0" role="group" aria-label="PIN de 4 dígitos">
+            <div class="pinbox"></div><div class="pinbox"></div><div class="pinbox"></div><div class="pinbox"></div>
+          </div>
+          <div class="msg" id="msg" aria-live="assertive"></div>
+          <div class="name-row" id="nameRow">
+            <label for="nameInput">Nombre del dispositivo</label>
+            <input id="nameInput" value="Tablet" maxlength="40" autocomplete="off" spellcheck="false">
+            <svg class="ic" aria-hidden="true"><use href="#i-edit"/></svg>
+          </div>
+          <div class="actions">
+            <button class="btn btn-primary" id="btnPair" type="button">Emparejar</button>
+            <button class="btn btn-sec" id="btnLater" type="button">Ahora no</button>
+          </div>
+        </div>
+        <div class="done">
+          <svg class="ic check" aria-hidden="true"><use href="#i-check"/></svg>
+          <h2>Listo, dispositivo emparejado.</h2>
+          <p id="doneName">Tablet</p>
+          <button class="btn btn-primary" id="btnDone" type="button">Listo</button>
+        </div>
+      </div>
+      <div class="status-line"><i class="dot ok"></i>PC-DE-PRUEBA · conectado</div>
+      <button class="hint" id="hintEsc" type="button"><b>Esc</b><span id="hintLabel">Ahora no</span></button>
+    </section>
+  </div>
+</div>
+
+<script>
+(function(){
+  const DEF=[
+    {id:1,name:'Tablet de Daniel',icon:'tablet',online:true},
+    {id:2,name:'Tele del living',icon:'tv',online:false},
+    {id:3,name:'Notebook de la oficina con un nombre bastante largo',icon:'laptop',online:false}
+  ];
+  const clone=a=>a.map(d=>Object.assign({},d));
+  const S={mode:'rest',conn:true,pending:false,devices:clone(DEF),pin:'',name:'Tablet',phase:'typing',
+           menuFor:null,renaming:null,confirmAll:false,freshId:null};
+  let nextId=10,timer=null;
+
+  const $=id=>document.getElementById(id);
+  const app=$('app'),stage=$('stage'),hero=$('hero'),list=$('list'),allSlot=$('allSlot'),content=$('content');
+  const pinEl=$('pin'),boxes=[...pinEl.children],msg=$('msg'),nameInput=$('nameInput'),btnPair=$('btnPair');
+  const ic=(n,c)=>'<svg class="ic'+(c?' '+c:'')+'" aria-hidden="true"><use href="#i-'+n+'"/></svg>';
+  const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+  function setMode(m){
+    if(S.mode!==m){
+      S.mode=m;
+      const el=m==='stage'?stage:$('rest');
+      el.classList.remove('enter');void el.offsetWidth;el.classList.add('enter');
+    }
+  }
+
+  function renderHero(){
+    let chip,h,p,btn='',beacon='',icon='tablet';
+    if(!S.conn){
+      chip='<i class="dot off"></i>Sin conexión';h='Sin conexión al host';
+      p='Revisá que el servicio de ClueHost esté corriendo en esta PC.';
+      btn='<button class="btn btn-sec btn-sm" type="button" data-act="retry">Reintentar</button>';
+      beacon='still';icon='cloudoff';
+    }else if(S.pending){
+      chip='<i class="dot req"></i>1 solicitud';h='Un dispositivo quiere emparejarse.';
+      p='Ingresá el PIN que muestra la tablet.';
+      btn='<button class="btn btn-primary btn-sm" type="button" data-act="open">Ingresar PIN</button>';
+      beacon='hot';
+    }else{
+      chip='<i class="dot ok"></i>PC-DE-PRUEBA';h='Esperando solicitud';p='Abrí Clue en la tablet y elegí esta PC.';
+    }
+    hero.innerHTML='<div class="hero-text"><span class="chip">'+chip+'</span><h2>'+h+'</h2><p>'+p+'</p>'+btn+'</div>'+
+      '<div class="beacon '+beacon+'"><div class="core">'+ic(icon)+'</div></div>';
+  }
+
+  function renderList(){
+    const n=S.devices.length;
+    $('count').textContent=n;
+    if(!n){
+      list.innerHTML='<div class="row row-dim row-empty">Ningún dispositivo emparejado.</div>';
+      allSlot.innerHTML='';return;
+    }
+    list.innerHTML=S.devices.map(d=>{
+      const open=S.menuFor===d.id;
+      const nameHtml=S.renaming===d.id
+        ?'<input class="rename" data-id="'+d.id+'" value="'+esc(d.name)+'" aria-label="Nuevo nombre" maxlength="40">'
+        :'<span class="name" title="'+esc(d.name)+'">'+esc(d.name)+'</span>';
+      return '<div class="row'+(S.conn?'':' muted')+(S.freshId===d.id?' fresh':'')+'" data-id="'+d.id+'">'+
+        '<span class="lead">'+ic(d.icon)+'</span>'+nameHtml+
+        (d.online&&S.conn&&S.renaming!==d.id?'<span class="chip"><i class="dot ok"></i>Conectado</span>':'')+
+        '<button class="more" type="button" data-act="menu" aria-haspopup="menu" aria-expanded="'+open+'" aria-label="Opciones de '+esc(d.name)+'"'+(S.conn?'':' disabled')+'>'+ic('more')+'</button>'+
+        (open?'<div class="menu" role="menu"><button type="button" role="menuitem" data-act="rename">'+ic('edit')+'Renombrar</button>'+
+               '<button type="button" role="menuitem" data-act="unpair">'+ic('linkoff')+'Desemparejar</button></div>':'')+
+        '</div>';
+    }).join('');
+    if(S.confirmAll){
+      const q=n===1?'¿Desemparejar el dispositivo? Va a tener que pedir PIN de nuevo.':'¿Desemparejar los '+n+' dispositivos? Van a tener que pedir PIN de nuevo.';
+      allSlot.innerHTML='<div class="row row-dim confirm"><span class="txt" title="'+q+'">'+q+'</span>'+
+        '<button class="btn btn-sec btn-sm" type="button" data-act="cancel-all">Cancelar</button>'+
+        '<button class="btn btn-sec btn-sm" type="button" data-act="confirm-all">Desemparejar todos</button></div>';
+    }else{
+      allSlot.innerHTML='<button class="row row-dim row-btn" type="button" data-act="ask-all"'+(S.conn?'':' disabled')+'>'+ic('linkoff')+'Desemparejar todos</button>';
+    }
+    if(S.menuFor!==null){
+      const m=list.querySelector('.menu');
+      if(m&&m.getBoundingClientRect().bottom>content.getBoundingClientRect().bottom-8)m.classList.add('up');
+    }
+    if(S.renaming!==null){const r=list.querySelector('.rename');if(r){r.focus();r.select();}}
+  }
+
+  function renderStage(){
+    const ph=S.phase;
+    stage.dataset.phase=ph;
+    const nameFocused=document.activeElement===nameInput;
+    boxes.forEach((b,i)=>{
+      b.textContent=S.pin[i]||'';
+      b.classList.toggle('filled',!!S.pin[i]);
+      b.classList.toggle('active',ph!=='busy'&&ph!=='success'&&i===S.pin.length&&!nameFocused);
+    });
+    msg.className='msg';
+    if(ph==='error'){msg.classList.add('alert');msg.innerHTML=ic('warning')+'El PIN no coincide. Revisalo en la tablet.';}
+    else if(ph==='needname'){msg.classList.add('alert');msg.innerHTML=ic('warning')+'Escribí un nombre para el dispositivo.';}
+    else if(ph==='busy'){msg.textContent='Emparejando…';}
+    else{msg.textContent='Se envía solo al completar los 4 dígitos.';}
+    btnPair.disabled=S.pin.length<4||ph==='busy'||!S.name.trim();
+    $('doneName').textContent=S.name.trim()||'Tablet';
+    $('hintLabel').textContent=ph==='success'?'Volver':'Ahora no';
+  }
+
+  function renderPreview(){
+    const k=S.mode==='stage'?(S.phase==='error'?'error':S.phase==='success'?'exito':'solicitud')
+           :(!S.conn?'sinconexion':S.devices.length===0?'vacio':'reposo');
+    document.querySelectorAll('[data-preview]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.preview===k)));
+  }
+
+  function render(){
+    app.dataset.mode=S.mode;
+    $('reqPill').hidden=!(S.pending&&S.conn&&S.mode==='rest');
+    $('foot').innerHTML=S.conn?'<i class="dot ok"></i>Conectado a PC-DE-PRUEBA · 2026.12.1-test'
+                              :'<i class="dot off"></i>Sin conexión al host · 2026.12.1-test';
+    renderHero();renderList();renderStage();renderPreview();
+  }
+
+  function shake(){pinEl.classList.remove('shake');void pinEl.offsetWidth;pinEl.classList.add('shake');}
+  pinEl.addEventListener('animationend',()=>pinEl.classList.remove('shake'));
+  const focusPin=()=>pinEl.focus({preventScroll:true});
+
+  function openStage(){clearTimeout(timer);S.pin='';S.phase='typing';setMode('stage');render();focusPin();}
+  function dismiss(){clearTimeout(timer);S.pin='';S.phase='typing';setMode('rest');render();$('reqPill').focus();}
+  function finishSuccess(){
+    clearTimeout(timer);
+    if(S.mode!=='stage'||S.phase!=='success')return;
+    const d={id:nextId++,name:S.name.trim()||'Tablet',icon:'tablet',online:true};
+    S.devices.unshift(d);S.freshId=d.id;S.pending=false;S.pin='';S.phase='typing';S.name='Tablet';nameInput.value='Tablet';
+    setMode('rest');render();
+    setTimeout(()=>{S.freshId=null;const r=list.querySelector('.row.fresh');if(r)r.classList.remove('fresh');},2700);
+  }
+  function submit(){
+    if(S.pin.length<4||S.phase==='busy'||S.phase==='success')return;
+    if(!S.name.trim()){S.phase='needname';renderStage();nameInput.focus();return;}
+    S.phase='busy';renderStage();
+    clearTimeout(timer);
+    timer=setTimeout(()=>{
+      if(S.pin==='1234'){S.phase='success';render();$('btnDone').focus();timer=setTimeout(finishSuccess,1800);}
+      else{S.pin='';S.phase='error';render();shake();focusPin();}
+    },700);
+  }
+  function typeDigit(d){
+    if(S.pin.length>=4)return;
+    if(S.phase==='error')S.phase='typing';
+    S.pin+=d;renderStage();
+    if(S.pin.length===4)submit();
+  }
+
+  /* stage events */
+  boxes.forEach(b=>b.addEventListener('click',focusPin));
+  $('nameRow').addEventListener('click',e=>{if(e.target!==nameInput)nameInput.focus();});
+  nameInput.addEventListener('focus',renderStage);
+  nameInput.addEventListener('blur',renderStage);
+  nameInput.addEventListener('input',()=>{S.name=nameInput.value;if(S.phase==='needname'&&S.name.trim())S.phase='typing';renderStage();});
+  btnPair.addEventListener('click',submit);
+  $('btnLater').addEventListener('click',dismiss);
+  $('btnDone').addEventListener('click',finishSuccess);
+  $('hintEsc').addEventListener('click',()=>S.phase==='success'?finishSuccess():dismiss());
+  $('reqPill').addEventListener('click',openStage);
+
+  document.addEventListener('keydown',e=>{
+    if(S.mode==='stage'){
+      if(e.key==='Escape'){e.preventDefault();S.phase==='success'?finishSuccess():dismiss();return;}
+      if(e.target===nameInput){if(e.key==='Enter'){e.preventDefault();submit();}return;}
+      if(S.phase==='busy'||S.phase==='success'||e.ctrlKey||e.metaKey||e.altKey)return;
+      if(/^[0-9]$/.test(e.key)){e.preventDefault();typeDigit(e.key);}
+      else if(e.key==='Backspace'){e.preventDefault();S.pin=S.pin.slice(0,-1);if(S.phase==='error')S.phase='typing';renderStage();}
+      else if(e.key==='Enter'&&e.target===pinEl){e.preventDefault();submit();}
+    }else if(e.key==='Escape'&&(S.menuFor!==null||S.confirmAll)){
+      S.menuFor=null;S.confirmAll=false;render();
+    }
+  });
+  document.addEventListener('paste',e=>{
+    if(S.mode!=='stage'||e.target===nameInput||S.phase==='busy'||S.phase==='success')return;
+    const d=((e.clipboardData&&e.clipboardData.getData('text'))||'').replace(/\D/g,'').slice(0,4);
+    if(!d)return;
+    e.preventDefault();S.pin=d;S.phase='typing';renderStage();if(d.length===4)submit();
+  });
+
+  /* rest events */
+  hero.addEventListener('click',e=>{
+    const b=e.target.closest('[data-act]');if(!b)return;
+    if(b.dataset.act==='open')openStage();
+    if(b.dataset.act==='retry'){S.conn=true;render();}
+  });
+  function commitRename(input,keep){
+    if(S.renaming===null)return;
+    const d=S.devices.find(x=>x.id===S.renaming);
+    S.renaming=null;
+    if(keep&&d&&input.value.trim())d.name=input.value.trim();
+    render();
+  }
+  list.addEventListener('keydown',e=>{
+    if(!e.target.classList.contains('rename'))return;
+    if(e.key==='Enter'){e.preventDefault();commitRename(e.target,true);}
+    if(e.key==='Escape'){e.preventDefault();e.stopPropagation();commitRename(e.target,false);}
+  });
+  list.addEventListener('focusout',e=>{if(e.target.classList.contains('rename'))commitRename(e.target,true);});
+  list.addEventListener('click',e=>{
+    const b=e.target.closest('[data-act]');if(!b)return;
+    const id=+b.closest('.row').dataset.id;
+    if(b.dataset.act==='menu'){S.menuFor=S.menuFor===id?null:id;S.confirmAll=false;render();
+      const first=list.querySelector('.menu button');if(first)first.focus();}
+    if(b.dataset.act==='rename'){S.menuFor=null;S.renaming=id;render();}
+    if(b.dataset.act==='unpair'){S.menuFor=null;S.devices=S.devices.filter(d=>d.id!==id);render();}
+  });
+  allSlot.addEventListener('click',e=>{
+    const b=e.target.closest('[data-act]');if(!b)return;
+    if(b.dataset.act==='ask-all'){S.confirmAll=true;S.menuFor=null;render();const c=allSlot.querySelector('[data-act="cancel-all"]');if(c)c.focus();}
+    if(b.dataset.act==='cancel-all'){S.confirmAll=false;render();}
+    if(b.dataset.act==='confirm-all'){S.confirmAll=false;S.devices=[];render();}
+  });
+  document.addEventListener('click',e=>{
+    if(S.menuFor!==null&&!e.target.closest('.menu')&&!e.target.closest('.more')){S.menuFor=null;render();}
+  });
+
+  /* preview switcher */
+  document.querySelectorAll('[data-preview]').forEach(b=>b.addEventListener('click',()=>{
+    clearTimeout(timer);
+    Object.assign(S,{menuFor:null,renaming:null,confirmAll:false,freshId:null,name:'Tablet'});
+    nameInput.value='Tablet';
+    switch(b.dataset.preview){
+      case 'reposo':      Object.assign(S,{conn:true,pending:false,devices:clone(DEF),pin:'',phase:'typing'});setMode('rest');break;
+      case 'solicitud':   Object.assign(S,{conn:true,pending:true,pin:'33',phase:'typing'});setMode('stage');break;
+      case 'error':       Object.assign(S,{conn:true,pending:true,pin:'',phase:'error'});setMode('stage');break;
+      case 'exito':       Object.assign(S,{conn:true,pending:true,pin:'1234',phase:'success'});setMode('stage');break;
+      case 'sinconexion': Object.assign(S,{conn:false,pending:false,pin:'',phase:'typing'});setMode('rest');break;
+      case 'vacio':       Object.assign(S,{conn:true,pending:false,devices:[],pin:'',phase:'typing'});setMode('rest');break;
+    }
+    render();
+    if(b.dataset.preview==='error')shake();
+  }));
+
+  render();
+})();
+</script>
+</body>
+</html>

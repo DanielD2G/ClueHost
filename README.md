@@ -21,10 +21,10 @@ Vibepollo is an AI‑enhanced version of Apollo, a popular remote streaming appl
   Launch **Remote Monitor** from Moonlight on another device to turn it into an additional, independently streamed display beside your main session. **Remote Input** attaches a client for control without video. Remote Monitor entries can have their own settings, and on Windows you can save how client displays are arranged relative to each other under **Devices → Arrange client displays**.
 
 * **VRR Capture**
-  With Nonary's [VRR Moonlight Client fork](https://github.com/Nonary/moonlight-qt), Windows automatically switches the virtual display to a fixed 1000 Hz mode so newly presented game frames are captured promptly without raising the stream frame rate. Linux virtual displays use presentation-driven capture for the same effect.
+  With Nonary's [VRR Moonlight Client fork](https://github.com/Nonary/moonlight-qt), Windows automatically switches the virtual display to a fixed 1000 Hz mode so newly presented game frames are captured promptly without raising the stream frame rate.
 
 * **PyroWave Codec**
-  PyroWave is a GPU wavelet codec with very low encode and decode latency on Windows and Linux. Frames are independent, so a lost frame never forces a new keyframe, and it supports SDR/HDR, 8/10-bit, and 4:2:0/4:4:4 where the GPU allows. It needs a fast **wired LAN** and the [VRR Moonlight Client fork](https://github.com/Nonary/moonlight-qt); Vibepollo can calibrate the link with paced UDP probes and adapts FEC to the available bandwidth. See the [PyroWave guide](docs/pyrowave-protocol.md).
+  PyroWave is a GPU wavelet codec with very low encode and decode latency on Windows. Frames are independent, so a lost frame never forces a new keyframe, and it supports SDR/HDR, 8/10-bit, and 4:2:0/4:4:4 where the GPU allows. It needs a fast **wired LAN** and the [VRR Moonlight Client fork](https://github.com/Nonary/moonlight-qt); Vibepollo can calibrate the link with paced UDP probes and adapts FEC to the available bandwidth. See the [PyroWave guide](docs/pyrowave-protocol.md).
 
 * **Virtual Gamepad Driver (Windows)**
   Vibepollo ships its own free virtual gamepad driver—no ViGEmBus and no license key. It emulates Xbox Series, Xbox One, DualSense, DualShock 4, and Switch Pro controllers with rumble, impulse triggers, touchpad, motion, battery, lightbar, and DualSense adaptive triggers where the client and game support them. Optional wired USB DualSense emulation delivers native waveform haptics to compatible games, with an adjustable `dualsense_haptics_gain`. See [DualSense haptics setup](docs/windows-dualsense-haptics.md).
@@ -61,50 +61,10 @@ At this point, Vibepollo differs substantially from upstream Sunshine. At that s
 
 ---
 
-## Linux (beta)
-
-Vibepollo now runs natively on Linux as a set of machine-wide system services with its own
-virtual-display kernel driver. The beta targets **Arch Linux and CachyOS**, and it is developed and
-tested on **CachyOS with KDE Plasma 6 on Wayland**. You need Linux 6.16 or newer with matching
-kernel headers, a Plasma Wayland session started by SDDM or Plasma Login Manager, and a GPU with a
-hardware H.264 encoder. Testing has focused on NVIDIA and modern AMD GPUs; older cards may not work
-properly. NVIDIA hosts can stream and pair from the login screen; AMD and Intel hosts start
-streaming after desktop login.
-
-Managed private virtual displays support HDR, GPU-resident capture, and Remote Monitor sessions
-without dummy plugs. Linux also supports PyroWave (except on the NvFBC capture path), Steam and
-Lutris library sync, Steam Big Picture, Proton-aware frame limiting and HDR compatibility, NVIDIA
-Smooth Motion, DualShock 4 emulation, and wireless DualSense haptics and adaptive triggers when the
-client also runs Linux. See [Linux PyroWave](docs/linux/pyrowave.md),
-[PlayStation controllers](docs/linux/playstation-controllers.md), and
-[Steam Big Picture](docs/linux/steam-big-picture.md).
-
-```bash
-curl -fsSLO https://raw.githubusercontent.com/Nonary/Vibepollo/master/scripts/linux_install.sh
-sudo bash linux_install.sh
-```
-
-The script checks the requirements, installs the kernel headers and the package, opens the firewall,
-and prints whether a reboot is needed. Reboot after the first installation, and approve Secure Boot
-key enrollment if prompted. Updates come through a signed pacman repository with a DKMS display
-driver. Manual steps, verification, and troubleshooting are in the
-[Linux install guide](docs/linux/install.md). AppImage, Flatpak, Debian, Fedora, and Docker builds
-are not part of this beta.
-
-SteamOS development uses a separate [user bundle](packaging/linux/steamos/README.md)
-which leaves the read-only operating system untouched. Its experimental Gaming
-Mode path supports stock Gamescope SDR capture and an optional
-[patched Gamescope HDR10 path](packaging/linux/steamos/gamescope/README.md).
-Gaming Mode automatically uses the existing Gamescope output even when virtual
-display is selected. Desktop display/layout preferences are preserved for the
-next Desktop Mode session; Gaming Mode does not create independent monitors.
-See the [SteamOS audit](packaging/linux/steamos/AUDIT.md)
-for validation and remaining work.
-
 ## Does Vibepollo aim to replace Sunshine or Apollo?
 
-Yes. Vibepollo replaces Sunshine or Apollo as your streaming host. On Linux,
-use one host installation at a time: replace an existing Sunshine, Vibeshine,
+Yes. Vibepollo replaces Sunshine or Apollo as your streaming host. Use one
+host installation at a time: replace an existing Sunshine, Vibeshine,
 or Vibepollo installation when installing Vibepollo, and preserve your
 configuration and pairing data during the transition.
 

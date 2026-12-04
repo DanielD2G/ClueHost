@@ -41,17 +41,7 @@ if(NOT SUNSHINE_ASSETS_DIR)
 endif()
 
 # platform specific compile definitions
-if(WIN32)
-    include(${CMAKE_MODULE_PATH}/compile_definitions/windows.cmake)
-elseif(UNIX)
-    include(${CMAKE_MODULE_PATH}/compile_definitions/unix.cmake)
-
-    if(APPLE)
-        include(${CMAKE_MODULE_PATH}/compile_definitions/macos.cmake)
-    else()
-        include(${CMAKE_MODULE_PATH}/compile_definitions/linux.cmake)
-    endif()
-endif()
+include(${CMAKE_MODULE_PATH}/compile_definitions/windows.cmake)
 
 file(GLOB NVENC_SOURCES CONFIGURE_DEPENDS "src/nvenc/*.cpp" "src/nvenc/*.h")
 list(APPEND PLATFORM_TARGET_FILES ${NVENC_SOURCES})
@@ -109,6 +99,21 @@ set(SUNSHINE_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/tls_client_identity_native.h"
         "${CMAKE_SOURCE_DIR}/src/nvhttp_server.h"
         "${CMAKE_SOURCE_DIR}/src/nvhttp.cpp"
+        "${CMAKE_SOURCE_DIR}/src/control/control_apps.cpp"
+        "${CMAKE_SOURCE_DIR}/src/control/control_apps.h"
+        "${CMAKE_SOURCE_DIR}/src/control/control_protocol.cpp"
+        "${CMAKE_SOURCE_DIR}/src/control/control_commands.cpp"
+        "${CMAKE_SOURCE_DIR}/src/control/control_commands.h"
+        "${CMAKE_SOURCE_DIR}/src/control/control_host_backend.cpp"
+        "${CMAKE_SOURCE_DIR}/src/control/control_maintenance.cpp"
+        "${CMAKE_SOURCE_DIR}/src/control/control_maintenance.h"
+        "${CMAKE_SOURCE_DIR}/src/control/log_reader.cpp"
+        "${CMAKE_SOURCE_DIR}/src/control/log_reader.h"
+        "${CMAKE_SOURCE_DIR}/src/control/control_protocol.h"
+        "${CMAKE_SOURCE_DIR}/src/control/control_settings.cpp"
+        "${CMAKE_SOURCE_DIR}/src/control/control_settings.h"
+        "${CMAKE_SOURCE_DIR}/src/control/settings_schema.cpp"
+        "${CMAKE_SOURCE_DIR}/src/control/settings_schema.h"
         "${CMAKE_SOURCE_DIR}/src/nvhttp.h"
         "${CMAKE_SOURCE_DIR}/src/nvhttp_dispatch.h"
         "${CMAKE_SOURCE_DIR}/src/power_action.cpp"
@@ -120,6 +125,12 @@ set(SUNSHINE_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/http_policy.cpp"
         "${CMAKE_SOURCE_DIR}/src/httpcommon.h"
         "${CMAKE_SOURCE_DIR}/src/confighttp.cpp"
+        "${CMAKE_SOURCE_DIR}/src/apps_store.cpp"
+        "${CMAKE_SOURCE_DIR}/src/apps_store.h"
+        "${CMAKE_SOURCE_DIR}/src/apps_store_json.cpp"
+        "${CMAKE_SOURCE_DIR}/src/config_store.cpp"
+        "${CMAKE_SOURCE_DIR}/src/config_store.h"
+        "${CMAKE_SOURCE_DIR}/src/config_store_text.cpp"
         "${CMAKE_SOURCE_DIR}/src/config_http_policy.cpp"
         "${CMAKE_SOURCE_DIR}/src/confighttp_playnite.cpp"
         "${CMAKE_SOURCE_DIR}/src/confighttp_steam.cpp"
@@ -195,13 +206,13 @@ set(SUNSHINE_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/config_lutris.h"
         "${CMAKE_SOURCE_DIR}/src/app_framegen_config.cpp"
         "${CMAKE_SOURCE_DIR}/src/app_framegen_config.h"
-        "${CMAKE_SOURCE_DIR}/src/platform/linux/smooth_motion_policy.h"
         "${CMAKE_SOURCE_DIR}/src/deferred_action.h"
         "${CMAKE_SOURCE_DIR}/src/paused_app_monitor.h"
         "${CMAKE_SOURCE_DIR}/src/process_catalog.cpp"
         "${CMAKE_SOURCE_DIR}/src/process_catalog.h"
         "${CMAKE_SOURCE_DIR}/src/process_context.h"
         "${CMAKE_SOURCE_DIR}/src/process.cpp"
+        "${CMAKE_SOURCE_DIR}/src/clue_idle_session.cpp"
         "${CMAKE_SOURCE_DIR}/src/process.h"
         "${CMAKE_SOURCE_DIR}/src/boost_process_shim.cpp"
         "${CMAKE_SOURCE_DIR}/src/boost_process_shim.h"
@@ -326,8 +337,11 @@ include_directories(
         ${WEBRTC_INCLUDE_DIRS}
         ${SQLITE3_INCLUDE_DIRS}
         ${SUNSHINE_FFMPEG_INCLUDE_DIRS}
-        ${OPENSSL_INCLUDE_DIR}
+        # BEFORE prepends these one at a time, so later entries are searched first. Keep OpenSSL
+        # after Opus: on macOS Opus resolves to Homebrew's shared include directory, which may hold
+        # another OpenSSL's headers than the library OPENSSL_ROOT_DIR links.
         ${Opus_INCLUDE_DIR}
+        ${OPENSSL_INCLUDE_DIR}
         ${Boost_INCLUDE_DIRS}  # has to be the last, or we get runtime error on macOS ffmpeg encoder
 )
 

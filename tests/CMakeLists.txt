@@ -16,13 +16,6 @@ if(WIN32)
     # tests that link the static FFmpeg archives must provide the system import
     # library because they do not inherit the application's platform libraries.
     list(APPEND SUNSHINE_TEST_FFMPEG_PLATFORM_LIBRARIES bcrypt)
-elseif(APPLE)
-    list(APPEND SUNSHINE_TEST_FFMPEG_PLATFORM_LIBRARIES
-        "-framework CoreFoundation"
-        "-framework CoreMedia"
-        "-framework CoreVideo"
-        "-framework VideoToolbox"
-        "-framework AudioToolbox")
 endif()
 
 # Test categories make the dependency scope of a target visible at configuration
@@ -423,47 +416,96 @@ sunshine_add_test_target(
     DEPENDENCIES
 )
 
+sunshine_add_test_target(
+    NAME test_fast_control_protocol
+    CATEGORY fast
+    TEST_SOURCES
+        "${CMAKE_CURRENT_LIST_DIR}/tests_main.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/unit/test_control_protocol.cpp"
+    PRODUCT_SOURCES
+        "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/control/control_protocol.cpp"
+    DEFINITIONS
+    LINK_LIBRARIES GTest::gtest nlohmann_json::nlohmann_json
+    DEPENDENCIES
+)
+
+sunshine_add_test_target(
+    NAME test_fast_control_commands
+    CATEGORY fast
+    TEST_SOURCES
+        "${CMAKE_CURRENT_LIST_DIR}/tests_main.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/unit/test_control_commands.cpp"
+    PRODUCT_SOURCES
+        "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/control/control_protocol.cpp"
+        "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/control/control_commands.cpp"
+    DEFINITIONS
+    LINK_LIBRARIES GTest::gtest nlohmann_json::nlohmann_json
+    DEPENDENCIES
+)
+
+sunshine_add_test_target(
+    NAME test_fast_control_settings
+    CATEGORY fast
+    TEST_SOURCES
+        "${CMAKE_CURRENT_LIST_DIR}/tests_main.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/unit/test_control_settings.cpp"
+    PRODUCT_SOURCES
+        "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/control/control_protocol.cpp"
+        "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/control/control_commands.cpp"
+        "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/control/settings_schema.cpp"
+        "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/control/control_settings.cpp"
+    DEFINITIONS
+        CLUEHOST_SCHEMA_PATH="${SUNSHINE_TEST_REPOSITORY_ROOT}/src_assets/common/assets/clue/settings_schema.json"
+    LINK_LIBRARIES GTest::gtest nlohmann_json::nlohmann_json
+    DEPENDENCIES
+)
+
+sunshine_add_test_target(
+    NAME test_fast_control_apps
+    CATEGORY fast
+    TEST_SOURCES
+        "${CMAKE_CURRENT_LIST_DIR}/tests_main.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/unit/test_control_apps.cpp"
+    PRODUCT_SOURCES
+        "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/control/control_protocol.cpp"
+        "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/control/control_commands.cpp"
+        "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/apps_store_json.cpp"
+        "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/control/control_apps.cpp"
+    DEFINITIONS
+    LINK_LIBRARIES GTest::gtest nlohmann_json::nlohmann_json
+    DEPENDENCIES
+)
+
+sunshine_add_test_target(
+    NAME test_fast_control_maintenance
+    CATEGORY fast
+    TEST_SOURCES
+        "${CMAKE_CURRENT_LIST_DIR}/tests_main.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/unit/test_control_maintenance.cpp"
+    PRODUCT_SOURCES
+        "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/control/control_protocol.cpp"
+        "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/control/log_reader.cpp"
+        "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/control/control_maintenance.cpp"
+    DEFINITIONS
+    LINK_LIBRARIES GTest::gtest nlohmann_json::nlohmann_json
+    DEPENDENCIES
+)
+
+sunshine_add_test_target(
+    NAME test_fast_config_store
+    CATEGORY fast
+    TEST_SOURCES
+        "${CMAKE_CURRENT_LIST_DIR}/tests_main.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/unit/test_config_store.cpp"
+    PRODUCT_SOURCES
+        "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/config_store_text.cpp"
+    DEFINITIONS
+    LINK_LIBRARIES GTest::gtest nlohmann_json::nlohmann_json
+    DEPENDENCIES
+)
+
 if(SUNSHINE_TEST_ENABLE_COMPONENT)
     find_package(Threads REQUIRED)
-    if(SUNSHINE_TEST_PYTHON_EXECUTABLE)
-        set(_launch_resolution_fixture "${CMAKE_CURRENT_BINARY_DIR}/launch-resolution/test.cpp")
-        add_custom_command(
-            OUTPUT "${_launch_resolution_fixture}"
-            COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}"
-                "${CMAKE_CURRENT_LIST_DIR}/unit/test_launch_resolution.py"
-                "${SUNSHINE_TEST_REPOSITORY_ROOT}" --generate-only --output "${_launch_resolution_fixture}"
-            DEPENDS
-                "${CMAKE_CURRENT_LIST_DIR}/unit/test_launch_resolution.py"
-                "${CMAKE_CURRENT_LIST_DIR}/unit/test_launch_resolution.cpp.in"
-                "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/process.cpp"
-            VERBATIM)
-        sunshine_add_test_target(
-            NAME test_component_launch_resolution
-            CATEGORY component
-            TEST_SOURCES "${CMAKE_CURRENT_LIST_DIR}/tests_main.cpp" "${_launch_resolution_fixture}"
-            LINK_LIBRARIES GTest::gtest Threads::Threads
-        )
-        set_tests_properties(test_component_launch_resolution PROPERTIES TIMEOUT 30)
-        set(_pairing_transaction_fixture "${CMAKE_CURRENT_BINARY_DIR}/pairing-transaction/test.cpp")
-        add_custom_command(
-            OUTPUT "${_pairing_transaction_fixture}"
-            COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}"
-                "${CMAKE_CURRENT_LIST_DIR}/unit/test_pairing_transaction.py"
-                "${SUNSHINE_TEST_REPOSITORY_ROOT}" --generate-only --output "${_pairing_transaction_fixture}"
-            DEPENDS
-                "${CMAKE_CURRENT_LIST_DIR}/unit/test_pairing_transaction.py"
-                "${CMAKE_CURRENT_LIST_DIR}/unit/test_pairing_transaction.cpp.in"
-                "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/nvhttp.cpp"
-            VERBATIM)
-        sunshine_add_test_target(
-            NAME test_component_pairing_transaction
-            CATEGORY component
-            TEST_SOURCES "${CMAKE_CURRENT_LIST_DIR}/tests_main.cpp" "${_pairing_transaction_fixture}"
-            PRODUCT_SOURCES "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/http_pairing_policy.cpp"
-            LINK_LIBRARIES GTest::gtest Threads::Threads
-        )
-        set_tests_properties(test_component_pairing_transaction PROPERTIES TIMEOUT 30)
-    endif()
     sunshine_add_test_target(
         NAME test_component_broadcast_runtime
         CATEGORY component
@@ -699,12 +741,18 @@ if(SUNSHINE_TEST_ENABLE_COMPONENT)
                 "${SUNSHINE_TEST_REPOSITORY_ROOT}" "${CMAKE_CXX_COMPILER}"
                 --generate-only --output-dir "${_pacing_fixture_dir}"
             DEPENDS unit/test_video_pacing_integration.py unit/test_video_pacing_integration.cpp.in
+                "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/stream_broadcast_runtime.h"
+                "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/stream_broadcast_runtime.cpp"
+                "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/video_adaptive_pacing.h"
+                "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/video_pacing_policy.h"
+                "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/video_fec_status.h"
                 "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/stream.cpp"
                 "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/stream.h"
-                "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/stream_broadcast_runtime.h"
                 "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/stream_protocol.cpp"
                 "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/stream_protocol.h"
                 "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/pyrowave_policy.h"
+                "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/video.cpp"
+                "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/video_policy.h"
                 "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/nvhttp.cpp"
                 "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/rtsp.cpp"
             VERBATIM)
@@ -712,7 +760,7 @@ if(SUNSHINE_TEST_ENABLE_COMPONENT)
             TEST_SOURCES "${CMAKE_CURRENT_LIST_DIR}/tests_main.cpp" "${_pacing_fixture_dir}/video_pacing_integration.cpp"
             PRODUCT_SOURCES "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/stream_protocol.cpp"
                 "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/stream_broadcast_runtime.cpp"
-            INCLUDE_DIRECTORIES "${_pacing_fixture_dir}"
+            INCLUDE_DIRECTORIES "${_pacing_fixture_dir}" "${SUNSHINE_TEST_REPOSITORY_ROOT}/src"
             DEFINITIONS SUNSHINE_TESTS
             LINK_LIBRARIES GTest::gtest Threads::Threads nlohmann_json::nlohmann_json)
         set_tests_properties(test_component_video_pacing_admission PROPERTIES
@@ -728,12 +776,6 @@ sunshine_register_component(NAME test_component_pyrowave_udp_probe TEST_SOURCE u
     LINK_LIBRARIES Boost::asio Boost::system ${SUNSHINE_TEST_SOCKET_LIBRARIES})
 sunshine_register_component(NAME test_component_pyrowave_policy TEST_SOURCE unit/test_pyrowave_policy.cpp
     PRODUCT_SOURCES "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/pyrowave_policy.cpp")
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    sunshine_register_component(NAME test_component_linux_routed_link
-        TEST_SOURCE unit/platform/linux/test_routed_link.cpp
-        PRODUCT_SOURCES "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/platform/linux/routed_link.cpp"
-        LINK_LIBRARIES Boost::asio)
-endif()
 sunshine_register_component(NAME test_component_hdr_request_policy TEST_SOURCE unit/test_hdr_request_policy.cpp)
 sunshine_register_component(NAME test_component_single_flight TEST_SOURCE unit/test_single_flight.cpp)
 sunshine_register_component(NAME test_component_paused_app_monitor TEST_SOURCE unit/test_paused_app_monitor.cpp
@@ -741,6 +783,8 @@ sunshine_register_component(NAME test_component_paused_app_monitor TEST_SOURCE u
     LINK_LIBRARIES Threads::Threads Boost::property_tree OpenSSL::Crypto)
 sunshine_register_component(NAME test_component_display_helper_request_policy TEST_SOURCE unit/test_display_helper_request_policy.cpp
     PRODUCT_SOURCES "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/platform/windows/display_helper_request_policy.cpp")
+sunshine_register_component(NAME test_component_display_clone_group_policy TEST_SOURCE unit/test_display_clone_group_policy.cpp
+    LINK_LIBRARIES sunshine_test_displaydevice_headers)
 sunshine_register_component(NAME test_component_remote_display_topology TEST_SOURCE unit/test_remote_display_topology.cpp
     PRODUCT_SOURCES "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/remote_display_topology.cpp"
     LINK_LIBRARIES nlohmann_json::nlohmann_json)
@@ -775,6 +819,17 @@ if(NOT WIN32)
         LINK_LIBRARIES nlohmann_json::nlohmann_json)
 endif()
 if(WIN32)
+    # The control channel named pipe server, exercised with real local pipe clients.
+    sunshine_register_component(NAME test_component_control_pipe
+        TEST_SOURCE unit/platform/windows/test_control_pipe_server.cpp
+        PRODUCT_SOURCES "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/control/control_protocol.cpp"
+                        "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/platform/windows/control_pipe_server.cpp"
+                        "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/logging.cpp"
+                        "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/logging_policy.cpp"
+        LINK_LIBRARIES nlohmann_json::nlohmann_json Boost::log Boost::asio Boost::crc Boost::format Boost::regex ZLIB::ZLIB
+                       ${SUNSHINE_TEST_SOCKET_LIBRARIES} advapi32 wtsapi32)
+endif()
+if(WIN32)
     # The static FFmpeg build uses BCrypt for its random seed provider.
     list(APPEND STEAM_ARTWORK_TEST_LIBRARIES bcrypt)
 endif()
@@ -796,6 +851,8 @@ sunshine_register_component(NAME test_component_steam_sync TEST_SOURCE test_stea
     LINK_LIBRARIES nlohmann_json::nlohmann_json ${STEAM_DISCOVERY_TEST_LIBRARIES})
 sunshine_register_component(NAME test_component_steam_process_tracker TEST_SOURCE test_steam_process_tracker.cpp
     PRODUCT_SOURCES "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/steam_process_tracker.cpp")
+sunshine_register_component(NAME test_component_steam_big_picture_stream_policy TEST_SOURCE test_steam_big_picture_stream_policy.cpp
+    PRODUCT_SOURCES)
 sunshine_register_component(NAME test_component_steam_auto_sync TEST_SOURCE test_steam_auto_sync.cpp
     PRODUCT_SOURCES "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/steam_auto_sync_policy.cpp"
                     "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/steam_integration.cpp"
@@ -818,12 +875,6 @@ sunshine_register_component(NAME test_component_lutris_sync TEST_SOURCE test_lut
                     "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/lutris_integration.cpp"
                     "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/provider_scan_protocol.cpp"
     LINK_LIBRARIES nlohmann_json::nlohmann_json ${SQLITE3_LIBRARIES})
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND SUNSHINE_TEST_ENABLE_COMPONENT)
-    pkg_check_modules(AUDIO_STATUS_GIO REQUIRED IMPORTED_TARGET gio-2.0)
-    sunshine_register_component(NAME test_component_linux_audio_sink_status
-        TEST_SOURCE unit/test_linux_audio_sink_status.cpp
-        LINK_LIBRARIES nlohmann_json::nlohmann_json PkgConfig::AUDIO_STATUS_GIO)
-endif()
 sunshine_register_component(NAME test_component_provider_scan_protocol TEST_SOURCE test_provider_scan_protocol.cpp
     PRODUCT_SOURCES "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/provider_scan_protocol.cpp"
     LINK_LIBRARIES nlohmann_json::nlohmann_json)
@@ -916,97 +967,6 @@ sunshine_register_component(NAME test_component_mouse_policy TEST_SOURCE unit/te
 sunshine_register_component(NAME test_component_platform_common TEST_SOURCE unit/platform/test_common.cpp
     PRODUCT_SOURCES "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/platform/common_services.cpp")
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    if(NOT TARGET sunshine_libvirtualdisplay_uapi)
-        if(SUNSHINE_LIBVIRTUALDISPLAY_SOURCE_DIR)
-            set(_sunshine_test_libvirtualdisplay_source "${SUNSHINE_LIBVIRTUALDISPLAY_SOURCE_DIR}")
-        else()
-            set(_sunshine_test_libvirtualdisplay_source
-                    "${SUNSHINE_TEST_REPOSITORY_ROOT}/third-party/libvirtualdisplay")
-        endif()
-        set(_sunshine_test_vibeshine_drm_uapi_dir
-                "${_sunshine_test_libvirtualdisplay_source}/linux/vibeshine-drm")
-        if(NOT EXISTS "${_sunshine_test_vibeshine_drm_uapi_dir}/vibeshine_drm_uapi.h")
-            message(FATAL_ERROR
-                    "libvirtualdisplay DRM UAPI header not found: "
-                    "${_sunshine_test_vibeshine_drm_uapi_dir}/vibeshine_drm_uapi.h")
-        endif()
-        add_library(sunshine_libvirtualdisplay_uapi INTERFACE)
-        target_include_directories(sunshine_libvirtualdisplay_uapi SYSTEM INTERFACE
-                "${_sunshine_test_vibeshine_drm_uapi_dir}")
-    endif()
-    sunshine_add_test_target(
-        NAME test_fast_vibeshine_present_policy
-        CATEGORY fast
-        TEST_SOURCES
-            "${CMAKE_CURRENT_LIST_DIR}/tests_main.cpp"
-            "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_vibeshine_present_policy.cpp"
-        LINK_LIBRARIES GTest::gtest sunshine_libvirtualdisplay_uapi)
-    sunshine_register_component(NAME test_component_linux_boost_process_shim TEST_SOURCE unit/platform/linux/test_boost_process_shim.cpp
-        LINK_LIBRARIES Boost::process)
-    sunshine_register_component(NAME test_component_linux_kmsgrab_selection TEST_SOURCE unit/platform/linux/test_kmsgrab_selection.cpp
-        LINK_LIBRARIES sunshine_libvirtualdisplay_uapi)
-    sunshine_register_component(NAME test_component_linux_kmsgrab_framebuffer TEST_SOURCE unit/platform/linux/test_kmsgrab_framebuffer.cpp)
-    sunshine_register_component(NAME test_component_linux_private_display_cleanup_policy TEST_SOURCE unit/platform/linux/test_private_display_cleanup_policy.cpp
-        LINK_LIBRARIES nlohmann_json::nlohmann_json)
-    sunshine_register_component(NAME test_component_linux_private_display_recovery_policy TEST_SOURCE unit/platform/linux/test_private_display_recovery_policy.cpp)
-    sunshine_register_component(NAME test_component_linux_display_restore_dispatcher TEST_SOURCE unit/platform/linux/test_display_restore_dispatcher.cpp
-        LINK_LIBRARIES Threads::Threads)
-    sunshine_register_component(NAME test_component_linux_render_device TEST_SOURCE unit/platform/linux/test_render_device.cpp)
-    sunshine_register_component(NAME test_component_linux_dmabuf_surface TEST_SOURCE unit/platform/linux/test_dmabuf_surface.cpp)
-    pkg_check_modules(TEST_PYROWAVE_IMPORT_DRM QUIET IMPORTED_TARGET libdrm)
-    if(TEST_PYROWAVE_IMPORT_DRM_FOUND)
-        sunshine_register_component(NAME test_component_linux_pyrowave_linear_upload
-            TEST_SOURCE unit/platform/linux/test_pyrowave_linear_upload.cpp
-            LINK_LIBRARIES PkgConfig::TEST_PYROWAVE_IMPORT_DRM)
-        sunshine_register_component(NAME test_component_linux_kmsgrab_hdr
-            TEST_SOURCE unit/platform/linux/test_kmsgrab_hdr.cpp
-            LINK_LIBRARIES PkgConfig::TEST_PYROWAVE_IMPORT_DRM Threads::Threads)
-    endif()
-    find_path(TEST_PYROWAVE_IMPORT_VULKAN_HEADERS vulkan/vulkan_core.h
-        HINTS "${SUNSHINE_TEST_REPOSITORY_ROOT}/third-party/build-deps/third-party/FFmpeg/Vulkan-Headers/include"
-              "${SUNSHINE_TEST_REPOSITORY_ROOT}/third-party/pyrowave/pyrowave/Granite/third_party/khronos/vulkan-headers/include")
-    if(TEST_PYROWAVE_IMPORT_DRM_FOUND AND TEST_PYROWAVE_IMPORT_VULKAN_HEADERS)
-        sunshine_register_component(NAME test_component_linux_pyrowave_import_diagnostics
-            TEST_SOURCE unit/platform/linux/test_pyrowave_import_diagnostics.cpp
-            INCLUDE_DIRECTORIES "${TEST_PYROWAVE_IMPORT_VULKAN_HEADERS}"
-            LINK_LIBRARIES PkgConfig::TEST_PYROWAVE_IMPORT_DRM)
-    endif()
-    sunshine_register_component(NAME test_component_linux_hdr_policy TEST_SOURCE unit/platform/linux/test_hdr_policy.cpp)
-    sunshine_register_component(NAME test_component_linux_wayland_hdr_compatibility TEST_SOURCE unit/platform/linux/test_wayland_hdr_compatibility.cpp)
-    sunshine_register_component(NAME test_component_linux_private_display_mode_policy TEST_SOURCE unit/platform/linux/test_private_display_mode_policy.cpp
-        LINK_LIBRARIES nlohmann_json::nlohmann_json)
-    sunshine_register_component(NAME test_component_linux_private_display_mode_client
-        TEST_SOURCE unit/platform/linux/test_private_display_mode_client.cpp
-        PRODUCT_SOURCES "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/platform/linux/private_display_mode_client.cpp")
-    sunshine_register_component(NAME test_component_linux_mangohud_policy TEST_SOURCE unit/platform/linux/test_mangohud_policy.cpp)
-    add_test(
-        NAME test_component_linux_mangohud_wrapper
-        COMMAND sh
-            "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_mangohud_wrapper.sh"
-            "${SUNSHINE_TEST_REPOSITORY_ROOT}/src_assets/linux/misc/vibepollo-mangohud")
-    set_tests_properties(test_component_linux_mangohud_wrapper PROPERTIES LABELS "component")
-    sunshine_register_component(NAME test_component_linux_smooth_motion_policy TEST_SOURCE unit/platform/linux/test_smooth_motion_policy.cpp)
-    sunshine_register_component(NAME test_component_linux_gamescope_session TEST_SOURCE unit/platform/linux/test_gamescope_session.cpp
-        PRODUCT_SOURCES "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/platform/linux/gamescope_session.cpp")
-    sunshine_register_component(NAME test_component_linux_capture_fallback TEST_SOURCE unit/platform/linux/test_capture_fallback.cpp)
-    pkg_check_modules(TEST_WAYLAND QUIET IMPORTED_TARGET wayland-client)
-    if(TEST_WAYLAND_FOUND)
-        sunshine_register_component(NAME test_component_linux_wayland_roundtrip
-            TEST_SOURCE unit/platform/linux/test_wayland_roundtrip.cpp
-            LINK_LIBRARIES PkgConfig::TEST_WAYLAND)
-        sunshine_register_component(NAME test_component_linux_wayland_observation
-            TEST_SOURCE unit/platform/linux/test_wayland_observation.cpp
-            LINK_LIBRARIES PkgConfig::TEST_WAYLAND)
-    endif()
-    add_test(NAME test_component_linux_steamos_install
-        COMMAND bash "${SUNSHINE_TEST_REPOSITORY_ROOT}/packaging/linux/steamos/tests/test-user-install.sh")
-    set_tests_properties(test_component_linux_steamos_install PROPERTIES LABELS "component")
-    add_test(NAME test_component_linux_steamos_profile
-        COMMAND bash "${SUNSHINE_TEST_REPOSITORY_ROOT}/packaging/linux/steamos/tests/test-profile.sh")
-    set_tests_properties(test_component_linux_steamos_profile PROPERTIES LABELS "component")
-    add_test(NAME test_component_linux_steamos_replace_sunshine
-        COMMAND bash "${SUNSHINE_TEST_REPOSITORY_ROOT}/packaging/linux/steamos/tests/test-replace-sunshine.sh")
-    set_tests_properties(test_component_linux_steamos_replace_sunshine PROPERTIES LABELS "component")
     find_program(SUNSHINE_TEST_PYTHON_EXECUTABLE NAMES python3)
     if(SUNSHINE_TEST_PYTHON_EXECUTABLE)
         add_test(NAME test_component_cached_game_launch_composition
@@ -1016,18 +976,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
                 --compiler "${CMAKE_CXX_COMPILER}"
             --json-include "$<TARGET_PROPERTY:nlohmann_json::nlohmann_json,INTERFACE_INCLUDE_DIRECTORIES>")
         set_tests_properties(test_component_cached_game_launch_composition PROPERTIES LABELS "component" TIMEOUT 60)
-        if(TEST_PYROWAVE_IMPORT_DRM_FOUND)
-            add_test(NAME test_component_linux_kmsgrab_hdr_worker
-                COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}"
-                    "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_kmsgrab_hdr_worker.py"
-                    "${SUNSHINE_TEST_REPOSITORY_ROOT}" "${CMAKE_CXX_COMPILER}")
-            set_tests_properties(test_component_linux_kmsgrab_hdr_worker PROPERTIES LABELS "component" TIMEOUT 45)
-            add_test(NAME test_component_linux_kmsgrab_hdr_event
-                COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}"
-                    "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_kmsgrab_hdr_event.py"
-                    "${SUNSHINE_TEST_REPOSITORY_ROOT}" "${CMAKE_CXX_COMPILER}")
-            set_tests_properties(test_component_linux_kmsgrab_hdr_event PROPERTIES LABELS "component" TIMEOUT 45)
-        endif()
         add_test(NAME test_component_host_stream_route_composition
             COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}"
                 "${CMAKE_CURRENT_LIST_DIR}/scripts/test_host_stream_route_composition.py"
@@ -1037,15 +985,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
                 --json-include "$<TARGET_PROPERTY:nlohmann_json::nlohmann_json,INTERFACE_INCLUDE_DIRECTORIES>"
                 --boost-include "$<TARGET_PROPERTY:Boost::property_tree,INTERFACE_INCLUDE_DIRECTORIES>")
         set_tests_properties(test_component_host_stream_route_composition PROPERTIES LABELS "component" TIMEOUT 60)
-        add_test(NAME test_component_linux_nvhttp_handoff_route_composition
-            COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}"
-                "${CMAKE_CURRENT_LIST_DIR}/scripts/test_linux_nvhttp_handoff_route_composition.py"
-                --source "${SUNSHINE_TEST_REPOSITORY_ROOT}"
-                --build-dir "${CMAKE_CURRENT_BINARY_DIR}/linux-nvhttp-handoff-route-composition"
-                --compiler "${CMAKE_CXX_COMPILER}"
-                --json-include "$<TARGET_PROPERTY:nlohmann_json::nlohmann_json,INTERFACE_INCLUDE_DIRECTORIES>"
-                --boost-include "$<TARGET_PROPERTY:Boost::property_tree,INTERFACE_INCLUDE_DIRECTORIES>")
-        set_tests_properties(test_component_linux_nvhttp_handoff_route_composition PROPERTIES LABELS "component" TIMEOUT 60)
         add_test(NAME test_component_host_stream_terminal_composition
             COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}"
                 "${CMAKE_CURRENT_LIST_DIR}/scripts/test_host_stream_terminal_composition.py"
@@ -1082,11 +1021,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
                 --build-dir "${CMAKE_CURRENT_BINARY_DIR}/webrtc-peer-lifetime-composition"
                 --compiler "${CMAKE_CXX_COMPILER}")
         set_tests_properties(test_component_webrtc_peer_lifetime_composition PROPERTIES LABELS "component" TIMEOUT 60)
-        add_test(NAME test_component_linux_kmsgrab_initialization
-            COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}"
-                "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_kmsgrab_initialization.py"
-                "${SUNSHINE_TEST_REPOSITORY_ROOT}" "${CMAKE_CXX_COMPILER}")
-        set_tests_properties(test_component_linux_kmsgrab_initialization PROPERTIES LABELS "component" TIMEOUT 30)
         add_test(NAME test_component_virtual_display_startup_reconnect
             COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}"
                 "${CMAKE_CURRENT_LIST_DIR}/unit/test_virtual_display_startup_reconnect.py"
@@ -1102,6 +1036,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
                 "${CMAKE_CURRENT_LIST_DIR}/unit/platform/windows/test_vhf_gamepad_input_replay.py"
                 "${SUNSHINE_TEST_REPOSITORY_ROOT}" "${CMAKE_CXX_COMPILER}")
         set_tests_properties(test_component_vhf_gamepad_input_replay PROPERTIES LABELS "component" TIMEOUT 30)
+        add_test(NAME test_component_vhf_idle_recovery
+            COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}"
+                "${CMAKE_CURRENT_LIST_DIR}/input/test_vhf_idle_recovery.py"
+                --compiler "${CMAKE_CXX_COMPILER}")
+        set_tests_properties(test_component_vhf_idle_recovery PROPERTIES LABELS "component" TIMEOUT 60)
         add_test(NAME test_component_capture_restart_diagnostics
             COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}"
                 "${CMAKE_CURRENT_LIST_DIR}/unit/test_capture_restart_diagnostics.py"
@@ -1163,6 +1102,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
                 "${CMAKE_CURRENT_LIST_DIR}/unit/test_display_helper_recovery.py"
                 "${SUNSHINE_TEST_REPOSITORY_ROOT}" --compiler "${CMAKE_CXX_COMPILER}")
         set_tests_properties(test_component_display_helper_recovery PROPERTIES LABELS "component")
+        add_test(NAME test_component_display_helper_shell_refresh
+            COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}"
+                "${CMAKE_CURRENT_LIST_DIR}/unit/test_display_helper_shell_refresh.py"
+                "${CMAKE_CXX_COMPILER}")
+        set_tests_properties(test_component_display_helper_shell_refresh PROPERTIES LABELS "component" TIMEOUT 30)
         add_test(NAME test_component_recovery_status_integration
             COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}"
                 "${CMAKE_CURRENT_LIST_DIR}/unit/test_recovery_status_integration.py"
@@ -1216,14 +1160,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
                 "${CMAKE_CURRENT_LIST_DIR}/unit/test_recovery_event_notifications.py"
                 "${SUNSHINE_TEST_REPOSITORY_ROOT}" "${CMAKE_CXX_COMPILER}")
         set_tests_properties(test_component_recovery_event_notifications PROPERTIES LABELS "component")
-        if(WAYLAND_FOUND)
-            add_test(NAME test_component_linux_display_event_observer
-                COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}"
-                    "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_display_event_observer.py"
-                    "${SUNSHINE_TEST_REPOSITORY_ROOT}" "${CMAKE_BINARY_DIR}/generated-src"
-                    "${CMAKE_C_COMPILER}" "${CMAKE_CXX_COMPILER}")
-            set_tests_properties(test_component_linux_display_event_observer PROPERTIES LABELS "component")
-        endif()
         # The Python fixture invokes the compiler itself, so export the resolved
         # imported-target include closure instead of relying on global headers.
         add_library(sunshine_test_wake_observer_dependencies INTERFACE)
@@ -1241,39 +1177,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
                 "${CMAKE_CURRENT_LIST_DIR}/unit/test_recovery_status_ipc.py"
                 "${SUNSHINE_TEST_REPOSITORY_ROOT}" "${CMAKE_CXX_COMPILER}")
         set_tests_properties(test_component_recovery_status_ipc PROPERTIES LABELS "component")
-        add_test(NAME test_component_linux_global_limiter
-            COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}"
-                "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_global_limiter.py")
-        set_tests_properties(test_component_linux_global_limiter PROPERTIES LABELS "component")
-        add_test(NAME test_component_linux_steamos_local_hdr
-            COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}"
-                "${SUNSHINE_TEST_REPOSITORY_ROOT}/packaging/linux/steamos/tests/test-local-hdr.py")
-        set_tests_properties(test_component_linux_steamos_local_hdr PROPERTIES LABELS "component")
-        add_test(NAME test_component_linux_steamos_pairing_migration
-            COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}"
-                "${SUNSHINE_TEST_REPOSITORY_ROOT}/packaging/linux/steamos/tests/test-pairing-migration.py")
-        set_tests_properties(test_component_linux_steamos_pairing_migration PROPERTIES LABELS "component")
-    endif()
-    sunshine_register_component(NAME test_component_linux_pipewire_cuda_policy TEST_SOURCE unit/platform/linux/test_pipewire_cuda_policy.cpp)
-    sunshine_register_component(NAME test_component_linux_cuda_interop TEST_SOURCE unit/platform/linux/test_cuda_interop.cpp)
-    sunshine_register_component(NAME test_component_linux_cuda_render_device TEST_SOURCE unit/platform/linux/test_cuda_render_device.cpp)
-    if(TARGET test_component_linux_cuda_interop)
-        target_include_directories(test_component_linux_cuda_interop SYSTEM PRIVATE
-            "${SUNSHINE_TEST_REPOSITORY_ROOT}/third-party/nv-codec-headers/include")
-    endif()
-    sunshine_register_component(NAME test_component_linux_vulkan_encode_policy TEST_SOURCE unit/platform/linux/test_vulkan_encode_policy.cpp)
-    sunshine_register_component(NAME test_component_linux_capture_status TEST_SOURCE unit/platform/linux/test_capture_status.cpp)
-    sunshine_register_component(NAME test_component_linux_private_display_capture_policy TEST_SOURCE unit/platform/linux/test_private_display_capture_policy.cpp)
-    sunshine_register_component(NAME test_component_linux_private_display_restore_policy TEST_SOURCE unit/platform/linux/test_private_display_restore_policy.cpp
-        LINK_LIBRARIES nlohmann_json::nlohmann_json)
-    sunshine_register_component(NAME test_component_linux_private_display_restore_transaction TEST_SOURCE unit/platform/linux/test_private_display_restore_transaction.cpp
-        LINK_LIBRARIES nlohmann_json::nlohmann_json)
-    sunshine_register_component(NAME test_component_linux_private_display_resume_policy TEST_SOURCE unit/platform/linux/test_private_display_resume_policy.cpp)
-    pkg_check_modules(TEST_PIPEWIRE QUIET IMPORTED_TARGET libpipewire-0.3)
-    if(TEST_PIPEWIRE_FOUND)
-        sunshine_register_component(NAME test_component_linux_pipewire_format
-            TEST_SOURCE unit/platform/linux/test_pipewire_format.cpp
-            LINK_LIBRARIES PkgConfig::TEST_PIPEWIRE)
     endif()
 endif()
 
@@ -1419,6 +1322,7 @@ sunshine_register_component(NAME test_component_video_colorspace TEST_SOURCE uni
     LINK_LIBRARIES nlohmann_json::nlohmann_json Boost::log Boost::asio Boost::crc Boost::format Boost::process ZLIB::ZLIB ${FFMPEG_LIBRARIES}
                    ${SUNSHINE_TEST_FFMPEG_PLATFORM_LIBRARIES} ${SUNSHINE_TEST_SOCKET_LIBRARIES})
 sunshine_register_component(NAME test_component_wgc_monitor_selection TEST_SOURCE unit/test_wgc_monitor_selection.cpp)
+sunshine_register_component(NAME test_component_wgc_screensaver_recovery TEST_SOURCE unit/test_wgc_screensaver_recovery.cpp)
 sunshine_register_component(NAME test_component_input_geometry_transport TEST_SOURCE unit/test_input_geometry_transport.cpp
     LINK_LIBRARIES nlohmann_json::nlohmann_json)
 sunshine_register_component(NAME test_component_screen_saver_state TEST_SOURCE unit/test_screen_saver_state.cpp
@@ -1431,6 +1335,12 @@ if(SUNSHINE_TEST_ENABLE_COMPONENT AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
                 "${CMAKE_CURRENT_LIST_DIR}/unit/test_encoder_probe_lifetime.py"
                 "${SUNSHINE_TEST_REPOSITORY_ROOT}" "${CMAKE_CXX_COMPILER}")
         set_tests_properties(test_component_encoder_probe_lifetime PROPERTIES LABELS "component" TIMEOUT 30)
+        add_test(NAME test_component_discovery_shutdown
+            COMMAND "${SUNSHINE_TEST_WGC_PYTHON_EXECUTABLE}"
+                "${CMAKE_CURRENT_LIST_DIR}/unit/test_discovery_shutdown.py"
+                "${SUNSHINE_TEST_REPOSITORY_ROOT}" "${CMAKE_CXX_COMPILER}"
+                "--include-dirs=$<TARGET_PROPERTY:nlohmann_json::nlohmann_json,INTERFACE_INCLUDE_DIRECTORIES>")
+        set_tests_properties(test_component_discovery_shutdown PROPERTIES LABELS "component" TIMEOUT 90)
         add_test(NAME test_component_video_capture_demand
             COMMAND "${SUNSHINE_TEST_WGC_PYTHON_EXECUTABLE}"
                 "${CMAKE_CURRENT_LIST_DIR}/unit/test_video_capture_demand.py"
@@ -1442,6 +1352,16 @@ if(SUNSHINE_TEST_ENABLE_COMPONENT AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
                 "${CMAKE_CURRENT_LIST_DIR}/unit/platform/windows/test_wgc_source_admission.py"
                 "${SUNSHINE_TEST_REPOSITORY_ROOT}" "${CMAKE_CXX_COMPILER}")
         set_tests_properties(test_component_wgc_source_admission PROPERTIES LABELS "component" TIMEOUT 30)
+        add_test(NAME test_component_wgc_delivery
+            COMMAND "${SUNSHINE_TEST_WGC_PYTHON_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_LIST_DIR}/unit/platform/windows/test_wgc_delivery.py"
+                "${SUNSHINE_TEST_REPOSITORY_ROOT}" "${CMAKE_CXX_COMPILER}")
+        set_tests_properties(test_component_wgc_delivery PROPERTIES LABELS "component" TIMEOUT 30)
+        add_test(NAME test_component_wgc_rtp_timestamps
+            COMMAND "${SUNSHINE_TEST_WGC_PYTHON_EXECUTABLE}"
+                "${CMAKE_CURRENT_LIST_DIR}/unit/platform/windows/test_wgc_rtp_timestamps.py"
+                "${SUNSHINE_TEST_REPOSITORY_ROOT}" "${CMAKE_CXX_COMPILER}")
+        set_tests_properties(test_component_wgc_rtp_timestamps PROPERTIES LABELS "component" TIMEOUT 30)
         add_test(NAME test_component_wgc_gpu_priority
             COMMAND "${SUNSHINE_TEST_WGC_PYTHON_EXECUTABLE}"
                 "${CMAKE_CURRENT_LIST_DIR}/unit/platform/windows/test_wgc_gpu_priority.py"
@@ -1490,310 +1410,14 @@ if(SUNSHINE_TEST_POWERSHELL AND SUNSHINE_TEST_ENABLE_COMPONENT)
 endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND SUNSHINE_TEST_ENABLE_COMPONENT)
-    sunshine_register_component(NAME test_component_linux_secure_open
-        TEST_SOURCE unit/platform/linux/test_secure_open.cpp
-        PRODUCT_SOURCES "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/platform/linux/secure_open.cpp")
-
-    add_executable(test_linux_capability_sanitizer
-        "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_capability_sanitizer.cpp")
-    target_include_directories(test_linux_capability_sanitizer PRIVATE "${LIBCAP_INCLUDE_DIRS}")
-    target_link_libraries(test_linux_capability_sanitizer PRIVATE "${LIBCAP_LIBRARIES}")
-    if(SUNSHINE_BUILD_STEAMOS)
-        target_compile_definitions(test_linux_capability_sanitizer PRIVATE SUNSHINE_BUILD_STEAMOS=1)
-    endif()
-    add_test(NAME test_component_linux_capability_sanitizer COMMAND test_linux_capability_sanitizer)
-    set_tests_properties(test_component_linux_capability_sanitizer PROPERTIES LABELS "component")
-
-    add_executable(test_linux_maintenance_cli
-        "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_maintenance_cli.cpp")
-    add_test(NAME test_component_linux_maintenance_cli COMMAND test_linux_maintenance_cli)
-    set_tests_properties(test_component_linux_maintenance_cli PROPERTIES LABELS "component")
-
-    add_executable(test_linux_session_exec_policy
-        "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_session_exec_policy.c")
-    pkg_check_modules(TEST_GIO REQUIRED IMPORTED_TARGET gio-2.0 gio-unix-2.0)
-    sunshine_register_component(NAME test_component_linux_display_helper_process TEST_SOURCE unit/platform/linux/test_display_helper_process.cpp
-        LINK_LIBRARIES PkgConfig::TEST_GIO Threads::Threads)
-    target_include_directories(test_linux_session_exec_policy PRIVATE "${LIBCAP_INCLUDE_DIRS}")
-    target_link_libraries(test_linux_session_exec_policy PRIVATE "${LIBCAP_LIBRARIES}")
-    add_test(NAME test_component_linux_session_exec_policy COMMAND test_linux_session_exec_policy)
-    set_tests_properties(test_component_linux_session_exec_policy PROPERTIES LABELS "component")
-
-    add_executable(test_linux_display_borrow_fence
-        "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_display_borrow_fence.c")
-    target_include_directories(test_linux_display_borrow_fence PRIVATE "${SUNSHINE_TEST_REPOSITORY_ROOT}")
-    add_test(NAME test_component_linux_display_borrow_fence COMMAND test_linux_display_borrow_fence)
-    set_tests_properties(test_component_linux_display_borrow_fence PROPERTIES LABELS "component" TIMEOUT 5)
-
-    add_executable(test_linux_touch_map_wait
-        "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_touch_map_wait.cpp")
-    target_link_libraries(test_linux_touch_map_wait PRIVATE PkgConfig::TEST_GIO Threads::Threads)
-    add_test(NAME test_component_linux_touch_map_wait COMMAND test_linux_touch_map_wait)
-    set_tests_properties(test_component_linux_touch_map_wait PROPERTIES LABELS "component" TIMEOUT 5)
-
-    pkg_check_modules(TEST_TOUCH_WAYLAND IMPORTED_TARGET wayland-client wayland-server)
-    if(TEST_TOUCH_WAYLAND_FOUND)
-        add_executable(test_linux_touch_output
-            "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_touch_output.c")
-        target_link_libraries(test_linux_touch_output PRIVATE PkgConfig::TEST_TOUCH_WAYLAND PkgConfig::TEST_GIO Threads::Threads)
-        add_test(NAME test_component_linux_touch_output COMMAND test_linux_touch_output)
-        set_tests_properties(test_component_linux_touch_output PROPERTIES LABELS "component" TIMEOUT 5)
-    endif()
-
-    add_executable(test_linux_touch_map
-        "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_touch_map.c")
-    target_link_libraries(test_linux_touch_map PRIVATE PkgConfig::TEST_GIO)
-    add_test(NAME test_component_linux_touch_map COMMAND test_linux_touch_map)
-    set_tests_properties(test_component_linux_touch_map PROPERTIES LABELS "component" TIMEOUT 15)
-
-    add_executable(test_linux_display_power
-        "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_display_power.c")
-    target_link_libraries(test_linux_display_power PRIVATE PkgConfig::TEST_GIO)
-    add_test(NAME test_component_linux_display_power COMMAND test_linux_display_power)
-    set_tests_properties(test_component_linux_display_power PROPERTIES LABELS "component" TIMEOUT 30)
-
-    add_executable(test_linux_display_power_command
-        "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_display_power_command.c")
-    target_link_libraries(test_linux_display_power_command PRIVATE PkgConfig::TEST_GIO)
-    add_test(NAME test_component_linux_display_power_command COMMAND test_linux_display_power_command)
-    set_tests_properties(test_component_linux_display_power_command PROPERTIES LABELS "component" TIMEOUT 5)
-
-    add_executable(test_linux_display_power_lease
-        "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_display_power_lease.cpp")
-    target_link_libraries(test_linux_display_power_lease PRIVATE
-        PkgConfig::TEST_GIO Threads::Threads Boost::log Boost::format)
-    add_test(NAME test_component_linux_display_power_lease COMMAND test_linux_display_power_lease)
-    set_tests_properties(test_component_linux_display_power_lease PROPERTIES LABELS "component" TIMEOUT 15)
-
-    add_executable(test_linux_app_supervisor
-        "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_app_supervisor.c")
-    target_include_directories(test_linux_app_supervisor PRIVATE "${LIBCAP_INCLUDE_DIRS}")
-    target_link_libraries(test_linux_app_supervisor PRIVATE "${LIBCAP_LIBRARIES}")
-    if(TARGET vibepollo_app_supervisor)
-        add_test(
-            NAME test_component_linux_app_supervisor
-            COMMAND test_linux_app_supervisor "$<TARGET_FILE:vibepollo_app_supervisor>")
-        set_tests_properties(test_component_linux_app_supervisor PROPERTIES LABELS "component")
-    endif()
-
-    add_executable(test_linux_session_exec_client
-        "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_session_exec_client.c")
-    target_include_directories(test_linux_session_exec_client PRIVATE "${LIBCAP_INCLUDE_DIRS}")
-    target_link_libraries(test_linux_session_exec_client PRIVATE "${LIBCAP_LIBRARIES}")
-    add_test(NAME test_component_linux_session_exec_client COMMAND test_linux_session_exec_client)
-    set_tests_properties(test_component_linux_session_exec_client PROPERTIES LABELS "component")
-
-    add_executable(test_linux_hyprland_broker
-        "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_hyprland_broker.c")
-    target_include_directories(test_linux_hyprland_broker PRIVATE "${LIBCAP_INCLUDE_DIRS}")
-    # The fixture asserts the production dispatch boundary; keep it in release builds.
-    target_compile_options(test_linux_hyprland_broker PRIVATE -UNDEBUG)
-    target_link_libraries(test_linux_hyprland_broker PRIVATE "${LIBCAP_LIBRARIES}")
-    add_test(NAME test_component_linux_hyprland_broker COMMAND test_linux_hyprland_broker)
-    set_tests_properties(test_component_linux_hyprland_broker PROPERTIES LABELS "component")
-    if(SUNSHINE_TEST_PYTHON_EXECUTABLE)
-        add_test(NAME test_component_linux_hyprland_backend
-            COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_hyprland_backend.py"
-                "${SUNSHINE_TEST_REPOSITORY_ROOT}" "${CMAKE_CXX_COMPILER}")
-        set_tests_properties(test_component_linux_hyprland_backend PROPERTIES LABELS "component")
-        add_test(NAME test_component_linux_hyprland_sdr
-            COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_hyprland_sdr.py"
-                "${SUNSHINE_TEST_REPOSITORY_ROOT}" "${CMAKE_CXX_COMPILER}")
-        set_tests_properties(test_component_linux_hyprland_sdr PROPERTIES LABELS "component")
-        add_test(NAME test_component_linux_hyprland_property_failure
-            COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_hyprland_property_failure.py"
-                "${SUNSHINE_TEST_REPOSITORY_ROOT}" "${CMAKE_CXX_COMPILER}")
-        set_tests_properties(test_component_linux_hyprland_property_failure PROPERTIES LABELS "component")
-        add_test(NAME test_component_linux_kmsgrab_startup
-            COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_kmsgrab_startup.py"
-                "${SUNSHINE_TEST_REPOSITORY_ROOT}" "${CMAKE_CXX_COMPILER}")
-        set_tests_properties(test_component_linux_kmsgrab_startup PROPERTIES LABELS "component" TIMEOUT 45)
-        add_test(NAME test_component_linux_hyprland_socket_peer
-            COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_hyprland_socket_peer.py"
-                "${SUNSHINE_TEST_REPOSITORY_ROOT}")
-        set_tests_properties(test_component_linux_hyprland_socket_peer PROPERTIES LABELS "component")
-    endif()
-
-    add_executable(test_linux_kwin_session_environment
-        "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_kwin_session_environment.c")
-    add_test(NAME test_component_linux_kwin_session_environment
-        COMMAND test_linux_kwin_session_environment)
-    set_tests_properties(test_component_linux_kwin_session_environment PROPERTIES LABELS "component")
-
-    find_program(SUNSHINE_TEST_BASH_EXECUTABLE bash)
-    if(SUNSHINE_TEST_BASH_EXECUTABLE)
-        add_test(NAME test_component_linux_hyprland_session
-            COMMAND "${SUNSHINE_TEST_BASH_EXECUTABLE}"
-                "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_hyprland_session.sh"
-                "${SUNSHINE_TEST_REPOSITORY_ROOT}")
-        set_tests_properties(test_component_linux_hyprland_session PROPERTIES LABELS "component")
-        add_test(NAME test_component_linux_hyprland_lifecycle
-            COMMAND "${SUNSHINE_TEST_BASH_EXECUTABLE}"
-                "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_hyprland_lifecycle.sh"
-                "${SUNSHINE_TEST_REPOSITORY_ROOT}")
-        set_tests_properties(test_component_linux_hyprland_lifecycle PROPERTIES LABELS "component")
-        add_test(NAME test_component_linux_vibeshine_ds5_install
-            COMMAND "${SUNSHINE_TEST_BASH_EXECUTABLE}"
-                "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_ds5_install.sh"
-                "${SUNSHINE_TEST_REPOSITORY_ROOT}/packaging/linux/vibeshine-ds5-install.in")
-        set_tests_properties(test_component_linux_vibeshine_ds5_install PROPERTIES LABELS "component")
-        add_test(
-            NAME test_component_linux_vkms_setup
-            COMMAND "${SUNSHINE_TEST_BASH_EXECUTABLE}"
-                "${SUNSHINE_LIBVIRTUALDISPLAY_SOURCE_DIR}/tests/linux/test-vibeshine-vkms.sh"
-                "${LIBVIRTUALDISPLAY_LINUX_ROOT}/packaging/vibeshine-vkms")
-        set_tests_properties(test_component_linux_vkms_setup PROPERTIES LABELS "component")
-        add_test(
-            NAME test_component_linux_vibepollo_drm_install
-            COMMAND "${SUNSHINE_TEST_BASH_EXECUTABLE}"
-                "${SUNSHINE_LIBVIRTUALDISPLAY_SOURCE_DIR}/tests/linux/test-vibeshine-drm-install.sh"
-                "${LIBVIRTUALDISPLAY_LINUX_ROOT}/packaging/vibeshine-drm-install.in")
-        set_tests_properties(test_component_linux_vibepollo_drm_install PROPERTIES LABELS "component")
-        add_test(
-            NAME test_component_linux_vibepollo_drm_build_module
-            COMMAND "${SUNSHINE_TEST_BASH_EXECUTABLE}"
-                "${SUNSHINE_LIBVIRTUALDISPLAY_SOURCE_DIR}/tests/linux/test-vibeshine-drm-build-module.sh"
-                "${LIBVIRTUALDISPLAY_LINUX_ROOT}/vibeshine-drm/build-module"
-                "${LIBVIRTUALDISPLAY_LINUX_ROOT}/vibeshine-drm/dkms.conf.in")
-        set_tests_properties(test_component_linux_vibepollo_drm_build_module PROPERTIES LABELS "component")
-        add_test(
-            NAME test_component_linux_session_controller
-            COMMAND "${SUNSHINE_TEST_BASH_EXECUTABLE}"
-                "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_session_controller.sh"
-                "${SUNSHINE_TEST_REPOSITORY_ROOT}/packaging/linux/vibepollo-session-controller")
-        set_tests_properties(test_component_linux_session_controller PROPERTIES LABELS "component")
-        add_test(NAME test_component_linux_session_classifier
-            COMMAND bash "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_session_classifier.sh"
-                "${SUNSHINE_TEST_REPOSITORY_ROOT}/packaging/linux/vibepollo-session-controller")
-        set_tests_properties(test_component_linux_session_classifier PROPERTIES LABELS "component")
-        add_test(
-            NAME test_component_linux_session_command_timeout
-            COMMAND "${SUNSHINE_TEST_BASH_EXECUTABLE}"
-                "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_session_command_timeout.sh"
-                "${SUNSHINE_TEST_REPOSITORY_ROOT}/packaging/linux/vibepollo-session-controller")
-        set_tests_properties(test_component_linux_session_command_timeout PROPERTIES LABELS "component" TIMEOUT 15)
-        add_test(
-            NAME test_component_linux_machine_host_manifest
-            COMMAND "${SUNSHINE_TEST_BASH_EXECUTABLE}"
-                "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_machine_host_manifest.sh"
-                "${SUNSHINE_TEST_REPOSITORY_ROOT}/packaging/linux/vibepollo-machine-host")
-        set_tests_properties(test_component_linux_machine_host_manifest PROPERTIES LABELS "component")
-    else()
-        message(WARNING "bash was not found; skipping the Linux VKMS setup shell test")
-    endif()
-
     find_program(SUNSHINE_TEST_PYTHON_EXECUTABLE NAMES python3)
     if(SUNSHINE_TEST_PYTHON_EXECUTABLE)
-        add_test(NAME test_component_linux_kms_encoder_tiers
-            COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_kms_encoder_tiers.py"
-                "${SUNSHINE_TEST_REPOSITORY_ROOT}" "${CMAKE_CXX_COMPILER}")
-        set_tests_properties(test_component_linux_kms_encoder_tiers PROPERTIES LABELS "component" TIMEOUT 45)
-        add_test(NAME test_component_linux_kwin_bridge_refresh
-            COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}"
-                "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_kwin_bridge_refresh.py")
-        set_tests_properties(test_component_linux_kwin_bridge_refresh
-            PROPERTIES LABELS "component" TIMEOUT 120)
-        if(SUNSHINE_TEST_BASH_EXECUTABLE)
-            add_test(NAME test_component_linux_machine_locale
-                COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}"
-                    "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_machine_locale.py"
-                    "${SUNSHINE_TEST_REPOSITORY_ROOT}")
-            set_tests_properties(test_component_linux_machine_locale PROPERTIES LABELS "component" TIMEOUT 30)
-            foreach(package_fixture IN ITEMS
-                    package_kill_mode package_metadata package_host_stop package_host_scope package_cgroup_absence package_fuse_identity package_quiesce_diagnostics package_transaction_recovery package_postconfigure
-                    package_removal package_masked_host package_mask_ownership package_arch_guard package_force_backup installer_compat installer_fence_failure installer_fuse_bootstrap installer_ownership installer_real_guard installer_2_0_1 installer_hookdirs)
-                add_test(NAME "test_component_linux_${package_fixture}"
-                    COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}"
-                        "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_${package_fixture}.py"
-                        "${SUNSHINE_TEST_REPOSITORY_ROOT}" "vibepollo")
-                set_tests_properties("test_component_linux_${package_fixture}"
-                    PROPERTIES LABELS "component" TIMEOUT 240)
-            endforeach()
-            # Recovery exercises real subprocess publication/crash checkpoints.
-            set_tests_properties(test_component_linux_package_transaction_recovery
-                PROPERTIES TIMEOUT 600)
-            add_test(NAME test_component_linux_profile_upgrade
-                COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}"
-                    "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_profile_upgrade.py"
-                    "${SUNSHINE_TEST_REPOSITORY_ROOT}")
-            set_tests_properties(test_component_linux_profile_upgrade PROPERTIES LABELS "component")
-        endif()
-        add_test(
-            NAME test_component_linux_machine_service_contract
-            COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}"
-                "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_machine_service_contract.py"
-                "${SUNSHINE_TEST_REPOSITORY_ROOT}" "${CMAKE_CXX_COMPILER}")
-        set_tests_properties(test_component_linux_machine_service_contract PROPERTIES LABELS "component")
         add_test(NAME test_component_machine_status_polling_behavior
             COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}"
                 "${CMAKE_CURRENT_LIST_DIR}/unit/test_machine_status_polling_behavior.py"
                 "${SUNSHINE_TEST_REPOSITORY_ROOT}" --compiler "${CMAKE_CXX_COMPILER}"
                 --json-include "$<TARGET_PROPERTY:nlohmann_json::nlohmann_json,INTERFACE_INCLUDE_DIRECTORIES>")
         set_tests_properties(test_component_machine_status_polling_behavior PROPERTIES LABELS "component")
-        add_test(NAME test_component_linux_desktop_tray
-            COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}"
-                "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_desktop_tray.py")
-        set_tests_properties(test_component_linux_desktop_tray PROPERTIES LABELS "component" TIMEOUT 60)
-        add_test(NAME test_component_linux_machine_tray_metadata
-            COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}"
-                "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_machine_tray_metadata.py"
-                "${CMAKE_CXX_COMPILER}"
-                "$<TARGET_PROPERTY:nlohmann_json::nlohmann_json,INTERFACE_INCLUDE_DIRECTORIES>")
-        set_tests_properties(test_component_linux_machine_tray_metadata PROPERTIES LABELS "component")
-        add_test(NAME test_component_linux_local_deploy
-            COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}"
-                "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_local_deploy.py")
-        set_tests_properties(test_component_linux_local_deploy PROPERTIES LABELS "component" TIMEOUT 30)
-        if(TARGET vibeshine_vkms_peercred)
-            add_test(
-                NAME test_component_linux_vibepollo_vkms_peercred
-                COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}"
-                    "${SUNSHINE_LIBVIRTUALDISPLAY_SOURCE_DIR}/tests/linux/test-vkms-peercred.py"
-                    "$<TARGET_FILE:vibeshine_vkms_peercred>")
-            set_tests_properties(test_component_linux_vibepollo_vkms_peercred PROPERTIES LABELS "component")
-        elseif(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
-            message(STATUS
-                "Skipping optional test_component_linux_vibepollo_vkms_peercred: "
-                "vibeshine_vkms_peercred is provided by the full project, not the standalone tests entry point")
-        else()
-            message(FATAL_ERROR
-                "The full Linux component test configuration requires the vibeshine_vkms_peercred target")
-        endif()
-        set(_sunshine_native_drm_source_root "${SUNSHINE_LIBVIRTUALDISPLAY_SOURCE_DIR}")
-        if(NOT _sunshine_native_drm_source_root)
-            set(_sunshine_native_drm_source_root "${SUNSHINE_TEST_REPOSITORY_ROOT}/third-party/libvirtualdisplay")
-        endif()
-        add_test(
-            NAME test_component_linux_drm_native_allocation
-            COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}"
-                "${_sunshine_native_drm_source_root}/tests/linux/test-native-dumb-allocation.py"
-                "${_sunshine_native_drm_source_root}/linux/vibeshine-drm")
-        set_tests_properties(test_component_linux_drm_native_allocation PROPERTIES LABELS "component" TIMEOUT 30)
-        unset(_sunshine_native_drm_source_root)
-        add_test(
-            NAME test_component_linux_vibepollo_drm_contract
-            COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}"
-                "${SUNSHINE_LIBVIRTUALDISPLAY_SOURCE_DIR}/tests/linux/test-vibeshine-drm-contract.py"
-                "${LIBVIRTUALDISPLAY_LINUX_ROOT}/vibeshine-drm")
-        set_tests_properties(test_component_linux_vibepollo_drm_contract PROPERTIES LABELS "component")
-        add_test(
-            NAME test_component_linux_kwin_gpu_bridge_contract
-            COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}"
-                "${SUNSHINE_LIBVIRTUALDISPLAY_SOURCE_DIR}/tests/linux/test-kwin-gpu-bridge-contract.py"
-                "${LIBVIRTUALDISPLAY_LINUX_ROOT}")
-        set_tests_properties(test_component_linux_kwin_gpu_bridge_contract PROPERTIES LABELS "component")
-        if(TARGET vibeshine_kwin_gpu)
-            find_package(PkgConfig REQUIRED)
-            pkg_check_modules(SUNSHINE_TEST_KWIN_GPU REQUIRED IMPORTED_TARGET libdrm gbm)
-            add_executable(test_linux_kwin_gpu_routing
-                "${SUNSHINE_LIBVIRTUALDISPLAY_SOURCE_DIR}/tests/linux/test-kwin-gpu-routing.cpp")
-            target_link_libraries(test_linux_kwin_gpu_routing PRIVATE
-                PkgConfig::SUNSHINE_TEST_KWIN_GPU ${CMAKE_DL_LIBS})
-            add_test(NAME test_component_linux_kwin_gpu_routing COMMAND test_linux_kwin_gpu_routing)
-            set_tests_properties(test_component_linux_kwin_gpu_routing PROPERTIES LABELS "component" TIMEOUT 30)
-        endif()
-    else()
-        message(WARNING "python3 was not found; skipping the Vibepollo DRM source contract test")
     endif()
 endif()
 
@@ -1904,16 +1528,6 @@ sunshine_register_component(NAME test_component_capture_recovery TEST_SOURCE uni
 sunshine_register_component(NAME test_component_virtual_display_recovery_timing
     TEST_SOURCE unit/test_virtual_display_recovery_timing.cpp)
 
-if(APPLE)
-    # This file intentionally contains only portable C++ policy tests. Compile
-    # it as C++ so this target does not enable or link Objective-C frameworks.
-    set_source_files_properties(
-        "${CMAKE_CURRENT_LIST_DIR}/unit/platform/macos/test_av_audio.mm"
-        PROPERTIES LANGUAGE CXX)
-    sunshine_register_component(NAME test_component_av_audio_policy TEST_SOURCE unit/platform/macos/test_av_audio.mm
-        PRODUCT_SOURCES "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/platform/macos/av_audio_policy.cpp")
-endif()
-
 
 # Production-code regression harnesses exercise Windows policies on the native host.
 find_package(Python3 COMPONENTS Interpreter)
@@ -1924,29 +1538,19 @@ if(Python3_Interpreter_FOUND AND WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
             "${SUNSHINE_TEST_REPOSITORY_ROOT}" "${CMAKE_CXX_COMPILER}")
     set_tests_properties(regression_pyrowave_windows_header_order PROPERTIES LABELS "component" TIMEOUT 60)
 endif()
-if(Python3_Interpreter_FOUND AND UNIX AND SUNSHINE_TEST_ENABLE_COMPONENT)
-    add_test(NAME regression_macos_link_dependencies
-        COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_LIST_DIR}/unit/platform/macos/test_link_dependencies.py"
-            --cmake "${CMAKE_COMMAND}")
-    set_tests_properties(regression_macos_link_dependencies PROPERTIES LABELS "component" TIMEOUT 60)
-    add_test(NAME regression_file_clock_compatibility
-        COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_LIST_DIR}/unit/platform/macos/test_file_clock_compatibility.py"
-            --compiler "${CMAKE_CXX_COMPILER}")
-    set_tests_properties(regression_file_clock_compatibility PROPERTIES LABELS "component" TIMEOUT 60)
-    add_library(sunshine_test_macos_build_api_dependencies INTERFACE)
-    target_link_libraries(sunshine_test_macos_build_api_dependencies INTERFACE
-        Boost::process Boost::program_options Boost::filesystem Boost::algorithm)
-    add_test(NAME regression_macos_build_api_compatibility
-        COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_LIST_DIR}/unit/platform/macos/test_build_api_compatibility.py"
-            --compiler "${CMAKE_CXX_COMPILER}"
-            --process-library "$<TARGET_FILE:Boost::process>"
-            --include-dir "$<TARGET_PROPERTY:sunshine_test_macos_build_api_dependencies,INTERFACE_INCLUDE_DIRECTORIES>")
-    set_tests_properties(regression_macos_build_api_compatibility PROPERTIES LABELS "component" TIMEOUT 60)
-endif()
 if(Python3_Interpreter_FOUND)
+    add_test(NAME regression_stream_start_capture_budget
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/unit/test_stream_start_capture_budget.py"
+            --compiler "${CMAKE_CXX_COMPILER}")
+    set_tests_properties(regression_stream_start_capture_budget PROPERTIES LABELS "component" TIMEOUT 30)
+    add_test(NAME regression_display_helper_engine_switch
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/unit/test_display_helper_engine_switch.py"
+            --compiler "${CMAKE_CXX_COMPILER}")
+    set_tests_properties(regression_display_helper_engine_switch PROPERTIES LABELS "component" TIMEOUT 30)
+    add_test(NAME regression_shutdown_deadline
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/unit/test_shutdown_deadline.py"
+            --compiler "${CMAKE_CXX_COMPILER}")
+    set_tests_properties(regression_shutdown_deadline PROPERTIES LABELS "component" TIMEOUT 30)
     add_test(NAME regression_boost_locale_source_group
         COMMAND "${CMAKE_COMMAND}" -E env "CMAKE_COMMAND=${CMAKE_COMMAND}"
             "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/unit/test_boost_locale_patch.py")
@@ -1980,16 +1584,60 @@ if(SUNSHINE_TEST_ENABLE_COMPONENT AND Python3_Interpreter_FOUND AND CMAKE_CXX_CO
             "${SUNSHINE_TEST_REPOSITORY_ROOT}" "${CMAKE_CXX_COMPILER}")
     set_tests_properties(test_component_update_notification_tray_interface PROPERTIES LABELS "component")
 endif()
+if(WIN32)
+    # Explicit manual target only: injects input and requires an installed driver.
+    add_executable(probe_vhf_mouse_receipts_windows EXCLUDE_FROM_ALL
+        input/probe_vhf_mouse_receipts_windows.cpp
+        "${SUNSHINE_TEST_REPOSITORY_ROOT}/third-party/libvirtualgamepad/client/client.cpp")
+    target_compile_features(probe_vhf_mouse_receipts_windows PRIVATE cxx_std_20)
+    target_include_directories(probe_vhf_mouse_receipts_windows PRIVATE
+        "${SUNSHINE_TEST_REPOSITORY_ROOT}"
+        "${SUNSHINE_TEST_REPOSITORY_ROOT}/third-party/libvirtualgamepad/include")
+    target_link_libraries(probe_vhf_mouse_receipts_windows PRIVATE cfgmgr32 user32 setupapi hid Threads::Threads)
+    add_executable(test_vhf_mouse_receipt_windows input/test_vhf_mouse_receipt_windows.cpp)
+    target_compile_features(test_vhf_mouse_receipt_windows PRIVATE cxx_std_20)
+    target_include_directories(test_vhf_mouse_receipt_windows PRIVATE "${SUNSHINE_TEST_REPOSITORY_ROOT}")
+    target_link_libraries(test_vhf_mouse_receipt_windows PRIVATE cfgmgr32 user32 Threads::Threads)
+    if(MSVC)
+        target_compile_options(test_vhf_mouse_receipt_windows PRIVATE /UNDEBUG)
+    else()
+        target_compile_options(test_vhf_mouse_receipt_windows PRIVATE -UNDEBUG)
+    endif()
+    add_test(NAME regression_vhf_mouse_receipt_windows COMMAND test_vhf_mouse_receipt_windows)
+    set_tests_properties(regression_vhf_mouse_receipt_windows PROPERTIES LABELS "component" TIMEOUT 10)
+endif()
+if(Python3_Interpreter_FOUND)
+    add_test(NAME regression_bundled_driver_sequence
+        COMMAND "${Python3_EXECUTABLE}" "${SUNSHINE_TEST_REPOSITORY_ROOT}/packaging/windows/bootstrapper/tests/test_bundled_driver_sequence.py")
+    set_tests_properties(regression_bundled_driver_sequence PROPERTIES LABELS "component" TIMEOUT 30)
+endif()
 find_program(SUNSHINE_TEST_GXX NAMES g++)
 if(Python3_Interpreter_FOUND AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    add_test(NAME regression_cuda_release_policy
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/unit/test_cuda_release_policy.py")
+    add_test(NAME regression_wgc_screensaver_capture
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/unit/platform/windows/test_wgc_screensaver_capture.py"
+            "${SUNSHINE_TEST_REPOSITORY_ROOT}" "${CMAKE_CXX_COMPILER}")
+    add_test(NAME regression_wgc_screensaver_query
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/unit/platform/windows/test_wgc_screensaver_query.py"
+            "${SUNSHINE_TEST_REPOSITORY_ROOT}" "${CMAKE_CXX_COMPILER}")
 endif()
 if(Python3_Interpreter_FOUND AND SUNSHINE_TEST_GXX)
     add_test(NAME regression_windows_color_profile
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/unit/test_windows_color_profile.py")
     add_test(NAME regression_delayed_mouse_release
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/input/test_delayed_mouse_release.py")
+    add_test(NAME regression_input_batching
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/input/test_input_batching.py"
+            --compiler "${SUNSHINE_TEST_GXX}"
+            --json-include "$<TARGET_PROPERTY:nlohmann_json::nlohmann_json,INTERFACE_INCLUDE_DIRECTORIES>")
+    set_tests_properties(regression_input_batching PROPERTIES LABELS "component" TIMEOUT 120)
+    add_test(NAME regression_back_home_worker
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/input/test_back_home_worker.py")
+    add_test(NAME regression_vhf_keyboard_mouse_policy
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/input/test_vhf_keyboard_mouse_policy.py")
+    add_test(NAME regression_vhf_keyboard_mouse_integration
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/input/test_vhf_keyboard_mouse_integration.py")
+    set_tests_properties(regression_back_home_worker regression_vhf_keyboard_mouse_policy
+        regression_vhf_keyboard_mouse_integration PROPERTIES LABELS "component" TIMEOUT 120)
     add_test(NAME regression_windows_absolute_mouse
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/input/test_windows_absolute_mouse.py")
     add_test(NAME regression_windows_mouse_keys
@@ -2021,6 +1669,9 @@ if(Python3_Interpreter_FOUND AND SUNSHINE_TEST_GXX)
             "${SUNSHINE_TEST_REPOSITORY_ROOT}" "${SUNSHINE_TEST_GXX}")
     add_test(NAME regression_cancel_after_app_exit
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/unit/test_cancel_after_app_exit.py")
+    add_test(NAME regression_capture_launch_recovery
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/unit/test_capture_launch_recovery.py"
+            --compiler "${SUNSHINE_TEST_GXX}")
     add_test(NAME regression_encoder_probe_lookup_behavior
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/unit/test_encoder_probe_lookup_behavior.py"
             --compiler "${SUNSHINE_TEST_GXX}")
@@ -2044,6 +1695,12 @@ if(Python3_Interpreter_FOUND AND SUNSHINE_TEST_GXX)
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/unit/platform/windows/test_rtss_trust_compile.py"
                 --compiler "${CMAKE_CXX_COMPILER}")
     endif()
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_test(NAME regression_windows_frame_limiter_lifecycle
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/unit/platform/windows/test_frame_limiter_vsync.py"
+                "${SUNSHINE_TEST_REPOSITORY_ROOT}")
+        set_tests_properties(regression_windows_frame_limiter_lifecycle PROPERTIES LABELS "component" TIMEOUT 60)
+    endif()
     add_test(NAME regression_display_policy_adapter
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/unit/test_display_policy_adapter.py")
     add_library(sunshine_test_session_display_precedence_dependencies INTERFACE)
@@ -2052,10 +1709,18 @@ if(Python3_Interpreter_FOUND AND SUNSHINE_TEST_GXX)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/unit/test_session_display_precedence.py"
             --compiler "${CMAKE_CXX_COMPILER}"
             --include-dir "$<TARGET_PROPERTY:sunshine_test_session_display_precedence_dependencies,INTERFACE_INCLUDE_DIRECTORIES>")
-    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        add_test(NAME regression_touch_mapping_environment
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/unit/platform/linux/test_touch_mapping_environment.py")
-    endif()
+    add_library(sunshine_test_virtual_display_applet_dependencies INTERFACE)
+    target_link_libraries(sunshine_test_virtual_display_applet_dependencies INTERFACE nlohmann_json::nlohmann_json)
+    add_test(NAME regression_virtual_display_applet
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/unit/test_virtual_display_applet.py"
+            --compiler "${CMAKE_CXX_COMPILER}"
+            --include-dir "$<TARGET_PROPERTY:sunshine_test_virtual_display_applet_dependencies,INTERFACE_INCLUDE_DIRECTORIES>")
+    add_test(NAME regression_encoder_sync_compatibility
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/unit/test_encoder_sync_compatibility.py"
+            --compiler "${CMAKE_CXX_COMPILER}")
+    add_test(NAME regression_rtsp_startup_gate
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/unit/test_rtsp_startup_gate.py"
+            --compiler "${CMAKE_CXX_COMPILER}")
     add_test(NAME regression_display_helper_pipe_authority
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/unit/test_display_helper_pipe_authority.py"
             --compiler "${CMAKE_CXX_COMPILER}")
@@ -2146,33 +1811,6 @@ sunshine_add_test_target(NAME test_component_dualsense_usbip_protocol CATEGORY c
     PRODUCT_SOURCES "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/platform/windows/dualsense_usbip_protocol.cpp"
     INCLUDE_DIRECTORIES "${SUNSHINE_TEST_REPOSITORY_ROOT}/third-party/libvirtualgamepad/include")
 
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET libinputtino)
-    add_executable(test_ds5_haptics unit/platform/linux/test_ds5_haptics.cpp)
-    target_include_directories(test_ds5_haptics PRIVATE
-        "${SUNSHINE_TEST_REPOSITORY_ROOT}"
-        "${SUNSHINE_TEST_REPOSITORY_ROOT}/third-party/moonlight-common-c/src")
-    add_test(NAME test_ds5_haptics COMMAND test_ds5_haptics)
-    foreach(profile ds4 ds5)
-        add_executable(test_${profile}_usb unit/platform/linux/test_${profile}_usb.cpp)
-        target_include_directories(test_${profile}_usb PRIVATE "${SUNSHINE_TEST_REPOSITORY_ROOT}/third-party/inputtino/include")
-        add_test(NAME test_component_${profile}_usb COMMAND test_${profile}_usb)
-    endforeach()
-    # Manual only: creates temporary devices visible to the desktop and Steam.
-    add_executable(probe_playstation_uhid integration/probe_playstation_uhid.cpp
-        "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/platform/linux/input/inputtino_ds4.cpp")
-    target_include_directories(probe_playstation_uhid PRIVATE "${SUNSHINE_TEST_REPOSITORY_ROOT}")
-    target_link_libraries(probe_playstation_uhid PRIVATE inputtino::libinputtino)
-    add_executable(probe_ds5_gadget_lifecycle integration/probe_ds5_gadget_lifecycle.cpp)
-    target_include_directories(probe_ds5_gadget_lifecycle PRIVATE "${SUNSHINE_TEST_REPOSITORY_ROOT}")
-    target_link_libraries(probe_ds5_gadget_lifecycle PRIVATE inputtino::libinputtino)
-    find_package(ALSA QUIET)
-    if(ALSA_FOUND)
-        add_executable(probe_ds5_haptics integration/probe_ds5_haptics.cpp)
-        target_include_directories(probe_ds5_haptics PRIVATE ${ALSA_INCLUDE_DIRS})
-        target_link_libraries(probe_ds5_haptics PRIVATE inputtino::libinputtino ${ALSA_LIBRARIES})
-    endif()
-endif()
-
 if(WIN32 AND TARGET pyrowave::capi)
     add_executable(test_pyrowave_windows_shaders test_pyrowave_windows_shaders.cpp)
     target_compile_definitions(test_pyrowave_windows_shaders PRIVATE
@@ -2198,71 +1836,6 @@ if(WIN32 AND TARGET pyrowave::capi)
     endif()
     add_test(NAME pyrowave_windows_gpu COMMAND test_pyrowave_windows_gpu)
     set_tests_properties(pyrowave_windows_gpu PROPERTIES SKIP_RETURN_CODE 77 LABELS "integration;gpu")
-endif()
-
-if(TARGET linux-truehdr)
-    add_test(NAME test_component_linux_truehdr_cuda_abi
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_linux_truehdr_cuda_abi.py"
-            "${CMAKE_BINARY_DIR}")
-    set_tests_properties(test_component_linux_truehdr_cuda_abi PROPERTIES LABELS "component" TIMEOUT 60)
-    add_executable(test_linux_truehdr_gpu test_linux_truehdr_gpu.cpp)
-    target_include_directories(test_linux_truehdr_gpu PRIVATE "${SUNSHINE_TEST_REPOSITORY_ROOT}")
-    target_link_libraries(test_linux_truehdr_gpu PRIVATE linux-truehdr glad ${CMAKE_DL_LIBS})
-    add_test(NAME linux_truehdr_gpu COMMAND test_linux_truehdr_gpu "${SUNSHINE_TRUEHDR_LINUX_ROOT}")
-    add_test(NAME linux_truehdr_private_context_gpu COMMAND test_linux_truehdr_gpu "${SUNSHINE_TRUEHDR_LINUX_ROOT}" private-context)
-    set_tests_properties(linux_truehdr_gpu PROPERTIES SKIP_RETURN_CODE 77 LABELS "integration;gpu" TIMEOUT 60)
-    set_tests_properties(linux_truehdr_private_context_gpu PROPERTIES SKIP_RETURN_CODE 77 LABELS "integration;gpu" TIMEOUT 60)
-endif()
-
-if(TARGET glad_gles2 AND LIBDRM_FOUND AND SUNSHINE_ENABLE_DRM)
-    add_executable(test_kms_gpu_snapshot test_kms_gpu_snapshot.cpp "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/platform/linux/gpu_snapshot.cpp")
-    target_include_directories(test_kms_gpu_snapshot PRIVATE "${SUNSHINE_TEST_REPOSITORY_ROOT}" ${LIBDRM_INCLUDE_DIRS})
-    target_link_libraries(test_kms_gpu_snapshot PRIVATE glad glad_gles2 nlohmann_json::nlohmann_json gbm ${LIBDRM_LIBRARIES} ${CMAKE_DL_LIBS})
-    add_test(NAME kms_gpu_snapshot COMMAND test_kms_gpu_snapshot)
-    set_tests_properties(kms_gpu_snapshot PROPERTIES SKIP_RETURN_CODE 77 LABELS "integration;gpu" TIMEOUT 30)
-endif()
-
-if(TARGET pyrowave-linux)
-    if(SUNSHINE_TEST_PYTHON_EXECUTABLE)
-        add_test(NAME test_component_pyrowave_shutdown
-            COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}"
-                "${CMAKE_CURRENT_LIST_DIR}/unit/test_pyrowave_shutdown.py"
-                "${SUNSHINE_TEST_REPOSITORY_ROOT}" "${CMAKE_CXX_COMPILER}"
-                "-I$<JOIN:$<TARGET_PROPERTY:nlohmann_json::nlohmann_json,INTERFACE_INCLUDE_DIRECTORIES>,;-I>"
-            COMMAND_EXPAND_LISTS)
-        set_tests_properties(test_component_pyrowave_shutdown PROPERTIES LABELS "component" TIMEOUT 45)
-    endif()
-
-    add_executable(test_pyrowave_instance test_pyrowave_instance.cpp)
-    target_include_directories(test_pyrowave_instance PRIVATE "${SUNSHINE_TEST_REPOSITORY_ROOT}")
-    target_compile_features(test_pyrowave_instance PRIVATE cxx_std_20)
-    target_link_libraries(test_pyrowave_instance PRIVATE granite-vulkan Threads::Threads)
-    add_test(NAME pyrowave_instance COMMAND test_pyrowave_instance)
-    set_tests_properties(pyrowave_instance PROPERTIES TIMEOUT 30)
-
-    add_executable(test_pyrowave_instance_gpu test_pyrowave_instance_gpu.cpp)
-    target_include_directories(test_pyrowave_instance_gpu PRIVATE "${SUNSHINE_TEST_REPOSITORY_ROOT}")
-    target_link_libraries(test_pyrowave_instance_gpu PRIVATE pyrowave-linux)
-    add_test(NAME pyrowave_instance_gpu COMMAND test_pyrowave_instance_gpu)
-    set_tests_properties(pyrowave_instance_gpu PROPERTIES SKIP_RETURN_CODE 77 LABELS "integration;gpu" TIMEOUT 120)
-
-    # Manual benchmark, deliberately outside CTest to avoid concurrent GPU load.
-    add_executable(benchmark_pyrowave_linux benchmark_pyrowave_linux.cpp)
-    target_include_directories(benchmark_pyrowave_linux PRIVATE "${SUNSHINE_TEST_REPOSITORY_ROOT}")
-    target_link_libraries(benchmark_pyrowave_linux PRIVATE pyrowave-linux gbm vulkan)
-
-    add_executable(test_pyrowave_linux_gpu test_pyrowave_linux_gpu.cpp)
-    target_include_directories(test_pyrowave_linux_gpu PRIVATE "${SUNSHINE_TEST_REPOSITORY_ROOT}")
-    target_link_libraries(test_pyrowave_linux_gpu PRIVATE pyrowave-linux pyrowave::capi gbm vulkan)
-    if(TARGET linux-truehdr)
-        add_test(NAME pyrowave_linux_truehdr_gpu COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/test_pyrowave_truehdr.py"
-            "${SUNSHINE_TRUEHDR_LINUX_ROOT}" "$<TARGET_FILE:test_pyrowave_linux_gpu>")
-        set_tests_properties(pyrowave_linux_truehdr_gpu PROPERTIES
-            LABELS "integration;gpu" SKIP_RETURN_CODE 77 TIMEOUT 120)
-    endif()
-    add_test(NAME pyrowave_linux_gpu COMMAND test_pyrowave_linux_gpu)
-    set_tests_properties(pyrowave_linux_gpu PROPERTIES SKIP_RETURN_CODE 77 LABELS "integration;gpu")
 endif()
 
 # Compiles the production bootstrapper and tests migration using temporary data.
@@ -2331,19 +1904,6 @@ if(SUNSHINE_TEST_PYTHON_EXECUTABLE AND NOT WIN32)
             "${CMAKE_CURRENT_LIST_DIR}/unit/test_truehdr_install.py")
     set_tests_properties(test_component_truehdr_install PROPERTIES LABELS "component" TIMEOUT 60)
 endif()
-if(SUNSHINE_TEST_PYTHON_EXECUTABLE AND NOT WIN32)
-    add_test(NAME test_component_appimage_launcher
-        COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}"
-            "${CMAKE_CURRENT_LIST_DIR}/unit/test_appimage_launcher.py")
-    set_tests_properties(test_component_appimage_launcher PROPERTIES LABELS "component" TIMEOUT 60)
-endif()
-
-if(SUNSHINE_TEST_PYTHON_EXECUTABLE AND NOT WIN32)
-    add_test(NAME test_component_homebrew_formula
-        COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}"
-            "${CMAKE_CURRENT_LIST_DIR}/unit/test_homebrew_formula.py")
-    set_tests_properties(test_component_homebrew_formula PROPERTIES LABELS "component;packaging" TIMEOUT 60)
-endif()
 
 if(SUNSHINE_TEST_PYTHON_EXECUTABLE)
     add_test(NAME test_component_upnp_igd_status
@@ -2362,10 +1922,10 @@ sunshine_register_component(NAME test_component_stat_tracker_bounds TEST_SOURCE 
     LINK_LIBRARIES Boost::format)
 
 if(SUNSHINE_TEST_PYTHON_EXECUTABLE AND NOT WIN32)
-    add_test(NAME test_component_avahi_lifetime
+    add_test(NAME test_component_arm64_driver_dlls
         COMMAND "${SUNSHINE_TEST_PYTHON_EXECUTABLE}"
-            "${CMAKE_CURRENT_LIST_DIR}/unit/test_avahi_lifetime.py"
+            "${CMAKE_CURRENT_LIST_DIR}/unit/test_arm64_driver_dlls.py"
             --repo "${SUNSHINE_TEST_REPOSITORY_ROOT}" --compiler "${CMAKE_CXX_COMPILER}")
-    set_tests_properties(test_component_avahi_lifetime
+    set_tests_properties(test_component_arm64_driver_dlls
         PROPERTIES LABELS "component" TIMEOUT 60)
 endif()

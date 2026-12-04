@@ -23,6 +23,7 @@
 #include <optional>
 #include <set>
 #include <sstream>
+#include <stdexcept>
 #include <string_view>
 #include <thread>
 #include <type_traits>
@@ -47,6 +48,7 @@
 #endif
 // local includes
 #include "config.h"
+#include "config_store.h"
 #include "config_http_log_policy.h"
 #include "config_http_login_limiter.h"
 #include "host_stream_control.h"
@@ -57,6 +59,7 @@
 #include "globals.h"
 #include "http_auth.h"
 #include "httpcommon.h"
+#include "jthread.h"
 #include "https_listener_diagnostics.h"
 #include "platform/common.h"
 #ifdef _WIN32
@@ -127,9 +130,7 @@ namespace confighttp {
    * @return `true` unless a selected VHF backend is ready to provide controllers.
    */
   static bool is_vigem_required() {
-    const bool vhf_allowed = config::input.gamepad == "auto" ||
-                             config::input.gamepad.starts_with("vhf");
-    return !vhf_allowed || !platf::is_virtual_gamepad_driver_available();
+    return platf::is_vigem_required(config::input.gamepad);
   }
 #endif
 
@@ -436,16 +437,11 @@ namespace confighttp {
     }
 
     bool has_active_stream_sessions() {
-      return rtsp_stream::session_count() > 0 || webrtc_stream::has_active_or_pending_sessions();
+      return config_store::has_active_stream_sessions();
     }
 
     bool is_rtx_hdr_live_key(std::string_view key) {
-      return key == "rtx_hdr" ||
-             key == "rtx_hdr_sdr_brightness" ||
-             key == "rtx_hdr_contrast" ||
-             key == "rtx_hdr_saturation" ||
-             key == "rtx_hdr_middle_gray" ||
-             key == "rtx_hdr_peak_brightness";
+      return config_store::is_rtx_hdr_live_key(key);
     }
 
 #if defined(_WIN32) || defined(__linux__)
@@ -458,88 +454,7 @@ namespace confighttp {
 #endif
 
     void normalize_adapter_config_pair(nlohmann::json &config_object) {
-      if (!config_object.is_object()) {
-        return;
-      }
-
-      const auto adapter_name = config_object.find("adapter_name");
-      if (adapter_name == config_object.end() ||
-          !adapter_name->is_string() ||
-          adapter_name->get_ref<const std::string &>().empty()) {
-        config_object.erase("adapter_pnp_id");
-        return;
-      }
-
-      const auto adapter_pnp_id = config_object.find("adapter_pnp_id");
-      if (adapter_pnp_id == config_object.end() ||
-          !adapter_pnp_id->is_string() ||
-          adapter_pnp_id->get_ref<const std::string &>().empty()) {
-        config_object.erase("adapter_pnp_id");
-      }
-    }
-
-    void normalize_adapter_config_patch(nlohmann::json &patch_object) {
-      if (!patch_object.is_object()) {
-        return;
-      }
-
-      const auto adapter_name = patch_object.find("adapter_name");
-      if (adapter_name == patch_object.end()) {
-        // A PnP identity cannot independently replace half of the pair.
-        patch_object.erase("adapter_pnp_id");
-        return;
-      }
-
-      const bool name_is_nonempty =
-        adapter_name->is_string() &&
-        !adapter_name->get_ref<const std::string &>().empty();
-      const auto adapter_pnp_id = patch_object.find("adapter_pnp_id");
-      const bool pnp_is_nonempty =
-        adapter_pnp_id != patch_object.end() &&
-        adapter_pnp_id->is_string() &&
-        !adapter_pnp_id->get_ref<const std::string &>().empty();
-      if (!name_is_nonempty || !pnp_is_nonempty) {
-        // A name-only patch explicitly selects legacy matching and must clear
-        // any persistent identity inherited from the existing file.
-        patch_object["adapter_pnp_id"] = nullptr;
-      }
-    }
-
-    bool can_hot_apply_during_session(const std::set<std::string> &keys) {
-      if (keys.empty()) {
-        return false;
-      }
-
-      for (const auto &key : keys) {
-        if (key.rfind("app_focus_", 0) == 0 || key.rfind("playnite_", 0) == 0) {
-          continue;
-        }
-
-        if (key.rfind("steam_", 0) == 0) {
-          continue;
-        }
-
-        if (key == "hardware_metrics" || key == "hardware_metrics_interval" || key.rfind("realtime_stats_", 0) == 0) {
-          continue;
-        }
-
-        if (is_rtx_hdr_live_key(key)) {
-          continue;
-        }
-
-        if (key == "session_history_enabled") {
-          return false;
-        }
-
-        if (key == "session_history_ttl_days" ||
-            key == "session_history_db_size_limit_mb") {
-          continue;
-        }
-
-        return false;
-      }
-
-      return true;
+      config_store::normalize_adapter_config_pair(config_object);
     }
 
   }  // namespace
@@ -633,7 +548,6 @@ namespace confighttp {
 
   // SESSION COOKIE
   std::string sessionCookie;
-  static std::chrono::time_point<std::chrono::steady_clock> cookie_creation_time;
 
   /**
    * @brief Log the request details.
@@ -1252,6 +1166,16 @@ namespace confighttp {
     }
   }
 
+
+  bool read_vulkan_hdr_layer_preference() {
+    std::ifstream file {config::sunshine.config_file, std::ios::binary};
+    if (!file) {
+      throw std::runtime_error("Unable to read the saved Vulkan HDR layer setting.");
+    }
+    const std::string contents {std::istreambuf_iterator<char> {file}, std::istreambuf_iterator<char> {}};
+    return config::vulkan_hdr_layer_preference(contents);
+  }
+
   /**
    * @brief Health check for the Sunshine Vulkan HDR implicit layer (virtual-display HDR support).
    * @details `installed` reflects the actual HKLM registration; `enabled` reflects the configured
@@ -1263,9 +1187,10 @@ namespace confighttp {
       return;
     }
     try {
+      const std::lock_guard lock {config_store::write_mutex()};
       nlohmann::json out;
       out["installed"] = platf::is_vulkan_hdr_layer_registered();
-      out["enabled"] = config::video.dd.vulkan_hdr_layer;
+      out["enabled"] = read_vulkan_hdr_layer_preference();
       send_response(response, out);
     } catch (...) {
       bad_request(response, request, "Failed to evaluate Vulkan HDR layer health");
@@ -1274,9 +1199,8 @@ namespace confighttp {
 
   /**
    * @brief (Re)register the Sunshine Vulkan HDR implicit layer (repair action for the warning banner).
-   * @details Forces registration regardless of current state; used when the installer's best-effort
-   *          registration was skipped/failed. Requires SYSTEM/admin rights (Sunshine's service runs
-   *          as SYSTEM). Does not change the configured enable/disable preference.
+   * @details Repairs a missing registration when the saved preference enables it.
+   *          Requires SYSTEM/admin rights (Sunshine's service runs as SYSTEM).
    * @api_examples{/api/health/vulkan-hdr-layer/register| POST| {"status":true,"installed":true,"enabled":true}}
    */
   void postVulkanHdrLayerRegister(resp_https_t response, req_https_t request) {
@@ -1284,11 +1208,16 @@ namespace confighttp {
       return;
     }
     try {
+      const std::lock_guard lock {config_store::write_mutex()};
+      if (!read_vulkan_hdr_layer_preference()) {
+        bad_request(response, request, "The Vulkan HDR layer is disabled in Settings.");
+        return;
+      }
       const bool ok = platf::set_vulkan_hdr_layer_enabled(true);
       nlohmann::json out;
       out["status"] = ok;
       out["installed"] = platf::is_vulkan_hdr_layer_registered();
-      out["enabled"] = config::video.dd.vulkan_hdr_layer;
+      out["enabled"] = true;
       send_response(response, out);
     } catch (...) {
       bad_request(response, request, "Failed to register Vulkan HDR layer");
@@ -2671,13 +2600,14 @@ namespace confighttp {
 #ifdef _WIN32
       if (disable_fullscreen) {
         try {
-          auto current_cfg = config::parse_config(file_handler::read_file(config::sunshine.config_file.c_str()));
-          current_cfg["playnite_fullscreen_entry_enabled"] = "false";
-          std::stringstream config_stream;
-          for (const auto &kv : current_cfg) {
-            config_stream << kv.first << " = " << kv.second << std::endl;
+          {
+            const std::lock_guard lock {config_store::write_mutex()};
+            const auto original = file_handler::read_file(config::sunshine.config_file.c_str());
+            file_handler::write_file(
+              config::sunshine.config_file.c_str(),
+              config_store::merge_config_text(original, {{"playnite_fullscreen_entry_enabled", "false"}})
+            );
           }
-          file_handler::write_file(config::sunshine.config_file.c_str(), config_stream.str());
           config::apply_config_now();
           disabled_fullscreen_flag = true;
         } catch (...) {}
@@ -3278,6 +3208,7 @@ namespace confighttp {
     output_tree["architecture"] = "unknown";
 #endif
     output_tree["version"] = PROJECT_VERSION;
+    output_tree["channel"] = PROJECT_BUILD_CHANNEL;
     output_tree["commit"] = PROJECT_VERSION_COMMIT;
 #ifdef PROJECT_VERSION_PRERELEASE
     output_tree["prerelease"] = PROJECT_VERSION_PRERELEASE;
@@ -3500,38 +3431,6 @@ namespace confighttp {
    *
    * @api_examples{/api/config| POST| {"key":"value"}}
    */
-#ifdef _WIN32
-  /**
-   * @brief Apply a changed `vulkan_hdr_layer` preference to the system Vulkan implicit-layer
-   *        registration immediately, so the Web UI toggle takes effect without a restart.
-   * @details Best-effort: registering/unregistering the HKLM implicit layer requires SYSTEM/admin
-   *          rights (Sunshine's service runs as SYSTEM). No-op when the key is not in the body.
-   */
-  void reconcile_vulkan_hdr_layer_from_body(const nlohmann::json &body) {
-    if (!body.is_object()) {
-      return;
-    }
-    const auto it = body.find("vulkan_hdr_layer");
-    if (it == body.end()) {
-      return;
-    }
-    const nlohmann::json &v = *it;
-    bool enabled = true;
-    if (v.is_boolean()) {
-      enabled = v.get<bool>();
-    } else if (v.is_number()) {
-      enabled = v.get<double>() != 0.0;
-    } else if (v.is_string()) {
-      std::string s = v.get<std::string>();
-      std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) {
-        return (char) std::tolower(c);
-      });
-      enabled = !(s.empty() || s == "false" || s == "disabled" || s == "0" || s == "off" || s == "no");
-    }
-    platf::set_vulkan_hdr_layer_enabled(enabled);
-  }
-#endif
-
   void saveConfig(resp_https_t response, req_https_t request) {
     if (!validateContentType(response, request, "application/json") || !authenticate(response, request)) {
       return;
@@ -3558,41 +3457,22 @@ namespace confighttp {
         // we should migrate the config file to straight json and get rid of all this nonsense
         config_stream << k << " = " << (v.is_string() ? v.get<std::string>() : v.dump()) << std::endl;
       }
-      file_handler::write_file(config::sunshine.config_file.c_str(), config_stream.str());
-
+      {
 #ifdef _WIN32
-      reconcile_vulkan_hdr_layer_from_body(input_tree);
+        const std::lock_guard lock {config_store::write_mutex()};
+        const bool reconcile_vulkan_hdr_layer =
+          input_tree.contains("vulkan_hdr_layer") ||
+          (read_vulkan_hdr_layer_preference() != config::vulkan_hdr_layer_preference(config_stream.str()));
+#else
+        constexpr bool reconcile_vulkan_hdr_layer = false;
 #endif
-
-      // Detect restart-required keys
-      static const std::set<std::string> restart_required_keys = {
-        "port",
-        "address_family",
-        "upnp",
-        "pkey",
-        "cert"
-      };
-      bool restart_required = false;
-      for (const auto &k : changed_keys) {
-        if (restart_required_keys.count(k)) {
-          restart_required = true;
-          break;
-        }
+        config_store::persist_config(config_stream.str(), reconcile_vulkan_hdr_layer);
       }
 
-      bool applied_now = false;
-      bool deferred = false;
-
-      if (!restart_required) {
-        if (can_hot_apply_during_session(changed_keys) || !has_active_stream_sessions()) {
-          // Apply immediately
-          config::apply_config_now();
-          applied_now = true;
-        } else {
-          config::mark_deferred_reload();
-          deferred = true;
-        }
-      }
+      const auto result = config_store::apply_changes(changed_keys);
+      const bool applied_now = result.applied_now;
+      const bool deferred = result.deferred;
+      const bool restart_required = result.restart_required;
 
       output_tree["status"] = true;
       output_tree["appliedNow"] = applied_now;
@@ -3630,77 +3510,11 @@ namespace confighttp {
         bad_request(response, request, "PATCH body must be a JSON object");
         return;
       }
-      normalize_adapter_config_patch(patch_tree);
-
-      // Load existing config into a map
-      std::unordered_map<std::string, std::string> current = config::parse_config(
-        file_handler::read_file(config::sunshine.config_file.c_str())
-      );
-
-      // Track which keys are being modified to detect restart requirements
-      std::set<std::string> changed_keys;
-
-      for (auto it = patch_tree.begin(); it != patch_tree.end(); ++it) {
-        const std::string key = it.key();
-        const nlohmann::json &val = it.value();
-        changed_keys.insert(key);
-
-        // Remove key when explicitly null or empty string
-        if (val.is_null() || (val.is_string() && val.get<std::string>().empty())) {
-          auto curIt = current.find(key);
-          if (curIt != current.end()) {
-            current.erase(curIt);
-          }
-          continue;
-        }
-
-        // Persist value: strings are raw, non-strings are dumped as JSON
-        if (val.is_string()) {
-          current[key] = val.get<std::string>();
-        } else {
-          current[key] = val.dump();
-        }
-      }
-
-      // Write back full merged config file
-      std::stringstream config_stream;
-      for (const auto &kv : current) {
-        config_stream << kv.first << " = " << kv.second << std::endl;
-      }
-      file_handler::write_file(config::sunshine.config_file.c_str(), config_stream.str());
-
-#ifdef _WIN32
-      reconcile_vulkan_hdr_layer_from_body(patch_tree);
-#endif
-
-      // Detect restart-required keys
-      static const std::set<std::string> restart_required_keys = {
-        "port",
-        "address_family",
-        "upnp",
-        "pkey",
-        "cert"
-      };
-      bool restart_required = false;
-      for (const auto &k : changed_keys) {
-        if (restart_required_keys.count(k)) {
-          restart_required = true;
-          break;
-        }
-      }
-
-      bool applied_now = false;
-      bool deferred = false;
-      if (!restart_required) {
-        if (can_hot_apply_during_session(changed_keys) || !has_active_stream_sessions()) {
-          // Apply immediately
-          config::apply_config_now();
-          applied_now = true;
-        } else {
-          config::mark_deferred_reload();
-          deferred = true;
-        }
-      }
+      // Merges into the file text, keeping comments, unknown keys and order.
+      const auto result = config_store::patch(patch_tree);
+      const bool applied_now = result.applied_now;
+      const bool deferred = result.deferred;
+      const bool restart_required = result.restart_required;
 
       output_tree["status"] = true;
       output_tree["appliedNow"] = applied_now;
@@ -6421,13 +6235,15 @@ namespace confighttp {
       };
       record_token_route(normalize_route_pattern(pattern), method);
     };
-    auto register_blocking_api_route = [&](const char *pattern, const char *method, const auto &handler, thread_pool_util::ThreadPool *route_pool = nullptr, bool stream_start = false) {
+    // By value: capturing a function reference in the nested lambdas below trips up Apple Clang 15.
+    auto register_blocking_api_route = [&](const char *pattern, const char *method, auto handler, thread_pool_util::ThreadPool *route_pool = nullptr, bool stream_start = false) {
       auto *worker_pool = route_pool ? route_pool : &blocking_route_pool;
       register_api_route(pattern, method, [worker_pool, handler, stream_start](resp_https_t response, req_https_t request, host_stream_control::ticket_t ticket) {
         if (!authenticate(response, request)) {
           return;
         }
         auto task = [handler, response, request = std::move(request), ticket]() mutable {
+          (void) ticket;  // Unused where no handler takes a ticket, as on macOS.
           try {
             if constexpr (std::is_invocable_v<decltype(handler), resp_https_t, req_https_t, host_stream_control::ticket_t>) {
               handler(response, request, ticket);
@@ -6625,7 +6441,7 @@ namespace confighttp {
     std::thread tcp {accept_and_run, &server};
 
     // Start a background task to clean up expired session tokens every hour
-    std::jthread cleanup_thread([shutdown_event]() {
+    util::jthread cleanup_thread([shutdown_event]() {
       while (!shutdown_event->view(std::chrono::hours(1))) {
         if (session_token_manager.cleanup_expired_session_tokens()) {
           session_token_manager.save_session_tokens();
@@ -6644,7 +6460,7 @@ namespace confighttp {
     blocking_route_pool.join();
     metadata_route_pool.join();
     webrtc_stream::shutdown_all_sessions();
-    // std::jthread (cleanup_thread) auto-joins on destruction, no need for joinable/join
+    // util::jthread (cleanup_thread) auto-joins on destruction, no need for joinable/join
   }
 
   /**

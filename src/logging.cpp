@@ -3,6 +3,7 @@
  * @brief Definitions for logging related functions.
  */
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <ctime>
@@ -67,6 +68,9 @@ namespace logging {
     inline std::string log_basename;
     inline std::string session_label;
     inline bool session_mode_enabled = false;
+    /// Rotation counter for the active file, which is reopened under the same name. Bumped once
+    /// before the rename and once after the reopen: an odd value means a rotation is in progress.
+    inline std::atomic<std::uint64_t> log_generation {0};
   }  // namespace detail
 }  // namespace logging
 
@@ -299,6 +303,7 @@ namespace {
       }
       stream_->flush();
       stream_.reset();
+      logging::detail::log_generation.fetch_add(1);  // odd: rotation in progress
 
       rollover_counter_ += 1;
       std::error_code remove_existing;
@@ -321,6 +326,7 @@ namespace {
       }
       bytes_written_ = 0;
       open_stream();
+      logging::detail::log_generation.fetch_add(1);  // even again: the new file is in place
     }
 
     std::filesystem::path root_;
@@ -733,6 +739,10 @@ namespace logging {
 
   std::filesystem::path current_log_file() {
     return detail::current_log_file;
+  }
+
+  std::uint64_t current_log_generation() {
+    return detail::log_generation.load();
   }
 
   std::filesystem::path log_directory() {

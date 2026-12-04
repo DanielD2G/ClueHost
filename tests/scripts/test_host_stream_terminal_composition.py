@@ -8,6 +8,7 @@ case links the actual topology coordinator. This is portable source composition,
 not native capture, Windows API, or physical-display proof.
 """
 import argparse
+import re
 from pathlib import Path
 import subprocess
 p = argparse.ArgumentParser()
@@ -23,7 +24,12 @@ audio_header=(root/'src/audio.h').read_text(); audio_source=(root/'src/audio.cpp
 def body(s, signature, indent):
     start=s.index(signature); end=s.index('\n'+indent+'}',start)+len('\n'+indent+'}')
     return s[start:end]
+def constants(header, names):
+    source=(root/header).read_text()
+    return '\n'.join(re.search(r'constexpr int '+name+r'\s*=\s*-?\d+;', source).group() for name in names)
 fragments={
+'PACKET_CONSTANTS':constants('src/config.h',('PACKETSIZE_MIN','PACKETSIZE_MAX','PACKETSIZE_SMALL','PACKETSIZE_LARGE')),
+'PACING_RESULT':constants('src/stream.h',('START_PACING_REJECTED',)),
 'CLAIM_STARTUP':body(rtsp,'    bool claim_launch_startup(','    '),
 'RELEASE_CLAIM':body(rtsp,'    void release_launch_startup_claim(','    '),
 'AUDIO_PARAMS':body(audio_header,'  struct stream_params_t {','  ')+';',
@@ -36,6 +42,7 @@ fragments={
 'CANCEL_PENDING':body(rtsp,'    void cancel_pending_launches(','    '),
 'MONITOR_RECONCILIATION':'\n'.join(body(rtsp,signature,'    ') for signature in ('    void reconcile_abandoned_monitor_locked(', '    void retire_failed_monitor_start_locked(', '    void retry_abandoned_monitor(', '    void reconcile_abandoned_monitor(')),
 'EXPIRE':body(rtsp,'    void arm_launch_timer()','    '),
+'MONITOR_REPLAY':body(rtsp,'    bool has_pending_monitor_launch(','    '),
 'SESSION_CLEAR':body(rtsp,'    void session_clear(','    '),
 'DISCONNECT_CLIENT':body(rtsp,'    client_disconnect_result_t disconnect_client(','    '),
 'DISCONNECT_ROLE':body(rtsp,'    bool disconnect_remote_role(','    '),

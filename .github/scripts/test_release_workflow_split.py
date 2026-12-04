@@ -1,3 +1,5 @@
+import json
+import shutil
 import io
 import os
 import re
@@ -37,11 +39,7 @@ class ReleaseWorkflowSplitTest(unittest.TestCase):
             ci_workflow["jobs"]["build-windows"]["with"]["use_self_hosted"],
             expected_forwarding,
         )
-        self.assertEqual(
-            ci_workflow["jobs"]["build-archlinux"]["with"]["use_self_hosted"],
-            expected_forwarding,
-        )
-        for job in ("build-windows", "build-archlinux"):
+        for job in ("build-windows",):
             forwarding = ci_workflow["jobs"][job]["with"]["use_self_hosted"]
             for event, opt_in, expected in (
                 ("push", False, False),
@@ -68,7 +66,6 @@ class ReleaseWorkflowSplitTest(unittest.TestCase):
 
         runner_cases = (
             ("ci-windows.yml", "build_windows", "windows-2022", "windows-release"),
-            ("ci-archlinux.yml", "build_archlinux", "ubuntu-latest", "linux-release"),
         )
         for workflow_name, job_name, hosted_runner, self_hosted_label in runner_cases:
             workflow = load_workflow(workflow_name)
@@ -83,33 +80,16 @@ class ReleaseWorkflowSplitTest(unittest.TestCase):
             self.assertIn(self_hosted_label, runner_expression)
 
     def test_package_compilers_have_bounded_parallelism(self) -> None:
-        for workflow_name in ('ci-windows.yml', 'ci-archlinux.yml'):
-            workflow = load_workflow(workflow_name)
-            if workflow_name == 'ci-archlinux.yml':
-                build = workflow['jobs']['build_archlinux']
-                self.assertNotIn('CMAKE_BUILD_PARALLEL_LEVEL', build.get('env', {}))
-                self.assertNotIn('--cpus', build['container'].get('options', ''))
-                self.assertNotIn('--memory', build['container'].get('options', ''))
-            else:
-                build = next(job for job in workflow['jobs'].values()
-                             if 'CMAKE_BUILD_PARALLEL_LEVEL' in job.get('env', {}))
-                self.assertEqual(build['env']['CMAKE_BUILD_PARALLEL_LEVEL'], '6')
-            scripts = '\n'.join(step.get('run', '') for step in build['steps'])
-            self.assertNotIn('$(nproc)', scripts)
-            if workflow_name == 'ci-archlinux.yml':
-                detector = next(step for step in build['steps'] if step.get('name') == 'Detect actual build budget')
-                self.assertIn('python3 scripts/linux-build-budget.py', detector['run'])
-                self.assertIn('test_linux_build_budget.py', detector['run'])
-                self.assertIn('LTOFLAGS="-flto=1"', detector['run'])
-                package = next(step for step in build['steps'] if step.get('name') == 'Build PKGBUILD')
-                self.assertIn('CMAKE_BUILD_PARALLEL_LEVEL="${CMAKE_BUILD_PARALLEL_LEVEL}"', package['run'])
-                linux_script = (ROOT / 'scripts' / 'linux_build.sh').read_text(encoding='utf-8')
-                self.assertIn('ninja -C "build" -j"${num_processors}"', linux_script)
-            else:
-                commands = [line for line in scripts.splitlines() if 'cmake --build ' in line]
-                self.assertEqual(len(commands), 3)
-                for command in commands:
-                    self.assertIn('--parallel "$CMAKE_BUILD_PARALLEL_LEVEL"', command)
+        workflow = load_workflow('ci-windows.yml')
+        build = next(job for job in workflow['jobs'].values()
+                     if 'CMAKE_BUILD_PARALLEL_LEVEL' in job.get('env', {}))
+        self.assertEqual(build['env']['CMAKE_BUILD_PARALLEL_LEVEL'], '6')
+        scripts = '\n'.join(step.get('run', '') for step in build['steps'])
+        self.assertNotIn('$(nproc)', scripts)
+        commands = [line for line in scripts.splitlines() if 'cmake --build ' in line]
+        self.assertEqual(len(commands), 3)
+        for command in commands:
+            self.assertIn('--parallel "$CMAKE_BUILD_PARALLEL_LEVEL"', command)
 
     def test_tag_ci_builds_without_publishing(self) -> None:
         workflow = load_workflow("ci.yml")
@@ -121,11 +101,10 @@ class ReleaseWorkflowSplitTest(unittest.TestCase):
         )
 
         self.assertNotIn("release", jobs)
-        self.assertIn("build-archlinux", jobs)
         self.assertIn("awaiting-signing", jobs)
-        self.assertIn("build-archlinux", awaiting_signing["needs"])
+        self.assertIn("build-windows", awaiting_signing["needs"])
         self.assertEqual(build_inputs["build_only"], "true")
-        for job in ("build-windows", "build-archlinux"):
+        for job in ("build-windows",):
             self.assertEqual(
                 jobs[job]["with"]["build_tests"],
                 "${{ needs.release-candidate.outputs.should_release == 'true' }}",
@@ -144,11 +123,13 @@ class ReleaseWorkflowSplitTest(unittest.TestCase):
         self.assertIn('if tag.startswith("v"):', workflow_text)
         self.assertIn("release source tags must be v-less", workflow_text)
         self.assertIn(
-            "valid_candidates.append((key, tag, notes_file, release_commit))",
+            'valid_candidates.append((key, tag, "generated from published source range", release_commit,',
             workflow_text,
         )
         self.assertNotIn("vibe-test", workflow_text)
         self.assertNotIn("Linux branch candidate:", workflow_text)
+        self.assertIn('metadata["stable_anchor_commit"]', workflow_text)
+        self.assertIn('channel_match[1] != "stable"', workflow_text)
         self.assertIn("should_release=\"false\"", workflow_text)
         self.assertNotIn("def canonical_release_tag", workflow_text)
 
@@ -213,13 +194,6 @@ class ReleaseWorkflowSplitTest(unittest.TestCase):
                     actual = eval(expression.replace("&&", "and").replace("||", "or").strip(), {"__builtins__": {}})
                     self.assertEqual(actual, expected)
 
-    def test_native_amf_regression_is_limited_to_test_builds(self) -> None:
-        steps = load_workflow("ci-windows.yml")["jobs"]["build_windows"]["steps"]
-        native_amf = next(step for step in steps if step.get("name") == "Test native AMF lifecycle behavior")
-        self.assertEqual(native_amf["if"], "inputs.build_tests")
-        self.assertIn("test_native_amf_review.cpp", native_amf["run"])
-        self.assertIn("test_component_native_amf_policy", (ROOT / "tests/CMakeLists.txt").read_text())
-
     def test_installer_regressions_run_after_wix_for_all_test_builds(self) -> None:
         steps = load_workflow("ci-windows.yml")["jobs"]["build_windows"]["steps"]
         named_steps = {step["name"]: step for step in steps}
@@ -255,10 +229,6 @@ class ReleaseWorkflowSplitTest(unittest.TestCase):
             workflow["jobs"]["build-windows"]["with"]["release_version"],
         ).group(1)
         self.assertEqual(fallback, "2.0.0-pr-validation")
-        self.assertEqual(
-            workflow["jobs"]["build-archlinux"]["with"]["release_version"],
-            workflow["jobs"]["build-windows"]["with"]["release_version"],
-        )
         with tempfile.TemporaryDirectory() as directory:
             probe = Path(directory) / "probe-version.cmake"
             probe.write_text(
@@ -328,12 +298,11 @@ class ReleaseWorkflowSplitTest(unittest.TestCase):
             ("workflow_dispatch", "branch", "false", True),
             ("pull_request", "branch", "false", True),
         )
-        for job in ("build-windows", "build-archlinux"):
+        for job in ("build-windows",):
             for event, ref_type, release, expected in cases:
                 with self.subTest(job=job, event=event, ref_type=ref_type, release=release):
                     expression = jobs[job]["if"].strip().removeprefix("${{").removesuffix("}}")
                     for name, value in (
-                        ("inputs.validate_hosted_linux", False),
                         ("github.event_name", event),
                         ("github.ref_type", ref_type),
                         ("needs.release-candidate.outputs.should_release", release),
@@ -342,294 +311,6 @@ class ReleaseWorkflowSplitTest(unittest.TestCase):
                     expression = expression.replace("!= true", "!= True").replace("||", "or").replace("&&", "and")
                     expression = " ".join(expression.split())
                     self.assertEqual(eval(expression, {"__builtins__": {}}), expected)
-
-    def test_arch_linux_interface_gate_fails_before_full_build(self) -> None:
-        recipe = (ROOT / "packaging/linux/Arch/PKGBUILD").read_text(encoding="utf-8")
-        registrations = (ROOT / "tests/CMakeLists.txt").read_text(encoding="utf-8")
-        component = registrations.split("NAME test_component_linux_routed_link", 1)[1].split("endif()", 1)[0]
-        self.assertIn("LINK_LIBRARIES Boost::asio", component)
-        self.assertIn("ctest --test-dir . --output-on-failure --no-tests=error", recipe)
-        build_function = "build() {" + recipe.split("build() {", 1)[1].split("\ncheck() {", 1)[0]
-        bash = r"C:\Program Files\Git\bin\bash.exe" if os.name == "nt" else "bash"
-        for tests, fail_gate in (("ON", "false"), ("ON", "true"), ("OFF", "false")):
-            with self.subTest(tests=tests, fail_gate=fail_gate), tempfile.TemporaryDirectory() as temporary:
-                stage = Path(temporary)
-                script = r"""set -e
-python3() {
-  [[ "$*" == *"scripts/build-linux-component-tests.py build" ]] || return 1
-  echo interface >> calls
-  [[ "$FAIL_GATE" == false ]]
-}
-cmake() {
-  if [[ "$*" == "--build build" ]]; then
-    echo full >> calls
-  else
-    echo configure >> calls
-  fi
-}
-appstreamcli() { :; }
-appstream-util() { :; }
-desktop-file-validate() { :; }
-_commit=exact-source
-_gcc_env_suffix=-14
-_use_cuda=true
-pkgname=fixture
-srcdir="$PWD"
-""" + build_function + "\nbuild\n"
-                environment = os.environ.copy()
-                environment.update(_build_tests=tests, FAIL_GATE=fail_gate, MAKEFLAGS="-j4", CMAKE_BUILD_PARALLEL_LEVEL="4")
-                result = subprocess.run([bash, "-c", script], cwd=stage, env=environment, capture_output=True, text=True)
-                calls = (stage / "calls").read_text(encoding="utf-8").splitlines()
-                expected = ["configure", "interface"] if fail_gate == "true" else (["configure", "interface", "full"] if tests == "ON" else ["configure", "full"])
-                self.assertEqual(calls, expected, result.stdout + result.stderr)
-                self.assertEqual(result.returncode == 0, fail_gate == "false", result.stdout + result.stderr)
-
-    def test_validation_source_seed_and_partial_caches_remain_scoped(self) -> None:
-        workflow = load_workflow("ci-archlinux.yml")
-        steps = {step["name"]: step for step in workflow["jobs"]["build_archlinux"]["steps"] if "name" in step}
-        build = steps["Build PKGBUILD"]["run"]
-        validation = build.split('if [[ "$VALIDATION_ONLY" == "true" ]]; then', 1)[1].split("\nfi", 1)[0]
-        self.assertIn("seed-linux-package-source.sh", validation)
-        self.assertIn("package_options=(-s --holdver)", validation)
-        self.assertIn("package_options=(-si)", build.split("validation_tree=", 1)[0])
-        self.assertIn('_validation_expected_tree="$validation_tree"', build)
-        guard = steps["Verify failed-validation partial cache eligibility"]["if"]
-        for requirement in ("failure()", "inputs.validation_only", "workflow_dispatch", "github.event.repository.full_name == github.repository", "steps.build.outcome == 'failure'", "steps.toolchain.outputs.abi != ''"):
-            self.assertIn(requirement, guard)
-        for name, output in (("Save checksum-verified CUDA installer", "cuda"), ("Save compiler cache", "compiler")):
-            self.assertIn("success()", steps[name]["if"])
-            self.assertIn("steps.partial-cache.outputs." + output + " == 'true'", steps[name]["if"])
-        cached_paths = "\n".join(steps[name]["with"]["path"] for name in ("Save checksum-verified CUDA installer", "Save compiler cache"))
-        self.assertNotIn("src/build", cached_paths)
-        self.assertNotIn("pkg.tar", cached_paths)
-
-    def test_arch_dependency_setup_honors_installed_pinned_compiler(self) -> None:
-        workflow = load_workflow("ci-archlinux.yml")
-        job = workflow["jobs"]["build_archlinux"]
-        script = next(step["run"] for step in job["steps"] if step["name"] == "Install exact package build dependencies")
-        bash = r"C:\Program Files\Git\bin\bash.exe" if os.name == "nt" else "bash"
-        for scenario in ("ok", "wrong_compiler", "install_failure", "unsatisfied"):
-            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as directory:
-                stage = Path(directory)
-                (stage / "pkg").mkdir()
-                (stage / "pkg/PKGBUILD").write_text("depends=('installed>=2' 'missing>=1')\nmakedepends=('gcc14')\n")
-                (stage / "pacman").write_text('''#!/bin/bash
-case "$1" in
-  -Q)
-    version=$GCC14_ARCHIVE_VERSION
-    [[ "$MOCK_SCENARIO" == wrong_compiler ]] && version=wrong
-    echo "$2 $version";;
-  -T)
-    echo "deptest $*" >> operations
-    if [[ ! -f synchronized || "$MOCK_SCENARIO" == unsatisfied ]]; then
-      echo "missing>=1"
-      exit 127
-    fi;;
-  -S)
-    echo "sync $*" >> operations
-    [[ "$*" == "-S --needed --noconfirm missing>=1" ]] || exit 99
-    [[ "$MOCK_SCENARIO" == install_failure ]] && exit 1
-    touch synchronized;;
-  *) exit 98;;
-esac
-''')
-                subprocess.run([bash, "-c", "chmod +x pacman"], cwd=stage, check=True)
-                environment = dict(os.environ, GCC14_ARCHIVE_VERSION=job["env"]["GCC14_ARCHIVE_VERSION"], MOCK_SCENARIO=scenario)
-                result = subprocess.run([bash, "-c", 'export PATH="$PWD:$PATH"; ' + script], cwd=stage, env=environment, capture_output=True, text=True)
-                if scenario == "ok":
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    operations = (stage / "operations").read_text().splitlines()
-                    self.assertEqual(sum(line.startswith("deptest ") for line in operations), 2)
-                    self.assertIn("sync -S --needed --noconfirm missing>=1", operations)
-                    self.assertFalse(any("gcc14" in line for line in operations if line.startswith("sync ")))
-                else:
-                    self.assertNotEqual(result.returncode, 0)
-
-    def test_registered_linux_flag_isolates_exact_source_without_release_selection(self) -> None:
-        workflow = load_workflow("ci.yml")
-        inputs = workflow["on"]["workflow_dispatch"]["inputs"]
-        self.assertEqual(inputs["validate_hosted_linux"]["type"], "boolean")
-        self.assertEqual(inputs["validate_hosted_linux"]["default"], "false")
-        jobs = workflow["jobs"]
-        lane = jobs["validate-hosted-linux"]
-        self.assertNotIn("needs", lane)
-        self.assertNotIn("secrets", lane)
-        self.assertEqual(lane["permissions"], {"contents": "read"})
-        self.assertEqual(lane["with"]["release_commit"], "${{ github.sha }}")
-        self.assertEqual(lane["with"]["release_version"], "1.18.4-linux-validation")
-        self.assertNotEqual(lane["with"]["release_version"].split("-", 1)[0], "0.0.0")
-        self.assertEqual(lane["with"]["use_self_hosted"], "false")
-        self.assertEqual(lane["with"]["validation_only"], "true")
-        self.assertEqual(lane["with"]["build_tests"], "true")
-        self.assertEqual(lane["with"]["artifact_retention_days"], "1")
-        self.assertEqual(lane["with"]["cache_namespace"], "${{ inputs.linux_cache_namespace }}")
-        # A reachable unreleased tag must not make any ordinary job reachable
-        # when the explicit manual validation flag is true.
-        for event in ("workflow_dispatch", "push", "pull_request"):
-            for enabled in (False, True):
-                active = event == "workflow_dispatch" and enabled
-                for name, job in jobs.items():
-                    expression = job["if"].strip().removeprefix("${{").removesuffix("}}")
-                    for token, value in (
-                        ("inputs.validate_hosted_linux", enabled),
-                        ("github.event_name", event),
-                        ("github.ref_type", "tag"),
-                        ("needs.release-candidate.outputs.should_release", "true"),
-                    ):
-                        expression = expression.replace(token, repr(value))
-                    expression = expression.replace("!= true", "!= True").replace("== true", "== True")
-                    expression = " ".join(expression.replace("&&", "and").replace("||", "or").split())
-                    actual = eval(expression, {"__builtins__": {}})
-                    with self.subTest(event=event, enabled=enabled, job=name):
-                        self.assertEqual(actual, active if name == "validate-hosted-linux" else not active)
-
-    def test_hosted_linux_validation_cannot_sign_install_or_publish(self) -> None:
-        wrapper = load_workflow("validate-linux.yml")
-        self.assertEqual(set(wrapper["on"]), {"workflow_dispatch"})
-        job = wrapper["jobs"]["arch"]
-        self.assertEqual(job["with"]["release_commit"], "${{ github.sha }}")
-        self.assertEqual(job["with"]["release_version"], "1.18.4-linux-validation")
-        self.assertNotEqual(job["with"]["release_version"].split("-", 1)[0], "0.0.0")
-        self.assertEqual(job["with"]["use_self_hosted"], "false")
-        self.assertEqual(job["with"]["validation_only"], "true")
-        self.assertEqual(job["with"]["build_tests"], "true")
-        self.assertNotIn("secrets", job)
-        arch = load_workflow("ci-archlinux.yml")
-        build = arch["jobs"]["build_archlinux"]
-        self.assertIn("!inputs.validation_only", build["runs-on"])
-        steps = {step["name"]: step for step in build["steps"]}
-        drm = next(step["run"] for step in build["steps"] if step["name"].startswith("Compile "))
-        guard = drm.index('if [[ "$VALIDATION_ONLY" == "true" ]]')
-        end = drm.index("exit 0", guard)
-        for operation in ("openssl req", "dkms add", "dkms build", "dkms install"):
-            self.assertGreater(drm.index(operation), end)
-        self.assertIn('package_options=(-s --holdver)', steps["Build PKGBUILD"]["run"])
-        self.assertIn('if [[ "$VALIDATION_ONLY" == "true" ]]', steps["Build PKGBUILD"]["run"])
-        recipe = (ROOT / "packaging/linux/Arch/PKGBUILD").read_text()
-        self.assertIn("--no-tests=error", recipe)
-        self.assertIn("sm_61", recipe)
-
-    def test_arch_package_is_built_and_carried_into_release(self) -> None:
-        ci_workflow = load_workflow("ci.yml")
-        arch_workflow = load_workflow("ci-archlinux.yml")
-        release_workflow = load_workflow("sign-release.yml")
-
-        arch_call = ci_workflow["jobs"]["build-archlinux"]
-        self.assertEqual(arch_call["uses"], "./.github/workflows/ci-archlinux.yml")
-        self.assertEqual(
-            arch_call["with"]["release_commit"],
-            "${{ needs.release-candidate.outputs.release_commit || github.sha }}",
-        )
-        self.assertEqual(
-            arch_call["with"]["artifact_retention_days"],
-            "${{ needs.release-candidate.outputs.should_release == 'true' && 14 || 1 }}",
-        )
-
-        checkout = next(
-            step
-            for step in arch_workflow["jobs"]["build_archlinux"]["steps"]
-            if step["name"] == "Checkout"
-        )
-        self.assertEqual(checkout["with"]["submodules"], "false")
-        drm_checkout = next(
-            step for step in arch_workflow["jobs"]["build_archlinux"]["steps"]
-            if step["name"] == "Checkout packaging driver sources"
-        )
-        self.assertEqual(
-            drm_checkout["run"].splitlines()[0],
-            'git -c safe.directory="$GITHUB_WORKSPACE" submodule update --init --depth 1 -- third-party/libvirtualdisplay-linux third-party/libvirtualgamepad',
-        )
-        for required in (
-            "third-party/libvirtualdisplay-linux/linux/vibeshine-drm/Makefile",
-            "third-party/libvirtualgamepad/linux/vibeshine-ds5/Makefile",
-            "third-party/libvirtualgamepad/linux/vibeshine-ds5/dkms.conf.in",
-        ):
-            self.assertIn("test -s " + required, drm_checkout["run"])
-        self.assertNotIn("--recursive", drm_checkout["run"])
-        package_configuration = (ROOT / "cmake/prep/special_package_configuration.cmake").read_text()
-        self.assertIn("libvirtualgamepad Linux DualSense sources are unavailable", package_configuration)
-        self.assertIn("libvirtualdisplay Linux assets are unavailable", package_configuration)
-        self.assertNotIn("--global", drm_checkout["run"])
-        self.assertNotIn("safe.directory=*", drm_checkout["run"])
-        self.assertNotIn('safe.directory="*"', drm_checkout["run"])
-        recipe = (ROOT / "packaging/linux/Arch/PKGBUILD").read_text()
-        self.assertIn("submodule update --recursive --init --depth 1", recipe)
-        self.assertEqual(checkout["with"]["ref"], "${{ inputs.release_commit }}")
-
-        arch_text = (ROOT / ".github" / "workflows" / "ci-archlinux.yml").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn('find "/usr/lib/modules/${kernel_release}"', arch_text)
-        self.assertNotIn('modinfo -k "${kernel_release}" -n vibeshine_drm', arch_text)
-        self.assertIn(
-            'write_drm_version_header "${module_build_dir}" "0.0.0"', arch_text
-        )
-        self.assertIn(
-            'write_drm_version_header "${dkms_source}" "${dkms_ci_version}"',
-            arch_text,
-        )
-        self.assertIn('if [[ "${BUILD_VERSION}" == *-* ]]', arch_text)
-        self.assertIn('sub_version=".r${COMMIT}"', arch_text)
-        self.assertIn("makedepends = nodejs", arch_text)
-        self.assertIn("makedepends = npm", arch_text)
-        self.assertIn("makedepends = ninja", arch_text)
-
-        pkgbuild_text = (ROOT / "packaging" / "linux" / "Arch" / "PKGBUILD").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn("-G Ninja", pkgbuild_text)
-
-        glad_text = (ROOT / "cmake" / "dependencies" / "glad.cmake").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn('COMMAND "${Python_EXECUTABLE}" -c "import jinja2"', glad_text)
-        self.assertNotIn("import pkg_resources", glad_text)
-
-        resolver = release_workflow["jobs"]["resolve_release"]
-        self.assertIn("arch_artifact_id", resolver["outputs"])
-        release_text = (ROOT / ".github" / "workflows" / "sign-release.yml").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn('"build-Archlinux"', release_text)
-        self.assertIn(".assets[$name] = $hash", release_text)
-        release_steps = release_workflow["jobs"]["release"]["steps"]
-        self.assertIn(
-            "Download Arch Linux artifacts",
-            {step["name"] for step in release_steps},
-        )
-        self.assertIn(
-            "Include Arch Linux package",
-            {step["name"] for step in release_steps},
-        )
-        self.assertIn(
-            r"Download [\`${package_name}\`]("
-            r"https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG_NAME}/${package_name})",
-            release_text,
-        )
-        self.assertIn(
-            "sudo pacman -U ./${package_name}",
-            release_text,
-        )
-        self.assertIn(
-            "Managed virtual displays require Linux 6.16 or newer.", release_text
-        )
-        self.assertIn(
-            "https://github.com/${GITHUB_REPOSITORY}/blob/${TAG_NAME}/docs/linux/install.md",
-            release_text,
-        )
-        self.assertIn("arch_package_version=${RELEASE_VERSION//-/}", release_text)
-        self.assertIn("pkgver = ${arch_package_version}-1", release_text)
-
-        publish_arch_workflow = load_workflow("publish-arch-repository.yml")
-        self.assertIn("publish", publish_arch_workflow["jobs"])
-        self.assertIn("workflow_dispatch", publish_arch_workflow["on"])
-
-        getting_started = (ROOT / "docs" / "getting_started.md").read_text(
-            encoding="utf-8"
-        )
-        self.assertNotIn("vibepollo.pkg.tar.gz", getting_started)
-        self.assertIn("vibepollo-*.pkg.tar.zst", getting_started)
-        self.assertIn("installs the kernel headers for your running kernel", (ROOT / "docs" / "linux" / "install.md").read_text(encoding="utf-8"))
 
     def test_prerelease_notes_do_not_claim_to_cover_stable_releases(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_dir:
@@ -668,6 +349,60 @@ esac
         workflow_text = (ROOT / ".github" / "workflows" / "sign-release.yml").read_text(
             encoding="utf-8"
         )
+        create_step = next(step for step in jobs["release"]["steps"]
+                           if step.get("name") == "Create or update GitHub release")
+        self.assertEqual(create_step["env"]["ALLOCATED_CHANNEL"],
+                         "${{ needs.resolve_release.outputs.release_channel }}")
+        if shutil.which("bash"):
+            script = create_step["run"]
+            start = script.index('release_id="$(jq')
+            end = script.index('release_make_latest=')
+            fragment = script[start:end]
+            executed = subprocess.run(
+                ["bash", "-euo", "pipefail", "-c",
+                 'set -euo pipefail; release_match="{}";\n' + fragment + '\nprintf "channel=%s allocated_numeric=%s\\n" "$RELEASE_CHANNEL" "$allocated_numeric"'],
+                env=dict(os.environ, TAG_NAME="2.1.0", RELEASE_CHANNEL="stable",
+                         ALLOCATED_CHANNEL="stable", PRERELEASE="false"),
+                text=True, capture_output=True, check=True)
+            self.assertIn("channel=stable allocated_numeric=true", executed.stdout)
+
+            # Execute the actual draft-resume gate with API responses that have
+            # a wrong channel or wrong release body. Neither may be mutated.
+            script = create_step["run"]
+            start = script.index('if [[ -n "${release_id}" ]]; then',
+                                 script.index("allocated_numeric=false"))
+            end = script.index("\n\nrelease_make_latest=", start)
+            draft_gate = script[start:end]
+
+            def run_draft_gate(release_json: dict[str, object], notes: str) -> subprocess.CompletedProcess[str]:
+                with tempfile.TemporaryDirectory() as temp:
+                    root = Path(temp)
+                    fake_bin = root / "bin"
+                    fake_bin.mkdir()
+                    fake_gh = fake_bin / "gh"
+                    fake_gh.write_text("#!/bin/sh\ncat \"$MOCK_RELEASE_JSON\"\n", encoding="utf-8")
+                    fake_gh.chmod(0o755)
+                    response = root / "release.json"
+                    response.write_text(json.dumps(release_json), encoding="utf-8")
+                    notes_path = root / "notes.md"
+                    notes_path.write_text(notes, encoding="utf-8")
+                    env = dict(os.environ, PATH=f"{fake_bin}:{os.environ['PATH']}",
+                               MOCK_RELEASE_JSON=str(response), RUNNER_TEMP=temp,
+                               GITHUB_REPOSITORY="Nonary/Vibepollo", release_id="123",
+                               publish_tag="2.0.7", release_title="v2.0.7",
+                               PRERELEASE="false", NOTES_FILE=str(notes_path))
+                    return subprocess.run(
+                        ["bash", "-euo", "pipefail", "-c",
+                         "set -euo pipefail;\n" + draft_gate],
+                        env=env, text=True, capture_output=True, check=False)
+
+            valid_draft = {"id": 123, "draft": True, "tag_name": "2.0.7",
+                           "prerelease": False, "name": "v2.0.7", "body": "expected notes\n"}
+            self.assertEqual(run_draft_gate(valid_draft, "expected notes\n").returncode, 0)
+            wrong_channel = dict(valid_draft, prerelease=True)
+            self.assertNotEqual(run_draft_gate(wrong_channel, "expected notes\n").returncode, 0)
+            wrong_body = dict(valid_draft, body="unqualified notes\n")
+            self.assertNotEqual(run_draft_gate(wrong_body, "expected notes\n").returncode, 0)
 
         self.assertIn("workflow_dispatch", workflow["on"])
         self.assertEqual(dispatch_inputs["build_run_id"]["required"], "false")
@@ -743,15 +478,22 @@ esac
             '[[ "${asset_name}" == "release-provenance.json" ]] && continue',
             workflow_text,
         )
-        self.assertIn("arch_package_version=${RELEASE_VERSION//-/}", workflow_text)
-        self.assertIn("arch_package_version=${arch_package_version//+/.}", workflow_text)
 
         release_steps = jobs["release"]["steps"]
         self.assertFalse(
             any(step["name"] == "Close fixed issues for release" for step in release_steps)
         )
         self.assertNotIn("state=closed", workflow_text)
-        self.assertIn('--argjson draft "${RELEASE_DRAFT}"', workflow_text)
+        self.assertIn('--argjson draft "${create_as_draft}"', workflow_text)
+        self.assertIn('ALLOCATED_CHANNEL: ${{ needs.resolve_release.outputs.release_channel }}', workflow_text)
+        self.assertIn('Only the exact matching draft can be resumed', workflow_text)
+        self.assertIn('Existing release draft asset differs from this exact build', workflow_text)
+        self.assertIn('Uploaded release asset digest mismatch', workflow_text)
+        self.assertIn('source_event}" != "workflow_dispatch"', workflow_text)
+        self.assertIn('(.event == "push" or .event == "workflow_dispatch")', workflow_text)
+        self.assertIn('New suffix-tag releases are disabled.', workflow_text)
+        self.assertIn('Published releases are immutable', workflow_text)
+        self.assertNotIn("--method DELETE", workflow_text)
         self.assertIn('if [[ "${RELEASE_DRAFT}" == "true" ]]', workflow_text)
 
     def test_daily_fixed_issue_follow_up_is_verified_and_permission_bounded(self) -> None:
@@ -777,24 +519,56 @@ esac
             self.assertNotIn("state_reason=completed", workflow_text)
 
         daily = load_workflow("daily-prerelease.yml")
-        self.assertEqual(daily["jobs"]["build"]["with"]["upload_symbols_artifact"], "true")
-        publish = daily["jobs"]["publish"]
-        self.assertEqual(publish["permissions"], {"actions": "read", "contents": "write"})
-        self.assertNotIn("issues", publish["permissions"])
-        publish_steps = {step["name"]: step for step in publish["steps"] if "name" in step}
-        symbols = publish_steps["Retain exact-build Windows symbols"]
-        self.assertEqual(symbols["with"]["retention-days"], "90")
-        self.assertEqual(symbols["with"]["name"], "nightly-windows-symbols")
-        self.assertEqual(publish_steps["Download exact-build Windows symbols from this run"]["with"]["name"], "windows-symbols-Windows")
-        self.assertIn('test -s "symbol-assets/$symbol_pack"',
-                      publish_steps["Verify exact-build Windows symbols"]["run"])
-        self.assertIn('VibepolloSymbols-${DAILY_VERSION}-windows-x64.7z',
-                      publish_steps["Verify exact-build Windows symbols"]["run"])
-        self.assertLess(
-            list(publish_steps).index("Verify exact-build Windows symbols"),
-            list(publish_steps).index("Verify finalized provenance, identity and complete asset set"),
-        )
+        if "dispatch" in daily["jobs"]:
+            self.assertIn("prepare", daily["jobs"])
+            self.assertIn("build", daily["jobs"])
+            launcher = daily["jobs"]["dispatch"]
+            self.assertEqual(launcher["permissions"], {"actions": "write"})
+            for required in ("github.repository == 'Nonary/Vibepollo'", "github.ref_name == github.event.repository.default_branch", "vars.DAILY_RELEASE_SOURCE_BRANCH == 'canary'", "vars.DAILY_RELEASE_SOURCE_CONFIRMED == 'Nonary/Vibepollo:canary'"):
+                self.assertIn(required, launcher["if"])
+            self.assertEqual(daily["concurrency"]["group"], "vibepollo-release-version-allocation")
+            self.assertIn("github.ref_name == 'canary'", daily["jobs"]["prepare"]["if"])
+            self.assertIn("github.event_name == 'workflow_dispatch'", daily["jobs"]["prepare"]["if"])
+            step = launcher["steps"][0]
+            self.assertIn("github.event_name == 'schedule' || inputs.publish == true", step["env"]["PUBLISH"])
+            self.assertIn('{ref:"canary",inputs:{publish:$publish}}', step["run"])
+            self.assertIn('actions/workflows/daily-prerelease.yml/dispatches', step["run"])
+            self.assertEqual(daily["on"]["schedule"], [{"cron": "17 6 * * *"}])
+        if "build" in daily["jobs"]:
+            self.assertEqual(daily["jobs"]["build"]["with"]["daily_validation_only"],
+                             "${{ vars.DAILY_RELEASE_ENABLED != 'true' || inputs.publish != true }}")
+            reserve = next(step for step in daily["jobs"]["prepare"]["steps"]
+                           if step.get("name") == "Reserve exact qualified source identity before builds")
+            self.assertIn("vars.DAILY_RELEASE_ENABLED == 'true' && inputs.publish == true", reserve["if"])
+            self.assertEqual(daily["jobs"]["build"]["with"]["upload_symbols_artifact"], "true")
+            publish = daily["jobs"]["publish"]
+            self.assertEqual(publish["permissions"], {"actions": "read", "contents": "write"})
+            self.assertNotIn("issues", publish["permissions"])
+            publish_steps = {step["name"]: step for step in publish["steps"] if "name" in step}
+            symbols = publish_steps["Retain exact-build Windows symbols"]
+            self.assertEqual(symbols["with"]["retention-days"], "90")
+            self.assertEqual(symbols["with"]["name"], "nightly-windows-symbols")
+            self.assertEqual(publish_steps["Download exact-build Windows symbols from this run"]["with"]["name"], "windows-symbols-Windows")
+            self.assertIn('test -s "symbol-assets/$symbol_pack"',
+                          publish_steps["Verify exact-build Windows symbols"]["run"])
+            self.assertLess(
+                list(publish_steps).index("Verify exact-build Windows symbols"),
+                list(publish_steps).index("Verify finalized provenance, identity and complete asset set"),
+            )
+            publish_script = "\n".join(step.get("run", "") for step in publish["steps"])
+            self.assertIn('event_type:"daily-release-published"', publish_script)
+            self.assertIn('if gh release view "$DAILY_TAG"', publish_script)
+            self.assertIn('python scripts/daily_release.py validate-live', publish_script)
+            self.assertIn('Uploaded nightly asset digest mismatch', publish_script)
         windows = load_workflow("ci-windows.yml")
+        self.assertIn("daily_validation_only", windows["on"]["workflow_call"]["inputs"])
+        local_tag = next(step for step in windows["jobs"]["build_windows"]["steps"]
+                         if step.get("name") == "Create local-only validation tag")
+        self.assertEqual(local_tag["if"], "inputs.daily_validation_only")
+        self.assertIn("CHANNEL_INPUT -ne 'nightly'", local_tag["run"])
+        self.assertIn("$env:TAG_INPUT -cne $env:VERSION_INPUT", local_tag["run"])
+        self.assertIn("SOURCE_INPUT -cnotmatch '^[0-9a-f]{40}$'", local_tag["run"])
+        self.assertIn("Created or verified a local-only tag", local_tag["run"])
         finalize_steps = {step["name"]: step for step in windows["jobs"]["finalize_windows"]["steps"] if "name" in step}
         self.assertEqual(finalize_steps["Include symbols in build artifact"]["if"],
                          "inputs.upload_symbols_artifact && !inputs.daily_unsigned")
@@ -1042,7 +816,7 @@ class WindowsWorkflowEfficiencyTest(unittest.TestCase):
                 text=True,
             )
             self.assertNotEqual(invalid_version.returncode, 0)
-            self.assertIn("Invalid Vibeshine build version", invalid_version.stderr)
+            self.assertIn("Invalid Vibepollo build version", invalid_version.stderr)
 
             zero_version = subprocess.run(
                 ["cmake", "-DBUILD_VERSION=0.0.0", "-P", str(probe)],

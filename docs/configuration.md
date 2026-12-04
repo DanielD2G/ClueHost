@@ -315,6 +315,35 @@ editing the `conf` file in a text editor. Use the examples as reference.
     </tr>
 </table>
 
+### lid_close_ends_streams
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            End streams when a MacBook's lid closes. When the lid closes, the running app quits, or
+            the stream ends if no app is running.
+            @note{Turn this off to keep streaming with the lid closed. That only works while the Mac
+            stays awake, which is up to macOS (for example, a Mac on power with an external display)
+            or another utility that keeps it awake. Vibepollo doesn't change power settings or keep
+            the Mac awake itself, and it still ends streams when the Mac goes to sleep.}
+            @note{Applies to macOS only.}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            enabled
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            lid_close_ends_streams = disabled
+            @endcode</td>
+    </tr>
+</table>
+
 <!-- The update command mechanism was removed. Sunshine now only notifies about updates. -->
 
 ## Input
@@ -1408,6 +1437,12 @@ An explicit request fails with a client-visible error when the producer cannot c
         <td>Description</td>
         <td colspan="2">
             Select which display Sunshine should prepare before streaming. When set to one of the virtual options, Sunshine will manage a virtual display instead of relying on your physical monitor.
+            On Windows, a video session that fails actual capture initialization because its display is unavailable
+            retries with a dedicated exclusive virtual display, including when this setting is <code>disabled</code>.
+            This recovery overrides an unavailable physical-output selection for that session. Missing or unknown
+            topology alone does not create a display. Temporary encoder-probe displays are limited to startup;
+            later discovery and capability requests do not create them. Encoder, access, and IPC failures do not
+            authorize automatic display creation.
         </td>
     </tr>
     <tr>
@@ -1556,18 +1591,20 @@ relative monitor arrangement. Per-client directions can be saved under
 **Devices → Arrange client displays**. The editor supports left, right, above, below,
 alignment and gap, plus **Preserve / manual**. A saved direction or explicit
 manual rule takes precedence over isolated positioning for that client.
-`dd_configuration_option = verify_only` verifies the existing extended target
-and preserves topology and positions; use an automatic preparation option to
-apply a saved direction. Shared displays use the application layout.
+
+With inherited Windows display preparation, the virtual layout can apply
+a saved direction even when the global setting is Verify Only. An explicit
+paired-client Verify Only override on an extended target preserves the existing
+topology and positions. Shared displays use the application layout.
 
 ### virtual_display_max_clients
 
-Maximum paired-client identities that may own virtual displays at once, from
-`1` to `8`. The default is `4`; set `virtual_display_max_clients = 6` to allow
-six clients. Normal game streams and Remote Monitor share one slot when they
-belong to the same paired client. Retained or retryable displays still own a
-slot until explicitly released. Lowering the setting does not unplug existing
-owners; it prevents new identities until usage falls below the limit.
+Maximum managed virtual screens at once, from `1` to `8`. The default is `4`.
+Normal game streams and the first Remote Monitor screen share a slot when they
+belong to the same paired client. Each extra Remote Monitor screen uses another
+slot. Retained or retryable displays still use a slot until released. When the
+limit is lowered, existing screens keep their slots and new screens wait for
+capacity.
 
 The Windows driver supports eight temporary per-client displays, independently
 of the permanent-display setting. Linux also clamps this limit to configured
@@ -1577,14 +1614,48 @@ or safely reprovision the pool with the host and compositor stopped before
 requesting more than four clients. The topology editor reports the effective
 limit. Arbitrarily many displays are not supported.
 
+### virtual_display_keep_while_paused
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Keep the virtual display while a session is paused: when a client disconnects and the
+            game keeps running, the virtual display stays, and so do any displays turned off by the
+            exclusive layout, until the session resumes, the game quits, or
+            [dd_paused_virtual_display_timeout_secs](#dd_paused_virtual_display_timeout_secs) passes.
+            Turn it off to bring the displays back as soon as the stream ends.
+            @note{Applies to macOS only. Windows keeps a paused virtual display through its display helper.}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            enabled
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            virtual_display_keep_while_paused = disabled
+            @endcode</td>
+    </tr>
+</table>
+
 ### Remote Monitor display policy
 
-Remote Monitor uses one stable private virtual display per paired client on
-Windows and Linux. Its display extends the current desktop through the topology
-coordinator. A normal per-client game and Remote Monitor from the same paired
-client share that display identity and release their ownership independently.
-The Remote Monitor disconnect settings below determine whether its display is
-retained for Resume after the stream ends.
+On Windows and Linux, the built-in **Remote Monitor** extends the current
+desktop with a private virtual display. To stream another screen on the same
+workstation, open a second Moonlight window, choose the same paired host, and
+launch **Remote Monitor** again. Vibepollo resumes an available retained screen
+first, or adds a display when the existing screens are already streaming. Each
+window shows a separate host display. Running several windows at once requires
+client support for unique streaming session IDs. **Disconnect Monitor** ends all
+Remote Monitor screens for that pairing.
+
+A normal per-client game and the first Remote Monitor screen share their display
+identity and release their ownership independently. The disconnect settings
+below determine whether each screen is retained when its stream ends.
 
 Set placement, gap, alignment, and primary status under **Devices → Arrange client
 displays** in the v2 interface. Selecting a physical display as a layout anchor
@@ -1721,11 +1792,11 @@ this option to replace the running app immediately. The default is `true`.
     <tr>
         <td rowspan="5">Choices</td>
         <td>disabled</td>
-        <td>Perform no additional configuration (disables all `dd_` configuration options).</td>
+        <td>Skip display automation. On Windows, an explicit virtual display choice can still apply its layout when this setting is inherited.</td>
     </tr>
     <tr>
         <td>verify_only</td>
-        <td>Verify that display is active only (this is a mandatory step without any extra steps to verify display state).</td>
+        <td>Verify that the display is active. Windows virtual displays can still apply their layout when this setting is inherited.</td>
     </tr>
     <tr>
         <td>ensure_active</td>
@@ -1743,11 +1814,13 @@ this option to replace the running app immediately. The default is `true`.
 
 Display preparation follows Client → Application → Global precedence. A client's
 `dd_configuration_option` override wins over the application's dedicated or generic
-preparation setting. A virtual-display selection or layout at a higher level can
-use its normal virtual layout preparation despite inherited `verify_only`.
-An explicit `verify_only` at the same or a higher level remains authoritative.
-These overrides are temporary for the session. If virtual-display creation falls
-back to a physical output, the virtual-only promotion is not applied.
+preparation setting. On Windows, the selected virtual layout can activate or
+promote the virtual display when it inherits the global Verify Only setting.
+An explicit virtual choice can also apply its layout when global automation is
+disabled. A paired-client Verify Only override still takes precedence over an
+app layout, and a per-client or per-app Disabled override still disables display
+preparation. These overrides apply only to the session. A physical fallback
+keeps its own display preparation.
 
 ### dd_resolution_option
 
@@ -2386,23 +2459,23 @@ These settings are host-wide and are not application runtime overrides.
     <tr>
         <td>Description</td>
         <td colspan="2">
-            Sunshine tries to save bandwidth when content on screen is static or a low framerate. Because many clients expect a constant stream of video frames, a certain amount of duplicate frames are sent when this happens. This setting controls the lowest effective framerate a stream can reach.
+            Sunshine tries to save bandwidth when content on screen is static or a low framerate. Because many clients expect a constant stream of video frames, a certain amount of duplicate frames are sent when this happens. This setting controls idle-frame timing, not a guaranteed delivered framerate. Leaving it unset uses 20 FPS. The configuration API returns saved keys only; an absent key does not mean zero.
         </td>
     </tr>
     <tr>
         <td>Default</td>
         <td colspan="2">@code{}
-            0
+            20
             @endcode</td>
     </tr>
     <tr>
-        <td rowspan="3">Choices</td>
+        <td rowspan="2">Choices</td>
         <td>0</td>
-        <td>Use half the stream's FPS as the minimum target.</td>
+        <td>Use the capture/encoder path fallback. Asynchronous encoders, including PyroWave, use one negotiated frame interval as the capture wait budget. macOS ScreenCaptureKit instead uses one fifth of the stream's FPS, with a minimum of 10 FPS, for its keepalive timing.</td>
     </tr>
     <tr>
-        <td>1-1000</td>
-        <td>Specify your own value. The real minimum may differ from this value.</td>
+        <td>Greater than 0, up to 1000</td>
+        <td>Specify the idle-frame timing target in FPS (positive values up to 1000, including fractions). PyroWave caps this target at the negotiated frame rate; its default of 20 gives a 50 ms capture wait at stream rates of 20 FPS or higher. Actual frame delivery depends on capture and encoding, so the effective minimum may differ.</td>
     </tr>
 </table>
 
@@ -3088,6 +3161,7 @@ PyroWave is unchanged. Example: `pacing_group_demand_limit = true`.
         <td>Description</td>
         <td colspan="2">
             Percentage of error correcting packets per data packet in each video frame.
+            Set to <code>0</code> to disable standard forward error correction.
             PyroWave ignores this setting; its parity is controlled by `pyrowave_critical_fec_percentage`.
             @warning{Higher values can correct for more network packet loss,
             but at the cost of increasing bandwidth usage.}
@@ -3101,7 +3175,7 @@ PyroWave is unchanged. Example: `pacing_group_demand_limit = true`.
     </tr>
     <tr>
         <td>Range</td>
-        <td colspan="2">1-255</td>
+        <td colspan="2">0-255</td>
     </tr>
     <tr>
         <td>Example</td>
@@ -3361,8 +3435,6 @@ PyroWave is unchanged. Example: `pacing_group_demand_limit = true`.
         <td>wlr</td>
         <td>Capture for wlroots based Wayland compositors via wlr-screencopy-unstable-v1. It is possible to capture
             virtual displays in e.g. Hyprland using this method in a user-session host.
-            The experimental Hyprland machine-service subset uses physical KMS capture;
-            see <a href="linux/hyprland.md">its supported contract</a>.
             @note{Applies to Linux only.}</td>
     </tr>
     <tr>
@@ -5122,6 +5194,16 @@ Steam compatibility/runtime/tool manifests are also excluded by default based
 on their manifest type and known runtime IDs. Set `steam_include_tools = true`
 to import those records intentionally.
 
+### steam_big_picture_on_stream
+
+On Windows and Linux desktop hosts, open Steam Big Picture before launching
+a synchronized game through Steam. Ending the app session exits Big Picture
+even if it was already open. A resumable disconnect leaves Big Picture open.
+This setting applies to Steam-mediated launches. Linux direct launches and
+SteamOS Gaming Mode keep their normal behavior.
+
+Default: disabled.
+
 ### steam_include_tools
 
 Includes Steam manifests marked as tools, runtimes, configuration, DLC, music,
@@ -5301,7 +5383,7 @@ Controls high-motion quality boost for the experimental native AMD encoder. Use 
 
 ### dd_paused_virtual_display_timeout_secs
 
-Sets how long a paused virtual display may remain ready before the display helper releases it. Set `0` to disable the timeout.
+Sets how long a paused virtual display may remain ready before the display helper releases it. Set `0` to disable the timeout. ClueHost defaults to `600` (10 minutes) and also applies it to a normal paused app: when an app keeps running with no stream connected for that long, ClueHost ends the session (like **Close app**), which closes the app, removes the virtual display and gives the PC its screen back.
 
 ### dd_virtual_display_scale
 
@@ -5442,7 +5524,7 @@ Uses NVIDIA intra refresh instead of full keyframes when supported.
 
 ### nvenc_temporal_aq
 
-Enables NVIDIA temporal adaptive quantization when supported.
+Enables NVIDIA temporal adaptive quantization when the encoder reports hardware support. Disabled by default.
 
 ### pacing_max_bitrate_kbps
 
@@ -5514,3 +5596,7 @@ Allow enabled paired streaming clients to request hardware metrics v1 during the
 ### hardware_metrics_interval
 
 Minimum time between completed client hardware samples in milliseconds. Default: `1000`; range: `500`–`10000`. Samples are collected on request and shared between clients. Enabling the setting alone does not poll hardware.
+
+### packetsize
+
+Optional maximum negotiated video packet size in bytes. `0` (default) disables the override; valid nonzero values are `200` through `65535`. It only lowers the packet size requested by the client, never raises it. Use a smaller value for low-MTU routes where fragmentation is a problem. Smaller packets increase header and FEC overhead, so reduce the requested bitrate if necessary.

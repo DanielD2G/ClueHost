@@ -139,10 +139,27 @@ The host keeps sending the usual HDR mode and metadata control messages.
 
 PyroWave frames use Vibepollo's existing video transport: RTP, the
 `NV_VIDEO_PACKET` header and FEC block layout (up to four blocks), optional
-AES-GCM, and the 8-byte short frame header in front of the first payload. The frame
+AES-GCM, and a short frame header in front of the first payload. The base header
+is 8 bytes, with an optional timestamp when both peers negotiate capture timing. The frame
 header `frameType` is always `2` (IDR). moonlight-common-c trims the last payload
 to `lastPayloadLen` as it does for AV1. The host ignores IDR and
 reference-invalidation requests for PyroWave sessions.
+
+### Capture timing
+
+The host advertises `x-ss-video.captureTiming:1` in DESCRIBE. The client opts
+in with `x-ml-video.captureTiming:1` in ANNOUNCE. For any codec, the opt-in
+appends an unsigned little-endian 64-bit host-monotonic capture-start timestamp
+to the eight-byte short frame header. The timestamp is in microseconds, with
+zero for unavailable. The extra bytes count toward payload length, shard
+alignment, FEC, and encryption. The RTP timestamp retains its presentation
+semantics.
+
+On the session control channel, unsequenced message `0x5510` carries the
+client's monotonic send timestamp. The `0x5511` reply carries that timestamp
+followed by host receive and send timestamps from the same clock as capture.
+Each field is an unsigned little-endian 64-bit microsecond count. The client
+records its own receipt time to estimate the host clock offset.
 
 Every PyroWave frame is independent, so a lost packet costs at most
 that frame, and with record framing usually only the detail it carried (see
@@ -378,12 +395,14 @@ transport capacity also bounds the budget. Budgets are rounded
 down to codec words; a budget too small for the codec headers skips that attempt.
 Length-prefixed compatibility framing retains its existing overhead accounting.
 
-When no new capture arrives, the host re-encodes the last image. By default the
-wait is one negotiated frame interval, so a static screen can recover promptly
-from a lost frame. An explicit `minimum_fps_target` can reduce the repeat cadence
-and is capped at the negotiated frame rate. Capture mutex waits are also bounded
-by the negotiated frame interval. Packetizer storage follows the codec's reported
-bitstream buffer size plus its sequence header.
+When no new capture arrives, the host re-encodes the last image. The default
+`minimum_fps_target` is 20 FPS, capped at the negotiated frame rate. At stream
+rates of 20 FPS or higher, this gives a 50 ms capture wait. Explicitly setting
+`minimum_fps_target = 0` uses one negotiated frame interval instead; positive
+values set the target, capped at the negotiated frame rate. These are capture
+wait budgets, not guarantees of exact frame arrival timing. Capture mutex waits
+are also bounded by the negotiated frame interval. Packetizer storage follows
+the codec's reported bitstream buffer size plus its sequence header.
 
 Guidance: the client's default bitrate follows Themaister's objective regression
 (`eval-results/objective-bitrate-evaluation.md` in the PyroWave repository) at 35 dB

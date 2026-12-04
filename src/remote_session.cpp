@@ -58,6 +58,7 @@ namespace remote_session {
       control_identity_t {control_e::disconnect_monitor, disconnect_monitor_id, 0, 2147483602, "9a1c5a25-58fe-40e0-b9aa-7d3f00000002"},
       control_identity_t {control_e::disconnect_input, disconnect_input_id, 0, 2147483603, "9a1c5a25-58fe-40e0-b9aa-7d3f00000003"},
       control_identity_t {control_e::terminate, terminate_id, secondary_terminate_id, 2147483604, "9a1c5a25-58fe-40e0-b9aa-7d3f00000004"},
+      // The monitor and input uuids are mirrored in src/apps_store.h (REMOTE_MONITOR_UUID, REMOTE_INPUT_UUID).
       control_identity_t {control_e::monitor, monitor_id, secondary_monitor_id, 2147483605, "9a1c5a25-58fe-40e0-b9aa-7d3f00000005"},
       control_identity_t {control_e::input, input_id, secondary_input_id, 2147483606, "9a1c5a25-58fe-40e0-b9aa-7d3f00000006"},
       control_identity_t {control_e::running_game, running_game_id, 0, 0, "9a1c5a25-58fe-40e0-b9aa-7d3f00000007"},
@@ -295,10 +296,21 @@ namespace remote_session {
       }
       const auto control = identify(0, app.uuid);
       return app.catalogue_visible && control != control_e::input && control != control_e::monitor &&
-             (app.monitor_profile || !reserved_name(app.title));
+             (app.uuid == VIRTUAL_DISPLAY_UUID || app.monitor_profile || !reserved_name(app.title));
     });
     if (owner.role == role_e::monitor) {
+      // Moonlight caches the list it fetches as the Monitor stream ends and
+      // only reloads it on a timer. Keep the configured apps beside the Monitor
+      // controls so that cached list never strands the client. Launch admission
+      // still decides what may start while the Monitor is kept. Other Monitor
+      // profiles conflict until Disconnect Monitor, so they stay hidden here.
       result.catalogue = {synthetic(control_e::resume), synthetic(control_e::disconnect_monitor)};
+      if (owner.builtin_monitor && caller.may_launch) {
+        result.catalogue.push_back(synthetic(control_e::monitor));
+      }
+      std::copy_if(visible_configured.begin(), visible_configured.end(), std::back_inserter(result.catalogue), [](const app_t &app) {
+        return !app.monitor_profile;
+      });
       return result;
     }
     // Moonlight refreshes the catalogue before asynchronous input teardown
@@ -359,10 +371,8 @@ namespace remote_session {
         break;
       case control_e::monitor:
         result.permission = permission_e::launch;
-        // Moonlight may retry a slow /launch request or invoke a cached Remote
-        // Monitor tile after ownership has already been published. For the
-        // same paired client this is an idempotent activation retry, not a
-        // permission failure. Another client's owner is never passed here.
+        // A paired Monitor owner can launch the same tile to resume or add a
+        // screen. The launch handler selects the display and deduplicates retries.
         result.allowed = caller.may_launch && (owner.role == role_e::none || owner.role == role_e::monitor);
         result.resume = result.allowed && owner.role == role_e::monitor;
         if (result.resume) result.resume_role = role_e::monitor;
@@ -539,6 +549,18 @@ namespace remote_session {
     // The built-in Monitor retains its existing live-configuration semantics.
     // Explicit profiles use their accepted application snapshot until release.
     return identify(0, retained->uuid) == control_e::monitor ? requested : *retained;
+  }
+
+  std::optional<std::size_t> select_monitor_slot(const monitor_slots_t &slots, const bool allow_create) {
+    using state = monitor_slot_state_e;
+    const auto retained = std::find(slots.begin(), slots.end(), state::retained);
+    if (retained != slots.end()) return retained - slots.begin();
+    if (!allow_create || std::any_of(slots.begin(), slots.end(), [](const auto slot) {
+          return slot == state::starting || slot == state::stopping;
+        })) return std::nullopt;
+    const auto free = std::find(slots.begin(), slots.end(), state::empty);
+    if (free == slots.end()) return std::nullopt;
+    return free - slots.begin();
   }
 
   void register_monitor_runtime_hooks(monitor_runtime_hooks_t hooks) {

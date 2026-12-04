@@ -7,15 +7,42 @@
 #include <mutex>
 
 #include "src/remote_display_topology.h"
-#include "src/platform/linux/private_display_resume_policy.h"
-#include "src/platform/linux/private_display_capacity.h"
-#include "src/platform/linux/private_display_cleanup_policy.h"
 
 namespace {
   using remote_display_topology::mode_t;
 
   nlohmann::json layout(nlohmann::json placements) { return {{"version", 1}, {"placements", std::move(placements)}}; }
   const std::vector<std::string> clients {"one", "two", "three", "four", "five"};
+}
+
+TEST(RemoteDisplayTopology, AdditionalMonitorHasItsOwnOutputAndPlacement) {
+  remote_display_topology::coordinator_t coordinator;
+  std::vector<remote_display_topology::node_t> applied;
+  std::vector<std::string> removed;
+  coordinator.set_runtime_callbacks({
+    .create_or_reclaim = [](const auto &, const auto &, const auto &) { return true; },
+    .apply_composed_topology = [&](const auto &nodes) { applied = nodes; return true; },
+    .exact_target_has_current_mode_and_dxgi = [](const auto &id, const auto &) { return std::optional<std::string> {id}; },
+    .remove_owned_display = [&](const auto &id) { removed.push_back(id); return true; },
+  });
+
+  const auto first = coordinator.activate_or_resume("workstation", "Workstation", {1920, 1080, 60}, 1);
+  const auto second = coordinator.activate_or_resume("workstation-screen-2", "Workstation (2)", {2560, 1440, 60}, 2);
+  ASSERT_TRUE(first.ready);
+  ASSERT_TRUE(second.ready);
+  EXPECT_NE(first.output, second.output);
+  const auto left = std::ranges::find(applied, "workstation", &remote_display_topology::node_t::id);
+  const auto right = std::ranges::find(applied, "workstation-screen-2", &remote_display_topology::node_t::id);
+  ASSERT_NE(left, applied.end());
+  ASSERT_NE(right, applied.end());
+  EXPECT_EQ(right->x, left->x + left->configured_mode.width);
+
+  coordinator.transport_lost("workstation-screen-2", 2);
+  const auto resumed = coordinator.activate_or_resume("workstation-screen-2", "Workstation (2)", {2560, 1440, 60}, 3);
+  EXPECT_EQ(resumed.output, second.output);
+  EXPECT_TRUE(coordinator.explicit_release("workstation-screen-2", 3, "test disconnect"));
+  EXPECT_EQ(removed, (std::vector<std::string> {"workstation-screen-2"}));
+  EXPECT_TRUE(coordinator.snapshot("workstation", 1).ready);
 }
 
 TEST(RemoteDisplayTopology, RejectsInvalidAtomicLayoutGraphs) {
@@ -87,6 +114,52 @@ TEST(RemoteDisplayTopology, RemovingClientCleansItsPlacementAndDirectClientAncho
   EXPECT_FALSE(saved_stream.position.has_value());
   EXPECT_TRUE(saved_stream.primary_requested);
   EXPECT_EQ(remote_display_topology::remove_client_from_layout(after, "old"), after);
+}
+
+TEST(RemoteDisplayTopology, ReconcilesOrphanedPlacementsFromAnOlderState) {
+  const auto physical = nlohmann::json {
+    {"anchor_kind", "physical"}, {"anchor_id", "old-a"}, {"edge", "right"}, {"alignment", "end"}, {"gap_px", 21},
+  };
+  const auto direct = nlohmann::json {
+    {"anchor_kind", "client"}, {"anchor_id", "old-a"}, {"edge", "below"}, {"alignment", "center"}, {"gap_px", 10}, {"primary", true},
+  };
+  const auto indirect = nlohmann::json {
+    {"anchor_kind", "client"}, {"anchor_id", "direct"}, {"edge", "left"}, {"alignment", "start"}, {"gap_px", 0},
+  };
+  auto manual = direct;
+  manual["anchor_id"] = "old-without-placement";
+  manual["preserve"] = true;
+  const auto saved = layout({
+    {"old-a", physical}, {"old-b", physical}, {"direct", direct}, {"indirect", indirect},
+    {"physical", physical}, {"manual", manual},
+  }).dump();
+  const std::vector<std::string> known_clients {"direct", "indirect", "physical", "manual", "new"};
+  const std::unordered_set<std::string_view> paired_clients(known_clients.begin(), known_clients.end());
+  const auto loaded = nlohmann::json::parse(saved);
+
+  std::string error;
+  EXPECT_FALSE(remote_display_topology::validate_layout(
+    remote_display_topology::normalize_layout(loaded), known_clients, {"old-a"}, error
+  ));
+  const auto repaired = remote_display_topology::reconcile_saved_layout(loaded, paired_clients);
+  const auto &placements = repaired.at("placements");
+  EXPECT_EQ(placements.size(), 4u);
+  EXPECT_EQ(placements.at("physical"), physical);
+  EXPECT_EQ(placements.at("indirect"), indirect);
+  const auto expected = remote_display_topology::remove_client_from_layout(loaded, "old-a");
+  EXPECT_EQ(placements.at("direct"), expected.at("placements").at("direct"));
+  manual["anchor_kind"] = "physical";
+  manual["anchor_id"] = "";
+  EXPECT_EQ(placements.at("manual"), manual);
+
+  error.clear();
+  EXPECT_TRUE(remote_display_topology::validate_layout(repaired, known_clients, {"old-a"}, error)) << error;
+  EXPECT_EQ(remote_display_topology::reconcile_saved_layout(nlohmann::json::parse(repaired.dump()), paired_clients), repaired);
+  remote_display_topology::coordinator_t coordinator;
+  coordinator.set_layout(repaired);
+  const auto stream_layout = coordinator.saved_stream_placement({.id = "direct", .active = true}, {});
+  EXPECT_TRUE(stream_layout.primary_requested);
+  EXPECT_FALSE(stream_layout.position);
 }
 
 TEST(RemoteDisplayTopology, UnpairRetainsActiveDependentPrimaryAndIndirectAnchor) {
@@ -849,42 +922,6 @@ TEST(RemoteDisplayTopology, NormalReservationCanRecomposeThroughPlatformRuntime)
   EXPECT_EQ(composed.front().configured_mode.width, 2560);
   EXPECT_EQ(composed.front().configured_mode.height, 1440);
   EXPECT_EQ(composed.front().configured_mode.refresh_hz, 120);
-}
-
-TEST(RemoteDisplayTopology, LinuxCrossClientResumeRetainsOneAppOwnedDisplay) {
-  remote_display_topology::coordinator_t coordinator;
-  std::vector<remote_display_topology::node_t> composed;
-  std::vector<std::string> removed;
-  coordinator.set_runtime_callbacks({
-    .create_or_reclaim = [](const auto &, const auto &, const auto &) { return true; },
-    .apply_composed_topology = [&](const auto &nodes) { composed = nodes; return true; },
-    .exact_target_has_current_mode_and_dxgi = [](const auto &uuid, const auto &) { return std::optional<std::string> {uuid}; },
-    .remove_owned_display = [&](const auto &uuid) { removed.push_back(uuid); return true; },
-  });
-  const auto app = coordinator.reserve_normal_game_identity("deck", "Deck", {2560, 1440, 120});
-  ASSERT_TRUE(app.accepted);
-  // Disconnecting the transport leaves the app and its display lease alive.
-  const std::string owner {platf::linux_private_display::resume_policy::reservation_owner("mac", "deck", app.token)};
-  const auto resumed = coordinator.reserve_normal_game_identity(owner, "Mac", {3024, 1890, 120, true});
-  ASSERT_TRUE(resumed.accepted);
-  EXPECT_FALSE(resumed.newly_reserved);
-  EXPECT_EQ(resumed.token, app.token);
-  ASSERT_TRUE(coordinator.reapply_composed_topology());
-  ASSERT_EQ(composed.size(), 1);
-  EXPECT_EQ(composed.front().id, "deck");
-  EXPECT_EQ(composed.front().label, "Mac");
-  EXPECT_EQ(composed.front().configured_mode.width, 3024);
-  EXPECT_EQ(composed.front().configured_mode.height, 1890);
-  EXPECT_EQ(composed.front().configured_mode.refresh_hz, 120);
-  EXPECT_TRUE(composed.front().configured_mode.hdr);
-
-  // Only an explicit Remote Monitor request adds the Mac's separate output.
-  ASSERT_TRUE(coordinator.activate_or_resume("mac", "Mac", {3024, 1890, 120}, 1).ready);
-  ASSERT_EQ(composed.size(), 2);
-  coordinator.release_normal_game_identity("deck", app.token);
-  ASSERT_EQ(composed.size(), 1);
-  EXPECT_EQ(composed.front().id, "mac");
-  EXPECT_EQ(removed, std::vector<std::string> {"deck"});
 }
 
 TEST(RemoteDisplayTopology, NormalReservationResolvesHdrCapabilityBeforeRecompose) {
@@ -1811,75 +1848,6 @@ TEST(RemoteDisplayTopology, FailedConnectorRemovalRemainsPendingWithoutBlockingG
   EXPECT_EQ(coordinator.managed_client_identity_count(), 0u);
 }
 
-TEST(RemoteDisplayTopology, DrainedPendingRoleReceivesBoundedGuardedRetriesBeforeReconciliation) {
-  namespace cleanup = platf::linux_private_display::cleanup_policy;
-  remote_display_topology::coordinator_t coordinator;
-  coordinator.set_runtime_callbacks({
-    .apply_composed_topology = [](const auto &) { return false; },
-  });
-  const auto desktop = coordinator.reserve_normal_game_identity("desktop", "Desktop", {});
-  coordinator.release_idle_normal_game_identities(false, false);
-  ASSERT_TRUE(coordinator.normal_game_release_pending());
-  ASSERT_FALSE(coordinator.has_live_managed_client_identity());
-
-  std::mutex lifecycle, display;
-  std::atomic<std::uint64_t> generation {1};
-  constexpr std::array delays {std::chrono::milliseconds(0), std::chrono::milliseconds(0)};
-  unsigned attempts = 0;
-  const auto result = cleanup::run_delayed_restore_with_retries(
-    lifecycle, display, generation, 1,
-    [&] { return !coordinator.protected_remote_monitor_client_ids().empty(); },
-    [&](auto, auto) {
-      EXPECT_TRUE(coordinator.normal_game_release_pending());
-      EXPECT_EQ(coordinator.managed_client_identity_count(), 1u);
-      return ++attempts == 3;
-    }, [] { return true; }, delays, {}, std::chrono::seconds(30),
-    [&](const auto claim) {
-      EXPECT_EQ(claim, generation.load());
-      const auto locks = std::async(std::launch::async, [&] {
-        const bool lifecycle_available = lifecycle.try_lock();
-        if (lifecycle_available) lifecycle.unlock();
-        const bool display_available = display.try_lock();
-        if (display_available) display.unlock();
-        return std::pair {lifecycle_available, display_available};
-      }).get();
-      EXPECT_FALSE(locks.first);
-      EXPECT_TRUE(locks.second);
-      coordinator.complete_restored_normal_game_cleanup();
-    }
-  );
-  ASSERT_EQ(result, cleanup::result_e::restored);
-  EXPECT_EQ(attempts, 3u);
-  EXPECT_EQ(coordinator.managed_client_identity_count(), 0u);
-  EXPECT_FALSE(coordinator.retain_normal_game_capture("desktop", desktop.token));
-}
-
-TEST(RemoteDisplayTopology, ExhaustedGuardedRetriesPreserveDrainedPendingRecoveryState) {
-  namespace cleanup = platf::linux_private_display::cleanup_policy;
-  remote_display_topology::coordinator_t coordinator;
-  coordinator.set_runtime_callbacks({
-    .apply_composed_topology = [](const auto &) { return false; },
-  });
-  coordinator.reserve_normal_game_identity("desktop", "Desktop", {});
-  coordinator.release_idle_normal_game_identities(false, false);
-  std::mutex lifecycle, display;
-  std::atomic<std::uint64_t> generation {1};
-  constexpr std::array delays {std::chrono::milliseconds(0), std::chrono::milliseconds(0)};
-  unsigned attempts = 0;
-  const auto result = cleanup::run_delayed_restore_with_retries(
-    lifecycle, display, generation, 1,
-    [&] { return !coordinator.protected_remote_monitor_client_ids().empty(); },
-    [&](auto, auto) { ++attempts; return false; },
-    [] { return true; }, delays, {}, std::chrono::seconds(30),
-    [&](auto) { ADD_FAILURE() << "failed physical restore cleared recovery state"; coordinator.complete_restored_normal_game_cleanup(); }
-  );
-  EXPECT_EQ(result, cleanup::result_e::failed);
-  EXPECT_EQ(attempts, 3u);
-  EXPECT_EQ(coordinator.managed_client_identity_count(), 1u);
-  EXPECT_TRUE(coordinator.normal_game_release_pending());
-  EXPECT_FALSE(coordinator.has_live_managed_client_identity());
-}
-
 TEST(RemoteDisplayTopology, IdleDesktopReleaseAndRestoreCompletionPreserveRetainedMonitors) {
   remote_display_topology::coordinator_t coordinator;
   std::vector<std::string> removed;
@@ -2453,7 +2421,7 @@ TEST(RemoteDisplayTopology, ConfiguredSixClientsShareSlotsAndRejectBeforeCreatin
   EXPECT_FALSE(coordinator.reserve_normal_game_identity("seven", "Seven", {}).accepted);
   const auto rejected = coordinator.activate_or_resume("seven", "Seven", {}, 1);
   EXPECT_FALSE(rejected.accepted);
-  EXPECT_NE(rejected.error.find("6 paired-client identities"), std::string::npos);
+  EXPECT_NE(rejected.error.find("6 virtual screens"), std::string::npos);
   EXPECT_EQ(creates, 6);
   EXPECT_EQ(coordinator.snapshot({})["capacity"], (nlohmann::json {{"max", 6}, {"used", 6}}));
 }
@@ -2494,7 +2462,7 @@ TEST(RemoteDisplayTopology, CapacityReductionRetainsOwnersAndCaptureUntilRelease
   EXPECT_EQ(coordinator.managed_client_identity_count(), 4);
 }
 
-TEST(RemoteDisplayTopology, CapacityNeverExceedsDriverEightOrInventsMissingLinuxOutputs) {
+TEST(RemoteDisplayTopology, CapacityNeverExceedsDriverEight) {
   remote_display_topology::coordinator_t coordinator;
   std::size_t capacity = 100;
   coordinator.set_runtime_callbacks({.client_identity_capacity = [&capacity] { return capacity; }});
@@ -2505,59 +2473,6 @@ TEST(RemoteDisplayTopology, CapacityNeverExceedsDriverEightOrInventsMissingLinux
   EXPECT_EQ(coordinator.snapshot({})["capacity"]["max"], 0);
   EXPECT_TRUE(coordinator.reserve_normal_game_identity("0", "Existing", {}).accepted);
   EXPECT_FALSE(coordinator.reserve_normal_game_identity("new", "New", {}).accepted);
-
-  using platf::linux_private_display::configured_client_output_capacity;
-  const auto no_connected_output = [](const auto &) { return false; };
-  const std::vector<std::string> legacy {"Virtual-1", "Virtual-2", "Virtual-3", "Virtual-4"};
-  const std::vector<std::string> expanded {"Virtual-1", "Virtual-2", "Virtual-3", "Virtual-4", "Virtual-5", "Virtual-6", "Virtual-7", "Virtual-8"};
-  EXPECT_EQ(configured_client_output_capacity(expanded, legacy, no_connected_output), 4);
-  EXPECT_EQ(configured_client_output_capacity(expanded, expanded, no_connected_output), 8);
-  EXPECT_EQ(configured_client_output_capacity({"Virtual-6", "Virtual-6", "HDMI-1", "Virtual-9"}, expanded, no_connected_output), 1);
-  EXPECT_EQ(configured_client_output_capacity(expanded, {}, no_connected_output), 0);
-}
-
-TEST(RemoteDisplayTopology, ExplicitPhysicalOutputAdmitsFirstNormalStreamOrRemoteMonitor) {
-  using platf::linux_private_display::configured_client_output_capacity;
-  // Match the production DRM validator: the provisioned physical/dummy output
-  // is connected; the other configured names do not resolve to valid outputs.
-  const auto connected_output = [](const auto &name) { return name == "HDMI-A-1"; };
-  const std::vector<std::string> configured {"HDMI-A-1", "HDMI-A-1", "HDMI-A-missing", "Virtual-9"};
-  ASSERT_EQ(configured_client_output_capacity(configured, {}, connected_output), 1);
-  EXPECT_EQ(configured_client_output_capacity({"HDMI-A-1", "Virtual-1", "Virtual-1"}, {"Virtual-1"}, connected_output), 2);
-
-  for (const bool remote_monitor : {false, true}) {
-    remote_display_topology::coordinator_t coordinator;
-    coordinator.set_runtime_callbacks({
-      .create_or_reclaim = [](const auto &, const auto &, const auto &) { return true; },
-      .apply_composed_topology = [](const auto &) { return true; },
-      .exact_target_has_current_mode_and_dxgi = [](const auto &, const auto &) { return std::optional<std::string> {"HDMI-A-1"}; },
-      .client_identity_capacity = [&] { return configured_client_output_capacity(configured, {}, connected_output); },
-    });
-    if (remote_monitor) {
-      EXPECT_TRUE(coordinator.activate_or_resume("first", "First", {}, 1).ready);
-    } else {
-      EXPECT_TRUE(coordinator.reserve_normal_game_identity("first", "First", {}).accepted);
-    }
-    EXPECT_EQ(coordinator.snapshot({})["capacity"], (nlohmann::json {{"max", 1}, {"used", 1}}));
-    EXPECT_FALSE(coordinator.reserve_normal_game_identity("second", "Second", {}).accepted);
-    EXPECT_FALSE(coordinator.activate_or_resume("second", "Second", {}, 1).accepted);
-  }
-}
-
-TEST(RemoteDisplayTopology, MissingExplicitOutputsCannotAdmitAnyClient) {
-  using platf::linux_private_display::configured_client_output_capacity;
-  const std::vector<std::string> configured {"HDMI-A-missing", "HDMI-A-missing", "Virtual-9"};
-  const auto no_connected_output = [](const auto &) { return false; };
-  remote_display_topology::coordinator_t coordinator;
-  std::size_t created = 0;
-  coordinator.set_runtime_callbacks({
-    .create_or_reclaim = [&](const auto &, const auto &, const auto &) { ++created; return true; },
-    .client_identity_capacity = [&] { return configured_client_output_capacity(configured, {}, no_connected_output); },
-  });
-  EXPECT_EQ(coordinator.snapshot({})["capacity"]["max"], 0);
-  EXPECT_FALSE(coordinator.reserve_normal_game_identity("normal", "Normal", {}).accepted);
-  EXPECT_FALSE(coordinator.activate_or_resume("remote", "Remote", {}, 1).accepted);
-  EXPECT_EQ(created, 0);
 }
 
 TEST(RemoteDisplayTopology, NormalStreamUsesSavedBelowCenterWithoutRecomposingPeers) {
@@ -2780,4 +2695,133 @@ TEST(RemoteDisplayTopology, TerminalRemovalRetainsFailedPhysicalRestoreUntilShut
   EXPECT_EQ(applies, before + 1);  // Now genuinely idle: no additional restore.
   coordinator.refresh_idle_physical_baseline({{.id = "updated", .physical = true, .active = true}});
   EXPECT_EQ(coordinator.physical_node_ids(), std::vector<std::string> {"updated"});
+}
+
+namespace {
+  // As macOS sizes its virtual displays: Retina above 1920x1200, which occupies half its pixels in points.
+  std::optional<std::pair<int, int>> retina_layout_size(const std::string &, const mode_t &mode) {
+    const bool hidpi = mode.width > 1920 || mode.height > 1200;
+    return std::pair {hidpi ? mode.width / 2 : mode.width, hidpi ? mode.height / 2 : mode.height};
+  }
+
+  remote_display_topology::node_t retina_physical_baseline() {
+    // A 4K Retina display that looks like 1920x1080, as remote_baseline() reports it.
+    remote_display_topology::node_t physical {
+      .id = "physical",
+      .device_id = "1",
+      .label = "Built-in Display",
+      .preexisting = true,
+      .physical = true,
+      .active = true,
+      .primary = true,
+      .configured_mode = {3840, 2160, 60},
+    };
+    physical.layout_width = 1920;
+    physical.layout_height = 1080;
+    return physical;
+  }
+
+  remote_display_topology::runtime_callbacks_t retina_callbacks(std::vector<remote_display_topology::node_t> &composed) {
+    return {
+      .create_or_reclaim = [](const auto &, const auto &, const auto &) { return true; },
+      .apply_composed_topology = [&composed](const auto &nodes) {
+        composed = nodes;
+        return true;
+      },
+      .exact_target_has_current_mode_and_dxgi = [](const auto &uuid, const auto &) { return std::optional<std::string> {uuid}; },
+      .layout_size = retina_layout_size,
+    };
+  }
+
+  const remote_display_topology::node_t &composed_node(const std::vector<remote_display_topology::node_t> &composed, const std::string &id) {
+    const auto node = std::find_if(composed.begin(), composed.end(), [&id](const auto &candidate) { return candidate.id == id; });
+    EXPECT_NE(node, composed.end()) << id;
+    return *node;
+  }
+}  // namespace
+
+TEST(RemoteDisplayTopology, RetinaRemoteMonitorsSitAdjacentInDesktopPoints) {
+  remote_display_topology::coordinator_t coordinator;
+  std::vector<remote_display_topology::node_t> composed;
+  coordinator.set_physical_baseline({retina_physical_baseline()});
+  coordinator.set_runtime_callbacks(retina_callbacks(composed));
+
+  ASSERT_TRUE(coordinator.activate_or_resume("one", "One", {3840, 2160, 60}, 1).ready);
+  ASSERT_TRUE(coordinator.activate_or_resume("two", "Two", {3840, 2160, 60}, 1).ready);
+  ASSERT_EQ(composed.size(), 3);
+  // These are the coordinates the platform hands CoreGraphics.
+  EXPECT_EQ(composed_node(composed, "one").x, 1920);
+  EXPECT_EQ(composed_node(composed, "two").x, 3840);
+  // Mode reporting stays in native pixels.
+  EXPECT_EQ(composed_node(composed, "one").configured_mode.width, 3840);
+  EXPECT_EQ(composed_node(composed, "two").configured_mode.height, 2160);
+  EXPECT_EQ(coordinator.snapshot({})["nodes"][1]["mode"]["width"], 3840);
+}
+
+TEST(RemoteDisplayTopology, MixedScalingRemoteMonitorsSitAdjacentInDesktopPoints) {
+  remote_display_topology::coordinator_t coordinator;
+  std::vector<remote_display_topology::node_t> composed;
+  coordinator.set_physical_baseline({retina_physical_baseline()});
+  coordinator.set_runtime_callbacks(retina_callbacks(composed));
+
+  ASSERT_TRUE(coordinator.activate_or_resume("retina", "Retina", {2560, 1440, 60}, 1).ready);
+  ASSERT_TRUE(coordinator.activate_or_resume("standard", "Standard", {1920, 1080, 60}, 1).ready);
+  ASSERT_TRUE(coordinator.activate_or_resume("retina-4k", "Retina 4K", {3840, 2160, 60}, 1).ready);
+  EXPECT_EQ(composed_node(composed, "retina").x, 1920);
+  EXPECT_EQ(composed_node(composed, "standard").x, 1920 + 1280);
+  EXPECT_EQ(composed_node(composed, "retina-4k").x, 1920 + 1280 + 1920);
+}
+
+TEST(RemoteDisplayTopology, RetinaPlacementUsesPointsForEveryEdgeAndAlignment) {
+  // A 2560x1440 Retina client occupies 1280x720 points beside the 1920x1080-point physical display.
+  struct expected_t {
+    const char *edge;
+    const char *alignment;
+    int x;
+    int y;
+  };
+
+  for (const auto &expected : std::vector<expected_t> {
+         {"right", "start", 1928, 0},
+         {"right", "center", 1928, 180},
+         {"right", "end", 1928, 360},
+         {"left", "start", -1288, 0},
+         {"left", "center", -1288, 180},
+         {"left", "end", -1288, 360},
+         {"above", "start", 0, -728},
+         {"above", "center", 320, -728},
+         {"above", "end", 640, -728},
+         {"below", "start", 0, 1088},
+         {"below", "center", 320, 1088},
+         {"below", "end", 640, 1088},
+       }) {
+    remote_display_topology::coordinator_t coordinator;
+    std::vector<remote_display_topology::node_t> composed;
+    coordinator.set_physical_baseline({retina_physical_baseline()});
+    coordinator.set_runtime_callbacks(retina_callbacks(composed));
+    coordinator.set_layout(layout({{"client", {{"anchor_kind", "physical"}, {"anchor_id", "physical"}, {"edge", expected.edge}, {"alignment", expected.alignment}, {"gap_px", 8}}}}));
+
+    ASSERT_TRUE(coordinator.activate_or_resume("client", "Client", {2560, 1440, 60}, 1).ready);
+    const auto &client = composed_node(composed, "client");
+    EXPECT_EQ(client.x, expected.x) << expected.edge << '/' << expected.alignment;
+    EXPECT_EQ(client.y, expected.y) << expected.edge << '/' << expected.alignment;
+  }
+}
+
+TEST(RemoteDisplayTopology, RetinaClientAnchorsUsePointsToo) {
+  remote_display_topology::coordinator_t coordinator;
+  std::vector<remote_display_topology::node_t> composed;
+  coordinator.set_physical_baseline({retina_physical_baseline()});
+  coordinator.set_runtime_callbacks(retina_callbacks(composed));
+  coordinator.set_layout(layout({
+    {"standard", {{"anchor_kind", "client"}, {"anchor_id", "retina"}, {"edge", "below"}, {"alignment", "end"}, {"gap_px", 0}}},
+  }));
+
+  ASSERT_TRUE(coordinator.activate_or_resume("retina", "Retina", {3840, 2160, 60}, 1).ready);
+  ASSERT_TRUE(coordinator.activate_or_resume("standard", "Standard", {1280, 720, 60}, 1).ready);
+  const auto &retina = composed_node(composed, "retina");
+  const auto &standard = composed_node(composed, "standard");
+  EXPECT_EQ(retina.x, 1920);
+  EXPECT_EQ(standard.y, retina.y + 1080);
+  EXPECT_EQ(standard.x, retina.x + 1920 - 1280);
 }

@@ -75,6 +75,9 @@ namespace confighttp {
   // recursive mutex from the initial read through refresh.
   std::recursive_mutex &apps_file_mutex();
   bool refresh_client_apps_cache(nlohmann::json &file_tree, bool sort_by_name = true);
+  // Adds the synthetic Remote Input / Remote Monitor apps unless the user removed them.
+  // Returns true when file_tree changed.
+  bool ensure_remote_session_apps(nlohmann::json &file_tree);
 
 }  // namespace confighttp
 

@@ -462,6 +462,11 @@ namespace platf {
     return probe.available_profiles() != 0;
   }
 
+  bool is_vigem_required(const std::string &gamepad) {
+    const bool vhf_allowed = gamepad == "auto" || gamepad.starts_with("vhf");
+    return !vhf_allowed || !is_virtual_gamepad_driver_available();
+  }
+
   bool is_vigem_installed(std::string *version_out) {
     // Check for ViGEmBus.sys presence in System32\\drivers
     WCHAR sys_dir[MAX_PATH] = {0};
@@ -527,7 +532,7 @@ namespace platf {
 
     bool unregister_vulkan_hdr_layer_view(REGSAM view) {
       HKEY key = nullptr;
-      const LONG opened = RegOpenKeyExW(HKEY_LOCAL_MACHINE, kVulkanImplicitLayersSubKey, 0, KEY_QUERY_VALUE | KEY_SET_VALUE | view, &key);
+      const LONG opened = RegOpenKeyExW(HKEY_LOCAL_MACHINE, kVulkanImplicitLayersSubKey, 0, KEY_QUERY_VALUE | view, &key);
       if (opened == ERROR_FILE_NOT_FOUND) {
         return true;
       }
@@ -552,8 +557,21 @@ namespace platf {
           to_delete.push_back(std::move(name));
         }
       }
+      RegCloseKey(key);
+      if (to_delete.empty()) {
+        return ok;
+      }
+
+      const LONG writable = RegOpenKeyExW(HKEY_LOCAL_MACHINE, kVulkanImplicitLayersSubKey, 0, KEY_SET_VALUE | view, &key);
+      if (writable == ERROR_FILE_NOT_FOUND) {
+        return ok;
+      }
+      if (writable != ERROR_SUCCESS) {
+        return false;
+      }
       for (const auto &name : to_delete) {
-        if (RegDeleteValueW(key, name.c_str()) != ERROR_SUCCESS) {
+        const auto result = RegDeleteValueW(key, name.c_str());
+        if (result != ERROR_SUCCESS && result != ERROR_FILE_NOT_FOUND) {
           ok = false;
         }
       }
@@ -1643,8 +1661,8 @@ namespace platf {
     }
   }
 
-  void set_thread_name(const std::string &name) {
-    std::wstring wname = utf_utils::from_utf8(name);
+  void set_thread_name(std::string_view name) {
+    std::wstring wname = utf_utils::from_utf8(std::string {name});
     HRESULT hr = SetThreadDescription(GetCurrentThread(), wname.c_str());
     if (FAILED(hr)) {
       BOOST_LOG(error) << "SetThreadDescription failed: " << hr;
@@ -1996,8 +2014,9 @@ namespace platf {
   }
 
   namespace {
-    int send_udp_message(SOCKET socket, WSAMSG &msg, const std::function<bool()> &send_cancelled) {
-      const auto result = udp_send_retry::send(
+    udp_send_retry::result_t send_udp_message(SOCKET socket, WSAMSG &msg, const std::function<bool()> &send_cancelled,
+                                             std::chrono::steady_clock::duration budget = udp_send_retry::retry_budget) {
+      return udp_send_retry::send(
         [&]() {
           DWORD bytes_sent;
           return WSASendMsg(socket, &msg, 0, &bytes_sent, nullptr, nullptr) == SOCKET_ERROR ? WSAGetLastError() : 0;
@@ -2031,9 +2050,9 @@ namespace platf {
           return 0;
         },
         [&]() { return send_cancelled && send_cancelled(); },
-        []() { return std::chrono::steady_clock::now(); }
+        []() { return std::chrono::steady_clock::now(); },
+        budget
       );
-      return result.error;
     }
   }  // namespace
 
@@ -2139,7 +2158,10 @@ namespace platf {
 
     msg.Control.len = cmbuflen;
 
-    const auto winerr = send_udp_message((SOCKET) send_info.native_socket, msg, send_info.send_cancelled);
+    const auto result = send_udp_message((SOCKET) send_info.native_socket, msg, send_info.send_cancelled);
+    const auto winerr = result.error;
+    send_info.socket_error = winerr;
+    send_info.segmented_send_would_block = udp_send_retry::segmented_send_would_block(result, send_info.block_count > 1);
     if (winerr == 0) {
       return true;
     }
@@ -2239,7 +2261,9 @@ namespace platf {
 
     msg.Control.len = cmbuflen;
 
-    const auto winerr = send_udp_message((SOCKET) send_info.native_socket, msg, send_info.send_cancelled);
+    const auto budget = send_info.retry_on_pressure ? udp_send_retry::retry_budget : std::chrono::milliseconds {0};
+    const auto winerr = send_udp_message((SOCKET) send_info.native_socket, msg, send_info.send_cancelled, budget).error;
+    send_info.socket_error = winerr;
     if (winerr == WSAEINTR) {
       return false;
     }

@@ -16,6 +16,7 @@ extern "C" {
 #include <format>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <mutex>
 #include <unordered_map>
 #include <set>
@@ -126,6 +127,11 @@ namespace {
     }
   }
 }  // namespace
+#else
+namespace {
+  // The Vulkan HDR layer only exists on Windows.
+  void set_vulkan_hdr_layer_streaming_active(bool) {}
+}  // namespace
 #endif
 
 namespace rtsp_stream {
@@ -235,6 +241,7 @@ namespace rtsp_stream {
     snapshot->client_do_cmds = client_do_cmds;
     snapshot->client_undo_cmds = client_undo_cmds;
     snapshot->virtual_display = virtual_display;
+    snapshot->capture_display_recovery = capture_display_recovery;
     snapshot->normal_vdd_identity_token = normal_vdd_identity_token;
     snapshot->normal_vdd_owner_uuid = normal_vdd_owner_uuid;
     snapshot->virtual_display_guid_bytes = virtual_display_guid_bytes;
@@ -996,12 +1003,25 @@ namespace rtsp_stream {
       }
     }
 
+    // The caller holds the stream lifecycle gate, which also protects publication.
+    bool has_pending_monitor_launch(std::string_view client_uuid, std::uint64_t generation) {
+      std::lock_guard lock {_launch_sessions_mutex};
+      const auto now = std::chrono::steady_clock::now();
+      return std::ranges::any_of(_launch_sessions, [&](const auto &entry) {
+        const auto &pending = entry.session;
+        return pending && entry.expires_at > now && pending->role == remote_session::role_e::monitor &&
+               !pending->monitor_stream_published && pending->client_uuid == client_uuid &&
+               pending->role_generation == generation;
+      });
+    }
+
     bool retain_pending_runtime_holds(const std::shared_ptr<launch_session_t> &snapshot) {
       std::lock_guard lock {_launch_sessions_mutex};
       const auto now = std::chrono::steady_clock::now();
       for (const auto &entry : _launch_sessions) {
         if (entry.session && entry.session->id == snapshot->id &&
-            entry.session->unique_id == snapshot->unique_id && entry.expires_at > now) {
+            entry.session->unique_id == snapshot->unique_id && entry.expires_at > now &&
+            (entry.session->role != remote_session::role_e::monitor || !entry.session->monitor_stream_published)) {
           audio::copy_launch_audio_guard(*entry.session, *snapshot);
           snapshot->display_power_guard = entry.session->display_power_guard;
           snapshot->exact_target_hold = entry.session->exact_target_hold;
@@ -1016,7 +1036,7 @@ namespace rtsp_stream {
     void reconcile_abandoned_monitor_locked(const std::shared_ptr<launch_session_t> &pending) {
       if (pending && pending->role == remote_session::role_e::monitor && !pending->client_uuid.empty() &&
           !pending->monitor_stream_published) {
-        remote_session::notify_monitor_transport_lost(pending->client_uuid, pending->role_generation);
+        nvhttp::end_remote_monitor_transport(pending->client_uuid, pending->role_generation);
       }
     }
 
@@ -1219,9 +1239,7 @@ namespace rtsp_stream {
         _session_state->vulkan_hdr_layer_pending_stream = active;
         vulkan_hdr_layer_active = vulkan_hdr_layer_active_locked();
       }
-#ifdef _WIN32
       set_vulkan_hdr_layer_streaming_active(vulkan_hdr_layer_active);
-#endif
     }
 
     void cancel_pending_launches(std::string_view reason) {
@@ -1313,9 +1331,7 @@ namespace rtsp_stream {
         }
         vulkan_hdr_layer_active = vulkan_hdr_layer_active_locked();
       }
-#ifdef _WIN32
       set_vulkan_hdr_layer_streaming_active(vulkan_hdr_layer_active);
-#endif
 
       // Stop and join outside the lock
       for (auto &slot : to_cleanup) {
@@ -1337,9 +1353,7 @@ namespace rtsp_stream {
         _session_state->vulkan_hdr_layer_sessions.erase(session.get());
         vulkan_hdr_layer_active = vulkan_hdr_layer_active_locked();
       }
-#ifdef _WIN32
       set_vulkan_hdr_layer_streaming_active(vulkan_hdr_layer_active);
-#endif
     }
 
     /**
@@ -1365,9 +1379,7 @@ namespace rtsp_stream {
         _session_state->vulkan_hdr_layer_pending_stream = false;
         vulkan_hdr_layer_active = vulkan_hdr_layer_active_locked();
       }
-#ifdef _WIN32
       set_vulkan_hdr_layer_streaming_active(vulkan_hdr_layer_active);
-#endif
       if (has_uuid) {
         nvhttp::mark_client_last_seen(client_uuid);
       }
@@ -1397,7 +1409,9 @@ namespace rtsp_stream {
       return out;
     }
 
-    client_disconnect_result_t disconnect_client(const std::string &client_uuid, const bool graceful) {
+    client_disconnect_result_t disconnect_client(
+      const std::string &client_uuid, const bool graceful, const std::function<void()> &before_removal
+    ) {
       host_stream_control::activity_guard_t activity;
       if (!activity) return {};
       if (client_uuid.empty()) {
@@ -1409,6 +1423,10 @@ namespace rtsp_stream {
       bool removed_pending = false;
       client_disconnect_result_t result;
       [[maybe_unused]] bool vulkan_hdr_layer_active = false;
+      // Startup publishes under this gate. Scan both registries before a
+      // pending launch can become a running stream, then join outside the gate.
+      std::unique_lock lifecycle_lock {nvhttp::stream_lifecycle_mutex()};
+      if (before_removal) before_removal();
       {
         std::lock_guard<std::mutex> lock {_launch_sessions_mutex};
         for (auto it = _launch_sessions.begin(); it != _launch_sessions.end();) {
@@ -1441,9 +1459,8 @@ namespace rtsp_stream {
         }
         vulkan_hdr_layer_active = vulkan_hdr_layer_active_locked();
       }
-#ifdef _WIN32
       set_vulkan_hdr_layer_streaming_active(vulkan_hdr_layer_active);
-#endif
+      lifecycle_lock.unlock();
 
       for (auto &slot : to_cleanup) {
         stream::session::mark_client_disconnected(*slot);
@@ -1950,6 +1967,10 @@ namespace rtsp_stream {
     return server.has_pending_launch_or_startup(expire_pending);
   }
 
+  bool has_pending_monitor_launch(std::string_view client_uuid, std::uint64_t generation) {
+    return server.has_pending_monitor_launch(client_uuid, generation);
+  }
+
   void set_vulkan_hdr_layer_pending_stream(bool active) {
     server.set_pending_vulkan_hdr_layer_stream(active);
   }
@@ -1994,9 +2015,11 @@ namespace rtsp_stream {
     return disconnect_client_sessions_with_result(client_uuid).disconnected;
   }
 
-  client_disconnect_result_t disconnect_client_sessions_with_result(const std::string &client_uuid, const bool graceful) {
+  client_disconnect_result_t disconnect_client_sessions_with_result(
+    const std::string &client_uuid, const bool graceful, const std::function<void()> &before_removal
+  ) {
     server.clear(false);
-    return server.disconnect_client(client_uuid, graceful);
+    return server.disconnect_client(client_uuid, graceful, before_removal);
   }
 
   int send(tcp::socket &sock, const std::string_view &sv) {
@@ -2143,6 +2166,7 @@ namespace rtsp_stream {
 
     // Tell the client about our supported features
     ss << "a=x-ss-general.featureFlags:" << (uint32_t) platf::get_capabilities() << std::endl;
+    ss << "a=x-ss-video.captureTiming:1" << std::endl;
 
     // Always request new control stream encryption if the client supports it
     uint32_t encryption_flags_supported = SS_ENC_CONTROL_V2 | SS_ENC_AUDIO;
@@ -2352,6 +2376,9 @@ namespace rtsp_stream {
     args.try_emplace("x-nv-video[0].clientRefreshRateX100"sv, "0"sv);
 
     stream::config_t config {};
+    if (auto timing = args.find("x-ml-video.captureTiming"sv); timing != args.end()) {
+      config.capture_timing = timing->second == "1"sv;
+    }
     config.gen1_framegen_fix = false;
     config.gen2_framegen_fix = false;
     config.frame_generation_enabled = false;
@@ -2560,6 +2587,7 @@ namespace rtsp_stream {
       }
       const bool pyrowave_adaptive_fec = args.contains(pyrowave::protocol::ANNOUNCE_ADAPTIVE_FEC);
       config.monitor.pyrowave_framing = pyrowave::policy::select_framing(pyrowave_adaptive_fec, pyrowave_features);
+      config.monitor.pyrowave_frame_header_bytes = pyrowave::protocol::frame_header_bytes(config.capture_timing);
       config.monitor.packetsize = config.packetsize;
       config.monitor.pyrowave_min_parity_shards = std::max(2, config.minRequiredFecPackets);
       if (const auto it = args.find("x-ss-video[0].pyrowaveLinkMbps"sv); it != args.end()) {
@@ -2620,27 +2648,32 @@ namespace rtsp_stream {
     }
     apply_rtx_hdr_stream_policy(config.monitor);
 
-#if defined(_WIN32) || defined(__linux__)
     if (pyrowave_session) {
+      std::uint64_t routed_bps = 0;
+#if defined(_WIN32) || defined(__linux__)
       boost::system::error_code local_ec, remote_ec;
       const auto local = socket->sock.local_endpoint(local_ec);
       const auto remote = socket->sock.remote_endpoint(remote_ec);
       if (!local_ec && !remote_ec) {
-        const auto link_bps = pyrowave::bandwidth::pacing_link_bps(
-          platf::routed_link_bps(local.address(), remote.address()), config.monitor.pyrowave_peer_link_bps);
-        if (link_bps) {
-          const auto limit_kbps = static_cast<std::int64_t>(link_bps / 1000);
-          const auto requested = configuredBitrateKbps ? configuredBitrateKbps : config.monitor.bitrate;
-          configuredBitrateKbps = std::min<std::int64_t>(requested, limit_kbps);
-          if (configuredBitrateKbps < requested) {
-            BOOST_LOG(warning) << "PyroWave bandwidth capped at " << configuredBitrateKbps
-                               << " kbps for the routed wired link, including FEC and headers";
-          }
+        routed_bps = platf::routed_link_bps(local.address(), remote.address());
+      }
+#endif
+      const auto link_kbps = pyrowave::bandwidth::pacing_link_bps(routed_bps, config.monitor.pyrowave_peer_link_bps) / 1000;
+      if (link_kbps > 0) {
+        config.monitor.pyrowave_link_bitrate_limit_kbps = static_cast<int>(
+          std::min<std::uint64_t>(link_kbps, std::numeric_limits<int>::max())
+        );
+        const auto requested = configuredBitrateKbps ? configuredBitrateKbps : config.monitor.bitrate;
+        configuredBitrateKbps = std::min<std::int64_t>(requested, config.monitor.pyrowave_link_bitrate_limit_kbps);
+        if (configuredBitrateKbps < requested) {
+          BOOST_LOG(warning) << "PyroWave bandwidth capped at " << configuredBitrateKbps
+                             << " kbps for the routed or peer link, including FEC and headers";
         }
       }
     }
 
-#endif
+    const int bitrate_limit_kbps = pyrowave_session ? std::numeric_limits<int>::max() : video::policy::MAX_ENCODER_BITRATE_KBPS;
+    configuredBitrateKbps = std::min<std::int64_t>(configuredBitrateKbps, bitrate_limit_kbps);
 
     // If the client sent a configured bitrate, we will choose the actual bitrate ourselves
     // by using FEC percentage and audio quality settings. If the calculated bitrate ends up
@@ -2762,7 +2795,7 @@ namespace rtsp_stream {
             completion_option.option = const_cast<char *>("CSeq");
             auto completion_seqn = std::to_string(sequence_number);
             completion_option.content = const_cast<char *>(completion_seqn.c_str());
-            BOOST_LOG(info) << "Discarding canceled or expired RTSP startup request.";
+            BOOST_LOG(info) << "Discarding canceled, expired or duplicate RTSP startup request.";
             respond(socket->sock, *session, &completion_option, 503, "Service Unavailable", sequence_number, {});
             server->shutdown_socket(*socket);
           });
@@ -2790,21 +2823,34 @@ namespace rtsp_stream {
         int startup_status = 500;
         bool failed_before_control_registration = false;
         std::string startup_error;
+        const bool session_ids = (config.mlFeatureFlags & ML_FF_SESSION_ID_V1) != 0;
+        const bool monitor_transport_conflict = session->role == remote_session::role_e::monitor &&
+                                                !nvhttp::can_start_remote_monitor(client_uuid, session->role_generation, session_ids);
 
-        try {
-          stream_session = stream::session::alloc(config, *launch_session);
-          const auto result = stream::session::start(*stream_session, remote_address);
-          startup_failed = result != 0;
-          // Both explicit error returns precede control registration.
-          failed_before_control_registration = result == -1 || result == stream::session::START_PACING_REJECTED;
-          if (result == stream::session::START_PACING_REJECTED) {
-            startup_status = 400;
-            startup_error = "Requested video demand cannot fit the configured pacing ceiling with FEC and packet headers";
+        if (monitor_transport_conflict) {
+          // Legacy control and A/V setup use the source address. Multiple
+          // monitor connections under this pairing need distinct session IDs.
+          startup_error = "Running multiple Remote Monitor screens requires a client with session ID support.";
+          server->retire_failed_monitor_start_locked(launch_session);
+          if (session->new_monitor_display) {
+            nvhttp::end_remote_monitor_transport(client_uuid, session->role_generation, "Remote Monitor transport is incompatible");
           }
-        } catch (const std::exception &e) {
-          startup_error = e.what();
-        } catch (...) {
-          startup_error = "unknown exception";
+        } else {
+          try {
+            stream_session = stream::session::alloc(config, *launch_session);
+            const auto result = stream::session::start(*stream_session, remote_address);
+            startup_failed = result != 0;
+            // Both explicit error returns precede control registration.
+            failed_before_control_registration = result == -1 || result == stream::session::START_PACING_REJECTED;
+            if (result == stream::session::START_PACING_REJECTED) {
+              startup_status = 400;
+              startup_error = "Requested video demand cannot fit the configured pacing ceiling with FEC and packet headers";
+            }
+          } catch (const std::exception &e) {
+            startup_error = e.what();
+          } catch (...) {
+            startup_error = "unknown exception";
+          }
         }
 
         const bool stream_hdr_enabled = activates_vulkan_hdr_layer_for_stream(config.monitor);
@@ -2813,12 +2859,16 @@ namespace rtsp_stream {
           // Cancellation can then find and synchronously join every started
           // session instead of racing the posted RTSP response callback.
           server->insert(stream_session, client_uuid, stream_session && stream_hdr_enabled);
-          if (session->role == remote_session::role_e::monitor) session->monitor_stream_published = true;
+          if (session->role == remote_session::role_e::monitor) {
+            session->monitor_stream_published = true;
+            nvhttp::notify_remote_monitor_started(session->client_uuid, session->role_generation, session_ids);
+          }
         }
         if (failed_before_control_registration) server->retire_failed_monitor_start_locked(launch_session);
         // Ownership is published, so drop the gate before the local reference goes out of
         // scope. A failed start can hold the last reference, and ~session_t may then run
         // end_broadcast(), which joins a control thread that itself waits on this gate.
+        _hot_apply_gate.unlock();
         lifecycle_lock.unlock();
         server->post([server, socket = std::move(socket), session = std::move(session), sequence_number, startup_failed, startup_status, startup_error = std::move(startup_error), virtual_display_guid_bytes = launch_session->virtual_display_guid_bytes, audio_codec_name = std::string(audio::dolby_codec_name(selected_audio_codec))]() mutable {
           OPTION_ITEM completion_option {};
