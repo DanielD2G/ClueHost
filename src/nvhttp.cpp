@@ -264,7 +264,7 @@ namespace nvhttp {
     }
   }  // namespace
 
-  static constexpr std::string_view EMPTY_PROPERTY_TREE_ERROR_MSG = "Property tree is empty. Probably, control flow got interrupted by an unexpected C++ exception. This is a bug in Vibepollo. Moonlight-qt will report Malformed XML (missing root element)."sv;
+  static constexpr std::string_view EMPTY_PROPERTY_TREE_ERROR_MSG = "Property tree is empty. Probably, control flow got interrupted by an unexpected C++ exception. This is a bug in ClueHost. Moonlight-qt will report Malformed XML (missing root element)."sv;
 
   void notify_remote_input_transport_lost(const std::string_view client_uuid, const std::uint64_t generation) {
     host_stream_control::activity_guard_t activity;
@@ -1259,7 +1259,7 @@ namespace nvhttp {
     ) {
       if (shared_mode) {
         return config::nvhttp.sunshine_name.empty() ?
-                 "Sunshine Shared Display" :
+                 "ClueHost Shared Display" :
                  config::nvhttp.sunshine_name + " Shared";
       }
       if (!launch_session.client_name.empty()) {
@@ -1268,7 +1268,7 @@ namespace nvhttp {
       if (!launch_session.device_name.empty()) {
         return launch_session.device_name;
       }
-      return config::nvhttp.sunshine_name.empty() ? "Sunshine" : config::nvhttp.sunshine_name;
+      return config::nvhttp.sunshine_name.empty() ? "ClueHost" : config::nvhttp.sunshine_name;
     }
 
     framegen::stream_start_policy_t make_rtsp_framegen_policy(
@@ -3179,7 +3179,7 @@ namespace nvhttp {
       if (!host.empty() && !is_placeholder_client_name(host)) {
         return host;
       }
-      return "Sunshine"s;
+      return "ClueHost"s;
     }
 
     std::string client_name_for_uuid(const std::string &uuid) {
