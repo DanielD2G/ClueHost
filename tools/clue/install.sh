@@ -63,6 +63,30 @@ ensure_key() { # key value comment
 }
 # New configs get it here too.
 ensure_key system_tray disabled "# The desktop app (cluehost-app) owns the tray icon; the host's own would be a second one."
+# VHF virtual gamepad (gamepads and VHF keyboard/mouse). The build doesn't bundle its package
+# (SUNSHINE_BUNDLE_VHF_GAMEPAD_DRIVER=OFF), so it comes from an installed Vibepollo when there is
+# one, or stays from an earlier copy in the prefix. install.ps1 stages the driver when it is missing
+# or older; the setup tool then creates the root device if it isn't there (uninstalling Vibepollo
+# removes the device but keeps the staged driver). Needs an elevated shell; skipped with a warning
+# otherwise.
+vhf="$prefix/drivers/vhf-gamepad"
+if [ ! -f "$vhf/driver/VibeshineVhfGamepad.inf" ] && [ -f "/c/Program Files/Apollo/drivers/vhf-gamepad/driver/VibeshineVhfGamepad.inf" ]; then
+  cp -rn "/c/Program Files/Apollo/drivers/vhf-gamepad/." "$vhf/"
+fi
+vhf_w="$(cygpath -w "$vhf")"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "
+  \$d = '$vhf_w'
+  if (-not (Test-Path (Join-Path \$d 'driver\VibeshineVhfGamepad.inf'))) {
+    Write-Warning 'VHF gamepad package not found; gamepads fall back to ViGEm.'; exit 0
+  }
+  \$admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+  if (-not \$admin) { Write-Warning 'Not elevated: VHF gamepad driver not checked.'; exit 0 }
+  & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path \$d 'install.ps1') -InstallerBestEffort | Out-Host
+  if (-not (Get-PnpDevice -PresentOnly -InstanceId 'ROOT\VIBESHINEVIRTUALGAMEPAD\*' -ErrorAction SilentlyContinue)) {
+    & (Join-Path \$d 'tools\VibeshineVhfGamepadDeviceSetup.exe') install --inf (Join-Path \$d 'driver\VibeshineVhfGamepad.inf') | Out-Host
+    if (\$LASTEXITCODE -ne 0) { Write-Warning \"VHF gamepad device setup failed (exit \$LASTEXITCODE).\" }
+  }
+" || true
 # The app is how the user reaches ClueHost: a Start menu shortcut, and a per-user logon entry
 # that starts it in the tray only (the window opens from the icon or on a pairing request).
 app_w="$(cygpath -w "$prefix/cluehost-app.exe")"
