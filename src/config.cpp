@@ -849,8 +849,6 @@ namespace config {
     true,  // limit_framerate
     true,  // double_refreshrate
 
-    28,  // qp
-
     0,  // hevc_mode
     0,  // av1_mode
     true,  // pyrowave
@@ -923,7 +921,6 @@ namespace config {
 
     {
       false,  // rtx_hdr.enabled
-      false,  // rtx_hdr.force_sdr
       0,  // rtx_hdr.sdr_brightness
       0,  // rtx_hdr.contrast
       0,  // rtx_hdr.saturation
@@ -987,7 +984,6 @@ namespace config {
     20,  // minimum_fps_target (FPS; 0 uses the capture/encoder path fallback)
     true,  // wgc_pacing_smoothing
     "1920x1080x60",  // fallback_mode
-    false,  // ignore_encoder_probe_failure
     true  // wgc_direct_encoder_input
   };
 
@@ -1029,7 +1025,6 @@ namespace config {
     platf::get_host_name(),  // sunshine_name,
     "sunshine_state.json"s,  // file_state
     "vibeshine_state.json"s,  // vibeshine_file_state
-    {},  // external_ip
   };
 
   input_t input {
@@ -1789,6 +1784,13 @@ namespace config {
     drop_deprecated_option("headless_mode");
     drop_deprecated_option("isolated_virtual_display_option");
     drop_deprecated_option("legacy_virtual_display_mode");
+    // ClueHost: options that were parsed but read by nothing in the host. App-enabled RTX HDR
+    // always forces an SDR source, so rtx_hdr_force_sdr had nothing left to change either.
+    drop_deprecated_option("qp");
+    drop_deprecated_option("nvenc_intra_refresh");
+    drop_deprecated_option("ignore_encoder_probe_failure");
+    drop_deprecated_option("external_ip");
+    drop_deprecated_option("rtx_hdr_force_sdr");
 
     auto remap_option = [&](const char *old_name, const char *new_name) {
       auto it = vars.find(old_name);
@@ -1806,7 +1808,6 @@ namespace config {
     remap_option("double_refreshrate", "dd_wa_virtual_double_refresh");
 
     bool_f(vars, "limit_framerate", video.limit_framerate);
-    int_f(vars, "qp", video.qp);
     int_between_f(vars, "hevc_mode", video.hevc_mode, {0, 3});
     int_between_f(vars, "av1_mode", video.av1_mode, {0, 3});
     bool_f(vars, "pyrowave", video.pyrowave);
@@ -1824,7 +1825,6 @@ namespace config {
     generic_f(vars, "nvenc_split_encode", video.nv.split_encode_mode, nv::split_encode_mode_from_view);
     generic_f(vars, "nvenc_twopass", video.nv.two_pass, nv::twopass_from_view);
     bool_f(vars, "nvenc_h264_cavlc", video.nv.h264_cavlc);
-    bool_f(vars, "nvenc_intra_refresh", video.nv.intra_refresh);
     // Clue: expose the encoder's QP floor. A floor keeps rate control from picking an
     // extremely low QP after static content, which otherwise produces a frame many times the
     // per-frame budget at the next scene change (a send burst and a visible hitch).
@@ -1940,7 +1940,6 @@ namespace config {
     int_f(vars, "vk_rc_mode", video.vk.rc_mode);
 
     bool_f(vars, "rtx_hdr", video.rtx_hdr.enabled);
-    bool_f(vars, "rtx_hdr_force_sdr", video.rtx_hdr.force_sdr);
     int_between_f(vars, "rtx_hdr_sdr_brightness", video.rtx_hdr.sdr_brightness, {0, 100});
     int_between_f(vars, "rtx_hdr_contrast", video.rtx_hdr.contrast, {-100, 100});
     int_between_f(vars, "rtx_hdr_saturation", video.rtx_hdr.saturation, {-100, 100});
@@ -2088,7 +2087,6 @@ namespace config {
     double_between_f(vars, "minimum_fps_target", video.minimum_fps_target, {0.0, 1000.0});
 
     string_f(vars, "fallback_mode", video.fallback_mode);
-    bool_f(vars, "ignore_encoder_probe_failure", video.ignore_encoder_probe_failure);
 
     // Cross-platform frame limiter options. Provider-specific RTSS settings below remain Windows-only.
     bool_f(vars, "frame_limiter_enable", frame_limiter.enable);
@@ -2172,7 +2170,6 @@ namespace config {
     config::sunshine.credentials_file = config::nvhttp.file_state;
     path_f(vars, "credentials_file", config::sunshine.credentials_file);
 
-    string_f(vars, "external_ip", nvhttp.external_ip);
     list_prep_cmd_f(vars, "global_prep_cmd", config::sunshine.prep_cmds);
     list_prep_cmd_f(vars, "global_state_cmd", config::sunshine.state_cmds);
     list_server_cmd_f(vars, "server_cmd", config::sunshine.server_cmds);
@@ -2838,7 +2835,6 @@ namespace config {
         "pacing_group_demand_limit",
         "host_adaptive_pacing",
         "pyrowave_critical_fec_percentage",
-        "qp",
         "min_threads",
         "hevc_mode",
         "av1_mode",
@@ -2894,7 +2890,6 @@ namespace config {
         "vk_tune",
         "vk_rc_mode",
         "rtx_hdr",
-        "rtx_hdr_force_sdr",
         "rtx_hdr_sdr_brightness",
         "rtx_hdr_contrast",
         "rtx_hdr_saturation",
