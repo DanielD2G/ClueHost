@@ -43,11 +43,11 @@ $BuildDir = (Resolve-Path $BuildDir).Path
 if (-not $OutDir) { $OutDir = Join-Path $BuildDir 'cluehost-setup' }
 if (-not $Version) { $Version = (Get-Date).ToString('yyyy.M.d') }
 if (-not $Cargo) {
-    $Cargo = (Get-Command cargo -ErrorAction SilentlyContinue).Source
+    $Cargo = Get-Command cargo -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1
     if (-not $Cargo) { $Cargo = Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe' }
 }
 if (-not $CMake) {
-    $CMake = (Get-Command cmake -ErrorAction SilentlyContinue).Source
+    $CMake = Get-Command cmake -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1
     if (-not $CMake) { $CMake = 'C:\msys64\ucrt64\bin\cmake.exe' }
 }
 $manifest = Join-Path $repo 'ui\Cargo.toml'
@@ -62,15 +62,22 @@ function Invoke-Checked([string]$File, [string[]]$Arguments) {
     if ($LASTEXITCODE -ne 0) { throw "$File exited with $LASTEXITCODE" }
 }
 
+# From ui\, so rustup picks the toolchain pinned in ui\rust-toolchain.toml.
+function Invoke-Cargo([string[]]$Arguments) {
+    Push-Location (Join-Path $repo 'ui')
+    try { Invoke-Checked $Cargo (@('build', '--release', '--manifest-path', $manifest) + $Arguments) }
+    finally { Pop-Location }
+}
+
 # 1. Rust: everything in the workspace, the setup without a payload (it becomes uninstall.exe).
 $env:CLUEHOST_VERSION = $Version
 Remove-Item Env:CLUEHOST_SETUP_PAYLOAD -ErrorAction SilentlyContinue
 if (-not $SkipRustBuild) {
-    Invoke-Checked $Cargo @('build', '--release', '--manifest-path', $manifest, '--workspace')
+    Invoke-Cargo @('--workspace')
 }
 # Always: a previous run left the setup with its payload in target\release, and uninstall.exe
 # must not carry one (a few seconds when nothing changed).
-Invoke-Checked $Cargo @('build', '--release', '--manifest-path', $manifest, '-p', 'cluehost-setup')
+Invoke-Cargo @('-p', 'cluehost-setup')
 
 # 2. Stage.
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
@@ -131,7 +138,7 @@ if ($proc.ExitCode -ne 0) { throw "packing the payload failed ($($proc.ExitCode)
 Remove-Item $packer
 $env:CLUEHOST_SETUP_PAYLOAD = $payload
 try {
-    Invoke-Checked $Cargo @('build', '--release', '--manifest-path', $manifest, '-p', 'cluehost-setup')
+    Invoke-Cargo @('-p', 'cluehost-setup')
 } finally {
     Remove-Item Env:CLUEHOST_SETUP_PAYLOAD -ErrorAction SilentlyContinue
 }
