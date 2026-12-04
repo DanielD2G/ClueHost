@@ -1,6 +1,6 @@
 # Estudio: activar el "modo Xbox" de Windows desde ClueHost
 
-Fecha: 2026-12-04 · Rama: `feat/xbox-mode-study-129542` (basada en `origin/master` `0f226c53d`) · Estado: **estudio de viabilidad; la primera implementación está en [§11](#11-implementación)**. La investigación fue de solo lectura; después, con aprobación de Daniel, se corrió la prueba T1 (entrar y salir del modo dos veces, [§8](#8-prueba-en-vivo)).
+Fecha: 2026-12-04 · Rama: `feat/xbox-mode-study-129542` (basada en `origin/master` `0f226c53d`) · Estado: **estudio de viabilidad; la primera implementación está en [§11](#11-implementación) y su prueba con un stream real en [§11.1](#111-prueba-con-stream-2026-12-04)**. La investigación fue de solo lectura; después, con aprobación de Daniel, se corrió la prueba T1 (entrar y salir del modo dos veces, [§8](#8-prueba-en-vivo)).
 
 Nombres: Microsoft lo lanzó en 2025 como "Xbox full screen experience" (FSE) y lo rebautizó "Xbox mode" el 2026-04-30. Por dentro, Windows lo sigue llamando `GamingFullScreenExperience` y `GamingPosture`. En este documento "modo Xbox" y "FSE" son lo mismo.
 
@@ -347,6 +347,8 @@ Un dato que vale para cualquier combinación: dentro del modo Xbox, Playnite Ful
 
 ### Plan mínimo de implementación
 
+Este era el plan antes de implementar. Lo que se hizo al final, como modo de inicio y no como app, está en [§11](#11-implementación).
+
 1. **Pruebas con stream** ([§8.3](#83-pruebas-pendientes)): T2 a T6, con la tablet. Media hora. La parte sin stream (T1) ya pasó.
 2. **`cluehost-fse.exe`** en `ui/` (Rust): `status`, `enter`, `exit`, con carga dinámica, tiempo límite, verificación, y guardado y restauración de ventanas. Un día a un día y medio.
 3. **App "Modo Xbox"** en `apps.json` con comando previo y posterior. Sin tocar C++. Una hora. **Acá termina el MVP.**
@@ -430,10 +432,10 @@ Add-Type -Namespace W -Name Fse -MemberDefinition @'
 | Prueba | Pregunta que contesta |
 |---|---|
 | ~~**T1.** Sin stream~~ | **Hecha**, ver [§8.1](#81-resultado-de-t1) |
-| **T2.** Lo mismo con un stream activo a la tablet (disposición `exclusive`) | ¿El modo sale en la pantalla virtual, a la resolución de la tablet? ¿Se ve bien en Clue? |
-| **T3.** Como comando previo y posterior de una app de prueba | ¿Funciona lanzado por el host con el token del usuario? ¿El comando posterior sale antes de que se quite la pantalla virtual? |
+| ~~**T2.** Lo mismo con un stream activo a la tablet (disposición `exclusive`)~~ | **Hecha** con el modo ya implementado, ver [§11.1](#111-prueba-con-stream-2026-12-04) |
+| ~~**T3.** Como comando previo y posterior de una app de prueba~~ | **Hecha** con el modo ya implementado, ver [§11.1](#111-prueba-con-stream-2026-12-04) |
 | **T4.** Mando desde la tablet | ¿La app de Xbox ve el mando virtual? ¿Guide corto abre Game Bar y largo la vista de tareas? ¿Se puede salir solo con el mando? |
-| **T5.** Cortar el stream (modo avión en la tablet) y reanudar | ¿El modo sigue ahí? ¿Aguanta el cambio de topología? ¿Sale a los 10 minutos? |
+| **T5.** Cortar el stream (modo avión en la tablet) y reanudar | ¿El modo sigue ahí? ¿Aguanta el cambio de topología? ¿Sale a los 10 minutos? Desconectar y reanudar ya pasó ([§11.1](#111-prueba-con-stream-2026-12-04)); falta el corte de red y los 10 minutos. |
 | **T6.** Bloquear la PC (Win+L) con el modo activo | ¿Qué se ve al desbloquear? |
 | **T7.** (Opcional) La misma llamada suplantando al usuario desde un proceso SYSTEM | Solo si se quisiera la forma B de [§5.1](#51-desde-el-servicio-system-se-puede-disparar-algo-en-la-sesión-del-usuario) |
 | **T8.** En una PC (u otro usuario) que nunca entró al modo | ¿Aparece el diálogo de confirmación en la primera entrada? ¿Qué devuelve `Set…` mientras espera? |
@@ -484,6 +486,31 @@ Sobre este estudio y sobre el trabajo de los modos de inicio (`src/launch_modes.
 - **Si el modo ya estaba puesto** antes de la sesión, `exit` lo deja puesto.
 - **Si el host se cuelga** con el modo activo, el modo queda puesto y el archivo guardado también. La siguiente sesión de Xbox mode lo encuentra y, al terminar, restaura aquellas ventanas. No hay todavía una reversión al arrancar el host ([§5.5](#55-recuperación-si-el-host-se-cuelga)).
 - **Si Windows pide confirmación** y nadie responde en 20 segundos, `enter` falla y el inicio del modo falla con él: el cliente todavía no muestra la pantalla en ese momento.
-- **Cliente.** Clue muestra el modo como un botón verde al final de la fila de modos (`LaunchModes.XBOX_ID`).
+- **Cliente.** Clue muestra el modo como un botón verde justo después de Desktop, en la fila de modos (`LaunchModes.XBOX_ID`).
 
-Lo que sigue sin probar es lo mismo de [§8.3](#83-pruebas-pendientes): el modo sobre la pantalla virtual con un stream real (T2 a T6), y si `IsGamingFullScreenExperienceSupported()` responde igual cuando la llama el host, que corre como SYSTEM en la sesión del usuario. Si responde que no, el host vuelve a preguntar con la identidad del usuario; si aun así el modo no aparece en Clue, el log del host lo dice en nivel debug.
+### 11.1 Prueba con stream (2026-12-04)
+
+Con aprobación de Daniel se instaló el host de esta rama en `C:\ClueHost` y la APK de `feat/xbox-mode` en la tablet (TB323FU, 3040×1904), y se corrió una sesión completa de Xbox mode. Todo lo que sigue salió del log del host, del auxiliar (`status`) y de capturas del escritorio y de la tablet.
+
+| Paso | Resultado |
+|---|---|
+| El host publica el modo | Sí. `IsGamingFullScreenExperienceSupported()` responde bien desde el host, que corre como SYSTEM en la sesión del usuario. Clue muestra Desktop / Xbox mode / Second screen / Mirror. |
+| Entrar | El host creó la pantalla virtual (3040×1904, reemplaza al monitor) y después corrió `cluehost-xbox-mode.exe enter` sin elevar. De ese comando a "launch complete" pasaron 0,8 s. No apareció ningún diálogo. |
+| Qué se ve | La tablet muestra el inicio del modo Xbox a pantalla completa, a su resolución. La app de Xbox queda al frente y el resto de las ventanas ocultas. |
+| Desconectar (Quick Menu → Disconnect) | El modo sigue activo y la pantalla virtual sigue puesta. Clue muestra "Xbox mode is running". |
+| Reanudar | Tocar Xbox mode de nuevo reanuda en 1 s. El host no vuelve a correr `enter`. |
+| Terminar (Quick Menu → Quit Session) | El host corrió `cluehost-xbox-mode.exe exit` antes de quitar la pantalla virtual. A los 1,4 s ya estaba quitando la pantalla. |
+| Después | Modo inactivo, monitor de vuelta (`\\.\DISPLAY1`, 3840×2160), ninguna ventana minimizada de más, mismas posiciones y tamaños que antes, archivo de estado borrado. La app de Xbox ya estaba abierta antes de la sesión y quedó abierta, minimizada como estaba. |
+
+Dos diferencias menores al volver:
+
+- **Orden de las ventanas.** La ventana de Steam quedó arriba de las demás y la de ClueHost, que era la activa, quedó atrás. El resto mantuvo su orden. No se sabe si lo causa el auxiliar o las propias apps cuando vuelve el monitor.
+- **Riot Client** quedó corrido 16 px (de `5,0` a `-11,-11`), con el mismo tamaño.
+
+Con esto quedan contestadas T2, T3 y la primera mitad de T5 de [§8.3](#83-pruebas-pendientes). Sigue sin probar:
+
+- **T4:** el mando. No había ninguno conectado a la tablet.
+- **T5, segunda mitad:** que el corte por inactividad saque el modo a los 10 minutos, y un corte de red de verdad (se probó Disconnect).
+- **T6:** bloquear la PC con el modo activo.
+- **T8:** el diálogo de confirmación de la primera entrada. En esta PC ya no aparece.
+- Que `exit` cierre la app de Xbox cuando no estaba abierta antes, y que respete un modo que ya estaba puesto. Las dos cosas están cubiertas solo por las pruebas unitarias del auxiliar.
