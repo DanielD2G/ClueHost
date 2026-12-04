@@ -71,6 +71,13 @@ fn main() {
                     return;
                 }
             };
+            // `--tray` (how Windows starts it at sign-in, set by the installer): wait in the
+            // tray, hidden as if the window had been closed. Without a tray it opens as usual.
+            if tray.is_some() && std::env::args().skip(1).any(|a| a == "--tray") {
+                cx.defer(move |cx| {
+                    let _ = window.update(cx, |_, window, _| set_visible(window, false));
+                });
+            }
 
             // Otra instancia pidió mostrarse: el hilo espera el evento y avisa al hilo de GPUI.
             let (show_tx, show_rx) = async_channel::unbounded::<()>();
