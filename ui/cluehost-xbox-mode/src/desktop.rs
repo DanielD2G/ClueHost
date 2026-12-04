@@ -13,7 +13,7 @@ use windows_sys::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowW, GetClassNameW, GetForegroundWindow, GetWindow, GetWindowLongW,
+    EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetForegroundWindow, GetWindow, GetWindowLongW,
     GetWindowPlacement, GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindow,
     IsWindowVisible, PostMessageW, SetForegroundWindow, SetWindowPlacement, SetWindowPos,
     GWL_EXSTYLE, GW_OWNER, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWMAXIMIZED,
@@ -21,6 +21,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 const XBOX_APP: &str = "XboxPcApp.exe";
+/// The window Windows draws a Store app in. It belongs to ApplicationFrameHost.exe, not to the app.
+const APP_FRAME_CLASS: &str = "ApplicationFrameWindow";
+/// The app's own window, inside that frame while the app is in view.
+const APP_CORE_CLASS: &str = "Windows.UI.Core.CoreWindow";
 /// The desktop and the taskbars: Windows brings these back by itself.
 const SHELL_CLASSES: [&str; 4] = [
     "Progman",
@@ -211,20 +215,45 @@ pub fn any_minimized(saved: &[SavedWindow]) -> bool {
         .any(|window| unsafe { IsIconic(window.hwnd as HWND) != 0 })
 }
 
-/// Closes the Xbox app that Xbox mode opened as its home.
+/// Whether Windows still hides any of the saved windows, as it does during Xbox mode and for a
+/// moment after leaving it.
+pub fn any_cloaked(saved: &[SavedWindow]) -> bool {
+    saved
+        .iter()
+        .filter(|window| still_open(window))
+        // SAFETY: a plain query on a live window handle.
+        .any(|window| unsafe { is_cloaked(window.hwnd as HWND) })
+}
+
+/// Closes the Xbox app that Xbox mode opened as its home. While the app is in view, its window
+/// sits inside a frame that belongs to another process; once minimized, it is a top-level window
+/// of the app again. Whichever of the two is there gets the request.
 pub fn close_xbox_app() {
     let mut exe_names = ExeNames::default();
     for hwnd in top_level_windows() {
         // SAFETY: plain queries and a posted message on a window handle.
         unsafe {
-            if IsWindowVisible(hwnd) != 0
-                && GetWindow(hwnd, GW_OWNER).is_null()
-                && exe_names.is(process_of(hwnd), XBOX_APP)
-            {
+            if IsWindowVisible(hwnd) == 0 || !GetWindow(hwnd, GW_OWNER).is_null() {
+                continue;
+            }
+            let shown_by = framed_app_window(hwnd).unwrap_or(hwnd);
+            if exe_names.is(process_of(shown_by), XBOX_APP) {
                 PostMessageW(hwnd, WM_CLOSE, 0, 0);
             }
         }
     }
+}
+
+/// The app window inside a Store app frame, when `hwnd` is such a frame with its app in view.
+fn framed_app_window(hwnd: HWND) -> Option<HWND> {
+    if class_of(hwnd) != APP_FRAME_CLASS {
+        return None;
+    }
+    let class: Vec<u16> = format!("{APP_CORE_CLASS}\0").encode_utf16().collect();
+    // SAFETY: the class name is NUL-terminated; the handles are only queried.
+    let inner =
+        unsafe { FindWindowExW(hwnd, std::ptr::null_mut(), class.as_ptr(), std::ptr::null()) };
+    (!inner.is_null()).then_some(inner)
 }
 
 fn empty_placement() -> WINDOWPLACEMENT {
