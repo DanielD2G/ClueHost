@@ -17,6 +17,21 @@ The TV app shows Nightjar's own interface, the one the desktop app draws: Home w
 - **Not on the TV:** the microphone, clipboard, USB forwarding, a DualSense's speaker and waveform haptics, and sending files from the TV.
 - **The TV's own settings:** the remote's settings key opens them at any time, also over a running game. On webOS 26 this also leaves a controller's View button to webOS, which may open LG's Gaming Portal.
 
+## Install with Homebrew Channel (automatic updates)
+
+If your LG TV already has the [webOS Homebrew Channel](https://github.com/webosbrew/webos-homebrew-channel) installed, add Nightjar's repository once to install Nightjar and receive updates directly on the TV:
+
+1. Open **Homebrew Channel** on the TV and go to **Settings → Repositories**.
+2. Add the repository URL:
+
+   ```text
+   https://ramazankara.github.io/nightjar/webos/repo.json
+   ```
+
+3. Return to the main list, pick **Nightjar**, and choose **Install** (or **Update** whenever a new release ships).
+
+Each stable GitHub release automatically publishes an updated repository manifest and SHA-256 checksum to that URL.
+
 ## Install with webOS Dev Manager
 
 1. **Turn on Developer Mode on the TV:**
