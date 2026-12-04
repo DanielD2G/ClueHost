@@ -4,6 +4,7 @@
  */
 // standard includes
 #include <chrono>
+#include <filesystem>
 #include <set>
 #include <thread>
 
@@ -230,6 +231,40 @@ namespace control {
       (void) proc::proc.update_active_app_live_rtx_hdr_overrides(uuid);
     };
     return b;
+  }
+
+  void
+  start_library_revert() {
+#ifdef _WIN32
+    std::wstring self(MAX_PATH, L'\0');
+    for (;;) {
+      const auto n = GetModuleFileNameW(nullptr, self.data(), static_cast<DWORD>(self.size()));
+      if (n == 0) {
+        return;
+      }
+      if (n < self.size()) {
+        self.resize(n);
+        break;
+      }
+      self.resize(self.size() * 2);
+    }
+    const auto helper = std::filesystem::path {self}.parent_path() / L"cluehost-optimize.exe";
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(helper, ec)) {
+      return;
+    }
+    std::wstring cmd = L"\"" + helper.wstring() + L"\" revert-pending --all-users";
+    STARTUPINFOW si {};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi {};
+    if (CreateProcessW(helper.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | DETACHED_PROCESS, nullptr, helper.parent_path().c_str(), &si, &pi)) {
+      CloseHandle(pi.hThread);
+      CloseHandle(pi.hProcess);
+      BOOST_LOG(info) << "Started the game library's pending-revert check"sv;
+    } else {
+      BOOST_LOG(warning) << "Could not start cluehost-optimize revert-pending: "sv << GetLastError();
+    }
+#endif
   }
 
   maintenance_backend_t
