@@ -41,6 +41,14 @@ for exe in cluehost-app cluehostctl; do
 done
 cfg="$prefix/config"
 mkdir -p "$cfg"
+# Lock the folder down: no inheritance from C:\ (Authenticated Users can modify there); SYSTEM and
+# Administrators full control, Users read and run; the host's keys for SYSTEM and Administrators only.
+# Same as ClueHostSetup.exe and setup-admin.ps1.
+icacls="$(cygpath -u "$SYSTEMROOT")/System32/icacls.exe"
+MSYS2_ARG_CONV_EXCL='*' "$icacls" "$(cygpath -w "$prefix")" /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' /Q >/dev/null
+if [ -d "$cfg/credentials" ]; then
+  MSYS2_ARG_CONV_EXCL='*' "$icacls" "$(cygpath -w "$cfg/credentials")" /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /Q >/dev/null
+fi
 if [ ! -f "$cfg/sunshine.conf" ]; then
   cat > "$cfg/sunshine.conf" <<'EOF'
 # ClueHost: same capture/encoder settings as the measured Vibepollo setup, own name and ports.
@@ -59,12 +67,4 @@ EOF
 fi
 # apps.json also carries the host identity (host_uuid, host_name): drop it so ClueHost gets its own.
 [ -f "$cfg/apps.json" ] || grep -vE '^\s*"host_(uuid|name)":' "$apollo_cfg/apps.json" > "$cfg/apps.json"
-# Lock the folder down: no inheritance from C:\ (Authenticated Users can modify there); SYSTEM and
-# Administrators full control, Users read and run; the host's keys for SYSTEM and Administrators only.
-# Same as ClueHostSetup.exe and setup-admin.ps1.
-icacls="$(cygpath -u "$SYSTEMROOT")/System32/icacls.exe"
-MSYS2_ARG_CONV_EXCL='*' "$icacls" "$(cygpath -w "$prefix")" /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' /Q >/dev/null
-if [ -d "$cfg/credentials" ]; then
-  MSYS2_ARG_CONV_EXCL='*' "$icacls" "$(cygpath -w "$cfg/credentials")" /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /Q >/dev/null
-fi
 echo "installed to $prefix (config: $cfg)"
