@@ -595,15 +595,19 @@ async fn bitrate(
     else {
         return failed(400, "Missing or invalid bitrate parameter");
     };
-    let applied = butterpollo_media_policy::stream_policy::runtime_bitrate_kbps(
-        &h.config.read().unwrap(),
-        requested,
-    );
+    let cfg = h.config.read().unwrap().clone();
     let sessions = h.sessions.lock().unwrap();
     let mut count = 0;
+    let mut applied = 0;
     for s in sessions.active.values() {
         if s.launch.client.uuid == client.uuid {
-            set_client_bitrate(s, requested, applied);
+            let session_applied = butterpollo_media_policy::stream_policy::runtime_bitrate_kbps_for(
+                &cfg,
+                s.config.codec,
+                requested,
+            );
+            set_client_bitrate(s, requested, session_applied);
+            applied = session_applied;
             count += 1;
         }
     }

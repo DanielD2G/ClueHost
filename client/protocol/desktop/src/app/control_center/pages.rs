@@ -250,7 +250,7 @@ impl Host<'_> {
     /// Draws the wide Obsidian Ruby live Bitrate slider card; returns true if `change_rates` should run.
     fn bitrate_card(&mut self, ui: &mut egui::Ui) -> bool {
         use glyphs::Icon;
-        use nightjar_desktop_ui::stream_overlay_widgets::bitrate_slider_bar;
+        use nightjar_desktop_ui::stream_overlay_widgets::bitrate_slider_bar_for;
         let s = &mut *self.s;
         let controls = s.menu_controls();
         let http = s.facts.runtime_bitrate && controls.http_bitrate;
@@ -258,15 +258,18 @@ impl Host<'_> {
         if !http && !rate_change {
             return false;
         }
+        let max_kbps = nightjar_policy::bitrate::max_bitrate_kbps(
+            s.facts.format & nightjar_core::sdp::VIDEO_FORMAT_MASK_PYROWAVE != 0,
+        );
         self.slider_drawn = true;
         let mut apply = false;
         cards::wide(ui, Icon::Gauge, tr("Bitrate"), None, |ui| {
-            if http && bitrate_slider_bar(ui, &mut s.bitrate_kbps, !s.adaptive_bitrate && !s.bitrate_busy) {
+            if http && bitrate_slider_bar_for(ui, &mut s.bitrate_kbps, max_kbps, !s.adaptive_bitrate && !s.bitrate_busy) {
                 s.set_bitrate();
             }
             if let Some(rates) = s.rate_change.as_mut().filter(|_| rate_change) {
                 let (busy, locked) = (rates.menu_busy(), rates.bitrate_locked());
-                apply |= bitrate_slider_bar(ui, &mut rates.menu_kbps, !busy && !locked);
+                apply |= bitrate_slider_bar_for(ui, &mut rates.menu_kbps, max_kbps, !busy && !locked);
             }
         });
         apply

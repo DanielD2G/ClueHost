@@ -10,9 +10,21 @@ pub use rubylight_wire::rtsp::{
     complete_length, describe, describe_with_link_notice, describe_with_options, response,
 };
 
-/// 2 Gbit/s stays inside them; the negotiation and NVENC's bitrate changes
-/// use this one ceiling.
+/// 2 Gbit/s stays inside NVENC's `u32` `averageBitRate` (bps) and is the
+/// ceiling for conventional hardware codecs (H.264, HEVC, AV1).
 pub const MAX_BITRATE_KBPS: u32 = 2_000_000;
+/// 8 Gbit/s ceiling for PyroWave (intra-only wavelet codec over 2.5–10 GbE,
+/// e.g. 2560x1440@240 ~2.83 Gbps or 4K@120/240). All bps math for PyroWave
+/// must stay in `u64`/`f64` to avoid `u32` overflow past 4.29 Gbps.
+pub const PYROWAVE_MAX_BITRATE_KBPS: u32 = 8_000_000;
+/// Maximum negotiated/runtime bitrate in Kbps for `codec` (`3` = PyroWave).
+pub const fn max_bitrate_kbps_for(codec: u8) -> u32 {
+    if codec == 3 {
+        PYROWAVE_MAX_BITRATE_KBPS
+    } else {
+        MAX_BITRATE_KBPS
+    }
+}
 /// `ML_FF_FEC_STATUS` in [`Negotiated::moonlight_features`]
 /// (moonlight-common-c `Limelight-internal.h:88`): the client sends
 /// `SS_FRAME_FEC_STATUS` (0x5502) for every frame it repaired or lost.
@@ -430,7 +442,7 @@ impl Negotiated {
         if !(1..=4000).contains(&self.fps)
             || (self.rate_millihz != 0 && self.rate_millihz < 1000)
             || self.rate_millihz > 4_000_000
-            || !(1..=MAX_BITRATE_KBPS).contains(&self.bitrate_kbps)
+            || !(1..=max_bitrate_kbps_for(self.codec)).contains(&self.bitrate_kbps)
             || self.configured_bitrate_kbps > i32::MAX as u32
             || self.csc_mode > 5
             || self.codec > 3

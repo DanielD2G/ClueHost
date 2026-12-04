@@ -78,6 +78,8 @@ public final class StreamMenu {
         public android.graphics.Bitmap cover;
         /** The stream's bitrate for the slider on the first page, in kbps; 0 leaves the slider out. */
         public int bitrateKbps;
+        /** Whether the active stream uses PyroWave (extends the bitrate slider up to 8 Gbps). */
+        public boolean bitratePyroWave;
         /**
          * Sends a bitrate the slider settled on and answers the rate the slider is to show: the one sent, or the one still applied
          * when nothing could be sent. With no way to send it the slider is left out.

@@ -218,6 +218,8 @@ final class GameMenuActions {
         options.appName = game.app.getAppName();
         options.cover = game.streamConnection.connectingCover();
         options.bitrateKbps = game.currentBitrate == 0 ? game.prefConfig.bitrate : game.currentBitrate;
+        options.bitratePyroWave = game.decoderRenderer != null
+                && (game.decoderRenderer.getActiveVideoFormat() & MoonBridge.VIDEO_FORMAT_MASK_PYROWAVE) != 0;
         options.bitrateChange = game.adaptation::applyBitrateFromMenu;
         options.bitrateWaiting = game.adaptation.bitrateWaiting();
         options.canSendInput = game.conn.canSendInput();

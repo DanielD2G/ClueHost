@@ -264,17 +264,18 @@ pub(super) fn draw_video_sections(
         r
     });
     if !automatic {
+        let max_mbps = nightjar_policy::bitrate::max_bitrate_kbps(s.codec.is_pyrowave()) as f32 / 1000.0;
         let mut mbps = bitrate as f32 / 1000.0;
         // A chosen bitrate below PyroWave's minimum stays; the row says what it costs.
         if let Some(warning) = pyrowave_bitrate_warning(s, w, h, fps) {
             rows.note(warning, *WARN);
         }
         setting_row(ui, s, rows, &["bitrate_kbps"], "Bitrate", "Video bandwidth per second. Higher looks sharper; lower it if the stream stutters or drops frames.", |ui, s| {
-            let r = log_slider(ui, &mut mbps, 0.5..=2000.0, 0.5, mbps_text,
+            let r = log_slider(ui, &mut mbps, 0.5..=max_mbps, 0.5, mbps_text,
                 |rail| rail.logarithmic(true).step_by(0.5),
                 |field| field.suffix(" Mbps").max_decimals(1).speed(0.5));
             if r.changed() {
-                s.bitrate_kbps = (mbps * 1000.0) as u32;
+                s.bitrate_kbps = (mbps * 1000.0).round() as u32;
             }
             r
         });

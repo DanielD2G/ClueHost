@@ -557,3 +557,38 @@ fn a_host_cap_keeps_the_display_size_and_codes_a_smaller_picture() {
     assert!(tall.coded_size().0 >= 192);
     tall.validate().unwrap();
 }
+
+#[test]
+fn pyrowave_accepts_up_to_8_gbps_while_hardware_codecs_stay_at_2_gbps() {
+    for codec in [0u8, 1, 2] {
+        let at_cap = Negotiated {
+            codec,
+            bitrate_kbps: MAX_BITRATE_KBPS,
+            ..Default::default()
+        };
+        assert!(at_cap.validate().is_ok(), "codec {codec} at 2 Gbps");
+        let over_cap = Negotiated {
+            codec,
+            bitrate_kbps: MAX_BITRATE_KBPS + 1,
+            ..Default::default()
+        };
+        assert!(
+            over_cap.validate().is_err(),
+            "codec {codec} must reject >2 Gbps to stay inside NVENC u32 bps"
+        );
+    }
+    for kbps in [2_831_156, 5_000_000, PYROWAVE_MAX_BITRATE_KBPS] {
+        let pyro = Negotiated {
+            codec: 3,
+            bitrate_kbps: kbps,
+            ..Default::default()
+        };
+        assert!(pyro.validate().is_ok(), "PyroWave at {kbps} kbps");
+    }
+    let over_pyro = Negotiated {
+        codec: 3,
+        bitrate_kbps: PYROWAVE_MAX_BITRATE_KBPS + 1,
+        ..Default::default()
+    };
+    assert!(over_pyro.validate().is_err());
+}
