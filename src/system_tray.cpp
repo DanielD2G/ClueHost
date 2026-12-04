@@ -34,6 +34,10 @@
 
   #define TRAY_MSG_NO_APP_RUNNING "Reload Apps"
 
+  // Name shown in the tray tooltip and menu. PROJECT_NAME stays upstream's because it
+  // also names install paths, the service and the single-instance lock.
+  #define TRAY_PRODUCT_NAME "ClueHost"
+
   // standard includes
   #include <atomic>
   #include <condition_variable>
@@ -143,11 +147,11 @@ namespace system_tray {
   // Tray menu
   static struct tray tray = {
     .icon = TRAY_ICON,
-    .tooltip = PROJECT_NAME,
+    .tooltip = TRAY_PRODUCT_NAME,
     .menu =
       (struct tray_menu[]) {
         // todo - use boost/locale to translate menu strings
-        {.text = "Open Vibepollo", .cb = tray_open_ui_cb},
+        {.text = "Open " TRAY_PRODUCT_NAME, .cb = tray_open_ui_cb},
         {.text = "-"},
         // { .text = "-" },
         // { .text = "Donate",
@@ -552,7 +556,7 @@ namespace system_tray {
       tray.notification_icon = TRAY_ICON;
       tray.notification_title = "Application Stopped";
       tray.notification_text = s_notification_text.c_str();
-      tray.tooltip = PROJECT_NAME;
+      tray.tooltip = TRAY_PRODUCT_NAME;
       tray.menu[2].text = TRAY_MSG_NO_APP_RUNNING;
       s_last_playing_app.clear();
       tray_update(&tray);
@@ -583,7 +587,7 @@ namespace system_tray {
         BOOST_LOG(info) << "Force stop from notification"sv;
         proc::proc.terminate();
       };
-      tray.tooltip = PROJECT_NAME;
+      tray.tooltip = TRAY_PRODUCT_NAME;
       s_last_playing_app.clear();
       tray_update(&tray);
     });
@@ -600,7 +604,7 @@ namespace system_tray {
       tray.notification_title = "Incoming Pairing Request";
       tray.notification_text = "Click here to complete the pairing process";
       tray.notification_icon = TRAY_ICON_LOCKED;
-      tray.tooltip = PROJECT_NAME;
+      tray.tooltip = TRAY_PRODUCT_NAME;
       tray.notification_cb = []() {
         launch_ui("/clients");
       };
@@ -628,7 +632,7 @@ namespace system_tray {
       s_paired_text = msg;
       tray.notification_text = s_paired_text.c_str();
       tray.notification_icon = TRAY_ICON;
-      tray.tooltip = PROJECT_NAME;
+      tray.tooltip = TRAY_PRODUCT_NAME;
       tray_update(&tray);
     });
   }
@@ -654,7 +658,7 @@ namespace system_tray {
       s_client_text = msg;
       tray.notification_text = s_client_text.c_str();
       tray.notification_icon = TRAY_ICON;
-      tray.tooltip = PROJECT_NAME;
+      tray.tooltip = TRAY_PRODUCT_NAME;
       tray_update(&tray);
     });
   }
@@ -670,7 +674,7 @@ namespace system_tray {
       tray.notification_title = "Gamepad Input Unavailable";
       tray.notification_text = "ViGEm is not installed. Click for setup info";
       tray.notification_icon = TRAY_ICON;
-      tray.tooltip = PROJECT_NAME;
+      tray.tooltip = TRAY_PRODUCT_NAME;
       tray.notification_cb = []() {
         launch_ui("/");
       };
@@ -712,7 +716,7 @@ namespace system_tray {
       started = tray_worker.start([]() {
         tray_set_log_callback(&tray_log_bridge);
         // Only the worker that owns startup may change the live tray menu.
-        static const std::string title = utf8ToAcp("Open Apollo (" + config::nvhttp.sunshine_name + ":" + std::to_string(net::map_port(confighttp::PORT_HTTPS)) + ")");
+        static const std::string title = utf8ToAcp("Open " TRAY_PRODUCT_NAME " (" + config::nvhttp.sunshine_name + ":" + std::to_string(net::map_port(confighttp::PORT_HTTPS)) + ")");
         tray.menu[0].text = title.c_str();
         if (config::sunshine.hide_tray_controls) {
           tray.menu[1].text = nullptr;
@@ -743,7 +747,7 @@ namespace system_tray {
       return 1;
     }
 
-    static const std::string title_str = "Open Apollo (" + config::nvhttp.sunshine_name + ":" + std::to_string(net::map_port(confighttp::PORT_HTTPS)) + ")";
+    static const std::string title_str = "Open " TRAY_PRODUCT_NAME " (" + config::nvhttp.sunshine_name + ":" + std::to_string(net::map_port(confighttp::PORT_HTTPS)) + ")";
     tray.menu[0].text = title_str.c_str();
 
     if (config::sunshine.hide_tray_controls) {
@@ -827,7 +831,7 @@ namespace system_tray {
       tray.notification_title = s_notify_title.empty() ? nullptr : s_notify_title.c_str();
       tray.notification_text = s_notification_text.c_str();
       tray.notification_icon = TRAY_ICON;
-      tray.tooltip = PROJECT_NAME;
+      tray.tooltip = TRAY_PRODUCT_NAME;
       tray.notification_cb = cb;
       tray_update(&tray);
     });

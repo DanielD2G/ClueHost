@@ -4201,7 +4201,7 @@ namespace nvhttp {
       msg.reserve(160);
       msg += "Permission denied: this device lacks the \"";
       msg += perm_label;
-      msg += "\" permission. Enable it on the host in the Vibepollo Web UI under Client Management.";
+      msg += "\" permission. Enable it on the host in the ClueHost Web UI under Client Management.";
       return msg;
     }
 

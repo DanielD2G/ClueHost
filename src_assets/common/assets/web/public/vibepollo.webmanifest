@@ -1,8 +1,8 @@
 {
   "id": "/v2/stream",
-  "name": "Vibepollo Browser Stream",
-  "short_name": "Vibepollo",
-  "description": "Low-latency remote streaming from Vibepollo",
+  "name": "ClueHost Browser Stream",
+  "short_name": "ClueHost",
+  "description": "Low-latency remote streaming from ClueHost",
   "start_url": "/v2/stream",
   "scope": "/v2/",
   "display": "fullscreen",
