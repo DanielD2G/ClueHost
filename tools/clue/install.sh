@@ -74,5 +74,8 @@ powershell -NoProfile -Command "
   Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name ClueHost -Value '\"$app_w\" --background'
 "
 # apps.json also carries the host identity (host_uuid, host_name): drop it so ClueHost gets its own.
-[ -f "$cfg/apps.json" ] || grep -vE '^\s*"host_(uuid|name)":' "$apollo_cfg/apps.json" > "$cfg/apps.json"
+# Without an installed Vibepollo there is nothing to copy; the host then creates its own.
+if [ ! -f "$cfg/apps.json" ] && [ -f "$apollo_cfg/apps.json" ]; then
+  grep -vE '^\s*"host_(uuid|name)":' "$apollo_cfg/apps.json" > "$cfg/apps.json"
+fi
 echo "installed to $prefix (config: $cfg)"
