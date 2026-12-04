@@ -193,6 +193,7 @@ ClueHost stands on the work of:
 - **[Apollo](https://github.com/ClassicOldSong/Apollo)** by ClassicOldSong, which Vibepollo builds on.
 - **[Sunshine](https://github.com/LizardByte/Sunshine)** by LizardByte, the original open-source GameStream host.
 - **[Moonlight](https://moonlight-stream.org)**, whose Android client Clue forks.
+- **[DroidDeck](https://github.com/Droid-Deck/DroidDeck)**, whose visual language and motion the desktop app follows, as Clue does.
 
 Third-party notices are in [NOTICE](NOTICE).
 
