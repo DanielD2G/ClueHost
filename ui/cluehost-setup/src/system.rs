@@ -423,3 +423,16 @@ pub fn secure_install_dir(dir: &Path) -> Result<(), String> {
     }
     Ok(())
 }
+
+// ---------- Certificates ----------
+
+/// Takes a certificate out of LocalMachine `Root` and `TrustedPublisher`, where the virtual
+/// gamepad's script put it with the person's consent.
+pub fn untrust_certificate(thumbprint: &str) {
+    let script = r#"foreach ($s in 'Root', 'TrustedPublisher') { Get-ChildItem "Cert:\LocalMachine\$s" | Where-Object { $_.Thumbprint -eq $env:CLUEHOST_THUMBPRINT } | Remove-Item }"#;
+    match powershell(script, &[("CLUEHOST_THUMBPRINT", OsStr::new(thumbprint))]) {
+        Ok(out) if out.ok() => logln!("certificate {thumbprint}: no longer trusted"),
+        Ok(out) => logln!("certificate {thumbprint}: couldn't remove it: {}", out.text.trim()),
+        Err(e) => logln!("certificate {thumbprint}: couldn't remove it: {e}"),
+    }
+}

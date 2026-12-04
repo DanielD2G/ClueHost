@@ -116,6 +116,10 @@ pub struct Job {
     pub no_start: bool,
     pub no_shortcuts: bool,
     pub payload: Option<Source>,
+    /// The gamepad certificate thumbprint the person must consent to (see `gamepad.rs`).
+    pub gamepad_consent: Option<String>,
+    /// They did: install the gamepad and trust that certificate.
+    pub trust_gamepad: bool,
 }
 
 impl Job {
@@ -128,6 +132,8 @@ impl Job {
             .clone()
             .or_else(|| existing.dir().map(Path::to_path_buf))
             .unwrap_or_else(|| names.default_dir());
+        let payload = Source::pick(args.payload.as_deref());
+        let gamepad_consent = if args.uninstall { None } else { crate::gamepad::consent_needed(payload.as_ref()) };
         let autostart = match &existing {
             _ if args.no_autostart => false,
             Existing::Installer { autostart, .. } => *autostart,
@@ -143,7 +149,13 @@ impl Job {
             skip_drivers: args.skip_drivers,
             no_start: args.no_start,
             no_shortcuts: args.no_shortcuts,
-            payload: Source::pick(args.payload.as_deref()),
+            trust_gamepad: trust_from_args(
+                gamepad_consent.as_deref(),
+                args.trust_gamepad_certificate.as_deref(),
+                args.silent,
+            ),
+            gamepad_consent,
+            payload,
         }
     }
 
@@ -154,6 +166,14 @@ impl Job {
     fn shortcuts(&self) -> [PathBuf; 2] {
         let file = self.names.shortcut_file();
         [system::start_menu_dir().join(&file), system::public_desktop_dir().join(&file)]
+    }
+
+    /// The gamepad certificate the driver step had trusted, as agreed: recorded so the
+    /// uninstaller takes it back.
+    fn trusted_gamepad_certificate(&self) -> Option<&str> {
+        let packaged = self.dir.join(r"drivers\vhf-gamepad\install.ps1").is_file();
+        let ran = !self.skip_drivers && packaged && self.trust_gamepad;
+        self.gamepad_consent.as_deref().filter(|_| ran)
     }
 }
 
@@ -208,16 +228,23 @@ pub fn install(job: &Job, report: &mut dyn FnMut(Report)) -> Result<Outcome, Str
         logln!("drivers: skipped (--skip-drivers)");
     } else {
         let script = job.dir.join(r"drivers\install-bundled-drivers.ps1");
-        let gamepad = job.dir.join(r"drivers\vhf-gamepad\install.ps1").is_file();
-        let out = system::powershell_file(
-            &script,
-            &["-InstallSudovda", "0", "-InstallVirtualDisplay", "1", "-InstallGamepad", if gamepad { "1" } else { "0" }],
-        )
-        .map_err(|e| format!("Couldn't run the driver setup: {e}"))?;
+        let packaged = job.dir.join(r"drivers\vhf-gamepad\install.ps1").is_file();
+        // A certificate the person didn't agree to trust means no gamepad driver: its script
+        // would refuse it anyway. Keyboard and mouse then use SendInput.
+        let declined = job.gamepad_consent.is_some() && !job.trust_gamepad;
+        if let (false, true, Some(thumbprint)) = (declined, packaged, job.gamepad_consent.as_deref()) {
+            logln!("drivers: trusting the gamepad certificate {thumbprint}, as agreed");
+        }
+        let script_args = driver_args(packaged, job.gamepad_consent.as_deref(), job.trust_gamepad);
+        let script_args: Vec<&str> = script_args.iter().map(String::as_str).collect();
+        let out = system::powershell_file(&script, &script_args)
+            .map_err(|e| format!("Couldn't run the driver setup: {e}"))?;
         read_driver_output(&out.text, &mut outcome);
-        if !gamepad {
+        if !packaged {
             logln!("drivers: this build has no virtual gamepad driver package");
             outcome.warnings.push("This build doesn't include the virtual gamepad driver.".into());
+        } else if declined {
+            logln!("drivers: virtual gamepad not installed (its certificate wasn't trusted)");
         }
     }
 
@@ -250,6 +277,7 @@ pub fn install(job: &Job, report: &mut dyn FnMut(Report)) -> Result<Outcome, Str
         version: plan::version(),
         autostart: job.autostart,
         size_kb,
+        gamepad_certificate: job.trusted_gamepad_certificate(),
     })
     .map_err(|e| format!("Couldn't add ClueHost to Apps & features: {e}"))?;
     if job.no_start {
@@ -321,6 +349,7 @@ pub fn uninstall(job: &Job, report: &mut dyn FnMut(Report)) -> Result<Outcome, S
     }
     let _ = plan::set_run_at_login(&job.names, &job.app(), false);
     plan::remove_script_login_entries(&job.names, &job.dir);
+    let gamepad_certificate = plan::gamepad_certificate(&job.names);
     plan::unregister(&job.names);
 
     report(Report::removing(Phase::Drivers, 0.));
@@ -343,6 +372,10 @@ pub fn uninstall(job: &Job, report: &mut dyn FnMut(Report)) -> Result<Outcome, S
             }
         } else if gamepad_cleanup.is_file() {
             let _ = system::powershell_file(&gamepad_cleanup, &["-InstallerBestEffort"]);
+        }
+        // The package's own uninstall leaves the certificate trusted; take back what we added.
+        if let Some(thumbprint) = &gamepad_certificate {
+            system::untrust_certificate(thumbprint);
         }
     }
 
@@ -396,9 +429,59 @@ fn delete_tree(dir: &Path, keep_config: bool) -> Vec<PathBuf> {
     left
 }
 
+/// The arguments for `drivers\install-bundled-drivers.ps1`: the virtual display always (not the
+/// legacy SudoVDA), and the gamepad when the build has it and its certificate, if it needs
+/// consent, was agreed to (then only that thumbprint may be trusted).
+fn driver_args(packaged: bool, consent: Option<&str>, trust: bool) -> Vec<String> {
+    let gamepad = packaged && (consent.is_none() || trust);
+    let mut args: Vec<String> = ["-InstallSudovda", "0", "-InstallVirtualDisplay", "1", "-InstallGamepad"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    args.push(if gamepad { "1" } else { "0" }.into());
+    if let (true, Some(thumbprint)) = (gamepad, consent) {
+        for a in ["-AllowLocalGamepadCertificateTrust", "1", "-ConsentCertificateThumbprint", thumbprint] {
+            args.push(a.into());
+        }
+    }
+    args
+}
+
+/// Whether the gamepad's certificate counts as agreed to: the exact thumbprint on the command
+/// line, else the switch's default in the window (never in a silent run).
+fn trust_from_args(needed: Option<&str>, given: Option<&str>, silent: bool) -> bool {
+    match (needed, given) {
+        (Some(needed), Some(given)) => needed.eq_ignore_ascii_case(given),
+        (Some(_), None) => crate::gamepad::TRUST_BY_DEFAULT && !silent,
+        (None, _) => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_gamepad_needs_its_certificate_agreed_to() {
+        const T: &str = "7F1868BF86698A8674F40E686B02C8C702BD3B88";
+        let joined = |v: Vec<String>| v.join(" ");
+        let base = "-InstallSudovda 0 -InstallVirtualDisplay 1 -InstallGamepad";
+        // Already trusted (or publisher-signed): installed, nothing to trust.
+        assert_eq!(joined(driver_args(true, None, false)), format!("{base} 1"));
+        // Agreed to: installed, and only that thumbprint is trusted.
+        assert_eq!(
+            joined(driver_args(true, Some(T), true)),
+            format!("{base} 1 -AllowLocalGamepadCertificateTrust 1 -ConsentCertificateThumbprint {T}")
+        );
+        // Declined, or not in this build: no gamepad, nothing trusted.
+        assert_eq!(joined(driver_args(true, Some(T), false)), format!("{base} 0"));
+        assert_eq!(joined(driver_args(false, Some(T), true)), format!("{base} 0"));
+
+        assert!(trust_from_args(Some(T), Some(&T.to_ascii_lowercase()), true));
+        assert!(!trust_from_args(Some(T), Some("00000000000000000000000000000000000000AB"), false));
+        assert!(!trust_from_args(Some(T), None, true), "a silent run never trusts on its own");
+        assert!(!trust_from_args(None, Some(T), false), "nothing to trust");
+    }
 
     #[test]
     fn phases_fill_the_bar_in_order() {

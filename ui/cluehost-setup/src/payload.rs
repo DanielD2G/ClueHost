@@ -33,6 +33,32 @@ impl Source {
         }
     }
 
+    /// One file of the payload (`rel` with `/` or `\`), without extracting the rest.
+    pub fn read(&self, rel: &str) -> Option<Vec<u8>> {
+        let wanted = rel.replace('/', "\\").to_ascii_lowercase();
+        let from_zip = |zip: &mut zip::ZipArchive<Box<dyn ReadSeek>>| -> Option<Vec<u8>> {
+            let name = zip
+                .file_names()
+                .find(|n| n.replace('/', "\\").to_ascii_lowercase() == wanted)?
+                .to_string();
+            let mut entry = zip.by_name(&name).ok()?;
+            let mut out = Vec::new();
+            entry.read_to_end(&mut out).ok()?;
+            Some(out)
+        };
+        match self {
+            Source::Embedded => {
+                let reader: Box<dyn ReadSeek> = Box::new(Cursor::new(EMBEDDED));
+                from_zip(&mut zip::ZipArchive::new(reader).ok()?)
+            }
+            Source::Zip(p) => {
+                let reader: Box<dyn ReadSeek> = Box::new(File::open(p).ok()?);
+                from_zip(&mut zip::ZipArchive::new(reader).ok()?)
+            }
+            Source::Dir(p) => fs::read(p.join(&wanted)).ok(),
+        }
+    }
+
     /// Writes every file under `dest`. `progress(done, total)` counts bytes. Returns the
     /// relative paths written (with `\`).
     pub fn extract(&self, dest: &Path, progress: &mut dyn FnMut(u64, u64)) -> io::Result<Vec<String>> {
@@ -43,6 +69,9 @@ impl Source {
         }
     }
 }
+
+trait ReadSeek: Read + Seek {}
+impl<T: Read + Seek> ReadSeek for T {}
 
 /// A payload path that can't climb out of the install folder, with Windows separators.
 fn safe_relative(name: &str) -> Option<String> {

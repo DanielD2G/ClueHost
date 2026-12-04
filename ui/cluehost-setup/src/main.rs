@@ -11,6 +11,7 @@
 
 mod args;
 mod conf;
+mod gamepad;
 mod log;
 #[path = "../../cluehost-app/src/motion.rs"]
 #[allow(dead_code)]

@@ -140,6 +140,12 @@ impl Setup {
         if matches!(which, "install" | "progress" | "done" | "done-restart" | "done-warning" | "failed") {
             self.job.existing = Existing::Nothing;
         }
+        if which == "install" {
+            // As on a clean PC: the gamepad driver's certificate isn't trusted yet.
+            self.job.gamepad_consent = Some("7F1868BF86698A8674F40E686B02C8C702BD3B88".into());
+            self.job.trust_gamepad = crate::gamepad::TRUST_BY_DEFAULT;
+            self.vibepollo = false;
+        }
         if which == "update" {
             self.job.existing = Existing::Installer {
                 dir: self.job.dir.clone(),
@@ -458,18 +464,34 @@ impl Setup {
                     })
                     .into_any_element()
                 };
-                body.push(
-                    Self::card(vec![
-                        Self::row("Location", self.job.dir.display().to_string(), true, change),
-                        Self::row(
-                            "Start with Windows",
-                            "The host runs in the background; the app waits in the tray.",
-                            false,
-                            Some(toggle),
-                        ),
-                    ])
-                    .into_any_element(),
-                );
+                let mut rows = vec![
+                    Self::row("Location", self.job.dir.display().to_string(), true, change),
+                    Self::row(
+                        "Start with Windows",
+                        "The host runs in the background; the app waits in the tray.",
+                        false,
+                        Some(toggle),
+                    ),
+                ];
+                // Only when the gamepad driver's certificate isn't trusted yet: the person decides.
+                if self.job.gamepad_consent.is_some() {
+                    let view = view.clone();
+                    let trust = switch("gamepad", self.job.trust_gamepad, "Virtual gamepad", move |on, _, cx| {
+                        let on = *on;
+                        let _ = view.update(cx, |s, cx| {
+                            s.job.trust_gamepad = on;
+                            cx.notify();
+                        });
+                    })
+                    .into_any_element();
+                    rows.push(Self::row(
+                        "Virtual gamepad",
+                        "Trusts the test certificate its driver is signed with, on this PC.",
+                        false,
+                        Some(trust),
+                    ));
+                }
+                body.push(Self::card(rows).into_any_element());
                 if self.vibepollo {
                     body.push(
                         Self::note(Icon::Info, Theme::ACCENT, "Vibepollo stays installed. ClueHost uses its own ports.")
