@@ -592,3 +592,19 @@ fn pyrowave_accepts_up_to_8_gbps_while_hardware_codecs_stay_at_2_gbps() {
     };
     assert!(over_pyro.validate().is_err());
 }
+
+#[test]
+fn client_recv_buf_kib_parses_and_defaults_to_zero() {
+    let parse = |sdp: &[u8]| Negotiated::from_sdp(sdp).unwrap().client_recv_buf_kib;
+    assert_eq!(Negotiated::default().client_recv_buf_kib, 0);
+    assert_eq!(parse(b"a=x-nv-video[0].maxFPS:60\n"), 0);
+    assert_eq!(parse(b"a=x-rl-video[0].recvBufKiB:256\n"), 256);
+    assert_eq!(parse(b"a=x-rl-video[0].recvBufKiB:2816\n"), 2816);
+    assert_eq!(parse(b"a=x-rl-video[0].recvBufKiB:0\n"), 0);
+    assert!(Negotiated::from_sdp(b"a=x-rl-video[0].recvBufKiB:small\n").is_err());
+    // Older serialized Negotiated records without client_recv_buf_kib still load.
+    let mut old = serde_json::to_value(Negotiated::default()).unwrap();
+    old.as_object_mut().unwrap().remove("client_recv_buf_kib");
+    let old: Negotiated = serde_json::from_value(old).unwrap();
+    assert_eq!(old.client_recv_buf_kib, 0);
+}

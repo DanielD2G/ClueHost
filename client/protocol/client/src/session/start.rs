@@ -153,6 +153,15 @@ pub(super) fn start(
     parts.local = Some(local);
     listener.stage_complete(Stage::NameResolution);
     decide_location(config.location, remote.ip(), &mut config.stream);
+    if !config.input_only && config.stream.recv_buf_kib == 0 {
+        let asked = crate::video::recv_buffer_size(
+            config.stream.bitrate_kbps.max(0) as u32,
+            config.stream.packet_size.max(0) as usize,
+        );
+        if let Some(buffer) = net::probe_udp_recv_buffer(local, asked) {
+            config.stream.recv_buf_kib = buffer.granted_kib();
+        }
+    }
 
     listener.stage_starting(Stage::AudioStreamInit);
     listener.stage_complete(Stage::AudioStreamInit);

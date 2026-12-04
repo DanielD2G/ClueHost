@@ -84,6 +84,10 @@ pub struct Negotiated {
     /// (`x-rl-video[0].clientWireless:1`); false when absent or 0 (unknown).
     #[serde(default)]
     pub client_wireless: bool,
+    /// Granted OS UDP video receive buffer reported by the client in KiB
+    /// (`x-rl-video[0].recvBufKiB`); 0 when absent or unknown.
+    #[serde(default)]
+    pub client_recv_buf_kib: u32,
     /// The pace the client's calibration found loss-free, in Mbps
     /// (`x-ss-video[0].pyrowavePaceMbps`), 0 when it has none.
     #[serde(default)]
@@ -165,6 +169,7 @@ impl Default for Negotiated {
             pyrowave_records: false,
             pyrowave_client_link_mbps: 0,
             client_wireless: false,
+            client_recv_buf_kib: 0,
             pyrowave_client_pace_mbps: 0,
             pyrowave_row_order: false,
             packet_size: 1024,
@@ -382,6 +387,7 @@ impl Negotiated {
             || get("x-ss-video[0].pyrowaveFeatures", 0)? & 1 != 0;
         n.pyrowave_client_link_mbps = get("x-ss-video[0].pyrowaveLinkMbps", 0)?;
         n.client_wireless = get("x-rl-video[0].clientWireless", 0)? == 1;
+        n.client_recv_buf_kib = get(rubylight_protocol::video_packet::RECV_BUF_KIB_ATTRIBUTE, 0)?;
         n.pyrowave_client_pace_mbps = get("x-ss-video[0].pyrowavePaceMbps", 0)?;
         // Read whether or not there is record framing, so a bad value fails either way.
         let row_order = get("x-ss-video[0].pyrowaveRowOrder", 0)?;
