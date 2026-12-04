@@ -29,11 +29,9 @@ export function installedBuildIsPrerelease(
 }
 
 export function prereleasesEnabled(value: unknown): boolean {
-  // A missing key is the migration path. Every explicit disabled form wins,
-  // including when the installed version itself is a prerelease.
+  // ClueHost release candidates are opt-in: a missing key means off, like the
+  // host's default. Every explicit form wins, including on a prerelease build.
   return (
-    value === undefined ||
-    value === null ||
     value === true ||
     value === 'enabled' ||
     value === 'true' ||

@@ -251,19 +251,20 @@ editing the `conf` file in a text editor. Use the examples as reference.
     <tr>
         <td>Description</td>
         <td colspan="2">
-            Whether to be notified of new pre-release versions of Sunshine.
+            Whether to be notified of new ClueHost release candidates (vX.Y.Z-rc.N).
+            Final releases are always announced.
         </td>
     </tr>
     <tr>
         <td>Default</td>
         <td colspan="2">@code{}
-            enabled
+            disabled
             @endcode</td>
     </tr>
     <tr>
         <td>Example</td>
         <td colspan="2">@code{}
-            notify_pre_releases = disabled
+            notify_pre_releases = enabled
             @endcode</td>
     </tr>
 </table>

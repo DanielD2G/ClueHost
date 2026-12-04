@@ -1128,7 +1128,7 @@ namespace config {
     "ipv4",  // Address family
     {},  // Bind address
     (platf::appdata() / default_log_filename).string(),  // log file
-    true,  // notify_pre_releases
+    false,  // notify_pre_releases: release candidates are opt-in
     false,  // legacy_ordering
     true,  // system_tray
     {},  // prep commands

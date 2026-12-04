@@ -87,12 +87,12 @@ const releases = [
   { ...release('v3.0.0'), draft: true },
 ];
 
-test('new and missing settings enable prereleases, explicit prior choices survive', () => {
-  for (const value of [undefined, null, true, 'enabled', 'true', 1, '1']) {
+test('prereleases are opt-in: missing settings disable them, explicit choices survive', () => {
+  for (const value of [true, 'enabled', 'true', 1, '1']) {
     assert.equal(prereleasesEnabled(value), true);
     assert.equal(selectAvailableUpdate('1.9.0-stable.1', releases, value)?.tag, '2.0.0-beta.10');
   }
-  for (const value of [false, 'disabled', 'false', 0, '0']) {
+  for (const value of [undefined, null, false, 'disabled', 'false', 0, '0']) {
     assert.equal(prereleasesEnabled(value), false);
     assert.equal(selectAvailableUpdate('1.9.0-stable.1', releases, value)?.tag, '1.9.0-stable.2');
     assert.equal(selectAvailableUpdate('2.0.0-beta.2', releases, value), null);
@@ -255,7 +255,8 @@ test('SemVer GitHub nightly tags notify shipped stable clients and retain metada
   const next = daily('2026-10-12', '2.0.1');
   next.tag_name = '2.0.1-daily.d20261012.1';
   Object.assign(next.nightly_metadata!, { tag: next.tag_name, version: next.tag_name + '+aaaaaaaaaaaa', nightly_sequence: 20261012001 });
-  assert.equal(selectAvailableUpdate('2.0.0', [next], undefined)?.tag, next.tag_name);
+  assert.equal(selectAvailableUpdate('2.0.0', [next], undefined), null);  // prereleases are opt-in
+  assert.equal(selectAvailableUpdate('2.0.0', [next], true)?.tag, next.tag_name);
   assert.equal(selectAvailableUpdate('2.0.0', [next], false), null);
   assert.equal(selectAvailableUpdate('2.0.1-daily.d20261011.2+aaaaaaaaaaaa', [next], true)?.tag, next.tag_name);
   assert.equal(selectAvailableUpdate('2.0.1', [next], true), null);
