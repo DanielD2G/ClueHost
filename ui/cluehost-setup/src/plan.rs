@@ -104,6 +104,28 @@ pub fn detect(names: &Names, dir_hint: Option<&Path>) -> Existing {
     }
 }
 
+/// `installed` is a later version than `ours`. Versions are dotted numbers (`2026.12.4`);
+/// anything else in a part counts as 0, so an odd version never blocks an install.
+pub fn is_newer(installed: &str, ours: &str) -> bool {
+    let parts = |v: &str| -> Vec<u64> {
+        v.trim()
+            .trim_start_matches(['v', 'V'])
+            .split(['.', '-', '+'])
+            .map(|p| p.parse().unwrap_or(0))
+            .collect()
+    };
+    let (mut a, mut b) = (parts(installed), parts(ours));
+    let len = a.len().max(b.len());
+    a.resize(len, 0);
+    b.resize(len, 0);
+    a > b
+}
+
+/// `HKLM\SOFTWARE\<product>`: `Version` and `InstallPath`, for the app and its updater.
+fn product_key(names: &Names) -> String {
+    format!(r"SOFTWARE\{}", names.product)
+}
+
 /// Vibepollo (Apollo) on this PC: its service or its default folder. ClueHost then keeps the
 /// shared virtual display and gamepad drivers on uninstall.
 pub fn vibepollo_installed() -> bool {
@@ -141,12 +163,16 @@ pub fn register(r: &Registration) -> std::io::Result<()> {
     key.set_value("NoRepair", &1u32)?;
     key.set_value("StartWithWindows", &u32::from(r.autostart))?;
     key.set_value("ServiceName", &r.names.service)?;
+    let (product, _) = hklm.create_subkey(product_key(r.names))?;
+    product.set_value("Version", &r.version)?;
+    product.set_value("InstallPath", &r.dir.display().to_string())?;
     Ok(())
 }
 
 pub fn unregister(names: &Names) {
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
     let _ = hklm.delete_subkey_all(names.uninstall_key());
+    let _ = hklm.delete_subkey_all(product_key(names));
 }
 
 /// The app's flag to start in the tray without showing the window.
@@ -214,6 +240,17 @@ mod tests {
         assert_eq!(t.default_dir(), PathBuf::from(r"C:\ClueHost-t1"));
         assert_ne!(t.uninstall_key(), real.uninstall_key());
         assert_ne!(t.shortcut_file(), real.shortcut_file());
+    }
+
+    #[test]
+    fn versions_compare_by_number() {
+        assert!(is_newer("2026.12.10", "2026.12.4"));
+        assert!(is_newer("2027.1.1", "2026.12.31"));
+        assert!(!is_newer("2026.12.4", "2026.12.4"));
+        assert!(!is_newer("2026.12.4", "2026.12.4.1"));
+        assert!(!is_newer("2026.12", "2026.12.0"));
+        assert!(!is_newer("", "2026.12.4"));
+        assert!(!is_newer("garbage", "2026.12.4"));
     }
 
     #[test]

@@ -189,6 +189,7 @@ pub fn install(job: &Job, report: &mut dyn FnMut(Report)) -> Result<Outcome, Str
     // 2. Files
     report(Report::at(Phase::Files, 0.));
     std::fs::create_dir_all(&job.dir).map_err(|e| format!("Couldn't create {}: {e}", job.dir.display()))?;
+    system::secure_install_dir(&job.dir)?;
     let previous = payload::read_manifest(&job.dir);
     let written = payload
         .extract(&job.dir, &mut |done, total| {

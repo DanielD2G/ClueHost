@@ -20,6 +20,9 @@
 | Firewall rules for the host and its capture helper, Private networks | Windows Defender Firewall |
 | `config\sunshine.conf` with ClueHost's defaults, only if there is none | `config\` |
 | `uninstall.exe`, and an entry in **Installed apps** | the install folder, `HKLM\...\Uninstall\ClueHost` |
+| `Version` and `InstallPath`, for the app and its updater | `HKLM\SOFTWARE\ClueHost` |
+
+The service runs the install folder's binaries as SYSTEM, so the folder doesn't inherit permissions from `C:\` (where Authenticated Users can modify). Every install sets them: SYSTEM and Administrators have full control, Users can read and run. `config\credentials` (the host's keys) is SYSTEM and Administrators only. The desktop app doesn't write to the folder.
 
 ### Next to Vibepollo
 
@@ -33,6 +36,7 @@ Running the installer over an existing install updates it:
 - `config\` is never replaced: `sunshine.conf`, the paired devices, the certificates, `apps.json` and the covers stay. A key ClueHost needs and the file lacks is added at the end (today, `system_tray = disabled`).
 - Files the previous version installed and this one doesn't are removed (`install-manifest.txt` lists them). Anything else in the folder stays.
 - "Start with Windows" keeps its previous value.
+- The same version installs again, as a repair. An older version over a newer one stops with 1638 unless `--allow-downgrade` is given.
 - A `tools/clue/install.sh` install in `C:\ClueHost` is detected and upgraded in place. Files from Vibepollo's layout that ClueHost doesn't ship are removed (`scripts\`, `plugins\`, `drivers\sudovda\`, `tools\playnite-launcher.exe`, `tools\audio-info.exe`, `tools\dxgi-info.exe`). The service created by `setup-admin.ps1` is reconfigured, not duplicated. The per-user Run value and Start menu shortcut that `install.sh` adds for the app are removed, since the installer adds them for every user.
 - A file that is still in use is renamed to `<file>.old` and deleted at the next restart.
 
@@ -52,7 +56,7 @@ All the screens are in [`installer/screenshots`](installer/screenshots).
 ## Command line
 
 ```text
-ClueHostSetup.exe [--silent] [--dir <folder>] [--no-autostart] [--launch] [--log <file>]
+ClueHostSetup.exe [--silent] [--dir <folder>] [--no-autostart] [--launch] [--allow-downgrade] [--skip-drivers] [--log <file>]
 uninstall.exe     [--silent] [--keep-config] [--log <file>]
 ClueHostSetup.exe --uninstall ...   same as uninstall.exe
 ```
@@ -63,21 +67,27 @@ ClueHostSetup.exe --uninstall ...   same as uninstall.exe
 | `--dir <folder>` | Install folder. Default: `C:\ClueHost`, or the folder of the existing install. |
 | `--no-autostart` | Don't start the app with Windows; the service starts manually. |
 | `--launch` | Open the app when it finishes, as the signed-in user (not elevated). |
-| `--log <file>` | Log file. Default: `%TEMP%\ClueHostSetup.log` (the elevated user's TEMP). |
+| `--allow-downgrade` (also `/allow-downgrade`) | Install over a newer version (rolling back). |
+| `--skip-drivers` (also `/skip-drivers`) | Don't install or remove drivers. |
+| `--log <file>` (also `/log`) | Log file. Default: `%TEMP%\ClueHostSetup.log` (the elevated user's TEMP). |
 | `--keep-config` | Uninstall: keep `config\` (settings, paired devices, apps). |
 
-It asks for elevation (UAC) itself if it doesn't have it.
+It asks for elevation (UAC) itself if it doesn't have it. Only one setup runs at a time.
 
 ### Exit codes
+
+They follow msiexec's where it has one.
 
 | Code | Meaning |
 |---|---|
 | 0 | Done. |
 | 3010 | Done, Windows must restart (a driver, or a file that was in use). |
-| 1 | Failed. The log says why. |
-| 2 | Bad command line. |
-| 1223 | The UAC prompt was declined. |
+| 1603 | Failed. The log says why. |
 | 1602 | Cancelled from the window. |
+| 1223 | The UAC prompt was declined. |
+| 1618 | Another ClueHost setup is running. |
+| 1638 | A newer version is installed (see `--allow-downgrade`). |
+| 1639 | Bad command line. |
 
 ### Silent update from the app
 
@@ -86,9 +96,11 @@ This is the contract for the update flow in the desktop app (the host update stu
 1. Download `ClueHostSetup-<version>.exe` and its `.sha256` from the GitHub release, and check the hash.
 2. Run `ClueHostSetup-<version>.exe --silent --launch` with `ShellExecute` and the `runas` verb, and exit the app. The installer stops anything running from the install folder anyway.
 3. The installer replaces the files, keeps `config\`, starts the service and, with `--launch`, opens the new app.
-4. 3010 means the update is done but a restart is pending; 1 leaves the log in `%TEMP%\ClueHostSetup.log`. With `--launch` the new app opens in both 0 and 3010.
+4. 3010 means the update is done but a restart is pending; 1603 leaves the log in `%TEMP%\ClueHostSetup.log` (or the `--log` path). With `--launch` the new app opens in both 0 and 3010.
 
-It updates in place: the folder, autostart and service stay as they were.
+It updates in place: the folder, autostart and service stay as they were. It is self-contained: it downloads nothing. A roll back runs the older setup with `--allow-downgrade`. If an updater (`cluehost-updater.exe`) relaunches the app in the user's session, leave out `--launch`. `build.ps1` ships `cluehost-updater.exe` once the workspace has it.
+
+Not done yet from the study's list: keeping a copy of the setup for roll back, a `%ProgramData%\ClueHost\update\` folder for SYSTEM and Administrators only, and installing only the drivers that changed (the driver scripts decide what to update).
 
 ## Build it
 

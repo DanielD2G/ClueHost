@@ -95,7 +95,7 @@ foreach ($component in $components) {
 New-Item -ItemType Directory -Force (Join-Path $stage 'tools') | Out-Null
 Copy-Item (Join-Path $BuildDir 'tools\sunshinesvc.exe') (Join-Path $stage 'tools\sunshinesvc.exe')
 # The desktop app, its CLI, and the other ClueHost tools when the workspace has them.
-foreach ($exe in 'cluehost-app', 'cluehostctl', 'cluehost-xbox-mode') {
+foreach ($exe in 'cluehost-app', 'cluehostctl', 'cluehost-xbox-mode', 'cluehost-updater') {
     $src = Join-Path $release "$exe.exe"
     if (Test-Path $src) {
         Copy-Item $src (Join-Path $stage "$exe.exe")

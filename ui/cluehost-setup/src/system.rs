@@ -349,3 +349,77 @@ mod tests {
         assert_eq!(quote_arg("say \"hi\""), "\"say \\\"hi\\\"\"");
     }
 }
+
+/// Held while this setup runs: a named mutex no other ClueHost setup can take at the same time.
+pub struct SingleRun(windows_sys::Win32::Foundation::HANDLE);
+
+impl SingleRun {
+    /// `None` if another process holds `name`.
+    pub fn acquire(name: &str) -> Option<SingleRun> {
+        use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS};
+        use windows_sys::Win32::System::Threading::CreateMutexW;
+        let name = wide(name);
+        // SAFETY: a valid NUL-terminated name, default security, not owned.
+        let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+        if handle.is_null() {
+            // No mutex at all (out of handles?): don't block the install over it.
+            logln!("could not create the setup mutex");
+            return Some(SingleRun(handle));
+        }
+        // SAFETY: read right after the call that set it.
+        if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+            // SAFETY: the handle we just got.
+            unsafe { CloseHandle(handle) };
+            return None;
+        }
+        Some(SingleRun(handle))
+    }
+}
+
+impl Drop for SingleRun {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: our own handle, closed once.
+            unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) };
+        }
+    }
+}
+
+/// The install folder's permissions, set on every install: SYSTEM and Administrators can
+/// change it, Users can only read and run it, and nothing comes from the parent. A folder in
+/// the root of C: otherwise inherits Modify for Authenticated Users, and the service runs
+/// these binaries as SYSTEM. Like Vibepollo, `config\credentials` (the host's keys) is
+/// readable only by SYSTEM and Administrators. SIDs, so it works on any Windows language.
+pub fn secure_install_dir(dir: &Path) -> Result<(), String> {
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    let icacls = PathBuf::from(root).join(r"System32\icacls.exe");
+    let icacls = icacls.to_string_lossy();
+    let path = dir.display().to_string();
+    let out = run(
+        &icacls,
+        &[
+            &path,
+            "/inheritance:r",
+            "/grant:r",
+            "*S-1-5-18:(OI)(CI)F",
+            "*S-1-5-32-544:(OI)(CI)F",
+            "*S-1-5-32-545:(OI)(CI)RX",
+            "/Q",
+        ],
+        &[],
+    )
+    .map_err(|e| format!("Couldn't set the folder's permissions: {e}"))?;
+    if !out.ok() {
+        return Err(format!("Couldn't set the folder's permissions (icacls {}).", out.code));
+    }
+    let credentials = dir.join(r"config\credentials");
+    if credentials.is_dir() {
+        let path = credentials.display().to_string();
+        let _ = run(
+            &icacls,
+            &[&path, "/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F", "/Q"],
+            &[],
+        );
+    }
+    Ok(())
+}

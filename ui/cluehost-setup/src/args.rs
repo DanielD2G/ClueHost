@@ -1,13 +1,14 @@
 //! Command line. Everything has a default: a double-click installs (or updates) with the UI.
 //!
 //! Public switches (documented in `docs/clue/installer.md`):
-//!   --silent            no UI; exit code 0, 3010 (done, restart Windows) or 1 (failed)
+//!   --silent            no UI; exit code 0, 3010 (done, restart Windows) or 1603 (failed)
 //!   --dir <path>        install folder (default: the current install, else C:\ClueHost)
 //!   --no-autostart      a new install doesn't start with Windows (an update keeps its choice)
 //!   --launch            open the desktop app when done (one-click updates from the app)
 //!   --log <path>        log file (default: %TEMP%\ClueHostSetup.log)
 //!   --uninstall         remove ClueHost (the default when the binary is `uninstall.exe`)
 //!   --keep-config       with --uninstall: keep settings and paired devices
+//!   --allow-downgrade   install over a newer version (the app's roll back)
 //!
 //! Test-only switches, so a test install never touches the real one:
 //!   --test-id <id>      own names: service ClueHostService-<id>, firewall rule ClueHost-<id>,
@@ -38,6 +39,7 @@ pub struct Args {
     pub launch: bool,
     pub log: Option<PathBuf>,
     pub keep_config: bool,
+    pub allow_downgrade: bool,
     pub test_id: Option<String>,
     pub port: Option<u16>,
     pub skip_drivers: bool,
@@ -82,8 +84,9 @@ impl Args {
                 "--dir" => out.dir = Some(PathBuf::from(value("--dir")?)),
                 "--no-autostart" => out.no_autostart = true,
                 "--launch" => out.launch = true,
-                "--log" => out.log = Some(PathBuf::from(value("--log")?)),
+                "--log" | "/log" => out.log = Some(PathBuf::from(value("--log")?)),
                 "--keep-config" => out.keep_config = true,
+                "--allow-downgrade" | "/allow-downgrade" => out.allow_downgrade = true,
                 "--test-id" => {
                     let id = value("--test-id")?;
                     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
@@ -95,7 +98,7 @@ impl Args {
                     let v = value("--port")?;
                     out.port = Some(v.parse().map_err(|_| format!("bad --port {v}"))?);
                 }
-                "--skip-drivers" => out.skip_drivers = true,
+                "--skip-drivers" | "/skip-drivers" => out.skip_drivers = true,
                 "--no-start" => out.no_start = true,
                 "--no-shortcuts" => out.no_shortcuts = true,
                 "--payload" => out.payload = Some(PathBuf::from(value("--payload")?)),
@@ -126,6 +129,7 @@ impl Args {
         flag(self.no_autostart, "--no-autostart");
         flag(self.launch, "--launch");
         flag(self.keep_config, "--keep-config");
+        flag(self.allow_downgrade, "--allow-downgrade");
         flag(self.skip_drivers, "--skip-drivers");
         flag(self.no_start, "--no-start");
         flag(self.no_shortcuts, "--no-shortcuts");

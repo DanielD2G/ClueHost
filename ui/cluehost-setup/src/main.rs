@@ -26,8 +26,26 @@ mod ui;
 mod widgets;
 
 use args::{Args, Mode};
+use plan::Existing;
 use std::path::{Path, PathBuf};
 use steps::Job;
+
+/// Exit codes, the ones msiexec uses where there is one (`docs/clue/installer.md`).
+pub mod code {
+    pub const OK: i32 = 0;
+    /// Done; Windows must restart to finish (a driver, or a file that was in use).
+    pub const RESTART: i32 = 3010;
+    pub const FAILED: i32 = 1603;
+    pub const CANCELLED: i32 = 1602;
+    /// The UAC prompt was declined (ERROR_CANCELLED, from ShellExecuteEx).
+    #[allow(dead_code)]
+    pub const UAC_DECLINED: i32 = 1223;
+    /// Another ClueHost setup is running.
+    pub const BUSY: i32 = 1618;
+    /// A newer version is installed and `--allow-downgrade` wasn't given.
+    pub const NEWER_INSTALLED: i32 = 1638;
+    pub const BAD_ARGS: i32 = 1639;
+}
 
 fn main() {
     std::process::exit(run());
@@ -40,7 +58,7 @@ fn run() -> i32 {
         Ok(a) => a,
         Err(e) => {
             message_box(&format!("{e}\n\nSee docs/clue/installer.md for the options."));
-            return 2;
+            return code::BAD_ARGS;
         }
     };
 
@@ -68,7 +86,7 @@ fn run() -> i32 {
     if !system::is_elevated() {
         if args.elevated {
             logln!("still not elevated after asking UAC");
-            return 1;
+            return code::FAILED;
         }
         let mut forward = args.forward();
         forward.push("--elevated".into());
@@ -84,7 +102,7 @@ fn run() -> i32 {
         if !args.silent {
             message_box(msg);
         }
-        return 1;
+        return code::FAILED;
     }
 
     // An uninstaller inside the folder it deletes runs from a temporary copy instead.
@@ -95,12 +113,35 @@ fn run() -> i32 {
         system::delete_on_reboot(&exe);
     }
 
+    // One setup at a time per install (an update from the app and a double-click, say).
+    let Some(_running) = system::SingleRun::acquire(&format!("Global\\ClueHostSetup-{}", job.names.product)) else {
+        let msg = "Another ClueHost setup is running. Wait for it to finish.";
+        logln!("{msg}");
+        if !args.silent {
+            message_box(msg);
+        }
+        return code::BUSY;
+    };
+
+    // Going back a version needs `--allow-downgrade` (the app's roll back); the same version
+    // installs again, as a repair.
+    if let Existing::Installer { version, .. } = &job.existing {
+        if args.mode() == Mode::Install && !args.allow_downgrade && plan::is_newer(version, plan::version()) {
+            let msg = format!("ClueHost {version} is installed, newer than this setup ({}).", plan::version());
+            logln!("{msg}");
+            if !args.silent {
+                message_box(&msg);
+            }
+            return code::NEWER_INSTALLED;
+        }
+    }
+
     let code = if args.silent { silent(&job, &args) } else { ui::run(job, &args) };
     logln!("exit {code}");
     code
 }
 
-/// `--silent`: the same steps, no window. 0 done, 3010 done but restart Windows, 1 failed.
+/// `--silent`: the same steps, no window. Returns OK, RESTART or FAILED.
 fn silent(job: &Job, args: &Args) -> i32 {
     let mut last = -1;
     let mut report = |r: steps::Report| {
@@ -123,14 +164,14 @@ fn silent(job: &Job, args: &Args) -> i32 {
                 system::open_as_user(&job.dir.join("cluehost-app.exe"));
             }
             if outcome.restart_required {
-                3010
+                code::RESTART
             } else {
-                0
+                code::OK
             }
         }
         Err(e) => {
             logln!("failed: {e}");
-            1
+            code::FAILED
         }
     }
 }
@@ -140,7 +181,7 @@ fn relocate(exe: &Path, args: &Args, dir: &Path) -> i32 {
     let copy = std::env::temp_dir().join(format!("cluehost-uninstall-{}.exe", std::process::id()));
     if let Err(e) = std::fs::copy(exe, &copy) {
         logln!("could not copy the uninstaller to {}: {e}", copy.display());
-        return 1;
+        return code::FAILED;
     }
     let mut forward = args.forward();
     forward.retain(|a| a != "--elevated");
@@ -154,7 +195,7 @@ fn relocate(exe: &Path, args: &Args, dir: &Path) -> i32 {
         Ok(_) => 0,
         Err(e) => {
             logln!("could not start {}: {e}", copy.display());
-            1
+            code::FAILED
         }
     }
 }

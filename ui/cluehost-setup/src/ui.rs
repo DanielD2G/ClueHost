@@ -96,7 +96,7 @@ fn open(job: Job, mode: Mode, launch: bool, preview: Option<String>, cx: &mut Ap
     });
     if let Err(e) = opened {
         logln!("could not open the window: {e:#}");
-        EXIT.store(1, Ordering::SeqCst);
+        EXIT.store(crate::code::FAILED, Ordering::SeqCst);
         cx.quit();
     }
 }
@@ -208,7 +208,7 @@ impl Setup {
         match msg {
             Msg::Progress(r) => self.report = r,
             Msg::Finished(Ok(outcome)) => {
-                EXIT.store(if outcome.restart_required { 3010 } else { 0 }, Ordering::SeqCst);
+                EXIT.store(if outcome.restart_required { crate::code::RESTART } else { crate::code::OK }, Ordering::SeqCst);
                 self.report.progress = 1.;
                 // `--launch` with the window: open the app as soon as it's ready.
                 if self.launch && self.mode == Mode::Install && !outcome.restart_required {
@@ -219,7 +219,7 @@ impl Setup {
             }
             Msg::Finished(Err(e)) => {
                 logln!("failed: {e}");
-                EXIT.store(1, Ordering::SeqCst);
+                EXIT.store(crate::code::FAILED, Ordering::SeqCst);
                 self.error = e;
                 self.screen = Screen::Failed;
             }
@@ -252,7 +252,7 @@ impl Setup {
             return;
         }
         if self.screen == Screen::Start {
-            EXIT.store(1602, Ordering::SeqCst); // cancelled, as msiexec says it
+            EXIT.store(crate::code::CANCELLED, Ordering::SeqCst);
         }
         window.remove_window();
         cx.quit();
