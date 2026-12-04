@@ -89,4 +89,7 @@
     <string name="stream_shortcut_key_unsupported">%1$s không thể dùng trong phím tắt: chạm để bỏ ra.</string>
     <string name="stream_shortcut_no_keyboard">Chưa gửi phím tắt: thiết bị này không được phép gửi bàn phím đến PC.</string>
     <string name="stream_shortcut_not_sent">Chưa gửi phím tắt: luồng hiện không nhận đầu vào.</string>
+    <string name="stream_diagnostics">Chẩn đoán luồng &amp; thiết bị</string>
+    <string name="diagnostics_copy">Sao chép chẩn đoán</string>
+    <string name="diagnostics_copied">Đã sao chép chẩn đoán</string>
 </resources>

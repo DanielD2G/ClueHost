@@ -230,6 +230,8 @@ public final class NightjarJni {
 
     public static native int getPhaseLockLeadUs();
 
+    public static native boolean getAudioStreamStats(long[] out);
+
     public static native long sessionNowUs();
 
     public static native boolean hostSupportsControlMessage(int messageType);

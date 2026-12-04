@@ -504,7 +504,7 @@ public class StreamMenuTest {
         List<StreamMenu.Entry> page = StreamMenu.overlayPage(options);
         assertEquals(Arrays.asList(OVERLAY_OFF, OVERLAY_MICRO, OVERLAY_COMPACT, OVERLAY_STATISTICS, OVERLAY_DEBUG,
                         OVERLAY_TOP_LEFT, OVERLAY_TOP_RIGHT, OVERLAY_BOTTOM_LEFT, OVERLAY_BOTTOM_RIGHT,
-                        OVERLAY_COPY, STREAM_HEALTH, LATENCY_TEST),
+                        OVERLAY_COPY, STREAM_DIAGNOSTICS, STREAM_HEALTH, LATENCY_TEST, PROBLEM_REPORT),
                 items(page));
         assertEquals("Off comes first", StreamMenu.Section.OVERLAY_STYLE, page.get(0).section);
         assertEquals(Boolean.FALSE, page.get(0).checked);

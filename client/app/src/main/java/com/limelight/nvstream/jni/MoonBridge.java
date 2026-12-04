@@ -988,8 +988,26 @@ public class MoonBridge implements MoonBridgeConstants {
         return NightjarJni.isAvailable() ? NightjarJni.getWireBytesReceived() : 0L;
     }
 
+    public static final int AUDIO_STATS_FIELDS = 5;
+    public static final int AUDIO_STAT_CODEC = 0;
+    public static final int AUDIO_STAT_CHANNELS = 1;
+    public static final int AUDIO_STAT_SAMPLE_RATE = 2;
+    public static final int AUDIO_STAT_BIT_DEPTH = 3;
+    public static final int AUDIO_STAT_WIRE_BYTES = 4;
+
+    public static final int AUDIO_CODEC_OPUS = 1;
+    public static final int AUDIO_CODEC_PCM = 2;
+    public static final int AUDIO_CODEC_AC3 = 4;
+    public static final int AUDIO_CODEC_EAC3 = 8;
+
     public static int getPhaseLockLeadUs() {
         return NightjarJni.isAvailable() ? NightjarJni.getPhaseLockLeadUs() : Integer.MIN_VALUE;
+    }
+
+    /** Fills {@code out} (length {@link #AUDIO_STATS_FIELDS}) with active audio codec/format/bytes telemetry. */
+    public static boolean getAudioStreamStats(long[] out) {
+        return out != null && out.length >= AUDIO_STATS_FIELDS
+                && NightjarJni.isAvailable() && NightjarJni.getAudioStreamStats(out);
     }
 
     public static boolean sendDisplayCaps(boolean hdr, float maxNits, float maxAverageNits, float minNits) {

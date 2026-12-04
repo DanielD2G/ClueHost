@@ -1983,3 +1983,6 @@
 ["Render the mouse cursor locally in Desktop pointer and Automatic modes for zero cursor lag.", "Sıfır imleç gecikmesi için Masaüstü işaretçisi ve Otomatik modlarında fare imlecini yerel olarak çizer."]
 ["Host order", "Ana bilgisayar sırası"]
 ["Not added", "Eklenmedi"]
+["Copy stats", "İstatistikleri kopyala"]
+["Stream & device diagnostics", "Akış ve cihaz tanılaması"]
+["Copy diagnostics", "Tanılamayı kopyala"]

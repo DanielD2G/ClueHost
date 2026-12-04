@@ -1983,3 +1983,6 @@
 ["Render the mouse cursor locally in Desktop pointer and Automatic modes for zero cursor lag.", "在“桌面指针”和“自动”模式下本地渲染鼠标光标，实现零光标延迟。"]
 ["Host order", "主机顺序"]
 ["Not added", "未添加"]
+["Copy stats", "复制统计信息"]
+["Stream & device diagnostics", "串流与设备诊断"]
+["Copy diagnostics", "复制诊断信息"]

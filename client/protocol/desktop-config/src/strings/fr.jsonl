@@ -1983,3 +1983,6 @@
 ["Render the mouse cursor locally in Desktop pointer and Automatic modes for zero cursor lag.", "Affiche le curseur localement en modes Pointeur du bureau et Automatique pour zéro latence du curseur."]
 ["Host order", "Ordre de l’hôte"]
 ["Not added", "Non ajouté"]
+["Copy stats", "Copier les stats"]
+["Stream & device diagnostics", "Diagnostics du flux et de l’appareil"]
+["Copy diagnostics", "Copier les diagnostics"]

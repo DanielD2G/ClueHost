@@ -25,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 public final class ProblemReport {
     private static volatile String decoderDiagnostics = "No decoder configured in this app process.";
     private static volatile String audioDiagnostics = "No audio output configured in this app process.";
+    private static volatile String streamDiagnostics = "";
     private static final int MAX_CONTROLLER_RUMBLE_ENTRIES = 8;
     private static final java.util.LinkedHashMap<String, String> CONTROLLER_RUMBLE =
             new java.util.LinkedHashMap<>();
@@ -36,6 +37,26 @@ public final class ProblemReport {
 
     public static void setAudioDiagnostics(String diagnostics) {
         audioDiagnostics = diagnostics;
+    }
+
+    /** Records a redacted stream & device diagnostics snapshot from an active stream for ProblemReport. */
+    public static void setStreamDiagnostics(String diagnostics) {
+        streamDiagnostics = diagnostics == null ? "" : diagnostics;
+    }
+
+    static String streamDiagnosticsSection() {
+        String raw = streamDiagnostics;
+        if (raw == null || raw.trim().isEmpty()) return "";
+        StringBuilder out = new StringBuilder("Last stream & device diagnostics:\n");
+        for (String line : raw.split("\n")) {
+            String trimmed = line.trim();
+            if (trimmed.isEmpty()) continue;
+            String safe = RedactedLog.redact(trimmed);
+            if (safe != null && !safe.isEmpty()) {
+                out.append(safe).append('\n');
+            }
+        }
+        return out.length() > "Last stream & device diagnostics:\n".length() ? out.append('\n').toString() : "";
     }
 
     /** Records privacy-safe controller vibrator IDs, amplitude flags, and rumble route for ProblemReport. */
@@ -190,6 +211,7 @@ public final class ProblemReport {
         String text = header()
                 + RecentStreams.section()
                 + engineSection()
+                + streamDiagnosticsSection()
                 + "Last decoder configuration:\n" + decoderDiagnostics + "\n\n"
                 + "Last audio configuration:\n" + audioDiagnostics + "\n\n"
                 + controllerRumbleSection()

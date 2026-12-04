@@ -41,7 +41,8 @@ public final class StreamMenu {
         RECONNECT, DISCONNECT, CONFIRM_DISCONNECT, QUIT_GAME, END_SESSION, END_HOST_SESSION, CLOSE_GAME,
         NATIVE_PAGE, NATIVE_RESUME, SUSPEND_GAME, RESUME_GAME, SAVE_CLIP, RECORD, SHORTCUTS, CLOSE,
         OVERLAY_OFF, OVERLAY_MICRO, OVERLAY_COMPACT, OVERLAY_STATISTICS, OVERLAY_DEBUG,
-        OVERLAY_TOP_LEFT, OVERLAY_TOP_RIGHT, OVERLAY_BOTTOM_LEFT, OVERLAY_BOTTOM_RIGHT, OVERLAY_COPY, STREAM_HEALTH, LATENCY_TEST
+        OVERLAY_TOP_LEFT, OVERLAY_TOP_RIGHT, OVERLAY_BOTTOM_LEFT, OVERLAY_BOTTOM_RIGHT,
+        OVERLAY_COPY, STREAM_DIAGNOSTICS, STREAM_HEALTH, LATENCY_TEST, PROBLEM_REPORT
     }
 
     public enum Section {
@@ -58,6 +59,11 @@ public final class StreamMenu {
 
     /** {@code MAIN} is the selected module's own page; the others open one level down from it. */
     public enum Page { MAIN, SHORTCUTS, EDITOR, OVERLAY, NATIVE }
+
+    /** Exposes the Overlay and diagnostics page items for unit tests without expanding package visibility. */
+    public static List<Item> overlayPageItemsForTesting(Options options) {
+        return StreamMenuCatalog.items(StreamMenuCatalog.overlayPage(options));
+    }
 
     /**
      * What the Control Center keeps between two openings in one stream: the module it showed and the card or row the

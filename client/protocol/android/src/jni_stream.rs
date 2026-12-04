@@ -114,6 +114,22 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_getPhaseLockL
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_getAudioStreamStats(
+    env: JNIEnv,
+    _: JClass,
+    out: jni::objects::JLongArray,
+) -> jboolean {
+    if out.is_null() || env.get_array_length(&out).unwrap_or(0) < 5 {
+        return JNI_FALSE;
+    }
+    let stats = crate::renderers::audio_stream_stats();
+    if stats[0] == 0 {
+        return JNI_FALSE;
+    }
+    jbool(env.set_long_array_region(&out, 0, &stats).is_ok())
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_hostSupportsControlMessage(
     _: JNIEnv,
     _: JClass,

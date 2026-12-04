@@ -89,4 +89,7 @@
     <string name="stream_shortcut_key_unsupported">%1$s bir kısayolda kullanılamaz: çıkarmak için dokunun.</string>
     <string name="stream_shortcut_no_keyboard">Kısayol gönderilmedi: bu cihazın bilgisayara klavye girişi gönderme izni yok.</string>
     <string name="stream_shortcut_not_sent">Kısayol gönderilmedi: yayın şu anda giriş kabul etmiyor.</string>
+    <string name="stream_diagnostics">Akış ve cihaz tanılaması</string>
+    <string name="diagnostics_copy">Tanılamayı kopyala</string>
+    <string name="diagnostics_copied">Tanılama kopyalandı</string>
 </resources>

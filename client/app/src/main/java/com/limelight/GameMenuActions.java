@@ -380,8 +380,15 @@ final class GameMenuActions {
             case OVERLAY_STATISTICS: action = () -> game.overlays.showPerformanceOverlay(PerformanceOverlay.MODE_STATISTICS); break;
             case OVERLAY_DEBUG: action = () -> game.overlays.showPerformanceOverlay(PerformanceOverlay.MODE_DEBUG); break;
             case OVERLAY_COPY: action = game.overlays::copyPerformanceStats; break;
+            case STREAM_DIAGNOSTICS: action = game.overlays::showStreamDiagnostics; break;
             case STREAM_HEALTH: action = doctor::show; break;
             case LATENCY_TEST: action = hostActions::runLatencyTest; break;
+            case PROBLEM_REPORT:
+                action = () -> {
+                    com.limelight.utils.ProblemReport.setStreamDiagnostics(game.overlays.buildStreamDiagnosticsText());
+                    com.limelight.utils.ProblemReport.show(game);
+                };
+                break;
             default: break;
         }
         // Like every menu action, it runs once the menu has closed and the stream has focus again.

@@ -1983,3 +1983,6 @@
 ["Render the mouse cursor locally in Desktop pointer and Automatic modes for zero cursor lag.", "在「桌面指標」和「自動」模式下於本機算繪滑鼠游標，實現零游標延遲。"]
 ["Host order", "主機順序"]
 ["Not added", "未加入"]
+["Copy stats", "複製統計資料"]
+["Stream & device diagnostics", "串流與裝置診斷"]
+["Copy diagnostics", "複製診斷資訊"]

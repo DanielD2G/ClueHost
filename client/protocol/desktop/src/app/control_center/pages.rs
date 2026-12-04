@@ -15,6 +15,7 @@ use super::*;
 pub(super) struct Host<'a> {
     pub(super) ctx: &'a egui::Context,
     pub(super) window: *mut SDL_Window,
+    pub(super) renderer_name: &'a str,
     pub(super) s: &'a mut Streaming,
     pub(super) pads: &'a mut Gamepads,
     pub(super) shortcuts: &'a mut shortcuts::Shortcuts,
@@ -540,7 +541,46 @@ impl Host<'_> {
             }
             // The page is theirs alone: who waits to join and the guests show without a fold to open.
             "guests" => show_guests_section(ui, s),
-            "export_statistics" => if menu_style::action(ui, Icon::Download, tr("Export statistics (last hour)"), None).clicked() { s.export_statistics = true; },
+            "export_statistics" => {
+                if menu_style::action(ui, Icon::ClipboardDown, tr("Copy stats"), None).clicked() {
+                    let report = s.overlay_copy_text();
+                    if !report.is_empty() {
+                        s.copy_report(&report);
+                    }
+                }
+                let renderer_name = self.renderer_name;
+                menu_style::fold(ui, "stream-diagnostics", Icon::Pulse, tr("Stream & device diagnostics"), |ui| {
+                    let diag = s.diagnostics_text(VERSION, renderer_name);
+                    let mut view = diag.as_str();
+                    egui::ScrollArea::vertical()
+                        .id_salt("stream-diagnostics-scroll")
+                        .max_height(210.0)
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::TextEdit::multiline(&mut view)
+                                    .font(egui::TextStyle::Monospace)
+                                    .desired_width(f32::INFINITY)
+                                    .interactive(true)
+                                    .lock_focus(false),
+                            );
+                        });
+                    ui.add_space(theme::space::XS);
+                    ui.horizontal_wrapped(|ui| {
+                        if menu_style::button(ui, tr("Copy diagnostics")).clicked() {
+                            s.copy_report(&s.diagnostics_text(VERSION, renderer_name));
+                        }
+                        if menu_style::button(ui, tr("Report a problem")).clicked() {
+                            s.export_problem_report = true;
+                        }
+                    });
+                });
+                if menu_style::action(ui, Icon::Download, tr("Export statistics (last hour)"), None).clicked() {
+                    s.export_statistics = true;
+                }
+                if menu_style::action(ui, Icon::File, tr("Report a problem"), None).clicked() {
+                    s.export_problem_report = true;
+                }
+            }
             "help" => {
                 if menu_style::action(ui, Icon::Help, tr("Shortcuts & help"), Some(shortcuts::Action::StreamShortcuts)).clicked() {
                     s.shortcut_sheet = Some(stream::Sheet::FromMenu);

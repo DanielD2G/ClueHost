@@ -434,6 +434,12 @@ impl AudioRenderer for Audio {
             self.shared.notify(Notice::PassthroughOpus);
         }
         let channels = decoder.channels();
+        let sample_rate = if setup.opus.sample_rate > 0 { setup.opus.sample_rate } else { 48_000 };
+        let bit_depth = if setup.codec == CODEC_PCM { 16 } else { 32 };
+        self.shared.counters.audio_codec.store(setup.codec, Ordering::Relaxed);
+        self.shared.counters.audio_sample_rate.store(sample_rate, Ordering::Relaxed);
+        self.shared.counters.audio_bit_depth.store(bit_depth, Ordering::Relaxed);
+        self.shared.counters.audio_bytes.store(0, Ordering::Relaxed);
         self.channels = channels;
         self.last_device_gen = self.shared.audio_devices_changed.load(Ordering::Acquire);
         #[cfg(windows)]
@@ -490,6 +496,9 @@ impl AudioRenderer for Audio {
     }
 
     fn play(&mut self, packet: Option<&[u8]>) {
+        if let Some(bytes) = packet {
+            self.shared.counters.audio_bytes.fetch_add(bytes.len() as u64, Ordering::Relaxed);
+        }
         self.maybe_reopen_on_hotplug();
         let Some(playout) = self.playout.as_ref() else {
             return;

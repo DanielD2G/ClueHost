@@ -354,7 +354,8 @@ pub(crate) fn draw_overlay(gui: &mut Gui, window: *mut SDL_Window, renderer: *mu
                 }
             }
         } else if s.menu_visible && overlay.session_page.is_none() {
-            shortcuts_changed |= control_center::show(&ctx, window, s, overlay, pads, shortcuts, &title);
+            let renderer_name = sdl::renderer_name(renderer);
+            shortcuts_changed |= control_center::show(&ctx, window, &renderer_name, s, overlay, pads, shortcuts, &title);
         } else {
             s.settle_bitrate_slider(nightjar_desktop_ui::stream_overlay_widgets::take_pending_bitrate_slider(&ctx));
         }

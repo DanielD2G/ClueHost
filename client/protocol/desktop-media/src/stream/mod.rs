@@ -211,8 +211,8 @@ mod types;
 
 pub use types::{
     host_client_for, prune_teardowns, reap_session, sheet_chord, spawn_background, Display, Exit,
-    Facts, LaunchPlan, Overlay, OverlayChange, Sheet, SheetChord, Teardown, Wait, LATENCY_CSV,
-    TOAST_SHOWN,
+    Facts, HostDiagnostics, LaunchPlan, Overlay, OverlayChange, Sheet, SheetChord, Teardown, Wait,
+    LATENCY_CSV, TOAST_SHOWN,
 };
 use state::*;
 use types::*;
@@ -511,6 +511,7 @@ pub struct Streaming {
     /// Microphone only: asks the PC whether another device's microphone plays instead.
     microphone_busy: Option<MicrophoneBusyWatch>,
     pub export_statistics: bool,
+    pub export_problem_report: bool,
     statistics: VecDeque<String>,
     pub menu_visible: bool,
     /// Whether the UI's Session page is open (synced by the UI shell each frame).
@@ -561,6 +562,7 @@ pub struct Streaming {
     last_counters: (u64, u64, u64, u64, u64, u64, u64),
     last_video_bytes: u64,
     last_wire_bytes: u64,
+    last_audio_bytes: u64,
     host_average: HostAverage,
     /// Early frames and fallbacks at the last overlay update.
     last_early: (u64, u64),

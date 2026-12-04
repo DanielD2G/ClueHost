@@ -1983,3 +1983,6 @@
 ["Render the mouse cursor locally in Desktop pointer and Automatic modes for zero cursor lag.", "데스크톱 포인터 및 자동 모드에서 커서 지연을 없애기 위해 마우스 커서를 로컬에서 그립니다."]
 ["Host order", "호스트 순서"]
 ["Not added", "추가되지 않음"]
+["Copy stats", "통계 복사"]
+["Stream & device diagnostics", "스트림 및 기기 진단"]
+["Copy diagnostics", "진단 복사"]

@@ -671,6 +671,22 @@ impl App {
         if streaming.export_statistics {
             streaming.save_statistics(&self.store.dir().join("statistics"));
         }
+        if std::mem::take(&mut streaming.export_problem_report) {
+            let renderer_name = sdl::renderer_name(self.renderer);
+            let diag = streaming.diagnostics_text(VERSION, &renderer_name);
+            let header = format!(
+                "Nightjar {VERSION} / {} {}\nRenderer {renderer_name} (decoder setting {:?})\n\
+                Redacted logs, oldest line first; addresses, PC names, user folders, PINs and credentials are removed.\n\n\
+                Stream & device diagnostics:\n{diag}",
+                std::env::consts::OS,
+                std::env::consts::ARCH,
+                self.launcher.settings.decoder,
+            );
+            match logfile::logs_dir().and_then(|dir| logfile::write_report(&dir, &header)) {
+                Ok(_) => streaming.show_toast(tr("Problem report saved.")),
+                Err(e) => streaming.show_toast(format!("{}: {e}", tr("Could not save the report"))),
+            }
+        }
         let pad_active = super::controllers_allowed_for(
             streaming,
             self.window,

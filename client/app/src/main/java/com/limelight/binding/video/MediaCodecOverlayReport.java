@@ -141,6 +141,48 @@ final class MediaCodecOverlayReport {
         return "Discarded before display: " + drops;
     }
 
+    static String formatAudioDiagnosticsLine(int codec, int bitrateKbps, int channels, int sampleRateHz, int bitDepth) {
+        if (codec == 0 && channels <= 0) return null;
+        StringBuilder sb = new StringBuilder("Audio: ");
+        boolean any = false;
+        String codecName = codec == MoonBridge.AUDIO_CODEC_OPUS ? "Opus"
+                : codec == MoonBridge.AUDIO_CODEC_PCM ? "PCM"
+                : codec == MoonBridge.AUDIO_CODEC_AC3 ? "AC-3"
+                : codec == MoonBridge.AUDIO_CODEC_EAC3 ? "E-AC-3"
+                : null;
+        if (codecName != null) {
+            sb.append(codecName);
+            any = true;
+        }
+        if (bitrateKbps > 0) {
+            if (any) sb.append(" · ");
+            sb.append(bitrateKbps).append(" kbps");
+            any = true;
+        }
+        if (channels > 0) {
+            if (any) sb.append(" · ");
+            sb.append(channels == 2 ? "stereo"
+                    : channels == 6 ? "5.1"
+                    : channels == 8 ? "7.1"
+                    : channels + " ch");
+            any = true;
+        }
+        if (sampleRateHz > 0) {
+            if (any) sb.append(" · ");
+            if (sampleRateHz % 1000 == 0) {
+                sb.append(sampleRateHz / 1000).append(" kHz");
+            } else {
+                sb.append(String.format(Locale.US, "%.1f kHz", sampleRateHz / 1000.0));
+            }
+            any = true;
+        }
+        if (bitDepth > 0) {
+            if (any) sb.append(" · ");
+            sb.append(bitDepth).append("-bit");
+        }
+        return sb.toString();
+    }
+
     static void updatePerformanceOverlay(MediaCodecDecoderRenderer r) {
         MediaCodecTelemetry t = r.telemetry;
         VideoStatsFps fps = t.overlayFps;
@@ -243,6 +285,9 @@ final class MediaCodecOverlayReport {
                 formatPacingDropsLine(r.frameLatencyStats.describeDrops(0), r.refreshSlots.shared()) : null;
         if (dropsLine != null) decode.append('\n').append(dropsLine);
         decode.append('\n').append(r.vulkanHelper.upscalingStats());
+        String audioLine = formatAudioDiagnosticsLine(
+                t.audioCodec, t.audioBitrateKbps, t.audioChannels, t.audioSampleRateHz, t.audioBitDepth);
+        if (audioLine != null) decode.append('\n').append(audioLine);
         decode.append('\n').append(t.thermalStats());
         decode.append('\n').append(t.latencyOverlay);
         double[][] timings = t.latencySummary;

@@ -539,6 +539,110 @@ final class GameOverlays {
         game.messages.alert(R.string.overlay_copied, Toast.LENGTH_SHORT);
     }
 
+    /** Formats a copyable plain-text Stream & device diagnostics snapshot for Control Center and ProblemReport. */
+    static String formatStreamDiagnostics(String clientVersion, int androidSdk, String deviceModel, String hardware,
+                                          String engineSummary, String hostName, String hostVersion,
+                                          String hostGitCommit, String hostOs, String hostGpu, String hostGpuDriver,
+                                          String appName, CharSequence debugStats) {
+        StringBuilder out = new StringBuilder();
+        out.append("Client\n");
+        out.append("  Nightjar: ").append(clientVersion).append(" (Android API ").append(androidSdk).append(")\n");
+        if (deviceModel != null && !deviceModel.trim().isEmpty()) {
+            out.append("  Device: ").append(deviceModel.trim());
+            if (hardware != null && !hardware.trim().isEmpty()) {
+                out.append(" (").append(hardware.trim()).append(')');
+            }
+            out.append('\n');
+        }
+        if (engineSummary != null && !engineSummary.trim().isEmpty()) {
+            out.append("  Engine: ").append(engineSummary.trim()).append('\n');
+        }
+        out.append("\nHost\n");
+        if (hostName != null && !hostName.trim().isEmpty()) {
+            out.append("  PC: ").append(hostName.trim()).append('\n');
+        }
+        if (hostVersion != null && !hostVersion.trim().isEmpty()) {
+            out.append("  Version: ").append(hostVersion.trim());
+            if (hostGitCommit != null && !hostGitCommit.trim().isEmpty()) {
+                out.append(" (").append(hostGitCommit.trim()).append(')');
+            }
+            out.append('\n');
+        }
+        if (hostOs != null && !hostOs.trim().isEmpty()) {
+            out.append("  OS: ").append(hostOs.trim()).append('\n');
+        }
+        if (hostGpu != null && !hostGpu.trim().isEmpty()) {
+            out.append("  GPU: ").append(hostGpu.trim()).append('\n');
+        }
+        if (hostGpuDriver != null && !hostGpuDriver.trim().isEmpty()) {
+            out.append("  Driver: ").append(hostGpuDriver.trim()).append('\n');
+        }
+        out.append("\nStream\n");
+        if (appName != null && !appName.trim().isEmpty()) {
+            out.append("  App: ").append(appName.trim()).append('\n');
+        }
+        if (debugStats != null && debugStats.length() > 0) {
+            for (String line : debugStats.toString().split("\n")) {
+                if (!line.trim().isEmpty()) {
+                    out.append("  ").append(line).append('\n');
+                }
+            }
+        }
+        return out.toString();
+    }
+
+    String buildStreamDiagnosticsText() {
+        com.limelight.nvstream.http.ComputerDetails details = game.conn != null ? game.conn.getHostDetails() : null;
+        String pcUuid = details != null ? details.uuid : game.getIntent().getStringExtra(Game.EXTRA_PC_UUID);
+        com.limelight.nativeapi.NativeCapabilities caps =
+                com.limelight.nativeapi.NativeCapabilities.parseOptional(com.limelight.nativeapi.KnownCapabilities.of(pcUuid));
+        String hostName = details != null ? details.displayName() : game.getIntent().getStringExtra(Game.EXTRA_PC_NAME);
+        String hostVersion = caps != null && caps.hostVersion != null ? caps.hostVersion
+                : (details != null && details.caps != null ? details.caps.hostVersion() : null);
+        String appName = game.app != null ? game.app.getAppName() : game.getIntent().getStringExtra(Game.EXTRA_APP_NAME);
+        String deviceModel = android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL;
+        return formatStreamDiagnostics(
+                BuildConfig.VERSION_NAME,
+                android.os.Build.VERSION.SDK_INT,
+                deviceModel,
+                android.os.Build.HARDWARE,
+                com.limelight.nvstream.jni.StreamEngine.summary(),
+                hostName,
+                hostVersion,
+                caps != null ? caps.hostGitCommit : null,
+                caps != null ? caps.hostOs : null,
+                caps != null ? caps.hostGpu : null,
+                caps != null ? caps.hostGpuDriver : null,
+                appName,
+                hardwarePerformanceText(true));
+    }
+
+    void showStreamDiagnostics() {
+        String text = buildStreamDiagnosticsText();
+        com.limelight.utils.ProblemReport.setStreamDiagnostics(text);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(game);
+        TextView view = new TextView(game);
+        int pad = Math.round(16f * game.getResources().getDisplayMetrics().density);
+        view.setPadding(pad, pad / 2, pad, pad / 2);
+        view.setTypeface(android.graphics.Typeface.MONOSPACE);
+        view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f);
+        view.setTextIsSelectable(true);
+        view.setText(text);
+        scroll.addView(view);
+        androidx.appcompat.app.AlertDialog dialog = new com.limelight.ui.NavigationDialogBuilder(game)
+                .setTitle(R.string.stream_diagnostics)
+                .setView(scroll)
+                .setPositiveButton(R.string.diagnostics_copy, (d, which) -> {
+                    ClipboardManager clipboard = (ClipboardManager) game.getSystemService(Context.CLIPBOARD_SERVICE);
+                    clipboard.setPrimaryClip(ClipData.newPlainText(game.getString(R.string.stream_diagnostics), text));
+                    game.messages.alert(R.string.diagnostics_copied, Toast.LENGTH_SHORT);
+                })
+                .setNeutralButton(R.string.report_problem, (d, which) -> com.limelight.utils.ProblemReport.show(game))
+                .setNegativeButton(android.R.string.ok, null)
+                .create();
+        game.menuActions.showStreamDialog(dialog);
+    }
+
     // The reason HDR was left off although the setting is on: the status line each stream
     // and a message once per PC (notice does both).
     void refuseHdr(HdrPolicy.Refusal refusal) {
