@@ -17,7 +17,7 @@ How ClueHost is versioned, built and released. The same rules as the Clue client
   |---|---|
   | Host (`sunshine.exe --version`, the web UI, the control pipe, and `ClueHostVersion` in `/serverinfo` for paired clients over HTTPS; `appversion` there is the GameStream protocol version and does not change) | [`cmake/prep/build_version.cmake`](../../cmake/prep/build_version.cmake) reads `VERSION.txt`; `BUILD_VERSION` overrides it |
   | Windows file versions and the interim MSI | the numeric part, `X.Y.Z` |
-  | Desktop app and tools (`ui/`) | the `version` in each `ui/*/Cargo.toml`, kept equal to `VERSION.txt` (CI checks it); the app shows the host's version |
+  | Desktop app and tools (`ui/`) | the `version` in each `ui/*/Cargo.toml`, kept equal to `VERSION.txt` (CI checks it); `cluehost-app.exe`'s file version shows the build version (`CLUEHOST_VERSION`, set by CI), and the app shows the host's version |
   | Installer (`ClueHostSetup-<version>.exe`) | `build.ps1 -Version`, which CI passes from the build version |
 
 - **Builds:** a release builds exactly the tag's version (`0.1.0`, `0.1.0-rc.1`). CI builds of pull

@@ -132,10 +132,10 @@ function(sunshine_add_windows_versioninfo target_name)
     set(_rc_file "${SUNSHINE_WINDOWS_VERSIONINFO_DIR}/${_target_id}_versioninfo.rc")
 
     if(NOT TARGET "${_rc_target}")
-        set(_versioninfo_file_description "${target_name}")
+        set(_versioninfo_file_description "ClueHost ${target_name}")
         set(_versioninfo_internal_name "${target_name}")
         set(_versioninfo_original_filename "${target_name}.exe")
-        set(_versioninfo_product_name "${target_name}")
+        set(_versioninfo_product_name "ClueHost")
         configure_file(
             "${CMAKE_SOURCE_DIR}/src/platform/windows/tool_version.rc.in"
             "${_rc_file}"

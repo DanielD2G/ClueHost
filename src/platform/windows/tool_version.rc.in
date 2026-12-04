@@ -27,7 +27,7 @@ BEGIN
             VALUE "OriginalFilename", "@_versioninfo_original_filename@"
             VALUE "ProductName",      "@_versioninfo_product_name@"
             VALUE "ProductVersion",   "@PROJECT_VERSION_FULL@"
-            VALUE "LegalCopyright",   "https://raw.githubusercontent.com/LizardByte/Sunshine/master/LICENSE"
+            VALUE "LegalCopyright",   "Copyright (C) ClueHost contributors. GPL-3.0. Based on Vibepollo, Apollo and Sunshine (LizardByte)."
         END
     END
 
