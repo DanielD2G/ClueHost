@@ -372,7 +372,9 @@ impl Shell {
                     .font_weight(gpui::FontWeight::BOLD)
                     .child("ClueHost"),
             )
-            .when(waiting, |d| d.child(self.render_request_pill(animate, cx)))
+            .when(waiting, |d| {
+                d.child(self.render_request_pill(animate, window, cx))
+            })
             .child(self.render_nav_items(window, cx))
     }
 
@@ -416,32 +418,52 @@ impl Shell {
     }
 
     /// "1 request": the request closed with "Not now". Pulses and reopens the scene.
-    fn render_request_pill(&self, animate: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_request_pill(
+        &self,
+        animate: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let hover = hovered("request-pill", window, cx);
+        let t = ease_to(
+            motion::child_id("request-pill", "hot"),
+            hover.on,
+            motion::HOVER_MS,
+            window,
+            cx,
+        );
+        // The pulse is a box shadow, which gpui paints as a whole blurred rectangle under
+        // the element: an opaque backing keeps it from showing through the translucent fill.
         let pill = div()
             .id("request-pill")
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .h(px(40.))
             .mx(px(2.))
             .mb(px(14.))
-            .px(px(14.))
             .rounded(Theme::RAIL_RADIUS)
-            .bg(Theme::SELECTED)
-            .border_1()
-            .border_color(Theme::MENU_BORDER)
-            .hover(|d| d.bg(Theme::TAB_HOVER))
-            .text_size(px(14.))
-            .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(Theme::ACCENT)
+            .bg(Theme::SURFACE)
             .cursor_pointer()
             .on_click(cx.listener(|shell, _, window, cx| {
                 shell.set_section(Section::Pairing, cx);
                 shell.pairing.update(cx, |p, cx| p.reopen(window, cx));
                 cx.notify();
             }))
-            .child(dot(Dot::Request))
-            .child(REQUEST_CHIP);
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .h(px(40.))
+                    .px(px(14.))
+                    .rounded(Theme::RAIL_RADIUS)
+                    .bg(mix(Theme::SELECTED, Theme::TAB_HOVER, t))
+                    .border_1()
+                    .border_color(Theme::MENU_BORDER)
+                    .text_size(px(14.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(Theme::ACCENT)
+                    .child(dot(Dot::Request))
+                    .child(REQUEST_CHIP),
+            );
+        let pill = track_hover(pill, &hover);
         if !animate {
             return pill.into_any_element();
         }
