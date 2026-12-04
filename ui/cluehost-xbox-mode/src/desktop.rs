@@ -28,6 +28,8 @@ const XBOX_APP: &str = "XboxPcApp.exe";
 const APP_FRAME_CLASS: &str = "ApplicationFrameWindow";
 /// The app's own window, inside that frame while the app is in view.
 const APP_CORE_CLASS: &str = "Windows.UI.Core.CoreWindow";
+/// How long Windows may take to show a hidden window once it is the active one.
+const SHOW_DELAY: Duration = Duration::from_millis(400);
 /// The desktop and the taskbars: Windows brings these back by itself.
 const SHELL_CLASSES: [&str; 4] = [
     "Progman",
@@ -159,9 +161,13 @@ pub fn wait_for_shell(timeout: Duration) -> bool {
     }
 }
 
-/// Puts the saved windows back where they were and how they were shown. Returns how many.
-pub fn restore(saved: &[SavedWindow], foreground: Option<isize>) -> usize {
-    let mut restored = 0;
+/// Puts the saved windows back where they were and how they were shown. Returns the ones that
+/// Windows let this program put back: it refuses for a program that runs as administrator.
+///
+/// Windows can keep a window hidden although it is back, when it is put back while Windows is
+/// still leaving the mode. Such a window shows once it is made the active one.
+pub fn restore(saved: &[SavedWindow], foreground: Option<isize>) -> Vec<isize> {
+    let mut restored = Vec::new();
     for window in back_to_front(saved, still_open) {
         let placement = WINDOWPLACEMENT {
             flags: window.flags,
@@ -185,7 +191,9 @@ pub fn restore(saved: &[SavedWindow], foreground: Option<isize>) -> usize {
         let hwnd = window.hwnd as HWND;
         // SAFETY: the handle was just checked to be the same window of the same process.
         unsafe {
-            SetWindowPlacement(hwnd, &placement);
+            if SetWindowPlacement(hwnd, &placement) == 0 {
+                continue;
+            }
             SetWindowPos(
                 hwnd,
                 HWND_TOP,
@@ -195,8 +203,16 @@ pub fn restore(saved: &[SavedWindow], foreground: Option<isize>) -> usize {
                 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
             );
+            if is_cloaked(hwnd) {
+                SetForegroundWindow(hwnd);
+                // Windows shows it a moment later, and not if another window is activated first.
+                let deadline = Instant::now() + SHOW_DELAY;
+                while is_cloaked(hwnd) && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(30));
+                }
+            }
         }
-        restored += 1;
+        restored.push(window.hwnd);
     }
     if let Some(focused) = saved.iter().find(|w| Some(w.hwnd) == foreground) {
         if still_open(focused) {
@@ -209,13 +225,17 @@ pub fn restore(saved: &[SavedWindow], foreground: Option<isize>) -> usize {
     restored
 }
 
-/// Whether Windows minimized any of the saved windows (again) after they were restored.
-pub fn any_minimized(saved: &[SavedWindow]) -> bool {
+/// Whether any of the windows that were put back is out of view: minimized (again) by Windows,
+/// or still hidden by it.
+pub fn any_out_of_view(saved: &[SavedWindow], restored: &[isize]) -> bool {
     saved
         .iter()
-        .filter(|window| still_open(window))
-        // SAFETY: a plain query on a live window handle.
-        .any(|window| unsafe { IsIconic(window.hwnd as HWND) != 0 })
+        .filter(|window| restored.contains(&window.hwnd) && still_open(window))
+        // SAFETY: plain queries on a live window handle.
+        .any(|window| unsafe {
+            let hwnd = window.hwnd as HWND;
+            IsIconic(hwnd) != 0 || is_cloaked(hwnd)
+        })
 }
 
 /// Closes the Xbox app that Xbox mode opened as its home.

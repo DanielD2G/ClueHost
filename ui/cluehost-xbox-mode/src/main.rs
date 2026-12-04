@@ -42,6 +42,8 @@ const SETTLE_TIMEOUT: Duration = Duration::from_secs(5);
 const SHELL_TIMEOUT: Duration = Duration::from_secs(5);
 /// Margin for Windows to finish minimizing the windows once the taskbar is back.
 const MINIMIZE_DELAY: Duration = Duration::from_millis(400);
+/// How long the windows may take to stay in view once they are put back.
+const RESTORE_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long the Xbox app may take to close before it is ended.
 const XBOX_APP_PATIENCE: Duration = Duration::from_secs(2);
 
@@ -249,12 +251,16 @@ fn exit(fse: Option<&Fse>, store: &Path) -> Result<(), Failure> {
             desktop::wait_for_shell(SHELL_TIMEOUT);
             std::thread::sleep(MINIMIZE_DELAY);
         }
-        let restored = desktop::restore(&state.windows, state.foreground);
-        // In case Windows minimized them after this point: put them back once more.
-        std::thread::sleep(MINIMIZE_DELAY);
-        if desktop::any_minimized(&state.windows) {
-            desktop::restore(&state.windows, state.foreground);
-        }
+        // Windows can minimize the windows after this point, or keep one hidden although it is
+        // back: they are put back again until they stay in view.
+        let deadline = Instant::now() + RESTORE_TIMEOUT;
+        let restored = loop {
+            let restored = desktop::restore(&state.windows, state.foreground);
+            std::thread::sleep(MINIMIZE_DELAY);
+            if !desktop::any_out_of_view(&state.windows, &restored) || Instant::now() >= deadline {
+                break restored.len();
+            }
+        };
         if !state.xbox_app_was_running {
             desktop::close_xbox_app(XBOX_APP_PATIENCE);
         }
