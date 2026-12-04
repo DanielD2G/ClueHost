@@ -64,13 +64,13 @@ export const settings: Setting[] = [
   {
     key: 'rtss_frame_limit_type',
     label: 'RTSS sync mode',
-    description: 'Timing mode used by RTSS when capping FPS. Virtual displays and frame-generation games select their own optimal mode automatically.',
-    details: 'Virtual displays and frame-generation games use NVIDIA Reflex on NVIDIA GPUs and Front edge sync on other GPUs.',
+    description: 'Timing mode used by RTSS when capping FPS. Automatic picks the optimal mode for virtual displays and frame-generation games; choosing a specific mode overrides it.',
+    details: 'Automatic uses NVIDIA Reflex on NVIDIA virtual displays and frame-generation games, Front edge sync on other GPUs, and Asynchronous on physical displays. Any explicit choice here or in a device/game override takes precedence.',
     category: 'frame-limiting',
     group: 'RTSS',
-    control: { kind: 'select', options: [{ value: 'async', label: 'Asynchronous' }, { value: 'front edge sync', label: 'Front edge sync' }, { value: 'back edge sync', label: 'Back edge sync' }, { value: 'nvidia reflex', label: 'NVIDIA Reflex (NVIDIA only)' }] },
+    control: { kind: 'select', options: [{ value: 'auto', label: 'Automatic' }, { value: 'async', label: 'Asynchronous' }, { value: 'front edge sync', label: 'Front edge sync' }, { value: 'back edge sync', label: 'Back edge sync' }, { value: 'nvidia reflex', label: 'NVIDIA Reflex (NVIDIA only)' }] },
     aliases: { match: 'letters' },
-    default: 'async',
+    default: 'auto',
     cautionWhen: rtssReflexCaution,
   },
   {

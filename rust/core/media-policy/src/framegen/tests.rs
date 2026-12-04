@@ -27,16 +27,10 @@ fn automatic_capture_prefers_wgc_on_physical_and_virtual_displays() {
             for generation in ["none", "game-provided"] {
                 for rate in [Rate(59940), Rate(60000), Rate(120000)] {
                     for vrr in [false, true] {
-                        let policy = Policy::resolve(
-                            &config,
-                            rate,
-                            virtual_display,
-                            generation,
-                            false,
-                            false,
-                        )
-                        .unwrap()
-                        .with_vrr(&config, virtual_display, vrr);
+                        let policy =
+                            Policy::resolve(&config, rate, virtual_display, generation, false)
+                                .unwrap()
+                                .with_vrr(&config, virtual_display, vrr);
                         assert_eq!(policy.capture, "wgc", "{text}, {generation}");
                         assert_eq!(policy.rate, rate);
                     }
@@ -69,16 +63,10 @@ fn explicit_capture_choices_survive_virtual_display_and_framegen_policy() {
         for virtual_display in [false, true] {
             for generation in ["none", "game-provided"] {
                 for vrr in [false, true] {
-                    let policy = Policy::resolve(
-                        &config,
-                        Rate(59940),
-                        virtual_display,
-                        generation,
-                        true,
-                        false,
-                    )
-                    .unwrap()
-                    .with_vrr(&config, virtual_display, vrr);
+                    let policy =
+                        Policy::resolve(&config, Rate(59940), virtual_display, generation, true)
+                            .unwrap()
+                            .with_vrr(&config, virtual_display, vrr);
                     assert_eq!(policy.capture, expected, "{setting}, {generation}");
                 }
             }
@@ -89,20 +77,20 @@ fn explicit_capture_choices_survive_virtual_display_and_framegen_policy() {
 #[test]
 fn vrr_virtual_display_uses_fixed_1000_hz_without_changing_stream_rate() {
     let c = Config::default();
-    let p = Policy::resolve(&c, Rate(119880), true, "none", false, false)
+    let p = Policy::resolve(&c, Rate(119880), true, "none", false)
         .unwrap()
         .with_vrr(&c, true, true);
     assert_eq!(p.display_rate, Rate(1_000_000));
     assert_eq!(p.rate, Rate(119880));
     assert_eq!(p.capture, "wgc");
     let c = Config::parse("virtual_display_refresh=disabled\ncapture=ddx").unwrap();
-    let p = Policy::resolve(&c, Rate(119880), true, "none", false, false)
+    let p = Policy::resolve(&c, Rate(119880), true, "none", false)
         .unwrap()
         .with_vrr(&c, true, true);
     assert_eq!(p.display_rate, Rate(119880));
     assert_eq!(p.capture, "ddx");
     let c = Config::parse("virtual_display_refresh=fixed-1000-hz").unwrap();
-    let p = Policy::resolve(&c, Rate(59940), false, "none", false, false)
+    let p = Policy::resolve(&c, Rate(59940), false, "none", false)
         .unwrap()
         .with_vrr(&c, false, true);
     assert_eq!(p.display_rate, Rate(59940));
@@ -111,7 +99,7 @@ fn vrr_virtual_display_uses_fixed_1000_hz_without_changing_stream_rate() {
 fn vrr_respects_explicit_480_hz_virtual_display_refresh() {
     for value in ["480hz", "480", "fixed-480hz", "8x"] {
         let c = Config::parse(&format!("virtual_display_refresh={value}")).unwrap();
-        let p = Policy::resolve(&c, Rate(120_000), true, "none", false, false)
+        let p = Policy::resolve(&c, Rate(120_000), true, "none", false)
             .unwrap()
             .with_vrr(&c, true, true);
         assert_eq!(p.display_rate, Rate(480_000), "{value}");
@@ -131,8 +119,7 @@ fn a_device_display_mode_keeps_the_streams_limiter_rate() {
             let c = Config::parse(&format!("{setting}\nvirtual_display_refresh={mode}")).unwrap();
             for virtual_display in [false, true] {
                 let mut p =
-                    Policy::resolve(&c, Rate(116_000), virtual_display, "none", false, false)
-                        .unwrap();
+                    Policy::resolve(&c, Rate(116_000), virtual_display, "none", false).unwrap();
                 p.display_rate = display_rate(Rate(60_000), virtual_display, virtual_refresh(&c));
                 assert_eq!(p.rate, Rate(limit));
                 assert_eq!(
@@ -164,7 +151,7 @@ fn quoted_frame_rates_are_read_like_the_console_shows_them() {
     )
     .unwrap();
     assert_eq!(advertised(&c, false), (true, true, 30_000));
-    let p = Policy::resolve(&c, Rate(60_000), false, "none", false, false).unwrap();
+    let p = Policy::resolve(&c, Rate(60_000), false, "none", false).unwrap();
     assert_eq!(p.rate, Rate(30_000));
     let c =
         Config::parse("dd_refresh_rate_option=manual\ndd_manual_refresh_rate=\"119.88\"").unwrap();
@@ -198,20 +185,46 @@ fn inherited_framegen_keeps_explicit_capture_and_sync_contract() {
         "capture=ddx\nrtss_frame_limit_type=back_edge_sync\nrtss_allow_virtual_display_override=1",
     )
     .unwrap();
-    let p = Policy::resolve(&c, Rate(59940), true, "game-provided", false, false).unwrap();
+    // Explicit global `rtss_frame_limit_type` takes precedence over virtual-display auto-selection (Rubylight#144).
+    let p = Policy::resolve(&c, Rate(59940), true, "game-provided", false).unwrap();
     assert_eq!(p.display_rate, Rate(119880));
-    assert_eq!(p.sync_limiter, 1);
-    assert_eq!(p.capture, "ddx");
-    let p = Policy::resolve(&c, Rate(59940), true, "game-provided", false, true).unwrap();
     assert_eq!(p.sync_limiter, 2);
+    assert!(!p.automatic_sync);
+    assert_eq!(p.capture, "ddx");
     c.values
         .insert("virtual_display_refresh".into(), "enabled".into());
     assert_eq!(
-        Policy::resolve(&c, Rate(59940), true, "game-provided", false, false)
+        Policy::resolve(&c, Rate(59940), true, "game-provided", false)
             .unwrap()
             .display_rate,
         Rate(239_760)
     );
+}
+
+#[test]
+fn explicit_global_rtss_sync_mode_overrides_virtual_display_auto() {
+    // Explicit Front edge sync stays Front edge sync even on an NVIDIA virtual display (Rubylight#144).
+    let fes = Config::parse("rtss_frame_limit_type=front edge sync").unwrap();
+    let p = Policy::resolve(&fes, Rate(60_000), true, "none", false).unwrap();
+    assert!(!p.automatic_sync);
+    assert_eq!(p.clone().for_gpu(true).sync_limiter, SYNC_FRONT_EDGE);
+    assert_eq!(p.for_gpu(false).sync_limiter, SYNC_FRONT_EDGE);
+
+    // Explicit Asynchronous stays Async (0) even on a virtual display (nightjar#275).
+    let async_cfg = Config::parse("rtss_frame_limit_type=async").unwrap();
+    let p = Policy::resolve(&async_cfg, Rate(60_000), true, "none", false).unwrap();
+    assert!(!p.automatic_sync);
+    assert_eq!(p.clone().for_gpu(true).sync_limiter, 0);
+    assert_eq!(p.for_gpu(false).sync_limiter, 0);
+
+    // Explicit "auto" (or unset) keeps automatic Reflex on NVIDIA and Front edge sync on AMD.
+    for text in ["", "rtss_frame_limit_type=auto"] {
+        let auto_cfg = Config::parse(text).unwrap();
+        let p = Policy::resolve(&auto_cfg, Rate(60_000), true, "none", false).unwrap();
+        assert!(p.automatic_sync, "{text:?}");
+        assert_eq!(p.clone().for_gpu(true).sync_limiter, SYNC_REFLEX);
+        assert_eq!(p.for_gpu(false).sync_limiter, SYNC_FRONT_EDGE);
+    }
 }
 /// A display mode's refresh ends at 1000 Hz (`Config`'s display-mode limits). Twice or four
 /// times a faster stream's rate asked for more, and the stream did not start.
@@ -239,7 +252,7 @@ fn a_multiple_of_the_stream_rate_stops_at_1000_hz() {
     }
     // The default, through the policy a stream gets.
     let c = Config::default();
-    let p = Policy::resolve(&c, Rate(540_000), true, "none", false, false).unwrap();
+    let p = Policy::resolve(&c, Rate(540_000), true, "none", false).unwrap();
     assert_eq!(p.display_rate, Rate(1_000_000));
 }
 /// The automatic cap of a virtual display follows the display's refresh; one the user asked
@@ -248,7 +261,7 @@ fn a_multiple_of_the_stream_rate_stops_at_1000_hz() {
 fn only_the_automatic_virtual_display_cap_follows_the_display() {
     let resolve = |text: &str, virtual_display: bool| {
         let c = Config::parse(text).unwrap();
-        Policy::resolve(&c, Rate(60_000), virtual_display, "none", false, false).unwrap()
+        Policy::resolve(&c, Rate(60_000), virtual_display, "none", false).unwrap()
     };
     let automatic = resolve("", true);
     assert!(automatic.enabled && automatic.follows_display);
@@ -270,7 +283,7 @@ fn only_the_automatic_virtual_display_cap_follows_the_display() {
 fn only_an_available_provider_keeps_the_automatic_cap() {
     let resolve = |text: &str, virtual_display: bool, available: bool| {
         let c = Config::parse(text).unwrap();
-        Policy::resolve(&c, Rate(144_000), virtual_display, "none", false, false)
+        Policy::resolve(&c, Rate(144_000), virtual_display, "none", false)
             .unwrap()
             .with_provider_available(available)
     };
@@ -311,24 +324,24 @@ fn a_cap_suits_only_a_display_well_above_it() {
 #[test]
 fn rtss_reflex_follows_the_streams_gpu() {
     let auto = Config::default();
-    let p = Policy::resolve(&auto, Rate(60_000), true, "none", false, false).unwrap();
+    let p = Policy::resolve(&auto, Rate(60_000), true, "none", false).unwrap();
     assert!(p.automatic_sync);
     assert_eq!(p.clone().for_gpu(true).sync_limiter, SYNC_REFLEX);
     assert_eq!(p.for_gpu(false).sync_limiter, SYNC_FRONT_EDGE);
     // A monitor stream without frame generation keeps the configured mode.
-    let p = Policy::resolve(&auto, Rate(60_000), false, "none", false, false).unwrap();
+    let p = Policy::resolve(&auto, Rate(60_000), false, "none", false).unwrap();
     assert!(!p.automatic_sync);
     assert_eq!(p.for_gpu(true).sync_limiter, 0);
     for spelling in ["nvidia-reflex", "nvidia reflex", "Reflex"] {
         let c = Config::parse(&format!("rtss_frame_limit_type={spelling}")).unwrap();
-        let p = Policy::resolve(&c, Rate(60_000), false, "none", false, false).unwrap();
+        let p = Policy::resolve(&c, Rate(60_000), false, "none", false).unwrap();
         assert_eq!(p.sync_limiter, SYNC_REFLEX);
         assert_eq!(p.clone().for_gpu(true).sync_limiter, SYNC_REFLEX);
         assert_eq!(p.for_gpu(false).sync_limiter, SYNC_FRONT_EDGE);
     }
-    // A per-device or per-app mode (runtime sync) is kept on virtual displays too.
+    // An explicit mode is kept on virtual displays too.
     let c = Config::parse("rtss_frame_limit_type=back-edge-sync").unwrap();
-    let p = Policy::resolve(&c, Rate(60_000), true, "none", false, true).unwrap();
+    let p = Policy::resolve(&c, Rate(60_000), true, "none", false).unwrap();
     assert_eq!(p.for_gpu(true).sync_limiter, 2);
 }
 #[test]
@@ -350,14 +363,13 @@ fn virtual_refresh_reads_vibepollo_spellings() {
         assert_eq!(virtual_refresh(&c), mode, "{value}");
     }
     assert_eq!(virtual_refresh(&Config::default()), VirtualRefresh::Legacy);
-    let default =
-        Policy::resolve(&Config::default(), Rate(60_000), true, "none", false, false).unwrap();
+    let default = Policy::resolve(&Config::default(), Rate(60_000), true, "none", false).unwrap();
     assert_eq!(default.display_rate, Rate(120_000));
     let c = Config::parse("virtual_display_refresh=fixed-2x").unwrap();
-    let p = Policy::resolve(&c, Rate(60000), true, "none", false, false).unwrap();
+    let p = Policy::resolve(&c, Rate(60000), true, "none", false).unwrap();
     assert_eq!(p.display_rate, Rate(120000));
     let c480 = Config::parse("virtual_display_refresh=480hz").unwrap();
-    let p480 = Policy::resolve(&c480, Rate(60_000), true, "none", false, false).unwrap();
+    let p480 = Policy::resolve(&c480, Rate(60_000), true, "none", false).unwrap();
     assert_eq!(p480.display_rate, Rate(480_000));
     assert!(p480.enabled && p480.follows_display);
     assert_eq!(
@@ -375,7 +387,7 @@ fn rate_144hz_policy_resolves_exact_integer_cap_and_display_refresh() {
     assert_eq!(stream.rounded(), 144);
 
     let defaults = Config::default();
-    let vdd = Policy::resolve(&defaults, stream, true, "none", false, false).unwrap();
+    let vdd = Policy::resolve(&defaults, stream, true, "none", false).unwrap();
     assert!(vdd.enabled);
     assert!(vdd.follows_display);
     assert_eq!(vdd.rate, Rate(144_000));
@@ -391,9 +403,9 @@ fn rate_144hz_policy_resolves_exact_integer_cap_and_display_refresh() {
     assert_eq!(vrr.rate.rational(), (144, 1));
     assert!(cap_suits_display(vrr.rate, vrr.display_rate));
 
-    // A runtime async override (per-app/client) selects SyncLimiter=0 cleanly.
+    // An explicit async choice selects SyncLimiter=0 cleanly.
     let async_cfg = Config::parse("rtss_frame_limit_type=async").unwrap();
-    let async_vdd = Policy::resolve(&async_cfg, stream, true, "none", false, true)
+    let async_vdd = Policy::resolve(&async_cfg, stream, true, "none", false)
         .unwrap()
         .for_gpu(false);
     assert_eq!(async_vdd.rate.rational(), (144, 1));

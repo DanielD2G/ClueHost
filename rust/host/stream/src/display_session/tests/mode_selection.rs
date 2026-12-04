@@ -206,7 +206,7 @@ fn a_faster_stream_request_keeps_only_a_display_that_can_follow_it() {
         fps: 60,
         ..Default::default()
     };
-    let policy = Policy::resolve(&config, Rate(60_000), false, "none", false, false).unwrap();
+    let policy = Policy::resolve(&config, Rate(60_000), false, "none", false).unwrap();
     let prepared = Prepared {
         display: None,
         output: String::new(),

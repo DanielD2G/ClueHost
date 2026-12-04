@@ -251,7 +251,6 @@ impl Policy {
         virtual_display: bool,
         generation: &str,
         generation_enabled: bool,
-        runtime_sync: bool,
     ) -> Result<Self> {
         let generation = generation_provider(generation);
         let framegen = generation_enabled || generation != "none";
@@ -261,17 +260,16 @@ impl Policy {
         let overridden = Rate::parse(config.get("frame_limiter_fps_limit", "0"))?;
         let rate = if overridden.0 > 0 { overridden } else { stream };
         let explicit = config.boolean("frame_limiter_enable", false);
-        let automatic_sync = !runtime_sync && (automatic || (!virtual_display && framegen));
-        let sync = if automatic_sync {
-            SYNC_FRONT_EDGE
-        } else {
-            match normalize(config.get("rtss_frame_limit_type", "async")).as_str() {
-                "frontedgesync" => SYNC_FRONT_EDGE,
-                "backedgesync" => 2,
-                "nvidiareflex" | "reflex" => SYNC_REFLEX,
-                _ => 0,
-            }
+        let explicit_sync = match normalize(config.get("rtss_frame_limit_type", "")).as_str() {
+            "async" => Some(0),
+            "frontedgesync" => Some(SYNC_FRONT_EDGE),
+            "backedgesync" => Some(2),
+            "nvidiareflex" | "reflex" => Some(SYNC_REFLEX),
+            _ => None,
         };
+        let automatic_sync =
+            explicit_sync.is_none() && (automatic || (!virtual_display && framegen));
+        let sync = explicit_sync.unwrap_or(if automatic_sync { SYNC_FRONT_EDGE } else { 0 });
         let requested_capture = match config.get("capture", "").trim().to_ascii_lowercase() {
             // Retired Vibepollo spelling: read as standard WGC even if bypassed before config load.
             wgc if wgc == "wgcc" => "wgc".to_owned(),

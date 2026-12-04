@@ -1,0 +1,2 @@
+# Explicit RTSS sync mode precedence
+- **Explicit RTSS sync mode now overrides automatic selection.** Choosing a specific **RTSS sync mode** (such as Front edge sync, Back edge sync, or Asynchronous) in global settings or per-app/per-device overrides now takes precedence on virtual displays and frame-generation games instead of being replaced by NVIDIA Reflex; leave it on **Automatic** for the default GPU-based selection (#144, nightjar#275).

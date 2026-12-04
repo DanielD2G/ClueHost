@@ -242,7 +242,7 @@ test('Automatic uses AMF on AMD and NVENC on NVIDIA GPUs, or on the chosen graph
 test('the encoders offered are Automatic, AMD AMF, NVIDIA NVENC and PyroWave', () => {
   assert.deepEqual(settings.get('encoder').control.options.map(option => option.value), ['auto', 'amf', 'nvenc', 'pyrowave']);
   assert.deepEqual(Object.keys(settings.get('encoder').aliases.spellings).sort(), ['amdvce', 'amdvce_experimental', 'amdvce_ffmpeg', 'amdvce_legacy', 'nvenc_experimental', 'nvenc_legacy']);
-  assert.deepEqual(settings.get('rtss_frame_limit_type').control.options.map(option => option.value), ['async', 'front edge sync', 'back edge sync', 'nvidia reflex']);
+  assert.deepEqual(settings.get('rtss_frame_limit_type').control.options.map(option => option.value), ['auto', 'async', 'front edge sync', 'back edge sync', 'nvidia reflex']);
   for (const setting of schema.settings) assert.doesNotMatch(setting.key, /^(qsv_|sw_)|^(min_threads|frame_limiter_disable_vsync|dd_wa_dummy_plug_hdr10)$/, setting.key);
 });
 

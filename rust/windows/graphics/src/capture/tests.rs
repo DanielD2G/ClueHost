@@ -478,7 +478,6 @@ fn wgc_startup_failure_uses_the_same_fallback_as_recovery() {
         false,
         "none",
         false,
-        false,
     )
     .unwrap();
     let mut attempted = Vec::new();

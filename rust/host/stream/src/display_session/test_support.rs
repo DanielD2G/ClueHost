@@ -46,15 +46,7 @@ pub fn retained_exclusive_display(host: &Shared, config: &Config) -> Arc<Ready> 
 }
 
 pub(crate) fn test_prepared(host: &Shared) -> Prepared {
-    let framegen = Policy::resolve(
-        &Config::default(),
-        Rate(60_000),
-        false,
-        "none",
-        false,
-        false,
-    )
-    .unwrap();
+    let framegen = Policy::resolve(&Config::default(), Rate(60_000), false, "none", false).unwrap();
     Prepared {
         display: None,
         output: String::new(),

@@ -241,14 +241,8 @@ impl Ready {
         mut follow: Box<dyn FnMut() -> Result<String> + Send>,
         warnings: Arc<Warnings>,
     ) -> Result<StreamPreparation> {
-        let mut framegen = Policy::resolve(
-            config,
-            Rate(stream.fps_millihz()),
-            false,
-            "none",
-            false,
-            false,
-        )?;
+        let mut framegen =
+            Policy::resolve(config, Rate(stream.fps_millihz()), false, "none", false)?;
         framegen.capture = "wgc".into();
         framegen.enabled = false;
         let limiter = limiter::Lease::acquire(&h.directory, config, &framegen)?;

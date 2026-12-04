@@ -179,26 +179,12 @@ fn follow_rate_change(
         .map(str::trim)
         .filter(|text| !text.is_empty())
         .and_then(butterpollo_media_policy::display_policy::parse_display_mode);
-    let rtss_limit_type_overridden = s
-        .launch
-        .client
-        .extra
-        .get("config_overrides")
-        .and_then(serde_json::Value::as_object)
-        .is_some_and(|o| o.contains_key("rtss_frame_limit_type"))
-        || app
-            .as_ref()
-            .and_then(|a| a.extra.get("config-overrides"))
-            .and_then(serde_json::Value::as_object)
-            .is_some_and(|o| o.contains_key("rtss_frame_limit_type"));
-
     let Ok(mut framegen) = Policy::resolve(
         runtime_config,
         Rate(stream.fps_millihz()),
         is_virtual,
         generation,
         generation_enabled,
-        rtss_limit_type_overridden,
     ) else {
         return;
     };

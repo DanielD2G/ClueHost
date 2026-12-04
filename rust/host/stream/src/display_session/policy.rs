@@ -590,17 +590,6 @@ pub(super) fn frame_policy(
         virtual_mode,
         generation,
         generation_enabled,
-        launch
-            .client
-            .extra
-            .get("config_overrides")
-            .and_then(serde_json::Value::as_object)
-            .is_some_and(|o| o.contains_key("rtss_frame_limit_type"))
-            || app
-                .as_ref()
-                .and_then(|a| a.extra.get("config-overrides"))
-                .and_then(serde_json::Value::as_object)
-                .is_some_and(|o| o.contains_key("rtss_frame_limit_type")),
     )?;
     if let Some((_, _, rate)) = device_mode {
         framegen.display_rate = butterpollo_media_policy::framegen::display_rate(

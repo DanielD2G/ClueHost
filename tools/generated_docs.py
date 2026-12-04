@@ -570,7 +570,7 @@ def render_web_rules(cat, _existing):
         '',
         'export function rtssReflexCaution(values: Values): string | undefined {',
         '  const encoders = values[NATIVE_ENCODERS];',
-        "  const reflex = read(values, 'rtss_frame_limit_type', 'async').toLowerCase().replace(/[^a-z0-9]/g, '') === 'nvidiareflex';",
+        "  const reflex = read(values, 'rtss_frame_limit_type', 'auto').toLowerCase().replace(/[^a-z0-9]/g, '') === 'nvidiareflex';",
         "  return reflex && Array.isArray(encoders) && encoders.length > 0 && !encoders.includes('nvenc')",
         "    ? 'This PC streams without an NVIDIA GPU, so NVIDIA Reflex limits with front edge sync instead.'",
         '    : undefined;',
