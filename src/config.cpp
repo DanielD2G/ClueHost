@@ -2014,7 +2014,8 @@ namespace config {
     bool_f(vars, "dd_remove_virtual_display_after_restore", video.dd.remove_virtual_display_after_restore);
     bool_f(vars, "dd_config_revert_on_disconnect", video.dd.config_revert_on_disconnect);
     {
-      int value = 0;
+      // Start from the default: an absent key keeps the 600 s idle-session limit instead of 0 (off).
+      int value = video.dd.paused_virtual_display_timeout_secs;
       int_between_f(vars, "dd_paused_virtual_display_timeout_secs", value, {0, std::numeric_limits<int>::max()});
       video.dd.paused_virtual_display_timeout_secs = std::max(0, value);
     }
