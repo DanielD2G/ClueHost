@@ -292,6 +292,13 @@ final class GameMouseInput {
             }
         }
 
+        // Automatic mouse mode returns to absolute input only once every button is up, so a camera drag never ends
+        // in a jump; it hears of each change after it was sent.
+        int sentButtons = MotionEvent.BUTTON_PRIMARY | MotionEvent.BUTTON_SECONDARY | MotionEvent.BUTTON_TERTIARY |
+                MotionEvent.BUTTON_STYLUS_PRIMARY | MotionEvent.BUTTON_STYLUS_SECONDARY |
+                (game.prefConfig.mouseNavButtons ? MotionEvent.BUTTON_BACK | MotionEvent.BUTTON_FORWARD : 0);
+        if ((changedButtons & sentButtons) != 0) noteButtonsHeld((buttonState & sentButtons) != 0);
+
         // Handle stylus presses
         if (event.getPointerCount() == 1 && event.getActionIndex() == 0) {
             if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
@@ -381,6 +388,10 @@ final class GameMouseInput {
         }
     }
 
+    private void noteButtonsHeld(boolean held) {
+        if (game.trackpadPointer != null) game.trackpadPointer.mouseButtonsHeld(held);
+    }
+
     void sendCustomMouse(int button, boolean down) {
         if (game.conn != null) game.conn.sendOverlayMouseButton((byte)button, down);
     }
@@ -395,5 +406,6 @@ final class GameMouseInput {
             }
         }
         lastButtonState = 0;
+        noteButtonsHeld(false);
     }
 }

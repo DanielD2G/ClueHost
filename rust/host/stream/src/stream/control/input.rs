@@ -252,6 +252,11 @@ pub(super) fn apply_input(
     received: Option<Instant>,
 ) {
     p.pads_wait.hold(&mut p.inputs);
+    // Automatic mouse mode: where the client's own input puts the cursor, so the cursor state
+    // can say when the PC holds it elsewhere (a game re-centring it).
+    if s.client_cursor.state_session() {
+        s.client_cursor.note_mouse_input(&p.inputs);
+    }
     let measured = !p.inputs.is_empty() && (p.injector.is_some() || p.coop.is_some());
     // Nor the couch menu, which the PC's display would show.
     if s.launch.nucleus.is_some() {

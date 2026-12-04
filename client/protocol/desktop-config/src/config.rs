@@ -39,7 +39,8 @@ pub use store::*;
 #[serde(default)]
 pub struct Settings {
     /// Schema migration marker for `settings.json` (1 = one-time `auto_reconnect` and `ui_zoom`
-    /// default migrations applied).
+    /// default migrations applied; 2 = one-time `mouse_mode` Capture -> Automatic default
+    /// migration applied).
     pub settings_version: u32,
     /// 0x0 is the display's native resolution.
     pub width: u32,

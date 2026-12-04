@@ -243,7 +243,7 @@ pub const DESKTOP_OVERRIDE_KEYS: &[&str] = &[
 /// Generated default values for [`Settings`].
 pub(super) fn default_settings() -> Settings {
     Settings {
-        settings_version: 1,
+        settings_version: 2,
         width: 0,
         height: 0,
         native_scale: 100,
@@ -277,7 +277,7 @@ pub(super) fn default_settings() -> Settings {
         overlay_position: OverlayCorner::TopLeft,
         overlay_opacity: 100,
         compact_overlay_device_info: false,
-        mouse_mode: MouseMode::Capture,
+        mouse_mode: MouseMode::Automatic,
         mouse_speed: 100,
         mouse_nav_buttons: true,
         native_touchpad: false,

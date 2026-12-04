@@ -352,6 +352,16 @@ public class MoonBridge implements MoonBridgeConstants {
         if (listener != null) listener.cursorPosition(visible, xNorm, yNorm, seq);
     }
 
+    // Host cursor state (0x5542 version 2) for automatic mouse mode, on the control stream's receive
+    // thread after an accepted sendCursorStateRequest(true): flags (1 visible, 2 clipped, 4 composited),
+    // the hotspot and the inclusive clip, normalized 0..65535 across the stream (the clip is zeros
+    // without the clipped flag). Already in seq order with duplicates dropped.
+    public static void bridgeClCursorState(int flags, int xNorm, int yNorm, int clipLeft, int clipTop,
+                                           int clipRight, int clipBottom, int seq) {
+        NvConnectionListener listener = connectionListener;
+        if (listener != null) listener.cursorState(flags, xNorm, yNorm, clipLeft, clipTop, clipRight, clipBottom, seq);
+    }
+
     public static void bridgeClUsbChanged() {
         Runnable listener = usbListener;
         if (listener != null) listener.run();
@@ -1036,6 +1046,14 @@ public class MoonBridge implements MoonBridgeConstants {
 
     public static boolean sendCursorShapeRequest(boolean enabled) {
         return NightjarJni.isAvailable() && NightjarJni.sendCursorShapeRequest(enabled);
+    }
+
+    // Automatic mouse mode's one request for the whole stream: shapes, positions and cursor state
+    // (0x5542 version 2, cursorState on the listener), or stop (false). Only call when the PC has
+    // HostCapabilities.Feature.AUTOMATIC_MOUSE and hostSupportsControlMessage names 0x5540 and 0x5542.
+    // Returns false when the request could not be sent.
+    public static boolean sendCursorStateRequest(boolean enabled) {
+        return NightjarJni.isAvailable() && NightjarJni.sendCursorStateRequest(enabled);
     }
 
     public static boolean sendTextInputRequest(boolean enabled) {
