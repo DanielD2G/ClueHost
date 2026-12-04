@@ -6,7 +6,7 @@ Signs the pinned VHF gamepad package with ClueHost's own code-signing certificat
 The producer (Nonary/libvirtualgamepad, pinned release) ships the package unsigned on purpose:
 whoever packages it signs it. This signs its catalog and device setup tool with ClueHost's
 self-signed certificate, through the same verified pipeline as the upstream nightly
-(scripts/sign_daily_gamepad.ps1): exact producer hashes in, catalog membership and signer
+(sign-vhf-package.ps1, a copy of its scripts/sign_daily_gamepad.ps1): exact producer hashes in, catalog membership and signer
 identity checked out. Nothing is added to any certificate store.
 
 The certificate must be the one whose thumbprint is pinned in
@@ -102,9 +102,9 @@ try {
         [IO.File]::WriteAllBytes($tempPfx, (ConvertFrom-PfxSecret $env:CLUEHOST_GAMEPAD_PFX_BASE64))
         $PfxPath = $tempPfx
     }
-    # sign_daily_gamepad.ps1 reads the password from this variable, never the command line.
+    # sign-vhf-package.ps1 reads the password from this variable, never the command line.
     $env:DAILY_GAMEPAD_PFX_PASSWORD = $password
-    & (Join-Path $repo 'scripts\sign_daily_gamepad.ps1') -SourceRoot $SourceRoot -OutRoot $OutRoot -PfxPath $PfxPath -ExpectedSignerThumbprint $pin
+    & (Join-Path $PSScriptRoot 'sign-vhf-package.ps1') -SourceRoot $SourceRoot -OutRoot $OutRoot -PfxPath $PfxPath -ExpectedSignerThumbprint $pin
 } finally {
     Remove-Item Env:DAILY_GAMEPAD_PFX_PASSWORD, Env:CLUEHOST_GAMEPAD_PFX_BASE64, Env:CLUEHOST_GAMEPAD_PFX_PASSWORD -ErrorAction SilentlyContinue
     if ($tempPfx -and (Test-Path -LiteralPath $tempPfx)) { Remove-Item -LiteralPath $tempPfx -Force }

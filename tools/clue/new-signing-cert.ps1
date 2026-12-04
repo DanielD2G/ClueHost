@@ -85,7 +85,7 @@ function New-RandomPassword {
 $password = if ($PfxPassword) { [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($PfxPassword)) } else { New-RandomPassword }
 
 # The certificate install.ps1 accepts (Assert-LocalGamepadCertificatePolicy): self-issued, not a
-# CA, used only for code signing. sign_daily_gamepad.ps1 also wants it valid for 30+ more days.
+# CA, used only for code signing. sign-vhf-package.ps1 also wants it valid for 30+ more days.
 Add-Type -AssemblyName System.Security
 $rsa = [Security.Cryptography.RSA]::Create(3072)
 $request = [Security.Cryptography.X509Certificates.CertificateRequest]::new(
