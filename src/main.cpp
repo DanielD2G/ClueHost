@@ -1139,13 +1139,8 @@ int main(int argc, char *argv[]) {
   }
 
 #ifdef _WIN32
-  // A host that died during an Xbox mode session left Windows in that mode, on that session's
-  // virtual screen. The screen goes first: when the screens change while Windows is leaving the
-  // mode, the windows can stay minimized. Then the desktop is put back, before any client can
-  // start a session. The stale-display pass further down then finds nothing left to do.
-  if (startup_probe_succeeded) {
-    startup_display_recovery();
-  }
+  // A host that died during an Xbox mode session left Windows in that mode. Put the desktop
+  // back before any client can start a session.
   platf::xbox_mode::recover();
 #endif
 
