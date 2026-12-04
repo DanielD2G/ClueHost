@@ -135,6 +135,14 @@ final class GameMouseInput {
             return;
         }
 
+        // Physical mouse/touchpad input (not stylus/eraser): engage Automatic mouse mode if configured.
+        boolean isStylusEvent = event.getPointerCount() > 0 &&
+                (event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS ||
+                 event.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER);
+        if (!isStylusEvent && game.touchInput != null) {
+            game.touchInput.notePhysicalMouseUsed();
+        }
+
         boolean trackpadAxes = isTrackpadMotionEvent(event, eventSource) ||
                 (game.prefConfig.trackpadSwapAxis &&
                         event.getDevice() == null &&

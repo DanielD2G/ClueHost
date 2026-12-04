@@ -374,6 +374,34 @@ public class GameTouchInputTest {
     }
 
     @Test
+    public void automaticMouseDefaultDoesNotEngageInTrackpadModeWithoutAPhysicalMouse() {
+        RecordingConnection connection = new RecordingConnection();
+        Game game = game(connection);
+        PreferenceConfiguration config = touchConfig(game, TouchMode.TRACKPAD);
+        config.mouseMode = com.limelight.preferences.MouseModeChoice.AUTOMATIC;
+        config.localMouseCursor = false;
+        config.width = 1920;
+        config.height = 1080;
+        layout(game, 0, 0);
+        ReflectionHelpers.callInstanceMethod(game.touchInput, "initializeTouchContexts");
+
+        TrackpadPointer pointer = ReflectionHelpers.getField(game, "trackpadPointer");
+        assertNotNull(pointer);
+        assertFalse("Without a physical mouse, Automatic mode must stay inactive in Trackpad mode (nightjar#262)",
+                game.touchInput.physicalMouseAvailable());
+        assertFalse("TouchMode.TRACKPAD must not enable local cursor when mouseMode is Automatic without a mouse",
+                pointer.isLocalCursor());
+        assertNull("TouchMode.TRACKPAD must not create AutomaticMouse without a physical mouse",
+                game.automaticMouse);
+        assertNull("TouchMode.TRACKPAD must not request 0x5540 cursor shapes without a physical mouse",
+                game.hostCursorShapes);
+
+        // Once a physical mouse event arrives, physicalMouseAvailable becomes true so Automatic mode can engage.
+        game.touchInput.notePhysicalMouseUsed();
+        assertTrue(game.touchInput.physicalMouseAvailable());
+    }
+
+    @Test
     public void cancelTouchInputCancelsPhysicalTouchpadFallbackDrag() {
         RecordingConnection connection = new RecordingConnection();
         Game game = game(connection);

@@ -279,13 +279,16 @@ pub(super) fn encode_frame(
                 pixels: p.pixels,
             });
             // A cursor state session also hears whether the pointer was separated: while it
-            // is not, the cursor is in the video and its state comes from Windows.
+            // is not, the cursor is in the video and its state comes from Windows. Reused frames
+            // (`!fresh`) pass `None` so re-encoding a pre-input image cannot mark cursor motion
+            // fresh and trigger a backwards warp.
             if s.client_cursor.note_frame(
                 pointer,
                 &image.gpu.display.display_name,
                 hotspot_pos,
                 picture,
                 separated,
+                fresh.then_some(raw_image.acquired),
             ) {
                 let _ = m.control_wake.send(&[1]);
             }

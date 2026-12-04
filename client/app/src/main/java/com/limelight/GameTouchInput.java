@@ -33,6 +33,9 @@ final class GameTouchInput {
     private final GameMouseInput mouseInput;
     private final GamePhysicalTouchpad physicalTouchpad;
     private final GameFingerTouchHandler fingerTouch;
+    // Set once a physical mouse/touchpad event arrives (covers built-in/DeX pointers where
+    // InputDevice.isExternal() may be false), cleared if an unplug leaves no external mouse.
+    private boolean physicalMouseSeen;
 
     private int desktopHeldButtons;
     private MouseDeltaAccumulator desktopDeltaX = new MouseDeltaAccumulator();
@@ -50,6 +53,31 @@ final class GameTouchInput {
     // A USB or Bluetooth mouse, not a touchscreen or a virtual device.
     boolean hasExternalMouse() {
         return mouseInput.hasExternalMouse();
+    }
+
+    /** Whether a physical mouse or touchpad is attached or has sent input this stream. */
+    boolean physicalMouseAvailable() {
+        return physicalMouseSeen || hasExternalMouse();
+    }
+
+    /** Called when a physical mouse/touchpad event arrives; engages Automatic mouse mode lazily if needed. */
+    void notePhysicalMouseUsed() {
+        if (physicalMouseSeen) return;
+        physicalMouseSeen = true;
+        if (game.prefConfig.mouseMode == MouseModeChoice.AUTOMATIC && game.automaticMouse == null) {
+            updateHostCursorShapes();
+        }
+    }
+
+    /** Called on the UI thread when input devices are added, changed, or removed. */
+    void onInputDevicesChanged() {
+        if (game.prefConfig.mouseMode != MouseModeChoice.AUTOMATIC) return;
+        if (hasExternalMouse()) {
+            if (game.automaticMouse == null) updateHostCursorShapes();
+        } else if (game.automaticMouse != null) {
+            physicalMouseSeen = false;
+            updateHostCursorShapes();
+        }
     }
 
     // The same as Ctrl+Alt+Shift+C: show or hide this device's cursor, capturing input if needed.
@@ -96,6 +124,9 @@ final class GameTouchInput {
      * automatic mouse mode the cursor state request asks for the shapes too, once for the stream.
      */
     void updateHostCursorShapes() {
+        if (!automaticMouseWanted() && game.automaticMouse != null) {
+            stopAutomaticMouseOnUiThread();
+        }
         boolean automatic = startAutomaticMouse();
         updateMouseStatus();
         if (automatic) return;
@@ -141,12 +172,14 @@ final class GameTouchInput {
 
     /**
      * Automatic mouse mode (docs/designs/30-automatic-mouse-mode.md §5.2) for a physical mouse: the Mouse mode is
-     * Automatic (never on a device without pointer capture, MouseModeChoice.offered), the PC offers it, and the
-     * stream takes input here, with the pointer on this screen. Otherwise the mouse is Captured, as before.
+     * Automatic (never on a device without pointer capture, MouseModeChoice.offered), a physical mouse/touchpad is
+     * attached or has been used (so touch-only Trackpad mode keeps host OS cursor compositing active, nightjar#262),
+     * the PC offers it, and the stream takes input here, with the pointer on this screen.
      */
     private boolean automaticMouseWanted() {
         boolean inputOnly = game.app != null && game.app.getRole() == NvApp.Role.INPUT_ONLY;
         return game.prefConfig.mouseMode == MouseModeChoice.AUTOMATIC &&
+                physicalMouseAvailable() &&
                 game.connected && game.trackpadPointer != null && game.externalPresentation == null && !inputOnly &&
                 game.conn != null && game.conn.canSendInput() && automaticMouseOffered();
     }
@@ -182,6 +215,21 @@ final class GameTouchInput {
         shapes.close();
         mouse.close();
         return false;
+    }
+
+    /** UI thread: ends automatic mouse mode synchronously before re-evaluating local-cursor shapes. */
+    private void stopAutomaticMouseOnUiThread() {
+        AutomaticMouse mouse = game.automaticMouse;
+        if (mouse == null) return;
+        game.automaticMouse = null;
+        MoonBridge.sendCursorStateRequest(false);
+        HostCursorShapes shapes = game.hostCursorShapes;
+        if (shapes != null) {
+            game.hostCursorShapes = null;
+            shapes.close();
+        }
+        if (game.trackpadPointer != null) game.trackpadPointer.setAutomaticMouse(null, null);
+        mouse.close();
     }
 
     private void stopAutomaticMouse() {
@@ -254,8 +302,9 @@ final class GameTouchInput {
 
     private int mouseStatus() {
         if (game.automaticMouse == null || game.trackpadPointer == null) {
-            // Captured on a PC that can't report its cursor; nothing to say where automatic mode does not apply.
-            return automaticMouseOffered() ? 0 : R.string.stream_mouse_status_unsupported;
+            // Captured on a PC that can't report its cursor; nothing to say when no mouse is in use
+            // or where automatic mode does not apply.
+            return (!physicalMouseAvailable() || automaticMouseOffered()) ? 0 : R.string.stream_mouse_status_unsupported;
         }
         int decision = game.trackpadPointer.mouseDecision();
         boolean locked = AutomaticMouse.source(decision) == AutomaticMouse.SOURCE_LOCKED;

@@ -122,7 +122,10 @@ impl Streaming {
         let now = recovery::now_ms();
         // A press the input filter sent during the present is held already, though its event
         // waits for this pass's events, after the states: a camera drag never ends in a jump.
-        let held = !self.mouse_down.is_empty() || self.direct_motion.any_sent_button_down();
+        let held = mouse_mode::buttons_held(
+            !self.mouse_down.is_empty(),
+            self.direct_motion.any_sent_button_down(),
+        );
         let Some(auto) = self.mouse_auto.as_mut() else {
             return;
         };
@@ -400,12 +403,16 @@ impl Streaming {
     }
 
     /// After a button went to the PC: a return to absolute input waits until every button is up,
-    /// so a camera drag never ends in a jump.
+    /// so a camera drag never ends in a jump. Includes buttons the direct-input filter has already
+    /// pressed during present even if dispatching an older queued release emptied `mouse_down`.
     pub(super) fn mouse_buttons_changed(&mut self, window: *mut SDL_Window) {
         if !self.cursor.automatic {
             return;
         }
-        let held = !self.mouse_down.is_empty();
+        let held = mouse_mode::buttons_held(
+            !self.mouse_down.is_empty(),
+            self.direct_motion.any_sent_button_down(),
+        );
         let Some(auto) = self.mouse_auto.as_mut() else {
             return;
         };
@@ -551,10 +558,41 @@ impl Streaming {
     }
 }
 
+/// Classifies one queued SDL event for [`take_queued_motion`]. Returns the [`Queued`] item and
+/// whether it is an `SDL_EVENT_MOUSE_MOTION` that must be removed from SDL's queue ahead of the
+/// switch to relative mode. Focus-loss, minimize, hide and close events become [`Queued::Barrier`]
+/// so motion generated after focus left the stream never leaks to the host.
+pub(super) fn classify_queued_event(event: &SDL_Event, touch: bool) -> (Queued, bool) {
+    // SAFETY: union members read by event type.
+    unsafe {
+        match SDL_EventType(event.r#type) {
+            SDL_EVENT_MOUSE_MOTION => {
+                let motion = event.motion;
+                let kind = if touch && matches!(motion.which, SDL_TOUCH_MOUSEID | SDL_PEN_MOUSEID) {
+                    Queued::Other
+                } else {
+                    Queued::Motion(motion.xrel, motion.yrel)
+                };
+                (kind, true)
+            }
+            SDL_EVENT_MOUSE_BUTTON_DOWN | SDL_EVENT_MOUSE_BUTTON_UP | SDL_EVENT_MOUSE_WHEEL => {
+                (Queued::Click(event.common.timestamp), false)
+            }
+            kind if direct_motion::is_barrier(kind)
+                || matches!(kind, SDL_EVENT_WINDOW_CLOSE_REQUESTED | SDL_EVENT_QUIT) =>
+            {
+                (Queued::Barrier, false)
+            }
+            _ => (Queued::Other, false),
+        }
+    }
+}
+
 /// Takes the motion events SDL has queued, which relative mode flushes as it starts, and adds up
 /// their movement (touch and pens left out with `touch`), split at the clicks and wheel turns
-/// queued between them: the motion ahead of the first goes with the switch, and the rest after the
-/// click it followed ([`Streaming::motion_after_click`]), so no motion overtakes a click.
+/// queued between them and stopped at focus-loss/minimize/hide barriers: the motion ahead of the
+/// first click goes with the switch, and the rest after the click it followed
+/// ([`Streaming::motion_after_click`]), so no motion overtakes a click or crosses focus loss.
 ///
 /// # Safety
 /// On the main thread, which owns SDL's event queue.
@@ -576,27 +614,15 @@ unsafe fn take_queued_motion(touch: bool) -> QueuedMotion {
     queued.truncate(usize::try_from(peeked).unwrap_or(0));
     let mut motions = 0;
     let split = mouse_mode::split_queued_motion(queued.iter().map(|event| {
-        // SAFETY: union members read by event type.
-        unsafe {
-            match SDL_EventType(event.r#type) {
-                SDL_EVENT_MOUSE_MOTION => {
-                    motions += 1;
-                    let motion = event.motion;
-                    if touch && matches!(motion.which, SDL_TOUCH_MOUSEID | SDL_PEN_MOUSEID) {
-                        Queued::Other
-                    } else {
-                        Queued::Motion(motion.xrel, motion.yrel)
-                    }
-                }
-                SDL_EVENT_MOUSE_BUTTON_DOWN | SDL_EVENT_MOUSE_BUTTON_UP | SDL_EVENT_MOUSE_WHEEL => {
-                    Queued::Click(event.common.timestamp)
-                }
-                _ => Queued::Other,
-            }
+        let (kind, is_motion) = classify_queued_event(event, touch);
+        if is_motion {
+            motions += 1;
         }
+        kind
     }));
-    // The motion counted above leaves the queue now, the first `motions` of their type: whatever
-    // arrived since stays behind them, for relative mode to flush.
+    // The motion counted above (up to any focus-loss barrier) leaves the queue now, the first
+    // `motions` of their type: whatever arrived since stays behind them, for relative mode to
+    // flush.
     let mut taken = vec![SDL_Event::default(); motions];
     // SAFETY: the caller's; `taken` holds as many as asked for.
     unsafe {

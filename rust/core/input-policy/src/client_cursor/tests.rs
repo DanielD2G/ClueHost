@@ -834,6 +834,7 @@ fn a_shape_that_draws_nothing_is_a_hidden_cursor() {
             Some([x, y]),
             (1920, 1080),
             true,
+            Some(Instant::now()),
         )
     };
     let at = |x: i32, y: i32| {
@@ -935,6 +936,7 @@ fn a_state_hides_exactly_the_shapes_0x5541_sends_as_hide() {
             Some([10, 10]),
             (1920, 1080),
             true,
+            Some(Instant::now()),
         );
         let shape = decoded(cursor.take(1, Instant::now(), scale(100)));
         assert_eq!(shape == CursorShape::Hide, hidden, "{name}: {shape:?}");
@@ -960,6 +962,7 @@ fn a_shape_is_scanned_once_however_many_frames_show_it() {
             Some([x, 0]),
             (1920, 1080),
             true,
+            Some(Instant::now()),
         );
         assert_eq!(scans(), before + usize::from(x > 0), "not in note_frame");
         cursor.take_state(1);
@@ -974,11 +977,12 @@ fn a_shape_is_scanned_once_however_many_frames_show_it() {
         Some([0, 0]),
         (1920, 1080),
         true,
+        Some(Instant::now()),
     );
     cursor.take_state(1);
     assert_eq!(scans(), before + 2);
     // A hidden pointer needs no look at any shape.
-    cursor.note_frame(None, "D1", None, (1920, 1080), true);
+    cursor.note_frame(None, "D1", None, (1920, 1080), true, Some(Instant::now()));
     cursor.take_state(1);
     assert_eq!(scans(), before + 2);
 }
@@ -1021,7 +1025,8 @@ fn a_state_session_sends_changes_with_the_reliable_copy_only_beyond_the_position
         "D1",
         Some([0, 0]),
         (1920, 1080),
-        true
+        true,
+        Some(Instant::now()),
     ));
     // Version 1 positions are not sent to a state session.
     assert!(!cursor.pos_queued());
@@ -1049,14 +1054,16 @@ fn a_state_session_sends_changes_with_the_reliable_copy_only_beyond_the_position
         "D1",
         Some([1919, 1079]),
         (1920, 1080),
-        true
+        true,
+        Some(Instant::now()),
     ));
     assert!(!cursor.note_frame(
         Some(pointer(&arrow, 4, 4)),
         "D1",
         Some([1919, 1079]),
         (1920, 1080),
-        true
+        true,
+        Some(Instant::now()),
     ));
     let (moved, reliable) = taken_state(&cursor, 1).unwrap();
     assert!(!reliable);
@@ -1086,7 +1093,7 @@ fn a_state_session_sends_changes_with_the_reliable_copy_only_beyond_the_position
     assert_eq!((clipped.clip, clipped.seq), (clip, 3));
 
     // The cursor hides: both ways, at its last visible position.
-    assert!(cursor.note_frame(None, "D1", None, (1920, 1080), true));
+    assert!(cursor.note_frame(None, "D1", None, (1920, 1080), true, Some(Instant::now())));
     cursor.note_os(
         1,
         OsCursor {
@@ -1134,16 +1141,22 @@ fn the_pc_holding_its_cursor_against_the_clients_input_sends_the_state_again() {
     let cursor = ClientCursor::default();
     let arrow = solid(4, 4, [10, 20, 30, 255]);
     assert_eq!(cursor.on_request(&state_request(true), true, 1), Some(true));
-    let centre = || {
+    let mut now = Instant::now();
+    let mut tick = || {
+        now += Duration::from_millis(1);
+        now
+    };
+    let centre_at = |at: Option<Instant>| {
         cursor.note_frame(
             Some(pointer(&arrow, 4, 4)),
             "D1",
             Some([960, 540]),
             (1920, 1080),
             true,
+            at,
         )
     };
-    assert!(centre());
+    assert!(centre_at(Some(tick())));
     let (first, _) = taken_state(&cursor, 1).unwrap();
     assert!(first.visible && !first.composited);
     assert_eq!(cursor.take_state(1), None, "unchanged");
@@ -1153,29 +1166,33 @@ fn the_pc_holding_its_cursor_against_the_clients_input_sends_the_state_again() {
         assert_eq!(state, CursorState { seq, ..first });
     };
 
-    // Relative input: nothing until a frame noted after it, then that spot again, once.
-    cursor.note_mouse_input(&[Input::Relative { x: 5, y: 0 }]);
+    // Relative input: nothing until a post-injection capture sample, then that spot again, once.
+    let t_rel = tick();
+    cursor.note_mouse_input(&[Input::Relative { x: 5, y: 0 }], t_rel);
     assert_eq!(cursor.take_state(1), None, "no frame after the input yet");
-    assert!(!centre());
+    assert!(!centre_at(Some(tick())));
     assert_eq!(cursor.take_state(2), None, "another peer's pass");
     again(first.seq + 1);
     assert_eq!(cursor.take_state(1), None, "once per input");
-    assert!(!centre());
+    assert!(!centre_at(Some(tick())));
     assert_eq!(cursor.take_state(1), None, "a frame without input");
 
-    // The client put its cursor elsewhere and the frame still shows the centre: held.
-    cursor.note_mouse_input(&[absolute(1500, 540)]);
-    assert!(!centre());
+    // The client put its cursor elsewhere and a post-injection frame still shows the centre: held.
+    let t_abs = tick();
+    cursor.note_mouse_input(&[absolute(1500, 540)], t_abs);
+    assert!(!centre_at(Some(tick())));
     again(first.seq + 2);
 
     // The client's own position at the centre: an echo, never sent again, and the fresh frame
     // ends the wait.
-    cursor.note_mouse_input(&[absolute(1500, 540), absolute(960, 540)]);
-    assert!(!centre());
+    let t_echo = tick();
+    cursor.note_mouse_input(&[absolute(1500, 540), absolute(960, 540)], t_echo);
+    assert!(!centre_at(Some(tick())));
     assert_eq!(cursor.take_state(1), None, "where the client put it");
     // So does a newer position the frame catches up with only later.
-    cursor.note_mouse_input(&[absolute(1000, 540)]);
-    assert!(!centre());
+    let t_catchup = tick();
+    cursor.note_mouse_input(&[absolute(1000, 540)], t_catchup);
+    assert!(!centre_at(Some(tick())));
     assert_eq!(
         cursor.take_state(1),
         None,
@@ -1186,16 +1203,18 @@ fn the_pc_holding_its_cursor_against_the_clients_input_sends_the_state_again() {
     let moves: Vec<Input> = (0..INJECTED_POSITIONS as i16)
         .map(|step| absolute(1100 + step, 540))
         .collect();
-    cursor.note_mouse_input(&moves);
-    assert!(!centre());
+    let t_moves = tick();
+    cursor.note_mouse_input(&moves, t_moves);
+    assert!(!centre_at(Some(tick())));
     again(first.seq + 3);
 
     // A hidden cursor: its unchanged state does not go again.
-    assert!(cursor.note_frame(None, "D1", None, (1920, 1080), true));
+    assert!(cursor.note_frame(None, "D1", None, (1920, 1080), true, Some(tick())));
     let (hidden, _) = taken_state(&cursor, 1).unwrap();
     assert!(!hidden.visible);
-    cursor.note_mouse_input(&[Input::Relative { x: 5, y: 0 }]);
-    cursor.note_frame(None, "D1", None, (1920, 1080), true);
+    let t_hid = tick();
+    cursor.note_mouse_input(&[Input::Relative { x: 5, y: 0 }], t_hid);
+    cursor.note_frame(None, "D1", None, (1920, 1080), true, Some(tick()));
     assert_eq!(cursor.take_state(1), None, "hidden");
 
     // Nor a cursor in the video.
@@ -1207,12 +1226,81 @@ fn the_pc_holding_its_cursor_against_the_clients_input_sends_the_state_again() {
             clip: None,
         },
     );
-    cursor.note_frame(None, "D1", None, (1920, 1080), false);
+    cursor.note_frame(None, "D1", None, (1920, 1080), false, Some(tick()));
     let (composited, _) = taken_state(&cursor, 1).unwrap();
     assert!(composited.visible && composited.composited);
-    cursor.note_mouse_input(&[Input::Relative { x: 5, y: 0 }]);
-    cursor.note_frame(None, "D1", None, (1920, 1080), false);
+    let t_comp = tick();
+    cursor.note_mouse_input(&[Input::Relative { x: 5, y: 0 }], t_comp);
+    cursor.note_frame(None, "D1", None, (1920, 1080), false, Some(tick()));
     assert_eq!(cursor.take_state(1), None, "composited");
+}
+
+/// Re-encoding a reused pre-input frame (`captured_at == None`) or noting a capture acquired
+/// before the client's mouse input finished injecting (`captured_at < injected_at`) must not
+/// mark `motion.fresh` or resend the initial position (which would warp the client pointer
+/// backwards on its first absolute move).
+#[test]
+fn reused_and_pre_injection_frames_do_not_resend_stale_cursor_position() {
+    let cursor = ClientCursor::default();
+    let arrow = solid(4, 4, [10, 20, 30, 255]);
+    assert_eq!(cursor.on_request(&state_request(true), true, 1), Some(true));
+    let t0 = Instant::now();
+    let note_centre = |captured_at: Option<Instant>| {
+        cursor.note_frame(
+            Some(pointer(&arrow, 4, 4)),
+            "D1",
+            Some([960, 540]),
+            (1920, 1080),
+            true,
+            captured_at,
+        )
+    };
+    assert!(note_centre(Some(t0)));
+    let (first, _) = taken_state(&cursor, 1).unwrap();
+
+    // First absolute mouse move finishes injecting at t0 + 5 ms; the client never sent (960, 540).
+    let injected_at = t0 + Duration::from_millis(5);
+    cursor.note_mouse_input(&[absolute(1500, 540)], injected_at);
+
+    // 1. Re-encoding the reused pre-input image (`captured_at == None`) must NOT resend.
+    assert!(!note_centre(None));
+    assert_eq!(
+        cursor.take_state(1),
+        None,
+        "reused frame must not trigger a backwards warp resend"
+    );
+
+    // 2. A fresh capture acquired BEFORE injection finished (`t0 + 4 ms < t0 + 5 ms`) must NOT resend.
+    assert!(!note_centre(Some(t0 + Duration::from_millis(4))));
+    assert_eq!(
+        cursor.take_state(1),
+        None,
+        "pre-injection capture must not trigger a backwards warp resend"
+    );
+
+    // 3. A newer input arriving after a post-injection capture resets freshness until another
+    //    post-injection capture arrives.
+    assert!(!note_centre(Some(injected_at + Duration::from_millis(1))));
+    let injected_at_2 = injected_at + Duration::from_millis(2);
+    cursor.note_mouse_input(&[absolute(1520, 540)], injected_at_2);
+    assert!(!note_centre(None));
+    assert_eq!(
+        cursor.take_state(1),
+        None,
+        "newer input must wait for a capture after its own injection"
+    );
+
+    // 4. Once a genuinely post-injection capture still shows (960, 540), the host resends.
+    assert!(!note_centre(Some(injected_at_2)));
+    let (resent, reliable) = taken_state(&cursor, 1).expect("post-injection held cursor resends");
+    assert!(!reliable);
+    assert_eq!(
+        resent,
+        CursorState {
+            seq: first.seq + 1,
+            ..first
+        }
+    );
 }
 
 /// A request without state ignores the input; input without mouse motion is nothing to judge.
@@ -1226,19 +1314,24 @@ fn only_mouse_motion_in_a_state_session_is_noted() {
         "D1",
         Some([960, 540]),
         (1920, 1080),
-        true
+        true,
+        Some(Instant::now()),
     ));
     assert!(taken_state(&cursor, 1).is_some());
-    cursor.note_mouse_input(&[Input::MouseButton {
-        button: 1,
-        down: true,
-    }]);
+    cursor.note_mouse_input(
+        &[Input::MouseButton {
+            button: 1,
+            down: true,
+        }],
+        Instant::now(),
+    );
     cursor.note_frame(
         Some(pointer(&arrow, 4, 4)),
         "D1",
         Some([960, 540]),
         (1920, 1080),
         true,
+        Some(Instant::now()),
     );
     assert_eq!(cursor.take_state(1), None, "a click moves nothing");
 }
@@ -1264,12 +1357,13 @@ fn a_frame_without_separation_reports_windows_cursor_as_composited() {
         Some([960, 540]),
         (1920, 1080),
         true,
+        Some(Instant::now()),
     );
     let (separated, _) = taken_state(&cursor, 1).unwrap();
     assert!(separated.visible && !separated.composited);
     assert_eq!(separated.x_norm, CursorPosition::normalize(960, 1920));
     // The frame path notes no pointer while it is in the video.
-    assert!(cursor.note_frame(None, "D1", None, (1920, 1080), false));
+    assert!(cursor.note_frame(None, "D1", None, (1920, 1080), false, Some(Instant::now())));
     let (composited, reliable) = taken_state(&cursor, 1).unwrap();
     assert!(reliable);
     assert_eq!(
@@ -1300,6 +1394,7 @@ fn a_frame_without_separation_reports_windows_cursor_as_composited() {
         Some([0, 0]),
         (1920, 1080),
         true,
+        Some(Instant::now()),
     );
     let (back, reliable) = taken_state(&cursor, 1).unwrap();
     assert!(reliable);
@@ -1322,6 +1417,7 @@ fn positions_and_states_share_one_seq_across_enables() {
             Some([x, 10]),
             (1920, 1080),
             true,
+            Some(Instant::now()),
         )
     };
     cursor.on_request(&position_request(), true, 1);
@@ -1376,7 +1472,7 @@ fn follow_output_sends_the_next_state_both_ways() {
     let cursor = ClientCursor::default();
     cursor.on_request(&state_request(true), true, 1);
     // A hidden pointer: the shape session has nothing to refresh, the state session does.
-    assert!(cursor.note_frame(None, "D1", None, (1920, 1080), true));
+    assert!(cursor.note_frame(None, "D1", None, (1920, 1080), true, Some(Instant::now())));
     let (first, _) = taken_state(&cursor, 1).unwrap();
     assert_eq!(cursor.take_state(1), None);
     assert!(cursor.follow_output("D2"));

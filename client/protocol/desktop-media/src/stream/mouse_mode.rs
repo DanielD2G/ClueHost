@@ -313,6 +313,13 @@ impl AutoMouse {
     }
 }
 
+/// Whether any mouse button is held on the PC: tracked on the main loop (`mouse_down_non_empty`)
+/// or already pressed by the direct-input filter (`filter_button_down`) while its SDL event is
+/// still queued behind an older release.
+pub(super) fn buttons_held(mouse_down_non_empty: bool, filter_button_down: bool) -> bool {
+    mouse_down_non_empty || filter_button_down
+}
+
 /// A queued event as the switch to relative input sees it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Queued {
@@ -320,6 +327,9 @@ pub(super) enum Queued {
     Motion(f32, f32),
     /// A click or wheel turn, by its timestamp: no motion queued behind it may pass it.
     Click(u64),
+    /// A focus-loss, minimize, hide or close barrier: recovery stops here so movement after
+    /// focus left the stream never reaches the host ahead of input release.
+    Barrier,
     /// Anything else.
     Other,
 }
@@ -349,6 +359,7 @@ pub(super) fn split_queued_motion(queued: impl IntoIterator<Item = Queued>) -> Q
                 part.1 += dy;
             }
             Queued::Click(at) => split.after_clicks.push((at, (0.0, 0.0))),
+            Queued::Barrier => break,
             Queued::Other => {}
         }
     }

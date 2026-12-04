@@ -271,6 +271,7 @@ async fn nightjar_receives_the_cursor_state_automatic_mouse_mode_follows() -> Re
         Some([960, 540]),
         (1920, 1080),
         true,
+        Some(std::time::Instant::now()),
     );
     until("the visible state at Nightjar", LOADED, || {
         states().iter().any(|state| {
@@ -281,9 +282,14 @@ async fn nightjar_receives_the_cursor_state_automatic_mouse_mode_follows() -> Re
     // The capture loses separation: the cursor is in the video, a change sent both ways. Its
     // visibility and position are this PC's own cursor's, which the harness's injector reads
     // and which may move meanwhile.
-    session
-        .client_cursor
-        .note_frame(None, "fake", None, (1920, 1080), false);
+    session.client_cursor.note_frame(
+        None,
+        "fake",
+        None,
+        (1920, 1080),
+        false,
+        Some(std::time::Instant::now()),
+    );
     until("the composited state at Nightjar", LOADED, || {
         states().iter().any(|state| state.composited)
     })

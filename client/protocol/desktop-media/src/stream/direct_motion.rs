@@ -286,7 +286,7 @@ fn direct_pad(rules: Option<Rules>, held: (u32, u32)) -> bool {
 
 /// Window events that act as a barrier: no direct motion, key, click or controller event after
 /// them may pass until the main loop has drained the event and updated focus/capture state.
-fn is_barrier(kind: SDL_EventType) -> bool {
+pub(super) fn is_barrier(kind: SDL_EventType) -> bool {
     matches!(kind, SDL_EVENT_WINDOW_FOCUS_LOST | SDL_EVENT_WINDOW_MINIMIZED | SDL_EVENT_WINDOW_HIDDEN)
 }
 

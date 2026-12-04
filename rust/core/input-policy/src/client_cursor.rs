@@ -243,11 +243,13 @@ struct Session {
 }
 
 /// The client's mouse input since the last state was taken.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 struct Motion {
     /// Some of it was relative: wherever the cursor is, the client did not place it.
     relative: bool,
-    /// A frame was noted since: the newest reading follows the input.
+    /// When the latest mouse input finished injecting on the host.
+    injected_at: Instant,
+    /// A genuinely new capture sample acquired at or after `injected_at` was noted since.
     fresh: bool,
 }
 
@@ -408,13 +410,15 @@ impl ClientCursor {
         hotspot_pos: Option<[i32; 2]>,
         picture: (u32, u32),
     ) -> bool {
-        self.note_frame(pointer, output, hotspot_pos, picture, true)
+        self.note_frame(pointer, output, hotspot_pos, picture, true, None)
     }
 
     /// [`Self::note_with_position`] for a frame whose capture `separated` the pointer from the
     /// picture, or did not (it is in the video then, and `pointer` is None). A state session
-    /// records both for [`derive_state`]. Returns `true` when a shape, a position or the
-    /// frame's part of a state changed, so the control loop should wake.
+    /// records both for [`derive_state`]. `captured_at` is `Some(acquired)` only when this frame
+    /// is a genuinely new capture sample (`None` when an earlier image is re-encoded). Returns
+    /// `true` when a shape, a position or the frame's part of a state changed, so the control
+    /// loop should wake.
     pub fn note_frame(
         &self,
         pointer: Option<Pointer<'_>>,
@@ -422,6 +426,7 @@ impl ClientCursor {
         hotspot_pos: Option<[i32; 2]>,
         picture: (u32, u32),
         separated: bool,
+        captured_at: Option<Instant>,
     ) -> bool {
         let mut state = self.state.lock().unwrap();
         let Some(session) = state.session.as_mut() else {
@@ -443,9 +448,14 @@ impl ClientCursor {
             if picture.0 > 0 && picture.1 > 0 {
                 session.picture = picture;
             }
-            // A reading taken after the client's input: an unchanged state may now say the PC
-            // holds the cursor.
-            if let Some(motion) = session.motion.as_mut() {
+            // Only a genuinely new capture sample acquired at or after the client's mouse input
+            // finished injecting can prove the PC held the cursor against that input. Reused
+            // frames (`captured_at == None`) and captures acquired before injection must not mark
+            // `motion.fresh`, or `held_by_pc()` would resend a stale pre-input position and warp
+            // the client pointer backwards.
+            if let (Some(motion), Some(at)) = (session.motion.as_mut(), captured_at)
+                && at >= motion.injected_at
+            {
                 motion.fresh = true;
             }
             // Whether its shape draws nothing is the control thread's work, once a shape.
@@ -601,11 +611,16 @@ impl ClientCursor {
         )
     }
 
-    /// The input the stream is about to inject, for a state session: the client's absolute
-    /// positions, normalized like positions, are where its own input puts the cursor, and any
-    /// mouse input (relative too) lets the next fresh frame say whether the PC holds the cursor
-    /// elsewhere ([`Self::take_state`]). Input without mouse motion changes nothing.
-    pub fn note_mouse_input<'a>(&self, inputs: impl IntoIterator<Item = &'a Input>) {
+    /// The mouse input the stream just injected at `injected_at`, for a state session: the
+    /// client's absolute positions, normalized like positions, are where its own input puts the
+    /// cursor, and any mouse input (relative too) lets a later post-injection capture sample say
+    /// whether the PC holds the cursor elsewhere ([`Self::take_state`]). Input without mouse
+    /// motion changes nothing.
+    pub fn note_mouse_input<'a>(
+        &self,
+        inputs: impl IntoIterator<Item = &'a Input>,
+        injected_at: Instant,
+    ) {
         let mut mouse = inputs
             .into_iter()
             .filter(|input| matches!(input, Input::Absolute { .. } | Input::Relative { .. }))
@@ -636,8 +651,22 @@ impl ClientCursor {
                 _ => relative = true,
             }
         }
-        let motion = session.motion.get_or_insert_with(Motion::default);
-        motion.relative |= relative;
+        match session.motion.as_mut() {
+            Some(motion) => {
+                motion.relative |= relative;
+                if injected_at >= motion.injected_at {
+                    motion.injected_at = injected_at;
+                    motion.fresh = false;
+                }
+            }
+            None => {
+                session.motion = Some(Motion {
+                    relative,
+                    injected_at,
+                    fresh: false,
+                });
+            }
+        }
     }
 
     /// Windows' cursor as the control loop read it for control peer `owner`'s state session;

@@ -119,9 +119,14 @@ async fn a_state_request_gets_states_and_flag_changes_both_ways_under_one_seq() 
     };
 
     // The first frame: the first state goes both ways.
-    session
-        .client_cursor
-        .note_frame(Some(pointer()), "fake", Some([320, 240]), STREAM, true);
+    session.client_cursor.note_frame(
+        Some(pointer()),
+        "fake",
+        Some([320, 240]),
+        STREAM,
+        true,
+        Some(std::time::Instant::now()),
+    );
     until("the first state, both copies", WAIT, || {
         states(&client).len() >= 2
     })
@@ -135,9 +140,14 @@ async fn a_state_request_gets_states_and_flag_changes_both_ways_under_one_seq() 
     assert_eq!(copies(&client, first.seq), [first, first]);
 
     // A move alone: one copy, the next seq.
-    session
-        .client_cursor
-        .note_frame(Some(pointer()), "fake", Some([100, 50]), STREAM, true);
+    session.client_cursor.note_frame(
+        Some(pointer()),
+        "fake",
+        Some([100, 50]),
+        STREAM,
+        true,
+        Some(std::time::Instant::now()),
+    );
     until("the move", WAIT, || states(&client).len() >= 3).await;
     settle().await;
     let moved = states(&client)[2];
@@ -147,9 +157,14 @@ async fn a_state_request_gets_states_and_flag_changes_both_ways_under_one_seq() 
 
     // The capture loses separation: the cursor is in the video, and Windows (not read yet)
     // shows none. Both ways, at the last visible position.
-    session
-        .client_cursor
-        .note_frame(None, "fake", None, STREAM, false);
+    session.client_cursor.note_frame(
+        None,
+        "fake",
+        None,
+        STREAM,
+        false,
+        Some(std::time::Instant::now()),
+    );
     until("the composited state, both copies", WAIT, || {
         copies(&client, moved.seq + 1).len() == 2
     })
@@ -229,7 +244,7 @@ async fn a_cursor_the_pc_holds_against_the_clients_input_goes_again() -> Result<
     .await;
     let arrow: Arc<[u8]> = [0, 0, 0, 255].repeat(4 * 4).into();
     // The capture's frames: the cursor at the centre, whatever the input did.
-    let frame = || {
+    let frame = |captured_at: Option<std::time::Instant>| {
         session.client_cursor.note_frame(
             Some(Pointer {
                 width: 4,
@@ -242,9 +257,11 @@ async fn a_cursor_the_pc_holds_against_the_clients_input_goes_again() -> Result<
             Some([320, 240]),
             STREAM,
             true,
+            captured_at,
         );
     };
-    frame();
+    let initial_capture = std::time::Instant::now();
+    frame(Some(initial_capture));
     until("the first state, both copies", WAIT, || {
         states(&client).len() >= 2
     })
@@ -253,36 +270,63 @@ async fn a_cursor_the_pc_holds_against_the_clients_input_goes_again() -> Result<
     assert_eq!(states(&client).len(), 2, "unchanged: nothing more");
     let first = states(&client)[0];
 
+    // Re-encoding the reused pre-input frame (`None`) or a capture acquired before injection
+    // (`Some(initial_capture)`) after an absolute move must NOT resend the initial centre.
+    client.send_encrypted(
+        &launch.key,
+        1,
+        INPUT_MESSAGE_TYPE,
+        &absolute_position(500, 240),
+    );
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    for _ in 0..5 {
+        frame(None);
+        frame(Some(initial_capture));
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    settle().await;
+    assert_eq!(
+        states(&client).len(),
+        2,
+        "reused and pre-injection frames must not resend the initial centre"
+    );
+    // Once a genuinely post-injection capture still shows the centre, the host resends it.
+    until("post-injection centre resend", WAIT, || {
+        frame(Some(std::time::Instant::now()));
+        states(&client).len() >= 3
+    })
+    .await;
+
     // Relative moves, then an absolute position elsewhere: the frames still show the centre.
     let inputs = [
         relative_move(5, 0),
         relative_move(5, 0),
-        absolute_position(500, 240),
+        absolute_position(520, 240),
     ];
     for (n, input) in inputs.iter().enumerate() {
-        client.send_encrypted(&launch.key, n as u32 + 1, INPUT_MESSAGE_TYPE, input);
+        client.send_encrypted(&launch.key, n as u32 + 2, INPUT_MESSAGE_TYPE, input);
         until("the centre again", WAIT, || {
-            frame();
-            states(&client).len() > 2 + n
+            frame(Some(std::time::Instant::now()));
+            states(&client).len() > 3 + n
         })
         .await;
     }
     // The client's own position at the centre: the frames show its echo, nothing more goes.
     client.send_encrypted(
         &launch.key,
-        4,
+        5,
         INPUT_MESSAGE_TYPE,
         &absolute_position(320, 240),
     );
     for _ in 0..10 {
-        frame();
+        frame(Some(std::time::Instant::now()));
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     settle().await;
     let all = states(&client);
     assert_eq!(
         all.len(),
-        5,
+        6,
         "one state per input the PC held against: {all:?}"
     );
     for (i, again) in all[2..].iter().enumerate() {

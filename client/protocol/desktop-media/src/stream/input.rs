@@ -85,7 +85,7 @@ pub(super) fn mouse_button_goes_out(captured: bool, focused: bool, down: bool, w
 /// Reconciles a key or mouse button event that `DirectMotion` already sent to the host.
 /// Returns `true` when the press was recorded as currently held (i.e. not already released
 /// by `raise_all_keys()` or a subsequent `SENT` release).
-fn reconcile_sent_press<T: Eq + std::hash::Hash>(
+pub(super) fn reconcile_sent_press<T: Eq + std::hash::Hash>(
     held: &mut HashSet<T>,
     item: T,
     down: bool,

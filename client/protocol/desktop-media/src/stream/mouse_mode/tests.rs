@@ -632,3 +632,160 @@ fn queued_motion_never_overtakes_a_queued_click() {
     assert_eq!(auto.motion_after_click(130), Some((1.0, 1.0)));
     assert!(auto.after_clicks.is_empty());
 }
+
+/// Focus-loss, minimize, hide, and close events stop queued-motion recovery so movement generated
+/// after focus left the stream never leaks to the host before focus-loss releases input.
+#[test]
+fn queued_motion_recovery_stops_at_focus_loss_barriers() {
+    use sdl3_sys::everything::*;
+
+    let motion_event = |xrel: f32, yrel: f32| {
+        let mut e = SDL_Event::default();
+        e.r#type = SDL_EVENT_MOUSE_MOTION.0;
+        e.motion.xrel = xrel;
+        e.motion.yrel = yrel;
+        e
+    };
+    let click_event = |ts: u64| {
+        let mut e = SDL_Event::default();
+        e.r#type = SDL_EVENT_MOUSE_BUTTON_DOWN.0;
+        e.common.timestamp = ts;
+        e
+    };
+    let kind_event = |kind: SDL_EventType| {
+        let mut e = SDL_Event::default();
+        e.r#type = kind.0;
+        e
+    };
+
+    for barrier_kind in [
+        SDL_EVENT_WINDOW_FOCUS_LOST,
+        SDL_EVENT_WINDOW_MINIMIZED,
+        SDL_EVENT_WINDOW_HIDDEN,
+        SDL_EVENT_WINDOW_CLOSE_REQUESTED,
+        SDL_EVENT_QUIT,
+    ] {
+        let events = [
+            motion_event(2.0, -3.0),
+            click_event(50),
+            motion_event(4.0, 5.0),
+            kind_event(barrier_kind),
+            motion_event(100.0, 200.0),
+            click_event(60),
+            motion_event(300.0, 400.0),
+        ];
+        let mut motions_counted = 0usize;
+        let split = split_queued_motion(events.iter().map(|event| {
+            let (kind, is_motion) = super::super::automatic_mouse::classify_queued_event(event, false);
+            if is_motion {
+                motions_counted += 1;
+            }
+            kind
+        }));
+        assert_eq!(
+            split,
+            QueuedMotion {
+                first: (2.0, -3.0),
+                after_clicks: vec![(50, (4.0, 5.0))],
+            },
+            "barrier {:#x} must stop queued-motion recovery",
+            barrier_kind.0
+        );
+        assert_eq!(
+            motions_counted, 2,
+            "barrier {:#x} must stop counting SDL motions at the barrier",
+            barrier_kind.0
+        );
+    }
+
+    // Immediate barrier before any motion recovers nothing.
+    assert_eq!(
+        split_queued_motion([Queued::Barrier, Queued::Motion(10.0, 20.0)]),
+        QueuedMotion::default()
+    );
+}
+
+/// Releasing an older left-button press while the direct-input filter has already pressed right
+/// during present must keep `buttons_held` true so Automatic mode does not warp mid-drag.
+#[test]
+fn filter_held_button_prevents_mid_drag_return_to_absolute_on_queued_release() {
+    use std::collections::HashSet;
+
+    let mut auto = AutoMouse::new((1920, 1080), None);
+    let visible = HostState {
+        visible: true,
+        composited: false,
+        x_norm: 32768,
+        y_norm: 32768,
+        clip: None,
+    };
+    let hidden = HostState {
+        visible: false,
+        ..visible
+    };
+    // Enter Relative mode during a left-button drag.
+    auto.policy.on_state(0, visible, None, (200, 200));
+    auto.policy.on_state(10, hidden, None, (200, 200));
+    assert!(auto.policy.on_local_motion(20));
+    assert_eq!(auto.policy.decision().mode, Mode::Relative);
+
+    let mut mouse_down: HashSet<u8> = HashSet::from([1]); // Left pressed on main loop.
+    // During present, filter sent Left-Up then Right-Down: filter holds Right (button 3).
+    let mut filter_buttons: HashSet<u8> = HashSet::from([3]);
+
+    // 1. follow_mouse reconciles before dispatching queued SDL events: Right is held.
+    let held = buttons_held(!mouse_down.is_empty(), !filter_buttons.is_empty());
+    assert!(held);
+    auto.policy.set_buttons_held(30, held);
+    // Host reports visible/free cursor: held button keeps Relative mode.
+    auto.policy.on_state(30, visible, None, (200, 200));
+    assert_eq!(auto.policy.decision().mode, Mode::Relative);
+
+    // 2. Main loop dispatches queued Left-Up (SENT), emptying `mouse_down`, while Right is still
+    //    filter-held: `mouse_buttons_changed` must still see `buttons_held == true`.
+    super::super::input::reconcile_sent_press(&mut mouse_down, 1, false, filter_buttons.contains(&1));
+    assert!(mouse_down.is_empty());
+    let held_after_left_up = buttons_held(!mouse_down.is_empty(), !filter_buttons.is_empty());
+    assert!(held_after_left_up, "filter-held right button keeps drag active");
+    assert_eq!(
+        auto.policy.set_buttons_held(35, held_after_left_up).mode,
+        Mode::Relative,
+        "must not warp to Absolute mid right-button drag"
+    );
+
+    // 3. Main loop dispatches queued Right-Down, then filter + main loop process Right-Up.
+    super::super::input::reconcile_sent_press(&mut mouse_down, 3, true, filter_buttons.contains(&3));
+    filter_buttons.remove(&3);
+    super::super::input::reconcile_sent_press(&mut mouse_down, 3, false, filter_buttons.contains(&3));
+    assert!(mouse_down.is_empty() && filter_buttons.is_empty());
+    let held_after_right_up = buttons_held(!mouse_down.is_empty(), !filter_buttons.is_empty());
+    assert!(!held_after_right_up);
+    assert_eq!(
+        auto.policy.set_buttons_held(40, held_after_right_up).mode,
+        Mode::Absolute,
+        "returns to Absolute once all buttons are up"
+    );
+}
+
+/// Automatic mode asks for `CursorMode::Automatic` identically across Desktop Pointer (`absolute:
+/// true`) and Captured (`absolute: false`), so mode transitions never resend `0x5540` or thrash
+/// the host's dynamic `CursorPolicy`.
+#[test]
+fn automatic_mode_cursor_request_is_invariant_across_absolute_and_relative_transitions() {
+    let desktop = CursorAsk {
+        captured: true,
+        absolute: true,
+        setting: true,
+        host_shapes: true,
+        host_position: true,
+        sdl_cursor_shows: true,
+        kms_engaged: false,
+        automatic: true,
+    };
+    let captured = CursorAsk {
+        absolute: false,
+        ..desktop
+    };
+    assert_eq!(cursor_mode_asked(desktop), CursorMode::Automatic);
+    assert_eq!(cursor_mode_asked(captured), CursorMode::Automatic);
+}
