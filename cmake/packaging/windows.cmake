@@ -658,3 +658,6 @@ set(CPACK_COMPONENT_FIREWALL_GROUP "Scripts")
 # include generator-specific packaging
 include(${CMAKE_MODULE_PATH}/packaging/windows_wix.cmake)
 include(${CMAKE_MODULE_PATH}/packaging/windows_portable.cmake)
+
+# ClueHost installer (ClueHostSetup.exe)
+include(${CMAKE_MODULE_PATH}/packaging/windows_clue_setup.cmake)
