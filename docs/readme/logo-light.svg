@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 180 180" role="img" aria-label="Clue">
+  <!-- Exported from ClueClient: ic_clue_background.xml (plate colour) and ic_clue_foreground.xml (monogram).
+       Light-theme variant: no halo, a soft shadow so the dark plate sits on a white page. -->
+  <defs>
+    <radialGradient id="shadow" cx="90" cy="96" r="66" gradientUnits="userSpaceOnUse">
+      <stop offset="0.78" stop-color="#0F1720" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#0F1720" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#16202B"/>
+      <stop offset="1" stop-color="#0F1720"/>
+    </linearGradient>
+  </defs>
+  <circle cx="90" cy="96" r="66" fill="url(#shadow)"/>
+  <circle cx="90" cy="90" r="55" fill="url(#plate)"/>
+  <g transform="translate(35 35) scale(1.0185)">
+    <path d="M70.85,39.86 A22,22 0 1,0 70.85,68.14" fill="none" stroke="#3DDC97" stroke-width="9" stroke-linecap="round"/>
+    <circle cx="54" cy="54" r="4.5" fill="#3DDC97"/>
+  </g>
+</svg>
