@@ -155,7 +155,15 @@ impl Shell {
         let maintenance =
             cx.new(|cx| MaintenanceView::new(client.clone(), window.window_handle(), cx));
         let settings = cx.new(|cx| SettingsPage::new(client.clone(), category, window, cx));
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(SEARCH_PLACEHOLDER));
+        // A query the page starts with (`CLUEHOST_TEST_SETTINGS_QUERY`) shows in the search
+        // and opens Settings, as typing it there would.
+        let initial_query = settings.read(cx).query_text(cx);
+        let nav = if initial_query.is_empty() { nav } else { Nav::Settings };
+        let search = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(SEARCH_PLACEHOLDER)
+                .default_value(initial_query)
+        });
         let mut subs = Vec::new();
         subs.push(cx.subscribe_in(&search, window, |shell, state, event: &InputEvent, window, cx| {
             if let InputEvent::Change = event {
