@@ -1,10 +1,11 @@
-//! Marco de la ventana (diseño "Momento"). En reposo: nav de secciones a la izquierda,
-//! contenido sobre el glow del fondo y pie de estado. Durante un pedido de emparejamiento
-//! la sección Emparejar ocupa la ventana entera (la escena del PIN).
+//! The window frame (DroidDeck's Graphite). At rest: the side rail of sections on the left,
+//! the page on the flat background and the status footer. During a pairing request the Pair
+//! section fills the whole window (the PIN scene).
 
 use crate::apps::AppsView;
 use crate::logs::LogsView;
 use crate::maintenance::MaintenanceView;
+use crate::motion::{self, ease_to, fade, hovered, mix, spring_to, track_hover};
 use crate::pairing::model::{Mode, REQUEST_CHIP};
 use crate::pairing::{PairingEvent, PairingView};
 use crate::settings::{SchemaLoad, SettingsView};
@@ -15,8 +16,8 @@ use cluehost_client::{ClientEvent, ClientHandle, ConnectionState};
 use cluehost_proto::{Hello, PROTOCOL_VERSION};
 use gpui::prelude::*;
 use gpui::{
-    div, img, px, Animation, AnimationExt, AnyWindowHandle, Context, Entity, ObjectFit, Rgba,
-    SharedString, StyledImage, Window,
+    div, px, Animation, AnimationExt, AnyWindowHandle, Context, Entity, Pixels, SharedString,
+    Window,
 };
 use std::time::Duration;
 
@@ -152,6 +153,8 @@ pub struct Shell {
     schema_generation: u64,
     /// Lo que el marco muestra de Emparejar: el modo y si hay píldora.
     seen: (Mode, bool),
+    /// The last section change went down the rail: the pill's bottom edge leads.
+    glide_down: bool,
 }
 
 fn frame_state(p: &PairingView) -> (Mode, bool) {
@@ -226,6 +229,7 @@ impl Shell {
             maintenance,
             settings,
             schema_generation: 0,
+            glide_down: false,
         }
     }
 
@@ -262,6 +266,8 @@ impl Shell {
         if self.section == section {
             return;
         }
+        let at = |s: Section| NAV.iter().position(|n| *n == s).unwrap_or(0);
+        self.glide_down = at(section) > at(self.section);
         self.section = section;
         self.logs
             .update(cx, |l, cx| l.set_selected(section == Section::Logs, cx));
@@ -336,91 +342,106 @@ impl Shell {
         }
     }
 
-    fn render_nav(&self, active: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_nav(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let waiting = self.pairing.read(cx).has_waiting_request();
-        let animate = self.pairing.read(cx).should_animate(active);
+        let animate = self
+            .pairing
+            .read(cx)
+            .should_animate(window.is_window_active());
         div()
             .id("nav")
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(248.))
+            .w(NAV_WIDTH)
             .h_full()
             .overflow_y_scroll()
             .bg(Theme::SURFACE)
             .border_r_1()
-            .border_color(Theme::DIVIDER)
-            .px(px(14.))
-            .py(px(22.))
-            .gap(px(2.))
+            .border_color(Theme::LINE)
+            .px(px(12.))
+            .pt(px(22.))
+            .pb(px(16.))
             .child(
                 div()
                     .pt(px(4.))
-                    .px(px(18.))
-                    .pb(px(16.))
+                    .px(px(14.))
+                    .pb(px(18.))
                     .font_family(Theme::FONT_DISPLAY)
                     .text_size(px(20.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .font_weight(gpui::FontWeight::BOLD)
                     .child("ClueHost"),
             )
             .when(waiting, |d| d.child(self.render_request_pill(animate, cx)))
-            .children(NAV.map(|s| self.render_nav_item(s, cx)))
+            .child(self.render_nav_items(window, cx))
     }
 
-    fn render_nav_item(&self, s: Section, cx: &mut Context<Self>) -> impl IntoElement {
-        let selected = s == self.section;
-        nav_pill(
-            s.icon(),
-            s.title(),
-            if selected {
-                Theme::TEXT
-            } else {
-                Theme::TEXT_DIM
-            },
-        )
-        .id(SharedString::from(s.title()))
-        .cursor_pointer()
-        .map(|d| {
-            if selected {
-                d.bg(Theme::NAV_SELECTED)
-            } else {
-                d.hover(|d| d.bg(Theme::ROW))
-            }
-        })
-        .on_click(cx.listener(move |shell, _, _, cx| shell.set_section(s, cx)))
+    /// The items over the gliding pill (DroidDeck's `ChipGlide` on the side rail): when the
+    /// selection moves, the pill's leading edge springs ahead and the trailing edge follows,
+    /// so it stretches toward the new item and settles there.
+    fn render_nav_items(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let index = NAV.iter().position(|s| *s == self.section).unwrap_or(0);
+        let (top, bottom) = pill_span(index);
+        let (top_spring, bottom_spring) = if self.glide_down {
+            (motion::GLIDE_TRAIL, motion::GLIDE_LEAD)
+        } else {
+            (motion::GLIDE_LEAD, motion::GLIDE_TRAIL)
+        };
+        let top = spring_to("nav-pill-top", top, top_spring, window, cx);
+        let bottom = spring_to("nav-pill-bottom", bottom, bottom_spring, window, cx);
+        let items: Vec<NavItem> = NAV
+            .iter()
+            .map(|&s| NavItem {
+                section: s,
+                selected: s == self.section,
+                shell: cx.weak_entity(),
+            })
+            .collect();
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .gap(px(NAV_GAP))
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .top(px(top))
+                    .h(px((bottom - top).max(NAV_ITEM_HEIGHT * 0.5)))
+                    .rounded(Theme::RAIL_RADIUS)
+                    .bg(Theme::SELECTED),
+            )
+            .children(items)
     }
 
-    /// "1 solicitud": el pedido cerrado con "Ahora no". Late y reabre la escena.
+    /// "1 request": the request closed with "Not now". Pulses and reopens the scene.
     fn render_request_pill(&self, animate: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
-        // Fondo opaco de superficie bajo el chip translúcido: el pulso es una sombra y se
-        // pinta entera bajo la píldora.
         let pill = div()
             .id("request-pill")
-            .mx(px(4.))
-            .mb(px(12.))
-            .rounded(px(20.))
-            .bg(Theme::SURFACE)
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .h(px(40.))
+            .mx(px(2.))
+            .mb(px(14.))
+            .px(px(14.))
+            .rounded(Theme::RAIL_RADIUS)
+            .bg(Theme::SELECTED)
+            .border_1()
+            .border_color(Theme::MENU_BORDER)
+            .hover(|d| d.bg(Theme::TAB_HOVER))
+            .text_size(px(14.))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(Theme::ACCENT)
             .cursor_pointer()
             .on_click(cx.listener(|shell, _, window, cx| {
                 shell.set_section(Section::Pairing, cx);
                 shell.pairing.update(cx, |p, cx| p.reopen(window, cx));
                 cx.notify();
             }))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .h(px(40.))
-                    .px(px(16.))
-                    .rounded(px(20.))
-                    .bg(Theme::CHIP)
-                    .hover(|d| d.bg(Theme::CHIP_HOVER))
-                    .text_size(px(15.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(dot(Dot::Request))
-                    .child(REQUEST_CHIP),
-            );
+            .child(dot(Dot::Request))
+            .child(REQUEST_CHIP);
         if !animate {
             return pill.into_any_element();
         }
@@ -430,14 +451,10 @@ impl Shell {
                 .repeat()
                 .with_max_fps(30.),
             |d, t| {
-                // 0 → 70 %: el halo crece 10 px y se apaga; después, quieto.
+                // 0 → 70 %: a blue halo grows 10 px and fades; then rest.
                 let p = (t / 0.7).min(1.);
-                let alpha = Theme::GLOW_SOFT.a * (1. - p);
                 d.shadow(vec![shadow(
-                    Rgba {
-                        a: alpha,
-                        ..Theme::GLOW_SOFT
-                    },
+                    fade(Theme::ACCENT, 0.45 * (1. - p)),
                     px(0.),
                     px(10. * p),
                 )])
@@ -460,52 +477,109 @@ impl Shell {
 
     fn render_footer(&self) -> impl IntoElement {
         let (text, warning) = status_text(&self.connection);
-        let lead = match self.connection {
-            ConnectionState::Connected(_) => Dot::Ok,
-            _ => Dot::Off,
+        let lead = match (&self.connection, warning) {
+            (ConnectionState::Connected(_), None) => Dot::Ok,
+            (ConnectionState::Connected(_), Some(_)) | (ConnectionState::Connecting, _) => {
+                Dot::Warn
+            }
+            (ConnectionState::Disconnected, _) => Dot::Off,
         };
         div()
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(12.))
-            .h(px(48.))
-            .px(px(24.))
+            .gap(px(10.))
+            .h(px(40.))
+            .px(px(20.))
             .bg(Theme::SURFACE)
             .border_t_1()
-            .border_color(Theme::DIVIDER)
-            .text_size(px(14.))
+            .border_color(Theme::LINE)
+            .text_size(px(13.))
             .text_color(Theme::TEXT_DIM)
             .child(dot(lead))
             .child(text)
             .when_some(warning, |d, w| {
-                d.child("·").child(div().text_color(Theme::TEXT).child(w))
+                d.child("·")
+                    .child(div().text_color(Theme::WARNING).child(w))
             })
     }
 }
 
-/// Ítem del nav: 48 px, radio 26, ícono relleno y etiqueta de 18.
-fn nav_pill(glyph: Icon, label: &'static str, color: Rgba) -> gpui::Div {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(14.))
-        .w_full()
-        .h(px(48.))
-        .px(px(18.))
-        .rounded(Theme::NAV_RADIUS)
-        .text_size(px(18.))
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(color)
-        .whitespace_nowrap()
-        .child(icon(glyph, px(24.), color))
-        .child(label)
+/// Width of the side rail.
+const NAV_WIDTH: Pixels = px(224.);
+/// Height of a rail item.
+const NAV_ITEM_HEIGHT: f32 = 44.;
+/// Space between two rail items.
+const NAV_GAP: f32 = 4.;
+
+/// Top and bottom of the rail pill on item `index`.
+fn pill_span(index: usize) -> (f32, f32) {
+    let top = index as f32 * (NAV_ITEM_HEIGHT + NAV_GAP);
+    (top, top + NAV_ITEM_HEIGHT)
+}
+
+/// A rail item (DroidDeck's `RailItem`): icon and label, signal blue while selected (the
+/// pill behind it is the shell's), dim otherwise; white 5 % under the pointer and a slight
+/// shrink while pressed. Colors tween.
+#[derive(IntoElement)]
+struct NavItem {
+    section: Section,
+    selected: bool,
+    shell: gpui::WeakEntity<Shell>,
+}
+
+impl RenderOnce for NavItem {
+    fn render(self, window: &mut Window, cx: &mut gpui::App) -> impl IntoElement {
+        let s = self.section;
+        let id = SharedString::from(s.title());
+        let hover = hovered(id.clone(), window, cx);
+        let hot = ease_to(
+            motion::child_id(id.clone(), "hot"),
+            hover.on && !self.selected,
+            motion::HOVER_MS,
+            window,
+            cx,
+        );
+        let on = ease_to(
+            motion::child_id(id.clone(), "on"),
+            self.selected,
+            motion::HOVER_MS,
+            window,
+            cx,
+        );
+        let ink = mix(Theme::TEXT_DIM, Theme::ACCENT, on);
+        let shell = self.shell.clone();
+        let item = div()
+            .id(id)
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(12.))
+            .w_full()
+            .h(px(NAV_ITEM_HEIGHT))
+            .px(px(14.))
+            .rounded(Theme::RAIL_RADIUS)
+            .bg(fade(Theme::HOVER, hot))
+            .text_size(px(15.))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(ink)
+            .whitespace_nowrap()
+            .cursor_pointer()
+            // gpui can't scale an element: pressing pulls the content in a little instead
+            // of DroidDeck's scale to 0.95.
+            .active(|d| d.pl(px(16.)).text_size(px(14.5)))
+            .on_click(move |_, _, cx| {
+                shell.update(cx, |shell, cx| shell.set_section(s, cx)).ok();
+            })
+            .child(icon(s.icon(), px(22.), ink))
+            .child(s.title());
+        track_hover(item, &hover)
+    }
 }
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // La barra de título propia va encima de todo, en reposo y en la escena.
+        // The custom title bar goes on top of everything, at rest and during the scene.
         let root = div()
             .relative()
             .size_full()
@@ -522,7 +596,7 @@ impl Render for Shell {
 }
 
 impl Shell {
-    fn render_rest(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_rest(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         div()
             .flex()
             .flex_col()
@@ -532,23 +606,16 @@ impl Shell {
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .child(self.render_nav(window.is_window_active(), cx))
+                    .child(self.render_nav(window, cx))
                     .child(
                         div()
                             .relative()
                             .flex_1()
                             .min_w_0()
                             .h_full()
-                            .child(
-                                img("bg/rest.png")
-                                    .absolute()
-                                    .top_0()
-                                    .left_0()
-                                    .size_full()
-                                    .object_fit(ObjectFit::Fill),
-                            )
-                            // El contenido empieza bajo la franja de la barra de título: lo
-                            // que se desplace nunca queda debajo del arrastre ni de los botones.
+                            .bg(Theme::BG)
+                            // The content starts under the title bar strip: whatever scrolls
+                            // never ends up under the drag area or the buttons.
                             .child(
                                 div()
                                     .id("content")
@@ -568,9 +635,9 @@ impl Shell {
                                             d.overflow_y_scroll()
                                         }
                                     })
-                                    .pt(px(6.))
-                                    .px(px(48.))
-                                    .pb(px(28.))
+                                    .pt(px(2.))
+                                    .px(px(40.))
+                                    .pb(px(24.))
                                     .child(self.render_section()),
                             ),
                     ),

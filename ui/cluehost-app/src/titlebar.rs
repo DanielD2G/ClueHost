@@ -46,8 +46,8 @@ impl Caption {
 
     pub fn hover_bg(self) -> Rgba {
         match self {
-            Caption::Close => Theme::CAPTION_CLOSE_HOVER,
-            _ => Theme::CAPTION_HOVER,
+            Caption::Close => Theme::HOVER_STRONG,
+            _ => Theme::HOVER,
         }
     }
 
@@ -122,10 +122,10 @@ mod tests {
     }
 
     #[test]
-    fn close_hover_is_brighter_white_not_red() {
-        assert_eq!(u32::from(Caption::Minimize.hover_bg()), 0xFFFFFF14);
-        assert_eq!(u32::from(Caption::Maximize.hover_bg()), 0xFFFFFF14);
-        assert_eq!(u32::from(Caption::Close.hover_bg()), 0xFFFFFF24);
+    fn close_hover_is_brighter_white_not_coral() {
+        assert_eq!(u32::from(Caption::Minimize.hover_bg()), 0xFFFFFF0D);
+        assert_eq!(u32::from(Caption::Maximize.hover_bg()), 0xFFFFFF0D);
+        assert_eq!(u32::from(Caption::Close.hover_bg()), 0xFFFFFF12);
     }
 
     #[test]

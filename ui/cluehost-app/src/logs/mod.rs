@@ -5,7 +5,11 @@
 pub mod model;
 
 use crate::theme::Theme;
-use crate::widgets::{alert, button, icon, Icon, Kind, Size};
+use crate::motion::rise;
+use crate::widgets::{
+    alert, button, field_frame, group, icon, page_title, soft_shadow, tab, tab_strip, Icon, Kind,
+    Size,
+};
 use cluehost_client::ClientHandle;
 use cluehost_proto::ErrorBody;
 use gpui::component::input::{Input, InputEvent, InputState};
@@ -226,21 +230,14 @@ impl LogsView {
 
     // ---------- Render ----------
 
-    fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_header(&self, cx: &mut Context<Self>) -> gpui::Div {
         div()
             .flex()
             .flex_none()
             .items_center()
             .justify_between()
-            .min_h(px(40.))
-            .mb(px(16.))
-            .child(
-                div()
-                    .font_family(Theme::FONT_DISPLAY)
-                    .text_size(px(24.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(TITLE),
-            )
+            .mb(px(12.))
+            .child(page_title(TITLE))
             .child(
                 div()
                     .flex()
@@ -249,10 +246,14 @@ impl LogsView {
                     .when_some(self.export_result, |d, result| {
                         d.child(match result {
                             Ok(()) => div()
-                                .text_size(px(15.))
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .text_size(px(14.))
                                 .text_color(Theme::TEXT_DIM)
+                                .child(icon(Icon::Check, px(18.), Theme::GOOD))
                                 .child(EXPORTED),
-                            Err(()) => div().text_size(px(15.)).child(alert(EXPORT_FAILED)),
+                            Err(()) => div().text_size(px(14.)).child(alert(EXPORT_FAILED)),
                         })
                     })
                     .child(button(
@@ -266,75 +267,42 @@ impl LogsView {
             )
     }
 
-    fn render_toolbar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_toolbar(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let focused = self.search.read(cx).focus_handle(cx).is_focused(window);
+        let tabs: Vec<_> = LevelFilter::ALL
+            .map(|f| {
+                tab(
+                    SharedString::from(format!("filter-{}", f.label())),
+                    f.label(),
+                    self.filter == f,
+                    cx.listener(move |this, _, _, cx| this.set_filter(f, cx)),
+                )
+            })
+            .into_iter()
+            .collect();
         div()
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(8.))
+            .gap(px(10.))
             .mb(px(12.))
-            .children(LevelFilter::ALL.map(|f| self.render_chip(f, cx)))
+            .child(tab_strip("log-filters", tabs))
             .child(div().flex_1())
             .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
+                field_frame(focused, 12.)
                     .w(px(SEARCH_WIDTH))
-                    .h(px(40.))
-                    .px(px(12.))
-                    .rounded(Theme::FIELD_RADIUS)
-                    .bg(Theme::ROW)
-                    .border_2()
-                    .border_color(if focused {
-                        Theme::ACCENT
-                    } else {
-                        Theme::FIELD_BORDER
-                    })
-                    .text_size(px(15.))
-                    .text_color(Theme::TEXT)
                     .child(Input::new(&self.search).appearance(false)),
             )
     }
 
-    fn render_chip(&self, filter: LevelFilter, cx: &mut Context<Self>) -> impl IntoElement {
-        let selected = self.filter == filter;
-        div()
-            .id(SharedString::from(format!("filter-{}", filter.label())))
-            .flex()
-            .flex_none()
-            .items_center()
-            .h(px(32.))
-            .px(px(14.))
-            .rounded(Theme::CHIP_RADIUS)
-            .text_size(px(14.))
-            .font_weight(gpui::FontWeight::MEDIUM)
-            .cursor_pointer()
-            .map(|d| {
-                if selected {
-                    d.bg(Theme::CHIP).text_color(Theme::TEXT)
-                } else {
-                    d.bg(Theme::ROW)
-                        .text_color(Theme::TEXT_DIM)
-                        .hover(|d| d.bg(Theme::ROW_HOVER))
-                }
-            })
-            .on_click(cx.listener(move |this, _, _, cx| this.set_filter(filter, cx)))
-            .child(filter.label())
-    }
-
     fn render_list(&self, cx: &mut Context<Self>) -> AnyElement {
-        let frame = div()
+        let frame = group()
             .relative()
             .flex_1()
             .min_h_0()
             .py(px(8.))
-            .rounded(Theme::CARD_RADIUS)
-            .bg(Theme::ROW_DIM)
-            .overflow_hidden()
             .font_family(FONT_MONO)
-            .text_size(px(13.));
+            .text_size(px(12.5));
         if self.shown.is_empty() {
             let text = if self.model.is_empty() {
                 EMPTY_LOG
@@ -342,11 +310,10 @@ impl LogsView {
                 NO_MATCHES
             };
             return frame
-                .flex()
                 .items_center()
                 .justify_center()
                 .font_family(Theme::FONT_TEXT)
-                .text_size(px(15.))
+                .text_size(px(14.))
                 .text_color(Theme::TEXT_DIM)
                 .child(text)
                 .into_any_element();
@@ -373,7 +340,7 @@ impl LogsView {
             return div().h(px(ROW_HEIGHT)).into_any_element();
         };
         let lead = if line.level.is_problem() {
-            icon(Icon::Warning, px(14.), Theme::TEXT_DIM).into_any_element()
+            icon(Icon::Warning, px(14.), Theme::WARNING).into_any_element()
         } else {
             div().flex_none().w(px(14.)).into_any_element()
         };
@@ -387,6 +354,7 @@ impl LogsView {
             .h(px(ROW_HEIGHT))
             .px(px(14.))
             .whitespace_nowrap()
+            .hover(|d| d.bg(Theme::HOVER))
             // A long line is cut with "…": hovering any row shows it whole.
             .tooltip(move |window, cx| {
                 Tooltip::new(SharedString::from(full.clone())).build(window, cx)
@@ -396,7 +364,11 @@ impl LogsView {
                 div()
                     .flex_none()
                     .w(px(LEVEL_WIDTH))
-                    .text_color(Theme::TEXT_FAINT)
+                    .text_color(if line.level.is_problem() {
+                        Theme::WARNING
+                    } else {
+                        Theme::TEXT_DIM
+                    })
                     .child(line.level.label()),
             )
             .child(
@@ -411,34 +383,29 @@ impl LogsView {
     }
 
     fn render_jump(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        // Opaque under the translucent chip, so the lines don't show through.
         div()
             .id("jump-latest")
             .absolute()
             .bottom(px(14.))
             .right(px(18.))
-            .rounded(Theme::CHIP_RADIUS)
-            .bg(Theme::SURFACE)
+            .flex()
+            .items_center()
+            .h(px(32.))
+            .px(px(14.))
+            .rounded(Theme::FIELD_RADIUS)
+            .bg(Theme::ACCENT)
+            .hover(|d| d.bg(Theme::ACCENT_2))
+            .shadow(vec![soft_shadow()])
+            .font_family(Theme::FONT_TEXT)
+            .text_size(px(13.))
+            .font_weight(gpui::FontWeight::BOLD)
+            .text_color(Theme::ON_ACCENT)
             .cursor_pointer()
             .on_click(cx.listener(|this, _, _, cx| {
                 this.scroll.scroll_to_bottom();
                 cx.notify();
             }))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .h(px(32.))
-                    .px(px(14.))
-                    .rounded(Theme::CHIP_RADIUS)
-                    .bg(Theme::CHIP)
-                    .hover(|d| d.bg(Theme::CHIP_HOVER))
-                    .font_family(Theme::FONT_TEXT)
-                    .text_size(px(14.))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(Theme::TEXT)
-                    .child(JUMP_TO_LATEST),
-            )
+            .child(JUMP_TO_LATEST)
     }
 }
 
@@ -449,19 +416,23 @@ impl Render for LogsView {
             .flex()
             .flex_col()
             .size_full()
-            .child(self.render_header(cx))
-            .child(self.render_toolbar(window, cx))
+            .child(rise("logs-header", 0, self.render_header(cx)))
+            .child(rise("logs-toolbar", 1, self.render_toolbar(window, cx)))
             .when(!self.connected, |d| {
                 d.child(
                     div()
                         .flex_none()
                         .mb(px(8.))
-                        .text_size(px(14.))
+                        .text_size(px(13.))
                         .text_color(Theme::TEXT_DIM)
                         .child(DISCONNECTED_HINT),
                 )
             })
-            .child(self.render_list(cx))
+            .child(rise(
+                "logs-list",
+                2,
+                div().flex().flex_col().flex_1().min_h_0().child(self.render_list(cx)),
+            ))
     }
 }
 

@@ -10,6 +10,7 @@ mod assets;
 mod form;
 mod logs;
 mod maintenance;
+mod motion;
 mod pairing;
 mod settings;
 mod shell;
@@ -51,6 +52,7 @@ fn main() {
         .run(move |cx: &mut App| {
             gpui::init(cx);
             gpui::component::Theme::change(gpui::component::ThemeMode::Dark, None, cx);
+            theme::apply_component_theme(cx);
 
             let tray = Tray::new()
                 .inspect_err(|e| eprintln!("could not create the tray icon: {e}"))

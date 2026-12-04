@@ -1,23 +1,26 @@
-//! Sección Emparejar, diseño "Momento". Dos modos:
-//! - Reposo: estado grande ("Esperando solicitud"), dispositivos emparejados como filas
-//!   con menú "⋯", y "Desemparejar todos" con confirmación en línea.
-//! - Escena: mientras hay un pedido, la ventana entera pide el PIN (sin nav ni pie).
-//!   Se envía solo al 4.º dígito; Esc o "Ahora no" la cierran localmente.
+//! The Pair section, in DroidDeck's Graphite. Two modes:
+//! - Rest: a status card ("Waiting for a request"), paired devices as rows in a group
+//!   with a "⋯" menu, and "Unpair all" with an inline confirm.
+//! - Scene: while a request is up, the whole window asks for the PIN (no rail, no footer).
+//!   It sends on the 4th digit; Esc or "Not now" close it locally.
 
 pub mod model;
 
+use crate::motion::{menu_presence, rise, MenuMotion};
 use crate::theme::Theme;
 use crate::widgets::{
-    alert, button, chip, focus_glow, hint, icon, pref_row, section_label, Dot, Icon, Kind, Size,
+    alert, button, chip, empty_row, field_frame, group, group_rows, hero_glow, hint, hover_row,
+    icon, icon_button, menu_item, menu_panel, page_title, row, section_header, Dot, Icon, Kind,
+    Size,
 };
 use cluehost_client::ClientHandle;
 use cluehost_proto::ErrorBody;
 use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::prelude::*;
 use gpui::{
-    anchored, deferred, div, img, linear_color_stop, linear_gradient, px, Anchor, Animation,
-    AnimationExt, AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    KeyDownEvent, ObjectFit, SharedString, StyledImage, Subscription, Window,
+    anchored, deferred, div, px, Anchor, Animation, AnimationExt, AnyElement, App, Context,
+    Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, SharedString, Subscription,
+    Window,
 };
 use model::*;
 use serde_json::{json, Value};
@@ -400,7 +403,7 @@ impl PairingView {
         cx.notify();
     }
 
-    // ---------- Escena ----------
+    // ---------- Scene ----------
 
     fn render_stage(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if std::mem::take(&mut self.focus_pin_on_render) {
@@ -425,14 +428,6 @@ impl PairingView {
                 }
             }))
             .child(
-                img("bg/stage.png")
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .object_fit(ObjectFit::Fill),
-            )
-            .child(
                 div()
                     .absolute()
                     .top_0()
@@ -442,14 +437,31 @@ impl PairingView {
                     .items_center()
                     .justify_center()
                     .px(px(24.))
-                    .pb(px(40.))
-                    .child(column),
+                    .pb(px(24.))
+                    .child(rise(
+                        if success { "stage-done" } else { "stage-card" },
+                        0,
+                        // The PIN card is the hero of the page: the app's one glow.
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .px(px(44.))
+                            .pt(px(32.))
+                            .pb(px(36.))
+                            .rounded(Theme::GROUP_RADIUS)
+                            .bg(Theme::SURFACE)
+                            .border_1()
+                            .border_color(Theme::LINE)
+                            .shadow(hero_glow())
+                            .child(column),
+                    )),
             )
             .child(
                 div()
                     .absolute()
-                    .left(px(32.))
-                    .bottom(px(30.))
+                    .left(px(28.))
+                    .bottom(px(26.))
                     .flex()
                     .items_center()
                     .gap(px(8.))
@@ -458,7 +470,7 @@ impl PairingView {
                     .child(crate::widgets::dot(Dot::Ok))
                     .child(status),
             )
-            .child(div().absolute().right(px(32.)).bottom(px(24.)).child(hint(
+            .child(div().absolute().right(px(28.)).bottom(px(22.)).child(hint(
                 "esc-hint",
                 ESC_KEY,
                 if success { BACK } else { LATER_BUTTON },
@@ -484,12 +496,12 @@ impl PairingView {
             .child(chip(Some(Dot::Request), STAGE_CHIP))
             .child(
                 div()
-                    .mt(px(18.))
-                    .mb(px(34.))
+                    .mt(px(16.))
+                    .mb(px(28.))
                     .font_family(Theme::FONT_DISPLAY)
-                    .text_size(px(34.))
-                    .line_height(px(41.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_size(px(28.))
+                    .line_height(px(36.))
+                    .font_weight(gpui::FontWeight::BOLD)
                     .text_color(Theme::TEXT)
                     .child(STAGE_TITLE),
             )
@@ -499,10 +511,10 @@ impl PairingView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .min_h(px(26.))
-                    .mt(px(16.))
-                    .mb(px(18.))
-                    .text_size(px(15.))
+                    .min_h(px(24.))
+                    .mt(px(14.))
+                    .mb(px(16.))
+                    .text_size(px(14.))
                     .child(line),
             )
             .child(self.render_name_row(window, cx))
@@ -510,7 +522,7 @@ impl PairingView {
                 div()
                     .flex()
                     .gap(px(12.))
-                    .mt(px(28.))
+                    .mt(px(24.))
                     .child(button(
                         "pair",
                         PAIR_BUTTON,
@@ -537,20 +549,31 @@ impl PairingView {
             .flex()
             .flex_col()
             .items_center()
-            .child(icon(Icon::Check, px(84.), Theme::OK))
+            .px(px(40.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(96.))
+                    .rounded_full()
+                    .bg(Theme::SURFACE_VARIANT)
+                    .border_1()
+                    .border_color(Theme::LINE2)
+                    .child(icon(Icon::Check, px(56.), Theme::GOOD)),
+            )
             .child(
                 div()
                     .mt(px(20.))
                     .mb(px(6.))
                     .font_family(Theme::FONT_DISPLAY)
-                    .text_size(px(34.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_size(px(28.))
+                    .font_weight(gpui::FontWeight::BOLD)
                     .child(PAIRED_OK),
             )
             .child(
                 div()
-                    .mb(px(30.))
-                    .text_size(px(16.))
+                    .text_size(px(15.))
                     .text_color(Theme::TEXT_DIM)
                     .child(if name.is_empty() {
                         NAME_DEFAULT.to_owned()
@@ -570,60 +593,51 @@ impl PairingView {
             .track_focus(&self.pin_focus)
             .relative()
             .flex()
-            .gap(px(16.))
+            .gap(px(14.))
             .on_key_down(cx.listener(Self::on_pin_key))
             .children((0..PIN_LEN).map(|i| {
                 let digit = self.pin.digits[i];
                 let active = focused && !busy && self.pin.active == i;
-                // Fondo opaco bajo el blanco 8 %: el brillo (sombra) se pinta entero bajo
-                // la casilla y se vería a través de ella.
                 div()
                     .id(("pin-box", i))
-                    .size(px(96.))
-                    .rounded(Theme::FIELD_RADIUS)
-                    .bg(Theme::BG_GLOW)
-                    .when(active, |d| d.shadow(focus_glow()))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(84.))
+                    .rounded(Theme::GROUP_RADIUS)
+                    .bg(Theme::SURFACE_VARIANT)
+                    .map(|d| {
+                        if active {
+                            d.border_2().border_color(Theme::ACCENT)
+                        } else {
+                            d.border_1().border_color(if digit.is_some() {
+                                Theme::TEXT_DIM
+                            } else {
+                                Theme::LINE2
+                            })
+                        }
+                    })
                     .cursor_text()
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.pin.set_active(i);
                         window.focus(&this.pin_focus, cx);
                         cx.notify();
                     }))
-                    .child(
-                        div()
-                            .size_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(Theme::FIELD_RADIUS)
-                            .bg(if digit.is_some() {
-                                Theme::ROW_HOVER
-                            } else {
-                                Theme::ROW
-                            })
-                            .map(|d| {
-                                if active {
-                                    d.border_2().border_color(Theme::ACCENT)
-                                } else {
-                                    d.border_1().border_color(Theme::FIELD_BORDER)
-                                }
-                            })
-                            .font_family(Theme::FONT_DISPLAY)
-                            .text_size(px(46.))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(if busy { Theme::TEXT_DIM } else { Theme::TEXT })
-                            .map(|d| match digit {
-                                Some(c) => d.child(c.to_string()),
-                                None if active => d.child(caret(animate)),
-                                None => d,
-                            }),
-                    )
+                    .font_family(Theme::FONT_DISPLAY)
+                    .text_size(px(42.))
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(if busy { Theme::TEXT_DIM } else { Theme::TEXT })
+                    .map(|d| match digit {
+                        Some(c) => d.child(c.to_string()),
+                        None if active => d.child(text_caret(animate)),
+                        None => d,
+                    })
             }));
         let shake = self.model.shake;
         if shake == 0 {
             return row.into_any_element();
         }
-        // Sacudida horizontal de ~0,4 s, reiniciada con cada PIN rechazado.
+        // A horizontal shake of ~0.4 s, restarted with each rejected PIN.
         row.with_animation(
             ("shake", shake),
             Animation::new(Duration::from_millis(420)),
@@ -634,22 +648,11 @@ impl PairingView {
 
     fn render_name_row(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.name.read(cx).focus_handle(cx).is_focused(window);
-        div()
+        field_frame(focused, 14.)
             .id("name-row")
-            .flex()
-            .items_center()
             .gap(px(12.))
-            .w(px(432.))
-            .h(Theme::ROW_HEIGHT)
-            .px(px(18.))
-            .rounded(Theme::CARD_RADIUS)
-            .bg(Theme::ROW)
-            .border_2()
-            .border_color(if focused {
-                Theme::ACCENT
-            } else {
-                gpui::transparent_black().into()
-            })
+            .w(px(4. * 84. + 3. * 14.))
+            .h(px(50.))
             .cursor_text()
             .on_click(cx.listener(|this, _, window, cx| {
                 this.name.update(cx, |s, cx| s.focus(window, cx));
@@ -657,7 +660,8 @@ impl PairingView {
             .child(
                 div()
                     .flex_none()
-                    .text_size(px(15.))
+                    .text_size(px(13.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(Theme::TEXT_DIM)
                     .child(NAME_LABEL),
             )
@@ -665,17 +669,18 @@ impl PairingView {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(px(16.))
+                    .text_size(px(15.))
                     .text_color(Theme::TEXT)
                     .child(Input::new(&self.name).appearance(false).text_right()),
             )
-            .child(icon(Icon::Edit, px(20.), Theme::TEXT_DIM))
+            .child(icon(Icon::Edit, px(18.), Theme::TEXT_DIM))
     }
 
-    // ---------- Reposo ----------
+    // ---------- Rest ----------
 
     fn render_rest(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let count = self.model.clients.len();
+        let animate = self.model.should_animate(window.is_window_active());
         div()
             .id("rest")
             .flex()
@@ -691,23 +696,26 @@ impl PairingView {
                     cx.notify();
                 }
             }))
-            .child(
-                div()
-                    .mb(px(20.))
-                    .font_family(Theme::FONT_DISPLAY)
-                    .text_size(px(24.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(TITLE),
-            )
-            .child(self.render_hero(self.model.should_animate(window.is_window_active()), cx))
+            .child(rise("pair-title", 0, page_title(TITLE).mb(px(12.))))
+            .child(rise("pair-hero", 1, self.render_hero(animate, cx)))
             .children(self.render_message())
-            .child(section_label(PAIRED_LABEL, count.to_string()))
-            .child(self.render_rows(window, cx))
-            .children(self.render_unpair_all(cx))
+            .child(rise(
+                "pair-list",
+                2,
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(section_header(PAIRED_LABEL, count.to_string()))
+                    .child(self.render_rows(window, cx)),
+            ))
+            .children(
+                self.render_unpair_all(cx)
+                    .map(|el| rise("pair-unpair-all", 3, div().mt(px(12.)).child(el))),
+            )
             .into_any_element()
     }
 
-    fn render_hero(&self, animate: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_hero(&self, animate: bool, cx: &mut Context<Self>) -> gpui::Div {
         let (lead, chip_text, title, body, glyph, still): (_, SharedString, _, _, _, _) =
             if !self.model.connected {
                 (
@@ -738,20 +746,20 @@ impl PairingView {
                     false,
                 )
             };
+        // The status card is the hero of the page: the app's one glow.
         div()
             .relative()
             .flex()
             .items_center()
             .gap(px(28.))
-            .min_h(px(168.))
-            .px(px(34.))
-            .py(px(26.))
-            .rounded(Theme::CARD_RADIUS)
-            .bg(linear_gradient(
-                300.,
-                linear_color_stop(Theme::CARD_GRAD_B, 0.),
-                linear_color_stop(Theme::CARD_GRAD_A, 1.),
-            ))
+            .min_h(px(164.))
+            .px(px(30.))
+            .py(px(24.))
+            .rounded(Theme::GROUP_RADIUS)
+            .bg(Theme::SURFACE)
+            .border_1()
+            .border_color(Theme::LINE)
+            .shadow(hero_glow())
             .child(
                 div()
                     .flex()
@@ -763,16 +771,16 @@ impl PairingView {
                     .child(
                         div()
                             .mt(px(14.))
-                            .mb(px(8.))
+                            .mb(px(6.))
                             .font_family(Theme::FONT_DISPLAY)
-                            .text_size(px(30.))
-                            .line_height(px(35.))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_size(px(24.))
+                            .line_height(px(30.))
+                            .font_weight(gpui::FontWeight::BOLD)
                             .child(title),
                     )
                     .child(
                         div()
-                            .text_size(px(16.))
+                            .text_size(px(14.5))
                             .text_color(Theme::TEXT_DIM)
                             .child(body),
                     )
@@ -796,80 +804,72 @@ impl PairingView {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(icon(Icon::Check, px(20.), Theme::OK))
+                .child(icon(Icon::Check, px(18.), Theme::GOOD))
                 .child(t),
             Message::Error(t) => alert(t),
         };
-        Some(line.mt(px(16.)).mx(px(2.)).text_size(px(15.)))
+        Some(line.mt(px(14.)).mx(px(2.)).text_size(px(14.)))
     }
 
-    fn render_rows(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_rows(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let enabled = self.model.connected;
-        let list = div().flex().flex_col().gap(px(8.));
         if self.model.clients.is_empty() {
-            return list.child(
-                pref_row()
-                    .bg(Theme::ROW_DIM)
-                    .text_color(Theme::TEXT_DIM)
-                    .child(EMPTY_LIST),
-            );
+            return empty_row(EMPTY_LIST);
         }
-        list.children(self.model.clients.iter().map(|c| {
-            let editing = self.rename.as_ref().filter(|r| r.uuid == c.uuid);
-            let row = pref_row().when(!enabled, |d| d.opacity(0.55)).child(icon(
-                Icon::Tablet,
-                px(24.),
-                Theme::TEXT_DIM,
-            ));
-            match editing {
-                Some(r) => {
-                    let can_commit = rename_can_commit(r.input.read(cx).value().as_ref());
-                    row.child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
-                                if e.keystroke.key == "escape" {
-                                    this.rename = None;
-                                    cx.stop_propagation();
-                                    cx.notify();
-                                }
-                            }))
-                            .child(rename_field(&r.input, window, cx)),
-                    )
-                    .child(
-                        div()
-                            .id("rename-ok")
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .justify_center()
-                            .size(px(40.))
-                            .rounded_full()
-                            .map(|d| {
-                                if can_commit {
-                                    d.cursor_pointer()
-                                        .hover(|d| d.bg(Theme::ROW))
-                                        .on_click(
-                                            cx.listener(|this, _, _, cx| this.commit_rename(cx)),
-                                        )
-                                        .child(icon(Icon::Check, px(24.), Theme::TEXT))
-                                } else {
-                                    d.child(icon(Icon::Check, px(24.), Theme::TEXT_FAINT))
-                                }
-                            }),
-                    )
-                }
-                None => {
-                    let open = self.menu_for.as_deref() == Some(c.uuid.as_str());
-                    row.child(div().flex_1().min_w_0().truncate().child(c.name.clone()))
+        let rows: Vec<AnyElement> = self
+            .model
+            .clients
+            .iter()
+            .map(|c| {
+                let editing = self.rename.as_ref().filter(|r| r.uuid == c.uuid);
+                let row = row()
+                    .when(!enabled, |d| d.opacity(Theme::DISABLED))
+                    .child(device_glyph());
+                match editing {
+                    Some(r) => {
+                        let can_commit = rename_can_commit(r.input.read(cx).value().as_ref());
+                        row.child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+                                    if e.keystroke.key == "escape" {
+                                        this.rename = None;
+                                        cx.stop_propagation();
+                                        cx.notify();
+                                    }
+                                }))
+                                .child(rename_field(&r.input, window, cx)),
+                        )
+                        .child(icon_button(
+                            "rename-ok",
+                            Icon::Check,
+                            false,
+                            can_commit,
+                            cx.listener(|this, _, _, cx| this.commit_rename(cx)),
+                        ))
+                        .into_any_element()
+                    }
+                    None => {
+                        let open = self.menu_for.as_deref() == Some(c.uuid.as_str());
+                        row.child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(c.name.clone()),
+                        )
                         .when(c.connected && enabled, |d| {
                             d.child(chip(Some(Dot::Ok), CONNECTED_BADGE))
                         })
-                        .child(self.render_more(c, open, enabled, cx))
+                        .child(self.render_more(c, open, enabled, window, cx))
+                        .into_any_element()
+                    }
                 }
-            }
-        }))
+            })
+            .collect();
+        group_rows(rows).into_any_element()
     }
 
     fn render_more(
@@ -877,80 +877,81 @@ impl PairingView {
         c: &cluehost_proto::Client,
         open: bool,
         enabled: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let uuid = c.uuid.clone();
-        let more = div()
-            .id(SharedString::from(format!("more-{}", c.uuid)))
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(px(40.))
-            .rounded_full()
-            .when(open, |d| d.bg(Theme::CHIP))
-            .map(|d| {
-                if enabled {
-                    d.cursor_pointer()
-                        .hover(|d| d.bg(Theme::ROW))
-                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_menu(&uuid, cx)))
-                        .child(icon(
-                            Icon::More,
-                            px(24.),
-                            if open { Theme::TEXT } else { Theme::TEXT_DIM },
-                        ))
-                } else {
-                    d.child(icon(Icon::More, px(24.), Theme::TEXT_DIM))
-                }
-            });
-        div().relative().flex_none().child(more).when(open, |d| {
-            d.child(
-                div().absolute().right_0().top_full().child(deferred(
-                    anchored()
-                        .anchor(Anchor::TopRight)
-                        .snap_to_window_with_margin(px(8.))
-                        .child(self.render_menu(c, cx)),
-                )),
-            )
-        })
+        let more_id = SharedString::from(format!("more-{}", c.uuid));
+        let m = menu_presence(
+            crate::motion::child_id(more_id.clone(), "menu"),
+            open && enabled,
+            window,
+            cx,
+        );
+        div()
+            .relative()
+            .flex_none()
+            .child(icon_button(
+                more_id,
+                Icon::More,
+                open,
+                enabled,
+                cx.listener(move |this, _, _, cx| this.toggle_menu(&uuid, cx)),
+            ))
+            .when(m.shown, |d| {
+                d.child(
+                    div().absolute().right_0().top_full().child(deferred(
+                        anchored()
+                            .anchor(Anchor::TopRight)
+                            .snap_to_window_with_margin(px(8.))
+                            .child(self.render_menu(c, m, cx)),
+                    )),
+                )
+            })
     }
 
-    fn render_menu(&self, c: &cluehost_proto::Client, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_menu(
+        &self,
+        c: &cluehost_proto::Client,
+        m: MenuMotion,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let (rename_uuid, rename_name) = (c.uuid.clone(), c.name.clone());
         let (unpair_uuid, closed_uuid) = (c.uuid.clone(), c.uuid.clone());
-        div()
-            .id("row-menu")
-            .occlude()
-            .flex()
-            .flex_col()
-            .min_w(px(210.))
-            .p(px(6.))
-            .rounded(Theme::CARD_RADIUS)
-            .bg(Theme::SURFACE_95)
-            .border_1()
-            .border_color(Theme::DIALOG_BORDER)
-            .on_mouse_down_out(cx.listener(move |this, _, _, cx| {
-                this.menu_for = None;
-                this.menu_closed = Some((closed_uuid.clone(), Instant::now()));
-                cx.notify();
-            }))
-            .child(menu_item(
-                "menu-rename",
-                Icon::Edit,
-                RENAME,
-                cx.listener(move |this, _, window, cx| {
-                    this.start_rename(rename_uuid.clone(), rename_name.clone(), window, cx)
-                }),
-            ))
-            .child(menu_item(
-                "menu-unpair",
-                Icon::LinkOff,
-                UNPAIR,
-                cx.listener(move |this, _, _, cx| {
+        let live = !m.closing;
+        menu_panel(SharedString::from(format!("row-menu-{}", c.uuid)), m)
+            .when(live, |d| {
+                d.on_mouse_down_out(cx.listener(move |this, _, _, cx| {
                     this.menu_for = None;
-                    this.list_call("clients.unpair", json!({ "uuid": unpair_uuid }), cx);
+                    this.menu_closed = Some((closed_uuid.clone(), Instant::now()));
                     cx.notify();
-                }),
-            ))
+                }))
+            })
+            .child(
+                menu_item(
+                    "menu-rename",
+                    RENAME,
+                    cx.listener(move |this, _, window, cx| {
+                        this.start_rename(rename_uuid.clone(), rename_name.clone(), window, cx)
+                    }),
+                )
+                .icon(Icon::Edit)
+                .enabled(live),
+            )
+            .child(
+                menu_item(
+                    "menu-unpair",
+                    UNPAIR,
+                    cx.listener(move |this, _, _, cx| {
+                        this.menu_for = None;
+                        this.list_call("clients.unpair", json!({ "uuid": unpair_uuid }), cx);
+                        cx.notify();
+                    }),
+                )
+                .icon(Icon::LinkOff)
+                .destructive()
+                .enabled(live),
+            )
     }
 
     fn render_unpair_all(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -961,62 +962,66 @@ impl PairingView {
         let enabled = self.model.connected;
         if self.confirm_unpair_all {
             let question = unpair_all_confirm(n);
+            // The confirm sheet: a coral-edged group; only its last button is filled coral.
             return Some(
-                pref_row()
-                    .mt(px(8.))
-                    .gap(px(8.))
-                    .bg(Theme::ROW_DIM)
-                    .child(div().flex_1().min_w_0().truncate().child(question))
-                    .child(button(
-                        "unpair-all-cancel",
-                        CANCEL,
-                        Kind::Secondary,
-                        Size::Small,
-                        true,
-                        cx.listener(|this, _, _, cx| {
-                            this.confirm_unpair_all = false;
-                            cx.notify();
-                        }),
-                    ))
-                    // Lo destructivo nunca es el botón primario.
-                    .child(button(
-                        "unpair-all-confirm",
-                        UNPAIR_ALL,
-                        Kind::Secondary,
-                        Size::Small,
-                        enabled,
-                        cx.listener(|this, _, _, cx| {
-                            if this.list_call("clients.unpair_all", json!({}), cx) {
-                                this.confirm_unpair_all = false;
-                            }
-                            cx.notify();
-                        }),
-                    ))
+                group()
+                    .border_color(Theme::DANGER_LINE)
+                    .child(
+                        row()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child(question),
+                            )
+                            .child(button(
+                                "unpair-all-cancel",
+                                CANCEL,
+                                Kind::Secondary,
+                                Size::Small,
+                                true,
+                                cx.listener(|this, _, _, cx| {
+                                    this.confirm_unpair_all = false;
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(button(
+                                "unpair-all-confirm",
+                                UNPAIR_ALL,
+                                Kind::Danger,
+                                Size::Small,
+                                enabled,
+                                cx.listener(|this, _, _, cx| {
+                                    if this.list_call("clients.unpair_all", json!({}), cx) {
+                                        this.confirm_unpair_all = false;
+                                    }
+                                    cx.notify();
+                                }),
+                            )),
+                    )
                     .into_any_element(),
             );
         }
         Some(
-            pref_row()
-                .id("unpair-all")
-                .mt(px(8.))
-                .bg(Theme::ROW_DIM)
-                .text_color(Theme::TEXT_DIM)
-                .map(|d| {
-                    if enabled {
-                        d.cursor_pointer()
-                            .hover(|d| d.bg(Theme::ROW).text_color(Theme::TEXT))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.confirm_unpair_all = true;
-                                this.menu_for = None;
-                                cx.notify();
-                            }))
-                    } else {
-                        d.opacity(0.55)
-                    }
-                })
-                .child(icon(Icon::LinkOff, px(20.), Theme::TEXT_DIM))
-                .child(UNPAIR_ALL)
-                .into_any_element(),
+            group_rows([hover_row(
+                "unpair-all",
+                row()
+                    .text_color(Theme::ERROR)
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(icon(Icon::LinkOff, px(20.), Theme::ERROR))
+                    .child(UNPAIR_ALL),
+                enabled,
+                cx.listener(|this, _, _, cx| {
+                    this.confirm_unpair_all = true;
+                    this.menu_for = None;
+                    cx.notify();
+                }),
+            )
+            .into_any_element()])
+            .into_any_element(),
         )
     }
 }
@@ -1059,10 +1064,11 @@ fn shake_offset(t: f32) -> f32 {
         .unwrap_or(0.)
 }
 
-/// Cursor de la casilla activa: barra de acento que parpadea.
-/// Quieto (siempre visible) con la ventana inactiva.
-fn caret(animate: bool) -> AnyElement {
-    let bar = div().w(px(2.)).h(px(40.)).rounded(px(1.)).bg(Theme::ACCENT);
+
+/// The caret of the active PIN box: a signal-blue bar that blinks.
+/// Still (always shown) with the window inactive.
+fn text_caret(animate: bool) -> AnyElement {
+    let bar = div().w(px(2.)).h(px(38.)).rounded(px(1.)).bg(Theme::ACCENT);
     if !animate {
         return bar.into_any_element();
     }
@@ -1076,22 +1082,23 @@ fn caret(animate: bool) -> AnyElement {
     .into_any_element()
 }
 
-/// Faro del estado: núcleo con el glifo y dos aros que respiran (quietos sin conexión).
+/// The status beacon: a core with the glyph and two signal-blue rings that breathe (still
+/// without a connection).
 fn beacon(glyph: Icon, still: bool) -> impl IntoElement {
-    const BOX: f32 = 120.;
-    const CORE: f32 = 76.;
+    const BOX: f32 = 116.;
+    const CORE: f32 = 72.;
     let ring = |phase: f32| -> AnyElement {
         let base = div()
             .absolute()
             .rounded_full()
             .border_1()
-            .border_color(Theme::GLOW_SOFT);
+            .border_color(Theme::ACCENT);
         let at = |d: gpui::Div, size: f32| {
             let off = (BOX - size) / 2.;
             d.size(px(size)).left(px(off)).top(px(off))
         };
         if still {
-            return at(base, CORE).opacity(0.25).into_any_element();
+            return at(base, CORE).border_color(Theme::LINE2).into_any_element();
         }
         base.with_animation(
             ("ring", (phase * 10.) as usize),
@@ -1101,7 +1108,7 @@ fn beacon(glyph: Icon, still: bool) -> impl IntoElement {
             move |d, t| {
                 let t = (t + phase) % 1.;
                 let e = 1. - (1. - t) * (1. - t); // ease-out
-                at(d, CORE * (1. + 0.55 * e)).opacity(0.7 * (1. - e))
+                at(d, CORE * (1. + 0.55 * e)).opacity(0.55 * (1. - e))
             },
         )
         .into_any_element()
@@ -1122,55 +1129,36 @@ fn beacon(glyph: Icon, still: bool) -> impl IntoElement {
                 .items_center()
                 .justify_center()
                 .rounded_full()
-                .bg(Theme::ROW)
+                .bg(Theme::SURFACE_VARIANT)
                 .border_1()
-                .border_color(Theme::DIALOG_BORDER)
-                .child(icon(glyph, px(34.), Theme::TEXT)),
+                .border_color(Theme::LINE2)
+                .child(icon(
+                    glyph,
+                    px(32.),
+                    if still { Theme::TEXT_DIM } else { Theme::ACCENT },
+                )),
         )
 }
 
-fn menu_item(
-    id: &'static str,
-    glyph: Icon,
-    text: &'static str,
-    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+/// A paired device's glyph on a graphite tile.
+fn device_glyph() -> impl IntoElement {
     div()
-        .id(id)
         .flex()
+        .flex_none()
         .items_center()
-        .gap(px(12.))
-        .h(px(44.))
-        .px(px(12.))
-        .rounded(px(10.))
-        .text_size(px(15.))
-        .text_color(Theme::TEXT)
-        .cursor_pointer()
-        .hover(|d| d.bg(Theme::ROW))
-        .on_click(on_click)
-        .child(icon(glyph, px(20.), Theme::TEXT_DIM))
-        .child(text)
+        .justify_center()
+        .size(px(38.))
+        .rounded(Theme::FIELD_RADIUS)
+        .bg(Theme::SURFACE_VARIANT)
+        .child(icon(Icon::Tablet, px(20.), Theme::TEXT_DIM))
 }
 
-/// Campo del renombre en línea: radio 16, blanco 8 %, borde de acento de 2 px (tenue si el
-/// nombre no vale).
+/// The inline rename field: the shared field frame, its ring dimmed while the name isn't
+/// valid.
 fn rename_field(state: &Entity<InputState>, window: &Window, cx: &App) -> impl IntoElement {
     let valid = rename_can_commit(state.read(cx).value().as_ref());
     let focused = state.read(cx).focus_handle(cx).is_focused(window);
-    div()
-        .flex()
-        .items_center()
+    field_frame(valid && focused, 12.)
         .h(px(40.))
-        .px(px(12.))
-        .rounded(Theme::FIELD_RADIUS)
-        .bg(Theme::ROW)
-        .border_2()
-        .border_color(if valid && focused {
-            Theme::ACCENT
-        } else {
-            Theme::FIELD_BORDER
-        })
-        .text_size(px(16.))
-        .text_color(Theme::TEXT)
         .child(Input::new(state).appearance(false))
 }

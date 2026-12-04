@@ -6,7 +6,11 @@ pub mod model;
 
 use crate::form::text_input;
 use crate::theme::Theme;
-use crate::widgets::{alert, button, chip, icon, pref_row, Icon, Kind, Size};
+use crate::motion::{menu_presence, rise, MenuMotion};
+use crate::widgets::{
+    alert, button, chip, empty_row, field_frame, group, group_rows, icon, icon_button, menu_item,
+    menu_panel, page_title, row, row_text, Icon, Kind, Size,
+};
 use cluehost_client::{ClientHandle, SLOW_CALL_TIMEOUT};
 use cluehost_proto::ErrorBody;
 use gpui::component::input::{Input, InputEvent, InputState};
@@ -544,22 +548,15 @@ impl AppsView {
 
     // ---------- Render ----------
 
-    fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_header(&self, cx: &mut Context<Self>) -> gpui::Div {
         // One primary per screen: while the panel (with Save) is open, "Add app" steps aside.
         let show_add = self.editor.is_none();
         div()
             .flex()
             .items_center()
             .justify_between()
-            .min_h(px(40.))
-            .mb(px(20.))
-            .child(
-                div()
-                    .font_family(Theme::FONT_DISPLAY)
-                    .text_size(px(24.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(TITLE),
-            )
+            .mb(px(12.))
+            .child(page_title(TITLE))
             .when(show_add, |d| {
                 d.child(button(
                     "add-app",
@@ -574,25 +571,23 @@ impl AppsView {
             })
     }
 
-    fn render_rows(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let list = div().flex().flex_col().gap(px(8.));
+    fn render_rows(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         // A new app, or an app that isn't in the list (deleted elsewhere, or just made and
         // not reloaded yet): the panel goes on top instead of in a row, so it never vanishes.
         let adding = self
             .editor
             .as_ref()
             .is_some_and(|e| !panel_in_row(e.uuid.as_deref(), &self.apps));
-        let list = list.when(adding, |d| d.child(self.render_editor(window, cx)));
+        let list = div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .when(adding, |d| {
+                d.child(group().child(self.render_editor(window, cx)))
+            });
         if self.apps.is_empty() {
             return list
-                .when(self.loaded && !adding, |d| {
-                    d.child(
-                        pref_row()
-                            .bg(Theme::ROW_DIM)
-                            .text_color(Theme::TEXT_DIM)
-                            .child(EMPTY_LIST),
-                    )
-                })
+                .when(self.loaded && !adding, |d| d.child(empty_row(EMPTY_LIST)))
                 .into_any_element();
         }
         let rows: Vec<AnyElement> = self
@@ -601,14 +596,14 @@ impl AppsView {
             .enumerate()
             .map(|(i, app)| self.render_row(i, app, window, cx))
             .collect();
-        list.children(rows).into_any_element()
+        list.child(group_rows(rows)).into_any_element()
     }
 
     fn render_row(
         &self,
         index: usize,
         app: &AppEntry,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let editing = self
@@ -623,29 +618,16 @@ impl AppsView {
         }
         let enabled = self.connected;
         let open = self.menu_for.as_deref() == Some(app.uuid.as_str());
-        pref_row()
-            .pl(px(4.))
-            .when(!enabled, |d| d.opacity(0.55))
+        row()
+            .py(px(9.))
+            .when(!enabled, |d| d.opacity(Theme::DISABLED))
             .child(thumb(self.covers.get(&app.uuid)))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().truncate().child(app.name.clone()))
-                    .when(!app.cmd.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .truncate()
-                                .text_size(px(13.))
-                                .text_color(Theme::TEXT_DIM)
-                                .child(app.cmd.clone()),
-                        )
-                    }),
-            )
+            .child(row_text(
+                app.name.clone(),
+                (!app.cmd.is_empty()).then(|| SharedString::from(app.cmd.clone())),
+            ))
             .when(app.system, |d| d.child(chip(None, SYSTEM_CHIP)))
-            .child(self.render_more(index, app, open, enabled && !self.busy, cx))
+            .child(self.render_more(index, app, open, enabled && !self.busy, window, cx))
             .into_any_element()
     }
 
@@ -655,42 +637,34 @@ impl AppsView {
         app: &AppEntry,
         open: bool,
         enabled: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let uuid = app.uuid.clone();
-        let more = div()
-            .id(SharedString::from(format!("more-{}", app.uuid)))
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(px(40.))
-            .rounded_full()
-            .when(open, |d| d.bg(Theme::CHIP))
-            .map(|d| {
-                if enabled {
-                    d.cursor_pointer()
-                        .hover(|d| d.bg(Theme::ROW))
-                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_menu(&uuid, cx)))
-                        .child(icon(
-                            Icon::More,
-                            px(24.),
-                            if open { Theme::TEXT } else { Theme::TEXT_DIM },
-                        ))
-                } else {
-                    d.child(icon(Icon::More, px(24.), Theme::TEXT_DIM))
-                }
-            });
+        let more_id = SharedString::from(format!("more-{}", app.uuid));
+        let m = menu_presence(
+            crate::motion::child_id(more_id.clone(), "menu"),
+            open && enabled,
+            window,
+            cx,
+        );
         div()
             .relative()
             .flex_none()
-            .child(more)
-            .when(open && enabled, |d| {
+            .child(icon_button(
+                more_id,
+                Icon::More,
+                open,
+                enabled,
+                cx.listener(move |this, _, _, cx| this.toggle_menu(&uuid, cx)),
+            ))
+            .when(m.shown, |d| {
                 d.child(
                     div().absolute().right_0().top_full().child(deferred(
                         anchored()
                             .anchor(Anchor::TopRight)
                             .snap_to_window_with_margin(px(8.))
-                            .child(self.render_menu(index, app, cx)),
+                            .child(self.render_menu(index, app, m, cx)),
                     )),
                 )
             })
@@ -700,9 +674,11 @@ impl AppsView {
         &self,
         index: usize,
         app: &AppEntry,
+        m: MenuMotion,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let closed_uuid = app.uuid.clone();
+        let live = !m.closing;
         let items = menu_actions(&self.apps, index).into_iter().map(|action| {
             let (id, glyph, text) = match action {
                 MenuAction::Edit => ("menu-edit", Icon::Edit, EDIT),
@@ -713,40 +689,36 @@ impl AppsView {
             let uuid = app.uuid.clone();
             menu_item(
                 id,
-                glyph,
                 text,
                 cx.listener(move |this, _, window, cx| this.on_menu(&uuid, action, window, cx)),
             )
+            .icon(glyph)
+            .when(action == MenuAction::Delete, |i| i.destructive())
+            .enabled(live)
         });
-        div()
-            .id("app-menu")
-            .occlude()
-            .flex()
-            .flex_col()
-            .min_w(px(210.))
-            .p(px(6.))
-            .rounded(Theme::CARD_RADIUS)
-            .bg(Theme::SURFACE_95)
-            .border_1()
-            .border_color(Theme::DIALOG_BORDER)
-            .on_mouse_down_out(cx.listener(move |this, _, _, cx| {
-                this.menu_for = None;
-                this.menu_closed = Some((closed_uuid.clone(), Instant::now()));
-                cx.notify();
-            }))
+        menu_panel(SharedString::from(format!("app-menu-{}", app.uuid)), m)
+            .when(live, |d| {
+                d.on_mouse_down_out(cx.listener(move |this, _, _, cx| {
+                    this.menu_for = None;
+                    this.menu_closed = Some((closed_uuid.clone(), Instant::now()));
+                    cx.notify();
+                }))
+            })
             .children(items)
     }
 
+    /// The confirm sheet in place of the row: coral tint; only its last button is filled.
     fn render_confirm(&self, app: &AppEntry, cx: &mut Context<Self>) -> AnyElement {
         let uuid = app.uuid.clone();
-        pref_row()
+        row()
             .gap(px(8.))
-            .bg(Theme::ROW_DIM)
+            .bg(Theme::DANGER_TINT)
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .truncate()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(delete_confirm(&app.name)),
             )
             .child(button(
@@ -760,11 +732,10 @@ impl AppsView {
                     cx.notify();
                 }),
             ))
-            // Destructive, so never the primary button.
             .child(button(
                 "delete-confirm",
                 DELETE,
-                Kind::Secondary,
+                Kind::Danger,
                 Size::Small,
                 self.connected && !self.busy,
                 cx.listener(move |this, _, _, cx| this.delete(uuid.clone(), cx)),
@@ -772,6 +743,7 @@ impl AppsView {
             .into_any_element()
     }
 
+    /// The edit panel's content: inside the app's row, or in a group of its own on top.
     fn render_editor(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(editor) = &self.editor else {
             return div().into_any_element();
@@ -790,17 +762,14 @@ impl AppsView {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .p(px(20.))
-            .rounded(Theme::CARD_RADIUS)
-            .bg(Theme::SURFACE_95)
-            .border_1()
-            .border_color(Theme::DIALOG_BORDER)
+            .p(px(18.))
+            .bg(Theme::HIGHLIGHT)
             .child(
                 div()
                     .mb(px(4.))
                     .font_family(Theme::FONT_DISPLAY)
                     .text_size(px(18.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .font_weight(gpui::FontWeight::BOLD)
                     .child(if editor.uuid.is_some() {
                         EDIT_APP_TITLE
                     } else {
@@ -812,7 +781,7 @@ impl AppsView {
                 d.child(
                     div()
                         .pl(px(LABEL_WIDTH))
-                        .text_size(px(13.))
+                        .text_size(px(12.5))
                         .child(alert(e).gap(px(6.))),
                 )
             })
@@ -850,7 +819,7 @@ impl AppsView {
                     .when(cover.is_none(), |d| {
                         d.child(
                             div()
-                                .text_size(px(15.))
+                                .text_size(px(14.))
                                 .text_color(Theme::TEXT_DIM)
                                 .child(NO_COVER),
                         )
@@ -866,7 +835,7 @@ impl AppsView {
                     )),
             )
             .when_some(editor.error, |d, e| {
-                d.child(div().text_size(px(15.)).child(alert(e)))
+                d.child(div().text_size(px(14.)).child(alert(e)))
             })
             .child(
                 div()
@@ -912,6 +881,7 @@ impl Render for AppsView {
                 }
             }
         }
+        let rows = self.render_rows(window, cx);
         div()
             .id("apps")
             .flex()
@@ -927,17 +897,17 @@ impl Render for AppsView {
                     cx.notify();
                 }
             }))
-            .child(self.render_header(cx))
+            .child(rise("apps-header", 0, self.render_header(cx)))
             .when_some(self.message, |d, m| {
                 d.child(
                     div()
                         .mb(px(12.))
                         .mx(px(2.))
-                        .text_size(px(15.))
+                        .text_size(px(14.))
                         .child(alert(m)),
                 )
             })
-            .child(self.render_rows(window, cx))
+            .child(rise("apps-list", 1, div().child(rows)))
     }
 }
 
@@ -965,13 +935,13 @@ fn to_image(bytes: Vec<u8>) -> Image {
     Image::from_bytes(format, bytes)
 }
 
-/// The 48 px cover, radius 8, or a placeholder glyph.
+/// The 48 px cover, radius 12, or a placeholder glyph on a graphite tile.
 fn thumb(cover: Option<&Arc<Image>>) -> AnyElement {
     match cover {
         Some(image) => img(image.clone())
             .flex_none()
             .size(px(THUMB))
-            .rounded(px(8.))
+            .rounded(Theme::ROW_RADIUS)
             .object_fit(ObjectFit::Cover)
             .into_any_element(),
         None => div()
@@ -980,9 +950,11 @@ fn thumb(cover: Option<&Arc<Image>>) -> AnyElement {
             .items_center()
             .justify_center()
             .size(px(THUMB))
-            .rounded(px(8.))
-            .bg(Theme::ROW)
-            .child(icon(Icon::Image, px(24.), Theme::TEXT_FAINT))
+            .rounded(Theme::ROW_RADIUS)
+            .bg(Theme::SURFACE_VARIANT)
+            .border_1()
+            .border_color(Theme::LINE2)
+            .child(icon(Icon::Image, px(22.), Theme::TEXT_DIM))
             .into_any_element(),
     }
 }
@@ -991,7 +963,8 @@ fn label(text: &'static str) -> impl IntoElement {
     div()
         .flex_none()
         .w(px(LABEL_WIDTH - 12.))
-        .text_size(px(15.))
+        .text_size(px(14.))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(Theme::TEXT_DIM)
         .child(text)
 }
@@ -1010,48 +983,12 @@ fn field_line(
         .gap(px(12.))
         .child(label(text))
         .child(
-            div()
-                .flex()
+            field_frame(focused, 12.)
                 .flex_1()
                 .min_w_0()
-                .items_center()
                 .h(px(40.))
-                .px(px(12.))
-                .rounded(Theme::FIELD_RADIUS)
-                .bg(Theme::ROW)
-                .border_2()
-                .border_color(if focused {
-                    Theme::ACCENT
-                } else {
-                    Theme::FIELD_BORDER
-                })
-                .text_size(px(15.))
-                .text_color(Theme::TEXT)
                 .child(Input::new(state).appearance(false)),
         )
-}
-
-fn menu_item(
-    id: &'static str,
-    glyph: Icon,
-    text: &'static str,
-    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .gap(px(12.))
-        .h(px(44.))
-        .px(px(12.))
-        .rounded(px(10.))
-        .text_size(px(15.))
-        .text_color(Theme::TEXT)
-        .cursor_pointer()
-        .hover(|d| d.bg(Theme::ROW))
-        .on_click(on_click)
-        .child(icon(glyph, px(20.), Theme::TEXT_DIM))
-        .child(text)
 }
 
 fn log_error(cmd: &str, e: &ErrorBody) {

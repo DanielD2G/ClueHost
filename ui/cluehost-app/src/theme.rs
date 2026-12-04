@@ -1,10 +1,10 @@
-//! Tokens visuales de Clue y los derivados del diseño "Momento"
-//! (`mockups/cluehost-app/option-2-momento.html`, `identity.md`). No hay otros colores:
-//! blancos con alfa, la paleta de Clue, el verde del logo y el glow del fondo.
+//! Visual tokens of the app: DroidDeck's "Graphite" theme (`ui/Theme.kt` of DroidDeck).
+//! Flat graphite surfaces, one blue signal color, and green / amber / coral for status.
+//! No other colors appear in the page code: everything comes from here.
 
 use gpui::{px, Pixels, Rgba};
 
-/// `0xRRGGBB` con alfa `a` (0..=255) como `Rgba` constante.
+/// `0xRRGGBB` with alpha `a` (0..=255) as a constant `Rgba`.
 const fn hex(rgb: u32, a: u8) -> Rgba {
     Rgba {
         r: ((rgb >> 16) & 0xFF) as f32 / 255.0,
@@ -14,93 +14,115 @@ const fn hex(rgb: u32, a: u8) -> Rgba {
     }
 }
 
-/// Blanco con alfa `a` (0..=255).
-const fn white(a: u8) -> Rgba {
-    hex(0xFFFFFF, a)
+/// `0xRRGGBB` at `percent` % alpha (rounded to the nearest 1/255).
+const fn alpha(rgb: u32, percent: u32) -> Rgba {
+    hex(rgb, ((percent * 255 + 50) / 100) as u8)
 }
+
+const ACCENT_RGB: u32 = 0x1A9FFF;
+const WHITE_RGB: u32 = 0xFFFFFF;
 
 pub struct Theme;
 
 impl Theme {
-    // Paleta de Clue.
-    /// Fondo de la ventana `#0B0F14`.
-    pub const BG: Rgba = hex(0x0B0F14, 0xFF);
-    /// Centro del glow radial del fondo `#1C3550` (horneado en `assets/bg/*.png`).
-    pub const BG_GLOW: Rgba = hex(0x1C3550, 0xFF);
-    /// Superficie (nav, pie) `#151C27`.
-    pub const SURFACE: Rgba = hex(0x151C27, 0xFF);
-    /// Superficie de diálogo y menú: `#151C27` al 95 %.
-    pub const SURFACE_95: Rgba = hex(0x151C27, 0xF2);
-    /// Degradado de la tarjeta-portada, a 300°: de `#111822`…
-    pub const CARD_GRAD_B: Rgba = hex(0x111822, 0xFF);
-    /// …a `#26405C`.
-    pub const CARD_GRAD_A: Rgba = hex(0x26405C, 0xFF);
-    /// Acento `#7CC4FF` (foco, estado); no como relleno grande.
-    pub const ACCENT: Rgba = hex(0x7CC4FF, 0xFF);
-    /// Anillo del acento: `#7CC4FF` al 14 %.
-    pub const ACCENT_RING: Rgba = hex(0x7CC4FF, 0x24);
-    /// Brillo `#E8F1FF` al 45 %, alrededor de lo enfocado o destacado.
-    pub const GLOW_SOFT: Rgba = hex(0xE8F1FF, 0x73);
-    /// Verde del logo de Clue `#3DDC97`: solo "en línea / listo / éxito".
-    pub const OK: Rgba = hex(0x3DDC97, 0xFF);
+    // Graphite palette.
+    /// Window background `#0A0B0D`.
+    pub const BG: Rgba = hex(0x0A0B0D, 0xFF);
+    /// Panels, the rail, the footer and setting groups `#121417`.
+    pub const SURFACE: Rgba = hex(0x121417, 0xFF);
+    /// Fields, chips, menus, the tab strip and the off track of a toggle `#1A1D22`.
+    pub const SURFACE_VARIANT: Rgba = hex(0x1A1D22, 0xFF);
+    /// Menus and popovers: `#1A1D22` at 95 %.
+    pub const SURFACE_VARIANT_95: Rgba = alpha(0x1A1D22, 95);
+    /// Group border, row dividers and the section hairline `#262A31`.
+    pub const LINE: Rgba = hex(0x262A31, 0xFF);
+    /// Field, chip and tab-strip border `#343A43`.
+    pub const LINE2: Rgba = hex(0x343A43, 0xFF);
+    /// Text `#F2F4F7`.
+    pub const TEXT: Rgba = hex(0xF2F4F7, 0xFF);
+    /// Hints, labels and section titles `#9AA3AF`.
+    pub const TEXT_DIM: Rgba = hex(0x9AA3AF, 0xFF);
+    /// The signal color `#1A9FFF`: selection, focus, primary buttons, toggles on.
+    pub const ACCENT: Rgba = hex(ACCENT_RGB, 0xFF);
+    /// Pressed primary `#1487DB`.
+    pub const ACCENT_2: Rgba = hex(0x1487DB, 0xFF);
+    /// Text on the accent `#03111F`.
+    pub const ON_ACCENT: Rgba = hex(0x03111F, 0xFF);
+    /// Connected, ready, success `#4CD37F`.
+    pub const GOOD: Rgba = hex(0x4CD37F, 0xFF);
+    /// Degraded, needs attention `#FFB547`.
+    pub const WARNING: Rgba = hex(0xFFB547, 0xFF);
+    /// Offline and destructive actions only (unpair, delete, restart) `#FF8A80`.
+    pub const ERROR: Rgba = hex(0xFF8A80, 0xFF);
 
-    // Blancos con alfa.
-    /// Texto `#FFFFFF` (y relleno del botón primario).
-    pub const TEXT: Rgba = white(0xFF);
-    /// Texto tenue: blanco 70 %.
-    pub const TEXT_DIM: Rgba = white(0xB3);
-    /// Texto apagado (secciones que todavía no existen): blanco 45 %.
-    pub const TEXT_FAINT: Rgba = white(0x73);
-    /// Fila: blanco 8 %.
-    pub const ROW: Rgba = white(0x14);
-    /// Fila tenue ("Desemparejar todos", lista vacía): blanco 4 %.
-    pub const ROW_DIM: Rgba = white(0x0A);
-    /// Fila o botón secundario bajo el puntero, casilla del PIN con dígito: blanco 12 %.
-    pub const ROW_HOVER: Rgba = white(0x1F);
-    /// Botón de la ventana bajo el puntero: blanco 8 %.
-    pub const CAPTION_HOVER: Rgba = white(0x14);
-    /// Cerrar bajo el puntero: blanco 14 % (sin rojo: la identidad no tiene color de error).
-    pub const CAPTION_CLOSE_HOVER: Rgba = white(0x24);
-    /// Divisor: blanco 12 %.
-    pub const DIVIDER: Rgba = white(0x1F);
-    /// Chip de estado: blanco 20 %.
-    pub const CHIP: Rgba = white(0x33);
-    /// Chip bajo el puntero (píldora "1 solicitud"): blanco 26 %.
-    pub const CHIP_HOVER: Rgba = white(0x42);
-    /// Ítem seleccionado del nav: blanco 14 %.
-    pub const NAV_SELECTED: Rgba = white(0x24);
-    /// Borde de campo y casilla: blanco 20 %.
-    pub const FIELD_BORDER: Rgba = white(0x33);
-    /// Borde de diálogo y menú: blanco 16 %.
-    pub const DIALOG_BORDER: Rgba = white(0x29);
-    /// Texto sobre el botón primario blanco `#0B0F14`.
-    pub const ON_PRIMARY: Rgba = hex(0x0B0F14, 0xFF);
-    /// Primario bajo el puntero: blanco 90 %.
-    pub const PRIMARY_HOVER: Rgba = white(0xE6);
-    /// Primario presionado: blanco 80 %.
-    pub const PRIMARY_PRESS: Rgba = white(0xCC);
-    /// Primario deshabilitado: blanco 40 %.
-    pub const PRIMARY_OFF: Rgba = white(0x66);
+    // Derived.
+    /// Selection fill (the rail pill): accent at 14 %.
+    pub const SELECTED: Rgba = alpha(ACCENT_RGB, 14);
+    /// Highlighted row: accent at 10 %.
+    pub const HIGHLIGHT: Rgba = alpha(ACCENT_RGB, 10);
+    /// A tab under the pointer: accent at 16 %.
+    pub const TAB_HOVER: Rgba = alpha(ACCENT_RGB, 16);
+    /// Menu and popover border: accent at 22 %.
+    pub const MENU_BORDER: Rgba = alpha(ACCENT_RGB, 22);
+    /// A destructive confirm row: coral at 8 %.
+    pub const DANGER_TINT: Rgba = alpha(0xFF8A80, 8);
+    /// Edge of a destructive confirm sheet: coral at 45 %.
+    pub const DANGER_LINE: Rgba = alpha(0xFF8A80, 45);
+    /// The one glow of the app, behind the PIN card: accent at 12 %.
+    pub const HERO_GLOW: Rgba = alpha(ACCENT_RGB, 12);
+    /// Rail item and caption button under the pointer: white 5 %.
+    pub const HOVER: Rgba = alpha(WHITE_RGB, 5);
+    /// Menu item, list row and secondary button under the pointer: white 7 %.
+    pub const HOVER_STRONG: Rgba = alpha(WHITE_RGB, 7);
+    /// The toggle knob: white.
+    pub const KNOB: Rgba = hex(WHITE_RGB, 0xFF);
+    /// Soft drop shadow under menus and popovers: black 55 %.
+    pub const SHADOW: Rgba = alpha(0x000000, 55);
+    /// Opacity of anything disabled.
+    pub const DISABLED: f32 = 0.45;
 
-    // Forma.
-    /// Radio de tarjeta y fila de preferencia: 14 px.
-    pub const CARD_RADIUS: Pixels = px(14.);
-    /// Radio de campo y casilla del PIN: 16 px.
-    pub const FIELD_RADIUS: Pixels = px(16.);
-    /// Radio del ítem del nav: 26 px.
-    pub const NAV_RADIUS: Pixels = px(26.);
-    /// Radio de botón (píldora completa): 30 px.
-    pub const PILL_RADIUS: Pixels = px(30.);
-    /// Radio de chip: 8 px.
-    pub const CHIP_RADIUS: Pixels = px(8.);
-    /// Alto de fila de preferencia.
-    pub const ROW_HEIGHT: Pixels = px(56.);
+    // Shapes.
+    /// Setting group (and card) radius: 14 px.
+    pub const GROUP_RADIUS: Pixels = px(14.);
+    /// Row, menu and tab-strip radius: 12 px.
+    pub const ROW_RADIUS: Pixels = px(12.);
+    /// Inner tab radius: 9 px.
+    pub const TAB_RADIUS: Pixels = px(9.);
+    /// Value chip, input and button radius: 10 px.
+    pub const FIELD_RADIUS: Pixels = px(10.);
+    /// Menu item radius: 8 px.
+    pub const MENU_ITEM_RADIUS: Pixels = px(8.);
+    /// Rail item radius: 14 px.
+    pub const RAIL_RADIUS: Pixels = px(14.);
+    /// Minimum height of a value chip (and of the controls that sit next to it).
+    pub const CONTROL_HEIGHT: Pixels = px(44.);
 
-    // Tipografía (Segoe UI Variable en Windows 11).
-    /// Títulos.
+    // Type (Segoe UI Variable on Windows 11).
+    /// Titles.
     pub const FONT_DISPLAY: &str = "Segoe UI Variable Display";
-    /// Cuerpo.
+    /// Body.
     pub const FONT_TEXT: &str = "Segoe UI Variable Text";
+    /// Big page title.
+    pub const TITLE_SIZE: Pixels = px(27.);
+}
+
+/// The gpui-component theme (tooltips, text inputs' caret and selection) in Graphite.
+pub fn apply_component_theme(cx: &mut gpui::App) {
+    use gpui::Hsla;
+    gpui::component::Theme::update(cx, |t| {
+        t.colors.background = Hsla::from(Theme::BG);
+        t.colors.foreground = Hsla::from(Theme::TEXT);
+        t.colors.muted_foreground = Hsla::from(Theme::TEXT_DIM);
+        t.colors.popover = Hsla::from(Theme::SURFACE_VARIANT);
+        t.colors.popover_foreground = Hsla::from(Theme::TEXT);
+        t.colors.border = Hsla::from(Theme::LINE2);
+        t.colors.primary = Hsla::from(Theme::ACCENT);
+        t.colors.primary_foreground = Hsla::from(Theme::ON_ACCENT);
+        t.colors.caret = Hsla::from(Theme::ACCENT);
+        t.colors.selection = Hsla::from(alpha(ACCENT_RGB, 35));
+        t.colors.ring = Hsla::from(Theme::ACCENT);
+        t.radius = px(8.);
+    });
 }
 
 #[cfg(test)]
@@ -108,27 +130,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tokens_match_the_clue_palette() {
-        assert_eq!(u32::from(Theme::BG), 0x0B0F14FF);
-        assert_eq!(u32::from(Theme::SURFACE), 0x151C27FF);
-        assert_eq!(u32::from(Theme::ROW), 0xFFFFFF14);
-        assert_eq!(u32::from(Theme::DIVIDER), 0xFFFFFF1F);
-        assert_eq!(u32::from(Theme::ACCENT), 0x7CC4FFFF);
-        assert_eq!(u32::from(Theme::TEXT_DIM), 0xFFFFFFB3);
+    fn tokens_match_graphite() {
+        assert_eq!(u32::from(Theme::BG), 0x0A0B0DFF);
+        assert_eq!(u32::from(Theme::SURFACE), 0x121417FF);
+        assert_eq!(u32::from(Theme::SURFACE_VARIANT), 0x1A1D22FF);
+        assert_eq!(u32::from(Theme::LINE), 0x262A31FF);
+        assert_eq!(u32::from(Theme::LINE2), 0x343A43FF);
+        assert_eq!(u32::from(Theme::TEXT), 0xF2F4F7FF);
+        assert_eq!(u32::from(Theme::TEXT_DIM), 0x9AA3AFFF);
+        assert_eq!(u32::from(Theme::ACCENT), 0x1A9FFFFF);
+        assert_eq!(u32::from(Theme::ACCENT_2), 0x1487DBFF);
+        assert_eq!(u32::from(Theme::ON_ACCENT), 0x03111FFF);
+        assert_eq!(u32::from(Theme::GOOD), 0x4CD37FFF);
+        assert_eq!(u32::from(Theme::WARNING), 0xFFB547FF);
+        assert_eq!(u32::from(Theme::ERROR), 0xFF8A80FF);
     }
 
     #[test]
-    fn momento_tokens() {
-        assert_eq!(u32::from(Theme::OK), 0x3DDC97FF);
-        assert_eq!(u32::from(Theme::BG_GLOW), 0x1C3550FF);
-        assert_eq!(u32::from(Theme::SURFACE_95), 0x151C27F2);
-        assert_eq!(u32::from(Theme::CHIP), 0xFFFFFF33);
-        assert_eq!(u32::from(Theme::NAV_SELECTED), 0xFFFFFF24);
-        assert_eq!(u32::from(Theme::DIALOG_BORDER), 0xFFFFFF29);
-        assert_eq!(u32::from(Theme::ON_PRIMARY), 0x0B0F14FF);
-        assert_eq!(u32::from(Theme::PRIMARY_PRESS), 0xFFFFFFCC);
-        assert_eq!(u32::from(Theme::PRIMARY_OFF), 0xFFFFFF66);
-        assert_eq!(u32::from(Theme::CAPTION_HOVER), 0xFFFFFF14);
-        assert_eq!(u32::from(Theme::CAPTION_CLOSE_HOVER), 0xFFFFFF24);
+    fn derived_alphas() {
+        // 14 % → 36/255, 10 % → 26, 16 % → 41, 22 % → 56, 95 % → 242, 5 % → 13, 7 % → 18.
+        assert_eq!(u32::from(Theme::SELECTED), 0x1A9FFF24);
+        assert_eq!(u32::from(Theme::HIGHLIGHT), 0x1A9FFF1A);
+        assert_eq!(u32::from(Theme::TAB_HOVER), 0x1A9FFF29);
+        assert_eq!(u32::from(Theme::MENU_BORDER), 0x1A9FFF38);
+        assert_eq!(u32::from(Theme::SURFACE_VARIANT_95), 0x1A1D22F2);
+        assert_eq!(u32::from(Theme::HOVER), 0xFFFFFF0D);
+        assert_eq!(u32::from(Theme::HOVER_STRONG), 0xFFFFFF12);
     }
 }

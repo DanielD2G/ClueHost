@@ -1,19 +1,19 @@
-//! Form rows for the settings pages. Each is a 56 px `pref_row`: the label with a dim
+//! Form rows for the settings pages, as DroidDeck's `SettingsRow`: the label with a dim
 //! description underneath on the left, the control on the right, and a "Requires restart"
-//! chip after the label when the setting only applies after a restart. The rows are
+//! badge after the label when the setting only applies after a restart. The rows are
 //! stateless: the page owns the values, the open select and the input entities.
 
+use crate::motion::{self, ease_to, hovered, menu_presence, mix, track_hover};
 use crate::settings::schema::Field;
 use crate::theme::Theme;
-use crate::widgets::{chip, icon, pref_row, Icon};
+use crate::widgets::{badge, caret, field_frame, icon, menu_item, menu_panel, row, toggle, Icon};
 use gpui::component::input::{Input, InputState};
-use gpui::component::switch::Switch;
-use gpui::component::{Disableable, Sizable};
 use gpui::prelude::*;
 use gpui::{
-    anchored, deferred, div, px, Anchor, AnyElement, App, Context, Div, Entity, Focusable,
-    MouseButton, Pixels, SharedString, Stateful, Window,
+    anchored, deferred, div, px, Anchor, AnyElement, App, Context, Div, ElementId, Entity,
+    Focusable, MouseButton, Pixels, SharedString, Stateful, Window,
 };
+use std::rc::Rc;
 
 pub const REQUIRES_RESTART: &str = "Requires restart";
 /// What an empty device value means: the host picks.
@@ -21,7 +21,8 @@ pub const AUTOMATIC: &str = "Automatic";
 
 const NUMBER_WIDTH: Pixels = px(150.);
 const TEXT_WIDTH: Pixels = px(240.);
-const SELECT_MAX_WIDTH: Pixels = px(260.);
+const SELECT_MIN_WIDTH: Pixels = px(150.);
+const SELECT_MAX_WIDTH: Pixels = px(280.);
 const MENU_MAX_HEIGHT: Pixels = px(320.);
 
 /// The left side of a row.
@@ -42,7 +43,7 @@ impl RowText {
     }
 }
 
-/// On/off row with a gpui-component `Switch` (track in the accent while on).
+/// On/off row with DroidDeck's toggle.
 pub fn toggle_row(
     key: &str,
     text: RowText,
@@ -50,24 +51,24 @@ pub fn toggle_row(
     enabled: bool,
     on_change: impl Fn(&bool, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    row(key, &text, None).child(
-        Switch::new(SharedString::from(format!("switch-{key}")))
-            .checked(checked)
-            .disabled(!enabled)
-            .color(Theme::ACCENT)
-            .with_size(gpui::component::Size::Large)
-            .accessibility_label(text.label.clone())
-            .on_change(on_change),
-    )
+    row_frame(key, &text, None).child(toggle(
+        SharedString::from(format!("switch-{key}")),
+        checked,
+        enabled,
+        text.label.clone(),
+        on_change,
+    ))
 }
 
-/// Row with a pill that opens a list in the menu style of the "⋯" menu. The page keeps
-/// which select is open (see [`OpenSelect`]). A press on the closed pill calls
-/// `on_open(key)`; any press outside the open list (the pill included) calls
-/// `on_close(key)`, so the pill has no handler while open and one press never closes and
-/// reopens. Both get this row's key, so pressing pill B while A is open ends with B open
+type KeyHandler = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+
+/// Row with a value chip that opens a menu (DroidDeck's `ValueChip` and `AnchoredMenu`).
+/// The page keeps which select is open (see [`OpenSelect`]). A press on the closed chip
+/// calls `on_open(key)`; any press outside the open menu (the chip included) calls
+/// `on_close(key)`, so the chip has no handler while open and one press never closes and
+/// reopens. Both get this row's key, so pressing chip B while A is open ends with B open
 /// whichever handler runs first, as long as closing only closes that key. `on_pick` gets the
-/// chosen value and the page closes the list.
+/// chosen value and the page closes the menu.
 #[allow(clippy::too_many_arguments)]
 pub fn select_row(
     key: &str,
@@ -78,72 +79,118 @@ pub fn select_row(
     enabled: bool,
     on_open: impl Fn(&str, &mut Window, &mut App) + 'static,
     on_close: impl Fn(&str, &mut Window, &mut App) + 'static,
-    on_pick: impl Fn(&str, &mut Window, &mut App) + Clone + 'static,
+    on_pick: impl Fn(&str, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let shown = option_label(options, current).to_string();
-    let (open_key, close_key) = (key.to_string(), key.to_string());
-    let pill = div()
-        .id(SharedString::from(format!("select-{key}")))
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(6.))
-        .h(px(40.))
-        .max_w(SELECT_MAX_WIDTH)
-        .pl(px(16.))
-        .pr(px(10.))
-        .rounded(Theme::FIELD_RADIUS)
-        .bg(if open { Theme::CHIP } else { Theme::ROW })
-        .text_size(px(15.))
-        .text_color(Theme::TEXT)
-        .child(div().min_w_0().truncate().child(shown))
-        .child(icon(Icon::Expand, px(20.), Theme::TEXT_DIM))
-        .map(|d| {
-            if enabled && open {
-                d.cursor_pointer()
-            } else if enabled {
-                d.cursor_pointer()
-                    .hover(|d| d.bg(Theme::ROW_HOVER))
-                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                        on_open(&open_key, window, cx)
-                    })
-            } else {
-                d.opacity(0.55)
-            }
+    let select = Select {
+        key: key.to_string(),
+        options: options.to_vec(),
+        current: current.to_string(),
+        open,
+        enabled,
+        on_open: Rc::new(on_open),
+        on_close: Rc::new(on_close),
+        on_pick: Rc::new(on_pick),
+    };
+    row_frame(key, &text, None).child(select)
+}
+
+#[derive(IntoElement)]
+struct Select {
+    key: String,
+    options: Vec<(String, String)>,
+    current: String,
+    open: bool,
+    enabled: bool,
+    on_open: KeyHandler,
+    on_close: KeyHandler,
+    on_pick: KeyHandler,
+}
+
+impl RenderOnce for Select {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let key = self.key.clone();
+        let chip_id = ElementId::from(SharedString::from(format!("select-{key}")));
+        let open = self.open && self.enabled;
+        let hover = hovered(chip_id.clone(), window, cx);
+        let hot = ease_to(
+            motion::child_id(chip_id.clone(), "hot"),
+            self.enabled && (open || hover.on),
+            motion::HOVER_MS,
+            window,
+            cx,
+        );
+        let shown = option_label(&self.options, &self.current).to_string();
+        let on_open = self.on_open.clone();
+        let chip = div()
+            .id(chip_id.clone())
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(8.))
+            .min_h(Theme::CONTROL_HEIGHT)
+            .min_w(SELECT_MIN_WIDTH)
+            .max_w(SELECT_MAX_WIDTH)
+            .pl(px(12.))
+            .pr(px(10.))
+            .rounded(Theme::FIELD_RADIUS)
+            .bg(Theme::SURFACE_VARIANT)
+            .border_1()
+            .border_color(mix(Theme::LINE2, Theme::ACCENT, hot))
+            .text_size(px(13.))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(Theme::TEXT)
+            .child(div().flex_1().min_w_0().truncate().child(shown))
+            .child(caret(chip_id.clone(), open, px(16.), window, cx));
+        let chip = track_hover(chip, &hover);
+        let chip = if self.enabled && open {
+            chip.cursor_pointer()
+        } else if self.enabled {
+            chip.cursor_pointer()
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    on_open(&key, window, cx)
+                })
+        } else {
+            chip.opacity(Theme::DISABLED)
+        };
+        let m = menu_presence(
+            motion::child_id(chip_id.clone(), "menu"),
+            open,
+            window,
+            cx,
+        );
+        let list = m.shown.then(|| {
+            let items = self.options.iter().map(|(value, label)| {
+                let pick = self.on_pick.clone();
+                let picked = value.clone();
+                menu_item(
+                    SharedString::from(format!("option-{}-{value}", self.key)),
+                    label.clone(),
+                    move |_, window, cx| pick(&picked, window, cx),
+                )
+                .checked(*value == self.current)
+                .enabled(!m.closing)
+            });
+            let close_key = self.key.clone();
+            let on_close = self.on_close.clone();
+            div().absolute().right_0().top_full().child(deferred(
+                anchored()
+                    .anchor(Anchor::TopRight)
+                    .snap_to_window_with_margin(px(8.))
+                    .child(
+                        menu_panel(SharedString::from(format!("select-list-{}", self.key)), m)
+                            .max_h(MENU_MAX_HEIGHT)
+                            .overflow_y_scroll()
+                            .when(!m.closing, |d| {
+                                d.on_mouse_down_out(move |_, window, cx| {
+                                    on_close(&close_key, window, cx)
+                                })
+                            })
+                            .children(items),
+                    ),
+            ))
         });
-    let list = (open && enabled).then(|| {
-        let items = options.iter().map(|(value, label)| {
-            let pick = on_pick.clone();
-            let picked = value.clone();
-            option_item(key, value, label, value == current, move |window, cx| {
-                pick(&picked, window, cx)
-            })
-        });
-        div().absolute().right_0().top_full().child(deferred(
-            anchored()
-                .anchor(Anchor::TopRight)
-                .snap_to_window_with_margin(px(8.))
-                .child(
-                    div()
-                        .id(SharedString::from(format!("select-list-{key}")))
-                        .occlude()
-                        .flex()
-                        .flex_col()
-                        .min_w(px(210.))
-                        .max_h(MENU_MAX_HEIGHT)
-                        .overflow_y_scroll()
-                        .mt(px(4.))
-                        .p(px(6.))
-                        .rounded(Theme::CARD_RADIUS)
-                        .bg(Theme::SURFACE_95)
-                        .border_1()
-                        .border_color(Theme::DIALOG_BORDER)
-                        .on_mouse_down_out(move |_, window, cx| on_close(&close_key, window, cx))
-                        .children(items),
-                ),
-        ))
-    });
-    row(key, &text, None).child(div().relative().flex_none().child(pill).children(list))
+        div().relative().flex_none().child(chip).children(list)
+    }
 }
 
 /// Which select of a page is open. `close` only closes the given key, so a close and an
@@ -171,33 +218,6 @@ impl OpenSelect {
     }
 }
 
-fn option_item(
-    key: &str,
-    value: &str,
-    label: &str,
-    selected: bool,
-    on_click: impl Fn(&mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    div()
-        .id(SharedString::from(format!("option-{key}-{value}")))
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(12.))
-        .h(px(44.))
-        .px(px(12.))
-        .rounded(px(10.))
-        .text_size(px(15.))
-        .text_color(Theme::TEXT)
-        .cursor_pointer()
-        .hover(|d| d.bg(Theme::ROW))
-        .on_click(move |_, window, cx| on_click(window, cx))
-        .child(div().flex_1().min_w_0().truncate().child(label.to_string()))
-        .when(selected, |d| {
-            d.child(icon(Icon::Check, px(18.), Theme::ACCENT))
-        })
-}
-
 /// Whole-number row. Make its state with [`number_input`], so only digits get typed;
 /// `error` (from `SettingsModel::edit_error`) replaces the description while it holds.
 pub fn number_row(
@@ -208,7 +228,7 @@ pub fn number_row(
     window: &Window,
     cx: &App,
 ) -> impl IntoElement {
-    row(key, &text, error).child(field_box(state, NUMBER_WIDTH, true, window, cx))
+    row_frame(key, &text, error).child(field_box(state, NUMBER_WIDTH, true, window, cx))
 }
 
 /// Free-text row.
@@ -220,7 +240,7 @@ pub fn text_row(
     window: &Window,
     cx: &App,
 ) -> impl IntoElement {
-    row(key, &text, error).child(field_box(state, TEXT_WIDTH, false, window, cx))
+    row_frame(key, &text, error).child(field_box(state, TEXT_WIDTH, false, window, cx))
 }
 
 /// Input state for [`number_row`]: rejects any keystroke that wouldn't leave a whole number
@@ -269,8 +289,8 @@ pub fn option_label<'a>(options: &'a [(String, String)], current: &'a str) -> &'
     }
 }
 
-/// The shared frame: label (plus restart chip) over the description or the error.
-fn row(key: &str, text: &RowText, error: Option<&'static str>) -> Stateful<Div> {
+/// The shared frame: label (plus restart badge) over the description or the error.
+fn row_frame(key: &str, text: &RowText, error: Option<&'static str>) -> Stateful<Div> {
     let under: Option<AnyElement> = match error {
         Some(e) => Some(
             div()
@@ -278,7 +298,7 @@ fn row(key: &str, text: &RowText, error: Option<&'static str>) -> Stateful<Div> 
                 .items_center()
                 .gap(px(6.))
                 .text_color(Theme::TEXT)
-                .child(icon(Icon::Warning, px(14.), Theme::TEXT_DIM))
+                .child(icon(Icon::Warning, px(14.), Theme::WARNING))
                 .child(div().min_w_0().truncate().child(e))
                 .into_any_element(),
         ),
@@ -292,9 +312,8 @@ fn row(key: &str, text: &RowText, error: Option<&'static str>) -> Stateful<Div> 
         ),
         None => None,
     };
-    pref_row()
+    row()
         .id(SharedString::from(format!("row-{key}")))
-        .pr(px(12.))
         .child(
             div()
                 .flex()
@@ -306,16 +325,22 @@ fn row(key: &str, text: &RowText, error: Option<&'static str>) -> Stateful<Div> 
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(10.))
+                        .gap(px(8.))
                         .min_w_0()
-                        .child(div().min_w_0().truncate().child(text.label.clone()))
-                        .when(text.restart, |d| d.child(chip(None, REQUIRES_RESTART))),
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(text.label.clone()),
+                        )
+                        .when(text.restart, |d| d.child(badge(REQUIRES_RESTART))),
                 )
-                .children(under.map(|u| div().text_size(px(13.)).child(u))),
+                .children(under.map(|u| div().text_size(px(12.5)).child(u))),
         )
 }
 
-/// Text field in the rename style: radius 16, white 8 %, accent border while focused.
+/// A text field: graphite, line border, radius 10, a 2 px signal-blue ring while focused.
 fn field_box(
     state: &Entity<InputState>,
     width: Pixels,
@@ -325,28 +350,11 @@ fn field_box(
 ) -> impl IntoElement {
     let focused = state.read(cx).focus_handle(cx).is_focused(window);
     let input = Input::new(state).appearance(false);
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .w(width)
-        .h(px(40.))
-        .px(px(12.))
-        .rounded(Theme::FIELD_RADIUS)
-        .bg(Theme::ROW)
-        .border_2()
-        .border_color(if focused {
-            Theme::ACCENT
-        } else {
-            Theme::FIELD_BORDER
-        })
-        .text_size(px(15.))
-        .text_color(Theme::TEXT)
-        .child(if right_aligned {
-            input.text_right()
-        } else {
-            input
-        })
+    field_frame(focused, 12.).w(width).child(if right_aligned {
+        input.text_right()
+    } else {
+        input
+    })
 }
 
 #[cfg(test)]

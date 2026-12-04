@@ -12,14 +12,17 @@ use crate::form::{
     AUTOMATIC,
 };
 use crate::theme::Theme;
-use crate::widgets::{alert, button, icon, section_label, Icon, Kind, Size};
+use crate::motion::{self, child_id, ease_to, fade, rise, shown_bar};
+use crate::widgets::{
+    alert, button, caret, field_frame, group_rows, icon, page_title, section_header, soft_shadow,
+    Icon, Kind, Size,
+};
 use cluehost_client::{ClientHandle, SLOW_CALL_TIMEOUT};
 use cluehost_proto::ErrorBody;
 use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::prelude::*;
 use gpui::{
-    div, px, AnyElement, Context, Entity, Focusable, Radians, SharedString, Subscription,
-    Transformation, Window,
+    div, px, AnyElement, Context, Entity, Focusable, SharedString, Subscription, Window,
 };
 use model::{is_on, values_from_get, SettingsModel};
 use schema::{parse_schema, Field, FieldKind, Schema, SchemaGroup, SchemaSection};
@@ -56,6 +59,10 @@ const RESULT_FOR: Duration = Duration::from_secs(4);
 /// Test-only (with `CLUEHOST_PIPE` set): `key=value`, applied as an edit once the values are
 /// in, by the view whose section has the key. For the dirty-bar capture without input.
 const TEST_EDIT_ENV: &str = "CLUEHOST_TEST_SETTINGS_EDIT";
+
+/// Test-only (with `CLUEHOST_PIPE` set): the key of a select to open once the values are in,
+/// by the view whose section has it. For the open-menu capture without input.
+const TEST_OPEN_ENV: &str = "CLUEHOST_TEST_OPEN_SELECT";
 
 /// What the Shell got from `settings.schema` on this connection.
 #[derive(Debug, Clone)]
@@ -230,6 +237,7 @@ pub struct SettingsView {
     search: Option<Entity<InputState>>,
     collapsed: HashSet<String>,
     test_edit: Option<String>,
+    test_open: Option<String>,
     _subscriptions: Vec<Subscription>,
     /// Kept apart: a new schema clears the input subscriptions, not the search field's.
     _search_subscription: Option<Subscription>,
@@ -261,6 +269,9 @@ impl SettingsView {
             search: None,
             collapsed: HashSet::new(),
             test_edit,
+            test_open: std::env::var_os("CLUEHOST_PIPE")
+                .and_then(|_| std::env::var(TEST_OPEN_ENV).ok())
+                .filter(|v| !v.is_empty()),
             _subscriptions: Vec::new(),
             _search_subscription: None,
         }
@@ -366,6 +377,7 @@ impl SettingsView {
                             this.values_failed = false;
                         }
                         this.apply_test_edit();
+                        this.apply_test_open();
                     }
                     Err(e) => {
                         eprintln!("settings.get: {}: {}", e.code, e.message);
@@ -377,6 +389,21 @@ impl SettingsView {
             .ok();
         })
         .detach();
+    }
+
+    fn apply_test_open(&mut self) {
+        let Some(key) = self.test_open.take() else {
+            return;
+        };
+        let has = self.section().is_some_and(|s| {
+            s.groups
+                .iter()
+                .flat_map(|g| g.fields.iter())
+                .any(|f| f.key == key)
+        });
+        if has {
+            self.open.open(&key);
+        }
     }
 
     fn apply_test_edit(&mut self) {
@@ -688,18 +715,13 @@ impl SettingsView {
     ) -> AnyElement {
         let header = if collapsible {
             let id = group.id.clone();
-            div()
-                .id(SharedString::from(format!("group-{}", group.id)))
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .h(px(40.))
-                // Collapsed headers stack closely; an open one keeps the label spacing.
-                .mt(px(if expanded { 18. } else { 4. }))
-                .mb(px(if expanded { 4. } else { 0. }))
-                .mx(px(2.))
-                .text_size(px(14.))
-                .text_color(Theme::TEXT_DIM)
+            let header_id = SharedString::from(format!("group-{}", group.id));
+            section_header(&group.label, "")
+                // Collapsed headers stack closely; an open one keeps the full spacing.
+                .when(!expanded, |d| d.mt(px(4.)).mb(px(4.)))
+                .h(px(32.))
+                .child(caret(header_id.clone(), expanded, px(16.), window, cx))
+                .id(header_id)
                 .cursor_pointer()
                 .hover(|d| d.text_color(Theme::TEXT))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -709,24 +731,18 @@ impl SettingsView {
                     this.open.close_all();
                     cx.notify();
                 }))
-                .child(group.label.clone())
-                .child(
-                    icon(Icon::Expand, px(18.), Theme::TEXT_DIM).with_transformation(
-                        Transformation::rotate(Radians(if expanded {
-                            std::f32::consts::PI
-                        } else {
-                            0.
-                        })),
-                    ),
-                )
                 .into_any_element()
         } else {
-            section_label(group.label.clone(), "").into_any_element()
+            section_header(&group.label, "").into_any_element()
         };
         let rows: Vec<AnyElement> = if expanded {
             fields
                 .iter()
-                .map(|f| self.render_field(f, window, cx))
+                .map(|f| {
+                    let edited = self.model.as_ref().is_some_and(|m| m.is_edited(&f.key));
+                    let field = self.render_field(f, window, cx);
+                    edited_mark(&f.key, edited, field, window, cx)
+                })
                 .collect()
         } else {
             Vec::new()
@@ -735,36 +751,39 @@ impl SettingsView {
             .flex()
             .flex_col()
             .child(header)
-            .child(div().flex().flex_col().gap(px(8.)).children(rows))
+            .when(!rows.is_empty(), |d| d.child(group_rows(rows)))
             .into_any_element()
     }
 
     fn render_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let note = |text: &'static str| {
             div()
+                .mt(px(16.))
                 .mx(px(2.))
-                .text_size(px(15.))
+                .text_size(px(14.))
                 .text_color(Theme::TEXT_DIM)
                 .child(text)
+                .into_any_element()
+        };
+        let problem = |text: &'static str| {
+            div()
+                .mt(px(16.))
+                .child(alert(text).text_size(px(14.)))
                 .into_any_element()
         };
         let schema = match &self.schema {
             None if !self.connected => return note(NOT_CONNECTED),
             None => return note(LOADING),
-            Some(SchemaLoad::Unsupported) => {
-                return alert(UNSUPPORTED).text_size(px(15.)).into_any_element()
-            }
-            Some(SchemaLoad::Failed) => {
-                return alert(LOAD_FAILED).text_size(px(15.)).into_any_element()
-            }
+            Some(SchemaLoad::Unsupported) => return problem(UNSUPPORTED),
+            Some(SchemaLoad::Failed) => return problem(LOAD_FAILED),
             Some(SchemaLoad::Ready(schema)) => schema.clone(),
         };
         let Some(section) = schema.section(self.section_id) else {
-            return alert(LOAD_FAILED).text_size(px(15.)).into_any_element();
+            return problem(LOAD_FAILED);
         };
         if !self.values_loaded {
             return if self.values_failed {
-                alert(LOAD_FAILED).text_size(px(15.)).into_any_element()
+                problem(LOAD_FAILED)
             } else {
                 note(LOADING)
             };
@@ -786,16 +805,13 @@ impl SettingsView {
             }
             let collapsible = advanced && query.is_empty();
             let expanded = !collapsible || !self.collapsed.contains(&group.id);
-            // The first group's label sits right under the title (or the search field).
             let element = self.render_group(group, &fields, collapsible, expanded, window, cx);
-            groups.push(if groups.is_empty() && !advanced {
-                div().mt(px(-18.)).child(element).into_any_element()
-            } else {
-                element
-            });
+            // DroidDeck's Rise, one group after the other.
+            let id = SharedString::from(format!("rise-{}", group.id));
+            groups.push(rise(id, groups.len(), div().child(element)).into_any_element());
         }
         if groups.is_empty() {
-            return div().mt(px(24.)).child(note(NO_MATCHES)).into_any_element();
+            return note(NO_MATCHES);
         }
         div().flex().flex_col().children(groups).into_any_element()
     }
@@ -808,14 +824,18 @@ impl SettingsView {
         let message: Option<AnyElement> = if let Some(error) = model.error_text() {
             Some(
                 alert(error.to_string())
-                    .text_size(px(15.))
+                    .text_size(px(14.))
                     .into_any_element(),
             )
         } else {
             model.result_text().map(|text| {
                 div()
-                    .text_size(px(15.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_size(px(14.))
                     .text_color(Theme::TEXT)
+                    .child(icon(Icon::Check, px(18.), Theme::GOOD))
                     .child(text)
                     .into_any_element()
             })
@@ -824,40 +844,45 @@ impl SettingsView {
             return None;
         }
         Some(
-            div()
-                .id("settings-bar")
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(10.))
-                .h(px(64.))
-                .mt(px(12.))
-                .pl(px(20.))
-                .pr(px(12.))
-                .rounded(Theme::CARD_RADIUS)
-                .bg(Theme::SURFACE_95)
-                .border_1()
-                .border_color(Theme::DIALOG_BORDER)
-                .child(div().flex_1().min_w_0().truncate().children(message))
-                .when(dirty, |d| {
-                    d.child(button(
-                        "settings-discard",
-                        DISCARD,
-                        Kind::Secondary,
-                        Size::Small,
-                        !model.is_saving(),
-                        cx.listener(|this, _, _, cx| this.discard(cx)),
-                    ))
-                    .child(button(
-                        "settings-save",
-                        SAVE,
-                        Kind::Primary,
-                        Size::Small,
-                        model.can_save(),
-                        cx.listener(|this, _, _, cx| this.save(cx)),
-                    ))
-                })
-                .into_any_element(),
+            rise(
+                "settings-bar-rise",
+                0,
+                div()
+                    .id("settings-bar")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(10.))
+                    .h(px(64.))
+                    .mt(px(12.))
+                    .pl(px(18.))
+                    .pr(px(12.))
+                    .rounded(Theme::GROUP_RADIUS)
+                    .bg(Theme::SURFACE)
+                    .border_1()
+                    .border_color(Theme::LINE)
+                    .shadow(vec![soft_shadow()])
+                    .child(div().flex_1().min_w_0().truncate().children(message))
+                    .when(dirty, |d| {
+                        d.child(button(
+                            "settings-discard",
+                            DISCARD,
+                            Kind::Secondary,
+                            Size::Small,
+                            !model.is_saving(),
+                            cx.listener(|this, _, _, cx| this.discard(cx)),
+                        ))
+                        .child(button(
+                            "settings-save",
+                            SAVE,
+                            Kind::Primary,
+                            Size::Small,
+                            model.can_save(),
+                            cx.listener(|this, _, _, cx| this.save(cx)),
+                        ))
+                    }),
+            )
+            .into_any_element(),
         )
     }
 }
@@ -873,22 +898,14 @@ impl Render for SettingsView {
             .then(|| self.ensure_search(window, cx));
         let search = search.map(|state| {
             let focused = state.read(cx).focus_handle(cx).is_focused(window);
-            div()
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .h(px(44.))
-                .px(px(14.))
-                .rounded(Theme::FIELD_RADIUS)
-                .bg(Theme::ROW)
-                .border_2()
-                .border_color(if focused {
-                    Theme::ACCENT
-                } else {
-                    Theme::FIELD_BORDER
-                })
-                .text_size(px(15.))
-                .child(Input::new(&state).appearance(false))
+            rise(
+                "settings-search",
+                0,
+                field_frame(focused, 14.)
+                    .mt(px(4.))
+                    .mb(px(4.))
+                    .child(Input::new(&state).appearance(false)),
+            )
         });
         let body = self.render_body(window, cx);
         let bar = self.render_bar(cx);
@@ -906,25 +923,45 @@ impl Render for SettingsView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .min_h(px(40.))
-                            .mb(px(12.))
-                            .font_family(Theme::FONT_DISPLAY)
-                            .text_size(px(24.))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(title),
-                    )
+                    .child(page_title(title).mb(px(4.)))
                     .children(search)
                     .child(body)
-                    .child(div().h(px(8.))),
+                    .child(div().h(px(12.))),
             )
             .children(bar)
     }
 }
 
+
+/// An edited, unsaved row: DroidDeck's highlighted row (10 % signal blue) with its
+/// `shownBar` on the left edge, both fading in and out.
+fn edited_mark(
+    key: &str,
+    edited: bool,
+    field: AnyElement,
+    window: &mut Window,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let id = SharedString::from(format!("edited-{key}"));
+    let bar = ease_to(
+        child_id(id.clone(), "bar"),
+        edited,
+        if edited {
+            motion::BAR_IN_MS
+        } else {
+            motion::BAR_OUT_MS
+        },
+        window,
+        cx,
+    );
+    let fill = ease_to(child_id(id, "fill"), edited, motion::HOVER_MS, window, cx);
+    div()
+        .relative()
+        .bg(fade(Theme::HIGHLIGHT, fill))
+        .child(field)
+        .when(bar > 0., |d| d.child(shown_bar(bar, true)))
+        .into_any_element()
+}
 /// The page title before the schema is in.
 fn default_title(section_id: &str) -> &'static str {
     match section_id {
