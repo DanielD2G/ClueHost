@@ -137,6 +137,12 @@ pub(super) fn tv_codec_name_for_test(codec: crate::config::CodecPreference) -> S
     video_sections::tv_codec_name(codec)
 }
 
+/// The TV's note under Send system keys, for the tests.
+#[cfg(test)]
+pub(super) fn system_keys_note_for_test() -> &'static str {
+    tv::system_keys_note()
+}
+
 pub use choices::{pick_display_choice, FullscreenMode, DISPLAY_CHOICES};
 pub use tv::{fall_behind_warning, stream_may_fall_behind};
 #[cfg(test)]

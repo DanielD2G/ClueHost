@@ -7,6 +7,9 @@ use nightjar_core::input::packets::{modifier, mouse_button};
 
 use crate::sdl::{self, Key, pad};
 
+/// Windows virtual key for Escape (forwarded when webOS maps USB Esc to Back).
+pub const VK_ESCAPE: u16 = 0x1B;
+
 /// The remote's keys as LG's SDL reports them (SDL_SCANCODE_WEBOS_*), and SDL's own AC Back.
 const SCANCODE_WEBOS_BACK: i32 = 482;
 /// Exit (a long press of Back on the Magic Remote).
@@ -78,6 +81,15 @@ pub fn is_back_key(key: &Key) -> bool {
 
 pub fn is_exit_key(key: &Key) -> bool {
     keycode_position(key) == SCANCODE_WEBOS_EXIT || key.scancode == SCANCODE_WEBOS_EXIT
+}
+
+/// Nightjar's default keyboard chord to open the Control Center (`Ctrl+Alt+Shift+Tab`),
+/// matching Desktop and Android so keyboard-only TV users can always reach the menu.
+pub fn is_menu_chord(key: &Key) -> bool {
+    let all_mods = (key.modifiers & sdl::KMOD_CTRL != 0)
+        && (key.modifiers & sdl::KMOD_ALT != 0)
+        && (key.modifiers & sdl::KMOD_SHIFT != 0);
+    all_mods && (keycode_position(key) == 43 || key.scancode == 43)
 }
 
 fn nav_for_position(position: i32) -> Option<Nav> {
@@ -187,7 +199,7 @@ fn virtual_key(scancode: i32) -> Option<u16> {
         30..=38 => 0x31 + (scancode - 30) as u16,
         39 => 0x30,
         40 => 0x0D,
-        41 => 0x1B,
+        41 => VK_ESCAPE,
         42 => 0x08,
         43 => 0x09,
         44 => 0x20,
@@ -328,5 +340,27 @@ mod tests {
         assert!(!types_text(&key(40, 0)));
         assert!(!types_text(&key(42, 0)));
         assert!(!types_text(&key(6, crate::sdl::KMOD_CTRL)));
+    }
+
+    #[test]
+    fn menu_chord_matches_ctrl_alt_shift_tab_only() {
+        let mods = sdl::KMOD_CTRL | sdl::KMOD_ALT | sdl::KMOD_SHIFT;
+        assert!(is_menu_chord(&key(43, mods)));
+        // Keycode Tab (0x09) with unknown scancode also matches.
+        assert!(is_menu_chord(&Key { scancode: 0, keycode: 0x09, modifiers: mods, repeat: false }));
+        assert!(!is_menu_chord(&key(43, sdl::KMOD_CTRL | sdl::KMOD_ALT)));
+        assert!(!is_menu_chord(&key(43, sdl::KMOD_ALT)));
+        assert!(!is_menu_chord(&key(4, mods)));
+    }
+
+    #[test]
+    fn back_keys_are_distinct_from_raw_escape_and_exit() {
+        assert!(is_back_key(&key(SCANCODE_WEBOS_BACK, 0)));
+        assert!(is_back_key(&key(SCANCODE_AC_BACK, 0)));
+        assert!(!is_back_key(&key(41, 0)));
+        assert!(!is_back_key(&key(SCANCODE_WEBOS_EXIT, 0)));
+        assert!(is_exit_key(&key(SCANCODE_WEBOS_EXIT, 0)));
+        assert_eq!(virtual_key_for(&key(41, 0)), Some(VK_ESCAPE));
+        assert_eq!(virtual_key_for(&key(227, 0)), Some(0x5B));
     }
 }

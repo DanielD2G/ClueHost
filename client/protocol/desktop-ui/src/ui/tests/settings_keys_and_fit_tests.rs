@@ -697,3 +697,20 @@ fn a_tv_warns_above_4k60_and_only_there() {
     assert!(super::settings::stream_may_fall_behind(7680, 4320, 60));
     assert!(!super::settings::stream_may_fall_behind(3840, 2160, 60));
 }
+
+#[test]
+fn a_tv_explains_system_keys_under_mouse_and_keyboard_and_desktop_does_not() {
+    let note = super::settings::system_keys_note_for_test();
+    let shown = |tv: bool| {
+        let mut f = Frames::new(record("PC", true, false), Reach::Online);
+        f.size = vec2(1280.0, 12000.0);
+        f.l.tv = tv;
+        f.l.settings_view.section = "Mouse & keyboard";
+        f.l.settings_view.more.fill(true);
+        f.l.go(Screen::Settings);
+        f.settle();
+        shows(&f, note)
+    };
+    assert!(shown(true), "TV should explain Esc/Windows forwarding and Hold BACK");
+    assert!(!shown(false), "desktop must not show TV-only system-keys note");
+}

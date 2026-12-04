@@ -672,8 +672,9 @@ fn up_and_down_cross_between_the_chips_and_the_rows() {
 }
 
 /// On a TV (`Launcher::tv`, the webOS app) Settings leaves out what only the desktop app does with
-/// a stream: Display & image, Mouse & keyboard and Debug have no entry, and a section the TV keeps
-/// draws its rows without the desktop's own (Streaming without Reconnect automatically).
+/// a stream: Display & image, Advanced and Debug have no entry, Mouse & keyboard keeps only Mouse
+/// mode and Send system keys, and a section the TV keeps draws its rows without the desktop's own
+/// (Streaming without Reconnect automatically).
 #[test]
 fn a_tv_leaves_out_the_settings_only_the_desktop_uses() {
     let mut f = settings_with(Settings::default());
@@ -683,12 +684,27 @@ fn a_tv_leaves_out_the_settings_only_the_desktop_uses() {
     f.l.tv = true;
     f.settle();
     let entries = rail_entries(&f);
-    for gone in ["Display & image", "Mouse & keyboard", "Advanced", "Debug"] {
+    for gone in ["Display & image", "Advanced", "Debug"] {
         assert!(!entries.contains(&gone), "{gone} is listed: {entries:?}");
     }
-    assert!(entries.contains(&"Controller") && entries.contains(&"Streaming"), "{entries:?}");
+    assert!(
+        entries.contains(&"Mouse & keyboard")
+            && entries.contains(&"Controller")
+            && entries.contains(&"Streaming"),
+        "{entries:?}"
+    );
     let keys = setting_keys(&f);
     assert!(!keys.contains(&"auto_reconnect") && keys.contains(&"overlay"), "{keys:?}");
+    in_section(&mut f, "Mouse & keyboard");
+    open_folds(&mut f);
+    let mk_keys = setting_keys(&f);
+    assert!(
+        mk_keys.contains(&"mouse_mode") && mk_keys.contains(&"capture_system_keys"),
+        "TV Mouse & keyboard should show mouse_mode and capture_system_keys: {mk_keys:?}"
+    );
+    for desktop_only in ["clipboard_sync", "mouse_speed", "mouse_nav_buttons", "right_alt_as_meta"] {
+        assert!(!mk_keys.contains(&desktop_only), "{desktop_only} should stay hidden on TV: {mk_keys:?}");
+    }
 }
 
 /// Main settings like `settings_with`, with the AccessKit tree on.

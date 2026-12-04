@@ -81,11 +81,20 @@ pub(super) fn draw_controls_sections(
             shortcuts
         });
     }
+    if rows.tv {
+        rows.note(super::tv::system_keys_note().to_owned(), *ON_SURFACE_VARIANT);
+    }
+    let tv = rows.tv;
     setting_row(ui, s, rows, &["capture_system_keys", "system_keys_fullscreen_only"], "Send system keys", "Send system shortcuts like Alt+Tab and Windows key to the PC instead of this device. In full screen only captures them when full screen.", |ui, s| {
-        let current = SystemKeys::from_saved(s.capture_system_keys, s.system_keys_fullscreen_only);
+        let saved = SystemKeys::from_saved(s.capture_system_keys, s.system_keys_fullscreen_only);
+        // A TV app is always full screen: treat a synced FullScreen choice as Always.
+        let current = if tv && saved == SystemKeys::FullScreen { SystemKeys::Always } else { saved };
         let mut choice = current;
         let response = Combo::from_id_salt("system-keys").selected_text(tr(system_keys_name(current))).show_ui(ui, |ui| {
             for each in SystemKeys::ALL {
+                if tv && each == SystemKeys::FullScreen {
+                    continue;
+                }
                 ui.selectable_value(&mut choice, each, tr(system_keys_name(each)));
             }
         }).response;

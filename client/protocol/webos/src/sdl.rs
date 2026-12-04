@@ -282,6 +282,8 @@ sdl_api! {
         game_controller_set_sensor_enabled = b"SDL_GameControllerSetSensorEnabled\0": fn(*mut GameController, c_int, c_int) -> c_int;
         game_controller_get_num_touchpads = b"SDL_GameControllerGetNumTouchpads\0": fn(*mut GameController) -> c_int;
         webos_cursor_visibility = b"SDL_webOSCursorVisibility\0": fn(c_int) -> c_int;
+        set_relative_mouse_mode = b"SDL_SetRelativeMouseMode\0": fn(c_int) -> c_int;
+        show_cursor = b"SDL_ShowCursor\0": fn(c_int) -> c_int;
         webos_get_refresh_rate = b"SDL_webOSGetRefreshRate\0": fn(*mut c_int) -> c_int;
         webos_get_panel_resolution = b"SDL_webOSGetPanelResolution\0": fn(*mut c_int, *mut c_int) -> c_int;
         has_screen_keyboard_support = b"SDL_HasScreenKeyboardSupport\0": fn() -> c_int;
@@ -375,11 +377,28 @@ impl Sdl {
         unsafe { (self.set_hint)(name.as_ptr(), value.as_ptr()) };
     }
 
-    /// Hides the Magic Remote's pointer (LG's SDL extension), as arrow keys should.
+    /// Hides the Magic Remote's pointer (LG's SDL extension), as arrow keys and streams should.
     pub fn hide_pointer(&self) {
         if let Some(f) = self.webos_cursor_visibility {
             // SAFETY: SDL_webOSCursorVisibility(SDL_bool) on the main thread.
             unsafe { f(0) };
+        }
+    }
+
+    /// Switches SDL relative mouse mode (locks/warps pointer and reports `xrel`/`yrel` deltas).
+    /// Returns `true` when SDL accepted the mode change.
+    pub fn set_relative_mouse_mode(&self, enabled: bool) -> bool {
+        // SAFETY: SDL_SetRelativeMouseMode(SDL_bool) on the main thread after SDL_Init.
+        self.set_relative_mouse_mode
+            .is_some_and(|f| unsafe { f(c_int::from(enabled)) } == 0)
+    }
+
+    /// Shows (`true`) or hides (`false`) the SDL pointer cursor (SDL-webOS attaches a 1×1
+    /// transparent Wayland cursor surface when hidden and restores the default cursor when shown).
+    pub fn show_cursor(&self, show: bool) {
+        if let Some(f) = self.show_cursor {
+            // SAFETY: SDL_ShowCursor(int) on the main thread after SDL_Init.
+            unsafe { f(c_int::from(show)) };
         }
     }
 
