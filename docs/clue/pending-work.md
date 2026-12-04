@@ -50,7 +50,8 @@ Las tablas de abajo son la foto de la auditoría. Esta sección agrega lo que se
 
 | Filas | Quién lo lleva |
 |---|---|
-| H19, H20 a H22 (biblioteca) | La sesión de la biblioteca, retomada |
+| H19 | **Hecho:** el crate `ui/cluehost-library` ya está en `origin`, commit `d589a828e`, rama `feat/playnite-study-4bd7e7` |
+| H20 a H24 (biblioteca) | **Pausada por decisión de Daniel.** El foco ahora es el modo Xbox y Clue. El trabajo hecho queda en la rama `feat/playnite-study-4bd7e7` |
 | H11 (merge de `ClueHost#2`) | La sesión del modo Xbox |
 | H6, H12, H13, H16 | La sesión del pipeline de release |
 | H7 | La sesión del instalador, [ClueHost#6](https://github.com/DanielD2G/ClueHost/pull/6) |
@@ -96,6 +97,8 @@ Las etapas 1 a 4 están en `master`: protocolo de control, pipe, `cluehost-proto
 | H18 | Limpieza a solo Windows | Roadmap y memoria del proyecto | A medias | 34 archivos de `src/` todavía tienen bloques `__linux__` o `__APPLE__`. Los submódulos de flatpak siguen en `.gitmodules` | Borrar el código y los submódulos que no son de Windows | — | M | Ejecutar |
 
 ### 1.3 Biblioteca de juegos tipo Playnite (estudio `docs/cluehost/playnite-study.md`, en `ClueHost#2`)
+
+> **Pausada por decisión de Daniel (2026-12-04).** El foco ahora es el modo Xbox y Clue. H19 ya está hecho: el crate se subió a `origin` en el commit `d589a828e` de la rama `feat/playnite-study-4bd7e7`. H20 a H24 quedan en pausa, no descartadas.
 
 | # | Qué es | Plan o etapa | Estado | Evidencia | Qué falta exactamente | Depende de | Esfuerzo | Quién |
 |---|---|---|---|---|---|---|---|---|
