@@ -34,15 +34,36 @@ final class GameMouseInput {
         this.game = game;
     }
 
-    // A USB or Bluetooth mouse, not a touchscreen or a virtual device.
+    // A USB or Bluetooth mouse, not a touchscreen, stylus, gamepad touchpad, Steam Controller
+    // lizard mouse, or virtual device (nightjar#262).
     boolean hasExternalMouse() {
         for (int id : InputDevice.getDeviceIds()) {
             InputDevice device = InputDevice.getDevice(id);
-            if (device == null || device.isVirtual() ||
-                    (device.getSources() & InputDevice.SOURCE_MOUSE) != InputDevice.SOURCE_MOUSE) continue;
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || device.isExternal()) return true;
+            if (device == null) continue;
+            boolean external = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || device.isExternal();
+            if (isExternalMouseCandidate(device.isVirtual(), external, device.getSources(),
+                    game.isSteamControllerLizardEvent(device))) {
+                return true;
+            }
         }
         return false;
+    }
+
+    /**
+     * Pure classifier for whether an {@link InputDevice} is a dedicated external mouse/pointing
+     * device rather than a composite touchscreen (e.g. Samsung One UI {@code sec_touchpad}),
+     * stylus/S-Pen, gamepad with touchpad (DualSense/DS4), or Steam Controller lizard mouse.
+     */
+    static boolean isExternalMouseCandidate(boolean virtual, boolean external, int sources,
+                                            boolean steamControllerLizard) {
+        if (virtual || !external || steamControllerLizard) return false;
+        if ((sources & InputDevice.SOURCE_MOUSE) != InputDevice.SOURCE_MOUSE) return false;
+        if ((sources & InputDevice.SOURCE_TOUCHSCREEN) == InputDevice.SOURCE_TOUCHSCREEN) return false;
+        if ((sources & InputDevice.SOURCE_STYLUS) == InputDevice.SOURCE_STYLUS) return false;
+        if ((sources & InputDevice.SOURCE_BLUETOOTH_STYLUS) == InputDevice.SOURCE_BLUETOOTH_STYLUS) return false;
+        if ((sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD) return false;
+        if ((sources & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) return false;
+        return true;
     }
 
     static boolean isTrackpadDeviceName(String name) {

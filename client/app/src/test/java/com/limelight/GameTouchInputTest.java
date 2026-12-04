@@ -402,6 +402,32 @@ public class GameTouchInputTest {
     }
 
     @Test
+    public void savedLocalMouseCursorDoesNotEngageInTrackpadModeWithoutAPhysicalMouse() {
+        RecordingConnection connection = new RecordingConnection();
+        Game game = game(connection);
+        PreferenceConfiguration config = touchConfig(game, TouchMode.TRACKPAD);
+        config.mouseMode = com.limelight.preferences.MouseModeChoice.CAPTURED;
+        config.localMouseCursor = true;
+        config.width = 1920;
+        config.height = 1080;
+        layout(game, 0, 0);
+        ReflectionHelpers.callInstanceMethod(game.touchInput, "initializeTouchContexts");
+
+        TrackpadPointer pointer = ReflectionHelpers.getField(game, "trackpadPointer");
+        assertNotNull(pointer);
+        assertFalse("Saved localMouseCursor without a physical mouse must not enable local cursor in Trackpad mode (nightjar#262)",
+                pointer.isLocalCursor());
+        assertFalse(pointer.isMouseLocalCursor());
+        assertNull("TouchMode.TRACKPAD must not request 0x5540 host cursor shapes without a physical mouse",
+                game.hostCursorShapes);
+
+        // Once a physical mouse event arrives, local mouse cursor activates cleanly.
+        game.touchInput.notePhysicalMouseUsed();
+        assertTrue(pointer.isMouseLocalCursor());
+        assertTrue(pointer.isLocalCursor());
+    }
+
+    @Test
     public void cancelTouchInputCancelsPhysicalTouchpadFallbackDrag() {
         RecordingConnection connection = new RecordingConnection();
         Game game = game(connection);

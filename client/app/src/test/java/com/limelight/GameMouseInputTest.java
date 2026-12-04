@@ -342,6 +342,33 @@ public class GameMouseInputTest {
         }
     }
 
+    @Test
+    public void externalMouseClassifierRejectsCompositeTouchscreensStylusesGamepadsAndLizardMode() {
+        // Real external USB/Bluetooth mouse is accepted.
+        assertTrue(GameMouseInput.isExternalMouseCandidate(false, true, InputDevice.SOURCE_MOUSE, false));
+        assertTrue(GameMouseInput.isExternalMouseCandidate(
+                false, true, InputDevice.SOURCE_MOUSE | InputDevice.SOURCE_KEYBOARD, false));
+
+        // Virtual and internal devices are rejected.
+        assertFalse(GameMouseInput.isExternalMouseCandidate(true, true, InputDevice.SOURCE_MOUSE, false));
+        assertFalse(GameMouseInput.isExternalMouseCandidate(false, false, InputDevice.SOURCE_MOUSE, false));
+
+        // Samsung One UI composite touchscreen (`sec_touchpad`: SOURCE_TOUCHSCREEN | SOURCE_KEYBOARD | SOURCE_MOUSE).
+        assertFalse(GameMouseInput.isExternalMouseCandidate(
+                false, true, InputDevice.SOURCE_TOUCHSCREEN | InputDevice.SOURCE_KEYBOARD | InputDevice.SOURCE_MOUSE, false));
+        // Samsung S-Pen / Bluetooth stylus advertising SOURCE_MOUSE.
+        assertFalse(GameMouseInput.isExternalMouseCandidate(
+                false, true, InputDevice.SOURCE_STYLUS | InputDevice.SOURCE_MOUSE, false));
+        assertFalse(GameMouseInput.isExternalMouseCandidate(
+                false, true, InputDevice.SOURCE_BLUETOOTH_STYLUS | InputDevice.SOURCE_MOUSE, false));
+        // DualSense / DS4 gamepad touchpad advertising SOURCE_MOUSE alongside gamepad/joystick.
+        assertFalse(GameMouseInput.isExternalMouseCandidate(
+                false, true, InputDevice.SOURCE_GAMEPAD | InputDevice.SOURCE_JOYSTICK | InputDevice.SOURCE_MOUSE, false));
+        // Steam Controller lizard-mode mouse.
+        assertFalse(GameMouseInput.isExternalMouseCandidate(
+                false, true, InputDevice.SOURCE_MOUSE, true));
+    }
+
     private static class RecordingConnection extends NvConnection {
         final List<Boolean> rightButton = new ArrayList<>();
         final List<Short> vScrolls = new ArrayList<>();

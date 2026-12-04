@@ -60,22 +60,31 @@ final class GameTouchInput {
         return physicalMouseSeen || hasExternalMouse();
     }
 
-    /** Called when a physical mouse/touchpad event arrives; engages Automatic mouse mode lazily if needed. */
+    /** Called when a physical mouse/touchpad event arrives; engages Automatic mouse mode or Local mouse cursor lazily if needed. */
     void notePhysicalMouseUsed() {
         if (physicalMouseSeen) return;
         physicalMouseSeen = true;
-        if (game.prefConfig.mouseMode == MouseModeChoice.AUTOMATIC && game.automaticMouse == null) {
+        fingerTouch.syncMouseLocalCursor();
+        if ((game.prefConfig.mouseMode == MouseModeChoice.AUTOMATIC && game.automaticMouse == null)
+                || game.prefConfig.localMouseCursor) {
             updateHostCursorShapes();
         }
     }
 
     /** Called on the UI thread when input devices are added, changed, or removed. */
     void onInputDevicesChanged() {
-        if (game.prefConfig.mouseMode != MouseModeChoice.AUTOMATIC) return;
+        boolean automaticMode = game.prefConfig.mouseMode == MouseModeChoice.AUTOMATIC;
+        boolean localMouse = game.prefConfig.localMouseCursor;
+        if (!automaticMode && !localMouse) return;
         if (hasExternalMouse()) {
-            if (game.automaticMouse == null) updateHostCursorShapes();
-        } else if (game.automaticMouse != null) {
+            fingerTouch.syncMouseLocalCursor();
+            if ((automaticMode && game.automaticMouse == null) || localMouse) {
+                updateHostCursorShapes();
+            }
+        } else if (game.automaticMouse != null
+                || (localMouse && game.trackpadPointer != null && game.trackpadPointer.isMouseLocalCursor())) {
             physicalMouseSeen = false;
+            fingerTouch.syncMouseLocalCursor();
             updateHostCursorShapes();
         }
     }
