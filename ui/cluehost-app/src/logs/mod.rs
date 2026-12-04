@@ -4,7 +4,7 @@
 
 pub mod model;
 
-use crate::motion::rise;
+use crate::motion::{child_id, ease_to, fade, hovered, mix, rise, track_hover, HOVER_MS};
 use crate::theme::Theme;
 use crate::widgets::{
     alert, button, field_frame, group, icon, page_title, soft_shadow, tab, tab_strip, Icon, Kind,
@@ -295,7 +295,7 @@ impl LogsView {
             )
     }
 
-    fn render_list(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_list(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let frame = group()
             .relative()
             .flex_1()
@@ -321,8 +321,10 @@ impl LogsView {
         let list = uniform_list(
             "log-lines",
             self.shown.len(),
-            cx.processor(|this, range: Range<usize>, _, _| {
-                range.map(|i| this.render_line(i)).collect::<Vec<_>>()
+            cx.processor(|this, range: Range<usize>, window, cx| {
+                range
+                    .map(|i| this.render_line(i, window, cx))
+                    .collect::<Vec<_>>()
             }),
         )
         .track_scroll(&self.scroll)
@@ -331,11 +333,11 @@ impl LogsView {
         .on_scroll(cx.listener(|_, _, _, cx| cx.notify()));
         frame
             .child(list)
-            .when(!self.at_end(), |d| d.child(self.render_jump(cx)))
+            .when(!self.at_end(), |d| d.child(self.render_jump(window, cx)))
             .into_any_element()
     }
 
-    fn render_line(&self, i: usize) -> AnyElement {
+    fn render_line(&self, i: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(line) = self.shown.get(i).and_then(|&ix| self.model.line(ix)) else {
             return div().h(px(ROW_HEIGHT)).into_any_element();
         };
@@ -345,8 +347,11 @@ impl LogsView {
             div().flex_none().w(px(14.)).into_any_element()
         };
         let full = line.text.clone();
-        div()
-            .id(("log-line", i))
+        let id = gpui::ElementId::from(("log-line", i));
+        let hover = hovered(id.clone(), window, cx);
+        let hot = ease_to(child_id(id.clone(), "hot"), hover.on, HOVER_MS, window, cx);
+        let row = div()
+            .id(id)
             .flex()
             .w_full()
             .items_center()
@@ -354,7 +359,7 @@ impl LogsView {
             .h(px(ROW_HEIGHT))
             .px(px(14.))
             .whitespace_nowrap()
-            .hover(|d| d.bg(Theme::HOVER))
+            .bg(fade(Theme::HOVER, hot))
             // A long line is cut with "…": hovering any row shows it whole.
             .tooltip(move |window, cx| {
                 Tooltip::new(SharedString::from(full.clone())).build(window, cx)
@@ -378,12 +383,20 @@ impl LogsView {
                     .truncate()
                     .text_color(Theme::TEXT)
                     .child(line.text.clone()),
-            )
-            .into_any_element()
+            );
+        track_hover(row, &hover).into_any_element()
     }
 
-    fn render_jump(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+    fn render_jump(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let hover = hovered("jump-latest", window, cx);
+        let hot = ease_to(
+            child_id("jump-latest", "hot"),
+            hover.on,
+            HOVER_MS,
+            window,
+            cx,
+        );
+        let chip = div()
             .id("jump-latest")
             .absolute()
             .bottom(px(14.))
@@ -393,8 +406,7 @@ impl LogsView {
             .h(px(32.))
             .px(px(14.))
             .rounded(Theme::FIELD_RADIUS)
-            .bg(Theme::ACCENT)
-            .hover(|d| d.bg(Theme::ACCENT_2))
+            .bg(mix(Theme::ACCENT, Theme::ACCENT_2, hot))
             .shadow(vec![soft_shadow()])
             .font_family(Theme::FONT_TEXT)
             .text_size(px(13.))
@@ -405,7 +417,8 @@ impl LogsView {
                 this.scroll.scroll_to_bottom();
                 cx.notify();
             }))
-            .child(JUMP_TO_LATEST)
+            .child(JUMP_TO_LATEST);
+        track_hover(chip, &hover)
     }
 }
 
@@ -436,7 +449,7 @@ impl Render for LogsView {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .child(self.render_list(cx)),
+                    .child(self.render_list(window, cx)),
             ))
     }
 }

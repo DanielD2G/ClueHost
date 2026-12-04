@@ -714,22 +714,30 @@ impl SettingsView {
         let header = if collapsible {
             let id = group.id.clone();
             let header_id = SharedString::from(format!("group-{}", group.id));
-            section_header(&group.label, "")
+            let hover = motion::hovered(header_id.clone(), window, cx);
+            let hot = motion::ease_to(
+                child_id(header_id.clone(), "hot"),
+                hover.on,
+                motion::HOVER_MS,
+                window,
+                cx,
+            );
+            let el = section_header(&group.label, "")
                 // Collapsed headers stack closely; an open one keeps the full spacing.
                 .when(!expanded, |d| d.mt(px(4.)).mb(px(4.)))
                 .h(px(32.))
+                .text_color(motion::mix(Theme::TEXT_DIM, Theme::TEXT, hot))
                 .child(caret(header_id.clone(), expanded, px(16.), window, cx))
                 .id(header_id)
                 .cursor_pointer()
-                .hover(|d| d.text_color(Theme::TEXT))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if !this.collapsed.remove(&id) {
                         this.collapsed.insert(id.clone());
                     }
                     this.open.close_all();
                     cx.notify();
-                }))
-                .into_any_element()
+                }));
+            motion::track_hover(el, &hover).into_any_element()
         } else {
             section_header(&group.label, "").into_any_element()
         };
@@ -808,7 +816,12 @@ impl SettingsView {
             let element = self.render_group(group, &fields, collapsible, expanded, window, cx);
             // DroidDeck's Rise, one group after the other.
             let id = SharedString::from(format!("rise-{}", group.id));
-            groups.push(rise(id, groups.len(), div().child(element)).into_any_element());
+            // Not while searching: results that come and go would rise on every keystroke.
+            groups.push(if query.is_empty() {
+                rise(id, groups.len(), div().child(element)).into_any_element()
+            } else {
+                element
+            });
         }
         if groups.is_empty() {
             return note(NO_MATCHES);
