@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="400" viewBox="0 0 900 400" role="img" aria-label="On the Windows PC, the ClueHost service captures the desktop, encodes it with NVENC and sends it over UDP to Clue on an Android tablet; controller, touch and keyboard input come back to a dedicated input thread. The ClueHost app talks to the service over a local named pipe.">
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    .t { font-size: 24px; font-weight: 700; fill: #F2F4F7; }
+    .s { font-size: 15px; fill: #9AA3AF; }
+    .i { font-size: 17px; fill: #C9D1D9; }
+    .m { font-size: 13px; fill: #9AA3AF; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+    .n { font-size: 13px; font-weight: 700; text-anchor: middle; fill: #1A9FFF; }
+    .flow { stroke-dasharray: 10 10; animation: flow 1.2s linear infinite; }
+    .back { stroke-dasharray: 10 10; animation: back 1.2s linear infinite; }
+    @keyframes flow { to { stroke-dashoffset: -20; } }
+    @keyframes back { to { stroke-dashoffset: 20; } }
+    @media (prefers-reduced-motion: reduce) { .flow, .back { animation: none; } }
+  </style>
+
+  <!-- Windows PC -->
+  <rect x="10" y="10" width="420" height="380" rx="22" fill="#161B22" stroke="#30363D" stroke-width="1.5"/>
+  <g fill="none" stroke="#1A9FFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="34" y="36" width="36" height="25" rx="4"/>
+    <path d="M52 61v7M44 68h16"/>
+  </g>
+  <text x="86" y="55" class="t">Windows PC</text>
+  <text x="86" y="78" class="s">ClueHost service, running as SYSTEM</text>
+
+  <circle cx="48" cy="126" r="13" fill="#132438"/><text x="48" y="131" class="n">1</text>
+  <text x="72" y="124" class="i">Captures the desktop</text>
+  <text x="72" y="144" class="m">DDA · virtual display at the tablet's mode</text>
+  <circle cx="48" cy="186" r="13" fill="#132438"/><text x="48" y="191" class="n">2</text>
+  <text x="72" y="184" class="i">Encodes on the GPU</text>
+  <text x="72" y="204" class="m">NVENC · HEVC, AV1 or H.264, SDR or HDR10</text>
+  <circle cx="48" cy="246" r="13" fill="#132438"/><text x="48" y="251" class="n">3</text>
+  <text x="72" y="244" class="i">Sends it over UDP with FEC</text>
+  <text x="72" y="264" class="m">present → last packet ≈ 2.5 ms at 165 fps</text>
+
+  <!-- ClueHost app over the control pipe -->
+  <rect x="34" y="296" width="372" height="72" rx="14" fill="#0D1117" stroke="#30363D" stroke-width="1.2"/>
+  <circle cx="64" cy="332" r="17" fill="#0E141C"/>
+  <g transform="translate(48.5 316.5) scale(0.287)">
+    <path d="M70.85,39.86 A22,22 0 1,0 70.85,68.14" fill="none" stroke="#3DDC97" stroke-width="9" stroke-linecap="round"/>
+    <circle cx="54" cy="54" r="4.5" fill="#3DDC97"/>
+  </g>
+  <text x="92" y="327" class="i" style="font-weight:600">ClueHost app</text>
+  <text x="92" y="348" class="m">pair · apps · settings</text>
+  <text x="396" y="327" class="m" text-anchor="end">named pipe</text>
+  <text x="396" y="348" class="m" text-anchor="end">ClueHost.Control</text>
+
+  <!-- Network -->
+  <text x="555" y="60" class="t" text-anchor="middle" style="font-size:20px">Your network</text>
+  <text x="555" y="82" class="s" text-anchor="middle">Wi-Fi or Ethernet, same LAN</text>
+  <text x="555" y="150" class="i" text-anchor="middle" style="fill:#1A9FFF;font-weight:600">Video + audio</text>
+  <path d="M446 172H660" stroke="#1A9FFF" stroke-width="4" class="flow"/>
+  <path d="M656 162l14 10-14 10z" fill="#1A9FFF"/>
+  <text x="555" y="240" class="i" text-anchor="middle" style="fill:#3DDC97;font-weight:600">Controller, touch, keys</text>
+  <path d="M670 262H460" stroke="#3DDC97" stroke-width="4" class="back"/>
+  <path d="M464 252l-14 10 14 10z" fill="#3DDC97"/>
+  <text x="555" y="296" class="m" text-anchor="middle">to a dedicated input thread</text>
+
+  <!-- Clue -->
+  <rect x="680" y="10" width="210" height="380" rx="22" fill="#161B22" stroke="#30363D" stroke-width="1.5"/>
+  <circle cx="722" cy="52" r="22" fill="#0E141C"/>
+  <g transform="translate(702 32) scale(0.37)">
+    <path d="M70.85,39.86 A22,22 0 1,0 70.85,68.14" fill="none" stroke="#3DDC97" stroke-width="9" stroke-linecap="round"/>
+    <circle cx="54" cy="54" r="4.5" fill="#3DDC97"/>
+  </g>
+  <text x="756" y="55" class="t">Clue</text>
+  <text x="756" y="78" class="s">Android tablet</text>
+  <circle cx="714" cy="126" r="13" fill="#132438"/><text x="714" y="131" class="n">4</text>
+  <text x="736" y="131" class="i">Decodes</text>
+  <circle cx="714" cy="186" r="13" fill="#132438"/><text x="714" y="191" class="n">5</text>
+  <text x="736" y="191" class="i">Presents</text>
+  <circle cx="714" cy="246" r="13" fill="#132438"/><text x="714" y="251" class="n">6</text>
+  <text x="736" y="251" class="i">Sends input</text>
+</svg>

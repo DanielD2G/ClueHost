@@ -667,7 +667,7 @@ test('mobile navigation keeps hidden controls out of the tab order and releases 
   await page.keyboard.press('Tab');
   await expect(page.getByRole('button', { name: 'Refresh', exact: true })).toBeFocused();
   await menu.click();
-  const brand = navigation.getByRole('link', { name: 'Vibepollo overview' });
+  const brand = navigation.getByRole('link', { name: 'ClueHost overview' });
   await expect(brand).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await expect(navigation.getByRole('button', { name: 'Logout' })).toBeFocused();

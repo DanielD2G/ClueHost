@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 180 180" role="img" aria-label="Clue">
+  <!-- Exported from ClueClient: clue_logo_glow.xml (halo), clue_logo_plate.xml (plate), ic_clue_foreground.xml (monogram) -->
+  <defs>
+    <radialGradient id="glow" cx="90" cy="90" r="90" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3DDC97" stop-opacity="0.40"/>
+      <stop offset="0.5" stop-color="#3DDC97" stop-opacity="0.10"/>
+      <stop offset="1" stop-color="#3DDC97" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <circle cx="90" cy="90" r="90" fill="url(#glow)"/>
+  <circle cx="90" cy="90" r="54" fill="#0E141C" stroke="#262A31" stroke-width="2"/>
+  <g transform="translate(35 35) scale(1.0185)">
+    <path d="M70.85,39.86 A22,22 0 1,0 70.85,68.14" fill="none" stroke="#3DDC97" stroke-width="9" stroke-linecap="round"/>
+    <circle cx="54" cy="54" r="4.5" fill="#3DDC97"/>
+  </g>
+</svg>
