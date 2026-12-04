@@ -68,8 +68,7 @@ _codeql_detected_source_root
 build-msvc
 .cache/
 
-# Local-only Copilot instructions (not committed)
-AGENTS.md
+# Local-only Copilot instructions (not committed). AGENTS.md holds the fork rules and is committed.
 .github/copilot-instructions.md
 /build_release
 
