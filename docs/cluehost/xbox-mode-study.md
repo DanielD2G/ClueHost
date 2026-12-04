@@ -484,7 +484,7 @@ Sobre este estudio y sobre el trabajo de los modos de inicio (`src/launch_modes.
 - **Auxiliar.** `ui/cluehost-xbox-mode` (Rust) tiene tres comandos: `status`, `enter` y `exit`. El host corre `enter` como la última preparación de la sesión y `exit` como la primera al terminar, los dos con el token del usuario y sin elevar. Así reusa el ciclo de vida de los comandos de preparación de [§5.2](#52-dónde-entra-como-modo): la pantalla ya está lista al entrar, una desconexión no saca el modo, y el corte por inactividad sí.
 - **Ventanas.** `enter` guarda las ventanas abiertas (posición, tamaño, orden) en `%LOCALAPPDATA%\ClueHost\xbox-mode.json`. `exit` las vuelve a poner después de salir, y cierra la app de Xbox si no estaba abierta antes. Es la respuesta a los efectos de [§8.2](#82-efectos-secundarios-de-la-salida).
 - **Si el modo ya estaba puesto** antes de la sesión, `exit` lo deja puesto.
-- **Si el host se cuelga** con el modo activo, el modo queda puesto y el archivo guardado también. La siguiente sesión de Xbox mode lo encuentra y, al terminar, restaura aquellas ventanas. No hay todavía una reversión al arrancar el host ([§5.5](#55-recuperación-si-el-host-se-cuelga)).
+- **Si el host se cuelga** con el modo activo, el modo queda puesto y el archivo guardado también. Al volver a arrancar, el host lo deshace ([§11.2](#112-recuperación-al-arrancar-el-host)).
 - **Si Windows pide confirmación** y nadie responde en 20 segundos, `enter` falla y el inicio del modo falla con él: el cliente todavía no muestra la pantalla en ese momento.
 - **Cliente.** Clue muestra el modo como un botón verde justo después de Desktop, en la fila de modos (`LaunchModes.XBOX_ID`).
 
@@ -514,3 +514,30 @@ Con esto quedan contestadas T2, T3 y la primera mitad de T5 de [§8.3](#83-prueb
 - **T6:** bloquear la PC con el modo activo.
 - **T8:** el diálogo de confirmación de la primera entrada. En esta PC ya no aparece.
 - Que `exit` cierre la app de Xbox cuando no estaba abierta antes, y que respete un modo que ya estaba puesto. Las dos cosas están cubiertas solo por las pruebas unitarias del auxiliar.
+
+### 11.2 Recuperación al arrancar el host
+
+Es el punto 3 de [§5.5](#55-recuperación-si-el-host-se-cuelga). El auxiliar tiene un cuarto comando, `recover`, y el host lo corre al arrancar, como el usuario, antes de aceptar clientes (`platf::xbox_mode::recover()`, llamado desde `src/main.cpp`). El host espera a que termine, con un tope de 35 segundos, para que ninguna sesión nueva empiece en el medio.
+
+Qué hace `recover` según lo que encuentra:
+
+| Archivo guardado | Modo Xbox | Qué hace |
+|---|---|---|
+| No hay | Activo o no | Nada. Si el modo está activo, lo puso el usuario. |
+| Hay, de una sesión que entró al modo | Activo | Lo mismo que `exit`: sale del modo, repone las ventanas y borra el archivo. |
+| Hay, de una sesión que entró al modo | Inactivo | Solo borra el archivo. El usuario ya salió a mano o la PC se reinició, y las ventanas están donde él las dejó. |
+| Hay, y dice que el modo ya estaba puesto antes de la sesión | Activo o no | Solo borra el archivo. |
+
+Otros detalles:
+
+- **Sin usuario con sesión iniciada** (el host arranca en la pantalla de inicio de sesión), el host no puede correr el auxiliar y sigue de largo. En ese momento Windows no está en modo Xbox. Si quedó un archivo viejo, lo borra un arranque posterior del host o lo reemplaza la siguiente sesión de Xbox mode.
+- **Ventanas de otro arranque.** Cada ventana guardada lleva ahora la hora de inicio de su proceso, además del ID. Un identificador de ventana que Windows reusó para otro proceso no se toca.
+- **Tamaños.** Las posiciones se guardan con la pantalla virtual ya puesta. Si el host se cuelga y la pantalla vuelve al monitor antes de la recuperación, las ventanas que no estaban maximizadas quedan con el tamaño que tenían en la pantalla virtual.
+- **No cubierto:** una PC configurada para iniciar Windows en modo Xbox, que se reinicia a mitad de una sesión. Al recuperar, el host no distingue ese modo del que puso la sesión y lo saca.
+
+Probado:
+
+- Pruebas unitarias del auxiliar para los cuatro casos de la tabla y para el identificador reusado.
+- En esta PC, a mano, las filas que no tocan el escritorio: sin archivo (no hace nada) y con un archivo viejo sin modo activo (lo borra y no mueve nada).
+
+Sin probar todavía: la fila que sale del modo, y la llamada del host al arrancar. Las dos necesitan entrar al modo Xbox en el escritorio y, la segunda, reinstalar el host.

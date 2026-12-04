@@ -21,7 +21,7 @@ ClueHost es el host de streaming de Clue. Es un fork de [Vibepollo](https://gith
   - **Second screen**: agrega una pantalla virtual y deja el monitor encendido (layout `extended`).
   - **Mirror**: transmite el monitor del usuario tal cual, sin pantalla virtual.
   - **Xbox mode**: la pantalla de Desktop, con Windows en su modo Xbox (la experiencia de pantalla completa) mientras dura la sesión. Solo se publica si Windows lo soporta en esa PC.
-- El modo Xbox lo activa y lo quita `cluehost-xbox-mode.exe` (`ui/cluehost-xbox-mode`), que el host corre como el usuario: `enter` es la última preparación de la sesión y `exit` la primera al terminar. `exit` también vuelve a poner las ventanas que Windows minimiza al salir del modo.
+- El modo Xbox lo activa y lo quita `cluehost-xbox-mode.exe` (`ui/cluehost-xbox-mode`), que el host corre como el usuario: `enter` es la última preparación de la sesión y `exit` la primera al terminar. `exit` también vuelve a poner las ventanas que Windows minimiza al salir del modo. Al arrancar, el host corre `recover`: si una sesión no llegó a terminar (el host se colgó) y Windows sigue en el modo que esa sesión puso, lo saca y repone las ventanas. Nunca toca un modo Xbox que puso el usuario.
 - Las apps de la lista siempre reemplazan al monitor (`exclusive`), elija el cliente lo que elija.
 
 ## Build y pruebas

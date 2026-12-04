@@ -79,6 +79,7 @@
   #include "platform/windows/misc.h"
   #include "platform/windows/display_helper_integration.h"
   #include "platform/windows/virtual_display.h"
+  #include "platform/windows/xbox_mode.h"
 #endif
 
 #ifdef __APPLE__
@@ -1136,6 +1137,12 @@ int main(int argc, char *argv[]) {
     configThread.join();
     return lifetime::desired_exit_code;
   }
+
+#ifdef _WIN32
+  // A host that died during an Xbox mode session left Windows in that mode. Put the desktop
+  // back before any client can start a session.
+  platf::xbox_mode::recover();
+#endif
 
   std::thread httpThread {nvhttp::start};
   std::thread rtspThread {rtsp_stream::start};
