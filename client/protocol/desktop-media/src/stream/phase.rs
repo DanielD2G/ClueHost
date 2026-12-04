@@ -176,6 +176,11 @@ pub struct HeldAnchor {
     compose_offset: u32,
     /// Whether the previous observed picture landed after its aim (`raw_diff > 0`).
     prev_late: bool,
+    /// Bounded history of recently presented `(present_count, aimed)` pairs so `last_refresh`
+    /// calibrates `compose_offset` and `late` even when `DXGI_FRAME_STATISTICS` lags behind
+    /// `self.picture` (e.g. windowed DWM at `held=2` where `P_{k-1}` finishes during `P_k`'s hold).
+    recent: [(u32, Option<u32>); 8],
+    recent_len: u8,
     /// Since when pictures came a refresh early for their turn, in the clock's ticks.
     early_since: Option<u64>,
 }
@@ -183,7 +188,22 @@ pub struct HeldAnchor {
 impl HeldAnchor {
     /// A picture went out as the swap chain's present `count`.
     pub fn presented(&mut self, count: u32) {
-        (self.picture, self.shown_at, self.aimed) = (count, None, self.pending.take());
+        let aimed = self.pending.take();
+        (self.picture, self.shown_at, self.aimed) = (count, None, aimed);
+        if count == 0 {
+            return;
+        }
+        let len = usize::from(self.recent_len);
+        if len > 0 && self.recent[len - 1].0 == count {
+            return;
+        }
+        if len == self.recent.len() {
+            self.recent.copy_within(1.., 0);
+            self.recent[len - 1] = (count, aimed);
+        } else {
+            self.recent[len] = (count, aimed);
+            self.recent_len += 1;
+        }
     }
 
     /// Another refresh rate or stream rate (`Streaming::sync_vrr`): the turns count on a new grid,
@@ -213,8 +233,22 @@ impl HeldAnchor {
     pub fn last_refresh(&mut self, present_count: u32, present_refresh: u32, sync_refresh: u32, stale: bool) -> Option<u32> {
         if self.picture == 0 || present_refresh == 0 { return None; }
         if self.shown_at.is_some() { return self.shown_at; }
-        if present_count == self.picture {
-            let raw_diff = self.aimed.map_or(0, |aimed| (present_refresh.wrapping_sub(aimed) as i32).clamp(0, 1) as u32);
+        let len = usize::from(self.recent_len);
+        let recent = self.recent;
+        let mut matched = None;
+        let mut keep = 0usize;
+        for entry in recent[..len].iter().copied() {
+            if entry.0 == present_count {
+                matched = Some(entry.1);
+            }
+            if (present_count.wrapping_sub(entry.0) as i32) < 0 {
+                self.recent[keep] = entry;
+                keep += 1;
+            }
+        }
+        self.recent_len = keep as u8;
+        if let Some(aimed_c) = matched {
+            let raw_diff = aimed_c.map_or(0, |aimed| (present_refresh.wrapping_sub(aimed) as i32).clamp(0, 1) as u32);
             if raw_diff == 0 {
                 self.compose_offset = 0;
                 self.prev_late = false;
@@ -226,6 +260,8 @@ impl HeldAnchor {
                 self.prev_late = true;
                 self.late = raw_diff;
             }
+        }
+        if present_count == self.picture {
             self.shown_at = Some(present_refresh.wrapping_sub(self.compose_offset));
             return self.shown_at;
         }
