@@ -26,6 +26,16 @@ if(SUNSHINE_CARGO_EXECUTABLE)
         USES_TERMINAL
         VERBATIM)
     add_dependencies(cluehost_setup sunshine sunshinesvc)
+    # The driver payload, prepared exactly as for the MSI and the portable zip (nothing is
+    # installed on the build host): the pinned, signed virtual display driver with its x64
+    # Vulkan HDR layer, the x86 layer built from the pinned source (MSVC x86), and the pinned
+    # VHF gamepad package.
+    if(TARGET refresh_sunshine_virtual_display_driver_assets AND SUNSHINE_VDD_REFRESH_BEFORE_MSI)
+        add_dependencies(cluehost_setup refresh_sunshine_virtual_display_driver_assets)
+    endif()
+    if(TARGET refresh_sunshine_virtual_gamepad_driver_assets AND SUNSHINE_VHF_GAMEPAD_REFRESH_BEFORE_MSI)
+        add_dependencies(cluehost_setup refresh_sunshine_virtual_gamepad_driver_assets)
+    endif()
 else()
     add_custom_target(cluehost_setup
         COMMAND ${CMAKE_COMMAND} -E echo "cargo was not found: install Rust (rustup) to build the ClueHost installer."

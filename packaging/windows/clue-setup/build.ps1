@@ -143,13 +143,23 @@ $required = @(
     'drivers\vhf-gamepad\cleanup.ps1'
 )
 if (-not $NoDrivers) {
-    $required += 'drivers\sunshine\install.ps1', 'drivers\sunshine\SunshineVirtualDisplayDriver.inf'
+    # ClueHost needs no Vibepollo: every driver it uses ships here. The virtual display driver
+    # with the Vulkan HDR layer for 64-bit and 32-bit games (the x86 one is built by the
+    # driver refresh target, which the CMake target `cluehost_setup` runs first), and the VHF
+    # gamepad, which also carries keyboard and mouse (configure with
+    # -DSUNSHINE_BUNDLE_VHF_GAMEPAD_DRIVER=ON and the pinned package, as CI does).
+    $required += @(
+        'drivers\sunshine\install.ps1', 'drivers\sunshine\SunshineVirtualDisplayDriver.inf',
+        'drivers\sunshine\SunshineVirtualDisplayDriver.cat',
+        'drivers\sunshine\vulkan-layer\VkLayer_sunshine_hdr.dll', 'drivers\sunshine\vulkan-layer\VkLayer_sunshine_hdr.json',
+        'drivers\sunshine\vulkan-layer\VkLayer_sunshine_hdr_x86.dll', 'drivers\sunshine\vulkan-layer\VkLayer_sunshine_hdr_x86.json',
+        'drivers\vhf-gamepad\install.ps1', 'drivers\vhf-gamepad\manifest.json', 'drivers\vhf-gamepad\release-lock.json',
+        'drivers\vhf-gamepad\driver\VibeshineVhfGamepad.inf', 'drivers\vhf-gamepad\driver\VibeshineVhfGamepad.cat',
+        'drivers\vhf-gamepad\tools\VibeshineVhfGamepadDeviceSetup.exe'
+    )
 }
 $missing = @($required | Where-Object { -not (Test-Path (Join-Path $stage $_)) })
 if ($missing) { throw "The stage is missing: $($missing -join ', ')" }
-if (-not $NoDrivers -and -not (Test-Path (Join-Path $stage 'drivers\vhf-gamepad\install.ps1'))) {
-    Write-Warning 'No virtual gamepad driver package in this build (configure with -DSUNSHINE_BUNDLE_VHF_GAMEPAD_DRIVER=ON). The installer will skip it.'
-}
 
 # 4. Pack, then build the setup with the payload compiled in.
 $packer = Join-Path $OutDir 'cluehost-pack.exe'
