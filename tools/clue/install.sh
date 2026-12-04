@@ -6,12 +6,6 @@
 # ClueHost listens on base port 57989 (Apollo keeps 47989), under the name "ClueHost".
 # Usage: tools/clue/install.sh [build-dir=build] [prefix=C:/ClueHost]
 set -euo pipefail
-here="$(cd "$(dirname "$0")/../.." && pwd)"
-build="${1:-$here/build}"
-prefix="${2:-C:/ClueHost}"
-apollo_cfg="/c/Program Files/Apollo/config"
-CMAKE="${CMAKE:-/c/msys64/ucrt64/bin/cmake.exe}"
-CARGO="${CARGO:-$HOME/.cargo/bin/cargo.exe}"
 
 # The install folder is writable only by Administrators and SYSTEM (the service runs these
 # binaries as SYSTEM), so copying into it needs an elevated shell.
@@ -19,6 +13,13 @@ if ! net session >/dev/null 2>&1; then
   echo "Run this from an elevated MSYS2 UCRT64 shell (Run as administrator), or install with ClueHostSetup.exe." >&2
   exit 1
 fi
+
+here="$(cd "$(dirname "$0")/../.." && pwd)"
+build="${1:-$here/build}"
+prefix="${2:-C:/ClueHost}"
+apollo_cfg="/c/Program Files/Apollo/config"
+CMAKE="${CMAKE:-/c/msys64/ucrt64/bin/cmake.exe}"
+CARGO="${CARGO:-$HOME/.cargo/bin/cargo.exe}"
 
 # The native app and its CLI (ui/, Rust). Built before anything is stopped, so a failed build
 # leaves the running host alone.
