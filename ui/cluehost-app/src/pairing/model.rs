@@ -337,9 +337,31 @@ impl PairingModel {
         }
     }
 
-    /// The row the arrows land on from the current selection.
-    pub fn step(&self, mv: Move) -> Option<PairSel> {
-        let rows = pair_rows(self.has_request(), &self.device_ids());
+    /// The devices the list shows for `filter` (already trimmed and lowercased).
+    pub fn shown_clients(&self, filter: &str) -> Vec<&Client> {
+        self.clients
+            .iter()
+            .filter(|c| filter.is_empty() || c.name.to_lowercase().contains(filter))
+            .collect()
+    }
+
+    /// The row the arrows land on from the current selection, among the rows on screen: the
+    /// filter applied and the `collapsed` groups (`pc`, `pend`, `paired`) left out. While the
+    /// request asks for its PIN the arrows stay put: moving off it would close it.
+    pub fn step(&self, mv: Move, filter: &str, collapsed: &[&str]) -> Option<PairSel> {
+        if self.mode() == Mode::Stage {
+            return None;
+        }
+        let open = |g: &str| !collapsed.contains(&g);
+        let devices: Vec<&str> = if open("paired") {
+            self.shown_clients(filter).iter().map(|c| c.uuid.as_str()).collect()
+        } else {
+            Vec::new()
+        };
+        let mut rows = pair_rows(open("pend") && self.has_request(), &devices);
+        if !open("pc") {
+            rows.retain(|r| *r != PairSel::Host);
+        }
         step_in(&rows, &self.selection(), mv)
     }
 
@@ -958,13 +980,37 @@ mod tests {
     #[test]
     fn arrows_move_through_pc_request_and_devices() {
         let mut m = connected_with(&["a", "b"]);
-        assert_eq!(m.step(Move::Next), Some(PairSel::Device("a".into())));
+        assert_eq!(m.step(Move::Next, "", &[]), Some(PairSel::Device("a".into())));
         m.start_pending();
         m.dismiss();
-        assert_eq!(m.step(Move::Next), Some(PairSel::Request));
-        assert_eq!(m.step(Move::Last), Some(PairSel::Device("b".into())));
+        assert_eq!(m.step(Move::Next, "", &[]), Some(PairSel::Request));
+        assert_eq!(m.step(Move::Last, "", &[]), Some(PairSel::Device("b".into())));
         m.select(PairSel::Device("b".into()));
-        assert_eq!(m.step(Move::Prev), Some(PairSel::Device("a".into())));
-        assert_eq!(m.step(Move::First), Some(PairSel::Host));
+        assert_eq!(m.step(Move::Prev, "", &[]), Some(PairSel::Device("a".into())));
+        assert_eq!(m.step(Move::First, "", &[]), Some(PairSel::Host));
+    }
+
+    #[test]
+    fn arrows_skip_rows_the_filter_or_a_collapsed_group_hides() {
+        let mut m = connected_with(&["a", "b", "c"]);
+        m.clients[1].name = "Living TV".into();
+        // "Device a" and "Device c" match; b is hidden.
+        assert_eq!(m.step(Move::Next, "device", &[]), Some(PairSel::Device("a".into())));
+        m.select(PairSel::Device("a".into()));
+        assert_eq!(m.step(Move::Next, "device", &[]), Some(PairSel::Device("c".into())));
+        assert_eq!(m.shown_clients("living").len(), 1);
+        // PAIRED collapsed: only this PC is left.
+        assert_eq!(m.step(Move::Last, "", &["paired"]), Some(PairSel::Host));
+        // THIS PC collapsed: First lands on the first device.
+        assert_eq!(m.step(Move::First, "", &["pc"]), Some(PairSel::Device("a".into())));
+    }
+
+    #[test]
+    fn arrows_do_not_close_a_request_asking_for_its_pin() {
+        let mut m = connected_with(&["a"]);
+        m.start_pending();
+        assert_eq!(m.step(Move::Next, "", &[]), None);
+        assert_eq!(m.step(Move::Last, "", &[]), None);
+        assert_eq!(m.mode(), Mode::Stage, "the request is still asking");
     }
 }

@@ -396,6 +396,9 @@ impl Shell {
     }
 
     fn rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if keys::typing_in(&window.context_stack()) {
+            return;
+        }
         match self.nav {
             Nav::Pair => self.pairing.update(cx, |p, cx| p.rename_selected(window, cx)),
             Nav::Apps => self.apps.update(cx, |a, cx| a.edit_selected(window, cx)),
@@ -403,7 +406,10 @@ impl Shell {
         }
     }
 
-    fn remove(&mut self, cx: &mut Context<Self>) {
+    fn remove(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if keys::typing_in(&window.context_stack()) {
+            return;
+        }
         match self.nav {
             Nav::Pair => self.pairing.update(cx, |p, cx| p.remove_selected(cx)),
             Nav::Apps => self.apps.update(cx, |a, cx| a.remove_selected(cx)),
@@ -412,6 +418,9 @@ impl Shell {
     }
 
     fn step(&mut self, mv: Move, window: &mut Window, cx: &mut Context<Self>) {
+        if keys::typing_in(&window.context_stack()) {
+            return;
+        }
         match self.nav {
             Nav::Pair => self.pairing.update(cx, |p, cx| p.step(mv, window, cx)),
             Nav::Apps => self.apps.update(cx, |a, cx| a.step(mv, cx)),
@@ -421,8 +430,9 @@ impl Shell {
         }
     }
 
-    /// Esc with the focus on nothing in particular: the strip's popover, then the search, then
-    /// whatever the page has open.
+    /// Esc with the focus on nothing in particular: the strip's popover, the nav search while
+    /// it has the focus, then the innermost thing the page has open. On Settings that's an
+    /// open select, then a focused field (the focus leaves it), and only then the search.
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.pair_pop {
             self.pair_pop = false;
@@ -431,21 +441,41 @@ impl Shell {
         }
         let searching = !self.search.read(cx).value().is_empty();
         let in_search = self.search.read(cx).focus_handle(cx).is_focused(window);
-        if in_search || (searching && self.nav == Nav::Settings) {
-            self.search.update(cx, |s, cx| s.set_value("", window, cx));
-            self.settings
-                .update(cx, |s, cx| s.set_query_text(String::new(), window, cx));
-            window.focus(&self.focus, cx);
-            cx.notify();
+        if in_search {
+            self.clear_search(window, cx);
             return true;
         }
         match self.nav {
             Nav::Pair => self.pairing.update(cx, |p, cx| p.escape(cx)),
             Nav::Apps => self.apps.update(cx, |a, cx| a.escape(cx)),
-            Nav::Settings => self.settings.update(cx, |s, cx| s.escape(window, cx)),
+            Nav::Settings => {
+                if self.settings.update(cx, |s, cx| s.escape(window, cx)) {
+                    return true;
+                }
+                let in_filter = self.settings.read(cx).filter_focused(window, cx);
+                if keys::typing_in(&window.context_stack()) && !in_filter {
+                    window.focus(&self.focus, cx);
+                    cx.notify();
+                    return true;
+                }
+                if searching {
+                    self.clear_search(window, cx);
+                    return true;
+                }
+                false
+            }
             Nav::Logs => self.logs.update(cx, |l, cx| l.escape(window, cx)),
             Nav::Maintenance => self.maintenance.update(cx, |m, cx| m.escape(cx)),
         }
+    }
+
+    /// Empties the nav search (and the Settings query it drives) and leaves it.
+    fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.update(cx, |s, cx| s.set_value("", window, cx));
+        self.settings
+            .update(cx, |s, cx| s.set_query_text(String::new(), window, cx));
+        window.focus(&self.focus, cx);
+        cx.notify();
     }
 
     // ---------- Nav row ----------
@@ -845,7 +875,7 @@ impl Render for Shell {
             .on_action(cx.listener(|s, _: &keys::FocusFilter, w, cx| s.focus_filter(w, cx)))
             .on_action(cx.listener(|s, _: &keys::Refresh, _, cx| s.refresh(cx)))
             .on_action(cx.listener(|s, _: &keys::Rename, w, cx| s.rename(w, cx)))
-            .on_action(cx.listener(|s, _: &keys::Remove, _, cx| s.remove(cx)))
+            .on_action(cx.listener(|s, _: &keys::Remove, w, cx| s.remove(w, cx)))
             .on_action(cx.listener(|s, _: &keys::SelectPrev, w, cx| s.step(Move::Prev, w, cx)))
             .on_action(cx.listener(|s, _: &keys::SelectNext, w, cx| s.step(Move::Next, w, cx)))
             .on_action(cx.listener(|s, _: &keys::SelectFirst, w, cx| s.step(Move::First, w, cx)))

@@ -137,6 +137,11 @@ impl SettingsPage {
     }
 
     /// The search, as typed.
+    /// Whether the page's own search field has the focus.
+    pub fn filter_focused(&self, window: &Window, cx: &App) -> bool {
+        self.filter.read(cx).focus_handle(cx).is_focused(window)
+    }
+
     pub fn query_text(&self, cx: &App) -> String {
         self.filter.read(cx).value().to_string()
     }

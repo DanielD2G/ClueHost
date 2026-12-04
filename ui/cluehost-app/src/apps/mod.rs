@@ -229,25 +229,35 @@ impl AppsView {
         self.refresh_list(cx);
     }
 
-    /// F2: the selected app's form.
+    /// The app F2 and Del act on: the menu's, else the selected one.
+    fn key_app(&self) -> Option<String> {
+        key_target(self.menu.as_ref().map(|(u, _)| u.as_str()), self.selected_uuid().as_deref()).map(str::to_owned)
+    }
+
+    /// F2: the form of the app whose menu is open, else of the selected app. A form already
+    /// open stays as typed.
     pub fn edit_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(uuid) = self.selected_uuid() {
+        let Some(uuid) = self.key_app() else { return };
+        if can_open_editor(self.app(&uuid), self.editor_for()) {
             self.edit(&uuid, window, cx);
         }
     }
 
-    /// Del: the selected app's delete confirm.
+    /// Del: the delete confirm of the app whose menu is open, else of the selected app. Not
+    /// for a system app, and not during an edit.
     pub fn remove_selected(&mut self, cx: &mut Context<Self>) {
-        if self.editor.is_some() {
-            return;
-        }
-        if let Some(uuid) = self.selected_uuid() {
+        let Some(uuid) = self.key_app() else { return };
+        if can_ask_delete(self.app(&uuid), self.editor_for()) && self.connected {
             self.ask_delete(uuid, Spot::PlayBar, cx);
         }
     }
 
-    /// The arrows, Home and End move the selection through the shown apps.
+    /// The arrows, Home and End move the selection through the shown apps, unless a menu, a
+    /// confirm or a form is open.
     pub fn step(&mut self, mv: Move, cx: &mut Context<Self>) {
+        if !arrows_free(self.menu.is_some(), self.ask.is_some(), self.editor_for()) {
+            return;
+        }
         let f = self.filter_text(cx);
         let rows: Vec<String> = filtered(&self.apps, &f).iter().map(|a| a.uuid.clone()).collect();
         let at = self.selected_uuid().and_then(|u| rows.iter().position(|r| *r == u));
@@ -816,6 +826,8 @@ impl AppsView {
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |t, e: &MouseDownEvent, _, cx| {
+                            // As in Explorer: the row under the pointer is selected first.
+                            t.select(menu_uuid.clone(), cx);
                             t.open_menu(menu_uuid.clone(), Spot::Point(e.position), cx)
                         }),
                     )

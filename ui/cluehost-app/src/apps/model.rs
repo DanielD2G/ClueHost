@@ -373,6 +373,28 @@ pub fn editor_survives(editor: EditorFor, selected: &str) -> bool {
     matches!(editor, Some(Some(u)) if u == selected)
 }
 
+/// The app F2 and Del act on: the one whose menu is open, else the selected one.
+pub fn key_target<'a>(menu: Option<&'a str>, selected: Option<&'a str>) -> Option<&'a str> {
+    menu.or(selected)
+}
+
+/// Whether Del may ask to delete `app`: never a system app (as the button and the menu),
+/// never while a form is open.
+pub fn can_ask_delete(app: Option<&AppEntry>, editor: EditorFor) -> bool {
+    editor.is_none() && app.is_some_and(AppEntry::can_edit)
+}
+
+/// Whether F2 opens `app`'s form: not while a form is open (reopening it would drop its
+/// edits), and not for an app that can't be edited.
+pub fn can_open_editor(app: Option<&AppEntry>, editor: EditorFor) -> bool {
+    editor.is_none() && app.is_some_and(AppEntry::can_edit)
+}
+
+/// Whether the arrows may move the selection: a menu, a confirm or a form keeps it.
+pub fn arrows_free(menu_open: bool, ask_open: bool, editor: EditorFor) -> bool {
+    !menu_open && !ask_open && editor.is_none()
+}
+
 /// The apps whose name has `filter` (any case); all of them for an empty filter.
 pub fn filtered<'a>(apps: &'a [AppEntry], filter: &str) -> Vec<&'a AppEntry> {
     let f = filter.trim().to_lowercase();
@@ -608,6 +630,42 @@ mod tests {
         assert!(!editor_survives(Some(Some("b")), "a"));
         assert!(!editor_survives(Some(None), "a"));
         assert!(!editor_survives(None, "a"));
+    }
+
+    #[test]
+    fn keys_act_on_the_menus_app_first() {
+        assert_eq!(key_target(Some("m"), Some("s")), Some("m"));
+        assert_eq!(key_target(None, Some("s")), Some("s"));
+        assert_eq!(key_target(None, None), None);
+    }
+
+    #[test]
+    fn del_never_asks_for_a_system_app_or_during_an_edit() {
+        let user = app("u", false);
+        let sys = app("s", true);
+        assert!(can_ask_delete(Some(&user), None));
+        assert!(!can_ask_delete(Some(&sys), None));
+        assert!(!can_ask_delete(Some(&user), Some(Some("u"))));
+        assert!(!can_ask_delete(Some(&user), Some(None)));
+        assert!(!can_ask_delete(None, None));
+    }
+
+    #[test]
+    fn f2_keeps_an_open_form_and_its_edits() {
+        let user = app("u", false);
+        assert!(can_open_editor(Some(&user), None));
+        assert!(!can_open_editor(Some(&user), Some(Some("u"))), "the same form stays as typed");
+        assert!(!can_open_editor(Some(&user), Some(None)), "a new app's form stays");
+        assert!(!can_open_editor(Some(&app("s", true)), None));
+    }
+
+    #[test]
+    fn arrows_wait_for_menus_confirms_and_forms() {
+        assert!(arrows_free(false, false, None));
+        assert!(!arrows_free(true, false, None));
+        assert!(!arrows_free(false, true, None));
+        assert!(!arrows_free(false, false, Some(Some("u"))));
+        assert!(!arrows_free(false, false, Some(None)));
     }
 
     #[test]

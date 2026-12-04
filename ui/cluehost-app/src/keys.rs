@@ -7,7 +7,7 @@
 //! at the root and hands them to the page on screen. Esc and Enter stay key listeners on what
 //! they close or confirm (a menu, a popover, the PIN, an edit).
 
-use gpui::{actions, KeyBinding};
+use gpui::{actions, KeyBinding, KeyContext};
 
 actions!(
     cluehost,
@@ -104,6 +104,16 @@ pub const DELETE_KEYS: &str = "Del";
 pub const ESC_KEYS: &str = "Esc";
 pub const ENTER_KEYS: &str = "Enter";
 
+
+/// The key context of Pair's PIN boxes (a focus target of their own, not a text input).
+pub const PIN_CONTEXT: &str = "Pin";
+
+/// True while the focus is in a text input or the PIN: F2, Del and the arrows belong to the
+/// text there, not to the page's list.
+pub fn typing_in(stack: &[KeyContext]) -> bool {
+    stack.iter().any(|c| c.contains("Input") || c.contains(PIN_CONTEXT))
+}
+
 /// The caps of a key label: "Ctrl K" is two caps.
 pub fn caps(keys: &str) -> impl Iterator<Item = &str> {
     keys.split(' ').filter(|k| !k.is_empty())
@@ -179,5 +189,15 @@ mod tests {
         assert_eq!(caps("Ctrl K").collect::<Vec<_>>(), ["Ctrl", "K"]);
         assert_eq!(caps(DELETE_KEYS).collect::<Vec<_>>(), ["Del"]);
         assert_eq!(caps("").count(), 0);
+    }
+
+    #[test]
+    fn list_keys_stand_down_while_typing() {
+        let ctx = |s: &str| KeyContext::parse(s).unwrap();
+        assert!(!typing_in(&[]));
+        assert!(!typing_in(&[ctx("Shell")]));
+        assert!(typing_in(&[ctx("Shell"), ctx("Input")]));
+        assert!(typing_in(&[ctx("Shell"), ctx("Input mode=editor")]));
+        assert!(typing_in(&[ctx("Shell"), ctx(PIN_CONTEXT)]));
     }
 }

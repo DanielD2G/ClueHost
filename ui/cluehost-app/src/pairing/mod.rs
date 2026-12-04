@@ -13,7 +13,7 @@
 pub mod model;
 
 use crate::art::{self, Art, Tone};
-use crate::keys::{DELETE_KEYS, ENTER_KEYS, ESC_KEYS, REFRESH_KEYS, RENAME_KEYS};
+use crate::keys::{self, DELETE_KEYS, ENTER_KEYS, ESC_KEYS, REFRESH_KEYS, RENAME_KEYS};
 use crate::library::{
     self, add_button, at_point, below_left, below_right, body, btn, card, confirm, drow, drow_tile,
     eyebrow, filter_frame, group_header, hero, hero_sub, hero_title, ibtn, kbd, kv, list_column,
@@ -279,10 +279,12 @@ impl PairingView {
 
     /// The arrows, Home and End move through the list.
     pub fn step(&mut self, mv: Move, window: &mut Window, cx: &mut Context<Self>) {
-        if self.menu.is_some() || self.ask.is_some() {
+        if self.menu.is_some() || self.ask.is_some() || self.rename.is_some() {
             return;
         }
-        if let Some(sel) = self.model.step(mv) {
+        let filter = self.filter_text(cx);
+        let collapsed: Vec<&str> = self.collapsed.iter().copied().collect();
+        if let Some(sel) = self.model.step(mv, &filter, &collapsed) {
             self.select(sel, window, cx);
         }
     }
@@ -299,19 +301,27 @@ impl PairingView {
         }
     }
 
-    /// F2: rename the selected device.
+    /// F2: rename the device whose menu is open, else the selected one. A rename already open
+    /// for it keeps its text.
     pub fn rename_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let PairSel::Device(uuid) = self.model.selection() {
-            self.start_rename(uuid, window, cx);
-        }
-    }
-
-    /// Del: unpair the selected device, after its confirm.
-    pub fn remove_selected(&mut self, cx: &mut Context<Self>) {
-        if !self.model.connected {
+        let Some(uuid) = key_target(self.menu.as_ref().map(|(w, _)| w), &self.model.selection()) else {
+            return;
+        };
+        if self.rename.as_ref().is_some_and(|r| r.uuid == uuid) {
             return;
         }
-        if let PairSel::Device(uuid) = self.model.selection() {
+        self.start_rename(uuid, window, cx);
+    }
+
+    /// Del: unpair the device whose menu is open, else the selected one, after its confirm.
+    pub fn remove_selected(&mut self, cx: &mut Context<Self>) {
+        if !self.model.connected || self.rename.is_some() {
+            return;
+        }
+        if let Some(uuid) = key_target(self.menu.as_ref().map(|(w, _)| w), &self.model.selection()) {
+            if matches!(&self.ask, Some((Ask::Unpair(u), _)) if *u == uuid) {
+                return;
+            }
             self.close_floating();
             self.ask = Some((Ask::Unpair(uuid), Spot::PlayBar));
             cx.notify();
@@ -403,6 +413,20 @@ impl PairingView {
         .detach();
     }
 
+    /// A menu, a confirm or a rename for a device that's no longer listed goes with it.
+    fn drop_orphans(&mut self) {
+        let ids: Vec<&str> = self.model.clients.iter().map(|c| c.uuid.as_str()).collect();
+        if matches!(&self.menu, Some((MenuFor::Device(u), _)) if !ids.contains(&u.as_str())) {
+            self.menu = None;
+        }
+        if matches!(&self.ask, Some((Ask::Unpair(u), _)) if !ids.contains(&u.as_str())) {
+            self.ask = None;
+        }
+        if self.rename.as_ref().is_some_and(|r| !ids.contains(&r.uuid.as_str())) {
+            self.rename = None;
+        }
+    }
+
     fn refresh_clients(&mut self, cx: &mut Context<Self>) {
         self.list_generation += 1;
         let generation = self.list_generation;
@@ -416,6 +440,7 @@ impl PairingView {
                 match result.map(|v| parse_clients(&v)) {
                     Ok(Some(clients)) => {
                         this.model.clients = clients;
+                        this.drop_orphans();
                         this.apply_test_switches();
                         cx.notify();
                     }
@@ -707,11 +732,7 @@ impl PairingView {
 
     fn shown_devices(&self, cx: &App) -> Vec<&Client> {
         let f = self.filter_text(cx);
-        self.model
-            .clients
-            .iter()
-            .filter(|c| f.is_empty() || c.name.to_lowercase().contains(&f))
-            .collect()
+        self.model.shown_clients(&f)
     }
 
     /// Heights of the list's items in order (group headers and rows), for the pill.
@@ -867,7 +888,9 @@ impl PairingView {
                     }
                     .render(window, cx)
                     .on_click(cx.listener(move |t, _, w, cx| t.select(PairSel::Device(uuid.clone()), w, cx)))
-                    .on_mouse_down(MouseButton::Right, cx.listener(move |t, e: &MouseDownEvent, _, cx| {
+                    .on_mouse_down(MouseButton::Right, cx.listener(move |t, e: &MouseDownEvent, w, cx| {
+                        // As in Explorer: the row under the pointer is selected before its menu opens.
+                        t.select(PairSel::Device(menu_uuid.clone()), w, cx);
                         t.open_menu(MenuFor::Device(menu_uuid.clone()), Spot::Point(e.position), cx)
                     }))
                     .into_any_element(),
@@ -1561,6 +1584,7 @@ impl PairingView {
         let animate = self.model.should_animate(window.is_window_active());
         let row = div()
             .id("pin")
+            .key_context(keys::PIN_CONTEXT)
             .track_focus(&self.pin_focus)
             .relative()
             .flex()
@@ -1783,6 +1807,16 @@ fn log_error(cmd: &str, e: &ErrorBody) {
 }
 
 /// The first 8 characters of a device's id, as the play bar shows it.
+/// The device F2 and Del act on: the one whose menu is open, else the selected one.
+fn key_target(menu: Option<&MenuFor>, sel: &PairSel) -> Option<String> {
+    match (menu, sel) {
+        (Some(MenuFor::Device(u)), _) => Some(u.clone()),
+        (Some(_), _) => None,
+        (None, PairSel::Device(u)) => Some(u.clone()),
+        (None, _) => None,
+    }
+}
+
 pub fn short_id(uuid: &str) -> String {
     uuid.chars().filter(|c| *c != '-').take(8).collect::<String>().to_uppercase()
 }
@@ -1917,5 +1951,15 @@ mod tests {
     fn short_ids_drop_dashes_and_shout() {
         assert_eq!(short_id("3f2a9c1b-0000-4000"), "3F2A9C1B");
         assert_eq!(short_id("ab"), "AB");
+    }
+
+    #[test]
+    fn keys_act_on_the_menus_device_first() {
+        let sel = PairSel::Device("a".into());
+        assert_eq!(key_target(None, &sel), Some("a".into()));
+        assert_eq!(key_target(Some(&MenuFor::Device("b".into())), &sel), Some("b".into()));
+        // The host's or the request's menu is open: nothing to rename or unpair.
+        assert_eq!(key_target(Some(&MenuFor::Host), &sel), None);
+        assert_eq!(key_target(None, &PairSel::Host), None);
     }
 }
