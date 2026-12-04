@@ -236,7 +236,7 @@ final class AppViewChrome {
             place.leftMargin = safeLeft + side;
             place.rightMargin = safeRight + side;
             place.bottomMargin = bar + gap;
-            foot = bar + capsule + 2 * side;
+            foot = bar + capsule + (running == null ? 3 * side : 2 * side);
             View line = view.findViewById(R.id.library_focus_status);
             android.widget.FrameLayout.LayoutParams at = (android.widget.FrameLayout.LayoutParams) line.getLayoutParams();
             at.bottomMargin = bar + capsule + gap;

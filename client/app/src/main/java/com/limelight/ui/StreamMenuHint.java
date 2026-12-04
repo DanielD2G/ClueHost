@@ -3,6 +3,7 @@ package com.limelight.ui;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.provider.Settings;
 import android.view.InputDevice;
 
@@ -73,7 +74,13 @@ public final class StreamMenuHint {
     }
 
     static Back back(Context context) {
-        if (!context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)) return Back.REMOTE;
+        int uiMode = context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK;
+        PackageManager pm = context.getPackageManager();
+        if (uiMode == Configuration.UI_MODE_TYPE_TELEVISION
+                || pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+                || !pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)) {
+            return Back.REMOTE;
+        }
         int mode = -1;
         try {
             // Android 10 added gesture navigation and this setting with it.

@@ -30,8 +30,8 @@
         <item name="android:layout_height">@dimen/card_chip_height</item>
         <item name="android:minWidth">@dimen/card_chip_height</item>
         <item name="android:gravity">center_vertical</item>
-        <item name="android:paddingStart">@dimen/space_s</item>
-        <item name="android:paddingEnd">@dimen/space_s</item>
+        <item name="android:paddingStart">6dp</item>
+        <item name="android:paddingEnd">6dp</item>
         <item name="android:background">@drawable/bg_card_chip</item>
         <item name="android:textAppearance">@style/TextAppearance.Nightjar.CardChip</item>
         <item name="android:maxLines">1</item>

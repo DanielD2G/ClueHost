@@ -212,6 +212,39 @@ public class AppGridAdapterTest {
         }
     }
 
+    /** German role chips on 1080p TV library cards (both normal 112 dp and compact 88 dp) fit without truncation (04_apps). */
+    @Test
+    @Config(qualifiers = "de-rDE-w960dp-h540dp-television-xhdpi")
+    public void germanRoleChipsFitWithoutEllipsisOnTvCards() {
+        try (var controller = Robolectric.buildActivity(com.limelight.ui.UiNavigationTest.Screen.class).setup().visible()) {
+            android.app.Activity activity = controller.get();
+            float dp = activity.getResources().getDisplayMetrics().density;
+            int iconPx = Math.round(12 * dp);
+            int[][] cases = {{R.layout.app_grid_item, 112}, {R.layout.app_grid_item_small, 88}};
+            int[] roles = {R.string.role_view_only, R.string.role_input_only};
+            for (int[] c : cases) {
+                for (int roleRes : roles) {
+                    android.view.View root = android.view.LayoutInflater.from(activity).inflate(c[0], null);
+                    android.widget.TextView role = root.findViewById(R.id.grid_role);
+                    role.setText(roleRes);
+                    android.graphics.drawable.Drawable icon = androidx.core.content.ContextCompat.getDrawable(
+                            activity, roleRes == R.string.role_view_only ? R.drawable.ic_remote_monitor : R.drawable.ic_input_only);
+                    icon.setBounds(0, 0, iconPx, iconPx);
+                    role.setCompoundDrawablesRelative(icon, null, null, null);
+                    role.setVisibility(android.view.View.VISIBLE);
+                    android.view.View frame = root.findViewById(R.id.console_cover_frame);
+                    frame.getLayoutParams().height = Math.round(c[1] * dp * 3f / 2);
+                    root.measure(android.view.View.MeasureSpec.makeMeasureSpec(Math.round(c[1] * dp), android.view.View.MeasureSpec.EXACTLY),
+                            android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED));
+                    root.layout(0, 0, root.getMeasuredWidth(), root.getMeasuredHeight());
+                    assertNotNull(role.getLayout());
+                    assertEquals(activity.getString(roleRes) + " truncated on " + c[1] + "dp card",
+                            0, role.getLayout().getEllipsisCount(0));
+                }
+            }
+        }
+    }
+
     /** The grid keeps focus and moves a selection: the card with the selection lifts and rings, and only while the grid has focus. */
     @Test
     @Config(qualifiers = "w960dp-h540dp-television-xhdpi")

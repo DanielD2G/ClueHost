@@ -334,8 +334,14 @@ public class AppGridAdapter extends GenericGridAdapter<AppView.AppObject> {
         roleView.setVisibility(roleLabel == 0 ? View.GONE : View.VISIBLE);
         if (roleLabel != 0) {
             roleView.setText(roleLabel);
-            roleView.setCompoundDrawablesRelativeWithIntrinsicBounds(
-                    role == NvApp.Role.REMOTE_MONITOR ? R.drawable.ic_remote_monitor : R.drawable.ic_input_only, 0, 0, 0);
+            android.graphics.drawable.Drawable roleIcon = androidx.core.content.ContextCompat.getDrawable(
+                    context, role == NvApp.Role.REMOTE_MONITOR ? R.drawable.ic_remote_monitor : R.drawable.ic_input_only);
+            if (roleIcon != null) {
+                int size = Math.round(12 * context.getResources().getDisplayMetrics().density);
+                roleIcon = roleIcon.mutate();
+                roleIcon.setBounds(0, 0, size, size);
+            }
+            roleView.setCompoundDrawablesRelative(roleIcon, null, null, null);
         }
 
         parentView.setActivated(obj.isRunning);

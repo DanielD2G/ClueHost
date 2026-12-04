@@ -128,8 +128,14 @@ public final class OverlayPlacement {
      * needs a layout; {@code onPlaced} may be null.
      */
     public static void attach(View overlay, ViewGroup parent, Obstacles obstacles, Supplier<Corner> corner, OnPlaced onPlaced) {
-        int margin = Math.round(8 * parent.getResources().getDisplayMetrics().density);
+        float density = parent.getResources().getDisplayMetrics().density;
+        int wideMargin = Math.round(12 * density);
+        int tightMargin = Math.round(8 * density);
+        List<Rect> probe = new ArrayList<>();
         ViewTreeObserver.OnGlobalLayoutListener listener = () -> {
+            probe.clear();
+            if (obstacles != null) obstacles.collect(probe);
+            int margin = probe.isEmpty() ? wideMargin : tightMargin;
             Spot spot = place(overlay, parent, obstacles, margin, corner.get());
             if (spot != null && onPlaced != null) onPlaced.placed(spot);
         };

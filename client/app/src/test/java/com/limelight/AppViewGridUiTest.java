@@ -469,4 +469,22 @@ public class AppViewGridUiTest {
             controller.pause().stop().destroy();
         }
     }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    public void onAPhoneTheGridLeavesEnoughBottomPaddingAboveTheFloatingBar() {
+        Intent intent = new Intent(RuntimeEnvironment.getApplication(), Library.class)
+                .putExtra(AppView.NAME_EXTRA, "Tower").putExtra(AppView.UUID_EXTRA, "uuid");
+        ActivityController<Library> controller = Robolectric.buildActivity(Library.class, intent).setup().visible();
+        try {
+            Library screen = controller.get();
+            android.widget.GridView grid = libraryWithRunningGame(screen, "sunshine-serverinfo.xml");
+            int minFoot = screen.getResources().getDimensionPixelSize(R.dimen.nj_size_tab_bar_height)
+                    + 3 * screen.getResources().getDimensionPixelSize(R.dimen.space_m);
+            assertTrue("grid bottom padding (" + grid.getPaddingBottom() + ") >= " + minFoot,
+                    grid.getPaddingBottom() >= minFoot);
+        } finally {
+            controller.pause().stop().destroy();
+        }
+    }
 }

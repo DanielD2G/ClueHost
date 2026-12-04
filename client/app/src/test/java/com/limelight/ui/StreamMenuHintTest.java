@@ -89,4 +89,27 @@ public class StreamMenuHintTest {
         assertTrue(StreamMenuHint.seen(app));
         assertTrue(app.getSharedPreferences("FirstRun", Context.MODE_PRIVATE).getBoolean("stream_menu_hint_seen", false));
     }
+
+    @Test
+    public void tvAndLeanbackReturnRemoteEvenWhenTouchscreenIsReported() {
+        Context app = RuntimeEnvironment.getApplication();
+        org.robolectric.Shadows.shadowOf(app.getPackageManager())
+                .setSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN, true);
+        org.robolectric.Shadows.shadowOf(app.getPackageManager())
+                .setSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK, false);
+
+        Configuration tvMode = new Configuration(app.getResources().getConfiguration());
+        tvMode.uiMode = (tvMode.uiMode & ~Configuration.UI_MODE_TYPE_MASK) | Configuration.UI_MODE_TYPE_TELEVISION;
+        assertEquals(StreamMenuHint.Back.REMOTE, StreamMenuHint.back(app.createConfigurationContext(tvMode)));
+
+        Configuration normalMode = new Configuration(app.getResources().getConfiguration());
+        normalMode.uiMode = (normalMode.uiMode & ~Configuration.UI_MODE_TYPE_MASK) | Configuration.UI_MODE_TYPE_NORMAL;
+        org.robolectric.Shadows.shadowOf(app.getPackageManager())
+                .setSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK, true);
+        assertEquals(StreamMenuHint.Back.REMOTE, StreamMenuHint.back(app.createConfigurationContext(normalMode)));
+
+        org.robolectric.Shadows.shadowOf(app.getPackageManager())
+                .setSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK, false);
+        assertEquals(StreamMenuHint.Back.BUTTONS, StreamMenuHint.back(app.createConfigurationContext(normalMode)));
+    }
 }
