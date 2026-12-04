@@ -344,14 +344,6 @@
               "restart": false
             },
             {
-              "key": "dualsense_haptics_gain",
-              "kind": "text",
-              "label": "DualSense haptics strength",
-              "description": "Native waveform strength: 1 preserves the original signal and 0 mutes it. Range: 0 to 4. Above 1, both active actuators receive the same lift in peak strength, preserving their strength gap. Available headroom limits the boost to avoid clipping. The quieter actuator sets the requested amplification. Does not affect ordinary rumble or adaptive triggers. Requires a client with waveform haptics support.",
-              "default": "1",
-              "restart": false
-            },
-            {
               "key": "native_pen_touch",
               "kind": "bool",
               "label": "Native pen/touch support",
@@ -409,14 +401,6 @@
               "label": "Keep audio sink as default",
               "description": "",
               "default": "enabled",
-              "restart": false
-            },
-            {
-              "key": "high_quality_audio",
-              "kind": "bool",
-              "label": "High quality audio",
-              "description": "Use a higher bitrate for Dolby audio at the cost of increased network bandwidth. This setting has no effect when Opus is selected.",
-              "default": "disabled",
               "restart": false
             }
           ]
@@ -635,14 +619,6 @@
           "label": "Virtual-display driver",
           "fields": [
             {
-              "key": "dd_activate_virtual_display",
-              "kind": "bool",
-              "label": "Auto-activate ClueHost virtual display",
-              "description": "When using ClueHost's virtual display driver, turn the virtual monitor on and temporarily make it the only active display while a stream is starting.",
-              "default": "disabled",
-              "restart": false
-            },
-            {
               "key": "dd_virtual_display_permanent_count",
               "kind": "int",
               "label": "Always-available virtual displays",
@@ -682,18 +658,6 @@
               "description": "Registers a system-wide Vulkan layer that exposes HDR surface formats on virtual displays. Disable this if Vulkan games or apps crash with an access violation after the display driver is installed.",
               "default": "enabled",
               "restart": false
-            },
-            {
-              "key": "dd_wa_dummy_plug_hdr10",
-              "kind": "bool",
-              "label": "HDR 10-bit workaround for physical dummy plugs",
-              "description": "Locks physical dummy plugs to 30 Hz and keeps the VSYNC override active so HDR10 is recognized. Only enable this when you are using a hardware dummy plug. Applied to game launches only (Desktop streams keep their normal refresh rate).",
-              "default": "disabled",
-              "restart": false,
-              "visible_when": {
-                "key": "virtual_display_mode",
-                "equals": "disabled"
-              }
             }
           ]
         },
@@ -701,14 +665,6 @@
           "id": "display_recovery",
           "label": "Restore behavior",
           "fields": [
-            {
-              "key": "fallback_mode",
-              "kind": "text",
-              "label": "Fallback display mode",
-              "description": "",
-              "default": "1920x1080x60",
-              "restart": false
-            },
             {
               "key": "dd_remove_virtual_display_after_restore",
               "kind": "bool",
@@ -788,14 +744,6 @@
               "kind": "bool",
               "label": "Smooth Windows capture cadence",
               "description": "Reduce visible pacing changes when Windows Graphics Capture is active.",
-              "default": "enabled",
-              "restart": false
-            },
-            {
-              "key": "wgc_direct_encoder_input",
-              "kind": "bool",
-              "label": "Direct Windows capture input",
-              "description": "Encode each Windows capture frame directly instead of copying it first. This lowers encode latency. Turn it off to use the previous copy path.",
               "default": "enabled",
               "restart": false
             }
@@ -919,14 +867,6 @@
                   "label": "NVIDIA Reflex"
                 }
               ],
-              "restart": false
-            },
-            {
-              "key": "lossless_scaling_legacy_auto_detect",
-              "kind": "bool",
-              "label": "Use legacy Lossless Scaling detection",
-              "description": "Use the legacy timer-based detection path only if the normal Lossless Scaling hotkey path is unavailable.",
-              "default": "disabled",
               "restart": false
             }
           ]
@@ -1084,28 +1024,6 @@
               "restart": false
             },
             {
-              "key": "audio_format",
-              "kind": "select",
-              "label": "Audio stream format",
-              "description": "Choose Opus or a Dolby format for compatible clients. If Dolby is unavailable or not accepted by the client, streaming falls back to Opus.",
-              "default": "opus",
-              "options": [
-                {
-                  "value": "opus",
-                  "label": "Opus (default)"
-                },
-                {
-                  "value": "ac3",
-                  "label": "AC-3 (Dolby Digital)"
-                },
-                {
-                  "value": "eac3",
-                  "label": "E-AC-3 (Dolby Digital Plus)"
-                }
-              ],
-              "restart": false
-            },
-            {
               "key": "audio_sink_capture_only",
               "kind": "bool",
               "label": "Capture audio sink only",
@@ -1128,22 +1046,6 @@
           "label": "RTX HDR",
           "fields": [
             {
-              "key": "rtx_hdr",
-              "kind": "bool",
-              "label": "RTX HDR",
-              "description": "Enables RTX HDR when an app or client runtime override opts the stream in.",
-              "default": "disabled",
-              "restart": false
-            },
-            {
-              "key": "rtx_hdr_force_sdr",
-              "kind": "bool",
-              "label": "Force SDR source for RTX HDR",
-              "description": "Legacy setting kept for compatibility. App-enabled RTX HDR always keeps the source display in SDR while the stream remains HDR. This is intentional and prevents games from applying native HDR on top of RTX HDR.",
-              "default": "disabled",
-              "restart": false
-            },
-            {
               "key": "rtx_hdr_peak_brightness",
               "kind": "int",
               "label": "Peak brightness (nits)",
@@ -1151,50 +1053,6 @@
               "default": "1000",
               "min": 400,
               "max": 2000,
-              "step": 1,
-              "restart": false
-            },
-            {
-              "key": "rtx_hdr_sdr_brightness",
-              "kind": "int",
-              "label": "SDR brightness",
-              "description": "Brightness boost for desktop/non-matching frames in RTX HDR streams (0–100, 0 = neutral). HDR streams that are not opted into RTX HDR are unchanged.",
-              "default": "0",
-              "min": 0,
-              "max": 100,
-              "step": 1,
-              "restart": false
-            },
-            {
-              "key": "rtx_hdr_middle_gray",
-              "kind": "int",
-              "label": "Middle gray",
-              "description": "Mid-tone brightness target (10–100, default 50). Higher values brighten the overall image.",
-              "default": "50",
-              "min": 10,
-              "max": 100,
-              "step": 1,
-              "restart": false
-            },
-            {
-              "key": "rtx_hdr_contrast",
-              "kind": "int",
-              "label": "Contrast",
-              "description": "HDR contrast (-100–100, 0 = neutral).",
-              "default": "0",
-              "min": -100,
-              "max": 100,
-              "step": 1,
-              "restart": false
-            },
-            {
-              "key": "rtx_hdr_saturation",
-              "kind": "int",
-              "label": "Saturation",
-              "description": "HDR color saturation (-100–100, 0 = neutral).",
-              "default": "0",
-              "min": -100,
-              "max": 100,
               "step": 1,
               "restart": false
             }
@@ -1241,14 +1099,6 @@
                 }
               ],
               "restart": false
-            },
-            {
-              "key": "ignore_encoder_probe_failure",
-              "kind": "bool",
-              "label": "Ignore encoder probe failure",
-              "description": "",
-              "default": "disabled",
-              "restart": false
             }
           ]
         },
@@ -1276,27 +1126,6 @@
               "label": "Minimum FPS target",
               "description": "Controls idle-frame timing. Defaults to 20 FPS. Zero uses the stream frame interval in asynchronous encoders, including PyroWave. Actual frame delivery depends on the capture and encoder path.",
               "default": "20",
-              "restart": false
-            },
-            {
-              "key": "min_threads",
-              "kind": "int",
-              "label": "Minimum CPU thread count",
-              "description": "Increasing the value slightly reduces encoding efficiency, but the tradeoff is usually worth it to gain the use of more CPU cores for encoding. The ideal value is the lowest value that can reliably encode at your desired streaming settings on your hardware.",
-              "default": "2",
-              "min": 1,
-              "step": 1,
-              "restart": false
-            },
-            {
-              "key": "qp",
-              "kind": "int",
-              "label": "Quantization parameter",
-              "description": "Some devices may not support Constant Bit Rate. For those devices, QP is used instead. Higher value means more compression, but less quality.",
-              "default": "28",
-              "min": 0,
-              "max": 51,
-              "step": 1,
               "restart": false
             },
             {
@@ -1330,17 +1159,6 @@
                   "label": "16 KiB"
                 }
               ],
-              "restart": false
-            },
-            {
-              "key": "pyrowave_critical_fec_percentage",
-              "kind": "int",
-              "label": "PyroWave critical FEC percentage",
-              "description": "Error correction for the first few percent of each PyroWave frame, which carries its coarsest detail. Losing any of it drops the whole frame, while a loss elsewhere only blurs a small area for one frame, so only these packets get error correction packets, at least 2 per frame. 20 (default) costs well under 1% of the bitrate. 0 disables it, allowing larger frames. The network recovery (FEC) setting does not apply to PyroWave.",
-              "default": "20",
-              "min": 0,
-              "max": 255,
-              "step": 1,
               "restart": false
             }
           ]
@@ -1385,14 +1203,6 @@
                   "label": "P7 (slowest)"
                 }
               ],
-              "restart": false
-            },
-            {
-              "key": "nvenc_intra_refresh",
-              "kind": "bool",
-              "label": "Intra refresh",
-              "description": "Use periodic intra refresh instead of full keyframes when supported. Automatic leaves the encoder default.",
-              "default": "disabled",
               "restart": false
             },
             {
@@ -1444,92 +1254,6 @@
               "label": "Prefer CAVLC over CABAC in H.264",
               "description": "Simpler form of entropy coding. CAVLC needs around 10% more bitrate for same quality. Only relevant for really old decoding devices.",
               "default": "disabled",
-              "restart": false
-            }
-          ]
-        },
-        {
-          "id": "encoder_sw",
-          "label": "Software encoding",
-          "fields": [
-            {
-              "key": "sw_preset",
-              "kind": "select",
-              "label": "Software preset",
-              "description": "Optimize the trade-off between encoding speed (encoded frames per second) and compression efficiency (quality per bit in the bitstream). Defaults to superfast.",
-              "default": "superfast",
-              "options": [
-                {
-                  "value": "ultrafast",
-                  "label": "ultrafast"
-                },
-                {
-                  "value": "superfast",
-                  "label": "superfast (default)"
-                },
-                {
-                  "value": "veryfast",
-                  "label": "veryfast"
-                },
-                {
-                  "value": "faster",
-                  "label": "faster"
-                },
-                {
-                  "value": "fast",
-                  "label": "fast"
-                },
-                {
-                  "value": "medium",
-                  "label": "medium"
-                },
-                {
-                  "value": "slow",
-                  "label": "slow"
-                },
-                {
-                  "value": "slower",
-                  "label": "slower"
-                },
-                {
-                  "value": "veryslow",
-                  "label": "veryslow"
-                }
-              ],
-              "restart": false
-            },
-            {
-              "key": "sw_tune",
-              "kind": "select",
-              "label": "Software tune",
-              "description": "Tuning options, which are applied after the preset. Defaults to zerolatency.",
-              "default": "zerolatency",
-              "options": [
-                {
-                  "value": "film",
-                  "label": "film -- use for high quality movie content; lowers deblocking"
-                },
-                {
-                  "value": "animation",
-                  "label": "animation -- good for cartoons; uses higher deblocking and more reference frames"
-                },
-                {
-                  "value": "grain",
-                  "label": "grain -- preserves the grain structure in old, grainy film material"
-                },
-                {
-                  "value": "stillimage",
-                  "label": "stillimage -- good for slideshow-like content"
-                },
-                {
-                  "value": "fastdecode",
-                  "label": "fastdecode -- allows faster decoding by disabling certain filters"
-                },
-                {
-                  "value": "zerolatency",
-                  "label": "zerolatency -- good for fast encoding and low-latency streaming (default)"
-                }
-              ],
               "restart": false
             }
           ]
@@ -1588,14 +1312,6 @@
               "kind": "text",
               "label": "Bind address",
               "description": "Leave blank to listen on all available interfaces.",
-              "default": "",
-              "restart": false
-            },
-            {
-              "key": "external_ip",
-              "kind": "text",
-              "label": "External IP",
-              "description": "If no external IP address is given, ClueHost will automatically detect external IP",
               "default": "",
               "restart": false
             },
@@ -1768,96 +1484,6 @@
               }
             },
             {
-              "key": "realtime_stats_history_retention_seconds",
-              "kind": "int",
-              "label": "Chart retention",
-              "description": "How far back the live history charts keep data.",
-              "default": "300",
-              "min": 30,
-              "max": 3600,
-              "step": 30,
-              "restart": false,
-              "visible_when": {
-                "key": "realtime_stats_enabled",
-                "equals": "enabled"
-              }
-            },
-            {
-              "key": "realtime_stats_max_history_points",
-              "kind": "int",
-              "label": "Max chart points",
-              "description": "Upper bound on the number of data points kept for the live charts, regardless of retention window.",
-              "default": "300",
-              "min": 30,
-              "max": 2000,
-              "step": 10,
-              "restart": false,
-              "visible_when": {
-                "key": "realtime_stats_enabled",
-                "equals": "enabled"
-              }
-            },
-            {
-              "key": "realtime_stats_pause_when_hidden",
-              "kind": "bool",
-              "label": "Pause when tab hidden",
-              "description": "Stop polling while the browser tab is in the background to save resources; resumes automatically when you return.",
-              "default": "enabled",
-              "restart": false,
-              "visible_when": {
-                "key": "realtime_stats_enabled",
-                "equals": "enabled"
-              }
-            },
-            {
-              "key": "realtime_stats_show_active_sessions",
-              "kind": "bool",
-              "label": "Show active sessions card",
-              "description": "",
-              "default": "enabled",
-              "restart": false,
-              "visible_when": {
-                "key": "realtime_stats_enabled",
-                "equals": "enabled"
-              }
-            },
-            {
-              "key": "realtime_stats_show_host_stats",
-              "kind": "bool",
-              "label": "Show host stats card",
-              "description": "",
-              "default": "enabled",
-              "restart": false,
-              "visible_when": {
-                "key": "realtime_stats_enabled",
-                "equals": "enabled"
-              }
-            },
-            {
-              "key": "realtime_stats_show_host_charts",
-              "kind": "bool",
-              "label": "Show history charts card",
-              "description": "",
-              "default": "enabled",
-              "restart": false,
-              "visible_when": {
-                "key": "realtime_stats_enabled",
-                "equals": "enabled"
-              }
-            },
-            {
-              "key": "realtime_stats_show_session_history",
-              "kind": "bool",
-              "label": "Show session history card",
-              "description": "",
-              "default": "enabled",
-              "restart": false,
-              "visible_when": {
-                "key": "realtime_stats_enabled",
-                "equals": "enabled"
-              }
-            },
-            {
               "key": "session_history_enabled",
               "kind": "bool",
               "label": "Persist session history",
@@ -1890,29 +1516,6 @@
               "restart": false,
               "visible_when": {
                 "key": "session_history_enabled",
-                "equals": "enabled"
-              }
-            },
-            {
-              "key": "hardware_metrics",
-              "kind": "bool",
-              "label": "Send hardware metrics to streaming clients",
-              "description": "Allow paired clients with View or Launch permission to request CPU and supported GPU readings during their own video stream. Requires a compatible client overlay.",
-              "default": "disabled",
-              "restart": false
-            },
-            {
-              "key": "hardware_metrics_interval",
-              "kind": "int",
-              "label": "Client hardware metrics interval",
-              "description": "Minimum time between requested samples, in milliseconds (500–10000). Requests share a cached sample; enabling alone does not collect readings.",
-              "default": "1000",
-              "min": 500,
-              "max": 10000,
-              "step": 100,
-              "restart": false,
-              "visible_when": {
-                "key": "hardware_metrics",
                 "equals": "enabled"
               }
             }

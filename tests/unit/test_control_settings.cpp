@@ -401,14 +401,13 @@ TEST(control_settings, shipped_schema_is_valid) {
       "controller",
       "gamepad",
       "forward_rumble",
-      "dualsense_haptics_gain",
       "native_pen_touch",
       "high_resolution_scrolling",
     })
   );
   EXPECT_EQ(
     keys_by_section["audio"],
-    (std::vector<std::string> {"stream_audio", "audio_sink", "virtual_sink", "keep_sink_default", "high_quality_audio"})
+    (std::vector<std::string> {"stream_audio", "audio_sink", "virtual_sink", "keep_sink_default"})
   );
   EXPECT_FALSE(keys_by_section["advanced"].empty());
 
@@ -439,6 +438,41 @@ TEST(control_settings, shipped_schema_is_valid) {
     "nvenc_twopass",
     "frame_limiter_enable",
     "dd_use_sunshine_virtual_display_driver",
+    // no effect in ClueHost (read by nobody, or web UI preferences)
+    "qp",
+    "ignore_encoder_probe_failure",
+    "nvenc_intra_refresh",
+    "external_ip",
+    "rtx_hdr_force_sdr",
+    "realtime_stats_history_retention_seconds",
+    "realtime_stats_max_history_points",
+    "realtime_stats_pause_when_hidden",
+    "realtime_stats_show_active_sessions",
+    "realtime_stats_show_host_stats",
+    "realtime_stats_show_host_charts",
+    "realtime_stats_show_session_history",
+    // paths ClueHost doesn't take: WGC capture, software encoding, PyroWave, Dolby audio,
+    // PCM haptics, hardware metrics, physical dummy plugs, the client-less fallback mode,
+    // Lossless Scaling and RTX HDR (both per-app only)
+    "wgc_direct_encoder_input",
+    "sw_preset",
+    "sw_tune",
+    "min_threads",
+    "pyrowave_critical_fec_percentage",
+    "audio_format",
+    "high_quality_audio",
+    "dualsense_haptics_gain",
+    "hardware_metrics",
+    "hardware_metrics_interval",
+    "dd_wa_dummy_plug_hdr10",
+    "dd_activate_virtual_display",
+    "fallback_mode",
+    "lossless_scaling_legacy_auto_detect",
+    "rtx_hdr",
+    "rtx_hdr_sdr_brightness",
+    "rtx_hdr_middle_gray",
+    "rtx_hdr_contrast",
+    "rtx_hdr_saturation",
     // complex kinds
     "global_prep_cmd",
     "global_state_cmd",

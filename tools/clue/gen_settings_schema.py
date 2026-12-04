@@ -80,8 +80,6 @@ WORD_MAP = {"Id": "ID"}
 # Explicit labels for anything the rule gets wrong; keyed by setting key or "group:<id>".
 LABEL_OVERRIDES = {
     "nvenc_realtime_hags": "Use realtime priority in hardware-accelerated GPU scheduling",
-    "sw_preset": "Software preset",
-    "sw_tune": "Software tune",
 }
 
 _EDGE = re.compile(r"^([^A-Za-z0-9]*)(.*?)([^A-Za-z0-9]*)$")
@@ -295,7 +293,6 @@ CONFIG_DEFAULT_OVERRIDES = {
     "sunshine_name": "",  # the host uses the computer name when the key is absent
     "dd_manual_refresh_rate": "",
     "dd_snapshot_restore_hotkey": "",
-    "nvenc_intra_refresh": "disabled",
     "nvenc_spatial_aq": "disabled",
     "min_log_level": "2",  # release builds; pre-release builds log at debug (1)
 }
@@ -375,7 +372,7 @@ ENCRYPTION = [
     ("2", "ui.settings.options.encryption.required"),
 ]
 
-# Fractional values (refresh rate, haptics gain, fps targets) are `text`: the
+# Fractional values (refresh rate, fps targets) are `text`: the
 # app's `int` kind is integers only.
 SECTIONS = [
     ("video", "Video", [
@@ -426,7 +423,6 @@ SECTIONS = [
             B("controller"),
             S("gamepad", GAMEPADS_WINDOWS),
             B("forward_rumble"),
-            T("dualsense_haptics_gain"),
             B("native_pen_touch"),
             B("high_resolution_scrolling"),
         ]),
@@ -437,7 +433,6 @@ SECTIONS = [
             F("audio_sink", "audio_sink"),
             F("virtual_sink", "audio_sink"),
             B("keep_sink_default"),
-            B("high_quality_audio"),
         ]),
     ]),
     ("advanced", "Advanced", [
@@ -478,7 +473,6 @@ SECTIONS = [
             B("remote_monitor_terminate_on_first_request"),
         ]),
         ("display_driver", None, [
-            B("dd_activate_virtual_display"),
             I("dd_virtual_display_permanent_count", 0, 4, 1),
             S("dd_display_helper_engine", [
                 ("auto", "_common.auto"),
@@ -486,10 +480,8 @@ SECTIONS = [
                 ("legacy", "ui.settings.options.display_engine.legacy"),
             ]),
             B("vulkan_hdr_layer"),
-            B("dd_wa_dummy_plug_hdr10", vis=("virtual_display_mode", "disabled")),
         ]),
         ("display_recovery", None, [
-            T("fallback_mode"),
             B("dd_remove_virtual_display_after_restore"),
             I("dd_config_revert_delay", 0, None, 100,
               label="ui.settings.fields.dd_config_revert_delay.label",
@@ -503,7 +495,6 @@ SECTIONS = [
         ]),
         ("pacing_capture", None, [
             B("wgc_pacing_smoothing"),
-            B("wgc_direct_encoder_input"),
         ]),
         ("pacing_limiter", None, [
             S("frame_limiter_provider", [
@@ -531,7 +522,6 @@ SECTIONS = [
                 ("nvidia reflex", "ui.settings.options.rtss_type.reflex"),
             ], label="ui.settings.fields.rtss_frame_limit_type.label",
               desc="ui.settings.fields.rtss_frame_limit_type.description"),
-            B("lossless_scaling_legacy_auto_detect"),
         ]),
         ("input_devices", None, [
             S("keyboard_mouse_backend", [
@@ -556,22 +546,11 @@ SECTIONS = [
         ]),
         ("audio_routing", None, [
             B("auto_capture_sink"),
-            S("audio_format", [
-                ("opus", "config.audio_format_opus"),
-                ("ac3", "config.audio_format_ac3"),
-                ("eac3", "config.audio_format_eac3"),
-            ]),
             B("audio_sink_capture_only"),
             B("install_steam_audio_drivers"),
         ]),
         ("video_rtx_hdr", None, [
-            B("rtx_hdr"),
-            B("rtx_hdr_force_sdr"),
             I("rtx_hdr_peak_brightness", 400, 2000, 1),
-            I("rtx_hdr_sdr_brightness", 0, 100, 1),
-            I("rtx_hdr_middle_gray", 10, 100, 1),
-            I("rtx_hdr_contrast", -100, 100, 1),
-            I("rtx_hdr_saturation", -100, 100, 1),
         ]),
         ("video_encoder", None, [
             S("encoder", [
@@ -583,15 +562,12 @@ SECTIONS = [
                 ("mediafoundation", "ui.settings.options.encoder.mediafoundation"),
                 ("software", "ui.settings.options.encoder.software"),
             ], label="ui.settings.fields.encoder.label", desc="ui.settings.fields.encoder.description"),
-            B("ignore_encoder_probe_failure"),
         ]),
         ("video_codecs", None, [
             B("pyrowave"),
         ]),
         ("video_quality", None, [
             T("minimum_fps_target"),
-            I("min_threads", 1, None, 1),
-            I("qp", 0, 51, 1),
             I("fec_percentage", 0, 255, 1,
               label="ui.settings.fields.fec_percentage.label",
               desc="ui.settings.fields.fec_percentage.description"),
@@ -601,23 +577,15 @@ SECTIONS = [
                 ("32", "=32 KiB"),
                 ("16", "=16 KiB"),
             ]),
-            I("pyrowave_critical_fec_percentage", 0, 255, 1),
         ]),
         ("encoder_nvenc", None, [
             S("nvenc_preset", [(str(p), f"ui.settings.options.nvenc_preset.p{p}") for p in range(1, 8)]),
-            B("nvenc_intra_refresh"),
             B("nvenc_spatial_aq"),
             I("nvenc_vbv_increase", 0, 400, 1),
             B("nvenc_realtime_hags"),
             B("nvenc_latency_over_power"),
             B("nvenc_opengl_vulkan_on_dxgi"),
             B("nvenc_h264_cavlc"),
-        ]),
-        ("encoder_sw", None, [
-            S("sw_preset", [(v, f"config.sw_preset_{v}") for v in (
-                "ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow")]),
-            S("sw_tune", [(v, f"config.sw_tune_{v}") for v in (
-                "film", "animation", "grain", "stillimage", "fastdecode", "zerolatency")]),
         ]),
         ("network_access", None, [
             B("upnp"),
@@ -628,7 +596,6 @@ SECTIONS = [
             ]),
             I("port", 1029, 65514, 1, desc="ui.settings.fields.port.description"),
             T("bind_address"),
-            T("external_ip"),
             I("ping_timeout", 0, None, 1),
             I("control_peer_timeout", 0, 86399999, 1),
         ]),
@@ -653,18 +620,9 @@ SECTIONS = [
         ("host_history", None, [
             B("realtime_stats_enabled"),
             I("realtime_stats_poll_interval_ms", 250, 60000, 50, vis=("realtime_stats_enabled", "enabled")),
-            I("realtime_stats_history_retention_seconds", 30, 3600, 30, vis=("realtime_stats_enabled", "enabled")),
-            I("realtime_stats_max_history_points", 30, 2000, 10, vis=("realtime_stats_enabled", "enabled")),
-            B("realtime_stats_pause_when_hidden", vis=("realtime_stats_enabled", "enabled")),
-            B("realtime_stats_show_active_sessions", vis=("realtime_stats_enabled", "enabled")),
-            B("realtime_stats_show_host_stats", vis=("realtime_stats_enabled", "enabled")),
-            B("realtime_stats_show_host_charts", vis=("realtime_stats_enabled", "enabled")),
-            B("realtime_stats_show_session_history", vis=("realtime_stats_enabled", "enabled")),
             B("session_history_enabled"),
             I("session_history_ttl_days", 0, None, 1, vis=("session_history_enabled", "enabled")),
             I("session_history_db_size_limit_mb", 0, None, 1, vis=("session_history_enabled", "enabled")),
-            B("hardware_metrics"),
-            I("hardware_metrics_interval", 500, 10000, 100, vis=("hardware_metrics", "enabled")),
         ]),
     ]),
 ]
