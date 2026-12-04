@@ -1498,9 +1498,13 @@ pub fn confirm(
         .read(cx)
         .clone();
     let opened = window.use_keyed_state(child_id(id.clone(), "opened"), cx, |_, _| false);
-    if live && !*opened.read(cx) {
+    // Focus on each opening, a reopening during the close animation included.
+    let was_open = *opened.read(cx);
+    if live && !was_open {
         opened.update(cx, |v, _| *v = true);
         window.focus(&focus, cx);
+    } else if !live && was_open {
+        opened.update(cx, |v, _| *v = false);
     }
     let on_cancel: Handler = Rc::new(on_cancel);
     let on_confirm: Handler = Rc::new(on_confirm);
@@ -1804,16 +1808,21 @@ pub fn match_ranges(text: &str, query: &str) -> Vec<std::ops::Range<usize>> {
     }
     let lower = text.to_lowercase();
     let ql = q.to_lowercase();
-    // Lowercasing can change byte lengths outside ASCII: only mark when it didn't.
-    if lower.len() != text.len() {
+    // Lowercasing can change byte lengths outside ASCII: only mark when no character's did,
+    // so offsets in `lower` are offsets in `text`.
+    let same_len = |c: char| c.to_lowercase().map(char::len_utf8).sum::<usize>() == c.len_utf8();
+    if !text.chars().all(same_len) {
         return Vec::new();
     }
     let mut out = Vec::new();
     let mut from = 0;
     while let Some(i) = lower[from..].find(&ql) {
         let start = from + i;
-        out.push(start..start + ql.len());
-        from = start + ql.len();
+        let end = start + ql.len();
+        if text.is_char_boundary(start) && text.is_char_boundary(end) {
+            out.push(start..end);
+        }
+        from = end;
     }
     out
 }
@@ -1987,6 +1996,19 @@ mod tests {
         assert_eq!(match_ranges("HDR and hdr", "hdr"), [0..3, 8..11]);
         assert!(match_ranges("Frame rate", "").is_empty());
         assert!(match_ranges("Frame rate", "zz").is_empty());
+    }
+
+    #[test]
+    fn matches_stay_on_character_boundaries() {
+        // Accented text keeps its byte lengths when lowercased: marked, on whole characters.
+        let r = match_ranges("Pantalla Ñandú y ñandú", "ñandú");
+        assert_eq!(r.len(), 2);
+        for x in &r {
+            assert!("Pantalla Ñandú y ñandú".is_char_boundary(x.start));
+            assert!("Pantalla Ñandú y ñandú".is_char_boundary(x.end));
+        }
+        // A character whose lowercase is longer (İ): nothing is marked rather than a cut.
+        assert!(match_ranges("İstanbul HDR", "hdr").is_empty());
     }
 
     #[test]
