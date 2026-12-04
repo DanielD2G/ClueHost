@@ -8,14 +8,15 @@ unsigned) with this certificate, and ClueHostSetup.exe trusts it on install. Thi
 
   1. creates a self-signed code-signing certificate (RSA 3072, SHA-256, 20 years), in memory only:
      nothing is added to any certificate store on this PC;
-  2. saves the private key as a password-protected PFX outside the repository (default
-     %USERPROFILE%\ClueHost-signing\), plus the public .cer next to it;
+  2. saves the private key as a PFX outside the repository (default %USERPROFILE%\ClueHost-signing\,
+     a folder only the current user can read), protected by a random password that is never
+     printed and is saved next to it (cluehost-driver-signing.password.txt), plus the public .cer;
   3. stores the PFX and its password as the repository secrets CLUEHOST_GAMEPAD_PFX_BASE64 and
      CLUEHOST_GAMEPAD_PFX_PASSWORD (gh secret set --repo DanielD2G/ClueHost), unless -SkipSecrets;
   4. writes the certificate's thumbprint into src_assets/windows/drivers/vhf-gamepad/install.ps1
      ($pinnedGamepadSignerThumbprint): public, and the only signer that script trusts. Commit it.
 
-Keep the PFX and its password somewhere safe (a password manager and a backup). Losing them means a
+Move the PFX and its password somewhere safe (a password manager and a backup). Losing them means a
 new certificate: a new thumbprint to commit, and PCs trusting the new one on their next update.
 Never commit the PFX.
 
@@ -35,7 +36,7 @@ param(
     [switch]$SkipSecrets,
     # Replace a thumbprint already pinned in install.ps1 (a new certificate).
     [switch]$Rotate,
-    # The PFX password, instead of asking for it (tests).
+    # A PFX password to use instead of a random one (tests; not saved to a file).
     [securestring]$PfxPassword
 )
 $ErrorActionPreference = 'Stop'
@@ -65,18 +66,23 @@ if (-not $SkipSecrets) {
     if ($LASTEXITCODE -ne 0) { throw 'gh is not signed in: run gh auth login first (or pass -SkipSecrets).' }
 }
 
-function Read-Password {
-    while ($true) {
-        $a = Read-Host -AsSecureString 'Password for the PFX (16+ characters, ASCII)'
-        $b = Read-Host -AsSecureString 'Again'
-        $plain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($a))
-        $again = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($b))
-        if ($plain -cne $again) { Write-Warning 'They differ.'; continue }
-        if ($plain.Length -lt 16 -or $plain -notmatch '^[\x21-\x7E]+$') { Write-Warning 'Use 16 or more printable ASCII characters, no spaces.'; continue }
-        return $plain
-    }
+$passwordPath = Join-Path $OutDir 'cluehost-driver-signing.password.txt'
+if (Test-Path -LiteralPath $passwordPath) { throw "$passwordPath already exists. Move it away first." }
+
+# A random password (40 letters and digits, from the OS's cryptographic generator), never printed.
+function New-RandomPassword {
+    $alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try {
+        $chars = foreach ($i in 1..40) {
+            # Rejection sampling, so every character is equally likely.
+            do { $b = [byte[]]::new(1); $rng.GetBytes($b) } while ($b[0] -ge 256 - (256 % $alphabet.Length))
+            $alphabet[$b[0] % $alphabet.Length]
+        }
+        return -join $chars
+    } finally { $rng.Dispose() }
 }
-$password = if ($PfxPassword) { [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($PfxPassword)) } else { Read-Password }
+$password = if ($PfxPassword) { [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($PfxPassword)) } else { New-RandomPassword }
 
 # The certificate install.ps1 accepts (Assert-LocalGamepadCertificatePolicy): self-issued, not a
 # CA, used only for code signing. sign_daily_gamepad.ps1 also wants it valid for 30+ more days.
@@ -95,11 +101,22 @@ $now = [DateTimeOffset]::UtcNow
 $certificate = $request.CreateSelfSigned($now.AddMinutes(-10), $now.AddYears($Years))
 try {
     $thumbprint = $certificate.Thumbprint.ToUpperInvariant()
+    # The folder first, readable by this user only, so the PFX and the password file inherit that.
     New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $acl = [Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetAccessRuleProtection($true, $false)
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($me, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+    Set-Acl -LiteralPath $OutDir -AclObject $acl
     $pfx = $certificate.Export([Security.Cryptography.X509Certificates.X509ContentType]::Pkcs12, $password)
     [IO.File]::WriteAllBytes($pfxPath, $pfx)
     [IO.File]::WriteAllBytes($cerPath, $certificate.Export([Security.Cryptography.X509Certificates.X509ContentType]::Cert))
-    Write-Host "Saved $pfxPath (private key) and $cerPath (public)."
+    if (-not $PfxPassword) {
+        [IO.File]::WriteAllText($passwordPath, $password, [Text.UTF8Encoding]::new($false))
+        Write-Host "Saved $pfxPath (private key), its password in $passwordPath (not shown), and $cerPath (public). The folder is readable by $($me.Translate([Security.Principal.NTAccount])) only."
+    } else {
+        Write-Host "Saved $pfxPath (private key) and $cerPath (public)."
+    }
 
     if (-not $SkipSecrets) {
         # Through stdin, never the command line. UTF-8 without BOM for the native pipe.
