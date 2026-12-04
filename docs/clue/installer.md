@@ -13,7 +13,7 @@
 |---|---|
 | The host (`sunshine.exe`, its DLLs, `tools\`, `assets\`) | `C:\ClueHost` by default |
 | `ClueHostService` (display name `ClueHost`), automatic start, restarts if it crashes | Windows services |
-| The desktop app (`cluehost-app.exe`), `cluehostctl.exe`, and `cluehost-xbox-mode.exe` once the workspace has it | the install folder |
+| The desktop app (`cluehost-app.exe`), `cluehostctl.exe`, and the other ClueHost tools the build has (Xbox mode, the game library's launcher and optimizer, the updater) | the install folder |
 | Start menu and desktop shortcuts | all users |
 | Start with Windows: `cluehost-app.exe --background` waits in the tray | `HKLM\...\Run\ClueHost` |
 | The virtual display driver, and the virtual gamepad driver when the build has it | through the bundled driver scripts |
@@ -116,20 +116,30 @@ or, from PowerShell:
 powershell -ExecutionPolicy Bypass -File packaging\windows\clue-setup\build.ps1 -BuildDir build
 ```
 
-The output is `build\cluehost-setup\ClueHostSetup-<version>.exe` and `.exe.sha256`. The version defaults to today's date (`yyyy.M.d`); pass `-Version` to set it. [`build.ps1`](../../packaging/windows/clue-setup/build.ps1) documents each step:
+`build.ps1` is the one way to build it: the CMake target runs it, and so does CI. The release pipeline owns the CI step and calls `build.ps1 -BuildDir build -OutDir build/cluehost-setup -Version <ver> -CMake <cmake> -Cargo <cargo>`.
+
+The output is `<OutDir>\ClueHostSetup-<version>.exe` (default `build\cluehost-setup\`) and `ClueHostSetup-<version>.exe.sha256`, which holds `<hash>  <file name>`.
+
+The version is SemVer: `0.1.0`, or a prerelease such as `0.1.0-rc.1`. It appears in four places: the file name, the installer, Installed apps (`DisplayVersion`) and `HKLM\SOFTWARE\ClueHost\Version`. The update check compares versions by SemVer precedence, so `0.1.0-rc.1` < `0.1.0`. The version comes from the first of these that is set:
+1. `-Version`;
+2. `BUILD_VERSION`;
+3. the `VERSION` file at the repo root;
+4. `0.0.0-dev`. A `0.0.0` build is a dev build: it never blocks an update and is never blocked by one.
+
+[`build.ps1`](../../packaging/windows/clue-setup/build.ps1) documents each step:
 
 1. Builds the Rust workspace in `ui\` (release).
 2. Stages the install: `cmake --install` of the `application`, `assets`, `virtual_display_driver` and `virtual_gamepad_driver` components, plus `sunshinesvc.exe` and the Rust binaries. `cluehost-setup.exe` without a payload becomes `uninstall.exe`.
+   - It always ships `cluehost-app.exe` and `cluehostctl.exe`.
+   - It ships `cluehost-xbox-mode.exe`, `cluehost-launch.exe`, `cluehost-optimize.exe` and `cluehost-updater.exe` once their crates are in the workspace.
 3. Drops what ClueHost doesn't ship: Vibepollo's MSI scripts, the Playnite plugin and launcher, the SudoVDA driver, the CLI diagnostics.
 4. Checks the stage, zips it, and builds `cluehost-setup` again with the zip compiled in (`CLUEHOST_SETUP_PAYLOAD`).
 
-The Windows CI job runs the same script after it strips the binaries and uploads `cluehost-setup-<matrix>` as an artifact. The WiX MSI steps and their SignPath signing are unchanged.
-
 ### Not done yet
 
-- **Signing.** The setup and `uninstall.exe` are unsigned, so SmartScreen warns. The repository has no signing secrets.
+- **Signing.** For now the setup and `uninstall.exe` ship unsigned, so SmartScreen warns. The release pipeline can sign the outer `ClueHostSetup-*.exe` after `build.ps1`. Signing the binaries inside would need a hook in `build.ps1` between staging and packing.
 - **The gamepad driver.** The pinned VHF gamepad driver is unsigned until CI signs it (Vibepollo does it with SignPath). Without a signed catalog Windows should refuse it on a clean PC; the driver script then reports a warning and the installer finishes with it instead of failing (not tested on a clean PC).
-- **Releases.** Nothing publishes the setup to a GitHub release yet.
+- **Releases.** The release pipeline (its own branch) publishes the setup and its `.sha256`.
 
 ## Testing it without touching the real install
 
@@ -149,7 +159,7 @@ These switches are for development. They let several test installs live next to 
 For example, a test install that uninstalls cleanly:
 
 ```powershell
-.\ClueHostSetup-2026.12.4.exe --silent --test-id t1 --dir C:\Temp\clue-t1 --port 58989 --skip-drivers --no-start
+.\ClueHostSetup-0.1.0.exe --silent --test-id t1 --dir C:\Temp\clue-t1 --port 58989 --skip-drivers --no-start
 C:\Temp\clue-t1\uninstall.exe --silent --test-id t1 --skip-drivers
 ```
 

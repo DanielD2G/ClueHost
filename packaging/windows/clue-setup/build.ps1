@@ -3,9 +3,9 @@
 Builds ClueHostSetup-<version>.exe from a CMake build of the host and the Rust workspace in ui/.
 
 .DESCRIPTION
-1. Builds the Rust workspace (release): the desktop app, cluehostctl, any other ClueHost tool
-   in the workspace (cluehost-xbox-mode once it lands) and cluehost-setup without a payload,
-   which ships as uninstall.exe.
+1. Builds the Rust workspace (release): the desktop app, cluehostctl, the other ClueHost tools
+   in the workspace ($optionalExe below) and cluehost-setup without a payload, which ships as
+   uninstall.exe.
 2. Stages the install folder: `cmake --install` of the components ClueHost uses (application,
    assets, virtual display driver, virtual gamepad driver), the service wrapper, the Rust
    binaries; then drops what ClueHost doesn't ship (Vibepollo's setup scripts, the Playnite
@@ -17,13 +17,21 @@ Builds ClueHostSetup-<version>.exe from a CMake build of the host and the Rust w
 Run it from a shell that has cargo and cmake (the MSYS2 UCRT64 one used to build the host).
 The CMake target `cluehost_setup` runs it with the right paths.
 
+This script is the one way to build the installer: CI calls it, and so does the CMake target.
+
+.OUTPUTS
+<OutDir>\ClueHostSetup-<version>.exe, and <OutDir>\ClueHostSetup-<version>.exe.sha256
+("<hash>  <file name>").
+
 .EXAMPLE
-powershell -ExecutionPolicy Bypass -File packaging\windows\clue-setup\build.ps1 -BuildDir build -Version 2026.12.4
+powershell -ExecutionPolicy Bypass -File packaging\windows\clue-setup\build.ps1 -BuildDir build -Version 0.1.0-rc.1
 #>
 param(
     # CMake build folder with sunshine.exe and tools\sunshinesvc.exe built.
     [string]$BuildDir = 'build',
-    # Version shown in the installer and Apps & features. Default: yyyy.M.d of today.
+    # SemVer (0.1.0, 0.1.0-rc.1, a leading v is dropped): the file name, the installer, Apps & features and the
+    # newer/older check on updates. Default: $env:BUILD_VERSION, else the VERSION file at the repo root, else 0.0.0-dev
+    # (a dev build, which never blocks or is blocked by that check).
     [string]$Version = '',
     # Where the stage, the payload and the setup go.
     [string]$OutDir = '',
@@ -41,7 +49,15 @@ Set-StrictMode -Version 3
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 $BuildDir = (Resolve-Path $BuildDir).Path
 if (-not $OutDir) { $OutDir = Join-Path $BuildDir 'cluehost-setup' }
-if (-not $Version) { $Version = (Get-Date).ToString('yyyy.M.d') }
+if (-not $Version) { $Version = $env:BUILD_VERSION }
+if (-not $Version) {
+    $versionFile = Join-Path $repo 'VERSION'
+    $Version = if (Test-Path $versionFile) { (Get-Content $versionFile -TotalCount 1).Trim() } else { '0.0.0-dev' }
+}
+$Version = $Version.Trim().TrimStart('v', 'V')
+if ($Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$') {
+    throw "-Version must be SemVer (0.1.0, 0.1.0-rc.1), not '$Version'"
+}
 if (-not $Cargo) {
     $Cargo = Get-Command cargo -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1
     if (-not $Cargo) { $Cargo = Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe' }
@@ -94,12 +110,17 @@ foreach ($component in $components) {
 }
 New-Item -ItemType Directory -Force (Join-Path $stage 'tools') | Out-Null
 Copy-Item (Join-Path $BuildDir 'tools\sunshinesvc.exe') (Join-Path $stage 'tools\sunshinesvc.exe')
-# The desktop app, its CLI, and the other ClueHost tools when the workspace has them.
-foreach ($exe in 'cluehost-app', 'cluehostctl', 'cluehost-xbox-mode', 'cluehost-updater') {
+# The desktop app and its CLI, always.
+$requiredExe = @('cluehost-app', 'cluehostctl')
+# Other ClueHost tools, shipped next to sunshine.exe once their crates are in the workspace:
+# Xbox mode (#2), the game library's launcher and optimizer, the app's updater.
+$optionalExe = @('cluehost-xbox-mode', 'cluehost-launch', 'cluehost-optimize', 'cluehost-updater')
+foreach ($exe in $requiredExe + $optionalExe) {
     $src = Join-Path $release "$exe.exe"
     if (Test-Path $src) {
         Copy-Item $src (Join-Path $stage "$exe.exe")
-    } elseif ($exe -in 'cluehost-app', 'cluehostctl') {
+        Write-Host "shipping $exe.exe"
+    } elseif ($exe -in $requiredExe) {
         throw "Missing $src"
     }
 }

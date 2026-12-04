@@ -13,9 +13,9 @@ pub const DEFAULT_DIR: &str = r"C:\ClueHost";
 const UNINSTALL_ROOT: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
 const RUN_KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
 
-/// This build's version: set by the packaging script, else the crate's.
+/// This build's version (SemVer): set by the packaging script; `0.0.0-dev` for a plain cargo build.
 pub fn version() -> &'static str {
-    option_env!("CLUEHOST_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+    option_env!("CLUEHOST_VERSION").unwrap_or("0.0.0-dev")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,21 +104,76 @@ pub fn detect(names: &Names, dir_hint: Option<&Path>) -> Existing {
     }
 }
 
-/// `installed` is a later version than `ours`. Versions are dotted numbers (`2026.12.4`);
-/// anything else in a part counts as 0, so an odd version never blocks an install.
+/// A SemVer version (`0.1.0`, `0.1.0-rc.1`, `0.1.0+build`), ordered by SemVer precedence.
+#[derive(Debug, PartialEq, Eq)]
+struct SemVer {
+    core: [u64; 3],
+    pre: Vec<String>,
+}
+
+impl SemVer {
+    /// `None` for anything that isn't `MAJOR.MINOR.PATCH[-pre][+build]` (a leading `v` is ok).
+    fn parse(v: &str) -> Option<SemVer> {
+        let v = v.trim().trim_start_matches(['v', 'V']);
+        let v = v.split('+').next()?;
+        let (core, pre) = match v.split_once('-') {
+            Some((c, p)) => (c, p.split('.').map(str::to_string).collect()),
+            None => (v, Vec::new()),
+        };
+        let mut nums = core.split('.').map(|p| p.parse::<u64>().ok());
+        let core = [nums.next()??, nums.next()??, nums.next()??];
+        if nums.next().is_some() {
+            return None;
+        }
+        Some(SemVer { core, pre })
+    }
+
+    /// `0.0.0` (a dev build): never blocks, and is never blocked by, a downgrade check.
+    fn is_dev(&self) -> bool {
+        self.core == [0, 0, 0]
+    }
+}
+
+impl PartialOrd for SemVer {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for SemVer {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        use std::cmp::Ordering::*;
+        self.core.cmp(&other.core).then_with(|| match (self.pre.is_empty(), other.pre.is_empty()) {
+            (true, true) => Equal,
+            // A release is later than its prereleases.
+            (true, false) => Greater,
+            (false, true) => Less,
+            (false, false) => {
+                for (a, b) in self.pre.iter().zip(&other.pre) {
+                    let ord = match (a.parse::<u64>(), b.parse::<u64>()) {
+                        (Ok(x), Ok(y)) => x.cmp(&y),
+                        (Ok(_), Err(_)) => Less,
+                        (Err(_), Ok(_)) => Greater,
+                        (Err(_), Err(_)) => a.cmp(b),
+                    };
+                    if ord != Equal {
+                        return ord;
+                    }
+                }
+                self.pre.len().cmp(&other.pre.len())
+            }
+        })
+    }
+}
+
+/// `installed` is a later version than `ours`, by SemVer precedence. A dev build (`0.0.0…`) on
+/// either side, or a version that isn't SemVer, never counts as newer: an odd version never
+/// blocks an install.
 pub fn is_newer(installed: &str, ours: &str) -> bool {
-    let parts = |v: &str| -> Vec<u64> {
-        v.trim()
-            .trim_start_matches(['v', 'V'])
-            .split(['.', '-', '+'])
-            .map(|p| p.parse().unwrap_or(0))
-            .collect()
-    };
-    let (mut a, mut b) = (parts(installed), parts(ours));
-    let len = a.len().max(b.len());
-    a.resize(len, 0);
-    b.resize(len, 0);
-    a > b
+    match (SemVer::parse(installed), SemVer::parse(ours)) {
+        (Some(a), Some(b)) if !a.is_dev() && !b.is_dev() => a > b,
+        _ => false,
+    }
 }
 
 /// `HKLM\SOFTWARE\<product>`: `Version` and `InstallPath`, for the app and its updater.
@@ -243,14 +298,29 @@ mod tests {
     }
 
     #[test]
-    fn versions_compare_by_number() {
-        assert!(is_newer("2026.12.10", "2026.12.4"));
-        assert!(is_newer("2027.1.1", "2026.12.31"));
-        assert!(!is_newer("2026.12.4", "2026.12.4"));
-        assert!(!is_newer("2026.12.4", "2026.12.4.1"));
-        assert!(!is_newer("2026.12", "2026.12.0"));
-        assert!(!is_newer("", "2026.12.4"));
-        assert!(!is_newer("garbage", "2026.12.4"));
+    fn versions_compare_by_semver() {
+        assert!(is_newer("0.1.10", "0.1.9"));
+        assert!(is_newer("1.0.0", "0.9.9"));
+        assert!(!is_newer("0.1.0", "0.1.0"));
+        assert!(!is_newer("0.1.0", "0.1.1"));
+        // Prereleases come before their release, ordered by identifiers.
+        assert!(is_newer("0.1.0", "0.1.0-rc.1"));
+        assert!(!is_newer("0.1.0-rc.1", "0.1.0"));
+        assert!(is_newer("0.1.0-rc.2", "0.1.0-rc.1"));
+        assert!(is_newer("0.1.0-rc.10", "0.1.0-rc.9"));
+        assert!(is_newer("0.1.0-rc.1", "0.1.0-beta.5"));
+        assert!(is_newer("0.1.0-rc.1.1", "0.1.0-rc.1"));
+        assert!(!is_newer("v0.1.0+abc", "0.1.0"));
+        assert!(!is_newer("0.1.0+abc", "0.1.0+def"));
+    }
+
+    #[test]
+    fn dev_and_odd_versions_never_block() {
+        assert!(!is_newer("0.0.0-dev", "0.1.0"));
+        assert!(!is_newer("0.1.0", "0.0.0-dev"));
+        assert!(!is_newer("", "0.1.0"));
+        assert!(!is_newer("garbage", "0.1.0"));
+        assert!(!is_newer("1.2", "0.1.0"));
     }
 
     #[test]

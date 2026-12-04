@@ -117,7 +117,7 @@ Measured with a Lenovo Legion Tab (TB323FU) at 165 Hz, HEVC at 150 Mbps, over ho
 ClueHost installs on its own: Vibepollo (Apollo) is not needed. If Vibepollo is installed, both can stay: ClueHost listens on base port **57989** (Vibepollo keeps 47989) and has its own service, `ClueHostService`. It needs Windows 10 or 11 and an NVIDIA GPU.
 
 > [!NOTE]
-> There is no published release yet. Build `ClueHostSetup-<version>.exe` from source (see [The installer](docs/clue/installer.md)), or take it from the `cluehost-setup-*` artifact of a Windows CI run.
+> There is no published release yet. Build `ClueHostSetup-<version>.exe` from source (see [The installer](docs/clue/installer.md)), or take it from the Windows CI build once the release pipeline lands.
 
 1. **Install**: run `ClueHostSetup-<version>.exe` and press **Install**. It installs to `C:\ClueHost` the host, `ClueHostService`, the desktop app (Start menu and desktop shortcuts, starts with Windows in the tray), the virtual display and gamepad drivers, and the firewall rule (Private networks). Running it over an existing install updates it and keeps the config and the paired devices.
 2. **Open** ClueHost from the last screen of the installer, or from the Start menu.
@@ -128,7 +128,7 @@ To remove it, use **Settings > Apps > Installed apps > ClueHost**. It can keep t
 <details>
 <summary>Developer install, without the installer</summary>
 
-From an MSYS2 UCRT64 shell, after [building](#build-from-source), `tools/clue/install.sh` copies the build to `C:\ClueHost`. Then, once, from an elevated PowerShell, `tools\clue\setup-admin.ps1` creates the firewall rule and `ClueHostService` (`-ManualApollo` sets Vibepollo's service to manual start). This path reuses the drivers of an existing Vibepollo install. The installer can later upgrade such an install in place.
+From an elevated MSYS2 UCRT64 shell (only Administrators can write to the install folder), after [building](#build-from-source), `tools/clue/install.sh` copies the build to `C:\ClueHost`. Then, once, from an elevated PowerShell, `tools\clue\setup-admin.ps1` creates the firewall rule and `ClueHostService` (`-ManualApollo` sets Vibepollo's service to manual start) and locks the folder's permissions. This path reuses the drivers of an existing Vibepollo install. The installer can later upgrade such an install in place.
 
 </details>
 

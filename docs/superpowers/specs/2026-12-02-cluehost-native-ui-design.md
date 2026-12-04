@@ -147,7 +147,7 @@ Al guardar: `settings.set` escribe `sunshine.conf` con el mismo merge que hoy ha
 ### Actualizar
 
 - **Origen:** releases de GitHub de `DanielD2G/ClueHost`. La app consulta la API pública (`/repos/DanielD2G/ClueHost/releases/latest`) y compara con la versión del host.
-- **Mientras no haya releases:** la sección muestra la versión instalada y "sin releases publicados", sin errores. Se instala con `ClueHostSetup-<versión>.exe` armado desde el código (o el artefacto de CI), o con `tools/clue/install.sh` para desarrollo.
+- **Mientras no haya releases:** la sección muestra la versión instalada y "sin releases publicados", sin errores. Se instala con `ClueHostSetup-<versión>.exe` armado desde el código, o con `tools/clue/install.sh` para desarrollo.
 - **Con releases:** la app descarga `ClueHostSetup-<versión>.exe` del release, verifica el SHA-256 publicado en el release (`ClueHostSetup-<versión>.exe.sha256`) y lo lanza ella misma con `--silent --launch`, con elevación (UAC). El host no participa. El instalador detiene el servicio y la app, reemplaza los archivos de `C:\ClueHost` sin tocar `config\`, vuelve a arrancar el servicio y abre la app. Sale con 0, 3010 (hace falta reiniciar) o 1603 (falló; el log queda en `%TEMP%\ClueHostSetup.log`). El contrato completo está en [`docs/clue/installer.md`](../../clue/installer.md).
 - El pipeline de CI que publica releases es parte de este trabajo, pero de la última etapa.
 
@@ -189,7 +189,7 @@ Cada etapa deja todo funcionando. La web sigue disponible hasta la etapa 5.
 2. **Ajustes:** módulo de config extraído de `confighttp.cpp`, esquema en el host, `settings.*` y `devices.*`, secciones Video, Display, Entrada, Audio y Avanzado, defaults fijos en el código y borrado de claves de cosas que ya no existen.
 3. **Apps:** módulo de apps extraído, `apps.*`.
 4. **Logs y mantenimiento:** `logs.*`, `maintenance.*`, chequeo de releases.
-5. **Limpieza de la web:** borrar `confighttp*`, el frontend web, el login/sesiones/CSRF/API tokens, el tray del host (incluidas sus llamadas desde `nvhttp.cpp`) y `wait_for_ui_ready`. Arranque automático de la app. Pipeline de releases en CI. El instalador ya existe: `ClueHostSetup.exe` ([`ui/cluehost-setup`](../../../ui/cluehost-setup), [`docs/clue/installer.md`](../../clue/installer.md)) instala el host, el servicio, la app con arranque al iniciar sesión (`--background`), los drivers y el firewall, y se arma en CI como artefacto; falta publicarlo en los releases.
+5. **Limpieza de la web:** borrar `confighttp*`, el frontend web, el login/sesiones/CSRF/API tokens, el tray del host (incluidas sus llamadas desde `nvhttp.cpp`) y `wait_for_ui_ready`. Arranque automático de la app. Pipeline de releases en CI. El instalador ya existe: `ClueHostSetup.exe` ([`ui/cluehost-setup`](../../../ui/cluehost-setup), [`docs/clue/installer.md`](../../clue/installer.md)) instala el host, el servicio, la app con arranque al iniciar sesión (`--background`), los drivers y el firewall,; el pipeline de releases (su propia rama) lo arma con `packaging/windows/clue-setup/build.ps1` y lo publica.
 6. **Borrar WebRTC:** `webrtc_stream` tiene ganchos en `nvhttp.cpp`, `audio.cpp`, `audio_context.cpp`, `display_helper_integration.cpp`, `frame_limiter.cpp`, `config.cpp` y `power_action.cpp`, varios en el camino caliente. Va en su propia etapa, después de la 5, con su propia medición. Se puede editar el código de `nvhttp` y del stream; lo que no cambia es el protocolo con los clientes.
 
 ## Medición

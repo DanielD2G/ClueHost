@@ -5,17 +5,13 @@
 #   cmake --build build --target cluehost_setup
 #
 # The output goes to build/cluehost-setup/. packaging/windows/clue-setup/build.ps1 does the
-# work and documents each step; docs/clue/installer.md covers the installer itself.
+# work and documents each step (it is the one way to build the installer: CI calls it too);
+# docs/clue/installer.md covers the installer itself. The script picks the version:
+# BUILD_VERSION if set, else the VERSION file, else 0.0.0-dev.
 
 find_program(SUNSHINE_CARGO_EXECUTABLE cargo
     HINTS "$ENV{CARGO_HOME}/bin" "$ENV{USERPROFILE}/.cargo/bin"
     DOC "cargo, to build the Rust desktop app and the ClueHost installer")
-
-# A local tree is version 0.0.0: the script then stamps today's date.
-set(_cluehost_setup_version "${PROJECT_VERSION}")
-if("${_cluehost_setup_version}" VERSION_EQUAL "0.0.0")
-    set(_cluehost_setup_version "")
-endif()
 
 if(SUNSHINE_CARGO_EXECUTABLE)
     add_custom_target(cluehost_setup
@@ -23,7 +19,6 @@ if(SUNSHINE_CARGO_EXECUTABLE)
                 -File "${CMAKE_SOURCE_DIR}/packaging/windows/clue-setup/build.ps1"
                 -BuildDir "${CMAKE_BINARY_DIR}"
                 -OutDir "${CMAKE_BINARY_DIR}/cluehost-setup"
-                -Version "${_cluehost_setup_version}"
                 -CMake "${CMAKE_COMMAND}"
                 -Cargo "${SUNSHINE_CARGO_EXECUTABLE}"
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
@@ -37,4 +32,3 @@ else()
         COMMAND ${CMAKE_COMMAND} -E false
         VERBATIM)
 endif()
-unset(_cluehost_setup_version)
