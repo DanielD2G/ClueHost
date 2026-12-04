@@ -1,0 +1,3 @@
+// The Clue icon (the first icon in the .exe is the one Explorer shows). The Windows manifest
+// comes from gpui (asInvoker); the installer elevates itself when it needs to.
+1 ICON "../cluehost-app/assets/clue.ico"
