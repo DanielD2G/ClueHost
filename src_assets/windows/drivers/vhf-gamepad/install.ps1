@@ -85,7 +85,7 @@ $expectedSignPathFoundationSignerSubject = 'CN=SignPath Foundation, O=SignPath F
 # (tools/clue/new-signing-cert.ps1 creates it and writes its thumbprint here; it is public). A
 # local signer is trusted on consent only if it is exactly this one; any other must already be
 # trusted. Empty until that certificate exists: then no local signer is trusted on consent.
-$pinnedGamepadSignerThumbprint = ''
+$pinnedGamepadSignerThumbprint = 'C1EB109052BDAFCF353E226920FE6F9E14CAF64F'
 
 # The producer package ships unsigned for downstream consumer MSI signing.
 # The catalogue is signed inside the consumer MSI signing request.
