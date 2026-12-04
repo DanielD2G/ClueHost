@@ -39,6 +39,10 @@ pub const LIST_PAD_TOP: f32 = 4.;
 pub const TWO_COLUMNS_FROM: f32 = 860.;
 /// The detail's content stops growing here (a maximized 2560 px window).
 pub const CONTENT_MAX: f32 = 1240.;
+/// The hero shows its art from this width of the detail; narrower, it would sit under the copy.
+pub const HERO_ART_FROM: f32 = 960.;
+/// The play bar's stats row: one stat tall.
+pub const STATS_H: f32 = 40.;
 
 fn hot(id: &ElementId, enabled: bool, window: &mut Window, cx: &mut App) -> (motion::HoverState, f32) {
     let hover = hovered(id.clone(), window, cx);
@@ -926,6 +930,7 @@ pub fn hero_title(text: impl Into<SharedString>) -> Div {
         .font_weight(FontWeight::BOLD)
         .text_color(Theme::TEXT)
         .line_clamp(2)
+        .text_ellipsis()
         .child(text)
 }
 
@@ -972,6 +977,8 @@ pub fn hero(
     overlay: Vec<AnyElement>,
 ) -> Div {
     let (glow, glow_w) = art::hero_glow(tone, width);
+    // Narrower than this, the art would sit under the title: the copy keeps the hero.
+    let art = art.filter(|_| width >= HERO_ART_FROM);
     div()
         .relative()
         .flex_none()
@@ -1024,11 +1031,16 @@ pub fn play_bar() -> Div {
         .border_color(Theme::LINE)
 }
 
-/// The stat columns after the play button (`.stats`).
+/// The stat columns after the play button (`.stats`). One row tall: a stat that doesn't fit
+/// wraps to a second row, which is clipped, so a narrow bar drops whole stats instead of
+/// cutting one in half.
 pub fn stats(items: Vec<AnyElement>) -> Div {
     div()
         .flex()
+        .flex_wrap()
+        .content_start()
         .items_center()
+        .h(px(STATS_H))
         .ml(px(28.))
         .min_w_0()
         .overflow_hidden()

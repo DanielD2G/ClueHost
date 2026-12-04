@@ -299,6 +299,7 @@ fn row_frame(
                 .line_height(px(18.))
                 .text_color(Theme::TEXT_DIM)
                 .line_clamp(2)
+                .text_ellipsis()
                 .child(highlighted(&text.description, &text.query))
                 .into_any_element(),
         ),
