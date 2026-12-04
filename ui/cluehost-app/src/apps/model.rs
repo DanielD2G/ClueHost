@@ -3,10 +3,7 @@
 
 use serde_json::{json, Value};
 
-pub const TITLE: &str = "Apps";
 pub const ADD_APP: &str = "Add app";
-pub const NEW_APP_TITLE: &str = "Add app";
-pub const EDIT_APP_TITLE: &str = "Edit app";
 pub const EMPTY_LIST: &str = "No apps yet.";
 pub const SYSTEM_CHIP: &str = "System";
 pub const NAME_LABEL: &str = "Name";
@@ -15,10 +12,8 @@ pub const WORKING_DIR_LABEL: &str = "Working folder";
 pub const COVER_LABEL: &str = "Cover";
 pub const BROWSE: &str = "Browse…";
 pub const CHOOSE_IMAGE: &str = "Choose image…";
-pub const NO_COVER: &str = "No image";
 pub const SAVE: &str = "Save";
 pub const CANCEL: &str = "Cancel";
-pub const MORE: &str = "More";
 pub const EDIT: &str = "Edit";
 pub const MOVE_UP: &str = "Move up";
 pub const MOVE_DOWN: &str = "Move down";
@@ -158,15 +153,6 @@ pub fn moved_order(apps: &[AppEntry], uuid: &str, dir: Direction) -> Option<Vec<
     let mut order: Vec<String> = apps.iter().map(|a| a.uuid.clone()).collect();
     order.swap(i, j);
     Some(order)
-}
-
-/// How many tiles fit in a row of the grid: as many of at least `min` wide as `width` holds
-/// with `gap` between them, and never fewer than one.
-pub fn grid_columns(width: f32, min: f32, gap: f32) -> usize {
-    if width.is_nan() || width <= 0. || min <= 0. {
-        return 1;
-    }
-    (((width + gap) / (min + gap)).floor() as usize).max(1)
 }
 
 /// Why a name can't be saved, if it can't. Counted after `trim`, in bytes, as the host does.
@@ -339,6 +325,71 @@ pub fn base64_decode(text: &str) -> Option<Vec<u8>> {
         }
     }
     (bits < 6 && padding <= 2).then_some(out)
+}
+
+/// What the Apps detail shows: nothing (no apps), an app, an app in its edit form, or the
+/// form of a new app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Detail {
+    Empty,
+    View(String),
+    Edit(String),
+    New,
+}
+
+/// The open editor as the detail sees it: `None` closed, `Some(None)` adding an app,
+/// `Some(Some(uuid))` editing that app.
+pub type EditorFor<'a> = Option<Option<&'a str>>;
+
+/// The detail for the selection and the editor. The selection falls back to the first app;
+/// the edit form shows only on the app it edits, and never on a system app.
+pub fn detail_for(apps: &[AppEntry], selected: Option<&str>, editor: EditorFor) -> Detail {
+    if let Some(None) = editor {
+        return Detail::New;
+    }
+    let Some(app) = selected
+        .and_then(|u| apps.iter().find(|a| a.uuid == u))
+        .or(apps.first())
+    else {
+        return Detail::Empty;
+    };
+    match editor {
+        Some(Some(u)) if u == app.uuid && app.can_edit() => Detail::Edit(app.uuid.clone()),
+        _ => Detail::View(app.uuid.clone()),
+    }
+}
+
+/// The selection after the list changed: the selected app while it's listed, else the first.
+pub fn keep_selection(apps: &[AppEntry], selected: Option<&str>) -> Option<String> {
+    selected
+        .filter(|u| apps.iter().any(|a| a.uuid == *u))
+        .map(str::to_owned)
+        .or_else(|| apps.first().map(|a| a.uuid.clone()))
+}
+
+/// Whether the editor stays open when the selection lands on `selected`: only an edit of
+/// that same app does (a new app's form closes when another row is picked).
+pub fn editor_survives(editor: EditorFor, selected: &str) -> bool {
+    matches!(editor, Some(Some(u)) if u == selected)
+}
+
+/// The apps whose name has `filter` (any case); all of them for an empty filter.
+pub fn filtered<'a>(apps: &'a [AppEntry], filter: &str) -> Vec<&'a AppEntry> {
+    let f = filter.trim().to_lowercase();
+    apps.iter()
+        .filter(|a| f.is_empty() || a.name.to_lowercase().contains(&f))
+        .collect()
+}
+
+/// The letters of an app's tile without an image: the first letter of its first two words
+/// ("Cyberpunk 2077" is "C2", "Hades" is "H").
+pub fn initials(name: &str) -> String {
+    name.split_whitespace()
+        .filter_map(|w| w.chars().next())
+        .filter(|c| c.is_alphanumeric())
+        .take(2)
+        .flat_map(char::to_uppercase)
+        .collect()
 }
 
 #[cfg(test)]
@@ -518,16 +569,6 @@ mod tests {
     }
 
     #[test]
-    fn grid_fits_as_many_tiles_as_the_width_holds() {
-        // 4 x 200 + 3 x 16 = 848.
-        assert_eq!(grid_columns(848., 200., 16.), 4);
-        assert_eq!(grid_columns(847., 200., 16.), 3);
-        assert_eq!(grid_columns(120., 200., 16.), 1);
-        assert_eq!(grid_columns(0., 200., 16.), 1);
-        assert_eq!(grid_columns(f32::NAN, 200., 16.), 1);
-    }
-
-    #[test]
     fn save_without_uuid_reports_the_cover() {
         assert_eq!(error_text(NO_UUID), "Couldn't save the cover.");
     }
@@ -540,5 +581,55 @@ mod tests {
             r#""C:\Program Files\b.exe""#
         );
         assert_eq!(command_from_path(r#""C:\A B\c.exe""#), r#""C:\A B\c.exe""#);
+    }
+
+    #[test]
+    fn the_detail_follows_the_selection_and_the_editor() {
+        let apps = vec![app("a", true), app("b", false)];
+        assert_eq!(detail_for(&[], None, None), Detail::Empty);
+        // Nothing picked yet: the first app.
+        assert_eq!(detail_for(&apps, None, None), Detail::View("a".into()));
+        assert_eq!(detail_for(&apps, Some("b"), None), Detail::View("b".into()));
+        // The form shows on the app it edits.
+        assert_eq!(detail_for(&apps, Some("b"), Some(Some("b"))), Detail::Edit("b".into()));
+        // Not on another one, and never on a system app.
+        assert_eq!(detail_for(&apps, Some("a"), Some(Some("b"))), Detail::View("a".into()));
+        assert_eq!(detail_for(&apps, Some("a"), Some(Some("a"))), Detail::View("a".into()));
+        // A new app's form wins over the selection.
+        assert_eq!(detail_for(&apps, Some("b"), Some(None)), Detail::New);
+        assert_eq!(detail_for(&[], None, Some(None)), Detail::New);
+        // A selection that's gone falls back to the first app.
+        assert_eq!(detail_for(&apps, Some("gone"), None), Detail::View("a".into()));
+    }
+
+    #[test]
+    fn picking_another_row_closes_the_form() {
+        assert!(editor_survives(Some(Some("b")), "b"));
+        assert!(!editor_survives(Some(Some("b")), "a"));
+        assert!(!editor_survives(Some(None), "a"));
+        assert!(!editor_survives(None, "a"));
+    }
+
+    #[test]
+    fn the_selection_survives_a_reload_while_listed() {
+        let apps = vec![app("a", false), app("b", false)];
+        assert_eq!(keep_selection(&apps, Some("b")).as_deref(), Some("b"));
+        assert_eq!(keep_selection(&apps, Some("gone")).as_deref(), Some("a"));
+        assert_eq!(keep_selection(&apps, None).as_deref(), Some("a"));
+        assert_eq!(keep_selection(&[], Some("a")), None);
+    }
+
+    #[test]
+    fn the_filter_and_the_letter_tiles() {
+        let mut apps = vec![app("a", false), app("b", false)];
+        apps[0].name = "Cyberpunk 2077".into();
+        apps[1].name = "Hades".into();
+        let names = |f: &str| filtered(&apps, f).iter().map(|a| a.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names("HAD"), ["Hades"]);
+        assert_eq!(names(" "), ["Cyberpunk 2077", "Hades"]);
+        assert!(names("zzz").is_empty());
+        assert_eq!(initials("Cyberpunk 2077"), "C2");
+        assert_eq!(initials("hades"), "H");
+        assert_eq!(initials("  "), "");
     }
 }
