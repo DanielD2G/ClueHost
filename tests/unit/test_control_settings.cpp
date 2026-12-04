@@ -390,6 +390,7 @@ TEST(control_settings, shipped_schema_is_valid) {
       "dd_refresh_rate_option",
       "dd_manual_refresh_rate",
       "dd_hdr_option",
+      "rtx_hdr_peak_brightness",
       "dd_config_revert_on_disconnect",
     })
   );

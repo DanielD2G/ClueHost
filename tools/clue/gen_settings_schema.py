@@ -80,6 +80,9 @@ WORD_MAP = {"Id": "ID"}
 # Explicit labels for anything the rule gets wrong; keyed by setting key or "group:<id>".
 LABEL_OVERRIDES = {
     "nvenc_realtime_hags": "Use realtime priority in hardware-accelerated GPU scheduling",
+    "dd_paused_virtual_display_timeout_secs": "End an abandoned session after",
+    "wgc_pacing_smoothing": "Smooth capture cadence",
+    "rtx_hdr_peak_brightness": "HDR peak brightness (nits)",
 }
 
 _EDGE = re.compile(r"^([^A-Za-z0-9]*)(.*?)([^A-Za-z0-9]*)$")
@@ -188,6 +191,20 @@ DESCRIPTION_OVERRIDES = {
     "minimum_fps_target": "Controls idle-frame timing. Defaults to 20 FPS. Zero uses the stream frame "
                           "interval in asynchronous encoders. Actual frame delivery depends on the "
                           "capture and encoder path.",
+    # ClueHost also ends a session whose game runs on with no stream (clue_idle_session).
+    "dd_paused_virtual_display_timeout_secs": "Seconds a game can keep running with no stream connected "
+                                              "before ClueHost ends the session as Close app does: the game "
+                                              "closes, the virtual display goes away and the host's screen "
+                                              "comes back. The same limit applies to a virtual display left "
+                                              "over from a paused stream. 0 turns this off.",
+    # The smoothing lives in the shared capture loop, so it applies to Desktop Duplication too.
+    "wgc_pacing_smoothing": "When a frame arrives slightly late, keep the following captures on their "
+                            "steady schedule instead of re-timing them around the late frame. Applies to "
+                            "Desktop Duplication and Windows Graphics Capture.",
+    # Drives every HDR virtual display, not only RTX HDR.
+    "rtx_hdr_peak_brightness": "Peak brightness of the client's screen, from 400 to 2000 nits. ClueHost "
+                               "puts it in the virtual display's HDR information and in the HDR10 metadata "
+                               "of the stream, and RTX HDR uses it when an app turns RTX HDR on.",
 }
 
 # Descriptions that name another setting by its old web label (Title Case, or renamed) name it
@@ -403,6 +420,7 @@ SECTIONS = [
                 ("auto", "ui.settings.options.hdr.auto"),
                 ("disabled", "ui.settings.options.hdr.preserve"),
             ]),
+            I("rtx_hdr_peak_brightness", 400, 2000, 1),
         ]),
         ("recovery", "When the client disconnects", [
             B("dd_config_revert_on_disconnect",
@@ -506,9 +524,7 @@ SECTIONS = [
             ]),
             B("frame_limiter_disable_vsync"),
             B("limit_framerate"),
-            B("rtss_allow_virtual_display_override"),
-        ]),
-        ("pacing_integrations", None, [
+            # The mode rtss_allow_virtual_display_override applies, so the two sit together.
             S("rtss_frame_limit_type", [
                 ("async", "ui.settings.options.rtss_type.async"),
                 ("front edge sync", "ui.settings.options.rtss_type.front_edge"),
@@ -516,6 +532,7 @@ SECTIONS = [
                 ("nvidia reflex", "ui.settings.options.rtss_type.reflex"),
             ], label="ui.settings.fields.rtss_frame_limit_type.label",
               desc="ui.settings.fields.rtss_frame_limit_type.description"),
+            B("rtss_allow_virtual_display_override"),
         ]),
         ("input_devices", None, [
             S("keyboard_mouse_backend", [
@@ -542,9 +559,6 @@ SECTIONS = [
             B("auto_capture_sink"),
             B("audio_sink_capture_only"),
             B("install_steam_audio_drivers"),
-        ]),
-        ("video_rtx_hdr", None, [
-            I("rtx_hdr_peak_brightness", 400, 2000, 1),
         ]),
         ("video_quality", None, [
             T("minimum_fps_target"),

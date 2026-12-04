@@ -230,6 +230,17 @@
                 }
               ],
               "restart": false
+            },
+            {
+              "key": "rtx_hdr_peak_brightness",
+              "kind": "int",
+              "label": "HDR peak brightness (nits)",
+              "description": "Peak brightness of the client's screen, from 400 to 2000 nits. ClueHost puts it in the virtual display's HDR information and in the HDR10 metadata of the stream, and RTX HDR uses it when an app turns RTX HDR on.",
+              "default": "1000",
+              "min": 400,
+              "max": 2000,
+              "step": 1,
+              "restart": false
             }
           ]
         },
@@ -694,8 +705,8 @@
             {
               "key": "dd_paused_virtual_display_timeout_secs",
               "kind": "int",
-              "label": "Keep a disconnected virtual display for",
-              "description": "When a disconnected stream leaves its game running, keep the virtual display available for this long before removing it.",
+              "label": "End an abandoned session after",
+              "description": "Seconds a game can keep running with no stream connected before ClueHost ends the session as Close app does: the game closes, the virtual display goes away and the host's screen comes back. The same limit applies to a virtual display left over from a paused stream. 0 turns this off.",
               "default": "600",
               "min": 0,
               "step": 1,
@@ -742,8 +753,8 @@
             {
               "key": "wgc_pacing_smoothing",
               "kind": "bool",
-              "label": "Smooth Windows capture cadence",
-              "description": "Reduce visible pacing changes when Windows Graphics Capture is active.",
+              "label": "Smooth capture cadence",
+              "description": "When a frame arrives slightly late, keep the following captures on their steady schedule instead of re-timing them around the late frame. Applies to Desktop Duplication and Windows Graphics Capture.",
               "default": "enabled",
               "restart": false
             }
@@ -830,20 +841,6 @@
               "restart": false
             },
             {
-              "key": "rtss_allow_virtual_display_override",
-              "kind": "bool",
-              "label": "Allow non-Reflex RTSS modes on virtual displays",
-              "description": "Virtual displays normally enforce NVIDIA Reflex because DLSS Frame Generation can otherwise add significant latency. Enable this only to apply the selected RTSS mode to virtual displays; mark a DLSS/FSR game as Frame generation -> Game provided to force Reflex for that app.",
-              "default": "disabled",
-              "restart": false
-            }
-          ]
-        },
-        {
-          "id": "pacing_integrations",
-          "label": "Pacing integrations",
-          "fields": [
-            {
               "key": "rtss_frame_limit_type",
               "kind": "select",
               "label": "RTSS SyncLimiter mode",
@@ -867,6 +864,14 @@
                   "label": "NVIDIA Reflex"
                 }
               ],
+              "restart": false
+            },
+            {
+              "key": "rtss_allow_virtual_display_override",
+              "kind": "bool",
+              "label": "Allow non-Reflex RTSS modes on virtual displays",
+              "description": "Virtual displays normally enforce NVIDIA Reflex because DLSS Frame Generation can otherwise add significant latency. Enable this only to apply the selected RTSS mode to virtual displays; mark a DLSS/FSR game as Frame generation -> Game provided to force Reflex for that app.",
+              "default": "disabled",
               "restart": false
             }
           ]
@@ -1037,23 +1042,6 @@
               "label": "Install Steam audio drivers",
               "description": "If Steam is installed, this will automatically install the Steam Streaming Speakers driver to support 5.1/7.1 surround sound and muting host audio.",
               "default": "enabled",
-              "restart": false
-            }
-          ]
-        },
-        {
-          "id": "video_rtx_hdr",
-          "label": "RTX HDR",
-          "fields": [
-            {
-              "key": "rtx_hdr_peak_brightness",
-              "kind": "int",
-              "label": "Peak brightness (nits)",
-              "description": "Client display peak luminance in nits (400–2000, default 1000). This value is used consistently for RTX HDR conversion, virtual-display EDID, and HDR10 stream metadata.",
-              "default": "1000",
-              "min": 400,
-              "max": 2000,
-              "step": 1,
               "restart": false
             }
           ]
