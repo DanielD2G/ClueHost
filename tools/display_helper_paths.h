@@ -249,7 +249,7 @@ namespace display_helper_paths {
     HKEY key = nullptr;
     const LSTATUS status = RegCreateKeyExW(
       HKEY_LOCAL_MACHINE,
-      L"SOFTWARE\\Nonary\\Vibepollo\\DisplayHelper",
+      L"SOFTWARE\\ClueHost\\DisplayHelper",
       0,
       nullptr,
       REG_OPTION_NON_VOLATILE,
