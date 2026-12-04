@@ -6,7 +6,7 @@ Fecha: 2026-12-04 · Rama: `feat/playnite-study-4bd7e7` (basada en `origin/maste
 
 - **Es viable, con dificultad media.** El 80 % del valor (juegos *instalados* de todas las tiendas, con portada, publicados a Clue y lanzables) sale de leer archivos locales y el registro. No hace falta login en ninguna tienda para eso.
 - **Lo difícil no es detectar, es lanzar bien.** Las tiendas se lanzan con URIs (`steam://…`, `com.epicgames.launcher://…`) cuyo proceso termina al instante. El host tiene que seguir al proceso real del juego para saber cuándo terminó la sesión. Vibepollo ya resolvió esto para Steam y Playnite en C++; hay que generalizarlo.
-- **"Settings óptimos de NVIDIA" es mucho más factible de lo esperado.** La NVIDIA App instalada en esta PC (11.0.9.585) levanta un **servidor MCP local** (`http://127.0.0.1:13508/mcp`) con las herramientas `nvapp_client_get_applications` (lista los juegos con su estado de optimización) y `nvapp_client_set_game_optimization` (aplica *Recommended / Quality / Balanced / Performance / Revert*). Es decir: podemos pedirle a NVIDIA que aplique **sus** settings óptimos, sin escribir nosotros ni un archivo de configuración de juego. Probado acá solo en lectura.
+- **"Settings óptimos de NVIDIA" es mucho más factible de lo esperado.** La NVIDIA App instalada en esta PC (11.0.9.585) levanta un **servidor MCP local** (`http://127.0.0.1:13508/mcp`) con las herramientas `nvapp_client_get_applications` (lista los juegos con su estado de optimización) y `nvapp_client_set_game_optimization` (aplica *Recommended / Quality / Balanced / Performance / Revert*). Es decir: podemos pedirle a NVIDIA que aplique **sus** settings óptimos, sin escribir nosotros ni un archivo de configuración de juego. Probado con The Witcher 3 ([§5.4](#54-prueba-real-con-the-witcher-3-2026-12-04)): aplica según la resolución de la pantalla activa, pero **su `Revert` no restaura los settings previos**, así que la reversión necesita backup propio.
 - **La biblioteca completa (juegos que tenés pero no instalaste) es la parte cara y frágil:** requiere OAuth/APIs web no oficiales por tienda. Recomiendo dejarla fuera del MVP.
 - **Recomendación:** empezar por un crate Rust `cluehost-library` con Steam + Xbox + Epic (instalados), un comando nuevo `apps.sync` en el host y el botón "Optimizar con NVIDIA". MVP en ~3–4 semanas de una persona. Ver [§8](#8-fases-esfuerzo-y-recomendación).
 
@@ -228,6 +228,56 @@ Por dentro, NVIDIA baja por juego una tabla de configuraciones por GPU y resoluc
 3. Botones "Aplicar óptimos de NVIDIA" (`Recommended`) y "Revertir"; nada automático en la primera versión.
 4. Medir con un juego (p. ej. The Witcher 3) que aplicar con la pantalla virtual activa da los settings de la resolución del cliente.
 5. Después, opcional: "aplicar antes de cada stream" y un perfil DRS de streaming.
+
+### 5.4 Prueba real con The Witcher 3 (2026-12-04)
+
+Hecha con el OK del usuario, con el juego cerrado, y con backup previo de `Documents\The Witcher 3`, de `bin\config` de la instalación y de `HKCU\Software\CD Projekt RED`. Al final se restauró el archivo original, verificado byte a byte (0 diferencias).
+
+**Qué toca NVIDIA.** `set_game_optimization(Recommended)` escribió **un solo archivo del juego**: `Documents\The Witcher 3\dx12user.settings`. No tocó `user.settings` (DX11), ni los `.ini` de la instalación, ni el registro. Además actualizó su propio estado en `NvBackend\ApplicationState\<id>.json`. En ese JSON guarda una sección `Original` con los 38 valores previos y el `Tweak` aplicado (`Resolution 3840x2160`, posición 16 del slider).
+
+**Qué cambió.** Solo 2 claves, porque la config del usuario ya estaba cerca de lo recomendado (RT, DLSS Performance, Frame Generation 2x):
+
+| Clave | Antes | Después de Recommended |
+|---|---|---|
+| `[Viewport] Resolution` | `3040x1904` | `3840x2160` |
+| `[Rendering/DRS] Enable` | (no estaba) | `false` |
+
+**La resolución sale de la pantalla activa.** El monitor real es 3840x2160 a 120 Hz (Windows lo reporta como 2560x1440 por el escalado del 150 %), y NVIDIA eligió exactamente eso. El `3040x1904` previo **es casi seguro una resolución de streaming de la tablet que quedó guardada**: el problema que esta función tiene que resolver se ve ya hoy en esta PC.
+
+**`Revert` no restaura tus settings.** `set_game_optimization(Revert)` respondió "restored the default settings" y reescribió el archivo, pero **dejó `3840x2160` y `DRS Enable=false`**, y borró la sección `Original` de su estado. O sea: el `Revert` de NVIDIA no sirve para "volver a como estaba". **La reversión tiene que hacerse con backup propio del archivo.**
+
+**Consecuencias para el diseño:**
+
+1. **Backup propio obligatorio.** Para Witcher 3 alcanza con un archivo. En general, el archivo que toca NVIDIA se puede descubrir la primera vez, comparando las carpetas candidatas antes y después de aplicar, como en esta prueba. Para el caso general, conviene un backup preventivo de las carpetas de config del juego.
+2. **Aplicar con la pantalla de streaming ya activa.** Si no, optimiza para el monitor físico. Falta probar qué elige NVIDIA cuando están activas a la vez la pantalla virtual y el monitor.
+3. **La alternativa "re-aplicar Recommended al volver al monitor" funciona** y no necesita backup: deja el juego bien para el monitor (hubiera corregido el `3040x1904`). Pero pisa cualquier ajuste manual del usuario, así que sirve de **plan B**: se usa cuando falta el backup o falla la restauración.
+
+### 5.5 Flujo propuesto: optimizar al jugar en Clue y revertir siempre
+
+```
+Clue: clic en el juego → host /launch
+  1. prep-cmd "do" (como el usuario) → cluehost-optimize apply <juego>
+       a. si hay un diario pendiente de otra sesión, primero revierte
+       b. escribe el diario %ProgramData%\ClueHost\optimize\pending.json (con flush)
+       c. backup de los archivos de config del juego (descubiertos o candidatos)
+       d. con la pantalla virtual ya activa: NVIDIA MCP Recommended
+  2. lanza el juego por su tienda + sigue el proceso real
+Fin por cualquier vía (Clue sale del juego, el usuario lo cierra, se corta la red → timeout):
+  3. cierra el juego y espera a que el proceso termine (si no, el juego pisa la config al cerrar)
+  4. prep-cmd "undo" → cluehost-optimize revert
+       restaura los backups (temporal + MoveFileEx REPLACE_EXISTING|WRITE_THROUGH),
+       verifica el hash y recién ahí borra el diario
+  5. si falta el backup o falla la restauración: re-aplica Recommended con el monitor activo (plan B)
+```
+
+**"Siempre", aunque se apague la PC:** el diario se escribe **antes** de tocar nada y la reversión es idempotente. Se revisa y revierte:
+
+- al terminar la sesión;
+- **al arrancar el servicio ClueHost en el boot**: la restauración de archivos no necesita la NVIDIA App, así que puede hacerla el servicio antes de que alguien juegue en local;
+- al iniciar sesión el usuario (la app de la bandeja), como respaldo;
+- antes de cada lanzamiento nuevo.
+
+**Costo aceptado:** lo que el usuario cambie dentro del juego durante el stream se pierde al revertir. En los juegos que guardan settings en Steam Cloud, la nube puede interferir.
 
 ---
 
