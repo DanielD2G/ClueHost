@@ -1,2 +1,0 @@
-# Trackpad virtual display cursor fix
-- **Trackpad mouse cursor on Rubylight virtual displays.** Virtual display capture (`idd-push`) no longer arms hardware cursor separation before a client enables local cursor or Frame Warp, and disarming hardware cursor separation now uses valid non-zero IddCx capability bounds (`1x1`) so DWM keeps compositing the OS cursor in Trackpad mode (`nightjar#262`, `nightjar#278`). Windows 11 cursor-suppression wake also checks the `CURSOR_SUPPRESSED` bitmask and populates valid Mouse Keys speed fields when falling back to `SendInput`.

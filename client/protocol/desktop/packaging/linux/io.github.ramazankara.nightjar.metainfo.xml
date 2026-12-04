@@ -43,6 +43,9 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="7.3.0" date="2026-12-04">
+      <url type="details">https://github.com/RamazanKara/nightjar/releases/tag/v7.3.0</url>
+    </release>
     <release version="7.2.0" date="2026-12-04">
       <url type="details">https://github.com/RamazanKara/nightjar/releases/tag/v7.2.0</url>
     </release>

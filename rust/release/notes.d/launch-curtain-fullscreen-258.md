@@ -1,2 +1,0 @@
-# Launch Curtain fullscreen settle grace
-- **Launch Curtain fullscreen settle grace (nightjar#258):** When a launching game's first foreground window is a small splash screen or launcher (`< 85%` of the streamed monitor area), the Launch Curtain now holds for up to 7 seconds so the game can expand into fullscreen or borderless-fullscreen before lifting, while still honoring prompts, manual dismiss, and the 45-second timeout.

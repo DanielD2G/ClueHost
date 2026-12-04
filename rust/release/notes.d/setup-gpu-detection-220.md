@@ -1,2 +1,0 @@
-# Setup GPU detection
-- **Installer GPU detection on Windows 10 (#220):** Setup now enumerates graphics adapters through DXGI first (skipping software and Microsoft Basic Render adapters), falling back to SetupAPI display hardware IDs and then the display class registry keys, and logs every discovered adapter and failure to `butterpollo-setup.log` so supported GPUs such as the GTX 1660 Ti are detected reliably.

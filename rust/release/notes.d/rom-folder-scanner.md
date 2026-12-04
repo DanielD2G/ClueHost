@@ -1,2 +1,0 @@
-# ROM folder scanner
-- **ROM folder profiles for emulated games.** Configure generic emulator profiles under **Games › Where your games come from › ROM folders** (or **All settings › Games › ROM folders**) with an emulator executable, CLI arguments template containing `{rom}`, ROM directory, file extensions, and optional subfolder scanning. Matching ROM files join your library alongside Steam, Epic, Playnite, and manual apps, strip common region/version tags for display titles and SteamGridDB cover lookups, and launch directly without shell interpretation.
