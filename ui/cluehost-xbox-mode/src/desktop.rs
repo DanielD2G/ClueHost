@@ -4,18 +4,21 @@
 use crate::state::SavedWindow;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, POINT, RECT};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, BOOL, HANDLE, HWND, LPARAM, POINT, RECT, WAIT_TIMEOUT,
+};
 use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows_sys::Win32::System::Threading::{
-    OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+    OpenProcess, QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
 };
 use windows_sys::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetForegroundWindow, GetWindow, GetWindowLongW,
-    GetWindowPlacement, GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindow,
-    IsWindowVisible, PostMessageW, SetForegroundWindow, SetWindowPlacement, SetWindowPos,
+    EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetForegroundWindow, GetWindow,
+    GetWindowLongW, GetWindowPlacement, GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic,
+    IsWindow, IsWindowVisible, PostMessageW, SetForegroundWindow, SetWindowPlacement, SetWindowPos,
     GWL_EXSTYLE, GW_OWNER, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWMAXIMIZED,
     SW_SHOWNORMAL, WINDOWPLACEMENT, WM_CLOSE, WS_EX_TOOLWINDOW,
 };
@@ -215,31 +218,46 @@ pub fn any_minimized(saved: &[SavedWindow]) -> bool {
         .any(|window| unsafe { IsIconic(window.hwnd as HWND) != 0 })
 }
 
-/// Whether Windows still hides any of the saved windows, as it does during Xbox mode and for a
-/// moment after leaving it.
-pub fn any_cloaked(saved: &[SavedWindow]) -> bool {
-    saved
-        .iter()
-        .filter(|window| still_open(window))
-        // SAFETY: a plain query on a live window handle.
-        .any(|window| unsafe { is_cloaked(window.hwnd as HWND) })
-}
-
-/// Closes the Xbox app that Xbox mode opened as its home. While the app is in view, its window
-/// sits inside a frame that belongs to another process; once minimized, it is a top-level window
-/// of the app again. Whichever of the two is there gets the request.
-pub fn close_xbox_app() {
+/// Closes the Xbox app that Xbox mode opened as its home.
+///
+/// While the app is in view, its window sits inside a frame that belongs to another process, and
+/// closing that frame closes the app. Windows often minimizes the app as it leaves the mode, and
+/// a minimized Store app does not act on the request, so then the app is ended, as Windows itself
+/// does with Store apps that are out of view. An app that was asked to close and is still there
+/// after `patience` is ended too.
+pub fn close_xbox_app(patience: Duration) {
     let mut exe_names = ExeNames::default();
+    let mut processes: HashMap<u32, HANDLE> = HashMap::new();
+    let mut asked = false;
     for hwnd in top_level_windows() {
-        // SAFETY: plain queries and a posted message on a window handle.
+        let frame_of = framed_app_window(hwnd);
+        let pid = process_of(frame_of.unwrap_or(hwnd));
+        if !exe_names.is(pid, XBOX_APP) {
+            continue;
+        }
+        // SAFETY: a process handle that is closed below, and a posted message on a window handle.
         unsafe {
-            if IsWindowVisible(hwnd) == 0 || !GetWindow(hwnd, GW_OWNER).is_null() {
-                continue;
-            }
-            let shown_by = framed_app_window(hwnd).unwrap_or(hwnd);
-            if exe_names.is(process_of(shown_by), XBOX_APP) {
+            processes
+                .entry(pid)
+                .or_insert_with(|| OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, 0, pid));
+            if frame_of.is_some() && IsWindowVisible(hwnd) != 0 {
                 PostMessageW(hwnd, WM_CLOSE, 0, 0);
+                asked = true;
             }
+        }
+    }
+    let deadline = Instant::now() + if asked { patience } else { Duration::ZERO };
+    for process in processes.into_values() {
+        if process.is_null() {
+            continue;
+        }
+        let wait = deadline.saturating_duration_since(Instant::now());
+        // SAFETY: a live process handle, closed here.
+        unsafe {
+            if WaitForSingleObject(process, wait.as_millis() as u32) == WAIT_TIMEOUT {
+                TerminateProcess(process, 0);
+            }
+            CloseHandle(process);
         }
     }
 }
