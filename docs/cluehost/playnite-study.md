@@ -252,6 +252,21 @@ Hecha con el OK del usuario, con el juego cerrado, y con backup previo de `Docum
 2. **Aplicar con la pantalla de streaming ya activa.** Si no, optimiza para el monitor físico. Falta probar qué elige NVIDIA cuando están activas a la vez la pantalla virtual y el monitor.
 3. **La alternativa "re-aplicar Recommended al volver al monitor" funciona** y no necesita backup: deja el juego bien para el monitor (hubiera corregido el `3040x1904`). Pero pisa cualquier ajuste manual del usuario, así que sirve de **plan B**: se usa cuando falta el backup o falla la restauración.
 
+**¿NVIDIA dice qué archivo va a tocar?** No por el MCP: `get_applications` no da rutas. Localmente, cada juego trae scripts Lua *compilados* en `NvBackend\Recommendations\<juego>\<hash>\wrappers\current_game.lua`. A veces la ruta se lee entre las cadenas del bytecode:
+
+| Juego | Ruta en el Lua |
+|---|---|
+| Dragon's Dogma 2 | `%game%\config.ini` |
+| Diablo IV | `GSP_MYDOCUMENTS` + `Diablo IV\LocalPrefs.txt` |
+| MSFS 2024 | `GSP_LOCAL_APPDATA` + `Packages\Microsoft.Limitless_8wekyb3d8bbwe\LocalCache\UserCfg.opt` |
+| Armored Core VI | `GSP_APPDATA` + (ruta armada en tiempo de ejecución, no se lee) |
+| The Witcher 3 | **no aparece** en ningún archivo de NvBackend (ni Lua, ni `.translation`, ni `fingerprint.db`); se arma en tiempo de ejecución |
+
+Parsear bytecode de NVIDIA sería frágil y además no siempre funciona. Para que Clue haga backup **siempre**:
+
+1. **Primera vez por juego (descubrimiento):** backup preventivo de los archivos de config chicos (por ejemplo < 2 MiB) en las carpetas candidatas: `Documents\<juego>`, `%APPDATA%`, `%LOCALAPPDATA%` (incluido `Packages\<PFN>\LocalCache` en Xbox), `Saved Games` y `bin\config` de la instalación. Se aplica el preset vigilando esas carpetas (`ReadDirectoryChangesW`, o comparando tiempos de modificación como en esta prueba) y se anota qué archivos tocó NVIDIA. Las rutas de PCGamingWiki y las cadenas legibles del Lua ayudan a acotar dónde buscar.
+2. **Las siguientes veces:** backup solo de los archivos aprendidos, guardados en `%ProgramData%\ClueHost\optimize\<juego>.json`. Si después de aplicar se ve que se modificó algo fuera de esa lista, se agrega a la lista y esa sesión cae al plan B (re-aplicar Recommended con el monitor activo).
+
 ### 5.5 Flujo propuesto: optimizar al jugar en Clue y revertir siempre
 
 ```
