@@ -157,8 +157,10 @@ final class MediaCodecOverlayReport {
         String codec = (r.videoFormat & MoonBridge.VIDEO_FORMAT_MASK_PYROWAVE) != 0 ? "PyroWave" :
                 (r.videoFormat & MoonBridge.VIDEO_FORMAT_MASK_AV1) != 0 ? "AV1" :
                 (r.videoFormat & MoonBridge.VIDEO_FORMAT_MASK_H265) != 0 ? "HEVC" : "H.264";
+        boolean hdr10PlusActive = r.vulkanHelper.vulkanPassesHdr10Plus() ||
+                MediaCodecHdrControl.directPassesHdr10Plus(r);
         String color = Boolean.TRUE.equals(r.currentHdrMode) ?
-                HdrFormatPolicy.overlayWord(r.announcedHdrFormat, r.dolbyVisionActive, r.vulkanHelper.vulkanPassesHdr10Plus()) :
+                HdrFormatPolicy.overlayWord(r.announcedHdrFormat, r.dolbyVisionActive, hdr10PlusActive) :
                 Sdr10Policy.overlayColor((r.videoFormat & MoonBridge.VIDEO_FORMAT_MASK_10BIT) != 0, r.codecSelector.sdr10, r.currentHdrMode);
         String stream = r.reconfigure.streamWidth + "×" + r.reconfigure.streamHeight + " · " + codec + " · " + color
                 + " · " + StreamEngine.label();
