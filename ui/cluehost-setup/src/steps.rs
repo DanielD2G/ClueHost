@@ -78,6 +78,19 @@ impl Report {
         let (start, len) = phase.span();
         Report { phase, progress: (start + len * within.clamp(0., 1.)).clamp(0., 1.) }
     }
+
+    /// The same for an uninstall, whose phases run in another order: stop, service and
+    /// firewall, drivers, files.
+    fn removing(phase: Phase, within: f32) -> Report {
+        let (start, len) = match phase {
+            Phase::Prepare => (0.0, 0.10),
+            Phase::Service => (0.10, 0.20),
+            Phase::Drivers => (0.30, 0.30),
+            Phase::Files => (0.60, 0.38),
+            Phase::Finish => (0.98, 0.02),
+        };
+        Report { phase, progress: (start + len * within.clamp(0., 1.)).clamp(0., 1.) }
+    }
 }
 
 /// How it ended.
@@ -290,13 +303,13 @@ pub fn uninstall(job: &Job, report: &mut dyn FnMut(Report)) -> Result<Outcome, S
     let mut outcome = Outcome::default();
     logln!("uninstall {} from {}", job.names.product, job.dir.display());
 
-    report(Report::at(Phase::Prepare, 0.));
+    report(Report::removing(Phase::Prepare, 0.));
     if system::service_exists(&job.names.service) {
         let _ = system::stop_service(&job.names.service);
     }
     system::stop_processes_under(&job.dir);
 
-    report(Report::at(Phase::Service, 0.));
+    report(Report::removing(Phase::Service, 0.));
     if system::service_exists(&job.names.service) {
         system::delete_service(&job.names.service).map_err(|e| format!("Couldn't remove the service: {e}"))?;
     }
@@ -307,7 +320,7 @@ pub fn uninstall(job: &Job, report: &mut dyn FnMut(Report)) -> Result<Outcome, S
     let _ = plan::set_run_at_login(&job.names, &job.app(), false);
     plan::unregister(&job.names);
 
-    report(Report::at(Phase::Drivers, 0.));
+    report(Report::removing(Phase::Drivers, 0.));
     if job.skip_drivers {
         logln!("drivers: skipped (--skip-drivers)");
     } else if plan::vibepollo_installed() {
@@ -330,9 +343,9 @@ pub fn uninstall(job: &Job, report: &mut dyn FnMut(Report)) -> Result<Outcome, S
         }
     }
 
-    report(Report::at(Phase::Files, 0.));
+    report(Report::removing(Phase::Files, 0.));
     remove_folder(&job.dir, job.keep_config, &mut outcome);
-    report(Report::at(Phase::Finish, 1.));
+    report(Report::removing(Phase::Finish, 1.));
     logln!("uninstall done: {outcome:?}");
     Ok(outcome)
 }
@@ -393,6 +406,13 @@ mod tests {
             last = r.progress;
         }
         assert_eq!(Report::at(Phase::Finish, 1.).progress, 1.);
+        let mut last = -1.;
+        for p in [Phase::Prepare, Phase::Service, Phase::Drivers, Phase::Files, Phase::Finish] {
+            let r = Report::removing(p, 0.);
+            assert!(r.progress > last || (last < 0. && r.progress == 0.), "{p:?}");
+            last = r.progress;
+        }
+        assert_eq!(Report::removing(Phase::Finish, 1.).progress, 1.);
     }
 
     #[test]

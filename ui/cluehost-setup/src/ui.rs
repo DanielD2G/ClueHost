@@ -147,8 +147,11 @@ impl Setup {
                 autostart: true,
             };
         }
-        if matches!(which, "progress" | "removing") {
+        if which == "progress" {
             self.report = Report { phase: Phase::Drivers, progress: 0.66 };
+        }
+        if which == "removing" {
+            self.report = Report { phase: Phase::Files, progress: 0.74 };
         }
         if which == "done-restart" {
             self.outcome.restart_required = true;
@@ -556,7 +559,7 @@ impl Setup {
             );
         // The phases in the order they run (uninstall runs them in its own order).
         let order: Vec<Phase> = if self.mode == Mode::Uninstall {
-            vec![Phase::Prepare, Phase::Service, Phase::Drivers, Phase::Files]
+            vec![Phase::Prepare, Phase::Service, Phase::Drivers, Phase::Files, Phase::Finish]
         } else {
             vec![Phase::Prepare, Phase::Files, Phase::Drivers, Phase::Service, Phase::Finish]
         };
