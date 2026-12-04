@@ -39,8 +39,9 @@ namespace service_ctrl {
           fail(state, GetLastError());
           return;
         }
-        // This API controls only our installed service, never a client-supplied name.
-        handle = OpenServiceW(manager, L"ApolloService", access);
+        // This API controls only our installed service (the installer registers ClueHostService,
+        // so a Vibepollo install next to it keeps its own ApolloService), never a client-supplied name.
+        handle = OpenServiceW(manager, L"ClueHostService", access);
         if (!handle) {
           fail(state, GetLastError());
           return;
@@ -88,7 +89,7 @@ namespace service_ctrl {
   inline startup_state get_service_startup() {
     startup_detail::service service {SERVICE_QUERY_CONFIG};
     if (service.read()) {
-      auto change = OpenServiceW(service.manager, L"ApolloService", SERVICE_CHANGE_CONFIG);
+      auto change = OpenServiceW(service.manager, L"ClueHostService", SERVICE_CHANGE_CONFIG);
       service.state.can_change = change != nullptr;
       if (change) {
         CloseServiceHandle(change);

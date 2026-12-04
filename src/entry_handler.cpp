@@ -154,7 +154,7 @@ namespace service_ctrl {
         return;
       }
 
-      service_handle = OpenServiceA(scm_handle, "ApolloService", service_desired_access);
+      service_handle = OpenServiceA(scm_handle, "ClueHostService", service_desired_access);
       if (!service_handle) {
         auto winerr = GetLastError();
         BOOST_LOG(error) << "OpenService() failed: "sv << winerr;
