@@ -539,5 +539,28 @@ Probado:
 
 - Pruebas unitarias del auxiliar para los cuatro casos de la tabla y para el identificador reusado.
 - En esta PC, a mano, las filas que no tocan el escritorio: sin archivo (no hace nada) y con un archivo viejo sin modo activo (lo borra y no mueve nada).
+- Con el host instalado, la fila que sale del modo y la llamada del host al arrancar ([§11.3](#113-prueba-en-vivo-del-conjunto-2026-12-04)).
 
-Sin probar todavía: la fila que sale del modo, y la llamada del host al arrancar. Las dos necesitan entrar al modo Xbox en el escritorio y, la segunda, reinstalar el host.
+### 11.3 Prueba en vivo del conjunto (2026-12-04)
+
+Se instaló en `C:\ClueHost` un build con los modos de inicio, el modo Xbox y la recuperación juntos, y se probó desde la tablet (TB323FU). Hubo cuatro rondas: las tres primeras encontraron fallas, que se arreglaron antes de reinstalar. Lo que sigue es el resultado de la última, salvo donde dice otra cosa.
+
+| Prueba | Resultado |
+|---|---|
+| Desktop, Second screen, Mirror | Cada uno deja las pantallas esperadas en la PC y el monitor vuelve al hacer Quit Session. |
+| Una app de la lista (Clue Bitrate Test) | Se abre sobre la pantalla virtual, la tablet la muestra, y al hacer Quit Session se cierra y vuelve el monitor. |
+| Modo Xbox: entrar, desconectar, reanudar, salir | Entra en menos de 1 s. Disconnect deja el modo activo; reanudar no vuelve a correr `enter`. Quit Session corre `exit` y 1,2 s después el host ya quita la pantalla virtual. Queda el modo inactivo, la ventana abierta a la vista, la app de Xbox cerrada y el archivo de estado borrado. |
+| Matar el host con el modo activo (`taskkill /F` a `sunshine.exe`, 3 corridas) | El servicio levanta el host en 3 s, el host corre `recover` (2 s) y a los 10 s de matarlo vuelve el monitor. Queda el modo inactivo, la ventana abierta a la vista, la app de Xbox cerrada y el archivo de estado borrado. |
+
+Las fallas que aparecieron en las rondas anteriores, todas en el auxiliar:
+
+- **La app de Xbox quedaba abierta.** Con la app a la vista, su ventana está dentro de un marco de `ApplicationFrameHost.exe` y el auxiliar la buscaba por proceso. Además, Windows suele minimizarla al salir del modo, y una app de la Store minimizada no responde al pedido de cierre. Ahora el auxiliar le pide que cierre si está a la vista y, si está minimizada o no cerró en 2 segundos, termina su proceso.
+- **Una ventana quedaba oculta después de matar el host.** No estaba minimizada, pero Windows no la dibujaba hasta que se la elegía en la barra de tareas. Pasó una vez, cuando el auxiliar repuso la ventana mientras Windows todavía salía del modo. Ahora el auxiliar repite el restaurado, con tope de 5 segundos, hasta que las ventanas quedan a la vista, y activa las que siguen ocultas. En las tres corridas de la última ronda no volvió a pasar.
+- **Un arreglo que hubo que deshacer.** En la primera ronda una ventana quedó minimizada después de matar el host, y se cambió el orden de arranque para quitar la pantalla virtual antes de `recover`. La causa era otra (el primer límite de abajo), y el orden nuevo dejaba las ventanas con el tamaño de la pantalla virtual. Se volvió al orden original: primero `recover`, después la limpieza de pantallas.
+
+Límites conocidos:
+
+- **Ventanas de programas que corren como administrador.** El auxiliar corre sin elevar y Windows no lo deja mover esas ventanas: después de una sesión de modo Xbox pueden quedar minimizadas. Se decidió no elevar el auxiliar, porque sería un programa elevado que lee un archivo que el usuario puede escribir.
+- **Tamaño de las ventanas.** En cualquier sesión que reemplaza al monitor (Desktop, una app, modo Xbox), Windows agranda el Bloc de notas hasta llenar la pantalla virtual, y después queda llenando el monitor. Pasa sin el auxiliar. Se vio solo con el Bloc de notas.
+
+Sigue sin probar lo mismo que en [§11.1](#111-prueba-con-stream-2026-12-04), menos el cierre de la app de Xbox: el mando, el corte por inactividad, un corte de red de verdad, bloquear la PC con el modo activo y el diálogo de confirmación de la primera entrada.
