@@ -1,0 +1,36 @@
+[package]
+name = "cluehost-library"
+version = "0.1.0"
+edition = "2021"
+description = "ClueHost's game library: finds the games installed from each store, their art, and optimizes them with the NVIDIA app for a stream"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.154"
+ureq = { version = "=3.5.2", default-features = false, features = ["rustls", "json"] }
+windows = { version = "0.62", features = [
+    "ApplicationModel",
+    "ApplicationModel_Core",
+    "Management",
+    "Foundation",
+    "Foundation_Collections",
+    "Management_Deployment",
+    "Win32_System_Com",
+    "Win32_UI_Shell",
+] }
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_Storage_Packaging_Appx",
+    "Win32_System_Com",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+tempfile = "3"
