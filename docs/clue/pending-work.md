@@ -9,11 +9,48 @@ Auditoría del 2026-12-04, solo lectura. Base: `DanielD2G/ClueHost` `origin/mast
 - **Quién:** **Ejecutar** quiere decir que se puede mandar a un thread sin preguntar nada. **Decisión** quiere decir que primero tiene que decidir Daniel. **Permiso** quiere decir que la tarea ya está clara, pero usa el host instalado, la tablet o la PC (reiniciar, suspender), así que hace falta el OK de Daniel para ese momento.
 - Los PRs se nombran como `ClueHost#N` y `Clue#N`.
 
-**En curso ahora, no duplicar**
+## Estado al cierre del 2026-12-04
 
-- El tray del host lo apaga [ClueHost#5](https://github.com/DanielD2G/ClueHost/pull/5) (rama `feat/single-tray-icon-7d9fc3`).
-- El bloqueo horizontal es [Clue#11](https://github.com/DanielD2G/Clue/pull/11), en borrador.
-- El panel inferior de la Library está en la rama `feat/library-detail-panel-6e91a5`: dos commits pusheados, todavía sin PR.
+Las tablas de abajo son la foto de la auditoría. Esta sección agrega lo que se decidió y lo que se mandó a ejecutar después. La sesión que coordina los threads tomó estas decisiones como representante de Daniel.
+
+**Decisiones tomadas** (la pregunta completa de cada una está en la sección 4)
+
+| Decisión | Qué se decidió | Filas afectadas |
+|---|---|---|
+| D1 | Por ahora el instalador sale sin firma. El paso de firma queda preparado | H6 |
+| D2 | El instalador instala sus propios drivers y deja de depender de Apollo. El primer release se publica cuando los pipelines funcionen, y lo publica Daniel | H6, C26 |
+| D3 | La importación de Steam y Playnite del host se queda hasta que la biblioteca en Rust la reemplace | H1 |
+| D4 | Se borran los workflows de upstream. Pages sale del repo Clue | H14, H15 |
+| D5 | El host detecta las actualizaciones y la app las muestra | H16, H7 |
+| D6 | La biblioteca va dentro de Apps | H20 |
+| D7 | Optimización NVIDIA manual, por juego y con Revert. SteamGridDB, no por ahora | H22, H24 |
+| D9 | Cerradas: `host.status_changed` (H10) y el nombre del dispositivo (C27) | H10, C27 |
+| D12 | Los mockups `cluehost-steam` se guardan en `docs/`: están en [`docs/cluehost/mockups/cluehost-steam/`](../cluehost/mockups/cluehost-steam/decision.md) | H38 |
+| D13 | Las entradas "Coming soon" del Quick Menu se esconden | C9 |
+| D15 | Se corrige el nombre del producto en todos los idiomas | C22 |
+| D16 | Se sigue usando el test de red y el STUN de Moonlight | C24 |
+
+**Siguen abiertas para Daniel**
+
+- **D8:** cómo identificar la red en el tuner.
+- **D10:** el orden de las propuestas del roadmap.
+- **D11:** las pruebas de color a ojo.
+- **D14:** el hilo de envío con prioridad alta y la detección del enlace del mando.
+
+**En curso**
+
+| Filas | Quién lo lleva |
+|---|---|
+| H19, H20 a H22 (biblioteca) | La sesión de la biblioteca, retomada |
+| H11 (merge de `ClueHost#2`) | La sesión del modo Xbox |
+| H6, H12, H13, H16 | La sesión del pipeline de release |
+| H7 | La sesión del instalador, [ClueHost#6](https://github.com/DanielD2G/ClueHost/pull/6) |
+| H3, H4 | [ClueHost#5](https://github.com/DanielD2G/ClueHost/pull/5) |
+| Ajustes del host | Rama `feat/settings-cleanup-4064f7` |
+| C1, C2 y [Clue#12](https://github.com/DanielD2G/Clue/pull/12) | La sesión del panel de la Library |
+| C21, C22, C25, C26 | Las sesiones de release y de ajustes de Clue |
+| C4 | Se sube el estudio del tuner |
+| H38 | Hecho en este PR (mockups copiados a `docs/cluehost/mockups/`) |
 
 ---
 
@@ -84,7 +121,7 @@ La implementación está hecha y se probó con un stream real: entrar, desconect
 | H35 | Mediciones abiertas | `docs/clue/measurements/*` | Sin probar | f0-f1-f2: por qué Apollo queda en unos 49 fps (probablemente WARP, sin confirmar) y el A/B de photon bajo contención. F1: A/B del hilo de input con el pool de tareas ocupado. f3: guardar el RTT y el offset del reloj en `summary.txt` y medir juegos reales con Reflex o con limitador. peaks: si el router respeta DSCP, ráfagas y tráfico Wi-Fi de fondo. stage1: la build vieja a unos 19 fps con el display helper en frío | Correr esas mediciones y escribir los resultados | Algunas con H34 | M | Permiso (host y tablet) |
 | H36 | Colores apagados del stream | `2026-12-03-colores-apagados.md` | Causa sin confirmar | La cadena SDR llega exacta de punta a punta (±1 código). Se descartaron el rango, la matriz 601/709, HDR/PQ y ACM. Quedan dos causas sin probar: la referencia de la PC está realzada (monitor LG con HDR activo, Auto HDR o RTX HDR, vibrance digital de NVIDIA) y la tablet está en `ColorMode::SRGB`. HDR no cuesta latencia medible | Las dos pruebas manuales del documento: PC con HDR apagado y vibrance al 50 %, y tablet en modo vívido o nativo. Es un juicio a ojo, así que lo tiene que hacer Daniel | — | S | Decisión (D11) y Permiso |
 | H37 | Permisos completos al emparejar | `ca3045e62` (en `master`) | Sin probar | `nvhttp.cpp:2974`: "Clue: full access, as on first pairing" | Emparejar un cliente nuevo y re-emparejar uno existente, y comprobar que tiene todos los permisos (por ejemplo, suspender) | — | XS | Permiso (tablet) |
-| H38 | Mockups "cluehost-steam" sin commitear | Rediseño de la app de escritorio | Hecho en el código. Los mockups quedaron sueltos | Worktree `optimistic-elbakyan-ae48d6`, `mockups/cluehost-steam/` sin seguimiento: `decision.md`, 4 opciones HTML, `research.md`, previews. La app de `master` ya implementa la dirección elegida | Commitearlos en `docs/` como registro o borrarlos con el worktree | — | XS | Decisión (D12) |
+| H38 | Mockups "cluehost-steam" sin commitear | Rediseño de la app de escritorio | Hecho en el código. Los mockups quedaron sueltos | Worktree `optimistic-elbakyan-ae48d6`, `mockups/cluehost-steam/` sin seguimiento: `decision.md`, 4 opciones HTML, `research.md`, previews. La app de `master` ya implementa la dirección elegida | Commitearlos en `docs/` como registro o borrarlos con el worktree. **Hecho:** copiados a `docs/cluehost/mockups/cluehost-steam/` | — | XS | Hecho (D12) |
 
 ---
 
@@ -166,6 +203,8 @@ Primero lo que está en riesgo de perderse, después lo que desbloquea otras cos
 
 ## 4. Decisiones que solo puede tomar Daniel
 
+> Al cierre del 2026-12-04 ya están decididas todas menos D8, D10, D11 y D14. La respuesta de cada una está en "Estado al cierre del 2026-12-04", al principio del documento.
+
 - **D1.** ¿Cómo se firma el instalador del host: certificado propio, SignPath o sin firma por ahora?
 - **D2.** ¿El host instala sus propios drivers (pantalla virtual, mando) o sigue dependiendo de Apollo instalado? ¿Y cuándo sale el primer release de cada proyecto (ClueHost y Clue `v0.1.0`)?
 - **D3.** Al borrar `confighttp`: ¿se pierde ya la importación de Steam y Playnite del host, o se espera a que la biblioteca en Rust la reemplace?
@@ -195,7 +234,7 @@ Comprobado con `git cherry` contra `origin/master` y `origin/main`: "0 únicos" 
 | Worktrees y ramas `clue/windows-only` (`agent-a3dbc366…`), `feat/confident-lederberg-41a706`, `feat/elastic-ardinghelli-10d2a0` y `feat/clue-branding-readme-7269a2` | 0 únicos, sin cambios sueltos | Nada |
 | Worktree `determined-cannon-12e9db` (rama `feat/optimistic-elbakyan-ae48d6`) | 1 commit, equivalente a `ca3045e62` en `master` | Nada |
 | Worktree y rama `feat/stream-colors-95d090` | 2 commits de docs, ya en `master` (`0521d0231`, `e72e3ca90`) | Nada |
-| Worktree `optimistic-elbakyan-ae48d6` (rama `release/2026-12-04`, ya mergeada como `ClueHost#1`) | Sin seguimiento: `mockups/cluehost-steam/`, más un puntero de submódulo `third-party/build-deps` | Los mockups del rediseño (D12) |
+| Worktree `optimistic-elbakyan-ae48d6` (rama `release/2026-12-04`, ya mergeada como `ClueHost#1`) | Sin seguimiento: `mockups/cluehost-steam/`, más un puntero de submódulo `third-party/build-deps` | Nada: los mockups ya están copiados en `docs/cluehost/mockups/` |
 | Worktree `xbox-mode-study-129542` (rama local `feat/xbox-mode-study-129542`) | Mismo commit que la cabeza de `ClueHost#2` (`e1763580a`). Los cambios sueltos son solo de fin de línea en `tokens.ts` y `tokens.css`, más el submódulo | Nada, una vez mergeado #2. Antes del merge, nada que no esté en `origin` |
 | Worktree `wonderful-napier-76784f` | Rama local 11 commits detrás de su `origin`. Los cambios sueltos son solo de fin de línea | Nada (todo está en `origin/feat/wonderful-napier-76784f`) |
 | Worktree `playnite-study-4bd7e7` | Sus 6 commits están en #2, **pero tiene el crate sin commitear** | **El crate de la biblioteca, si no se hace H19 antes** |

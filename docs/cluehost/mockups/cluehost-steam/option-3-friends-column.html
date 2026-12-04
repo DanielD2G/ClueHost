@@ -1,0 +1,1187 @@
+<!DOCTYPE html>
+<!--
+  ClueHost · Option 3: Friends column
+  Structure: custom 40 px title bar; three columns under it: a 200 px icon+label nav (glide pill,
+  Ctrl+1..5), the page in the center (Pair = host overview hero + how to pair + this PC + apps shelf;
+  Settings = pill category tabs, search, two-column rows with a 220 px label column), and a 300 px
+  Steam-Friends-style DEVICES column that is visible on every page (host header, PENDING / STREAMING NOW /
+  CONNECTED / PAIRED groups with collapsible hairline headers, inline PIN for a pending request, right-click
+  or "more" menu with Rename / Unpair, "Pair a device" pinned at the bottom). A 28 px status strip closes
+  the window. Under 1100 px the column folds into a "3 devices" pill in the page header.
+  Identity: Graphite tokens from theme.rs only (gradients and rgba of those tokens). System fonts
+  (Segoe UI Variable, Cascadia Mono). Icons: the product's Material Symbols filled set (Apache-2.0); extra
+  ones from the same set via Iconify: videocam, keyboard, volume-up, lan, cast, speed, chevron-right, lock,
+  schedule, tv, laptop-windows.
+  Outside the identity: none of the colors. New components built from the existing vocabulary: right-click
+  context menu, tooltip, keycap, toast, status-colored avatar frames (Steam friends idiom using ACCENT for
+  connected, GOOD for streaming, WARNING for pending, TEXT_DIM for away). Proposed tokens: none.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClueHost · Friends column</title>
+<style>
+:root{
+  --bg:#0A0B0D; --surface:#121417; --surface-variant:#1A1D22; --line:#262A31; --line2:#343A43;
+  --text:#F2F4F7; --text-dim:#9AA3AF; --accent:#1A9FFF; --accent-2:#1487DB; --on-accent:#03111F;
+  --good:#4CD37F; --warning:#FFB547; --error:#FF8A80;
+  --selected:rgba(26,159,255,.14); --highlight:rgba(26,159,255,.10); --tab-hover:rgba(26,159,255,.16);
+  --menu-border:rgba(26,159,255,.22); --danger-line:rgba(255,138,128,.45);
+  --hover:rgba(255,255,255,.05); --hover-strong:rgba(255,255,255,.07); --shadow:rgba(0,0,0,.55);
+  --ease:cubic-bezier(.2,.8,.2,1);
+  --f-display:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
+  --f-text:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+  --f-mono:"Cascadia Mono",Consolas,monospace;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body.boot *,body.boot *::before,body.boot *::after{transition:none!important}
+body.s-offline [data-pairdev]{opacity:.45;pointer-events:none}
+.logo{fill:currentColor}
+html,body{margin:0}
+body{background:#000;background-image:radial-gradient(1200px 600px at 50% -10%,rgba(26,159,255,.06),transparent 60%);
+  color:var(--text);font:13px/1.45 var(--f-text);padding:14px 16px 28px;min-height:100vh;overflow-x:hidden;
+  -webkit-font-smoothing:antialiased}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0;padding:0}
+svg.i{width:18px;height:18px;flex:none;fill:currentColor;display:block}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.mono{font-family:var(--f-mono)}
+
+/* ---------- Preview switcher (outside the product) ---------- */
+.preview{width:min(1440px,100%);margin:0 auto 14px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;
+  padding:8px 10px;border:1px dashed var(--line2);border-radius:10px;color:var(--text-dim)}
+.preview .lbl{font-size:11px;font-weight:600;letter-spacing:1.4px;text-transform:uppercase}
+.seg{display:flex;flex-wrap:wrap;gap:2px;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:2px}
+.seg button{padding:4px 12px;border-radius:6px;color:var(--text-dim);font-size:12.5px;transition:background .2s var(--ease),color .2s var(--ease)}
+.seg button:hover{color:var(--text);background:var(--hover)}
+.seg button[aria-pressed="true"]{background:var(--selected);color:var(--text);box-shadow:inset 0 0 0 1px var(--menu-border)}
+.preview .tips{margin-left:auto;font-size:12px}
+
+/* ---------- Window ---------- */
+.win{container:win/inline-size;width:min(1440px,100%);height:900px;margin:0 auto;background:var(--bg);
+  border:1px solid var(--line);border-radius:8px;overflow:hidden;display:grid;grid-template-rows:40px 1fr 28px;
+  box-shadow:0 30px 80px var(--shadow),0 0 0 1px rgba(0,0,0,.6);position:relative}
+.titlebar{display:flex;align-items:center;background:var(--bg);user-select:none}
+.tb-brand{display:flex;align-items:center;gap:9px;padding:0 14px;height:100%}
+.logo{width:20px;height:20px;color:var(--text)}
+.tb-brand b{font:600 13px var(--f-display);letter-spacing:.2px}
+.tb-brand span{color:var(--text-dim);font-size:12px}
+.tb-drag{flex:1;height:100%}
+.caps{display:flex;height:100%}
+.caps button{width:46px;height:100%;display:grid;place-items:center;color:var(--text-dim);transition:background .2s var(--ease),color .2s var(--ease)}
+.caps button svg{width:15px;height:15px}
+.caps button:hover{background:var(--hover-strong);color:var(--text)}
+.caps button.x:hover{background:var(--error);color:var(--on-accent)}
+
+.body{display:grid;grid-template-columns:200px minmax(0,1fr) 300px;min-height:0;border-top:1px solid var(--line)}
+
+/* ---------- Left nav ---------- */
+.nav{background:var(--surface);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:12px 10px;min-height:0}
+.nav-list{position:relative;display:flex;flex-direction:column;gap:2px}
+.nav-pill{position:absolute;left:0;right:0;top:0;height:36px;border-radius:10px;background:var(--selected);
+  box-shadow:inset 0 0 0 1px var(--menu-border);transition:transform .32s var(--ease);pointer-events:none}
+.nav-pill::before{content:"";position:absolute;left:-10px;top:9px;bottom:9px;width:3px;border-radius:0 3px 3px 0;background:var(--accent)}
+.nav-item{position:relative;height:36px;display:flex;align-items:center;gap:11px;padding:0 10px;border-radius:10px;
+  color:var(--text-dim);font-weight:600;font-size:13.5px;transition:background .2s var(--ease),color .2s var(--ease);text-align:left}
+.nav-item:hover{background:var(--hover);color:var(--text)}
+.nav-item[aria-current="page"]{color:var(--text)}
+.nav-item[aria-current="page"] svg{color:var(--accent)}
+.nav-item .kc{margin-left:auto;opacity:0;transition:opacity .2s var(--ease)}
+.nav-item:hover .kc,.nav-item:focus-visible .kc{opacity:1}
+.nav-badge{margin-left:auto;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--warning);color:var(--on-accent);
+  font-size:11px;font-weight:700;display:none;place-items:center}
+body.s-pending .nav-badge{display:grid}
+body.s-pending .nav-item:hover .nav-badge{display:none}
+.nav-sep{height:1px;background:var(--line);margin:12px 4px}
+.act-h{padding:0 10px 6px;font-size:11px;font-weight:700;letter-spacing:1.3px;text-transform:uppercase;color:var(--text-dim)}
+.feed{list-style:none;margin:0;padding:0 4px;display:flex;flex-direction:column;gap:2px}
+.feed li{display:grid;grid-template-columns:8px 1fr;column-gap:9px;padding:5px 6px;border-radius:8px;font-size:12px;line-height:1.35;color:var(--text-dim)}
+.feed li:hover{background:var(--hover)}
+.feed li i{width:6px;height:6px;border-radius:3px;background:var(--line2);margin-top:5px}
+.feed li b{color:var(--text);font-weight:600}
+.feed li time{grid-column:2;font:10.5px var(--f-mono);color:var(--text-dim);opacity:.8}
+.nav-foot{margin-top:auto;display:flex;flex-direction:column;gap:8px}
+.host-mini{border:1px solid var(--line);border-radius:12px;padding:10px;background:linear-gradient(180deg,var(--surface-variant),var(--surface))}
+.host-mini .r{display:flex;justify-content:space-between;font-size:12px;color:var(--text-dim);line-height:20px}
+.host-mini .r b{color:var(--text);font-weight:600}
+.host-mini .r b.st-dot{color:var(--good)}
+.btn-quiet{height:32px;display:flex;align-items:center;gap:9px;padding:0 10px;border-radius:10px;color:var(--text-dim);font-weight:600;
+  transition:background .2s var(--ease),color .2s var(--ease)}
+.btn-quiet:hover{background:var(--hover);color:var(--text)}
+
+/* ---------- Keycap / tooltip ---------- */
+.kc{display:inline-flex;align-items:center;height:18px;padding:0 5px;border-radius:5px;background:var(--surface-variant);
+  border:1px solid var(--line2);border-bottom-width:2px;font:600 10.5px var(--f-mono);color:var(--text-dim);white-space:nowrap}
+[data-tip]{position:relative}
+[data-tip]::after{content:attr(data-tip);position:absolute;z-index:40;left:50%;top:calc(100% + 8px);transform:translate(-50%,-3px);
+  background:var(--surface-variant);border:1px solid var(--line2);color:var(--text);font:500 12px var(--f-text);padding:5px 8px;border-radius:7px;
+  white-space:nowrap;box-shadow:0 8px 24px var(--shadow);opacity:0;pointer-events:none;transition:opacity .15s var(--ease),transform .15s var(--ease)}
+[data-tip]:hover::after,[data-tip]:focus-visible::after{opacity:1;transform:translate(-50%,0);transition-delay:.35s}
+[data-tip-up]::after{top:auto;bottom:calc(100% + 8px)}
+
+/* ---------- Center ---------- */
+.main{display:flex;flex-direction:column;min-width:0;min-height:0}
+.ph{height:56px;flex:none;display:flex;align-items:center;gap:12px;padding:0 24px;border-bottom:1px solid var(--line)}
+.ph h1{margin:0;font:700 21px var(--f-display);letter-spacing:-.2px}
+.ph .crumb{color:var(--text-dim);font-size:12.5px;display:flex;align-items:center;gap:6px}
+.ph .crumb .dot{width:4px;height:4px;border-radius:2px;background:var(--line2)}
+.ph .sp{flex:1}
+.ibtn{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;color:var(--text-dim);border:1px solid transparent;
+  transition:background .2s var(--ease),color .2s var(--ease),border-color .2s var(--ease)}
+.ibtn:hover{background:var(--surface-variant);border-color:var(--line2);color:var(--text)}
+.ibtn.spin svg{animation:spin .7s var(--ease)}
+@keyframes spin{to{transform:rotate(360deg)}}
+.dev-pill{display:none;height:30px;align-items:center;gap:8px;padding:0 12px 0 8px;border-radius:15px;background:var(--surface-variant);border:1px solid var(--line2);font-weight:600;font-size:12.5px}
+.dev-pill .d{width:8px;height:8px;border-radius:4px;background:var(--good)}
+
+.page{flex:1;overflow:auto;padding:20px 24px 22px;min-height:0;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
+.page[hidden]{display:none}
+
+/* section header */
+.sh{display:flex;align-items:center;gap:10px;margin:0 0 10px;font-size:11.5px;font-weight:600;letter-spacing:1.4px;text-transform:uppercase;color:var(--text-dim)}
+.sh::after{content:"";flex:1;height:1px;background:var(--line)}
+.sh .act{order:3;text-transform:none;letter-spacing:0;font-weight:600;color:var(--accent);font-size:12.5px;border-radius:6px;padding:2px 4px}
+.sh .act:hover{background:var(--highlight)}
+
+/* buttons */
+.btn{height:34px;display:inline-flex;align-items:center;gap:8px;padding:0 14px;border-radius:9px;font-weight:600;font-size:13px;white-space:nowrap;
+  transition:filter .2s var(--ease),background .2s var(--ease),border-color .2s var(--ease),transform .12s var(--ease)}
+.btn svg{width:17px;height:17px}
+.btn:active{transform:scale(.98)}
+.btn-primary{background:linear-gradient(180deg,var(--accent),var(--accent-2));color:var(--on-accent);font-weight:700;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 0 0 1px var(--accent-2)}
+.btn-primary:hover{filter:brightness(1.12)}
+.btn-primary:disabled{opacity:.45;cursor:default;filter:none}
+.btn-big{height:40px;padding:0 20px;font-size:13.5px;letter-spacing:.3px;text-transform:uppercase}
+.btn-sec{background:var(--surface-variant);border:1px solid var(--line2);color:var(--text)}
+.btn-sec:hover{border-color:var(--text-dim);background:var(--hover-strong)}
+.btn-danger{border:1px solid var(--danger-line);color:var(--error)}
+.btn-danger:hover{background:rgba(255,138,128,.08);border-color:var(--error)}
+.btn-text{color:var(--text-dim);padding:0 10px}
+.btn-text:hover{color:var(--text);background:var(--hover)}
+
+/* ---------- Hero ---------- */
+.hero{position:relative;border:1px solid var(--line);border-radius:14px;overflow:hidden;min-height:252px;display:grid;
+  grid-template-columns:minmax(0,1fr) 340px;background:
+  radial-gradient(520px 260px at 82% 50%,rgba(26,159,255,.16),transparent 70%),
+  linear-gradient(115deg,var(--surface) 0%,var(--surface) 38%,rgba(20,135,219,.10) 100%);}
+.hero::before{content:"";position:absolute;inset:0;pointer-events:none;opacity:.55;
+  background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);
+  background-size:28px 28px;-webkit-mask-image:linear-gradient(90deg,transparent 35%,#000 75%);mask-image:linear-gradient(90deg,transparent 35%,#000 75%)}
+.hero::after{content:"";position:absolute;left:0;right:0;top:0;height:2px;background:linear-gradient(90deg,var(--accent),var(--accent-2) 40%,transparent 80%)}
+.hero-copy{position:relative;padding:26px 28px 24px;display:flex;flex-direction:column;z-index:1}
+.eyebrow{display:flex;align-items:center;gap:8px;font-size:11.5px;font-weight:700;letter-spacing:1.6px;text-transform:uppercase;color:var(--accent)}
+.eyebrow .d{width:7px;height:7px;border-radius:4px;background:currentColor;box-shadow:0 0 0 3px rgba(26,159,255,.18)}
+.hero h2{margin:10px 0 6px;font:700 34px/1.1 var(--f-display);letter-spacing:-.6px}
+.hero p.sub{margin:0;color:var(--text-dim);font-size:14px;max-width:460px}
+.hero .acts{display:flex;gap:10px;align-items:center;margin-top:auto;padding-top:20px}
+.chips{display:flex;gap:6px;margin-left:8px}
+.chip{height:26px;display:inline-flex;align-items:center;gap:6px;padding:0 10px;border-radius:13px;background:var(--surface-variant);
+  border:1px solid var(--line2);font-size:12px;color:var(--text-dim);white-space:nowrap}
+.chip b{color:var(--text);font-weight:600}
+.chip .d{width:6px;height:6px;border-radius:3px;background:var(--good)}
+.stats{display:none;gap:0;margin-top:16px;border:1px solid var(--line);border-radius:10px;background:rgba(10,11,13,.55);width:max-content}
+.stats div{padding:8px 16px;border-left:1px solid var(--line)}
+.stats div:first-child{border-left:0}
+.stats small{display:block;font-size:10.5px;letter-spacing:1.2px;text-transform:uppercase;color:var(--text-dim);font-weight:600}
+.stats b{font:600 15px var(--f-mono)}
+
+/* hero visual: PC -> tablet link */
+.viz{position:relative;display:flex;align-items:center;justify-content:center;gap:0;padding-right:8px;z-index:1}
+.node{display:flex;flex-direction:column;align-items:center;gap:8px;width:96px}
+.tile{position:relative;width:76px;height:76px;border-radius:18px;display:grid;place-items:center;background:linear-gradient(160deg,var(--surface-variant),var(--bg));
+  border:1px solid var(--line2);color:var(--text);transition:border-color .3s var(--ease),color .3s var(--ease)}
+.tile svg{width:34px;height:34px}
+.tile.pc{color:var(--accent);border-color:rgba(26,159,255,.5);box-shadow:0 0 36px rgba(26,159,255,.22)}
+.ring{position:absolute;inset:-1px;border-radius:18px;border:1.5px solid var(--accent);opacity:0;animation:ring 2.4s var(--ease) infinite}
+.ring.b{animation-delay:1.2s}
+@keyframes ring{0%{transform:scale(1);opacity:.55}100%{transform:scale(1.55);opacity:0}}
+.node .nm{font-size:12px;font-weight:600;white-space:nowrap}
+.node .st{font-size:11px;color:var(--text-dim);margin-top:-6px;white-space:nowrap}
+.link{position:relative;width:110px;height:2px;margin:0 2px 34px;background-image:linear-gradient(90deg,var(--line2) 50%,transparent 50%);background-size:8px 2px}
+.link i{position:absolute;top:-2px;left:0;width:6px;height:6px;border-radius:3px;background:var(--accent);box-shadow:0 0 10px var(--accent);animation:travel 2.2s linear infinite}
+.link i:nth-child(2){animation-delay:.73s}.link i:nth-child(3){animation-delay:1.46s}
+@keyframes travel{from{left:0;opacity:0}15%{opacity:1}85%{opacity:1}to{left:104px;opacity:0}}
+.tile.tb{border-style:dashed;color:var(--text-dim)}
+
+/* state variants */
+body.s-pending .hero .eyebrow{color:var(--warning)}
+body.s-pending .hero .eyebrow .d{box-shadow:0 0 0 3px rgba(255,181,71,.2)}
+body.s-pending .tile.tb{border:1px solid var(--warning);color:var(--warning);box-shadow:0 0 30px rgba(255,181,71,.18)}
+body.s-pending .tile.tb .ring{border-color:var(--warning)}
+body.s-pending .link i{background:var(--warning);box-shadow:0 0 10px var(--warning);animation-direction:reverse}
+body.s-streaming .hero .eyebrow{color:var(--good)}
+body.s-streaming .hero .eyebrow .d{box-shadow:0 0 0 3px rgba(76,211,127,.2)}
+body.s-streaming .tile.tb{border:1px solid rgba(76,211,127,.6);color:var(--good)}
+body.s-streaming .link{background:linear-gradient(90deg,var(--accent),var(--good))}
+body.s-streaming .link i{background:var(--text);box-shadow:0 0 8px var(--accent);animation-duration:1.1s}
+body.s-streaming .stats{display:flex}
+body.s-streaming .chips{display:none}
+body.s-offline .hero{background:radial-gradient(520px 260px at 82% 50%,rgba(255,138,128,.08),transparent 70%),var(--surface)}
+body.s-offline .hero::after{background:linear-gradient(90deg,var(--error),transparent 60%)}
+body.s-offline .hero .eyebrow{color:var(--error)}
+body.s-offline .hero .eyebrow .d{box-shadow:0 0 0 3px rgba(255,138,128,.2)}
+body.s-offline .tile.pc{color:var(--error);border-color:var(--danger-line);box-shadow:none}
+body.s-offline .ring{display:none}
+body.s-offline .link{opacity:.5;background-image:linear-gradient(90deg,var(--line2) 30%,transparent 30%);background-size:12px 2px}
+body.s-offline .link i{display:none}
+body.s-offline .chips .d{background:var(--error)}
+body:not(.s-idle) .only-idle,body:not(.s-pending) .only-pending,body:not(.s-streaming) .only-streaming,body:not(.s-offline) .only-offline{display:none!important}
+body.s-offline .not-offline{display:none!important}
+
+/* ---------- Pair page lower grid ---------- */
+.grid2{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:18px;margin-top:22px}
+.card{border:1px solid var(--line);border-radius:14px;background:var(--surface)}
+.steps{padding:6px}
+.step{display:flex;gap:14px;align-items:flex-start;padding:10px 12px;border-radius:10px;transition:background .2s var(--ease)}
+.step:hover{background:var(--hover)}
+.step .n{flex:none;width:26px;height:26px;border-radius:13px;display:grid;place-items:center;font:700 12px var(--f-mono);
+  color:var(--accent);background:var(--highlight);box-shadow:inset 0 0 0 1px var(--menu-border)}
+.step b{display:block;font-size:13.5px;font-weight:600}
+.step span{color:var(--text-dim);font-size:12.5px}
+.step.now .n{background:var(--accent);color:var(--on-accent)}
+.step .end{margin-left:auto;align-self:center;color:var(--text-dim)}
+.steps.flash{animation:flash 1.2s var(--ease)}
+@keyframes flash{0%,100%{box-shadow:0 0 0 0 transparent}30%{box-shadow:0 0 0 2px var(--accent)}}
+.kv{padding:4px 14px}
+.kv .r{display:flex;align-items:center;gap:10px;height:31px;border-top:1px solid var(--line);font-size:12.5px}
+.kv .r:first-child{border-top:0}
+.kv .r>span:first-child{color:var(--text-dim);width:96px;flex:none}
+.kv .r b{font-weight:600}
+.kv .r .mono{font-size:12px}
+.kv .r .copy{margin-left:auto;opacity:0;width:24px;height:24px;border-radius:6px;display:grid;place-items:center;color:var(--text-dim)}
+.kv .r:hover .copy{opacity:1}
+.kv .r .copy:hover{background:var(--hover-strong);color:var(--text)}
+.kv .r .copy svg{width:14px;height:14px}
+.st-dot{display:inline-flex;align-items:center;gap:6px;color:var(--good);font-weight:600}
+.st-dot::before{content:"";width:7px;height:7px;border-radius:4px;background:currentColor}
+body.s-offline .st-dot{color:var(--error)}
+
+/* apps shelf */
+.shelf{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:14px;margin-top:0}
+.cap{position:relative;text-align:left;border-radius:12px;outline-offset:3px}
+.cap .art{position:relative;height:108px;border-radius:10px;overflow:hidden;border:1px solid var(--line);display:grid;place-items:center;
+  transition:transform .22s var(--ease),border-color .22s var(--ease),filter .22s var(--ease)}
+.cap:hover .art,.cap:focus-visible .art{transform:scale(1.03);border-color:var(--accent);filter:brightness(1.12)}
+.cap .art svg{width:34px;height:34px}
+.cap .art .L{font:800 46px/1 var(--f-display);letter-spacing:-2px}
+.cap .art .badge{position:absolute;left:8px;top:8px;font:700 9.5px var(--f-text);letter-spacing:1px;padding:2px 6px;border-radius:5px;
+  background:rgba(10,11,13,.7);color:var(--text-dim);border:1px solid var(--line2)}
+.cap .art .more{position:absolute;right:6px;top:6px;width:24px;height:24px;border-radius:6px;display:grid;place-items:center;background:rgba(10,11,13,.7);
+  color:var(--text);opacity:0;transition:opacity .2s var(--ease)}
+.cap:hover .more,.cap:focus-within .more{opacity:1}
+.cap .art .more svg{width:16px;height:16px}
+.cap .t{margin-top:7px;font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cap .c{font:11px var(--f-mono);color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.a1{background:linear-gradient(150deg,var(--surface-variant),var(--bg));color:var(--text-dim)}
+.a2{background:linear-gradient(140deg,var(--accent),var(--accent-2) 55%,var(--on-accent));color:var(--text)}
+.a3{background:radial-gradient(120% 90% at 20% 110%,rgba(26,159,255,.55),transparent 60%),linear-gradient(160deg,var(--line),var(--bg));color:var(--text)}
+.a4{background:radial-gradient(90% 90% at 80% 0%,rgba(242,244,247,.16),transparent 60%),linear-gradient(200deg,var(--line2),var(--bg));color:var(--text)}
+.a5{background:linear-gradient(150deg,var(--surface-variant),var(--bg));color:var(--text-dim)}
+.a6{border:1px dashed var(--line2)!important;background:transparent;color:var(--text-dim)}
+.cap:hover .a6{color:var(--accent)}
+
+/* ---------- Settings page ---------- */
+.search{position:relative;width:300px;height:32px}
+.search svg{position:absolute;left:9px;top:8px;width:16px;height:16px;color:var(--text-dim)}
+.search input{width:100%;height:100%;border-radius:9px;background:var(--surface-variant);border:1px solid var(--line2);padding:0 64px 0 32px;font-size:13px;
+  outline:none;transition:border-color .2s var(--ease),box-shadow .2s var(--ease)}
+.search input::placeholder{color:var(--text-dim)}
+.search input:focus{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.search .kc,.search .clr{position:absolute;right:7px;top:7px}
+.search .clr{display:none;top:5px;right:5px;width:22px;height:22px;border-radius:6px;place-items:center;color:var(--text-dim)}
+.search .clr:hover{background:var(--hover-strong);color:var(--text)}
+.search .clr svg{width:14px;height:14px}
+.search.has .kc{display:none}.search.has .clr{display:grid}
+.tabs{display:flex;gap:6px;align-items:center;margin-bottom:18px}
+.tab{height:32px;display:inline-flex;align-items:center;gap:7px;padding:0 13px;border-radius:16px;border:1px solid var(--line2);color:var(--text-dim);
+  font-weight:600;font-size:13px;transition:background .2s var(--ease),color .2s var(--ease),border-color .2s var(--ease)}
+.tab svg{width:16px;height:16px}
+.tab:hover{background:var(--tab-hover);color:var(--text)}
+.tab[aria-selected="true"]{border-color:var(--accent);background:var(--selected);color:var(--text)}
+.tab[aria-selected="true"] svg{color:var(--accent)}
+.tab .ct{font:600 11px var(--f-mono);color:var(--text-dim)}
+.tabs .note{margin-left:auto;color:var(--text-dim);font-size:12px;display:flex;align-items:center;gap:6px}
+.tabs .note svg{width:15px;height:15px;color:var(--good)}
+.cat-head{display:flex;align-items:center;gap:14px;padding:14px 16px;border:1px solid var(--line);border-radius:14px;margin-bottom:20px;
+  background:linear-gradient(100deg,rgba(26,159,255,.10),var(--surface) 45%)}
+.cat-head .ic{width:40px;height:40px;border-radius:11px;display:grid;place-items:center;background:var(--selected);color:var(--accent);box-shadow:inset 0 0 0 1px var(--menu-border)}
+.cat-head .ic svg{width:22px;height:22px}
+.cat-head h3{margin:0;font:700 18px var(--f-display)}
+.cat-head p{margin:1px 0 0;color:var(--text-dim);font-size:12.5px}
+.cat-head .chip{margin-left:auto}
+.sec{margin-bottom:22px}
+.rows{border:1px solid var(--line);border-radius:14px;background:var(--surface)}
+.row{display:grid;grid-template-columns:220px minmax(0,1fr);gap:20px;padding:13px 16px;border-top:1px solid var(--line);transition:background .2s var(--ease)}
+.row:first-child{border-top:0}
+.row:hover{background:rgba(255,255,255,.02)}
+.row .lab{font-weight:600;font-size:13.5px;padding-top:6px;line-height:1.35}
+.row .lab .crumb{display:block;font-weight:500;font-size:11.5px;color:var(--text-dim);margin-top:2px}
+.row .ctl{display:flex;flex-direction:column;gap:6px;align-items:flex-start;min-width:0}
+.row .desc{color:var(--text-dim);font-size:12.5px;max-width:560px;line-height:1.5}
+.row.dis .ctl>:first-child{opacity:.45;pointer-events:none}
+mark{background:rgba(26,159,255,.22);color:var(--text);border-radius:3px;padding:0 1px}
+.sel{min-width:240px;height:32px;display:inline-flex;align-items:center;justify-content:space-between;gap:12px;padding:0 8px 0 12px;border-radius:9px;
+  background:var(--surface-variant);border:1px solid var(--line2);font-weight:600;font-size:13px;transition:border-color .2s var(--ease),background .2s var(--ease)}
+.sel:hover{border-color:var(--text-dim)}
+.sel[aria-expanded="true"]{border-color:var(--accent)}
+.sel svg{width:18px;height:18px;color:var(--text-dim);transition:transform .18s var(--ease)}
+.sel[aria-expanded="true"] svg{transform:rotate(180deg)}
+.sel .auto{color:var(--text-dim);font-weight:500}
+.fld{display:inline-flex;align-items:center;height:32px;border-radius:9px;background:var(--surface-variant);border:1px solid var(--line2);overflow:hidden;
+  transition:border-color .2s var(--ease)}
+.fld:focus-within{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.fld input{background:transparent;border:0;outline:0;height:100%;padding:0 10px;width:140px;font:13px var(--f-mono);text-align:right}
+.fld input.txt{text-align:left;width:240px;font-family:var(--f-text)}
+.fld input::placeholder{color:var(--text-dim);opacity:.7}
+.fld .u{padding:0 10px;height:100%;display:grid;place-items:center;color:var(--text-dim);font-size:12px;border-left:1px solid var(--line2);background:rgba(10,11,13,.35)}
+.sw{position:relative;width:40px;height:22px;border-radius:11px;background:var(--surface-variant);border:1px solid var(--line2);transition:background .2s var(--ease),border-color .2s var(--ease);margin-top:5px}
+.sw::after{content:"";position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:8px;background:var(--text-dim);transition:transform .2s var(--ease),background .2s var(--ease)}
+.sw[aria-checked="true"]{background:var(--accent);border-color:var(--accent)}
+.sw[aria-checked="true"]::after{transform:translateX(18px);background:var(--on-accent)}
+.sw:hover{filter:brightness(1.15)}
+.related{display:flex;flex-wrap:wrap;gap:8px}
+.related button{height:30px;display:inline-flex;align-items:center;gap:6px;padding:0 10px 0 12px;border-radius:9px;border:1px solid var(--line2);background:var(--surface);
+  font-size:12.5px;font-weight:600;color:var(--text);transition:border-color .2s var(--ease),background .2s var(--ease)}
+.related button span{color:var(--text-dim);font-weight:500}
+.related button svg{width:16px;height:16px;color:var(--text-dim)}
+.related button:hover{border-color:var(--accent);background:var(--highlight)}
+.res-head{display:flex;align-items:center;gap:10px;margin:0 0 16px;color:var(--text-dim);font-size:13px}
+.res-head b{color:var(--text)}
+.empty{padding:40px;text-align:center;color:var(--text-dim);border:1px dashed var(--line2);border-radius:14px}
+.ph-page{display:grid;place-items:center;height:100%;color:var(--text-dim);text-align:center}
+.ph-page .tile{margin:0 auto 14px;color:var(--text-dim)}
+.ph-page h3{margin:0 0 4px;color:var(--text);font:700 18px var(--f-display)}
+
+/* ---------- Devices column ---------- */
+.dev{background:var(--surface);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0;position:relative}
+.dev-head{padding:14px 14px 10px;display:flex;align-items:center;gap:11px;
+  background:linear-gradient(180deg,rgba(26,159,255,.08),transparent)}
+.av{position:relative;width:38px;height:38px;flex:none;border-radius:10px;display:grid;place-items:center;background:var(--surface-variant);color:var(--text);
+  box-shadow:inset 0 0 0 1px var(--line2)}
+.av svg{width:20px;height:20px}
+.av .sd{position:absolute;right:-3px;bottom:-3px;width:12px;height:12px;border-radius:6px;background:var(--good);border:2.5px solid var(--surface)}
+body.s-offline .dev-head .av .sd{background:var(--error)}
+.dev-head .who{min-width:0;flex:1}
+.dev-head .who b{display:block;font:700 14px var(--f-display);letter-spacing:.2px}
+.dev-head .who span{font-size:12px;color:var(--good);font-weight:600}
+.dev-head .who span em{font-style:normal;color:var(--text-dim);font-weight:500}
+body.s-offline .dev-head .who span{color:var(--error)}
+.dev-filter{margin:0 14px 6px;position:relative;height:30px}
+.dev-filter svg{position:absolute;left:9px;top:7px;width:16px;height:16px;color:var(--text-dim)}
+.dev-filter input{width:100%;height:100%;border-radius:8px;background:var(--bg);border:1px solid var(--line);padding:0 10px 0 31px;font-size:12.5px;outline:0;
+  transition:border-color .2s var(--ease)}
+.dev-filter input:focus{border-color:var(--accent)}
+.dev-filter input::placeholder{color:var(--text-dim)}
+.dev-scroll{flex:1;overflow:auto;padding:4px 8px 10px;min-height:0;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
+.grp{margin-top:8px}
+.gh{width:100%;height:28px;display:flex;align-items:center;gap:8px;padding:0 6px;border-radius:7px;font-size:11px;font-weight:700;letter-spacing:1.3px;
+  text-transform:uppercase;color:var(--text-dim);transition:background .2s var(--ease)}
+.gh:hover{background:var(--hover)}
+.gh svg{width:16px;height:16px;transition:transform .2s var(--ease)}
+.gh[aria-expanded="false"] svg{transform:rotate(-90deg)}
+.gh .ct{font-family:var(--f-mono);font-weight:600;letter-spacing:0}
+.gh::after{content:"";flex:1;height:1px;background:var(--line);order:3}
+.gh .ct{order:2}
+.gh svg{order:4}
+.grp.pend .gh{color:var(--warning)}
+.grp.live .gh{color:var(--good)}
+.grp.on .gh{color:var(--accent)}
+.gbody{display:grid;grid-template-rows:1fr;transition:grid-template-rows .25s var(--ease)}
+.gbody>div{overflow:hidden;min-height:0}
+.gh[aria-expanded="false"]+.gbody{grid-template-rows:0fr}
+.drow{position:relative;display:flex;align-items:center;gap:10px;height:50px;padding:0 6px;border-radius:9px;cursor:default;transition:background .2s var(--ease)}
+.drow:hover,.drow.ctx{background:var(--hover-strong)}
+.drow .av{width:34px;height:34px;border-radius:9px;color:var(--text-dim)}
+.drow .av svg{width:18px;height:18px}
+.drow .av::before{content:"";position:absolute;left:-1px;top:4px;bottom:4px;width:3px;border-radius:2px;background:var(--line2)}
+.drow .meta{flex:1;min-width:0}
+.drow .nm{display:block;font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text-dim)}
+.drow .sub{display:block;font-size:11.5px;color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.drow.on .av{color:var(--accent);box-shadow:inset 0 0 0 1px var(--menu-border)}
+.drow.on .av::before{background:var(--accent)}
+.drow.on .nm,.drow.on .sub{color:var(--accent)}
+.drow.on .nm{color:var(--text)}
+.drow.live .av{color:var(--good);box-shadow:inset 0 0 0 1px rgba(76,211,127,.35)}
+.drow.live .av::before{background:var(--good)}
+.drow.live .nm{color:var(--text)}
+.drow.live .sub{color:var(--good)}
+.drow .mb{width:28px;height:28px;border-radius:7px;display:grid;place-items:center;color:var(--text-dim);opacity:.55;transition:opacity .2s var(--ease),background .2s var(--ease)}
+.drow:hover .mb,.drow .mb:focus-visible,.drow.ctx .mb{opacity:1}
+.drow .mb:hover{background:var(--hover-strong);color:var(--text)}
+.drow .mb svg{width:18px;height:18px}
+.drow input.ren{flex:1;min-width:0;height:28px;border-radius:7px;background:var(--bg);border:1px solid var(--accent);padding:0 8px;font-size:13px;font-weight:600;outline:0}
+.meter{display:flex;gap:2px;align-items:flex-end;height:14px;margin-right:2px}
+.meter i{width:3px;border-radius:1px;background:var(--good);animation:eq 1.1s var(--ease) infinite alternate}
+.meter i:nth-child(1){height:6px}.meter i:nth-child(2){height:12px;animation-delay:.2s}.meter i:nth-child(3){height:9px;animation-delay:.4s}.meter i:nth-child(4){height:13px;animation-delay:.1s}
+@keyframes eq{to{transform:scaleY(.45)}}
+.meter i{transform-origin:bottom}
+body.s-offline .drow{opacity:.55}
+body.s-offline .drow .sub{color:var(--text-dim)!important}
+
+/* pending card */
+.req{margin:4px 2px 2px;padding:10px;border-radius:12px;border:1px solid rgba(255,181,71,.38);
+  background:linear-gradient(180deg,rgba(255,181,71,.08),rgba(255,181,71,.02))}
+.req .top{display:flex;align-items:center;gap:10px}
+.req .av{width:34px;height:34px;border-radius:9px;color:var(--warning);box-shadow:inset 0 0 0 1px rgba(255,181,71,.45)}
+.req .av svg{width:18px;height:18px}
+.req .top b{display:block;font-size:13px}
+.req .top span{font-size:11.5px;color:var(--warning)}
+.req .top .t{margin-left:auto;font:11px var(--f-mono);color:var(--text-dim);align-self:flex-start;margin-top:2px}
+.req .lbl{font-size:12px;color:var(--text-dim);margin:10px 0 6px}
+.pin{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.pin input{height:44px;width:100%;border-radius:9px;background:var(--bg);border:1px solid var(--line2);text-align:center;font:700 20px var(--f-mono);outline:0;
+  caret-color:var(--accent);transition:border-color .15s var(--ease),box-shadow .15s var(--ease)}
+.pin input:focus{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.pin input.f{border-color:var(--line2);background:var(--surface-variant)}
+.pin.err input{border-color:var(--error);animation:shake .3s}
+@keyframes shake{25%{transform:translateX(-3px)}75%{transform:translateX(3px)}}
+.req .bt{display:flex;gap:6px;margin-top:8px;align-items:center}
+.req .bt .btn-primary{flex:1;justify-content:center}
+.req .bt .hint{font-size:11px;color:var(--text-dim);display:flex;align-items:center;gap:5px;margin-top:8px}
+
+.dev-foot{padding:10px 14px 12px;border-top:1px solid var(--line);display:flex;gap:8px;background:var(--surface)}
+.dev-foot .btn-primary{flex:1;justify-content:center}
+
+/* ---------- Status strip ---------- */
+.strip{display:flex;align-items:center;gap:14px;padding:0 10px 0 14px;background:var(--surface);border-top:1px solid var(--line);font-size:12px;color:var(--text-dim);white-space:nowrap;min-width:0}
+.strip .s1{display:flex;align-items:center;gap:7px;color:var(--text)}
+.strip .s1 .d{width:7px;height:7px;border-radius:4px;background:var(--good);box-shadow:0 0 6px rgba(76,211,127,.6)}
+body.s-offline .strip .s1 .d{background:var(--error);box-shadow:none}
+.strip .vs{width:1px;height:14px;background:var(--line2)}
+.strip .stream{display:flex;align-items:center;gap:8px;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.strip .stream b{color:var(--text);font-weight:600}
+.strip .bar{width:80px;height:4px;border-radius:2px;background:var(--surface-variant);overflow:hidden;flex:none}
+.strip .bar i{display:block;height:100%;width:68%;background:linear-gradient(90deg,var(--accent),var(--good))}
+.strip .sp{flex:1}
+.strip .req-btn{display:none;align-items:center;gap:6px;height:20px;padding:0 8px;border-radius:10px;background:rgba(255,181,71,.12);color:var(--warning);font-weight:600}
+body.s-pending .strip .req-btn{display:inline-flex}
+.strip .req-btn:hover{background:rgba(255,181,71,.2)}
+.strip .lnk{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:6px;color:var(--accent);font-weight:600}
+.strip .lnk svg{width:15px;height:15px}
+.strip .lnk:hover{background:var(--highlight)}
+
+/* ---------- Menus, popovers, toast ---------- */
+.menu{position:fixed;z-index:60;min-width:190px;padding:5px;border-radius:12px;background:var(--surface-variant);border:1px solid var(--menu-border);
+  box-shadow:0 18px 48px var(--shadow);transform-origin:top left;animation:mopen .18s var(--ease)}
+.menu[hidden]{display:none}
+@keyframes mopen{from{opacity:0;transform:scale(.94)}}
+.menu .mh{padding:6px 9px 6px;font-size:11px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:var(--text-dim);max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.menu button{width:100%;height:32px;display:flex;align-items:center;gap:10px;padding:0 9px;border-radius:8px;font-size:13px;text-align:left;transition:background .15s var(--ease)}
+.menu button svg{width:17px;height:17px;color:var(--text-dim)}
+.menu button:hover,.menu button:focus-visible{background:var(--tab-hover);outline:0}
+.menu button .kc{margin-left:auto}
+.menu button .ck{margin-left:auto;color:var(--accent)}
+.menu button.on{color:var(--text);font-weight:600}
+.menu button.danger,.menu button.danger svg{color:var(--error)}
+.menu button.danger:hover{background:rgba(255,138,128,.1)}
+.menu hr{border:0;height:1px;background:var(--line2);margin:4px 2px}
+.confirm{position:fixed;z-index:61;width:268px;padding:14px;border-radius:12px;background:var(--surface-variant);border:1.5px solid var(--error);
+  box-shadow:0 18px 48px var(--shadow);animation:mopen .18s var(--ease)}
+.confirm[hidden]{display:none}
+.confirm p{margin:0 0 12px;font-size:13px;line-height:1.45}
+.confirm p b{font-weight:600}
+.confirm .bt{display:flex;justify-content:flex-end;gap:6px}
+.confirm .go{background:var(--error);color:var(--on-accent);font-weight:700}
+.confirm .go:hover{filter:brightness(1.08)}
+.toast{position:absolute;right:316px;bottom:42px;z-index:50;display:flex;align-items:center;gap:10px;padding:9px 12px 9px 10px;border-radius:10px;
+  background:var(--surface-variant);border:1px solid var(--line2);box-shadow:0 14px 36px var(--shadow);font-size:13px;
+  transform:translateY(8px);opacity:0;pointer-events:none;transition:opacity .2s var(--ease),transform .2s var(--ease)}
+.toast.show{opacity:1;transform:none}
+.toast svg{width:18px;height:18px;color:var(--good)}
+
+/* ---------- Responsive (container) ---------- */
+@container win (max-width:1100px){
+  .body{grid-template-columns:200px minmax(0,1fr) 0}
+  .dev{position:absolute;right:0;top:41px;bottom:28px;width:300px;z-index:30;box-shadow:-20px 0 40px var(--shadow);transform:translateX(100%);transition:transform .25s var(--ease)}
+  .win.dev-open .dev{transform:none}
+  .dev-pill{display:inline-flex}
+  .hero{grid-template-columns:1fr}
+  .viz{display:none}
+  .toast{right:16px}
+}
+@container win (max-width:820px){
+  .body{grid-template-columns:56px minmax(0,1fr) 0}
+  .nav{padding:12px 8px}
+  .nav-item span,.nav-item .kc,.nav-badge,.host-mini,.act-h,.feed,.nav .nav-sep,.btn-quiet span,.tb-brand span{display:none!important}
+  .nav-pill::before{left:-8px}
+  .grid2{grid-template-columns:1fr}
+  .shelf{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .row{grid-template-columns:1fr;gap:6px}
+  .search{width:180px}
+  .chips{display:none}
+  .stats{flex-wrap:wrap;width:auto}
+  .tabs{flex-wrap:wrap}
+  .tabs .note,.strip .stream,.strip .vs{display:none}
+}
+
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important}
+}
+</style>
+</head>
+<body class="s-idle boot">
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-add" viewBox="0 0 24 24"><path d="M11 13H5v-2h6V5h2v6h6v2h-6v6h-2z"/></symbol>
+    <symbol id="i-apps" viewBox="0 0 24 24"><path d="M4.588 19.413Q4 18.825 4 18t.588-1.412T6 16t1.413.588T8 18t-.587 1.413T6 20t-1.412-.587m6 0Q10 18.825 10 18t.588-1.412T12 16t1.413.588T14 18t-.587 1.413T12 20t-1.412-.587m6 0Q16 18.825 16 18t.588-1.412T18 16t1.413.588T20 18t-.587 1.413T18 20t-1.412-.587m-12-6Q4 12.825 4 12t.588-1.412T6 10t1.413.588T8 12t-.587 1.413T6 14t-1.412-.587m6 0Q10 12.825 10 12t.588-1.412T12 10t1.413.588T14 12t-.587 1.413T12 14t-1.412-.587m6 0Q16 12.825 16 12t.588-1.412T18 10t1.413.588T20 12t-.587 1.413T18 14t-1.412-.587m-12-6Q4 6.825 4 6t.588-1.412T6 4t1.413.588T8 6t-.587 1.413T6 8t-1.412-.587m6 0Q10 6.825 10 6t.588-1.412T12 4t1.413.588T14 6t-.587 1.413T12 8t-1.412-.587m6 0Q16 6.825 16 6t.588-1.412T18 4t1.413.588T20 6t-.587 1.413T18 8t-1.412-.587"/></symbol>
+    <symbol id="i-build" viewBox="0 0 24 24"><path d="m17.15 20.7l-6.05-6.1q-.5.2-1.012.3T9 15q-2.5 0-4.250-1.75T3 9q0-.9.25-1.712t.7-1.538L7.6 9.4l1.8-1.8l-3.65-3.65q.725-.45 1.538-.7T9 3q2.5 0 4.25 1.75T15 9q0 .575-.1 1.088t-.3 1.012l6.1 6.05q.3.3.3.725t-.3.725l-2.1 2.1q-.3.3-.725.3t-.725-.3"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m10.6 16.6l7.05-7.05l-1.4-1.4l-5.65 5.65l-2.85-2.85l-1.4 1.4zM12 22q-2.075 0-3.9-.788t-3.175-2.137T2.788 15.9T2 12t.788-3.9t2.137-3.175T8.1 2.788T12 2t3.9.788t3.175 2.137T21.213 8.1T22 12t-.788 3.9t-2.137 3.175t-3.175 2.138T12 22"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6.4 19L5 17.6l5.6-5.6L5 6.4L6.4 5l5.6 5.6L17.6 5L19 6.4L13.4 12l5.6 5.6l-1.4 1.4l-5.6-5.6z"/></symbol>
+    <symbol id="i-cloudoff" viewBox="0 0 24 24"><path d="M19.8 22.6L17.15 20H6.5q-2.3 0-3.9-1.6T1 14.5q0-1.925 1.188-3.425T5.25 9.15q.075-.2.15-.387t.15-.413L1.4 4.2l1.4-1.4l18.4 18.4zm1.8-3.850L8.05 5.225q.875-.6 1.863-.912T12 4q2.925 0 4.963 2.038T19 11q1.725.2 2.863 1.488T23 15.5q0 .975-.375 1.813T21.6 18.75"/></symbol>
+    <symbol id="i-delete" viewBox="0 0 24 24"><path d="M7 21q-.825 0-1.412-.587T5 19V6H4V4h5V3h6v1h5v2h-1v13q0 .825-.587 1.413T17 21zm2-4h2V8H9zm4 0h2V8h-2z"/></symbol>
+    <symbol id="i-description" viewBox="0 0 24 24"><path d="M8 18h8v-2H8zm0-4h8v-2H8zm-2 8q-.825 0-1.412-.587T4 20V4q0-.825.588-1.412T6 2h8l6 6v12q0 .825-.587 1.413T18 22zm7-13h5l-5-5z"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M3 21v-4.25L16.2 3.575q.3-.275.663-.425t.762-.15t.775.15t.65.45L20.425 5q.3.275.438.65T21 6.4q0 .4-.137.763t-.438.662L7.25 21zM17.6 7.8L19 6.4L17.6 5l-1.4 1.4z"/></symbol>
+    <symbol id="i-esports" viewBox="0 0 24 24"><path d="M4.55 19q-1.275 0-1.975-.888T2.05 15.950l1.05-7.5q.225-1.5 1.338-2.475T7.05 5h9.9q1.5 0 2.613.975T20.9 8.45l1.05 7.5q.175 1.275-.525 2.163T19.45 19q-.525 0-.975-.187t-.825-.563L15.4 16H8.6l-2.25 2.25q-.375.375-.825.563T4.55 19m13.163-6.288Q18 12.425 18 12t-.288-.712T17 11t-.712.288T16 12t.288.713T17 13t.713-.288m-2-3Q16 9.426 16 9t-.288-.712T15 8t-.712.288T14 9t.288.713T15 10t.713-.288M7.75 13h1.5v-1.75H11v-1.5H9.25V8h-1.5v1.75H6v1.5h1.75z"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M12 15.4l-6-6L7.4 8l4.6 4.6L16.6 8L18 9.4z"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><path d="M11 17h2v-6h-2zm1-8q.425 0 .713-.288T13 8t-.288-.712T12 7t-.712.288T11 8t.288.713T12 9m0 13q-2.075 0-3.9-.788t-3.175-2.137T2.788 15.9T2 12t.788-3.9t2.137-3.175T8.1 2.788T12 2t3.9.788t3.175 2.137T21.213 8.1T22 12t-.788 3.9t-2.137 3.175t-3.175 2.138T12 22"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M11 17H7q-2.075 0-3.537-1.463T2 12t1.463-3.537T7 7h4v2H7q-1.25 0-2.125.875T4 12t.875 2.125T7 15h4zm-3-4v-2h8v2zm5 4v-2h4q1.25 0 2.125-.875T20 12t-.875-2.125T17 9h-4V7h4q2.075 0 3.538 1.463T22 12t-1.463 3.538T17 17z"/></symbol>
+    <symbol id="i-linkoff" viewBox="0 0 24 24"><path d="m19.25 16.45l-1.5-1.55q1-.275 1.625-1.063T20 12q0-1.25-.875-2.125T17 9h-4V7h4q2.075 0 3.538 1.463T22 12q0 1.425-.737 2.625T19.25 16.45M15.85 13l-2-2H16v2zm3.950 9.6L1.4 4.2l1.4-1.4l18.4 18.4zM11 17H7q-2.075 0-3.537-1.463T2 12q0-1.725 1.050-3.075t2.7-1.775L7.6 9H7q-1.25 0-2.125.875T4 12t.875 2.125T7 15h4zm-3-4v-2h1.625l1.975 2z"/></symbol>
+    <symbol id="i-maximize" viewBox="0 0 24 24"><path d="M5 21q-.825 0-1.412-.587T3 19V5q0-.825.588-1.412T5 3h14q.825 0 1.413.588T21 5v14q0 .825-.587 1.413T19 21zm0-2h14V5H5z"/></symbol>
+    <symbol id="i-minimize" viewBox="0 0 24 24"><path d="M5 13v-2h14v2z"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><path d="M6 21v-2l1-1H4q-.825 0-1.412-.587T2 16V5q0-.825.588-1.412T4 3h16q.825 0 1.413.588T22 5v11q0 .825-.587 1.413T20 18h-3l1 1v2z"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><path d="M6 14q-.825 0-1.412-.587T4 12t.588-1.412T6 10t1.413.588T8 12t-.587 1.413T6 14m6 0q-.825 0-1.412-.587T10 12t.588-1.412T12 10t1.413.588T14 12t-.587 1.413T12 14m6 0q-.825 0-1.412-.587T16 12t.588-1.412T18 10t1.413.588T20 12t-.587 1.413T18 14"/></symbol>
+    <symbol id="i-power" viewBox="0 0 24 24"><path d="M11 13V2h2v11zm1 8q-1.875 0-3.512-.712t-2.85-1.925t-1.925-2.85T3 12q0-2.075.888-3.9T6.4 5l1.4 1.4q-1.3 1-2.050 2.475T5 12q0 2.925 2.038 4.963T12 19t4.963-2.037T19 12q0-1.65-.725-3.137T16.2 6.4L17.6 5q1.625 1.275 2.513 3.1T21 12q0 1.875-.712 3.513t-1.925 2.85t-2.85 1.925T12 21"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M12 20q-3.35 0-5.675-2.325T4 12t2.325-5.675T12 4q1.725 0 3.3.712T18 6.75V4h2v7h-7V9h4.2q-.8-1.4-2.187-2.2T12 6Q9.5 6 7.750 7.750T6 12t1.75 4.25T12 18q1.925 0 3.475-1.1T17.65 14h2.1q-.7 2.65-2.85 4.325T12 20"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><path d="M19.6 21l-6.3-6.3q-.75.6-1.725.95T9.5 16q-2.725 0-4.612-1.888T3 9.5t1.888-4.612T9.5 3t4.613 1.888T16 9.5q0 1.1-.35 2.075T14.7 13.3l6.3 6.3zM9.5 14q1.875 0 3.188-1.312T14 9.5t-1.312-3.187T9.5 5T6.313 6.313T5 9.5t1.313 3.188T9.5 14"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="m9.25 22l-.4-3.2q-.325-.125-.612-.3t-.563-.375L4.7 19.375l-2.75-4.75l2.575-1.95Q4.5 12.5 4.5 12.338v-.675q0-.163.025-.338L1.95 9.375l2.75-4.75l2.975 1.25q.275-.2.575-.375t.6-.3l.4-3.2h5.5l.4 3.2q.325.125.613.3t.562.375l2.975-1.25l2.75 4.750l-2.575 1.95q.025.175.025.338v.674q0 .163-.05.338l2.575 1.95l-2.75 4.75l-2.95-1.25q-.275.2-.575.375t-.6.3l-.4 3.2zm2.8-6.5q1.45 0 2.475-1.025T15.55 12t-1.025-2.475T12.05 8.5q-1.475 0-2.488 1.025T8.55 12t1.013 2.475t2.487 1.025"/></symbol>
+    <symbol id="i-tablet" viewBox="0 0 24 24"><path d="M5 23q-.825 0-1.412-.587T3 21V3q0-.825.588-1.412T5 1h14q.825 0 1.413.588T21 3v18q0 .825-.587 1.413T19 23zm5-3h4v-1h-4zm-5-4h14V6H5z"/></symbol>
+    <symbol id="i-tune" viewBox="0 0 24 24"><path d="M11 21v-6h2v2h8v2h-8v2zm-8-2v-2h6v2zm4-4v-2H3v-2h4V9h2v6zm4-2v-2h10v2zm4-4V3h2v2h4v2h-4v2zM3 7V5h10v2z"/></symbol>
+    <symbol id="i-warning" viewBox="0 0 24 24"><path d="M1 21L12 2l11 19zm11.713-3.287Q13 17.425 13 17t-.288-.712T12 16t-.712.288T11 17t.288.713T12 18t.713-.288M11 15h2v-5h-2z"/></symbol>
+    <symbol id="i-videocam" viewBox="0 0 24 24"><path d="M4 20q-.825 0-1.412-.587T2 18V6q0-.825.588-1.412T4 4h12q.825 0 1.413.588T18 6v4.5l4-4v11l-4-4V18q0 .825-.587 1.413T16 20z"/></symbol>
+    <symbol id="i-keyboard" viewBox="0 0 24 24"><path d="M4 19q-.825 0-1.412-.587T2 17V7q0-.825.588-1.412T4 5h16q.825 0 1.413.588T22 7v10q0 .825-.587 1.413T20 19zm4-3h8v-2H8zm-3-3h2v-2H5zm3 0h2v-2H8zm3 0h2v-2h-2zm3 0h2v-2h-2zm3 0h2v-2h-2zM5 10h2V8H5zm3 0h2V8H8zm3 0h2V8h-2zm3 0h2V8h-2zm3 0h2V8h-2z"/></symbol>
+    <symbol id="i-volume" viewBox="0 0 24 24"><path d="M14 20.725v-2.05q2.25-.65 3.625-2.5t1.375-4.2t-1.375-4.2T14 5.275v-2.05q3.1.7 5.05 3.138T21 11.975t-1.95 5.613T14 20.725M3 15V9h4l5-5v16l-5-5zm11 1V7.950q1.175.55 1.838 1.65T16.5 12q0 1.275-.663 2.363T14 16"/></symbol>
+    <symbol id="i-lan" viewBox="0 0 24 24"><path d="M3 22v-7h3v-4h5V9H8V2h8v7h-3v2h5v4h3v7h-8v-7h3v-2H8v2h3v7z"/></symbol>
+    <symbol id="i-cast" viewBox="0 0 24 24"><path d="M2 20v-3q1.25 0 2.125.875T5 20zm5 0q0-2.075-1.463-3.537T2 15v-2q2.925 0 4.963 2.038T9 20zm4 0q0-1.875-.712-3.512t-1.926-2.85t-2.85-1.925T2 11V9q2.275 0 4.275.863t3.5 2.362t2.363 3.5T13 20zm4 0q0-2.7-1.025-5.062t-2.787-4.126t-4.126-2.787T2 7V6q0-.825.588-1.412T4 4h16q.825 0 1.413.588T22 6v12q0 .825-.587 1.413T20 20z"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="M12.6 12L8 7.4L9.4 6l6 6l-6 6L8 16.6z"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><path d="M6 22q-.825 0-1.412-.587T4 20V10q0-.825.588-1.412T6 8h1V6q0-2.075 1.463-3.537T12 1t3.538 1.463T17 6v2h1q.825 0 1.413.588T20 10v10q0 .825-.587 1.413T18 22zm7.413-5.587Q14 15.825 14 15t-.587-1.412T12 13t-1.412.588T10 15t.588 1.413T12 17t1.413-.587M9 8h6V6q0-1.25-.875-2.125T12 3t-2.125.875T9 6z"/></symbol>
+    <symbol id="i-tv" viewBox="0 0 24 24"><path d="M8 21v-2H4q-.825 0-1.412-.587T2 17V5q0-.825.588-1.412T4 3h16q.825 0 1.413.588T22 5v12q0 .825-.587 1.413T20 19h-4v2z"/></symbol>
+    <symbol id="i-laptop" viewBox="0 0 24 24"><path d="M0 20v-2h4v-1q-.825 0-1.412-.587T2 15V5q0-.825.588-1.412T4 3h16q.825 0 1.413.588T22 5v10q0 .825-.587 1.413T20 17v1h4v2z"/></symbol>
+    <symbol id="i-schedule" viewBox="0 0 24 24"><path d="m15.3 16.7l1.4-1.4l-3.7-3.7V7h-2v5.4zM12 22q-2.075 0-3.9-.788t-3.175-2.137T2.788 15.9T2 12t.788-3.9t2.137-3.175T8.1 2.788T12 2t3.9.788t3.175 2.137T21.213 8.1T22 12t-.788 3.9t-2.137 3.175t-3.175 2.138T12 22"/></symbol>
+    <symbol id="i-logo" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11"/><circle cx="12" cy="12" r="8.2" fill="#0A0B0D"/><g stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 5.6v12.8M5.6 12h12.8M7.5 7.5l9 9M16.5 7.5l-9 9"/></g><circle cx="12" cy="12" r="2"/></symbol>
+  </defs>
+</svg>
+
+<!-- Preview state switcher: not part of the product -->
+<div class="preview" role="group" aria-label="Preview state">
+  <span class="lbl">Preview state</span>
+  <div class="seg" id="stateSeg">
+    <button data-state="idle" aria-pressed="true">Idle</button>
+    <button data-state="pending" aria-pressed="false">Pending request</button>
+    <button data-state="streaming" aria-pressed="false">Streaming</button>
+    <button data-state="offline" aria-pressed="false">Offline</button>
+  </div>
+  <span class="tips">Right-click a device &middot; Ctrl+1 / Ctrl+3 switch pages &middot; try &ldquo;hdr&rdquo; in Settings search</span>
+</div>
+
+<div class="win" id="win">
+  <!-- Title bar: drag area only, no page actions -->
+  <header class="titlebar">
+    <div class="tb-brand"><svg class="logo" aria-hidden="true"><use href="#i-logo"/></svg><b>ClueHost</b><span>PC-DE-PRUEBA</span></div>
+    <div class="tb-drag"></div>
+    <div class="caps">
+      <button aria-label="Minimize"><svg class="i"><use href="#i-minimize"/></svg></button>
+      <button aria-label="Maximize"><svg class="i"><use href="#i-maximize"/></svg></button>
+      <button class="x" aria-label="Close"><svg class="i"><use href="#i-close"/></svg></button>
+    </div>
+  </header>
+
+  <div class="body">
+    <!-- Left nav -->
+    <nav class="nav" aria-label="Sections">
+      <div class="nav-list" id="navList">
+        <div class="nav-pill" id="navPill"></div>
+        <button class="nav-item" data-page="pair" aria-current="page"><svg class="i"><use href="#i-link"/></svg><span>Pair</span><em class="nav-badge">1</em><kbd class="kc">Ctrl 1</kbd></button>
+        <button class="nav-item" data-page="apps"><svg class="i"><use href="#i-apps"/></svg><span>Apps</span><kbd class="kc">Ctrl 2</kbd></button>
+        <button class="nav-item" data-page="settings"><svg class="i"><use href="#i-settings"/></svg><span>Settings</span><kbd class="kc">Ctrl 3</kbd></button>
+        <button class="nav-item" data-page="logs"><svg class="i"><use href="#i-description"/></svg><span>Logs</span><kbd class="kc">Ctrl 4</kbd></button>
+        <button class="nav-item" data-page="maintenance"><svg class="i"><use href="#i-build"/></svg><span>Maintenance</span><kbd class="kc">Ctrl 5</kbd></button>
+      </div>
+      <div class="nav-sep"></div>
+      <div class="act-h">Activity</div>
+      <ul class="feed">
+        <li class="only-pending"><i style="background:var(--warning)"></i><span><b>Galaxy Tab S9</b> asked to pair</span><time>now</time></li>
+        <li class="only-streaming"><i style="background:var(--good)"></i><span><b>Tablet de Daniel</b> started streaming</span><time>14:02</time></li>
+        <li class="only-offline"><i style="background:var(--error)"></i><span>Lost the host service</span><time>14:31</time></li>
+        <li><i style="background:var(--accent)"></i><span><b>Tablet de Daniel</b> connected</span><time>13:58</time></li>
+        <li><i></i><span>Settings saved</span><time>13:40</time></li>
+        <li><i></i><span><b>Tele del living</b> disconnected</span><time>Yesterday</time></li>
+      </ul>
+      <div class="nav-foot">
+        <div class="host-mini">
+          <div class="r"><span>Version</span><b class="mono">2026.12.1</b></div>
+          <div class="r"><span>Service</span><b class="st-dot not-offline">Running</b><b class="only-offline" style="color:var(--error)">Stopped</b></div>
+        </div>
+        <button class="btn-quiet" id="restartBtn" data-tip="Restart the host" data-tip-up><svg class="i"><use href="#i-power"/></svg><span>Restart host</span></button>
+      </div>
+    </nav>
+
+    <!-- Center -->
+    <main class="main">
+      <!-- PAIR -->
+      <div class="ph" data-for="pair">
+        <h1>Pair</h1>
+        <span class="crumb"><span class="dot"></span>Host overview</span>
+        <span class="sp"></span>
+        <button class="dev-pill" data-devpill><span class="d"></span><span class="devcount">3 devices</span></button>
+        <button class="ibtn" data-refresh data-tip="Refresh  F5" aria-label="Refresh"><svg class="i"><use href="#i-refresh"/></svg></button>
+      </div>
+      <section class="page" id="page-pair" data-page-body="pair">
+        <!-- Hero: live state + primary action -->
+        <div class="hero">
+          <div class="hero-copy">
+            <div class="eyebrow">
+              <span class="d"></span>
+              <span class="only-idle">This PC &middot; Ready</span>
+              <span class="only-pending">Pairing request &middot; 1 pending</span>
+              <span class="only-streaming">Streaming now</span>
+              <span class="only-offline">Host offline</span>
+            </div>
+            <h2>
+              <span class="only-idle">Waiting for a request</span>
+              <span class="only-pending">Galaxy Tab S9 wants to pair</span>
+              <span class="only-streaming">Tablet de Daniel</span>
+              <span class="only-offline">Not connected to the host</span>
+            </h2>
+            <p class="sub">
+              <span class="only-idle">Open Clue on your tablet and pick this PC.</span>
+              <span class="only-pending">Enter the PIN shown on the tablet. The field is ready in the Devices column.</span>
+              <span class="only-streaming">Desktop &middot; started 42 min ago</span>
+              <span class="only-offline">Check that the ClueHost service is running on this PC.</span>
+            </p>
+            <div class="stats" aria-label="Stream">
+              <div><small>Resolution</small><b>1920x1200</b></div>
+              <div><small>Frame rate</small><b>120 fps</b></div>
+              <div><small>Codec</small><b>HEVC Main10</b></div>
+              <div><small>Bitrate</small><b>40 Mbps</b></div>
+            </div>
+            <div class="acts">
+              <button class="btn btn-primary btn-big only-idle" data-pairdev><svg class="i"><use href="#i-add"/></svg>Pair a device</button>
+              <button class="btn btn-primary btn-big only-pending" id="goPin"><svg class="i"><use href="#i-chev"/></svg>Enter PIN</button>
+              <button class="btn btn-text only-pending" data-notnow>Not now <kbd class="kc">Esc</kbd></button>
+              <button class="btn btn-danger only-streaming" id="endStream"><svg class="i"><use href="#i-close"/></svg>End stream</button>
+              <button class="btn btn-sec only-streaming" data-goto="settings"><svg class="i"><use href="#i-tune"/></svg>Stream settings</button>
+              <button class="btn btn-primary btn-big only-offline" data-refresh><svg class="i"><use href="#i-refresh"/></svg>Try again</button>
+              <button class="btn btn-sec only-offline" data-goto="logs"><svg class="i"><use href="#i-description"/></svg>Open logs</button>
+              <div class="chips">
+                <span class="chip"><span class="d"></span><b class="pcount">3</b> paired</span>
+                <span class="chip only-idle">Not streaming</span>
+                <span class="chip only-pending">Not streaming</span>
+                <span class="chip only-offline">Service stopped</span>
+              </div>
+            </div>
+          </div>
+          <div class="viz" aria-hidden="true">
+            <div class="node">
+              <div class="tile pc"><span class="ring"></span><span class="ring b"></span>
+                <svg class="i not-offline"><use href="#i-monitor"/></svg><svg class="i only-offline"><use href="#i-cloudoff"/></svg></div>
+              <span class="nm">PC-DE-PRUEBA</span><span class="st">This PC</span>
+            </div>
+            <div class="link"><i></i><i></i><i></i></div>
+            <div class="node">
+              <div class="tile tb"><span class="ring only-pending"></span><svg class="i"><use href="#i-tablet"/></svg></div>
+              <span class="nm only-idle">Your tablet</span><span class="nm only-offline">Your tablet</span>
+              <span class="nm only-pending">Galaxy Tab S9</span><span class="nm only-streaming">Tablet de Daniel</span>
+              <span class="st only-idle">Clue app</span><span class="st only-offline">Unreachable</span>
+              <span class="st only-pending">PIN needed</span><span class="st only-streaming">40 Mbps</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid2">
+          <div>
+            <div class="sh">How to pair</div>
+            <div class="card steps" id="steps">
+              <div class="step"><span class="n">1</span><div><b>Open Clue on your tablet</b><span>Same Wi-Fi or wired network as this PC.</span></div></div>
+              <div class="step"><span class="n">2</span><div><b>Pick PC-DE-PRUEBA</b><span>It shows under Hosts nearby. Or add 192.168.1.40.</span></div></div>
+              <div class="step" id="step3"><span class="n">3</span><div><b>Type the PIN in Devices</b><span>The request appears on the right with the PIN field ready.</span></div><svg class="i end"><use href="#i-chev"/></svg></div>
+            </div>
+          </div>
+          <div>
+            <div class="sh">This PC</div>
+            <div class="card kv">
+              <div class="r"><span>Name</span><b>PC-DE-PRUEBA</b></div>
+              <div class="r"><span>Status</span><b class="st-dot not-offline">Connected, Ready</b><b class="st-dot only-offline">Not connected</b></div>
+              <div class="r"><span>Address</span><b class="mono">192.168.1.40:47989</b><button class="copy" data-tip="Copy address" aria-label="Copy address"><svg class="i"><use href="#i-link"/></svg></button></div>
+              <div class="r"><span>Encoder</span><b>NVIDIA NVENC</b></div>
+              <div class="r"><span>Security</span><b>Pairing on &middot; LAN encryption off</b></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="sh" style="margin-top:22px">Apps on this PC <button class="act" data-goto="apps">Manage apps</button></div>
+        <div class="shelf" id="shelf">
+          <div class="cap" tabindex="0" data-app="Desktop"><div class="art a1"><span class="badge">SYSTEM</span><svg class="i"><use href="#i-monitor"/></svg><button class="more" aria-label="Desktop options"><svg class="i"><use href="#i-more"/></svg></button></div><div class="t">Desktop</div><div class="c">System</div></div>
+          <div class="cap" tabindex="0" data-app="Steam Big Picture"><div class="art a2"><svg class="i"><use href="#i-esports"/></svg><button class="more" aria-label="Steam Big Picture options"><svg class="i"><use href="#i-more"/></svg></button></div><div class="t">Steam Big Picture</div><div class="c">steam://open/bigpicture</div></div>
+          <div class="cap" tabindex="0" data-app="Cyberpunk 2077"><div class="art a3"><span class="L">C</span><button class="more" aria-label="Cyberpunk 2077 options"><svg class="i"><use href="#i-more"/></svg></button></div><div class="t">Cyberpunk 2077</div><div class="c" title="&quot;C:\Program Files (x86)\Steam\steamapps\common\Cyberpunk 2077\bin\x64\Cyberpunk2077.exe&quot;">"C:\Program Files (x86)\Steam\steamapps\common\Cyberpunk 2077\bin\x64\Cyberpunk2077.exe"</div></div>
+          <div class="cap" tabindex="0" data-app="Hades"><div class="art a4"><span class="L">H</span><button class="more" aria-label="Hades options"><svg class="i"><use href="#i-more"/></svg></button></div><div class="t">Hades</div><div class="c">C:\Games\Hades\x64\Hades.exe</div></div>
+          <div class="cap" tabindex="0" data-app="Remote Input"><div class="art a5"><span class="badge">SYSTEM</span><svg class="i"><use href="#i-keyboard"/></svg><button class="more" aria-label="Remote Input options"><svg class="i"><use href="#i-more"/></svg></button></div><div class="t">Remote Input</div><div class="c">System</div></div>
+          <button class="cap" data-goto="apps"><div class="art a6"><svg class="i"><use href="#i-add"/></svg></div><div class="t">Add app</div><div class="c">Name, command, cover</div></button>
+        </div>
+      </section>
+
+      <!-- SETTINGS -->
+      <div class="ph" data-for="settings" hidden>
+        <h1>Settings</h1>
+        <span class="crumb"><span class="dot"></span>Saved automatically</span>
+        <span class="sp"></span>
+        <div class="search" id="searchBox">
+          <svg class="i"><use href="#i-search"/></svg>
+          <input id="search" type="text" placeholder="Search all settings" aria-label="Search all settings" autocomplete="off" spellcheck="false">
+          <kbd class="kc">Ctrl F</kbd>
+          <button class="clr" id="clr" aria-label="Clear search"><svg class="i"><use href="#i-close"/></svg></button>
+        </div>
+        <button class="dev-pill" data-devpill><span class="d"></span><span class="devcount">3 devices</span></button>
+      </div>
+      <section class="page" id="page-settings" data-page-body="settings" hidden>
+        <div class="tabs" role="tablist" id="tabs"></div>
+        <div id="setBody"></div>
+      </section>
+
+      <!-- placeholders -->
+      <div class="ph" data-for="other" hidden><h1 id="otherTitle">Apps</h1><span class="crumb"><span class="dot"></span>Outside this mockup</span><span class="sp"></span>
+        <button class="dev-pill" data-devpill><span class="d"></span><span class="devcount">3 devices</span></button></div>
+      <section class="page" data-page-body="other" hidden>
+        <div class="ph-page"><div><div class="tile" id="otherIcon"><svg class="i"><use href="#i-apps"/></svg></div><h3 id="otherH">Apps</h3><p>This mockup covers the shell, Pair and Settings. The Devices column stays on every page.</p>
+          <button class="btn btn-sec" data-goto="pair" style="margin-top:6px">Back to Pair <kbd class="kc">Esc</kbd></button></div></div>
+      </section>
+    </main>
+
+    <!-- Devices column (Steam friends list) -->
+    <aside class="dev" id="dev" aria-label="Devices">
+      <div class="dev-head">
+        <div class="av"><svg class="i logo"><use href="#i-logo"/></svg><span class="sd"></span></div>
+        <div class="who"><b>PC-DE-PRUEBA</b>
+          <span class="only-idle">Ready <em>&middot; Not streaming</em></span>
+          <span class="only-pending">Ready <em>&middot; 1 request</em></span>
+          <span class="only-streaming">Streaming <em>&middot; 1 device</em></span>
+          <span class="only-offline">Offline <em>&middot; service stopped</em></span>
+        </div>
+        <button class="ibtn" id="devMore" data-tip="Device options" aria-label="Device options"><svg class="i"><use href="#i-more"/></svg></button>
+      </div>
+      <div class="dev-filter"><svg class="i"><use href="#i-search"/></svg><input id="devFilter" placeholder="Filter devices" aria-label="Filter devices"></div>
+      <div class="dev-scroll" id="devList">
+        <!-- pending -->
+        <div class="grp pend only-pending">
+          <button class="gh" aria-expanded="true"><span>Pending</span><span class="ct">(1)</span><svg class="i"><use href="#i-expand"/></svg></button>
+          <div class="gbody"><div>
+            <div class="req" id="req">
+              <div class="top"><div class="av"><svg class="i"><use href="#i-tablet"/></svg></div><div><b>Galaxy Tab S9</b><span>wants to pair</span></div><span class="t">now</span></div>
+              <div class="lbl">Enter the PIN shown on the tablet</div>
+              <div class="pin" id="pin">
+                <input inputmode="numeric" maxlength="1" aria-label="PIN digit 1">
+                <input inputmode="numeric" maxlength="1" aria-label="PIN digit 2">
+                <input inputmode="numeric" maxlength="1" aria-label="PIN digit 3">
+                <input inputmode="numeric" maxlength="1" aria-label="PIN digit 4">
+              </div>
+              <div class="bt">
+                <button class="btn btn-primary" id="pairBtn" disabled><svg class="i"><use href="#i-link"/></svg>Pair</button>
+                <button class="btn btn-text" data-notnow>Not now</button>
+              </div>
+              <div class="bt"><span class="hint"><kbd class="kc">Enter</kbd> pairs &middot; <kbd class="kc">Esc</kbd> dismisses</span></div>
+            </div>
+          </div></div>
+        </div>
+        <div id="devGroups"></div>
+      </div>
+      <div class="dev-foot">
+        <button class="btn btn-primary" data-pairdev><svg class="i"><use href="#i-add"/></svg>Pair a device</button>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Status strip -->
+  <footer class="strip">
+    <span class="s1"><span class="d"></span><span class="not-offline">Connected</span><span class="only-offline">Not connected</span></span>
+    <span>PC-DE-PRUEBA</span><span class="mono">2026.12.1</span>
+    <span class="vs"></span>
+    <span class="stream only-idle">Not streaming</span>
+    <span class="stream only-pending">Not streaming</span>
+    <span class="stream only-offline">Service stopped</span>
+    <span class="stream only-streaming"><svg class="i" style="width:15px;height:15px;color:var(--good)"><use href="#i-cast"/></svg>Streaming to <b>Tablet de Daniel</b> &middot; 1920x1200 &middot; 120 fps &middot; HEVC Main10 &middot; 40 Mbps <span class="bar"><i></i></span></span>
+    <span class="sp"></span>
+    <button class="req-btn" id="stripReq"><svg class="i" style="width:14px;height:14px"><use href="#i-tablet"/></svg>1 request</button>
+    <button class="lnk" data-pairdev><svg class="i"><use href="#i-add"/></svg>Pair a device</button>
+  </footer>
+
+  <div class="toast" id="toast" role="status"><svg class="i"><use href="#i-check"/></svg><span id="toastTxt"></span></div>
+</div>
+
+<div class="menu" id="menu" role="menu" hidden></div>
+<div class="confirm" id="confirm" role="dialog" hidden>
+  <p id="confirmTxt"></p>
+  <div class="bt"><button class="btn btn-text" id="cfCancel">Cancel</button><button class="btn go" id="cfGo">Unpair</button></div>
+</div>
+
+<script>
+(function(){
+const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
+const tgt=e=>(e.target instanceof Element?e.target:document.body);
+const ico=n=>`<svg class="i"><use href="#i-${n}"/></svg>`;
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let state='idle', page='pair';
+
+/* ---------- devices ---------- */
+let devices=[
+  {id:'d1',name:'Tablet de Daniel',icon:'tablet',kind:'connected'},
+  {id:'d2',name:'Tele del living',icon:'tv',kind:'paired',seen:'Last seen yesterday'},
+  {id:'d3',name:'Notebook de la oficina con un nombre bastante largo',icon:'laptop',kind:'paired',seen:'Last seen 12 days ago'}
+];
+const collapsed={};
+function renderDevices(){
+  const f=($('#devFilter').value||'').toLowerCase();
+  const vis=devices.filter(d=>d.name.toLowerCase().includes(f));
+  const live=state==='streaming';
+  const groups=[];
+  const on=vis.filter(d=>d.kind==='connected'), off=vis.filter(d=>d.kind!=='connected');
+  if(state==='offline'){ groups.push({k:'all',t:'Paired',cls:'',items:vis}); }
+  else{
+    if(on.length) groups.push(live?{k:'live',t:'Streaming now',cls:'live',items:on}:{k:'on',t:'Connected',cls:'on',items:on});
+    groups.push({k:'paired',t:'Paired',cls:'',items:off});
+  }
+  $('#devGroups').innerHTML=groups.map(g=>`
+    <div class="grp ${g.cls}">
+      <button class="gh" aria-expanded="${!collapsed[g.k]}" data-g="${g.k}"><span>${g.t}</span><span class="ct">(${g.items.length})</span>${ico('expand')}</button>
+      <div class="gbody"><div>${g.items.map(d=>row(d,g.k)).join('')||'<div class="drow"><span class="sub" style="padding-left:6px">No devices</span></div>'}</div></div>
+    </div>`).join('');
+  const n=devices.length;
+  $$('.devcount').forEach(e=>e.textContent=n+(n===1?' device':' devices'));
+  $$('.pcount').forEach(e=>e.textContent=n);
+}
+function row(d,g){
+  let cls='', sub=d.seen||'';
+  if(state==='offline'){ sub='Unknown while the host is offline'; }
+  else if(d.kind==='connected'){ if(state==='streaming'){cls='live';sub='Streaming &middot; Desktop &middot; 120 fps';} else {cls='on';sub='Connected &middot; Idle';} }
+  if(d.isNew) sub='Paired just now';
+  const meter=cls==='live'?'<span class="meter" aria-hidden="true"><i></i><i></i><i></i><i></i></span>':'';
+  return `<div class="drow ${cls}" data-id="${d.id}" tabindex="0" title="${esc(d.name)}">
+    <div class="av">${ico(d.icon)}</div>
+    <div class="meta"><span class="nm">${esc(d.name)}</span><span class="sub">${sub}</span></div>
+    ${meter}<button class="mb" aria-label="Options for ${esc(d.name)}" data-more="${d.id}">${ico('more')}</button>
+  </div>`;
+}
+$('#devList').addEventListener('click',e=>{
+  const gh=tgt(e).closest('.gh');
+  if(gh){ const ex=gh.getAttribute('aria-expanded')==='true'; gh.setAttribute('aria-expanded',!ex); if(gh.dataset.g) collapsed[gh.dataset.g]=ex; return; }
+  const mb=tgt(e).closest('[data-more]');
+  if(mb){ const r=mb.getBoundingClientRect(); deviceMenu(mb.dataset.more,r.right-190,r.bottom+4); e.stopPropagation(); }
+});
+$('#devList').addEventListener('contextmenu',e=>{
+  const r=tgt(e).closest('.drow[data-id]'); if(!r) return;
+  e.preventDefault(); deviceMenu(r.dataset.id,e.clientX,e.clientY);
+});
+$('#devList').addEventListener('keydown',e=>{
+  const r=tgt(e).closest('.drow[data-id]'); if(!r||e.target!==r) return;
+  if(e.key==='F2'){e.preventDefault();rename(r.dataset.id);}
+  if(e.key==='Delete'){e.preventDefault();askUnpair(r.dataset.id);}
+  if(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')){e.preventDefault();const b=r.getBoundingClientRect();deviceMenu(r.dataset.id,b.left+40,b.bottom);}
+});
+$('#devFilter').addEventListener('input',renderDevices);
+
+/* ---------- menu ---------- */
+const menu=$('#menu'); let menuOwner=null;
+function openMenu(html,x,y,owner){
+  closeMenu(); menu.innerHTML=html; menu.hidden=false; menuOwner=owner||null;
+  if(menuOwner) menuOwner.classList.add('ctx');
+  const w=menu.offsetWidth,h=menu.offsetHeight;
+  x=Math.max(8,Math.min(x,innerWidth-w-8)); y=Math.min(y,innerHeight-h-8);
+  menu.style.left=x+'px'; menu.style.top=y+'px';
+  const f=menu.querySelector('button'); if(f) f.focus({preventScroll:true});
+}
+function closeMenu(){ menu.hidden=true; if(menuOwner){menuOwner.classList.remove('ctx'); if(menuOwner.setAttribute&&menuOwner.classList.contains('sel'))menuOwner.setAttribute('aria-expanded','false');} menuOwner=null; }
+function deviceMenu(id,x,y){
+  const d=devices.find(v=>v.id===id); if(!d) return;
+  const r=$(`.drow[data-id="${id}"]`);
+  openMenu(`<div class="mh">${esc(d.name)}</div>
+    <button role="menuitem" data-act="rename" data-id="${id}">${ico('edit')}Rename<kbd class="kc">F2</kbd></button>
+    <hr><button role="menuitem" class="danger" data-act="unpair" data-id="${id}">${ico('linkoff')}Unpair<kbd class="kc">Del</kbd></button>`,x,y,r);
+}
+menu.addEventListener('click',e=>{
+  const b=tgt(e).closest('button'); if(!b) return;
+  const a=b.dataset.act, id=b.dataset.id; const owner=menuOwner;
+  closeMenu();
+  if(a==='rename') rename(id);
+  if(a==='unpair') askUnpair(id);
+  if(a==='unpairall') askUnpairAll();
+  if(a==='refresh') refresh();
+  if(a==='opt'){ setValue(b.dataset.key,b.dataset.v); }
+  if(a==='appedit') toast('Editing '+b.dataset.app);
+  if(a==='appdel') toast(b.dataset.app+' removed from apps');
+});
+menu.addEventListener('keydown',e=>{
+  const items=$$('button',menu); const i=items.indexOf(document.activeElement);
+  if(e.key==='ArrowDown'){e.preventDefault();items[(i+1)%items.length].focus();}
+  if(e.key==='ArrowUp'){e.preventDefault();items[(i-1+items.length)%items.length].focus();}
+});
+document.addEventListener('click',e=>{
+  if(!menu.hidden&&!menu.contains(e.target)) closeMenu();
+  if(!cf.hidden&&!cf.contains(e.target)&&!tgt(e).closest('[data-act]')) closeConfirm();
+});
+$('#devMore').addEventListener('click',e=>{
+  e.stopPropagation(); const r=e.currentTarget.getBoundingClientRect();
+  openMenu(`<button data-act="refresh">${ico('refresh')}Refresh<kbd class="kc">F5</kbd></button><hr>
+    <button class="danger" data-act="unpairall">${ico('linkoff')}Unpair all</button>`,r.right-200,r.bottom+4);
+});
+
+/* ---------- rename / unpair ---------- */
+function rename(id){
+  const d=devices.find(v=>v.id===id), r=$(`.drow[data-id="${id}"]`); if(!d||!r) return;
+  const meta=$('.meta',r); meta.style.display='none';
+  const inp=document.createElement('input'); inp.className='ren'; inp.value=d.name; inp.setAttribute('aria-label','Device name');
+  meta.after(inp); inp.focus(); inp.select();
+  let done=false;
+  const fin=save=>{ if(done) return; done=true; if(save&&inp.value.trim()){ d.name=inp.value.trim(); toast('Renamed to '+d.name);} renderDevices(); };
+  inp.addEventListener('keydown',e=>{ e.stopPropagation(); if(e.key==='Enter') fin(true); if(e.key==='Escape') fin(false); });
+  inp.addEventListener('blur',()=>fin(true));
+}
+const cf=$('#confirm'); let cfAction=null;
+function openConfirm(html,label,anchor,action){
+  cf.hidden=false; $('#confirmTxt').innerHTML=html; $('#cfGo').textContent=label; cfAction=action;
+  const r=anchor.getBoundingClientRect();
+  let x=Math.min(r.right-268,innerWidth-276), y=r.bottom+6;
+  if(y+130>innerHeight) y=r.top-cf.offsetHeight-6;
+  cf.style.left=Math.max(8,x)+'px'; cf.style.top=y+'px'; $('#cfCancel').focus();
+}
+function closeConfirm(){ cf.hidden=true; cfAction=null; }
+$('#cfCancel').onclick=closeConfirm;
+$('#cfGo').onclick=()=>{ const a=cfAction; closeConfirm(); a&&a(); };
+function askUnpair(id){
+  const d=devices.find(v=>v.id===id), r=$(`.drow[data-id="${id}"]`); if(!d||!r) return;
+  openConfirm(`Unpair <b>${esc(d.name)}</b>? It will need to pair again.`,'Unpair',r,()=>{
+    devices=devices.filter(v=>v.id!==id); renderDevices(); toast(d.name+' unpaired');
+  });
+}
+function askUnpairAll(){
+  openConfirm('Unpair all devices? They will need to pair again.','Unpair all',$('#devMore'),()=>{
+    devices=[]; renderDevices(); toast('All devices unpaired');
+  });
+}
+
+/* ---------- PIN ---------- */
+const pins=$$('#pin input');
+pins.forEach((p,i)=>{
+  p.addEventListener('input',()=>{ p.value=p.value.replace(/\D/g,'').slice(-1); p.classList.toggle('f',!!p.value); if(p.value&&i<3) pins[i+1].focus(); checkPin(); });
+  p.addEventListener('keydown',e=>{
+    if(e.key==='Backspace'&&!p.value&&i>0){ pins[i-1].focus(); pins[i-1].value=''; pins[i-1].classList.remove('f'); checkPin(); }
+    if(e.key==='ArrowLeft'&&i>0) pins[i-1].focus();
+    if(e.key==='ArrowRight'&&i<3) pins[i+1].focus();
+    if(e.key==='Enter'){ e.preventDefault(); doPair(); }
+  });
+  p.addEventListener('paste',e=>{ const t=(e.clipboardData.getData('text')||'').replace(/\D/g,'').slice(0,4); if(!t) return; e.preventDefault();
+    pins.forEach((q,j)=>{q.value=t[j]||'';q.classList.toggle('f',!!q.value);}); (pins[Math.min(t.length,3)]).focus(); checkPin(); });
+});
+function pinVal(){ return pins.map(p=>p.value).join(''); }
+function checkPin(){ $('#pairBtn').disabled=pinVal().length<4; }
+function clearPin(){ pins.forEach(p=>{p.value='';p.classList.remove('f');}); checkPin(); }
+function doPair(){
+  if(pinVal().length<4){ const w=$('#pin'); w.classList.remove('err'); void w.offsetWidth; w.classList.add('err'); return; }
+  devices.push({id:'d'+Date.now(),name:'Galaxy Tab S9',icon:'tablet',kind:'paired',isNew:true});
+  clearPin(); setState('idle'); toast('Galaxy Tab S9 is paired');
+}
+$('#pairBtn').onclick=doPair;
+$$('[data-notnow]').forEach(b=>b.onclick=()=>{ clearPin(); setState('idle'); toast('Request dismissed'); });
+$('#goPin').onclick=()=>{ revealDev(); pins[0].focus(); };
+$('#stripReq').onclick=()=>{ revealDev(); pins[0].focus(); };
+function revealDev(){ $('#win').classList.add('dev-open'); }
+
+/* ---------- state ---------- */
+function setState(s){
+  state=s; document.body.classList.remove('s-idle','s-pending','s-streaming','s-offline'); document.body.classList.add('s-'+s);
+  $$('#stateSeg button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.state===s));
+  renderDevices();
+  if(s==='pending') setTimeout(()=>{ if(page!=='settings'||!document.activeElement.matches('input')) pins[0].focus({preventScroll:true}); },60);
+}
+$('#stateSeg').addEventListener('click',e=>{ const b=tgt(e).closest('button'); if(b) setState(b.dataset.state); });
+
+/* ---------- pages + nav pill ---------- */
+const titles={apps:['Apps','apps'],logs:['Logs','description'],maintenance:['Maintenance','build']};
+function go(p){
+  page=p; closeMenu(); closeConfirm();
+  $$('.nav-item').forEach(n=>{ if(n.dataset.page===p) n.setAttribute('aria-current','page'); else n.removeAttribute('aria-current'); });
+  const key=(p==='pair'||p==='settings')?p:'other';
+  $$('[data-for]').forEach(h=>h.hidden=h.dataset.for!==key);
+  $$('[data-page-body]').forEach(h=>h.hidden=h.dataset.pageBody!==key);
+  if(key==='other'){ $('#otherTitle').textContent=titles[p][0]; $('#otherH').textContent=titles[p][0]; $('#otherIcon').innerHTML=ico(titles[p][1]); }
+  movePill();
+}
+function movePill(){ const a=$('.nav-item[aria-current="page"]'); if(a) $('#navPill').style.transform=`translateY(${a.offsetTop}px)`; }
+$('#navList').addEventListener('click',e=>{ const n=tgt(e).closest('.nav-item'); if(n) go(n.dataset.page); });
+document.addEventListener('click',e=>{ const g=tgt(e).closest('[data-goto]'); if(g) go(g.dataset.goto); });
+$$('[data-devpill]').forEach(b=>b.addEventListener('click',e=>{ e.stopPropagation(); $('#win').classList.toggle('dev-open'); }));
+document.addEventListener('click',e=>{ const w=$('#win'); if(w.classList.contains('dev-open')&&!tgt(e).closest('#dev')&&!tgt(e).closest('#goPin,#stripReq')) w.classList.remove('dev-open'); });
+
+/* ---------- misc actions ---------- */
+function refresh(){ $$('[data-refresh].ibtn').forEach(b=>{b.classList.remove('spin');void b.offsetWidth;b.classList.add('spin');}); toast(state==='offline'?'Still not connected':'Up to date'); }
+$$('[data-refresh]').forEach(b=>b.addEventListener('click',refresh));
+$$('[data-pairdev]').forEach(b=>b.addEventListener('click',()=>{
+  if(state==='pending'){ revealDev(); pins[0].focus(); return; }
+  if(page!=='pair') go('pair');
+  const s=$('#steps'); s.classList.remove('flash'); void s.offsetWidth; s.classList.add('flash');
+  s.scrollIntoView({block:'nearest',behavior:'smooth'});
+  toast('Pairing is open. Pick this PC in Clue on your tablet.');
+}));
+$('#endStream').onclick=()=>{ setState('idle'); toast('Stream ended'); };
+$('#restartBtn').onclick=e=>{ e.stopPropagation(); openConfirm('Restart the host? Any stream will end.','Restart',e.currentTarget,()=>toast('Host restarted')); };
+$('#shelf').addEventListener('click',e=>{
+  const m=tgt(e).closest('.more'); if(!m) return; e.stopPropagation();
+  const app=m.closest('.cap').dataset.app, sys=app==='Desktop'||app==='Remote Input', r=m.getBoundingClientRect();
+  openMenu(`<div class="mh">${esc(app)}</div><button data-act="appedit" data-app="${esc(app)}">${ico('edit')}Edit</button>`+
+    (sys?'':`<hr><button class="danger" data-act="appdel" data-app="${esc(app)}">${ico('delete')}Delete</button>`),r.left,r.bottom+4);
+});
+$('#shelf').addEventListener('contextmenu',e=>{
+  const c=tgt(e).closest('.cap[data-app]'); if(!c) return; e.preventDefault();
+  const app=c.dataset.app, sys=app==='Desktop'||app==='Remote Input';
+  openMenu(`<div class="mh">${esc(app)}</div><button data-act="appedit" data-app="${esc(app)}">${ico('edit')}Edit</button>`+
+    (sys?'':`<hr><button class="danger" data-act="appdel" data-app="${esc(app)}">${ico('delete')}Delete</button>`),e.clientX,e.clientY);
+});
+$('.kv .copy').onclick=()=>toast('Address copied');
+
+let tt; function toast(t){ const el=$('#toast'); $('#toastTxt').textContent=t; el.classList.add('show'); clearTimeout(tt); tt=setTimeout(()=>el.classList.remove('show'),2200); }
+
+/* ---------- settings data ---------- */
+const CATS=[
+ {id:'video',name:'Video',icon:'videocam',blurb:'How ClueHost encodes the picture it sends to your tablet.',secs:[
+  {t:'Codecs',rows:[
+   {k:'hevc',l:'HEVC support',type:'select',v:'Automatic',o:['Automatic','Disabled','8-bit','8-bit and 10-bit HDR'],d:'Allows the client to request HEVC Main or HEVC Main10 video streams. HEVC is more CPU-intensive to encode, so enabling it may lower performance when software encoding is used.'},
+   {k:'av1',l:'AV1 support',type:'select',v:'8-bit and 10-bit HDR',o:['Automatic','Disabled','8-bit','8-bit and 10-bit HDR'],d:'Allows the client to request AV1 Main 8-bit or 10-bit video streams. AV1 is more CPU-intensive to encode, so enabling it may lower performance when software encoding is used.'}]},
+  {t:'Bitrate',rows:[
+   {k:'bitrate',l:'Maximum bitrate',type:'int',v:'0',u:'Kbps',d:'The maximum bitrate (in Kbps) that ClueHost will encode the stream at. If set to 0, it will always use the bitrate requested by the client.'}]}]},
+ {id:'display',name:'Display',icon:'monitor',blurb:'Which screen is streamed and how it changes while a stream runs.',secs:[
+  {t:'Target display',rows:[
+   {k:'devcfg',l:'Device configuration',type:'select',v:'Verify it is active',o:['Verify it is active','Activate it','Activate and make primary','Use it as the only display'],d:'Choose how ClueHost prepares the selected display before a stream.'},
+   {k:'dispid',l:'Display ID',type:'select',v:'Automatic',auto:1,o:['Automatic','\\\\.\\DISPLAY1  ·  LG ULTRAGEAR','\\\\.\\DISPLAY2  ·  Dell P2419H'],d:'Leave blank to let ClueHost choose the display. Otherwise use an exact device name from the list.'},
+   {k:'adapter',l:'Adapter name',type:'select',v:'Automatic',auto:1,o:['Automatic','NVIDIA GeForce RTX 4080','Intel UHD Graphics 770'],d:'Choose the GPU used for capture. Automatic selection is recommended. Windows stores the choice per display.'}]},
+  {t:'Resolution, refresh rate and HDR',rows:[
+   {k:'res',l:'Screen resolution',type:'select',v:'Match the client',o:['Match the client','Keep the current resolution','Use a manual resolution'],d:'Follow the client\u2019s requested resolution, preserve the host display, or use a manual value below.'},
+   {k:'mres',l:'Manual resolution',type:'text',v:'',ph:'2560x1440',dis:1,d:'Use WIDTHxHEIGHT, for example 2560x1440. Used only when Screen resolution is set to manual.'},
+   {k:'hz',l:'Screen refresh rate',type:'select',v:'Match the client',o:['Match the client','Prefer the highest available','Keep the current refresh rate','Use a manual refresh rate'],d:'Follow the requested stream FPS using ClueHost\u2019s display policy, preserve the host rate, or use a manual value.'},
+   {k:'hdr',l:'HDR',type:'select',v:'Match the client',o:['Match the client','Do not change HDR'],d:'Follow the client HDR request when the selected display supports it.'}]},
+  {t:'When the client disconnects',rows:[
+   {k:'restore',l:'Restore as soon as the client disconnects',type:'bool',v:false,d:'Restore the physical desktop immediately instead of keeping the game and virtual display ready for a reconnect.'}]}]},
+ {id:'input',name:'Input',icon:'keyboard',blurb:'What the tablet is allowed to control on this PC.',secs:[
+  {t:'Devices',rows:[
+   {k:'kb',l:'Enable keyboard input',type:'bool',v:true,d:'Allows guests to control the host system with the keyboard.'},
+   {k:'mouse',l:'Enable mouse input',type:'bool',v:true,d:'Allows guests to control the host system with the mouse.'},
+   {k:'pad',l:'Enable gamepad input',type:'bool',v:true,d:'Allows guests to control the host system with a gamepad / controller.'},
+   {k:'padtype',l:'Emulated gamepad type',type:'select',v:'Automatic',o:['Automatic','X360 (Xbox 360)','DS4 (PS4)','ClueHost Virtual Gamepad'],d:'Choose which type of gamepad to emulate on the host. The ClueHost Virtual Gamepad supports gyro, touchpad and haptics.'},
+   {k:'rumble',l:'Forward controller rumble',type:'bool',v:true,d:'Send rumble from games back to the controller connected to the tablet.'},
+   {k:'haptics',l:'DualSense haptics strength',type:'text',v:'1',d:'Native waveform strength: 1 preserves the original signal and 0 mutes it. Range: 0 to 2.'},
+   {k:'pen',l:'Native pen/touch support',type:'bool',v:true,d:'When enabled, ClueHost will pass through native pen/touch events from the client instead of emulating a mouse.'},
+   {k:'hiscroll',l:'High resolution scrolling support',type:'bool',v:true,d:'When enabled, ClueHost will pass through high resolution scroll events from the client.'}]}]},
+ {id:'audio',name:'Audio',icon:'volume',blurb:'Where the PC sound goes during a stream.',secs:[
+  {t:'Routing',rows:[
+   {k:'astream',l:'Stream audio',type:'bool',v:true,d:'Whether to stream audio or not. Disabling this can be useful for streaming headless displays as second monitors.'},
+   {k:'sink',l:'Audio sink',type:'select',v:'Automatic',auto:1,o:['Automatic','Speakers (Realtek Audio)','Headphones (USB Audio)'],d:'Leave blank to select the host audio output automatically.'},
+   {k:'vsink',l:'Virtual sink',type:'select',v:'Automatic',auto:1,o:['Automatic','Steam Streaming Speakers'],d:'Manually specify a virtual audio device to use. If unset, the device is chosen automatically.'},
+   {k:'keepdef',l:'Keep audio sink as default',type:'bool',v:true,d:'Keep the selected sink as the Windows default output while a stream runs.'},
+   {k:'hq',l:'High quality audio',type:'bool',v:false,d:'Use a higher bitrate for Dolby audio at the cost of increased network bandwidth.'}]}]},
+ {id:'advanced',name:'Advanced',icon:'tune',blurb:'Virtual displays, encoders, network and security. Change with care.',secs:[
+  {t:'Virtual display',rows:[
+   {k:'vdisp',l:'Streaming display',type:'select',v:'Virtual display for each client',o:['Physical display','Virtual display for each client','One shared virtual display'],d:'Choose whether ClueHost captures a physical monitor or creates a display sized for each client.'},
+   {k:'join',l:'How it joins the desktop',type:'select',v:'Virtual display only',o:['Virtual display only','Extend the desktop','Extend and make virtual primary'],d:'Choose whether physical displays remain part of the host desktop while streaming.'},
+   {k:'vscale',l:'Virtual display scale',type:'select',v:'Retain existing (default)',o:['Recommended (resolution-based)','Retain existing (default)','100%','125%','150%'],d:'Retain existing (default) preserves your current scale for future streams. On Windows 11 the scale is stored per display.'},
+   {k:'hdrreq',l:'HDR requested by the client',type:'select',v:'Follow the client',o:['Follow the client','Always enable HDR','Always disable HDR'],d:'Follow the client by default, or override HDR for clients and games that report it incorrectly.'}]},
+  {t:'Virtual-display driver',rows:[
+   {k:'autoact',l:'Auto-activate ClueHost virtual display',type:'bool',v:false,d:'When using ClueHost\u2019s virtual display driver, turn the virtual monitor on and tear it down with each stream.'},
+   {k:'always',l:'Always-available virtual displays',type:'int',v:'0',d:'Keep up to four virtual monitors outside streams. 0 creates them only when needed.'},
+   {k:'vulkan',l:'Vulkan HDR layer for virtual displays',type:'bool',v:true,d:'Registers a system-wide Vulkan layer that exposes HDR surface formats on virtual displays.'},
+   {k:'dummy',l:'HDR 10-bit workaround for physical dummy plugs',type:'bool',v:false,d:'Locks physical dummy plugs to 30 Hz and keeps the VSYNC override active so HDR10 output stays available.'}]},
+  {t:'RTX HDR',rows:[
+   {k:'rtx',l:'RTX HDR',type:'bool',v:false,d:'Enables RTX HDR when an app or client runtime override opts the stream in.'},
+   {k:'rtxsdr',l:'Force SDR source for RTX HDR',type:'bool',v:false,d:'Legacy setting kept for compatibility. App-enabled RTX HDR always keeps the source in SDR.'},
+   {k:'nits',l:'Peak brightness (nits)',type:'int',v:'1000',u:'nits',d:'Client display peak luminance in nits (400\u20132000, default 1000). Used by RTX HDR tone mapping.'}]},
+  {t:'Encoder selection',rows:[
+   {k:'enc',l:'Video encoder',type:'select',v:'Automatic \u00b7 Recommended',o:['Automatic \u00b7 Recommended','NVIDIA NVENC (Native)','Intel Quick Sync','Software'],d:'Automatic follows the configured display adapter, or the dedicated GPU with the best encoder.'},
+   {k:'qp',l:'Quantization parameter',type:'int',v:'28',d:'Some devices may not support Constant Bit Rate. For those devices, QP is used instead. Higher means more compression.'},
+   {k:'fec',l:'Network recovery (FEC)',type:'int',v:'20',u:'%',d:'Adds recovery packets to each video frame. Set to 0 to disable standard FEC.'}]},
+  {t:'Access and connectivity',rows:[
+   {k:'upnp',l:'UPnP',type:'bool',v:false,d:'Automatically configure port forwarding for streaming over the Internet.'},
+   {k:'disc',l:'Enable network discovery',type:'bool',v:true,d:'Let Clue find this PC on the local network without typing its address.'},
+   {k:'port',l:'Port',type:'int',v:'47989',d:'Choose the base TCP and UDP port that Moonlight connects to.'}]},
+  {t:'Stream security',rows:[
+   {k:'pairing',l:'Enable client pairing',type:'bool',v:true,d:'Allow new devices to pair with a PIN. Turn off to keep the current list closed.'},
+   {k:'lan',l:'LAN encryption mode',type:'select',v:'Disabled',o:['Disabled','Use when supported','Required'],d:'This determines when encryption will be used when streaming over your local network.'},
+   {k:'wan',l:'WAN encryption mode',type:'select',v:'Use when supported',o:['Disabled','Use when supported','Required'],d:'This determines when encryption will be used when streaming over the Internet.'}]}]}
+];
+const byKey={}; CATS.forEach(c=>c.secs.forEach(s=>s.rows.forEach(r=>{byKey[r.k]=r;r.cat=c;r.sec=s;})));
+let cat='video', q='';
+const count=c=>c.secs.reduce((a,s)=>a+s.rows.length,0);
+function hl(t){ const s=esc(t); if(!q) return s; const re=new RegExp('('+q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+')','ig'); return s.replace(re,'<mark>$1</mark>'); }
+function ctl(r){
+  if(r.type==='bool') return `<button class="sw" role="switch" aria-checked="${r.v}" aria-label="${esc(r.l)}" data-k="${r.k}"></button>`;
+  if(r.type==='select') return `<button class="sel" aria-haspopup="menu" aria-expanded="false" data-k="${r.k}"><span class="${r.auto&&r.v==='Automatic'?'auto':''}">${esc(r.v)}</span>${ico('expand')}</button>`;
+  const num=r.type==='int';
+  return `<span class="fld"><input class="${num?'':'txt'}" value="${esc(r.v)}" placeholder="${esc(r.ph||'')}" aria-label="${esc(r.l)}" data-k="${r.k}" ${num?'inputmode="numeric"':''}>${r.u?`<span class="u">${r.u}</span>`:''}</span>`;
+}
+function rowHtml(r,withCrumb){
+  return `<div class="row ${r.dis?'dis':''}"><div class="lab">${hl(r.l)}${withCrumb?`<span class="crumb">${r.cat.name} \u203a ${esc(r.sec.t)}</span>`:''}</div>
+    <div class="ctl">${ctl(r)}<div class="desc">${hl(r.d)}</div></div></div>`;
+}
+function renderTabs(){
+  $('#tabs').innerHTML=CATS.map(c=>`<button class="tab" role="tab" aria-selected="${!q&&c.id===cat}" data-cat="${c.id}">${ico(c.icon)}${c.name}<span class="ct">${count(c)}</span></button>`).join('')+
+    `<span class="note">${ico('check')}All changes saved</span>`;
+}
+function renderSettings(){
+  renderTabs();
+  const body=$('#setBody');
+  if(q){
+    const ql=q.toLowerCase(); const res=[];
+    CATS.forEach(c=>{ const hits=[]; c.secs.forEach(s=>s.rows.forEach(r=>{ if((r.l+' '+r.d).toLowerCase().includes(ql)) hits.push(r); })); if(hits.length) res.push([c,hits]); });
+    const total=res.reduce((a,x)=>a+x[1].length,0);
+    body.innerHTML=`<div class="res-head">${ico('search')}<span><b>${total}</b> ${total===1?'setting matches':'settings match'} &ldquo;${esc(q)}&rdquo; in ${res.length} ${res.length===1?'category':'categories'}</span><span class="sp" style="flex:1"></span><kbd class="kc">Esc</kbd> clears</div>`+
+      (res.length?res.map(([c,h])=>`<div class="sec"><div class="sh">${c.name} <span style="font-family:var(--f-mono);letter-spacing:0">(${h.length})</span></div><div class="rows">${h.map(r=>rowHtml(r,true)).join('')}</div></div>`).join('')
+        :`<div class="empty">No settings match &ldquo;${esc(q)}&rdquo;. Try a shorter word, like &ldquo;hdr&rdquo; or &ldquo;audio&rdquo;.</div>`);
+    return;
+  }
+  const c=CATS.find(x=>x.id===cat);
+  let html=`<div class="cat-head"><div class="ic">${ico(c.icon)}</div><div><h3>${c.name}</h3><p>${c.blurb}</p></div><span class="chip"><b>${count(c)}</b> settings</span></div>`;
+  html+=c.secs.map(s=>`<div class="sec"><div class="sh">${esc(s.t)}</div><div class="rows">${s.rows.map(r=>rowHtml(r)).join('')}</div></div>`).join('');
+  if(c.id==='video') html+=`<div class="sec"><div class="sh">Related in Advanced</div><div class="related">
+    <button data-jump="enc">Video encoder <span>Automatic</span>${ico('chev')}</button>
+    <button data-jump="qp">Quantization parameter <span>28</span>${ico('chev')}</button>
+    <button data-jump="fec">Network recovery (FEC) <span>20 %</span>${ico('chev')}</button>
+    <button data-jump="hdrreq">HDR requested by the client <span>Follow the client</span>${ico('chev')}</button></div></div>`;
+  body.innerHTML=html;
+}
+function setValue(k,v){ const r=byKey[k]; if(!r) return; r.v=v; renderSettings(); toast(r.l+': '+v); }
+$('#tabs').addEventListener('click',e=>{ const t=tgt(e).closest('.tab'); if(!t) return; cat=t.dataset.cat; q=''; $('#search').value=''; $('#searchBox').classList.remove('has'); renderSettings(); $('#page-settings').scrollTop=0; });
+$('#tabs').addEventListener('keydown',e=>{ if(e.key!=='ArrowRight'&&e.key!=='ArrowLeft') return; const i=CATS.findIndex(c=>c.id===cat); cat=CATS[(i+(e.key==='ArrowRight'?1:-1)+CATS.length)%CATS.length].id; renderSettings(); $('.tab[aria-selected="true"]').focus(); });
+$('#setBody').addEventListener('click',e=>{
+  const sw=tgt(e).closest('.sw'); if(sw){ const r=byKey[sw.dataset.k]; r.v=!r.v; sw.setAttribute('aria-checked',r.v); toast(r.l+(r.v?' on':' off')); return; }
+  const s=tgt(e).closest('.sel'); if(s){ e.stopPropagation(); const r=byKey[s.dataset.k]; const b=s.getBoundingClientRect();
+    if(s.getAttribute('aria-expanded')==='true'){ closeMenu(); return; }
+    openMenu(r.o.map(o=>`<button role="menuitemradio" class="${o===r.v?'on':''}" data-act="opt" data-key="${r.k}" data-v="${esc(o)}">${esc(o)}${o===r.v?`<span class="ck">${ico('check')}</span>`:''}</button>`).join(''),b.left,b.bottom+4,s);
+    menu.style.minWidth=b.width+'px'; s.setAttribute('aria-expanded','true'); return; }
+  const j=tgt(e).closest('[data-jump]'); if(j){ cat='advanced'; renderSettings(); const inp=$(`[data-k="${j.dataset.jump}"]`); if(inp){ inp.closest('.row').scrollIntoView({block:'center',behavior:'smooth'}); inp.focus({preventScroll:true}); } }
+});
+$('#setBody').addEventListener('change',e=>{ const i=tgt(e).closest('input[data-k]'); if(i){ byKey[i.dataset.k].v=i.value; toast(byKey[i.dataset.k].l+' saved'); } });
+$('#search').addEventListener('input',e=>{ q=e.target.value.trim(); $('#searchBox').classList.toggle('has',!!e.target.value); renderSettings(); });
+$('#clr').onclick=()=>{ $('#search').value=''; q=''; $('#searchBox').classList.remove('has'); renderSettings(); $('#search').focus(); };
+
+/* ---------- keyboard ---------- */
+document.addEventListener('keydown',e=>{
+  if(e.ctrlKey&&/^[1-5]$/.test(e.key)){ e.preventDefault(); go(['pair','apps','settings','logs','maintenance'][+e.key-1]); return; }
+  if(e.ctrlKey&&(e.key==='f'||e.key==='F'||e.key==='k'||e.key==='K')){ e.preventDefault(); go('settings'); $('#search').focus(); $('#search').select(); return; }
+  if(e.key==='F5'){ e.preventDefault(); refresh(); return; }
+  if(e.key==='Escape'){
+    if(!menu.hidden){ const o=menuOwner; closeMenu(); if(o&&o.focus) o.focus(); return; }
+    if(!cf.hidden){ closeConfirm(); return; }
+    if($('#win').classList.contains('dev-open')){ $('#win').classList.remove('dev-open'); return; }
+    if(page==='settings'&&$('#search').value){ $('#clr').click(); $('#search').blur(); return; }
+    if(state==='pending'&&pins.includes(document.activeElement)){ clearPin(); setState('idle'); toast('Request dismissed'); return; }
+    if(page!=='pair'){ go('pair'); }
+  }
+});
+addEventListener('resize',()=>{ closeMenu(); closeConfirm(); });
+
+renderDevices(); renderSettings(); go('pair');
+requestAnimationFrame(()=>requestAnimationFrame(()=>document.body.classList.remove('boot')));
+const hs=(location.hash||'').slice(1).split(',');
+hs.forEach(h=>{ if(['idle','pending','streaming','offline'].includes(h)) setState(h); if(['pair','settings'].includes(h)) go(h); if(h.startsWith('q=')){ go('settings'); $('#search').value=h.slice(2); $('#search').dispatchEvent(new Event('input')); } if(h.startsWith('cat=')){ cat=h.slice(4); renderSettings(); } });
+})();
+</script>
+</body>
+</html>
