@@ -42,10 +42,10 @@ const SWITCH_TIMEOUT: Duration = Duration::from_secs(20);
 const SETTLE_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long the taskbar may take to come back after leaving the mode.
 const SHELL_TIMEOUT: Duration = Duration::from_secs(5);
-/// How long Windows may keep the saved windows hidden once the taskbar is back.
-const UNCLOAK_TIMEOUT: Duration = Duration::from_secs(2);
 /// Margin for Windows to finish minimizing the windows once the taskbar is back.
 const MINIMIZE_DELAY: Duration = Duration::from_millis(400);
+/// How long the Xbox app may take to close before it is ended.
+const XBOX_APP_PATIENCE: Duration = Duration::from_secs(2);
 
 #[derive(Debug, PartialEq, Eq)]
 enum Command {
@@ -271,9 +271,6 @@ fn exit(fse: Option<&Fse>, store: &Path) -> Result<(), Failure> {
     if let (true, Some(state)) = (plan.restore_desktop, &saved) {
         if plan.leave_mode {
             desktop::wait_for_shell(SHELL_TIMEOUT);
-            // Windows can take a moment longer to show the windows again. Putting one back
-            // while it is still hidden did not take effect in the live tests.
-            wait_until(UNCLOAK_TIMEOUT, || !desktop::any_cloaked(&state.windows));
             std::thread::sleep(MINIMIZE_DELAY);
         }
         let restored = desktop::restore(&state.windows, state.foreground);
@@ -283,7 +280,7 @@ fn exit(fse: Option<&Fse>, store: &Path) -> Result<(), Failure> {
             desktop::restore(&state.windows, state.foreground);
         }
         if !state.xbox_app_was_running {
-            desktop::close_xbox_app();
+            desktop::close_xbox_app(XBOX_APP_PATIENCE);
         }
         println!("Windows left Xbox mode ({restored} windows put back)");
     } else if plan.leave_mode {
