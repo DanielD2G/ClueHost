@@ -1329,14 +1329,44 @@ pub fn steps(items: Vec<Step>, done: usize) -> Div {
                     .text_color(if is_done { Theme::ACCENT } else { Theme::TEXT })
                     .child((i + 1).to_string()),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().w_full().child(rich(parts)))
-                    .when_some(key, |d, k| d.flex().flex_wrap().items_center().gap(px(4.)).child(kbd(k))),
-            )
+            .child(step_text(parts, key))
     }))
+}
+
+/// A step's text. With keycaps it's a wrapping row of words, so the caps sit inline at the
+/// end of the sentence (gpui text can't hold an element); the last word and the caps stay
+/// together on one line.
+fn step_text(parts: Vec<(SharedString, bool)>, key: Option<&'static str>) -> Div {
+    let Some(k) = key else {
+        return div().flex_1().min_w_0().child(div().w_full().child(rich(parts)));
+    };
+    let mut words: Vec<(String, bool)> = parts
+        .iter()
+        .flat_map(|(t, b)| t.split_whitespace().map(move |w| (w.to_owned(), *b)))
+        .collect();
+    let last = words.pop();
+    let word = |(w, b): (String, bool)| {
+        div()
+            .flex_none()
+            .when(b, |d| d.font_weight(FontWeight::SEMIBOLD).text_color(Theme::TEXT))
+            .child(w)
+    };
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .children(words.into_iter().map(|w| word(w).mr(px(3.5))))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(5.))
+                .children(last.map(word))
+                .child(kbds(k)),
+        )
 }
 
 /// A plain paragraph card (`Not you?`).

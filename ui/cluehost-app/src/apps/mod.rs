@@ -1403,6 +1403,17 @@ fn cover_kind(app: &AppEntry) -> (Cover, Option<Icon>) {
 /// or its letters. `sheen` adds the capsule's top light.
 fn cover_el(app: &AppEntry, image: Option<&Arc<Image>>, size: (f32, f32), radius: f32, sheen: bool) -> AnyElement {
     let (w, h) = size;
+    // gpui clips children to a plain rectangle: the images take the radius themselves, and
+    // the hairline border goes on top of them so it shows on any cover.
+    let edge = div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .w(px(w))
+        .h(px(h))
+        .rounded(px(radius))
+        .border_1()
+        .border_color(Theme::LINE2);
     let base = div()
         .relative()
         .flex()
@@ -1413,16 +1424,26 @@ fn cover_el(app: &AppEntry, image: Option<&Arc<Image>>, size: (f32, f32), radius
         .h(px(h))
         .rounded(px(radius))
         .overflow_hidden()
-        .border_1()
-        .border_color(Theme::LINE2);
+        // The hero capsule floats, as the mockup's `box-shadow: 0 18px 40px`.
+        .when(sheen, |d| d.shadow(vec![crate::library::float_shadow()]));
     if let Some(image) = image {
         return base
             .child(img(image.clone()).absolute().top_0().left_0().w(px(w)).h(px(h)).rounded(px(radius)).object_fit(ObjectFit::Cover))
+            .child(edge)
             .into_any_element();
     }
     let (c, glyph) = cover_kind(app);
     let side = w.min(h);
-    let base = base.child(img(art::cover(c, sheen)).absolute().top_0().left_0().w(px(w)).h(px(h)).object_fit(ObjectFit::Fill));
+    let base = base.child(
+        img(art::cover(c, sheen))
+            .absolute()
+            .top_0()
+            .left_0()
+            .w(px(w))
+            .h(px(h))
+            .rounded(px(radius))
+            .object_fit(ObjectFit::Fill),
+    );
     match glyph {
         Some(g) => base.child(icon(g, px(side * 0.55), c.ink())),
         None => base.child(
@@ -1435,6 +1456,7 @@ fn cover_el(app: &AppEntry, image: Option<&Arc<Image>>, size: (f32, f32), radius
                 .child(initials(&app.name)),
         ),
     }
+    .child(edge)
     .into_any_element()
 }
 
