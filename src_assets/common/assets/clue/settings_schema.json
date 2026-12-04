@@ -1059,64 +1059,6 @@
           ]
         },
         {
-          "id": "video_encoder",
-          "label": "Encoder selection",
-          "fields": [
-            {
-              "key": "encoder",
-              "kind": "select",
-              "label": "Video encoder",
-              "description": "Automatic follows the configured display adapter, or the dedicated GPU with the most video memory, then verifies the encoder before streaming.",
-              "default": "",
-              "options": [
-                {
-                  "value": "",
-                  "label": "Automatic · Recommended"
-                },
-                {
-                  "value": "nvenc",
-                  "label": "NVIDIA NVENC (Native)"
-                },
-                {
-                  "value": "quicksync",
-                  "label": "Intel Quick Sync"
-                },
-                {
-                  "value": "amdvce_ffmpeg",
-                  "label": "AMD AMF (Legacy FFmpeg)"
-                },
-                {
-                  "value": "amdvce_experimental",
-                  "label": "AMD AMF (Native)"
-                },
-                {
-                  "value": "mediafoundation",
-                  "label": "Windows Media Foundation"
-                },
-                {
-                  "value": "software",
-                  "label": "Software"
-                }
-              ],
-              "restart": false
-            }
-          ]
-        },
-        {
-          "id": "video_codecs",
-          "label": "Codec capability",
-          "fields": [
-            {
-              "key": "pyrowave",
-              "kind": "bool",
-              "label": "PyroWave support",
-              "description": "Allows PyroWave-capable clients to request PyroWave, an intra-only GPU wavelet codec. Each frame is coded on its own in well under a millisecond and a lost frame never needs a keyframe, but a clean picture needs hundreds of Mbps, so use it on wired LANs only. Critical packets use the PyroWave critical FEC percentage setting. Requires a compatible Vulkan GPU.",
-              "default": "enabled",
-              "restart": false
-            }
-          ]
-        },
-        {
           "id": "video_quality",
           "label": "Quality and transport budget",
           "fields": [
@@ -1124,7 +1066,7 @@
               "key": "minimum_fps_target",
               "kind": "text",
               "label": "Minimum FPS target",
-              "description": "Controls idle-frame timing. Defaults to 20 FPS. Zero uses the stream frame interval in asynchronous encoders, including PyroWave. Actual frame delivery depends on the capture and encoder path.",
+              "description": "Controls idle-frame timing. Defaults to 20 FPS. Zero uses the stream frame interval in asynchronous encoders. Actual frame delivery depends on the capture and encoder path.",
               "default": "20",
               "restart": false
             },

@@ -186,19 +186,13 @@ DESCRIPTION_OVERRIDES = {
     "frame_limiter_provider": "Used by manual limiting and automatic virtual-screen game smoothness. "
                               "Automatic prefers RTSS, then NVIDIA Control Panel.",
     "minimum_fps_target": "Controls idle-frame timing. Defaults to 20 FPS. Zero uses the stream frame "
-                          "interval in asynchronous encoders, including PyroWave. Actual frame delivery "
-                          "depends on the capture and encoder path.",
-    "pyrowave": "Allows PyroWave-capable clients to request PyroWave, an intra-only GPU wavelet codec. "
-                "Each frame is coded on its own in well under a millisecond and a lost frame never needs "
-                "a keyframe, but a clean picture needs hundreds of Mbps, so use it on wired LANs only. "
-                "Critical packets use the PyroWave Critical FEC Percentage setting. Requires a compatible "
-                "Vulkan GPU.",
+                          "interval in asynchronous encoders. Actual frame delivery depends on the "
+                          "capture and encoder path.",
 }
 
 # Descriptions that name another setting by its old web label (Title Case, or renamed) name it
 # by the app's label instead, lower-cased mid-sentence. check_descriptions flags the rest.
 DESCRIPTION_REPLACEMENTS = [
-    ("PyroWave Critical FEC Percentage", "PyroWave critical FEC percentage"),
     ("The FEC Percentage setting", "The network recovery (FEC) setting"),
     ("Audio Sink", "audio sink"),
     ("Ping Timeout", "the ping timeout"),
@@ -551,20 +545,6 @@ SECTIONS = [
         ]),
         ("video_rtx_hdr", None, [
             I("rtx_hdr_peak_brightness", 400, 2000, 1),
-        ]),
-        ("video_encoder", None, [
-            S("encoder", [
-                ("", "ui.settings.options.encoder.auto"),
-                ("nvenc", "ui.settings.options.encoder.nvenc"),
-                ("quicksync", "ui.settings.options.encoder.quicksync"),
-                ("amdvce_ffmpeg", "ui.settings.options.encoder.amdvce_ffmpeg"),
-                ("amdvce_experimental", "ui.settings.options.encoder.amdvce_experimental"),
-                ("mediafoundation", "ui.settings.options.encoder.mediafoundation"),
-                ("software", "ui.settings.options.encoder.software"),
-            ], label="ui.settings.fields.encoder.label", desc="ui.settings.fields.encoder.description"),
-        ]),
-        ("video_codecs", None, [
-            B("pyrowave"),
         ]),
         ("video_quality", None, [
             T("minimum_fps_target"),

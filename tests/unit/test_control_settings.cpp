@@ -438,6 +438,8 @@ TEST(control_settings, shipped_schema_is_valid) {
     "nvenc_twopass",
     "frame_limiter_enable",
     "dd_use_sunshine_virtual_display_driver",
+    "encoder",
+    "pyrowave",
     // no effect in ClueHost (read by nobody, or web UI preferences)
     "qp",
     "ignore_encoder_probe_failure",

@@ -851,7 +851,7 @@ namespace config {
 
     0,  // hevc_mode
     0,  // av1_mode
-    true,  // pyrowave
+    false,  // pyrowave (ClueHost fixed: off, see drop_fixed_option)
 
     2,  // min_threads
     {
@@ -1792,6 +1792,22 @@ namespace config {
     drop_deprecated_option("external_ip");
     drop_deprecated_option("rtx_hdr_force_sdr");
 
+    // ClueHost fixes these to their built-in value, whatever an older sunshine.conf or the
+    // web UI says; the native app doesn't show them.
+    //   encoder: Automatic, which picks NVENC on NVIDIA.
+    //   pyrowave: off. Clue doesn't decode PyroWave, and leaving it off skips its codec probe.
+    auto drop_fixed_option = [&](const char *name) {
+      auto it = vars.find(name);
+      if (it == vars.end()) {
+        return;
+      }
+      BOOST_LOG(info) << "config: [" << name << "] is fixed in ClueHost; ignoring the configured value.";
+      vars.erase(it);
+      modified_config_settings.erase(name);
+    };
+    drop_fixed_option("encoder");
+    drop_fixed_option("pyrowave");
+
     auto remap_option = [&](const char *old_name, const char *new_name) {
       auto it = vars.find(old_name);
       if (it == vars.end()) {
@@ -1810,7 +1826,6 @@ namespace config {
     bool_f(vars, "limit_framerate", video.limit_framerate);
     int_between_f(vars, "hevc_mode", video.hevc_mode, {0, 3});
     int_between_f(vars, "av1_mode", video.av1_mode, {0, 3});
-    bool_f(vars, "pyrowave", video.pyrowave);
     int_f(vars, "min_threads", video.min_threads);
     string_f(vars, "sw_preset", video.sw.sw_preset);
     if (!video.sw.sw_preset.empty()) {
@@ -1949,14 +1964,6 @@ namespace config {
     string_f(vars, "capture", video.capture);
     bool_f(vars, "wgc_pacing_smoothing", video.wgc_pacing_smoothing);
     bool_f(vars, "wgc_direct_encoder_input", video.wgc_direct_encoder_input);
-    string_f(vars, "encoder", video.encoder);
-    const auto configured_encoder = video.encoder;
-    video.encoder = std::string(nvenc::canonical_encoder_name(video.encoder));
-    video.encoder = std::string(amf::lifecycle::canonical_encoder_name(video.encoder));
-    if (video.encoder != configured_encoder) {
-      BOOST_LOG(info) << "config: encoder = " << configured_encoder
-                      << " is deprecated; using " << video.encoder << '.';
-    }
     string_f(vars, "adapter_name", video.adapter_name);
     string_f(vars, "adapter_pnp_id", video.adapter_pnp_id);
     if (!video.adapter_pnp_id.empty() && video.adapter_name.empty()) {
@@ -2839,7 +2846,6 @@ namespace config {
         "hevc_mode",
         "av1_mode",
         "capture",
-        "encoder",
 
         // Playnite per-app focus behavior
         "playnite_focus_attempts",
@@ -3503,10 +3509,6 @@ namespace config {
       auto normalized_key = nv::normalize_split_encode_key(std::move(k));
       if (!is_valid_override_key(normalized_key) || !is_allowed_override_key(normalized_key)) {
         continue;
-      }
-      if (normalized_key == "encoder") {
-        v = std::string(nvenc::canonical_encoder_name(v));
-        v = std::string(amf::lifecycle::canonical_encoder_name(v));
       }
       filtered.emplace(std::move(normalized_key), std::move(v));
     }
