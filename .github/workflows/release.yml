@@ -1,0 +1,229 @@
+---
+# Builds a ClueHost release and leaves it as a DRAFT on GitHub; publishing it is a person's call.
+#
+#   - Push a tag vX.Y.Z or vX.Y.Z-rc.N, or
+#   - run this workflow by hand with a version (no tag is created then: GitHub creates the tag on
+#     the built commit when the draft is published).
+#
+# X.Y.Z must match VERSION.txt. A final release needs release_notes/X.Y.Z.md. A rerun replaces
+# the existing draft; a published release is never touched. Signing runs only when SignPath is
+# configured (docs/clue/releasing.md); without it the installer ships unsigned and the notes say so.
+name: Release
+permissions: {}
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release, without the v (0.1.0 or 0.1.0-rc.1)
+        required: true
+        type: string
+
+run-name: Release ${{ inputs.version || github.ref_name }}
+
+concurrency:
+  group: release-${{ inputs.version || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Check the version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      prerelease: ${{ steps.resolve.outputs.prerelease }}
+      build: ${{ steps.resolve.outputs.build }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Resolve the version and the existing release
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="${INPUT_VERSION#v}"
+          fi
+          if [[ ! "${version}" =~ ^([0-9]+\.[0-9]+\.[0-9]+)(-rc\.([1-9][0-9]?))?$ ]]; then
+            echo "::error::'${version}' is not X.Y.Z or X.Y.Z-rc.N (tags: vX.Y.Z, vX.Y.Z-rc.N)."
+            exit 1
+          fi
+          base="${BASH_REMATCH[1]}"
+          file_version="$(head -n 1 VERSION.txt | tr -d '[:space:]')"
+          if [[ "${base}" != "${file_version}" ]]; then
+            echo "::error file=VERSION.txt::Releasing ${version}, but VERSION.txt says ${file_version}."
+            exit 1
+          fi
+          prerelease=false
+          [[ -z "${BASH_REMATCH[2]}" ]] || prerelease=true
+          if [[ "${prerelease}" == "false" && ! -f "release_notes/${version}.md" ]]; then
+            echo "::error::A final release needs release_notes/${version}.md."
+            exit 1
+          fi
+          tag="v${version}"
+          build=true
+          if state="$(gh release view "${tag}" --repo "${GITHUB_REPOSITORY}" --json isDraft --jq '.isDraft' 2>/dev/null)"; then
+            if [[ "${state}" == "false" ]]; then
+              if [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
+                # Publishing a draft creates its tag, and that push lands here: nothing to do.
+                echo "::notice::${tag} is already published; nothing to build."
+                build=false
+              else
+                echo "::error::${tag} is already published. Releases are never replaced."
+                exit 1
+              fi
+            else
+              echo "::notice::A draft ${tag} exists; it will be replaced."
+            fi
+          fi
+          {
+            echo "version=${version}"
+            echo "tag=${tag}"
+            echo "prerelease=${prerelease}"
+            echo "build=${build}"
+          } >> "${GITHUB_OUTPUT}"
+          echo "Release ${tag} (prerelease: ${prerelease}) from ${GITHUB_SHA}" >> "${GITHUB_STEP_SUMMARY}"
+
+  build:
+    name: Build
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci-windows.yml
+    with:
+      version: ${{ needs.prepare.outputs.version }}
+      build_tests: true
+      retention_days: 30
+      upload_for_signing: true
+
+  sign:
+    name: Sign the installer
+    needs: build
+    # Set up SignPath first (docs/clue/releasing.md); until then releases ship unsigned.
+    if: vars.SIGNPATH_ORGANIZATION_ID != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Check the signing secret
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+        run: |
+          if [[ -z "${SIGNPATH_API_TOKEN}" ]]; then
+            echo "::error::SIGNPATH_ORGANIZATION_ID is set but the SIGNPATH_API_TOKEN secret is missing."
+            exit 1
+          fi
+
+      - name: Submit to SignPath and wait
+        uses: ./.github/actions/signpath-submit-and-wait
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'ClueHost' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG || 'cluehost-setup' }}
+          github-artifact-id: ${{ needs.build.outputs.signing_artifact_id }}
+          github-token: ${{ github.token }}
+          output-artifact-path: signed/${{ needs.build.outputs.installer_name }}
+          timeout-seconds: '20700'
+
+      - name: Upload the signed installer
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: cluehost-installer-signed
+          path: signed/
+          if-no-files-found: error
+          retention-days: 30
+
+  draft:
+    name: Create the draft release
+    needs: [prepare, build, sign]
+    if: >-
+      !cancelled() && needs.prepare.outputs.build == 'true' && needs.build.result == 'success' &&
+      (needs.sign.result == 'success' || needs.sign.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+      PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+      INSTALLER: ${{ needs.build.outputs.installer_name }}
+      SIGNED: ${{ needs.sign.result == 'success' }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Download the installer
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131  # v7.0.0
+        with:
+          name: cluehost-installer
+          path: dist
+
+      - name: Download the signed installer
+        if: needs.sign.result == 'success'
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131  # v7.0.0
+        with:
+          name: cluehost-installer-signed
+          path: signed
+
+      - name: Put the signed installer in place and hash every file
+        run: |
+          set -euo pipefail
+          if [[ "${SIGNED}" == "true" ]]; then
+            cp -f "signed/${INSTALLER}" "dist/${INSTALLER}"
+          fi
+          rm -f dist/SHA256SUMS.txt
+          (cd dist && sha256sum -- * > ../SHA256SUMS.txt) && mv SHA256SUMS.txt dist/
+          cat dist/SHA256SUMS.txt
+          ls -l dist
+
+      - name: Write the release notes
+        run: |
+          set -euo pipefail
+          # Changes since the last published release; before the first one, since Vibepollo 2.24.0.
+          previous="$(gh release list --repo "${GITHUB_REPOSITORY}" --exclude-drafts --limit 100 \
+            --json tagName,isPrerelease --jq '[.[] | select(.tagName != env.TAG)][0].tagName // empty')"
+          previous="${previous:-2.24.0}"
+          gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
+            -f tag_name="${TAG}" -f target_commitish="${GITHUB_SHA}" -f previous_tag_name="${previous}" \
+            --jq '.body' > generated.md
+          python3 .github/scripts/release_notes.py --version "${VERSION}" --dist dist \
+            --sums dist/SHA256SUMS.txt --generated generated.md --signed "${SIGNED}" --out notes.md
+          cat notes.md >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Replace the draft release
+        run: |
+          set -euo pipefail
+          if [[ "$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json isDraft --jq '.isDraft' 2>/dev/null || true)" == "true" ]]; then
+            gh release delete "${TAG}" --repo "${GITHUB_REPOSITORY}" --yes
+          fi
+          flags=(--draft --title "ClueHost ${VERSION}" --notes-file notes.md --target "${GITHUB_SHA}")
+          if [[ "${PRERELEASE}" == "true" ]]; then flags+=(--prerelease); fi
+          gh release create "${TAG}" --repo "${GITHUB_REPOSITORY}" "${flags[@]}" dist/*
+          url="$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json url --jq '.url')"
+          echo "Draft release: ${url}" >> "${GITHUB_STEP_SUMMARY}"
+          echo "::notice::Draft release ${TAG}: ${url}"
