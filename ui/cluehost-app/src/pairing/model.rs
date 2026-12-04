@@ -1,6 +1,7 @@
 //! Lógica pura de la sección Emparejar: validación, textos, modo (reposo o escena)
 //! y transiciones de estado.
 
+use crate::selection::{pair_resolve, pair_rows, step_in, Move, PairSel};
 use cluehost_proto::{Client, ErrorBody};
 use serde_json::Value;
 use std::time::Duration;
@@ -62,12 +63,17 @@ pub fn unpair_confirm(name: &str) -> String {
     format!("Unpair {name}?")
 }
 
-/// Pregunta de la confirmación de "Unpair all", según cuántos hay.
-pub fn unpair_all_confirm(n: usize) -> String {
+/// The line under "Unpair <name>?".
+pub const UNPAIR_BODY: &str = "It will need to pair again before it can stream.";
+/// The question of "Unpair all".
+pub const UNPAIR_ALL_TITLE: &str = "Unpair all devices?";
+
+/// The line under "Unpair all devices?", by how many there are.
+pub fn unpair_all_body(n: usize) -> String {
     if n == 1 {
-        "Unpair this device? It will need a new PIN to pair again.".to_owned()
+        "This device will need a new PIN to pair again.".to_owned()
     } else {
-        format!("Unpair all {n} devices? They will need a new PIN to pair again.")
+        format!("All {n} devices will need a new PIN to pair again.")
     }
 }
 
@@ -133,6 +139,9 @@ pub struct PairingModel {
     pub list_busy: bool,
     /// Sube con cada PIN rechazado; la vista lo usa para reiniciar la sacudida.
     pub shake: u64,
+    /// What the library list has selected (the request while one is up: see
+    /// [`Self::selection`]).
+    sel: PairSel,
     /// Ficha del destello de éxito activo, si hay.
     success: Option<u64>,
     flash_seq: u64,
@@ -173,6 +182,8 @@ impl PairingModel {
         self.dismissed = false;
         self.success = None;
         self.message = None;
+        // A request selects itself: its PIN shows in the detail.
+        self.sel = PairSel::Request;
         true
     }
 
@@ -292,6 +303,55 @@ impl PairingModel {
         }
     }
 
+    /// A request is up (waiting for its PIN or closed with "Not now"): the PENDING group,
+    /// the nav count and the strip button.
+    pub fn has_request(&self) -> bool {
+        self.connected && self.pending
+    }
+
+    fn device_ids(&self) -> Vec<&str> {
+        self.clients.iter().map(|c| c.uuid.as_str()).collect()
+    }
+
+    /// What the detail shows: the request while it asks for the PIN (or flashes its success),
+    /// else the list's selection, or this PC once that is gone.
+    pub fn selection(&self) -> PairSel {
+        if self.mode() == Mode::Stage {
+            return PairSel::Request;
+        }
+        let sel = pair_resolve(&self.sel, self.has_request(), &self.device_ids());
+        // A request closed with "Not now" stays listed but isn't selected.
+        if sel == PairSel::Request {
+            PairSel::Host
+        } else {
+            sel
+        }
+    }
+
+    /// Selects a row. The request opens its PIN again; anything else closes a request that was
+    /// asking (it stays pending under PENDING) or ends the success flash.
+    pub fn select(&mut self, sel: PairSel) {
+        match sel {
+            PairSel::Request if self.has_request() => {
+                self.reopen();
+                self.sel = PairSel::Request;
+            }
+            PairSel::Request => {}
+            other => {
+                if self.mode() == Mode::Stage {
+                    self.dismiss();
+                }
+                self.sel = other;
+            }
+        }
+    }
+
+    /// The row the arrows land on from the current selection.
+    pub fn step(&self, mv: Move) -> Option<PairSel> {
+        let rows = pair_rows(self.has_request(), &self.device_ids());
+        step_in(&rows, &self.selection(), mv)
+    }
+
     /// Al perder la conexión no hay pedido pendiente ni llamada que esperar; la lista
     /// queda (atenuada en la vista) hasta que se pueda volver a pedir.
     pub fn set_connected(&mut self, connected: bool) {
@@ -328,7 +388,6 @@ impl PinEntry {
     }
 
     /// Texto tecleado, dígito por dígito. Devuelve si el PIN quedó completo con él.
-    #[cfg(test)]
     pub fn type_text(&mut self, text: &str) -> bool {
         let mut complete = false;
         for c in text.chars() {
@@ -805,14 +864,8 @@ mod tests {
 
     #[test]
     fn unpair_all_confirmation_counts_devices() {
-        assert_eq!(
-            unpair_all_confirm(1),
-            "Unpair this device? It will need a new PIN to pair again."
-        );
-        assert_eq!(
-            unpair_all_confirm(3),
-            "Unpair all 3 devices? They will need a new PIN to pair again."
-        );
+        assert_eq!(unpair_all_body(1), "This device will need a new PIN to pair again.");
+        assert_eq!(unpair_all_body(3), "All 3 devices will need a new PIN to pair again.");
     }
 
     #[test]
@@ -839,5 +892,88 @@ mod tests {
         assert!(!m.should_animate(false));
         m.set_connected(false);
         assert!(!m.should_animate(true), "sin conexión: quieto");
+    }
+
+    fn device(uuid: &str, connected: bool) -> cluehost_proto::Client {
+        cluehost_proto::Client {
+            uuid: uuid.into(),
+            name: format!("Device {uuid}"),
+            connected,
+        }
+    }
+
+    fn connected_with(devices: &[&str]) -> PairingModel {
+        let mut m = PairingModel::default();
+        m.set_connected(true);
+        m.clients = devices.iter().map(|d| device(d, false)).collect();
+        m
+    }
+
+    #[test]
+    fn a_request_selects_itself() {
+        let mut m = connected_with(&["a"]);
+        m.select(PairSel::Device("a".into()));
+        assert_eq!(m.selection(), PairSel::Device("a".into()));
+        assert!(m.start_pending());
+        assert_eq!(m.selection(), PairSel::Request);
+        assert!(m.has_request());
+    }
+
+    #[test]
+    fn selecting_another_row_closes_the_request_but_keeps_it_listed() {
+        let mut m = connected_with(&["a"]);
+        m.start_pending();
+        m.select(PairSel::Device("a".into()));
+        assert_eq!(m.selection(), PairSel::Device("a".into()));
+        assert!(m.has_waiting_request(), "it waits under PENDING");
+        assert_eq!(m.mode(), Mode::Reposo);
+        // Selecting it again asks for the PIN again.
+        m.select(PairSel::Request);
+        assert_eq!(m.mode(), Mode::Stage);
+        assert_eq!(m.selection(), PairSel::Request);
+    }
+
+    #[test]
+    fn not_now_falls_back_to_this_pc() {
+        let mut m = connected_with(&[]);
+        m.start_pending();
+        m.dismiss();
+        assert_eq!(m.selection(), PairSel::Host);
+        // Without a request the request row can't be selected.
+        let mut idle = connected_with(&[]);
+        idle.select(PairSel::Request);
+        assert_eq!(idle.selection(), PairSel::Host);
+    }
+
+    #[test]
+    fn an_unpaired_device_falls_back_to_this_pc() {
+        let mut m = connected_with(&["a", "b"]);
+        m.select(PairSel::Device("b".into()));
+        m.clients.retain(|c| c.uuid != "b");
+        assert_eq!(m.selection(), PairSel::Host);
+    }
+
+    #[test]
+    fn after_the_success_flash_the_selection_returns_to_this_pc() {
+        let mut m = connected_with(&[]);
+        m.start_pending();
+        m.begin_submit();
+        let token = m.on_submit_result(&Ok(json!({}))).expect("a flash");
+        assert_eq!(m.selection(), PairSel::Request, "the success shows in the detail");
+        assert!(m.expire_success(token));
+        assert_eq!(m.selection(), PairSel::Host);
+    }
+
+    #[test]
+    fn arrows_move_through_pc_request_and_devices() {
+        let mut m = connected_with(&["a", "b"]);
+        assert_eq!(m.step(Move::Next), Some(PairSel::Device("a".into())));
+        m.start_pending();
+        m.dismiss();
+        assert_eq!(m.step(Move::Next), Some(PairSel::Request));
+        assert_eq!(m.step(Move::Last), Some(PairSel::Device("b".into())));
+        m.select(PairSel::Device("b".into()));
+        assert_eq!(m.step(Move::Prev), Some(PairSel::Device("a".into())));
+        assert_eq!(m.step(Move::First), Some(PairSel::Host));
     }
 }

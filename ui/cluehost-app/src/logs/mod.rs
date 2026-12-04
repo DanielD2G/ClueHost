@@ -103,6 +103,12 @@ impl LogsView {
         self.sync_poll(cx);
     }
 
+    pub fn focus_filter(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
+    pub fn refresh(&mut self, _cx: &mut Context<Self>) {}
+    pub fn escape(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> bool {
+        false
+    }
+
     pub fn set_connected(&mut self, connected: bool, cx: &mut Context<Self>) {
         self.connected = connected;
         if !connected {

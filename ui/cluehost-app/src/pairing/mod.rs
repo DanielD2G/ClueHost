@@ -1,37 +1,90 @@
-//! The Pair section, in DroidDeck's Graphite. Two modes:
-//! - Rest: a hero ("Waiting for a request"), paired devices as rows in a group with a "⋯"
-//!   button, and "Unpair all"; both unpairs end in a coral confirm popover.
-//! - Scene: while a request is up, the whole window asks for the PIN (no rail). It sends
-//!   on the 4th digit; Esc (the keycap at the bottom right) closes it locally.
+//! The Pair page, a Steam game page: the 280 px library list on the left (THIS PC, a
+//! PENDING request, the PAIRED devices) and the selection's page on the right.
+//! - This PC: the hero (the PC and a tablet drawn from tokens, changing with the state), the
+//!   play bar with "Pair a device" and the stat columns, the paired devices card (Rename,
+//!   Unpair and ⋯ on every row, "Unpair all") and the "How to pair" and "This PC" cards.
+//! - The request (selected by itself when it arrives): its hero, the 4 PIN boxes in the play
+//!   bar with Pair and "Not now", and the device's name. It sends on the 4th digit.
+//! - A paired device: its hero (the name, renamed in place), Rename and Unpair, its details.
+//!
+//! Right-click on a device opens the same menu as its "⋯". Unpairing ends in the coral
+//! confirm popover.
 
 pub mod model;
 
-use crate::motion::{menu_presence, rise, MenuMotion};
-use crate::theme::Theme;
-use crate::widgets::{
-    alert, button, centered_state, chip, confirm_popover, field_frame, group_rows, hint, icon,
-    icon_button, icon_tile, just_closed, menu_item, menu_panel, row, section_header, segments, Dot,
-    Icon, Kind, Size, StateLead,
+use crate::art::{self, Art, Tone};
+use crate::keys::{DELETE_KEYS, ENTER_KEYS, ESC_KEYS, REFRESH_KEYS, RENAME_KEYS};
+use crate::library::{
+    self, add_button, at_point, below_left, below_right, body, btn, card, confirm, drow, drow_tile,
+    eyebrow, filter_frame, group_header, hero, hero_sub, hero_title, ibtn, kbd, kv, list_column,
+    menu, menu_head, menu_sep, mi, mono, note_card, notice, pair_popover, play, play_bar, row_meta,
+    row_top, sel_pill, sh, stat, stats, status_chip, status_dot, steps, toast, tools, two_lines,
+    BtnKind, ChipTone, HeroCopy, IbtnKind, Ink, Lead, ListRow, PlayTone, RowLook, GROUP_H, LIST_W,
+    ROW_H,
 };
+use crate::motion::{menu_presence, rise};
+use crate::selection::{Move, PairSel};
+use crate::theme::Theme;
+use crate::widgets::{icon, just_closed, Icon};
 use cluehost_client::ClientHandle;
-use cluehost_proto::ErrorBody;
+use cluehost_proto::{Client, ErrorBody};
 use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::prelude::*;
 use gpui::{
-    anchored, deferred, div, px, Anchor, Animation, AnimationExt, AnyElement, App, Context, Entity,
-    EventEmitter, FocusHandle, Focusable, KeyDownEvent, SharedString, Subscription, Window,
+    div, px, Animation, AnimationExt, AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, SharedString,
+    Subscription, Window,
 };
 use model::*;
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-/// Test-only (with `CLUEHOST_PIPE` set): `1` closes the first request at once, as "Not
-/// now" would, so the rail shows its request item for a capture.
-const TEST_DISMISS_ENV: &str = "CLUEHOST_TEST_DISMISS_REQUEST";
+fn test_var(name: &str) -> Option<String> {
+    std::env::var_os("CLUEHOST_PIPE")
+        .and_then(|_| std::env::var(name).ok())
+        .filter(|v| !v.is_empty())
+}
 
-/// La sección pide que la ventana se muestre con el PIN enfocado.
+/// Test-only (with `CLUEHOST_PIPE` set): `1` closes the first request at once, as "Not
+/// now" would, so the list shows it waiting under PENDING.
+const TEST_DISMISS_ENV: &str = "CLUEHOST_TEST_DISMISS_REQUEST";
+/// Test-only: select the device at this 1-based position once the list is in.
+const TEST_SELECT_ENV: &str = "CLUEHOST_TEST_PAIR_SELECT";
+/// Test-only: `1` opens the selection's context menu (at its list row).
+pub const TEST_MENU_ENV: &str = "CLUEHOST_TEST_CONTEXT_MENU";
+/// Test-only: `unpair` (the selected device), `unpairall` or `restart` opens that confirm.
+const TEST_CONFIRM_ENV: &str = "CLUEHOST_TEST_CONFIRM";
+/// Test-only: `1` renames the selected device in the hero.
+const TEST_RENAME_ENV: &str = "CLUEHOST_TEST_RENAME";
+/// Test-only: these digits are typed into the PIN.
+const TEST_PIN_ENV: &str = "CLUEHOST_TEST_PIN";
+
+/// How long a toast stays.
+const TOAST_FOR: Duration = Duration::from_millis(2400);
+
+pub const FILTER_PLACEHOLDER: &str = "Filter devices";
+pub const THIS_PC: &str = "This PC";
+pub const PENDING_GROUP: &str = "Pending";
+pub const PAIRED_GROUP: &str = "Paired";
+pub const REQUEST_ROW: &str = "Pairing request";
+pub const WANTS_TO_PAIR: &str = "Wants to pair";
+pub const PAIR_A_DEVICE: &str = "Pair a device";
+pub const REVIEW_REQUEST: &str = "Review request";
+pub const RETRY: &str = "Retry";
+pub const NOT_CONNECTED: &str = "Not connected";
+pub const NO_MATCH: &str = "No devices match";
+pub const HOW_TO_PAIR: &str = "How to pair";
+pub const RESTART_HOST: &str = "Restart host";
+pub const VIEW_DETAILS: &str = "View details";
+
+/// Where the request's PIN goes: the device's name for the host's list.
+pub const REQUEST_DETAILS: &str = "Request details";
+
+/// The page asks the window to come forward with the PIN focused, or to open Maintenance.
 pub enum PairingEvent {
     WantsAttention,
+    OpenMaintenance,
 }
 
 struct Rename {
@@ -40,29 +93,64 @@ struct Rename {
     _subscription: Subscription,
 }
 
+/// What a menu is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum MenuFor {
+    Host,
+    Request,
+    Device(String),
+}
+
+/// Where a menu or a confirm opens: under a button of a card row, of the play bar, under
+/// "Unpair all", or at the pointer.
+#[derive(Debug, Clone, PartialEq)]
+enum Spot {
+    Row(String),
+    PlayBar,
+    UnpairAll,
+    Point(Point<Pixels>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Ask {
+    Unpair(String),
+    UnpairAll,
+    Restart,
+}
+
+/// Where the "Pair a device" popover opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PopAt {
+    PlayBar,
+    Foot,
+}
+
 pub struct PairingView {
     client: ClientHandle,
     model: PairingModel,
     pin: PinEntry,
     pin_focus: FocusHandle,
-    /// Enfocar el PIN en el próximo render (la escena todavía no estaba montada).
+    /// Focus the PIN on the next render (the request's page wasn't mounted yet).
     focus_pin_on_render: bool,
     name: Entity<InputState>,
-    /// Nombre del host conectado (chip y línea de estado); `None` sin conexión.
+    /// The connected host's name and version; `None` offline.
     host: Option<SharedString>,
+    version: Option<SharedString>,
+    streaming: bool,
+    filter: Entity<InputState>,
+    collapsed: HashSet<&'static str>,
     rename: Option<Rename>,
-    /// Fila con el menú "⋯" abierto.
-    menu_for: Option<String>,
-    /// El menú se cerró con el mismo clic que llega al "⋯": no reabrirlo.
-    menu_closed: Option<(String, Instant)>,
-    confirm_unpair_all: bool,
-    /// When the Unpair all popover last closed on a press outside it.
-    unpair_all_closed: Option<Instant>,
-    /// The device whose "Unpair" waits for its confirm popover.
-    confirm_unpair: Option<String>,
-    /// Test-only: close the first request as "Not now" would, to capture the rail badge.
+    menu: Option<(MenuFor, Spot)>,
+    menu_closed: Option<Instant>,
+    ask: Option<(Ask, Spot)>,
+    ask_closed: Option<Instant>,
+    pair_pop: Option<PopAt>,
+    pair_pop_closed: Option<Instant>,
+    toast: Option<(SharedString, bool, u64)>,
+    toast_seq: u64,
+    selected: bool,
     test_dismiss: bool,
-    /// Respuestas de `clients.list` viejas se descartan.
+    test_select: Option<String>,
     list_generation: u64,
     _subscriptions: Vec<Subscription>,
 }
@@ -72,66 +160,73 @@ impl EventEmitter<PairingEvent> for PairingView {}
 impl PairingView {
     pub fn new(client: ClientHandle, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let name = cx.new(|cx| InputState::new(window, cx).default_value(NAME_DEFAULT));
-        let subscription =
-            cx.subscribe_in(
-                &name,
-                window,
-                |this, _, event: &InputEvent, _, cx| match event {
-                    InputEvent::PressEnter { .. } => this.submit(cx),
-                    InputEvent::Change | InputEvent::Focus | InputEvent::Blur => cx.notify(),
-                },
-            );
-        // Al activarse o desactivarse la ventana, las animaciones arrancan o se quedan quietas.
-        let activation = cx.observe_window_activation(window, |_, _, cx| cx.notify());
+        let filter = cx.new(|cx| InputState::new(window, cx).placeholder(FILTER_PLACEHOLDER));
+        let subs = vec![
+            cx.subscribe_in(&name, window, |this, _, event: &InputEvent, _, cx| match event {
+                InputEvent::PressEnter { .. } => this.submit(cx),
+                InputEvent::Change | InputEvent::Focus | InputEvent::Blur => cx.notify(),
+            }),
+            cx.subscribe_in(&filter, window, |_, _, _: &InputEvent, _, cx| cx.notify()),
+            // Animations start and stop with the window's activation.
+            cx.observe_window_activation(window, |_, _, cx| cx.notify()),
+        ];
+        let mut pin = PinEntry::default();
+        if let Some(digits) = test_var(TEST_PIN_ENV) {
+            pin.type_text(&digits);
+        }
         PairingView {
             client,
             model: PairingModel::default(),
-            pin: PinEntry::default(),
+            pin,
             pin_focus: cx.focus_handle(),
             focus_pin_on_render: false,
             name,
             host: None,
+            version: None,
+            streaming: false,
+            filter,
+            collapsed: HashSet::new(),
             rename: None,
-            menu_for: None,
+            menu: None,
             menu_closed: None,
-            confirm_unpair_all: false,
-            unpair_all_closed: None,
-            confirm_unpair: None,
-            test_dismiss: std::env::var_os("CLUEHOST_PIPE").is_some()
-                && std::env::var_os(TEST_DISMISS_ENV).is_some_and(|v| v == "1"),
+            ask: None,
+            ask_closed: None,
+            pair_pop: None,
+            pair_pop_closed: None,
+            toast: None,
+            toast_seq: 0,
+            selected: false,
+            test_dismiss: test_var(TEST_DISMISS_ENV).is_some_and(|v| v == "1"),
+            test_select: test_var(TEST_SELECT_ENV),
             list_generation: 0,
-            _subscriptions: vec![subscription, activation],
+            _subscriptions: subs,
         }
     }
 
-    pub fn mode(&self) -> Mode {
-        self.model.mode()
+    /// A request is up (asking or waiting): the nav count, the host chip, the strip button.
+    pub fn has_request(&self) -> bool {
+        self.model.has_request()
     }
 
-    /// Pedido cerrado con "Ahora no": la píldora "1 solicitud" del nav.
-    pub fn has_waiting_request(&self) -> bool {
-        self.model.has_waiting_request()
-    }
-
-    /// Ver [`PairingModel::should_animate`].
-    pub fn should_animate(&self, window_active: bool) -> bool {
-        self.model.should_animate(window_active)
-    }
-
-    /// Cambio de conexión del pipe: al conectar pide el pedido pendiente y la lista.
-    pub fn set_host(&mut self, host: Option<String>, cx: &mut Context<Self>) {
+    /// Pipe connection changes: on connecting, ask for the pending request and the list.
+    pub fn set_host(&mut self, host: Option<String>, version: Option<String>, cx: &mut Context<Self>) {
         let connected = host.is_some();
         self.host = host.map(SharedString::from);
+        self.version = version.map(SharedString::from);
         self.model.set_connected(connected);
         if connected {
             self.refresh_pending(cx);
             self.refresh_clients(cx);
         } else {
+            self.close_floating();
             self.rename = None;
-            self.menu_for = None;
-            self.confirm_unpair_all = false;
-            self.confirm_unpair = None;
+            self.streaming = false;
         }
+        cx.notify();
+    }
+
+    pub fn set_streaming(&mut self, streaming: bool, cx: &mut Context<Self>) {
+        self.streaming = streaming;
         cx.notify();
     }
 
@@ -143,7 +238,7 @@ impl PairingView {
         }
     }
 
-    /// Enfoca la primera casilla del PIN. Va después de mostrar la ventana.
+    /// Focuses the first PIN box. Called after the window shows.
     pub fn focus_pin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pin.set_active(0);
         self.focus_pin_on_render = true;
@@ -151,27 +246,130 @@ impl PairingView {
         cx.notify();
     }
 
-    /// La píldora del nav (o "Ingresar PIN") vuelve a abrir la escena.
-    pub fn reopen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.model.reopen();
-        self.pin.clear();
-        self.menu_for = None;
-        self.focus_pin(window, cx);
+    pub fn focus_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.filter.update(cx, |s, cx| s.focus(window, cx));
     }
 
-    /// "Ahora no" o Esc: no hay rechazo en el protocolo, el pedido queda en el nav.
+    /// The strip's request button (or the request row): the PIN again.
+    pub fn select_request(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.select(PairSel::Request, window, cx);
+    }
+
+    /// The host chip: this PC.
+    pub fn select_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.select(PairSel::Host, window, cx);
+    }
+
+    fn select(&mut self, sel: PairSel, window: &mut Window, cx: &mut Context<Self>) {
+        let was = self.model.selection();
+        self.model.select(sel.clone());
+        if was != self.model.selection() {
+            self.rename = None;
+        }
+        self.close_floating();
+        if sel == PairSel::Request && self.model.selection() == PairSel::Request {
+            self.pin.clear();
+            self.focus_pin(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// The arrows, Home and End move through the list.
+    pub fn step(&mut self, mv: Move, window: &mut Window, cx: &mut Context<Self>) {
+        if self.menu.is_some() || self.ask.is_some() {
+            return;
+        }
+        if let Some(sel) = self.model.step(mv) {
+            self.select(sel, window, cx);
+        }
+    }
+
+    /// F5: ask the host again.
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.close_floating();
+        if self.model.connected {
+            self.refresh_pending(cx);
+            self.refresh_clients(cx);
+            self.show_toast("Refreshed", true, cx);
+        } else {
+            self.show_toast("Still not connected to the host", false, cx);
+        }
+    }
+
+    /// F2: rename the selected device.
+    pub fn rename_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let PairSel::Device(uuid) = self.model.selection() {
+            self.start_rename(uuid, window, cx);
+        }
+    }
+
+    /// Del: unpair the selected device, after its confirm.
+    pub fn remove_selected(&mut self, cx: &mut Context<Self>) {
+        if !self.model.connected {
+            return;
+        }
+        if let PairSel::Device(uuid) = self.model.selection() {
+            self.close_floating();
+            self.ask = Some((Ask::Unpair(uuid), Spot::PlayBar));
+            cx.notify();
+        }
+    }
+
+    /// Esc with nothing focused: a menu, a confirm, a popover, a rename, then the request.
+    pub fn escape(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.menu.is_some() || self.ask.is_some() || self.pair_pop.is_some() {
+            self.close_floating();
+        } else if self.rename.is_some() {
+            self.rename = None;
+        } else if self.model.mode() == Mode::Stage {
+            self.dismiss(cx);
+        } else {
+            return false;
+        }
+        cx.notify();
+        true
+    }
+
+    fn close_floating(&mut self) {
+        self.menu = None;
+        self.ask = None;
+        self.pair_pop = None;
+    }
+
+    fn show_toast(&mut self, text: impl Into<SharedString>, ok: bool, cx: &mut Context<Self>) {
+        self.toast_seq += 1;
+        let seq = self.toast_seq;
+        self.toast = Some((text.into(), ok, seq));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TOAST_FOR).await;
+            this.update(cx, |this, cx| {
+                if this.toast.as_ref().is_some_and(|t| t.2 == seq) {
+                    this.toast = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// "Not now" or Esc: the protocol has no reject; the request waits under PENDING.
     fn dismiss(&mut self, cx: &mut Context<Self>) {
+        let success = self.model.is_success();
         self.model.dismiss();
         self.pin.clear();
+        if !success {
+            self.show_toast("Request dismissed", true, cx);
+        }
         cx.notify();
     }
 
     fn start_pending(&mut self, cx: &mut Context<Self>) {
         if self.model.start_pending() {
             self.pin.clear();
-            self.menu_for = None;
-            self.confirm_unpair_all = false;
-            self.confirm_unpair = None;
+            self.close_floating();
+            self.rename = None;
             if std::mem::take(&mut self.test_dismiss) {
                 self.model.dismiss();
                 cx.notify();
@@ -215,6 +413,7 @@ impl PairingView {
                 match result.map(|v| parse_clients(&v)) {
                     Ok(Some(clients)) => {
                         this.model.clients = clients;
+                        this.apply_test_switches();
                         cx.notify();
                     }
                     Ok(None) => eprintln!("clients.list: unexpected response"),
@@ -226,34 +425,57 @@ impl PairingView {
         .detach();
     }
 
+    /// Test-only states that need a click, applied once the list is in.
+    fn apply_test_switches(&mut self) {
+        let Some(which) = self.test_select.take() else {
+            return;
+        };
+        let index = which.parse::<usize>().unwrap_or(1).max(1) - 1;
+        let Some(uuid) = self.model.clients.get(index).map(|c| c.uuid.clone()) else {
+            return;
+        };
+        self.model.select(PairSel::Device(uuid.clone()));
+        if test_var(TEST_MENU_ENV).is_some() {
+            let y = 88. + 50. + row_top(&self.row_heights(), self.row_index(&PairSel::Device(uuid.clone()))) + 30.;
+            self.menu = Some((MenuFor::Device(uuid.clone()), Spot::Point(gpui::point(px(180.), px(y)))));
+        }
+        match test_var(TEST_CONFIRM_ENV).as_deref() {
+            Some("unpair") => self.ask = Some((Ask::Unpair(uuid), Spot::PlayBar)),
+            Some("unpairall") => self.ask = Some((Ask::UnpairAll, Spot::UnpairAll)),
+            Some("restart") => self.ask = Some((Ask::Restart, Spot::PlayBar)),
+            _ => {}
+        }
+    }
+
     fn name_value(&self, cx: &App) -> String {
         self.name.read(cx).value().trim().to_owned()
     }
 
     fn can_submit(&self, cx: &App) -> bool {
-        self.model
-            .can_submit(&self.pin.value(), &self.name_value(cx))
+        self.model.can_submit(&self.pin.value(), &self.name_value(cx))
     }
 
     fn submit(&mut self, cx: &mut Context<Self>) {
         if !self.can_submit(cx) {
             return;
         }
-        let args = json!({ "pin": self.pin.value(), "name": self.name_value(cx) });
+        let name = self.name_value(cx);
+        let args = json!({ "pin": self.pin.value(), "name": name });
         self.model.begin_submit();
         cx.notify();
         let client = self.client.clone();
         cx.spawn(async move |this, cx| {
             let result = client.call("pairing.submit_pin", args).await;
             this.update(cx, |this, cx| {
-                // Tanto el éxito como el error vacían las casillas.
+                // Success and failure both empty the boxes.
                 this.pin.clear();
                 if let Some(token) = this.model.on_submit_result(&result) {
                     this.refresh_clients(cx);
                     this.expire_success_later(token, cx);
+                    this.show_toast(format!("{name} paired"), true, cx);
                 }
-                // Un `pairing.pin_required` que llegó durante el envío se ignoró: el host
-                // dice si queda otro pedido.
+                // A `pairing.pin_required` that came during the call was ignored: the host
+                // says whether another request waits.
                 this.refresh_pending(cx);
                 cx.notify();
             })
@@ -275,9 +497,9 @@ impl PairingView {
         .detach();
     }
 
-    /// Llamada de la lista (desemparejar, renombrar, desemparejar todos). Una a la vez y
-    /// nunca durante un envío de PIN. Devuelve si arrancó.
-    fn list_call(&mut self, cmd: &'static str, args: Value, cx: &mut Context<Self>) -> bool {
+    /// A list call (unpair, rename, unpair all): one at a time, never during a PIN submit.
+    /// Returns whether it started.
+    fn list_call(&mut self, cmd: &'static str, args: Value, done: Option<String>, cx: &mut Context<Self>) -> bool {
         if !self.model.begin_list_call() {
             return false;
         }
@@ -289,6 +511,11 @@ impl PairingView {
                     log_error(cmd, e);
                 }
                 this.model.on_list_result(&result);
+                match (&result, done) {
+                    (Ok(_), Some(text)) => this.show_toast(text, true, cx),
+                    (Err(e), _) => this.show_toast(error_text(&e.code), false, cx),
+                    _ => {}
+                }
                 this.refresh_clients(cx);
                 cx.notify();
             })
@@ -299,26 +526,29 @@ impl PairingView {
         true
     }
 
-    fn start_rename(
-        &mut self,
-        uuid: String,
-        current: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.menu_for = None;
+    fn device(&self, uuid: &str) -> Option<&Client> {
+        self.model.clients.iter().find(|c| c.uuid == uuid)
+    }
+
+    fn start_rename(&mut self, uuid: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(current) = self.device(&uuid).map(|c| c.name.clone()) else {
+            return;
+        };
+        if !self.model.connected {
+            return;
+        }
+        self.close_floating();
+        self.model.select(PairSel::Device(uuid.clone()));
         let input = cx.new(|cx| InputState::new(window, cx).default_value(current));
-        let subscription =
-            cx.subscribe_in(
-                &input,
-                window,
-                |this, _, event: &InputEvent, _, cx| match event {
-                    InputEvent::PressEnter { .. } => this.commit_rename(cx),
-                    InputEvent::Change => cx.notify(),
-                    _ => {}
-                },
-            );
-        input.update(cx, |s, cx| s.focus(window, cx));
+        let subscription = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, _, cx| match event {
+            InputEvent::PressEnter { .. } => this.commit_rename(cx),
+            InputEvent::Change => cx.notify(),
+            _ => {}
+        });
+        input.update(cx, |s, cx| {
+            s.focus(window, cx);
+            s.select_all(window, cx);
+        });
         self.rename = Some(Rename {
             uuid,
             input,
@@ -327,7 +557,7 @@ impl PairingView {
         cx.notify();
     }
 
-    /// Con un nombre inválido el campo sigue abierto (y la confirmación atenuada).
+    /// An invalid name keeps the field open.
     fn commit_rename(&mut self, cx: &mut Context<Self>) {
         let Some(rename) = &self.rename else { return };
         let name = rename.input.read(cx).value().trim().to_owned();
@@ -335,40 +565,71 @@ impl PairingView {
             return;
         }
         let uuid = rename.uuid.clone();
-        let unchanged = self
-            .model
-            .clients
-            .iter()
-            .any(|c| c.uuid == uuid && c.name == name);
-        if unchanged {
+        if self.device(&uuid).is_some_and(|c| c.name == name) {
             self.rename = None;
             cx.notify();
             return;
         }
         let args = json!({ "uuid": uuid, "name": name });
-        if !self.list_call("clients.rename", args, cx) {
-            return; // otra llamada en curso: sigue editando
+        if !self.list_call("clients.rename", args, Some(format!("Renamed to {name}")), cx) {
+            return; // another call is on its way: keep editing
         }
         self.rename = None;
-        // Se ve enseguida; si falla, la lista se vuelve a pedir.
+        // Shown at once; if it fails, the list is asked for again.
         if let Some(client) = self.model.clients.iter_mut().find(|c| c.uuid == uuid) {
             client.name = name;
         }
         cx.notify();
     }
 
-    fn toggle_menu(&mut self, uuid: &str, cx: &mut Context<Self>) {
-        let just_closed = self
-            .menu_closed
-            .take()
-            .is_some_and(|(u, at)| u == uuid && at.elapsed() < Duration::from_millis(500));
-        self.menu_for = if just_closed || self.menu_for.as_deref() == Some(uuid) {
-            None
-        } else {
-            Some(uuid.to_owned())
+    fn open_menu(&mut self, what: MenuFor, at: Spot, cx: &mut Context<Self>) {
+        if just_closed(&mut self.menu_closed) && !matches!(at, Spot::Point(_)) {
+            return;
+        }
+        let same = self.menu.as_ref().is_some_and(|(w, a)| *w == what && *a == at);
+        self.close_floating();
+        if !same {
+            self.menu = Some((what, at));
+        }
+        cx.notify();
+    }
+
+    fn ask(&mut self, ask: Ask, at: Spot, cx: &mut Context<Self>) {
+        if just_closed(&mut self.ask_closed) {
+            return;
+        }
+        self.close_floating();
+        self.ask = Some((ask, at));
+        cx.notify();
+    }
+
+    fn confirm_ask(&mut self, cx: &mut Context<Self>) {
+        let Some((ask, _)) = self.ask.clone() else { return };
+        let started = match &ask {
+            Ask::Unpair(uuid) => {
+                let name = self.device(uuid).map(|c| c.name.clone()).unwrap_or_default();
+                self.list_call("clients.unpair", json!({ "uuid": uuid }), Some(format!("{name} unpaired")), cx)
+            }
+            Ask::UnpairAll => {
+                let n = self.model.clients.len();
+                let text = if n == 1 { "1 device unpaired".to_owned() } else { format!("{n} devices unpaired") };
+                self.list_call("clients.unpair_all", json!({}), Some(text), cx)
+            }
+            Ask::Restart => {
+                let client = self.client.clone();
+                cx.spawn(async move |_, _| {
+                    if let Err(e) = client.call("host.restart", json!({})).await {
+                        log_error("host.restart", &e);
+                    }
+                })
+                .detach();
+                self.show_toast("Host restarting", true, cx);
+                true
+            }
         };
-        self.confirm_unpair = None;
-        self.confirm_unpair_all = false;
+        if started {
+            self.ask = None;
+        }
         cx.notify();
     }
 
@@ -393,8 +654,10 @@ impl PairingView {
                 "left" => self.pin.move_left(),
                 "right" => self.pin.move_right(),
                 "enter" => self.submit(cx),
+                "escape" => self.dismiss(cx),
                 _ if !(m.control || m.alt || m.platform) => {
-                    // `key_char` es lo tecleado; si falta, `key` vale solo si es un carácter.
+                    // `key_char` is what was typed; without it, `key` counts only if it's one
+                    // character.
                     let typed = match &ks.key_char {
                         Some(c) => c.as_str(),
                         None if ks.key.chars().count() == 1 => ks.key.as_str(),
@@ -405,7 +668,7 @@ impl PairingView {
                         return;
                     };
                     if !c.is_ascii_digit() {
-                        return; // ni Tab ni Esc ni letras: siguen su camino
+                        return; // not Tab, not letters: they go on their way
                     }
                     complete = self.pin.push(c);
                     self.model.on_typing();
@@ -414,188 +677,873 @@ impl PairingView {
             }
         }
         cx.stop_propagation();
-        if complete
-            && self
-                .model
-                .should_auto_submit(&self.pin.value(), &self.name_value(cx))
-        {
+        if complete && self.model.should_auto_submit(&self.pin.value(), &self.name_value(cx)) {
             self.submit(cx);
         }
         cx.notify();
     }
 
-    // ---------- Scene ----------
+    /// Leaving the page closes its menus and popovers (a request can switch pages without a
+    /// click).
+    pub fn set_selected(&mut self, selected: bool, cx: &mut Context<Self>) {
+        self.selected = selected;
+        if !selected && (self.menu.is_some() || self.ask.is_some() || self.pair_pop.is_some()) {
+            self.close_floating();
+            cx.notify();
+        }
+    }
 
-    /// The PIN scene in DroidDeck's centered composition (`4.webp`): a big glyph, the title
-    /// and a dim line, the PIN boxes and the name, a hint at the bottom, the connection at
-    /// the bottom left and "Esc Not now" as a keycap at the bottom right.
-    fn render_stage(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    // ---------- List ----------
+
+    fn filter_text(&self, cx: &App) -> String {
+        self.filter.read(cx).value().trim().to_lowercase()
+    }
+
+    fn shown_devices(&self, cx: &App) -> Vec<&Client> {
+        let f = self.filter_text(cx);
+        self.model
+            .clients
+            .iter()
+            .filter(|c| f.is_empty() || c.name.to_lowercase().contains(&f))
+            .collect()
+    }
+
+    /// Heights of the list's items in order (group headers and rows), for the pill.
+    fn row_heights(&self) -> Vec<f32> {
+        let mut h = vec![GROUP_H];
+        if !self.collapsed.contains("pc") {
+            h.push(ROW_H);
+        }
+        if self.model.has_request() {
+            h.push(GROUP_H);
+            if !self.collapsed.contains("pend") {
+                h.push(ROW_H);
+            }
+        }
+        h.push(GROUP_H);
+        h
+    }
+
+    /// The item index of a row (counting group headers), for the pill.
+    fn row_index(&self, sel: &PairSel) -> usize {
+        let mut i = 1;
+        match sel {
+            PairSel::Host => return 1,
+            PairSel::Request => return 3,
+            PairSel::Device(uuid) => {
+                if !self.collapsed.contains("pc") {
+                    i += 1;
+                }
+                if self.model.has_request() {
+                    i += 1;
+                    if !self.collapsed.contains("pend") {
+                        i += 1;
+                    }
+                }
+                i += 1; // the PAIRED header
+                i + self.model.clients.iter().position(|c| c.uuid == *uuid).unwrap_or(0)
+            }
+        }
+    }
+
+    fn toggle_group(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        if !self.collapsed.remove(id) {
+            self.collapsed.insert(id);
+        }
+        cx.notify();
+    }
+
+    fn render_list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let sel = self.model.selection();
+        let connected = self.model.connected;
+        let offline = !connected;
+        let mut items: Vec<AnyElement> = Vec::new();
+        let mut heights: Vec<f32> = Vec::new();
+        let mut pill: Option<f32> = None;
+        let mark = |heights: &Vec<f32>, pill: &mut Option<f32>| *pill = Some(row_top(heights, heights.len()));
+
+        let pc_open = !self.collapsed.contains("pc");
+        items.push(
+            group_header("grp-pc", THIS_PC, 1, pc_open, false, cx.listener(|t, _, _, cx| t.toggle_group("pc", cx)), window, cx)
+                .into_any_element(),
+        );
+        heights.push(GROUP_H);
+        if pc_open {
+            if sel == PairSel::Host {
+                mark(&heights, &mut pill);
+            }
+            let (meta, meta_color, dot) = if offline {
+                ("Offline", Theme::ERROR, Theme::ERROR)
+            } else if self.streaming {
+                ("Streaming", Theme::GOOD, Theme::GOOD)
+            } else {
+                ("Ready", Theme::GOOD, Theme::GOOD)
+            };
+            let name = self.host.clone().unwrap_or_else(|| THIS_PC.into());
+            items.push(
+                ListRow {
+                    id: "row-pc".into(),
+                    lead: Lead::Tile { glyph: Icon::Monitor, dot: Some(dot) },
+                    name,
+                    meta: Some(row_meta(meta, meta_color)),
+                    selected: sel == PairSel::Host,
+                    dim: false,
+                    look: RowLook::Normal,
+                }
+                .render(window, cx)
+                .on_click(cx.listener(|t, _, w, cx| t.select(PairSel::Host, w, cx)))
+                .on_mouse_down(MouseButton::Right, cx.listener(|t, e: &MouseDownEvent, _, cx| {
+                    t.open_menu(MenuFor::Host, Spot::Point(e.position), cx)
+                }))
+                .into_any_element(),
+            );
+            heights.push(ROW_H);
+        }
+        if self.model.has_request() {
+            let open = !self.collapsed.contains("pend");
+            items.push(
+                group_header("grp-pend", PENDING_GROUP, 1, open, true, cx.listener(|t, _, _, cx| t.toggle_group("pend", cx)), window, cx)
+                    .into_any_element(),
+            );
+            heights.push(GROUP_H);
+            if open {
+                if sel == PairSel::Request {
+                    mark(&heights, &mut pill);
+                }
+                items.push(
+                    ListRow {
+                        id: "row-req".into(),
+                        lead: Lead::Tile { glyph: Icon::Tablet, dot: None },
+                        name: REQUEST_ROW.into(),
+                        meta: Some(row_meta(WANTS_TO_PAIR, Theme::WARNING)),
+                        selected: sel == PairSel::Request,
+                        dim: false,
+                        look: RowLook::Pending,
+                    }
+                    .render(window, cx)
+                    .on_click(cx.listener(|t, _, w, cx| t.select(PairSel::Request, w, cx)))
+                    .on_mouse_down(MouseButton::Right, cx.listener(|t, e: &MouseDownEvent, _, cx| {
+                        t.open_menu(MenuFor::Request, Spot::Point(e.position), cx)
+                    }))
+                    .into_any_element(),
+                );
+                heights.push(ROW_H);
+            }
+        }
+        let shown: Vec<Client> = self.shown_devices(cx).into_iter().cloned().collect();
+        let open = !self.collapsed.contains("paired");
+        items.push(
+            group_header("grp-paired", PAIRED_GROUP, self.model.clients.len(), open, false, cx.listener(|t, _, _, cx| t.toggle_group("paired", cx)), window, cx)
+                .into_any_element(),
+        );
+        heights.push(GROUP_H);
+        if open {
+            for c in &shown {
+                let this = PairSel::Device(c.uuid.clone());
+                if sel == this {
+                    mark(&heights, &mut pill);
+                }
+                let on = c.connected && connected;
+                let (uuid, menu_uuid) = (c.uuid.clone(), c.uuid.clone());
+                items.push(
+                    ListRow {
+                        id: SharedString::from(format!("row-{}", c.uuid)).into(),
+                        lead: Lead::Tile { glyph: Icon::Tablet, dot: on.then_some(Theme::GOOD) },
+                        name: c.name.clone().into(),
+                        meta: Some(if on {
+                            row_meta("Now", Theme::GOOD)
+                        } else {
+                            row_meta(if offline { "—" } else { "Offline" }, Theme::TEXT_DIM)
+                        }),
+                        selected: sel == this,
+                        dim: offline,
+                        look: RowLook::Normal,
+                    }
+                    .render(window, cx)
+                    .on_click(cx.listener(move |t, _, w, cx| t.select(PairSel::Device(uuid.clone()), w, cx)))
+                    .on_mouse_down(MouseButton::Right, cx.listener(move |t, e: &MouseDownEvent, _, cx| {
+                        t.open_menu(MenuFor::Device(menu_uuid.clone()), Spot::Point(e.position), cx)
+                    }))
+                    .into_any_element(),
+                );
+                heights.push(ROW_H);
+            }
+            if shown.is_empty() && !self.model.clients.is_empty() {
+                items.push(
+                    div()
+                        .px(px(12.))
+                        .py(px(10.))
+                        .text_size(px(12.5))
+                        .text_color(Theme::TEXT_DIM)
+                        .child(format!("{NO_MATCH} \u{201c}{}\u{201d}", self.filter.read(cx).value().trim()))
+                        .into_any_element(),
+                );
+            }
+        }
+        let focused = self.filter.read(cx).focus_handle(cx).is_focused(window);
+        let head = filter_frame(focused)
+            .id("dev-filter")
+            .cursor_text()
+            .on_click(cx.listener(|t, _, w, cx| t.focus_filter(w, cx)))
+            .child(div().flex_1().min_w_0().child(Input::new(&self.filter).appearance(false)));
+        let pill = sel_pill("dev-pill", pill, window, cx);
+        let body = div()
+            .id("dev-list")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .pt(px(4.))
+                    .px(px(8.))
+                    .pb(px(12.))
+                    .children(pill)
+                    .children(items),
+            );
+        let pop = self.render_pair_pop(PopAt::Foot, window, cx);
+        let foot = div()
+            .relative()
+            .child(add_button("dev-add", PAIR_A_DEVICE, cx.listener(|t, _, _, cx| t.toggle_pair_pop(PopAt::Foot, cx)), window, cx))
+            .children(pop.map(|el| {
+                div().absolute().left(px(12.)).top_0().child(gpui::deferred(
+                    gpui::anchored()
+                        .anchor(gpui::Anchor::BottomLeft)
+                        .snap_to_window_with_margin(px(8.))
+                        .child(el),
+                ))
+            }));
+        list_column(head, body, Some(foot.into_any_element()))
+    }
+
+    fn toggle_pair_pop(&mut self, at: PopAt, cx: &mut Context<Self>) {
+        if just_closed(&mut self.pair_pop_closed) {
+            return;
+        }
+        if !self.model.connected {
+            self.show_toast("Not connected to the host", false, cx);
+            return;
+        }
+        let open = self.pair_pop == Some(at);
+        self.close_floating();
+        if !open {
+            self.pair_pop = Some(at);
+        }
+        cx.notify();
+    }
+
+    fn render_pair_pop(&self, at: PopAt, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let id = match at {
+            PopAt::PlayBar => "pair-pop-play",
+            PopAt::Foot => "pair-pop-foot",
+        };
+        let m = menu_presence(id, self.pair_pop == Some(at), window, cx);
+        m.shown.then(|| {
+            pair_popover(
+                SharedString::from(format!("{id}-panel")),
+                self.host.clone().unwrap_or_default(),
+                m,
+                {
+                    let me = cx.weak_entity();
+                    move |_, cx| {
+                        me.update(cx, |t, cx| {
+                            t.pair_pop = None;
+                            cx.notify();
+                        })
+                        .ok();
+                    }
+                },
+                cx.listener(|t, _, _, cx| {
+                    t.pair_pop = None;
+                    t.pair_pop_closed = Some(Instant::now());
+                    cx.notify();
+                }),
+            )
+            .into_any_element()
+        })
+    }
+
+    // ---------- Menus and confirms ----------
+
+    fn render_menu(&self, what: &MenuFor, window: &mut Window, cx: &mut Context<Self>, key: &str) -> Option<AnyElement> {
+        let open = self.menu.as_ref().is_some_and(|(w, _)| w == what);
+        let id = SharedString::from(format!("menu-{key}"));
+        let m = menu_presence(id.clone(), open, window, cx);
+        if !m.shown {
+            return None;
+        }
+        let live = !m.closing;
+        let connected = self.model.connected;
+        let panel = menu(SharedString::from(format!("{id}-panel")), m).when(live, |d| {
+            d.on_mouse_down_out(cx.listener(|t, _, _, cx| {
+                t.menu = None;
+                t.menu_closed = Some(Instant::now());
+                cx.notify();
+            }))
+        });
+        let panel = match what {
+            MenuFor::Host => panel
+                .child(menu_head(self.host.as_deref().unwrap_or(THIS_PC)))
+                .child(mi("mh-refresh", Icon::Refresh, "Refresh", Some(REFRESH_KEYS), cx.listener(|t, _, _, cx| t.refresh(cx))).enabled(live))
+                .child(menu_sep())
+                .child(
+                    mi("mh-restart", Icon::Power, RESTART_HOST, None, cx.listener(|t, _, _, cx| {
+                        let at = match &t.menu {
+                            Some((_, Spot::Point(p))) => Spot::Point(*p),
+                            _ => Spot::PlayBar,
+                        };
+                        t.menu = None;
+                        t.ask(Ask::Restart, at, cx);
+                    }))
+                    .danger()
+                    .enabled(live && connected),
+                ),
+            MenuFor::Request => panel
+                .child(menu_head(REQUEST_ROW))
+                .child(mi("mr-pin", Icon::Link, "Enter PIN", Some(ENTER_KEYS), cx.listener(|t, _, w, cx| t.select(PairSel::Request, w, cx))).enabled(live))
+                .child(menu_sep())
+                .child(mi("mr-later", Icon::Close, LATER_BUTTON, Some(ESC_KEYS), cx.listener(|t, _, _, cx| {
+                    t.menu = None;
+                    if t.model.mode() == Mode::Stage {
+                        t.dismiss(cx);
+                    }
+                    cx.notify();
+                })).enabled(live)),
+            MenuFor::Device(uuid) => {
+                let name = self.device(uuid).map(|c| c.name.clone()).unwrap_or_default();
+                let (u1, u2, u3) = (uuid.clone(), uuid.clone(), uuid.clone());
+                panel
+                    .child(menu_head(&name))
+                    .child(mi("md-view", Icon::Info, VIEW_DETAILS, Some(ENTER_KEYS), cx.listener(move |t, _, w, cx| t.select(PairSel::Device(u1.clone()), w, cx))).enabled(live))
+                    .child(mi("md-rename", Icon::Edit, RENAME, Some(RENAME_KEYS), cx.listener(move |t, _, w, cx| t.start_rename(u2.clone(), w, cx))).enabled(live && connected))
+                    .child(menu_sep())
+                    .child(
+                        mi("md-unpair", Icon::LinkOff, UNPAIR, Some(DELETE_KEYS), cx.listener(move |t, _, _, cx| {
+                            let at = match &t.menu {
+                                Some((_, Spot::Point(p))) => Spot::Point(*p),
+                                Some((_, s)) => s.clone(),
+                                None => Spot::PlayBar,
+                            };
+                            t.menu = None;
+                            t.ask(Ask::Unpair(u3.clone()), at, cx);
+                        }))
+                        .danger()
+                        .enabled(live && connected),
+                    )
+            }
+        };
+        Some(panel.into_any_element())
+    }
+
+    fn render_ask(&self, window: &mut Window, cx: &mut Context<Self>, key: &str) -> Option<AnyElement> {
+        let id = SharedString::from(format!("ask-{key}"));
+        let open = self.ask.is_some();
+        let m = menu_presence(id.clone(), open, window, cx);
+        if !m.shown {
+            return None;
+        }
+        let (ask, _) = self.ask.clone()?;
+        let (title, body, action) = match &ask {
+            Ask::Unpair(uuid) => {
+                let name = self.device(uuid).map(|c| c.name.clone()).unwrap_or_default();
+                (unpair_confirm(&name), UNPAIR_BODY.to_owned(), UNPAIR)
+            }
+            Ask::UnpairAll => (UNPAIR_ALL_TITLE.to_owned(), unpair_all_body(self.model.clients.len()), UNPAIR_ALL),
+            Ask::Restart => ("Restart the host?".to_owned(), "Any stream will end.".to_owned(), "Restart"),
+        };
+        let enabled = self.model.connected && self.model.can_list_call();
+        Some(
+            confirm(
+                SharedString::from(format!("{id}-panel")),
+                title,
+                body,
+                action,
+                enabled,
+                m,
+                {
+                    let me = cx.weak_entity();
+                    move |_, cx| {
+                        me.update(cx, |t, cx| {
+                            t.ask = None;
+                            cx.notify();
+                        })
+                        .ok();
+                    }
+                },
+                {
+                    let me = cx.weak_entity();
+                    move |_, cx| {
+                        me.update(cx, |t, cx| t.confirm_ask(cx)).ok();
+                    }
+                },
+                cx.listener(|t, _, _, cx| {
+                    t.ask = None;
+                    t.ask_closed = Some(Instant::now());
+                    cx.notify();
+                }),
+                window,
+                cx,
+            )
+            .into_any_element(),
+        )
+    }
+
+    /// The menu and confirm that open at `spot`, anchored under its trigger.
+    fn floating_at(&self, spot: &Spot, right: bool, window: &mut Window, cx: &mut Context<Self>, key: &str) -> Vec<AnyElement> {
+        let mut out = Vec::new();
+        let place = |el: AnyElement| if right { below_right(el) } else { below_left(el) }.into_any_element();
+        if let Some((what, at)) = self.menu.clone() {
+            if at == *spot {
+                if let Some(el) = self.render_menu(&what, window, cx, key) {
+                    out.push(place(el));
+                }
+            }
+        }
+        if self.ask.as_ref().is_some_and(|(_, at)| at == spot) {
+            if let Some(el) = self.render_ask(window, cx, key) {
+                out.push(place(el));
+            }
+        }
+        out
+    }
+
+    /// Menus and confirms at the pointer (right-click).
+    fn floating_at_point(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut out = Vec::new();
+        if let Some((what, Spot::Point(p))) = self.menu.clone() {
+            if let Some(el) = self.render_menu(&what, window, cx, "point") {
+                out.push(at_point(p, el));
+            }
+        }
+        if let Some((_, Spot::Point(p))) = self.ask.clone() {
+            if let Some(el) = self.render_ask(window, cx, "point") {
+                out.push(at_point(p, el));
+            }
+        }
+        out
+    }
+
+    // ---------- Detail ----------
+
+    fn detail_width(window: &Window) -> f32 {
+        (f32::from(window.viewport_size().width) - LIST_W).max(320.)
+    }
+
+    fn render_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if std::mem::take(&mut self.focus_pin_on_render) {
             window.focus(&self.pin_focus, cx);
         }
-        let success = self.model.is_success();
-        let column = if success {
-            self.render_success(cx)
-        } else {
-            self.render_stage_form(window, cx)
+        let width = Self::detail_width(window);
+        let sel = self.model.selection();
+        let content = match &sel {
+            PairSel::Host => self.render_host(width, window, cx),
+            PairSel::Request => self.render_request(width, window, cx),
+            PairSel::Device(uuid) => match self.device(uuid).cloned() {
+                Some(c) => self.render_device(&c, width, window, cx),
+                None => self.render_host(width, window, cx),
+            },
         };
-        let status = format!("{} · connected", self.host.clone().unwrap_or_default());
-        // The hint steps aside while the middle line says "Pairing…" or shows an error.
-        let hint_shown = !success
-            && matches!(
-                self.model
-                    .stage_line(self.pin.is_complete(), name_is_valid(&self.name_value(cx))),
-                StageLine::Hint(_)
-            );
+        let key = match &sel {
+            PairSel::Host => "host".to_owned(),
+            PairSel::Request => "request".to_owned(),
+            PairSel::Device(u) => format!("dev-{u}"),
+        };
         div()
-            .id("stage")
+            .id(SharedString::from(format!("detail-{key}")))
             .relative()
-            .size_full()
-            .bg(Theme::BG)
-            .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
-                if e.keystroke.key == "escape" {
-                    this.dismiss(cx);
-                    cx.stop_propagation();
-                }
-            }))
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .px(px(24.))
-                    .pb(px(40.))
-                    .child(rise(
-                        if success { "stage-done" } else { "stage-card" },
-                        0,
-                        div().flex().flex_col().items_center().child(column),
-                    )),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left(px(28.))
-                    .bottom(px(26.))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .text_size(px(14.))
-                    .text_color(Theme::TEXT_DIM)
-                    .child(crate::widgets::dot(Dot::Ok))
-                    .child(status),
-            )
-            .when(hint_shown, |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .right_0()
-                        .bottom(px(26.))
-                        .flex()
-                        .justify_center()
-                        .text_size(px(14.))
-                        .text_color(Theme::TEXT_DIM)
-                        .child(STAGE_HINT),
-                )
-            })
-            .child(div().absolute().right(px(28.)).bottom(px(20.)).child(hint(
-                "esc-hint",
-                ESC_KEY,
-                if success { BACK } else { LATER_BUTTON },
-                cx.listener(|this, _, _, cx| this.dismiss(cx)),
-            )))
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_y_scroll()
+            .child(content)
             .into_any_element()
     }
 
-    fn render_stage_form(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let name_valid = name_is_valid(&self.name_value(cx));
-        let line = match self.model.stage_line(self.pin.is_complete(), name_valid) {
-            StageLine::Hint(_) => None,
-            StageLine::Busy(t) => Some(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(12.))
-                    .text_color(Theme::TEXT_DIM)
-                    .child(t)
-                    .child(segments(2))
-                    .into_any_element(),
-            ),
-            StageLine::Alert(t) => Some(alert(t).into_any_element()),
+    fn render_host(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let connected = self.model.connected;
+        let waiting = self.model.has_waiting_request();
+        let host = self.host.clone().unwrap_or_else(|| THIS_PC.into());
+        let (tone, art, eb) = if !connected {
+            (
+                Tone::Err,
+                Art::Offline,
+                eyebrow(Some(icon(Icon::CloudOff, px(16.), Theme::ERROR).into_any_element()), "This PC · Offline", Ink::Err),
+            )
+        } else if waiting {
+            (
+                Tone::Warn,
+                Art::Pending,
+                eyebrow(Some(status_dot(Theme::WARNING, false).into_any_element()), "This PC · 1 pairing request", Ink::Warn),
+            )
+        } else if self.streaming {
+            (
+                Tone::Good,
+                Art::Streaming,
+                eyebrow(Some(status_dot(Theme::GOOD, true).into_any_element()), "This PC · Streaming", Ink::Good),
+            )
+        } else {
+            (
+                Tone::Accent,
+                Art::Ready,
+                eyebrow(Some(status_dot(Theme::GOOD, false).into_any_element()), "This PC · Ready", Ink::Acc),
+            )
         };
-        let can_submit = self.can_submit(cx);
-        let animate = self.model.should_animate(window.is_window_active());
+        let title: SharedString = if connected { host.clone() } else { OFFLINE_TITLE.into() };
+        let sub = if !connected {
+            hero_sub(vec![(OFFLINE_BODY.into(), false)])
+        } else if waiting {
+            hero_sub(vec![("A device".into(), true), (" wants to pair. Select it to enter the PIN.".into(), false)])
+        } else if self.streaming {
+            hero_sub(vec![("Streaming to a paired device.".into(), false)])
+        } else {
+            div()
+                .mt(px(10.))
+                .max_w(px(560.))
+                .text_size(px(14.5))
+                .line_height(px(21.))
+                .text_color(Theme::TEXT_DIM)
+                .child(div().child(WAITING_TITLE))
+                .child(div().child(WAITING_BODY))
+        };
+        let hero_el = hero(
+            tone,
+            Some(art::hero_art(art)),
+            width,
+            HeroCopy { eyebrow: eb, title: hero_title(title).into_any_element(), sub: Some(sub.into_any_element()) },
+            if waiting { vec![request_pulse(window.is_window_active())] } else { Vec::new() },
+        );
+
+        // Play bar.
+        let play_btn = if !connected {
+            play("play-retry", RETRY, Icon::Refresh, cx.listener(|t, _, _, cx| t.refresh(cx)))
+                .tip("Try to reach the host", Some(REFRESH_KEYS))
+                .into_any_element()
+        } else if waiting {
+            play("play-review", REVIEW_REQUEST, Icon::Tablet, cx.listener(|t, _, w, cx| t.select(PairSel::Request, w, cx)))
+                .tone(PlayTone::Warn)
+                .into_any_element()
+        } else {
+            play("play-pair", PAIR_A_DEVICE, Icon::Link, cx.listener(|t, _, _, cx| t.toggle_pair_pop(PopAt::PlayBar, cx)))
+                .tip("Show how to pair a tablet", None)
+                .into_any_element()
+        };
+        let pop = self.render_pair_pop(PopAt::PlayBar, window, cx);
+        let n = self.model.clients.len();
+        let live = self.model.clients.iter().filter(|c| c.connected).count();
+        let stream_value: AnyElement = if self.streaming && connected {
+            div().flex().items_center().gap(px(7.)).child(status_dot(Theme::GOOD, true)).child("Streaming").into_any_element()
+        } else {
+            div().child(if connected { "Not streaming" } else { "Unknown" }).into_any_element()
+        };
+        let dash = |s: String| if connected { s } else { "—".to_owned() };
+        let stat_items = vec![
+            stat("Paired devices", dash(n.to_string()), !connected),
+            stat("Connected", dash(live.to_string()), !connected),
+            stat("Stream", stream_value, !(self.streaming && connected)),
+            stat("Version", self.version.clone().map(|v| v.to_string()).unwrap_or_else(|| "—".into()), !connected),
+        ];
+        let more_spot = Spot::PlayBar;
+        let more_open = matches!(&self.menu, Some((MenuFor::Host, Spot::PlayBar)));
+        let floating = self.floating_at(&more_spot, false, window, cx, "host-tools");
+        let bar = play_bar()
+            .child(div().relative().child(play_btn).children(pop.map(|el| below_left(el).into_any_element())))
+            .child(stats(stat_items))
+            .child(
+                tools()
+                    .child(ibtn("host-refresh", Icon::Refresh, "Refresh", cx.listener(|t, _, _, cx| t.refresh(cx))).keys(REFRESH_KEYS))
+                    .child(
+                        div()
+                            .relative()
+                            .child(
+                                ibtn("host-more", Icon::More, MORE, cx.listener(|t, _, _, cx| t.open_menu(MenuFor::Host, Spot::PlayBar, cx)))
+                                    .pressed(more_open),
+                            )
+                            .children(floating),
+                    ),
+            );
+
+        // Body.
+        let mut main: Vec<AnyElement> = Vec::new();
+        if !connected {
+            main.push(
+                notice(
+                    "The ClueHost service is not responding",
+                    "Paired devices are kept. They will show up again once the service is back. Open Maintenance to restart the host or read the logs.",
+                    Some(
+                        btn("open-maintenance", "Maintenance", cx.listener(|_, _, _, cx| cx.emit(PairingEvent::OpenMaintenance)))
+                            .icon(Icon::Build)
+                            .into_any_element(),
+                    ),
+                )
+                .into_any_element(),
+            );
+        }
+        main.push(self.render_devices_card(window, cx));
+        let side = vec![
+            library::section(
+                sh(HOW_TO_PAIR, None, None),
+                steps(
+                    vec![
+                        (vec![("Install ".into(), false), ("Clue".into(), true), (" on the tablet and join the same network.".into(), false)], None),
+                        (vec![("Open Clue and pick ".into(), false), (host.clone(), true), (".".into(), false)], None),
+                        (vec![("Type the 4-digit PIN it shows here, then press".into(), false)], Some(ENTER_KEYS)),
+                    ],
+                    1,
+                ),
+            ),
+            library::section(
+                sh(THIS_PC, None, None),
+                card()
+                    .py(px(4.))
+                    .child(kv(true, "Name", div().child(host.clone())))
+                    .child(kv(false, "Version", div().child(self.version.clone().unwrap_or_else(|| "—".into()))))
+                    .child(kv(
+                        false,
+                        "Stream",
+                        div().child(if !connected { "Unknown" } else if self.streaming { "Streaming" } else { "Not streaming" }),
+                    ))
+                    .child(kv(
+                        false,
+                        "Pairing",
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(status_dot(
+                                if !connected { Theme::ERROR } else if waiting { Theme::WARNING } else { Theme::GOOD },
+                                false,
+                            ))
+                            .child(if !connected { "Unavailable" } else if waiting { "Request waiting" } else { "Open" }),
+                    )),
+            ),
+        ];
         div()
             .flex()
             .flex_col()
-            .items_center()
-            .child(beacon(Icon::Tablet, !animate))
-            .child(
-                div()
-                    .mt(px(18.))
-                    .font_family(Theme::FONT_DISPLAY)
-                    .text_size(px(28.))
-                    .line_height(px(36.))
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .text_color(Theme::TEXT)
-                    .child(STAGE_TITLE),
-            )
-            .child(
-                div()
-                    .mt(px(6.))
-                    .mb(px(26.))
-                    .text_size(px(15.))
-                    .text_color(Theme::TEXT_DIM)
-                    .child(STAGE_CHIP),
-            )
-            .child(self.render_pin(window, cx))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .min_h(px(28.))
-                    .my(px(14.))
-                    .text_size(px(14.))
-                    .children(line),
-            )
-            .child(self.render_name_row(window, cx))
-            .child(
-                div().mt(px(22.)).child(
-                    button(
-                        "pair",
-                        PAIR_BUTTON,
-                        Kind::Primary,
-                        Size::Large,
-                        can_submit,
-                        cx.listener(|this, _, _, cx| this.submit(cx)),
-                    )
-                    .icon(Icon::Link),
-                ),
-            )
+            .child(hero_el)
+            .child(bar)
+            .child(rise("pair-body-host", 0, body(width, main, side)))
             .into_any_element()
     }
 
-    fn render_success(&self, cx: &App) -> AnyElement {
-        let name = self.name_value(cx);
-        centered_state(
-            StateLead::Glyph(Icon::Check, Theme::GOOD),
-            PAIRED_OK,
-            Some(SharedString::from(if name.is_empty() {
-                NAME_DEFAULT.to_owned()
-            } else {
-                name
-            })),
-            None,
-        )
-        .into_any_element()
+    fn render_devices_card(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let connected = self.model.connected;
+        let n = self.model.clients.len();
+        let ask_all = self.floating_at(&Spot::UnpairAll, true, window, cx, "unpair-all");
+        let unpair_all = (n > 0).then(|| {
+            div()
+                .relative()
+                .child(
+                    btn("unpair-all", UNPAIR_ALL, cx.listener(|t, _, _, cx| t.ask(Ask::UnpairAll, Spot::UnpairAll, cx)))
+                        .icon(Icon::LinkOff)
+                        .kind(BtnKind::Danger)
+                        .enabled(connected)
+                        .into_any_element(),
+                )
+                .children(ask_all)
+                .into_any_element()
+        });
+        let header = sh(PAIRED_LABEL, Some(n), unpair_all);
+        if n == 0 {
+            return library::section(
+                header,
+                card().items_center().py(px(28.)).gap(px(6.)).child(icon(Icon::Tablet, px(28.), Theme::TEXT_DIM)).child(
+                    div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(EMPTY_LIST),
+                ).child(div().text_size(px(13.)).text_color(Theme::TEXT_DIM).child(WAITING_BODY)),
+            );
+        }
+        let sel = self.model.selection();
+        let clients = self.model.clients.clone();
+        let rows: Vec<AnyElement> = clients
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let on = c.connected && connected;
+                let spot = Spot::Row(c.uuid.clone());
+                let floating = self.floating_at(&spot, true, window, cx, &format!("row-{}", c.uuid));
+                let more_open = matches!(&self.menu, Some((MenuFor::Device(u), Spot::Row(r))) if *u == c.uuid && *r == c.uuid);
+                let (u_open, u_menu, u_ctx, u_ren, u_del) = (c.uuid.clone(), c.uuid.clone(), c.uuid.clone(), c.uuid.clone(), c.uuid.clone());
+                let selected = sel == PairSel::Device(c.uuid.clone());
+                drow(SharedString::from(format!("drow-{}", c.uuid)), i == 0, selected, window, cx)
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |t, _, w, cx| t.select(PairSel::Device(u_open.clone()), w, cx)))
+                    .on_mouse_down(MouseButton::Right, cx.listener(move |t, e: &MouseDownEvent, _, cx| {
+                        t.open_menu(MenuFor::Device(u_ctx.clone()), Spot::Point(e.position), cx)
+                    }))
+                    .child(drow_tile(Icon::Tablet, on))
+                    .child(two_lines(c.name.clone(), Some(device_line(c).into())))
+                    .child(if on {
+                        status_chip(ChipTone::Good, true, CONNECTED_BADGE)
+                    } else {
+                        status_chip(ChipTone::Dim, false, if connected { NOT_CONNECTED } else { "Unknown" })
+                    })
+                    .child(
+                        div()
+                            .relative()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap(px(4.))
+                            .when(!connected, |d| d.opacity(Theme::DISABLED))
+                            .child(ibtn(SharedString::from(format!("ren-{}", c.uuid)), Icon::Edit, RENAME, cx.listener(move |t, _, w, cx| {
+                                cx.stop_propagation();
+                                t.start_rename(u_ren.clone(), w, cx)
+                            })).keys(RENAME_KEYS).enabled(connected))
+                            .child(ibtn(SharedString::from(format!("unp-{}", c.uuid)), Icon::LinkOff, UNPAIR, cx.listener(move |t, _, _, cx| {
+                                cx.stop_propagation();
+                                t.ask(Ask::Unpair(u_del.clone()), Spot::Row(u_del.clone()), cx)
+                            })).keys(DELETE_KEYS).kind(IbtnKind::Danger).enabled(connected))
+                            .child(ibtn(SharedString::from(format!("more-{}", c.uuid)), Icon::More, MORE, cx.listener(move |t, _, _, cx| {
+                                cx.stop_propagation();
+                                t.open_menu(MenuFor::Device(u_menu.clone()), Spot::Row(u_menu.clone()), cx)
+                            })).pressed(more_open).enabled(connected))
+                            .children(floating),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        library::section(header, card().children(rows))
     }
 
+    fn render_request(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let success = self.model.is_success();
+        let host = self.host.clone().unwrap_or_default();
+        let name = self.name_value(cx);
+        let shown_name: SharedString = if name.is_empty() { NAME_DEFAULT.into() } else { name.clone().into() };
+        let animate = self.model.should_animate(window.is_window_active());
+        let (tone, eb, sub) = if success {
+            (
+                Tone::Good,
+                eyebrow(Some(icon(Icon::Check, px(16.), Theme::GOOD).into_any_element()), "Paired", Ink::Good),
+                hero_sub(vec![(PAIRED_OK.into(), false)]),
+            )
+        } else {
+            (
+                Tone::Warn,
+                eyebrow(Some(status_dot(Theme::WARNING, false).into_any_element()), "Pairing request", Ink::Warn),
+                hero_sub(vec![
+                    ("wants to pair with ".into(), false),
+                    (host.clone(), true),
+                    (". Enter the PIN shown on the tablet.".into(), false),
+                ]),
+            )
+        };
+        let mut overlay = Vec::new();
+        if !success {
+            overlay.push(request_pulse(animate));
+            overlay.extend(art_digits(&self.pin));
+        }
+        let hero_el = hero(
+            tone,
+            Some(art::hero_art(if success { Art::DeviceOn } else { Art::Pending })),
+            width,
+            HeroCopy { eyebrow: eb, title: hero_title(shown_name.clone()).into_any_element(), sub: Some(sub.into_any_element()) },
+            overlay,
+        );
+
+        let can_submit = self.can_submit(cx);
+        let line = self.model.stage_line(self.pin.is_complete(), name_is_valid(&name));
+        let hint: AnyElement = match line {
+            StageLine::Hint(_) => div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child("Enter the PIN shown on the tablet")
+                .child(div().flex().items_center().gap(px(6.)).child("Sends after the 4th digit, or press").child(kbd(ENTER_KEYS)))
+                .into_any_element(),
+            StageLine::Busy(t) => div().child(t).into_any_element(),
+            StageLine::Alert(t) => div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .text_color(Theme::ERROR)
+                .child(icon(Icon::Warning, px(16.), Theme::ERROR))
+                .child(div().max_w(px(320.)).child(t))
+                .into_any_element(),
+        };
+        let bar = play_bar().min_h(px(88.)).when(!success, |d| {
+            d.child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(18.))
+                    .child(self.render_pin(window, cx))
+                    .child(
+                        play("pair-submit", PAIR_BUTTON, Icon::Link, cx.listener(|t, _, _, cx| t.submit(cx)))
+                            .enabled(can_submit),
+                    )
+                    .child(
+                        btn("not-now", LATER_BUTTON, cx.listener(|t, _, _, cx| t.dismiss(cx)))
+                            .kind(BtnKind::Ghost)
+                            .large()
+                            .key(ESC_KEYS),
+                    ),
+            )
+            .child(
+                div()
+                    .ml(px(24.))
+                    .pl(px(22.))
+                    .border_l_1()
+                    .border_color(Theme::LINE)
+                    .min_w_0()
+                    .text_size(px(12.))
+                    .text_color(Theme::TEXT_DIM)
+                    .child(hint),
+            )
+        })
+        .when(success, |d| {
+            d.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .text_size(px(14.))
+                    .child(icon(Icon::Check, px(20.), Theme::GOOD))
+                    .child(PAIRED_OK),
+            )
+        });
+        let focused = self.name.read(cx).focus_handle(cx).is_focused(window);
+        let main = vec![library::section(
+            sh(REQUEST_DETAILS, None, None),
+            card()
+                .py(px(4.))
+                .child(
+                    kv(true, NAME_LABEL, div())
+                        .child(
+                            library::field(focused, !name_is_valid(&name))
+                                .id("request-name")
+                                .w(px(260.))
+                                .h(px(32.))
+                                .cursor_text()
+                                .on_click(cx.listener(|t, _, w, cx| t.name.update(cx, |s, cx| s.focus(w, cx))))
+                                .child(div().flex_1().min_w_0().child(Input::new(&self.name).appearance(false))),
+                        ),
+                )
+                .child(kv(false, "Pairs with", div().child(host.clone())))
+                .child(kv(false, "PIN", div().child("4 digits, shown on the tablet"))),
+        )];
+        let side = vec![library::section(
+            sh("Not you?", None, None),
+            note_card(vec![
+                ("If you did not start this on a tablet, choose ".into(), false),
+                (LATER_BUTTON.into(), true),
+                (". Nothing is paired until the PIN matches.".into(), false),
+            ]),
+        )];
+        div()
+            .flex()
+            .flex_col()
+            .child(hero_el)
+            .child(bar)
+            .child(rise("pair-body-request", 0, body(width, main, side)))
+            .into_any_element()
+    }
+
+    /// The 4 PIN boxes (`.pin input`): 44×48, Cascadia Mono 700 22; the active one signal blue
+    /// with a ring, the filled ones blue-edged. They shake on a rejected PIN.
     fn render_pin(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let focused = self.pin_focus.is_focused(window);
         let busy = self.model.busy;
@@ -605,29 +1553,25 @@ impl PairingView {
             .track_focus(&self.pin_focus)
             .relative()
             .flex()
-            .gap(px(14.))
+            .gap(px(8.))
             .on_key_down(cx.listener(Self::on_pin_key))
             .children((0..PIN_LEN).map(|i| {
                 let digit = self.pin.digits[i];
                 let active = focused && !busy && self.pin.active == i;
+                let filled = digit.is_some();
                 div()
                     .id(("pin-box", i))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .size(px(84.))
-                    .rounded(Theme::GROUP_RADIUS)
+                    .w(px(44.))
+                    .h(px(48.))
+                    .rounded(Theme::CTL_RADIUS)
                     .bg(Theme::SURFACE_VARIANT)
-                    .map(|d| {
-                        if active {
-                            d.border_2().border_color(Theme::ACCENT)
-                        } else {
-                            d.border_1().border_color(if digit.is_some() {
-                                Theme::TEXT_DIM
-                            } else {
-                                Theme::LINE2
-                            })
-                        }
+                    .border_1()
+                    .border_color(if active || filled { Theme::ACCENT } else { Theme::LINE2 })
+                    .when(active, |d| {
+                        d.shadow(vec![library::ring(Theme::ACCENT, 1.), library::ring(Theme::HIGHLIGHT, 4.)])
                     })
                     .cursor_text()
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -635,9 +1579,9 @@ impl PairingView {
                         window.focus(&this.pin_focus, cx);
                         cx.notify();
                     }))
-                    .font_family(Theme::FONT_DISPLAY)
-                    .text_size(px(42.))
-                    .font_weight(gpui::FontWeight::BOLD)
+                    .font_family(Theme::FONT_MONO)
+                    .text_size(px(22.))
+                    .font_weight(FontWeight::BOLD)
                     .text_color(if busy { Theme::TEXT_DIM } else { Theme::TEXT })
                     .map(|d| match digit {
                         Some(c) => d.child(c.to_string()),
@@ -650,477 +1594,173 @@ impl PairingView {
             return row.into_any_element();
         }
         // A horizontal shake of ~0.4 s, restarted with each rejected PIN.
-        row.with_animation(
-            ("shake", shake),
-            Animation::new(Duration::from_millis(420)),
-            |d, t| d.left(px(shake_offset(t))),
-        )
+        row.with_animation(("shake", shake), Animation::new(Duration::from_millis(420)), |d, t| {
+            d.left(px(shake_offset(t)))
+        })
         .into_any_element()
     }
 
-    fn render_name_row(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let focused = self.name.read(cx).focus_handle(cx).is_focused(window);
-        field_frame(focused, 14.)
-            .id("name-row")
-            .gap(px(12.))
-            .w(px(4. * 84. + 3. * 14.))
-            .h(px(50.))
-            .cursor_text()
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.name.update(cx, |s, cx| s.focus(window, cx));
-            }))
-            .child(
-                div()
-                    .flex_none()
-                    .text_size(px(13.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(Theme::TEXT_DIM)
-                    .child(NAME_LABEL),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(15.))
-                    .text_color(Theme::TEXT)
-                    .child(Input::new(&self.name).appearance(false).text_right()),
-            )
-            .child(icon(Icon::Edit, px(18.), Theme::TEXT_DIM))
-    }
-
-    // ---------- Rest ----------
-
-    fn render_rest(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let count = self.model.clients.len();
-        let animate = self.model.should_animate(window.is_window_active());
-        div()
-            .id("rest")
-            .flex()
-            .flex_col()
-            .w_full()
-            .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
-                if e.keystroke.key == "escape"
-                    && (this.menu_for.is_some()
-                        || this.confirm_unpair_all
-                        || this.confirm_unpair.is_some())
-                {
-                    this.menu_for = None;
-                    this.confirm_unpair_all = false;
-                    this.confirm_unpair = None;
-                    cx.stop_propagation();
-                    cx.notify();
-                }
-            }))
-            .child(rise("pair-hero", 1, self.render_hero(animate, cx)))
-            .children(self.render_message())
-            .child(rise(
-                "pair-list",
-                2,
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(section_header(PAIRED_LABEL, count.to_string()))
-                    .child(self.render_rows(window, cx)),
-            ))
-            .children(
-                self.render_unpair_all(window, cx)
-                    .map(|el| rise("pair-unpair-all", 3, div().mt(px(14.)).child(el))),
-            )
-            .into_any_element()
-    }
-
-    /// DroidDeck's hero (`15.webp`): a status chip over a big bold title and a dim line, the
-    /// primary action under them, and the device glyph on the right. No card around it.
-    fn render_hero(&self, animate: bool, cx: &mut Context<Self>) -> gpui::Div {
-        let (lead, chip_text, title, body, glyph, still): (_, SharedString, _, _, _, _) =
-            if !self.model.connected {
+    fn render_device(&mut self, c: &Client, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let connected = self.model.connected;
+        let on = c.connected && connected;
+        let status = if on { CONNECTED_BADGE } else if connected { NOT_CONNECTED } else { "Unknown" };
+        let renaming = self.rename.as_ref().filter(|r| r.uuid == c.uuid);
+        let tone = if !connected { Tone::Err } else if on { Tone::Good } else { Tone::Accent };
+        let eb = eyebrow(
+            on.then(|| status_dot(Theme::GOOD, true).into_any_element()),
+            &format!("Paired device · {status}"),
+            if on { Ink::Good } else if !connected { Ink::Err } else { Ink::Dim },
+        );
+        let (title, sub): (AnyElement, Option<AnyElement>) = match renaming {
+            Some(r) => {
+                let valid = rename_can_commit(r.input.read(cx).value().as_ref());
                 (
-                    Dot::Off,
-                    OFFLINE_CHIP.into(),
-                    OFFLINE_TITLE,
-                    OFFLINE_BODY,
-                    Icon::CloudOff,
-                    true,
+                    div()
+                        .id("rename-wrap")
+                        .mt(px(8.))
+                        .w_full()
+                        .max_w(px(640.))
+                        .h(px(42.))
+                        .flex()
+                        .items_center()
+                        .px(px(10.))
+                        .rounded(Theme::CTL_RADIUS)
+                        .bg(Theme::SURFACE_VARIANT)
+                        .border_1()
+                        .border_color(if valid { Theme::ACCENT } else { Theme::ERROR })
+                        .shadow(vec![library::ring(if valid { Theme::ACCENT } else { Theme::ERROR }, 1.)])
+                        .font_family(Theme::FONT_DISPLAY)
+                        .text_size(px(30.))
+                        .font_weight(FontWeight::BOLD)
+                        .capture_key_down(cx.listener(|t, e: &KeyDownEvent, _, cx| {
+                            if e.keystroke.key == "escape" {
+                                t.rename = None;
+                                cx.stop_propagation();
+                                cx.notify();
+                            }
+                        }))
+                        .child(div().flex_1().min_w_0().child(Input::new(&r.input).appearance(false)))
+                        .into_any_element(),
+                    Some(
+                        div()
+                            .mt(px(8.))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .text_size(px(12.))
+                            .text_color(Theme::TEXT_DIM)
+                            .child(kbd(ENTER_KEYS))
+                            .child("save")
+                            .child(kbd(ESC_KEYS))
+                            .child("cancel")
+                            .into_any_element(),
+                    ),
                 )
-            } else if self.model.has_waiting_request() {
-                (
-                    Dot::Request,
-                    REQUEST_CHIP.into(),
-                    REQUEST_TITLE,
-                    REQUEST_BODY,
-                    Icon::Tablet,
-                    false,
-                )
-            } else {
-                let host = self.host.clone().unwrap_or_default();
-                (
-                    Dot::Ok,
-                    host,
-                    WAITING_TITLE,
-                    WAITING_BODY,
-                    Icon::Tablet,
-                    false,
-                )
-            };
-        div()
+            }
+            None => (
+                hero_title(c.name.clone()).into_any_element(),
+                Some(hero_sub(vec![(device_sub(c, connected).into(), false)]).into_any_element()),
+            ),
+        };
+        let hero_el = hero(
+            tone,
+            Some(art::hero_art(if on { Art::DeviceOn } else { Art::DeviceOff })),
+            width,
+            HeroCopy { eyebrow: eb, title, sub },
+            Vec::new(),
+        );
+        let (u_ren, u_del, u_more) = (c.uuid.clone(), c.uuid.clone(), c.uuid.clone());
+        let floating = self.floating_at(&Spot::PlayBar, true, window, cx, "dev-bar");
+        let more_open = matches!(&self.menu, Some((MenuFor::Device(_), Spot::PlayBar)));
+        let status_value: AnyElement = div()
             .flex()
             .items_center()
-            .gap(px(28.))
-            .pt(px(6.))
-            .pb(px(30.))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_start()
-                    .flex_1()
-                    .min_w_0()
-                    .child(chip(Some(lead), chip_text))
-                    .child(
-                        div()
-                            .mt(px(16.))
-                            .mb(px(8.))
-                            .font_family(Theme::FONT_DISPLAY)
-                            .text_size(px(40.))
-                            .line_height(px(48.))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(16.))
-                            .text_color(Theme::TEXT_DIM)
-                            .child(body),
-                    )
-                    .when(self.model.has_waiting_request(), |d| {
-                        d.child(
-                            div().mt(px(22.)).child(
-                                button(
-                                    "open-pin",
-                                    OPEN_PIN,
-                                    Kind::Primary,
-                                    Size::Large,
-                                    true,
-                                    cx.listener(|this, _, window, cx| this.reopen(window, cx)),
-                                )
-                                .icon(Icon::Tablet),
-                            ),
-                        )
-                    }),
-            )
-            .child(beacon(glyph, still || !animate))
-    }
-
-    fn render_message(&self) -> Option<impl IntoElement> {
-        let line = match self.model.message? {
-            Message::Ok(t) => div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(icon(Icon::Check, px(18.), Theme::GOOD))
-                .child(t),
-            Message::Error(t) => alert(t),
-        };
-        Some(line.mb(px(10.)).mx(px(2.)).text_size(px(14.)))
-    }
-
-    fn render_rows(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let enabled = self.model.connected;
-        if self.model.clients.is_empty() {
-            return centered_state(
-                StateLead::Glyph(Icon::Tablet, Theme::TEXT_DIM),
-                EMPTY_LIST,
-                Some(WAITING_BODY.into()),
-                None,
-            )
+            .gap(px(7.))
+            .when(on, |d| d.child(status_dot(Theme::GOOD, true)))
+            .child(status)
             .into_any_element();
-        }
-        let rows: Vec<AnyElement> = self
-            .model
-            .clients
-            .iter()
-            .map(|c| {
-                let editing = self.rename.as_ref().filter(|r| r.uuid == c.uuid);
-                let row = row()
-                    .gap(px(14.))
-                    .when(!enabled, |d| d.opacity(Theme::DISABLED))
-                    .child(icon_tile(Icon::Tablet, c.connected && enabled));
-                match editing {
-                    Some(r) => {
-                        let can_commit = rename_can_commit(r.input.read(cx).value().as_ref());
-                        row.child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
-                                    if e.keystroke.key == "escape" {
-                                        this.rename = None;
-                                        cx.stop_propagation();
-                                        cx.notify();
-                                    }
-                                }))
-                                .child(rename_field(&r.input, window, cx)),
-                        )
-                        .child(
-                            icon_button(
-                                "rename-ok",
-                                Icon::Check,
-                                false,
-                                can_commit,
-                                cx.listener(|this, _, _, cx| this.commit_rename(cx)),
-                            )
-                            .tooltip(RENAME),
-                        )
-                        .into_any_element()
-                    }
-                    None => {
-                        let open = self.menu_for.as_deref() == Some(c.uuid.as_str());
-                        row.child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(px(16.))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child(c.name.clone()),
-                        )
-                        .when(c.connected && enabled, |d| {
-                            d.child(chip(Some(Dot::Ok), CONNECTED_BADGE))
-                        })
-                        .child(self.render_more(c, open, enabled, window, cx))
-                        .into_any_element()
-                    }
-                }
-            })
-            .collect();
-        group_rows(rows).into_any_element()
-    }
-
-    fn render_more(
-        &self,
-        c: &cluehost_proto::Client,
-        open: bool,
-        enabled: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let uuid = c.uuid.clone();
-        let more_id = SharedString::from(format!("more-{}", c.uuid));
-        let m = menu_presence(
-            crate::motion::child_id(more_id.clone(), "menu"),
-            open && enabled,
-            window,
-            cx,
-        );
-        let asking = self.confirm_unpair.as_deref() == Some(c.uuid.as_str());
-        let p = menu_presence(
-            crate::motion::child_id(more_id.clone(), "confirm"),
-            asking && enabled,
-            window,
-            cx,
-        );
-        let below = |el: AnyElement| {
-            div().absolute().right_0().top_full().child(deferred(
-                anchored()
-                    .anchor(Anchor::TopRight)
-                    .snap_to_window_with_margin(px(8.))
-                    .child(el),
-            ))
-        };
-        let popover = p.shown.then(|| {
-            let (confirm_uuid, closed_uuid) = (c.uuid.clone(), c.uuid.clone());
-            confirm_popover(
-                SharedString::from(format!("unpair-confirm-{}", c.uuid)),
-                unpair_confirm(&c.name),
-                UNPAIR,
-                // Dimmed while a rename or another unpair is on its way.
-                enabled && self.model.can_list_call(),
-                p,
-                cx.listener(|this, _, _, cx| {
-                    this.confirm_unpair = None;
-                    cx.notify();
-                }),
-                cx.listener(move |this, _, _, cx| {
-                    if this.list_call("clients.unpair", json!({ "uuid": confirm_uuid }), cx) {
-                        this.confirm_unpair = None;
-                    }
-                    cx.notify();
-                }),
-                cx.listener(move |this, _, _, cx| {
-                    this.confirm_unpair = None;
-                    // The press may be on this row's "⋯": don't open its menu on the click.
-                    this.menu_closed = Some((closed_uuid.clone(), Instant::now()));
-                    cx.notify();
-                }),
-                window,
-                cx,
-            )
-            .into_any_element()
-        });
-        div()
-            .relative()
-            .flex_none()
+        let bar = play_bar()
             .child(
-                icon_button(
-                    more_id,
-                    Icon::More,
-                    open || asking,
-                    enabled,
-                    cx.listener(move |this, _, _, cx| this.toggle_menu(&uuid, cx)),
-                )
-                .tooltip(MORE),
+                btn("dev-rename", RENAME, cx.listener(move |t, _, w, cx| t.start_rename(u_ren.clone(), w, cx)))
+                    .icon(Icon::Edit)
+                    .large()
+                    .tip(RENAME, Some(RENAME_KEYS))
+                    .enabled(connected),
             )
-            .when(m.shown, |d| {
-                d.child(below(self.render_menu(c, m, cx).into_any_element()))
-            })
-            .children(popover.map(below))
-    }
-
-    fn render_menu(
-        &self,
-        c: &cluehost_proto::Client,
-        m: MenuMotion,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let (rename_uuid, rename_name) = (c.uuid.clone(), c.name.clone());
-        let (unpair_uuid, closed_uuid) = (c.uuid.clone(), c.uuid.clone());
-        let live = !m.closing;
-        menu_panel(SharedString::from(format!("row-menu-{}", c.uuid)), m)
-            .when(live, |d| {
-                d.on_mouse_down_out(cx.listener(move |this, _, _, cx| {
-                    this.menu_for = None;
-                    this.menu_closed = Some((closed_uuid.clone(), Instant::now()));
-                    cx.notify();
-                }))
-            })
+            .child(div().w(px(8.)))
             .child(
-                menu_item(
-                    "menu-rename",
-                    RENAME,
-                    cx.listener(move |this, _, window, cx| {
-                        this.start_rename(rename_uuid.clone(), rename_name.clone(), window, cx)
-                    }),
-                )
-                .icon(Icon::Edit)
-                .enabled(live),
+                btn("dev-unpair", UNPAIR, cx.listener(move |t, _, _, cx| t.ask(Ask::Unpair(u_del.clone()), Spot::PlayBar, cx)))
+                    .icon(Icon::LinkOff)
+                    .kind(BtnKind::Danger)
+                    .large()
+                    .tip(UNPAIR, Some(DELETE_KEYS))
+                    .enabled(connected),
             )
+            .child(stats(vec![
+                stat("Status", status_value, !on),
+                stat("Pairs with", self.host.clone().map(|h| h.to_string()).unwrap_or_else(|| "—".into()), !connected),
+                stat("Device ID", mono(short_id(&c.uuid)), false),
+            ]))
             .child(
-                menu_item(
-                    "menu-unpair",
-                    UNPAIR,
-                    cx.listener(move |this, _, _, cx| {
-                        // The final word goes to the confirm popover.
-                        this.menu_for = None;
-                        this.confirm_unpair = Some(unpair_uuid.clone());
-                        cx.notify();
-                    }),
-                )
-                .icon(Icon::LinkOff)
-                .destructive()
-                .enabled(live),
-            )
-    }
-
-    /// "Unpair all": a destructive outlined button on the right under the list; its
-    /// confirm popover opens under it.
-    fn render_unpair_all(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let n = self.model.clients.len();
-        if n == 0 {
-            return None;
-        }
-        let enabled = self.model.connected;
-        let p = menu_presence(
-            "unpair-all-confirm",
-            self.confirm_unpair_all && enabled,
-            window,
-            cx,
-        );
-        let popover = p.shown.then(|| {
-            confirm_popover(
-                "unpair-all-popover",
-                unpair_all_confirm(n),
-                UNPAIR_ALL,
-                enabled && self.model.can_list_call(),
-                p,
-                cx.listener(|this, _, _, cx| {
-                    this.confirm_unpair_all = false;
-                    cx.notify();
-                }),
-                cx.listener(|this, _, _, cx| {
-                    if this.list_call("clients.unpair_all", json!({}), cx) {
-                        this.confirm_unpair_all = false;
-                    }
-                    cx.notify();
-                }),
-                cx.listener(|this, _, _, cx| {
-                    this.confirm_unpair_all = false;
-                    this.unpair_all_closed = Some(Instant::now());
-                    cx.notify();
-                }),
-                window,
-                cx,
-            )
-        });
-        Some(
-            div()
-                .flex()
-                .justify_end()
-                .child(
+                tools().child(
                     div()
                         .relative()
-                        .child(
-                            button(
-                                "unpair-all",
-                                UNPAIR_ALL,
-                                Kind::Destructive,
-                                Size::Regular,
-                                enabled,
-                                cx.listener(|this, _, _, cx| {
-                                    // The press that closed the popover over this button.
-                                    if just_closed(&mut this.unpair_all_closed) {
-                                        return;
-                                    }
-                                    this.confirm_unpair_all = true;
-                                    this.menu_for = None;
-                                    this.confirm_unpair = None;
-                                    cx.notify();
-                                }),
-                            )
-                            .icon(Icon::LinkOff),
-                        )
-                        .children(popover.map(|el| {
-                            div().absolute().right_0().top_full().child(deferred(
-                                anchored()
-                                    .anchor(Anchor::TopRight)
-                                    .snap_to_window_with_margin(px(8.))
-                                    .child(el),
-                            ))
-                        })),
-                )
-                .into_any_element(),
-        )
-    }
-
-    /// Leaving the page closes its menu and popovers (a pairing request can switch pages
-    /// without a click).
-    pub fn set_selected(&mut self, selected: bool, cx: &mut Context<Self>) {
-        if !selected
-            && (self.menu_for.is_some() || self.confirm_unpair.is_some() || self.confirm_unpair_all)
-        {
-            self.menu_for = None;
-            self.confirm_unpair = None;
-            self.confirm_unpair_all = false;
-            cx.notify();
-        }
+                        .child(ibtn("dev-more", Icon::More, MORE, cx.listener(move |t, _, _, cx| {
+                            t.open_menu(MenuFor::Device(u_more.clone()), Spot::PlayBar, cx)
+                        })).pressed(more_open))
+                        .children(floating),
+                ),
+            );
+        let main = vec![library::section(
+            sh("Device", None, None),
+            card()
+                .py(px(4.))
+                .child(kv(true, "Name", div().child(c.name.clone())))
+                .child(kv(
+                    false,
+                    "Status",
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(status_dot(if on { Theme::GOOD } else { Theme::LINE2 }, false))
+                        .child(status),
+                ))
+                .child(kv(false, "Pairs with", div().child(self.host.clone().unwrap_or_else(|| "—".into()))))
+                .child(kv(false, "Device ID", mono(c.uuid.clone()))),
+        )];
+        let side = vec![library::section(
+            sh("Unpairing", None, None),
+            note_card(vec![
+                ("Unpairing removes this device's certificate. It has to pair again with a ".into(), false),
+                ("new PIN".into(), true),
+                (" before it can stream.".into(), false),
+            ]),
+        )];
+        div()
+            .flex()
+            .flex_col()
+            .child(hero_el)
+            .child(bar)
+            .child(rise(SharedString::from(format!("pair-body-{}", c.uuid)), 0, body(width, main, side)))
+            .into_any_element()
     }
 }
 
 impl Render for PairingView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        match self.model.mode() {
-            Mode::Stage => self.render_stage(window, cx),
-            Mode::Reposo => self.render_rest(window, cx),
-        }
+        let list = self.render_list(window, cx);
+        let detail = self.render_detail(window, cx);
+        let at_point = self.floating_at_point(window, cx);
+        div()
+            .id("pair-page")
+            .relative()
+            .flex()
+            .size_full()
+            .child(list)
+            .child(detail)
+            .children(at_point)
+            .children(self.toast.as_ref().map(|(t, ok, _)| toast(t.clone(), *ok).bottom(px(12.))))
     }
 }
 
@@ -1128,7 +1768,89 @@ fn log_error(cmd: &str, e: &ErrorBody) {
     eprintln!("{cmd}: {}: {}", e.code, e.message);
 }
 
-/// Desplazamiento de la sacudida en `t` (0..=1), con los cuadros clave del mockup.
+/// The first 8 characters of a device's id, as the play bar shows it.
+pub fn short_id(uuid: &str) -> String {
+    uuid.chars().filter(|c| *c != '-').take(8).collect::<String>().to_uppercase()
+}
+
+/// A paired device's second line in the card.
+fn device_line(c: &Client) -> String {
+    format!("ID {}", short_id(&c.uuid))
+}
+
+/// A device hero's subtitle.
+fn device_sub(c: &Client, host_connected: bool) -> &'static str {
+    if !host_connected {
+        "The host is offline, so its connection is unknown."
+    } else if c.connected {
+        "Connected now. It can stream from this PC."
+    } else {
+        "Not connected right now. It can stream once Clue opens on it."
+    }
+}
+
+/// The request's pulse around the tablet in the art: an amber rounded rect that grows and
+/// fades every 2.2 s (still while the window is inactive).
+fn request_pulse(animate: bool) -> AnyElement {
+    let (tx, ty) = art::TABLET;
+    let base = move |s: f32, o: f32| {
+        let (w, h) = (160. * s, 116. * s);
+        div()
+            .absolute()
+            .left(px(tx - 8. + (160. - w) / 2.))
+            .top(px(ty - 8. + (116. - h) / 2.))
+            .w(px(w))
+            .h(px(h))
+            .rounded(px(18. * s))
+            .border(px(1.5))
+            .border_color(Theme::WARNING)
+            .opacity(o)
+    };
+    if !animate {
+        return base(1., 0.5).into_any_element();
+    }
+    div()
+        .absolute()
+        .size_full()
+        .with_animation(
+            "request-pulse",
+            Animation::new(Duration::from_millis(2200)).repeat().with_max_fps(30.),
+            move |d, t| {
+                let e = 1. - (1. - t) * (1. - t);
+                d.child(base(0.85 + 0.5 * e, 0.7 * (1. - t)))
+            },
+        )
+        .into_any_element()
+}
+
+/// The typed PIN digits drawn into the art's boxes on the tablet.
+fn art_digits(pin: &PinEntry) -> Vec<AnyElement> {
+    pin.digits
+        .iter()
+        .enumerate()
+        .filter_map(|(k, d)| {
+            d.map(|c| {
+                div()
+                    .absolute()
+                    .left(px(art::PIN_X + k as f32 * art::PIN_STEP))
+                    .top(px(art::PIN_Y))
+                    .w(px(art::PIN_BOX.0))
+                    .h(px(art::PIN_BOX.1))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .font_family(Theme::FONT_MONO)
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(Theme::TEXT)
+                    .child(c.to_string())
+                    .into_any_element()
+            })
+        })
+        .collect()
+}
+
+/// The shake's offset at `t` (0..=1), with the mockup's keyframes.
 fn shake_offset(t: f32) -> f32 {
     const KEYS: [(f32, f32); 11] = [
         (0.0, 0.),
@@ -1153,91 +1875,33 @@ fn shake_offset(t: f32) -> f32 {
         .unwrap_or(0.)
 }
 
-/// The caret of the active PIN box: a signal-blue bar that blinks.
-/// Still (always shown) with the window inactive.
+/// The caret of the active PIN box: a signal-blue bar that blinks; still with the window
+/// inactive.
 fn text_caret(animate: bool) -> AnyElement {
-    let bar = div().w(px(2.)).h(px(38.)).rounded(px(1.)).bg(Theme::ACCENT);
+    let bar = div().w(px(2.)).h(px(24.)).rounded(px(1.)).bg(Theme::ACCENT);
     if !animate {
         return bar.into_any_element();
     }
-    bar.with_animation(
-        "caret",
-        Animation::new(Duration::from_millis(1050))
-            .repeat()
-            .with_steps(2),
-        |d, t| d.opacity(if t < 0.5 { 1. } else { 0. }),
-    )
+    bar.with_animation("caret", Animation::new(Duration::from_millis(1050)).repeat().with_steps(2), |d, t| {
+        d.opacity(if t < 0.5 { 1. } else { 0. })
+    })
     .into_any_element()
 }
 
-/// The status beacon: a core with the glyph and two signal-blue rings that breathe (still
-/// without a connection).
-fn beacon(glyph: Icon, still: bool) -> impl IntoElement {
-    const BOX: f32 = 116.;
-    const CORE: f32 = 72.;
-    let ring = |phase: f32| -> AnyElement {
-        let base = div()
-            .absolute()
-            .rounded_full()
-            .border_1()
-            .border_color(Theme::ACCENT);
-        let at = |d: gpui::Div, size: f32| {
-            let off = (BOX - size) / 2.;
-            d.size(px(size)).left(px(off)).top(px(off))
-        };
-        if still {
-            return at(base, CORE).border_color(Theme::LINE2).into_any_element();
-        }
-        base.with_animation(
-            ("ring", (phase * 10.) as usize),
-            Animation::new(Duration::from_millis(3400))
-                .repeat()
-                .with_max_fps(30.),
-            move |d, t| {
-                let t = (t + phase) % 1.;
-                let e = 1. - (1. - t) * (1. - t); // ease-out
-                at(d, CORE * (1. + 0.55 * e)).opacity(0.55 * (1. - e))
-            },
-        )
-        .into_any_element()
-    };
-    div()
-        .relative()
-        .flex_none()
-        .size(px(BOX))
-        .child(ring(0.))
-        .child(ring(0.5))
-        .child(
-            div()
-                .absolute()
-                .left(px((BOX - CORE) / 2.))
-                .top(px((BOX - CORE) / 2.))
-                .size(px(CORE))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .bg(Theme::SURFACE_VARIANT)
-                .border_1()
-                .border_color(Theme::LINE2)
-                .child(icon(
-                    glyph,
-                    px(32.),
-                    if still {
-                        Theme::TEXT_DIM
-                    } else {
-                        Theme::ACCENT
-                    },
-                )),
-        )
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-/// The inline rename field: the shared field frame, its ring dimmed while the name isn't
-/// valid.
-fn rename_field(state: &Entity<InputState>, window: &Window, cx: &App) -> impl IntoElement {
-    let valid = rename_can_commit(state.read(cx).value().as_ref());
-    let focused = state.read(cx).focus_handle(cx).is_focused(window);
-    field_frame(valid && focused, 12.)
-        .h(px(40.))
-        .child(Input::new(state).appearance(false))
+    #[test]
+    fn the_shake_starts_and_ends_still() {
+        assert_eq!(shake_offset(0.), 0.);
+        assert_eq!(shake_offset(1.), 0.);
+        assert_eq!(shake_offset(0.3), -9.);
+    }
+
+    #[test]
+    fn short_ids_drop_dashes_and_shout() {
+        assert_eq!(short_id("3f2a9c1b-0000-4000"), "3F2A9C1B");
+        assert_eq!(short_id("ab"), "AB");
+    }
 }

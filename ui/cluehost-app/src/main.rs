@@ -6,12 +6,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod apps;
+mod art;
 mod assets;
 mod form;
+mod keys;
+mod library;
 mod logs;
 mod maintenance;
 mod motion;
 mod pairing;
+mod selection;
 mod settings;
 mod shell;
 mod single_instance;
@@ -53,6 +57,7 @@ fn main() {
             gpui::init(cx);
             gpui::component::Theme::change(gpui::component::ThemeMode::Dark, None, cx);
             theme::apply_component_theme(cx);
+            cx.bind_keys(keys::bindings());
 
             let tray = Tray::new()
                 .inspect_err(|e| eprintln!("could not create the tray icon: {e}"))
@@ -106,25 +111,34 @@ fn main() {
         });
 }
 
+/// The window's first size, and the smallest it can be: the 280 px list and a detail wide
+/// enough for the hero copy and the play bar.
+const DEFAULT_SIZE: (f32, f32) = (1280., 800.);
+const MIN_SIZE: (f32, f32) = (960., 640.);
+
 fn open_main_window(
     client: ClientHandle,
     events: async_channel::Receiver<cluehost_client::ClientEvent>,
     has_tray: bool,
     cx: &mut App,
 ) -> gpui::Result<AnyWindowHandle> {
-    // Test-only (with `CLUEHOST_PIPE` set): open this many px wide (800 or more), for
-    // captures at the narrowest window without resizing it by hand.
-    let width = std::env::var_os("CLUEHOST_PIPE")
-        .and_then(|_| std::env::var("CLUEHOST_TEST_WIDTH").ok())
-        .and_then(|w| w.parse::<f32>().ok())
-        .map_or(1000., |w| w.max(800.));
+    // Test-only (with `CLUEHOST_PIPE` set): open this many px wide and high (the minimum or
+    // more), for captures at a given size without resizing the window by hand.
+    let test_size = |name: &str, default: f32, min: f32| {
+        std::env::var_os("CLUEHOST_PIPE")
+            .and_then(|_| std::env::var(name).ok())
+            .and_then(|v| v.parse::<f32>().ok())
+            .map_or(default, |v| v.max(min))
+    };
+    let width = test_size("CLUEHOST_TEST_WIDTH", DEFAULT_SIZE.0, MIN_SIZE.0);
+    let height = test_size("CLUEHOST_TEST_HEIGHT", DEFAULT_SIZE.1, MIN_SIZE.1);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
-            size(px(width), px(720.)),
+            size(px(width), px(height)),
             cx,
         ))),
-        window_min_size: Some(size(px(800.), px(560.))),
+        window_min_size: Some(size(px(MIN_SIZE.0), px(MIN_SIZE.1))),
         // Sin la barra de Windows: la dibuja `titlebar.rs`. El título queda para la barra
         // de tareas y Alt+Tab.
         titlebar: Some(TitlebarOptions {

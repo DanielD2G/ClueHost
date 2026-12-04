@@ -111,7 +111,7 @@ pub struct AppsView {
 }
 
 impl AppsView {
-    pub fn new(client: ClientHandle) -> Self {
+    pub fn new(client: ClientHandle, _window: &mut Window, _cx: &mut Context<Self>) -> Self {
         let test_edit = std::env::var_os("CLUEHOST_PIPE")
             .and_then(|_| std::env::var(TEST_EDIT_ENV).ok())
             .filter(|v| !v.is_empty());
@@ -164,6 +164,17 @@ impl AppsView {
             }
         }
         cx.notify();
+    }
+
+    pub fn focus_filter(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.refresh_list(cx);
+    }
+    pub fn edit_selected(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
+    pub fn remove_selected(&mut self, _cx: &mut Context<Self>) {}
+    pub fn step(&mut self, _mv: crate::selection::Move, _cx: &mut Context<Self>) {}
+    pub fn escape(&mut self, _cx: &mut Context<Self>) -> bool {
+        false
     }
 
     pub fn on_host_event(&mut self, name: &str, cx: &mut Context<Self>) {

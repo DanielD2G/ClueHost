@@ -61,7 +61,7 @@ pub struct MaintenanceView {
 }
 
 impl MaintenanceView {
-    pub fn new(client: ClientHandle, window: AnyWindowHandle) -> Self {
+    pub fn new(client: ClientHandle, window: AnyWindowHandle, _cx: &mut Context<Self>) -> Self {
         MaintenanceView {
             client,
             window,
@@ -223,6 +223,15 @@ impl MaintenanceView {
     }
 
     /// The host's name, from the shell's connection, for the meta line.
+    pub fn refresh(&mut self, _cx: &mut Context<Self>) {}
+    pub fn step(&mut self, _mv: crate::selection::Move, _cx: &mut Context<Self>) {}
+    pub fn escape(&mut self, _cx: &mut Context<Self>) -> bool {
+        false
+    }
+    pub fn set_host(&mut self, host: Option<String>, _version: Option<String>, cx: &mut Context<Self>) {
+        self.set_host_name(host, cx);
+    }
+
     pub fn set_host_name(&mut self, host: Option<String>, cx: &mut Context<Self>) {
         if self.host_name != host {
             self.host_name = host;
