@@ -3,7 +3,7 @@
 //! handling, microphone, network tuning, updates and diagnostics). The TV's own decoder and
 //! panel take care of the picture, so these would change nothing there.
 
-use super::en;
+use super::{en, tr};
 
 /// Row ids (a row's first settings key, or its action id) that a TV does not draw.
 const HIDDEN: &[&str] = &[
@@ -111,4 +111,18 @@ pub(super) fn hides(id: &str) -> bool {
 
 pub(super) fn hides_section(name: &str) -> bool {
     HIDDEN_SECTIONS.contains(&name)
+}
+
+/// Whether a TV stream of `width`×`height` at `fps` asks more than 4K at 60 fps: the most a TV's
+/// decoder has been seen to keep up with. NDL sets an LG B2's decoder up for 60 fps (its resource
+/// manager logs `max-frame-rate=60, hfr=false`), and there 120 fps fell further behind every
+/// second at 1440p and 4K, while 90 fps at 1440p and 60 fps at 4K held steady. Other TVs'
+/// decoders differ, so the stream follows the panel and the player is told, not held back.
+pub fn stream_may_fall_behind(width: u32, height: u32, fps: u32) -> bool {
+    u64::from(width) * u64::from(height) > 3840 * 2160 || fps > 60
+}
+
+/// What a TV says of such a stream, in the player's language.
+pub fn fall_behind_warning() -> &'static str {
+    tr("This may be more than the TV can decode in time. If the stream falls behind, choose a lower frame rate or resolution.")
 }

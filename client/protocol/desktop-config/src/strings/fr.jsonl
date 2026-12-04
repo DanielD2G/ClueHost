@@ -1970,3 +1970,5 @@
 ["Micro", "Micro"]
 ["Overlay opacity", "Opacité de la superposition"]
 ["Lower it to see more of the game through the overlay and soften it on OLED screens; text gets harder to read over bright scenes. 100% keeps the usual look.", "Baissez-la pour voir davantage le jeu à travers la superposition et l’atténuer sur les écrans OLED ; sur les scènes claires, le texte est moins lisible. 100 % garde l’aspect habituel."]
+["PyroWave isn’t available on a TV", "PyroWave n’est pas disponible sur un téléviseur"]
+["This may be more than the TV can decode in time. If the stream falls behind, choose a lower frame rate or resolution.", "C’est peut-être plus que ce que le téléviseur peut décoder à temps. Si le flux prend du retard, choisissez une fréquence d’images ou une résolution plus basse."]

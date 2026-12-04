@@ -14,6 +14,7 @@ use nightjar_core::hosts::manager::HostSnapshot;
 use nightjar_core::control::ClientMessage;
 use nightjar_core::session::Interrupt;
 use nightjar_desktop_config::config::{ClassicApps, Settings, Store};
+use nightjar_desktop_config::stream_types::Display;
 use nightjar_core::http::NativeLibrary;
 use nightjar_desktop_ui::hosts_model::{
     Apps, Art, Host as UiHost, Hosts as UiHosts, Reach, merge_native,
@@ -61,6 +62,8 @@ pub fn send_event(tx: &Sender<Event>, event: Event) -> bool {
 /// What worker threads report to the main thread.
 pub enum Event {
     HostsChanged,
+    /// What the TV says of its panel, which "native" streams follow.
+    Panel(Display),
     Added { result: Result<String, String> },
     Paired { uuid: String, result: Result<(), String> },
     /// The PC's games and its server info (boxed: the info is large beside the other events).
@@ -158,6 +161,8 @@ enum MenuPage {
     Confirm(HostExit),
     /// The saved key shortcuts, to send one to the PC.
     Shortcuts,
+    /// A shortcut being added or changed (`Overlay::draft`).
+    Editor,
     /// The commands the PC offers, and one asked about before it runs.
     Commands,
     ConfirmCommand(usize),
@@ -189,6 +194,8 @@ struct Overlay {
     started: Instant,
     /// The bitrate before the Doctor's step down, for its Undo.
     doctor_undo_kbps: Option<u32>,
+    /// The shortcut the Editor page writes.
+    draft: stream_menu::Draft,
     health_drops: u64,
     /// The launch curtain while it is down: the PC's desktop stays hidden until the game is in front.
     curtain: Option<nightjar_policy::launch_curtain::Curtain>,
@@ -223,6 +230,7 @@ impl Default for Overlay {
             health: nightjar_policy::health::StreamHealth::default(),
             started: Instant::now(),
             doctor_undo_kbps: None,
+            draft: stream_menu::Draft::default(),
             health_drops: 0,
             curtain: None,
             curtain_native: false,
@@ -254,6 +262,8 @@ pub struct App<'a> {
     pads: Pads,
     /// The TV's on-screen keyboard for text fields.
     keyboard: Keyboard,
+    /// The TV's keyboard is up during a stream, its text going to the PC (the Keyboard tile).
+    stream_keyboard: bool,
     tx: Sender<Event>,
     rx: Receiver<Event>,
     /// Input for the next egui frame.
@@ -293,6 +303,21 @@ impl<'a> App<'a> {
     pub fn new(sdl: &'a Sdl, multichannel: bool, egui: egui::Context) -> Result<Self, String> {
         let (tx, rx) = mpsc::channel();
         let hosts = Hosts::open(tx.clone())?;
+        // The panel's size and rate arrive from a thread (`Event::Panel`); 4K60 until then.
+        let probe = sdl.panel_probe();
+        let panel_tx = tx.clone();
+        let _ = std::thread::Builder::new().name("panel".into()).spawn(move || {
+            let (panel, refresh_hz) = probe();
+            let display = crate::settings::tv_display(panel, refresh_hz);
+            logf!(
+                "panel {panel:?} at {refresh_hz:?} Hz: native streams {}x{}, automatic frame rate {}",
+                display.width,
+                display.height,
+                display.refresh_hz
+            );
+            send_event(&panel_tx, Event::Panel(display));
+        });
+        let display = crate::settings::tv_display(None, None);
         let dir = crate::paths::data_dir();
         // The TV app's own settings before the shared catalog: cleared, not carried over.
         let _ = std::fs::remove_file(dir.join("webos_settings.json"));
@@ -303,17 +328,12 @@ impl<'a> App<'a> {
             settings.ui_zoom = crate::settings::tv_zoom_percent();
             let _ = store.save_settings(&settings);
         }
-        let display = sdl.tv_display();
-        logf!(
-            "TV panel: {}x{} @ {:.0} Hz (reported: {})",
-            display.width,
-            display.height,
-            display.refresh_hz,
-            display.refresh_reported
-        );
         let mut launcher = Launcher::new(settings, store.profiles(), store.shortcuts(), display);
         // Settings leaves out what only the desktop app does with a stream.
         launcher.tv = true;
+        // Favourite and hidden games, as the desktop keeps them (favourites.json, hidden_games.json).
+        launcher.favourites = store.favourites();
+        launcher.hidden_games = store.hidden_games();
         // Every webOS TV that runs Nightjar shows HDR10: HDR's Auto turns it on, as on an HDR
         // monitor.
         launcher.hdr_display = true;
@@ -335,6 +355,7 @@ impl<'a> App<'a> {
             multichannel,
             pads: Pads::default(),
             keyboard: Keyboard::default(),
+            stream_keyboard: false,
             tx,
             rx,
             input: Vec::new(),
@@ -908,6 +929,19 @@ impl<'a> App<'a> {
             return;
         }
         if self.streaming_input() {
+            if self.stream_keyboard_up() {
+                // Back closes the keyboard, not the stream: the Control Center stays shut.
+                if input::is_back_key(&key) {
+                    if down && !key.repeat {
+                        self.close_stream_keyboard();
+                    }
+                    return;
+                }
+                // Its text arrives as TEXTINPUT; Backspace, Enter and shortcuts stay keys.
+                if input::types_text(&key) {
+                    return;
+                }
+            }
             if input::is_back_key(&key) || input::is_exit_key(&key) {
                 // A held Back repeats; only its first press opens the Control Center.
                 if down && !key.repeat {
@@ -957,7 +991,7 @@ impl<'a> App<'a> {
                     self.sdl.hide_pointer();
                     self.keyboard.arrowed();
                 }
-                if nav == Nav::Ok && !self.overlay.open {
+                if nav == Nav::Ok {
                     // OK on a text field opens the TV's keyboard; its release stays here too.
                     if down && !key.repeat && self.keyboard.open_on_ok(self.sdl) {
                         self.dirty = true;
@@ -1004,11 +1038,43 @@ impl<'a> App<'a> {
     /// keyboard layout and Shift applied), which replaces that press's own.
     fn text_input(&mut self, text: String, key_text: Option<usize>) {
         if self.streaming_input() {
+            if self.stream_keyboard_up() {
+                let text: String = text.chars().filter(|c| !c.is_control()).collect();
+                self.with_input(|q| {
+                    let _ = q.send_text(&text);
+                });
+            }
             return;
         }
         if apply_text_input(&mut self.input, text, key_text) {
             self.dirty = true;
         }
+    }
+
+    /// Opens the TV's keyboard over the stream, its text typed on the PC.
+    fn open_stream_keyboard(&mut self) {
+        self.close_menu();
+        if !self.sdl.has_screen_keyboard() {
+            self.toast("This TV has no on-screen keyboard.".to_owned());
+            return;
+        }
+        self.sdl.start_text();
+        self.stream_keyboard = true;
+        self.toast("Type on the PC. BACK closes the keyboard.".to_owned());
+    }
+
+    fn close_stream_keyboard(&mut self) {
+        if std::mem::take(&mut self.stream_keyboard) {
+            self.sdl.stop_text();
+        }
+    }
+
+    /// Whether the stream's keyboard is still up: the TV can close it on its own (its close key).
+    fn stream_keyboard_up(&mut self) -> bool {
+        if self.stream_keyboard && !self.sdl.text_active() {
+            self.stream_keyboard = false;
+        }
+        self.stream_keyboard
     }
 
     fn nav(&mut self, key: Key) {
@@ -1254,9 +1320,44 @@ impl<'a> App<'a> {
             | Command::WakeAddresses { .. } => {
                 self.apply_record_command(command);
             }
-            Command::SaveProfile(_) | Command::SaveProfiles => {
+            // A profile's own settings page, as the desktop opens it (desktop/src/app/command.rs).
+            Command::ProfileSettings(id) => {
+                if let Some(profile) = self.launcher.profiles.entries.iter().find(|p| p.id == id) {
+                    let name = profile.name.clone();
+                    let overrides = profile.settings.clone();
+                    self.launcher.inherited_settings = self.launcher.settings.clone();
+                    self.launcher.edit_settings = overrides.apply(&self.launcher.inherited_settings);
+                    self.launcher.edit_overrides = overrides;
+                    self.launcher.inherited_from = Vec::new();
+                    self.launcher.edit_name = format!("{name} settings");
+                    self.launcher.go(Screen::ProfileSettings(id));
+                }
+            }
+            Command::SaveProfile(id) => {
+                // The page's changes go into the profile before it is written.
+                let overrides = self.launcher.edit_overrides.clone();
+                if let Some(profile) = self.launcher.profiles.entries.iter_mut().find(|p| p.id == id) {
+                    profile.settings = overrides;
+                }
+                self.command(Command::SaveProfiles);
+            }
+            Command::SaveProfiles => {
                 if let Err(e) = self.store.save_profiles(&self.launcher.profiles) {
                     logf!("saving profiles failed: {e}");
+                    self.launcher.message("Could not save profiles", e.to_string());
+                }
+            }
+            Command::ToggleFavourite(entry) => {
+                nightjar_policy::console::toggle_favourite(&mut self.launcher.favourites, entry);
+                if let Err(e) = self.store.save_favourites(&self.launcher.favourites) {
+                    logf!("saving favourites failed: {e}");
+                }
+            }
+            Command::SetHidden { games, hidden } => {
+                if nightjar_policy::console::set_hidden(&mut self.launcher.hidden_games, games, hidden)
+                    && let Err(e) = self.store.save_hidden_games(&self.launcher.hidden_games)
+                {
+                    logf!("saving hidden games failed: {e}");
                 }
             }
             Command::Shortcuts => self.launcher.open(Screen::Shortcuts),
@@ -1278,6 +1379,15 @@ impl<'a> App<'a> {
             | Command::PinPassed
             | Command::PinCancelled => {}
             Command::OpenWebUi(url) => self.launcher.message("Open on another device", url),
+            Command::Neural { host, game, app } => {
+                // The game page's frame generation row: its panel reads the PC from its own
+                // worker and wakes the loop when an answer lands.
+                let client = self.uuid_of(host).ok_or_else(|| "This PC is no longer known.".to_owned()).and_then(|uuid| self.hosts.client(&uuid));
+                match client {
+                    Ok(client) => self.launcher.neural.open(host, game, app, Arc::new(crate::hosts::NeuralClient(client)), Arc::new(crate::sdl::wake)),
+                    Err(error) => self.launcher.neural.fail(host, game, error),
+                }
+            }
             _ => self.unavailable(),
         }
     }
@@ -1407,6 +1517,9 @@ impl<'a> App<'a> {
             settings = overrides.apply(&settings);
         }
         let options = StreamOptions::from_settings(&settings, self.launcher.display, self.multichannel);
+        // Chosen on another device: the TV has no PyroWave decoder, and says so (below).
+        let pyrowave = settings.codec.is_pyrowave();
+        let (width, height, fps) = (options.width, options.height, options.fps);
         // The controllers play with this PC's and game's own Controller settings.
         self.pads.configure(&settings);
         logf!(
@@ -1449,6 +1562,20 @@ impl<'a> App<'a> {
             intent,
         };
         stream::start(self.hosts.client(&uuid), request, self.tx.clone(), interrupt);
+        // One toast shows at a time, so what the start has to say goes in one.
+        let mut notices = Vec::new();
+        if pyrowave {
+            logf!("codec: PyroWave needs a GPU decoder this TV lacks; this stream uses Automatic");
+            notices.push("PyroWave isn’t available on a TV: this stream uses Automatic.");
+        }
+        // Above 4K60 the TV's decoder may fall behind: said at every start, as Settings says it.
+        if nightjar_desktop_ui::ui::tv_stream::stream_may_fall_behind(width, height, fps) {
+            logf!("stream {width}x{height}@{fps} is above 4K60: the decoder may fall behind");
+            notices.push(nightjar_desktop_ui::ui::tv_stream::fall_behind_warning());
+        }
+        if !notices.is_empty() {
+            self.toast(notices.join(" "));
+        }
         self.dirty = true;
     }
 
@@ -1461,6 +1588,7 @@ impl<'a> App<'a> {
         // Prime trigger hysteresis before `release_stream_inputs` zeroes raw axes.
         self.overlay.triggers.prime(self.pads.triggers_held());
         self.release_stream_inputs();
+        self.close_stream_keyboard();
         self.overlay.open = true;
         self.overlay.page = MenuPage::Grid;
         self.overlay.focus_first = true;
@@ -1597,6 +1725,9 @@ impl<'a> App<'a> {
     fn menu_back(&mut self) {
         if self.overlay.page == MenuPage::Grid {
             self.close_menu();
+        } else if self.overlay.page == MenuPage::Editor {
+            self.overlay.page = MenuPage::Shortcuts;
+            self.overlay.focus_first = true;
         } else {
             self.overlay.page = MenuPage::Grid;
             self.overlay.focus_first = true;
@@ -1613,6 +1744,7 @@ impl<'a> App<'a> {
         let Some(running) = self.running.take() else {
             return;
         };
+        self.close_stream_keyboard();
         nightjar_desktop_ui::theme::set_over_video(&self.egui, false);
         self.guide_check_until = None;
         self.close_menu();
@@ -1668,6 +1800,7 @@ impl<'a> App<'a> {
 
     fn menu_chosen(&mut self, chosen: Chosen) {
         match chosen {
+            Chosen::Tile("keyboard") => self.open_stream_keyboard(),
             Chosen::Tile("overlay") => {
                 self.launcher.settings.overlay = !self.launcher.settings.overlay;
                 let _ = self.store.save_settings(&self.launcher.settings);
@@ -1726,7 +1859,17 @@ impl<'a> App<'a> {
                     self.unavailable();
                 }
             }
-            Chosen::Shortcut(_) | Chosen::Add => self.unavailable(),
+            Chosen::Shortcut(index) => {
+                if let Some(keys) = self.launcher.shortcuts.data.get(index).map(|s| s.keys.clone()) {
+                    self.close_menu();
+                    self.send_shortcut(&keys);
+                }
+            }
+            Chosen::Add => {
+                self.overlay.draft = stream_menu::Draft::default();
+                self.overlay.page = MenuPage::Editor;
+                self.overlay.focus_first = true;
+            }
         }
     }
 
@@ -1823,6 +1966,7 @@ impl<'a> App<'a> {
         }
         match event {
             Event::HostsChanged => self.sync_model(),
+            Event::Panel(display) => self.launcher.display = display,
             Event::Added { result } => {
                 self.sync_model();
                 match result {
@@ -2634,6 +2778,7 @@ impl<'a> App<'a> {
             return;
         }
         let available = stream_menu::Available {
+            keyboard: self.sdl.has_screen_keyboard(),
             mouse: (self.pads.count() > 0).then(|| self.pads.mouse_active()),
             overlay: self.launcher.settings.overlay,
             shortcuts: true,
@@ -2654,6 +2799,10 @@ impl<'a> App<'a> {
             exits: self.exits(),
         };
         let shortcuts = &self.launcher.shortcuts;
+        // The editor works on a copy, kept when it saves or deletes.
+        let mut edited_shortcuts = (self.overlay.page == MenuPage::Editor).then(|| shortcuts.clone());
+        let mut draft = std::mem::take(&mut self.overlay.draft);
+        let mut editor_done = None;
         let gates = Gates {
             stream_dvr: available.dvr.is_some(),
             ..Gates::default()
@@ -2665,6 +2814,8 @@ impl<'a> App<'a> {
             MenuPage::Grid => title.clone(),
             MenuPage::Confirm(_) => "Quit the game?".to_owned(),
             MenuPage::Shortcuts => "Keyboard shortcuts".to_owned(),
+            MenuPage::Editor if draft.id.is_some() => "Edit shortcut".to_owned(),
+            MenuPage::Editor => "New shortcut".to_owned(),
             MenuPage::Commands | MenuPage::ConfirmCommand(_) => "PC commands".to_owned(),
             MenuPage::Doctor => "Stream Doctor".to_owned(),
         };
@@ -2890,9 +3041,24 @@ impl<'a> App<'a> {
                     }
                     MenuPage::Shortcuts => match stream_menu::shortcuts_page(ui, shortcuts, focus_first) {
                         Some(stream_menu::ShortcutChoice::Send(shortcut)) => send = Some(shortcut.keys.clone()),
-                        Some(_) => next = Some(MenuPage::Shortcuts),
+                        Some(stream_menu::ShortcutChoice::Edit(index)) => {
+                            draft = stream_menu::Draft::edit(&shortcuts.data[index]);
+                            next = Some(MenuPage::Editor);
+                        }
+                        Some(stream_menu::ShortcutChoice::Add) => {
+                            draft = stream_menu::Draft::default();
+                            next = Some(MenuPage::Editor);
+                        }
                         None => {}
                     },
+                    MenuPage::Editor => {
+                        if let Some(saved) = edited_shortcuts.as_mut() {
+                            match stream_menu::editor(ui, &mut draft, saved, focus_first) {
+                                stream_menu::Edited::Stay => {}
+                                done => editor_done = Some(done),
+                            }
+                        }
+                    }
                     MenuPage::Commands => {
                         let mut focused_first = false;
                         for (index, name) in commands.iter().enumerate() {
@@ -3009,6 +3175,20 @@ impl<'a> App<'a> {
         }
         if let Some(leave) = leave {
             self.menu_leave(leave);
+        }
+        self.overlay.draft = draft;
+        match editor_done {
+            Some(stream_menu::Edited::Changed) => {
+                if let Some(saved) = edited_shortcuts {
+                    self.launcher.shortcuts = saved;
+                    if let Err(e) = self.store.save_shortcuts(&self.launcher.shortcuts) {
+                        logf!("saving shortcuts failed: {e}");
+                    }
+                }
+                next = Some(MenuPage::Shortcuts);
+            }
+            Some(_) => next = Some(MenuPage::Shortcuts),
+            None => {}
         }
         if let Some(keys) = send {
             self.close_menu();

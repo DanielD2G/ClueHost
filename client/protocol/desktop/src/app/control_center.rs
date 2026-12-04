@@ -77,6 +77,7 @@ fn surface(ctx: &egui::Context) -> Surface {
 /// The modules and cards the stream offers now, with `saved` shortcuts of the user's own.
 fn dock_now(s: &Streaming, overlay: &StreamOverlay, pads: &Gamepads, saved: usize) -> nightjar_policy::control_center::Dock {
     let available = stream_menu::Available {
+        keyboard: false,
         mouse: s.controller_mouse_offered(pads).then(|| pads.mouse_active()),
         overlay: s.overlay_visible,
         shortcuts: s.facts.role != nightjar_core::http::AppRole::RemoteMonitor,

@@ -131,7 +131,14 @@ mod view;
 mod video_sections;
 mod widgets;
 
+/// The codec name a TV shows for a PyroWave saved on another device, for the tests.
+#[cfg(test)]
+pub(super) fn tv_codec_name_for_test(codec: crate::config::CodecPreference) -> String {
+    video_sections::tv_codec_name(codec)
+}
+
 pub use choices::{pick_display_choice, FullscreenMode, DISPLAY_CHOICES};
+pub use tv::{fall_behind_warning, stream_may_fall_behind};
 #[cfg(test)]
 pub(crate) use choices::closest_fullscreen_mode;
 pub(crate) use view::{
@@ -690,7 +697,8 @@ impl Launcher {
                 s.hdr,
                 s.renderer == crate::config::Renderer::Auto,
             );
-            let gpu_decoder_error = if s.codec.is_pyrowave() {
+            // A TV has no GPU decoder to ask (its PyroWave streams as Automatic).
+            let gpu_decoder_error = if s.codec.is_pyrowave() && !self.tv {
                 run_gpu_probe(ui, probe_device, gpu_mode, ten_bit, auto_renderer)
             } else {
                 None

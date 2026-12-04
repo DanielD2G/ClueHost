@@ -1970,3 +1970,5 @@
 ["Micro", "Мікро"]
 ["Overlay opacity", "Непрозорість оверлея"]
 ["Lower it to see more of the game through the overlay and soften it on OLED screens; text gets harder to read over bright scenes. 100% keeps the usual look.", "Зменште, щоб гру було краще видно крізь оверлей і він менше вирізнявся на OLED-екранах; на світлих сценах текст читається гірше. 100% — звичайний вигляд."]
+["PyroWave isn’t available on a TV", "PyroWave недоступний на телевізорі"]
+["This may be more than the TV can decode in time. If the stream falls behind, choose a lower frame rate or resolution.", "Можливо, телевізор не встигне це декодувати. Якщо потік почне відставати, виберіть меншу частоту кадрів або роздільність."]

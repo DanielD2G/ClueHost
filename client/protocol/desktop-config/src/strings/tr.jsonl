@@ -1970,3 +1970,5 @@
 ["Micro", "Mikro"]
 ["Overlay opacity", "Katman opaklığı"]
 ["Lower it to see more of the game through the overlay and soften it on OLED screens; text gets harder to read over bright scenes. 100% keeps the usual look.", "Katmanın arkasındaki oyunu daha iyi görmek ve OLED ekranlarda daha az göze batmasını sağlamak için düşürün; parlak sahnelerde yazı daha zor okunur. %100 her zamanki görünümdür."]
+["PyroWave isn’t available on a TV", "PyroWave televizyonda kullanılamaz"]
+["This may be more than the TV can decode in time. If the stream falls behind, choose a lower frame rate or resolution.", "Bu, TV'nin zamanında çözebileceğinden fazla olabilir. Yayın geride kalırsa daha düşük bir kare hızı veya çözünürlük seçin."]
