@@ -409,13 +409,16 @@ pub fn display_hdr_capable(window: *mut SDL_Window, renderer: *mut SDL_Renderer)
 /// KHR_display (25.3 and later) sets the connector's Colorspace and HDR metadata from the GPU
 /// renderer's HDR10 swapchain.
 pub fn display_hdr_for(window: *mut SDL_Window) -> bool {
-    if any_display_hdr() || compositor_window_hdr(window) {
-        return true;
-    }
-    #[cfg(target_os = "linux")]
-    if !window.is_null() && crate::kms::active() {
-        return crate::stream::kms_scanout::display_hdr(window).is_ok();
-    }
+    any_display_hdr() || compositor_window_hdr(window) || kms_display_hdr(window)
+}
+
+#[cfg(target_os = "linux")]
+fn kms_display_hdr(window: *mut SDL_Window) -> bool {
+    !window.is_null() && crate::kms::active() && crate::stream::kms_scanout::display_hdr(window).is_ok()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn kms_display_hdr(_window: *mut SDL_Window) -> bool {
     false
 }
 

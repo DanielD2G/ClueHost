@@ -212,7 +212,7 @@ pub fn set_hdr_stream(hdr_stream: bool) {
 static WINDOW_HDR_SET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Whether Nightjar itself wrote `SDL_PROP_WINDOW_HDR_ENABLED_BOOLEAN` on the window.
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(not(target_os = "macos"))]
 pub(super) fn window_hdr_set_by_nightjar() -> bool {
     WINDOW_HDR_SET.load(std::sync::atomic::Ordering::Relaxed)
 }
