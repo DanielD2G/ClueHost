@@ -730,6 +730,13 @@ fn tv_mouse_mode_hides_automatic_and_displays_captured() {
     // Selecting Desktop pointer persists MouseMode::Absolute.
     click_text(&mut f, "Desktop pointer");
     assert_eq!(f.l.settings.mouse_mode, MouseMode::Absolute);
+    assert!(shows(&f, "Reset"), "non-default Absolute shows Reset on TV: {:?}", f.drawn);
+
+    // Selecting Captured on TV matches the effective TV default (no bogus Reset button).
+    click_text(&mut f, "Desktop pointer");
+    click_text(&mut f, "Captured");
+    assert_eq!(f.l.settings.mouse_mode, MouseMode::Capture);
+    assert!(!shows(&f, "Reset"), "Captured matches TV effective default without Reset: {:?}", f.drawn);
 }
 
 /// Main settings like `settings_with`, with the AccessKit tree on.

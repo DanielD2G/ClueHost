@@ -18,7 +18,7 @@ use rubylight_protocol::launch_curtain::{CurtainState, Phase, flags};
 use std::{
     collections::BTreeSet,
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc, Mutex, PoisonError, Weak,
         atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant, SystemTime},
@@ -42,7 +42,8 @@ struct Active {
     /// The launched app's generation (`RunningApp::generation`).
     generation: String,
     /// The streamed display, if prepared, used to compare foreground window coverage.
-    display: Option<Arc<crate::display_session::Ready>>,
+    /// Held weakly so the curtain never extends a virtual display's lifetime after teardown.
+    display: Option<Weak<crate::display_session::Ready>>,
     started: Instant,
     curtain: Curtain,
 }
@@ -88,15 +89,16 @@ impl Tracker {
         owner: &str,
         generation: String,
         bypass: bool,
-        display: Option<Arc<crate::display_session::Ready>>,
+        display: Option<Weak<crate::display_session::Ready>>,
     ) {
+        let curtain = Curtain::new(bypass);
         *self.locked() = Some(Active {
             launch_id: launch_id.to_owned(),
             owner: device(owner).to_owned(),
             generation,
-            display,
+            display: curtain.active().then_some(display).flatten(),
             started: Instant::now(),
-            curtain: Curtain::new(bypass),
+            curtain,
         });
         self.bump();
         tracing::info!(launch = launch_id, bypass, "launch curtain begins");
@@ -148,6 +150,7 @@ impl Tracker {
                 let display = active
                     .display
                     .as_ref()
+                    .and_then(Weak::upgrade)
                     .map(|d| d.capture_target().0)
                     .unwrap_or_default();
                 (active.generation.clone(), active.started, display)
@@ -171,6 +174,9 @@ impl Tracker {
         let before = active.curtain.state().phase;
         if active.curtain.look(look) {
             let after = active.curtain.state().phase;
+            if !active.curtain.active() {
+                active.display = None;
+            }
             if after != before {
                 tracing::info!(
                     launch = %active.launch_id,
@@ -182,6 +188,8 @@ impl Tracker {
             }
             drop(inner);
             self.bump();
+        } else if !active.curtain.active() {
+            active.display = None;
         }
     }
 
@@ -193,6 +201,7 @@ impl Tracker {
             return Err(DismissRefused::NotOwner);
         }
         let changed = active.curtain.dismiss(active.started.elapsed());
+        active.display = None;
         if changed {
             tracing::info!(launch = %active.launch_id, "launch curtain dismissed by the device");
         }
@@ -258,7 +267,7 @@ pub fn begin_for(h: &Shared, launch: &crate::state::Launch, resume: bool) {
                 .lock()
                 .unwrap()
                 .as_ref()
-                .map(|prep| prep.prepared().display.clone())
+                .map(|prep| Arc::downgrade(&prep.prepared().display))
         })
         .flatten();
     h.curtain.begin_with_display(

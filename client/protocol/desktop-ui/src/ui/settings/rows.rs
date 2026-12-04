@@ -99,7 +99,13 @@ pub(in crate::ui) fn menu_combo_name(combo: crate::config::GamepadMenuCombo, sty
 
 /// What a row shows for its value, as its control says it: the default beside a Reset, and the
 /// value a PC's or game's own setting stands in for.
+#[cfg(test)]
 pub(in crate::ui) fn value_text(key: &str, s: &Settings, display: &Display, style: crate::glyphs::Style) -> String {
+    value_text_for(key, s, display, style, false)
+}
+
+/// Like [`value_text`], applying TV display fallbacks when `tv` is true.
+pub(in crate::ui) fn value_text_for(key: &str, s: &Settings, display: &Display, style: crate::glyphs::Style, tv: bool) -> String {
     match key {
         "open_on_start" | "console_home" => start_screen_name(start_screen(s), None),
         "simple_smoothness" => tr(simple_smoothness_name(s.simple_smoothness)).to_owned(),
@@ -144,7 +150,7 @@ pub(in crate::ui) fn value_text(key: &str, s: &Settings, display: &Display, styl
         "virtual_display_scale" => format!("{}%", s.virtual_display_scale),
         "virtual_display_dpi" => display_scale_name(s.virtual_display_dpi),
         "frame_pacing" => tr(s.frame_pacing.label()).to_owned(),
-        "mouse_mode" => mouse_name(s.mouse_mode).to_owned(),
+        "mouse_mode" => mouse_name(super::tv::effective_tv_mouse_mode(tv, s.mouse_mode)).to_owned(),
         "mouse_speed" => format!("{}%", s.mouse_speed),
         "mouse_emulation_sensitivity" => format!("{}%", s.mouse_emulation_sensitivity),
         "deadzone" => format!("{}%", s.deadzone),

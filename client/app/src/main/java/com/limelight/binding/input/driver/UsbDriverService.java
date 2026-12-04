@@ -170,6 +170,7 @@ public class UsbDriverService extends Service implements UsbDriverListener {
         // Call through to the client's listener
         LimeLog.info("USB controller detached");
         handler.post(() -> {
+            readyControllers.remove(controller);
             UsbDriverListener current = listener;
             if (current != null) {
                 current.deviceRemoved(controller);
@@ -183,7 +184,9 @@ public class UsbDriverService extends Service implements UsbDriverListener {
         LimeLog.info("USB controller attached");
         handler.post(() -> {
             UsbDriverListener current = listener;
-            if (started && controllers.contains(controller)) {
+            if (started && controllers.contains(controller)
+                    && (!(controller instanceof SteamController2026Driver)
+                            || ((SteamController2026Driver) controller).isLinked())) {
                 readyControllers.add(controller);
                 if (current != null) {
                     current.deviceAdded(controller);

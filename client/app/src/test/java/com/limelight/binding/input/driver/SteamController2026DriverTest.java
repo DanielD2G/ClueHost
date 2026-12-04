@@ -749,4 +749,116 @@ public class SteamController2026DriverTest {
         assertEquals("idle puck must not send lizard restore reports on stop",
                 0, UsbPads.Connection.controlOuts.size());
     }
+
+    @Test
+    public void puckConnectThenImmediateDisconnectBeforeMainThreadDispatchLeavesNoPhantomReadyController() throws Exception {
+        UsbDevice puck = sc26Device("/dev/bus/usb/001/034", SteamController2026Driver.PRODUCT_ID_PUCK);
+        usbManager().addOrUpdateUsbDevice(puck, true);
+        UsbPads.Connection.readGate = new java.util.concurrent.CountDownLatch(1);
+
+        service = Robolectric.buildService(UsbDriverService.class).create();
+        UsbDriverService.UsbDriverBinder binder = (UsbDriverService.UsbDriverBinder) service.get().onBind(new Intent());
+        binder.setListener(listener);
+        binder.start();
+
+        // Wait until the service has claimed and started the idle puck (keeping it open).
+        UsbPads.await(UsbPads.Connection.readHeld::get);
+        java.util.List<AbstractController> controllers = ReflectionHelpers.getField(service.get(), "controllers");
+        java.util.Set<AbstractController> readyControllers = ReflectionHelpers.getField(service.get(), "readyControllers");
+        assertEquals(1, controllers.size());
+        SteamController2026Driver driver = (SteamController2026Driver) controllers.get(0);
+        assertTrue(driver.isPuck());
+        assertFalse(driver.isLinked());
+
+        try {
+            // Simulate wireless connect followed immediately by disconnect on the reader thread
+            // BEFORE the main looper dispatches either posted runnable.
+            driver.handleReport(new byte[]{
+                    SteamController2026Driver.WIRELESS_EVENT_REPORT_ID,
+                    SteamController2026Driver.WIRELESS_EVENT_CONNECT
+            }, 2);
+            assertTrue(driver.isLinked());
+            driver.handleReport(new byte[]{
+                    SteamController2026Driver.WIRELESS_EVENT_REPORT_ID,
+                    SteamController2026Driver.WIRELESS_EVENT_DISCONNECT
+            }, 2);
+            assertFalse(driver.isLinked());
+            assertTrue(driver.isPuckStillOpen());
+
+            // Now drain the main looper (both queued deviceAdded and deviceRemoved runnables run).
+            shadowOf(Looper.getMainLooper()).idle();
+
+            assertTrue("puck stays claimed while USB handle is open", controllers.contains(driver));
+            assertFalse("unlinked puck must NOT linger in readyControllers after connect/disconnect race",
+                    readyControllers.contains(driver));
+            assertEquals("unlinked puck must NOT be announced to listener on stale deviceAdded",
+                    0, listener.count("added"));
+
+            // Re-binding a fresh listener must NOT replay the idle puck as a phantom controller.
+            UsbPads.Recorder rebindListener = new UsbPads.Recorder();
+            binder.setListener(rebindListener);
+            assertEquals("setListener replay must not announce an unlinked puck",
+                    0, rebindListener.count("added"));
+        } finally {
+            UsbPads.releaseReads();
+        }
+    }
+
+    @Test
+    public void puckOutputMethodsAndRumbleRefreshStaySilentWhileUnlinked() throws Exception {
+        UsbDevice puck = sc26Device("/dev/bus/usb/001/035", SteamController2026Driver.PRODUCT_ID_PUCK);
+        UsbDeviceConnection conn = Shadow.newInstanceOf(UsbDeviceConnection.class);
+        SteamController2026Driver driver = new SteamController2026Driver(puck, conn, 8, listener);
+        driver.rumbleRefreshMs = 15L;
+        UsbPads.Connection.readGate = new java.util.concurrent.CountDownLatch(1);
+        assertTrue(driver.start());
+        try {
+            UsbPads.await(UsbPads.Connection.readHeld::get);
+
+            // While idle/unlinked initially, all output methods must be no-ops.
+            driver.rumble((short) 10000, (short) 20000);
+            driver.steamHaptic(SteamController2026Driver.buildRumbleReport((short) 5000, (short) 5000));
+            driver.steamSettings(SteamController2026Driver.CMD_SET_SETTINGS_VALUES, new byte[]{1, 2, 0});
+            driver.setMotionEventState(MoonBridge.LI_MOTION_TYPE_GYRO, (short) 100);
+            Thread.sleep(50);
+            assertEquals("idle puck must not send bulk outputs", 0, UsbPads.Connection.outputs.size());
+            assertEquals("idle puck must not send control outputs", 0, UsbPads.Connection.controlOuts.size());
+
+            // Link and confirm rumble works while linked.
+            driver.handleReport(new byte[]{
+                    SteamController2026Driver.WIRELESS_EVENT_REPORT_ID,
+                    SteamController2026Driver.WIRELESS_EVENT_CONNECT
+            }, 2);
+            assertTrue(driver.isLinked());
+            driver.rumble((short) 12000, (short) 12000);
+            UsbPads.await(() -> !UsbPads.Connection.outputs.isEmpty());
+
+            // Disconnect wirelessly; wait briefly for any in-flight write to settle, then snapshot counts.
+            driver.handleReport(new byte[]{
+                    SteamController2026Driver.WIRELESS_EVENT_REPORT_ID,
+                    SteamController2026Driver.WIRELESS_EVENT_DISCONNECT
+            }, 2);
+            assertFalse(driver.isLinked());
+            Thread.sleep(20);
+            int bulkAfterDisconnect = UsbPads.Connection.outputs.size();
+            int ctrlAfterDisconnect = UsbPads.Connection.controlOuts.size();
+
+            // Late host calls between onWirelessDisconnect() and main-thread deviceRemoved() must be dropped
+            // and must NOT re-arm outputLoop()'s periodic rumble refreshes.
+            driver.rumble((short) 20000, (short) 20000);
+            driver.steamHaptic(SteamController2026Driver.buildRumbleReport((short) 8000, (short) 8000));
+            driver.steamSettings(SteamController2026Driver.CMD_SET_SETTINGS_VALUES, new byte[]{1, 2, 0});
+            driver.setMotionEventState(MoonBridge.LI_MOTION_TYPE_GYRO, (short) 200);
+            Thread.sleep(60);
+
+            assertEquals("unlinked puck must not send rumble or haptic reports",
+                    bulkAfterDisconnect, UsbPads.Connection.outputs.size());
+            assertEquals("unlinked puck must not send settings or IMU feature reports",
+                    ctrlAfterDisconnect, UsbPads.Connection.controlOuts.size());
+        } finally {
+            UsbPads.releaseReads();
+            driver.stop();
+            UsbPads.await(() -> UsbPads.Connection.closes.get() == 1);
+        }
+    }
 }

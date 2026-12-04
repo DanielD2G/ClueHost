@@ -39,7 +39,7 @@ pub(super) fn draw_controls_sections(
     let tv = rows.tv;
     setting_row(ui, s, rows, &["mouse_mode"], "Mouse mode", "Automatic captures the mouse when a game takes it and gives you a desktop pointer drawn by this device when the PC shows its pointer; on PCs that can’t report their pointer it stays Captured. Pick Captured or Desktop pointer to keep one mode for every game.", |ui, s| {
         // On a TV (webOS), Automatic falls back to Captured at runtime: show Captured or Desktop pointer only.
-        let current = if tv && s.mouse_mode == MouseMode::Automatic { MouseMode::Capture } else { s.mouse_mode };
+        let current = super::tv::effective_tv_mouse_mode(tv, s.mouse_mode);
         let mut choice = current;
         let response = Combo::from_id_salt("mouse")
             .selected_text(mouse_name(current))

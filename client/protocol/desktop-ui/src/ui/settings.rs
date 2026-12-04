@@ -161,12 +161,12 @@ pub(super) use choices::{
 use super::settings_previews::{self, Mark, Picture};
 pub(super) use rows::{
     network_test_pc, set_start_screen, set_vibration_choice,
-    set_vsync_choice, start_screen, test_pcs, value_text, vibration_choice, vibration_name,
-    vsync_choice, vsync_name, Rows, VIBRATION_CHOICES, VSYNC_CHOICES,
+    set_vsync_choice, start_screen, test_pcs, value_text_for, vibration_choice,
+    vibration_name, vsync_choice, vsync_name, Rows, VIBRATION_CHOICES, VSYNC_CHOICES,
 };
 #[cfg(test)]
 pub(super) use rows::{
-    main_row, Vibration, VsyncChoice, ACTION_ROWS, ANDROID_KEYS, DESKTOP_MAIN, MAIN_KEYS,
+    main_row, value_text, Vibration, VsyncChoice, ACTION_ROWS, ANDROID_KEYS, DESKTOP_MAIN, MAIN_KEYS,
 };
 pub(super) use view::SettingsView;
 pub(super) use widgets::setting_row;

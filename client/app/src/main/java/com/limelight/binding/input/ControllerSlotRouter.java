@@ -486,7 +486,9 @@ final class ControllerSlotRouter {
                 for (ControllerHandler.UsbDeviceContext context : handler.usbDeviceContexts.values()) {
                     if (ControllerDeviceClassifier.isDualSense(context.vendorId, context.productId)) handedOverDualSense++;
                     if (com.limelight.binding.input.driver.SteamController2026Driver.isSc26Device(
-                            context.vendorId, context.productId)) handedOverSc26++;
+                            context.vendorId, context.productId)
+                            && !com.limelight.binding.input.driver.SteamController2026Driver.isPuckDevice(
+                                    context.vendorId, context.productId)) handedOverSc26++;
                 }
                 // Wait only while an attached, permitted DualSense or SC26 has not handed over yet.
                 if (handedOverDualSense >= attachedDualSenses && handedOverSc26 >= attachedSc26) break;

@@ -248,3 +248,126 @@ fn launch_curtain_holds_small_splash_until_fullscreen_or_settle_grace_expiry() {
     assert!(!f.host.curtain.up());
     assert_eq!(f.host.curtain.state_for("launch-1").phase, Phase::Ready);
 }
+
+#[test]
+fn launch_curtain_holds_only_weak_display_and_clears_it_on_finish_or_dismiss() {
+    use butterpollo_config::config::Config;
+    use butterpollo_session::session::Role;
+    use rubylight_protocol::launch_curtain::LAUNCH_PARAMETER;
+
+    let f = Fixture::new();
+    *f.host.config.write().unwrap() = Config::parse("launch_curtain = true\n").unwrap();
+    let app = launching_steam_app();
+    *f.host.current_app.lock().unwrap() = Some(app);
+
+    let mut prepared = crate::display_session::test_support::test_prepared(&f.host);
+    prepared.output = r"\\.\DISPLAY9".to_owned();
+    let limiter = butterpollo_win_io::limiter::Lease::acquire(
+        &f.host.directory,
+        &Config::default(),
+        &prepared.framegen,
+    )
+    .unwrap();
+    let stream_prep = crate::display_session::Ready::prepare((prepared, limiter)).unwrap();
+    let ready = Arc::clone(&stream_prep.display);
+
+    let mut launch = f.launch(f.client(u32::MAX), Role::Stream);
+    launch
+        .options
+        .insert(LAUNCH_PARAMETER.to_owned(), "1".to_owned());
+    *launch.preparation.lock().unwrap() = Some(Box::new(stream_prep));
+
+    begin_for(&f.host, &launch, false);
+    drop(launch);
+    assert_eq!(
+        Arc::strong_count(&ready),
+        1,
+        "launch curtain must not hold a strong Arc to display_session::Ready"
+    );
+    assert!(f.host.curtain.up());
+
+    // While Ready is alive, look() resolves the streamed display name via Weak::upgrade.
+    let mut seen_display = String::new();
+    look(
+        &f.host,
+        |_| BTreeSet::from([30]),
+        |_| (vec![(30, false)], Some(30)),
+        |_| false,
+        |display, _| {
+            seen_display = display.to_owned();
+            true
+        },
+        || false,
+    );
+    assert_eq!(seen_display, r"\\.\DISPLAY9");
+
+    // Dropping Ready must free it immediately; h.curtain must not extend its lifetime.
+    let weak = Arc::downgrade(&ready);
+    drop(ready);
+    assert!(
+        weak.upgrade().is_none(),
+        "h.curtain must never pin display_session::Ready alive after teardown"
+    );
+
+    // After Ready is dropped, look() gracefully falls back to empty display name.
+    seen_display = "stale".to_owned();
+    look(
+        &f.host,
+        |_| BTreeSet::from([30]),
+        |_| (vec![(30, false)], Some(30)),
+        |_| false,
+        |display, _| {
+            seen_display = display.to_owned();
+            false
+        },
+        || false,
+    );
+    assert!(seen_display.is_empty());
+
+    // Finishing the curtain clears Active.display even while Ready is still alive.
+    let live = crate::display_session::test_support::retained_output(
+        &f.host,
+        &Config::default(),
+        r"\\.\DISPLAY4",
+    );
+    let gen_id = f
+        .host
+        .current_app
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .generation
+        .clone();
+    f.host.curtain.begin_with_display(
+        "launch-finish",
+        "device-a",
+        gen_id.clone(),
+        false,
+        Some(Arc::downgrade(&live)),
+    );
+    assert_eq!(Arc::strong_count(&live), 1);
+    look_in_front(&f);
+    assert!(f.host.curtain.up());
+    look_in_front(&f);
+    assert!(!f.host.curtain.up());
+    assert!(
+        f.host.curtain.locked().as_ref().unwrap().display.is_none(),
+        "finishing the curtain must clear Active.display"
+    );
+
+    // Dismissing the curtain also clears Active.display immediately.
+    f.host.curtain.begin_with_display(
+        "launch-dismiss",
+        "device-a",
+        gen_id,
+        false,
+        Some(Arc::downgrade(&live)),
+    );
+    assert!(f.host.curtain.locked().as_ref().unwrap().display.is_some());
+    f.host.curtain.dismiss("device-a").unwrap();
+    assert!(
+        f.host.curtain.locked().as_ref().unwrap().display.is_none(),
+        "dismissing the curtain must clear Active.display"
+    );
+}

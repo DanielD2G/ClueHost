@@ -2629,7 +2629,7 @@ impl Sc26Manager {
                 continue;
             }
             let idx = usize::from(c.index);
-            if idx < limit && !sdl_taken[idx] {
+            if idx < MAX_PADS && !sdl_taken[idx] {
                 taken[idx] = true;
             }
         }
@@ -2654,6 +2654,9 @@ impl Sc26Manager {
                     c.sent_as = c.index;
                     continue;
                 };
+                if idx < MAX_PADS && !sdl_taken[idx] {
+                    taken[idx] = false;
+                }
                 c.index = slot as u8;
                 c.announced = false;
                 taken[slot] = true;
@@ -4632,6 +4635,78 @@ mod tests {
         mgr.assign_slots(&sdl_taken, false, 2);
         assert_eq!(mgr.refused_count(), 3);
         assert_eq!(mgr.active_mask(), 0);
+    }
+
+    #[test]
+    fn assign_slots_gives_distinct_local_indices_to_multiple_over_limit_refused_pads() {
+        use nightjar_policy::sc26_hid::{WIRELESS_EVENT_CONNECT, WIRELESS_EVENT_REPORT_ID};
+
+        let state = Arc::new(Mutex::new(MockState {
+            devices: vec![
+                HidDeviceInfo {
+                    path: "/dev/hidraw-puck-0".into(),
+                    vid: VALVE_VENDOR_ID,
+                    pid: SC26_PUCK_PRODUCT_ID,
+                    usage_page: HID_VENDOR_USAGE_PAGE,
+                    interface_number: 2,
+                    busid: Some("1-20".into()),
+                },
+                HidDeviceInfo {
+                    path: "/dev/hidraw-puck-1".into(),
+                    vid: VALVE_VENDOR_ID,
+                    pid: SC26_PUCK_PRODUCT_ID,
+                    usage_page: HID_VENDOR_USAGE_PAGE,
+                    interface_number: 2,
+                    busid: Some("1-21".into()),
+                },
+            ],
+            ..Default::default()
+        }));
+        let registry = Registry::new();
+        let mut mgr = Sc26Manager::with_backend(Arc::new(MockBackend(state.clone())));
+        let _ = mgr.scan(&registry, &[], false, 1, false);
+        assert_eq!(mgr.open_count(), 2);
+        assert_eq!(mgr.count(), 0);
+
+        // SDL already owns slot 0 and host limit is 1, so any linking SC26 is over-limit (refused).
+        let mut sdl_taken = [false; MAX_PADS];
+        sdl_taken[0] = true;
+        mgr.assign_slots(&sdl_taken, false, 1);
+
+        // Link puck #0 first while over-limit -> gets synthetic local index 1.
+        mgr.controllers[0].linked = true;
+        mgr.assign_slots(&sdl_taken, false, 1);
+        assert!(mgr.controllers[0].refused);
+        assert_eq!(mgr.controllers[0].index, 1);
+
+        // Link puck #1 while over-limit -> must get a distinct synthetic local index (2), not collide on 1.
+        state
+            .lock()
+            .unwrap()
+            .in_reports
+            .push_back(vec![WIRELESS_EVENT_REPORT_ID, WIRELESS_EVENT_CONNECT]);
+        mgr.controllers[1].linked = true;
+        mgr.assign_slots(&sdl_taken, false, 1);
+
+        assert!(mgr.controllers[0].refused);
+        assert!(mgr.controllers[1].refused);
+        assert_eq!(mgr.refused_count(), 2);
+        assert_eq!(mgr.active_mask(), 0);
+        assert_ne!(
+            mgr.controllers[0].index, mgr.controllers[1].index,
+            "multiple over-limit refused SC26 pads must never collide on synthetic local indices"
+        );
+        assert_eq!(mgr.controllers[0].index, 1);
+        assert_eq!(mgr.controllers[1].index, 2);
+
+        // When SDL releases slot 0, the first refused pad promotes into slot 0 and the second keeps a distinct refused index.
+        sdl_taken[0] = false;
+        mgr.assign_slots(&sdl_taken, false, 1);
+        assert!(!mgr.controllers[0].refused);
+        assert_eq!(mgr.controllers[0].index, 0);
+        assert!(mgr.controllers[1].refused);
+        assert_eq!(mgr.controllers[1].index, 2);
+        assert_eq!(mgr.active_mask(), 1 << 0);
     }
 
     #[test]

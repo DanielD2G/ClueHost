@@ -130,3 +130,13 @@ pub fn fall_behind_warning() -> &'static str {
 pub fn system_keys_note() -> &'static str {
     tr("On a TV, Always sends Esc and the Windows key to the PC; hold BACK on the remote or press Ctrl+Alt+Shift+Tab for the Control Center.")
 }
+
+/// On a TV (webOS), `MouseMode::Automatic` falls back to `MouseMode::Capture` at runtime;
+/// map it consistently for display, summaries, and dependent-row notes.
+pub(in crate::ui) fn effective_tv_mouse_mode(tv: bool, mode: crate::config::MouseMode) -> crate::config::MouseMode {
+    if tv && mode == crate::config::MouseMode::Automatic {
+        crate::config::MouseMode::Capture
+    } else {
+        mode
+    }
+}
