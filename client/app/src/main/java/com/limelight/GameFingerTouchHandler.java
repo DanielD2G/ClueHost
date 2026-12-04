@@ -78,13 +78,14 @@ final class GameFingerTouchHandler {
     }
 
     /**
-     * Enables physical-mouse Local cursor rendering only when a physical mouse/touchpad is
-     * actually attached or has sent input, so a saved {@code localMouseCursor} preference never
-     * strips the host OS cursor in touch-only Trackpad mode (nightjar#262).
+     * Enables physical-mouse Local cursor rendering only after a physical mouse/touchpad has
+     * actually sent input this stream, so OEM {@code uinput} virtual mouse devices or a saved
+     * {@code localMouseCursor} preference never strip the host OS cursor in touch-only Trackpad
+     * mode (nightjar#262).
      */
     void syncMouseLocalCursor() {
         if (game.trackpadPointer == null) return;
-        boolean physicalMouse = game.touchInput != null && game.touchInput.physicalMouseAvailable();
+        boolean physicalMouse = game.touchInput != null && game.touchInput.physicalMouseActive();
         game.trackpadPointer.setMouseLocalCursor(
                 game.prefConfig.localMouseCursor && physicalMouse && !isInputOnly() && game.externalPresentation == null);
     }

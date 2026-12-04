@@ -222,6 +222,9 @@ final class GamePhysicalTouchpad {
     }
 
     private boolean handleTouchpadTouch(MotionEvent event) {
+        if (game.touchInput != null) {
+            game.touchInput.notePhysicalMouseUsed();
+        }
         updateTouchpadResolution(event);
         int actionIndex = event.getActionIndex();
         int pointerCount = event.getPointerCount();

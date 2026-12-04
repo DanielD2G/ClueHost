@@ -388,7 +388,7 @@ public class GameTouchInputTest {
         TrackpadPointer pointer = ReflectionHelpers.getField(game, "trackpadPointer");
         assertNotNull(pointer);
         assertFalse("Without a physical mouse, Automatic mode must stay inactive in Trackpad mode (nightjar#262)",
-                game.touchInput.physicalMouseAvailable());
+                game.touchInput.physicalMouseActive());
         assertFalse("TouchMode.TRACKPAD must not enable local cursor when mouseMode is Automatic without a mouse",
                 pointer.isLocalCursor());
         assertNull("TouchMode.TRACKPAD must not create AutomaticMouse without a physical mouse",
@@ -396,9 +396,9 @@ public class GameTouchInputTest {
         assertNull("TouchMode.TRACKPAD must not request 0x5540 cursor shapes without a physical mouse",
                 game.hostCursorShapes);
 
-        // Once a physical mouse event arrives, physicalMouseAvailable becomes true so Automatic mode can engage.
+        // Once a physical mouse event arrives, physicalMouseActive becomes true so Automatic mode can engage.
         game.touchInput.notePhysicalMouseUsed();
-        assertTrue(game.touchInput.physicalMouseAvailable());
+        assertTrue(game.touchInput.physicalMouseActive());
     }
 
     @Test
@@ -503,18 +503,18 @@ public class GameTouchInputTest {
         ReflectionHelpers.callInstanceMethod(game.touchInput, "initializeTouchContexts");
 
         TrackpadPointer pointer = ReflectionHelpers.getField(game, "trackpadPointer");
-        assertFalse("no physical mouse yet", game.touchInput.physicalMouseAvailable());
+        assertFalse("no physical mouse yet", game.touchInput.physicalMouseActive());
         assertFalse("local mouse cursor stays off before pointer input", pointer.isMouseLocalCursor());
 
         // Built-in or DeX touchpad sends input (isExternal() == false, so hasExternalMouse() == false).
         game.touchInput.notePhysicalMouseUsed();
-        assertTrue(game.touchInput.physicalMouseAvailable());
+        assertTrue(game.touchInput.physicalMouseActive());
         assertTrue(pointer.isMouseLocalCursor());
 
         // Unrelated device hotplug (e.g. Bluetooth controller wake/sleep) must not clear the latch.
         game.touchInput.onInputDevicesChanged();
         assertTrue("unrelated hotplug must keep built-in/DeX touchpad active",
-                game.touchInput.physicalMouseAvailable());
+                game.touchInput.physicalMouseActive());
         assertTrue("unrelated hotplug must not disable mouseLocalCursor",
                 pointer.isMouseLocalCursor());
 
@@ -522,7 +522,7 @@ public class GameTouchInputTest {
         ReflectionHelpers.setField(game.touchInput, "hadExternalMouse", true);
         game.touchInput.onInputDevicesChanged();
         assertFalse("removing an attached external mouse clears physicalMouseSeen",
-                game.touchInput.physicalMouseAvailable());
+                game.touchInput.physicalMouseActive());
         assertFalse("removing an attached external mouse disables mouseLocalCursor",
                 pointer.isMouseLocalCursor());
     }

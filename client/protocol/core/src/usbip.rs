@@ -40,6 +40,7 @@ pub const ENOENT: i32 = -2;
 pub const ENOMEM: i32 = -12;
 pub const ENODEV: i32 = -19;
 pub const EINVAL: i32 = -22;
+pub const ENOSPC: i32 = -28;
 pub const EPIPE: i32 = -32;
 pub const EPROTO: i32 = -71;
 pub const EOVERFLOW: i32 = -75;

@@ -221,8 +221,13 @@ impl Session {
         session.deliver()?;
         // Never arm hardware cursor separation during `Session::new`: Trackpad mode and
         // classic clients rely on DWM's default software cursor composition (`nightjar#262`).
+        // Also clear any leftover hardware-cursor DDI state if a persistent virtual display
+        // survived a prior session; the driver treats this as a cheap no-op when already disarmed.
         // `capture_worker::apply_cursor_policy` dynamically arms via `set_hardware_cursor(true)`
         // only when a live consumer activates `client_cursor` (`0x5540`) or `frame_warp` (`0x5543`).
+        let _ = session
+            .control
+            .clear_hardware_cursor(session.monitor.session_id, 0);
         tracing::info!(
             output = %name,
             width,

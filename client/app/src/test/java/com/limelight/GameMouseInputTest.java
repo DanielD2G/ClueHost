@@ -367,6 +367,46 @@ public class GameMouseInputTest {
         // Steam Controller lizard-mode mouse.
         assertFalse(GameMouseInput.isExternalMouseCandidate(
                 false, true, InputDevice.SOURCE_MOUSE, true));
+        // OEM kernel uinput virtual mouse (e.g. Retroid Pocket Virtual Mouse, nightjar#262).
+        assertFalse(GameMouseInput.isExternalMouseCandidate(
+                false, true, InputDevice.SOURCE_MOUSE, false, "Retroid Pocket Virtual Mouse"));
+        assertFalse(GameMouseInput.isExternalMouseCandidate(
+                false, true, InputDevice.SOURCE_MOUSE, false, "OEM Virtual Pointer"));
+        assertTrue(GameMouseInput.isExternalMouseCandidate(
+                false, true, InputDevice.SOURCE_MOUSE, false, "Logitech G Pro Wireless"));
+    }
+
+    @Test
+    public void touchOnlyTrackpadDoesNotActivatePhysicalMouseUntilRealMouseEventArrives() {
+        RecordingConnection connection = new RecordingConnection();
+        Game game = game(connection);
+        PreferenceConfiguration prefs = ReflectionHelpers.getField(game, "prefConfig");
+        prefs.localMouseCursor = true;
+        prefs.mouseMode = com.limelight.preferences.MouseModeChoice.AUTOMATIC;
+        android.view.View streamView = new android.view.View(game);
+        streamView.layout(0, 0, 1920, 1080);
+        com.limelight.ui.LocalCursorView cursorView = new com.limelight.ui.LocalCursorView(game);
+        com.limelight.binding.input.touch.TrackpadPointer pointer =
+                new com.limelight.binding.input.touch.TrackpadPointer(connection, streamView, cursorView, false, null, null);
+        ReflectionHelpers.setField(game, "trackpadPointer", pointer);
+
+        // Before any real physical mouse event arrives, physicalMouseActive is false and
+        // mouseLocalCursor stays off (so host OS cursor stays composited in Trackpad mode).
+        assertFalse(game.touchInput.physicalMouseActive());
+        GameFingerTouchHandler fingerTouch = ReflectionHelpers.getField(game.touchInput, "fingerTouch");
+        fingerTouch.syncMouseLocalCursor();
+        assertFalse(pointer.isMouseLocalCursor());
+
+        // Touch LocalCursorView must not be hidden just because grabbedInput is false on a touch-only phone.
+        pointer.setLocalCursor(true);
+        ReflectionHelpers.setField(game, "grabbedInput", false);
+        game.touchInput.syncCursorVisibility();
+        assertEquals(android.view.View.VISIBLE, cursorView.getVisibility());
+
+        // Once a real physical mouse event arrives, physicalMouseActive flips on and engages localMouseCursor.
+        game.touchInput.notePhysicalMouseUsed();
+        assertTrue(game.touchInput.physicalMouseActive());
+        assertTrue(pointer.isMouseLocalCursor());
     }
 
     private static class RecordingConnection extends NvConnection {

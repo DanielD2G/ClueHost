@@ -447,8 +447,16 @@ impl<K: Kernel> Inner<K> {
             Ok(()) => Reply::default(),
             Err(e) => {
                 let status = e.status();
-                let mut state = self.state();
-                log_urb_error(&mut state, "intercept", 0, Some(setup), status);
+                {
+                    let mut state = self.state();
+                    log_urb_error(&mut state, "intercept", 0, Some(setup), status);
+                }
+                if (setup[0], setup[1]) == (0x00, 9) && status == wire::ENOSPC {
+                    super::warn(&format!(
+                        "usb SET_CONFIGURATION({}) rejected by client USB host controller (status={} / ENOSPC: periodic endpoint bandwidth limit); device remains unconfigured",
+                        value as u8, status
+                    ));
+                }
                 Reply::failed(status)
             }
         })

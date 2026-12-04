@@ -42,7 +42,7 @@ final class GameMouseInput {
             if (device == null) continue;
             boolean external = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || device.isExternal();
             if (isExternalMouseCandidate(device.isVirtual(), external, device.getSources(),
-                    game.isSteamControllerLizardEvent(device))) {
+                    game.isSteamControllerLizardEvent(device), device.getName())) {
                 return true;
             }
         }
@@ -52,11 +52,21 @@ final class GameMouseInput {
     /**
      * Pure classifier for whether an {@link InputDevice} is a dedicated external mouse/pointing
      * device rather than a composite touchscreen (e.g. Samsung One UI {@code sec_touchpad}),
+     * OEM {@code uinput} virtual mouse (e.g. {@code Retroid Pocket Virtual Mouse}),
      * stylus/S-Pen, gamepad with touchpad (DualSense/DS4), or Steam Controller lizard mouse.
      */
     static boolean isExternalMouseCandidate(boolean virtual, boolean external, int sources,
                                             boolean steamControllerLizard) {
+        return isExternalMouseCandidate(virtual, external, sources, steamControllerLizard, null);
+    }
+
+    static boolean isExternalMouseCandidate(boolean virtual, boolean external, int sources,
+                                            boolean steamControllerLizard, String name) {
         if (virtual || !external || steamControllerLizard) return false;
+        if (name != null) {
+            String lower = name.toLowerCase(java.util.Locale.ROOT);
+            if (lower.contains("virtual mouse") || lower.contains("virtual pointer")) return false;
+        }
         if ((sources & InputDevice.SOURCE_MOUSE) != InputDevice.SOURCE_MOUSE) return false;
         if ((sources & InputDevice.SOURCE_TOUCHSCREEN) == InputDevice.SOURCE_TOUCHSCREEN) return false;
         if ((sources & InputDevice.SOURCE_STYLUS) == InputDevice.SOURCE_STYLUS) return false;

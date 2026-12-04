@@ -62,9 +62,9 @@ final class GameTouchInput {
         return present;
     }
 
-    /** Whether a physical mouse or touchpad is attached or has sent input this stream. */
-    boolean physicalMouseAvailable() {
-        return physicalMouseSeen || hasExternalMouse();
+    /** Whether a physical mouse or touchpad has actually sent input during this stream (nightjar#262). */
+    boolean physicalMouseActive() {
+        return physicalMouseSeen;
     }
 
     /** Called when a physical mouse/touchpad event arrives; engages Automatic mouse mode or Local mouse cursor lazily if needed. */
@@ -77,6 +77,7 @@ final class GameTouchInput {
                 || game.prefConfig.localMouseCursor) {
             updateHostCursorShapes();
         }
+        syncCursorVisibility();
     }
 
     /** Called on the UI thread when input devices are added, changed, or removed. */
@@ -86,20 +87,17 @@ final class GameTouchInput {
         hadExternalMouse = externalMouse;
         if (externalMouseRemoved) {
             physicalMouseSeen = false;
+            syncCursorVisibility();
         }
         boolean automaticMode = game.prefConfig.mouseMode == MouseModeChoice.AUTOMATIC;
         boolean localMouse = game.prefConfig.localMouseCursor;
         if (!automaticMode && !localMouse) return;
-        if (externalMouse) {
-            fingerTouch.syncMouseLocalCursor();
-            if ((automaticMode && game.automaticMouse == null) || localMouse) {
-                updateHostCursorShapes();
-            }
-        } else if (externalMouseRemoved
+        if (externalMouseRemoved
                 && (game.automaticMouse != null
                     || (localMouse && game.trackpadPointer != null && game.trackpadPointer.isMouseLocalCursor()))) {
             fingerTouch.syncMouseLocalCursor();
             updateHostCursorShapes();
+            syncCursorVisibility();
         }
     }
 
@@ -118,12 +116,13 @@ final class GameTouchInput {
      * cursor-visibility toggles, and PC Keyboard / Desktop Controls overlay transitions.
      */
     void syncCursorVisibility() {
-        boolean showSystem = !game.grabbedInput
-                || game.cursorVisible
-                || (game.keyboardInput != null && (game.keyboardInput.isKeyboardOverlayVisible()
-                        || game.keyboardInput.isPcKeyboardVisible()));
+        boolean keyboardVisible = game.keyboardInput != null && (game.keyboardInput.isKeyboardOverlayVisible()
+                || game.keyboardInput.isPcKeyboardVisible());
+        boolean showSystem = !game.grabbedInput || game.cursorVisible || keyboardVisible;
         if (game.trackpadPointer != null) {
-            game.trackpadPointer.setSystemCursorVisible(showSystem);
+            // Only hide the drawn local cursor for Android's system pointer when a physical mouse
+            // is active or a keyboard overlay is open; touch-only streams never have a system cursor.
+            game.trackpadPointer.setSystemCursorVisible(keyboardVisible || (physicalMouseActive() && showSystem));
         }
         if (game.inputCaptureProvider != null && game.grabbedInput) {
             if (showSystem) {
@@ -195,14 +194,15 @@ final class GameTouchInput {
 
     /**
      * Automatic mouse mode (docs/designs/30-automatic-mouse-mode.md §5.2) for a physical mouse: the Mouse mode is
-     * Automatic (never on a device without pointer capture, MouseModeChoice.offered), a physical mouse/touchpad is
-     * attached or has been used (so touch-only Trackpad mode keeps host OS cursor compositing active, nightjar#262),
-     * the PC offers it, and the stream takes input here, with the pointer on this screen.
+     * Automatic (never on a device without pointer capture, MouseModeChoice.offered), a physical mouse/touchpad has
+     * actually sent input this stream (so touch-only Trackpad mode and OEM {@code uinput} virtual mouse devices keep
+     * host OS cursor compositing active, nightjar#262), the PC offers it, and the stream takes input here, with the
+     * pointer on this screen.
      */
     private boolean automaticMouseWanted() {
         boolean inputOnly = game.app != null && game.app.getRole() == NvApp.Role.INPUT_ONLY;
         return game.prefConfig.mouseMode == MouseModeChoice.AUTOMATIC &&
-                physicalMouseAvailable() &&
+                physicalMouseActive() &&
                 game.connected && game.trackpadPointer != null && game.externalPresentation == null && !inputOnly &&
                 game.conn != null && game.conn.canSendInput() && automaticMouseOffered();
     }
@@ -327,7 +327,7 @@ final class GameTouchInput {
         if (game.automaticMouse == null || game.trackpadPointer == null) {
             // Captured on a PC that can't report its cursor; nothing to say when no mouse is in use
             // or where automatic mode does not apply.
-            return (!physicalMouseAvailable() || automaticMouseOffered()) ? 0 : R.string.stream_mouse_status_unsupported;
+            return (!physicalMouseActive() || automaticMouseOffered()) ? 0 : R.string.stream_mouse_status_unsupported;
         }
         int decision = game.trackpadPointer.mouseDecision();
         boolean locked = AutomaticMouse.source(decision) == AutomaticMouse.SOURCE_LOCKED;
