@@ -740,7 +740,7 @@
               "kind": "int",
               "label": "Keep a disconnected virtual display for",
               "description": "When a disconnected stream leaves its game running, keep the virtual display available for this long before removing it.",
-              "default": "7200",
+              "default": "600",
               "min": 0,
               "step": 1,
               "restart": false
