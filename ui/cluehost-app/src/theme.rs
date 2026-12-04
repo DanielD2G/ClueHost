@@ -74,26 +74,14 @@ impl Theme {
     pub const DISABLED: f32 = 0.45;
 
     // Shapes.
-    /// Setting group (and card) radius: 14 px.
-    pub const GROUP_RADIUS: Pixels = px(14.);
-    /// Row, menu and tab-strip radius: 12 px.
-    pub const ROW_RADIUS: Pixels = px(12.);
-    /// Value chip, input and button radius: 10 px.
-    pub const FIELD_RADIUS: Pixels = px(10.);
     /// Menu item radius: 8 px.
     pub const MENU_ITEM_RADIUS: Pixels = px(8.);
-    /// Rail item radius: 14 px.
-    pub const RAIL_RADIUS: Pixels = px(14.);
-    /// Minimum height of a value chip (and of the controls that sit next to it).
-    pub const CONTROL_HEIGHT: Pixels = px(44.);
 
     // Type (Segoe UI Variable on Windows 11).
     /// Titles.
     pub const FONT_DISPLAY: &str = "Segoe UI Variable Display";
     /// Body.
     pub const FONT_TEXT: &str = "Segoe UI Variable Text";
-    /// Big page title.
-    pub const TITLE_SIZE: Pixels = px(27.);
     /// Logs, keycaps, addresses and paths.
     pub const FONT_MONO: &str = "Cascadia Mono";
 

@@ -4,9 +4,7 @@
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 
-pub const TITLE: &str = "Logs";
 pub const EXPORT: &str = "Export…";
-pub const SEARCH_PLACEHOLDER: &str = "Search";
 pub const JUMP_TO_LATEST: &str = "Jump to latest";
 pub const EMPTY_LOG: &str = "No log lines yet.";
 pub const NO_MATCHES: &str = "No lines match.";

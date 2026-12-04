@@ -21,6 +21,12 @@ use gpui::{
 use std::rc::Rc;
 
 pub type Click = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+/// A handler with no event (a confirm's Cancel and action).
+pub type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
+/// A switch's change handler.
+pub type Change = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
+/// A numbered step: its text (bold parts flagged) and the keycaps after it.
+pub type Step = (Vec<(SharedString, bool)>, Option<&'static str>);
 
 /// Width of the master list.
 pub const LIST_W: f32 = 280.;
@@ -38,10 +44,6 @@ fn hot(id: &ElementId, enabled: bool, window: &mut Window, cx: &mut App) -> (mot
     let hover = hovered(id.clone(), window, cx);
     let t = ease_to(child_id(id.clone(), "hot"), hover.on && enabled, motion::HOVER_MS, window, cx);
     (hover, t)
-}
-
-fn bold(d: Div, size: f32, weight: FontWeight) -> Div {
-    d.text_size(px(size)).font_weight(weight)
 }
 
 // ---------- Text bits ----------
@@ -354,11 +356,10 @@ impl RenderOnce for Btn {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IbtnKind {
     Plain,
-    Bordered,
     Danger,
 }
 
-/// `.ibtn`: a 32 px square icon button (24 small) with its tooltip and keys.
+/// `.ibtn`: a 32 px square icon button with its tooltip and keys.
 pub fn ibtn(
     id: impl Into<ElementId>,
     glyph: Icon,
@@ -400,10 +401,6 @@ impl Ibtn {
         self.kind = k;
         self
     }
-    pub fn small(mut self) -> Self {
-        self.size = 24.;
-        self
-    }
     pub fn enabled(mut self, on: bool) -> Self {
         self.enabled = on;
         self
@@ -431,14 +428,6 @@ impl RenderOnce for Ibtn {
                 Theme::HOVER_STRONG,
                 clear(Theme::LINE2),
                 Theme::LINE2,
-                Theme::TEXT_DIM,
-                Theme::TEXT,
-            ),
-            IbtnKind::Bordered => (
-                Theme::SURFACE_VARIANT,
-                Theme::HOVER_STRONG,
-                Theme::LINE2,
-                Theme::TEXT_DIM,
                 Theme::TEXT_DIM,
                 Theme::TEXT,
             ),
@@ -1302,7 +1291,7 @@ pub fn notice(title: &str, body: &str, action: Option<AnyElement>) -> Div {
 
 /// The numbered steps card (`.steps`): a 22 px numbered circle and the text, the first ones
 /// done in blue.
-pub fn steps(items: Vec<(Vec<(SharedString, bool)>, Option<&'static str>)>, done: usize) -> Div {
+pub fn steps(items: Vec<Step>, done: usize) -> Div {
     card().py(px(6.)).children(items.into_iter().enumerate().map(|(i, (parts, key))| {
         let is_done = i < done;
         div()
@@ -1501,8 +1490,8 @@ pub fn confirm(
         opened.update(cx, |v, _| *v = true);
         window.focus(&focus, cx);
     }
-    let on_cancel: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(on_cancel);
-    let on_confirm: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(on_confirm);
+    let on_cancel: Handler = Rc::new(on_cancel);
+    let on_confirm: Handler = Rc::new(on_confirm);
     let (keys_cancel, keys_confirm) = (on_cancel.clone(), on_confirm.clone());
     let (b_cancel, b_confirm) = (on_cancel.clone(), on_confirm.clone());
     div()
@@ -1612,7 +1601,7 @@ pub struct Switch {
     checked: bool,
     enabled: bool,
     label: SharedString,
-    on_change: Rc<dyn Fn(&bool, &mut Window, &mut App)>,
+    on_change: Change,
 }
 
 pub const SWITCH_W: f32 = 40.;

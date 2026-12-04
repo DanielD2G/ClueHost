@@ -40,8 +40,6 @@ pub const DEVICES_FAILED: &str = "Couldn't list devices.";
 pub const DISCARD: &str = "Discard";
 pub const SAVE: &str = "Save";
 pub const UNSAVED: &str = "You have unsaved changes.";
-pub const SEARCH_PLACEHOLDER: &str = "Search settings";
-pub const NO_MATCHES: &str = "No settings match your search.";
 /// The empty value of an audio device: the host uses Windows' default device.
 pub const DEFAULT_DEVICE: &str = "Default";
 pub const NOT_CONNECTED: &str = "Not connected to the host.";
@@ -797,11 +795,6 @@ impl SettingsView {
             && self.model.as_ref().is_some_and(|m| {
                 m.is_dirty() || m.error_text().is_some() || m.result_text().is_some()
             })
-    }
-
-    /// The category's name ("Video").
-    pub fn title(&self) -> &'static str {
-        self.tab_title
     }
 
     /// The groups with rows to show (the search applied), with their rows.

@@ -21,7 +21,7 @@ use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::tooltip::Tooltip;
 use gpui::prelude::*;
 use gpui::{
-    div, px, uniform_list, AnyElement, AnyWindowHandle, App, Context, Entity, Focusable,
+    div, px, uniform_list, AnyElement, AnyWindowHandle, Context, Entity, Focusable,
     FontWeight, Rgba, SharedString, Subscription, Task, UniformListScrollHandle, Window,
 };
 use model::*;

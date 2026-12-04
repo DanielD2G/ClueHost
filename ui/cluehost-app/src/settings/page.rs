@@ -85,7 +85,7 @@ impl SettingsPage {
     ) -> Self {
         let views: Vec<Entity<SettingsView>> = CATS
             .iter()
-            .map(|(id, title, _)| cx.new(|cx| SettingsView::new(client.clone(), *id, *title, cx)))
+            .map(|(id, title, _)| cx.new(|cx| SettingsView::new(client.clone(), id, title, cx)))
             .collect();
         let test_query = std::env::var_os("CLUEHOST_PIPE")
             .and_then(|_| std::env::var(TEST_QUERY_ENV).ok())
@@ -282,7 +282,7 @@ impl SettingsPage {
             .collect();
         let pill = sel_pill(
             "cat-pill",
-            (!searching).then(|| LIST_PAD_TOP + self.cat as f32 * ROW_H),
+            (!searching).then_some(LIST_PAD_TOP + self.cat as f32 * ROW_H),
             window,
             cx,
         );

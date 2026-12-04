@@ -49,6 +49,7 @@ pub enum Tone {
 
 /// One CSS `radial-gradient(RXpx RYpx at X% Y%, color, transparent 70%)` as an SVG gradient
 /// and the rect it fills.
+#[allow(clippy::too_many_arguments)]
 fn glow(out: &mut String, id: &str, w: f32, h: f32, at: (f32, f32), r: (f32, f32), c: Rgba, a: f32) {
     let (cx, cy) = (w * at.0, h * at.1);
     let col = hex(c);

@@ -36,20 +36,13 @@ pub const BAR_IN_MS: u64 = 140;
 pub const BAR_OUT_MS: u64 = 100;
 /// How far a menu drops while it opens, in place of DroidDeck's scale from 0.94.
 pub const MENU_DROP: f32 = 6.;
-/// Horizontal nudge of a menu item under the pointer.
-pub const MENU_NUDGE: f32 = 2.;
 
 /// The leading edge of the rail pill: DroidDeck's `Motion.sp(0.62, 700)`.
 pub const GLIDE_LEAD: Spring = spring_of(0.62, 237).with_epsilon(0.25);
-/// The trailing edge: `Motion.sp(0.78, 360)`, which also lags the lead (DroidDeck delays it
-/// 40 ms; a softer spring gives the same stretch without a timer).
-pub const GLIDE_TRAIL: Spring = spring_of(0.78, 363).with_epsilon(0.25);
 /// The toggle knob, in pixels: `Motion.sp(0.7)`, a touch bouncier so the overshoot shows.
 pub const KNOB: Spring = spring_of(0.62, 314).with_epsilon(0.1);
 /// A rotating caret (0..1 of a half turn): `Motion.sp(0.6)`.
 pub const CARET: Spring = spring_of(0.6, 314);
-/// A menu item's nudge, in pixels: `Motion.sp(0.5)`.
-pub const NUDGE: Spring = spring_of(0.5, 314).with_epsilon(0.05);
 
 /// A Compose spring as a base `Spring`: its damping ratio and its undamped period
 /// `2π / √stiffness` in ms (237 ms ≈ stiffness 700, 314 ≈ 400, 363 ≈ 300).
