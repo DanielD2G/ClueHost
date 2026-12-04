@@ -1967,3 +1967,6 @@
 ["Choose which microphone is sent to the PC. System default follows your OS input; picking a specific device on Windows bypasses system echo cancellation.", "Выберите микрофон, передаваемый на ПК. По умолчанию используется системный вход; выбор конкретного устройства в Windows отключает системное эхоподавление."]
 ["In Windowed mode, Variable refresh rate falls back to your V-Sync setting.", "В режиме В окне переменная частота обновления использует вашу настройку V-Sync."]
 ["Remote Monitor is view-only. Use Desktop for mouse and keyboard.", "Удалённый монитор работает только на просмотр. Для мыши и клавиатуры используйте Рабочий стол."]
+["Micro", "Микро"]
+["Overlay opacity", "Непрозрачность оверлея"]
+["Lower it to see more of the game through the overlay and soften it on OLED screens; text gets harder to read over bright scenes. 100% keeps the usual look.", "Уменьшите, чтобы игра лучше просматривалась сквозь оверлей и он меньше выделялся на OLED-экранах; на светлых сценах текст читается хуже. 100% — обычный вид."]

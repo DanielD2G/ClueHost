@@ -373,6 +373,10 @@ pub struct Streaming {
     pub kms: Option<kms_scanout::Scanout>,
     pub overlay_mode: OverlayMode,
     pub overlay_corner: OverlayCorner,
+    /// The overlay's opacity in percent; the Control Center's slider changes it and keeps it.
+    pub overlay_opacity: u32,
+    /// The opacity as last kept in the settings; see `take_overlay_opacity_change`.
+    overlay_opacity_kept: u32,
     /// The overlay as last kept in the settings; see `take_overlay_change`.
     overlay_kept: (bool, OverlayMode, OverlayCorner),
     pub overlay: Overlay,

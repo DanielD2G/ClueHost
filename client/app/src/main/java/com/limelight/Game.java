@@ -819,8 +819,8 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
 
     @Override
     public void onPerfUpdate(final String video, final String network, final String decode, final CharSequence statisticsText,
-                             final CharSequence compactText) {
-        overlays.onPerfUpdate(video, network, decode, statisticsText, compactText);
+                             final CharSequence compactText, final CharSequence microText) {
+        overlays.onPerfUpdate(video, network, decode, statisticsText, compactText, microText);
     }
 
     @Override

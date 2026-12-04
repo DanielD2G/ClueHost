@@ -1967,3 +1967,6 @@
 ["Choose which microphone is sent to the PC. System default follows your OS input; picking a specific device on Windows bypasses system echo cancellation.", "PC に送信するマイクを選択します。システムデフォルトは OS の入力に従います。Windows で特定のデバイスを選ぶとシステムエコーキャンセルは使われません。"]
 ["In Windowed mode, Variable refresh rate falls back to your V-Sync setting.", "ウィンドウモードでは、可変リフレッシュレートは V-Sync の設定にフォールバックします。"]
 ["Remote Monitor is view-only. Use Desktop for mouse and keyboard.", "リモートモニターは表示専用です。マウスとキーボードにはデスクトップを使ってください。"]
+["Micro", "マイクロ"]
+["Overlay opacity", "オーバーレイの不透明度"]
+["Lower it to see more of the game through the overlay and soften it on OLED screens; text gets harder to read over bright scenes. 100% keeps the usual look.", "下げるとオーバーレイ越しにゲームが見やすくなり、OLED 画面でも目立ちにくくなりますが、明るい場面では文字が読みにくくなります。100% は通常の見た目です。"]
