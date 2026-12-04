@@ -13,6 +13,13 @@ apollo_cfg="/c/Program Files/Apollo/config"
 CMAKE="${CMAKE:-/c/msys64/ucrt64/bin/cmake.exe}"
 CARGO="${CARGO:-$HOME/.cargo/bin/cargo.exe}"
 
+# The install folder is writable only by Administrators and SYSTEM (the service runs these
+# binaries as SYSTEM), so copying into it needs an elevated shell.
+if ! net session >/dev/null 2>&1; then
+  echo "Run this from an elevated MSYS2 UCRT64 shell (Run as administrator), or install with ClueHostSetup.exe." >&2
+  exit 1
+fi
+
 # The native app and its CLI (ui/, Rust). Built before anything is stopped, so a failed build
 # leaves the running host alone.
 "$CARGO" build --release --manifest-path "$here/ui/Cargo.toml" -p cluehost-app -p cluehost-client
@@ -52,4 +59,12 @@ EOF
 fi
 # apps.json also carries the host identity (host_uuid, host_name): drop it so ClueHost gets its own.
 [ -f "$cfg/apps.json" ] || grep -vE '^\s*"host_(uuid|name)":' "$apollo_cfg/apps.json" > "$cfg/apps.json"
+# Lock the folder down: no inheritance from C:\ (Authenticated Users can modify there); SYSTEM and
+# Administrators full control, Users read and run; the host's keys for SYSTEM and Administrators only.
+# Same as ClueHostSetup.exe and setup-admin.ps1.
+icacls="$(cygpath -u "$SYSTEMROOT")/System32/icacls.exe"
+MSYS2_ARG_CONV_EXCL='*' "$icacls" "$(cygpath -w "$prefix")" /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' /Q >/dev/null
+if [ -d "$cfg/credentials" ]; then
+  MSYS2_ARG_CONV_EXCL='*' "$icacls" "$(cygpath -w "$cfg/credentials")" /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /Q >/dev/null
+fi
 echo "installed to $prefix (config: $cfg)"

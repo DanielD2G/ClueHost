@@ -932,41 +932,6 @@ jobs:
             fi
           done
 
-      # ClueHost's own installer (docs/clue/installer.md): the stripped host from this build,
-      # the Rust desktop app and the drivers, in ClueHostSetup-<version>.exe. Unsigned for now;
-      # the MSI steps below are unchanged.
-      - name: Install the Rust toolchain for the ClueHost installer
-        shell: pwsh
-        run: |
-          $channel = (Select-String -Path ui/rust-toolchain.toml -Pattern '^channel\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
-          rustup toolchain install $channel --profile minimal --target x86_64-pc-windows-msvc
-          if ($LASTEXITCODE -ne 0) { throw "rustup failed ($LASTEXITCODE)" }
-
-      - name: Build the ClueHost installer
-        shell: pwsh
-        env:
-          MSYS2_LOCATION: ${{ steps.setup-msys2.outputs.msys2-location }}
-        run: |
-          $cmake = Join-Path $env:MSYS2_LOCATION 'ucrt64\bin\cmake.exe'
-          $cargo = (Get-Command cargo).Source
-          $arguments = @('-BuildDir', 'build', '-OutDir', 'build/cluehost-setup', '-CMake', $cmake, '-Cargo', $cargo)
-          # PR and branch builds are 0.0.0: the script stamps the date instead.
-          if ($env:BUILD_VERSION -and -not $env:BUILD_VERSION.StartsWith('0.0.0')) { $arguments += '-Version', $env:BUILD_VERSION }
-          & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass `
-            -File packaging/windows/clue-setup/build.ps1 @arguments
-          if ($LASTEXITCODE -ne 0) { throw "build.ps1 failed ($LASTEXITCODE)" }
-
-      - name: Upload the ClueHost installer
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
-        with:
-          name: cluehost-setup-${{ matrix.name }}
-          path: |
-            build/cluehost-setup/ClueHostSetup-*.exe
-            build/cluehost-setup/ClueHostSetup-*.exe.sha256
-          if-no-files-found: error
-          retention-days: ${{ inputs.release_artifact_retention_days }}
-          overwrite: true
-
       - name: Package and validate Windows portable ZIP (CI only)
         if: github.event_name != 'pull_request' && inputs.release_version != '' && !startsWith(inputs.release_version, '0.0.0') && !startsWith(inputs.release_version, 'v0.0.0')
         shell: msys2 {0}
