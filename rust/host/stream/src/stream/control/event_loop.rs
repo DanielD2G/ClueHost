@@ -426,6 +426,17 @@ fn handle_connect(
         // tolerates; let ping_timeout decide instead.
         let timeout = u32::try_from(ping_timeout.as_millis()).unwrap_or(u32::MAX);
         peer.set_timeout(32, timeout, timeout.max(30_000));
+        // ENet's packet throttle shrinks the reliable window toward one MTU and silently
+        // drops unreliable host-to-client control messages (cursor states, Frame Warp tags,
+        // haptics) whenever an acknowledgement is slower than the last round trip plus twice
+        // its variance — normal jitter on Wi-Fi or VPN links, not congestion (mirrors
+        // Nightjar's control driver, nightjar#97). Control traffic is a few kB/s, so keep
+        // full scale.
+        peer.set_throttle(
+            rusty_enet::consts::PEER_PACKET_THROTTLE_INTERVAL,
+            rusty_enet::consts::PEER_PACKET_THROTTLE_ACCELERATION,
+            0,
+        );
         // After an outage, what the host queued (termination, rumble, HDR
         // metadata) goes out with the client's first datagram rather than
         // up to an outage later (client/protocol/vendor/rusty_enet).

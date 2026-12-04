@@ -230,6 +230,10 @@ async fn a_state_request_gets_states_and_flag_changes_both_ways_under_one_seq() 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cursor_the_pc_holds_against_the_clients_input_goes_again() -> Result<()> {
     let h = Harness::configured(10_000, 1, "capture=ddx\n").await?;
+    // Keep the fixture free of a real Windows injector (no SendInput, USB/IP virtual mouse
+    // plugging, or live OS cursor/clip polling) while still running `apply_input` and
+    // `session.client_cursor.note_mouse_input`.
+    h.fixture.record_inputs.store(true, Ordering::Release);
     let launch = h.launch(0, false).await?;
     let (session, client) = h.play(&launch).await?;
     client.send_encrypted(
@@ -278,6 +282,10 @@ async fn a_cursor_the_pc_holds_against_the_clients_input_goes_again() -> Result<
         INPUT_MESSAGE_TYPE,
         &absolute_position(500, 240),
     );
+    until("first absolute input reached the host", WAIT, || {
+        !h.fixture.forwarded_inputs.lock().unwrap().is_empty()
+    })
+    .await;
     tokio::time::sleep(Duration::from_millis(40)).await;
     for _ in 0..5 {
         frame(None);

@@ -14,12 +14,14 @@ Rubylight 7.3.1 fixes global RTSS sync mode selection on virtual displays and de
 
 - **Explicit RTSS sync mode precedence (#144, nightjar#275):** **RTSS sync mode** now defaults to **Automatic** (NVIDIA Reflex on NVIDIA virtual displays and frame-generation games, Front edge sync on other GPUs, Asynchronous on physical displays), and picking any explicit mode globally or in a device/game override now takes precedence instead of being replaced by Reflex.
 - **Reused virtual display cursor state (nightjar#262):** Attaching `idd-push` capture to a persistent virtual display now clears any leftover hardware-cursor separation state so Trackpad streams always keep the OS cursor visible.
+- **Unreliable control delivery on jittery links:** Pinned the host ENet control peer's packet throttle at full scale (matching Nightjar's client driver) so Wi-Fi/VPN RTT jitter no longer silently drops host-to-client cursor states, Frame Warp tags, or haptics before transmission.
 
 <details>
 <summary>Under the hood</summary>
 
 - Removed the unused `runtime_sync` parameter from `framegen::Policy::resolve` and aligned `rtssReflexCaution` and configuration docs with the new `auto` default.
 - `idd_push::Session::new` sends a defensive `clear_hardware_cursor(session_id, 0)` on attach (a no-op in the driver when already disarmed).
+- `stream::control::event_loop::handle_connect` configures ENet `set_throttle(..., deceleration = 0)` on newly accepted control peers so acknowledgements delayed by link jitter cannot shrink the reliable window or discard `AlwaysUnreliable` packets.
 
 </details>
 
