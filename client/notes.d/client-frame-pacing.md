@@ -1,6 +1,6 @@
 ## en
-- Fractional V-Sync is now on by default for even cadence on 2x-4x displays (60 fps on 120 Hz measured 0.00% >±4 ms jitter vs 5.66% off on Android; zero overhead on 1:1 or VRR streams).
-- Android async decoding and Balanced 60-on-120 Hz pacing eliminate double-judder pairs and reduce client-caused >±4 ms outliers to 0.05% at 120 Hz.
+- Fractional V-Sync is now on by default for even 2x-4x cadence (0.00% >±4 ms jitter at 60-on-120 Hz Android vs 5.66% off; zero 1:1/VRR overhead).
+- Android async decode and Balanced 60-on-120 Hz pacing cut >±4 ms client outliers to 0.05% at 120 Hz.
 
 ## desktop
 - Fixed Fractional V-Sync 3-refresh stalls on Windows D3D11 by compensating compositor deadline offsets, holding 60 fps on 120 Hz windowed displays at 60.00-60.01 fps with 0.42-0.43 ms p95 cadence error (vs 40.17 fps and 98.75% >±4 ms before).

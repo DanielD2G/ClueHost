@@ -1,5 +1,5 @@
 ## en
-- Hardened Android decoder stall recovery, trackpad cursor visibility, and Steam Controller 2026 BLE disconnect and Guide-hold handling.
+- Hardened Android decoder stall recovery, trackpad cursor visibility, and Steam Controller 2026 BLE/Guide-hold.
 
 ## desktop
 - Fixed Gamescope HDR streams opening to a black screen by defaulting to scRGB output with PQ fallback and `NIGHTJAR_GAMESCOPE_PQ=1` opt-in (#263).
