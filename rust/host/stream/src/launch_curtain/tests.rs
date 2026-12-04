@@ -27,6 +27,10 @@ fn curtained(f: &Fixture) -> String {
 
 /// One look that finds the game's window in front, asserting `current_app` is free throughout.
 fn look_in_front(f: &Fixture) {
+    look_in_front_sized(f, false);
+}
+
+fn look_in_front_sized(f: &Fixture, small: bool) {
     look(
         &f.host,
         |_| {
@@ -50,6 +54,14 @@ fn look_in_front(f: &Fixture) {
                 "store lookup held current_app"
             );
             false
+        },
+        |_display, pid| {
+            assert!(
+                f.host.try_current_app().is_some(),
+                "small_foreground check held current_app"
+            );
+            assert_eq!(pid, 30);
+            small
         },
         || {
             assert!(
@@ -84,6 +96,7 @@ fn launch_curtain_of_a_replaced_app_fails_instead_of_waiting() {
         |_| panic!("a replaced app's processes are not read"),
         |_| panic!("a replaced app's windows are not read"),
         |_| false,
+        |_, _| panic!("a replaced app's foreground geometry is not read"),
         || false,
     );
     let state = f.host.curtain.state_for("launch-1");
@@ -103,6 +116,7 @@ fn launch_curtain_fails_when_the_app_ends() {
         |_| BTreeSet::new(),
         |_| (vec![], None),
         |_| false,
+        |_, _| false,
         || false,
     );
     assert_eq!(f.host.curtain.state_for("launch-1").phase, Phase::Failed);
@@ -117,6 +131,7 @@ fn launch_curtain_secure_desktop_asks_for_the_player() {
         |_| BTreeSet::new(),
         |_| (vec![], None),
         |_| false,
+        |_, _| false,
         || true,
     );
     let snapshot = f.host.curtain.snapshot("device-a");
@@ -197,4 +212,39 @@ fn launch_curtain_is_its_main_screens_alone() {
     let off = butterpollo_config::config::Config::parse("").unwrap();
     launch.client.uuid = "parity-device".into();
     assert!(!crate::extensions::launch_curtain_stream(&off, &launch));
+}
+
+#[test]
+fn launch_curtain_holds_small_splash_until_fullscreen_or_settle_grace_expiry() {
+    use butterpollo_session::launch_curtain::SETTLE_GRACE;
+    // Small splash holds across multiple looks, then lifts once fullscreen takes over.
+    let f = Fixture::new();
+    curtained(&f);
+    for _ in 0..4 {
+        look_in_front_sized(&f, true);
+        assert!(f.host.curtain.up(), "small splash must hold the curtain");
+        assert_eq!(
+            f.host.curtain.state_for("launch-1").phase,
+            Phase::WaitingWindow
+        );
+    }
+    look_in_front_sized(&f, false);
+    assert!(f.host.curtain.up(), "first fullscreen look confirms paint");
+    look_in_front_sized(&f, false);
+    assert!(!f.host.curtain.up());
+    assert_eq!(f.host.curtain.state_for("launch-1").phase, Phase::Ready);
+
+    // A windowed game that never expands lifts cleanly once SETTLE_GRACE elapses.
+    let f = Fixture::new();
+    curtained(&f);
+    look_in_front_sized(&f, true);
+    assert!(f.host.curtain.up());
+    f.host
+        .curtain
+        .set_started(Instant::now() - SETTLE_GRACE - Duration::from_secs(1));
+    look_in_front_sized(&f, true);
+    assert!(f.host.curtain.up());
+    look_in_front_sized(&f, true);
+    assert!(!f.host.curtain.up());
+    assert_eq!(f.host.curtain.state_for("launch-1").phase, Phase::Ready);
 }
