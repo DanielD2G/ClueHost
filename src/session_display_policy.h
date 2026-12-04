@@ -16,7 +16,7 @@ namespace proc::display_policy {
    *
    * The launch modes are an explicit virtual target selection, including when the client's usual
    * game preference is a physical display: Desktop replaces the user's monitor and Second screen
-   * keeps it on beside the new screen. Every other app replaces the monitor, whatever layout the
+   * keeps it on beside the new screen. Mirror is the opposite choice: the user's monitor itself. Every other app replaces the monitor, whatever layout the
    * client or the global configuration asks for. The neutral token leaves provider selection to
    * the configured driver.
    */
@@ -28,6 +28,21 @@ namespace proc::display_policy {
       // Only written when it differs, so an app with the default layout keeps inheriting it.
       if (session.virtual_display_layout_override.value_or(video.virtual_display_layout) != layout_e::exclusive) {
         session.virtual_display_layout_override = layout_e::exclusive;
+      }
+      return;
+    }
+    if (mode == launch_modes::mode_e::mirror) {
+      // The user's monitor as it is: no virtual screen, whatever the client or its settings ask.
+      session.virtual_display = false;
+      session.output_name_override.reset();
+      session.virtual_display_layout_override.reset();
+      session.virtual_display_mode_override = config::video_t::virtual_display_mode_e::disabled;
+      if constexpr (requires { session.client_virtual_display_override; session.client_requests_virtual_display; }) {
+        session.client_virtual_display_override = false;
+        session.client_requests_virtual_display = false;
+      }
+      if constexpr (requires { session.display_preparation_client_virtual_override; }) {
+        session.display_preparation_client_virtual_override = false;
       }
       return;
     }
@@ -55,7 +70,7 @@ namespace proc::display_policy {
    */
   inline std::string builtin_virtual_display_fallback(const std::string_view app_uuid, const bool created, const config::video_t &video) {
     const auto mode = launch_modes::from_uuid(app_uuid);
-    if (mode == launch_modes::mode_e::none || created) return {};
+    if (!launch_modes::uses_virtual_screen(mode) || created) return {};
     const std::string name = mode == launch_modes::mode_e::second_screen ? "Second screen" : "Desktop";
     // Creation also fails while another stream is ending or a display restore
     // is running, so do not present a driver repair as the only cause.

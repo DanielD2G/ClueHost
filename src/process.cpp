@@ -5088,8 +5088,16 @@ namespace proc {
     std::optional<std::string> staged_input_only_id;
     std::string staged_terminate_id;
 
-    // Launch modes: Desktop and Second screen, with their fixed IDs (src/launch_modes.h).
-    // The configured catalog never assigns those IDs, so they are always free here.
+    // Launch modes: Desktop and Second screen (with the display driver) and Mirror, with their
+    // fixed IDs (src/launch_modes.h). The configured catalog never assigns those IDs.
+    {
+      auto ctx = make_builtin_launch_mode(launch_modes::mode_e::mirror, config::sunshine, [&](const auto &value) {
+        return parse_env_val(this_env, value);
+      });
+      ctx.idx = std::to_string(i++);
+      ids.insert(ctx.id);
+      apps.emplace_back(std::move(ctx));
+    }
 #ifdef _WIN32
     if (vDisplayDriverStatus.load(std::memory_order_acquire) == VDISPLAY::DRIVER_STATUS::OK) {
       for (const auto mode : {launch_modes::mode_e::desktop, launch_modes::mode_e::second_screen}) {

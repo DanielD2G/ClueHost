@@ -16,9 +16,10 @@ ClueHost es el host de streaming de Clue. Es un fork de [Vibepollo](https://gith
 
 ## Modos de inicio
 
-- El host publica dos modos con IDs fijos (`src/launch_modes.h`). Clue los muestra arriba de la Library, separados de la lista de apps:
+- El host publica tres modos con IDs fijos (`src/launch_modes.h`). Clue los muestra arriba de la Library, separados de la lista de apps:
   - **Desktop**: una sola pantalla virtual que reemplaza al monitor del usuario (layout `exclusive`).
   - **Second screen**: agrega una pantalla virtual y deja el monitor encendido (layout `extended`).
+  - **Mirror**: transmite el monitor del usuario tal cual, sin pantalla virtual.
 - Las apps de la lista siempre reemplazan al monitor (`exclusive`), elija el cliente lo que elija.
 
 ## Build y pruebas

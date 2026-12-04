@@ -100,6 +100,11 @@ int main() {
     proc::display_policy::apply_builtin_virtual_display(extended_app,"game",config::video);
     assert(extended_app.virtual_display_layout_override==Layout::exclusive && !extended_app.virtual_display);
     assert(!ordinary.virtual_display_layout_override);
+    // Mirror streams the monitor as it is, even when the client asks for a virtual screen.
+    Session mirror; mirror.virtual_display=true; mirror.output_name_override="sunshine:virtual_display"; mirror.virtual_display_layout_override=Layout::extended;
+    proc::display_policy::apply_builtin_virtual_display(mirror,MIRROR_MODE_UUID,config::video);
+    assert(!mirror.virtual_display && !mirror.output_name_override && !mirror.virtual_display_layout_override && mirror.virtual_display_mode_override==Mode::disabled);
+    assert(proc::display_policy::builtin_virtual_display_fallback(MIRROR_MODE_UUID,false,config::video).empty());
    }
   }
   // A missing screen never blocks the stream: it falls back and only warns.

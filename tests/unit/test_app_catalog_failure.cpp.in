@@ -147,7 +147,7 @@ int main(int argc, char **argv) {
   CHECK(proc::terminate_app_id == 456 && proc::terminate_app_id_str == "456");
   // Actual v1-to-v2 migration writes a UUID and converts a legacy boolean.
   write(file, R"({"version":1,"env":{"CATALOG_MARKER":"new-value"},"apps":[{"name":"Migrated","elevated":"true"}]})");
-  f.refresh(file); CHECK(f.replacements == 1 && f.apps.size() == 3 && f.apps[0].name == "Migrated" && f.apps[1].uuid == REMOTE_INPUT_UUID && f.apps[2].uuid == TERMINATE_APP_UUID);
+  f.refresh(file); CHECK(f.replacements == 1 && f.apps.size() == 4 && f.apps[0].name == "Migrated" && f.apps[1].uuid == MIRROR_MODE_UUID && f.apps[2].uuid == REMOTE_INPUT_UUID && f.apps[3].uuid == TERMINATE_APP_UUID);
   bool saw_new_env = false;
   for (const auto &entry : f.env) if (entry.get_name() == "CATALOG_MARKER") saw_new_env = entry.to_string() == "new-value";
   CHECK(saw_new_env);
@@ -158,8 +158,8 @@ int main(int argc, char **argv) {
   write(file, R"({"version":2,"env":{"CATALOG_MARKER":"retry-value"},"apps":[{"uuid":"kept","name":"First"},{"name":"Retry","elevated":"yes"}]})");
   const auto writes_before_retry = file_handler::write_attempts;
   f.refresh(file);
-  CHECK(f.replacements == 2 && f.apps.size() == 4);
-  CHECK(f.apps[0].uuid == "kept" && f.apps[1].name == "Retry" && f.apps[2].uuid == REMOTE_INPUT_UUID && f.apps[3].uuid == TERMINATE_APP_UUID);
+  CHECK(f.replacements == 2 && f.apps.size() == 5);
+  CHECK(f.apps[0].uuid == "kept" && f.apps[1].name == "Retry" && f.apps[2].uuid == MIRROR_MODE_UUID && f.apps[3].uuid == REMOTE_INPUT_UUID && f.apps[4].uuid == TERMINATE_APP_UUID);
   CHECK(file_handler::write_attempts == writes_before_retry + 1);
   const auto recovered = nlohmann::json::parse(file_handler::read_file(file.string().c_str()));
   CHECK(recovered.at("apps").at(1).at("elevated") == true && recovered.at("apps").at(1).contains("uuid"));
@@ -168,7 +168,7 @@ int main(int argc, char **argv) {
   CHECK(saw_retry_env);
   // Empty-but-valid files publish built-ins, including on first start.
   write(file, R"({"version":2,"apps":[]})");
-  fixture_t fresh; fresh.refresh(file); CHECK(fresh.replacements == 1 && fresh.apps.size() == 2 && fresh.apps[0].uuid == REMOTE_INPUT_UUID && fresh.apps[1].uuid == TERMINATE_APP_UUID);
+  fixture_t fresh; fresh.refresh(file); CHECK(fresh.replacements == 1 && fresh.apps.size() == 3 && fresh.apps[0].uuid == MIRROR_MODE_UUID && fresh.apps[0].id == "2147483622" && !fresh.apps[0].virtual_screen && fresh.apps[1].uuid == REMOTE_INPUT_UUID && fresh.apps[2].uuid == TERMINATE_APP_UUID);
   fixture_t failed_first; failed_first.refresh(root / "missing.json"); CHECK(failed_first.replacements == 0 && failed_first.apps.empty());
 #if defined(_WIN32) || defined(SUNSHINE_TEST_WINDOWS_BUILTIN)
   // Exercise the same Windows production branch when the driver is available.
@@ -177,16 +177,17 @@ int main(int argc, char **argv) {
   config::sunshine.state_cmds.emplace_back("resume", "pause", false);
   write(file, R"({"version":2,"apps":[]})");
   fixture_t driver_ready; driver_ready.refresh(file);
-  CHECK(driver_ready.replacements == 1 && driver_ready.apps.size() == 4);
-  // Both launch modes, with their fixed IDs: Desktop (exclusive) and Second screen (extended).
-  CHECK(driver_ready.apps[0].uuid == VIRTUAL_DISPLAY_UUID && driver_ready.apps[0].name == "Desktop" && driver_ready.apps[0].id == "2147483620");
-  CHECK(driver_ready.apps[1].uuid == SECOND_SCREEN_MODE_UUID && driver_ready.apps[1].name == "Second screen" && driver_ready.apps[1].id == "2147483621");
-  CHECK(driver_ready.apps[0].virtual_display_layout_override == config::video_t::virtual_display_layout_e::exclusive);
-  CHECK(driver_ready.apps[1].virtual_display_layout_override == config::video_t::virtual_display_layout_e::extended);
-  CHECK(driver_ready.apps[0].virtual_display && driver_ready.apps[0].image_path == "virtual_desktop.png");
-  CHECK(driver_ready.apps[0].prep_cmds.size() == 1 && driver_ready.apps[0].prep_cmds[0].do_cmd == "prepare");
-  CHECK(driver_ready.apps[0].state_cmds.size() == 1 && driver_ready.apps[0].state_cmds[0].do_cmd == "resume");
-  CHECK(driver_ready.apps[2].uuid == REMOTE_INPUT_UUID && driver_ready.apps[3].uuid == TERMINATE_APP_UUID);
+  CHECK(driver_ready.replacements == 1 && driver_ready.apps.size() == 5);
+  // All launch modes, with their fixed IDs: Mirror, Desktop (exclusive) and Second screen (extended).
+  CHECK(driver_ready.apps[0].uuid == MIRROR_MODE_UUID && driver_ready.apps[0].name == "Mirror" && !driver_ready.apps[0].virtual_display);
+  CHECK(driver_ready.apps[1].uuid == VIRTUAL_DISPLAY_UUID && driver_ready.apps[1].name == "Desktop" && driver_ready.apps[1].id == "2147483620");
+  CHECK(driver_ready.apps[2].uuid == SECOND_SCREEN_MODE_UUID && driver_ready.apps[2].name == "Second screen" && driver_ready.apps[2].id == "2147483621");
+  CHECK(driver_ready.apps[1].virtual_display_layout_override == config::video_t::virtual_display_layout_e::exclusive);
+  CHECK(driver_ready.apps[2].virtual_display_layout_override == config::video_t::virtual_display_layout_e::extended);
+  CHECK(driver_ready.apps[1].virtual_display && driver_ready.apps[1].image_path == "virtual_desktop.png");
+  CHECK(driver_ready.apps[1].prep_cmds.size() == 1 && driver_ready.apps[1].prep_cmds[0].do_cmd == "prepare");
+  CHECK(driver_ready.apps[1].state_cmds.size() == 1 && driver_ready.apps[1].state_cmds[0].do_cmd == "resume");
+  CHECK(driver_ready.apps[3].uuid == REMOTE_INPUT_UUID && driver_ready.apps[4].uuid == TERMINATE_APP_UUID);
   // A failed migration write must preserve the previous catalog/environment,
   // even after the Windows virtual-display entry was prepared.
   fixture_t driver_failure; driver_failure.seed();
@@ -199,8 +200,9 @@ int main(int argc, char **argv) {
   proc::vDisplayDriverStatus.store(VDISPLAY::DRIVER_STATUS::FAILED);
   write(file, R"({"version":2,"apps":[]})");
   fixture_t driver_unavailable; driver_unavailable.refresh(file);
-  CHECK(driver_unavailable.replacements == 1 && driver_unavailable.apps.size() == 2);
-  CHECK(driver_unavailable.apps[0].uuid == REMOTE_INPUT_UUID && driver_unavailable.apps[1].uuid == TERMINATE_APP_UUID);
+  // Mirror needs no driver; the virtual-screen modes do.
+  CHECK(driver_unavailable.replacements == 1 && driver_unavailable.apps.size() == 3);
+  CHECK(driver_unavailable.apps[0].uuid == MIRROR_MODE_UUID && driver_unavailable.apps[1].uuid == REMOTE_INPUT_UUID && driver_unavailable.apps[2].uuid == TERMINATE_APP_UUID);
   proc::vDisplayDriverStatus.store(VDISPLAY::DRIVER_STATUS::UNKNOWN);
 #endif
   std::cout << "catalog load failure and migration integration: passed\n";

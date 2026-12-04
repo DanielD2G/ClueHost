@@ -1,6 +1,6 @@
 /**
  * @file src/builtin_virtual_display.h
- * @brief Construct the built-in launch modes (Desktop and Second screen) with the same global
+ * @brief Construct the built-in launch modes (Desktop, Second screen and Mirror) with the same global
  * hooks as configured apps.
  */
 #pragma once
@@ -16,7 +16,16 @@ namespace proc {
   template<class Expand>
   ctx_t make_builtin_launch_mode(const launch_modes::mode_e mode, const config::sunshine_t &global, Expand &&expand) {
     ctx_t ctx {};
-    if (mode == launch_modes::mode_e::second_screen) {
+    if (mode == launch_modes::mode_e::mirror) {
+      // The user's own monitor, as it is: no virtual screen and no layout change.
+      ctx.uuid = MIRROR_MODE_UUID;
+      ctx.name = "Mirror";
+      ctx.id = std::to_string(launch_modes::mirror_id);
+      ctx.image_path = expand("desktop.png");
+      ctx.scale_factor = 100;
+      ctx.auto_detach = true;
+      ctx.exit_timeout = std::chrono::seconds(5);
+    } else if (mode == launch_modes::mode_e::second_screen) {
       ctx.uuid = SECOND_SCREEN_MODE_UUID;
       ctx.name = "Second screen";
       ctx.id = std::to_string(launch_modes::second_screen_id);
@@ -29,13 +38,15 @@ namespace proc {
       // One screen that replaces the user's monitor.
       ctx.virtual_display_layout_override = config::video_t::virtual_display_layout_e::exclusive;
     }
-    ctx.image_path = expand("virtual_desktop.png");
-    ctx.virtual_display = true;
-    ctx.virtual_screen = true;
-    ctx.output_name_override = "sunshine:virtual_display";
-    ctx.scale_factor = 100;
-    ctx.auto_detach = true;
-    ctx.exit_timeout = std::chrono::seconds(5);
+    if (launch_modes::uses_virtual_screen(mode)) {
+      ctx.image_path = expand("virtual_desktop.png");
+      ctx.virtual_display = true;
+      ctx.virtual_screen = true;
+      ctx.output_name_override = "sunshine:virtual_display";
+      ctx.scale_factor = 100;
+      ctx.auto_detach = true;
+      ctx.exit_timeout = std::chrono::seconds(5);
+    }
 
     // Preparation belongs to the app lifetime, including rollback on failed
     // launch. State hooks belong to stream resume/pause. Retain the desktop

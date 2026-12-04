@@ -208,6 +208,17 @@ namespace {
     EXPECT_EQ(app.output_name_override, "sunshine:virtual_display");
   }
 
+  TEST(BuiltinVirtualDisplay, MirrorStreamsTheMonitorWithItsFixedId) {
+    const auto app = proc::make_builtin_launch_mode(proc::launch_modes::mode_e::mirror, config::sunshine_t {}, identity);
+    EXPECT_EQ(app.uuid, MIRROR_MODE_UUID);
+    EXPECT_EQ(app.name, "Mirror");
+    EXPECT_EQ(app.id, "2147483622");
+    EXPECT_FALSE(app.virtual_display);
+    EXPECT_FALSE(app.virtual_screen);
+    EXPECT_FALSE(app.output_name_override);
+    EXPECT_FALSE(app.virtual_display_layout_override);
+  }
+
   TEST(BuiltinVirtualDisplay, LaunchModesAreFoundByUuidAndReserveTheirIds) {
     using proc::launch_modes::mode_e;
     EXPECT_EQ(proc::launch_modes::from_uuid(VIRTUAL_DISPLAY_UUID), mode_e::desktop);
@@ -215,6 +226,9 @@ namespace {
     EXPECT_EQ(proc::launch_modes::from_uuid("game"), mode_e::none);
     EXPECT_TRUE(proc::launch_modes::is_mode_id(2147483620));
     EXPECT_TRUE(proc::launch_modes::is_mode_id(2147483621));
+    EXPECT_EQ(proc::launch_modes::from_uuid(MIRROR_MODE_UUID), mode_e::mirror);
+    EXPECT_TRUE(proc::launch_modes::is_mode_id(2147483622));
+    EXPECT_FALSE(proc::launch_modes::uses_virtual_screen(mode_e::mirror));
     EXPECT_FALSE(proc::launch_modes::is_mode_id(2147483619));
   }
 }  // namespace
