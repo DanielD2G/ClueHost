@@ -90,7 +90,7 @@ impl Args {
                 "--uninstall" | "/uninstall" => out.uninstall = true,
                 "--gamepad-only" => out.gamepad_only = true,
                 "--help" | "-h" | "/?" | "/help" => out.help = true,
-                "--silent" | "/silent" | "/quiet" | "/qn" | "/s" => out.silent = true,
+                s if is_silent_switch(s) => out.silent = true,
                 "--dir" => out.dir = Some(PathBuf::from(value("--dir")?)),
                 "--no-autostart" => out.no_autostart = true,
                 "--launch" => out.launch = true,
@@ -157,6 +157,11 @@ impl Args {
         pair("--payload", self.payload.as_ref().map(|p| p.display().to_string()));
         v
     }
+}
+
+/// The ways to ask for no window (MSI and Inno habits included).
+pub fn is_silent_switch(s: &str) -> bool {
+    matches!(s, "--silent" | "/silent" | "/quiet" | "/qn" | "/s")
 }
 
 #[cfg(test)]

@@ -59,7 +59,12 @@ fn run() -> i32 {
     let args = match Args::parse(std::env::args_os().skip(1), &stem) {
         Ok(a) => a,
         Err(e) => {
-            message_box(&format!("{e}\n\nSee docs/clue/installer.md for the options."));
+            // A silent run never waits on a window, not even to say the command line is wrong.
+            if std::env::args_os().skip(1).any(|a| args::is_silent_switch(&a.to_string_lossy().to_ascii_lowercase())) {
+                eprintln!("{e}");
+            } else {
+                message_box(&format!("{e}\n\nSee docs/clue/installer.md for the options."));
+            }
             return code::BAD_ARGS;
         }
     };

@@ -35,13 +35,13 @@ Every driver ClueHost uses ships in the setup; nothing comes from Vibepollo. The
 
 **Virtual gamepad** (VHF, the pinned `libvirtualgamepad` package): controllers, and also keyboard and mouse.
 - Without it, controllers don't work: ViGEmBus isn't included, and the host only uses it if the PC already has it. Keyboard and mouse fall back to `SendInput`.
-- The producer releases it **unsigned** on purpose (`"signing": {"channel": "msi-request-signing"}` in its release lock): whoever packages it signs it. Vibepollo's releases sign it with SignPath (`CN=SignPath Foundation`), and its nightlies with a self-signed test certificate, `CN=Nonary Nightly VHF Gamepad Signing` (`7F1868BF86698A8674F40E686B02C8C702BD3B88`).
-- ClueHost's CI has no signing for it yet. An unsigned catalog makes `build.ps1` warn, and the setup leaves the driver out and says so on the install screen ("Not in this build: its driver isn't signed, so controllers won't work").
-- With a package signed by a self-signed test certificate, Windows has to trust that certificate in `Root` and `TrustedPublisher`. That trust is machine-wide and lasting, and could authorize other code signed with that key, so the package's script adds it only with consent for that exact thumbprint:
-  - The **Virtual gamepad** switch on the install screen: off by default, shown only while the certificate isn't trusted, with what turning it off means and the certificate's name and thumbprint.
-  - Silent: `--trust-gamepad-certificate <thumbprint>` (the `catalog_signer_thumbprint` in `drivers\vhf-gamepad\release-lock.json`). Without it, the certificate stores aren't touched and the gamepad driver is left out.
-  - Once the certificate is trusted, updates install it with no switch.
-- **Installing it later**, without reinstalling ClueHost: `ClueHostSetup.exe --gamepad-only`, or the copy in the install folder, `C:\ClueHost\uninstall.exe --gamepad-only`. It shows the certificate and a **Trust and install** button. Silent: add `--silent --trust-gamepad-certificate <thumbprint>`; without the thumbprint it exits with 1639 and changes nothing.
+- The producer releases it **unsigned** on purpose (`"signing": {"channel": "msi-request-signing"}` in its release lock): whoever packages it signs it.
+- **ClueHost signs it** with its own self-signed code-signing certificate, `CN=ClueHost Driver Signing`. In CI, [`sign-gamepad.ps1`](../../packaging/windows/clue-setup/sign-gamepad.ps1) signs the catalog and the device setup tool with the key from the `CLUEHOST_GAMEPAD_PFX_BASE64` and `CLUEHOST_GAMEPAD_PFX_PASSWORD` secrets. It uses upstream's verified pipeline (`scripts/sign_daily_gamepad.ps1`: the producer's exact hashes in, catalog membership and signer checked out), and the public `.cer` ships next to the driver.
+- The certificate's thumbprint is **pinned** in `src_assets/windows/drivers/vhf-gamepad/install.ps1` (`$pinnedGamepadSignerThumbprint`). That script adds a bundled certificate to LocalMachine `Root` and `TrustedPublisher` only if it is exactly that one; any other must already be trusted. `build.ps1` stops if the gamepad is signed by anything else.
+- Like the display driver, it has no switch: the install screen shows the certificate's name and thumbprint while it isn't trusted yet, and installing is the consent. A silent install trusts it too, and `--help` lists it.
+- Without the pin or the secrets (a fork, or before the certificate exists), `sign-gamepad.ps1` warns and changes nothing. The catalog stays unsigned, `build.ps1` warns, and the setup leaves the driver out, saying so on the install screen ("Not in this build: its driver isn't signed, so controllers won't work").
+- [`tools/clue/new-signing-cert.ps1`](../../tools/clue/new-signing-cert.ps1) creates the certificate, once. It makes the certificate in memory (no store is touched), saves the PFX outside the repository, sets the two secrets with `gh secret set`, and writes the thumbprint into `install.ps1` for you to commit.
+- **Installing it later**, without reinstalling ClueHost: `ClueHostSetup.exe --gamepad-only`, or the copy in the install folder, `C:\ClueHost\uninstall.exe --gamepad-only`, also with `--silent`. It shows the certificate and **Install**.
 
 **Certificates on uninstall.** Before the drivers install, the installer notes, per certificate, which of `Root` and `TrustedPublisher` already had it (`HKLM\SOFTWARE\ClueHost\Certificates`). It notes this at the first install and again for `--gamepad-only`; later updates keep the first note. `uninstall.exe` then takes each certificate out of the stores the install added it to, and puts it back into the ones that already had it. The display driver's own uninstall removes its certificate even if it was trusted before, so this step puts it back.
 
@@ -69,12 +69,12 @@ Four screens, one main action each. <kbd>Enter</kbd> presses it, <kbd>Esc</kbd> 
 
 | Screen | Install | Uninstall |
 |---|---|---|
-| Start | Location (**Change**), **Start with Windows**, the **Virtual display driver** certificate notice and the **Virtual gamepad** switch (each only while needed, see [Drivers](#drivers)), **Install** (or **Update**) | **Keep settings and paired devices**, **Remove** |
+| Start | Location (**Change**), **Start with Windows**, the **Virtual display driver** and **Virtual gamepad driver** certificate notices (each only while its certificate isn't trusted yet, see [Drivers](#drivers)), **Install** (or **Update**) | **Keep settings and paired devices**, **Remove** |
 | Working | progress bar and five steps | the same steps, removing |
 | Done | **Open ClueHost**, or **Restart now** when a driver needs it | **Close**, or **Restart now** |
 | Failed | the error, **Open log**, **Close** | the same |
 
-`--gamepad-only` has its own start screen: the gamepad certificate and **Trust and install**.
+`--gamepad-only` has its own start screen: the gamepad certificate and **Install**.
 
 All the screens are in [`installer/screenshots`](installer/screenshots).
 
@@ -82,8 +82,8 @@ All the screens are in [`installer/screenshots`](installer/screenshots).
 
 ```text
 ClueHostSetup.exe [--silent] [--dir <folder>] [--no-autostart] [--launch] [--allow-downgrade]
-                  [--trust-gamepad-certificate <thumbprint>] [--skip-drivers] [--log <file>]
-ClueHostSetup.exe --gamepad-only [--silent] [--trust-gamepad-certificate <thumbprint>]
+                  [--skip-drivers] [--log <file>]
+ClueHostSetup.exe --gamepad-only [--silent]
 uninstall.exe     [--silent] [--keep-config] [--log <file>]
 ClueHostSetup.exe --uninstall ...   same as uninstall.exe
 ClueHostSetup.exe --help           the switches, and the certificates installing trusts
@@ -96,8 +96,7 @@ ClueHostSetup.exe --help           the switches, and the certificates installing
 | `--no-autostart` | Don't start the app with Windows; the service starts manually. |
 | `--launch` | Open the app when it finishes, as the signed-in user (not elevated). |
 | `--allow-downgrade` (also `/allow-downgrade`) | Install over a newer version (rolling back). |
-| `--trust-gamepad-certificate <thumbprint>` | Agree to trust the virtual gamepad driver's certificate (see [Drivers](#drivers)). Only its exact thumbprint counts. |
-| `--gamepad-only` | Install only the virtual gamepad driver, from the install folder (works from `uninstall.exe` too). |
+| `--gamepad-only` | Install only the virtual gamepad driver again, from the install folder (works from `uninstall.exe` too). |
 | `--help` (also `/?`) | The switches, and the certificates installing trusts, with their thumbprints. |
 | `--skip-drivers` (also `/skip-drivers`) | Don't install or remove drivers. |
 | `--log <file>` (also `/log`) | Log file. Default: `%TEMP%\ClueHostSetup.log` (the elevated user's TEMP). |
@@ -118,7 +117,7 @@ They follow msiexec's where it has one.
 | 1223 | The UAC prompt was declined. |
 | 1618 | Another ClueHost setup is running. |
 | 1638 | A newer version is installed (see `--allow-downgrade`). |
-| 1639 | Bad command line, or `--gamepad-only --silent` without the `--trust-gamepad-certificate` it needs. |
+| 1639 | Bad command line. With `--silent` it shows no window, only this code. |
 
 ### Silent update from the app
 
@@ -165,7 +164,8 @@ The version is SemVer: `0.1.0`, or a prerelease such as `0.1.0-rc.1`. It appears
      - `refresh_sunshine_virtual_display_driver_assets` downloads the pinned display driver and the x64 Vulkan layer, and builds the x86 layer with MSVC (`VsDevCmd -arch=x86`).
      - `refresh_sunshine_virtual_gamepad_driver_assets` brings the VHF package; configure with `-DSUNSHINE_BUNDLE_VHF_GAMEPAD_DRIVER=ON` and the pinned package, as CI does.
    - The check in step 4 fails if the display driver, either Vulkan layer or the VHF package is missing. `-NoDrivers` builds a test setup without them, which must run with `--skip-drivers`.
-   - It writes `drivers\signers.txt`, the signer of each driver catalog. An unsigned display driver catalog stops the build. An unsigned gamepad catalog (what the producer release is, until ClueHost signs it) gives a warning, and that setup leaves the gamepad out.
+   - The VHF package must already be signed by `sign-gamepad.ps1` for the setup to install the gamepad. Then configure with `-DSUNSHINE_LIBVIRTUALGAMEPAD_PREBUILT_DIR=<signed package>` and `-DSUNSHINE_ALLOW_LOCAL_VHF_GAMEPAD_TEST_PACKAGE=ON`, so the build accepts a package whose certificate ships next to it. A local build can sign with `sign-gamepad.ps1 -SourceRoot <producer package> -OutRoot <signed> -PfxPath <pfx>`.
+   - It writes `drivers\signers.txt`, the signer of each driver catalog. An unsigned display driver catalog stops the build. An unsigned gamepad catalog gives a warning, and that setup leaves the gamepad out. A self-signed gamepad catalog whose signer isn't the thumbprint pinned in its `install.ps1` stops the build.
    - It always ships `cluehost-app.exe` and `cluehostctl.exe`.
    - It ships `cluehost-xbox-mode.exe`, `cluehost-launch.exe`, `cluehost-optimize.exe` and `cluehost-updater.exe` once their crates are in the workspace.
 3. Drops what ClueHost doesn't ship: Vibepollo's MSI scripts, the Playnite plugin and launcher, the SudoVDA driver, the CLI diagnostics.
@@ -174,7 +174,10 @@ The version is SemVer: `0.1.0`, or a prerelease such as `0.1.0-rc.1`. It appears
 ### Not done yet
 
 - **Signing.** For now the setup and `uninstall.exe` ship unsigned, so SmartScreen warns. The release pipeline can sign the outer `ClueHostSetup-*.exe` after `build.ps1`. Signing the binaries inside would need a hook in `build.ps1` between staging and packing.
-- **Signing the gamepad driver** (option C, for later). The pinned VHF package comes unsigned from its producer, so this build can't install it on a clean PC. A ClueHost signature (SignPath for ClueHost, or a ClueHost certificate kept as a CI secret, to sign the catalog and the device setup tool in CI) would make it install like any driver. Signing the display driver too would remove both third-party certificates. A self-signed ClueHost certificate would also need the gamepad script changed, since it accepts consent only for the Nonary Nightly thumbprint.
+- **ClueHost's certificate itself.** Until `tools/clue/new-signing-cert.ps1` has run and its thumbprint is committed, and the release workflow runs `sign-gamepad.ps1` before the build, setups leave the gamepad out.
+- **The display driver with ClueHost's certificate too**, so a PC trusts one certificate instead of two (for later). It is signed by its producer's own self-signed certificate today.
+- **SignPath Foundation**, if it accepts ClueHost: a publicly trusted signature, so Windows wouldn't need either self-signed certificate (being looked into separately).
+- **The legacy MSI bootstrapper** (`packaging/windows/bootstrapper`) still approves only Nonary's nightly gamepad certificate. ClueHost ships this setup instead, so it was left as is.
 - **The app**: it should say "controllers unavailable" when the virtual gamepad isn't installed, with a button that runs `uninstall.exe --gamepad-only`.
 - **A clean PC.** This setup hasn't installed real drivers yet: there was no clean PC or VM, and the development PC runs other sessions' installs. The driver step was tested with stub scripts (see below).
 - **Releases.** The release pipeline (its own branch) publishes the setup and its `.sha256`.
@@ -201,7 +204,7 @@ For example, a test install that uninstalls cleanly:
 C:\Temp\clue-t1\uninstall.exe --silent --test-id t1 --skip-drivers
 ```
 
-`cargo test -p cluehost-setup` covers the arguments, the config defaults and top-up, the payload (safe paths, `config\` kept, stale files removed), the progress spans, versions, the gamepad consent (which thumbprint, the driver script's arguments), `signers.txt` and the certificate notes.
+`cargo test -p cluehost-setup` covers the arguments, the config defaults and top-up, the payload (safe paths, `config\` kept, stale files removed), the progress spans, versions, the gamepad certificate (which thumbprint, the driver script's arguments), `signers.txt` and the certificate notes. `packaging/windows/test_gamepad_certificate_trust.ps1` checks the gamepad script's trust rules with every store and driver call mocked, including that an empty pin trusts nothing.
 
 To try the driver step without installing a driver, use a `--payload` folder whose `drivers\install-bundled-drivers.ps1`, `drivers\sunshine\install.ps1` and `drivers\vhf-gamepad\install.ps1` only log their arguments, with a made-up `catalog_signer_thumbprint` in `release-lock.json` and a matching line in `drivers\signers.txt`. Use thumbprints no store has, or ones already in both stores, so the test changes no trust.
 
@@ -216,7 +219,7 @@ The installer from Vibepollo (WiX MSI and a WPF bootstrapper) had these options.
 | Remove settings when uninstalling | Kept, reversed: **Keep settings and paired devices**, `--keep-config`. |
 | Firewall rule checkbox | Always on. Without it Clue can't find the host. |
 | Virtual display driver choice (Sunshine driver or legacy SudoVDA) | Always the Sunshine virtual display driver. SudoVDA isn't shipped. |
-| Gamepad driver checkbox and the certificate consent page | One switch, **Virtual gamepad**, shown only while its certificate isn't trusted; `--trust-gamepad-certificate`; `--gamepad-only` to install it later. |
+| Gamepad driver checkbox and the certificate consent page | Always installed, signed with ClueHost's certificate, which the install screen shows while it isn't trusted; `--gamepad-only` to install it again later. |
 | DualSense USB/IP transport | Left out. Clue uses the virtual gamepad driver. |
 | ViGEmBus | Not shipped, as upstream. Used if the PC already has it. |
 | Tools components (audio-info, dxgi-info) | Left out. |
