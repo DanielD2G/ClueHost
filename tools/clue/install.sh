@@ -63,6 +63,16 @@ ensure_key() { # key value comment
 }
 # New configs get it here too.
 ensure_key system_tray disabled "# The desktop app (cluehost-app) owns the tray icon; the host's own would be a second one."
+# The app is how the user reaches ClueHost: a Start menu shortcut, and a per-user logon entry
+# that starts it in the tray only (the window opens from the icon or on a pairing request).
+app_w="$(cygpath -w "$prefix/cluehost-app.exe")"
+powershell -NoProfile -Command "
+  \$lnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'ClueHost.lnk'
+  \$s = (New-Object -ComObject WScript.Shell).CreateShortcut(\$lnk)
+  \$s.TargetPath = '$app_w'; \$s.WorkingDirectory = '$(cygpath -w "$prefix")'; \$s.Description = 'ClueHost'
+  \$s.Save()
+  Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name ClueHost -Value '\"$app_w\" --background'
+"
 # apps.json also carries the host identity (host_uuid, host_name): drop it so ClueHost gets its own.
 [ -f "$cfg/apps.json" ] || grep -vE '^\s*"host_(uuid|name)":' "$apollo_cfg/apps.json" > "$cfg/apps.json"
 echo "installed to $prefix (config: $cfg)"
