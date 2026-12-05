@@ -408,7 +408,6 @@ pub struct Media {
     pub mic: Option<Arc<crate::mic::Counters>>,
     pub peers: Mutex<Peers>,
     captures: Mutex<HashMap<CaptureKey, Weak<Source>>>,
-    control_port: u16,
     bind: IpAddr,
     /// The control worker's answer to [`Media::clients_told_of_shutdown`].
     shutdown_requested: AtomicBool,
@@ -662,7 +661,6 @@ impl Media {
             mic,
             peers: Mutex::default(),
             captures: Mutex::new(HashMap::new()),
-            control_port: ports.control,
             bind,
             shutdown_requested: AtomicBool::new(false),
             shutdown_told: std::sync::atomic::AtomicUsize::new(0),
