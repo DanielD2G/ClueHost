@@ -635,12 +635,13 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            let _ = ctx.run_ui(input, |ui| {
+            let mut out = ctx.run_ui(input, |ui| {
                 let a = floating_orb(ui.ctx(), &mut orb);
                 if a != FloatingButtonAction::None {
                     action = a;
                 }
             });
+            out.textures_delta.clear();
         }
         assert_eq!(action, FloatingButtonAction::OpenControlCenter);
     }

@@ -516,7 +516,7 @@ fn desktop_menu_and_quit_combo_pickers_exclude_each_other() {
         gamepad_menu_combo: GamepadMenuCombo::SelectLbRbY,
         ..Settings::default()
     });
-    f.size = vec2(1920.0, 1400.0);
+    f.size = vec2(1920.0, 1600.0);
     open_folds(&mut f);
     in_section(&mut f, "Controller");
     let style = crate::glyphs::Style::Xbox;

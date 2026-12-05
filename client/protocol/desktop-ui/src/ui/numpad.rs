@@ -510,7 +510,8 @@ mod tests {
             }],
             ..Default::default()
         };
-        let _ = ctx.run_ui(input.clone(), |ui| show(ui.ctx()));
+        let mut out = ctx.run_ui(input.clone(), |ui| show(ui.ctx()));
+        out.textures_delta.clear();
         let state = ctx.data(|d| d.get_temp::<NumpadState>(state_id())).unwrap();
         assert_eq!(state.buffer, "20");
 
@@ -522,7 +523,8 @@ mod tests {
             repeat: false,
             modifiers: egui::Modifiers::NONE,
         }];
-        let _ = ctx.run_ui(input, |ui| show(ui.ctx()));
+        let mut out = ctx.run_ui(input, |ui| show(ui.ctx()));
+        out.textures_delta.clear();
         assert!(!is_open(&ctx));
         assert_eq!(take_committed(&ctx, owner), None);
     }
