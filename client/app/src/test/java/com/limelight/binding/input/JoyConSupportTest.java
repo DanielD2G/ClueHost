@@ -247,10 +247,15 @@ public class JoyConSupportTest {
             assertTrue(shadowRight.hasListener(right.gyroListener));
             assertTrue(shadowRight.hasListener(right.accelListener));
 
-            // 3. Right Joy-Con disconnects -> Left seamlessly resumes motion without a new host request.
+            // 3. Right Joy-Con disconnects -> Right's listeners are closed/unregistered and Left
+            // seamlessly resumes motion without a new host request.
+            ControllerMotionBridge.MotionListener rightGyro = right.gyroListener;
+            ControllerMotionBridge.MotionListener rightAccel = right.accelListener;
             handler.slots.onInputDeviceRemoved(right.id);
-            assertNull(right.gyroListener);
-            assertNull(right.accelListener);
+            assertTrue("Removed Right gyro listener must be closed", rightGyro.closed);
+            assertTrue("Removed Right accel listener must be closed", rightAccel.closed);
+            assertFalse(shadowRight.hasListener(rightGyro));
+            assertFalse(shadowRight.hasListener(rightAccel));
             assertNotNull("Surviving Left must resume gyro", left.gyroListener);
             assertNotNull("Surviving Left must resume accel", left.accelListener);
             assertTrue(shadowLeft.hasListener(left.gyroListener));
