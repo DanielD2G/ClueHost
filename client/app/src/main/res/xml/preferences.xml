@@ -1087,6 +1087,8 @@
             android:defaultValue="false" />
         <Preference android:key="pin_lock" android:title="@string/pin_lock_title"
             android:summary="@string/pin_lock_summary" android:persistent="false" />
+        <Preference android:key="backup_and_sync" android:title="@string/backup_sync_title"
+            android:summary="@string/backup_sync_summary" android:persistent="false" />
         <com.limelight.preferences.MaterialSwitchPreference
             android:key="checkbox_check_updates"
             android:title="@string/title_check_updates"

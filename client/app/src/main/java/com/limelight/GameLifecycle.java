@@ -267,7 +267,13 @@ final class GameLifecycle {
         game.overlays.teardownExternalOverlay();
         game.overlays.detachPerformanceOverlay();
         game.radialWheel.dismiss(false);
+        if (game.streamView != null) {
+            game.streamView.setTextInputEnabled(false);
+        }
         if (game.externalPresentation != null) {
+            if (game.keyboardInput != null) {
+                game.keyboardInput.syncExternalDisplayKeyboardCapture(game.externalPresentation.getWindow(), false);
+            }
             game.externalPresentation.setOnDismissListener(null);
             game.externalPresentation.dismiss();
             game.externalPresentation = null;
@@ -358,6 +364,9 @@ final class GameLifecycle {
 
     void onPause() {
         game.radialWheel.dismiss(false);
+        if (game.streamView != null) {
+            game.streamView.setTextInputEnabled(false);
+        }
         game.stylusButtons.releaseAll();
         game.touchInput.releaseDesktopInput();
         if (game.trackpadPointer != null) game.trackpadPointer.stopMomentum();

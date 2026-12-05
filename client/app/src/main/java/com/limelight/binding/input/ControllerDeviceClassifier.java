@@ -52,9 +52,16 @@ final class ControllerDeviceClassifier {
     }
 
     static boolean hasJoystickAxes(InputDevice device) {
-        return (device.getSources() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK &&
-                getMotionRangeForJoystickAxis(device, MotionEvent.AXIS_X) != null &&
-                getMotionRangeForJoystickAxis(device, MotionEvent.AXIS_Y) != null;
+        if ((device.getSources() & InputDevice.SOURCE_JOYSTICK) != InputDevice.SOURCE_JOYSTICK) {
+            return false;
+        }
+        if (getMotionRangeForJoystickAxis(device, MotionEvent.AXIS_X) != null &&
+                getMotionRangeForJoystickAxis(device, MotionEvent.AXIS_Y) != null) {
+            return true;
+        }
+        return JoyConPairing.sideFor(device.getVendorId(), device.getProductId()) == JoyConPairing.Side.RIGHT &&
+                JoyConMapping.stickAxes(JoyConPairing.Side.RIGHT,
+                        JoyConControllerSupport.availableJoystickAxes(device)) != null;
     }
 
     static boolean hasGamepadButtons(InputDevice device) {
@@ -151,23 +158,40 @@ final class ControllerDeviceClassifier {
         short mask = 0;
         short playStation = 0;
 
-        // Count all input devices that are gamepads
+        // Count all input devices that are gamepads (combining paired Joy-Con L+R into one slot).
         java.util.HashSet<Long> countedJoystickVidPids = new java.util.HashSet<>();
+        java.util.Map<Integer, JoyConPairing.Side> joyCons = new java.util.HashMap<>();
+        java.util.List<InputDevice> joystickDevices = new java.util.ArrayList<>();
         InputManager im = (InputManager) context.getSystemService(Context.INPUT_SERVICE);
         for (int id : im.getInputDeviceIds()) {
             InputDevice dev = im.getInputDevice(id);
             if (dev == null) {
                 continue;
             }
-
             if (hasJoystickAxes(dev)) {
-                LimeLog.info("Counting InputDevice: " + dev.getName());
-                countedJoystickVidPids.add((((long) dev.getVendorId()) << 16) | (dev.getProductId() & 0xFFFFL));
-                if (isPlayStation(dev.getVendorId(), dev.getProductId())) {
-                    playStation |= 1 << count;
+                joystickDevices.add(dev);
+                JoyConPairing.Side joyConSide = JoyConPairing.sideFor(dev.getVendorId(), dev.getProductId());
+                if (joyConSide != null) {
+                    joyCons.put(id, joyConSide);
                 }
-                mask |= 1 << count++;
             }
+        }
+        JoyConPairing joyConPairing = new JoyConPairing();
+        if (!joyCons.isEmpty()) {
+            joyConPairing.update(joyCons);
+        }
+        for (InputDevice dev : joystickDevices) {
+            JoyConPairing.Side joyConSide = JoyConPairing.sideFor(dev.getVendorId(), dev.getProductId());
+            if (joyConSide == JoyConPairing.Side.RIGHT && joyConPairing.isPaired(dev.getId())) {
+                // Combined into its paired Left Joy-Con's slot.
+                continue;
+            }
+            LimeLog.info("Counting InputDevice: " + dev.getName());
+            countedJoystickVidPids.add((((long) dev.getVendorId()) << 16) | (dev.getProductId() & 0xFFFFL));
+            if (isPlayStation(dev.getVendorId(), dev.getProductId())) {
+                playStation |= 1 << count;
+            }
+            mask |= 1 << count++;
         }
 
         // Count all USB devices that match our drivers (including plug-and-play Steam Controller 2026)
@@ -494,6 +518,7 @@ final class ControllerDeviceClassifier {
 
         context.vendorId = dev.getVendorId();
         context.productId = dev.getProductId();
+        context.joyCon = JoyConMapping.DeviceState.create(context.vendorId, context.productId, true);
         context.buttonMap = ControllerButtonMap.load(handler.activityContext,
                 ControllerButtonMap.deviceKey(context.vendorId, context.productId, devName));
         context.axisMap = ControllerAxisMap.load(handler.activityContext,
@@ -712,6 +737,12 @@ final class ControllerDeviceClassifier {
         context.hasSelect = (boolBits & 2) != 0;
         context.hasMode = (boolBits & 4) != 0;
         context.triggerDeadzone = classifyFloat[0];
+
+        if (context.joyCon != null && context.joyCon.combineEnabled) {
+            if (handler.joyCon.configureInput(context, dev)) {
+                handler.hasGameController = true;
+            }
+        }
 
         if (context.leftStickXAxis != -1 && context.leftStickYAxis != -1) {
             context.leftStickDeadzoneRadius = (float) handler.stickDeadzone;

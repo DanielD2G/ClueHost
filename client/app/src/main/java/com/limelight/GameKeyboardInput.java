@@ -98,6 +98,10 @@ final class GameKeyboardInput {
         pcKeyboard.setMetaKeyCaptureState(enabled);
     }
 
+    void syncExternalDisplayKeyboardCapture(android.view.Window externalWindow, boolean attached) {
+        pcKeyboard.syncExternalDisplayKeyboardCapture(externalWindow, attached);
+    }
+
     private static int getModifierMask(int androidKeyCode) {
         if (androidKeyCode == KeyEvent.KEYCODE_CTRL_LEFT ||
             androidKeyCode == KeyEvent.KEYCODE_CTRL_RIGHT) {

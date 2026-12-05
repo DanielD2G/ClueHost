@@ -420,15 +420,22 @@ final class GameHostActions {
     void showHostWebUi() {
         String url = hostWebUiUrl();
         if (url == null) return;
+        ComputerDetails details = game.conn != null ? game.conn.getHostDetails() : null;
+        java.security.cert.X509Certificate cert = details != null ? details.serverCert : null;
+        String hostName = details != null ? details.displayName() : game.getIntent().getStringExtra(Game.EXTRA_PC_NAME);
         AlertDialog dialog = new NavigationDialogBuilder(game).setTitle(R.string.host_administration_menu)
                 .setMessage(game.getString(R.string.host_administration_help, url) + "\n\n" +
                         game.getString(R.string.stream_web_ui_leaves))
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.host_administration_open, (prompt, which) -> game.streamMenuAction = () -> {
-                    try {
-                        game.startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)));
-                    } catch (android.content.ActivityNotFoundException | SecurityException e) {
-                        game.messages.alert(R.string.host_administration_no_browser, Toast.LENGTH_LONG);
+                    if (cert != null) {
+                        game.startActivity(HostWebUiActivity.createIntent(game, url, hostName, cert));
+                    } else {
+                        try {
+                            game.startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)));
+                        } catch (android.content.ActivityNotFoundException | SecurityException e) {
+                            game.messages.alert(R.string.host_administration_no_browser, Toast.LENGTH_LONG);
+                        }
                     }
                 }).create();
         menu.showStreamDialog(dialog);

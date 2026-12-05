@@ -196,9 +196,16 @@ final class GameVideoOutput {
                 game.renderView = presentation.videoView();
                 presentation.setOnDismissListener(ignored -> {
                     game.overlays.teardownExternalOverlay();
+                    if (game.keyboardInput != null) {
+                        game.keyboardInput.syncExternalDisplayKeyboardCapture(
+                                game.externalPresentation != null ? game.externalPresentation.getWindow() : null, false);
+                    }
                     if (!game.isFinishing() && !game.isDestroyed() && !game.outputSwitchPending) returnVideoToDevice();
                 });
                 presentation.show();
+                if (game.keyboardInput != null) {
+                    game.keyboardInput.syncExternalDisplayKeyboardCapture(presentation.getWindow(), true);
+                }
                 game.prefConfig.touchscreenTrackpad = true;
                 // The phone is the touchpad; a pointer drawn on it would not match the external screen.
                 if (game.prefConfig.touchMode != TouchMode.OFF && game.prefConfig.touchMode != TouchMode.TOUCHPAD) {

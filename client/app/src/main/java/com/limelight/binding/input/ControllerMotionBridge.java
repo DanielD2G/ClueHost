@@ -183,6 +183,10 @@ final class ControllerMotionBridge {
         context.enableSensorRunnable.run();
     }
 
+    private boolean deferredToJoyConMotionPeer(ControllerHandler.InputDeviceContext context, int sensorType) {
+        return handler.joyCon.shouldDeferMotionToPeer(context, sensorType);
+    }
+
     MotionListener createSensorListener(final short controllerNumber, final byte motionType,
                                         final boolean needsDeviceOrientationCorrection,
                                         final ControllerHandler.InputDeviceContext livenessContext) {
@@ -255,6 +259,11 @@ final class ControllerMotionBridge {
                             deviceContext.accelListener = null;
                         }
 
+                        // Combined Joy-Con pair: defer to the preferred Right half when it carries this sensor.
+                        if (deferredToJoyConMotionPeer(deviceContext, Sensor.TYPE_ACCELEROMETER)) {
+                            break;
+                        }
+
                         // Enable the accelerometer if requested
                         Sensor accelSensor = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
                         if (handler.sensorsEnabled && reportRateHz != 0 && accelSensor != null) {
@@ -268,6 +277,10 @@ final class ControllerMotionBridge {
                         if (deviceContext.gyroListener != null) {
                             closeMotionListener(sm, deviceContext.gyroListener);
                             deviceContext.gyroListener = null;
+                        }
+
+                        if (deferredToJoyConMotionPeer(deviceContext, Sensor.TYPE_GYROSCOPE)) {
+                            break;
                         }
 
                         // Enable the gyroscope if requested

@@ -3,6 +3,7 @@ package com.limelight.preferences;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import com.limelight.backup.ClientBackupManager;
 import com.limelight.binding.video.UpscalingPolicy;
 import com.limelight.nvstream.StreamConfiguration;
 
@@ -482,11 +483,13 @@ public final class HostStreamProfile {
         }
         context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
                 .edit().putString(hostUuid, serialize()).apply();
+        ClientBackupManager.scheduleAutoSyncIfEnabled(context);
     }
 
     public static void reset(Context context, String hostUuid) {
         context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
                 .edit().remove(hostUuid).apply();
+        ClientBackupManager.scheduleAutoSyncIfEnabled(context);
     }
 
     /**

@@ -22,6 +22,7 @@ import androidx.appcompat.widget.SearchView;
 import com.google.android.material.appbar.MaterialToolbar;
 import com.limelight.LimeLog;
 import com.limelight.R;
+import com.limelight.backup.ClientBackupManager;
 import com.limelight.binding.video.GpuDriverStore;
 import com.limelight.ui.NightjarActivity;
 import com.limelight.ui.ShellBar;
@@ -495,6 +496,14 @@ public class StreamSettings extends NightjarActivity {
             nav.previousDisplayId = active != null ? active.getDisplayId() : Display.INVALID_DISPLAY;
             Display.Mode mode = active != null ? active.getMode() : null;
             nav.previousDisplayPixelCount = mode != null ? mode.getPhysicalWidth() * mode.getPhysicalHeight() : 0;
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        if (!isChangingConfigurations()) {
+            ClientBackupManager.scheduleAutoSyncIfEnabled(this);
         }
     }
 

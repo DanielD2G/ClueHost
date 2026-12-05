@@ -615,9 +615,10 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (event.getKeyCode() == KeyEvent.KEYCODE_UNKNOWN
                 && (event.getFlags() & KeyEvent.FLAG_FALLBACK) == 0
-                && com.limelight.binding.input.ControllerButtonMap.isScanCodeSource(
-                        com.limelight.binding.input.ControllerButtonMap.sourceForKey(
-                                event.getKeyCode(), event.getScanCode()))) {
+                && (com.limelight.binding.input.JoyConMapping.isLeftDpadScanCode(event.getScanCode())
+                        || com.limelight.binding.input.ControllerButtonMap.isScanCodeSource(
+                                com.limelight.binding.input.ControllerButtonMap.sourceForKey(
+                                        event.getKeyCode(), event.getScanCode())))) {
             int source = event.getSource();
             InputDevice dev = event.getDevice();
             boolean controller = (source & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD

@@ -22,9 +22,9 @@ import java.util.function.IntConsumer;
 
 /**
  * A PC's options, one list for the PCs screen and for Home. In this order: Open library, Resume and Quit, Join co-op,
- * Shared folders, Pair, one-time PIN, Wake or Sleep, Restart PC, Shut down PC, Update the PC's host, Files, PC settings,
- * Rename, Unpair or Pairing help, then Remove PC last. The screen that shows it decides what each action does; this
- * class only knows what is offered for which state. Home adds its games filter after Open library.
+ * Shared folders, Pair, one-time PIN, Wake or Sleep, Restart PC, Shut down PC, Update the PC's host, Files, Host
+ * administration, PC settings, Rename, Unpair or Pairing help, then Remove PC last. The screen that shows it decides
+ * what each action does; this class only knows what is offered for which state. Home adds its games filter after Open library.
  */
 public final class HostMenu {
     /** How the Sleep, Restart PC or Shut down PC entry appears. */
@@ -54,6 +54,7 @@ public final class HostMenu {
     public static final int SHUT_DOWN = 23;
     public static final int UPDATE_HOST = 24;
     public static final int PAIR_ANOTHER = 25;
+    public static final int WEB_UI = 26;
 
     private HostMenu() {
     }
@@ -173,6 +174,9 @@ public final class HostMenu {
         }
         if (offersFiles(details, state)) {
             add(sheet, onAction, FILES, R.drawable.ic_files, activity.getString(R.string.files_menu));
+        }
+        if (offersWebUi(details, state)) {
+            add(sheet, onAction, WEB_UI, R.drawable.ic_web, activity.getString(R.string.host_administration_menu));
         }
         add(sheet, onAction, PC_SETTINGS, R.drawable.ic_settings, activity.getString(R.string.pc_menu_settings));
         add(sheet, onAction, RENAME, R.drawable.ic_edit, activity.getString(R.string.host_menu_rename));
@@ -325,6 +329,13 @@ public final class HostMenu {
     static boolean offersFiles(ComputerDetails details, PcGridAdapter.RowState state) {
         boolean ready = state == PcGridAdapter.RowState.RUNNING || state == PcGridAdapter.RowState.READY;
         return ready && details.caps.has(HostCapabilities.Feature.NATIVE_API);
+    }
+
+    /** Embedded TLS-pinned host Web Console on a paired, online PC with a known server certificate and Web UI URL. */
+    public static boolean offersWebUi(ComputerDetails details, PcGridAdapter.RowState state) {
+        boolean ready = state == PcGridAdapter.RowState.RUNNING || state == PcGridAdapter.RowState.READY;
+        return ready && details != null && details.serverCert != null
+                && com.limelight.utils.ServerHelper.getHostSettingsUrl(details) != null;
     }
 
     private static void add(ActionSheet sheet, IntConsumer onAction, int action, int icon, String label) {
