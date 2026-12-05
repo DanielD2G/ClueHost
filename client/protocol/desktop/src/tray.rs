@@ -217,7 +217,11 @@ mod platform {
         tx: Sender<TrayEvent>,
         waker: Waker,
         taskbar_created: u32,
-        nid: Mutex<Option<NOTIFYICONDATAW>>,
+    }
+
+    struct WindowState {
+        shared: Arc<SharedState>,
+        nid: std::cell::RefCell<Option<NOTIFYICONDATAW>>,
     }
 
     pub(super) struct PlatformTray {
@@ -250,7 +254,6 @@ mod platform {
                 waker,
                 // SAFETY: plain Win32 message name registration.
                 taskbar_created: unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) },
-                nid: Mutex::new(None),
             });
             let (ready_tx, ready_rx) = channel::<Result<isize, String>>();
             let state_for_thread = shared.clone();
@@ -366,7 +369,10 @@ mod platform {
                 }
             };
 
-            let raw_state = Arc::into_raw(shared.clone());
+            let raw_state = Box::into_raw(Box::new(WindowState {
+                shared: shared.clone(),
+                nid: std::cell::RefCell::new(None),
+            }));
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, raw_state as isize);
 
             // Load embedded Nightjar icon resource ID 1 (from build.rs), falling back to default.
@@ -388,14 +394,12 @@ mod platform {
             }
             if !Shell_NotifyIconW(NIM_ADD, &nid).as_bool() {
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-                drop(Arc::from_raw(raw_state));
+                drop(Box::from_raw(raw_state));
                 let _ = DestroyWindow(hwnd);
                 let _ = ready.send(Err("Shell_NotifyIconW(NIM_ADD) failed".into()));
                 return;
             }
-            if let Ok(mut guard) = shared.nid.lock() {
-                *guard = Some(nid);
-            }
+            *(*raw_state).nid.borrow_mut() = Some(nid);
             let _ = ready.send(Ok(hwnd.0 as isize));
 
             let mut msg = MSG::default();
@@ -405,13 +409,11 @@ mod platform {
             }
 
             // Guarantee icon removal even if the loop exited unexpectedly.
-            if let Ok(mut guard) = shared.nid.lock()
-                && let Some(nid) = guard.take()
-            {
+            if let Some(nid) = (*raw_state).nid.borrow_mut().take() {
                 let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
             }
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-            drop(Arc::from_raw(raw_state));
+            drop(Box::from_raw(raw_state));
         }
     }
 
@@ -421,11 +423,12 @@ mod platform {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> LRESULT {
-        // SAFETY: `GWLP_USERDATA` holds either 0 or the live `Arc<SharedState>` pointer installed
-        // in `run_tray_thread` until after `GetMessageW` exits.
-        let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *const SharedState;
+        // SAFETY: `GWLP_USERDATA` holds either 0 or the live `Box<WindowState>` pointer installed
+        // in `run_tray_thread` until after `GetMessageW` exits on this exact thread.
+        let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *const WindowState;
         if !ptr.is_null() {
-            let state = unsafe { &*ptr };
+            let win_state = unsafe { &*ptr };
+            let state = &win_state.shared;
             if msg == WM_TRAYICON {
                 let event = (lparam.0 & 0xFFFF) as u32;
                 match event {
@@ -441,7 +444,8 @@ mod platform {
                     _ => {}
                 }
             } else if msg == WM_UPDATE_TIP {
-                if let (Ok(copy), Ok(mut nid_guard)) = (state.copy.lock(), state.nid.lock())
+                if let Ok(copy) = state.copy.lock()
+                    && let Ok(mut nid_guard) = win_state.nid.try_borrow_mut()
                     && let Some(nid) = nid_guard.as_mut()
                 {
                     write_tip(&mut nid.szTip, &copy.tooltip);
@@ -451,7 +455,7 @@ mod platform {
                 }
                 return LRESULT(0);
             } else if msg == WM_CLOSE {
-                if let Ok(mut nid_guard) = state.nid.lock()
+                if let Ok(mut nid_guard) = win_state.nid.try_borrow_mut()
                     && let Some(nid) = nid_guard.take()
                 {
                     let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &nid) };
@@ -460,7 +464,7 @@ mod platform {
                 unsafe { PostQuitMessage(0) };
                 return LRESULT(0);
             } else if state.taskbar_created != 0 && msg == state.taskbar_created {
-                if let Ok(nid_guard) = state.nid.lock()
+                if let Ok(nid_guard) = win_state.nid.try_borrow()
                     && let Some(nid) = nid_guard.as_ref()
                 {
                     let _ = unsafe { Shell_NotifyIconW(NIM_ADD, nid) };

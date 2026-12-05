@@ -654,7 +654,7 @@ fn run(launch: Option<cli::Launch>, started: open_play::Started, link: Option<St
         links,
         #[cfg(feature = "demo-library")]
         demo: demo_driver::start(waker.clone()),
-        waker,
+        waker: waker.clone(),
         wake_event,
         screenshot_dir,
         screenshot_requested: false,
@@ -662,7 +662,7 @@ fn run(launch: Option<cli::Launch>, started: open_play::Started, link: Option<St
         trigger_nav: app::TriggerNav::default(),
         nav_repeat: nav_repeat::NavRepeat::default(),
         cli_disable_ui_gamepad,
-        tray: tray::SystemTray::new(waker.clone()),
+        tray: tray::SystemTray::new(waker),
         quit_requested: false,
         pointer: handheld::Pointer::new(handheld::gamescope()),
         hdr_note: false,
