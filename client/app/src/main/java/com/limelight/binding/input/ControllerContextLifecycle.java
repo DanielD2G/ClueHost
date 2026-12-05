@@ -98,7 +98,9 @@ final class ControllerContextLifecycle {
         handler.defaultContext.destroy();
         if (handler.handheldContext != handler.defaultContext) handler.handheldContext.destroy();
         handler.deviceVibratorForPlayerOne = false;
-        handler.rumble.clearSecondaryState();
+        // Post secondary-state clear off the main thread so stop() never blocks on rumbleLock
+        // while a slow HID/SCE rumble call is still in flight.
+        handler.backgroundThreadHandler.post(handler.rumble::clearSecondaryState);
         handler.deviceVibrator.cancel();
     }
 

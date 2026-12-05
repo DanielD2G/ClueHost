@@ -110,6 +110,7 @@ public class HostCapabilitiesContractTest {
             case CHACHA_CIPHER: return "chacha_cipher";
             case AEAD_AUDIO: return "aead_audio";
             case ACKED_LTR: return "acked_ltr";
+            case HDR_CALIBRATION: return "hdr_calibration";
             default: return null;
         }
     }

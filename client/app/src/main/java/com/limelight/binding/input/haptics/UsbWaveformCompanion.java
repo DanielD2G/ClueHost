@@ -12,8 +12,6 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 
-import androidx.core.content.ContextCompat;
-
 import com.limelight.LimeLog;
 import com.limelight.binding.input.ControllerHandler;
 import com.limelight.binding.input.driver.DualSenseController;
@@ -147,7 +145,11 @@ public final class UsbWaveformCompanion {
         filter.addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED);
         filter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
         filter.addAction(ACTION_WAVEFORM_USB_PERMISSION);
-        ContextCompat.registerReceiver(appContext, usbReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            appContext.registerReceiver(usbReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            appContext.registerReceiver(usbReceiver, filter);
+        }
         if (inputManager != null) {
             inputManager.registerInputDeviceListener(inputDeviceListener, mainHandler);
         }

@@ -70,12 +70,12 @@ public class MediaCodecDiagnosticsTest {
             writer.flush();
             try {
                 try (RandomAccessFile file = new RandomAccessFile(capture, "rw")) {
-                    file.setLength(8 * 1024 * 1024);
+                    file.setLength(MediaCodecTelemetry.MAX_LATENCY_CSV_BYTES);
                 }
                 // The renderer counts what it writes rather than asking the file system.
-                ReflectionHelpers.setField(renderer, "latencyCsvBytes", 8L * 1024 * 1024);
+                ReflectionHelpers.setField(renderer, "latencyCsvBytes", MediaCodecTelemetry.MAX_LATENCY_CSV_BYTES);
                 ReflectionHelpers.callInstanceMethod(renderer, "flushLatencyCsv");
-                assertEquals(8 * 1024 * 1024, capture.length());
+                assertEquals(MediaCodecTelemetry.MAX_LATENCY_CSV_BYTES, capture.length());
 
                 FrameLatencyStats stats = ReflectionHelpers.getField(renderer, "frameLatencyStats");
                 stats.onDecoderInput(1, 123, 1000000, 1500000, 2000000, (char) 0);

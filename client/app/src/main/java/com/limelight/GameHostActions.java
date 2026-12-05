@@ -823,13 +823,15 @@ final class GameHostActions {
                         game.prefConfig.audioHapticsTarget = next.target;
                         game.prefConfig.audioHapticsIntensity = next.intensityPct;
                         game.prefConfig.audioHapticsNoiseGate = next.noiseGatePct;
-                        android.preference.PreferenceManager.getDefaultSharedPreferences(game).edit()
-                                .putBoolean(com.limelight.preferences.PreferenceConfiguration.AUDIO_HAPTICS_PREF_STRING, next.enabled)
-                                .putString(com.limelight.preferences.PreferenceConfiguration.AUDIO_HAPTICS_SCENE_PREF_STRING, next.scene)
-                                .putString(com.limelight.preferences.PreferenceConfiguration.AUDIO_HAPTICS_TARGET_PREF_STRING, next.target)
-                                .putInt(com.limelight.preferences.PreferenceConfiguration.AUDIO_HAPTICS_INTENSITY_PREF_STRING, next.intensityPct)
-                                .putInt(com.limelight.preferences.PreferenceConfiguration.AUDIO_HAPTICS_NOISE_GATE_PREF_STRING, next.noiseGatePct)
-                                .apply();
+                        DualScreen.saveSettings(
+                                android.preference.PreferenceManager.getDefaultSharedPreferences(game),
+                                game.getIntent(),
+                                editor -> editor
+                                        .putBoolean(com.limelight.preferences.PreferenceConfiguration.AUDIO_HAPTICS_PREF_STRING, next.enabled)
+                                        .putString(com.limelight.preferences.PreferenceConfiguration.AUDIO_HAPTICS_SCENE_PREF_STRING, next.scene)
+                                        .putString(com.limelight.preferences.PreferenceConfiguration.AUDIO_HAPTICS_TARGET_PREF_STRING, next.target)
+                                        .putInt(com.limelight.preferences.PreferenceConfiguration.AUDIO_HAPTICS_INTENSITY_PREF_STRING, next.intensityPct)
+                                        .putInt(com.limelight.preferences.PreferenceConfiguration.AUDIO_HAPTICS_NOISE_GATE_PREF_STRING, next.noiseGatePct));
                         engine.updateConfig(next);
                     }
 
@@ -858,10 +860,12 @@ final class GameHostActions {
                     public void onSelectionChanged(com.limelight.binding.audio.MicRoute.InputMode mode, boolean allowBluetoothMic) {
                         game.prefConfig.micInputDevice = mode.key;
                         game.prefConfig.micAllowBluetooth = allowBluetoothMic;
-                        android.preference.PreferenceManager.getDefaultSharedPreferences(game).edit()
-                                .putString(com.limelight.preferences.PreferenceConfiguration.MIC_INPUT_DEVICE_PREF_STRING, mode.key)
-                                .putBoolean(com.limelight.preferences.PreferenceConfiguration.MIC_ALLOW_BLUETOOTH_PREF_STRING, allowBluetoothMic)
-                                .apply();
+                        DualScreen.saveSettings(
+                                android.preference.PreferenceManager.getDefaultSharedPreferences(game),
+                                game.getIntent(),
+                                editor -> editor
+                                        .putString(com.limelight.preferences.PreferenceConfiguration.MIC_INPUT_DEVICE_PREF_STRING, mode.key)
+                                        .putBoolean(com.limelight.preferences.PreferenceConfiguration.MIC_ALLOW_BLUETOOTH_PREF_STRING, allowBluetoothMic));
                         if (game.conn != null) {
                             game.conn.setMicrophoneInputSelection(mode.key, allowBluetoothMic);
                         }
@@ -898,9 +902,12 @@ final class GameHostActions {
                     @Override
                     public void onFallbackToggled(boolean enabled) {
                         game.prefConfig.waveformRumbleFallback = enabled;
-                        android.preference.PreferenceManager.getDefaultSharedPreferences(game).edit()
-                                .putBoolean(com.limelight.preferences.PreferenceConfiguration.WAVEFORM_RUMBLE_FALLBACK_PREF_STRING, enabled)
-                                .apply();
+                        DualScreen.saveSettings(
+                                android.preference.PreferenceManager.getDefaultSharedPreferences(game),
+                                game.getIntent(),
+                                editor -> editor.putBoolean(
+                                        com.limelight.preferences.PreferenceConfiguration.WAVEFORM_RUMBLE_FALLBACK_PREF_STRING,
+                                        enabled));
                         if (game.controllerHandler != null) {
                             if (!enabled) {
                                 game.controllerHandler.resetWaveformFallback();
