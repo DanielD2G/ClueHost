@@ -499,7 +499,7 @@ fn walk_dir_safe(
     let mut children: Vec<fs::DirEntry> = fs::read_dir(dir)?.filter_map(|e| e.ok()).collect();
     children.sort_by_key(|e| e.file_name());
     for child in children {
-        let child_path = child.path();
+        let child_path = dir.join(child.file_name());
         let Ok(meta) = fs::symlink_metadata(&child_path) else {
             continue;
         };
