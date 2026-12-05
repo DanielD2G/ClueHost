@@ -376,7 +376,7 @@ mod platform {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, raw_state as isize);
 
             // Load embedded Nightjar icon resource ID 1 (from build.rs), falling back to default.
-            let icon = LoadIconW(Some(hinstance), PCWSTR(1 as *const u16))
+            let icon = LoadIconW(Some(hinstance), PCWSTR(std::ptr::without_provenance(1)))
                 .or_else(|_| LoadIconW(None, IDI_APPLICATION))
                 .unwrap_or_default();
 

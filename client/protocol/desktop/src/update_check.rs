@@ -223,6 +223,7 @@ impl Updates {
     }
 
     /// Whether Check for updates now is waiting for GitHub.
+    #[cfg(test)]
     pub fn checking(&self) -> bool {
         self.asked.is_some()
     }
