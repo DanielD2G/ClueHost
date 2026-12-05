@@ -148,10 +148,7 @@ pub fn read_bounded_config(path: &Path) -> Option<String> {
 }
 
 /// Evaluates [`OverlayState`] from an injectable [`ProbeEnv`] and file reader.
-pub fn detect_in(
-    env: &ProbeEnv<'_>,
-    read_file: impl Fn(&Path) -> Option<String>,
-) -> OverlayState {
+pub fn detect_in(env: &ProbeEnv<'_>, read_file: impl Fn(&Path) -> Option<String>) -> OverlayState {
     if !env.steamos || !env.gamescope {
         return OverlayState::Unknown;
     }
@@ -239,7 +236,9 @@ mod tests {
 
     #[test]
     fn parses_steamos_os_release_cleanly() {
-        assert!(is_steamos_os_release("NAME=\"SteamOS\"\nID=steamos\nVERSION_ID=3.10.1\n"));
+        assert!(is_steamos_os_release(
+            "NAME=\"SteamOS\"\nID=steamos\nVERSION_ID=3.10.1\n"
+        ));
         assert!(is_steamos_os_release("ID=\"steamos\"\n"));
         assert!(!is_steamos_os_release("ID=fedora\nID_LIKE=rhel\n"));
         assert!(!is_steamos_os_release("ID=bazzite\n"));
@@ -248,8 +247,14 @@ mod tests {
     #[test]
     fn parses_mangohud_config_levels_and_rejects_ambiguity() {
         assert_eq!(parse_mangohud_config("no_display\n"), OverlayState::Off);
-        assert_eq!(parse_mangohud_config("# SteamOS level 0\nno_display = 1\n"), OverlayState::Off);
-        assert_eq!(parse_mangohud_config("no_display=1\npreset=0\n"), OverlayState::Off);
+        assert_eq!(
+            parse_mangohud_config("# SteamOS level 0\nno_display = 1\n"),
+            OverlayState::Off
+        );
+        assert_eq!(
+            parse_mangohud_config("no_display=1\npreset=0\n"),
+            OverlayState::Off
+        );
         assert_eq!(parse_mangohud_config("preset=0\n"), OverlayState::Off);
         for level in ["1", "2", "3", "4"] {
             assert_eq!(
@@ -264,20 +269,44 @@ mod tests {
             );
         }
         // Conflicting or duplicate keys stay Unknown so we never false-warn.
-        assert_eq!(parse_mangohud_config("no_display=1\npreset=2\n"), OverlayState::Unknown);
-        assert_eq!(parse_mangohud_config("no_display=1\nno_display=0\n"), OverlayState::Unknown);
-        assert_eq!(parse_mangohud_config("preset=1\npreset=2\n"), OverlayState::Unknown);
+        assert_eq!(
+            parse_mangohud_config("no_display=1\npreset=2\n"),
+            OverlayState::Unknown
+        );
+        assert_eq!(
+            parse_mangohud_config("no_display=1\nno_display=0\n"),
+            OverlayState::Unknown
+        );
+        assert_eq!(
+            parse_mangohud_config("preset=1\npreset=2\n"),
+            OverlayState::Unknown
+        );
         assert_eq!(parse_mangohud_config("preset=5\n"), OverlayState::Unknown);
-        assert_eq!(parse_mangohud_config("fps_limit=60\n"), OverlayState::Unknown);
+        assert_eq!(
+            parse_mangohud_config("fps_limit=60\n"),
+            OverlayState::Unknown
+        );
         assert_eq!(parse_mangohud_config(""), OverlayState::Unknown);
     }
 
     #[test]
     fn parses_mangohud_env_config_tokens() {
-        assert_eq!(parse_mangohud_env_config("read_cfg,no_display"), OverlayState::Off);
-        assert_eq!(parse_mangohud_env_config("read_cfg,preset=1"), OverlayState::On);
-        assert_eq!(parse_mangohud_env_config("no_display=1,preset=3"), OverlayState::Unknown);
-        assert_eq!(parse_mangohud_env_config("fps_limit=90"), OverlayState::Unknown);
+        assert_eq!(
+            parse_mangohud_env_config("read_cfg,no_display"),
+            OverlayState::Off
+        );
+        assert_eq!(
+            parse_mangohud_env_config("read_cfg,preset=1"),
+            OverlayState::On
+        );
+        assert_eq!(
+            parse_mangohud_env_config("no_display=1,preset=3"),
+            OverlayState::Unknown
+        );
+        assert_eq!(
+            parse_mangohud_env_config("fps_limit=90"),
+            OverlayState::Unknown
+        );
     }
 
     #[test]
@@ -303,12 +332,18 @@ mod tests {
         assert!(warning_for(true, on).is_none());
 
         // Non-SteamOS or non-Gamescope -> Unknown -> no warning.
-        let non_steamos = ProbeEnv { steamos: false, ..env.clone() };
+        let non_steamos = ProbeEnv {
+            steamos: false,
+            ..env.clone()
+        };
         assert_eq!(
             detect_in(&non_steamos, |_| Some("no_display\n".to_owned())),
             OverlayState::Unknown
         );
-        let non_gamescope = ProbeEnv { gamescope: false, ..env.clone() };
+        let non_gamescope = ProbeEnv {
+            gamescope: false,
+            ..env.clone()
+        };
         assert_eq!(
             detect_in(&non_gamescope, |_| Some("no_display\n".to_owned())),
             OverlayState::Unknown
@@ -334,7 +369,8 @@ mod tests {
         };
         assert_eq!(
             detect_in(&flatpak_no_env, |p| {
-                p.ends_with("mangohud.config").then(|| "no_display\n".to_owned())
+                p.ends_with("mangohud.config")
+                    .then(|| "no_display\n".to_owned())
             }),
             OverlayState::Unknown
         );

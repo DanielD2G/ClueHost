@@ -122,8 +122,12 @@ impl Outcome {
     pub fn log_code(self) -> &'static str {
         match self {
             Self::Healthy => "healthy",
-            Self::Restored { network_ready: true } => "restored network-ready",
-            Self::Restored { network_ready: false } => "restored network-unavailable",
+            Self::Restored {
+                network_ready: true,
+            } => "restored network-ready",
+            Self::Restored {
+                network_ready: false,
+            } => "restored network-unavailable",
             Self::Skipped(SkipReason::Disabled) => "skipped disabled",
             Self::Skipped(SkipReason::Cancelled) => "skipped cancelled",
             Self::Skipped(SkipReason::RecoveryInProgress) => "skipped recovery-in-progress",
@@ -217,7 +221,9 @@ pub fn parse_usb_route(name: &str) -> Option<(u32, u32, Option<u32>)> {
 }
 
 fn read_trimmed(path: &Path) -> Option<String> {
-    std::fs::read_to_string(path).ok().map(|s| s.trim().to_owned())
+    std::fs::read_to_string(path)
+        .ok()
+        .map(|s| s.trim().to_owned())
 }
 
 /// Finds the sole directly attached BenQ GR10 USB PD controller (`04a5:b103`), accepting either
@@ -419,9 +425,10 @@ pub fn find_display(
     }
     let edid = std::fs::read(connector.join("edid")).ok()?;
     let (identity, edid_vrr_advertised) = parse_edid(&edid)?;
-    let connector_id: u32 = read_trimmed(&connector.join("connector_id"))?.parse().ok()?;
-    let capable = capability(&dev_root.join("dri").join("card0"), connector_id)
-        .filter(|&v| v <= 1);
+    let connector_id: u32 = read_trimmed(&connector.join("connector_id"))?
+        .parse()
+        .ok()?;
+    let capable = capability(&dev_root.join("dri").join("card0"), connector_id).filter(|&v| v <= 1);
     Some(DisplayInfo {
         identity,
         capable,
@@ -451,7 +458,10 @@ pub fn parse_usb_default_route(
         if (flags & 1) == 0 {
             continue;
         }
-        if best.as_ref().is_none_or(|(best_metric, _)| metric < *best_metric) {
+        if best
+            .as_ref()
+            .is_none_or(|(best_metric, _)| metric < *best_metric)
+        {
             best = Some((metric, fields[0].to_owned()));
         }
     }
@@ -806,9 +816,15 @@ mod linux {
     fn ethernet_default(sys_root: &Path) -> Option<String> {
         let text = std::fs::read_to_string("/proc/net/route").ok()?;
         parse_usb_default_route(&text, |iface| {
-            std::fs::canonicalize(sys_root.join("class").join("net").join(iface).join("device"))
-                .ok()
-                .is_some_and(|p| p.to_string_lossy().contains("/usb"))
+            std::fs::canonicalize(
+                sys_root
+                    .join("class")
+                    .join("net")
+                    .join(iface)
+                    .join("device"),
+            )
+            .ok()
+            .is_some_and(|p| p.to_string_lossy().contains("/usb"))
         })
     }
 
@@ -827,7 +843,8 @@ mod linux {
         let sys_root = PathBuf::from("/sys");
         let dev_root = PathBuf::from("/dev");
         let eth = || ethernet_default(&sys_root);
-        let cap = |card: &Path, id: u32| super::super::super::drm_vrr::connector_vrr_capable(card, id);
+        let cap =
+            |card: &Path, id: u32| super::super::super::drm_vrr::connector_vrr_capable(card, id);
         let sleep = |ms: u64| std::thread::sleep(Duration::from_millis(ms));
         let hooks = Hooks {
             sys_root: sys_root.clone(),
@@ -865,10 +882,8 @@ mod tests {
     impl Fixture {
         fn new() -> Self {
             let n = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
-            let root = std::env::temp_dir().join(format!(
-                "nightjar-gr10-test-{}-{n}",
-                std::process::id()
-            ));
+            let root =
+                std::env::temp_dir().join(format!("nightjar-gr10-test-{}-{n}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);
             std::fs::create_dir_all(&root).unwrap();
             let f = Self {
@@ -910,7 +925,10 @@ mod tests {
         }
 
         fn set_devnum(&self, addr: u32) {
-            self.put("sys/bus/usb/devices/1-1.5/devnum", addr.to_string().as_bytes());
+            self.put(
+                "sys/bus/usb/devices/1-1.5/devnum",
+                addr.to_string().as_bytes(),
+            );
         }
 
         fn set_display(&self, vrr_edid: bool, model: u8) {
@@ -974,9 +992,8 @@ mod tests {
             bytes[129] = 0x03;
             bytes[130] = 15;
             bytes[132] = 0x6a; // tag=3 (VSDB), len=10
-            bytes[133..143].copy_from_slice(&[
-                0xd8, 0x5d, 0xc4, 0x01, 0x00, 0x00, 0x00, 0x00, 0x28, 0x78,
-            ]);
+            bytes[133..143]
+                .copy_from_slice(&[0xd8, 0x5d, 0xc4, 0x01, 0x00, 0x00, 0x00, 0x00, 0x28, 0x78]);
             fix_checksum(&mut bytes[128..256]);
         }
         bytes
@@ -985,8 +1002,14 @@ mod tests {
     #[test]
     fn disabled_or_vrr_off_is_zero_side_effect_noop() {
         let cancelled = AtomicBool::new(false);
-        assert_eq!(run_live(false, true, &cancelled), Outcome::Skipped(SkipReason::Disabled));
-        assert_eq!(run_live(true, false, &cancelled), Outcome::Skipped(SkipReason::Disabled));
+        assert_eq!(
+            run_live(false, true, &cancelled),
+            Outcome::Skipped(SkipReason::Disabled)
+        );
+        assert_eq!(
+            run_live(true, false, &cancelled),
+            Outcome::Skipped(SkipReason::Disabled)
+        );
         assert_eq!(Outcome::Skipped(SkipReason::Disabled).user_warning(), None);
     }
 
@@ -1001,7 +1024,10 @@ mod tests {
         let (id_vrr, adv_vrr) = parse_edid(&make_edid(true, 37)).unwrap();
         let (id_novrr, adv_novrr) = parse_edid(&make_edid(false, 37)).unwrap();
         assert_eq!(id_vrr.len(), 64);
-        assert_eq!(id_vrr, id_novrr, "same panel keeps identity even when VRR block drops");
+        assert_eq!(
+            id_vrr, id_novrr,
+            "same panel keeps identity even when VRR block drops"
+        );
         assert!(adv_vrr);
         assert!(!adv_novrr);
         assert!(parse_edid(&[0u8; 128]).is_none());
@@ -1179,7 +1205,11 @@ enp1s0\t00000000\t0104A8C0\t0003\t0\t0\t100\t00000000
         let eth3 = || {
             let n = eth_reads.get() + 1;
             eth_reads.set(n);
-            if n == 2 { None } else { Some("eth0".to_owned()) }
+            if n == 2 {
+                None
+            } else {
+                Some("eth0".to_owned())
+            }
         };
         let ok_reset = |_: &Path, _: u32, _: u32, safe: &dyn Fn() -> bool| -> i32 {
             if !safe() {
