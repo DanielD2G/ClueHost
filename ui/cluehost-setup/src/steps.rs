@@ -19,7 +19,7 @@ use crate::args::{Args, Mode};
 use crate::certs::{self, Record, Signer, Signers};
 use crate::payload::{self, Source};
 use crate::plan::{self, Existing, Names};
-use crate::{conf, logln, system};
+use crate::{conf, gamepad, logln, system};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -108,6 +108,9 @@ pub struct Outcome {
     /// Things that didn't work but don't stop ClueHost from running (a driver that didn't
     /// install), in words for the person.
     pub warnings: Vec<String>,
+    /// What the person should know that isn't a problem: a driver that was already here and
+    /// stays, say.
+    pub notes: Vec<String>,
 }
 
 /// Everything an install or uninstall needs to know.
@@ -128,6 +131,12 @@ pub struct Job {
     pub gamepad_signer: Option<String>,
     /// Who signed the driver packages (`certs.rs`).
     pub signers: Signers,
+    /// What installing does with the virtual gamepad here (`None` without a package to install).
+    pub gamepad_plan: Option<gamepad::Plan>,
+    /// Uninstall: an install of this product put the virtual gamepad driver here.
+    pub gamepad_ours: bool,
+    /// Uninstall: a virtual gamepad root device is active on this PC.
+    pub gamepad_present: bool,
 }
 
 impl Job {
@@ -149,6 +158,17 @@ impl Job {
         };
         let gamepad_signer = crate::gamepad::local_signer(drivers.as_ref());
         let signers = Signers::read(drivers.as_ref());
+        let gamepad_plan = match args.mode() {
+            _ if args.skip_drivers || signers.gamepad == Some(Signer::Unsigned) => None,
+            Mode::Uninstall => None,
+            _ => gamepad::Plan::for_payload(drivers.as_ref()),
+        };
+        let (gamepad_ours, gamepad_present) = if args.mode() == Mode::Uninstall {
+            let present = gamepad::active_drivers().is_some_and(|d| !d.is_empty());
+            (plan::gamepad_installed(&names), present)
+        } else {
+            (false, false)
+        };
         let autostart = match &existing {
             _ if args.no_autostart => false,
             Existing::Installer { autostart, .. } => *autostart,
@@ -159,13 +179,16 @@ impl Job {
             dir,
             existing,
             autostart,
-            keep_config: args.keep_config,
+            keep_config: !args.delete_config,
             port: args.port.unwrap_or(conf::DEFAULT_PORT),
             skip_drivers: args.skip_drivers,
             no_start: args.no_start,
             no_shortcuts: args.no_shortcuts,
             gamepad_signer,
             signers,
+            gamepad_plan,
+            gamepad_ours,
+            gamepad_present,
             payload,
         }
     }
@@ -185,9 +208,21 @@ impl Job {
         Self::trust_to_add(self.signers.display.as_ref(), certs::DISPLAY_CATALOG, self.skip_drivers)
     }
 
-    /// The same for the gamepad driver's signer.
+    /// The same for the gamepad driver's signer, only when this package's driver is the one that
+    /// goes in: a gamepad already running an equal or newer driver stays, and nothing is trusted.
     pub fn gamepad_trust_to_add(&self) -> Option<&Signer> {
+        if !matches!(self.gamepad_plan, Some(gamepad::Plan::Install)) {
+            return None;
+        }
         Self::trust_to_add(self.signers.gamepad.as_ref(), certs::GAMEPAD_CATALOG, self.skip_drivers)
+    }
+
+    /// The virtual gamepad driver this PC already runs and that installing keeps.
+    pub fn gamepad_kept(&self) -> Option<&gamepad::ActiveDriver> {
+        match &self.gamepad_plan {
+            Some(gamepad::Plan::Keep(d)) if !self.skip_drivers => Some(d),
+            _ => None,
+        }
     }
 
     fn trust_to_add<'a>(signer: Option<&'a Signer>, catalog: &str, skip_drivers: bool) -> Option<&'a Signer> {
@@ -202,16 +237,39 @@ impl Job {
     }
 }
 
+/// Installing or removing drivers, for the words of what went wrong.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DriverAction {
+    Install,
+    Remove,
+}
+
 /// What the driver scripts printed, read for restarts and warnings.
-fn read_driver_output(text: &str, outcome: &mut Outcome) {
+fn read_driver_output(text: &str, action: DriverAction, outcome: &mut Outcome) {
     if text.contains("RESTART_REQUIRED") {
         outcome.restart_required = true;
     }
+    let failed = match action {
+        DriverAction::Install => "didn't install",
+        DriverAction::Remove => "couldn't be removed",
+    };
     if text.contains("VIRTUAL_DISPLAY_DRIVER_WARNING") {
-        outcome.warnings.push("The virtual display driver didn't install. The log has the details.".into());
+        outcome.warnings.push(format!("The virtual display driver {failed}. The log has the details."));
     }
     if text.contains("VIRTUAL_GAMEPAD_DRIVER_WARNING") {
-        outcome.warnings.push("The virtual gamepad driver didn't install. The log has the details.".into());
+        outcome.warnings.push(format!("The virtual gamepad driver {failed}. The log has the details."));
+    }
+}
+
+/// The note for a virtual gamepad driver that was here before ClueHost and stays.
+fn gamepad_kept_note(driver: Option<&gamepad::ActiveDriver>, removing: bool) -> String {
+    let which = driver
+        .map(|d| format!("The virtual gamepad driver already on this PC (version {})", gamepad::format_version(&d.version)))
+        .unwrap_or_else(|| "The virtual gamepad driver already on this PC".into());
+    if removing {
+        "The virtual gamepad driver stays: it was on this PC before ClueHost, which didn't install it.".into()
+    } else {
+        format!("{which} is as new as ClueHost's, so it stays and no certificate was added.")
     }
 }
 
@@ -356,6 +414,7 @@ pub fn uninstall(job: &Job, report: &mut dyn FnMut(Report)) -> Result<Outcome, S
     let _ = plan::set_run_at_login(&job.names, &job.app(), false);
     plan::remove_script_login_entries(&job.names, &job.dir);
     let certificates = certs::remembered(&plan::product_key(&job.names));
+    let gamepad_ours = plan::gamepad_installed(&job.names);
     plan::unregister(&job.names);
 
     report(Report::removing(Phase::Drivers, 0.));
@@ -367,17 +426,28 @@ pub fn uninstall(job: &Job, report: &mut dyn FnMut(Report)) -> Result<Outcome, S
         let display = job.dir.join(r"drivers\sunshine\install.ps1");
         if display.is_file() {
             if let Ok(out) = system::powershell_file(&display, &["-Uninstall"]) {
-                read_driver_output(&out.text, &mut outcome);
+                read_driver_output(&out.text, DriverAction::Remove, &mut outcome);
             }
         }
+        // Only a gamepad driver an install of ClueHost put here: its root device and its Driver
+        // Store package (a package left staged would stop a later install from recreating the
+        // device). One that was here before ClueHost stays as it was found.
         let gamepad = job.dir.join(r"drivers\vhf-gamepad\install.ps1");
         let gamepad_cleanup = job.dir.join(r"drivers\vhf-gamepad\cleanup.ps1");
-        if gamepad.is_file() {
-            if let Ok(out) = system::powershell_file(&gamepad, &["-Uninstall", "-InstallerBestEffort"]) {
-                read_driver_output(&out.text, &mut outcome);
+        let remove_store = ["-InstallerBestEffort", "-RemoveDriverStorePackage", "1"];
+        if !gamepad_ours {
+            logln!("drivers: the virtual gamepad driver wasn't installed by ClueHost; it stays");
+            if job.gamepad_present {
+                outcome.notes.push(gamepad_kept_note(None, true));
+            }
+        } else if gamepad.is_file() {
+            if let Ok(out) = system::powershell_file(&gamepad, &[&["-Uninstall"][..], &remove_store[..]].concat()) {
+                read_driver_output(&out.text, DriverAction::Remove, &mut outcome);
             }
         } else if gamepad_cleanup.is_file() {
-            let _ = system::powershell_file(&gamepad_cleanup, &["-InstallerBestEffort"]);
+            if let Ok(out) = system::powershell_file(&gamepad_cleanup, &remove_store) {
+                read_driver_output(&out.text, DriverAction::Remove, &mut outcome);
+            }
         }
         // Out of the stores the install added them to, back into the ones that had them
         // before (the gamepad's uninstall leaves its certificate; the display driver's removes
@@ -452,16 +522,37 @@ fn run_drivers(job: &Job, display: bool, outcome: &mut Outcome) -> Result<(), St
     if display {
         note(job.signers.display.as_ref(), certs::DISPLAY_CATALOG);
     }
-    if gamepad {
-        note(job.signers.gamepad.as_ref(), certs::GAMEPAD_CATALOG);
-        if let Some(thumbprint) = job.gamepad_signer.as_deref() {
-            logln!("drivers: the gamepad script may trust its certificate {thumbprint}");
+    // Asked again now, from the files just written: the same rule the gamepad's script applies.
+    let gamepad_plan = if gamepad { gamepad::Plan::for_payload(Some(&Source::Dir(job.dir.clone()))) } else { None };
+    match &gamepad_plan {
+        Some(gamepad::Plan::Install) => {
+            note(job.signers.gamepad.as_ref(), certs::GAMEPAD_CATALOG);
+            if let Some(thumbprint) = job.gamepad_signer.as_deref() {
+                logln!("drivers: the gamepad script may trust its certificate {thumbprint}");
+            }
         }
+        Some(gamepad::Plan::Keep(active)) => {
+            logln!("drivers: the active virtual gamepad driver {} stays", gamepad::format_version(&active.version));
+        }
+        None => {}
     }
     let script_args = driver_args(display, gamepad, job.gamepad_signer.as_deref());
     let script_args: Vec<&str> = script_args.iter().map(String::as_str).collect();
     let out = system::powershell_file(&script, &script_args).map_err(|e| format!("Couldn't run the driver setup: {e}"))?;
-    read_driver_output(&out.text, outcome);
+    read_driver_output(&out.text, DriverAction::Install, outcome);
+    match &gamepad_plan {
+        // Ours now: the uninstaller removes it. A kept driver isn't marked (an earlier install's
+        // mark stays).
+        Some(gamepad::Plan::Install) if !out.text.contains("VIRTUAL_GAMEPAD_DRIVER_WARNING") => {
+            if let Err(e) = plan::mark_gamepad_installed(&job.names) {
+                logln!("drivers: couldn't note the gamepad driver as installed: {e}");
+            }
+        }
+        Some(gamepad::Plan::Keep(active)) if !plan::gamepad_installed(&job.names) => {
+            outcome.notes.push(gamepad_kept_note(Some(active), false));
+        }
+        _ => {}
+    }
     if job.gamepad_unsigned() {
         logln!("drivers: this build's virtual gamepad driver isn't signed; not installing it");
         outcome.warnings.push("This build's virtual gamepad driver isn't signed, so controllers won't work.".into());
@@ -554,10 +645,65 @@ mod tests {
     #[test]
     fn driver_markers() {
         let mut o = Outcome::default();
-        read_driver_output("[SunshineVirtualDisplay] VIRTUAL_DISPLAY_RESTART_REQUIRED: x", &mut o);
+        read_driver_output("[SunshineVirtualDisplay] VIRTUAL_DISPLAY_RESTART_REQUIRED: x", DriverAction::Install, &mut o);
         assert!(o.restart_required && o.warnings.is_empty());
-        read_driver_output("WARNING: VIRTUAL_GAMEPAD_DRIVER_WARNING: consent", &mut o);
-        assert_eq!(o.warnings.len(), 1);
+        read_driver_output("WARNING: VIRTUAL_GAMEPAD_DRIVER_WARNING: consent", DriverAction::Install, &mut o);
+        assert_eq!(o.warnings, vec!["The virtual gamepad driver didn't install. The log has the details."]);
+        // An uninstall says what it couldn't remove, not that something didn't install.
+        let mut o = Outcome::default();
+        read_driver_output("VIRTUAL_GAMEPAD_DRIVER_WARNING: x\nVIRTUAL_DISPLAY_DRIVER_WARNING: y", DriverAction::Remove, &mut o);
+        assert_eq!(
+            o.warnings,
+            vec![
+                "The virtual display driver couldn't be removed. The log has the details.",
+                "The virtual gamepad driver couldn't be removed. The log has the details.",
+            ]
+        );
+        // The marker the gamepad script prints when it keeps an active driver is not a warning.
+        let mut o = Outcome::default();
+        read_driver_output("VIRTUAL_GAMEPAD_DRIVER_KEPT: an equal or newer driver is active", DriverAction::Install, &mut o);
+        assert!(o.warnings.is_empty() && !o.restart_required);
+    }
+
+    #[test]
+    fn kept_gamepad_notes_say_what_stays_and_why() {
+        let d = gamepad::ActiveDriver { version: [0, 1, 0, 92], signer: String::new() };
+        assert_eq!(
+            gamepad_kept_note(Some(&d), false),
+            "The virtual gamepad driver already on this PC (version 0.1.0.92) is as new as ClueHost's, so it stays and no certificate was added."
+        );
+        assert_eq!(
+            gamepad_kept_note(None, true),
+            "The virtual gamepad driver stays: it was on this PC before ClueHost, which didn't install it."
+        );
+    }
+
+    fn job_with(plan: Option<gamepad::Plan>, gamepad: Option<Signer>) -> Job {
+        let args = Args::parse(Vec::<std::ffi::OsString>::new(), "cluehost-setup").unwrap();
+        let mut job = Job::from_args(&Args { skip_drivers: true, ..args });
+        job.skip_drivers = false;
+        job.signers.gamepad = gamepad;
+        job.gamepad_plan = plan;
+        job
+    }
+
+    #[test]
+    fn the_gamepad_notice_follows_the_plan() {
+        // A thumbprint no store has, so installing would add it.
+        let signer = Signer::Signed {
+            thumbprint: "00000000000000000000000000000000000000AB".into(),
+            subject: "CN=ClueHost Driver Signing".into(),
+            self_signed: true,
+        };
+        let kept = gamepad::ActiveDriver { version: [0, 1, 0, 92], signer: "CN=Nonary".into() };
+        let job = job_with(Some(gamepad::Plan::Install), Some(signer.clone()));
+        assert_eq!(job.gamepad_trust_to_add(), Some(&signer));
+        assert_eq!(job.gamepad_kept(), None);
+        let job = job_with(Some(gamepad::Plan::Keep(kept.clone())), Some(signer.clone()));
+        assert_eq!(job.gamepad_trust_to_add(), None, "a kept driver trusts nothing");
+        assert_eq!(job.gamepad_kept(), Some(&kept));
+        let job = job_with(None, Some(signer));
+        assert_eq!(job.gamepad_trust_to_add(), None);
     }
 
     #[test]

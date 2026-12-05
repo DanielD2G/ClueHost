@@ -42,6 +42,8 @@ Every driver ClueHost uses ships in the setup; nothing comes from Vibepollo. The
 - Without the pin or the secrets (a fork, or before the certificate exists), `sign-gamepad.ps1` warns and changes nothing. The catalog stays unsigned, `build.ps1` warns, and the setup leaves the driver out, saying so on the install screen ("Not in this build: its driver isn't signed, so controllers won't work").
 - [`tools/clue/new-signing-cert.ps1`](../../tools/clue/new-signing-cert.ps1) created the certificate, once (2026-12-04; `-Rotate` makes a new one). It makes the certificate in memory (no store is touched), saves the PFX outside the repository, sets the two secrets with `gh secret set`, and writes the thumbprint into `install.ps1` for you to commit.
 - **Installing it later**, without reinstalling ClueHost: `ClueHostSetup.exe --gamepad-only`, or the copy in the install folder, `C:\ClueHost\uninstall.exe --gamepad-only`, also with `--silent`. It shows the certificate and **Install**.
+- **A gamepad driver already on the PC.** If a virtual gamepad root device already runs an equal or newer driver (Vibepollo's, say), it stays: the setup doesn't install ClueHost's and trusts nothing for it, and the install screen says so instead of showing the certificate. Otherwise ClueHost's driver goes in, also when an uninstall left an equal package staged in the Driver Store: the root device is created again (`Test-ActiveGamepadDeviceRetained` in the package's `install.ps1`; the setup asks Windows the same question first, in `ui/cluehost-setup/src/gamepad.rs`).
+- **On uninstall**, `uninstall.exe` removes the gamepad driver only if an install of ClueHost put it there (`HKLM\SOFTWARE\ClueHost\GamepadDriverInstalled`): its root device and its Driver Store package, and its certificate from the stores the install added it to. A gamepad driver that was there before ClueHost stays, and the uninstaller says so.
 
 **Certificates on uninstall.** Before the drivers install, the installer notes, per certificate, which of `Root` and `TrustedPublisher` already had it (`HKLM\SOFTWARE\ClueHost\Certificates`). It notes this at the first install and again for `--gamepad-only`; later updates keep the first note. `uninstall.exe` then takes each certificate out of the stores the install added it to, and puts it back into the ones that already had it. The display driver's own uninstall removes its certificate even if it was trusted before, so this step puts it back.
 
@@ -69,7 +71,7 @@ Four screens, one main action each. <kbd>Enter</kbd> presses it, <kbd>Esc</kbd> 
 
 | Screen | Install | Uninstall |
 |---|---|---|
-| Start | Location (**Change**), **Start with Windows**, the **Virtual display driver** and **Virtual gamepad driver** certificate notices (each only while its certificate isn't trusted yet, see [Drivers](#drivers)), **Install** (or **Update**) | **Keep settings and paired devices**, **Remove** |
+| Start | Location (**Change**), **Start with Windows**, the **Virtual display driver** and **Virtual gamepad driver** certificate notices (each only while its certificate isn't trusted yet and its driver will be installed; a gamepad driver that stays is shown as such, see [Drivers](#drivers)), **Install** (or **Update**) | **Keep settings and paired devices**, **Remove** |
 | Working | progress bar and five steps | the same steps, removing |
 | Done | **Open ClueHost**, or **Restart now** when a driver needs it | **Close**, or **Restart now** |
 | Failed | the error, **Open log**, **Close** | the same |
@@ -84,7 +86,7 @@ All the screens are in [`installer/screenshots`](installer/screenshots).
 ClueHostSetup.exe [--silent] [--dir <folder>] [--no-autostart] [--launch] [--allow-downgrade]
                   [--skip-drivers] [--log <file>]
 ClueHostSetup.exe --gamepad-only [--silent]
-uninstall.exe     [--silent] [--keep-config] [--log <file>]
+uninstall.exe     [--silent] [--delete-config] [--log <file>]
 ClueHostSetup.exe --uninstall ...   same as uninstall.exe
 ClueHostSetup.exe --help           the switches, and the certificates installing trusts
 ```
@@ -100,7 +102,7 @@ ClueHostSetup.exe --help           the switches, and the certificates installing
 | `--help` (also `/?`) | The switches, and the certificates installing trusts, with their thumbprints. |
 | `--skip-drivers` (also `/skip-drivers`) | Don't install or remove drivers. |
 | `--log <file>` (also `/log`) | Log file. Default: `%TEMP%\ClueHostSetup.log` (the elevated user's TEMP). |
-| `--keep-config` | Uninstall: keep `config\` (settings, paired devices, apps). |
+| `--delete-config` | Uninstall: delete `config\` too (settings, paired devices, apps). Without it they stay, in the window too (**Keep settings and paired devices** starts on). `--keep-config`, the old switch, is accepted and changes nothing. |
 
 It asks for elevation (UAC) itself if it doesn't have it. Only one setup runs at a time.
 
@@ -193,7 +195,7 @@ These switches are for development. They let several test installs live next to 
 | `--no-start` | Don't start the service. |
 | `--no-shortcuts` | No shortcuts. |
 | `--payload <folder or zip>` | Install from there instead of the embedded payload (`uninstall.exe` can then install). |
-| `--preview <screen>` | Show a screen with sample data, no elevation, no changes: `install`, `update`, `gamepad`, `progress`, `done`, `done-restart`, `done-warning`, `failed`, `uninstall`, `removing`, `removed`. |
+| `--preview <screen>` | Show a screen with sample data, no elevation, no changes: `install`, `install-kept` (a PC whose gamepad driver stays), `update`, `gamepad`, `progress`, `done`, `done-restart`, `done-warning`, `failed`, `uninstall`, `removing`, `removed`. |
 | `--pack <folder> <zip>` | Build a payload zip (used by `build.ps1`). |
 
 For example, a test install that uninstalls cleanly:
@@ -203,7 +205,7 @@ For example, a test install that uninstalls cleanly:
 C:\Temp\clue-t1\uninstall.exe --silent --test-id t1 --skip-drivers
 ```
 
-`cargo test -p cluehost-setup` covers the arguments, the config defaults and top-up, the payload (safe paths, `config\` kept, stale files removed), the progress spans, versions, the gamepad certificate (which thumbprint, the driver script's arguments), `signers.txt` and the certificate notes. `packaging/windows/test_gamepad_certificate_trust.ps1` checks the gamepad script's trust rules with every store and driver call mocked, including that an empty pin trusts nothing.
+`cargo test -p cluehost-setup` covers the arguments, the config defaults and top-up, the payload (safe paths, `config\` kept, stale files removed), the progress spans, versions, the gamepad certificate (which thumbprint, the driver script's arguments), `signers.txt`, the certificate notes, the gamepad plan (an active equal or newer driver is kept and trusts nothing; a staged-only one doesn't count) and the uninstall wording. `packaging/windows/test_gamepad_certificate_trust.ps1` checks the gamepad script's trust rules with every store and driver call mocked, including that an empty pin trusts nothing and that a package left staged by an uninstall gets its root device back. `packaging/windows/test_driver_install_safety.ps1` checks `Test-ActiveGamepadDeviceRetained`.
 
 To try the driver step without installing a driver, use a `--payload` folder whose `drivers\install-bundled-drivers.ps1`, `drivers\sunshine\install.ps1` and `drivers\vhf-gamepad\install.ps1` only log their arguments, with a made-up `catalog_signer_thumbprint` in `release-lock.json` and a matching line in `drivers\signers.txt`. Use thumbprints no store has, or ones already in both stores, so the test changes no trust.
 
@@ -215,7 +217,7 @@ The installer from Vibepollo (WiX MSI and a WPF bootstrapper) had these options.
 |---|---|
 | Install folder | Kept: **Change** on the first screen, `--dir`. |
 | Start the app with Windows | Kept: **Start with Windows**, `--no-autostart`. |
-| Remove settings when uninstalling | Kept, reversed: **Keep settings and paired devices**, `--keep-config`. |
+| Remove settings when uninstalling | Kept, reversed: **Keep settings and paired devices** (on by default), `--delete-config`. |
 | Firewall rule checkbox | Always on. Without it Clue can't find the host. |
 | Virtual display driver choice (Sunshine driver or legacy SudoVDA) | Always the Sunshine virtual display driver. SudoVDA isn't shipped. |
 | Gamepad driver checkbox and the certificate consent page | Always installed, signed with ClueHost's certificate, which the install screen shows while it isn't trusted; `--gamepad-only` to install it again later. |
@@ -226,5 +228,5 @@ The installer from Vibepollo (WiX MSI and a WPF bootstrapper) had these options.
 | Migrate the config from Sunshine or Apollo | Left out. ClueHost has its own config; an install.sh install is upgraded in place. |
 | Playnite plugin and launcher | Left out. The game library is ClueHost's own. |
 | Docs, website and support shortcuts | Left out. Only the ClueHost shortcut. |
-| Uninstall: remove the display driver, remove the gamepad driver, factory reset | Automatic: the drivers go unless Vibepollo still uses them. **Keep settings** replaces factory reset. |
+| Uninstall: remove the display driver, remove the gamepad driver, factory reset | Automatic: the display driver goes unless Vibepollo still uses it; the gamepad driver goes only if ClueHost installed it. **Keep settings** replaces factory reset. |
 | Save logs | Always: `%TEMP%\ClueHostSetup.log`. |

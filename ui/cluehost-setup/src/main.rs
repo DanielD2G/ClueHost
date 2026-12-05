@@ -173,6 +173,9 @@ fn silent(job: &Job, args: &Args) -> i32 {
             for w in &outcome.warnings {
                 logln!("warning: {w}");
             }
+            for n in &outcome.notes {
+                logln!("note: {n}");
+            }
             if args.launch && args.mode() == Mode::Install {
                 system::open_as_user(&job.dir.join("cluehost-app.exe"));
             }
@@ -228,7 +231,7 @@ fn help_text(job: &Job) -> String {
     let mut text = String::from(
         "ClueHostSetup.exe [--silent] [--dir <folder>] [--no-autostart] [--launch] [--allow-downgrade] [--log <file>]\n\
          ClueHostSetup.exe --gamepad-only [--silent]\n\
-         uninstall.exe [--silent] [--keep-config] [--log <file>]\n\n\
+         uninstall.exe [--silent] [--delete-config] [--log <file>]\n\n\
          Exit codes: 0 done, 3010 restart needed, 1603 failed, 1602 cancelled, 1618 another setup is \
          running, 1638 a newer version is installed, 1639 bad command line.\n",
     );
@@ -242,7 +245,14 @@ fn help_text(job: &Job) -> String {
     };
     text.push_str(&line("virtual display", job.signers.display.as_ref()));
     text.push_str(&line("virtual gamepad (controllers)", job.signers.gamepad.as_ref()));
-    text.push_str("Uninstalling takes them out of the stores installing added them to.\n");
+    if let Some(kept) = job.gamepad_kept() {
+        text.push_str(&format!(
+            "  This PC already runs virtual gamepad driver {}: it stays, and nothing is trusted for it.\n",
+            crate::gamepad::format_version(&kept.version)
+        ));
+    }
+    text.push_str("Uninstalling takes them out of the stores installing added them to, and removes only the drivers ClueHost installed.\n");
+    text.push_str("Uninstalling keeps the settings and paired devices; --delete-config removes them too.\n");
     text.push_str("\nMore in docs/clue/installer.md.");
     text
 }
