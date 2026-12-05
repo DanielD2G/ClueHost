@@ -982,8 +982,15 @@ impl App {
             streaming.curtain_down(),
             streaming.mic_only(),
         );
-        if !orb_visible || matches!(kind, SDL_EVENT_WINDOW_FOCUS_LOST | SDL_EVENT_WINDOW_MOUSE_LEAVE) {
-            self.overlay.floating_orb.pointer_down = false;
+        if (!orb_visible
+            || matches!(
+                kind,
+                SDL_EVENT_WINDOW_FOCUS_LOST | SDL_EVENT_WINDOW_MOUSE_LEAVE
+            ))
+            && self.overlay.floating_orb.reset_interaction()
+        {
+            self.gui.pointer_gone();
+            streaming.needs_redraw = true;
         }
         if orb_visible
             && matches!(
@@ -994,24 +1001,35 @@ impl App {
             let scale = Scale::of(self.window);
             let zoom = self.gui.ctx.zoom_factor().max(0.01);
             // SAFETY: union member matches the mouse event variant checked above.
-            let (mx, my) = unsafe {
+            let orb_event = unsafe {
                 if kind == SDL_EVENT_MOUSE_MOTION {
-                    (event.motion.x, event.motion.y)
+                    let p = scale.point(event.motion.x, event.motion.y);
+                    ui::stream_hud::OrbMouseEvent::Motion {
+                        pos: egui::Pos2::new(p.x / zoom, p.y / zoom),
+                        buttons_down: event.motion.state.0 != 0,
+                    }
                 } else {
-                    (event.button.x, event.button.y)
+                    let p = scale.point(event.button.x, event.button.y);
+                    let pos = egui::Pos2::new(p.x / zoom, p.y / zoom);
+                    let primary = i32::from(event.button.button) == SDL_BUTTON_LEFT;
+                    if kind == SDL_EVENT_MOUSE_BUTTON_DOWN {
+                        ui::stream_hud::OrbMouseEvent::ButtonDown { pos, primary }
+                    } else {
+                        ui::stream_hud::OrbMouseEvent::ButtonUp { pos, primary }
+                    }
                 }
             };
-            let p = scale.point(mx, my);
-            let pt = egui::Pos2::new(p.x / zoom, p.y / zoom);
-            if self.overlay.floating_orb.captures_pointer(pt) {
-                if kind == SDL_EVENT_MOUSE_BUTTON_DOWN {
-                    self.overlay.floating_orb.pointer_down = true;
-                } else if kind == SDL_EVENT_MOUSE_BUTTON_UP {
-                    self.overlay.floating_orb.pointer_down = false;
+            match self.overlay.floating_orb.route_mouse_event(orb_event) {
+                ui::stream_hud::OrbPointerRouting::ConsumeInOrb => {
+                    self.gui.handle(event, scale);
+                    streaming.needs_redraw = true;
+                    return;
                 }
-                self.gui.handle(event, scale);
-                streaming.needs_redraw = true;
-                return;
+                ui::stream_hud::OrbPointerRouting::PassToStreamAndClearHover => {
+                    self.gui.pointer_gone();
+                    streaming.needs_redraw = true;
+                }
+                ui::stream_hud::OrbPointerRouting::PassToStream => {}
             }
         }
         // Microphone only's window has its own buttons; its chords still reach the stream. The

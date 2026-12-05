@@ -404,9 +404,16 @@ pub(crate) fn draw_overlay(gui: &mut Gui, window: *mut SDL_Window, renderer: *mu
             && ui::stream_hud::floating_orb(&ctx, &mut overlay.floating_orb)
                 == ui::stream_hud::FloatingButtonAction::OpenControlCenter
         {
+            overlay.floating_orb.reset_interaction();
             s.toggle_menu(window, pads);
         }
     });
+    if (!floating_orb_shown && overlay.floating_orb.reset_interaction())
+        || std::mem::take(&mut overlay.floating_orb.clear_hover_after_snap)
+    {
+        gui.pointer_gone();
+        s.needs_redraw = true;
+    }
     if s.menu_visible || overlay.menu_was_visible {
         gui.platform(window, &output.platform_output);
     }

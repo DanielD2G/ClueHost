@@ -200,6 +200,26 @@ pub enum FloatingButtonAction {
     OpenControlCenter,
 }
 
+/// Classification of a stream-window mouse event for [`FloatingOrbState::route_mouse_event`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OrbMouseEvent {
+    Motion { pos: egui::Pos2, buttons_down: bool },
+    ButtonDown { pos: egui::Pos2, primary: bool },
+    ButtonUp { pos: egui::Pos2, primary: bool },
+}
+
+/// How the stream event loop should route a mouse event while the floating orb is visible.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OrbPointerRouting {
+    /// Forward the event straight to the remote stream without waking egui.
+    PassToStream,
+    /// Inject `egui::Event::PointerGone` + redraw to clear orb hover/tooltip, and still forward
+    /// the current event to the remote stream.
+    PassToStreamAndClearHover,
+    /// Route the event to egui for the floating orb and consume it (do not leak to the PC).
+    ConsumeInOrb,
+}
+
 /// Persistent per-stream state for the optional floating draggable Control Center orb.
 #[derive(Clone, Copy, Debug)]
 pub struct FloatingOrbState {
@@ -208,9 +228,15 @@ pub struct FloatingOrbState {
     pub norm_y: f32,
     /// True while the user is actively dragging the orb.
     pub dragging: bool,
-    /// True from mouse-down on the orb until mouse-up (or focus loss) so fast same-frame drags
-    /// never leak motion events to the stream before the next egui frame runs.
+    /// True from primary mouse-down on the orb until primary mouse-up (or focus loss) so fast
+    /// same-frame drags never leak motion events to the stream before the next egui frame runs.
     pub pointer_down: bool,
+    /// True while egui last saw the pointer hovering/pressing the orb, so leaving or hiding
+    /// injects `egui::Event::PointerGone` to clear hover highlight and tooltip.
+    pub hovered: bool,
+    /// Set when releasing a drag snaps the orb away from the cursor so the overlay clears egui's
+    /// stale hover/tooltip on the very next pass.
+    pub clear_hover_after_snap: bool,
     /// Accumulated pointer movement during the current press.
     pub drag_distance: f32,
     /// Last rendered screen-space rect for mouse hit-testing in the stream event loop.
@@ -225,6 +251,8 @@ impl Default for FloatingOrbState {
             norm_y: 0.18,
             dragging: false,
             pointer_down: false,
+            hovered: false,
+            clear_hover_after_snap: false,
             drag_distance: 0.0,
             last_rect: None,
         }
@@ -272,10 +300,77 @@ impl FloatingOrbState {
         }
     }
 
-    /// Returns whether window point `(x, y)` (in egui points) lies over the orb (with a small
-    /// tolerance pad) or a drag/press is currently active.
-    pub fn captures_pointer(&self, point: egui::Pos2) -> bool {
-        self.dragging || self.pointer_down || self.last_rect.is_some_and(|r| r.expand(4.0).contains(point))
+    /// Returns whether `point` (in egui points) lies over the orb with a small tolerance pad.
+    pub fn over_orb(&self, point: egui::Pos2) -> bool {
+        self.last_rect.is_some_and(|r| r.expand(4.0).contains(point))
+    }
+
+    /// Pure pointer-routing decision for stream mouse events while the floating orb is visible.
+    ///
+    /// - Only primary `ButtonDown` inside the orb starts an orb press (`pointer_down`).
+    /// - Only primary `ButtonUp` while `pointer_down || dragging` is claimed by the orb; external
+    ///   releases over the orb always pass through so remote buttons never stick held down.
+    /// - External drags (`Motion` with `buttons_down` while not pressing/dragging the orb) pass
+    ///   straight to the stream (clearing any stale hover once).
+    /// - Non-primary mouse buttons never alter `pointer_down` or `dragging` and pass through.
+    /// - Moving off the orb clears `hovered` and returns [`OrbPointerRouting::PassToStreamAndClearHover`]
+    ///   so the caller injects a single `egui::Event::PointerGone` to dismiss hover/tooltip.
+    pub fn route_mouse_event(&mut self, event: OrbMouseEvent) -> OrbPointerRouting {
+        match event {
+            OrbMouseEvent::ButtonDown { pos, primary } => {
+                if primary && self.over_orb(pos) {
+                    self.pointer_down = true;
+                    self.hovered = true;
+                    OrbPointerRouting::ConsumeInOrb
+                } else {
+                    OrbPointerRouting::PassToStream
+                }
+            }
+            OrbMouseEvent::ButtonUp { pos, primary } => {
+                if primary && (self.pointer_down || self.dragging) {
+                    self.pointer_down = false;
+                    self.hovered = self.over_orb(pos);
+                    OrbPointerRouting::ConsumeInOrb
+                } else {
+                    OrbPointerRouting::PassToStream
+                }
+            }
+            OrbMouseEvent::Motion { pos, buttons_down } => {
+                if self.pointer_down || self.dragging {
+                    self.hovered = true;
+                    return OrbPointerRouting::ConsumeInOrb;
+                }
+                if buttons_down {
+                    if self.hovered {
+                        self.hovered = false;
+                        return OrbPointerRouting::PassToStreamAndClearHover;
+                    }
+                    return OrbPointerRouting::PassToStream;
+                }
+                if self.over_orb(pos) {
+                    self.hovered = true;
+                    OrbPointerRouting::ConsumeInOrb
+                } else if self.hovered {
+                    self.hovered = false;
+                    OrbPointerRouting::PassToStreamAndClearHover
+                } else {
+                    OrbPointerRouting::PassToStream
+                }
+            }
+        }
+    }
+
+    /// Resets press/drag/hover state when the orb hides, loses focus, or the pointer leaves the
+    /// window. Returns `true` if egui had active hover/drag state and needs `Event::PointerGone`.
+    pub fn reset_interaction(&mut self) -> bool {
+        let had_state =
+            self.hovered || self.pointer_down || self.dragging || self.clear_hover_after_snap;
+        self.hovered = false;
+        self.pointer_down = false;
+        self.dragging = false;
+        self.drag_distance = 0.0;
+        self.clear_hover_after_snap = false;
+        had_state
     }
 }
 
@@ -328,14 +423,25 @@ pub fn floating_orb(ctx: &Context, state: &mut FloatingOrbState) -> FloatingButt
             if response.drag_stopped() {
                 let was_drag = state.drag_distance >= FLOATING_ORB_DRAG_THRESHOLD;
                 state.dragging = false;
+                state.pointer_down = false;
                 if was_drag {
                     state.snap_to_nearest_edge();
+                    let snapped = state.rect_in(viewport);
+                    state.last_rect = Some(snapped);
+                    let still_over = ctx
+                        .input(|i| i.pointer.latest_pos())
+                        .is_some_and(|p| snapped.expand(4.0).contains(p));
+                    if !still_over {
+                        state.hovered = false;
+                        state.clear_hover_after_snap = true;
+                    }
                 } else {
                     action = FloatingButtonAction::OpenControlCenter;
                 }
                 state.drag_distance = 0.0;
                 ctx.request_repaint();
             } else if response.clicked() && state.drag_distance < FLOATING_ORB_DRAG_THRESHOLD {
+                state.pointer_down = false;
                 action = FloatingButtonAction::OpenControlCenter;
             }
 
@@ -648,5 +754,124 @@ mod tests {
             out.textures_delta.clear();
         }
         assert_eq!(action, FloatingButtonAction::OpenControlCenter);
+    }
+
+    #[test]
+    fn floating_orb_pointer_routing_handles_hover_external_drag_right_click_and_reset() {
+        let vp = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
+        let mut orb = FloatingOrbState::default();
+        let rect = orb.rect_in(vp);
+        orb.last_rect = Some(rect);
+        let inside = rect.center();
+        let outside = egui::pos2(100.0, 100.0);
+
+        // 1. Hover enter consumes motion; hover leave clears hover once and passes to stream.
+        assert_eq!(
+            orb.route_mouse_event(OrbMouseEvent::Motion { pos: inside, buttons_down: false }),
+            OrbPointerRouting::ConsumeInOrb
+        );
+        assert!(orb.hovered);
+        assert_eq!(
+            orb.route_mouse_event(OrbMouseEvent::Motion { pos: outside, buttons_down: false }),
+            OrbPointerRouting::PassToStreamAndClearHover
+        );
+        assert!(!orb.hovered);
+        assert_eq!(
+            orb.route_mouse_event(OrbMouseEvent::Motion { pos: outside, buttons_down: false }),
+            OrbPointerRouting::PassToStream
+        );
+
+        // 2. External drag crossing over the orb and releasing on top of it NEVER swallows
+        // mouse-up or hijacks motion.
+        assert_eq!(
+            orb.route_mouse_event(OrbMouseEvent::Motion { pos: inside, buttons_down: true }),
+            OrbPointerRouting::PassToStream
+        );
+        assert_eq!(
+            orb.route_mouse_event(OrbMouseEvent::ButtonUp { pos: inside, primary: true }),
+            OrbPointerRouting::PassToStream
+        );
+        assert!(!orb.pointer_down && !orb.dragging);
+
+        // 3. Non-primary (right) click over orb passes through idle AND does not corrupt
+        // pointer_down during an active orb drag.
+        assert_eq!(
+            orb.route_mouse_event(OrbMouseEvent::ButtonDown { pos: inside, primary: false }),
+            OrbPointerRouting::PassToStream
+        );
+        assert!(!orb.pointer_down);
+        assert_eq!(
+            orb.route_mouse_event(OrbMouseEvent::ButtonDown { pos: inside, primary: true }),
+            OrbPointerRouting::ConsumeInOrb
+        );
+        assert!(orb.pointer_down);
+        assert_eq!(
+            orb.route_mouse_event(OrbMouseEvent::ButtonDown { pos: inside, primary: false }),
+            OrbPointerRouting::PassToStream
+        );
+        assert_eq!(
+            orb.route_mouse_event(OrbMouseEvent::ButtonUp { pos: inside, primary: false }),
+            OrbPointerRouting::PassToStream
+        );
+        assert!(orb.pointer_down, "right-click must not clear active primary orb drag");
+        assert_eq!(
+            orb.route_mouse_event(OrbMouseEvent::Motion { pos: outside, buttons_down: true }),
+            OrbPointerRouting::ConsumeInOrb
+        );
+
+        // 4. Focus loss / mouse leave mid-drag clears pointer_down, dragging, drag_distance,
+        // and hover, signaling PointerGone exactly once.
+        orb.dragging = true;
+        orb.drag_distance = 42.0;
+        assert!(orb.reset_interaction());
+        assert!(!orb.pointer_down && !orb.dragging && !orb.hovered);
+        assert_eq!(orb.drag_distance, 0.0);
+        assert!(!orb.reset_interaction());
+    }
+
+    #[test]
+    fn floating_orb_post_drag_snap_away_requests_hover_clear() {
+        let vp = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
+        let ctx = Context::default();
+        theme::apply(&ctx);
+        let mut orb = FloatingOrbState::default();
+        let start = orb.rect_in(vp).center();
+        let mid = egui::pos2(920.0, 360.0); // closer to right edge -> snaps back to right edge away from mid
+
+        for (idx, events) in [
+            vec![],
+            vec![egui::Event::PointerMoved(start)],
+            vec![egui::Event::PointerButton {
+                pos: start,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            vec![egui::Event::PointerMoved(mid)],
+            vec![egui::Event::PointerButton {
+                pos: mid,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let input = egui::RawInput {
+                screen_rect: Some(vp),
+                time: Some(idx as f64 * 0.05),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                floating_orb(ui.ctx(), &mut orb);
+            });
+            out.textures_delta.clear();
+        }
+        assert!(!orb.dragging);
+        assert!(!orb.hovered);
+        assert!(orb.clear_hover_after_snap, "snapping away from cursor must schedule PointerGone");
+        assert!(!orb.over_orb(mid), "last_rect must reflect snapped position immediately");
     }
 }

@@ -8,10 +8,7 @@
 //! gracefully falling back to disabled (`is_active() == false`) under headless/gamescope/KMS
 //! environments so closing the window can never trap the user without a way to reopen.
 
-use std::sync::{
-    Arc, Mutex,
-    mpsc::{Receiver, Sender, channel},
-};
+use std::sync::mpsc::{Receiver, Sender, channel};
 
 use crate::hosts::Waker;
 use crate::strings::{tr, trf};
@@ -186,7 +183,10 @@ impl Drop for SystemTray {
 #[cfg(windows)]
 mod platform {
     use super::*;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    };
     use std::thread::JoinHandle;
     use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -200,8 +200,9 @@ mod platform {
         IDI_APPLICATION, LoadIconW, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, PostMessageW,
         PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow,
         SetMenuDefaultItem, SetWindowLongPtrW, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-        TrackPopupMenuEx, TranslateMessage, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_CONTEXTMENU,
-        WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW, WS_OVERLAPPED,
+        TrackPopupMenuEx, TranslateMessage, WINDOW_EX_STYLE, WM_APP, WM_CANCELMODE, WM_CLOSE,
+        WM_CONTEXTMENU, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
+        WS_OVERLAPPED,
     };
     use windows::core::{PCWSTR, w};
 
@@ -305,15 +306,13 @@ mod platform {
                 return;
             }
             if self.hwnd != 0 {
-                // SAFETY: posts WM_CLOSE to our dedicated tray message window so its thread runs
-                // Shell_NotifyIconW(NIM_DELETE), destroys the window, and exits GetMessageW cleanly.
+                let hwnd = Some(HWND(self.hwnd as *mut _));
+                // SAFETY: posts WM_CANCELMODE first so any open TrackPopupMenuEx modal menu on
+                // the tray thread dismisses immediately instead of blocking join(), then posts
+                // WM_CLOSE so the thread deletes the icon and exits GetMessageW cleanly.
                 unsafe {
-                    let _ = PostMessageW(
-                        Some(HWND(self.hwnd as *mut _)),
-                        WM_CLOSE,
-                        WPARAM(0),
-                        LPARAM(0),
-                    );
+                    let _ = PostMessageW(hwnd, WM_CANCELMODE, WPARAM(0), LPARAM(0));
+                    let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
                 }
             }
             if let Some(handle) = self.thread.take() {
@@ -573,8 +572,32 @@ mod platform {
             waker: Waker,
         ) -> Result<Self, String> {
             let tip = CString::new(copy.tooltip.as_str()).unwrap_or_default();
+            // Decode Nightjar's bundled logo into an RGBA surface so macOS Cocoa NSStatusItem
+            // and Linux StatusNotifierItem/AppIndicator display a visible icon (NULL creates a
+            // zero-width invisible item in SDL3's Cocoa backend).
+            const ICON_SIZE: usize = 64;
+            let rgba = crate::theme::logo_rgba(ICON_SIZE);
+            let icon_surface = if rgba.len() == ICON_SIZE * ICON_SIZE * 4 {
+                // SAFETY: `rgba` stays alive until `SDL_DestroySurface` runs right after
+                // `SDL_CreateTray`, which copies the pixels into its native platform icon.
+                unsafe {
+                    SDL_CreateSurfaceFrom(
+                        ICON_SIZE as i32,
+                        ICON_SIZE as i32,
+                        SDL_PIXELFORMAT_RGBA32,
+                        rgba.as_ptr() as *mut c_void,
+                        (ICON_SIZE * 4) as i32,
+                    )
+                }
+            } else {
+                std::ptr::null_mut()
+            };
             // SAFETY: called on the main SDL thread after `SDL_Init`.
-            let tray = unsafe { SDL_CreateTray(std::ptr::null_mut(), tip.as_ptr()) };
+            let tray = unsafe { SDL_CreateTray(icon_surface, tip.as_ptr()) };
+            if !icon_surface.is_null() {
+                // SAFETY: `icon_surface` was allocated above and is unused after `SDL_CreateTray`.
+                unsafe { SDL_DestroySurface(icon_surface) };
+            }
             if tray.is_null() {
                 return Err(crate::sdl::error());
             }
