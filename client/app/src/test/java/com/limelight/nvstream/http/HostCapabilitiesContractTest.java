@@ -103,6 +103,13 @@ public class HostCapabilitiesContractTest {
             case LAUNCH_CURTAIN: return "launch_curtain";
             case HUB_SYNC: return "hub_sync";
             case PARTY_AUDIO: return "party_audio";
+            case GF16_FEC: return "gf16_fec";
+            case HI_RES_PCM: return "hi_res_pcm";
+            case AUDIO_REDUNDANCY: return "audio_redundancy";
+            case PAKE_PAIRING: return "pake_pairing";
+            case CHACHA_CIPHER: return "chacha_cipher";
+            case AEAD_AUDIO: return "aead_audio";
+            case ACKED_LTR: return "acked_ltr";
             default: return null;
         }
     }
