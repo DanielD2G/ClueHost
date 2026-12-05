@@ -743,3 +743,55 @@ fn rom_titles_with_disc_or_region_tags_fall_back_to_cleaned_steamgriddb_query() 
         fake.paths()
     );
 }
+
+#[test]
+fn empty_600x900_grids_fall_back_to_broader_portrait_and_square_dimensions() {
+    let f = Fixture::new();
+    with_key(&f);
+    add(&f, json!({"name": "Chrono Trigger", "uuid": "ct"}));
+    let fake = Fake::new(|url| {
+        if url.contains("/search/autocomplete/Chrono%20Trigger") {
+            return reply(
+                200,
+                r#"{"success":true,"data":[{"id":55,"name":"Chrono Trigger"}]}"#,
+            );
+        }
+        if url.contains("/grids/game/55?dimensions=600x900&") {
+            return reply(200, r#"{"success":true,"data":[]}"#);
+        }
+        if url.contains("/grids/game/55?mimes=") {
+            return reply(
+                200,
+                &format!(
+                    r#"{{"success":true,"data":[
+                        {{"id":1,"score":99,"width":920,"height":430,"url":"{CDN}ct_wide.png"}},
+                        {{"id":2,"score":40,"width":400,"height":700,"url":"{CDN}ct_custom.png"}},
+                        {{"id":3,"score":4,"width":512,"height":512,"url":"{CDN}ct_square.png"}}
+                    ]}}"#
+                ),
+            );
+        }
+        if url == format!("{CDN}ct_square.png") {
+            return image_reply("image/png", png());
+        }
+        reply(404, "")
+    });
+    watch_with(&f.host, &fake);
+    assert!(
+        image(&f, "ct").ends_with("sgdb_ct.png"),
+        "fallback dimensions fetched cover: {:?}",
+        fake.paths()
+    );
+    let grid_requests = fake
+        .paths()
+        .into_iter()
+        .filter(|path| path == "/grids/game/55")
+        .count();
+    assert_eq!(
+        grid_requests,
+        2,
+        "only one fallback request after empty 600x900: {:?}",
+        fake.paths()
+    );
+    assert!(!should_trigger(&f.host), "no more uncovered apps");
+}

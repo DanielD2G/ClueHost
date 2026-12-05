@@ -39,3 +39,66 @@ test('paths the host refuses cannot be saved', () => {
   }
   assert.match(files.settingsFilesError(['C:\\a.ini', 'c:/A.INI']), /twice/);
 });
+
+test('game settings registry keys round-trip in draft and refuse invalid or sensitive subtrees', () => {
+  const key = 'HKCU\\Software\\Studio\\MyGame';
+  const draft = new AppDraft(app({ 'game-settings-registry': [key] }));
+  assert.equal(draft.changed, false);
+  assert.equal(draft.invalid, false);
+  assert.deepEqual(draft.record()['game-settings-registry'], [key]);
+
+  draft.settingsRegistry.push(textRow('  HKEY_CURRENT_USER\\Software\\Studio\\Other  '));
+  assert.equal(draft.changed, true);
+  assert.equal(draft.invalid, false);
+  assert.deepEqual(draft.record()['game-settings-registry'], [
+    key,
+    'HKEY_CURRENT_USER\\Software\\Studio\\Other',
+  ]);
+
+  draft.settingsRegistry.splice(0, 2);
+  assert.ok(!('game-settings-registry' in draft.record()), 'an emptied registry list is removed');
+
+  assert.equal(
+    files.normalizeRegistryKey('HKCU\\Software\\WOW6432Node\\Company\\Game'),
+    'HKCU\\Software\\WOW6432Node\\Company\\Game',
+  );
+  assert.equal(files.settingsRegistryError('HKCU\\Software\\WOW6432Node\\Company\\Game'), '');
+
+  for (const bad of [
+    'HKLM\\Software\\Studio\\Game',
+    'HKCU\\Software\\OnlyOne',
+    'HKCU\\Software\\WOW6432Node\\Company',
+    'HKCU\\Software\\Studio\\Game\\',
+    'HKCU\\Software\\Studio\\..\\Game',
+    'HKCU\\Software\\Policies\\Microsoft',
+    'HKCU\\Software\\Classes\\txtfile',
+    'HKCU\\Software\\RegisteredApplications\\Something',
+    'HKCU\\Software\\Microsoft\\Windows',
+    'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion',
+    'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run',
+    'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce',
+    'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer',
+    'HKCU\\Software\\Microsoft\\Windows NT',
+    'HKCU\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon',
+    'HKCU\\Software\\Microsoft\\Command Processor',
+    'HKCU\\Software\\Microsoft\\Active Setup',
+    'HKCU\\Software\\WOW6432Node\\Policies\\Microsoft',
+    'HKCU\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion',
+    'HKCU\\Software\\WOW6432Node\\Microsoft\\Command Processor',
+    'HKCU\\Software\\WOW6432Node\\Microsoft\\Active Setup',
+  ]) {
+    assert.notEqual(files.settingsRegistryError(bad), '', bad);
+    const invalidDraft = new AppDraft(app({}));
+    invalidDraft.settingsRegistry.push(textRow(bad));
+    assert.equal(invalidDraft.invalid, true, bad);
+  }
+
+  assert.match(
+    files.settingsRegistriesError([key, 'hkey_current_user/software/studio/mygame']),
+    /twice/,
+  );
+  assert.match(
+    files.settingsRegistriesError([key, `${key}\\Graphics`]),
+    /overlap/,
+  );
+});

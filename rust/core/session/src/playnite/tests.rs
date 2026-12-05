@@ -420,13 +420,40 @@ fn focus_defaults_match_vibepollo_and_zero_turns_it_off() {
     assert!(Focus::arm(&focus_settings(0, 15), now).is_none());
     assert!(Focus::arm(&focus_settings(3, 0), now).is_none());
 }
-/// Issue #83: the wait after a game closes stays fixed at 15 s.
+/// Issue #225: the wait after a game closes follows `game_exit_grace_secs` (default 5 s)
+/// unless a legacy `playnite_exit_wait_secs` key is explicitly set.
 #[test]
-fn the_wait_after_a_game_closes_is_fifteen_seconds() {
+fn the_wait_after_a_game_closes_follows_game_exit_grace_secs() {
     let settings = Settings::from_config(&Config::default());
-    assert_eq!(settings.exit_wait, Duration::from_secs(15));
+    assert_eq!(settings.exit_wait, Duration::from_secs(5));
     assert_eq!(settings.focus_attempts, 3);
     assert_eq!(settings.focus_timeout_secs, 15);
+
+    let custom = Settings::from_config(&Config::parse("game_exit_grace_secs = 0\n").unwrap());
+    assert_eq!(custom.exit_wait, Duration::ZERO);
+
+    let longer = Settings::from_config(&Config::parse("game_exit_grace_secs = 20\n").unwrap());
+    assert_eq!(longer.exit_wait, Duration::from_secs(20));
+
+    let mut legacy_cfg = Config::parse("game_exit_grace_secs = 2\n").unwrap();
+    legacy_cfg
+        .values
+        .insert("playnite_exit_wait_secs".into(), "15".into());
+    let legacy = Settings::from_config(&legacy_cfg);
+    assert_eq!(legacy.exit_wait, Duration::from_secs(15));
+
+    // An empty or whitespace legacy key falls back to `game_exit_grace_secs` instead of 15 s.
+    for blank in ["", "   \t "] {
+        let mut blank_legacy = Config::parse("game_exit_grace_secs = 7\n").unwrap();
+        blank_legacy
+            .values
+            .insert("playnite_exit_wait_secs".into(), blank.into());
+        assert_eq!(
+            Settings::from_config(&blank_legacy).exit_wait,
+            Duration::from_secs(7),
+            "blank legacy value {blank:?} must fall back to game_exit_grace_secs"
+        );
+    }
 }
 #[test]
 fn focus_retries_once_a_second_until_confirmed_the_set_number_of_times() {

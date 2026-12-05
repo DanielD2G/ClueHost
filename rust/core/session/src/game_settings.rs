@@ -49,13 +49,20 @@ use std::{
 };
 
 mod paths;
+mod registry;
 mod types;
 
 pub use paths::{app_key, check_path, expand, file_key, paths};
 use paths::{normal, store_name};
+pub use registry::{
+    MAX_REGISTRY_BYTES, MAX_REGISTRY_DEPTH, MAX_REGISTRY_KEYS, MAX_REGISTRY_SUBKEYS,
+    MAX_REGISTRY_VALUES, REGISTRY_SETTING, RegistryNode, RegistryReader, RegistrySnapshot,
+    RegistryValue, RegistryWriter, check_registry_key, registry_keys, registry_overlaps,
+    registry_store_key, registry_subkey,
+};
 pub use types::{
-    BACKUPS, Begun, FileSwap, Journal, Report, Running, Step, StillRunning, Swap, Watched,
-    still_running,
+    BACKUPS, Begun, FileSwap, Journal, RegistrySwap, Report, Running, Step, StillRunning, Swap,
+    Watched, still_running,
 };
 use types::{Mode, Unread, is_missing};
 
@@ -81,6 +88,8 @@ pub struct Store {
     root: PathBuf,
     access: Access,
     running: Running,
+    registry_read: Option<RegistryReader>,
+    registry_write: Option<RegistryWriter>,
 }
 
 impl Store {
@@ -90,11 +99,19 @@ impl Store {
             root: directory.join(FOLDER),
             access,
             running: Box::new(|_| None),
+            registry_read: None,
+            registry_write: None,
         }
     }
     /// Tell the store which recorded processes still run.
     pub fn running(mut self, running: Running) -> Self {
         self.running = running;
+        self
+    }
+    /// Configure Windows registry snapshot read/write callbacks for `HKCU\Software\...` entries.
+    pub fn with_registry(mut self, read: RegistryReader, write: RegistryWriter) -> Self {
+        self.registry_read = Some(read);
+        self.registry_write = Some(write);
         self
     }
     fn journal_path(&self) -> PathBuf {
@@ -121,6 +138,60 @@ impl Store {
     /// Whether `device` has a saved copy of the file the app lists as `written`.
     pub fn saved(&self, app: &str, device: &str, written: &str) -> bool {
         self.device_copy(app, device, &file_key(written)).is_file()
+    }
+    /// Whether `device` has a saved snapshot of the registry key `written`.
+    pub fn saved_registry(&self, app: &str, device: &str, written: &str) -> bool {
+        self.device_copy(app, device, &registry_store_key(written))
+            .is_file()
+    }
+    /// Removes all saved per-device settings copies (files and registry snapshots) for `device`
+    /// on `app`. Refused while an active or unfinished swap for that app and device exists.
+    pub fn clear_device(
+        &self,
+        app: &str,
+        device: &str,
+        live: &dyn Fn() -> BTreeSet<String>,
+    ) -> Result<usize> {
+        let _lock = lock();
+        let live = live();
+        let journal = self.journal()?;
+        if let Some(swap) = journal
+            .swaps
+            .iter()
+            .find(|swap| swap.app == app && swap.device == device)
+        {
+            if live.contains(&swap.id) {
+                bail!(
+                    "cannot clear saved settings while {} is streaming",
+                    swap.who()
+                );
+            }
+            bail!(
+                "cannot clear saved settings while {} still has an unfinished swap; put the PC's settings back first",
+                swap.who()
+            );
+        }
+        let dir = self
+            .app_folder(app)
+            .join("devices")
+            .join(store_name(device));
+        if !dir.is_dir() {
+            return Ok(0);
+        }
+        let mut removed = 0usize;
+        for entry in std::fs::read_dir(&dir)
+            .with_context(|| format!("reading saved settings folder {}", dir.display()))?
+        {
+            let entry = entry?;
+            let path = entry.path();
+            if path.is_file() {
+                std::fs::remove_file(&path)
+                    .with_context(|| format!("removing {}", path.display()))?;
+                removed += 1;
+            }
+        }
+        let _ = std::fs::remove_dir(&dir);
+        Ok(removed)
     }
 
     /// The journal. Missing is empty; unreadable is an error, so nothing is swapped while the
@@ -164,6 +235,23 @@ impl Store {
         files: &[(String, PathBuf)],
         live: &dyn Fn() -> BTreeSet<String>,
     ) -> Result<Begun> {
+        self.begin_with_registry(id, app, app_name, device, device_name, files, &[], live)
+    }
+
+    /// Like [`Self::begin`], also swapping `registry` (`HKCU\Software\...`) subtrees atomically
+    /// in the same journaled swap.
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_with_registry(
+        &self,
+        id: &str,
+        app: &str,
+        app_name: &str,
+        device: &str,
+        device_name: &str,
+        files: &[(String, PathBuf)],
+        registry: &[String],
+        live: &dyn Fn() -> BTreeSet<String>,
+    ) -> Result<Begun> {
         let mut seen: BTreeMap<String, &str> = BTreeMap::new();
         for (written, path) in files {
             if let Some(other) = seen.insert(normal(&path.to_string_lossy()), written) {
@@ -172,6 +260,17 @@ impl Store {
                     path.display()
                 );
             }
+        }
+        let mut canonical_registry: Vec<String> = Vec::with_capacity(registry.len());
+        for raw in registry {
+            let canonical = check_registry_key(raw)?;
+            if let Some(other) = canonical_registry
+                .iter()
+                .find(|existing| registry_overlaps(existing, &canonical))
+            {
+                bail!("{other} and {canonical} overlap in the registry");
+            }
+            canonical_registry.push(canonical);
         }
         let _lock = lock();
         let live = live();
@@ -182,7 +281,12 @@ impl Store {
         let stale: Vec<String> = journal
             .swaps
             .iter()
-            .filter(|swap| files.iter().any(|(_, path)| swap.holds(path)))
+            .filter(|swap| {
+                files.iter().any(|(_, path)| swap.holds(path))
+                    || canonical_registry
+                        .iter()
+                        .any(|key| swap.holds_registry(key))
+            })
             .map(|swap| swap.id.clone())
             .collect();
         for id in stale {
@@ -217,6 +321,23 @@ impl Store {
                 step: Step::Placing,
             });
         }
+        let mut swapped_registry = Vec::new();
+        for canonical in &canonical_registry {
+            let key = registry_store_key(canonical);
+            let kept = self.read_registry_bytes(canonical).and_then(|bytes| {
+                state::atomic_write(&originals.join(&key), &bytes)
+                    .with_context(|| format!("keeping the original of {canonical}"))
+            });
+            if let Err(error) = kept {
+                let _ = std::fs::remove_dir_all(&originals);
+                return Err(error);
+            }
+            swapped_registry.push(RegistrySwap {
+                written: canonical.clone(),
+                key,
+                step: Step::Placing,
+            });
+        }
         let id = id.to_owned();
         journal.swaps.push(Swap {
             id: id.clone(),
@@ -225,6 +346,7 @@ impl Store {
             device: device.to_owned(),
             device_name: device_name.to_owned(),
             files: swapped,
+            registry: swapped_registry,
             processes: Vec::new(),
             error: None,
         });
@@ -271,6 +393,41 @@ impl Store {
                 }
             }
         }
+        if failure.is_none() {
+            for entry in 0..journal.swaps[index].registry.len() {
+                let RegistrySwap { written, key, .. } =
+                    journal.swaps[index].registry[entry].clone();
+                let copy = self.device_copy(app, device, &key);
+                let placed = match read_store(&copy) {
+                    Ok(Some(bytes)) => self
+                        .write_registry_bytes(&written, &bytes)
+                        .map(|()| report.placed.push(written.clone()))
+                        .with_context(|| {
+                            format!("{written} could not be replaced by the copy of {device_name}")
+                        }),
+                    Ok(None) => {
+                        report.first.push(written.clone());
+                        Ok(())
+                    }
+                    Err(error) => Err(anyhow!(error)).with_context(|| {
+                        format!("reading the copy of {written} for {device_name}")
+                    }),
+                };
+                match placed {
+                    Ok(()) => {
+                        journal.swaps[index].registry[entry].step = Step::Playing;
+                        if let Err(error) = self.save(&journal) {
+                            failure = Some(error);
+                            break;
+                        }
+                    }
+                    Err(error) => {
+                        failure = Some(error);
+                        break;
+                    }
+                }
+            }
+        }
         let Some(error) = failure else {
             return Ok(Begun { id, report });
         };
@@ -278,6 +435,11 @@ impl Store {
         for file in &mut journal.swaps[index].files {
             if file.step == Step::Playing {
                 file.step = Step::Saved;
+            }
+        }
+        for entry in &mut journal.swaps[index].registry {
+            if entry.step == Step::Playing {
+                entry.step = Step::Saved;
             }
         }
         let save_error = self.save(&journal).err();
@@ -323,6 +485,11 @@ impl Store {
                 file.step = Step::Saved;
             }
         }
+        for entry in &mut swap.registry {
+            if entry.step == Step::Playing {
+                entry.step = Step::Saved;
+            }
+        }
         self.save(&journal)?;
         self.finish_in(&mut journal, id, Mode::Cancel)
     }
@@ -361,6 +528,16 @@ impl Store {
                 )),
                 Err(error) => return Err(error),
             }
+        }
+        for entry in swap
+            .registry
+            .iter()
+            .filter(|entry| entry.step == Step::Playing)
+        {
+            let bytes = self.read_registry_bytes(&entry.written)?;
+            self.keep_copy(&swap.app, &swap.device, &entry.key, &bytes)
+                .with_context(|| format!("saving {} for {who}", entry.written))?;
+            report.saved.push(entry.written.clone());
         }
         journal.swaps[index].device = device.to_owned();
         journal.swaps[index].device_name = device_name.to_owned();
@@ -476,6 +653,16 @@ impl Store {
                         "{written} ({}) was gone when {who} ended, so the saved copy stays as it was; the PC's own file is put back",
                         path.display()
                     )),
+                    Err(error) if mode == Mode::Release => {
+                        tracing::warn!(
+                            key = %written,
+                            error = %format!("{error:#}"),
+                            "reading modified registry key failed during manual release; restoring PC original anyway"
+                        );
+                        report.warnings.push(format!(
+                            "{written} could not be read when {who} was put back ({error:#}), so the saved copy stays as it was; the PC's own registry key is put back"
+                        ));
+                    }
                     Err(error) => {
                         failures.push(format!("{error:#}"));
                         continue;
@@ -512,17 +699,84 @@ impl Store {
                 }
             }
         }
+        for entry in 0..journal.swaps[index].registry.len() {
+            let RegistrySwap { written, key, step } = journal.swaps[index].registry[entry].clone();
+            if step == Step::Playing {
+                match self.read_registry_bytes(&written) {
+                    Ok(bytes) => {
+                        if let Err(error) = self.keep_copy(&app, &device, &key, &bytes) {
+                            failures.push(format!("{written}: saving the copy failed: {error:#}"));
+                            continue;
+                        }
+                        report.saved.push(written.clone());
+                    }
+                    Err(error) if mode == Mode::Release => {
+                        tracing::warn!(
+                            key = %written,
+                            error = %format!("{error:#}"),
+                            "reading modified registry key failed during manual release; restoring PC original anyway"
+                        );
+                        report.warnings.push(format!(
+                            "{written} could not be read when {who} was put back ({error:#}), so the saved copy stays as it was; the PC's own registry key is put back"
+                        ));
+                    }
+                    Err(error) => {
+                        failures.push(format!("{error:#}"));
+                        continue;
+                    }
+                }
+                journal.swaps[index].registry[entry].step = Step::Saved;
+                self.save(journal)?;
+            }
+            if matches!(step, Step::Playing | Step::Saved | Step::Placing) {
+                let original = originals.join(&key);
+                match read_store(&original) {
+                    Ok(Some(bytes)) => match self
+                        .write_registry_bytes(&written, &bytes)
+                        .with_context(|| format!("{written} could not be put back"))
+                    {
+                        Ok(()) => {
+                            report.restored.push(written.clone());
+                            journal.swaps[index].registry[entry].step = Step::Done;
+                            self.save(journal)?;
+                        }
+                        Err(error) => failures.push(format!("{error:#}")),
+                    },
+                    Ok(None) => {
+                        report.warnings.push(format!(
+                            "{written}: the kept original {} is missing, so it could not be put back",
+                            original.display()
+                        ));
+                        journal.swaps[index].registry[entry].step = Step::Done;
+                        self.save(journal)?;
+                    }
+                    Err(error) => failures.push(format!(
+                        "{:#}",
+                        anyhow!(error).context(format!("reading {}", original.display()))
+                    )),
+                }
+            }
+        }
         if failures.is_empty() {
             let swap = journal.swaps.remove(index);
             self.save(journal)?;
-            // Every file is back: its original becomes the backup of the PC's last own file.
+            // Every file and registry snapshot is back: its original becomes the backup of the PC's last own settings.
             let mut all_moved = true;
-            for file in &swap.files {
-                let kept = originals.join(&file.key);
+            let original_entries = swap
+                .files
+                .iter()
+                .map(|file| (file.written.as_str(), file.key.as_str()))
+                .chain(
+                    swap.registry
+                        .iter()
+                        .map(|entry| (entry.written.as_str(), entry.key.as_str())),
+                );
+            for (written, key) in original_entries {
+                let kept = originals.join(key);
                 if !kept.is_file() {
                     continue;
                 }
-                let backup = self.original(&app, &file.key);
+                let backup = self.original(&app, key);
                 // The same file as the newest backup is not a new one: the older stay.
                 let same = matches!(
                     (std::fs::read(&kept), std::fs::read(&backup)),
@@ -540,8 +794,7 @@ impl Store {
                 if let Err(error) = moved {
                     all_moved = false;
                     report.warnings.push(format!(
-                        "{}: the original stays in {}, as it could not become the backup {}: {error}",
-                        file.written,
+                        "{written}: the original stays in {}, as it could not become the backup {}: {error}",
                         kept.display(),
                         backup.display()
                     ));
@@ -632,6 +885,28 @@ impl Store {
                 anyhow!(error)
             }
         })
+    }
+
+    fn read_registry_bytes(&self, canonical: &str) -> Result<Vec<u8>> {
+        let reader = self
+            .registry_read
+            .as_ref()
+            .context("Windows registry settings access is not configured")?;
+        let snapshot =
+            reader(canonical).with_context(|| format!("reading registry key {canonical}"))?;
+        snapshot
+            .to_json_bytes()
+            .with_context(|| format!("encoding registry snapshot for {canonical}"))
+    }
+
+    fn write_registry_bytes(&self, canonical: &str, bytes: &[u8]) -> Result<()> {
+        let writer = self
+            .registry_write
+            .as_ref()
+            .context("Windows registry settings access is not configured")?;
+        let snapshot = RegistrySnapshot::from_json_bytes(bytes)
+            .with_context(|| format!("decoding registry snapshot for {canonical}"))?;
+        writer(canonical, &snapshot).with_context(|| format!("writing registry key {canonical}"))
     }
 }
 

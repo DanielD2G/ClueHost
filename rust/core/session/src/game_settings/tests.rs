@@ -772,3 +772,336 @@ fn missing_kept_original_drops_swap_with_warning_and_recreates_atomically() {
     store.cancel(&recreated.id).unwrap();
     assert_eq!(text(&recreate_path), "pc-recreate");
 }
+
+/// In-memory Windows registry simulator keyed by lowercased canonical path.
+#[derive(Clone, Default)]
+struct FakeRegistry(std::sync::Arc<std::sync::Mutex<BTreeMap<String, RegistrySnapshot>>>);
+impl FakeRegistry {
+    fn set(&self, key: &str, snapshot: RegistrySnapshot) {
+        self.0
+            .lock()
+            .unwrap()
+            .insert(key.to_ascii_lowercase(), snapshot);
+    }
+    fn get(&self, key: &str) -> RegistrySnapshot {
+        self.0
+            .lock()
+            .unwrap()
+            .get(&key.to_ascii_lowercase())
+            .cloned()
+            .unwrap_or_else(RegistrySnapshot::missing)
+    }
+    fn attach(&self, store: Store) -> Store {
+        let reader_map = self.clone();
+        let writer_map = self.clone();
+        store.with_registry(
+            Box::new(move |key| Ok(reader_map.get(key))),
+            Box::new(move |key, snapshot| {
+                writer_map.set(key, snapshot.clone());
+                Ok(())
+            }),
+        )
+    }
+}
+
+fn reg_dword(name: &str, value: u32) -> RegistrySnapshot {
+    let mut root = RegistryNode::default();
+    root.values
+        .insert(name.to_owned(), RegistryValue::Dword(value));
+    RegistrySnapshot::existing(root)
+}
+
+#[test]
+fn registry_key_validation_normalizes_valid_keys_and_blocks_sensitive_subtrees() {
+    assert_eq!(
+        check_registry_key(r"hkcu\software\Company\Game").unwrap(),
+        r"HKCU\Software\Company\Game"
+    );
+    assert_eq!(
+        check_registry_key(r"HKEY_CURRENT_USER/SOFTWARE/Studio/Title/Video").unwrap(),
+        r"HKCU\Software\Studio\Title\Video"
+    );
+    assert_eq!(
+        check_registry_key(r"HKCU\Software\WOW6432Node\Company\Game").unwrap(),
+        r"HKCU\Software\WOW6432Node\Company\Game"
+    );
+    assert_eq!(
+        registry_subkey(r"HKEY_CURRENT_USER\Software\Company\Game").unwrap(),
+        r"Software\Company\Game"
+    );
+
+    for bad in [
+        "",
+        r"HKLM\Software\Company\Game",
+        r"HKCU\Environment\Path",
+        r"HKCU\Software",
+        r"HKCU\Software\Company",
+        r"HKCU\Software\WOW6432Node\Company",
+        r"HKCU\Software\Company\Game\",
+        r"HKCU\Software\Company\\Game",
+        r"HKCU\Software\Company\..\Game",
+        r"HKCU\Software\Company\.\Game",
+        "HKCU\\Software\\Company\\Game\n",
+        r"HKCU\Software\Policies\Microsoft",
+        r"HKCU\Software\Classes\txtfile",
+        r"HKCU\Software\RegisteredApplications\Something",
+        r"HKCU\Software\Microsoft\Windows",
+        r"HKCU\Software\Microsoft\Windows\CurrentVersion",
+        r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+        r"HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce",
+        r"HKCU\Software\Microsoft\Windows\CurrentVersion\RunServices\Sub",
+        r"HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer",
+        r"HKCU\Software\Microsoft\Windows NT",
+        r"HKCU\Software\Microsoft\Windows NT\CurrentVersion\Winlogon\Shell",
+        r"HKCU\Software\Microsoft\Command Processor",
+        r"HKCU\Software\Microsoft\Command Processor\AutoRun",
+        r"HKCU\Software\Microsoft\Active Setup",
+        r"HKCU\Software\Microsoft\Active Setup\Installed Components",
+        r"HKCU\Software\WOW6432Node\Policies\Microsoft",
+        r"HKCU\Software\WOW6432Node\Classes\txtfile",
+        r"HKCU\Software\WOW6432Node\RegisteredApplications\App",
+        r"HKCU\Software\WOW6432Node\Microsoft\Windows\CurrentVersion",
+        r"HKCU\Software\WOW6432Node\Microsoft\Windows NT\CurrentVersion",
+        r"HKCU\Software\WOW6432Node\Microsoft\Command Processor",
+        r"HKCU\Software\WOW6432Node\Microsoft\Active Setup",
+    ] {
+        assert!(
+            check_registry_key(bad).is_err(),
+            "expected error for {bad:?}"
+        );
+    }
+
+    // Duplicate and overlapping ancestor/descendant keys are refused.
+    let dup = BTreeMap::from([(
+        REGISTRY_SETTING.to_owned(),
+        json!([
+            r"HKCU\Software\Co\Game",
+            r"hkey_current_user/software/co/game"
+        ]),
+    )]);
+    assert!(registry_keys(&dup).is_err());
+    let overlap = BTreeMap::from([(
+        REGISTRY_SETTING.to_owned(),
+        json!([r"HKCU\Software\Co\Game", r"HKCU\Software\Co\Game\Graphics"]),
+    )]);
+    assert!(registry_keys(&overlap).is_err());
+}
+
+#[test]
+fn registry_snapshot_round_trips_all_types_and_enforces_safety_bounds() {
+    let mut child = RegistryNode::default();
+    child.values.insert(
+        "Binary".into(),
+        RegistryValue::binary(&[0xde, 0xad, 0xbe, 0xef]),
+    );
+    child
+        .values
+        .insert("EmptyNone".into(), RegistryValue::none(&[]));
+    child
+        .values
+        .insert("BigEndian".into(), RegistryValue::raw(5, &[0, 0, 0, 42]));
+    let mut root = RegistryNode::default();
+    root.values
+        .insert("Resolution".into(), RegistryValue::Sz("3840x2160".into()));
+    root.values.insert(
+        "ShaderCache".into(),
+        RegistryValue::ExpandSz("%LOCALAPPDATA%\\Cache".into()),
+    );
+    root.values.insert(
+        "Adapters".into(),
+        RegistryValue::MultiSz(vec!["GPU0".into(), "GPU1".into()]),
+    );
+    root.values.insert("VSync".into(), RegistryValue::Dword(1));
+    root.values.insert(
+        "Timestamp".into(),
+        RegistryValue::Qword(0x1122_3344_5566_7788),
+    );
+    root.subkeys.insert("Graphics".into(), child);
+
+    let snapshot = RegistrySnapshot::existing(root);
+    let bytes = snapshot.to_json_bytes().unwrap();
+    let decoded = RegistrySnapshot::from_json_bytes(&bytes).unwrap();
+    assert_eq!(decoded, snapshot);
+    // Deterministic serialization.
+    assert_eq!(decoded.to_json_bytes().unwrap(), bytes);
+
+    // Nonexistent key round-trips cleanly.
+    let missing = RegistrySnapshot::missing();
+    assert_eq!(
+        RegistrySnapshot::from_json_bytes(&missing.to_json_bytes().unwrap()).unwrap(),
+        missing
+    );
+
+    // Bounds: too many values.
+    let mut too_many = RegistryNode::default();
+    for i in 0..=MAX_REGISTRY_VALUES {
+        too_many
+            .values
+            .insert(format!("v{i:04}"), RegistryValue::Dword(i as u32));
+    }
+    assert!(
+        RegistrySnapshot::existing(too_many)
+            .to_json_bytes()
+            .is_err()
+    );
+
+    // Bounds: excessive subkey count.
+    let mut too_many_subkeys = RegistryNode::default();
+    for i in 0..=MAX_REGISTRY_SUBKEYS {
+        too_many_subkeys
+            .subkeys
+            .insert(format!("sub{i:04}"), RegistryNode::default());
+    }
+    assert!(
+        RegistrySnapshot::existing(too_many_subkeys)
+            .to_json_bytes()
+            .is_err()
+    );
+
+    // Bounds: excessive depth.
+    let mut deep = RegistryNode::default();
+    for _ in 0..=MAX_REGISTRY_DEPTH {
+        let mut parent = RegistryNode::default();
+        parent.subkeys.insert("sub".into(), deep);
+        deep = parent;
+    }
+    assert!(RegistrySnapshot::existing(deep).to_json_bytes().is_err());
+}
+
+#[test]
+fn registry_first_launch_nonexistent_key_restores_to_missing_and_replays_per_device() {
+    let s = Scratch::new();
+    let reg = FakeRegistry::default();
+    let store = reg.attach(s.store());
+    let key = r"HKCU\Software\Studio\SpaceGame".to_owned();
+    let keys = std::slice::from_ref(&key);
+
+    // Key does not exist on PC yet.
+    assert!(!reg.get(&key).existed);
+
+    // First launch on TV: keeps missing state, game creates key with 4K settings.
+    let id1 = uuid::Uuid::new_v4().to_string();
+    let begun = store
+        .begin_with_registry(&id1, "app", "SpaceGame", "tv", "TV", &[], keys, &|| {
+            NONE.clone()
+        })
+        .unwrap();
+    assert_eq!(begun.report.first, vec![key.clone()]);
+    reg.set(&key, reg_dword("Width", 3840));
+    let report = store.finish(&begun.id).unwrap();
+    assert_eq!(report.saved, vec![key.clone()]);
+    assert_eq!(report.restored, vec![key.clone()]);
+    assert!(!reg.get(&key).existed, "PC returns to nonexistent key");
+    assert!(store.saved_registry("app", "tv", &key));
+    assert!(!store.saved_registry("app", "deck", &key));
+
+    // Second launch on TV: TV's 3840 snapshot is placed back in the registry!
+    let id2 = uuid::Uuid::new_v4().to_string();
+    let begun2 = store
+        .begin_with_registry(&id2, "app", "SpaceGame", "tv", "TV", &[], keys, &|| {
+            NONE.clone()
+        })
+        .unwrap();
+    assert_eq!(begun2.report.placed, vec![key.clone()]);
+    assert_eq!(reg.get(&key), reg_dword("Width", 3840));
+    store.finish(&begun2.id).unwrap();
+    assert!(!reg.get(&key).existed);
+
+    // Clear saved copies for TV: snapshot removed cleanly.
+    let removed = store.clear_device("app", "tv", &|| NONE.clone()).unwrap();
+    assert!(removed >= 1);
+    assert!(!store.saved_registry("app", "tv", &key));
+}
+
+#[test]
+fn registry_swap_recovers_after_crash_and_supports_hand_over() {
+    let s = Scratch::new();
+    let reg = FakeRegistry::default();
+    let store = reg.attach(s.store());
+    let key = r"HKCU\Software\Studio\Racer".to_owned();
+    let keys = std::slice::from_ref(&key);
+    let (written_file, file_path) = s.file("video.ini", "pc-ini");
+    let files = [(written_file.clone(), file_path.clone())];
+
+    reg.set(&key, reg_dword("FPS", 120));
+
+    // Mixed file + registry swap on TV, then hand over to Deck, then crash (recover).
+    let id = uuid::Uuid::new_v4().to_string();
+    let begun = store
+        .begin_with_registry(&id, "app", "Racer", "tv", "TV", &files, keys, &|| {
+            NONE.clone()
+        })
+        .unwrap();
+    std::fs::write(&file_path, "tv-ini").unwrap();
+    reg.set(&key, reg_dword("FPS", 60));
+
+    // Hand over mid-session from TV to Deck: TV gets 60 FPS, Deck gets what changes next.
+    let moved = store.hand_over(&begun.id, "deck", "Deck").unwrap();
+    assert_eq!(moved.saved, vec![written_file.clone(), key.clone()]);
+    assert!(store.saved_registry("app", "tv", &key));
+
+    std::fs::write(&file_path, "deck-ini").unwrap();
+    reg.set(&key, reg_dword("FPS", 40));
+
+    // Crash recovery finishes both file and registry swap and puts PC's originals back.
+    let recovered = store.recover(&|| NONE.clone()).unwrap();
+    assert_eq!(recovered.len(), 1);
+    assert!(recovered[0].1.is_ok());
+    assert_eq!(text(&file_path), "pc-ini");
+    assert_eq!(reg.get(&key), reg_dword("FPS", 120));
+    assert!(store.saved_registry("app", "deck", &key));
+    assert!(store.journal().unwrap().swaps.is_empty());
+}
+
+#[test]
+fn manual_release_restores_pc_registry_original_even_when_reading_device_key_fails() {
+    let s = Scratch::new();
+    let reg = FakeRegistry::default();
+    let key = r"HKCU\Software\Studio\WedgedGame".to_owned();
+    let keys = std::slice::from_ref(&key);
+    reg.set(&key, reg_dword("Quality", 4));
+
+    let fail_reads = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let reader_map = reg.clone();
+    let reader_fail = fail_reads.clone();
+    let writer_map = reg.clone();
+    let store = s.store().with_registry(
+        Box::new(move |k| {
+            if reader_fail.load(std::sync::atomic::Ordering::Acquire) {
+                anyhow::bail!("simulated oversized or unreadable registry subtree");
+            }
+            Ok(reader_map.get(k))
+        }),
+        Box::new(move |k, snapshot| {
+            writer_map.set(k, snapshot.clone());
+            Ok(())
+        }),
+    );
+
+    let id = uuid::Uuid::new_v4().to_string();
+    let begun = store
+        .begin_with_registry(&id, "app", "WedgedGame", "tv", "TV", &[], keys, &|| {
+            NONE.clone()
+        })
+        .unwrap();
+    reg.set(&key, reg_dword("Quality", 1));
+    fail_reads.store(true, std::sync::atomic::Ordering::Release);
+
+    // Normal finish refuses to lose the device's modified key.
+    assert!(store.finish(&begun.id).is_err());
+    assert_eq!(reg.get(&key), reg_dword("Quality", 1));
+
+    // Manual "Put back now" (Mode::Release) warns and still restores the PC's original snapshot.
+    let report = store.release(&begun.id).unwrap();
+    assert_eq!(report.restored, vec![key.clone()]);
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w.contains("could not be read")),
+        "{:?}",
+        report.warnings
+    );
+    assert_eq!(reg.get(&key), reg_dword("Quality", 4));
+    assert!(store.journal().unwrap().swaps.is_empty());
+}

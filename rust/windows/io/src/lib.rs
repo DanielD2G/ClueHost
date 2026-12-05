@@ -31,6 +31,7 @@ pub(crate) mod os_helpers;
 pub mod playnite;
 pub mod power;
 pub mod process;
+pub mod registry_settings;
 pub mod rtss;
 pub mod service;
 pub mod session_end;

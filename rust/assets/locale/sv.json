@@ -694,7 +694,9 @@
     "dd_validation_refresh_rate": "Ogiltig uppdateringsfrekvens. Använd ett positivt tal, t.ex. 60 eller 59.94.",
     "dd_manual_enforcement_notice": "Åsidosättningarna nedan är inaktiverade när en manuell upplösning eller uppdateringsfrekvens tvingas fram. Manuella uppdateringsfrekvenser tillämpas tvingande och åsidosätter spelanpassad frekvensväxling på virtuella bildskärmar.",
     "background_stream": "Streama i bakgrunden (co-op-delning, endast handkontroller)",
-    "away_wake_relay": "Väckningsrelä på distans (en annan enhet i det här nätverket väcker datorn när du är borta)"
+    "away_wake_relay": "Väckningsrelä på distans (en annan enhet i det här nätverket väcker datorn när du är borta)",
+    "game_exit_grace_secs": "Fördröjning efter avslutat spel",
+    "game_exit_grace_secs_desc": "Sekunder att vänta efter att ett spårat spel avslutas av sig självt innan strömmen avslutas. Ställ in 0 för att avsluta direkt."
   },
   "index": {
     "description": "Solsken är en själv-värd spel ström värd för Moonlight.",

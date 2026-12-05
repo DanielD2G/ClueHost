@@ -443,6 +443,10 @@ impl Config {
             }
         }
     }
+    /// Seconds to wait after a tracked game exits on its own before ending the stream (clamped to 0..=60, 5 by default).
+    pub fn game_exit_grace_secs(&self) -> u64 {
+        self.integer("game_exit_grace_secs", 5).clamp(0, 60) as u64
+    }
     /// Quick Suspend: `off` (default) or `manual`, a device pauses the running game until it is resumed.
     pub fn quick_suspend(&self) -> QuickSuspendMode {
         let value = self.get("quick_suspend", "off");

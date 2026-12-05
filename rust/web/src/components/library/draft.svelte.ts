@@ -4,7 +4,16 @@ import type { App, PrepCommand } from '../../lib/api';
 import { GAME_FILES_KEY, gameFileEntries, gameFileRows, gameFilesError, type GameFileRow } from './gamefiles';
 import { PROFILE_KEY, SETTINGS_KEY, profileError, profileOf, rowsOf, settingsOf, type SettingRow } from './radeon';
 import { MENU_KEY, menuEntries, menuError, menuRows, type MenuRow } from './menucommands';
-import { SETTINGS_FILES_KEY, settingsFilePaths, settingsFilesError, storedSettingsFiles } from './settingsfiles';
+import {
+  SETTINGS_FILES_KEY,
+  SETTINGS_REGISTRY_KEY,
+  settingsFilePaths,
+  settingsFilesError,
+  settingsRegistriesError,
+  settingsRegistryKeys,
+  storedSettingsFiles,
+  storedSettingsRegistry,
+} from './settingsfiles';
 
 export interface PrepRow extends PrepCommand {
   /** Keeps each row's inputs in place when rows move. */
@@ -177,6 +186,7 @@ function assemble(
   files: GameFileRow[],
   deviceFiles: Record<string, GameFileRow[]>,
   settingsFiles: TextRow[],
+  settingsRegistry: TextRow[],
   menu: MenuRow[],
 ): App {
   const record: App = { ...app };
@@ -186,6 +196,9 @@ function assemble(
   const swapped = settingsFilePaths(settingsFiles.map((row) => row.value));
   if (swapped.length) record[SETTINGS_FILES_KEY] = swapped;
   else delete record[SETTINGS_FILES_KEY];
+  const swappedRegistry = settingsRegistryKeys(settingsRegistry.map((row) => row.value));
+  if (swappedRegistry.length) record[SETTINGS_REGISTRY_KEY] = swappedRegistry;
+  else delete record[SETTINGS_REGISTRY_KEY];
   record['prep-cmd'] = prep
     .filter((row) => row.do.trim() || row.undo.trim())
     .map(({ do: run, undo, elevated }) => ({ do: run, undo, elevated }));
@@ -236,6 +249,7 @@ function normalise(source: App): App {
     gameFileRows(copy[GAME_FILES_KEY]),
     deviceFileRows(copy),
     storedSettingsFiles(copy[SETTINGS_FILES_KEY]).map((path) => textRow(path)),
+    storedSettingsRegistry(copy[SETTINGS_REGISTRY_KEY]).map((key) => textRow(key)),
     menuRows(copy[MENU_KEY]),
   );
 }
@@ -260,6 +274,8 @@ export class AppDraft {
   deviceFiles = $state<Record<string, GameFileRow[]>>({});
   /** The game settings files swapped per device. */
   settingsFiles = $state<TextRow[]>([]);
+  /** The Windows HKCU\Software registry keys swapped per device. */
+  settingsRegistry = $state<TextRow[]>([]);
   /** The app's own stream-menu commands. */
   menu = $state<MenuRow[]>([]);
   /** Device blocks whose override cascade cards currently hold an out-of-range typed value. */
@@ -275,6 +291,8 @@ export class AppDraft {
   readonly filesError = $derived(gameFilesError(this.files));
   /** Why the game settings files cannot be saved, or ''. */
   readonly settingsFilesError = $derived(settingsFilesError(this.settingsFiles.map((row) => row.value)));
+  /** Why the game settings registry keys cannot be saved, or ''. */
+  readonly settingsRegistryError = $derived(settingsRegistriesError(this.settingsRegistry.map((row) => row.value)));
   /** Why the menu commands cannot be saved, or ''. */
   readonly menuError = $derived(menuError(this.menu));
   /** Why a device's settings cannot be saved, or ''. */
@@ -290,6 +308,7 @@ export class AppDraft {
       this.radeonError !== '' ||
       this.filesError !== '' ||
       this.settingsFilesError !== '' ||
+      this.settingsRegistryError !== '' ||
       this.menuError !== '' ||
       this.devicesError !== '' ||
       Object.values(this.cascadeInvalid).some(Boolean) ||
@@ -315,6 +334,7 @@ export class AppDraft {
     this.files = gameFileRows(copy[GAME_FILES_KEY]);
     this.deviceFiles = deviceFileRows(copy);
     this.settingsFiles = storedSettingsFiles(copy[SETTINGS_FILES_KEY]).map((path) => textRow(path));
+    this.settingsRegistry = storedSettingsRegistry(copy[SETTINGS_REGISTRY_KEY]).map((key) => textRow(key));
     this.menu = menuRows(copy[MENU_KEY]);
     this.cascadeInvalid = {};
     this.resetCount += 1;
@@ -344,6 +364,7 @@ export class AppDraft {
       $state.snapshot(this.files) as GameFileRow[],
       $state.snapshot(this.deviceFiles) as Record<string, GameFileRow[]>,
       $state.snapshot(this.settingsFiles) as TextRow[],
+      $state.snapshot(this.settingsRegistry) as TextRow[],
       $state.snapshot(this.menu) as MenuRow[],
     );
   }

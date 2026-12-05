@@ -688,7 +688,9 @@
     "dd_validation_refresh_rate": "Invalid refresh rate. Use a positive number, e.g., 60 or 59.94.",
     "dd_manual_enforcement_notice": "Overrides below are disabled while manual resolution or refresh rate is enforced. Manual refresh rates are applied forcefully and override game-aware refresh switching on virtual displays.",
     "background_stream": "Stream in the background (co-op helper, controllers only)",
-    "away_wake_relay": "Away wake relay (another device on this network wakes the PC from away)"
+    "away_wake_relay": "Away wake relay (another device on this network wakes the PC from away)",
+    "game_exit_grace_secs": "Game exit grace delay",
+    "game_exit_grace_secs_desc": "Seconds to wait after a tracked game exits on its own before ending the stream. Set to 0 to end immediately."
   },
   "index": {
     "description": "Rubylight is a self-hosted game stream host for Moonlight.",

@@ -108,7 +108,16 @@ impl Settings {
             },
             focus_timeout_secs: 15,
             fullscreen_entry: config.boolean("playnite_fullscreen_entry_enabled", false),
-            exit_wait: EXIT_WAIT,
+            exit_wait: if !config.get("playnite_exit_wait_secs", "").trim().is_empty() {
+                Duration::from_secs(
+                    (config
+                        .integer("playnite_exit_wait_secs", EXIT_WAIT.as_secs() as i64)
+                        .max(0) as u64)
+                        .min(EXIT_WAIT_MAX.as_secs()),
+                )
+            } else {
+                Duration::from_secs(config.game_exit_grace_secs())
+            },
         }
     }
 }

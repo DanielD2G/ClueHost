@@ -372,11 +372,13 @@ pub(super) fn launch_with_environment(
         cancel(settings_swap);
         return Err(error);
     }
+    let exit_grace = std::time::Duration::from_secs(config.game_exit_grace_secs());
     let cancellation = h.launch_cancellation();
-    let mut running = match RunningApp::with_environment_cancellable(
+    let mut running = match RunningApp::with_environment_cancellable_grace(
         &app,
         environment,
         cancellation.as_deref(),
+        exit_grace,
     ) {
         Ok(running) => running,
         Err(error) => {

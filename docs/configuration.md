@@ -714,9 +714,9 @@ While a curtain is up the host looks at the PC four times a second, instead of e
 
 ## When a Playnite game closes
 
-The stream of a Playnite game ends once Playnite reports the game closed and no program in the game's folder has run for **Wait after a game closes** (`playnite_exit_wait_secs`, default `15` seconds, under **All settings → Games › Playnite**). The wait keeps the stream open while a launcher hands over to its game or a game restarts itself; until it is over, the stream shows the desktop. Lower it to leave sooner, or set `0` to end the stream at the first check after the game closed; raise it if a stream ends while a game is still starting. It applies to the next game started.
+The stream of a tracked Steam, launcher, or Playnite game ends once no process in the game's folder has run for **Game exit grace delay** (`game_exit_grace_secs`, default `5` seconds, range `0` to `60`, under **Settings → Games › App behavior**). The wait keeps the stream open while a launcher hands over to its game or a game restarts itself; until it is over, the stream shows the desktop. Lower it to leave sooner, or set `0` to end the stream at the first check after the game closed; raise it if a stream ends while a game is still starting. It applies to the next game started.
 
-The **Exit timeout** (`exit_timeout`) is a different wait: how long a game gets to close when Rubylight ends it, for example when you quit the app from the device.
+**App shutdown timeout** (`exit_timeout`, default `10` seconds) is a different wait: how long an app gets to close cleanly when you manually quit it before Rubylight forces it closed.
 
 ## Playnite launch focus
 
@@ -1336,7 +1336,8 @@ Every setting in the console, with its key and the default an unset key uses, in
 | App behavior: Confirm before replacing running app | `remote_monitor_confirm_app_replacement` | `true` | Require a second confirmation before another device can close the active game to launch a different app. |
 | **App behavior: Close app on disconnect** | `terminate_on_pause` | `false` | Closes the running game when the last device disconnects (unsaved progress may be lost). Keep off to resume later. |
 | App behavior: Allow instant quit from other devices | `remote_monitor_terminate_on_first_request` | `false` | Let another paired device quit the running game immediately without confirmation. When off, it must confirm within 60 seconds. |
-| App behavior: App shutdown timeout | `exit_timeout` | `10` s | Seconds an app gets to exit cleanly before Rubylight forces it closed. Set to 0 to force-close immediately. |
+| App behavior: App shutdown timeout | `exit_timeout` | `10` s | Seconds an app gets to exit cleanly when you quit it before Rubylight forces it closed. Set to 0 to force-close immediately. |
+| App behavior: Game exit grace delay | `game_exit_grace_secs` | `5` s | Seconds to wait after a tracked game exits on its own before ending the stream. Set to 0 to end immediately. |
 | App behavior: Quick Suspend | `quick_suspend` | `off` (Off) | Allow devices to pause a running game's process and resume it later, even from another device. Disabled automatically when anti-cheat is detected. |
 | App behavior: Launch curtain | `launch_curtain` | `false` | Show the game's cover art on Nightjar while launching instead of the desktop and splash screens, and bring the game window to front. |
 | Library sync: Auto-sync libraries | `library_auto_sync` | `true` | Automatically check enabled game launchers and folders for new or removed games. When off, update manually with Sync now. |

@@ -5,6 +5,7 @@ use serde::Serialize;
 #[cfg(test)]
 use std::collections::BTreeMap;
 use std::{
+    borrow::Cow,
     io::Read,
     path::{Path, PathBuf},
 };
@@ -45,11 +46,95 @@ fn bytes(path: &Path) -> Result<Vec<u8>> {
     );
     Ok(bytes)
 }
+/// Windows directory/path length threshold (UTF-16 code units) at which filesystem calls switch
+/// to extended-length (`\\?\`) paths to avoid the legacy 260-char `MAX_PATH` limit.
+const WINDOWS_EXTENDED_PATH_THRESHOLD: usize = 248;
+
+/// Returns a Windows extended-length (`\\?\` or `\\?\UNC\`) path when `path` is an absolute path
+/// at or above [`WINDOWS_EXTENDED_PATH_THRESHOLD`] UTF-16 code units, preserving shorter,
+/// relative, or already-prefixed paths unchanged.
+///
+/// Used only for filesystem API calls (`read_dir`, `symlink_metadata`, `metadata`) so display
+/// and launch paths stored on [`Game`] remain clean and unprefixed.
+fn fs_path(path: &Path) -> Cow<'_, Path> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+
+    const BS: u16 = b'\\' as u16;
+    const FS: u16 = b'/' as u16;
+    const COLON: u16 = b':' as u16;
+    const QMARK: u16 = b'?' as u16;
+    const DOT: u16 = b'.' as u16;
+    let is_sep = |unit: u16| unit == BS || unit == FS;
+
+    if path.as_os_str().encode_wide().count() < WINDOWS_EXTENDED_PATH_THRESHOLD {
+        return Cow::Borrowed(path);
+    }
+    let wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    if wide.len() >= 4
+        && is_sep(wide[0])
+        && is_sep(wide[1])
+        && (wide[2] == QMARK || wide[2] == DOT)
+        && is_sep(wide[3])
+    {
+        return Cow::Borrowed(path);
+    }
+    // Windows skips path normalization for `\\?\` paths, so leave paths containing `.` or `..`
+    // segments untouched rather than emitting an unnormalized extended-length path.
+    let has_dot_segment = wide
+        .split(|&unit| is_sep(unit))
+        .any(|segment| segment == [DOT] || segment == [DOT, DOT]);
+    if has_dot_segment
+        || path.components().any(|component| {
+            matches!(
+                component,
+                std::path::Component::CurDir | std::path::Component::ParentDir
+            )
+        })
+    {
+        return Cow::Borrowed(path);
+    }
+
+    let push_normalized = |out: &mut Vec<u16>, tail: &[u16]| {
+        for &unit in tail {
+            if is_sep(unit) {
+                if out.last().copied() != Some(BS) {
+                    out.push(BS);
+                }
+            } else {
+                out.push(unit);
+            }
+        }
+    };
+
+    // UNC share path: \\server\share\... -> \\?\UNC\server\share\...
+    if wide.len() >= 3 && is_sep(wide[0]) && is_sep(wide[1]) && !is_sep(wide[2]) {
+        let mut out = Vec::with_capacity(wide.len() + 6);
+        out.extend_from_slice(&[BS, BS, QMARK, BS, b'U' as u16, b'N' as u16, b'C' as u16, BS]);
+        push_normalized(&mut out, &wide[2..]);
+        return Cow::Owned(PathBuf::from(std::ffi::OsString::from_wide(&out)));
+    }
+
+    // Drive-letter absolute path: C:\... -> \\?\C:\...
+    if wide.len() >= 3
+        && wide[0] <= u8::MAX as u16
+        && (wide[0] as u8).is_ascii_alphabetic()
+        && wide[1] == COLON
+        && is_sep(wide[2])
+    {
+        let mut out = Vec::with_capacity(wide.len() + 4);
+        out.extend_from_slice(&[BS, BS, QMARK, BS, wide[0], COLON, BS]);
+        push_normalized(&mut out, &wide[3..]);
+        return Cow::Owned(PathBuf::from(std::ffi::OsString::from_wide(&out)));
+    }
+
+    Cow::Borrowed(path)
+}
+
 fn files(folder: &Path, errors: &mut Vec<String>) -> Vec<PathBuf> {
-    match std::fs::read_dir(folder) {
+    match std::fs::read_dir(fs_path(folder).as_ref()) {
         Ok(entries) => entries
             .filter_map(|entry| match entry {
-                Ok(entry) => Some(entry.path()),
+                Ok(entry) => Some(folder.join(entry.file_name())),
                 Err(error) => {
                     errors.push(format!("Reading {}: {error}", folder.display()));
                     None
@@ -106,8 +191,10 @@ fn programs(folder: &Path, errors: &mut Vec<String>) -> (Vec<library::Program>, 
             if seen > GAME_FOLDER_ENTRIES {
                 return (found, true);
             }
-            let (Some(name), Ok(metadata)) = (path.file_name(), std::fs::symlink_metadata(&path))
-            else {
+            let (Some(name), Ok(metadata)) = (
+                path.file_name(),
+                std::fs::symlink_metadata(fs_path(&path).as_ref()),
+            ) else {
                 continue;
             };
             let lower = name.to_string_lossy().to_lowercase();
@@ -134,10 +221,11 @@ fn unreadable_root(root: &Path) -> Option<String> {
     if !root.is_absolute() {
         return Some(format!("The game folder {shown} is not a full path."));
     }
-    if root.is_dir() {
+    let os_root = fs_path(root);
+    if os_root.is_dir() {
         return None;
     }
-    if root.exists() {
+    if os_root.exists() {
         return Some(format!("The game folder {shown} is a file, not a folder."));
     }
     let drive = root.ancestors().last().unwrap_or(root);
@@ -157,7 +245,7 @@ fn hidden_folder(folder: &Path) -> bool {
     folder
         .file_name()
         .is_some_and(|name| name.to_string_lossy().starts_with('$'))
-        || std::fs::metadata(folder)
+        || std::fs::metadata(fs_path(folder).as_ref())
             .is_ok_and(|metadata| metadata.file_attributes() & HIDDEN_OR_SYSTEM != 0)
 }
 
@@ -165,25 +253,123 @@ fn hidden_folder(folder: &Path) -> bool {
 const ROM_PROFILE_ENTRIES: usize = 10_000;
 /// Maximum subdirectory nesting scanned when a ROM profile enables recursive scanning.
 const ROM_MAX_DEPTH: usize = 6;
+/// Maximum per-profile skip warnings emitted into `butterpollo.log` so unreadable trees do not spam.
+const ROM_SKIP_WARN_LIMIT: usize = 20;
 
-/// Per-ROM sidecar cover next to a ROM file (`<stem>.png` or `<stem>.jpg`).
-fn rom_sidecar_cover(rom_path: &Path) -> Option<PathBuf> {
-    let parent = rom_path.parent()?;
-    let stem = rom_path.file_stem()?.to_string_lossy();
-    ["png", "jpg", "jpeg"]
-        .into_iter()
-        .map(|ext| parent.join(format!("{stem}.{ext}")))
-        .find(|candidate| candidate.is_file())
+/// Result of inspecting a single filesystem entry during a ROM folder scan.
+#[derive(Debug, PartialEq, Eq)]
+enum RomEntryKind {
+    /// Regular file, or a symlink/reparse point resolving to a regular file.
+    File,
+    /// Regular directory (never a symlink) that may be recursed into.
+    Directory,
+    /// Symlink or junction resolving to a directory (never recursed into).
+    LinkedDirectory,
+    /// Non-file, non-directory entry (or an unrelated symlink/reparse point).
+    Other,
 }
 
-/// Scans configured emulator ROM-folder profiles for matching ROM files without following links.
+/// Classifies a ROM folder entry from its `symlink_metadata` flags, resolving file symlinks
+/// via `follow` while never turning symlinked directories into recursable [`RomEntryKind::Directory`].
+fn classify_rom_entry<F>(
+    is_symlink: bool,
+    is_dir: bool,
+    is_file: bool,
+    matches_extension: bool,
+    follow: F,
+) -> std::io::Result<RomEntryKind>
+where
+    F: FnOnce() -> std::io::Result<(bool, bool)>,
+{
+    if is_symlink {
+        if !matches_extension {
+            return Ok(RomEntryKind::Other);
+        }
+        let (target_is_file, target_is_dir) = follow()?;
+        return Ok(if target_is_file {
+            RomEntryKind::File
+        } else if target_is_dir {
+            RomEntryKind::LinkedDirectory
+        } else {
+            RomEntryKind::Other
+        });
+    }
+    if is_dir {
+        return Ok(RomEntryKind::Directory);
+    }
+    if is_file {
+        return Ok(RomEntryKind::File);
+    }
+    if !matches_extension {
+        return Ok(RomEntryKind::Other);
+    }
+    let (target_is_file, target_is_dir) = follow()?;
+    Ok(if target_is_file {
+        RomEntryKind::File
+    } else if target_is_dir {
+        RomEntryKind::LinkedDirectory
+    } else {
+        RomEntryKind::Other
+    })
+}
+
+fn warn_rom_skip(
+    warnings: &mut usize,
+    profile: &str,
+    path: &Path,
+    error: Option<&std::io::Error>,
+    message: &'static str,
+) {
+    *warnings = warnings.saturating_add(1);
+    if *warnings <= ROM_SKIP_WARN_LIMIT {
+        if let Some(error) = error {
+            tracing::warn!(profile, path = %path.display(), %error, "{message}");
+        } else {
+            tracing::warn!(profile, path = %path.display(), "{message}");
+        }
+    }
+}
+
+/// Per-ROM sidecar cover next to a ROM file (`<stem>.{png,jpg,jpeg}`), or
+/// `cover.{png,jpg,jpeg}` / `folder.{png,jpg,jpeg}` when the ROM sits inside a
+/// dedicated subfolder below `rom_root` (never inheriting from the shared root).
+fn rom_sidecar_cover(rom_path: &Path, rom_root: &Path) -> Option<PathBuf> {
+    let parent = rom_path.parent()?;
+    let stem = rom_path.file_stem()?.to_string_lossy();
+    if let Some(exact) = ["png", "jpg", "jpeg"]
+        .into_iter()
+        .map(|ext| parent.join(format!("{stem}.{ext}")))
+        .find(|candidate| fs_path(candidate).is_file())
+    {
+        return Some(exact);
+    }
+    let in_subfolder = library::folder_key(&parent.to_string_lossy())
+        != library::folder_key(&rom_root.to_string_lossy());
+    if !in_subfolder {
+        return None;
+    }
+    [
+        "cover.png",
+        "cover.jpg",
+        "cover.jpeg",
+        "folder.png",
+        "folder.jpg",
+        "folder.jpeg",
+    ]
+    .into_iter()
+    .map(|name| parent.join(name))
+    .find(|candidate| fs_path(candidate).is_file())
+}
+
+/// Scans configured emulator ROM-folder profiles for matching ROM files, following file symlinks
+/// while never recursing into directory symlinks.
 fn roms(settings: &library::Settings, games: &mut Vec<Game>, errors: &mut Vec<String>) {
     for profile in &settings.rom_profiles {
         if let Some(error) = unreadable_root(&profile.rom_dir) {
             errors.push(format!("{}: {error}", profile.name));
             continue;
         }
-        let emulator_available = profile.emulator.is_file();
+        let emulator_available = fs_path(&profile.emulator).is_file();
         if !emulator_available {
             errors.push(format!(
                 "{}: Emulator executable was not found: {}",
@@ -193,6 +379,7 @@ fn roms(settings: &library::Settings, games: &mut Vec<Game>, errors: &mut Vec<St
         }
         let mut pending = std::collections::VecDeque::from([(profile.rom_dir.clone(), 0usize)]);
         let mut seen = 0usize;
+        let mut skipped_warnings = 0usize;
         let mut cut_short = false;
         while let Some((dir, depth)) = pending.pop_front() {
             for path in files(&dir, errors) {
@@ -201,27 +388,102 @@ fn roms(settings: &library::Settings, games: &mut Vec<Game>, errors: &mut Vec<St
                     cut_short = true;
                     break;
                 }
-                let Ok(metadata) = std::fs::symlink_metadata(&path) else {
-                    continue;
-                };
-                if metadata.is_dir() {
-                    if profile.recursive && depth < ROM_MAX_DEPTH && !hidden_folder(&path) {
-                        pending.push_back((path, depth + 1));
+                let os_path = fs_path(&path);
+                let metadata = match std::fs::symlink_metadata(os_path.as_ref()) {
+                    Ok(metadata) => metadata,
+                    Err(error) => {
+                        warn_rom_skip(
+                            &mut skipped_warnings,
+                            &profile.name,
+                            &path,
+                            Some(&error),
+                            "skipping unreadable entry during ROM folder scan",
+                        );
+                        continue;
                     }
-                } else if metadata.is_file()
-                    && profile.matches_extension(&path)
-                    && let Some(mut game) = library::rom_game(profile, &path, emulator_available)
-                {
-                    game.cover = rom_sidecar_cover(&path);
-                    games.push(game);
+                };
+                let matches_ext = profile.matches_extension(&path);
+                let kind = match classify_rom_entry(
+                    metadata.file_type().is_symlink(),
+                    metadata.is_dir(),
+                    metadata.is_file(),
+                    matches_ext,
+                    || {
+                        let target = std::fs::metadata(os_path.as_ref())?;
+                        Ok((target.is_file(), target.is_dir()))
+                    },
+                ) {
+                    Ok(kind) => kind,
+                    Err(error) => {
+                        warn_rom_skip(
+                            &mut skipped_warnings,
+                            &profile.name,
+                            &path,
+                            Some(&error),
+                            "skipping broken or unreadable ROM symlink",
+                        );
+                        continue;
+                    }
+                };
+                match kind {
+                    RomEntryKind::File if matches_ext => {
+                        if let Some(mut game) =
+                            library::rom_game(profile, &path, emulator_available)
+                        {
+                            game.cover = rom_sidecar_cover(&path, &profile.rom_dir);
+                            games.push(game);
+                        }
+                    }
+                    RomEntryKind::File => {}
+                    RomEntryKind::Directory => {
+                        if matches_ext {
+                            warn_rom_skip(
+                                &mut skipped_warnings,
+                                &profile.name,
+                                &path,
+                                None,
+                                "skipping directory matching ROM extension (split ROM folder is a directory, not a single file)",
+                            );
+                        }
+                        if profile.recursive && depth < ROM_MAX_DEPTH && !hidden_folder(&path) {
+                            pending.push_back((path, depth + 1));
+                        }
+                    }
+                    RomEntryKind::LinkedDirectory => {
+                        warn_rom_skip(
+                            &mut skipped_warnings,
+                            &profile.name,
+                            &path,
+                            None,
+                            "skipping symlink or junction matching ROM extension that points to a directory",
+                        );
+                    }
+                    RomEntryKind::Other if matches_ext => {
+                        warn_rom_skip(
+                            &mut skipped_warnings,
+                            &profile.name,
+                            &path,
+                            None,
+                            "skipping ROM entry whose target is not a regular file",
+                        );
+                    }
+                    RomEntryKind::Other => {}
                 }
             }
             if cut_short {
                 break;
             }
         }
+        if skipped_warnings > ROM_SKIP_WARN_LIMIT {
+            tracing::warn!(
+                profile = %profile.name,
+                folder = %profile.rom_dir.display(),
+                suppressed = skipped_warnings - ROM_SKIP_WARN_LIMIT,
+                "suppressed additional ROM folder scan warnings"
+            );
+        }
         if cut_short {
-            tracing::debug!(
+            tracing::warn!(
                 profile = %profile.name,
                 folder = %profile.rom_dir.display(),
                 "the ROM folder scan read only its first {ROM_PROFILE_ENTRIES} entries"

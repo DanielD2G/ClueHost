@@ -139,7 +139,7 @@ fn a_second_screen_on_physical_displays_shows_another_monitor() {
 }
 
 #[test]
-fn a_plain_second_stream_and_desktop_keep_displays_of_their_own() {
+fn a_plain_second_stream_keeps_its_own_display_while_explicit_desktop_join_shares() {
     let plain = JoinAsk {
         resumes: false,
         ..join_ask()
@@ -152,14 +152,21 @@ fn a_plain_second_stream_and_desktop_keep_displays_of_their_own() {
         })
     };
     assert_eq!(joined_display(&plain, desktop()), None);
-    // Not when it asks either, and not the device whose display that is.
-    assert_eq!(joined_display(&join_ask(), desktop()), None);
+    let returning_plain = JoinAsk {
+        client: "a",
+        identity: "a",
+        resumes: false,
+        ..join_ask()
+    };
+    assert_eq!(joined_display(&returning_plain, desktop()), None);
+    // Explicitly joining Desktop (`/resume`, guest join, or Stream here too) shares its display.
+    assert_eq!(joined_display(&join_ask(), desktop()).as_deref(), Some("a"));
     let returning = JoinAsk {
         client: "a",
         identity: "a",
         ..join_ask()
     };
-    assert_eq!(joined_display(&returning, desktop()), None);
+    assert_eq!(joined_display(&returning, desktop()).as_deref(), Some("a"));
 }
 
 #[test]

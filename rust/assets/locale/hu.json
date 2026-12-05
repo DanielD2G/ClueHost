@@ -694,7 +694,9 @@
     "dd_validation_refresh_rate": "Érvénytelen frissítési gyakoriság. Használjon pozitív számot, pl. 60 vagy 59.94.",
     "dd_manual_enforcement_notice": "Az alábbi felülbírálások le vannak tiltva, amíg kézi felbontás vagy frissítési gyakoriság van kikényszerítve. A kézi frissítési gyakoriságok kényszerítve kerülnek alkalmazásra, és felülírják a játékhoz igazodó frissítésváltást a virtuális kijelzőkön.",
     "background_stream": "Streamelés a háttérben (kooperatív megosztó, csak kontrollerek)",
-    "away_wake_relay": "Távoli ébresztési közvetítő (egy másik eszköz ezen a hálózaton felébreszti a gépet, amikor nem vagy otthon)"
+    "away_wake_relay": "Távoli ébresztési közvetítő (egy másik eszköz ezen a hálózaton felébreszti a gépet, amikor nem vagy otthon)",
+    "game_exit_grace_secs": "Várakozás a játék bezárása után",
+    "game_exit_grace_secs_desc": "Hány másodpercet várjon a figyelés alatt álló játék önálló kilépése után a stream leállítása előtt. 0 esetén azonnal leáll."
   },
   "index": {
     "description": "A Rubylight saját üzemeltetésű játékstream-host a Moonlight-hoz.",

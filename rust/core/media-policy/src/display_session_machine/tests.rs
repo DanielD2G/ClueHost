@@ -66,8 +66,24 @@ fn guest_joining_console_launched_physical_game_uses_physical_display() {
         Some(9),
         joined_game(None),
     ));
-    assert!(!joins_physical_game(
+    // A guest joining a physical Desktop session also shares the physical display.
+    assert!(joins_physical_game(
         true,
+        SessionRole::Stream,
+        false,
+        false,
+        false,
+        Some(7),
+        Some(JoinedGame {
+            id: 7,
+            display: None,
+            background: false,
+            desktop: true,
+        }),
+    ));
+    // A non-guest joining Desktop does not force physical.
+    assert!(!joins_physical_game(
+        false,
         SessionRole::Stream,
         false,
         false,
@@ -151,7 +167,7 @@ fn roam_continue_here_and_multiclient_join_rules() {
         game_display_after(Some("a"), false, false, false, Some("b")).as_deref(),
         Some("b")
     );
-    // Background, desktop, remote monitor, physical or shared mode never join.
+    // Background, remote monitor, physical, or shared mode never join.
     assert_eq!(
         joined_display(
             &join_ask(),
@@ -162,9 +178,40 @@ fn roam_continue_here_and_multiclient_join_rules() {
         ),
         None
     );
+    // Explicitly joining Desktop shares the running Desktop's virtual display,
+    // while a plain non-resuming stream of Desktop keeps a display of its own.
     assert_eq!(
         joined_display(
             &join_ask(),
+            Some(JoinedGame {
+                desktop: true,
+                ..joined_game(Some("a")).unwrap()
+            })
+        )
+        .as_deref(),
+        Some("a")
+    );
+    assert_eq!(
+        joined_display(
+            &JoinAsk {
+                resumes: false,
+                ..join_ask()
+            },
+            Some(JoinedGame {
+                desktop: true,
+                ..joined_game(Some("a")).unwrap()
+            })
+        ),
+        None
+    );
+    assert_eq!(
+        joined_display(
+            &JoinAsk {
+                client: "a",
+                identity: "a",
+                resumes: false,
+                ..join_ask()
+            },
             Some(JoinedGame {
                 desktop: true,
                 ..joined_game(Some("a")).unwrap()

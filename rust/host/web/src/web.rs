@@ -373,6 +373,29 @@ pub(crate) async fn api(
             Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
         };
     }
+    // Clear one device's saved per-device game settings copies (files + registry snapshots).
+    if method == Method::POST && path == "/api/game-settings/clear" {
+        let Some(uuid) = data.get("uuid").and_then(Value::as_str).map(str::to_owned) else {
+            return error(StatusCode::BAD_REQUEST, "uuid is required");
+        };
+        let Some(device) = data
+            .get("device")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+        else {
+            return error(StatusCode::BAD_REQUEST, "device is required");
+        };
+        let host = h.clone();
+        return match tokio::task::spawn_blocking(move || {
+            butterpollo_stream::game_settings::clear(&host, &uuid, &device)
+        })
+        .await
+        {
+            Ok(Ok(removed)) => Json(json!({"ok": true, "removed": removed})).into_response(),
+            Ok(Err(e)) => error(StatusCode::CONFLICT, &format!("{e:#}")),
+            Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+        };
+    }
     if method == Method::POST && path == "/api/covers/upload" {
         return apps::upload_cover(&h, &data).await;
     }

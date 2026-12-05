@@ -741,7 +741,9 @@
     "packet_pacing": "Packet pacing",
     "packetsize": "Network packet size",
     "background_stream": "Stream in the background (co-op helper, controllers only)",
-    "away_wake_relay": "Away wake relay (another device on this network wakes the PC from away)"
+    "away_wake_relay": "Away wake relay (another device on this network wakes the PC from away)",
+    "game_exit_grace_secs": "Game exit grace delay",
+    "game_exit_grace_secs_desc": "Seconds to wait after a tracked game exits on its own before ending the stream. Set to 0 to end immediately."
   },
   "index": {
     "description": "Rubylight is a self-hosted game stream host for Moonlight.",

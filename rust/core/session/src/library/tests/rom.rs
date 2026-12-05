@@ -245,6 +245,64 @@ fn rom_title_cleanup_strips_common_tags_and_preserves_meaningful_parts() {
 }
 
 #[test]
+fn rom_artwork_query_normalizes_years_articles_discs_serials_versions_and_dots() {
+    // 4-digit years stripped in cover-art query, preserved in display title.
+    assert_eq!(clean_rom_artwork_query("DOOM (2016)"), "DOOM");
+    assert_eq!(
+        clean_rom_artwork_query("The Legend of Zelda: Ocarina of Time (1998)"),
+        "The Legend of Zelda: Ocarina of Time"
+    );
+    // Trailing No-Intro / Redump articles moved to front (plain and with subtitle).
+    assert_eq!(
+        clean_rom_title("Legend of Zelda, The - Ocarina of Time (USA)"),
+        "The Legend of Zelda - Ocarina of Time"
+    );
+    assert_eq!(
+        clean_rom_artwork_query("Legend of Zelda, The: Majora's Mask (USA)"),
+        "The Legend of Zelda: Majora's Mask"
+    );
+    assert_eq!(clean_rom_title("Witcher, The (USA)"), "The Witcher");
+    assert_eq!(
+        clean_rom_title("Link to the Past, A (USA)"),
+        "A Link to the Past"
+    );
+    assert_eq!(
+        clean_rom_title("American Tail, An (USA)"),
+        "An American Tail"
+    );
+    // Multi-disc indicators with spaces.
+    assert_eq!(
+        clean_rom_artwork_query("Final Fantasy VII (USA) (Disc 1 of 3)"),
+        "Final Fantasy VII"
+    );
+    assert_eq!(
+        clean_rom_artwork_query("Metal Gear Solid (Disk 2 of 2)"),
+        "Metal Gear Solid"
+    );
+    // Console serial IDs and bare version tags stripped.
+    assert_eq!(
+        clean_rom_title("Metal Gear Solid (USA) (SLUS-00594)"),
+        "Metal Gear Solid"
+    );
+    assert_eq!(
+        clean_rom_title("Demon's Souls (BLUS30443) (1.0.1)"),
+        "Demon's Souls"
+    );
+    assert_eq!(
+        clean_rom_title("Bloodborne (CUSA00419) (1.09)"),
+        "Bloodborne"
+    );
+    // Dot-separated stems converted to spaces without breaking normal titles or acronyms.
+    assert_eq!(
+        clean_rom_title("Super.Mario.Odyssey.(USA)"),
+        "Super Mario Odyssey"
+    );
+    assert_eq!(clean_rom_title("Dr. Mario (USA)"), "Dr. Mario");
+    assert_eq!(clean_rom_title("S.T.A.L.K.E.R."), "S.T.A.L.K.E.R.");
+    assert_eq!(clean_rom_title(".hack"), ".hack");
+}
+
+#[test]
 fn rom_game_sets_launch_working_dir_and_handles_missing_emulator() {
     let profile = sample_profile();
     let rom = Path::new(r"D:\ROMs\Handheld\Sub\Metroid Dread (USA) [010093801237C000][v0].nsp");

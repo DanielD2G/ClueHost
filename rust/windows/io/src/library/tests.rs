@@ -382,7 +382,33 @@ fn rom_profile_scan_discovers_matching_roms_respects_recursion_and_sidecar_cover
         ["Metroid Dread", "Super Mario Odyssey"]
     );
     assert_eq!(games[0].cover, None, "subfolder ROM has no sidecar cover");
-    assert_eq!(games[1].cover, Some(top_cover));
+    assert_eq!(games[1].cover, Some(top_cover.clone()));
+
+    // A dedicated subfolder's cover.png / folder.jpg is picked up for a ROM inside it,
+    // while a ROM in the shared root dir still ignores the root's cover.png.
+    let sub_cover = sub_dir.join("folder.jpg");
+    let root_no_sidecar = rom_dir.join("Celeste (USA).nsp");
+    std::fs::write(&sub_cover, b"jpg").unwrap();
+    std::fs::write(&root_no_sidecar, b"rom").unwrap();
+    games.clear();
+    super::roms(&settings, &mut games, &mut errors);
+    assert!(errors.is_empty(), "{errors:?}");
+    games = library::finish(games);
+    assert_eq!(
+        games
+            .iter()
+            .find(|g| g.name == "Metroid Dread")
+            .unwrap()
+            .cover,
+        Some(sub_cover.clone())
+    );
+    assert_eq!(
+        games.iter().find(|g| g.name == "Celeste").unwrap().cover,
+        None,
+        "shared root cover.png must not attach to root-level ROMs"
+    );
+    let _ = std::fs::remove_file(&sub_cover);
+    let _ = std::fs::remove_file(&root_no_sidecar);
 
     // Missing emulator executable reports an error and marks discovered ROMs unavailable.
     settings.rom_profiles[0].emulator = emu_dir.join("missing.exe");
@@ -401,4 +427,370 @@ fn rom_profile_scan_discovers_matching_roms_respects_recursion_and_sidecar_cover
     super::roms(&settings, &mut games, &mut errors);
     assert!(!errors.is_empty());
     assert!(games.is_empty());
+}
+
+#[test]
+fn windows_extended_path_helper_prefixes_long_drive_and_unc_paths() {
+    use std::borrow::Cow;
+    use std::os::windows::ffi::OsStrExt;
+
+    // Short paths (< 248 UTF-16 code units) remain borrowed and unprefixed.
+    let short = Path::new(r"D:\Games\Switch\Mario.nsp");
+    assert!(matches!(super::fs_path(short), Cow::Borrowed(p) if p == short));
+
+    // Exact boundary: 247 UTF-16 units stays borrowed; 248 switches to \\?\.
+    let at_247 = PathBuf::from(format!(
+        r"D:\{}",
+        "a".repeat(super::WINDOWS_EXTENDED_PATH_THRESHOLD - 4)
+    ));
+    assert_eq!(
+        at_247.as_os_str().encode_wide().count(),
+        super::WINDOWS_EXTENDED_PATH_THRESHOLD - 1
+    );
+    assert!(matches!(super::fs_path(&at_247), Cow::Borrowed(_)));
+
+    let at_248 = PathBuf::from(format!(
+        r"D:\{}",
+        "a".repeat(super::WINDOWS_EXTENDED_PATH_THRESHOLD - 3)
+    ));
+    assert_eq!(
+        at_248.as_os_str().encode_wide().count(),
+        super::WINDOWS_EXTENDED_PATH_THRESHOLD
+    );
+    assert_eq!(
+        super::fs_path(&at_248).as_ref(),
+        Path::new(&format!(r"\\?\{}", at_248.display()))
+    );
+
+    // Forward slashes and duplicate separators are normalized for \\?\.
+    let slashy = PathBuf::from(format!("D:/ROMs//Switch/{}/game.nsp", "x".repeat(240)));
+    assert_eq!(
+        super::fs_path(&slashy).as_ref(),
+        Path::new(&format!(r"\\?\D:\ROMs\Switch\{}\game.nsp", "x".repeat(240)))
+    );
+
+    // Long UNC paths become \\?\UNC\server\share\... (with both backslash and forward slash).
+    let unc_bs = PathBuf::from(format!(r"\\nas\roms\Switch\{}\game.nsp", "u".repeat(240)));
+    assert_eq!(
+        super::fs_path(&unc_bs).as_ref(),
+        Path::new(&format!(
+            r"\\?\UNC\nas\roms\Switch\{}\game.nsp",
+            "u".repeat(240)
+        ))
+    );
+    let unc_fs = PathBuf::from(format!("//nas/roms//Switch/{}/game.nsp", "u".repeat(240)));
+    assert_eq!(
+        super::fs_path(&unc_fs).as_ref(),
+        Path::new(&format!(
+            r"\\?\UNC\nas\roms\Switch\{}\game.nsp",
+            "u".repeat(240)
+        ))
+    );
+
+    // Already-prefixed device/extended paths remain untouched.
+    let prefixed = PathBuf::from(format!(r"\\?\C:\{}", "p".repeat(260)));
+    assert!(matches!(super::fs_path(&prefixed), Cow::Borrowed(p) if p == prefixed));
+    let prefixed_unc = PathBuf::from(format!(r"\\?\UNC\nas\share\{}", "p".repeat(260)));
+    assert!(matches!(super::fs_path(&prefixed_unc), Cow::Borrowed(p) if p == prefixed_unc));
+    let device = PathBuf::from(format!(r"\\.\pipe\{}", "p".repeat(260)));
+    assert!(matches!(super::fs_path(&device), Cow::Borrowed(p) if p == device));
+
+    // Relative, drive-relative, and rooted-without-drive paths cannot safely take \\?\.
+    for non_abs in [
+        PathBuf::from(format!(r"roms\{}", "r".repeat(260))),
+        PathBuf::from(format!(r"C:roms\{}", "r".repeat(260))),
+        PathBuf::from(format!(r"\roms\{}", "r".repeat(260))),
+    ] {
+        assert!(
+            matches!(super::fs_path(&non_abs), Cow::Borrowed(p) if p == non_abs),
+            "{}",
+            non_abs.display()
+        );
+    }
+
+    // Threshold is measured in UTF-16 code units, not UTF-8 bytes: 100 CJK chars = 300 UTF-8
+    // bytes but only 103 UTF-16 code units (< 248).
+    let unicode_short = PathBuf::from(format!(r"D:\{}", "あ".repeat(100)));
+    assert!(unicode_short.to_string_lossy().len() > 260);
+    assert!(matches!(super::fs_path(&unicode_short), Cow::Borrowed(_)));
+    let unicode_long = PathBuf::from(format!(r"D:\{}", "あ".repeat(250)));
+    assert_eq!(
+        super::fs_path(&unicode_long).as_ref(),
+        Path::new(&format!(r"\\?\{}", unicode_long.display()))
+    );
+}
+
+#[test]
+fn rom_profile_scan_skips_split_nsp_directories_without_panic() {
+    let temp = tempfile::tempdir().unwrap();
+    let emu = temp.path().join("emu.exe");
+    let rom_dir = temp.path().join("roms");
+    let split_nsp = rom_dir.join("Tears of the Kingdom (USA).nsp");
+    std::fs::create_dir_all(&split_nsp).unwrap();
+    std::fs::write(&emu, b"mz").unwrap();
+    std::fs::write(split_nsp.join("00"), b"part0").unwrap();
+    std::fs::write(split_nsp.join("01"), b"part1").unwrap();
+    std::fs::write(rom_dir.join("Hollow Knight (USA).nsp"), b"rom").unwrap();
+
+    for recursive in [false, true] {
+        let settings = library::Settings {
+            rom_profiles: vec![library::RomProfile {
+                id: "switch".into(),
+                name: "Switch".into(),
+                emulator: emu.clone(),
+                args: "-f -g {rom}".into(),
+                rom_dir: rom_dir.clone(),
+                extensions: vec![".nsp".into()],
+                recursive,
+            }],
+            ..Default::default()
+        };
+        let mut games = vec![];
+        let mut errors = vec![];
+        super::roms(&settings, &mut games, &mut errors);
+        assert!(errors.is_empty(), "recursive={recursive}: {errors:?}");
+        assert_eq!(
+            games.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(),
+            ["Hollow Knight"],
+            "split-NSP directory must be skipped without panic (recursive={recursive})"
+        );
+    }
+}
+
+#[test]
+fn rom_profile_scan_discovers_roms_beyond_windows_max_path_with_clean_paths() {
+    use std::os::windows::ffi::OsStrExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let emu = temp.path().join("emu.exe");
+    std::fs::write(&emu, b"mz").unwrap();
+
+    let rom_dir = temp.path().join("roms");
+    let nested = rom_dir
+        .join("a".repeat(80))
+        .join("b".repeat(80))
+        .join("c".repeat(80));
+    let long_rom = nested.join("Super Long Switch Title (USA) [0100000000010000][v0].nsp");
+    let long_cover = nested.join("Super Long Switch Title (USA) [0100000000010000][v0].png");
+    assert!(
+        long_rom.as_os_str().encode_wide().count() > 260,
+        "test fixture path must exceed legacy MAX_PATH (260)"
+    );
+
+    // Ensure cleanup uses extended-length paths even if an assertion fails.
+    struct LongPathCleanup {
+        files: Vec<PathBuf>,
+        dirs: Vec<PathBuf>,
+    }
+    impl Drop for LongPathCleanup {
+        fn drop(&mut self) {
+            for file in &self.files {
+                let _ = std::fs::remove_file(super::fs_path(file).as_ref());
+            }
+            for dir in &self.dirs {
+                let _ = std::fs::remove_dir(super::fs_path(dir).as_ref());
+            }
+        }
+    }
+
+    let d1 = rom_dir.join("a".repeat(80));
+    let d2 = d1.join("b".repeat(80));
+    let _cleanup = LongPathCleanup {
+        files: vec![long_rom.clone(), long_cover.clone()],
+        dirs: vec![nested.clone(), d2.clone(), d1.clone()],
+    };
+    std::fs::create_dir_all(super::fs_path(&nested).as_ref()).unwrap();
+    std::fs::write(super::fs_path(&long_rom).as_ref(), b"rom").unwrap();
+    std::fs::write(super::fs_path(&long_cover).as_ref(), b"png").unwrap();
+
+    let settings = library::Settings {
+        rom_profiles: vec![library::RomProfile {
+            id: "switch".into(),
+            name: "Switch".into(),
+            emulator: emu,
+            args: "-f -g {rom}".into(),
+            rom_dir,
+            extensions: vec![".nsp".into()],
+            recursive: true,
+        }],
+        ..Default::default()
+    };
+    let mut games = vec![];
+    let mut errors = vec![];
+    super::roms(&settings, &mut games, &mut errors);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(games.len(), 1);
+    assert_eq!(games[0].name, "Super Long Switch Title");
+    assert_eq!(games[0].cover, Some(long_cover));
+    let command = games[0].launch.as_ref().unwrap().command();
+    assert!(
+        !command.contains(r"\\?\"),
+        "launch command must keep clean unprefixed path: {command}"
+    );
+    assert!(
+        command.contains(&long_rom.display().to_string()),
+        "launch command should reference clean ROM path: {command}"
+    );
+    assert!(
+        !games[0].install_dir.starts_with(r"\\?\"),
+        "install_dir must stay unprefixed: {}",
+        games[0].install_dir
+    );
+}
+
+#[test]
+fn classify_rom_entry_follows_file_symlinks_but_never_directory_symlinks() {
+    use super::{RomEntryKind, classify_rom_entry};
+
+    let unreachable = || -> std::io::Result<(bool, bool)> {
+        panic!("follow() must not be called for this entry");
+    };
+
+    assert_eq!(
+        classify_rom_entry(false, false, true, true, unreachable).unwrap(),
+        RomEntryKind::File
+    );
+    assert_eq!(
+        classify_rom_entry(false, true, false, false, unreachable).unwrap(),
+        RomEntryKind::Directory
+    );
+    assert_eq!(
+        classify_rom_entry(false, true, false, true, unreachable).unwrap(),
+        RomEntryKind::Directory
+    );
+    // Unrelated symlink (non-matching extension) is never followed.
+    assert_eq!(
+        classify_rom_entry(true, false, false, false, unreachable).unwrap(),
+        RomEntryKind::Other
+    );
+    // Matching file symlink resolves to File.
+    assert_eq!(
+        classify_rom_entry(true, false, false, true, || Ok((true, false))).unwrap(),
+        RomEntryKind::File
+    );
+    // Matching directory symlink resolves to LinkedDirectory (never recursed).
+    assert_eq!(
+        classify_rom_entry(true, false, false, true, || Ok((false, true))).unwrap(),
+        RomEntryKind::LinkedDirectory
+    );
+    // Broken symlink matching a ROM extension propagates the OS error for warning.
+    let err = classify_rom_entry(true, false, false, true, || {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "dangling symlink",
+        ))
+    })
+    .unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+
+    // Non-symlink reparse point (e.g. NTFS junction) follows target safely without recursing.
+    assert_eq!(
+        classify_rom_entry(false, false, false, true, || Ok((false, true))).unwrap(),
+        RomEntryKind::LinkedDirectory
+    );
+    assert_eq!(
+        classify_rom_entry(false, false, false, true, || Ok((true, false))).unwrap(),
+        RomEntryKind::File
+    );
+}
+
+#[test]
+fn rom_profile_scan_follows_file_symlinks_and_avoids_directory_symlink_cycles() {
+    let temp = tempfile::tempdir().unwrap();
+    let emu = temp.path().join("emu.exe");
+    let pool_dir = temp.path().join("pool");
+    let rom_dir = temp.path().join("roms");
+    let split_target = pool_dir.join("SplitTarget");
+    std::fs::create_dir_all(&pool_dir).unwrap();
+    std::fs::create_dir_all(&rom_dir).unwrap();
+    std::fs::create_dir_all(&split_target).unwrap();
+    std::fs::write(&emu, b"mz").unwrap();
+
+    let target_rom = pool_dir.join("Xenoblade Chronicles 3 (USA).nsp");
+    std::fs::write(&target_rom, b"rom").unwrap();
+    let link_rom = rom_dir.join("Xenoblade Chronicles 3 (USA).nsp");
+    let link_cover = rom_dir.join("Xenoblade Chronicles 3 (USA).png");
+    std::fs::write(&link_cover, b"png").unwrap();
+
+    match std::os::windows::fs::symlink_file(&target_rom, &link_rom) {
+        Ok(()) => {}
+        Err(error)
+            if error.kind() == std::io::ErrorKind::PermissionDenied
+                || error.raw_os_error() == Some(1314) =>
+        {
+            // Host lacks SeCreateSymbolicLinkPrivilege / Developer Mode; pure helper test covers classification.
+            return;
+        }
+        Err(error) => panic!("unexpected symlink_file error: {error}"),
+    }
+
+    // Broken file symlink matching .nsp should be warned and skipped cleanly.
+    let broken_link = rom_dir.join("Broken Game.nsp");
+    std::os::windows::fs::symlink_file(pool_dir.join("missing.nsp"), &broken_link).unwrap();
+
+    // Directory symlink pointing back to rom_dir must never cause a cycle, and a directory
+    // symlink named *.nsp must never be added as a ROM.
+    let cycle_link = rom_dir.join("CycleBack");
+    std::os::windows::fs::symlink_dir(&rom_dir, &cycle_link).unwrap();
+    let split_dir_link = rom_dir.join("Linked Split.nsp");
+    std::os::windows::fs::symlink_dir(&split_target, &split_dir_link).unwrap();
+
+    let settings = library::Settings {
+        rom_profiles: vec![library::RomProfile {
+            id: "switch".into(),
+            name: "Switch".into(),
+            emulator: emu,
+            args: "-f -g {rom}".into(),
+            rom_dir,
+            extensions: vec![".nsp".into()],
+            recursive: true,
+        }],
+        ..Default::default()
+    };
+    let mut games = vec![];
+    let mut errors = vec![];
+    super::roms(&settings, &mut games, &mut errors);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(
+        games.len(),
+        1,
+        "only the valid file symlink ROM should be added"
+    );
+    assert_eq!(games[0].name, "Xenoblade Chronicles 3");
+    assert_eq!(games[0].cover, Some(link_cover));
+}
+
+#[test]
+fn fs_path_prefixes_long_paths_and_leaves_dot_segments_unchanged() {
+    let segment = "a".repeat(64);
+    let long_drive = PathBuf::from(format!(
+        r"C:\{segment}\{segment}\{segment}\{segment}\game.nsp"
+    ));
+    assert_eq!(
+        fs_path(&long_drive).as_ref(),
+        Path::new(&format!(r"\\?\{}", long_drive.display()))
+    );
+
+    let long_unc = PathBuf::from(format!(
+        r"\\server\share\{segment}\{segment}\{segment}\{segment}\game.nsp"
+    ));
+    assert_eq!(
+        fs_path(&long_unc).as_ref(),
+        Path::new(&format!(
+            r"\\?\UNC\server\share\{segment}\{segment}\{segment}\{segment}\game.nsp"
+        ))
+    );
+
+    let short = Path::new(r"C:\Games\short.nsp");
+    assert_eq!(fs_path(short).as_ref(), short);
+
+    let long_with_parent = PathBuf::from(format!(
+        r"C:\{segment}\{segment}\{segment}\{segment}\..\game.nsp"
+    ));
+    assert_eq!(fs_path(&long_with_parent).as_ref(), long_with_parent);
+
+    let long_with_curdir = PathBuf::from(format!(
+        r"C:\{segment}\{segment}\{segment}\{segment}\.\game.nsp"
+    ));
+    assert_eq!(fs_path(&long_with_curdir).as_ref(), long_with_curdir);
 }

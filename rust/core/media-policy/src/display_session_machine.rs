@@ -82,10 +82,10 @@ pub struct JoinedGame<'a> {
 }
 
 /// The identity of the display a stream shares because it asked for the running
-/// game: that game's, where it is. Asked for means `/resume` or the prompt's Stream
-/// here too, never for Desktop: a plain second stream, of Desktop or a game, has
-/// a display of its own. A device coming back to the display the game is on needs
-/// no asking: its display can only be live if others stream it. Only under
+/// game: that game's, where it is. Asked for means `/resume`, a guest join, or a
+/// launch joining the same running app (including Desktop): a plain non-resuming
+/// stream has a display of its own. A device coming back to the display a game is
+/// on needs no asking: its display can only be live if others stream it. Only under
 /// `per_client` with the device's own identity: elsewhere its identity already says
 /// which display it shares. Never for a device's second screen (Dual screen mode): it
 /// resumes the game its first screen plays, and is there to show a second display.
@@ -102,16 +102,16 @@ pub fn joined_display(ask: &JoinAsk<'_>, game: Option<JoinedGame<'_>>) -> Option
     let game = game?;
     let display = game.display?;
     (!game.background
-        && !game.desktop
+        && (!game.desktop || ask.resumes)
         && ask.launched == Some(game.id)
         && (ask.resumes || display == ask.identity))
         .then(|| display.to_owned())
 }
 
-/// Whether a guest stream is joining a running game that lives on the host PC's
-/// physical display (`game.display == None`, e.g. started from the console or
-/// streamed physically). In that case the guest must stream the physical display
-/// as-is instead of creating a new virtual display (which would turn off the
+/// Whether a guest stream is joining a running game or Desktop session that lives
+/// on the host PC's physical display (`game.display == None`, e.g. started from the
+/// console or streamed physically). In that case the guest must stream the physical
+/// display as-is instead of creating a new virtual display (which would turn off the
 /// host player's monitor and show an empty virtual desktop, issue #246).
 pub fn joins_physical_game(
     guest: bool,
@@ -128,7 +128,7 @@ pub fn joins_physical_game(
     let Some(game) = game else {
         return false;
     };
-    !game.background && !game.desktop && game.display.is_none() && launched == Some(game.id)
+    !game.background && game.display.is_none() && launched == Some(game.id)
 }
 
 /// The PC monitor a device's second screen shows when its streams show physical

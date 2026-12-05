@@ -694,7 +694,9 @@
     "dd_validation_refresh_rate": "Nieprawidłowa częstotliwość odświeżania. Użyj liczby dodatniej, np. 60 lub 59.94.",
     "dd_manual_enforcement_notice": "Poniższe nadpisania są wyłączone, gdy wymuszona jest ręczna rozdzielczość lub częstotliwość odświeżania. Ręczne częstotliwości odświeżania są stosowane wymuszenie i zastępują zależne od gry przełączanie odświeżania na ekranach wirtualnych.",
     "background_stream": "Strumieniuj w tle (podział kooperacji, tylko kontrolery)",
-    "away_wake_relay": "Przekaźnik zdalnego wybudzania (inne urządzenie w tej sieci wybudza komputer, gdy jesteś poza domem)"
+    "away_wake_relay": "Przekaźnik zdalnego wybudzania (inne urządzenie w tej sieci wybudza komputer, gdy jesteś poza domem)",
+    "game_exit_grace_secs": "Opóźnienie po zamknięciu gry",
+    "game_exit_grace_secs_desc": "Liczba sekund oczekiwania po samodzielnym zamknięciu śledzonej gry przed zakończeniem strumienia. Ustaw 0, aby zakończyć natychmiast."
   },
   "index": {
     "description": "Rubylight jest samodzielnym hostem strumienia gry dla Moonlight.",

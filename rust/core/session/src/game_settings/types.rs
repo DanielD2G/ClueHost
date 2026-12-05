@@ -1,5 +1,6 @@
 //! Journal, swap state, report, and error types for per-device game settings.
 use super::paths::normal;
+use super::registry::registry_overlaps;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -28,7 +29,16 @@ pub struct FileSwap {
     pub step: Step,
 }
 
-/// A launch's swap, until every file is back.
+/// A registry key of a swap.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegistrySwap {
+    /// Canonical `HKCU\Software\...` registry key path.
+    pub written: String,
+    pub key: String,
+    pub step: Step,
+}
+
+/// A launch's swap, until every file and registry key is back.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Swap {
     pub id: String,
@@ -39,6 +49,9 @@ pub struct Swap {
     #[serde(default)]
     pub device_name: String,
     pub files: Vec<FileSwap>,
+    /// Registry keys swapped alongside `files`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub registry: Vec<RegistrySwap>,
     /// The game's processes seen while it ran: the files stay while one runs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub processes: Vec<Watched>,
@@ -52,6 +65,11 @@ impl Swap {
         self.files
             .iter()
             .any(|file| file.step != Step::Done && normal(&file.path.to_string_lossy()) == path)
+    }
+    pub(super) fn holds_registry(&self, canonical: &str) -> bool {
+        self.registry
+            .iter()
+            .any(|entry| entry.step != Step::Done && registry_overlaps(&entry.written, canonical))
     }
     pub(super) fn who(&self) -> String {
         let device = if self.device_name.is_empty() {

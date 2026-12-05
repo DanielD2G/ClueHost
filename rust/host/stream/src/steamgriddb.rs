@@ -146,6 +146,8 @@ struct Pace {
     last_version: u64,
     /// The last pass left apps for the next: it comes after [`MORE_AFTER`].
     more: bool,
+    /// True while a pass is in flight for this host, preventing overlapping passes.
+    running: bool,
 }
 /// By profile directory, so each host (and each test host) keeps its own.
 static PACES: LazyLock<Mutex<HashMap<PathBuf, Pace>>> = LazyLock::new(Default::default);
@@ -311,6 +313,24 @@ pub fn watch(h: &Shared) {
     watch_with(h, &Web);
 }
 
+/// Whether an immediate background cover lookup should be triggered right now: an API key is
+/// configured and at least one app has no cover yet.
+pub(crate) fn should_trigger(h: &Shared) -> bool {
+    api_key(h).is_some() && !wanted(h).is_empty()
+}
+
+/// Triggers a non-blocking SteamGridDB cover pass right after a library sync or import adds new
+/// apps without covers, so users don't wait for the 30-second housekeeping tick.
+pub fn trigger(h: &Shared) {
+    if should_trigger(h) {
+        #[cfg(not(test))]
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let host = h.clone();
+            runtime.spawn_blocking(move || watch(&host));
+        }
+    }
+}
+
 /// An app that may get a cover.
 struct Wanted {
     uuid: String,
@@ -394,6 +414,10 @@ pub(crate) fn watch_with(h: &Shared, http: &dyn Http) {
     let version = h.config_version.load(Ordering::Acquire);
     let mut other_key = false;
     let go = with_pace(h, |pace| {
+        if pace.running {
+            pace.resume = true;
+            return false;
+        }
         let now = Instant::now();
         if pace.paused_until.is_some_and(|until| now < until) {
             return false;
@@ -411,6 +435,7 @@ pub(crate) fn watch_with(h: &Shared, http: &dyn Http) {
             || pace.last_pass.is_none_or(|at| at.elapsed() >= every)
             || pace.last_version != version;
         if due {
+            pace.running = true;
             pace.last_pass = Some(now);
             pace.more = false;
             pace.resume = false;
@@ -423,6 +448,13 @@ pub(crate) fn watch_with(h: &Shared, http: &dyn Http) {
     if !go {
         return;
     }
+    struct RunningGuard<'a>(&'a Shared);
+    impl Drop for RunningGuard<'_> {
+        fn drop(&mut self) {
+            with_pace(self.0, |pace| pace.running = false);
+        }
+    }
+    let _running = RunningGuard(h);
     let folder = h.directory.join("covers");
     let mut asked = 0;
     let mut more = false;
@@ -477,13 +509,29 @@ pub(crate) fn watch_with(h: &Shared, http: &dyn Http) {
 }
 
 /// The steps for one app: its Steam app ID's grids when it has one, else (or when SteamGridDB has
-/// none by that ID) the game its name finds, then that game's grids.
+/// none by that ID) the game its name finds, then that game's grids (600x900 first, then broader
+/// portrait/square dimensions and unfiltered portrait when 600x900 returns empty).
 fn lookup(h: &Shared, http: &dyn Http, key: &str, app: &Wanted) -> Lookup {
     if let Some(appid) = app.steam {
         match ask(h, http, key, &app.name, &sgdb::steam_grids_url(appid)) {
             Answer::Body(body) => {
                 if let Some(url) = sgdb::best_grid(&body) {
                     return Lookup::Found(url);
+                }
+                match ask(
+                    h,
+                    http,
+                    key,
+                    &app.name,
+                    &sgdb::steam_grids_fallback_url(appid),
+                ) {
+                    Answer::Body(body) => {
+                        if let Some(url) = sgdb::best_grid(&body) {
+                            return Lookup::Found(url);
+                        }
+                    }
+                    Answer::NotFound | Answer::Refused => {}
+                    Answer::Stop { app_failed } => return Lookup::Stop { app_failed },
                 }
             }
             Answer::NotFound | Answer::Refused => {}
@@ -519,7 +567,18 @@ fn lookup(h: &Shared, http: &dyn Http, key: &str, app: &Wanted) -> Lookup {
         return Lookup::Missing;
     };
     match ask(h, http, key, &app.name, &sgdb::game_grids_url(game)) {
-        Answer::Body(body) => sgdb::best_grid(&body).map_or(Lookup::Missing, Lookup::Found),
+        Answer::Body(body) => {
+            if let Some(url) = sgdb::best_grid(&body) {
+                return Lookup::Found(url);
+            }
+        }
+        Answer::NotFound | Answer::Refused => return Lookup::Missing,
+        Answer::Stop { app_failed } => return Lookup::Stop { app_failed },
+    }
+    match ask(h, http, key, &app.name, &sgdb::game_grids_any_url(game)) {
+        Answer::Body(body) => {
+            sgdb::best_portrait_grid(&body).map_or(Lookup::Missing, Lookup::Found)
+        }
         Answer::NotFound | Answer::Refused => Lookup::Missing,
         Answer::Stop { app_failed } => Lookup::Stop { app_failed },
     }

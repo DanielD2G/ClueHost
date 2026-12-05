@@ -386,6 +386,16 @@ impl RunningApp {
         environment: BTreeMap<String, String>,
         cancel: Option<&CommandCancellation>,
     ) -> Result<Self> {
+        Self::with_environment_cancellable_grace(app, environment, cancel, Duration::from_secs(5))
+    }
+    /// As [`Self::with_environment_cancellable`], applying `exit_grace` to any launcher game
+    /// process tracker (`game_exit_grace_secs`).
+    pub(super) fn with_environment_cancellable_grace(
+        app: &App,
+        environment: BTreeMap<String, String>,
+        cancel: Option<&CommandCancellation>,
+        exit_grace: Duration,
+    ) -> Result<Self> {
         let stopped = || cancel.is_some_and(CommandCancellation::requested);
         let mut running = Self::base(app, environment);
         let commands: Vec<PrepCommand> = serde_json::from_value(
@@ -513,11 +523,14 @@ impl RunningApp {
         {
             match butterpollo_win_io::process::processes() {
                 Ok(before) => {
-                    running.steam = Some(butterpollo_session::steam::Tracker::new(
-                        &before,
-                        folder,
-                        Duration::from_secs(15),
-                    ))
+                    running.steam = Some(
+                        butterpollo_session::steam::Tracker::new(
+                            &before,
+                            folder,
+                            Duration::from_secs(15),
+                        )
+                        .with_exit_grace(exit_grace),
+                    )
                 }
                 Err(error) => tracing::warn!(%error, "Game tracking unavailable"),
             }

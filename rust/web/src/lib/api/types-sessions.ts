@@ -352,12 +352,14 @@ export interface NeuralJob {
   /** Files that changed since they were placed and stayed in the game's folder. */
   kept: string[];
 }
-/** `GET /api/game-settings?uuid=`: the saved app's game settings files, per paired device. */
+/** `GET /api/game-settings?uuid=`: the saved app's game settings files and registry keys, per paired device. */
 export interface GameSettingsStatus {
   /** As saved. */
   files: string[];
-  /** Each paired device and the files it has a saved copy of. */
-  devices: { uuid: string; name: string; saved: string[] }[];
+  /** Saved HKCU\Software registry keys. */
+  registry?: string[];
+  /** Each paired device and the files and registry keys it has a saved copy of. */
+  devices: { uuid: string; name: string; saved: string[]; savedRegistry?: string[] }[];
   /** Swaps still in place: the running game's, or one the host could not put back yet. */
   pending: { id: string; device: string; deviceName: string; running: boolean; error: string | null }[];
   /** Where the host keeps the copies and the PC's originals. */

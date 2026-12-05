@@ -694,7 +694,9 @@
     "dd_validation_refresh_rate": "Frequenza di aggiornamento non valida. Usa un numero positivo, ad es. 60 o 59.94.",
     "dd_manual_enforcement_notice": "Le sostituzioni riportate di seguito sono disabilitate quando viene imposta una risoluzione o una frequenza di aggiornamento manuale. Le frequenze manuali vengono applicate forzatamente e sostituiscono il cambio di frequenza basato sul gioco sui display virtuali.",
     "background_stream": "Streaming in background (divisore cooperativo, solo controller)",
-    "away_wake_relay": "Relay di riattivazione a distanza (un altro dispositivo di questa rete riattiva il PC da fuori casa)"
+    "away_wake_relay": "Relay di riattivazione a distanza (un altro dispositivo di questa rete riattiva il PC da fuori casa)",
+    "game_exit_grace_secs": "Attesa dopo la chiusura del gioco",
+    "game_exit_grace_secs_desc": "Secondi di attesa dopo che un gioco monitorato si chiude da solo prima di terminare lo streaming. Imposta 0 per terminare subito."
   },
   "index": {
     "description": "Rubylight è una piattaforma autonoma di game stream per Moonlight.",

@@ -694,7 +694,9 @@
     "dd_validation_refresh_rate": "Neplatná obnovovací frekvence. Použijte kladné číslo, např. 60 nebo 59.94.",
     "dd_manual_enforcement_notice": "Níže uvedené přepisy jsou zakázány, dokud je vynuceno ruční rozlišení nebo obnovovací frekvence. Ruční obnovovací frekvence se použijí vynuceně a mají přednost před přepínáním obnovovací frekvence podle hry na virtuálních displejích.",
     "background_stream": "Streamovat na pozadí (rozdělovač pro kooperaci, jen ovladače)",
-    "away_wake_relay": "Relé pro probuzení na dálku (jiné zařízení v této síti probudí počítač, když nejste doma)"
+    "away_wake_relay": "Relé pro probuzení na dálku (jiné zařízení v této síti probudí počítač, když nejste doma)",
+    "game_exit_grace_secs": "Prodleva po ukončení hry",
+    "game_exit_grace_secs_desc": "Počet sekund čekání po samovolném ukončení sledované hry před ukončením streamu. Nastavte 0 pro okamžité ukončení."
   },
   "index": {
     "description": "Sluneční stream je hostitelem pro Měsíční světlo.",

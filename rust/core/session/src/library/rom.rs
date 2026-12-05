@@ -380,30 +380,83 @@ pub fn clean_rom_title(stem: &str) -> String {
     clean_rom_title_impl(stem, false)
 }
 
-/// Like [`clean_rom_title`], and also strips multi-disc indicators such as `(Disc 1)` or
-/// `(Side A)` for cover-art search queries (e.g. SteamGridDB).
+/// Like [`clean_rom_title`], and also strips multi-disc indicators such as `(Disc 1)`,
+/// `(Disc 1 of 2)`, or `(Side A)` and 4-digit release years such as `(1998)` / `(2016)` for
+/// cover-art search queries (e.g. SteamGridDB).
 pub fn clean_rom_artwork_query(title: &str) -> String {
     clean_rom_title_impl(title, true)
 }
 
-fn clean_rom_title_impl(raw: &str, strip_disc: bool) -> String {
+fn clean_rom_title_impl(raw: &str, for_artwork: bool) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return String::new();
     }
     let stripped = strip_bracket_groups(trimmed, '[', ']');
     let stripped = strip_bracket_groups(&stripped, '{', '}');
-    let stripped = strip_metadata_parens(&stripped, strip_disc);
+    let stripped = strip_metadata_parens(&stripped, for_artwork);
     let spaced = stripped.replace('_', " ");
+    let spaced = replace_dot_separators(&spaced);
     let collapsed: String = spaced.split_whitespace().collect::<Vec<_>>().join(" ");
     let cleaned = collapsed
         .trim_matches(|c: char| matches!(c, ' ' | '-' | '–' | '—' | ','))
         .trim();
+    let cleaned = restore_trailing_article(cleaned);
     if cleaned.is_empty() {
         trimmed.to_owned()
     } else {
-        cleaned.to_owned()
+        cleaned
     }
+}
+
+/// Replaces `.` with spaces in dot-separated stems like `Super.Mario.Odyssey` while leaving
+/// normal titles with spaces (`Dr. Mario`), leading-dot names (`.hack`), and single-letter
+/// acronyms (`S.T.A.L.K.E.R.`) intact.
+fn replace_dot_separators(input: &str) -> String {
+    let trimmed = input.trim();
+    if trimmed.is_empty()
+        || trimmed.contains(' ')
+        || trimmed.starts_with('.')
+        || !trimmed.contains('.')
+    {
+        return input.to_owned();
+    }
+    let parts: Vec<&str> = trimmed
+        .trim_end_matches('.')
+        .split('.')
+        .filter(|part| !part.is_empty())
+        .collect();
+    if parts.len() >= 2 && parts.iter().filter(|part| part.len() >= 2).count() >= 2 {
+        parts.join(" ")
+    } else {
+        input.to_owned()
+    }
+}
+
+/// Moves a No-Intro/Redump trailing article (`, The`, `, A`, `, An`) to the front, handling both
+/// plain titles (`Witcher, The` -> `The Witcher`) and titles with a subtitle separator
+/// (`Legend of Zelda, The - Ocarina of Time` -> `The Legend of Zelda - Ocarina of Time`).
+fn restore_trailing_article(title: &str) -> String {
+    let lower = title.to_ascii_lowercase();
+    for (suffix, article) in [(", the", "The"), (", an", "An"), (", a", "A")] {
+        if lower.ends_with(suffix) {
+            let base = title[..title.len() - suffix.len()].trim();
+            if !base.is_empty() {
+                return format!("{article} {base}");
+            }
+        }
+        for sep in [" - ", ": ", " – ", " — "] {
+            let needle = format!("{suffix}{sep}");
+            if let Some(pos) = lower.find(&needle) {
+                let main = title[..pos].trim();
+                let rest = &title[pos + suffix.len()..];
+                if !main.is_empty() {
+                    return format!("{article} {main}{rest}");
+                }
+            }
+        }
+    }
+    title.to_owned()
 }
 
 /// Removes balanced `open..close` groups from `input`. Unmatched delimiters stay intact.
@@ -464,16 +517,24 @@ fn strip_metadata_parens(input: &str, strip_disc: bool) -> String {
     out
 }
 
-fn is_rom_metadata_tag(inner: &str, strip_disc: bool) -> bool {
+fn is_rom_metadata_tag(inner: &str, for_artwork: bool) -> bool {
     let normalized = inner.trim().to_ascii_lowercase();
     if normalized.is_empty() {
         return true;
     }
-    // Keep standalone 4-digit release years like (2016) or (1998).
+    // Keep standalone 4-digit release years like (2016) or (1998) in display titles,
+    // but strip them from SteamGridDB cover-art search queries.
     if normalized.len() == 4 && normalized.bytes().all(|b| b.is_ascii_digit()) {
+        if for_artwork
+            && normalized
+                .parse::<u16>()
+                .is_ok_and(|year| (1970..=2099).contains(&year))
+        {
+            return true;
+        }
         return false;
     }
-    if strip_disc && is_disc_tag(&normalized) {
+    if for_artwork && is_disc_tag(&normalized) {
         return true;
     }
     if is_single_metadata_tag(&normalized) {
@@ -495,8 +556,23 @@ fn is_disc_tag(tag: &str) -> bool {
     for prefix in ["disc ", "disk ", "cd ", "side ", "track "] {
         if let Some(rest) = tag.strip_prefix(prefix) {
             let rest = rest.trim();
-            if !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
-                return true;
+            if !rest.is_empty()
+                && rest
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b' ' | b'/'))
+            {
+                let words: Vec<&str> = rest.split_whitespace().collect();
+                let valid_count = match words.as_slice() {
+                    [only] => !only.is_empty(),
+                    [num, "of", total] => {
+                        num.bytes().all(|b| b.is_ascii_alphanumeric())
+                            && total.bytes().all(|b| b.is_ascii_alphanumeric())
+                    }
+                    _ => false,
+                };
+                if valid_count {
+                    return true;
+                }
             }
         }
     }
@@ -627,6 +703,19 @@ fn is_single_metadata_tag(tag: &str) -> bool {
     {
         return true;
     }
+    // Bare dotted version tags: (1.0), (1.0.1), (2.14)
+    if tag.contains('.')
+        && !tag.contains("..")
+        && tag.starts_with(|c: char| c.is_ascii_digit())
+        && tag.ends_with(|c: char| c.is_ascii_digit())
+        && tag.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+    {
+        return true;
+    }
+    // Console serial IDs such as (SLUS-00594), (BLUS30443), (CUSA00419), or 16-hex Switch title IDs.
+    if is_console_serial_tag(tag) {
+        return true;
+    }
     for prefix in [
         "ver ", "ver.", "version ", "rev ", "rev.", "build ", "beta ", "proto ", "alt ",
     ] {
@@ -699,6 +788,24 @@ fn is_single_metadata_tag(tag: &str) -> bool {
         "encrypted",
     ];
     EXACT_TAGS.contains(&tag)
+}
+
+/// Whether `tag` (already lowercased and trimmed) looks like a console serial/product ID such as
+/// `slus-00594`, `blus30443`, `cusa00419`, `sces-00001`, or a 16-hex-digit title ID.
+fn is_console_serial_tag(tag: &str) -> bool {
+    if tag.len() == 16 && tag.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return true;
+    }
+    let letters = tag.bytes().take_while(u8::is_ascii_alphabetic).count();
+    if !(3..=4).contains(&letters) {
+        return false;
+    }
+    let rest = &tag[letters..];
+    let digits = rest
+        .strip_prefix('-')
+        .or_else(|| rest.strip_prefix('_'))
+        .unwrap_or(rest);
+    (4..=6).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// Extracts the filename stem of `rom_path` by stripping the matching configured extension

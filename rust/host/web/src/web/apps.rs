@@ -48,6 +48,7 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
             butterpollo_session::device_overrides::check(&app.extra)?;
             butterpollo_stream::game_files::check(&app)?;
             butterpollo_session::game_settings::paths(&app.extra)?;
+            butterpollo_session::game_settings::registry_keys(&app.extra)?;
             if !app.extra.contains_key("uuid") {
                 app.extra
                     .insert("uuid".into(), json!(uuid::Uuid::new_v4().to_string()));

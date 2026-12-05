@@ -132,8 +132,29 @@ fn nudge() {
     NUDGE.1.notify_all();
 }
 
+fn read_registry(canonical: &str) -> anyhow::Result<game_settings::RegistrySnapshot> {
+    if cfg!(test) {
+        butterpollo_win_io::registry_settings::export_key_unimpersonated(canonical)
+    } else {
+        butterpollo_win_io::registry_settings::export_key(canonical)
+    }
+}
+
+fn write_registry(
+    canonical: &str,
+    snapshot: &game_settings::RegistrySnapshot,
+) -> anyhow::Result<()> {
+    if cfg!(test) {
+        butterpollo_win_io::registry_settings::import_key_unimpersonated(canonical, snapshot)
+    } else {
+        butterpollo_win_io::registry_settings::import_key(canonical, snapshot)
+    }
+}
+
 fn store(directory: &Path) -> Store {
-    Store::new(directory, ACCESS).running(Box::new(still_running))
+    Store::new(directory, ACCESS)
+        .running(Box::new(still_running))
+        .with_registry(Box::new(read_registry), Box::new(write_registry))
 }
 
 /// The tests' running processes (id, creation time).
@@ -396,7 +417,8 @@ pub fn launching(
     environment: &BTreeMap<String, String>,
 ) -> anyhow::Result<Option<Swap>> {
     let written = game_settings::paths(&app.extra)?;
-    if written.is_empty() {
+    let reg_keys = game_settings::registry_keys(&app.extra)?;
+    if written.is_empty() && reg_keys.is_empty() {
         return Ok(None);
     }
     let Some(device) = args.get("clientUuid").filter(|device| !device.is_empty()) else {
@@ -424,13 +446,14 @@ pub fn launching(
         // Live before it is journaled: the retry thread never takes it for a crash's.
         locked(&LIVE).insert(id.clone());
         store(&h.directory)
-            .begin(
+            .begin_with_registry(
                 &id,
                 &game_settings::app_key(app),
                 &app.name,
                 device,
                 device_name,
                 &files,
+                &reg_keys,
                 &active_swaps,
             )
             .map(|begun| (begun, files.into_iter().map(|(_, path)| path).collect()))
@@ -703,8 +726,29 @@ pub fn expanded(app: &App) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The console's view of an app's game settings files (`GET /api/game-settings?uuid=`): each
-/// paired device with the files it has a saved copy of, and the swaps still in place.
+/// Clears all saved per-device game settings copies (files and registry snapshots) for `device`
+/// on app `uuid` (`POST /api/game-settings/clear`). Refused while that device has an active or
+/// unfinished swap for this app.
+pub fn clear(h: &Shared, uuid: &str, device: &str) -> anyhow::Result<usize> {
+    if device.trim().is_empty() {
+        anyhow::bail!("device is required");
+    }
+    let app = h
+        .apps
+        .read()
+        .unwrap()
+        .iter()
+        .find(|app| app.extra.get("uuid").and_then(Value::as_str) == Some(uuid))
+        .cloned()
+        .ok_or_else(|| anyhow::anyhow!("no app {uuid}"))?;
+    let key = game_settings::app_key(&app);
+    let _adopting = locked(&ADOPT);
+    store(&h.directory).clear_device(&key, device, &active_swaps)
+}
+
+/// The console's view of an app's game settings files and registry keys
+/// (`GET /api/game-settings?uuid=`): each paired device with the files and registry snapshots
+/// it has saved, and the swaps still in place.
 pub fn status(h: &Host, uuid: &str) -> anyhow::Result<Value> {
     let app = h
         .apps
@@ -715,6 +759,7 @@ pub fn status(h: &Host, uuid: &str) -> anyhow::Result<Value> {
         .cloned()
         .ok_or_else(|| anyhow::anyhow!("no app {uuid}"))?;
     let written = game_settings::paths(&app.extra)?;
+    let reg_keys = game_settings::registry_keys(&app.extra)?;
     let key = game_settings::app_key(&app);
     let store = store(&h.directory);
     let devices: Vec<Value> = h
@@ -728,10 +773,15 @@ pub fn status(h: &Host, uuid: &str) -> anyhow::Result<Value> {
                 .iter()
                 .filter(|path| store.saved(&key, &client.uuid, path))
                 .collect();
+            let saved_registry: Vec<&String> = reg_keys
+                .iter()
+                .filter(|reg| store.saved_registry(&key, &client.uuid, reg))
+                .collect();
             json!({
                 "uuid": client.uuid,
                 "name": client.name,
                 "saved": saved,
+                "savedRegistry": saved_registry,
             })
         })
         .collect();
@@ -754,6 +804,7 @@ pub fn status(h: &Host, uuid: &str) -> anyhow::Result<Value> {
         .collect();
     Ok(json!({
         "files": written,
+        "registry": reg_keys,
         "devices": devices,
         "pending": pending,
         "folder": h.directory.join(game_settings::FOLDER),

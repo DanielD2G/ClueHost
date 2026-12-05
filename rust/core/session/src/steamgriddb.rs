@@ -58,9 +58,14 @@ pub fn image_type(content_type: Option<&str>, bytes: &[u8]) -> Option<&'static s
     image.then_some(sniffed)
 }
 
+/// Common static/safe grid query parameters shared by primary and fallback lookups.
+const GRID_COMMON: &str =
+    "mimes=image/png,image/jpeg&types=static&nsfw=false&humor=false&epilepsy=false";
 /// Portrait grids as Moonlight shows covers: 600x900, still images the host can convert, without
 /// images tagged NSFW, humor or epilepsy.
 const GRID_FILTER: &str = "dimensions=600x900&mimes=image/png,image/jpeg&types=static&nsfw=false&humor=false&epilepsy=false";
+/// Broader portrait and square grid dimensions when 600x900 has no covers (common for retro ROMs).
+const FALLBACK_GRID_FILTER: &str = "dimensions=660x930,342x482,512x512&mimes=image/png,image/jpeg&types=static&nsfw=false&humor=false&epilepsy=false";
 
 /// The API key as saved, trimmed; `None` when unset.
 pub fn key(value: &str) -> Option<&str> {
@@ -90,9 +95,26 @@ pub fn steam_grids_url(appid: u32) -> String {
     format!("{API}/grids/steam/{appid}?{GRID_FILTER}")
 }
 
+/// Broader portrait/square grids of a Steam game when 600x900 returns empty.
+pub fn steam_grids_fallback_url(appid: u32) -> String {
+    format!("{API}/grids/steam/{appid}?{FALLBACK_GRID_FILTER}")
+}
+
 /// The 600x900 grids of a SteamGridDB game.
 pub fn game_grids_url(game: u64) -> String {
     format!("{API}/grids/game/{game}?{GRID_FILTER}")
+}
+
+/// Broader portrait/square grids (`660x930`, `342x482`, `512x512`) of a SteamGridDB game when
+/// 600x900 returns empty.
+pub fn game_grids_fallback_url(game: u64) -> String {
+    format!("{API}/grids/game/{game}?{FALLBACK_GRID_FILTER}")
+}
+
+/// Unfiltered static grids of a SteamGridDB game (caller selects portrait/square grids via
+/// [`best_portrait_grid`]).
+pub fn game_grids_any_url(game: u64) -> String {
+    format!("{API}/grids/game/{game}?{GRID_COMMON}")
 }
 
 /// The search for a game by name, or `None` for a name with nothing to search for.
@@ -151,9 +173,52 @@ fn steamgriddb_image(url: &str) -> bool {
 /// The best-scored grid's image address in a grids answer: the first of the highest score, on
 /// SteamGridDB's servers. `None` when the game has none.
 pub fn best_grid(body: &[u8]) -> Option<String> {
+    best_grid_matching(body, |_| true)
+}
+
+/// The best-scored portrait or square grid (`height >= width`, or unspecified dimensions) on
+/// SteamGridDB's servers, skipping wide banners when dimensions are reported and preferring
+/// standard portrait/square sizes (`600x900`, `660x930`, `342x482`, `512x512`) over other
+/// non-wide sizes.
+pub fn best_portrait_grid(body: &[u8]) -> Option<String> {
+    let grids = data(body)?;
+    let mut best: Option<(u8, i64, String)> = None;
+    for grid in &grids {
+        let tier = match (
+            grid.get("width").and_then(Value::as_u64),
+            grid.get("height").and_then(Value::as_u64),
+        ) {
+            (Some(w), Some(h)) if h < w => continue,
+            (Some(600), Some(900))
+            | (Some(660), Some(930))
+            | (Some(342), Some(482))
+            | (Some(512), Some(512)) => 1u8,
+            _ => 0u8,
+        };
+        let Some(url) = grid.get("url").and_then(Value::as_str) else {
+            continue;
+        };
+        if !steamgriddb_image(url) {
+            continue;
+        }
+        let score = grid.get("score").and_then(Value::as_i64).unwrap_or(0);
+        if best
+            .as_ref()
+            .is_none_or(|(best_tier, best_score, _)| (tier, score) > (*best_tier, *best_score))
+        {
+            best = Some((tier, score, url.to_owned()));
+        }
+    }
+    best.map(|(_, _, url)| url)
+}
+
+fn best_grid_matching(body: &[u8], keep: impl Fn(&Value) -> bool) -> Option<String> {
     let grids = data(body)?;
     let mut best: Option<(i64, String)> = None;
     for grid in &grids {
+        if !keep(grid) {
+            continue;
+        }
         let Some(url) = grid.get("url").and_then(Value::as_str) else {
             continue;
         };
@@ -178,35 +243,40 @@ pub fn matching_game(body: &[u8], name: &str) -> Option<u64> {
     if wanted.is_empty() {
         return None;
     }
-    let named: Vec<(u64, String)> = games
+    let named: Vec<(u64, String, String)> = games
         .iter()
         .filter_map(|game| {
-            Some((
-                game.get("id")?.as_u64()?,
-                normalized(game.get("name")?.as_str()?),
-            ))
+            let raw = game.get("name")?.as_str()?;
+            Some((game.get("id")?.as_u64()?, raw.to_owned(), normalized(raw)))
         })
         .collect();
-    let starts = |long: &str, short: &str| {
+    let starts = |long_raw: &str, long: &str, short: &str| {
         let Some(rest) = long.strip_prefix(short).and_then(|s| s.strip_prefix(' ')) else {
             return false;
         };
         let first = rest.split_whitespace().next().unwrap_or("");
+        let is_parenthesized_year = first.len() == 4
+            && first
+                .parse::<u16>()
+                .is_ok_and(|year| (1970..=2029).contains(&year))
+            && long_raw.contains(&format!("({first})"));
         let is_sequel = matches!(
             first,
             "ii" | "iii" | "iv" | "v" | "vi" | "vii" | "viii" | "ix" | "x"
-        ) || (first.chars().all(|c| c.is_ascii_digit()) && !first.is_empty());
+        ) || (!is_parenthesized_year
+            && first.chars().all(|c| c.is_ascii_digit())
+            && !first.is_empty());
         !is_sequel
     };
     named
         .iter()
-        .find(|(_, found)| *found == wanted)
+        .find(|(_, _, found)| *found == wanted)
         .or_else(|| {
-            named
-                .iter()
-                .find(|(_, found)| starts(found, &wanted) || starts(&wanted, found))
+            named.iter().find(|(_, raw_found, found)| {
+                starts(raw_found, found, &wanted) || starts(name, &wanted, found)
+            })
         })
-        .map(|(id, _)| *id)
+        .map(|(id, _, _)| *id)
 }
 
 /// The shortest and longest waits after SteamGridDB asked for fewer requests (HTTP 429).
@@ -405,5 +475,57 @@ mod tests {
             matching_game(&payload("Hades: Deluxe Edition"), "Hades"),
             Some(42)
         );
+        // Parenthesized 4-digit release years (1970..=2029) are not sequel numbers.
+        assert_eq!(matching_game(&payload("DOOM"), "DOOM (2016)"), Some(42));
+        assert_eq!(matching_game(&payload("DOOM (2016)"), "DOOM"), Some(42));
+        assert_eq!(
+            matching_game(
+                &payload("The Legend of Zelda: Ocarina of Time"),
+                "The Legend of Zelda - Ocarina of Time (1998)",
+            ),
+            Some(42)
+        );
+        // Futuristic / unparenthesized title numbers behave as distinct titles, not release years.
+        assert_eq!(matching_game(&payload("Cyberpunk"), "Cyberpunk 2077"), None);
+        assert_eq!(
+            matching_game(&payload("Battlefield"), "Battlefield 2042"),
+            None
+        );
+        assert_eq!(matching_game(&payload("Metro"), "Metro 2033"), None);
+        assert_eq!(
+            matching_game(&payload("System Shock"), "System Shock 2"),
+            None
+        );
+        assert_eq!(matching_game(&payload("Game"), "Game 1969"), None);
+    }
+
+    #[test]
+    fn fallback_grid_urls_and_portrait_filter_work_for_non_600x900_covers() {
+        assert!(game_grids_fallback_url(42).contains("dimensions=660x930,342x482,512x512&"));
+        assert!(steam_grids_fallback_url(570).contains("dimensions=660x930,342x482,512x512&"));
+        assert!(!game_grids_any_url(42).contains("dimensions="));
+        let body = br#"{"success":true,"data":[
+            {"id":1,"score":99,"width":920,"height":430,"url":"https://cdn2.steamgriddb.com/grid/wide.png"},
+            {"id":2,"score":50,"width":400,"height":700,"url":"https://cdn2.steamgriddb.com/grid/custom.png"},
+            {"id":3,"score":5,"width":512,"height":512,"url":"https://cdn2.steamgriddb.com/grid/square.png"},
+            {"id":4,"score":8,"width":660,"height":930,"url":"https://cdn2.steamgriddb.com/grid/portrait.png"}
+        ]}"#;
+        assert_eq!(
+            best_portrait_grid(body).as_deref(),
+            Some("https://cdn2.steamgriddb.com/grid/portrait.png")
+        );
+        // Falls back to non-standard portrait when no standard sizes exist.
+        let custom_only = br#"{"success":true,"data":[
+            {"id":1,"score":99,"width":920,"height":430,"url":"https://cdn2.steamgriddb.com/grid/wide.png"},
+            {"id":2,"score":5,"width":400,"height":700,"url":"https://cdn2.steamgriddb.com/grid/custom.png"}
+        ]}"#;
+        assert_eq!(
+            best_portrait_grid(custom_only).as_deref(),
+            Some("https://cdn2.steamgriddb.com/grid/custom.png")
+        );
+        let wide_only = br#"{"success":true,"data":[
+            {"id":1,"score":99,"width":920,"height":430,"url":"https://cdn2.steamgriddb.com/grid/wide.png"}
+        ]}"#;
+        assert_eq!(best_portrait_grid(wide_only), None);
     }
 }

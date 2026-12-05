@@ -503,8 +503,11 @@ export const api = {
   },
   gameSettings: {
     status: (uuid: string) => get<GameSettingsStatus>(`/api/game-settings?uuid=${encodeURIComponent(uuid)}`),
-    /** Puts a waiting swap's files back without waiting for the process it waits for. */
+    /** Puts a waiting swap's files and registry keys back without waiting for the process it waits for. */
     release: (id: string) => post<Ok>('/api/game-settings/release', { id }, ACTION_TIMEOUT_MS),
+    /** Removes a paired device's saved per-device game settings copies (files and registry snapshots). */
+    clear: (uuid: string, device: string) =>
+      post<Ok>('/api/game-settings/clear', { uuid, device }, ACTION_TIMEOUT_MS),
   },
   nvidiaComponent: {
     status: () => get<NvidiaComponent>('/api/nvidia-component'),

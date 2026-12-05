@@ -515,6 +515,9 @@ fn sync_games(
             "launcher library synced"
         );
         invalidate(h);
+        if change.added > 0 {
+            crate::steamgriddb::trigger(h);
+        }
     }
     Ok(change)
 }
@@ -635,6 +638,9 @@ pub(crate) fn import_games(
         }
         undismissed || results.iter().any(|result| result.result == "added")
     })?;
+    if results.iter().any(|result| result.result == "added") {
+        crate::steamgriddb::trigger(h);
+    }
     Ok(json!({ "status": true, "results": results }))
 }
 

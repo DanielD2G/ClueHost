@@ -369,16 +369,29 @@ fn launch_back_half(
     let role = launch.role;
     let app_id = launch.app_id;
     let id = launch.id.clone();
-    launch.options.remove(crate::display_session::RESUMES_GAME);
-    if resume {
-        launch
-            .options
-            .insert(crate::display_session::RESUMES_GAME.into(), "1".into());
-    }
     // A stream of Nucleus Co-op's (a co-op or a background launch) streams a
     // game window of its own: it neither ends the other transport's streams
     // nor takes the host's session from whoever owns it.
     let in_nucleus = coop.is_some() || launch.background == Some(true);
+    let running_app_id = h
+        .current_app
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|running| running.id);
+    launch.options.remove(crate::display_session::RESUMES_GAME);
+    if should_resume_game_display(
+        resume,
+        role,
+        in_nucleus,
+        launch.is_guest_room(),
+        app_id,
+        running_app_id,
+    ) {
+        launch
+            .options
+            .insert(crate::display_session::RESUMES_GAME.into(), "1".into());
+    }
     keep_background_sound_off_the_pc(&mut launch);
     // Stopping streams can still own displays shared with this launch.
     // Read both maps under one lock so a worker moving into teardown
@@ -856,6 +869,26 @@ fn no_encoder(h: &Shared, uuid: &str) -> anyhow::Error {
     refused.context(cause)
 }
 
+/// Whether a launch should set [`crate::display_session::RESUMES_GAME`] so
+/// `display_session_machine::joined_display` joins the running app's display
+/// instead of spawning a second empty virtual display (including when joining
+/// the same running app via `/launch` under `guest_join = "off"`).
+pub(super) fn should_resume_game_display(
+    resume: bool,
+    role: Role,
+    in_nucleus: bool,
+    guest_room: bool,
+    app_id: u32,
+    running_app_id: Option<u32>,
+) -> bool {
+    resume
+        || (role == Role::Stream
+            && !in_nucleus
+            && !guest_room
+            && app_id != 0
+            && running_app_id == Some(app_id))
+}
+
 /// A failed app lookup keeps its own status: only an unknown app is a 404.
 pub(super) fn launch_app_error(error: anyhow::Error) -> anyhow::Error {
     if error.downcast_ref::<LaunchFailure>().is_none() && error.to_string() == APPLICATION_NOT_FOUND
@@ -863,5 +896,113 @@ pub(super) fn launch_app_error(error: anyhow::Error) -> anyhow::Error {
         LaunchFailure(404, APPLICATION_NOT_FOUND).into()
     } else {
         error
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use butterpollo_media_policy::display_session_machine::{
+        JoinAsk, JoinedGame, SessionRole, joined_display,
+    };
+
+    #[test]
+    fn joining_running_app_sets_resumes_game_display_without_affecting_replacement() {
+        // Explicit /resume always sets RESUMES_GAME.
+        assert!(should_resume_game_display(
+            true,
+            Role::Stream,
+            false,
+            false,
+            7,
+            Some(7)
+        ));
+        // Second client joining the same running app via /launch (e.g. guest_join = "off").
+        assert!(should_resume_game_display(
+            false,
+            Role::Stream,
+            false,
+            false,
+            7,
+            Some(7)
+        ));
+        // Launching a different app (replacement) does NOT set RESUMES_GAME.
+        assert!(!should_resume_game_display(
+            false,
+            Role::Stream,
+            false,
+            false,
+            8,
+            Some(7)
+        ));
+        // Fresh launch when nothing is running does NOT set RESUMES_GAME.
+        assert!(!should_resume_game_display(
+            false,
+            Role::Stream,
+            false,
+            false,
+            7,
+            None
+        ));
+        // Background/co-op, guest room, and non-stream roles do NOT inherit display.
+        assert!(!should_resume_game_display(
+            false,
+            Role::Stream,
+            true,
+            false,
+            7,
+            Some(7)
+        ));
+        assert!(!should_resume_game_display(
+            false,
+            Role::Stream,
+            false,
+            true,
+            7,
+            Some(7)
+        ));
+        assert!(!should_resume_game_display(
+            false,
+            Role::RemoteMonitor,
+            false,
+            false,
+            7,
+            Some(7)
+        ));
+    }
+
+    #[test]
+    fn joining_running_game_or_desktop_shares_per_client_virtual_display() {
+        let resumes = should_resume_game_display(false, Role::Stream, false, false, 7, Some(7));
+        assert!(resumes);
+        let ask = JoinAsk {
+            client: "device-2",
+            role: SessionRole::Stream,
+            resumes,
+            launched: Some(7),
+            virtual_mode: true,
+            display_mode: "per_client",
+            identity: "device-2",
+            claim_live: false,
+            second_screen: false,
+        };
+        let running_game = JoinedGame {
+            id: 7,
+            display: Some("device-1"),
+            background: false,
+            desktop: false,
+        };
+        let running_desktop = JoinedGame {
+            desktop: true,
+            ..running_game
+        };
+        assert_eq!(
+            joined_display(&ask, Some(running_game)).as_deref(),
+            Some("device-1")
+        );
+        assert_eq!(
+            joined_display(&ask, Some(running_desktop)).as_deref(),
+            Some("device-1")
+        );
     }
 }
