@@ -3,16 +3,19 @@
 Builds ClueHostSetup-<version>.exe from a CMake build of the host and the Rust workspace in ui/.
 
 .DESCRIPTION
-1. Builds the Rust workspace (release): the desktop app, cluehostctl, the other ClueHost tools
-   in the workspace ($optionalExe below) and cluehost-setup without a payload, which ships as
-   uninstall.exe.
+1. Builds the Rust workspace (release) into -RustDir: the desktop app, cluehostctl, the other
+   ClueHost tools in the workspace ($optionalExe below), cluehost-setup with the uninstaller's
+   metadata (uninstall.exe) and again with the installer's (setup.exe, still without a payload).
+   With -RustDir given and no -RustOnly, it uses the binaries already there instead (CI builds
+   them in a job of their own, beside the host); with -RustOnly it stops after this step.
 2. Stages the install folder: `cmake --install` of the components ClueHost uses (application,
    assets, virtual display driver, virtual gamepad driver), the service wrapper, the Rust
    binaries; then drops what ClueHost doesn't ship (Vibepollo's setup scripts, the Playnite
    plugin and launcher, the legacy SudoVDA driver).
 3. Checks the stage has everything an install needs.
-4. Zips it (`cluehost-setup --pack`) and builds cluehost-setup again with the zip compiled
-   in: that is ClueHostSetup-<version>.exe, with its SHA-256 next to it.
+4. Zips it (`cluehost-setup --pack`) and adds the zip to a copy of setup.exe as a resource
+   (`--embed`): that is ClueHostSetup-<version>.exe, with its SHA-256 next to it. Nothing is
+   recompiled.
 
 Run it from a shell that has cargo and cmake (the MSYS2 UCRT64 one used to build the host).
 The CMake target `cluehost_setup` runs it with the right paths.
@@ -37,8 +40,11 @@ param(
     [string]$OutDir = '',
     [string]$Cargo = '',
     [string]$CMake = '',
-    # Reuse the Rust binaries already in ui\target\release (CI builds them in a step before).
-    [switch]$SkipRustBuild,
+    # The Rust binaries: built into it (default <OutDir>\rust), or, when given without
+    # -RustOnly, taken from it as they are.
+    [string]$RustDir = '',
+    # Only build the Rust binaries into -RustDir, then stop: no host build folder needed.
+    [switch]$RustOnly,
     # Local test builds only: leave the driver packages out (a build tree that never ran the
     # driver refresh can't install them). Such a setup must run with --skip-drivers.
     [switch]$NoDrivers,
@@ -51,10 +57,16 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 3
 
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
-$BuildDir = (Resolve-Path $BuildDir).Path
-if (-not $OutDir) { $OutDir = Join-Path $BuildDir 'cluehost-setup' }
-# Absolute: the payload path reaches cargo's build script, which runs from the crate's folder.
-$OutDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir)
+$prebuiltRust = [bool]$RustDir -and -not $RustOnly
+if ($RustOnly) {
+    if (-not $RustDir) { throw '-RustOnly needs -RustDir.' }
+} else {
+    $BuildDir = (Resolve-Path $BuildDir).Path
+    if (-not $OutDir) { $OutDir = Join-Path $BuildDir 'cluehost-setup' }
+    $OutDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir)
+    if (-not $RustDir) { $RustDir = Join-Path $OutDir 'rust' }
+}
+$RustDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($RustDir)
 if (-not $Version) { $Version = $env:BUILD_VERSION }
 if (-not $Version) {
     $versionFile = Join-Path $repo 'VERSION'
@@ -74,9 +86,13 @@ if (-not $CMake) {
 }
 $manifest = Join-Path $repo 'ui\Cargo.toml'
 $release = Join-Path $repo 'ui\target\release'
-$stage = Join-Path $OutDir 'stage'
-$payload = Join-Path $OutDir 'payload.zip'
 $setupName = "ClueHostSetup-$Version.exe"
+# Always: the desktop app, its CLI, and the Xbox mode helper (the host offers Xbox mode only
+# when cluehost-xbox-mode.exe sits next to sunshine.exe).
+$requiredExe = @('cluehost-app', 'cluehostctl', 'cluehost-xbox-mode')
+# Other ClueHost tools, shipped next to sunshine.exe once their crates are in the workspace:
+# the game library's launcher and optimizer, the app's updater.
+$optionalExe = @('cluehost-launch', 'cluehost-optimize', 'cluehost-updater')
 
 function Invoke-Checked([string]$File, [string[]]$Arguments) {
     Write-Host "> $File $($Arguments -join ' ')"
@@ -91,18 +107,39 @@ function Invoke-Cargo([string[]]$Arguments) {
     finally { Pop-Location }
 }
 
-# 1. Rust: everything in the workspace, the setup without a payload (it becomes uninstall.exe).
-$env:CLUEHOST_VERSION = $Version
-Remove-Item Env:CLUEHOST_SETUP_PAYLOAD -ErrorAction SilentlyContinue
-if (-not $SkipRustBuild) {
+# 1. Rust: everything in the workspace, built twice. Only cluehost-setup watches
+# CLUEHOST_SETUP_INSTALLER, so the second build relinks it alone (a few seconds). Always
+# --workspace, never -p cluehost-setup: built alone, the setup resolves smaller feature sets for
+# shared crates (windows-sys and more) and recompiles them and everything above them.
+if (-not $prebuiltRust) {
+    $env:CLUEHOST_VERSION = $Version
+    Remove-Item Env:CLUEHOST_SETUP_INSTALLER -ErrorAction SilentlyContinue
     Invoke-Cargo @('--workspace')
+    if (Test-Path $RustDir) { Remove-Item -Recurse -Force $RustDir }
+    New-Item -ItemType Directory -Force $RustDir | Out-Null
+    foreach ($exe in $requiredExe + $optionalExe) {
+        $src = Join-Path $release "$exe.exe"
+        if (Test-Path $src) { Copy-Item $src $RustDir }
+    }
+    Copy-Item (Join-Path $release 'cluehost-setup.exe') (Join-Path $RustDir 'uninstall.exe')
+    $env:CLUEHOST_SETUP_INSTALLER = '1'
+    try { Invoke-Cargo @('--workspace') }
+    finally { Remove-Item Env:CLUEHOST_SETUP_INSTALLER -ErrorAction SilentlyContinue }
+    Copy-Item (Join-Path $release 'cluehost-setup.exe') (Join-Path $RustDir 'setup.exe')
 }
-# Always: a previous run left the setup with its payload in target\release, and uninstall.exe
-# must not carry one (a few seconds when nothing changed). --workspace, not -p cluehost-setup:
-# built alone, the setup resolves smaller feature sets for shared crates (windows-sys and more)
-# and recompiles them and everything above them, minutes of work. Only cluehost-setup watches
-# CLUEHOST_SETUP_PAYLOAD, so the rest of the workspace stays up to date.
-Invoke-Cargo @('--workspace')
+# The binaries must be this version's, above all when they were built elsewhere.
+foreach ($exe in @('setup', 'uninstall', 'cluehost-app')) {
+    $file = Join-Path $RustDir "$exe.exe"
+    if (-not (Test-Path $file)) { throw "Missing $file" }
+    $reported = (Get-Item $file).VersionInfo.ProductVersion
+    if ($reported -cne $Version) { throw "$file is version '$reported', not $Version." }
+}
+if ($RustOnly) {
+    Write-Host "Rust binaries for $Version in $RustDir"
+    exit 0
+}
+$stage = Join-Path $OutDir 'stage'
+$payload = Join-Path $OutDir 'payload.zip'
 
 # 2. Stage.
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
@@ -132,14 +169,8 @@ foreach ($component in $components) {
 }
 New-Item -ItemType Directory -Force (Join-Path $stage 'tools') | Out-Null
 Copy-Item (Join-Path $BuildDir 'tools\sunshinesvc.exe') (Join-Path $stage 'tools\sunshinesvc.exe')
-# Always: the desktop app, its CLI, and the Xbox mode helper (the host offers Xbox mode only
-# when cluehost-xbox-mode.exe sits next to sunshine.exe).
-$requiredExe = @('cluehost-app', 'cluehostctl', 'cluehost-xbox-mode')
-# Other ClueHost tools, shipped next to sunshine.exe once their crates are in the workspace:
-# the game library's launcher and optimizer, the app's updater.
-$optionalExe = @('cluehost-launch', 'cluehost-optimize', 'cluehost-updater')
 foreach ($exe in $requiredExe + $optionalExe) {
-    $src = Join-Path $release "$exe.exe"
+    $src = Join-Path $RustDir "$exe.exe"
     if (Test-Path $src) {
         Copy-Item $src (Join-Path $stage "$exe.exe")
         Write-Host "shipping $exe.exe"
@@ -147,7 +178,7 @@ foreach ($exe in $requiredExe + $optionalExe) {
         throw "Missing $src"
     }
 }
-Copy-Item (Join-Path $release 'cluehost-setup.exe') (Join-Path $stage 'uninstall.exe') -Force
+Copy-Item (Join-Path $RustDir 'uninstall.exe') (Join-Path $stage 'uninstall.exe') -Force
 if ((Get-Item (Join-Path $stage 'uninstall.exe')).Length -gt 30MB) { throw 'uninstall.exe carries a payload' }
 
 # Not shipped: Vibepollo's MSI scripts (service, PATH, migration), the Playnite plugin and its
@@ -216,20 +247,21 @@ if (-not $NoDrivers) {
     Set-Content -Path (Join-Path $stage 'drivers\signers.txt') -Value $signers -Encoding ascii
 }
 
-# 4. Pack, then build the setup with the payload compiled in.
-$packer = Join-Path $OutDir 'cluehost-pack.exe'
-Copy-Item (Join-Path $release 'cluehost-setup.exe') $packer -Force
-$proc = Start-Process -FilePath $packer -ArgumentList @('--pack', "`"$stage`"", "`"$payload`"") -Wait -PassThru -NoNewWindow
-if ($proc.ExitCode -ne 0) { throw "packing the payload failed ($($proc.ExitCode))" }
-Remove-Item $packer
-$env:CLUEHOST_SETUP_PAYLOAD = $payload
-try {
-    Invoke-Cargo @('--workspace')
-} finally {
-    Remove-Item Env:CLUEHOST_SETUP_PAYLOAD -ErrorAction SilentlyContinue
+# 4. Pack, then add the zip to a copy of the installer build. A copy runs the build tools, so
+# the file being changed is never the one running.
+$tool = Join-Path $OutDir 'cluehost-pack.exe'
+Copy-Item (Join-Path $RustDir 'setup.exe') $tool -Force
+function Invoke-SetupTool([string[]]$Arguments) {
+    $quoted = $Arguments | ForEach-Object { "`"$_`"" }
+    $proc = Start-Process -FilePath $tool -ArgumentList $quoted -Wait -PassThru -NoNewWindow
+    if ($proc.ExitCode -ne 0) { throw "cluehost-setup $($Arguments[0]) failed ($($proc.ExitCode))" }
 }
 $setup = Join-Path $OutDir $setupName
-Copy-Item (Join-Path $release 'cluehost-setup.exe') $setup -Force
+Invoke-SetupTool @('--pack', $stage, $payload)
+Copy-Item (Join-Path $RustDir 'setup.exe') $setup -Force
+Invoke-SetupTool @('--embed', $payload, $setup)
+Invoke-SetupTool @('--check-payload', $setup)
+Remove-Item $tool
 $hash = (Get-FileHash -Algorithm SHA256 $setup).Hash.ToLowerInvariant()
 Set-Content -Path "$setup.sha256" -Value "$hash  $setupName" -Encoding ascii -NoNewline
 

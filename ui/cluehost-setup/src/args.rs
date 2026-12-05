@@ -23,6 +23,8 @@
 //!   --payload <dir|zip> install these files instead of the embedded payload
 //!   --preview <screen>  show one screen with sample data, change nothing (for captures)
 //!   --pack <dir> <zip>  build tool: zip a staged install folder into a payload
+//!   --embed <zip> <exe> build tool: add a payload to a copy of the setup (ClueHostSetup.exe)
+//!   --check-payload <exe>  build tool: read the payload of a setup without running it
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -56,6 +58,8 @@ pub struct Args {
     pub payload: Option<PathBuf>,
     pub preview: Option<String>,
     pub pack: Option<(PathBuf, PathBuf)>,
+    pub embed: Option<(PathBuf, PathBuf)>,
+    pub check_payload: Option<PathBuf>,
     /// Set on the elevated copy the installer starts of itself.
     pub elevated: bool,
     /// Set on the temp copy an uninstaller runs from (so it can delete its own folder).
@@ -121,6 +125,12 @@ impl Args {
                     let dst = PathBuf::from(value("--pack")?);
                     out.pack = Some((src, dst));
                 }
+                "--embed" => {
+                    let zip = PathBuf::from(value("--embed")?);
+                    let exe = PathBuf::from(value("--embed")?);
+                    out.embed = Some((zip, exe));
+                }
+                "--check-payload" => out.check_payload = Some(PathBuf::from(value("--check-payload")?)),
                 "--elevated" => out.elevated = true,
                 "--relocated" => out.relocated = true,
                 other => return Err(format!("unknown option {other}")),

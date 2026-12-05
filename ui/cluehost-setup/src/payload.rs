@@ -1,5 +1,9 @@
-//! The files an install puts in place: a zip embedded in the setup binary (or, for tests, a
-//! folder or zip given with `--payload`). `--pack` makes that zip from a staged folder.
+//! The files an install puts in place: a zip embedded in the setup binary as a resource (or,
+//! for tests, a folder or zip given with `--payload`). `--pack` makes that zip from a staged
+//! folder and `--embed` adds it to a copy of the setup.
+//!
+//! The payload is added after the build, as an RCDATA resource, so packaging never recompiles
+//! the setup: CI builds the Rust workspace beside the host and only packs here.
 //!
 //! The payload never carries `config\`: settings and paired devices belong to the PC, and an
 //! update leaves them alone.
@@ -8,9 +12,96 @@ use crate::logln;
 use std::fs::{self, File};
 use std::io::{self, Cursor, Read, Seek, Write};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use windows_sys::Win32::Foundation::{FreeLibrary, HMODULE};
+use windows_sys::Win32::System::LibraryLoader::{
+    BeginUpdateResourceW, EndUpdateResourceW, FindResourceW, LoadLibraryExW, LoadResource, LockResource,
+    SizeofResource, UpdateResourceW, LOAD_LIBRARY_AS_DATAFILE, LOAD_LIBRARY_AS_IMAGE_RESOURCE,
+};
+use windows_sys::core::PCWSTR;
 
-/// The payload compiled in by `build.rs`; empty for the uninstaller / development build.
-static EMBEDDED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/payload.zip"));
+/// MAKEINTRESOURCE(RT_RCDATA): raw data.
+const RT_RCDATA: PCWSTR = 10 as PCWSTR;
+
+/// The name of the RCDATA resource that holds the payload zip.
+const RESOURCE_NAME: &str = "CLUEHOST_PAYLOAD";
+
+/// The payload `--embed` added to this binary; empty for the uninstaller and a development build.
+fn embedded() -> &'static [u8] {
+    static EMBEDDED: OnceLock<&'static [u8]> = OnceLock::new();
+    // A null module is this executable; its resources stay mapped while it runs.
+    EMBEDDED.get_or_init(|| unsafe { resource(std::ptr::null_mut()) }.unwrap_or_default())
+}
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(Some(0)).collect()
+}
+
+/// The payload resource of `module`, if it has one. The bytes live as long as the module.
+unsafe fn resource(module: HMODULE) -> Option<&'static [u8]> {
+    let name = wide(RESOURCE_NAME);
+    let info = FindResourceW(module, name.as_ptr(), RT_RCDATA);
+    if info.is_null() {
+        return None;
+    }
+    let size = SizeofResource(module, info) as usize;
+    let data = LoadResource(module, info);
+    if data.is_null() || size == 0 {
+        return None;
+    }
+    let ptr = LockResource(data) as *const u8;
+    (!ptr.is_null()).then(|| std::slice::from_raw_parts(ptr, size))
+}
+
+/// Adds `zip` to the executable `exe` as its payload resource (replacing one it already has).
+/// Returns the payload's size.
+pub fn embed(zip: &Path, exe: &Path) -> io::Result<u64> {
+    let data = fs::read(zip)?;
+    zip::ZipArchive::new(Cursor::new(&data)).map_err(|e| io::Error::other(format!("{}: {e}", zip.display())))?;
+    let size = u32::try_from(data.len()).map_err(|_| io::Error::other("the payload is over 4 GB"))?;
+    let path = wide(&exe.to_string_lossy());
+    let name = wide(RESOURCE_NAME);
+    unsafe {
+        let update = BeginUpdateResourceW(path.as_ptr(), 0);
+        if update.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        // Language neutral, as FindResourceW looks it up.
+        if UpdateResourceW(update, RT_RCDATA, name.as_ptr(), 0, data.as_ptr().cast(), size) == 0 {
+            let err = io::Error::last_os_error();
+            EndUpdateResourceW(update, 1);
+            return Err(err);
+        }
+        if EndUpdateResourceW(update, 0) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(data.len() as u64)
+}
+
+/// The payload resource of another executable, read without running it: how a build checks the
+/// setup it made. Returns the number of files and the zip's size.
+pub fn inspect(exe: &Path) -> io::Result<(usize, u64)> {
+    let path = wide(&exe.to_string_lossy());
+    unsafe {
+        let module = LoadLibraryExW(
+            path.as_ptr(),
+            std::ptr::null_mut(),
+            LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE,
+        );
+        if module.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let result = match resource(module) {
+            Some(bytes) => zip::ZipArchive::new(Cursor::new(bytes))
+                .map(|z| (z.len(), bytes.len() as u64))
+                .map_err(io::Error::other),
+            None => Err(io::Error::other(format!("{} has no payload", exe.display()))),
+        };
+        FreeLibrary(module);
+        result
+    }
+}
 
 /// The list of files the last install wrote, relative to the install folder.
 pub const MANIFEST: &str = "install-manifest.txt";
@@ -28,7 +119,7 @@ impl Source {
         match arg {
             Some(p) if p.is_dir() => Some(Source::Dir(p.to_path_buf())),
             Some(p) => Some(Source::Zip(p.to_path_buf())),
-            None if !EMBEDDED.is_empty() => Some(Source::Embedded),
+            None if !embedded().is_empty() => Some(Source::Embedded),
             None => None,
         }
     }
@@ -48,7 +139,7 @@ impl Source {
         };
         match self {
             Source::Embedded => {
-                let reader: Box<dyn ReadSeek> = Box::new(Cursor::new(EMBEDDED));
+                let reader: Box<dyn ReadSeek> = Box::new(Cursor::new(embedded()));
                 from_zip(&mut zip::ZipArchive::new(reader).ok()?)
             }
             Source::Zip(p) => {
@@ -63,7 +154,7 @@ impl Source {
     /// relative paths written (with `\`).
     pub fn extract(&self, dest: &Path, progress: &mut dyn FnMut(u64, u64)) -> io::Result<Vec<String>> {
         match self {
-            Source::Embedded => extract_zip(Cursor::new(EMBEDDED), dest, progress),
+            Source::Embedded => extract_zip(Cursor::new(embedded()), dest, progress),
             Source::Zip(p) => extract_zip(File::open(p)?, dest, progress),
             Source::Dir(p) => copy_dir(p, dest, progress),
         }
@@ -267,6 +358,57 @@ mod tests {
         assert_eq!(last, (7, 7), "host (4 bytes) + svc (3 bytes)");
         assert_eq!(fs::read(dest.join(r"tools\sunshinesvc.exe")).unwrap(), b"svc");
         assert_eq!(fs::read(dest.join(r"config\sunshine.conf")).unwrap(), b"user");
+    }
+
+    #[test]
+    fn embed_adds_a_payload_another_build_can_read() {
+        let src = tmp("embed-src");
+        fs::write(src.join("sunshine.exe"), b"host").unwrap();
+        fs::write(src.join("zlib1.dll"), b"zlib").unwrap();
+        let dir = tmp("embed");
+        let zip = dir.join("payload.zip");
+        assert_eq!(pack(&src, &zip).unwrap(), 2);
+        // Any PE file takes resources: a copy of this test binary stands in for the setup.
+        let exe = dir.join("setup.exe");
+        fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
+        assert!(inspect(&exe).is_err(), "no payload before --embed");
+        let size = embed(&zip, &exe).unwrap();
+        assert_eq!(size, fs::metadata(&zip).unwrap().len());
+        assert_eq!(inspect(&exe).unwrap(), (2, size));
+        // Embedding again replaces the payload instead of adding a second one.
+        fs::write(src.join("extra.txt"), b"x").unwrap();
+        pack(&src, &zip).unwrap();
+        let size = embed(&zip, &exe).unwrap();
+        assert_eq!(inspect(&exe).unwrap(), (3, size));
+        // The copy, run, finds the payload in itself the way the installer does.
+        let status = std::process::Command::new(&exe)
+            .args(["--ignored", "--exact", "payload::tests::a_running_binary_reads_its_own_payload"])
+            .env("CLUEHOST_TEST_EXPECT_PAYLOAD", "1")
+            .status()
+            .unwrap();
+        assert!(status.success(), "the embedded copy could not read its own payload");
+        // Only zips go in.
+        let not_zip = dir.join("not.zip");
+        fs::write(&not_zip, b"nope").unwrap();
+        assert!(embed(&not_zip, &exe).is_err());
+    }
+
+    /// Run by `embed_adds_a_payload_another_build_can_read` inside a copy of this test binary
+    /// that carries a payload.
+    #[test]
+    #[ignore]
+    fn a_running_binary_reads_its_own_payload() {
+        if std::env::var_os("CLUEHOST_TEST_EXPECT_PAYLOAD").is_none() {
+            return;
+        }
+        assert!(!embedded().is_empty());
+        let source = Source::pick(None).expect("the embedded payload");
+        assert!(matches!(source, Source::Embedded));
+        assert_eq!(source.read("sunshine.exe").as_deref(), Some(&b"host"[..]));
+        let dest = tmp("embedded-extract");
+        let files = source.extract(&dest, &mut |_, _| {}).unwrap();
+        assert_eq!(files.len(), 3);
+        assert_eq!(fs::read(dest.join("zlib1.dll")).unwrap(), b"zlib");
     }
 
     #[test]

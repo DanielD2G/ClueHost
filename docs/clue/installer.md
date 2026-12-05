@@ -149,7 +149,7 @@ or, from PowerShell:
 powershell -ExecutionPolicy Bypass -File packaging\windows\clue-setup\build.ps1 -BuildDir build
 ```
 
-`build.ps1` is the one way to build it: the CMake target runs it, and so does CI. The release pipeline owns the CI step and calls `build.ps1 -BuildDir build -OutDir build/cluehost-setup -Version <ver> -CMake <cmake> -Cargo <cargo>`.
+`build.ps1` is the one way to build it: the CMake target runs it, and so does CI. CI builds the Rust binaries in a job of their own with `build.ps1 -RustOnly -RustDir <dir> -Version <ver>`, beside the host, and the host job packs them with `build.ps1 -BuildDir build -OutDir build/cluehost-setup -Version <ver> -CMake <cmake> -RustDir <dir>`.
 
 The output is `<OutDir>\ClueHostSetup-<version>.exe` (default `build\cluehost-setup\`) and `ClueHostSetup-<version>.exe.sha256`, which holds `<hash>  <file name>`.
 
@@ -161,8 +161,8 @@ The version is SemVer: `0.1.0`, or a prerelease such as `0.1.0-rc.1`. It appears
 
 [`build.ps1`](../../packaging/windows/clue-setup/build.ps1) documents each step:
 
-1. Builds the Rust workspace in `ui\` (release).
-2. Stages the install: `cmake --install` of the `application`, `assets`, `virtual_display_driver` and `virtual_gamepad_driver` components, plus `sunshinesvc.exe` and the Rust binaries. `cluehost-setup.exe` without a payload becomes `uninstall.exe`.
+1. Builds the Rust workspace in `ui\` (release) into `-RustDir` (default `<OutDir>\rust`). `cluehost-setup` builds twice: with the uninstaller's version metadata (`uninstall.exe`), then with `CLUEHOST_SETUP_INSTALLER=1` and the installer's (`setup.exe`); only that crate relinks. With `-RustDir` and no `-RustOnly` it uses the binaries already there. Either way it checks that `setup.exe`, `uninstall.exe` and `cluehost-app.exe` report the version being built.
+2. Stages the install: `cmake --install` of the `application`, `assets`, `virtual_display_driver` and `virtual_gamepad_driver` components, plus `sunshinesvc.exe` and the Rust binaries, `uninstall.exe` included.
    - The drivers come from the build tree's driver refresh targets, which `build.ps1` runs first (the CMake target `cluehost_setup` runs them as its dependencies and passes `-NoDriverRefresh`):
      - `refresh_sunshine_virtual_display_driver_assets` downloads the pinned display driver and the x64 Vulkan layer, and builds the x86 layer with MSVC (`VsDevCmd -arch=x86`).
      - `refresh_sunshine_virtual_gamepad_driver_assets` brings the VHF package; configure with `-DSUNSHINE_BUNDLE_VHF_GAMEPAD_DRIVER=ON` and the pinned package, as CI does.
@@ -172,7 +172,7 @@ The version is SemVer: `0.1.0`, or a prerelease such as `0.1.0-rc.1`. It appears
    - It always ships `cluehost-app.exe`, `cluehostctl.exe` and `cluehost-xbox-mode.exe` (the host offers Xbox mode only when the helper sits next to `sunshine.exe`).
    - It ships `cluehost-launch.exe`, `cluehost-optimize.exe` and `cluehost-updater.exe` once their crates are in the workspace.
 3. Drops what ClueHost doesn't ship: Vibepollo's MSI scripts, the Playnite plugin and launcher, the SudoVDA driver, the CLI diagnostics.
-4. Checks the stage, zips it, and builds `cluehost-setup` again with the zip compiled in (`CLUEHOST_SETUP_PAYLOAD`).
+4. Checks the stage, zips it (`--pack`), and adds the zip to a copy of `setup.exe` as an RCDATA resource (`--embed`); nothing is recompiled. `--check-payload` then reads the payload back from the finished setup.
 
 ### Not done yet
 
@@ -198,6 +198,8 @@ These switches are for development. They let several test installs live next to 
 | `--payload <folder or zip>` | Install from there instead of the embedded payload (`uninstall.exe` can then install). |
 | `--preview <screen>` | Show a screen with sample data, no elevation, no changes: `install`, `install-kept` (a PC whose gamepad driver stays), `update`, `gamepad`, `progress`, `done`, `done-restart`, `done-warning`, `failed`, `uninstall`, `removing`, `removed`. |
 | `--pack <folder> <zip>` | Build a payload zip (used by `build.ps1`). |
+| `--embed <zip> <exe>` | Add a payload zip to a copy of the setup as its embedded payload, replacing one it has (used by `build.ps1`). |
+| `--check-payload <exe>` | Read the embedded payload of a setup without running it, and print its file count (used by `build.ps1`). |
 
 For example, a test install that uninstalls cleanly:
 
@@ -206,7 +208,7 @@ For example, a test install that uninstalls cleanly:
 C:\Temp\clue-t1\uninstall.exe --silent --test-id t1 --skip-drivers
 ```
 
-`cargo test -p cluehost-setup` covers the arguments, the config defaults and top-up, the payload (safe paths, `config\` kept, stale files removed), the progress spans, versions, the gamepad certificate (which thumbprint, the driver script's arguments), `signers.txt`, the certificate notes, the gamepad plan (an active equal or newer driver is kept and trusts nothing; a staged-only one doesn't count) and the uninstall wording. `packaging/windows/test_gamepad_certificate_trust.ps1` checks the gamepad script's trust rules with every store and driver call mocked, including that an empty pin trusts nothing and that a package left staged by an uninstall gets its root device back. `packaging/windows/test_driver_install_safety.ps1` checks `Test-ActiveGamepadDeviceRetained`.
+`cargo test -p cluehost-setup` covers the arguments, the config defaults and top-up, the payload (safe paths, `config\` kept, stale files removed, embedding it in a copy of the binary and reading it back from the running copy), the progress spans, versions, the gamepad certificate (which thumbprint, the driver script's arguments), `signers.txt`, the certificate notes, the gamepad plan (an active equal or newer driver is kept and trusts nothing; a staged-only one doesn't count) and the uninstall wording. `packaging/windows/test_gamepad_certificate_trust.ps1` checks the gamepad script's trust rules with every store and driver call mocked, including that an empty pin trusts nothing and that a package left staged by an uninstall gets its root device back. `packaging/windows/test_driver_install_safety.ps1` checks `Test-ActiveGamepadDeviceRetained`.
 
 To try the driver step without installing a driver, use a `--payload` folder whose `drivers\install-bundled-drivers.ps1`, `drivers\sunshine\install.ps1` and `drivers\vhf-gamepad\install.ps1` only log their arguments, with a made-up `catalog_signer_thumbprint` in `release-lock.json` and a matching line in `drivers\signers.txt`. Use thumbprints no store has, or ones already in both stores, so the test changes no trust.
 

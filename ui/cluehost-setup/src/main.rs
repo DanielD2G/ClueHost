@@ -82,6 +82,32 @@ fn run() -> i32 {
         };
     }
 
+    if let Some((zip, exe)) = &args.embed {
+        return match payload::embed(zip, exe) {
+            Ok(n) => {
+                println!("embedded {} ({n} bytes) in {}", zip.display(), exe.display());
+                0
+            }
+            Err(e) => {
+                eprintln!("embed failed: {e}");
+                1
+            }
+        };
+    }
+
+    if let Some(exe) = &args.check_payload {
+        return match payload::inspect(exe) {
+            Ok((files, bytes)) => {
+                println!("{} carries {files} files ({bytes} bytes)", exe.display());
+                0
+            }
+            Err(e) => {
+                eprintln!("check failed: {e}");
+                1
+            }
+        };
+    }
+
     if args.help {
         message_box(&help_text(&Job::from_args(&args)));
         return code::OK;
