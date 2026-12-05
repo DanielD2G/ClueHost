@@ -442,7 +442,7 @@ mod tests {
 
     #[test]
     fn numpad_digits_decimal_backspace_clear_and_clamping() {
-        let id = Id::new("bitrate");
+        let id = Id::unique("bitrate");
         let mut pad = NumpadState::open(id, 20.0, 0.5, 500.0, 0.5, true);
         assert_eq!(pad.buffer, "20");
         // First digit replaces pristine initial value.
@@ -475,7 +475,7 @@ mod tests {
 
     #[test]
     fn integer_numpad_ignores_decimal_point_and_clamps_range() {
-        let id = Id::new("fps");
+        let id = Id::unique("fps");
         let mut pad = NumpadState::open(id, 60.0, 10.0, 500.0, 1.0, false);
         pad.push_char('1');
         pad.push_char('4');
@@ -494,7 +494,7 @@ mod tests {
     fn popover_opens_handles_trigger_shortcuts_and_commits_value() {
         let ctx = Context::default();
         crate::theme::apply(&ctx);
-        let owner = Id::new("deadzone-field");
+        let owner = Id::unique("deadzone-field");
         open(&ctx, owner, 10.0, 0.0, 50.0, 1.0, false);
         assert!(is_open(&ctx));
 
