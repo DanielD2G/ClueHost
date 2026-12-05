@@ -796,6 +796,12 @@ fn cover_style_accepts_known_templates_clears_auto_and_refuses_unknown() {
             json!(style)
         );
     }
+    // Surrounding whitespace is trimmed and stored canonically.
+    save(json!("  glass  ")).unwrap();
+    assert_eq!(
+        stored(&f, "cover-style-app").unwrap()["cover-style"],
+        json!("glass")
+    );
     // Empty or "auto" removes the override cleanly.
     save(json!("")).unwrap();
     assert!(

@@ -815,6 +815,7 @@ fn validate_cover_style(
     if !COVER_STYLES.contains(&style) {
         anyhow::bail!("unknown cover-style: {style}");
     }
+    extra.insert("cover-style".into(), json!(style));
     Ok(())
 }
 

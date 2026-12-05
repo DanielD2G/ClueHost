@@ -95,7 +95,7 @@
   );
   const map = $derived(previewDisplays ? topology(previewDisplays, target) : null);
   const dirty = $derived(Boolean(initialBoxes && draftBoxes && arrangementChanged(initialBoxes, draftBoxes)));
-  const validationError = $derived(activeBoxes && dirty ? validateBoxes(activeBoxes) : null);
+  const validationError = $derived(activeBoxes && dirty ? validateBoxes(normalizeOrigin(activeBoxes)) : null);
   const selectedTile = $derived(map?.tiles.find((t) => t.id === selected) ?? null);
 
   function ensureDraft(): LayoutBox[] | null {

@@ -291,9 +291,20 @@ export function nudgeBox(movingId: string, dx: number, dy: number, boxes: readon
   // Try direct step first with zero magnetic pull so arrow-key steps stay exact and predictable.
   let next = snapBox(movingId, moving.x + dx, moving.y + dy, boxes, 0);
   if (next.x === moving.x && next.y === moving.y && (dx !== 0 || dy !== 0)) {
-    // Stepping directly into an adjacent monitor: leap past the opposite side of the target in that direction.
-    const jumpX = dx !== 0 ? moving.x + Math.sign(dx) * (moving.width + Math.abs(dx) * 4) : moving.x;
-    const jumpY = dy !== 0 ? moving.y + Math.sign(dy) * (moving.height + Math.abs(dy) * 4) : moving.y;
+    // Stepping directly into an obstructing neighbor: jump past the opposite edge of the
+    // remaining displays in the pressed direction so horizontal arrows never teleport vertically.
+    const others = boxes.filter((b) => b.id !== movingId);
+    let jumpX = moving.x;
+    let jumpY = moving.y;
+    if (dx < 0) {
+      jumpX = Math.min(...others.map((o) => o.x)) - moving.width;
+    } else if (dx > 0) {
+      jumpX = Math.max(...others.map((o) => o.x + o.width));
+    } else if (dy < 0) {
+      jumpY = Math.min(...others.map((o) => o.y)) - moving.height;
+    } else if (dy > 0) {
+      jumpY = Math.max(...others.map((o) => o.y + o.height));
+    }
     next = snapBox(movingId, jumpX, jumpY, boxes, SNAP_THRESHOLD_PX);
   }
   const updated = boxes.map((b) => (b.id === movingId ? { ...b, x: next.x, y: next.y } : { ...b }));

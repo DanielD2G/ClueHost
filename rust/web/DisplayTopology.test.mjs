@@ -110,6 +110,24 @@ test('keyboard nudging and primary switching keep primary at (0, 0) and produce 
   assert.equal(lib.validateBoxes(nudged), null);
   assert.equal(lib.arrangementChanged(boxes, nudged), true);
 
+  // Pressing ArrowLeft on a narrower right-side monitor leaps across a wider neighbor to the LEFT side (never above).
+  const two = [
+    { id: 'm1', deviceId: 'm1', x: 0, y: 0, width: 2560, height: 1440, primary: true },
+    { id: 'm2', deviceId: 'm2', x: 2560, y: 0, width: 1920, height: 1080, primary: false },
+  ];
+  const leapedLeft = lib.nudgeBox('m2', -lib.NUDGE_STEP_PX, 0, two);
+  const m2Left = leapedLeft.find(b => b.id === 'm2');
+  assert.equal(m2Left.x, -1920, 'ArrowLeft must land on left side, not above');
+  assert.equal(m2Left.y, 0);
+  assert.equal(lib.validateBoxes(leapedLeft), null);
+
+  // Dragging the primary display mid-drag (before endDrag) validates cleanly when normalized.
+  const midDragPrimary = [
+    { ...two[0], x: 1920, y: 0 },
+    { ...two[1], x: 0, y: 0 },
+  ];
+  assert.equal(lib.validateBoxes(lib.normalizeOrigin(midDragPrimary)), null);
+
   // Switch primary to Side: Side moves to (0, 0), Studio shifts right by 1200 and down by 220.
   const swapped = lib.setPrimaryBox(boxes, '{2}');
   assert.equal(swapped.find(b => b.id === '{2}').primary, true);

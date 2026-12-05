@@ -5,7 +5,7 @@
 //! stream is active (enforced by [`butterpollo_session::pairing_popup::should_show_popup`]).
 
 use butterpollo_session::pairing_popup::{
-    Direction, PinPopupState, PopupFocus, PopupInput, PopupOutcome, decode_xinput,
+    Direction, PinPopupState, PopupFocus, PopupInput, PopupOutcome, decode_xinput, stick_direction,
 };
 use std::{
     sync::Mutex,
@@ -39,13 +39,120 @@ const BORDER_FOCUS: u32 = 0x0082_5DF4; // #f45d82
 const TEXT_PRIMARY: u32 = 0x00F6_F1EE; // #eef1f6
 const TEXT_MUTED: u32 = 0x00B8_AAB0;
 
-/// Active popup handle so callers can dismiss it when a request ends or a stream starts.
-struct ActiveWindow {
-    request_id: String,
-    hwnd: isize,
+/// Tracked lifecycle slot preventing show/dismiss races and orphaned topmost popups.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ActiveSlot {
+    Pending {
+        generation: u64,
+        request_id: String,
+    },
+    Open {
+        generation: u64,
+        request_id: String,
+        hwnd: isize,
+    },
 }
 
-static ACTIVE: Mutex<Option<ActiveWindow>> = Mutex::new(None);
+impl ActiveSlot {
+    fn generation(&self) -> u64 {
+        match self {
+            Self::Pending { generation, .. } | Self::Open { generation, .. } => *generation,
+        }
+    }
+
+    fn request_id(&self) -> &str {
+        match self {
+            Self::Pending { request_id, .. } | Self::Open { request_id, .. } => request_id,
+        }
+    }
+
+    fn open_hwnd(&self) -> Option<isize> {
+        match self {
+            Self::Pending { .. } => None,
+            Self::Open { hwnd, .. } => Some(*hwnd),
+        }
+    }
+}
+
+/// Synchronous generation-guarded slot tracker for the single active pairing popup.
+#[derive(Default)]
+struct ActiveTracker {
+    next_generation: u64,
+    slot: Option<ActiveSlot>,
+}
+
+impl ActiveTracker {
+    /// Reserve a pending slot for `request_id`, superseding any existing popup.
+    /// Returns `(generation, prior_open_hwnd_to_dismiss)`.
+    fn begin(&mut self, request_id: String) -> (u64, Option<isize>) {
+        self.next_generation = self.next_generation.wrapping_add(1).max(1);
+        let generation = self.next_generation;
+        let prior_hwnd = self.slot.as_ref().and_then(ActiveSlot::open_hwnd);
+        self.slot = Some(ActiveSlot::Pending {
+            generation,
+            request_id,
+        });
+        (generation, prior_hwnd)
+    }
+
+    /// True while `generation` is still the active pending slot (not dismissed or superseded).
+    fn is_pending(&self, generation: u64) -> bool {
+        matches!(
+            &self.slot,
+            Some(ActiveSlot::Pending { generation: g, .. }) if *g == generation
+        )
+    }
+
+    /// Transition a pending slot to `Open` with its `hwnd`. Returns `false` if dismissed or superseded.
+    fn attach(&mut self, generation: u64, hwnd: isize) -> bool {
+        let Some(ActiveSlot::Pending {
+            generation: g,
+            request_id,
+        }) = &self.slot
+        else {
+            return false;
+        };
+        if *g != generation {
+            return false;
+        }
+        let request_id = request_id.clone();
+        self.slot = Some(ActiveSlot::Open {
+            generation,
+            request_id,
+            hwnd,
+        });
+        true
+    }
+
+    /// Dismiss the active slot (pending or open) if it matches `request_id` (or unconditionally when `None`).
+    /// Returns the `HWND` to post `WM_DISMISS_POPUP` to if the window is already open.
+    fn dismiss(&mut self, request_id: Option<&str>) -> Option<isize> {
+        let matches = self
+            .slot
+            .as_ref()
+            .is_some_and(|slot| request_id.is_none_or(|id| id == slot.request_id()));
+        if !matches {
+            return None;
+        }
+        self.slot.take().and_then(|slot| slot.open_hwnd())
+    }
+
+    /// Clear the slot when its window finishes tearing down.
+    fn clear_generation(&mut self, generation: u64) {
+        if self
+            .slot
+            .as_ref()
+            .is_some_and(|slot| slot.generation() == generation)
+        {
+            self.slot = None;
+        }
+    }
+}
+
+static ACTIVE: Mutex<ActiveTracker> = Mutex::new(ActiveTracker {
+    next_generation: 0,
+    slot: None,
+});
 
 /// Pixel rectangle for one interactive control on the prompt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,7 +234,7 @@ impl PromptLayout {
             }
         });
 
-        // 4x3 touch-friendly keypad (>= 56 px tall) + 2-column action row
+        // 4x3 touch-friendly keypad (>= 48 px tall) + 2-column action row
         let grid_top = slots_y + slot_h + 24;
         let gap = 12;
         let cols = 3;
@@ -150,11 +257,7 @@ impl PromptLayout {
                 PopupFocus::Keypad(8),
                 PopupFocus::Keypad(9),
             ],
-            [
-                PopupFocus::Clear,
-                PopupFocus::Keypad(0),
-                PopupFocus::Backspace,
-            ],
+            [PopupFocus::Clear, PopupFocus::Keypad(0), PopupFocus::Backspace],
         ];
         let mut controls = Vec::with_capacity(14);
         for (r, row) in rows.iter().enumerate() {
@@ -292,12 +395,14 @@ impl GamepadPoller {
             prev_buttons: [0; 4],
             prev_stick: [None; 4],
         };
-        // Seed initial button state so buttons held before popup opened don't fire immediately.
+        // Seed initial button AND stick states so held/drifted inputs before popup opens don't fire immediately.
         for slot in 0..4u32 {
             let mut st = XInputState::default();
             // SAFETY: `slot < 4` and `st` is valid initialized storage for `XInputGetState`.
             if unsafe { (poller.get_state)(slot, &mut st) } == 0 {
                 poller.prev_buttons[slot as usize] = st.gamepad.buttons;
+                poller.prev_stick[slot as usize] =
+                    stick_direction(st.gamepad.thumb_lx, st.gamepad.thumb_ly);
             }
         }
         Some(poller)
@@ -335,11 +440,13 @@ struct WindowState {
     model: PinPopupState,
     layout: PromptLayout,
     gamepad: Option<GamepadPoller>,
+    last_remaining_secs: u64,
     on_done: Option<Box<dyn FnOnce(PopupOutcome) + Send>>,
 }
 
 impl WindowState {
     fn dispatch(&mut self, hwnd: HWND, input: PopupInput) {
+        let is_tick = matches!(input, PopupInput::Tick(_));
         if let Some(outcome) = self.model.handle(input) {
             if let Some(cb) = self.on_done.take() {
                 cb(outcome);
@@ -348,12 +455,28 @@ impl WindowState {
             unsafe {
                 let _ = DestroyWindow(hwnd);
             }
-        } else {
-            // SAFETY: `hwnd` is valid; requests repaint of the updated focus/digits.
+            return;
+        }
+        let now_secs = self.model.remaining_seconds(Instant::now());
+        if !is_tick || now_secs != self.last_remaining_secs {
+            self.last_remaining_secs = now_secs;
+            // SAFETY: `hwnd` is valid; repaint only when interactive state or displayed second changed.
             unsafe {
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }
         }
+    }
+}
+
+fn post_dismiss_hwnd(hwnd: isize) {
+    // SAFETY: `WM_DISMISS_POPUP` carries no pointers; if the window already closed, `PostMessageW` returns an error we ignore.
+    unsafe {
+        let _ = PostMessageW(
+            Some(HWND(hwnd as *mut _)),
+            WM_DISMISS_POPUP,
+            WPARAM(0),
+            LPARAM(0),
+        );
     }
 }
 
@@ -362,33 +485,21 @@ pub fn interactive_session() -> bool {
     !crate::process::is_system()
 }
 
-/// Dismiss the active pairing PIN popup if it matches `request_id` (or unconditionally when `None`).
+/// Dismiss the active pairing PIN popup (pending or open) if it matches `request_id`
+/// (or unconditionally when `None`).
 pub fn dismiss(request_id: Option<&str>) {
     let hwnd = {
-        let active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
-        active.as_ref().and_then(|a| {
-            if request_id.is_none_or(|id| id == a.request_id) {
-                Some(a.hwnd)
-            } else {
-                None
-            }
-        })
+        let mut active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
+        active.dismiss(request_id)
     };
     if let Some(hwnd) = hwnd {
-        // SAFETY: `WM_DISMISS_POPUP` carries no pointers; if the window already closed, PostMessageW returns an error we ignore.
-        unsafe {
-            let _ = PostMessageW(
-                Some(HWND(hwnd as *mut _)),
-                WM_DISMISS_POPUP,
-                WPARAM(0),
-                LPARAM(0),
-            );
-        }
+        post_dismiss_hwnd(hwnd);
     }
 }
 
 /// Spawn a non-blocking full-screen couch-readable pairing PIN prompt on its own UI thread.
-/// Any existing popup is dismissed first so only one prompt is ever active.
+/// Registers a generation-guarded pending slot synchronously so an early `dismiss()` or
+/// back-to-back `show()` can never orphan a topmost window.
 pub fn show(
     request_id: String,
     device_name: String,
@@ -399,30 +510,56 @@ pub fn show(
     if !interactive_session() {
         return;
     }
-    dismiss(None);
+    let (generation, prior_hwnd) = {
+        let mut active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
+        active.begin(request_id.clone())
+    };
+    if let Some(hwnd) = prior_hwnd {
+        post_dismiss_hwnd(hwnd);
+    }
     let cb: Box<dyn FnOnce(PopupOutcome) + Send> = Box::new(on_done);
     let spawn = thread::Builder::new()
         .name("pairing-popup".into())
         .spawn(move || {
-            run_popup_window(request_id, device_name, source, timeout, cb);
+            run_popup_window(generation, request_id, device_name, source, timeout, cb);
         });
     if let Err(error) = spawn {
+        ACTIVE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear_generation(generation);
         tracing::warn!(%error, "could not start pairing PIN popup thread");
     }
 }
 
 fn run_popup_window(
+    generation: u64,
     request_id: String,
     device_name: String,
     source: String,
     timeout: Duration,
-    on_done: Box<dyn FnOnce(PopupOutcome) + Send>,
+    mut on_done: Box<dyn FnOnce(PopupOutcome) + Send>,
 ) {
+    // Check before creating any Win32 resources in case `dismiss()` or a newer `show()` already ran.
+    if !ACTIVE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_pending(generation)
+    {
+        on_done(PopupOutcome::Cancelled);
+        return;
+    }
+
     let class_name = w!("RubylightPairingPinPopup");
     // SAFETY: All Win32 handles, class registration, and boxed `WindowState` live on this
     // dedicated thread until `DestroyWindow` and `WM_NCDESTROY` complete.
     unsafe {
         let Ok(module) = GetModuleHandleW(None) else {
+            ACTIVE
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear_generation(generation);
+            on_done(PopupOutcome::Cancelled);
             return;
         };
         let wc = WNDCLASSW {
@@ -438,24 +575,23 @@ fn run_popup_window(
         let screen_w = GetSystemMetrics(SM_CXSCREEN).max(640);
         let screen_h = GetSystemMetrics(SM_CYSCREEN).max(480);
         let layout = PromptLayout::compute(screen_w, screen_h);
+        let now = Instant::now();
+        let model = PinPopupState::new(request_id, device_name, source, now, timeout);
+        let last_remaining_secs = model.remaining_seconds(now);
         let mut state = Box::new(WindowState {
-            model: PinPopupState::new(
-                request_id.clone(),
-                device_name,
-                source,
-                Instant::now(),
-                timeout,
-            ),
+            model,
             layout,
             gamepad: GamepadPoller::try_load(),
+            last_remaining_secs,
             on_done: Some(on_done),
         });
 
+        // Create hidden first; only show once `ACTIVE.attach(generation, hwnd)` confirms we were not superseded/dismissed.
         let Ok(hwnd) = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
             class_name,
             w!("Rubylight Pairing PIN"),
-            WS_POPUP | WS_VISIBLE,
+            WS_POPUP,
             0,
             0,
             screen_w,
@@ -465,15 +601,27 @@ fn run_popup_window(
             Some(HINSTANCE(module.0)),
             Some((&mut *state as *mut WindowState).cast()),
         ) else {
+            ACTIVE
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear_generation(generation);
+            if let Some(cb) = state.on_done.take() {
+                cb(PopupOutcome::Cancelled);
+            }
             return;
         };
 
-        {
-            let mut active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
-            *active = Some(ActiveWindow {
-                request_id: request_id.clone(),
-                hwnd: hwnd.0 as isize,
-            });
+        let attached = ACTIVE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .attach(generation, hwnd.0 as isize);
+        if !attached {
+            let _ = DestroyWindow(hwnd);
+            if let Some(cb) = state.on_done.take() {
+                cb(PopupOutcome::Cancelled);
+            }
+            drop(state);
+            return;
         }
 
         let _ = ShowWindow(hwnd, SW_SHOW);
@@ -486,13 +634,10 @@ fn run_popup_window(
             DispatchMessageW(&msg);
         }
 
-        {
-            let mut active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
-            if active.as_ref().is_some_and(|a| a.hwnd == hwnd.0 as isize) {
-                *active = None;
-            }
-        }
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        ACTIVE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear_generation(generation);
         if let Some(cb) = state.on_done.take() {
             cb(PopupOutcome::Cancelled);
         }
@@ -507,7 +652,7 @@ unsafe extern "system" fn wnd_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     // SAFETY: `WindowState` pointer is installed during `WM_NCCREATE`, stays valid until
-    // `WM_DESTROY` exits the message loop, and is cleared before `state` drops.
+    // `WM_DESTROY` clears `GWLP_USERDATA` and exits the message loop, before `state` drops.
     unsafe {
         if msg == WM_NCCREATE {
             let cs = &*(lparam.0 as *const CREATESTRUCTW);
@@ -520,6 +665,7 @@ unsafe extern "system" fn wnd_proc(
         }
         let state = &mut *ptr;
         match msg {
+            WM_ERASEBKGND => LRESULT(1),
             WM_DISMISS_POPUP => {
                 state.dispatch(hwnd, PopupInput::ExternalCancel);
                 LRESULT(0)
@@ -583,6 +729,7 @@ unsafe extern "system" fn wnd_proc(
             }
             WM_DESTROY => {
                 let _ = KillTimer(Some(hwnd), POLL_TIMER_ID);
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
                 PostQuitMessage(0);
                 LRESULT(0)
             }
@@ -652,14 +799,9 @@ unsafe fn fill_box(hdc: HDC, rect: RECT, fill: u32, border: u32, thick_border: b
     }
 }
 
-unsafe fn paint(hwnd: HWND, state: &WindowState) {
-    // SAFETY: Standard `BeginPaint`/`EndPaint` pair on the popup window; all GDI objects are freed before returning.
+unsafe fn draw_frame(hdc: HDC, client: RECT, state: &WindowState) {
+    // SAFETY: Caller passes a valid drawing `HDC`; all GDI objects created here are deleted before returning.
     unsafe {
-        let mut ps = PAINTSTRUCT::default();
-        let hdc = BeginPaint(hwnd, &mut ps);
-        let mut client = RECT::default();
-        let _ = GetClientRect(hwnd, &mut client);
-
         let bg = CreateSolidBrush(COLORREF(BG_BACKDROP));
         FillRect(hdc, &client, bg);
         let _ = DeleteObject(HGDIOBJ(bg.0));
@@ -747,6 +889,38 @@ unsafe fn paint(hwnd: HWND, state: &WindowState) {
         for font in [title_font, sub_font, digit_font, btn_font, hint_font] {
             let _ = DeleteObject(HGDIOBJ(font.0));
         }
+    }
+}
+
+unsafe fn paint(hwnd: HWND, state: &WindowState) {
+    // SAFETY: Standard `BeginPaint`/`EndPaint` pair with flicker-free offscreen double-buffer;
+    // every compatible DC and bitmap is restored and deleted before returning.
+    unsafe {
+        let mut ps = PAINTSTRUCT::default();
+        let hdc = BeginPaint(hwnd, &mut ps);
+        let mut client = RECT::default();
+        let _ = GetClientRect(hwnd, &mut client);
+        let w = (client.right - client.left).max(1);
+        let h = (client.bottom - client.top).max(1);
+
+        let mem_dc = CreateCompatibleDC(Some(hdc));
+        let mem_bmp = CreateCompatibleBitmap(hdc, w, h);
+        if !mem_dc.is_invalid() && !mem_bmp.is_invalid() {
+            let prev = SelectObject(mem_dc, HGDIOBJ(mem_bmp.0));
+            draw_frame(mem_dc, client, state);
+            let _ = BitBlt(hdc, 0, 0, w, h, Some(mem_dc), 0, 0, SRCCOPY);
+            SelectObject(mem_dc, prev);
+            let _ = DeleteObject(HGDIOBJ(mem_bmp.0));
+            let _ = DeleteDC(mem_dc);
+        } else {
+            if !mem_bmp.is_invalid() {
+                let _ = DeleteObject(HGDIOBJ(mem_bmp.0));
+            }
+            if !mem_dc.is_invalid() {
+                let _ = DeleteDC(mem_dc);
+            }
+            draw_frame(hdc, client, state);
+        }
         let _ = EndPaint(hwnd, &ps);
     }
 }
@@ -754,6 +928,38 @@ unsafe fn paint(hwnd: HWND, state: &WindowState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn active_tracker_prevents_show_dismiss_races_and_orphaned_windows() {
+        let mut tracker = ActiveTracker::default();
+
+        // Early dismiss(Some(id)) while Pending prevents attach() from showing the window.
+        let (g1, prior) = tracker.begin("req-1".into());
+        assert_eq!(prior, None);
+        assert!(tracker.is_pending(g1));
+        assert_eq!(tracker.dismiss(Some("req-other")), None);
+        assert!(tracker.is_pending(g1));
+        assert_eq!(tracker.dismiss(Some("req-1")), None);
+        assert!(!tracker.is_pending(g1));
+        assert!(!tracker.attach(g1, 1001));
+
+        // Early dismiss(None) (e.g. stream start via session_begin) clears Pending cleanly.
+        let (g2, _) = tracker.begin("req-2".into());
+        assert_eq!(tracker.dismiss(None), None);
+        assert!(!tracker.attach(g2, 1002));
+
+        // Back-to-back show() supersedes earlier Pending or Open popup and returns prior Open HWND.
+        let (g3, prior3) = tracker.begin("req-3".into());
+        assert_eq!(prior3, None);
+        assert!(tracker.attach(g3, 1003));
+        let (g4, prior4) = tracker.begin("req-4".into());
+        assert_eq!(prior4, Some(1003));
+        assert_ne!(g3, g4);
+        assert!(tracker.attach(g4, 1004));
+        // Stale clear_generation(g3) does not wipe out g4.
+        tracker.clear_generation(g3);
+        assert_eq!(tracker.dismiss(Some("req-4")), Some(1004));
+    }
 
     #[test]
     fn prompt_layout_produces_non_overlapping_touch_sized_controls() {
