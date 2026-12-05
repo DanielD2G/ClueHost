@@ -320,6 +320,7 @@ fn feed(shared: &VideoShared, packets: &[Vec<u8>]) {
             direct: None,
             staged: None,
             signals: &mut signals,
+            recovery_anchor: None,
         };
         receiver.receive(packet, 7, &mut sink);
     }
@@ -354,6 +355,7 @@ fn refresh(shared: &VideoShared) {
         direct: None,
         staged: None,
         signals: &mut signals,
+        recovery_anchor: None,
     };
     lock(&shared.receiver).request_decoder_refresh(&mut sink);
 }
