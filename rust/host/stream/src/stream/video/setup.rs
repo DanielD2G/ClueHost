@@ -98,7 +98,7 @@ impl SessionThread<'_> {
         let SessionThread { h, s, .. } = *self;
         let config_version = h.config_version.load(Ordering::Acquire);
         let c = effective_config(&h, &s.launch)?;
-        if s.launch.hdr
+        if s.config.hdr
             && s.launch.role != Role::InputOnly
             && let Some(calibrated) = crate::stream::config::launch_hdr_calibration(&s.launch)
         {

@@ -187,7 +187,7 @@ impl Launcher {
                         ui.horizontal(|ui| {
                             ui.label(
                                 RichText::new(step_title)
-                                    .font(semibold(text::SUBTITLE))
+                                    .font(semibold(text::CARD_TITLE))
                                     .color(Color32::WHITE),
                             );
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -199,7 +199,7 @@ impl Launcher {
                                 ui.add_space(10.0);
                                 ui.label(
                                     RichText::new(&readout)
-                                        .font(semibold(text::SUBTITLE))
+                                        .font(semibold(text::CARD_TITLE))
                                         .color(Color32::WHITE),
                                 );
                             });
@@ -277,7 +277,7 @@ impl Launcher {
                             RichText::new(tr(
                                 "Left/Right: fine adjust • Up/Down or LB/RB: coarse adjust • Enter/A: next or save • Esc/B: back • R/X: reset",
                             ))
-                            .font(regular(text::MICRO))
+                            .font(regular(text::CAPTION))
                             .color(Color32::from_gray(155)),
                         );
                     });

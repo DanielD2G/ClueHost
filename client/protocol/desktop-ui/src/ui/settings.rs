@@ -685,6 +685,7 @@ impl Launcher {
         let (mut open_controllers, mut open_help) = (None, false);
         let mut restart = false;
         let mut open_page: Option<Screen> = None;
+        let mut open_hdr_cal = false;
         {
             if searching {
                 ui.label(RichText::new(trf("Results for “{}”", &[&self.settings_view.query.trim()])).font(semibold(text::SECTION)).color(PAPER));
@@ -765,7 +766,7 @@ impl Launcher {
             open_help = ctx.open_help;
             restart = ctx.restart;
             open_page = ctx.open_page;
-            let open_hdr_cal = ctx.open_hdr_calibration;
+            open_hdr_cal = ctx.open_hdr_calibration;
             self.hdr_display = ctx.hdr_display;
             self.settings_view.hdr_probed = ctx.hdr_probed;
             rows.finish(ui);
@@ -774,10 +775,6 @@ impl Launcher {
                 clear_search = no_results(ui, self.settings_view.query.trim());
             }
             ui.add_space(space::XL);
-            if open_hdr_cal {
-                commands.push(Command::SaveSettings);
-                self.open_hdr_calibration();
-            }
         }
         if clear_search {
             self.settings_view.query.clear();
@@ -835,6 +832,10 @@ impl Launcher {
         if let Some(page) = open_page {
             commands.push(Command::SaveSettings);
             self.open(page);
+        }
+        if open_hdr_cal {
+            commands.push(Command::SaveSettings);
+            self.open_hdr_calibration();
         }
     }
 

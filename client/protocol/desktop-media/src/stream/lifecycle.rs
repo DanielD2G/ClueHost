@@ -30,7 +30,7 @@ impl Streaming {
             }));
         }
         if facts.display_caps
-            && facts.hdr
+            && connecting.settings.hdr
             && facts.role != AppRole::InputOnly
             && let Some(calibrated) = connecting.plan.hdr_calibration
         {

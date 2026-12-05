@@ -826,7 +826,7 @@ impl Streaming {
         self.display_change = Some(Instant::now());
         if self.facts.display_caps && self.facts.role != AppRole::InputOnly {
             let os_caps = crate::sdl::display_caps(renderer);
-            let caps = if self.facts.hdr && os_caps.hdr {
+            let caps = if self.settings.hdr && os_caps.hdr {
                 self.plan
                     .hdr_calibration
                     .map(rubylight_protocol::hdr_calibration::HdrCalibrationVolume::to_display_caps)
