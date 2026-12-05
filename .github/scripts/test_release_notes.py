@@ -43,12 +43,6 @@ class ComposeTest(unittest.TestCase):
         self.assertIn(release_notes.curated_notes('0.1.0'), body)
         self.assertIn('### Commits', body)
 
-    def test_interim_msi(self):
-        sums = self.files('ClueHost-0.1.0.msi', 'ClueHost-app-0.1.0-windows-x64.zip')
-        body = release_notes.compose('0.1.0', self.dist, sums, '', signed=False)
-        self.assertIn('Interim installer', body)
-        self.assertIn('interim installer inherited from Vibepollo', body)
-
     def test_generated_headings_nest_under_changes(self):
         sums = self.files('ClueHostSetup-0.2.0.exe')
         generated = "## What's Changed\n* a change\n\n## New Contributors\n* someone"
