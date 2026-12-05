@@ -377,9 +377,10 @@ pub(super) fn launch_with_environment(
     }
     let exit_grace = std::time::Duration::from_secs(config.game_exit_grace_secs());
     let steam_big_picture = !background
-        && args
-            .get(STEAM_BIG_PICTURE_ARG)
-            .map_or_else(|| app_bool(&app, "steam-big-picture", config.steam_big_picture()), |v| v == "1");
+        && args.get(STEAM_BIG_PICTURE_ARG).map_or_else(
+            || app_bool(&app, "steam-big-picture", config.steam_big_picture()),
+            |v| v == "1",
+        );
     let cancellation = h.launch_cancellation();
     let mut running = match RunningApp::with_environment_cancellable_options(
         &app,

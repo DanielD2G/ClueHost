@@ -68,8 +68,7 @@ pub(super) fn handle(
                 "poster" => butterpollo_config::config::PrivacyCurtainMode::Poster,
                 other => anyhow::bail!("unsupported privacy curtain mode: {other}"),
             };
-            let mut value =
-                serde_json::to_value(h.privacy_curtain.set_mode(mode, &h.directory))?;
+            let mut value = serde_json::to_value(h.privacy_curtain.set_mode(mode, &h.directory))?;
             if let Some(obj) = value.as_object_mut() {
                 obj.insert("status".into(), Value::Bool(true));
             }

@@ -42,9 +42,7 @@ pub fn status_json(h: &Shared) -> Result<Value> {
 /// Run the safe one-click USB/IP repair flow (`POST /api/usb/doctor/repair`).
 pub fn repair(h: &Shared) -> Result<Value> {
     let Some(_idle_gate) = crate::power_action::idle(h) else {
-        bail!(
-            "End active streams and quit the running app before repairing the USB/IP driver."
-        );
+        bail!("End active streams and quit the running app before repairing the USB/IP driver.");
     };
     if !h.usb.list().is_empty() {
         bail!("Detach forwarded USB devices before repairing the USB/IP driver.");

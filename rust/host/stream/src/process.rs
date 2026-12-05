@@ -590,7 +590,8 @@ impl RunningApp {
                     // Clear state and journal since opening failed.
                     let _ = running.steam_big_picture.on_terminal_teardown(false);
                     if let Some(journal_dir) = running.steam_big_picture_dir.take() {
-                        let _ = butterpollo_session::steam_big_picture::Journal::clear(&journal_dir);
+                        let _ =
+                            butterpollo_session::steam_big_picture::Journal::clear(&journal_dir);
                     }
                 }
             }

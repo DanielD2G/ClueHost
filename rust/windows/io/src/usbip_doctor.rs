@@ -9,7 +9,7 @@
 
 use anyhow::{Context, Result, bail};
 use butterpollo_session::usbip_doctor::{
-    Diagnosis, DevnodeProbe, EXPECTED_VERSION, LEGACY_SERVICE_NAMES, RepairOutcome, ServiceProbe,
+    DevnodeProbe, Diagnosis, EXPECTED_VERSION, LEGACY_SERVICE_NAMES, RepairOutcome, ServiceProbe,
     UsbipProbe, filter_legacy_entries,
 };
 use butterpollo_win_pnp::{
@@ -41,8 +41,8 @@ use windows::{
                 SERVICE_CHANGE_CONFIG, SERVICE_CONTINUE_PENDING, SERVICE_DEMAND_START,
                 SERVICE_DISABLED, SERVICE_ERROR, SERVICE_NO_CHANGE, SERVICE_PAUSE_PENDING,
                 SERVICE_PAUSED, SERVICE_QUERY_CONFIG, SERVICE_QUERY_STATUS, SERVICE_RUNNING,
-                SERVICE_START, SERVICE_START_PENDING, SERVICE_STATUS_PROCESS,
-                SERVICE_STOP_PENDING, SERVICE_STOPPED, StartServiceW,
+                SERVICE_START, SERVICE_START_PENDING, SERVICE_STATUS_PROCESS, SERVICE_STOP_PENDING,
+                SERVICE_STOPPED, StartServiceW,
             },
         },
     },
@@ -108,7 +108,8 @@ fn query_service(name: &str) -> ServiceProbe {
         .is_ok()
         {
             // SAFETY: `status_buf` is sized for `SERVICE_STATUS_PROCESS` and populated by Win32.
-            let ssp = std::ptr::read_unaligned(status_buf.as_ptr().cast::<SERVICE_STATUS_PROCESS>());
+            let ssp =
+                std::ptr::read_unaligned(status_buf.as_ptr().cast::<SERVICE_STATUS_PROCESS>());
             let state_name = match ssp.dwCurrentState {
                 SERVICE_RUNNING => "running",
                 SERVICE_STOPPED => "stopped",
@@ -234,9 +235,15 @@ fn write_multi_sz(subkey: &str, value_name: &str, values: &[String]) -> Result<(
         }
         words.push(0);
         let bytes: Vec<u8> = words.into_iter().flat_map(u16::to_le_bytes).collect();
-        RegSetValueExW(hkey.0, PCWSTR(val_w.as_ptr()), Some(0), REG_MULTI_SZ, Some(&bytes))
-            .ok()
-            .with_context(|| format!("updating {value_name} under HKLM\\{subkey}"))?;
+        RegSetValueExW(
+            hkey.0,
+            PCWSTR(val_w.as_ptr()),
+            Some(0),
+            REG_MULTI_SZ,
+            Some(&bytes),
+        )
+        .ok()
+        .with_context(|| format!("updating {value_name} under HKLM\\{subkey}"))?;
         Ok(())
     }
 }
@@ -268,16 +275,19 @@ fn inspect_vhci_devnodes() -> Vec<DevnodeProbe> {
 }
 
 fn installed_version() -> Option<String> {
-    UNINSTALL_KEYS.iter().find_map(|key| {
-        crate::steam::registry_string(HKEY_LOCAL_MACHINE, key, "DisplayVersion")
-    })
+    UNINSTALL_KEYS
+        .iter()
+        .find_map(|key| crate::steam::registry_string(HKEY_LOCAL_MACHINE, key, "DisplayVersion"))
 }
 
 fn check_no_reparse(path: &Path) -> Result<()> {
     let meta = std::fs::symlink_metadata(path)
         .with_context(|| format!("inspecting {}", path.display()))?;
     if meta.file_attributes() & 0x400 != 0 {
-        bail!("{} is a reparse point; refusing to run installer script", path.display());
+        bail!(
+            "{} is a reparse point; refusing to run installer script",
+            path.display()
+        );
     }
     Ok(())
 }

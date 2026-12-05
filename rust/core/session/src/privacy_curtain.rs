@@ -39,7 +39,10 @@ impl std::fmt::Display for ImagePathError {
         match self {
             Self::InvalidCharacters => write!(f, "privacy poster path contains invalid characters"),
             Self::NetworkPathRejected => {
-                write!(f, "privacy poster must be a local file, not a network share")
+                write!(
+                    f,
+                    "privacy poster must be a local file, not a network share"
+                )
             }
             Self::TraversalRejected => {
                 write!(f, "privacy poster path must not contain '..' segments")
@@ -329,13 +332,10 @@ impl CurtainState {
             .max_by_key(|m| mode_rank(*m))
             .unwrap_or(PrivacyCurtainMode::Off);
         let mode = self.override_mode.unwrap_or(configured_mode);
-        let image_path = self
-            .sessions
-            .values()
-            .find_map(|s| {
-                let trimmed = s.image_path.trim();
-                (!trimmed.is_empty()).then(|| trimmed.to_owned())
-            });
+        let image_path = self.sessions.values().find_map(|s| {
+            let trimmed = s.image_path.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        });
         let captured_output = self
             .sessions
             .values()

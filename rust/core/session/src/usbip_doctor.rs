@@ -226,8 +226,12 @@ pub fn diagnose(probe: &UsbipProbe) -> Diagnosis {
             plan.run_installer = true;
         }
         let missing = match (probe.client_exe_present, probe.ude_service.present) {
-            (false, true) => "usbip.exe client binary is missing while the usbip2_ude service is registered",
-            (true, false) => "the usbip2_ude kernel driver service is missing while usbip.exe is present",
+            (false, true) => {
+                "usbip.exe client binary is missing while the usbip2_ude service is registered"
+            }
+            (true, false) => {
+                "the usbip2_ude kernel driver service is missing while usbip.exe is present"
+            }
             _ => "usbip-win2 installation is incomplete",
         };
         findings.push(Finding {
@@ -373,9 +377,7 @@ pub fn diagnose(probe: &UsbipProbe) -> Diagnosis {
     let repair_blocked_reason = if !plan.has_actions() {
         None
     } else if probe.active_streams > 0 || probe.active_usb_attachments > 0 {
-        Some(
-            "End active streams and detach forwarded USB devices before repairing USB/IP.".into(),
-        )
+        Some("End active streams and detach forwarded USB devices before repairing USB/IP.".into())
     } else {
         None
     };

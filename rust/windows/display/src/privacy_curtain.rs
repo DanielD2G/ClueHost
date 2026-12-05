@@ -29,9 +29,9 @@ use windows::{
         Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM},
         Graphics::Gdi::{
             BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, CreateSolidBrush, DIB_RGB_COLORS,
-            DT_CENTER, DT_WORDBREAK, DeleteObject, DrawTextW, EndPaint, FillRect, HALFTONE,
-            HBRUSH, PAINTSTRUCT, SRCCOPY, SetBkMode, SetStretchBltMode, SetTextColor,
-            StretchDIBits, TRANSPARENT,
+            DT_CENTER, DT_WORDBREAK, DeleteObject, DrawTextW, EndPaint, FillRect, HALFTONE, HBRUSH,
+            PAINTSTRUCT, SRCCOPY, SetBkMode, SetStretchBltMode, SetTextColor, StretchDIBits,
+            TRANSPARENT,
         },
         System::Threading::GetCurrentThreadId,
         UI::{
@@ -42,8 +42,8 @@ use windows::{
                 CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow,
                 DispatchMessageW, GWLP_USERDATA, GetClientRect, GetMessageW, GetWindowLongPtrW,
                 HWND_TOPMOST, KillTimer, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW,
-                RegisterClassW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_SHOWWINDOW,
-                SetTimer, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+                RegisterClassW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetTimer,
+                SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, ShowWindow,
                 WDA_EXCLUDEFROMCAPTURE, WM_ERASEBKGND, WM_HOTKEY, WM_PAINT, WM_QUIT, WM_TIMER,
                 WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
                 WS_POPUP,
@@ -105,8 +105,11 @@ impl CurtainHandle {
         let windows_build = crate::display::windows_build();
         let exclude_supported = supports_exclude_from_capture(windows_build);
         let monitors = current_monitor_rects()?;
-        let targets =
-            select_target_monitors(&monitors, spec.captured_output.as_deref(), exclude_supported);
+        let targets = select_target_monitors(
+            &monitors,
+            spec.captured_output.as_deref(),
+            exclude_supported,
+        );
         if targets.is_empty() {
             return Ok(Self {
                 thread_id: 0,
@@ -439,12 +442,7 @@ unsafe extern "system" fn curtain_wnd_proc(
                             right: rect.right - 40,
                             bottom: rect.bottom - 40,
                         };
-                        let _ = DrawTextW(
-                            hdc,
-                            &mut text,
-                            &mut text_rect,
-                            DT_CENTER | DT_WORDBREAK,
-                        );
+                        let _ = DrawTextW(hdc, &mut text, &mut text_rect, DT_CENTER | DT_WORDBREAK);
                     }
                 }
                 let _ = EndPaint(hwnd, &ps);

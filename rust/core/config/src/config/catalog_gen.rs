@@ -2,7 +2,8 @@
 //! Generated from `rust/core/config/settings.toml` by `tools/generated_docs.py`; do not edit by hand.
 
 use super::{
-    BitrateAdaptation, Config, DisplayAdjust, MAX_STREAM_RESOLUTION, QuickSuspendMode,
+    BitrateAdaptation, Config, DisplayAdjust, MAX_STREAM_RESOLUTION, PrivacyCurtainMode,
+    QuickSuspendMode,
     RemoveRemoteMonitor, TouchMode, UpdatesMode, invalid, parse_boolean, parse_integer,
     parse_max_stream_resolution, unquote,
 };
