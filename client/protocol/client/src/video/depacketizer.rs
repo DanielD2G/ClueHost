@@ -604,7 +604,7 @@ impl Depacketizer {
         self.decoding_frame = true;
         self.frame_type = FrameType::P;
         self.frame_after_invalidation = false;
-        self.frame_capture_start_host_us = 0;
+        self.frame_capture_start_host_us = gf.capture_start_host_us;
         self.first_packet_receive_time_us = receive_time_us;
         if self.synthetic_pts_base_us == 0 {
             self.synthetic_pts_base_us = receive_time_us;

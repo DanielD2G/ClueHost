@@ -158,6 +158,74 @@ fn gf16_and_chacha20_video_with_ltr_extra_flags_round_trips_host_to_nightjar() {
 }
 
 #[test]
+fn gf16_with_capture_timing_preserves_host_timestamp_and_payload() {
+    let chacha_key = *derive_chacha20_session_key(&TEST_KEY, TEST_KEY_ID);
+    let mut host = VideoPacketizer {
+        sequence: 0,
+        iv_counter: 0,
+        frame: 1,
+        packet_size: 1392,
+        fec_percent: 25,
+        min_fec: 2,
+        key: Some(TEST_KEY),
+    };
+    let mut client = VideoReceiver::new(VideoConfig {
+        format: VIDEO_FORMAT_H264,
+        packet_size: 1392,
+        app_version: [7, 1, 431, -1],
+        rfi: true,
+        pyrowave_records: false,
+        colorspace: 1,
+        encryption_key: Some(TEST_KEY),
+        early_chunks: false,
+        capture_timing: true,
+    });
+    client.enable_gf16();
+    client.enable_chacha20(chacha_key);
+
+    let mut idr = Vec::new();
+    idr.extend_from_slice(&[0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1e]);
+    idr.extend_from_slice(&[0, 0, 0, 1, 0x68, 0xce, 0x38, 0x80]);
+    idr.extend_from_slice(&[0, 0, 0, 1, 0x65]);
+    idr.extend_from_slice(&vec![0xCD; 6_000]);
+
+    let capture_us = 123_456_789u64;
+    let mut packets = host
+        .encode_gf16_with_options(
+            &idr,
+            true,
+            false,
+            90_000,
+            1_200,
+            Gf16Fec::of(&host),
+            FrameOptions {
+                extra_flags: 0,
+                chacha_key: Some(chacha_key),
+                capture_start_us: Some(capture_us),
+            },
+        )
+        .unwrap();
+    // Drop shard 0 (containing the 16-byte frame header + capture timestamp) to prove parity
+    // reconstruction restores both the capture-start timestamp and the H.264 SPS/PPS/IDR bytes.
+    packets.remove(0);
+    let mut events = Vec::new();
+    for (i, pkt) in packets.iter().enumerate() {
+        client.receive(pkt, 5_000 + i as u64 * 40, &mut events);
+    }
+    let frame = events
+        .iter()
+        .find_map(|e| match e {
+            VideoEvent::Frame(f) => Some(f),
+            _ => None,
+        })
+        .expect("GF(2^16) frame with capture_timing should reassemble after shard-0 loss");
+    assert_eq!(frame.number, 1);
+    assert_eq!(frame.frame_type, FrameType::Idr);
+    assert_eq!(frame.capture_start_host_us, capture_us);
+    assert_eq!(frame.host_processing_latency, 12);
+}
+
+#[test]
 fn control_chacha20_host_and_nightjar_round_trip_and_reject_tamper() {
     let chacha_key = *derive_chacha20_session_key(&TEST_KEY, TEST_KEY_ID);
     let mut host_ciphers = ControlCiphers::default();

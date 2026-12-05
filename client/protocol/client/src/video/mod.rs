@@ -549,7 +549,8 @@ impl VideoReceiver {
 
     /// Enables GF(2^16) Leopard-RS reassembly for a stream that negotiated `x-rl-video.fecGf16:1`.
     pub fn enable_gf16(&mut self) {
-        self.gf16.get_or_insert_with(Gf16Receive::default);
+        let gf16 = self.gf16.get_or_insert_with(Gf16Receive::default);
+        gf16.assembler.set_capture_timing(self.config.capture_timing);
         self.depacketizer.enable_gf16();
     }
 

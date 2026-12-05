@@ -64,11 +64,17 @@ impl FecScheme {
     /// The largest encoded frame this scheme frames at `packet_size`, its 8-byte frame header
     /// excluded; 0 for a packet too small to carry any.
     pub fn max_frame_bytes(self, packet_size: usize) -> usize {
+        self.max_frame_bytes_for_header(packet_size, 8)
+    }
+
+    /// The largest encoded frame this scheme frames at `packet_size` with a frame header of
+    /// `header_bytes` (8, or 16 when capture-timing timestamps are appended).
+    pub fn max_frame_bytes_for_header(self, packet_size: usize, header_bytes: usize) -> usize {
         let slice = match self {
             Self::Gf8 => packet_size.saturating_sub(16),
             Self::Gf16 => slice_bytes(packet_size).unwrap_or(0),
         };
-        (slice * self.max_frame_shards()).saturating_sub(8)
+        (slice * self.max_frame_shards()).saturating_sub(header_bytes)
     }
 }
 
@@ -232,20 +238,21 @@ impl VideoPacketizer {
             shard_bytes_ok(slice),
             "GF(2^16) shard payload must be an even number of bytes, not {slice}"
         );
+        let header_len = crate::pyrowave::frame_header_bytes(options.capture_start_us.is_some());
         let payload_len = payload.len();
         ensure!(payload_len > 0, "encoded frame is empty");
-        if payload_len > FecScheme::Gf16.max_frame_bytes(self.packet_size) {
+        if payload_len > FecScheme::Gf16.max_frame_bytes_for_header(self.packet_size, header_len) {
             // As with Moonlight framing, a dropped frame still takes its index.
             self.frame = self.frame.wrapping_add(1);
             bail!("encoded frame exceeds the GF(2^16) frame limit");
         }
-        let total = payload_len + 8;
+        let total = payload_len + header_len;
         let total_shards = total.div_ceil(slice);
         let blocks = plan(total_shards, fec)?;
-        let mut header = [0u8; 8];
-        header[0] = 1;
-        header[1..3].copy_from_slice(&((latency_us / 100).min(65535) as u16).to_le_bytes());
-        header[3] = if idr {
+        let mut header_buf = [0u8; 16];
+        header_buf[0] = 1;
+        header_buf[1..3].copy_from_slice(&((latency_us / 100).min(65535) as u16).to_le_bytes());
+        header_buf[3] = if idr {
             2
         } else if after_invalidation {
             5
@@ -253,8 +260,12 @@ impl VideoPacketizer {
             1
         };
         let last = total % slice;
-        header[4..6]
+        header_buf[4..6]
             .copy_from_slice(&((if last == 0 { slice } else { last }) as u16).to_le_bytes());
+        if let Some(ts) = options.capture_start_us {
+            header_buf[8..16].copy_from_slice(&ts.to_le_bytes());
+        }
+        let header = &header_buf[..header_len];
         let sealer = self.video_sealer(options.chacha_key.as_ref());
         let envelope = if sealer.is_some() { 32 } else { 0 };
         let frame = self.frame;

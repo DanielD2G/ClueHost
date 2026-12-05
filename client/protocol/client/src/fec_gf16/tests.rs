@@ -108,6 +108,7 @@ fn the_hosts_golden_frame_assembles_whole_or_from_its_parity() {
         frame_index: 7,
         frame_type: 5,
         host_latency: 12,
+        capture_start_host_us: 0,
         data: vec![0xAB; 10],
         recovered: 0,
     };

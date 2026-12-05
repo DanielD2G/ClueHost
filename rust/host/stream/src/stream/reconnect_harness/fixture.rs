@@ -391,7 +391,8 @@ impl Fixture {
         s.set_display_hdr_metadata(butterpollo_media_policy::hdr::Metadata::default());
         // The video clock starts with the stream, as in the video worker: clock sync
         // probes are answered from here on.
-        *s.media_epoch.write().unwrap() = Some(Instant::now());
+        let start = Instant::now();
+        *s.media_epoch.write().unwrap() = Some(start);
         if let Some(initial) = butterpollo_media_policy::monitor_switch::select_display(
             &self.monitor_displays.lock().unwrap(),
             1,
@@ -423,7 +424,20 @@ impl Fixture {
                 // Nightjar's (interop_tests), drop a key frame without them. Frame Warp tags
                 // it as the video senders tag a frame they are about to send.
                 s.frame_warp.tag(packetizer.frame, None);
-                for packet in packetizer.encode_recovery(SYNTHETIC_IDR, true, false, 0, 0)? {
+                let capture_start_us = s.config.capture_timing.then(|| {
+                    butterpollo_media_policy::clock_sync::capture_timestamp_us(
+                        Some(start),
+                        Instant::now(),
+                    )
+                });
+                for packet in packetizer.encode_with_capture(
+                    SYNTHETIC_IDR,
+                    true,
+                    false,
+                    0,
+                    0,
+                    capture_start_us,
+                )? {
                     media.video.send_to(&packet, peer)?;
                     s.stats.packets.fetch_add(1, Ordering::Relaxed);
                 }

@@ -172,6 +172,9 @@ pub struct Gf16Frame {
     pub frame_type: u8,
     /// Host processing latency in tenths of a millisecond.
     pub host_latency: u16,
+    /// Host-monotonic capture-start timestamp in microseconds when capture timing was negotiated
+    /// (`x-ml-video.captureTiming:1`), or 0 otherwise.
+    pub capture_start_host_us: u64,
     /// The encoded picture, without the frame header or the last packet's padding.
     pub data: Vec<u8>,
     /// Data shards rebuilt from parity.
@@ -186,6 +189,7 @@ pub struct Gf16FrameAssembler {
     blocks: Vec<Option<Block>>,
     finished: bool,
     decoder: Gf16Decoder,
+    capture_timing: bool,
     /// Frames dropped incomplete because a newer one began.
     pub frames_dropped: u64,
 }
@@ -196,6 +200,12 @@ fn is_before(a: u32, b: u32) -> bool {
 }
 
 impl Gf16FrameAssembler {
+    /// Configures whether assembled frames carry the 8-byte capture-start timestamp suffix after
+    /// the 8-byte Moonlight frame header (`x-ml-video.captureTiming:1`).
+    pub fn set_capture_timing(&mut self, enabled: bool) {
+        self.capture_timing = enabled;
+    }
+
     /// Takes one decrypted video packet; the frame once its last block can be rebuilt. A packet
     /// that is not GF(2^16) framed, or does not match its frame's shape, is refused with
     /// [`FecError::BadShards`]; a block with too little left to rebuild with
@@ -248,25 +258,36 @@ impl Gf16FrameAssembler {
             bytes.append(&mut block.data);
         }
         let slice = payload.len();
-        let header_bytes = bytes.get(..8).ok_or(FecError::BadShards)?;
+        let header_len = if self.capture_timing {
+            8 + rubylight_protocol::capture_latency::CAPTURE_TIMING_BYTES
+        } else {
+            8
+        };
+        let header_bytes = bytes.get(..header_len).ok_or(FecError::BadShards)?;
         let last = usize::from(u16::from_le_bytes([header_bytes[4], header_bytes[5]]));
         if header_bytes[0] != 1 || last == 0 || last > slice {
             return Err(FecError::BadShards);
         }
         let total = bytes.len() - slice + last;
-        if total < 8 {
+        if total < header_len {
             return Err(FecError::BadShards);
         }
         let (frame_type, host_latency) = (
             header_bytes[3],
             u16::from_le_bytes([header_bytes[1], header_bytes[2]]),
         );
+        let capture_start_host_us = if self.capture_timing {
+            u64::from_le_bytes(header_bytes[8..16].try_into().map_err(|_| FecError::BadShards)?)
+        } else {
+            0
+        };
         bytes.truncate(total);
-        bytes.drain(..8);
+        bytes.drain(..header_len);
         Ok(Some(Gf16Frame {
             frame_index: index,
             frame_type,
             host_latency,
+            capture_start_host_us,
             data: bytes,
             recovered,
         }))

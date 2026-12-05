@@ -374,7 +374,10 @@ impl Sender {
                     let packets = all_packets.len();
                     let slice = butterpollo_media_policy::fec_gf16::slice_bytes(current.config.packet_size)
                         .unwrap_or(1);
-                    let total_shards = (wire_len + 8).div_ceil(slice);
+                    let header_bytes = butterpollo_media_policy::pyrowave::frame_header_bytes(
+                        current.config.capture_timing,
+                    );
+                    let total_shards = (wire_len + header_bytes).div_ceil(slice);
                     let Some(gf_blocks) = dropped.prepared(
                         butterpollo_media_policy::fec_gf16::plan(total_shards, fec),
                         wire_len,
