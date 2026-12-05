@@ -1,10 +1,10 @@
-//! Ícono de la bandeja del sistema. Se crea en el hilo principal de GPUI y sus eventos
-//! se leen con `poll` desde un timer de 100 ms (tray-icon los deja en canales globales).
+//! System tray icon. It is created on the GPUI main thread and its events
+//! are read with `poll` from a 100 ms timer (tray-icon leaves them in global channels).
 
 use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
-/// El PNG del launcher de Clue (el mismo que va en `clue.ico`).
+/// Clue's launcher PNG (the same one that goes in `clue.ico`).
 const ICON_PNG: &[u8] = include_bytes!("../assets/clue.png");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,7 +22,7 @@ pub struct Tray {
 }
 
 impl Tray {
-    /// Debe llamarse en el hilo principal (el de la ventana).
+    /// Must be called on the main thread (the window's).
     pub fn new() -> Result<Self, String> {
         let open = MenuItem::new("Open", true, None);
         let restart = MenuItem::new("Restart host", true, None);
@@ -45,8 +45,8 @@ impl Tray {
         })
     }
 
-    /// Vacía los canales de tray-icon y devuelve lo que pidió el usuario.
-    /// Un clic izquierdo (o doble clic) en el ícono equivale a "Open".
+    /// Drains the tray-icon channels and returns what the user asked for.
+    /// A left click (or double click) on the icon is the same as "Open".
     pub fn poll(&self) -> Vec<TrayCommand> {
         let mut out = Vec::new();
         while let Ok(event) = MenuEvent::receiver().try_recv() {

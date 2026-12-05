@@ -1,4 +1,4 @@
-//! Tests del cliente contra un servidor falso sobre un named pipe unico por test.
+//! Client tests against a fake server over a named pipe unique to each test.
 
 use cluehost_client::{ClientEvent, ClientHandle, ConnectionState};
 use cluehost_proto::MAX_LINE_BYTES;

@@ -1,79 +1,79 @@
-# 2026-12-02 — ClueHost a 165 fps: desglose del host, encoder y entrada nativa
+# 2026-12-02 — ClueHost at 165 fps: host, encoder and native input breakdown
 
-**Cliente:** TB323FU a 165 Hz, Clue `feat/capture-timing` (con `captureTiming` y reloj sincronizado). Wi-Fi de casa.
-**Host:** ClueHost (`ClueHostService`) solo, sin Apollo. HEVC P1 con split-frame forzado, 150 Mbps. Display virtual a 660 Hz (4×). `min_log_level = debug`.
+**Client:** TB323FU at 165 Hz, Clue `feat/capture-timing` (with `captureTiming` and a synchronized clock). Home Wi-Fi.
+**Host:** ClueHost (`ClueHostService`) alone, without Apollo. HEVC P1 with forced split-frame, 150 Mbps. Virtual display at 660 Hz (4×). `min_log_level = debug`.
 
-## Contenido a 165 fps de verdad
+## Content at a real 165 fps
 
-**Por qué no llegaba a 165:** Chrome sincroniza la página al vsync y no la renderizaba a 165. Con ClueHost iba a 120, y con Apollo a veces a ~49.
+**Why it didn't reach 165:** Chrome syncs the page to vsync and didn't render it at 165. With ClueHost it ran at 120, and with Apollo sometimes at ~49.
 
-**Cómo se resolvió:** las apps de prueba de ClueHost ("Clue Bitrate Test" y "Clue Photon") ahora arrancan Chrome con `--disable-gpu-vsync --disable-frame-rate-limit`. El limitador RTSS del host fija entonces el contenido en 165. Es el mismo esquema que un juego sin vsync con limitador.
+**How it was fixed:** the ClueHost test apps ("Clue Bitrate Test" and "Clue Photon") now start Chrome with `--disable-gpu-vsync --disable-frame-rate-limit`. The host's RTSS limiter then pins the content at 165. It's the same setup as a game without vsync and with a limiter.
 
-| Corrida | Stream fps | Cadencia 1x | Decode p50 | Completo→pantalla p50 | Captura→completo p50 / p99 | Captura→pantalla (prog.) p50 / p99 | `hostLatency` p50 / p99 |
+| Run | Stream fps | 1x cadence | Decode p50 | Complete→screen p50 | Capture→complete p50 / p99 | Capture→screen (sched.) p50 / p99 | `hostLatency` p50 / p99 |
 |---|---|---|---|---|---|---|---|
 | B165-grid-1 | 165.03 | 99.6% | 3.25 | 17.46 | 4.73 / 8.67 | 22.07 / 28.59 | 2.1 / 3.1 |
 | B165-grid-2 | 165.02 | 99.7% | 3.13 | 19.17 | 4.93 / 10.31 | 24.13 / 26.81 | 2.1 / 3.1 |
 | B165-stages-1 | 165.02 | 99.6% | 3.16 | 18.20 | 4.85 / 9.16 | 23.11 / 28.97 | 2.1 / 3.1 |
 
-Es la nueva línea base de referencia.
+This is the new reference baseline.
 
-- Captura→pantalla varía unos 2 ms entre corridas idénticas. La diferencia sale casi entera de queue→present en SurfaceFlinger (16.7–18.8 ms p50), es decir, del lado del cliente.
-- Ojo: el log de ClueHost dice "Display refresh rate [120Hz]", pero se refiere al monitor físico. El display virtual estaba a 660 Hz (`Win32_VideoController`).
+- Capture→screen varies by about 2 ms between identical runs. The difference comes almost entirely from queue→present in SurfaceFlinger (16.7–18.8 ms p50), that is, from the client side.
+- Note: the ClueHost log says "Display refresh rate [120Hz]", but that refers to the physical monitor. The virtual display was at 660 Hz (`Win32_VideoController`).
 
-## La F2 (follow-present) se eliminó
+## F2 (follow-present) was removed
 
-Con el display virtual a 660 Hz, el modo follow dejó el stream en **18 fps**, con `hostLatency` p50 de 27 ms. El hilo de captura queda bloqueado en `AcquireNextFrame` todo el tiempo y monopoliza el lock del dispositivo D3D11, que el encoder también necesita. Es el problema que advierte el comentario original junto al `sleep_for(10ms)`.
+With the virtual display at 660 Hz, follow mode left the stream at **18 fps**, with a `hostLatency` p50 of 27 ms. The capture thread stays blocked in `AcquireNextFrame` the whole time and hogs the D3D11 device lock, which the encoder also needs. This is the problem the original comment next to `sleep_for(10ms)` warns about.
 
-Como además no mostró ganancia de punta a punta (F3), se sacó el modo. Se mantiene el log de present→snapshot.
+Since it also showed no end-to-end gain (F3), the mode was removed. The present→snapshot log stays.
 
-## Dónde se va el tiempo en el host (165 fps, promedios del log)
+## Where the time goes on the host (165 fps, log averages)
 
-| Tramo | ms |
+| Segment | ms |
 |---|---|
-| Present de DWM → snapshot (`Clue capture present->snapshot`) | 0.4 |
-| Snapshot → llamada de encode (conversión + paso a la cola, `Clue snapshot->encode start`) | 0.2 |
-| Llamada de encode, NVENC (`Video encode call duration`) | 1.4–1.9 |
-| Cola encoder → hilo de envío (`Video packet queue latency`) | 0.07 |
-| FEC + envío del frame (`frame's overall network latency`) | 0.10 |
-| **Present → último paquete enviado** | **~2.5** |
+| DWM present → snapshot (`Clue capture present->snapshot`) | 0.4 |
+| Snapshot → encode call (conversion + handoff to the queue, `Clue snapshot->encode start`) | 0.2 |
+| Encode call, NVENC (`Video encode call duration`) | 1.4–1.9 |
+| Encoder queue → send thread (`Video packet queue latency`) | 0.07 |
+| FEC + frame send (`frame's overall network latency`) | 0.10 |
+| **Present → last packet sent** | **~2.5** |
 
-Captura→completo en el cliente da ~4.8 ms, así que ~2.3 ms son aire de Wi-Fi más el sesgo del reloj. **El host está en su piso: casi todo es NVENC.**
+Capture→complete on the client is ~4.8 ms, so ~2.3 ms is Wi-Fi airtime plus clock skew. **The host is at its floor: almost all of it is NVENC.**
 
-### Variantes del encoder (45 s por variante, promedio de la llamada de encode)
+### Encoder variants (45 s per variant, average of the encode call)
 
-| Variante | Encode |
+| Variant | Encode |
 |---|---|
-| HEVC P1, split forzado (actual) | 1.57 ms |
-| HEVC P1, sin split | 2.51 ms |
-| AV1 P1, split forzado | 1.55 ms |
+| HEVC P1, forced split (current) | 1.57 ms |
+| HEVC P1, no split | 2.51 ms |
+| AV1 P1, forced split | 1.55 ms |
 
-El split-frame ahorra ~1 ms. AV1 no codifica más rápido y en el cliente decodifica ~0.5 ms más lento (2026-11-08), así que **HEVC con split forzado sigue siendo lo mejor**.
+Split-frame saves ~1 ms. AV1 doesn't encode faster and decodes ~0.5 ms slower on the client (2026-11-08), so **HEVC with forced split is still the best option**.
 
-## Entrada: photon nativo
+## Input: native photon
 
-`tools/clue/photon/clue_photon.cpp` es una app nativa: ventana sin bordes, D3D11 con flip y tearing, polling de XInput ~1 ms, y present apenas cambia el botón A. Se instala en `C:\ProgramData\Clue\clue_photon.exe` como app "Clue Photon Native" de ClueHost y la lee el mismo `photon` de Clue.
+`tools/clue/photon/clue_photon.cpp` is a native app: borderless window, D3D11 with flip and tearing, ~1 ms XInput polling, and a present as soon as the A button changes. It is installed at `C:\ProgramData\Clue\clue_photon.exe` as the ClueHost app "Clue Photon Native" and is read by the same Clue `photon`.
 
-| Corrida | Contenido | Mando | Botón → frame en cola p50 / p95 / p99 |
+| Run | Content | Controller | Button → queued frame p50 / p95 / p99 |
 |---|---|---|---|
 | photon-165-1 | Chrome (`gamepad-photon.html`) | ViGEm X360 | 65.6 / 91.6 / 130.4 |
 | photon-165-vhf-1 | Chrome | VHF | 61.8 / 88.7 / 101.8 |
-| native-1 | **nativo** | ViGEm | **16.8** / 22.1 / 23.6 |
-| native-vigem-2 | nativo | ViGEm | 17.3 / 21.4 / 34.7 |
-| native-vhf-1 | nativo | VHF | 17.0 / 64.0 / 108.3 |
-| native-vigem-3 | nativo | ViGEm | 17.6 / 21.3 / 23.2 |
-| native-vhf-2 | nativo | VHF | 17.2 / 22.1 / 31.2 |
+| native-1 | **native** | ViGEm | **16.8** / 22.1 / 23.6 |
+| native-vigem-2 | native | ViGEm | 17.3 / 21.4 / 34.7 |
+| native-vhf-1 | native | VHF | 17.0 / 64.0 / 108.3 |
+| native-vigem-3 | native | ViGEm | 17.6 / 21.3 / 23.2 |
+| native-vhf-2 | native | VHF | 17.2 / 22.1 / 31.2 |
 
-**Lectura:**
+**Reading:**
 
-- **Chrome agregaba ~48 ms** (Gamepad API y su pipeline de render). Por eso también la línea base de H3 (33 ms, POCO Pad) estaba inflada por el navegador.
-- **El botón → frame real ronda los 17 ms.** El host aporta ~3 ms: recepción→inyección 0.03 ms (F1), polling de XInput ~0.5, present→snapshot ~0.5 y snapshot→enviado ~2.2. El resto es red de ida y vuelta, decode (~3.2) y release (~0.6).
-- **ViGEm y VHF dan lo mismo** en p50. Hubo un único p95 malo con VHF (64 ms). Queda ViGEm, que es el automático para un cliente Xbox.
-- Con contenido que cambia poco, la grilla de captura no agrega espera: present→snapshot da 0.3–0.8 ms de media, con un máximo de ~6 ms.
+- **Chrome added ~48 ms** (the Gamepad API and its render pipeline). That's also why the H3 baseline (33 ms, POCO Pad) was inflated by the browser.
+- **The real button → frame is around 17 ms.** The host contributes ~3 ms: receive→inject 0.03 ms (F1), XInput polling ~0.5, present→snapshot ~0.5 and snapshot→sent ~2.2. The rest is network round trip, decode (~3.2) and release (~0.6).
+- **ViGEm and VHF perform the same** at p50. There was a single bad p95 with VHF (64 ms). ViGEm stays, since it's the automatic choice for an Xbox client.
+- With content that changes little, the capture grid adds no wait: present→snapshot averages 0.3–0.8 ms, with a maximum of ~6 ms.
 
-## Conclusión
+## Conclusion
 
-Del lado del host quedan décimas de milisegundo; el piso lo pone NVENC (~1.5 ms). Los tramos grandes están fuera del host:
+Only tenths of a millisecond are left on the host side; NVENC sets the floor (~1.5 ms). The large segments are outside the host:
 
-- SurfaceFlinger queue→present en la tablet: ~17 ms, unos 3 vsyncs a 165 Hz.
-- Red: ~2 ms por sentido.
+- SurfaceFlinger queue→present on the tablet: ~17 ms, about 3 vsyncs at 165 Hz.
+- Network: ~2 ms each way.
 - Decode: ~3.2 ms.

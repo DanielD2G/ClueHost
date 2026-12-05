@@ -1,571 +1,571 @@
-# Bitrate tuner para Clue + ClueHost: estudio de viabilidad y diseño
+# Bitrate tuner for Clue + ClueHost: feasibility study and design
 
-**Fecha:** 2026-12-04. **Estado:** estudio. No se implementó nada.
-**Alcance:** se leyó código de ClueHost (`origin/master` @ `0f226c53d`) y de Clue (`origin/main` @ `482f439c`, más la rama `clue/bitrate-tuner` del PR `DanielD2G/Clue#1`). También se leyeron las mediciones existentes y fuentes web. No se iniciaron streams ni se tocó la tablet o `ClueHostService`.
+**Date:** 2026-12-04. **Status:** study. Nothing was implemented.
+**Scope:** read the ClueHost code (`origin/master` @ `0f226c53d`) and the Clue code (`origin/main` @ `482f439c`, plus the `clue/bitrate-tuner` branch of PR `DanielD2G/Clue#1`). Also read the existing measurements and web sources. No streams were started, and neither the tablet nor `ClueHostService` was touched.
 
-## Resumen
+## Summary
 
-**Veredicto: es viable, y más barato de lo que parecía.** Hay tres piezas que ya existen y que el plan anterior no tenía en cuenta:
+**Verdict: it is feasible, and cheaper than it looked.** Three pieces already exist that the earlier plan did not account for:
 
-1. **El host ya cambia el bitrate en vivo.** El endpoint HTTPS `/bitrate?bitrate=<kbps>` (`nvhttp.cpp:7405` `setBitrate`) termina en `nvEncReconfigureEncoder` (`nvenc/nvenc_base.cpp:1137`) sin cortar la sesión.
-   - Hoy, al **subir**, fuerza un IDR y resetea el control de tasa (`nvenc_base.cpp:1173-1176`). Al **bajar**, no.
-   - El PR #1 de Clue reinicia la app del host en cada escalón porque no sabía que esto existía.
-2. **El host ya tiene sondas UDP de capacidad con forma de video.** El endpoint `/pyrowave-udp-probe` (`nvhttp.cpp:7537`, `pyrowave_udp_probe.h`) manda ráfagas por frame a un fps y un ritmo de envío dados.
-   - El endpoint no depende del códec: solo pide un cliente emparejado y que no haya stream. Lo único atado a PyroWave es el anuncio en `serverinfo` (`nvhttp.cpp:4698`).
-3. **El cliente ya tiene reloj sincronizado con el host y timestamp de captura por frame** (`captureTiming`, mensajes `0x5510`/`0x5511`).
-   - Con eso puede medir, frame por frame, el retardo de un sentido captura→completo. Es la señal de cola que usan GCC y BBR, y Steam no la tiene.
+1. **The host already changes the bitrate live.** The HTTPS endpoint `/bitrate?bitrate=<kbps>` (`nvhttp.cpp:7405` `setBitrate`) ends in `nvEncReconfigureEncoder` (`nvenc/nvenc_base.cpp:1137`) without dropping the session.
+   - Today, when **raising**, it forces an IDR and resets rate control (`nvenc_base.cpp:1173-1176`). When **lowering**, it does not.
+   - Clue's PR #1 restarts the host app at every step because it did not know this existed.
+2. **The host already has video-shaped UDP capacity probes.** The `/pyrowave-udp-probe` endpoint (`nvhttp.cpp:7537`, `pyrowave_udp_probe.h`) sends per-frame bursts at a given fps and send rate.
+   - The endpoint does not depend on the codec: it only requires a paired client and no active stream. The only thing tied to PyroWave is the announcement in `serverinfo` (`nvhttp.cpp:4698`).
+3. **The client already has a clock synced with the host and a per-frame capture timestamp** (`captureTiming`, messages `0x5510`/`0x5511`).
+   - With that it can measure, frame by frame, the one-way capture→complete delay. It is the queue signal that GCC and BBR use, and Steam does not have it.
 
-**Dificultad total:** media. El MVP es chico (1–2 semanas) y casi todo es del lado del cliente. El lazo de control en sesión es la parte delicada: no por el código, sino por validarlo en Wi-Fi.
+**Overall difficulty:** medium. The MVP is small (1–2 weeks) and almost all of it is client-side. The in-session control loop is the delicate part: not because of the code, but because of validating it on Wi-Fi.
 
-**Por dónde empezar:**
-- **Fase 0, en el host:** que subir el bitrate no fuerce un IDR.
-- **Fase 1, en Clue:** prueba activa en **una sola sesión**, con escalones de bitrate vía `/bitrate`.
-  - Se reutiliza del PR #1 la búsqueda, la UI, el guardado por PC+red y los tests.
-  - Se reemplaza el "un escalón = una sesión" y se agregan criterios basados en el retardo captura→completo.
+**Where to start:**
+- **Phase 0, on the host:** raising the bitrate should not force an IDR.
+- **Phase 1, in Clue:** active test in **a single session**, with bitrate steps via `/bitrate`.
+  - Reuse from PR #1 the search, the UI, the per-PC+network storage and the tests.
+  - Replace "one step = one session" and add criteria based on the capture→complete delay.
 
-**Un dato que cambia la pregunta.** En la red de casa, la tablet decodifica 300 Mbps y el enlace es de 1.7–2.4 Gbps (`ClueClient/docs/measurements/2026-11-08-tb323fu-av1-bitrate.md`). La capacidad **no** es el límite ahí: subir el bitrate de 80 a 300 Mbps solo agrega cola de red, con un p99 que pasa de 1.2 a 3.4 ms. Entonces:
-- El tuner no debe buscar "el máximo que no pierde paquetes".
-- Debe buscar **el bitrate donde la calidad ya no mejora y la cola de latencia todavía no crece**.
-- Además debe defenderse cuando la red empeora: otra habitación, 2.4 GHz, tráfico de fondo, otra red.
+**A fact that changes the question.** On the home network, the tablet decodes 300 Mbps and the link is 1.7–2.4 Gbps (`ClueClient/docs/measurements/2026-11-08-tb323fu-av1-bitrate.md`). Capacity is **not** the limit there: raising the bitrate from 80 to 300 Mbps only adds network queue, with a p99 that goes from 1.2 to 3.4 ms. So:
+- The tuner should not look for "the maximum that does not lose packets".
+- It should look for **the bitrate where quality stops improving and the latency queue has not yet started growing**.
+- It must also defend itself when the network gets worse: another room, 2.4 GHz, background traffic, another network.
 
 ---
 
-## 1. Cómo lo hacen los demás
+## 1. How others do it
 
-**Etiquetas:**
-- **[doc]**: documentación oficial, código, RFC o paper.
-- **[comunidad]**: foros, prensa o ingeniería inversa.
-- **[inferido]**: lectura propia.
+**Labels:**
+- **[doc]**: official documentation, code, RFC or paper.
+- **[community]**: forums, press or reverse engineering.
+- **[inferred]**: my own reading.
 
-Las páginas de soporte de Valve se renderizan con JavaScript y no se pudo leer su cuerpo; casi todo lo de Steam es [comunidad].
+Valve's support pages are rendered with JavaScript and their body could not be read; almost everything about Steam is [community].
 
 ### 1.1 Steam Link / Steam Remote Play
 
-**Prueba de red**
-- [comunidad] La app de Steam Link prueba la red en la primera conexión y tiene un botón "Network Test" ([Android Authority](https://www.androidauthority.com/steam-link-android-app-review-876645/)).
-- [comunidad] El resultado se informa como un máximo exitoso, por ejemplo "Successful up to 100 Mb/s" en 5 GHz o "up to 45 Mb/s" en 2.4 GHz ([MakeTechEasier](https://maketecheasier.com/play-steam-games-on-phone-steam-link)).
-- [comunidad] Según los usuarios, sube la tasa hasta que aparece pérdida y mira pérdida de frames, tiempo de red y varianza. Los resultados son poco consistentes ([Steam Community](https://steamcommunity.com/app/353380/discussions/0/2994296376469437412)). A veces dice "tu red no alcanza" y después se juega bien ([How-To Geek](https://www.howtogeek.com/354158/how-to-stream-your-pc-games-to-android-with-steam-link/)).
-- **No documentado:** el método (rampa o trenes), la duración, los umbrales y el formato del resultado. Existe la página "[Steam Link - Suggested Network Settings](https://help.steampowered.com/en/faqs/view/3E3D-BE6B-787D-A5D2)", pero no se pudo leer.
+**Network test**
+- [community] The Steam Link app tests the network on the first connection and has a "Network Test" button ([Android Authority](https://www.androidauthority.com/steam-link-android-app-review-876645/)).
+- [community] The result is reported as a successful maximum, for example "Successful up to 100 Mb/s" on 5 GHz or "up to 45 Mb/s" on 2.4 GHz ([MakeTechEasier](https://maketecheasier.com/play-steam-games-on-phone-steam-link)).
+- [community] According to users, it raises the rate until loss appears and looks at frame loss, network time and variance. The results are not very consistent ([Steam Community](https://steamcommunity.com/app/353380/discussions/0/2994296376469437412)). Sometimes it says "your network is not good enough" and then plays fine ([How-To Geek](https://www.howtogeek.com/354158/how-to-stream-your-pc-games-to-android-with-steam-link/)).
+- **Not documented:** the method (ramp or trains), the duration, the thresholds and the result format. The page "[Steam Link - Suggested Network Settings](https://help.steampowered.com/en/faqs/view/3E3D-BE6B-787D-A5D2)" exists, but could not be read.
 
-**Ajustes**
-- [comunidad] El límite de ancho de banda ofrece "Automatic", "Unlimited" y valores fijos. Los presets Fast/Balanced/Beautiful rondan 10/15/30 Mbps según un reseñista. "Automatic" funciona mejor después de correr la prueba (las mismas fuentes).
-- [comunidad, notas de beta citadas por la prensa] En junio de 2026 "Unlimited" pasó a significar **bitrate adaptativo hasta 250 Mbit/s** si los dos extremos corren la beta ([linuxcompatible](https://www.linuxcompatible.org/story/valve-updates-stable-steam-client-with-250-mbit-s-remote-play-and-multicontroller-support/), [GamingOnLinux](https://www.gamingonlinux.com/2026/06/steam-beta-gets-improved-pipewire-session-logic-on-linux/page=1/)).
-- [comunidad] La beta del 1 de octubre de 2026 (códec Pyrowave) incluye ([GamingOnLinux](https://www.gamingonlinux.com/2026/10/steam-client-beta-for-october-1st-brings-many-remote-play-pyrowave-improvements/)):
-  - "cálculo automático de bitrate" de Pyrowave con convars `@PyrowavePSNR` y `@PyrowaveHeightFactor`;
-  - un arreglo de "latencia que crece gradualmente en enlaces lentos";
-  - un diálogo para recuperarse si la red no aguanta la configuración.
-- [inferido] Un convar de PSNR indica que el "automático" de Pyrowave apunta, al menos en parte, a un **objetivo de calidad**, no solo a la capacidad de la red. Es la misma idea que el `B_techo` de §3.0.
+**Settings**
+- [community] The bandwidth limit offers "Automatic", "Unlimited" and fixed values. The Fast/Balanced/Beautiful presets are around 10/15/30 Mbps according to one reviewer. "Automatic" works better after running the test (same sources).
+- [community, beta notes cited by the press] In June 2026 "Unlimited" came to mean **adaptive bitrate up to 250 Mbit/s** if both ends run the beta ([linuxcompatible](https://www.linuxcompatible.org/story/valve-updates-stable-steam-client-with-250-mbit-s-remote-play-and-multicontroller-support/), [GamingOnLinux](https://www.gamingonlinux.com/2026/06/steam-beta-gets-improved-pipewire-session-logic-on-linux/page=1/)).
+- [community] The October 1, 2026 beta (Pyrowave codec) includes ([GamingOnLinux](https://www.gamingonlinux.com/2026/10/steam-client-beta-for-october-1st-brings-many-remote-play-pyrowave-improvements/)):
+  - Pyrowave "automatic bitrate calculation" with convars `@PyrowavePSNR` and `@PyrowaveHeightFactor`;
+  - a fix for "latency that gradually grows on slow links";
+  - a dialog to recover if the network cannot sustain the configuration.
+- [inferred] A PSNR convar indicates that Pyrowave's "automatic" targets, at least in part, a **quality target**, not only the network's capacity. It is the same idea as the `B_ceiling` of §3.0.
 
-**Ajuste en sesión**
-- [comunidad] Steam mantiene un **"estimated bandwidth"** y se adapta a él. Los usuarios reportan estimaciones que se pasan de la capacidad real y congestionan el enlace, por ejemplo 26 Mbit/s estimados en un enlace de 16 ([hilo 1](https://steamcommunity.com/groups/homestream/discussions/0/522730701265877068), [hilo 2](https://steamcommunity.com/groups/homestream/discussions/0/517141624285535875)).
-- [comunidad] El overlay de rendimiento detallado muestra el ancho de banda estimado y el usado, fps, pérdida, latencia de pantalla y ping ([hilo](https://steamcommunity.com/groups/homestream/discussions/0/540732889636623310)).
-- [comunidad] Las notas de la beta desglosan la latencia en encode + red + decode + display ([Mixed](https://mixed-news.com/en/steam-client-beta-pyrowave-1-gbit-manual-bitrate-reset-latency/)).
-- **No documentado:** el algoritmo, sus señales (retardo o pérdida) y sus pasos.
-- [doc] GameNetworkingSockets, el código abierto de Valve, **no estima ancho de banda**: la tasa de envío es un tope manual ("Eventually we hope to have the library estimate the bandwidth", [`steamnetworkingtypes.h`](https://raw.githubusercontent.com/ValveSoftware/GameNetworkingSockets/master/include/steam/steamnetworkingtypes.h)). Nada indica que Remote Play lo use para el control de tasa.
+**In-session adjustment**
+- [community] Steam keeps an **"estimated bandwidth"** and adapts to it. Users report estimates that exceed the real capacity and congest the link, for example 26 Mbit/s estimated on a 16 Mbit/s link ([thread 1](https://steamcommunity.com/groups/homestream/discussions/0/522730701265877068), [thread 2](https://steamcommunity.com/groups/homestream/discussions/0/517141624285535875)).
+- [community] The detailed performance overlay shows estimated and used bandwidth, fps, loss, display latency and ping ([thread](https://steamcommunity.com/groups/homestream/discussions/0/540732889636623310)).
+- [community] The beta notes break latency down into encode + network + decode + display ([Mixed](https://mixed-news.com/en/steam-client-beta-pyrowave-1-gbit-manual-bitrate-reset-latency/)).
+- **Not documented:** the algorithm, its signals (delay or loss) and its steps.
+- [doc] GameNetworkingSockets, Valve's open-source code, **does not estimate bandwidth**: the send rate is a manual cap ("Eventually we hope to have the library estimate the bandwidth", [`steamnetworkingtypes.h`](https://raw.githubusercontent.com/ValveSoftware/GameNetworkingSockets/master/include/steam/steamnetworkingtypes.h)). Nothing indicates that Remote Play uses it for rate control.
 
-**Qué tomar de Steam:**
-- La prueba inicial es solo una **semilla**, y el ajuste en sesión hace el trabajo real. Steam lo tiene y aun así recibe quejas por sobreestimar.
-- Al usuario le basta un número ("hasta X Mbps").
-- El objetivo de calidad pone un techo además del de la red.
+**What to take from Steam:**
+- The initial test is only a **seed**, and the in-session adjustment does the real work. Steam has it and still gets complaints about overestimating.
+- A single number ("up to X Mbps") is enough for the user.
+- The quality target sets a ceiling in addition to the network's.
 
-**Diferencia con Clue:** Steam controla los dos extremos igual que nosotros, pero no hay evidencia de que use retardo de un sentido con reloj sincronizado. Nosotros ya lo tenemos (`captureTiming`).
+**Difference with Clue:** Steam controls both ends just like we do, but there is no evidence that it uses one-way delay with a synced clock. We already have it (`captureTiming`).
 
-### 1.2 Moonlight / Sunshine y forks
+### 1.2 Moonlight / Sunshine and forks
 
-- [doc] Moonlight usa un bitrate **fijo**. El valor por defecto sale de una tabla por resolución y un factor por fps (`getDefaultBitrate` en [`PreferenceConfiguration.java`](https://raw.githubusercontent.com/moonlight-stream/moonlight-android/master/app/src/main/java/com/limelight/preferences/PreferenceConfiguration.java)). Da ~71 Mbps a 2560×1600@160.
-  - El bitrate pedido incluye el FEC: el encoder recibe ~20 % menos ([`Limelight.h`](https://raw.githubusercontent.com/moonlight-stream/moonlight-common-c/master/src/Limelight.h)).
-- [doc] El aviso de "conexión pobre" (`ControlStream.c`) usa ventanas de 3 s:
-  - POOR con ≥ 30 % de frames perdidos, o ≥ 15 % en dos ventanas seguidas.
-  - OKAY con ≤ 5 %.
-  - Es solo un aviso en la UI, sin control de tasa ([fuente](https://raw.githubusercontent.com/moonlight-stream/moonlight-common-c/master/src/ControlStream.c)). Es demasiado grueso para usarlo como señal.
-- [doc] Sunshine de serie solo loguea las estadísticas de pérdida. No cambia el bitrate en sesión ([`stream.cpp`](https://raw.githubusercontent.com/LizardByte/Sunshine/master/src/stream.cpp)).
-  - Tiene `fec_percentage` (20 por defecto), `max_bitrate` y `nvenc_vbv_increase`, que "puede causar pérdida" ([configuración](https://docs.lizardbyte.dev/projects/sunshine/latest/md_docs_2configuration.html)).
+- [doc] Moonlight uses a **fixed** bitrate. The default comes from a per-resolution table and a per-fps factor (`getDefaultBitrate` in [`PreferenceConfiguration.java`](https://raw.githubusercontent.com/moonlight-stream/moonlight-android/master/app/src/main/java/com/limelight/preferences/PreferenceConfiguration.java)). It gives ~71 Mbps at 2560×1600@160.
+  - The requested bitrate includes FEC: the encoder gets ~20 % less ([`Limelight.h`](https://raw.githubusercontent.com/moonlight-stream/moonlight-common-c/master/src/Limelight.h)).
+- [doc] The "poor connection" warning (`ControlStream.c`) uses 3 s windows:
+  - POOR with ≥ 30 % of frames lost, or ≥ 15 % in two consecutive windows.
+  - OKAY with ≤ 5 %.
+  - It is only a UI warning, with no rate control ([source](https://raw.githubusercontent.com/moonlight-stream/moonlight-common-c/master/src/ControlStream.c)). It is too coarse to use as a signal.
+- [doc] Stock Sunshine only logs loss statistics. It does not change the bitrate in session ([`stream.cpp`](https://raw.githubusercontent.com/LizardByte/Sunshine/master/src/stream.cpp)).
+  - It has `fec_percentage` (20 by default), `max_bitrate` and `nvenc_vbv_increase`, which "can cause loss" ([configuration](https://docs.lizardbyte.dev/projects/sunshine/latest/md_docs_2configuration.html)).
 - **Forks:**
-  - Apollo tiene la issue [#399](https://github.com/ClassicOldSong/Apollo/issues/399) abierta, sin implementación.
-  - El fork [lesj0610/Sunshine PR #14](https://github.com/lesj0610/Sunshine/pull/14) (mergeado en el fork en octubre de 2026, apagado por defecto):
-    - Baja el bitrate ante paquetes faltantes, frames perdidos o RTT muy por encima del de reposo.
-    - Usa un piso de 1/5 del pedido y vuelve a subir de a poco.
-    - Dice que **"NVENC cambia el bitrate del encoder en marcha sin keyframe"**. Apoya la Fase 0.
-  - Vibepollo (nuestra base) tiene `/bitrate` y `/api/abr/capabilities` (§2.3), pensados para que un cliente "Foundation-compatible" corra su ABR local.
-- **Qué tomar:** el patrón "cliente decide, host aplica por `/bitrate`" ya está probado en forks, y el piso del bitrate como fracción del pedido.
+  - Apollo has issue [#399](https://github.com/ClassicOldSong/Apollo/issues/399) open, with no implementation.
+  - The fork [lesj0610/Sunshine PR #14](https://github.com/lesj0610/Sunshine/pull/14) (merged into the fork in October 2026, off by default):
+    - Lowers the bitrate on missing packets, lost frames or RTT well above the idle RTT.
+    - Uses a floor of 1/5 of the requested bitrate and climbs back up gradually.
+    - Says that **"NVENC changes the encoder bitrate on the fly without a keyframe"**. This supports Phase 0.
+  - Vibepollo (our base) has `/bitrate` and `/api/abr/capabilities` (§2.3), meant for a "Foundation-compatible" client to run its local ABR.
+- **What to take:** the "client decides, host applies via `/bitrate`" pattern is already proven in forks, and so is the bitrate floor as a fraction of the requested value.
 
 ### 1.3 Parsec
 
-- [doc] "Bandwidth Limit" es un **máximo**, repartido entre invitados ([soporte](https://support.parsec.app/hc/en-us/articles/32381199341716-Parsec-App-for-Windows)). La clave es `encoder_bitrate`, en Mbps ([opciones](https://support.parsec.app/hc/en-us/articles/360001562772-All-Advanced-Configuration-Options)).
-- [doc] El protocolo BUD es UDP + DTLS con un control de congestión propio ([blog](https://parsec.app/blog/a-networking-protocol-built-for-the-lowest-latency-interactive-game-streaming-1fd5a03a6007/)):
-  - Como no hay buffer de video, tiene que "detectar el evento de congestión antes de que empiece".
-  - Busca saturar el enlace "justo en el borde sin pérdida ni latencia".
-  - Admite ser conservador con RTT alto.
-  - Las diapositivas del fundador mencionan "dynamic bitrate adjustment" ([slides](https://www.slideshare.net/BenjyBoxer/building-a-udp-protocol-for-cloud-gaming)).
-  - **Señales y números: no documentados.**
-- **Qué tomar:** el valor del usuario es techo, el encoder va por debajo de lo que estima el controlador, y la detección se basa en retardo (antes de la pérdida).
+- [doc] "Bandwidth Limit" is a **maximum**, shared among guests ([support](https://support.parsec.app/hc/en-us/articles/32381199341716-Parsec-App-for-Windows)). The key is `encoder_bitrate`, in Mbps ([options](https://support.parsec.app/hc/en-us/articles/360001562772-All-Advanced-Configuration-Options)).
+- [doc] The BUD protocol is UDP + DTLS with its own congestion control ([blog](https://parsec.app/blog/a-networking-protocol-built-for-the-lowest-latency-interactive-game-streaming-1fd5a03a6007/)):
+  - Since there is no video buffer, it has to "detect the congestion event before it starts".
+  - It aims to saturate the link "right at the edge without loss or latency".
+  - It admits being conservative with high RTT.
+  - The founder's slides mention "dynamic bitrate adjustment" ([slides](https://www.slideshare.net/BenjyBoxer/building-a-udp-protocol-for-cloud-gaming)).
+  - **Signals and numbers: not documented.**
+- **What to take:** the user's value is a ceiling, the encoder runs below what the controller estimates, and detection is delay-based (before loss).
 
 ### 1.4 GeForce NOW
 
-- [doc, notas de versión] ([release highlights](https://www.nvidia.com/en-in/geforce-now/release-highlights/)):
-  - La prueba de red bajó de ~15 s a 5 s.
-  - La prueba corre también en segundo plano al lanzar un juego.
-  - Sube y baja **la resolución** en redes malas.
-  - La opción "Adjust for network conditions" deja elegir "Optimal Latency" u "Optimal Quality".
-- [doc] Charla de NVIDIA, diciembre de 2023 ([slides](https://www.slideshare.net/slideshow/111223extcloudgaminglatencygfnperspectivepdf/266026877)):
-  - Control de congestión "loss- and OWD-based" y "OWD- and BWE-based".
-  - Métricas **por frame**: pérdida, retardo de un sentido (OWD), RTT, estimación de ancho de banda y marcas ECN.
-  - Mitigaciones: pacing, NACK + FEC, IDR u ocultamiento.
-  - L4S en evaluación, con p99 de RTT −85 % en un operador.
-- [comunidad] L4S quedó activado por defecto. Solo ayuda si el ISP o el router lo soportan ([Wccftech](https://wccftech.com/nvidia-shows-off-significant-level-up-of-the-geforce-now-experience-at-gamescom-2025/)).
-  - [inferido] En una LAN Wi-Fi doméstica sin cola L4S no aporta nada.
-- **Qué tomar:** prueba corta (5 s) que se repite en segundo plano al lanzar, que es nuestra revalidación de la etapa A. Retardo de un sentido por frame como señal principal. Bajar resolución cuando el bitrate llega al piso.
+- [doc, release notes] ([release highlights](https://www.nvidia.com/en-in/geforce-now/release-highlights/)):
+  - The network test went down from ~15 s to 5 s.
+  - The test also runs in the background when launching a game.
+  - It raises and lowers **the resolution** on bad networks.
+  - The "Adjust for network conditions" option lets you choose "Optimal Latency" or "Optimal Quality".
+- [doc] NVIDIA talk, December 2023 ([slides](https://www.slideshare.net/slideshow/111223extcloudgaminglatencygfnperspectivepdf/266026877)):
+  - "Loss- and OWD-based" and "OWD- and BWE-based" congestion control.
+  - **Per-frame** metrics: loss, one-way delay (OWD), RTT, bandwidth estimate and ECN marks.
+  - Mitigations: pacing, NACK + FEC, IDR or concealment.
+  - L4S under evaluation, with RTT p99 −85 % on one carrier.
+- [community] L4S ended up enabled by default. It only helps if the ISP or router supports it ([Wccftech](https://wccftech.com/nvidia-shows-off-significant-level-up-of-the-geforce-now-experience-at-gamescom-2025/)).
+  - [inferred] On a home Wi-Fi LAN without an L4S queue it adds nothing.
+- **What to take:** a short test (5 s) repeated in the background on launch, which is our stage A revalidation. Per-frame one-way delay as the main signal. Lowering resolution when the bitrate hits the floor.
 
-### 1.5 Control de congestión de WebRTC y afines
+### 1.5 WebRTC congestion control and related work
 
 - [doc] **GCC** ([draft-ietf-rmcat-gcc-02](https://datatracker.ietf.org/doc/html/draft-ietf-rmcat-gcc-02)):
-  - Agrupa paquetes en ráfagas de 5 ms y filtra la variación de retardo entre grupos (Kalman en el draft).
-  - Detecta sobreuso con un umbral adaptativo que arranca en 12.5 ms y pide 10 ms sostenidos.
-  - Controlador AIMD: sube como mucho **8 %/s** (aditivo cerca del punto de convergencia) y baja a **0.85 × la tasa recibida**.
-  - Controlador por pérdida: +5 % con menos de 2 %, se mantiene entre 2 y 10 %, y ×(1 − 0.5p) por encima de 10 %.
-- [doc] **libwebrtc actual:**
-  - Reemplazó Kalman por un estimador **trendline**: pendiente por mínimos cuadrados del retardo acumulado, ventana de 20 grupos, suavizado 0.9, ganancia 4 ([`trendline_estimator.cc`](https://webrtc.googlesource.com/src/+/refs/heads/main/modules/congestion_controller/goog_cc/trendline_estimator.cc)).
-  - En [`aimd_rate_control.cc`](https://webrtc.googlesource.com/src/+/refs/heads/main/modules/remote_bitrate_estimator/aimd_rate_control.cc) la subida tiene un tope de **1.5 × el throughput medido**: nunca corre muy por delante de lo que se entrega.
-  - El feedback pasó al emisor con *transport-wide CC* (llegada por paquete).
-  - `ProbeController` manda clusters de sondeo a 3× y 6× al arrancar, con ≥ 5 paquetes y ≥ 15 ms por cluster ([`probe_controller.cc`](https://webrtc.googlesource.com/src/+/refs/heads/main/modules/congestion_controller/goog_cc/probe_controller.cc)).
+  - Groups packets into 5 ms bursts and filters the delay variation between groups (Kalman in the draft).
+  - Detects overuse with an adaptive threshold that starts at 12.5 ms and requires 10 ms sustained.
+  - AIMD controller: raises at most **8 %/s** (additive near the convergence point) and lowers to **0.85 × the received rate**.
+  - Loss-based controller: +5 % below 2 %, holds between 2 and 10 %, and ×(1 − 0.5p) above 10 %.
+- [doc] **Current libwebrtc:**
+  - Replaced Kalman with a **trendline** estimator: least-squares slope of the accumulated delay, 20-group window, 0.9 smoothing, gain 4 ([`trendline_estimator.cc`](https://webrtc.googlesource.com/src/+/refs/heads/main/modules/congestion_controller/goog_cc/trendline_estimator.cc)).
+  - In [`aimd_rate_control.cc`](https://webrtc.googlesource.com/src/+/refs/heads/main/modules/remote_bitrate_estimator/aimd_rate_control.cc) the increase is capped at **1.5 × the measured throughput**: it never runs far ahead of what is being delivered.
+  - Feedback moved to the sender with *transport-wide CC* (per-packet arrival).
+  - `ProbeController` sends probe clusters at 3× and 6× on startup, with ≥ 5 packets and ≥ 15 ms per cluster ([`probe_controller.cc`](https://webrtc.googlesource.com/src/+/refs/heads/main/modules/congestion_controller/goog_cc/probe_controller.cc)).
 - [doc] **BBR** ([draft-ietf-ccwg-bbr](https://www.ietf.org/archive/id/draft-ietf-ccwg-bbr-07.html)):
-  - Modelo: máximo de tasa de entrega en una ventana más RTT mínimo en 10 s.
-  - Sondea el RTT mínimo bajando la tasa a propósito.
-  - Deja ~15 % de margen.
-- [doc] **SQP** (Google) usa "trenes de paquetes acoplados al frame y espaciados" para muestrear el ancho de banda, más recuperación por retardo de un sentido. Mejoró sesiones buenas en Wi-Fi un 15 % frente a Copa ([arXiv 2207.11857](https://arxiv.org/abs/2207.11857)). **Es exactamente el patrón de las sondas `burst_t` de PyroWave.**
-- [doc] **Trenes y pares de paquetes en Wi-Fi:**
-  - La agregación A-MPDU es el factor que más degrada la estimación ([Marina et al.](https://homepages.inf.ed.ac.uk/mmarina/papers/secon14.pdf)).
-  - El par de paquetes es una medida sesgada en WLAN ([arXiv 0902.0558](https://ar5iv.labs.arxiv.org/html/0902.0558)).
-  - Conclusión: medir sobre frames enteros, no sobre pares, y siempre junto con el retardo.
-- [doc] **SCReAM** ([RFC 8298](https://datatracker.ietf.org/doc/html/rfc8298)) y **NADA** ([RFC 8698](https://datatracker.ietf.org/doc/html/rfc8698)) usan retardo de cola como señal principal. Sus constantes (objetivo de 100 ms, RMAX de 1.5 Mbps) son de WAN y no sirven tal cual.
-- [doc] **Literatura de cloud gaming:**
-  - **Zhuge** ([SIGCOMM'22](https://chensun-me.github.io/papers/zhuge-sigcomm22.pdf)) confirma que la cola se forma en el AP Wi-Fi. Su solución necesita cambiar el AP.
-  - **Pudica** ([NSDI'24](https://www.usenix.org/conference/nsdi24/presentation/wang-shibo), Tencent) apunta a cola casi cero con pacing adaptativo y paquetes de sondeo. Reporta 3.1× menos retardo medio de frame y 10× menos cortes en 57 000 sesiones.
+  - Model: maximum delivery rate over a window plus minimum RTT over 10 s.
+  - Probes the minimum RTT by deliberately lowering the rate.
+  - Leaves ~15 % headroom.
+- [doc] **SQP** (Google) uses "frame-coupled, paced packet trains" to sample bandwidth, plus one-way-delay-based recovery. It improved good Wi-Fi sessions by 15 % compared with Copa ([arXiv 2207.11857](https://arxiv.org/abs/2207.11857)). **It is exactly the pattern of PyroWave's `burst_t` probes.**
+- [doc] **Packet trains and pairs on Wi-Fi:**
+  - A-MPDU aggregation is the factor that most degrades the estimate ([Marina et al.](https://homepages.inf.ed.ac.uk/mmarina/papers/secon14.pdf)).
+  - Packet pairs are a biased measurement on WLAN ([arXiv 0902.0558](https://ar5iv.labs.arxiv.org/html/0902.0558)).
+  - Conclusion: measure over whole frames, not pairs, and always together with delay.
+- [doc] **SCReAM** ([RFC 8298](https://datatracker.ietf.org/doc/html/rfc8298)) and **NADA** ([RFC 8698](https://datatracker.ietf.org/doc/html/rfc8698)) use queuing delay as the main signal. Their constants (100 ms target, 1.5 Mbps RMAX) are WAN constants and do not work as-is.
+- [doc] **Cloud gaming literature:**
+  - **Zhuge** ([SIGCOMM'22](https://chensun-me.github.io/papers/zhuge-sigcomm22.pdf)) confirms that the queue forms at the Wi-Fi AP. Its solution requires changing the AP.
+  - **Pudica** ([NSDI'24](https://www.usenix.org/conference/nsdi24/presentation/wang-shibo), Tencent) aims for near-zero queue with adaptive pacing and probe packets. It reports 3.1× lower mean frame delay and 10× fewer stalls across 57,000 sessions.
 
-### 1.6 Qué se copia y qué no
+### 1.6 What gets copied and what doesn't
 
-| Idea | Origen | En este diseño |
+| Idea | Origin | In this design |
 |---|---|---|
-| Prueba inicial = semilla, no verdad | Steam, GeForce NOW | Etapa A + B guardadas por red; el lazo corrige (§3.1, §3.2) |
-| Prueba corta repetida al lanzar | GeForce NOW (5 s en segundo plano) | Revalidación con la etapa A |
-| Techo de calidad además del de red | Steam Pyrowave (convar PSNR) | `B_techo` |
-| Retardo de un sentido por frame como señal principal | GCC, GeForce NOW, SQP, Pudica | `q` y `g` con reloj sincronizado |
-| AIMD: −15 % sobre lo recibido, +≤ 8 %/s | GCC / libwebrtc | Igual, con meseta cerca del último fallo |
-| No subir más allá de lo entregado | libwebrtc (1.5× throughput), ALR | Regla `rx ≥ 0.8·B` |
-| Trenes con forma de frame, no pares | SQP, literatura Wi-Fi | Sondas `burst_t`, frames de 20 paquetes o más |
-| Cambio de bitrate sin keyframe | lesj0610/Sunshine, header de NVENC | Fase 0 |
-| Bajar resolución en el piso | GeForce NOW | Recomendación para la sesión siguiente |
-| **No se copia:** umbral de 12.5 ms de GCC | — | Escala WAN; en LAN usamos ~2–2.5 ms (un tercio del período) |
-| **No se copia:** el default de Moonlight (~71 Mbps) como techo | — | En la tablet medimos 150–300 Mbps sin problema; el techo lo dan la calidad y la prueba
+| Initial test = seed, not truth | Steam, GeForce NOW | Stage A + B stored per network; the loop corrects (§3.1, §3.2) |
+| Short test repeated on launch | GeForce NOW (5 s in the background) | Revalidation with stage A |
+| Quality ceiling in addition to the network's | Steam Pyrowave (PSNR convar) | `B_ceiling` |
+| Per-frame one-way delay as the main signal | GCC, GeForce NOW, SQP, Pudica | `q` and `g` with a synced clock |
+| AIMD: −15 % of what was received, +≤ 8 %/s | GCC / libwebrtc | Same, with a plateau near the last failure |
+| Don't raise beyond what is delivered | libwebrtc (1.5× throughput), ALR | Rule `rx ≥ 0.8·B` |
+| Frame-shaped trains, not pairs | SQP, Wi-Fi literature | `burst_t` probes, frames of 20 packets or more |
+| Bitrate change without a keyframe | lesj0610/Sunshine, NVENC header | Phase 0 |
+| Lower resolution at the floor | GeForce NOW | Recommendation for the next session |
+| **Not copied:** GCC's 12.5 ms threshold | — | WAN scale; on LAN we use ~2–2.5 ms (a third of the period) |
+| **Not copied:** Moonlight's default (~71 Mbps) as a ceiling | — | On the tablet we measured 150–300 Mbps with no problem; the ceiling comes from quality and the test
 
 ---
 
-## 2. Qué ya tenemos
+## 2. What we already have
 
 ### 2.1 PR `DanielD2G/Clue#1` "feat(tuner): bitrate autotuner"
 
-Rama `clue/bitrate-tuner`, abierto el 2026-11-08: 9 commits, +2212/−5 líneas en 27 archivos. Está 52 commits detrás de `main`. Un `merge-tree` contra `origin/main` da **un solo conflicto**, en `res/values/strings.xml`.
+Branch `clue/bitrate-tuner`, opened on 2026-11-08: 9 commits, +2212/−5 lines across 27 files. It is 52 commits behind `main`. A `merge-tree` against `origin/main` gives **a single conflict**, in `res/values/strings.xml`.
 
-**Qué hace:**
+**What it does:**
 
-- **Spec y plan:** `ClueClient/docs/superpowers/specs/2026-10-20-bitrate-tuner-design.md`.
-  - La prueba es "como la de Steam Link": corre sola la primera vez por PC + red, se puede lanzar a mano y sugiere un bitrate.
-  - No cubre bitrate adaptativo durante el juego, ni resolución o fps.
-- **Contenido de prueba:** una app "Clue Bitrate Test" en el host, que es Chrome en modo kiosco con ruido WebGL (`tools/host/bitrate-test.html`).
-  - El instalador `install-bitrate-test.ps1` toca `apps.json` y **reinicia el servicio**.
-  - Hoy existen generadores nativos mejores en ClueHost: `tools/clue/photon/clue_noise.exe` y `clue_noise_burst.exe` (ver `docs/clue/measurements/2026-12-02-peaks.md`).
-- **Búsqueda** (`com/clue/tuner/BitrateSearch.java`):
-  - Escalones ×1.3 desde 20 Mbps, con tope en 150 Mbps.
-  - Después, bisección hasta que el hueco queda por debajo del 10 %.
-  - Sugiere el mejor escalón estable × 0.85, redondeado a 5 Mbps y acotado por el máximo que declara el decoder.
-- **Ejecución de cada escalón** (`BitrateTunerActivity` + modo prueba en `Game.java`):
-  - **Cada escalón es una sesión nueva.** Cierra la app del host (`quitApp`), lanza `Game` con el bitrate del escalón, calienta 4 s, mide 12 s y desconecta.
-  - Lo hace así porque, según el comentario en `BitrateTunerActivity.java:279`, "una sesión reanudada quedaba en ~12 Mbps".
-- **Veredicto por escalón** (`StepVerdict.java`): el escalón es estable si cumple todo esto.
-  - Frames perdidos < 0.5 %.
-  - fps recibidos ≥ 90 %.
-  - Decode p95 ≤ 2 períodos.
-  - No presentados < 2 %.
-  - Bitrate recibido ≥ 65 % del pedido.
-  - RTT p95 de ENet ≤ RTT del primer escalón + 15 ms.
-- **Medición** (`StepCollector.java`, `MediaCodecDecoderRenderer`):
-  - Contadores acumulativos nuevos de frames recibidos, perdidos y renderizados, y bytes de video.
-  - Decode p95 sacado de `FrameTrace`.
-  - RTT muestreado a 10 Hz.
-- **Guardado** (`TunerStore.java`): por UUID del PC y SSID, con "wired" o "unknown" como alternativas.
-- **Oferta** (`TunerOffer.java`): diálogo en el primer lanzamiento a cada PC+red, más entradas en el menú del PC y en Ajustes.
-- **Tests unitarios:** búsqueda, colector, veredicto y store.
+- **Spec and plan:** `ClueClient/docs/superpowers/specs/2026-10-20-bitrate-tuner-design.md`.
+  - The test is "like Steam Link's": it runs on its own the first time per PC + network, can be launched by hand and suggests a bitrate.
+  - It does not cover adaptive bitrate during gameplay, nor resolution or fps.
+- **Test content:** a "Clue Bitrate Test" app on the host, which is Chrome in kiosk mode with WebGL noise (`tools/host/bitrate-test.html`).
+  - The `install-bitrate-test.ps1` installer edits `apps.json` and **restarts the service**.
+  - Better native generators now exist in ClueHost: `tools/clue/photon/clue_noise.exe` and `clue_noise_burst.exe` (see `docs/clue/measurements/2026-12-02-peaks.md`).
+- **Search** (`com/clue/tuner/BitrateSearch.java`):
+  - ×1.3 steps from 20 Mbps, capped at 150 Mbps.
+  - Then bisection until the gap is below 10 %.
+  - Suggests the best stable step × 0.85, rounded to 5 Mbps and bounded by the maximum the decoder declares.
+- **Running each step** (`BitrateTunerActivity` + test mode in `Game.java`):
+  - **Each step is a new session.** It closes the host app (`quitApp`), launches `Game` with the step's bitrate, warms up for 4 s, measures for 12 s and disconnects.
+  - It does it this way because, according to the comment at `BitrateTunerActivity.java:279`, "a resumed session stayed at ~12 Mbps".
+- **Per-step verdict** (`StepVerdict.java`): the step is stable if it meets all of these.
+  - Lost frames < 0.5 %.
+  - Received fps ≥ 90 %.
+  - Decode p95 ≤ 2 periods.
+  - Not presented < 2 %.
+  - Received bitrate ≥ 65 % of requested.
+  - ENet RTT p95 ≤ first step's RTT + 15 ms.
+- **Measurement** (`StepCollector.java`, `MediaCodecDecoderRenderer`):
+  - New cumulative counters for received, lost and rendered frames, and video bytes.
+  - Decode p95 taken from `FrameTrace`.
+  - RTT sampled at 10 Hz.
+- **Storage** (`TunerStore.java`): by PC UUID and SSID, with "wired" or "unknown" as fallbacks.
+- **Offer** (`TunerOffer.java`): dialog on the first launch to each PC+network, plus entries in the PC menu and in Settings.
+- **Unit tests:** search, collector, verdict and store.
 
-**Qué le falta o qué está mal:**
+**What it lacks or gets wrong:**
 
-| Problema | Por qué importa |
+| Problem | Why it matters |
 |---|---|
-| Un escalón = una sesión (quit + launch + RTSP + 4 s de calentamiento) | Con ~8–10 escalones son varios minutos y mucho ruido entre escalones: cada uno abre la app y renegocia. Con `/bitrate` todo entra en **una** sesión de 60–90 s. |
-| El criterio de red es pérdida de frames y RTT de ENet | El RTT de ENet viaja por el canal de control, no por el de video, y tiene granularidad gruesa. Llega tarde: cuando hay frames perdidos, la cola ya se llenó. Falta la señal temprana, que es el **retardo captura→completo** (reloj sincronizado) y su tendencia. |
-| No usa la recuperación FEC | Los bloques recuperados (`reportFinalFrameFecStatus`) avisan antes de que se pierda un frame. |
-| Tope de 150 Mbps y factor fijo de 0.85 | En casa sobra capacidad, así que el resultado siempre sería "150 × 0.85 = 125". No mide el codo calidad/latencia. |
-| Usa el bitrate máximo que declara el decoder | El fabricante declara 100 Mbps (HEVC) y 80 Mbps (AV1), pero los dos funcionaron a 300. Ese tope recortaría de más. |
-| Contenido: Chrome + WebGL instalado con UAC y reinicio del servicio | Es frágil. El ruido nativo de ClueHost ya existe y el host lo puede ofrecer sin tocar `apps.json` a mano. |
-| SSID como clave de red | Desde Android 10, leer el SSID pide permiso de ubicación. Sin ese permiso cae en "unknown" y mezcla redes. |
-| Sin ajuste en sesión | Está fuera de alcance por diseño, pero es la mitad del valor. |
+| One step = one session (quit + launch + RTSP + 4 s warm-up) | With ~8–10 steps it takes several minutes and adds a lot of noise between steps: each one opens the app and renegotiates. With `/bitrate` it all fits in **one** 60–90 s session. |
+| The network criterion is frame loss and ENet RTT | ENet RTT travels over the control channel, not the video channel, and has coarse granularity. It arrives late: by the time frames are lost, the queue has already filled. The early signal is missing, which is the **capture→complete delay** (synced clock) and its trend. |
+| Doesn't use FEC recovery | Recovered blocks (`reportFinalFrameFecStatus`) give warning before a frame is lost. |
+| 150 Mbps cap and fixed 0.85 factor | At home there is plenty of capacity, so the result would always be "150 × 0.85 = 125". It doesn't measure the quality/latency knee. |
+| Uses the maximum bitrate the decoder declares | The vendor declares 100 Mbps (HEVC) and 80 Mbps (AV1), but both worked at 300. That cap would cut too much. |
+| Content: Chrome + WebGL installed with UAC and a service restart | It is fragile. ClueHost's native noise already exists and the host can offer it without editing `apps.json` by hand. |
+| SSID as the network key | Since Android 10, reading the SSID requires location permission. Without that permission it falls back to "unknown" and mixes networks. |
+| No in-session adjustment | It is out of scope by design, but it is half of the value. |
 
-**Conclusión: retomarlo en parte.** Hay que rehacer la ejecución de los escalones; el resto se reutiliza.
-- **Se conserva:** `BitrateSearch` (con otros parámetros), `TunerStore` (con otra clave de red), `TunerOffer`, la UI, los contadores acumulativos de `MediaCodecDecoderRenderer` (incluidos los bytes recibidos, que en `main` no existen) y los tests.
-- **Se reemplaza:** el modo "un escalón = una sesión" de `Game`, el veredicto y la app de Chrome.
-- No conviene mergearlo tal cual: el resultado en casa sería siempre el mismo, y en una red mala tardaría minutos.
+**Conclusion: pick it up in part.** Step execution has to be redone; the rest is reused.
+- **Kept:** `BitrateSearch` (with different parameters), `TunerStore` (with a different network key), `TunerOffer`, the UI, the cumulative counters in `MediaCodecDecoderRenderer` (including received bytes, which don't exist in `main`) and the tests.
+- **Replaced:** the "one step = one session" mode of `Game`, the verdict and the Chrome app.
+- It should not be merged as-is: the result at home would always be the same, and on a bad network it would take minutes.
 
-### 2.2 Calibración de PyroWave y FEC adaptativo en el host
+### 2.2 PyroWave calibration and adaptive FEC on the host
 
-**Las sondas** son `src/pyrowave_udp_probe.h` y los endpoints de `src/nvhttp.cpp`:
+**The probes** are `src/pyrowave_udp_probe.h` and the endpoints in `src/nvhttp.cpp`:
 
 - **`GET /pyrowave-udp-probe?kbps&port&packetsize&token[&handshake=1][&fps&pacekbps]`** (`getPyroWaveUdpProbe`, `nvhttp.cpp:7537`).
-  - Pide HTTPS con un cliente emparejado y que no haya stream activo ("Stop streaming before testing bandwidth").
-  - Hace un handshake UDP con token para atravesar el firewall del cliente.
-  - Manda **2 s** de paquetes. Cada uno lleva el token (32 B) y un número de secuencia de 32 bits (bytes 32–35).
-  - Sin `fps`, reparte la tasa en grupos de 1 ms.
-  - Con `fps` + `pacekbps` (`burst_t`), manda **con forma de video**: un frame cada 1/fps, y en cada ms un grupo de paquetes seguidos al ritmo `pacekbps`. Es el mismo patrón que el pacer del stream.
-  - Responde por XML con `expected`, `sent`, `elapsedMs` y `sendRetries`. **El cliente cuenta lo que llegó.**
-- **`GET /pyrowave-bandwidth-probe`:** descarga de 32 MiB por HTTPS/TCP. Mide throughput TCP, no lo que importa para video UDP con ráfagas.
-- **El anuncio en `serverinfo`** (`PyroWaveUdpProbeVersion`, `PyroWaveUdpProbeBurstVersion`, `PyroWaveHostLinkMbps`, etc.) **solo sale si `pyrowave_mode >= 2`** (`nvhttp.cpp:4698`).
-- **Cómo usa el resultado el host:** el cliente que calibra manda `x-ss-video[0].pyrowavePaceMbps` en el ANNOUNCE (`rtsp.cpp:2601`). El host lo usa como ritmo de envío, pero **solo en sesiones PyroWave** (`stream.cpp:2795`). Para HEVC/AV1 el ritmo sale de `pacing_max_bitrate_kbps`, con 800 Mbps fijos por defecto.
-- **El modelo de presupuesto** está en `src/pyrowave_bandwidth.h`: costo real en el cable con 134 B de overhead por paquete, FEC del bloque crítico, `wire_ms(total_kbps, fps, link_mbps)` = ms que ocupa un frame en el enlace, y `delivery_target_ms = 4.0`.
-  - **Esta es exactamente la relación que conviene usar para elegir el bitrate:** `t_frame = B_wire / (fps · C)`.
+  - Requires HTTPS with a paired client and no active stream ("Stop streaming before testing bandwidth").
+  - Does a token-based UDP handshake to get through the client's firewall.
+  - Sends **2 s** of packets. Each one carries the token (32 B) and a 32-bit sequence number (bytes 32–35).
+  - Without `fps`, it spreads the rate into 1 ms groups.
+  - With `fps` + `pacekbps` (`burst_t`), it sends **video-shaped** traffic: one frame every 1/fps, and in each ms a group of back-to-back packets at the `pacekbps` rate. It is the same pattern as the stream's pacer.
+  - Responds via XML with `expected`, `sent`, `elapsedMs` and `sendRetries`. **The client counts what arrived.**
+- **`GET /pyrowave-bandwidth-probe`:** 32 MiB download over HTTPS/TCP. It measures TCP throughput, not what matters for bursty UDP video.
+- **The `serverinfo` announcement** (`PyroWaveUdpProbeVersion`, `PyroWaveUdpProbeBurstVersion`, `PyroWaveHostLinkMbps`, etc.) **is only sent if `pyrowave_mode >= 2`** (`nvhttp.cpp:4698`).
+- **How the host uses the result:** the calibrating client sends `x-ss-video[0].pyrowavePaceMbps` in the ANNOUNCE (`rtsp.cpp:2601`). The host uses it as the send rate, but **only in PyroWave sessions** (`stream.cpp:2795`). For HEVC/AV1 the rate comes from `pacing_max_bitrate_kbps`, with a fixed 800 Mbps by default.
+- **The budget model** is in `src/pyrowave_bandwidth.h`: real cost on the wire with 134 B of overhead per packet, critical-block FEC, `wire_ms(total_kbps, fps, link_mbps)` = ms a frame occupies on the link, and `delivery_target_ms = 4.0`.
+  - **This is exactly the relationship worth using to pick the bitrate:** `t_frame = B_wire / (fps · C)`.
 
-**El "FEC adaptativo" de PyroWave** (`pyrowave_policy.h:166-262`, `stream.cpp:2636-2668`) no sirve para HEVC/AV1.
-- Protege el *bloque crítico* (la wavelet más gruesa) con paridad fija.
-- Agrega paridad al detalle **solo si sobra bitrate** con imagen quieta y cadencia baja.
-- Depende de que PyroWave sea solo intra y tenga capas; HEVC/AV1 no tienen ese corte crítico/detalle.
+**PyroWave's "adaptive FEC"** (`pyrowave_policy.h:166-262`, `stream.cpp:2636-2668`) is no use for HEVC/AV1.
+- It protects the *critical block* (the coarsest wavelet) with fixed parity.
+- It adds parity to the detail **only if there is spare bitrate** with a still image and low cadence.
+- It depends on PyroWave being intra-only and layered; HEVC/AV1 don't have that critical/detail split.
 
-**Lo que sí se reutiliza para HEVC/AV1:**
+**What is reused for HEVC/AV1:**
 
-- **Las sondas UDP con forma de frame.** Se reutilizan tal cual, salvo dos cambios:
-  1. Anunciarlas en `serverinfo` aunque PyroWave esté apagado. Por ejemplo con `ClueLinkProbeVersion`, o directamente `PyroWaveUdpProbeBurstVersion` sin la condición.
-  2. Agregar al paquete un timestamp de envío del host (µs, reloj `capture_clock`) y el índice de frame y de paquete dentro del frame.
-  - Sin el timestamp igual se puede estimar el retardo relativo, porque el calendario de envío es determinista (`frame_start = start + k/fps`). Pero el timer del host puede despertarse tarde, y el timestamp elimina esa duda por 8 bytes.
-- **`pyrowave::bandwidth::wire_bytes` / `wire_ms`:** para traducir capacidad medida en "ms por frame en el aire".
-- **El ritmo calibrado (`pyrowavePaceMbps`)** se puede extender a HEVC/AV1 (es el pendiente del ROADMAP "Pacing según el enlace real").
+- **The frame-shaped UDP probes.** Reused as-is, except for two changes:
+  1. Announce them in `serverinfo` even when PyroWave is off. For example with `ClueLinkProbeVersion`, or simply `PyroWaveUdpProbeBurstVersion` without the condition.
+  2. Add to the packet a host send timestamp (µs, `capture_clock` clock) and the frame index and packet index within the frame.
+  - Without the timestamp the relative delay can still be estimated, because the send schedule is deterministic (`frame_start = start + k/fps`). But the host timer can wake up late, and the timestamp removes that doubt for 8 bytes.
+- **`pyrowave::bandwidth::wire_bytes` / `wire_ms`:** to translate measured capacity into "ms per frame on the air".
+- **The calibrated rate (`pyrowavePaceMbps`)** can be extended to HEVC/AV1 (it is the ROADMAP item "Pacing based on the real link").
 
-**El controlador `host_adaptive_pacing`** (`src/video_adaptive_pacing.h`, port de `adaptive_pacing.rs` de Rubylight, apagado por defecto):
-- Ya **consume el `0x5502`** (`stream.cpp:1780`) y el ping `0x0200`.
-- Ajusta **solo el espaciado de paquetes, nunca el bitrate del encoder**.
-- Su lógica de sondeo es lo más parecido que hay en el repo a lo que se necesita: subida tentativa, aceptación tras un intervalo de feedback, rechazo por pérdida, corte a la mitad por pérdida fuera de sondeo, y "dos frames fallidos distintos" antes de cortar.
-- La deduplicación de reportes de bloque (`video_fec_status.h` `fec_reports.record`) se reutiliza directamente.
+**The `host_adaptive_pacing` controller** (`src/video_adaptive_pacing.h`, a port of Rubylight's `adaptive_pacing.rs`, off by default):
+- Already **consumes `0x5502`** (`stream.cpp:1780`) and the `0x0200` ping.
+- Adjusts **only the packet spacing, never the encoder bitrate**.
+- Its probing logic is the closest thing in the repo to what is needed: tentative increase, acceptance after a feedback interval, rejection on loss, halving on loss outside probing, and "two distinct failed frames" before cutting.
+- The block report deduplication (`video_fec_status.h` `fec_reports.record`) is reused directly.
 
-### 2.3 Inventario de señales
+### 2.3 Signal inventory
 
-**Cliente (Clue `origin/main` + submódulo `moonlight-common-c` @ `7a00b8a`):**
+**Client (Clue `origin/main` + `moonlight-common-c` submodule @ `7a00b8a`):**
 
-| Señal | Dónde | Unidad / frecuencia | ¿Llega al host? |
+| Signal | Where | Unit / frequency | Reaches the host? |
 |---|---|---|---|
-| Primer paquete del frame (`receiveTimeUs`) | `VideoDepacketizer.c` (~l.831) → `DECODE_UNIT` → `MediaCodecDecoderRenderer.submitDecodeUnit` → `FrameTrace.onReceived` | µs, por frame | No |
-| Frame completo (`enqueueTimeUs`) | `VideoDepacketizer.c` (~l.491), mismo camino | µs, por frame | No |
-| Captura en el host, en reloj del cliente (`hostCaptureTimeUs` − offset) | `VideoDepacketizer.c` `processRtpPayload` (u64 tras el header) → `callbacks.c` `clueCaptureMonoUs` → `FrameTrace.captureUs` | µs, por frame (con `captureTiming`) | Es del host |
-| Offset de reloj host↔cliente | `ControlStream.c` `sendCaptureClockRequest` (0x5510, 5 Hz) / `handleCaptureClockReply` (0x5511), la de menor RTT entre 32 → `LiGetHostClockOffset` | µs. El RTT mínimo **no** llega a Java (`callbacks.c` pasa `NULL`) | Intercambio |
-| Latencia del host (`frameHostProcessingLatency`) | Header Sunshine (~l.902) → `FrameTrace.hostLatency01ms` | 0.1 ms, por frame | Es del host |
-| Decode in/out, release, vsync objetivo, present | `FrameTrace.onDecodeInput/onDecodeOutput/onRelease/onPresented` (MCDR) | ns, por frame. `presentNs` es el vsync programado | No |
-| Pérdida por bloque FEC (`SS_FRAME_FEC_STATUS` 0x5502) | `RtpVideoQueue.c` `reportFinalFrameFecStatus` → `ControlStream.c` `connectionSendFrameFecStatus` → `lossStatsThreadFunc` | Solo bloques **recuperados o irrecuperables**. Máx. 8 por cada 100 ms, unsequenced. Solo si `IS_SUNSHINE()` | **Sí** |
-| Frames perdidos (huecos en `frameNumber`) | `MCDR.submitDecodeUnit` (l.1733) → `VideoStats.framesLost` | Contador; ventanas de 1 s | No (indirecto: IDR/RFI) |
-| Pedido de IDR / RFI / ACK de LTR | `ControlStream.c` `requestIdrFrame`, `requestInvalidateReferenceFrames`, `connectionReceivedCompleteFrame` | Eventos | **Sí** |
-| Ping periódico 0x0200 | `lossStatsThreadFunc` | 100 ms, reliable (alimenta el RTT de ENet) | **Sí** |
-| RTT de ENet | `LiGetEstimatedRttInfo` → `MoonBridge.getEstimatedRttInfo` | ms; solo el overlay lo usa | No |
-| ConnectionStatus POOR/OKAY | `ControlStream.c` `connectionSawFrame` (ventana de 3 s; POOR ≥ 30 %, o ≥ 15 % dos veces) → `Game.connectionStatusUpdate` | Evento; solo muestra un aviso | No |
-| Variación de retardo de un sentido (PTS del host → salida del decoder) | `com/clue/video/PresentPolicy.trackArrival` (offset suavizado, histograma de 240 frames, `marginNs`, `remaps`) | Por frame, local | No |
-| Estadísticas en vivo | `TraceStats` (240 frames, 1 Hz, solo con overlay), `FrameMeterStats` (2048 frames, 5 Hz), `PerfOverlayListener.onPerfNumbers` (1 Hz) | — | No |
-| Bitrate recibido | **No existe en `main`.** El PR #1 agrega `clueBytesReceived` | — | — |
-| Contadores RTP de FEC (`LiGetRTPVideoStats`) | Existen en C; solo se llenan `packetCountVideo/Fec`. Sin JNI | — | No |
-| Capacidad del decoder | `MCDR.decoderCanMeetPerformancePoint` (performance points). `getBitrateRange` no se consulta en `main` | — | No |
-| Velocidad del enlace Wi-Fi | No se lee (`WifiInfo.getRxLinkSpeedMbps` no pide permiso de ubicación) | — | No |
+| First packet of the frame (`receiveTimeUs`) | `VideoDepacketizer.c` (~l.831) → `DECODE_UNIT` → `MediaCodecDecoderRenderer.submitDecodeUnit` → `FrameTrace.onReceived` | µs, per frame | No |
+| Frame complete (`enqueueTimeUs`) | `VideoDepacketizer.c` (~l.491), same path | µs, per frame | No |
+| Host capture, in client clock (`hostCaptureTimeUs` − offset) | `VideoDepacketizer.c` `processRtpPayload` (u64 after the header) → `callbacks.c` `clueCaptureMonoUs` → `FrameTrace.captureUs` | µs, per frame (with `captureTiming`) | It's from the host |
+| Host↔client clock offset | `ControlStream.c` `sendCaptureClockRequest` (0x5510, 5 Hz) / `handleCaptureClockReply` (0x5511), the lowest-RTT one out of 32 → `LiGetHostClockOffset` | µs. The minimum RTT does **not** reach Java (`callbacks.c` passes `NULL`) | Exchange |
+| Host latency (`frameHostProcessingLatency`) | Sunshine header (~l.902) → `FrameTrace.hostLatency01ms` | 0.1 ms, per frame | It's from the host |
+| Decode in/out, release, target vsync, present | `FrameTrace.onDecodeInput/onDecodeOutput/onRelease/onPresented` (MCDR) | ns, per frame. `presentNs` is the scheduled vsync | No |
+| Per-FEC-block loss (`SS_FRAME_FEC_STATUS` 0x5502) | `RtpVideoQueue.c` `reportFinalFrameFecStatus` → `ControlStream.c` `connectionSendFrameFecStatus` → `lossStatsThreadFunc` | Only **recovered or unrecoverable** blocks. Max. 8 per 100 ms, unsequenced. Only if `IS_SUNSHINE()` | **Yes** |
+| Lost frames (gaps in `frameNumber`) | `MCDR.submitDecodeUnit` (l.1733) → `VideoStats.framesLost` | Counter; 1 s windows | No (indirectly: IDR/RFI) |
+| IDR request / RFI / LTR ACK | `ControlStream.c` `requestIdrFrame`, `requestInvalidateReferenceFrames`, `connectionReceivedCompleteFrame` | Events | **Yes** |
+| Periodic 0x0200 ping | `lossStatsThreadFunc` | 100 ms, reliable (feeds the ENet RTT) | **Yes** |
+| ENet RTT | `LiGetEstimatedRttInfo` → `MoonBridge.getEstimatedRttInfo` | ms; only the overlay uses it | No |
+| ConnectionStatus POOR/OKAY | `ControlStream.c` `connectionSawFrame` (3 s window; POOR ≥ 30 %, or ≥ 15 % twice) → `Game.connectionStatusUpdate` | Event; only shows a warning | No |
+| One-way delay variation (host PTS → decoder output) | `com/clue/video/PresentPolicy.trackArrival` (smoothed offset, 240-frame histogram, `marginNs`, `remaps`) | Per frame, local | No |
+| Live statistics | `TraceStats` (240 frames, 1 Hz, only with overlay), `FrameMeterStats` (2048 frames, 5 Hz), `PerfOverlayListener.onPerfNumbers` (1 Hz) | — | No |
+| Received bitrate | **Doesn't exist in `main`.** PR #1 adds `clueBytesReceived` | — | — |
+| RTP FEC counters (`LiGetRTPVideoStats`) | Exist in C; only `packetCountVideo/Fec` are filled. No JNI | — | No |
+| Decoder capability | `MCDR.decoderCanMeetPerformancePoint` (performance points). `getBitrateRange` is not queried in `main` | — | No |
+| Wi-Fi link speed | Not read (`WifiInfo.getRxLinkSpeedMbps` doesn't require location permission) | — | No |
 
 **Host (ClueHost `origin/master`):**
 
-| Señal / actuador | Dónde | Notas |
+| Signal / actuator | Where | Notes |
 |---|---|---|
-| Latencia del host por frame (snapshot → envío) | `stream.cpp:2584-2589` → header del frame, `frame_processing_latency_logger`, `session->stats.last_encode_latency_us10` | 0.1 ms. El cliente la recibe por frame |
-| Timestamp de captura (present de DWM) | `stream.cpp:2566-2577` (con `captureTiming`) | Reloj `capture_clock_microseconds` |
-| Servidor de reloj | `stream.cpp:1744` (`capture_clock_request` → reply) | 5 Hz desde el cliente |
-| Reportes 0x5502 | `stream.cpp:1780` → `video_fec_status.h` (parseo, dedupe) → `adaptive_pacing.on_block` | **Solo si `host_adaptive_pacing`.** Si no, se loguean como desconocidos |
-| Contadores de envío (`traffic_t`: frames, bytes, packets, `send_losses`) | `video_adaptive_pacing.h:33`, send loop de `stream.cpp` | Pérdidas por buffer lleno del socket |
-| Tamaño de cada frame codificado | Send loop (`payload.size()`) | Útil para separar "frame grande" de "red lenta" |
-| **Bitrate en vivo** | `nvhttp.cpp:7405` `setBitrate` → `stream_broadcast_runtime.cpp:53` (admite contra el techo de pacing) → mail `dynamic_bitrate` → `video.cpp:5713` → `nvenc_base::set_bitrate` (`nvEncReconfigureEncoder`) | **Subir = `resetEncoder` + `forceIDR`.** Bajar = sin IDR. AMF tiene su `set_bitrate`. Los encoders avcodec reconstruyen la sesión |
-| Capacidades ABR | `GET /api/abr/capabilities` → `{"supported":false,"features":["runtime_bitrate"]}` | Clientes tipo "Moonlight V+" ya corren su ABR local contra `/bitrate` |
-| FEC | `config::stream.fec_percentage` (global, 20 %); baja en frames grandes para entrar en 4 bloques | No es por sesión ni dinámico |
-| VBV | `nvenc_base.cpp:503-510`: 1 frame (`averageBitRate / fps`) + `vbv_percentage_increase` | Con VBV de 1 frame, el control de tasa se ajusta en ~1 frame |
-| QP mínimo | Activado por defecto (HEVC 23) desde `2026-12-02-peaks.md` | Hace que el bitrate real quede **por debajo** del pedido con contenido fácil |
+| Per-frame host latency (snapshot → send) | `stream.cpp:2584-2589` → frame header, `frame_processing_latency_logger`, `session->stats.last_encode_latency_us10` | 0.1 ms. The client receives it per frame |
+| Capture timestamp (DWM present) | `stream.cpp:2566-2577` (with `captureTiming`) | `capture_clock_microseconds` clock |
+| Clock server | `stream.cpp:1744` (`capture_clock_request` → reply) | 5 Hz from the client |
+| 0x5502 reports | `stream.cpp:1780` → `video_fec_status.h` (parsing, dedupe) → `adaptive_pacing.on_block` | **Only if `host_adaptive_pacing`.** Otherwise they are logged as unknown |
+| Send counters (`traffic_t`: frames, bytes, packets, `send_losses`) | `video_adaptive_pacing.h:33`, send loop in `stream.cpp` | Losses from a full socket buffer |
+| Size of each encoded frame | Send loop (`payload.size()`) | Useful to tell "big frame" apart from "slow network" |
+| **Live bitrate** | `nvhttp.cpp:7405` `setBitrate` → `stream_broadcast_runtime.cpp:53` (admits against the pacing ceiling) → `dynamic_bitrate` mail → `video.cpp:5713` → `nvenc_base::set_bitrate` (`nvEncReconfigureEncoder`) | **Raise = `resetEncoder` + `forceIDR`.** Lower = no IDR. AMF has its own `set_bitrate`. The avcodec encoders rebuild the session |
+| ABR capabilities | `GET /api/abr/capabilities` → `{"supported":false,"features":["runtime_bitrate"]}` | "Moonlight V+"-style clients already run their local ABR against `/bitrate` |
+| FEC | `config::stream.fec_percentage` (global, 20 %); lowered on large frames to fit in 4 blocks | Not per session nor dynamic |
+| VBV | `nvenc_base.cpp:503-510`: 1 frame (`averageBitRate / fps`) + `vbv_percentage_increase` | With a 1-frame VBV, rate control adjusts within ~1 frame |
+| Minimum QP | Enabled by default (HEVC 23) since `2026-12-02-peaks.md` | Makes the real bitrate land **below** the requested one with easy content |
 
-**Semántica del bitrate.** Al iniciar, el host toma `configuredBitrateKbps` y le resta el audio y 500 kbps (`rtsp.cpp:2472-2515`). `/bitrate` va **directo al encoder**. En los dos casos el FEC (20 %) y los headers van encima. En el cable eso da ≈ 1.2–1.25 × el bitrate del encoder. El diseño tiene que fijar una sola unidad: propongo **bitrate del encoder**, y calcular el costo en el cable con `pyrowave::bandwidth`.
+**Bitrate semantics.** At startup, the host takes `configuredBitrateKbps` and subtracts audio and 500 kbps (`rtsp.cpp:2472-2515`). `/bitrate` goes **straight to the encoder**. In both cases FEC (20 %) and headers go on top. On the wire that gives ≈ 1.2–1.25 × the encoder bitrate. The design has to settle on a single unit: I propose **encoder bitrate**, and computing the wire cost with `pyrowave::bandwidth`.
 
-### 2.4 Mediciones y herramientas existentes
+### 2.4 Existing measurements and tools
 
-| Fuente | Qué aporta al tuner |
+| Source | What it brings to the tuner |
 |---|---|
-| `ClueClient/docs/measurements/2026-11-08-tb323fu-av1-bitrate.md` | HEVC/AV1 a 80/150/300 Mbps con ruido a 3040×1904@120. Decode HEVC p95: 3.8 → 4.5 → 6.4 ms. Red+ensamblado p99: 1.2 → 2.1 → 3.4 ms. AV1 a 300: decode p95 9.4 ms. **No midió pérdida ni calidad.** |
-| `ClueClient/docs/measurements/2026-11-08-tb323fu-165hz.md` | HEVC 150 @165: decode p50 2.6 ms, host 1.5–1.6 ms, 165.01 fps sin frames faltantes |
-| `ClueClient/docs/measurements/2026-11-13-router-ab-puppis-vs-home.md` | A 150 Mbps no hay diferencia en la mediana entre redes. La cola sí: ping p99 7.5 (Puppis, canal libre) contra 10–20 ms (casa, canal compartido), y home-2 con 52 frames sin presentar. **El problema real es la cola, no la capacidad.** |
-| `ClueClient/docs/measurements/2026-12-02-tb323fu-queue-present.md` | Captura→pantalla p50 25.6–28.0 ms. Captura→completo p50 entre 5.4 y 9.9 ms según la corrida |
-| `docs/clue/measurements/2026-12-02-peaks.md` | Ruido continuo: captura→completo p50/p99 6.2/9.7 ms, red p99 ~2.6 ms, decode p99 ~7.5 ms. Frames gigantes tras escenas quietas (resuelto con QP mínimo). DSCP CS5 en video |
-| `docs/clue/measurements/2026-12-02-165fps-host-breakdown.md`, `-f3-capture-timing.md` | Desglose del host (~2.5 ms) y validación del reloj sincronizado |
-| `ClueClient/tools/sweep.sh` | Barrido códec × bitrate × fps contra "Clue Bitrate Test". Cadencia de SurfaceFlinger, TraceAnalyze, y cruce con el log del host (marca `host-bitrate-mismatch`). **Es la base de la validación A/B.** |
-| `ClueClient/tools/TraceAnalyze.java` | p50/p95/p99 por tramo, captura→completo y captura→pantalla, cadencia programada |
-| `tools/clue/photon/clue_noise*.exe` | Contenido que satura el bitrate. `--burst` alterna quieto y movimiento |
+| `ClueClient/docs/measurements/2026-11-08-tb323fu-av1-bitrate.md` | HEVC/AV1 at 80/150/300 Mbps with noise at 3040×1904@120. HEVC decode p95: 3.8 → 4.5 → 6.4 ms. Network+assembly p99: 1.2 → 2.1 → 3.4 ms. AV1 at 300: decode p95 9.4 ms. **Did not measure loss or quality.** |
+| `ClueClient/docs/measurements/2026-11-08-tb323fu-165hz.md` | HEVC 150 @165: decode p50 2.6 ms, host 1.5–1.6 ms, 165.01 fps with no missing frames |
+| `ClueClient/docs/measurements/2026-11-13-router-ab-puppis-vs-home.md` | At 150 Mbps there is no difference in the median between networks. The tail does differ: ping p99 7.5 (Puppis, clear channel) versus 10–20 ms (home, shared channel), and home-2 with 52 unpresented frames. **The real problem is the queue, not capacity.** |
+| `ClueClient/docs/measurements/2026-12-02-tb323fu-queue-present.md` | Capture→display p50 25.6–28.0 ms. Capture→complete p50 between 5.4 and 9.9 ms depending on the run |
+| `docs/clue/measurements/2026-12-02-peaks.md` | Continuous noise: capture→complete p50/p99 6.2/9.7 ms, network p99 ~2.6 ms, decode p99 ~7.5 ms. Huge frames after still scenes (solved with minimum QP). DSCP CS5 on video |
+| `docs/clue/measurements/2026-12-02-165fps-host-breakdown.md`, `-f3-capture-timing.md` | Host breakdown (~2.5 ms) and validation of the synced clock |
+| `ClueClient/tools/sweep.sh` | Codec × bitrate × fps sweep against "Clue Bitrate Test". SurfaceFlinger cadence, TraceAnalyze, and cross-check with the host log (`host-bitrate-mismatch` mark). **It is the basis for the A/B validation.** |
+| `ClueClient/tools/TraceAnalyze.java` | p50/p95/p99 per segment, capture→complete and capture→display, scheduled cadence |
+| `tools/clue/photon/clue_noise*.exe` | Content that saturates the bitrate. `--burst` alternates still and motion |
 
-Lo que falta medir: **pérdida y cola contra bitrate con tráfico de fondo o pérdida inyectada**, y **calidad contra bitrate con contenido real**. Sin eso no se puede fijar el techo de calidad (ver §4).
+What remains to be measured: **loss and queue versus bitrate with background traffic or injected loss**, and **quality versus bitrate with real content**. Without that the quality ceiling cannot be set (see §4).
 
 ---
 
-## 3. Diseño propuesto
+## 3. Proposed design
 
-### 3.0 Idea central
+### 3.0 Core idea
 
-Para un frame de `B` bits/s de encoder a `fps` cuadros/s, sobre una capacidad efectiva `C` del enlace en ráfaga, el tiempo en el aire por frame es:
+For a frame of `B` encoder bits/s at `fps` frames/s, over an effective burst link capacity `C`, the airtime per frame is:
 
 ```
-t_aire ≈ 1.25 · B / (fps · C)        (1.25 = FEC 20 % + headers)
+t_air ≈ 1.25 · B / (fps · C)        (1.25 = 20 % FEC + headers)
 ```
 
-Ese tiempo se suma a cada frame en captura→pantalla. Por ejemplo, a 150 Mbps y 165 fps (0.91 Mbit por frame de encoder):
+That time is added to every frame in capture→display. For example, at 150 Mbps and 165 fps (0.91 Mbit per encoder frame):
 
-| C efectiva | t_aire |
+| Effective C | t_air |
 |---|---|
-| 1200 Mbps (5 GHz a 160 MHz, cerca) | ~0.9 ms |
-| 400 Mbps (otra habitación) | ~2.8 ms |
-| 150 Mbps (2.4 GHz o congestionado) | ~7.6 ms: más que un período de 6.06 ms. **La cola crece sin límite.** |
+| 1200 Mbps (5 GHz at 160 MHz, close by) | ~0.9 ms |
+| 400 Mbps (another room) | ~2.8 ms |
+| 150 Mbps (2.4 GHz or congested) | ~7.6 ms: more than a 6.06 ms period. **The queue grows without bound.** |
 
-Entonces el tuner elige `B` con tres restricciones, y se queda con la menor:
+So the tuner picks `B` under three constraints, and keeps the lowest:
 
-1. **Red:** `t_aire(B, C_ráfaga) ≤ T_aire`, con un objetivo de ~2 ms (un tercio del período a 165 fps), y pérdida sostenida ≈ 0 a esa tasa media.
-2. **Decoder:** decode p95 ≤ ~0.6 del período a la resolución, fps y códec elegidos.
-3. **Calidad:** no pasar de `B_techo(res, fps, códec)`, el punto donde la calidad deja de mejorar. A falta de medición, un valor configurable: hoy 150 Mbps a 3040×1904@165 HEVC.
+1. **Network:** `t_air(B, C_burst) ≤ T_air`, with a target of ~2 ms (a third of the period at 165 fps), and sustained loss ≈ 0 at that average rate.
+2. **Decoder:** decode p95 ≤ ~0.6 of the period at the chosen resolution, fps and codec.
+3. **Quality:** do not exceed `B_ceiling(res, fps, codec)`, the point where quality stops improving. Lacking a measurement, a configurable value: today 150 Mbps at 3040×1904@165 HEVC.
 
-### 3.1 Prueba activa (antes de jugar, desde la app)
+### 3.1 Active test (before playing, from the app)
 
-Tiene dos etapas. La primera no necesita stream; la segunda es **una** sesión.
+It has two stages. The first needs no stream; the second is **one** session.
 
-**Etapa A: red (≈10–14 s, sin stream).** Usa el endpoint de sondas del host, generalizado.
-- Clue pide `serverinfo`, ve `ClueLinkProbeVersion ≥ 1` y lanza las sondas UDP **con forma de video** a `fps` = el del stream:
-  - `pacekbps` = el ritmo real de envío del host (hoy 800 Mbps).
-  - Tasas medias crecientes: 40, 80, 150, 250, 400 Mbps en cable, 2 s cada una. Se corta en la primera que falla.
-- **Recepción en el cliente:** socket UDP en un hilo propio, en Java con `DatagramSocket`, o en C dentro de `moonlight-core` para timestamps más finos. Por paquete registra la llegada (`System.nanoTime`), la secuencia, el frame y el timestamp del host.
-- **Qué calcula:**
-  - **Pérdida** por tasa, y si viene en ráfagas o aislada.
-  - **Capacidad en ráfaga `C_ráfaga`:** por frame, `bytes_del_frame / (llegada_último − llegada_primero)`. Se usa la mediana y el p10 sobre los ~330 frames de cada tasa.
-    - Solo cuentan frames de 20 paquetes o más: con trenes cortos, la agregación A-MPDU del Wi-Fi infla la estimación.
-  - **Retardo relativo de un sentido** por paquete: `llegada − envío_host − min(...)`. De ahí salen el jitter (p99 − p50) y **la tendencia** (pendiente por regresión a lo largo de los 2 s).
-    - Pendiente positiva sostenida = la cola crece = esa tasa media supera la capacidad sostenida `C_sost`.
-  - La interpretación es como la del estimador *trendline* de GCC, solo que offline y con calendario conocido.
-- **Resultado:** `C_ráfaga`, `C_sost` (la mayor tasa sin pendiente ni pérdida), pérdida base y jitter.
-- **Cuidado con el ahorro de energía del Wi-Fi de la tablet.** Entre ráfagas, el chip puede dormirse y el primer paquete llega tarde. Por eso:
-  - La sonda arranca con ~200 ms de tráfico de calentamiento que no se mide.
-  - Se mide con fps altos, para no dejar huecos.
+**Stage A: network (≈10–14 s, no stream).** Uses the host's probe endpoint, generalized.
+- Clue requests `serverinfo`, sees `ClueLinkProbeVersion ≥ 1` and launches the **video-shaped** UDP probes at `fps` = the stream's:
+  - `pacekbps` = the host's real send rate (today 800 Mbps).
+  - Increasing average rates: 40, 80, 150, 250, 400 Mbps on the wire, 2 s each. It stops at the first one that fails.
+- **Reception on the client:** UDP socket on its own thread, in Java with `DatagramSocket`, or in C inside `moonlight-core` for finer timestamps. Per packet it records arrival (`System.nanoTime`), sequence, frame and host timestamp.
+- **What it computes:**
+  - **Loss** per rate, and whether it comes in bursts or isolated.
+  - **Burst capacity `C_burst`:** per frame, `frame_bytes / (last_arrival − first_arrival)`. The median and p10 over the ~330 frames of each rate are used.
+    - Only frames of 20 packets or more count: with short trains, Wi-Fi A-MPDU aggregation inflates the estimate.
+  - **Relative one-way delay** per packet: `arrival − host_send − min(...)`. From that come the jitter (p99 − p50) and **the trend** (regression slope over the 2 s).
+    - Sustained positive slope = the queue is growing = that average rate exceeds the sustained capacity `C_sust`.
+  - The interpretation is like GCC's *trendline* estimator, only offline and with a known schedule.
+- **Result:** `C_burst`, `C_sust` (the highest rate with no slope and no loss), base loss and jitter.
+- **Watch out for the tablet's Wi-Fi power saving.** Between bursts, the chip can sleep and the first packet arrives late. So:
+  - The probe starts with ~200 ms of warm-up traffic that is not measured.
+  - It measures at high fps, so as not to leave gaps.
 
-**Etapa B: stream real (≈60–90 s, una sesión).**
-- **Contenido:** Clue lanza la app de ruido del host, con resolución, fps y códec del perfil.
-  - Lo correcto es que ClueHost la ofrezca **sin instalar nada**: una app interna "Clue Bitrate Test" con `clue_noise.exe`, oculta en la biblioteca, como la app de input-only.
-  - Reemplaza al Chrome kiosco del PR #1.
-- **Escalones dentro de la sesión, vía `GET /bitrate?bitrate=`:**
-  - Arranca en `B0 = min(0.5 · C_sost/1.25, 100 Mbps)`.
-  - Sube ×1.25 cada **6 s** (2 s de asentamiento descartados y 4 s medidos) hasta el primer escalón que falla o hasta `min(C_sost/1.25 · 0.9, 300 Mbps)`.
-  - Después hace 1–2 pasos de bisección y **confirma bajando** un escalón: la histéresis importa en Wi-Fi.
-  - Con la Fase 0 hecha no hay IDR al subir; sin ella, el IDR cae en los 2 s descartados.
-- **Criterios por escalón** (reemplazan a `StepVerdict`): se cumplen todos.
-  - Frames perdidos = 0 y bloques FEC irrecuperables = 0.
-  - Bloques recuperados < 1 % de los bloques. Esto necesita un contador local en `reportFinalFrameFecStatus` expuesto por JNI.
-  - **Captura→completo p95 − p50 del escalón base ≤ 2 ms**, y pendiente ≈ 0. Esta es la señal de cola.
-  - Decode p95 ≤ 0.6 × período (3.6 ms a 165 fps) y sin crecer escalón a escalón más de 1 ms.
-  - Repetidos programados (`TraceStats.repeatedPct`) ≤ 0.5 %.
-  - Latencia del host p99 ≤ 0.8 × período. Si falla, el límite es el **encoder**: se informa, y no tiene sentido bajar el bitrate.
-  - Bitrate recibido ≥ 75 % del pedido. Con ruido debería dar ~100 %; menos indica techo del encoder o del pacing.
-- **Recomendación:**
-  - `B_rec = min(B_red, B_dec, B_techo)`, donde:
-    - `B_red` = el mayor escalón estable × 0.8.
-    - `B_dec` = el mayor escalón con el decoder en criterio × 0.9.
-    - `B_techo` = el techo de calidad.
-  - Si `B_red` queda por debajo de un mínimo útil, por ejemplo 30 Mbps a la resolución nativa, la prueba recomienda **bajar fps o resolución**, o pasar a AV1 si el decoder lo aguanta: más calidad por bit cuando el bitrate es bajo. Esa recomendación aplica a la próxima sesión.
+**Stage B: real stream (≈60–90 s, one session).**
+- **Content:** Clue launches the host's noise app, with the profile's resolution, fps and codec.
+  - The right way is for ClueHost to offer it **without installing anything**: an internal "Clue Bitrate Test" app with `clue_noise.exe`, hidden in the library, like the input-only app.
+  - It replaces PR #1's kiosk Chrome.
+- **Steps within the session, via `GET /bitrate?bitrate=`:**
+  - Starts at `B0 = min(0.5 · C_sust/1.25, 100 Mbps)`.
+  - Raises ×1.25 every **6 s** (2 s of settling discarded and 4 s measured) until the first step that fails or until `min(C_sust/1.25 · 0.9, 300 Mbps)`.
+  - Then does 1–2 bisection steps and **confirms by going down** one step: hysteresis matters on Wi-Fi.
+  - With Phase 0 done there is no IDR when raising; without it, the IDR falls within the 2 discarded seconds.
+- **Per-step criteria** (they replace `StepVerdict`): all must be met.
+  - Lost frames = 0 and unrecoverable FEC blocks = 0.
+  - Recovered blocks < 1 % of blocks. This needs a local counter in `reportFinalFrameFecStatus` exposed through JNI.
+  - **Capture→complete p95 − the base step's p50 ≤ 2 ms**, and slope ≈ 0. This is the queue signal.
+  - Decode p95 ≤ 0.6 × period (3.6 ms at 165 fps) and not growing by more than 1 ms from step to step.
+  - Scheduled repeats (`TraceStats.repeatedPct`) ≤ 0.5 %.
+  - Host latency p99 ≤ 0.8 × period. If it fails, the limit is the **encoder**: it is reported, and lowering the bitrate makes no sense.
+  - Received bitrate ≥ 75 % of requested. With noise it should be ~100 %; less points to an encoder or pacing ceiling.
+- **Recommendation:**
+  - `B_rec = min(B_net, B_dec, B_ceiling)`, where:
+    - `B_net` = the highest stable step × 0.8.
+    - `B_dec` = the highest step with the decoder within criteria × 0.9.
+    - `B_ceiling` = the quality ceiling.
+  - If `B_net` ends up below a useful minimum, for example 30 Mbps at native resolution, the test recommends **lowering fps or resolution**, or switching to AV1 if the decoder can handle it: more quality per bit when the bitrate is low. That recommendation applies to the next session.
 
-**Qué ve el usuario.** Una pantalla de resultado, en la línea del launcher nuevo:
+**What the user sees.** A result screen, in line with the new launcher:
 
-> **Red "Casa 5 GHz" · DanielsPC**
-> Capacidad: ~900 Mbps en ráfaga · sin pérdida · jitter 0.8 ms
-> Tablet: decodifica HEVC 3040×1904 a 165 fps hasta ≥ 250 Mbps
-> **Recomendado: 150 Mbps** (≈ 1 ms por frame en el aire) — *límite: calidad*
-> [Aplicar] [Ver detalle] [Repetir]
+> **Network "Home 5 GHz" · DanielsPC**
+> Capacity: ~900 Mbps burst · no loss · jitter 0.8 ms
+> Tablet: decodes HEVC 3040×1904 at 165 fps up to ≥ 250 Mbps
+> **Recommended: 150 Mbps** (≈ 1 ms per frame on the air) — *limit: quality*
+> [Apply] [See details] [Repeat]
 
-"Límite: red", "límite: tablet" o "límite: PC" dice qué cuello de botella mandó; eso evita preguntas. El detalle muestra la tabla de escalones.
+"Limit: network", "limit: tablet" or "limit: PC" says which bottleneck was in charge; that avoids questions. The details view shows the step table.
 
-**Cómo se guarda:**
-- **Clave:** UUID del host + identidad de la red.
-  - Sin permiso de ubicación no hay SSID ni BSSID en Android 10+.
-  - Propuesta: SSID si el usuario dio el permiso (pedirlo **solo** para esto, explicando por qué). Si no, una huella con la IP del gateway + la subred + la banda (`WifiInfo.getFrequency`).
-- **Valor:** `{C_ráfaga, C_sost, pérdida, jitter, B_red, B_dec(res,fps,códec), B_rec, link speed al medir (getRxLinkSpeedMbps), fecha, versión de prueba}`.
-- **Revalidación:** al lanzar, si la *link speed* actual es < 60 % de la medida, o el resultado tiene más de 30 días, se corre **solo la etapa A** (≈ 6 s, en paralelo con el lanzamiento). Si `C_sost` cayó, el `B_max` de la sesión baja. La prueba completa queda manual.
-- Se aplica escribiendo la preferencia de bitrate, como en el PR #1, y además como **techo** (`B_max`) del lazo en sesión.
+**How it is stored:**
+- **Key:** host UUID + network identity.
+  - Without location permission there is no SSID or BSSID on Android 10+.
+  - Proposal: SSID if the user granted the permission (ask for it **only** for this, explaining why). Otherwise, a fingerprint made of the gateway IP + the subnet + the band (`WifiInfo.getFrequency`).
+- **Value:** `{C_burst, C_sust, loss, jitter, B_net, B_dec(res,fps,codec), B_rec, link speed at measurement time (getRxLinkSpeedMbps), date, test version}`.
+- **Revalidation:** on launch, if the current *link speed* is < 60 % of the measured one, or the result is more than 30 days old, **only stage A** runs (≈ 6 s, in parallel with the launch). If `C_sust` dropped, the session's `B_max` goes down. The full test stays manual.
+- It is applied by writing the bitrate preference, as in PR #1, and also as the **ceiling** (`B_max`) of the in-session loop.
 
-### 3.2 Ajuste durante la sesión
+### 3.2 In-session adjustment
 
-**Dónde corre el lazo: en el cliente primero, en el host después.**
+**Where the loop runs: on the client first, on the host later.**
 
-El cliente ya tiene casi todas las señales: retardo captura→completo con reloj sincronizado, tamaño de cada frame, latencia del host por frame, FEC local, decode y presentador. El actuador (`/bitrate`) también ya existe.
-- Corriendo en Java se prueba con tests unitarios y además funciona contra Vibepollo/Apollo de serie con `/bitrate`.
-- **Lo único que solo ve el host:** pérdidas por buffer lleno del socket, frames que el encoder pasó de presupuesto y el estado del pacer. Se mandan en un mensaje host→cliente (ver §3.3).
+The client already has almost all the signals: capture→complete delay with a synced clock, the size of each frame, per-frame host latency, local FEC, decode and presenter. The actuator (`/bitrate`) also already exists.
+- Running in Java it can be tested with unit tests, and it also works against stock Vibepollo/Apollo with `/bitrate`.
+- **The only things only the host sees:** losses from a full socket buffer, frames the encoder pushed over budget, and the pacer state. They are sent in a host→client message (see §3.3).
 
-**Señales por ventana** (250 ms ≈ 41 frames a 165 fps):
+**Signals per window** (250 ms ≈ 41 frames at 165 fps):
 
-| Señal | Cálculo | Qué indica |
+| Signal | Computation | What it indicates |
 |---|---|---|
-| `q` cola | p95(captura→completo − latencia_host) − mínimo móvil de 10 s de lo mismo | Cola en la red o en el AP |
-| `g` tendencia | Pendiente (regresión) del retardo de un sentido por frame, **corregida por tamaño**: se resta `bytes_i / C_est` para que un frame grande tras una escena quieta no parezca congestión | Cola creciendo (igual que el *trendline* de GCC) |
-| `C_est` | Mediana de `bytes_frame / (completo − primer_paquete)` en frames de 20 paquetes o más | Capacidad instantánea en ráfaga |
-| `Lu` | Frames perdidos, bloques irrecuperables, pedidos de IDR | Pérdida real |
-| `Lr` | Bloques FEC recuperados / bloques | Aviso temprano |
-| `D` | Decode p95 | Decoder saturado |
-| `R` | Remaps de `PresentPolicy` y repetidos programados | Efecto visible |
-| `H` | Latencia del host p99 | Encoder saturado (el bitrate no lo arregla) |
-| `rx` | Bitrate recibido | Si el encoder usa lo que se le da |
+| `q` queue | p95(capture→complete − host_latency) − 10 s moving minimum of the same | Queue in the network or at the AP |
+| `g` trend | Slope (regression) of the per-frame one-way delay, **corrected for size**: `bytes_i / C_est` is subtracted so that a big frame after a still scene doesn't look like congestion | Growing queue (like GCC's *trendline*) |
+| `C_est` | Median of `frame_bytes / (complete − first_packet)` over frames of 20 packets or more | Instantaneous burst capacity |
+| `Lu` | Lost frames, unrecoverable blocks, IDR requests | Real loss |
+| `Lr` | Recovered FEC blocks / blocks | Early warning |
+| `D` | Decode p95 | Decoder saturated |
+| `R` | `PresentPolicy` remaps and scheduled repeats | Visible effect |
+| `H` | Host latency p99 | Encoder saturated (bitrate doesn't fix it) |
+| `rx` | Received bitrate | Whether the encoder uses what it is given |
 
-**Controlador** (AIMD con detector de sobreuso, al estilo GCC pero con umbrales de LAN):
+**Controller** (AIMD with an overuse detector, GCC-style but with LAN thresholds):
 
 ```
-estado: B (bitrate del encoder), B_max (prueba activa), B_min = max(10 Mbps, 0.25·B_max),
-        B_malo (último nivel donde hubo que bajar, se olvida en 60 s), t_ultimo_cambio
+state: B (encoder bitrate), B_max (active test), B_min = max(10 Mbps, 0.25·B_max),
+       B_bad (last level where it had to go down, forgotten after 60 s), t_last_change
 
-cada ventana de 250 ms:
-  sobreuso = Lu > 0 en 2 ventanas seguidas
-          o q > Q_alto (2.5 ms) en 2 ventanas seguidas
-          o g > G_alto (sostenido en 2 ventanas)
-          o Lr > 5 %
-  decoder  = D > 0.75·período en 4 ventanas seguidas
+every 250 ms window:
+  overuse  = Lu > 0 in 2 consecutive windows
+          or q > Q_high (2.5 ms) in 2 consecutive windows
+          or g > G_high (sustained over 2 windows)
+          or Lr > 5 %
+  decoder  = D > 0.75·period in 4 consecutive windows
 
-  si sobreuso:      B_malo = B; B = max(B_min, min(0.85·B, 0.9·rx)); hold = 5 s
-  si no, decoder:   B_max_sesión = 0.9·B; B = min(B, B_max_sesión); hold = 10 s
-  si no, hold vencido y rx ≥ 0.8·B (no limitado por contenido):
-       si B < 0.9·B_malo:  B = min(B_max, 1.08·B)  por segundo   (subida rápida lejos del último fallo)
-       si no:              B = min(B_max, 1.02·B)  por segundo   (meseta cerca del último fallo)
-  si H p99 > período: no tocar B; avisar "la PC no llega" y sugerir menos fps o resolución la próxima vez
+  if overuse:       B_bad = B; B = max(B_min, min(0.85·B, 0.9·rx)); hold = 5 s
+  else if decoder:  B_max_session = 0.9·B; B = min(B, B_max_session); hold = 10 s
+  else if hold expired and rx ≥ 0.8·B (not content-limited):
+       if B < 0.9·B_bad:  B = min(B_max, 1.08·B)  per second   (fast increase far from the last failure)
+       else:              B = min(B_max, 1.02·B)  per second   (plateau near the last failure)
+  if H p99 > period: don't touch B; warn "the PC can't keep up" and suggest lower fps or resolution next time
 ```
 
-**Cómo se evita que oscile:**
-- **Asimetría:** baja rápido (×0.85 en ≥ 500 ms) y sube lento (+2–8 %/s).
-- **Hold** de 5 s después de cada bajada.
-- **Memoria del último fallo** (`B_malo`): sube más despacio cerca de él, como la meseta de CUBIC o el `inflight_hi` de BBRv2.
-- **Banda muerta:** no se aplican cambios menores al 3 %.
-- **Tasa de cambio limitada:** como máximo un `/bitrate` por segundo al subir y uno cada 500 ms al bajar. El host ya fusiona ráfagas de pedidos (`video.cpp:5713`).
-- **No subir si el contenido no usa el bitrate** (`rx < 0.8·B`). Es el *application-limited region* de GCC: con QP mínimo y escenas fáciles el encoder no llena el presupuesto, y "subir" no prueba nada.
-- **Filtrar picos de un frame:** escenas que cambian y frames grandes. Por eso `q` usa p95 de una ventana y `g` se corrige por tamaño, en vez de usar el máximo.
-- **Límites:** nunca sobre `B_max` de la prueba (ni bajo `B_min`). Si se queda en `B_min` más de 10 s con sobreuso, hay que avisar: "La red no da para esta resolución".
+**How oscillation is avoided:**
+- **Asymmetry:** goes down fast (×0.85 in ≥ 500 ms) and up slowly (+2–8 %/s).
+- **Hold** of 5 s after each decrease.
+- **Memory of the last failure** (`B_bad`): rises more slowly near it, like CUBIC's plateau or BBRv2's `inflight_hi`.
+- **Dead band:** changes smaller than 3 % are not applied.
+- **Rate-limited changes:** at most one `/bitrate` per second when raising and one every 500 ms when lowering. The host already merges bursts of requests (`video.cpp:5713`).
+- **Don't raise if the content doesn't use the bitrate** (`rx < 0.8·B`). It is GCC's *application-limited region*: with minimum QP and easy scenes the encoder doesn't fill the budget, and "raising" proves nothing.
+- **Filter single-frame spikes:** scene changes and big frames. That is why `q` uses a window's p95 and `g` is corrected for size, instead of using the maximum.
+- **Limits:** never above the test's `B_max` (nor below `B_min`). If it stays at `B_min` for more than 10 s with overuse, a warning is due: "The network can't handle this resolution".
 
-**Cambiar el bitrate sin keyframe (Fase 0).**
-- Hoy `nvenc_base::set_bitrate` pone `resetEncoder = 1` y `forceIDR = 1` cuando sube (`nvenc_base.cpp:1173-1176`). El motivo del comentario es "para no drenar el VBV viejo".
-- Con VBV de 1 frame (`averageBitRate / fps`) el VBV se drena en ~1 frame, así que el IDR no compra nada. Y cuesta un frame de varias veces el tamaño normal justo cuando se está probando si la red aguanta más.
-- El header de NVENC (`nvEncodeAPI.h`, `NV_ENC_RECONFIGURE_PARAMS`) dice que `resetEncoder` "should be used only with an IDR frame". Es decir: el camino sin IDR es `resetEncoder = 0, forceIDR = 0`, con solo `averageBitRate`, `maxBitRate` y `vbvBufferSize` cambiados.
-- Existe la capacidad `NV_ENC_CAPS_SUPPORT_DYN_BITRATE_CHANGE`; hay que consultarla antes.
-- El fork [lesj0610/Sunshine PR #14](https://github.com/lesj0610/Sunshine/pull/14) dice que ya lo hace así: cambia el bitrate de NVENC en marcha sin keyframe.
-- **Hay reportes de que NVENC fuerza un IDR igual** en CQP o al cambiar el framerate ([foro de NVIDIA](https://forums.developer.nvidia.com/t/change-constant-qp-value-without-generating-idr/74004), [otro](https://forums.developer.nvidia.com/t/nvenc-generates-idr-frames-when-reconfiguring-the-codec-with-a-new-framerate/125469)). Nosotros usamos CBR y no cambiamos el framerate, pero hay que **medirlo**: ver "Medición pedida" en §4.
-- **Propuesta:** opción `nvenc_bitrate_change_idr` (por defecto `false` en ClueHost), y log del tipo de frame posterior al cambio.
-- Si el IDR resultara inevitable en algún driver, el lazo igual sirve: la subida es poco frecuente (≤ 1/s) y la bajada no lo necesita.
-- Resolución y fps **no** se cambian en sesión: piden IDR, reconfigurar `MediaCodec` y renegociar. Quedan como recomendación para la sesión siguiente.
+**Changing the bitrate without a keyframe (Phase 0).**
+- Today `nvenc_base::set_bitrate` sets `resetEncoder = 1` and `forceIDR = 1` when raising (`nvenc_base.cpp:1173-1176`). The reason in the comment is "so as not to drain the old VBV".
+- With a 1-frame VBV (`averageBitRate / fps`) the VBV drains in ~1 frame, so the IDR buys nothing. And it costs a frame several times the normal size right when we are testing whether the network can take more.
+- The NVENC header (`nvEncodeAPI.h`, `NV_ENC_RECONFIGURE_PARAMS`) says `resetEncoder` "should be used only with an IDR frame". That is: the IDR-free path is `resetEncoder = 0, forceIDR = 0`, with only `averageBitRate`, `maxBitRate` and `vbvBufferSize` changed.
+- The capability `NV_ENC_CAPS_SUPPORT_DYN_BITRATE_CHANGE` exists; it has to be queried first.
+- The fork [lesj0610/Sunshine PR #14](https://github.com/lesj0610/Sunshine/pull/14) says it already does it this way: it changes the NVENC bitrate on the fly without a keyframe.
+- **There are reports that NVENC forces an IDR anyway** in CQP or when changing the framerate ([NVIDIA forum](https://forums.developer.nvidia.com/t/change-constant-qp-value-without-generating-idr/74004), [another](https://forums.developer.nvidia.com/t/nvenc-generates-idr-frames-when-reconfiguring-the-codec-with-a-new-framerate/125469)). We use CBR and don't change the framerate, but it has to be **measured**: see "Requested measurement" in §4.
+- **Proposal:** a `nvenc_bitrate_change_idr` option (default `false` in ClueHost), and logging of the frame type after the change.
+- If the IDR turned out to be unavoidable on some driver, the loop still works: increases are infrequent (≤ 1/s) and decreases don't need it.
+- Resolution and fps are **not** changed in session: they require an IDR, reconfiguring `MediaCodec` and renegotiating. They remain a recommendation for the next session.
 
-**FEC adaptativo** (después del bitrate, mismo lazo). Con `Lr ≈ 0` sostenido en una red limpia, el 20 % de FEC es ancho de banda tirado. El host podría bajar a la paridad mínima (2 paquetes por bloque) y subir a 20–30 % con `Lr` alto pero `Lu = 0`, que es pérdida aislada y no congestión: ahí el FEC sirve y bajar el bitrate no. Requiere que `fec_percentage` pase a ser por sesión. Es el pendiente "FEC adaptativo con el reporte `0x5502`" del ROADMAP.
+**Adaptive FEC** (after the bitrate, same loop). With `Lr ≈ 0` sustained on a clean network, 20 % FEC is wasted bandwidth. The host could drop to the minimum parity (2 packets per block) and go up to 20–30 % with high `Lr` but `Lu = 0`, which is isolated loss and not congestion: there FEC helps and lowering the bitrate doesn't. It requires `fec_percentage` to become per-session. It is the ROADMAP item "Adaptive FEC with the `0x5502` report".
 
-### 3.3 Protocolo
+### 3.3 Protocol
 
-**Lo que no necesita nada nuevo (Fases 0–2):**
-- **Prueba activa, etapa B, y lazo en el cliente:** `GET /bitrate?bitrate=<kbps>` y `GET /api/abr/capabilities`, que ya existen. Clue los usa solo si `capabilities.features` contiene `"runtime_bitrate"`. Contra un host de serie sin ese endpoint, el tuner queda en "solo prueba estática" y el lazo se apaga.
-- **Etapa A:** `/pyrowave-udp-probe` tal cual, si el host anuncia `PyroWaveUdpProbeBurstVersion`.
+**What needs nothing new (Phases 0–2):**
+- **Active test, stage B, and client-side loop:** `GET /bitrate?bitrate=<kbps>` and `GET /api/abr/capabilities`, which already exist. Clue uses them only if `capabilities.features` contains `"runtime_bitrate"`. Against a stock host without that endpoint, the tuner stays at "static test only" and the loop is turned off.
+- **Stage A:** `/pyrowave-udp-probe` as-is, if the host announces `PyroWaveUdpProbeBurstVersion`.
 
-**Extensiones nuevas** (todas opcionales, por negociación):
+**New extensions** (all optional, negotiated):
 
-| Qué | Canal | Negociación | Compatibilidad |
+| What | Channel | Negotiation | Compatibility |
 |---|---|---|---|
-| `ClueLinkProbeVersion` = 2 en `serverinfo`: sonda con timestamp de envío (u64 µs) + frame y paquete, anunciada aunque PyroWave esté apagado | HTTPS (nvhttp) para pedirla, UDP para los datos | El cliente lee el campo XML; si no está, usa la v1 de PyroWave o salta la etapa A | Los clientes de serie ignoran campos XML desconocidos |
-| App interna "Clue Bitrate Test" (ruido nativo) | `applist` / `launch` | Un atributo en `applist` (`<ClueTestPattern>1</ClueTestPattern>`) | Hosts de serie: el tuner pide instalarla o salta la etapa B |
-| `x-clue-rate` en el SDP: `a=x-clue-rate.version:1` del host en el DESCRIBE; el cliente responde `x-clue-rate.version=1` en el ANNOUNCE | RTSP | El mismo patrón que `x-ss-video.captureTiming` (`rtsp.cpp:2169`, `2379`) | moonlight-common-c de serie ignora atributos desconocidos; un host de serie nunca lo ofrece |
-| `0x7A01 CLUE_RATE_FEEDBACK` cliente→host, cada 250 ms: `q`, `g`, `C_est`, `Lr`, `Lu`, `D`, `R`, `rx`, número de ventana | Stream de control (ENet), canal genérico, **unsequenced** (igual que 0x5502: perder uno no importa y no bloquea la cola) | Solo si se negoció `x-clue-rate` | El host de serie nunca lo recibe |
-| `0x7A02 CLUE_RATE_STATE` host→cliente, al cambiar el estado y a 1 Hz: bitrate aplicado, `send_losses`, frames sobre presupuesto, FEC actual y motivo del último cambio | Ídem | Ídem | — |
-| `0x7A03 CLUE_RATE_SET` cliente→host: pedido de bitrate por el canal de control, en lugar de HTTPS | Ídem, reliable | Ídem | Reemplaza `/bitrate`, que hace un handshake TLS por pedido (el host cierra la conexión tras cada respuesta) |
+| `ClueLinkProbeVersion` = 2 in `serverinfo`: probe with send timestamp (u64 µs) + frame and packet, announced even when PyroWave is off | HTTPS (nvhttp) to request it, UDP for the data | The client reads the XML field; if it's missing, it uses PyroWave's v1 or skips stage A | Stock clients ignore unknown XML fields |
+| Internal "Clue Bitrate Test" app (native noise) | `applist` / `launch` | An attribute in `applist` (`<ClueTestPattern>1</ClueTestPattern>`) | Stock hosts: the tuner asks to install it or skips stage B |
+| `x-clue-rate` in the SDP: `a=x-clue-rate.version:1` from the host in the DESCRIBE; the client replies `x-clue-rate.version=1` in the ANNOUNCE | RTSP | Same pattern as `x-ss-video.captureTiming` (`rtsp.cpp:2169`, `2379`) | Stock moonlight-common-c ignores unknown attributes; a stock host never offers it |
+| `0x7A01 CLUE_RATE_FEEDBACK` client→host, every 250 ms: `q`, `g`, `C_est`, `Lr`, `Lu`, `D`, `R`, `rx`, window number | Control stream (ENet), generic channel, **unsequenced** (like 0x5502: losing one doesn't matter and doesn't block the queue) | Only if `x-clue-rate` was negotiated | A stock host never receives it |
+| `0x7A02 CLUE_RATE_STATE` host→client, on state change and at 1 Hz: applied bitrate, `send_losses`, over-budget frames, current FEC and reason for the last change | Same | Same | — |
+| `0x7A03 CLUE_RATE_SET` client→host: bitrate request over the control channel, instead of HTTPS | Same, reliable | Same | Replaces `/bitrate`, which does a TLS handshake per request (the host closes the connection after each response) |
 
-El rango `0x7A00–0x7AFF` es el que reserva el ROADMAP para `x-clue-*`. El reloj ya lo resuelve `captureTiming`; no hace falta otro intercambio.
+The `0x7A00–0x7AFF` range is the one the ROADMAP reserves for `x-clue-*`. The clock is already handled by `captureTiming`; no other exchange is needed.
 
-**Hacia dónde mover el lazo.** Con `0x7A01` el host puede correr el controlador él mismo, juntando el feedback del cliente con sus propias señales (tamaño de frame, `send_losses`, pacer). Reacciona sin TLS ni HTTP, y puede combinar bitrate, FEC y pacing en un solo lugar: el `adaptive_pacing_t` ya está ahí y comparte el dedupe del 0x5502. Recomiendo **empezar con el lazo en el cliente** y moverlo al host solo si la medición muestra que la latencia de `/bitrate` o la falta de señales del host importan.
+**Where to move the loop.** With `0x7A01` the host can run the controller itself, combining the client's feedback with its own signals (frame size, `send_losses`, pacer). It reacts without TLS or HTTP, and can combine bitrate, FEC and pacing in one place: `adaptive_pacing_t` is already there and shares the 0x5502 dedupe. I recommend **starting with the loop on the client** and moving it to the host only if measurement shows that `/bitrate` latency or the lack of host signals matters.
 
 ---
 
-## 4. Cómo se valida
+## 4. How it is validated
 
-**Brazos a comparar:**
-1. **Fijo 150 Mbps** (hoy).
-2. **Fijo al valor que recomienda la prueba activa.**
-3. **Adaptativo** (lazo en sesión con `B_max` de la prueba).
+**Arms to compare:**
+1. **Fixed 150 Mbps** (today).
+2. **Fixed at the value the active test recommends.**
+3. **Adaptive** (in-session loop with the test's `B_max`).
 
-**Condiciones de red** (cada una en un bloque, con los brazos intercalados ABCABC):
+**Network conditions** (each in a block, with the arms interleaved ABCABC):
 
-| Condición | Cómo se reproduce |
+| Condition | How it is reproduced |
 |---|---|
-| Limpia | Puppis, canal 149, PC por cable, sin otros equipos |
-| Tráfico de fondo | Otro equipo en el mismo AP con `iperf3` UDP de bajada a 200 y 400 Mbps (o TCP con varios flujos), desde la PC o un segundo equipo. Variante intermitente: 5 s encendido y 5 s apagado, que es lo que prueba al lazo |
-| Pérdida inyectada | En el host, `clumsy` (WinDivert) sobre el puerto de video (57998): 0.5 % y 2 % de pérdida aleatoria, y una variante en ráfagas. Sirve para separar "pérdida aislada → FEC" de "congestión → bajar bitrate" |
-| Enlace degradado | La tablet en otra habitación o en 2.4 GHz (PHY < 300 Mbps). Se anota la `link speed` |
+| Clean | Puppis, channel 149, wired PC, no other devices |
+| Background traffic | Another device on the same AP with downstream UDP `iperf3` at 200 and 400 Mbps (or TCP with several flows), from the PC or a second device. Intermittent variant: 5 s on and 5 s off, which is what tests the loop |
+| Injected loss | On the host, `clumsy` (WinDivert) on the video port (57998): 0.5 % and 2 % random loss, and a bursty variant. It serves to separate "isolated loss → FEC" from "congestion → lower bitrate" |
+| Degraded link | The tablet in another room or on 2.4 GHz (PHY < 300 Mbps). The `link speed` is noted |
 
-**Contenido:**
-- `clue_noise.exe` a 165 fps: peor caso, satura.
-- `clue_noise_burst.exe --burst 3`: quieto → movimiento, prueba el filtro de frames grandes y el modo *app-limited*.
-- Un juego real con una escena repetible, para la calidad.
+**Content:**
+- `clue_noise.exe` at 165 fps: worst case, saturates.
+- `clue_noise_burst.exe --burst 3`: still → motion, tests the big-frame filter and the *app-limited* mode.
+- A real game with a repeatable scene, for quality.
 
-**Corridas:** ≥ 3 por brazo y condición, de 120 s, con `sweep.sh` extendido (hoy ya intercala y cruza el log del host). Se descartan los primeros 10 s.
+**Runs:** ≥ 3 per arm and condition, 120 s each, with an extended `sweep.sh` (it already interleaves and cross-checks the host log). The first 10 s are discarded.
 
-**Métricas** (de mayor a menor peso):
+**Metrics** (from highest to lowest weight):
 
-| Métrica | Fuente | "Mejor" significa |
+| Metric | Source | "Better" means |
 |---|---|---|
-| Captura→pantalla p50 y **p99** | `TraceAnalyze` (reloj sincronizado) | p99 menor sin empeorar p50 en más de 0.5 ms en red limpia |
-| Cortes: huecos entre presents > 50 ms y > 200 ms, por minuto | `frames.csv` | Menos |
-| Frames repetidos (cadencia 1x de SF, `repeatedPct`) | `sweep.sh`, `TraceStats` | Más 1x |
-| Frames perdidos, pedidos de IDR, bloques irrecuperables | Log del cliente y del host | Menos |
-| Bitrate medio entregado y **cambios de bitrate por minuto** en régimen | Log del host ("Applied runtime bitrate") | En limpia: ≤ 1 cambio/min y bitrate cerca de `B_rec`. Con fondo intermitente: sigue la capacidad sin oscilar |
-| Calidad | QP medio por frame del encoder (NVENC lo entrega en `NV_ENC_LOCK_BITSTREAM::frameAvgQP`; hoy no se loguea, agregarlo), y VMAF/PSNR offline sobre una grabación del stream contra la fuente para la escena del juego real | Igual o mejor calidad a igual cola. En limpia, el brazo 2 no debe perder calidad visible contra el 1 |
+| Capture→display p50 and **p99** | `TraceAnalyze` (synced clock) | Lower p99 without worsening p50 by more than 0.5 ms on a clean network |
+| Stalls: gaps between presents > 50 ms and > 200 ms, per minute | `frames.csv` | Fewer |
+| Repeated frames (SF 1x cadence, `repeatedPct`) | `sweep.sh`, `TraceStats` | More 1x |
+| Lost frames, IDR requests, unrecoverable blocks | Client and host log | Fewer |
+| Average delivered bitrate and **bitrate changes per minute** in steady state | Host log ("Applied runtime bitrate") | On clean: ≤ 1 change/min and bitrate close to `B_rec`. With intermittent background: follows capacity without oscillating |
+| Quality | Average per-frame QP from the encoder (NVENC provides it in `NV_ENC_LOCK_BITSTREAM::frameAvgQP`; not logged today, add it), and offline VMAF/PSNR on a recording of the stream against the source for the real-game scene | Equal or better quality at equal queue. On clean, arm 2 must not lose visible quality against arm 1 |
 
-**Criterio de aceptación:**
-- En red limpia, los brazos 2 y 3 no empeoran p50 (±0.5 ms) ni la calidad.
-- Con fondo o enlace degradado, el brazo 3 baja p99 y cortes de forma consistente en las 3 corridas, sin más de 2 cambios por minuto en tramos estables.
+**Acceptance criterion:**
+- On a clean network, arms 2 and 3 don't worsen p50 (±0.5 ms) or quality.
+- With background traffic or a degraded link, arm 3 lowers p99 and stalls consistently across the 3 runs, with no more than 2 changes per minute in stable stretches.
 
-**Medición pedida** (antes de la Fase 0; necesita el host y la tablet libres, así que **no la corrí**):
-1. Con `clue_noise.exe` a 165 fps y HEVC, empezar un stream a 80 Mbps y llamar a `/bitrate` con 120, 150, 100 y 60 Mbps cada 10 s (`curl` con el certificado del cliente, o un botón de debug en Clue).
-2. En el host: verificar en el log "NvEnc: ... bitrate reconfigured" y el tamaño del frame posterior a cada cambio.
-3. En el cliente: `frames.csv` (captura→completo) y SurfaceFlinger, para ver si hay salto o corte.
-4. Repetir con un build que use `resetEncoder = 0, forceIDR = 0` al subir.
-- **Decide:** si la Fase 0 hace falta, y cuánto tarda el control de tasa en asentarse tras un cambio. Eso fija los 2 s de asentamiento de la etapa B y la ventana del lazo.
+**Requested measurement** (before Phase 0; it needs the host and tablet free, so **I did not run it**):
+1. With `clue_noise.exe` at 165 fps and HEVC, start a stream at 80 Mbps and call `/bitrate` with 120, 150, 100 and 60 Mbps every 10 s (`curl` with the client certificate, or a debug button in Clue).
+2. On the host: check the log for "NvEnc: ... bitrate reconfigured" and the size of the frame after each change.
+3. On the client: `frames.csv` (capture→complete) and SurfaceFlinger, to see whether there is a jump or a stall.
+4. Repeat with a build that uses `resetEncoder = 0, forceIDR = 0` when raising.
+- **Decides:** whether Phase 0 is needed, and how long rate control takes to settle after a change. That sets stage B's 2 s of settling and the loop window.
 
-**Otra medición que falta:** calidad contra bitrate (VMAF) con contenido real a 3040×1904@165, HEVC y AV1, para fijar `B_techo` con datos.
+**Another missing measurement:** quality versus bitrate (VMAF) with real content at 3040×1904@165, HEVC and AV1, to set `B_ceiling` with data.
 
 ---
 
-## 5. Riesgos, fases y recomendación
+## 5. Risks, phases and recommendation
 
-**Riesgos:**
+**Risks:**
 
-| Riesgo | Mitigación |
+| Risk | Mitigation |
 |---|---|
-| El Wi-Fi cambia en segundos (rate adaptation, vecinos, ahorro de energía): la prueba activa es una foto | Factor 0.8, revalidación con la etapa A, y sobre todo el lazo en sesión |
-| Los trenes de paquetes mienten en Wi-Fi (agregación A-MPDU, colas del AP) | Solo frames de 20 paquetes o más, mediana y p10; la decisión final la toma la etapa B con video real |
-| Contenido: CBR + QP mínimo hacen que el bitrate real quede bajo con escenas fáciles | Modo *application-limited*: no subir si `rx < 0.8·B` |
-| Frames grandes tras escenas quietas parecen congestión | Corrección por tamaño en `g`; p95 por ventana; el QP mínimo ya acota los picos |
-| `/bitrate` por HTTPS: un handshake TLS por pedido (~10–30 ms en Wi-Fi, a estimar) | Alcanza para ≤ 1 cambio/s; si no, `0x7A03` por el canal de control |
-| IDR al subir (Fase 0 sin validar en todos los drivers) | Opción de config y medición; el lazo sube poco y despacio |
-| Otras sesiones usan el mismo host (`set_bitrate_for_sessions` filtra por UUID de cliente) | Hoy hay un cliente; si hay más, que el lazo considere el agregado |
-| Permiso de ubicación para el SSID | Huella de red alternativa |
-| Hosts y clientes de serie | Todo va detrás de capacidades anunciadas; sin ellas el tuner se degrada a "prueba estática" o se apaga |
+| Wi-Fi changes within seconds (rate adaptation, neighbors, power saving): the active test is a snapshot | 0.8 factor, revalidation with stage A, and above all the in-session loop |
+| Packet trains lie on Wi-Fi (A-MPDU aggregation, AP queues) | Only frames of 20 packets or more, median and p10; the final decision is made by stage B with real video |
+| Content: CBR + minimum QP make the real bitrate land low with easy scenes | *Application-limited* mode: don't raise if `rx < 0.8·B` |
+| Big frames after still scenes look like congestion | Size correction in `g`; p95 per window; minimum QP already bounds the spikes |
+| `/bitrate` over HTTPS: one TLS handshake per request (~10–30 ms on Wi-Fi, to be estimated) | Enough for ≤ 1 change/s; if not, `0x7A03` over the control channel |
+| IDR when raising (Phase 0 not validated on all drivers) | Config option and measurement; the loop raises rarely and slowly |
+| Other sessions use the same host (`set_bitrate_for_sessions` filters by client UUID) | Today there is one client; if there are more, the loop should consider the aggregate |
+| Location permission for the SSID | Alternative network fingerprint |
+| Stock hosts and clients | Everything sits behind announced capabilities; without them the tuner degrades to "static test" or turns off |
 
-**Fases:**
+**Phases:**
 
-| Fase | Qué | Dónde | Dificultad |
+| Phase | What | Where | Difficulty |
 |---|---|---|---|
-| **0** | Medición pedida. `set_bitrate` sin IDR al subir (opción), consultando `NV_ENC_CAPS_SUPPORT_DYN_BITRATE_CHANGE`. Log de tipo de frame y QP tras el cambio | ClueHost | Baja (1–2 días) |
-| **1 · MVP** | Prueba activa etapa B en **una** sesión vía `/bitrate`. App interna de ruido en el host. Criterios nuevos (captura→completo, FEC recuperado, decode, repetidos, host). Resultado y guardado por PC+red. Retoma del PR #1: búsqueda, store, oferta, UI, contadores y tests | Clue + poco host | Media (1–2 semanas) |
-| **2** | Etapa A: sondas UDP anunciadas sin PyroWave, v2 con timestamp. Receptor en Clue. Revalidación rápida al lanzar | Los dos | Media (1 semana) |
-| **3** | Lazo en sesión en el cliente contra `/bitrate`, con las señales de §3.2, tests del controlador con trazas grabadas (las de `traces/` sirven para *replay*) y validación A/B completa | Clue | Media-alta (2–3 semanas, la mitad es validación) |
-| **4** | `x-clue-rate` (`0x7A01`–`0x7A03`): estado del host al cliente; opcionalmente el lazo en el host junto a `adaptive_pacing_t`; FEC por sesión y adaptativo | Los dos (+ moonlight-common-c) | Alta (3–4 semanas) |
-| **5** | Recomendaciones de resolución, fps o códec con datos de calidad (VMAF) por perfil | Clue | Media |
+| **0** | Requested measurement. `set_bitrate` without IDR when raising (option), querying `NV_ENC_CAPS_SUPPORT_DYN_BITRATE_CHANGE`. Log of frame type and QP after the change | ClueHost | Low (1–2 days) |
+| **1 · MVP** | Active test stage B in **one** session via `/bitrate`. Internal noise app on the host. New criteria (capture→complete, recovered FEC, decode, repeats, host). Result and storage per PC+network. Pick up from PR #1: search, store, offer, UI, counters and tests | Clue + a little host | Medium (1–2 weeks) |
+| **2** | Stage A: UDP probes announced without PyroWave, v2 with timestamp. Receiver in Clue. Quick revalidation on launch | Both | Medium (1 week) |
+| **3** | In-session loop on the client against `/bitrate`, with the signals from §3.2, controller tests with recorded traces (the ones in `traces/` work for *replay*) and full A/B validation | Clue | Medium-high (2–3 weeks, half of it validation) |
+| **4** | `x-clue-rate` (`0x7A01`–`0x7A03`): host state to the client; optionally the loop on the host next to `adaptive_pacing_t`; per-session, adaptive FEC | Both (+ moonlight-common-c) | High (3–4 weeks) |
+| **5** | Resolution, fps or codec recommendations with quality data (VMAF) per profile | Clue | Medium |
 
-**Recomendación:**
-1. Hacer la **Fase 0 y la Fase 1** ya. Cuestan poco, no cambian el protocolo, y resuelven lo que pidió Daniel: "una prueba y sale el bitrate".
-2. La **Fase 3** es la que aporta más en el uso real, porque el problema medido es la cola en redes compartidas, no la capacidad. Conviene hacerla después de la Fase 2, que le da `B_max` y la revalidación.
-3. Dejar la Fase 4 para cuando la Fase 3 muestre que hace falta.
-4. **Sobre el PR #1:** no mergearlo como está. Abrir uno nuevo desde `main` que traiga sus piezas reutilizables y reemplace la ejecución por escalones en una sola sesión. Al abrirlo, cerrar el viejo con un link.
+**Recommendation:**
+1. Do **Phase 0 and Phase 1** now. They cost little, don't change the protocol, and solve what Daniel asked for: "run one test and get the bitrate".
+2. **Phase 3** is the one that adds the most in real use, because the measured problem is the queue on shared networks, not capacity. It is best done after Phase 2, which gives it `B_max` and the revalidation.
+3. Leave Phase 4 for when Phase 3 shows it is needed.
+4. **About PR #1:** don't merge it as-is. Open a new one from `main` that brings over its reusable pieces and replaces the step execution with a single session. When opening it, close the old one with a link.

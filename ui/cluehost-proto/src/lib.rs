@@ -1,4 +1,4 @@
-//! Protocolo del canal de control local de ClueHost: un objeto JSON por linea.
+//! Protocol of ClueHost's local control channel: one JSON object per line.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

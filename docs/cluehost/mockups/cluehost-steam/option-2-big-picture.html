@@ -568,7 +568,7 @@ mark{background:rgba(var(--accent-rgb),.25);color:var(--text);border-radius:3px;
       <button class="clear" id="searchClear" aria-label="Clear search"><svg class="ic s16"><use href="#i-close"/></svg></button>
     </label>
     <button class="hostchip" id="hostChip" data-tip="Version 2026.12.1">
-      <span class="dot good" id="hostDot"></span>PC-DE-PRUEBA<span class="ver">2026.12.1</span>
+      <span class="dot good" id="hostDot"></span>TEST-PC<span class="ver">2026.12.1</span>
       <span class="badge" id="hostBadge" hidden>1</span>
     </button>
   </header>
@@ -618,7 +618,7 @@ mark{background:rgba(var(--accent-rgb),.25);color:var(--text);border-radius:3px;
     <nav id="drawerNav"></nav>
     <div class="drawer-foot">
       <div class="hostcard"><span class="t"><svg class="ic"><use href="#i-monitor"/></svg></span>
-        <div style="flex:1;min-width:0"><b>PC-DE-PRUEBA</b><span id="drawerHostSub">Connected · Ready</span></div>
+        <div style="flex:1;min-width:0"><b>TEST-PC</b><span id="drawerHostSub">Connected · Ready</span></div>
         <span class="dot good" id="drawerDot"></span></div>
     </div>
   </aside>
@@ -652,9 +652,9 @@ function rel(el){const r=el.getBoundingClientRect(),w=win.getBoundingClientRect(
 /* ---------- state ---------- */
 const S={state:'idle',page:'home',drawer:false,q:'',cat:'video',focusHome:{row:0,i:0},focusSet:null};
 let devices=[
-  {id:'d1',name:'Tablet de Daniel',live:true,seen:'Ready to stream'},
-  {id:'d2',name:'Tele del living',seen:'Last seen yesterday'},
-  {id:'d3',name:'Notebook de la oficina con un nombre bastante largo',seen:'Last seen 12 days ago'}];
+  {id:'d1',name:'Daniel\'s tablet',live:true,seen:'Ready to stream'},
+  {id:'d2',name:'Living room TV',seen:'Last seen yesterday'},
+  {id:'d3',name:'Office notebook with a rather long name',seen:'Last seen 12 days ago'}];
 let apps=[
   {id:'a1',name:'Desktop',cmd:'',sys:true,art:'desktop',icon:'monitor'},
   {id:'a2',name:'Steam Big Picture',cmd:'steam://open/bigpicture',art:'steam',icon:'esports'},
@@ -667,7 +667,7 @@ const STREAM='1920x1200 · 120 fps · HEVC Main10 · 40 Mbps';
 function heroHTML(){
   const s=S.state;
   const rings=`<span class="ring"></span><span class="ring r2"></span>`;
-  const pc=`<div class="node pc"><div class="node-tile">${ic('monitor')}</div><div class="node-cap"><b>PC-DE-PRUEBA</b><span>This PC</span></div></div>`;
+  const pc=`<div class="node pc"><div class="node-tile">${ic('monitor')}</div><div class="node-cap"><b>TEST-PC</b><span>This PC</span></div></div>`;
   let left='',cl='',wire='';
   if(s==='idle'){
     left=`<div class="eyebrow"><span class="dot good"></span><b>This PC</b> · Ready</div>
@@ -692,7 +692,7 @@ function heroHTML(){
   } else if(s==='stream'){
     const spark=`<svg class="spark" viewBox="0 0 56 18" aria-hidden="true"><polyline fill="none" stroke="var(--good)" stroke-width="1.6" stroke-linejoin="round" points="0,12 6,10 12,11 18,7 24,9 30,6 36,8 42,5 48,7 56,4"/></svg>`;
     left=`<div class="eyebrow" style="color:var(--good)"><span class="bars"><i></i><i></i><i></i></span>Streaming now · Desktop</div>
-      <h1>Tablet de Daniel</h1><p class="sub">Started 42 min ago · 4 ms encode · 0 dropped frames</p>
+      <h1>Daniel\'s tablet</h1><p class="sub">Started 42 min ago · 4 ms encode · 0 dropped frames</p>
       <div class="hero-actions">
         <div class="stats">
           <div class="stat"><span>Resolution</span><b>1920x1200</b></div>
@@ -702,7 +702,7 @@ function heroHTML(){
         </div>
         <button class="btn danger lg" id="endStream" style="margin-left:6px">${ic('power','s18')}End stream</button>
       </div>`;
-    cl=`<div class="node cl"><div class="node-tile">${ic('tablet')}</div><div class="node-cap"><b>Tablet de Daniel</b><span>Streaming</span></div></div>`;
+    cl=`<div class="node cl"><div class="node-tile">${ic('tablet')}</div><div class="node-cap"><b>Daniel\'s tablet</b><span>Streaming</span></div></div>`;
     wire=`<span class="wire-line"></span><span class="wire-tag">40 Mbps · 3 ms</span>`;
   } else {
     left=`<div class="eyebrow" style="color:var(--error)"><span class="dot err"></span>Host offline</div>
@@ -723,7 +723,7 @@ function renderHero(){
   on('heroRefresh',()=>refresh());
   on('heroRetry',()=>{refresh(); setTimeout(()=>setState('idle'),500);});
   on('heroLogs',()=>toast('Logs are not part of this mockup'));
-  on('endStream',e=>confirmPop(e.currentTarget,'End the stream to Tablet de Daniel?','The game keeps running on this PC.','End stream',()=>{setState('idle');toast('Stream ended');}));
+  on('endStream',e=>confirmPop(e.currentTarget,'End the stream to Daniel\'s tablet?','The game keeps running on this PC.','End stream',()=>{setState('idle');toast('Stream ended');}));
   on('pinLater',()=>{setState('idle');toast('Request from Galaxy Tab S9 dismissed');});
   on('pinPair',()=>doPair());
   const pin=$('#pin');
@@ -877,7 +877,7 @@ function ctxMenu(anchor,i,ev){
 function howToPair(anchor){
   showPop(anchor,`<h4>Pair a device</h4><div class="steps">
     <div><i>1</i><span>Open Clue on your tablet.</span></div>
-    <div><i>2</i><span>Pick <b>PC-DE-PRUEBA</b> from the list.</span></div>
+    <div><i>2</i><span>Pick <b>TEST-PC</b> from the list.</span></div>
     <div><i>3</i><span>Type the PIN from the tablet here.</span></div></div>
     <div class="row"><button class="tb blue" data-x="ok">Got it</button></div>`);
   pop.querySelector('[data-x="ok"]').onclick=closePop;
@@ -978,7 +978,7 @@ function renderStatus(){
   if(s==='offline') h=`<span class="hb-status"><span class="dot err"></span>Not connected to the host</span><span class="hb-sep"></span><span class="hb-stream">ClueHost service is not responding</span><button class="hb-pair" id="hbRetry">${ic('refresh','s16')}Retry</button>`;
   else{
     h=`<span class="hb-status"><span class="dot good"></span>Connected</span><span class="hb-sep"></span>`;
-    if(s==='stream') h+=`<span class="hb-stream"><span class="bars"><i></i><i></i><i></i></span>Streaming to <b>Tablet de Daniel</b> · ${STREAM}</span><span class="meter" aria-hidden="true"><i></i></span>`;
+    if(s==='stream') h+=`<span class="hb-stream"><span class="bars"><i></i><i></i><i></i></span>Streaming to <b>Daniel\'s tablet</b> · ${STREAM}</span><span class="meter" aria-hidden="true"><i></i></span>`;
     else h+=`<span class="hb-stream">Not streaming</span>`;
     if(s==='pending') h+=`<button class="reqchip" id="hbReq">${ic('warning','s14')}1 pairing request</button>`;
     h+=`<span class="hb-sep"></span><button class="hb-pair" id="hbPair">${ic('link','s16')}Pair a device</button>`;
@@ -991,7 +991,7 @@ function renderStatus(){
   $('#hostBadge').hidden=s!=='pending'; $('#navBadge').hidden=s!=='pending'||S.page==='home';
   $('#hostChip').dataset.tip=s==='offline'?'Not connected · 2026.12.1':'Connected · Ready · 2026.12.1';
   $('#drawerDot').className='dot '+(s==='offline'?'err':'good');
-  $('#drawerHostSub').textContent=s==='offline'?'Not connected':s==='stream'?'Streaming to Tablet de Daniel':'Connected · Ready';
+  $('#drawerHostSub').textContent=s==='offline'?'Not connected':s==='stream'?'Streaming to Daniel\'s tablet':'Connected · Ready';
 }
 function renderHints(){
   const k=(keys,l)=>`<span class="hint"><span class="kbd-group">${keys.map(x=>`<kbd>${x}</kbd>`).join('')}</span>${l}</span>`;
@@ -1002,7 +1002,7 @@ function renderHints(){
 }
 function refresh(){
   const b=$('#heroRefresh')||$('#heroRetry'); if(b){b.classList.remove('spin'); void b.offsetWidth; b.classList.add('spin');}
-  toast(S.state==='offline'?'Reconnecting to the host':'Refreshed · PC-DE-PRUEBA is ready');
+  toast(S.state==='offline'?'Reconnecting to the host':'Refreshed · TEST-PC is ready');
 }
 
 /* ---------- settings data ---------- */
@@ -1065,7 +1065,7 @@ const SET=[
   bool('advanced','Stream security','Enable client pairing',true,''),
   sel('advanced','Stream security','LAN encryption mode',ED,0,'This determines when encryption will be used when streaming over your local network. Encryption can reduce streaming performance.'),
   sel('advanced','Stream security','WAN encryption mode',ED,1,'This determines when encryption will be used when streaming over the Internet. Encryption can reduce streaming performance.'),
-  txt('advanced','Identity and local behavior','ClueHost name','','PC-DE-PRUEBA','The name displayed by Moonlight. If not specified, the PC\u2019s hostname is used.'),
+  txt('advanced','Identity and local behavior','ClueHost name','','TEST-PC','The name displayed by Moonlight. If not specified, the PC\u2019s hostname is used.'),
   sel('advanced','Identity and local behavior','Log level',['Verbose','Debug','Info','Warning','Error','Fatal only','None'],2,'The minimum log level printed to standard out.')
 ];
 SET.forEach((s,i)=>{s.id=i; s.saved=s.val;});

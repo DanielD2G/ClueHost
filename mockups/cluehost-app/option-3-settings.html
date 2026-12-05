@@ -1,14 +1,14 @@
 <!DOCTYPE html>
 <!--
-  Option 3 — Ajustes. Two-pane console settings like Clue's settings screen.
+  Option 3 — Settings. Two-pane console settings like Clue's settings screen.
   Left: settings nav (pills radius 26, selected white 14 %, icon + label) with the 9
   sections, logo + "ClueHost" on top and the PC status at the bottom (green dot,
-  name, version, "Versión distinta" chip when mismatched). No global footer.
+  name, version, "Different version" chip when mismatched). No global footer.
   Right: page title + subtitle; a docked request bar (surface 95 % + 1px white 16 %,
   radius 22, soft #E8F1FF glow) that appears only while a request is pending and
-  collapses after success; then preference rows (radius 14, white 8 %): Estado,
-  DISPOSITIVOS (glyph, name, chip, "⋯" menu with inline Renombrar / Desemparejar),
-  dim "Desemparejar todos" row with inline confirmation.
+  collapses after success; then preference rows (radius 14, white 8 %): Status,
+  DEVICES (glyph, name, chip, "⋯" menu with inline Rename / Unpair),
+  dim "Unpair all" row with inline confirmation.
   Demo: PIN 1234 = success, anything else = pin_rejected.
   Identity: only identity colors. Green #3DDC97 only for online/success. No error
   color: errors = filled warning glyph in text-dim + shake + white text + chip.
@@ -16,11 +16,11 @@
   Proposed tokens: none.
   Icons: Material Symbols (Apache-2.0), filled, via Iconify.
 -->
-<html lang="es">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ClueHost · Ajustes</title>
+<title>ClueHost · Settings</title>
 <style>
   :root{
     /* mirror ui/cluehost-app/src/theme.rs */
@@ -177,55 +177,55 @@
 </head>
 <body>
 
-<div class="preview" role="group" aria-label="Estado de vista previa">
-  <span>Estado de vista previa</span>
+<div class="preview" role="group" aria-label="Preview state">
+  <span>Preview state</span>
   <div class="seg" id="seg">
-    <button data-s="reposo" aria-pressed="false">Reposo</button>
-    <button data-s="solicitud" aria-pressed="true">Solicitud</button>
+    <button data-s="reposo" aria-pressed="false">Idle</button>
+    <button data-s="solicitud" aria-pressed="true">Request</button>
     <button data-s="error" aria-pressed="false">Error</button>
-    <button data-s="exito" aria-pressed="false">Éxito</button>
-    <button data-s="offline" aria-pressed="false">Sin conexión</button>
-    <button data-s="vacio" aria-pressed="false">Vacío</button>
+    <button data-s="exito" aria-pressed="false">Success</button>
+    <button data-s="offline" aria-pressed="false">Offline</button>
+    <button data-s="vacio" aria-pressed="false">Empty</button>
   </div>
-  <label><input type="checkbox" id="mismatch"> Versión distinta</label>
+  <label><input type="checkbox" id="mismatch"> Different version</label>
 </div>
 
 <div class="win">
   <div class="titlebar"><span class="mini"></span>ClueHost<span class="ctl"><span>&#8211;</span><span>&#9633;</span><span>&#10005;</span></span></div>
   <div class="main">
-    <nav class="nav" aria-label="Secciones">
+    <nav class="nav" aria-label="Sections">
       <div class="brand">
         <span class="logo"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 21v-2h2v-2H4q-.825 0-1.412-.587T2 15V5q0-.825.588-1.412T4 3h16q.825 0 1.413.588T22 5v10q0 .825-.587 1.413T20 17h-6v2h2v2z"/></svg></span>
         <b>ClueHost</b>
       </div>
       <ul>
-        <li><button class="nav-item" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M11 17H7q-2.075 0-3.537-1.463T2 12t1.463-3.537T7 7h4v2H7q-1.25 0-2.125.875T4 12t.875 2.125T7 15h4zm-3-4v-2h8v2zm5 4v-2h4q1.25 0 2.125-.875T20 12t-.875-2.125T17 9h-4V7h4q2.075 0 3.538 1.463T22 12t-1.463 3.538T17 17z"/></svg>Emparejar</button></li>
+        <li><button class="nav-item" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M11 17H7q-2.075 0-3.537-1.463T2 12t1.463-3.537T7 7h4v2H7q-1.25 0-2.125.875T4 12t.875 2.125T7 15h4zm-3-4v-2h8v2zm5 4v-2h4q1.25 0 2.125-.875T20 12t-.875-2.125T17 9h-4V7h4q2.075 0 3.538 1.463T22 12t-1.463 3.538T17 17z"/></svg>Pair</button></li>
         <li><button class="nav-item"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4.588 19.413Q4 18.825 4 18t.588-1.412T6 16t1.413.588T8 18t-.587 1.413T6 20t-1.412-.587m6 0Q10 18.825 10 18t.588-1.412T12 16t1.413.588T14 18t-.587 1.413T12 20t-1.412-.587m6 0Q16 18.825 16 18t.588-1.412T18 16t1.413.588T20 18t-.587 1.413T18 20t-1.412-.587m-12-6Q4 12.825 4 12t.588-1.412T6 10t1.413.588T8 12t-.587 1.413T6 14t-1.412-.587m6 0Q10 12.825 10 12t.588-1.412T12 10t1.413.588T14 12t-.587 1.413T12 14t-1.412-.587m6 0Q16 12.825 16 12t.588-1.412T18 10t1.413.588T20 12t-.587 1.413T18 14t-1.412-.587m-12-6Q4 6.825 4 6t.588-1.412T6 4t1.413.588T8 6t-.587 1.413T6 8t-1.412-.587m6 0Q10 6.825 10 6t.588-1.412T12 4t1.413.588T14 6t-.587 1.413T12 8t-1.412-.587m6 0Q16 6.825 16 6t.588-1.412T18 4t1.413.588T20 6t-.587 1.413T18 8t-1.412-.587"/></svg>Apps</button></li>
         <li><button class="nav-item"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 20q-.825 0-1.412-.587T2 18V6q0-.825.588-1.412T4 4h12q.825 0 1.413.588T18 6v4.5l4-4v11l-4-4V18q0 .825-.587 1.413T16 20z"/></svg>Video</button></li>
         <li><button class="nav-item"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 21v-2l1-1H4q-.825 0-1.412-.587T2 16V5q0-.825.588-1.412T4 3h16q.825 0 1.413.588T22 5v11q0 .825-.587 1.413T20 18h-3l1 1v2z"/></svg>Display</button></li>
-        <li><button class="nav-item"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4.55 19q-1.275 0-1.975-.888T2.050 15.95l1.05-7.5q.225-1.5 1.338-2.475T7.05 5h9.9q1.5 0 2.613.975T20.9 8.45l1.05 7.5q.175 1.275-.525 2.163T19.45 19q-.525 0-.975-.187t-.825-.563L15.4 16H8.6l-2.25 2.25q-.375.375-.825.563T4.55 19m13.163-6.288Q18 12.425 18 12t-.288-.712T17 11t-.712.288T16 12t.288.713T17 13t.713-.288m-2-3Q16 9.426 16 9t-.288-.712T15 8t-.712.288T14 9t.288.713T15 10t.713-.288M7.75 13h1.5v-1.750H11v-1.5H9.25V8h-1.5v1.75H6v1.5h1.75z"/></svg>Entrada</button></li>
+        <li><button class="nav-item"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4.55 19q-1.275 0-1.975-.888T2.050 15.95l1.05-7.5q.225-1.5 1.338-2.475T7.05 5h9.9q1.5 0 2.613.975T20.9 8.45l1.05 7.5q.175 1.275-.525 2.163T19.45 19q-.525 0-.975-.187t-.825-.563L15.4 16H8.6l-2.25 2.25q-.375.375-.825.563T4.55 19m13.163-6.288Q18 12.425 18 12t-.288-.712T17 11t-.712.288T16 12t.288.713T17 13t.713-.288m-2-3Q16 9.426 16 9t-.288-.712T15 8t-.712.288T14 9t.288.713T15 10t.713-.288M7.75 13h1.5v-1.750H11v-1.5H9.25V8h-1.5v1.75H6v1.5h1.75z"/></svg>Input</button></li>
         <li><button class="nav-item"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M14 20.725v-2.05q2.25-.65 3.625-2.5t1.375-4.2t-1.375-4.2T14 5.275v-2.05q3.1.7 5.050 3.138T21 11.975t-1.95 5.613T14 20.725M3 15V9h4l5-5v16l-5-5zm11 1V7.95q1.175.55 1.838 1.65T16.5 12q0 1.275-.663 2.363T14 16"/></svg>Audio</button></li>
-        <li><button class="nav-item"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M11 21v-6h2v2h8v2h-8v2zm-8-2v-2h6v2zm4-4v-2H3v-2h4V9h2v6zm4-2v-2h10v2zm4-4V3h2v2h4v2h-4v2zM3 7V5h10v2z"/></svg>Avanzado</button></li>
+        <li><button class="nav-item"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M11 21v-6h2v2h8v2h-8v2zm-8-2v-2h6v2zm4-4v-2H3v-2h4V9h2v6zm4-2v-2h10v2zm4-4V3h2v2h4v2h-4v2zM3 7V5h10v2z"/></svg>Advanced</button></li>
         <li><button class="nav-item"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 18h8v-2H8zm0-4h8v-2H8zm-2 8q-.825 0-1.412-.587T4 20V4q0-.825.588-1.412T6 2h8l6 6v12q0 .825-.587 1.413T18 22zm7-13h5l-5-5z"/></svg>Logs</button></li>
-        <li><button class="nav-item"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="m17.15 20.7l-6.05-6.1q-.5.2-1.012.3T9 15q-2.5 0-4.25-1.75T3 9q0-.9.25-1.712t.7-1.538L7.6 9.4l1.8-1.8l-3.65-3.65q.725-.45 1.538-.7T9 3q2.5 0 4.25 1.75T15 9q0 .575-.1 1.088t-.3 1.012l6.1 6.050q.3.3.3.725t-.3.725l-2.1 2.1q-.3.3-.725.3t-.725-.3"/></svg>Mantenimiento</button></li>
+        <li><button class="nav-item"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="m17.15 20.7l-6.05-6.1q-.5.2-1.012.3T9 15q-2.5 0-4.25-1.75T3 9q0-.9.25-1.712t.7-1.538L7.6 9.4l1.8-1.8l-3.65-3.65q.725-.45 1.538-.7T9 3q2.5 0 4.25 1.75T15 9q0 .575-.1 1.088t-.3 1.012l6.1 6.050q.3.3.3.725t-.3.725l-2.1 2.1q-.3.3-.725.3t-.725-.3"/></svg>Maintenance</button></li>
       </ul>
       <div class="pc" id="pc"></div>
     </nav>
 
     <section class="content" id="content">
-      <h1>Emparejar</h1>
-      <p class="lede">Vinculá tus tablets y teles con esta PC para jugar desde Clue.</p>
+      <h1>Pair</h1>
+      <p class="lede">Link your tablets and TVs to this PC to play from Clue.</p>
 
       <div class="bar-wrap" id="barWrap">
         <div>
-          <div class="bar" role="region" aria-label="Solicitud de emparejamiento">
+          <div class="bar" role="region" aria-label="Pairing request">
             <div class="bar-head">
               <span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 23q-.825 0-1.412-.587T3 21V3q0-.825.588-1.412T5 1h14q.825 0 1.413.588T21 3v18q0 .825-.587 1.413T19 23zm5-3h4v-1h-4zm-5-4h14V6H5z"/></svg></span>
               <div>
-                <h2>Escribí el PIN que muestra la tablet</h2>
-                <p>Un dispositivo quiere emparejarse. Ingresá el PIN que muestra la tablet.</p>
+                <h2>Type the PIN the tablet shows</h2>
+                <p>A device wants to pair. Enter the PIN the tablet shows.</p>
               </div>
-              <button class="btn ghost" id="later">Ahora no</button>
+              <button class="btn ghost" id="later">Not now</button>
             </div>
             <div class="bar-controls">
               <div>
@@ -235,10 +235,10 @@
                 </div>
               </div>
               <div>
-                <label class="fl" for="devName">Nombre del dispositivo</label>
+                <label class="fl" for="devName">Device name</label>
                 <input class="field" id="devName" value="Tablet" maxlength="40" autocomplete="off">
               </div>
-              <button class="btn primary" id="pair" disabled>Emparejar</button>
+              <button class="btn primary" id="pair" disabled>Pair</button>
             </div>
             <div class="msg" id="msg" aria-live="polite"></div>
           </div>
@@ -249,14 +249,14 @@
         <div class="row tall" id="statusRow"></div>
       </div>
 
-      <div class="label">DISPOSITIVOS <span id="count"></span></div>
+      <div class="label">DEVICES <span id="count"></span></div>
       <div class="rows" id="devices"></div>
     </section>
   </div>
 
   <div class="menu" id="menu" role="menu" hidden>
-    <button role="menuitem" data-act="rename"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 21v-4.25L16.2 3.575q.3-.275.663-.425t.762-.15t.775.15t.65.45L20.425 5q.3.275.438.65T21 6.4q0 .4-.137.763t-.438.662L7.25 21zM17.6 7.8L19 6.4L17.6 5l-1.4 1.4z"/></svg>Renombrar</button>
-    <button role="menuitem" data-act="unpair"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="m19.25 16.45l-1.5-1.55q1-.275 1.625-1.063T20 12q0-1.25-.875-2.125T17 9h-4V7h4q2.075 0 3.538 1.463T22 12q0 1.425-.737 2.625T19.250 16.45M15.85 13l-2-2H16v2zm3.95 9.6L1.4 4.2l1.4-1.4l18.4 18.4zM11 17H7q-2.075 0-3.537-1.463T2 12q0-1.725 1.050-3.075t2.7-1.775L7.6 9H7q-1.25 0-2.125.875T4 12t.875 2.125T7 15h4zm-3-4v-2h1.625l1.975 2z"/></svg>Desemparejar</button>
+    <button role="menuitem" data-act="rename"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 21v-4.25L16.2 3.575q.3-.275.663-.425t.762-.15t.775.15t.65.45L20.425 5q.3.275.438.65T21 6.4q0 .4-.137.763t-.438.662L7.25 21zM17.6 7.8L19 6.4L17.6 5l-1.4 1.4z"/></svg>Rename</button>
+    <button role="menuitem" data-act="unpair"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="m19.25 16.45l-1.5-1.55q1-.275 1.625-1.063T20 12q0-1.25-.875-2.125T17 9h-4V7h4q2.075 0 3.538 1.463T22 12q0 1.425-.737 2.625T19.250 16.45M15.85 13l-2-2H16v2zm3.95 9.6L1.4 4.2l1.4-1.4l18.4 18.4zM11 17H7q-2.075 0-3.537-1.463T2 12q0-1.725 1.050-3.075t2.7-1.775L7.6 9H7q-1.25 0-2.125.875T4 12t.875 2.125T7 15h4zm-3-4v-2h1.625l1.975 2z"/></svg>Unpair</button>
   </div>
 </div>
 
@@ -273,9 +273,9 @@
     cloudOff:'<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M19.8 22.6L17.15 20H6.5q-2.3 0-3.9-1.6T1 14.5q0-1.925 1.188-3.425T5.25 9.15q.075-.2.15-.387t.15-.413L1.4 4.2l1.4-1.4l18.4 18.4zm1.8-3.850L8.05 5.225q.875-.6 1.863-.912T12 4q2.925 0 4.963 2.038T19 11q1.725.2 2.863 1.488T23 15.5q0 .975-.375 1.813T21.6 18.75"/></svg>'
   };
   var DEFAULT_DEVICES = [
-    {id:1,name:'Tablet de Daniel',kind:'tablet',online:true},
-    {id:2,name:'Tele del living',kind:'tv',online:false},
-    {id:3,name:'Notebook de la oficina con un nombre bastante largo',kind:'laptop',online:false}
+    {id:1,name:"Daniel's tablet",kind:'tablet',online:true},
+    {id:2,name:'Living room TV',kind:'tv',online:false},
+    {id:3,name:'Office notebook with a rather long name',kind:'laptop',online:false}
   ];
   var S = {online:true, mismatch:false, request:false, dismissed:false, pin:'', msg:null, devices:[], editing:null, confirmAll:false, newId:null};
   var nextId = 10, collapseTimer = null, busyTimer = null, menuFor = null;
@@ -287,9 +287,9 @@
   function clone(a){return a.map(function(d){return {id:d.id,name:d.name,kind:d.kind,online:d.online}})}
 
   function renderPc(){
-    var h = '<div class="line"><span class="dot'+(S.online?'':' off')+'"></span><span class="name">PC-DE-PRUEBA</span></div>';
-    h += '<div class="sub">'+(S.online ? '2026.12.1-test' : 'Sin conexión al host')+'</div>';
-    if (S.mismatch) h += '<span class="chip" title="Esta app es más nueva que el host">Versión distinta</span><div class="sub">Esta app es más nueva que el host</div>';
+    var h = '<div class="line"><span class="dot'+(S.online?'':' off')+'"></span><span class="name">TEST-PC</span></div>';
+    h += '<div class="sub">'+(S.online ? '2026.12.1-test' : 'No connection to the host')+'</div>';
+    if (S.mismatch) h += '<span class="chip" title="This app is newer than the host">Different version</span><div class="sub">This app is newer than the host</div>';
     $('pc').innerHTML = h;
   }
 
@@ -309,32 +309,32 @@
     }
     var busy = S.msg === 'busy', done = S.msg === 'success';
     pairBtn.disabled = busy || done || S.pin.length !== 4 || !nameEl.value.trim();
-    pairBtn.innerHTML = busy ? '<span class="spin" aria-hidden="true"></span>Emparejando…' : 'Emparejar';
+    pairBtn.innerHTML = busy ? '<span class="spin" aria-hidden="true"></span>Pairing…' : 'Pair';
     nameEl.disabled = busy || done;
     var m = '';
-    if (S.msg === 'error') m = '<span class="warn">'+ICON.warn+'</span><span>El PIN no coincide. Revisalo en la tablet.</span><span class="chip">PIN rechazado</span>';
-    else if (S.msg === 'none') m = '<span class="warn">'+ICON.warn+'</span><span>No hay ninguna solicitud de emparejamiento.</span><span class="chip">Sin solicitud</span>';
-    else if (done) m = '<span class="ok">'+ICON.check+'</span><span>Listo, dispositivo emparejado.</span>';
-    else m = '<span class="hint">Podés pegar el PIN. Probá con 1234.</span>';
+    if (S.msg === 'error') m = '<span class="warn">'+ICON.warn+'</span><span>The PIN doesn\'t match. Check it on the tablet.</span><span class="chip">PIN rejected</span>';
+    else if (S.msg === 'none') m = '<span class="warn">'+ICON.warn+'</span><span>There is no pairing request.</span><span class="chip">No request</span>';
+    else if (done) m = '<span class="ok">'+ICON.check+'</span><span>Done, device paired.</span>';
+    else m = '<span class="hint">You can paste the PIN. Try 1234.</span>';
     msgEl.innerHTML = m;
   }
 
   function renderStatus(){
     var r = $('statusRow'), t, s, right;
     if (!S.online){
-      t='Estado'; s='No hay conexión con el host. Reintentando…';
-      right='<span class="chip"><span class="dot off"></span>Sin conexión</span>';
+      t='Status'; s='There is no connection to the host. Retrying…';
+      right='<span class="chip"><span class="dot off"></span>Offline</span>';
     } else if (S.request && S.dismissed){
-      t='Estado'; s='Un dispositivo quiere emparejarse.';
-      right='<span class="chip">1 solicitud</span><button class="btn sec" id="reopen">Ingresar PIN</button>';
+      t='Status'; s='A device wants to pair.';
+      right='<span class="chip">1 request</span><button class="btn sec" id="reopen">Enter PIN</button>';
     } else if (S.request){
-      t='Estado'; s='Ingresá el PIN arriba para terminar.';
-      right='<span class="chip">1 solicitud</span>';
+      t='Status'; s='Enter the PIN above to finish.';
+      right='<span class="chip">1 request</span>';
     } else {
-      t='Estado'; s='Abrí Clue en la tablet y elegí esta PC.';
-      right='<span class="chip"><span class="dot"></span>En línea</span>';
+      t='Status'; s='Open Clue on the tablet and choose this PC.';
+      right='<span class="chip"><span class="dot"></span>Online</span>';
     }
-    r.innerHTML = '<div class="grow"><div class="t">'+t+' — '+(S.online ? (S.request ? 'Solicitud pendiente' : 'Esperando solicitud') : 'Sin conexión al host')+'</div><div class="s">'+s+'</div></div>'+right;
+    r.innerHTML = '<div class="grow"><div class="t">'+t+' — '+(S.online ? (S.request ? 'Pending request' : 'Waiting for request') : 'No connection to the host')+'</div><div class="s">'+s+'</div></div>'+right;
     var ro = $('reopen');
     if (ro) ro.onclick = function(){ S.dismissed=false; render(true); pinEl.focus(); };
   }
@@ -343,25 +343,25 @@
     var box = $('devices'), h = '';
     $('count').textContent = S.devices.length ? String(S.devices.length) : '';
     if (!S.devices.length){
-      h = '<div class="row empty">Ningún dispositivo emparejado.</div>';
+      h = '<div class="row empty">No paired devices.</div>';
     } else {
       S.devices.forEach(function(d){
         h += '<div class="row'+(S.online?'':' offline')+(d.id===S.newId?' new':'')+'" data-id="'+d.id+'">';
         h += '<span class="glyph">'+ICON[d.kind]+'</span>';
         if (S.editing === d.id){
-          h += '<input class="rename" value="'+esc(d.name)+'" aria-label="Nuevo nombre" maxlength="60">';
+          h += '<input class="rename" value="'+esc(d.name)+'" aria-label="New name" maxlength="60">';
         } else {
           h += '<div class="grow"><div class="t" title="'+esc(d.name)+'">'+esc(d.name)+'</div></div>';
-          if (d.online) h += '<span class="chip chip-conn"><span class="dot"></span>Conectado</span>';
+          if (d.online) h += '<span class="chip chip-conn"><span class="dot"></span>Connected</span>';
         }
-        h += '<button class="icon-btn" data-more="'+d.id+'" aria-haspopup="menu" aria-expanded="'+(menuFor===d.id)+'" aria-label="Opciones de '+esc(d.name)+'">'+ICON.more+'</button>';
+        h += '<button class="icon-btn" data-more="'+d.id+'" aria-haspopup="menu" aria-expanded="'+(menuFor===d.id)+'" aria-label="Options for '+esc(d.name)+'">'+ICON.more+'</button>';
         h += '</div>';
       });
       if (S.confirmAll){
-        h += '<div class="row dim confirm"><div class="grow"><div class="t">¿Desemparejar los '+S.devices.length+' dispositivos?</div><div class="s">Vas a tener que emparejarlos de nuevo.</div></div>'+
-             '<button class="btn sec" id="cancelAll">Cancelar</button><button class="btn sec" id="doAll">Desemparejar todos</button></div>';
+        h += '<div class="row dim confirm"><div class="grow"><div class="t">Unpair the '+S.devices.length+' devices?</div><div class="s">You\'ll have to pair them again.</div></div>'+
+             '<button class="btn sec" id="cancelAll">Cancel</button><button class="btn sec" id="doAll">Unpair all</button></div>';
       } else {
-        h += '<div class="row dim" id="askAll" role="button" tabindex="0"><span class="glyph" style="background:transparent">'+ICON.unlink+'</span><div class="grow"><div class="t">Desemparejar todos</div></div></div>';
+        h += '<div class="row dim" id="askAll" role="button" tabindex="0"><span class="glyph" style="background:transparent">'+ICON.unlink+'</span><div class="grow"><div class="t">Unpair all</div></div></div>';
       }
     }
     box.innerHTML = h;

@@ -1,8 +1,8 @@
-//! Cliente del canal de control local de ClueHost (named pipe, un JSON por linea).
+//! Client for ClueHost's local control channel (named pipe, one JSON per line).
 //!
-//! `ClientHandle::spawn` arranca un hilo con su propio runtime tokio, conecta al pipe,
-//! manda `host.hello`, reenvia eventos y reconecta solo. Las llamadas (`call`) son
-//! independientes del ejecutor del llamador: solo usan canales y no necesitan tokio.
+//! `ClientHandle::spawn` starts a thread with its own tokio runtime, connects to the pipe,
+//! sends `host.hello`, forwards events and reconnects on its own. Calls (`call`) are
+//! independent of the caller's executor: they only use channels and don't need tokio.
 
 use cluehost_proto::{
     decode_line, encode_request, ErrorBody, Hello, Incoming, Request, MAX_LINE_BYTES,
@@ -21,18 +21,18 @@ use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAG_OVERLAPPED, FILE_WRITE_DATA, OPEN_EXISTING,
 };
 
-/// Plazo de una llamada sin respuesta.
+/// Timeout for a call with no response.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Plazo para llamadas que escriben a disco o convierten imagenes (`settings.set`,
-/// `apps.set_cover`), con `call_with_timeout`.
+/// Timeout for calls that write to disk or convert images (`settings.set`,
+/// `apps.set_cover`), with `call_with_timeout`.
 pub const SLOW_CALL_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ConnectionState {
     Connecting,
-    /// Conectado y con `host.hello` respondido (aunque `protocol` no coincida con
-    /// `PROTOCOL_VERSION`: la app decide si avisa).
+    /// Connected and with `host.hello` answered (even if `protocol` doesn't match
+    /// `PROTOCOL_VERSION`: the app decides whether to warn).
     Connected(Hello),
     Disconnected,
 }
@@ -46,12 +46,12 @@ pub enum ClientEvent {
 struct CallMsg {
     cmd: String,
     args: Value,
-    /// `None`: el plazo del cliente.
+    /// `None`: the client's timeout.
     timeout: Option<Duration>,
     reply: oneshot::Sender<Result<Value, ErrorBody>>,
 }
 
-/// Asa clonable hacia el hilo del cliente. Al soltar todas las copias el hilo termina.
+/// Cloneable handle to the client thread. Dropping every copy ends the thread.
 #[derive(Clone)]
 pub struct ClientHandle {
     tx: mpsc::UnboundedSender<CallMsg>,
@@ -65,8 +65,8 @@ fn err(code: &str, message: &str) -> ErrorBody {
 }
 
 impl ClientHandle {
-    /// Arranca un hilo propio con un runtime tokio de un hilo. Conecta a `pipe_name`,
-    /// manda `host.hello` al conectar y reintenta cada `retry` si no hay servidor o se corta.
+    /// Starts its own thread with a single-threaded tokio runtime. Connects to `pipe_name`,
+    /// sends `host.hello` on connect and retries every `retry` if there is no server or it drops.
     pub fn spawn(
         pipe_name: &str,
         retry: Duration,
@@ -74,7 +74,7 @@ impl ClientHandle {
         Self::spawn_with_timeout(pipe_name, retry, CALL_TIMEOUT)
     }
 
-    /// Como `spawn`, con plazo de llamada configurable (para pruebas).
+    /// Like `spawn`, with a configurable call timeout (for tests).
     pub fn spawn_with_timeout(
         pipe_name: &str,
         retry: Duration,
@@ -103,12 +103,12 @@ impl ClientHandle {
         (ClientHandle { tx }, ev_rx)
     }
 
-    /// Error code "disconnected" si no hay conexion; sin respuesta a tiempo, "timeout".
+    /// Error code "disconnected" if there is no connection; no response in time, "timeout".
     pub async fn call(&self, cmd: &str, args: Value) -> Result<Value, ErrorBody> {
         self.send_call(cmd, args, None).await
     }
 
-    /// Como `call`, con plazo propio para esta llamada.
+    /// Like `call`, with its own timeout for this call.
     pub async fn call_with_timeout(
         &self,
         cmd: &str,
@@ -170,7 +170,7 @@ struct Worker {
 
 impl Worker {
     fn emit(&self, ev: ClientEvent) {
-        // Si la app soltó el receptor no hay a quien avisar; seguimos sirviendo llamadas.
+        // If the app dropped the receiver there is nobody to notify; we keep serving calls.
         let _ = self.events.try_send(ev);
     }
 
@@ -196,8 +196,8 @@ impl Worker {
         }
     }
 
-    /// Espera `retry` contestando "disconnected" a las llamadas que lleguen.
-    /// Devuelve false si ya no quedan asas.
+    /// Waits `retry`, answering "disconnected" to calls that arrive.
+    /// Returns false if no handles are left.
     async fn wait_retry(&mut self) -> bool {
         let sleep = tokio::time::sleep(self.retry);
         tokio::pin!(sleep);
@@ -282,10 +282,10 @@ impl Worker {
         end
     }
 
-    /// Procesa una linea del host. Devuelve false si hay que cortar la conexion.
+    /// Processes a line from the host. Returns false if the connection must be cut.
     fn on_line(&mut self, line: &str, pending: &mut HashMap<u64, Pending>) -> bool {
-        // Lineas ilegibles o de forma desconocida se ignoran: un host mas nuevo puede
-        // agregar mensajes que este cliente no entiende.
+        // Unreadable lines or lines of unknown shape are ignored: a newer host can
+        // add messages this client doesn't understand.
         match decode_line(line) {
             Ok(Incoming::Response {
                 id: Some(id),
@@ -325,7 +325,7 @@ impl Worker {
     }
 }
 
-/// Vence las llamadas con plazo cumplido. Devuelve false si venció el hello.
+/// Expires calls whose timeout has passed. Returns false if the hello expired.
 fn expire(pending: &mut HashMap<u64, Pending>) -> bool {
     let now = Instant::now();
     let expired: Vec<u64> = pending
@@ -353,7 +353,7 @@ async fn sleep_until_opt(deadline: Option<Instant>) {
     }
 }
 
-/// Lee lineas con tope `MAX_LINE_BYTES`; una linea mas larga corta la conexion.
+/// Reads lines capped at `MAX_LINE_BYTES`; a longer line cuts the connection.
 async fn read_loop<R: AsyncRead + Unpin>(rd: R, tx: mpsc::Sender<ReadMsg>) {
     let mut rd = BufReader::new(rd);
     let mut buf: Vec<u8> = Vec::new();
@@ -396,17 +396,17 @@ async fn write_loop<W: AsyncWrite + Unpin>(mut wr: W, mut rx: mpsc::UnboundedRec
     }
 }
 
-/// Abre el pipe pidiendo solo `GENERIC_READ | FILE_WRITE_DATA`.
+/// Opens the pipe asking only for `GENERIC_READ | FILE_WRITE_DATA`.
 ///
-/// El host da al usuario de la consola `0x0012019B`, sin `FILE_CREATE_PIPE_INSTANCE`;
-/// `ClientOptions::open` de tokio pide `GENERIC_WRITE`, que incluye ese derecho y
-/// seria denegado, asi que se usa `CreateFileW` directamente.
+/// The host gives the console user `0x0012019B`, without `FILE_CREATE_PIPE_INSTANCE`;
+/// tokio's `ClientOptions::open` asks for `GENERIC_WRITE`, which includes that right and
+/// would be denied, so `CreateFileW` is used directly.
 async fn open_pipe(name: &str) -> io::Result<NamedPipeClient> {
     let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
     let mut attempts = 0;
     loop {
-        // SAFETY: `wide` es una cadena UTF-16 terminada en cero y viva durante la llamada;
-        // los punteros opcionales son nulos.
+        // SAFETY: `wide` is a NUL-terminated UTF-16 string, alive during the call;
+        // the optional pointers are null.
         let handle = unsafe {
             CreateFileW(
                 wide.as_ptr(),
@@ -419,14 +419,14 @@ async fn open_pipe(name: &str) -> io::Result<NamedPipeClient> {
             )
         };
         if handle != INVALID_HANDLE_VALUE {
-            // SAFETY: `handle` es un HANDLE de pipe valido, recien abierto con
-            // FILE_FLAG_OVERLAPPED y que nadie mas posee; `NamedPipeClient` toma
-            // la propiedad y lo cierra al soltarse. Estamos dentro de un runtime tokio.
+            // SAFETY: `handle` is a valid pipe HANDLE, just opened with
+            // FILE_FLAG_OVERLAPPED and owned by nobody else; `NamedPipeClient` takes
+            // ownership and closes it when dropped. We are inside a tokio runtime.
             return unsafe { NamedPipeClient::from_raw_handle(handle as RawHandle) };
         }
         let e = io::Error::last_os_error();
         attempts += 1;
-        // Todas las instancias ocupadas: reintento breve antes de rendirse.
+        // Every instance busy: a short retry before giving up.
         if e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) && attempts < 20 {
             tokio::time::sleep(Duration::from_millis(50)).await;
             continue;

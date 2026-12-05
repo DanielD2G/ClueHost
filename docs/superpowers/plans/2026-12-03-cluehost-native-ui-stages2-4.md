@@ -8,12 +8,12 @@
 
 **Tech Stack:** C++ (MSYS2 UCRT64, CMake/Ninja, nlohmann::json, GTest); Rust 1.100.1 MSVC, `gpui` (gpui-pre 0.3.15, renamed) + `gpui-component` 0.12, `serde_json`, plus `ureq` (new, exact pin) for the release check.
 
-**Spec:** `docs/superpowers/specs/2026-12-02-cluehost-native-ui-design.md` (sections "Canal de control", "Ajustes", "Apps", "Actualizar", stages 2–4). Stage-1 plan for conventions: `docs/superpowers/plans/2026-12-02-cluehost-native-ui-stage1.md`.
+**Spec:** `docs/superpowers/specs/2026-12-02-cluehost-native-ui-design.md` (sections "Control channel", "Settings", "Apps", "Update", stages 2–4). Stage-1 plan for conventions: `docs/superpowers/plans/2026-12-02-cluehost-native-ui-stage1.md`.
 
 ## Rulings made while planning (the user asked to run without stopping)
 
-- **English UI** (user, 2026-12-03) overrides the spec's "la app va en español". Schema labels are English, taken from the web's English locale.
-- **No parser deletions in this plan.** The spec puts "borrado de claves de cosas que ya no existen" in stage 2. It touches encoder code, and `steam_enabled`/`playnite_enabled` are in the installed `sunshine.conf`, so it moves to stage 5 together with the web removal. Excluded keys are simply absent from the schema. If that's wrong, the cost is that dead keys stay parsed a little longer.
+- **English UI** (user, 2026-12-03) overrides the spec's "the app is in Spanish". Schema labels are English, taken from the web's English locale.
+- **No parser deletions in this plan.** The spec puts "removal of keys for things that no longer exist" in stage 2. It touches encoder code, and `steam_enabled`/`playnite_enabled` are in the installed `sunshine.conf`, so it moves to stage 5 together with the web removal. Excluded keys are simply absent from the schema. If that's wrong, the cost is that dead keys stay parsed a little longer.
 - **The schema is a JSON asset**, `src_assets/common/assets/clue/settings_schema.json`, installed to `C:\ClueHost\assets\clue\`. The host reads it and serves it. It "lives in the host" as the spec asks, without hand-writing about 130 entries in C++.
 - **All five settings pages are rendered from the schema.** A schema section is the "hand-built" curation of keys. Display and Audio get device pickers through special field kinds.
 - **Live logs are polled by byte offset** (`logs.read`), not pushed by a new Boost.Log sink. A sink would run inside the logging path of the streaming process. If that's wrong, the cost is about 1 s of log latency.
@@ -405,7 +405,7 @@
 ### Task 9: Install, real-host check, docs
 
 **Files:**
-- Modify: `docs/clue/ROADMAP.md` (the "App nativa" row: stages 2–4 done), `docs/superpowers/specs/2026-12-02-cluehost-native-ui-design.md` (a short "Cambios" note: English UI, parser cleanup moved to stage 5, polling logs, update check only)
+- Modify: `docs/clue/ROADMAP.md` (the "Native app" row: stages 2–4 done), `docs/superpowers/specs/2026-12-02-cluehost-native-ui-design.md` (a short "Changes" note: English UI, parser cleanup moved to stage 5, polling logs, update check only)
 
 - [ ] **Step 1:** Build the host (`ninja -C build sunshine sunshinesvc`), then run `tools/clue/install.sh`. The user approved installs in this session, but **check first that no stream is active** (`/c/ClueHost/cluehostctl.exe status` → `"streaming":false`). If one is active, wait and re-check every 2 minutes. Start the service, then start `C:\ClueHost\cluehost-app.exe`.
 - [ ] **Step 2:** Against the real host, run the CLI to check `settings.schema`, `settings.get`, `devices.displays`, `devices.audio_sinks`, `apps.list`, `logs.read` and `maintenance.status` (extend `cluehostctl` with a generic `call <cmd> [json-args]` subcommand and a test for it). Capture each page of the real app window. No input automation.

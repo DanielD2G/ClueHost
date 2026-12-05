@@ -1,7 +1,7 @@
-// Plantilla: build.rs reemplaza los @...@ y compila la copia de OUT_DIR.
+// Template: build.rs replaces the @...@ and compiles the copy in OUT_DIR.
 #include <winver.h>
 
-// Ícono de la app (el primero del .exe es el que muestra el Explorador).
+// App icon (the first one in the .exe is the one Explorer shows).
 1 ICON "@ICON_PATH@"
 
 VS_VERSION_INFO VERSIONINFO

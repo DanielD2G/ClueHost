@@ -1,98 +1,98 @@
-# Decisión — ClueHost app nativa (shell + Emparejar)
+# Decision — ClueHost native app (shell + Pair)
 
-## Votos de los críticos (top 3 de cada uno)
-- UX: F, B, A (endurecida). C y E se funden en otras.
-- Marca: C, A, F. B "tímida". D pide arte nuevo.
-- Front-end: B, C, A. F frágil (segunda ventana anclada a la bandeja = Win32 fuera de GPUI). Sumó "barra de solicitud acoplada" (B-lite).
+## Critics' votes (top 3 from each)
+- UX: F, B, A (hardened). C and E merge into others.
+- Brand: C, A, F. B "timid". D asks for new art.
+- Front-end: B, C, A. F fragile (a second window anchored to the tray = Win32 outside GPUI). Added a "docked request bar" (B-lite).
 
-A aparece en los tres. C en dos. B y F en dos cada una, pero B es lo más parecido a hoy y F cuesta una segunda superficie.
+A shows up in all three. C in two. B and F in two each, but B is the closest to today and F costs a second surface.
 
-## Elegidas
-1. **Consola** (A endurecida + "el dispositivo es la tarjeta"). Barra superior tipo Clue, la PC como tarjeta-portada. La solicitud aparece como una segunda tarjeta-portada con el PIN encima. Sin sidebar.
-2. **Momento** (C). Sidebar de píldoras en reposo, casi vacío y calmo. Al llegar la solicitud, la ventana entera se vuelve un escenario de PIN gigante (sin nav ni pie, con una línea de estado mínima). Autoenvío al 4.º dígito.
-3. **Ajustes** (E + barra acoplada de front-end). Dos paneles como los ajustes de Clue (nav radio 26, filas radio 14). La solicitud es una barra acoplada arriba de la lista, sin modal. Es la más barata y la que mejor escala a las 9 secciones.
+## Chosen
+1. **Console** (hardened A + "the device is the card"). A Clue-style top bar, the PC as a cover card. The request appears as a second cover card with the PIN on top. No sidebar.
+2. **Moment** (C). A pill sidebar at rest, almost empty and calm. When the request arrives, the whole window becomes a giant PIN stage (no nav or footer, with a minimal status line). Auto-submit on the 4th digit.
+3. **Settings** (E + the front-end's docked bar). Two panes like Clue's settings (nav radius 26, rows radius 14). The request is a bar docked above the list, no modal. It is the cheapest and the one that scales best to the 9 sections.
 
-Diversidad: cambian la navegación (barra superior / sidebar que desaparece / sidebar fija de ajustes), el momento del PIN (tarjeta morfada / takeover de ventana / barra acoplada) y la agrupación (tarjetas / vacío+escenario / filas).
+Diversity: they change the navigation (top bar / sidebar that disappears / fixed settings sidebar), the PIN moment (morphed card / window takeover / docked bar) and the grouping (cards / empty+stage / rows).
 
-## Descartadas
-- **B**: queda contenida en C (takeover) y en 3 (sidebar). Sola es "la de hoy pintada".
-- **D**: suma un clic por sección y pide 8 ilustraciones.
-- **F** (mini-ventana en la bandeja): la UX la puso primera, pero cuesta una segunda ventana con plumbing Win32. **Para después**: un toast nativo de Windows con la acción "Ingresar PIN" que abra la ventana en el estado de solicitud. Funciona con cualquiera de las 3.
+## Discarded
+- **B**: contained in C (takeover) and in 3 (sidebar). On its own it is "today's, repainted".
+- **D**: adds a click per section and asks for 8 illustrations.
+- **F** (mini-window in the tray): UX put it first, but it costs a second window with Win32 plumbing. **For later**: a native Windows toast with an "Enter PIN" action that opens the window in the request state. Works with any of the 3.
 
-## Hechos que limitan las 3
-- El host **no** manda el nombre del dispositivo que pide emparejar (`pairing.pin_required` sin datos, `pairing.pending` es bool). El titular es una acción ("Escribí el PIN que muestra la tablet"), no un nombre. El nombre lo escribe el usuario (default "Tablet").
-- No hay rechazo en el protocolo. "Ahora no" o Esc solo cierran localmente. La solicitud sigue visible como chip o píldora hasta que el host la limpie.
-- **Errores sin color nuevo**: glifo relleno de advertencia en text-dim + sacudida y vaciado de las casillas + texto blanco con la causa + chip blanco 20 %. #FFB4AB queda fuera.
-- **Verde #3DDC97** (del logo de Clue) solo para "en línea / listo / éxito". El punto de estado deja de usar el acento.
-- Fondo con glow radial #1C3550 en todas (en GPUI se hornea como PNG).
-- No se usan sombras negras. La profundidad sale del glow #E8F1FF y los degradados.
+## Facts that constrain all 3
+- The host does **not** send the name of the device asking to pair (`pairing.pin_required` without data, `pairing.pending` is a bool). The headline is an action ("Type the PIN the tablet shows"), not a name. The user types the name (default "Tablet").
+- There is no decline in the protocol. "Not now" or Esc only close locally. The request stays visible as a chip or pill until the host clears it.
+- **Errors without a new color**: filled warning glyph in text-dim + shake and emptying of the boxes + white text with the cause + 20 % white chip. #FFB4AB stays out.
+- **Green #3DDC97** (from the Clue logo) only for "online / ready / success". The status dot stops using the accent.
+- Background with a #1C3550 radial glow in all of them (in GPUI it is baked as a PNG).
+- No black shadows are used. Depth comes from the #E8F1FF glow and the gradients.
 
-## Tokens nuevos propuestos
-Ninguno. El verde #3DDC97 ya es de la marca (logo), solo cambia de rol.
+## Proposed new tokens
+None. The green #3DDC97 is already part of the brand (logo), only its role changes.
 
-## Spec de contenido compartido (las 3 lo cubren)
-- PC: "PC-DE-PRUEBA", versión "2026.12.1-test", estado: conectado (verde) / sin conexión al host / versión distinta ("Esta app es más nueva que el host").
-- Solicitud pendiente: "Un dispositivo quiere emparejarse. Ingresá el PIN que muestra la tablet." PIN de 4 dígitos (se puede pegar), "Nombre del dispositivo" = "Tablet", botón primario "Emparejar". Estados: escribiendo (2 dígitos), error "El PIN no coincide. Revisalo en la tablet." (pin_rejected), "No hay ninguna solicitud de emparejamiento." (no_pending_pairing), éxito "Listo, dispositivo emparejado.", ocupado.
-- Sin solicitud: indicar "Esperando solicitud" y cómo empezar ("Abrí Clue en la tablet y elegí esta PC.").
-- Dispositivos emparejados: "Tablet de Daniel" (chip "Conectado"), "Tele del living", "Notebook de la oficina con un nombre bastante largo" (prueba de truncado). Acciones: Renombrar (inline), Desemparejar, "Desemparejar todos" (con confirmación, nunca el botón primario).
-- Vacío: "Ningún dispositivo emparejado."
-- Nav futuro: Emparejar, Apps, Video, Display, Entrada, Audio, Avanzado, Logs, Mantenimiento (solo Emparejar activo, el resto visible).
-- Selector "Estado de vista previa" fuera de la UI: Reposo · Solicitud · Error · Éxito · Sin conexión · Vacío.
+## Shared content spec (all 3 cover it)
+- PC: "TEST-PC", version "2026.12.1-test", status: connected (green) / no connection to the host / different version ("This app is newer than the host").
+- Pending request: "A device wants to pair. Enter the PIN the tablet shows." 4-digit PIN (can be pasted), "Device name" = "Tablet", primary button "Pair". States: typing (2 digits), error "The PIN doesn't match. Check it on the tablet." (pin_rejected), "There is no pairing request." (no_pending_pairing), success "Done, device paired.", busy.
+- No request: show "Waiting for request" and how to start ("Open Clue on the tablet and choose this PC.").
+- Paired devices: "Daniel's tablet" ("Connected" chip), "Living room TV", "Office notebook with a rather long name" (truncation test). Actions: Rename (inline), Unpair, "Unpair all" (with confirmation, never the primary button).
+- Empty: "No paired devices."
+- Future nav: Pair, Apps, Video, Display, Input, Audio, Advanced, Logs, Maintenance (only Pair active, the rest visible).
+- "Preview state" selector outside the UI: Idle · Request · Error · Success · Offline · Empty.
 
-## Spec por opción
+## Spec per option
 
-### 1 — Consola
+### 1 — Console
 ```
-[logo] [Emparejar ●pill] [apps] [video] [display] [entrada] [audio] [⋯]      v2026.12.1 · ● En línea
-┌──────────────┐  PC-DE-PRUEBA            (en solicitud aparece a la derecha:)
-│ portada PC   │  [chip En línea]          ┌──────────────┐
-│ glifo PC     │  2 dispositivos           │ portada      │ "Escribí el PIN…"
-│ trazo+glow   │                           │ tablet + PIN │ [Nombre: Tablet]
-└──────────────┘                           └──────────────┘ [Emparejar]
-Emparejados: [card Tablet de Daniel ●] [card Tele del living] [card Notebook…]
-                                              (Y) Opciones  (A) Emparejar
+[logo] [Pair ●pill] [apps] [video] [display] [input] [audio] [⋯]      v2026.12.1 · ● Online
+┌──────────────┐  TEST-PC            (on request it appears on the right:)
+│ PC cover     │  [Online chip]            ┌──────────────┐
+│ PC glyph     │  2 devices                │ cover        │ "Type the PIN…"
+│ stroke+glow  │                           │ tablet + PIN │ [Name: Tablet]
+└──────────────┘                           └──────────────┘ [Pair]
+Paired: [card Daniel's tablet ●] [card Living room TV] [card Office notebook…]
+                                              (Y) Options  (A) Pair
 ```
-- Barra 72 px. Solo la píldora seleccionada tiene ícono + texto (blanco 12 %); las demás, ícono solo con tooltip. Estado de la PC a la derecha.
-- Un solo elemento con trazo blanco 3 px + glow por vez: la PC en reposo, la tarjeta de la tablet en solicitud.
-- Dispositivos: tarjetas chicas (card #1A2230, radio 14). Opciones: menú con Renombrar, Desemparejar y Desemparejar todos (con confirmación).
-- Hints circulares abajo a la derecha como atajos de teclado (Esc / Enter).
+- 72 px bar. Only the selected pill has icon + text (12 % white); the others, icon only with a tooltip. PC status on the right.
+- A single element with a 3 px white stroke + glow at a time: the PC at rest, the tablet card on request.
+- Devices: small cards (card #1A2230, radius 14). Options: menu with Rename, Unpair and Unpair all (with confirmation).
+- Circular hints at the bottom right as keyboard shortcuts (Esc / Enter).
 
-### 2 — Momento
+### 2 — Moment
 ```
-Reposo:                                   Solicitud (toda la ventana):
+Idle:                                     Request (whole window):
 ┌nav────┐ ┌──────────────────────────┐    ┌──────────────────────────────────┐
-│ClueHost│ │ ● Esperando solicitud     │    │   (glow radial centrado)          │
-│●Empar. │ │ "Abrí Clue en la tablet…" │    │   Escribí el PIN que muestra      │
-│ Apps   │ │                           │    │   la tablet                       │
-│ ...    │ │ Dispositivos (filas)      │    │   [ 3 ][ 3 ][ _ ][   ] gigantes   │
-│        │ │                           │    │   Nombre: Tablet (fila editable)  │
-└────────┘ └──────────────────────────┘    │   [Emparejar] [Ahora no]   (Esc)  │
-pie: ● Conectado a PC-DE-PRUEBA · versión  │   ● PC-DE-PRUEBA · conectado      │
+│ClueHost│ │ ● Waiting for request     │    │   (centered radial glow)          │
+│●Pair   │ │ "Open Clue on the tablet…"│    │   Type the PIN the tablet         │
+│ Apps   │ │                           │    │   shows                           │
+│ ...    │ │ Devices (rows)            │    │   [ 3 ][ 3 ][ _ ][   ] giant      │
+│        │ │                           │    │   Name: Tablet (editable row)     │
+└────────┘ └──────────────────────────┘    │   [Pair] [Not now]         (Esc)  │
+footer: ● Connected to TEST-PC · version │ ● TEST-PC · connected     │
                                            └──────────────────────────────────┘
 ```
-- El reposo es tranquilo: un estado grande "Esperando solicitud" con chip, y la lista de filas debajo.
-- La solicitud toma la ventana. Casillas de ~96 px, radio 16, glow en la activa. Autoenvío al 4.º dígito si el nombre es válido. Error = sacudida y vaciado + glifo + texto. Éxito = check verde y vuelta al reposo.
-- El estado cerrado por "Ahora no" queda como píldora pulsante "1 solicitud" en el nav para reabrir.
+- The idle state is calm: a large "Waiting for request" status with a chip, and the list of rows below.
+- The request takes the window. ~96 px boxes, radius 16, glow on the active one. Auto-submit on the 4th digit if the name is valid. Error = shake and emptying + glyph + text. Success = green check and back to idle.
+- The state closed with "Not now" stays as a pulsing "1 request" pill in the nav to reopen it.
 
-### 3 — Ajustes
+### 3 — Settings
 ```
-┌ nav (radio 26) ┐ ┌ Emparejar ─────────────────────────────────────────┐
-│ [logo] ClueHost │ │ ┌ barra de solicitud (aparece solo si hay) ──────┐ │
-│ ● Emparejar     │ │ │ Escribí el PIN… [3][3][_][ ]  Nombre[Tablet] [Emparejar] │
+┌ nav (radius 26) ┐ ┌ Pair ──────────────────────────────────────────────┐
+│ [logo] ClueHost │ │ ┌ request bar (appears only if there is one) ────┐ │
+│ ● Pair          │ │ │ Type the PIN… [3][3][_][ ]  Name[Tablet] [Pair] │ │
 │   Apps          │ │ └────────────────────────────────────────────────┘ │
-│   Video         │ │ Estado         ● Esperando solicitud         (fila) │
-│   ...           │ │ DISPOSITIVOS                                        │
-│ ─────────────── │ │ [ícono] Tablet de Daniel   [Conectado]   [⋯]  (fila)│
-│ ● PC-DE-PRUEBA  │ │ [ícono] Tele del living               [⋯]  (fila)   │
-│   2026.12.1     │ │ Desemparejar todos                    (fila tenue)  │
+│   Video         │ │ Status         ● Waiting for request         (row)  │
+│   ...           │ │ DEVICES                                             │
+│ ─────────────── │ │ [icon] Daniel's tablet   [Connected]   [⋯]  (row)   │
+│ ● TEST-PC  │ │ [icon] Living room TV                 [⋯]  (row)    │
+│   2026.12.1     │ │ Unpair all                            (dim row)     │
 └─────────────────┘ └────────────────────────────────────────────────────┘
 ```
-- El estado de la PC sube al pie de la sidebar (sin footer global). La versión distinta aparece ahí como chip.
-- Todo es fila de preferencia de 52–60 px, radio 14, blanco 8 %. Menú "⋯" con Renombrar y Desemparejar.
-- La barra de solicitud entra con fundido y se colapsa al terminar. No hay modal ni trampa de foco.
+- The PC status moves up to the sidebar footer (no global footer). The different version appears there as a chip.
+- Everything is a 52–60 px preference row, radius 14, 8 % white. "⋯" menu with Rename and Unpair.
+- The request bar fades in and collapses when done. There is no modal or focus trap.
 
-## Ideas para después
-- Toast nativo de Windows "Un dispositivo quiere emparejarse" con [Ingresar PIN].
-- Mini-ventana junto a la bandeja (F) reusando las casillas de la opción elegida.
-- Comando de proto para mandar el nombre del dispositivo solicitante y un rechazo real.
-- Deshacer en 5 s al desemparejar en vez de confirmación.
+## Ideas for later
+- Native Windows toast "A device wants to pair" with [Enter PIN].
+- Mini-window next to the tray (F) reusing the boxes from the chosen option.
+- Proto command to send the requesting device's name and a real decline.
+- Undo within 5 s when unpairing instead of a confirmation.

@@ -424,7 +424,7 @@ mark{background:var(--tab-hover);color:var(--text);border-radius:3px;padding:0 1
         <input id="gsearch" placeholder="Search settings and actions" aria-label="Search settings and actions">
         <span class="kbds"><span class="kbd">Ctrl</span><span class="kbd">K</span></span>
       </label>
-      <button class="hostchip" id="hostchip" data-tip="Host status"><span class="dot" id="hostDot"></span><span id="hostChipTxt">PC-DE-PRUEBA</span></button>
+      <button class="hostchip" id="hostchip" data-tip="Host status"><span class="dot" id="hostDot"></span><span id="hostChipTxt">TEST-PC</span></button>
     </div>
   </nav>
 
@@ -521,13 +521,13 @@ var reduce=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /* ---------------- State ---------------- */
 var S={page:'pair',preview:'idle',sel:'pc',renaming:false,collapsed:{},filter:'',app:'steam',appEdit:false,cat:'video',q:''};
-var host={name:'PC-DE-PRUEBA',version:'2026.12.1',ip:'192.168.1.40',port:47989};
+var host={name:'TEST-PC',version:'2026.12.1',ip:'192.168.1.40',port:47989};
 var devices=[
- {id:'tab',name:'Tablet de Daniel',kind:'tablet',seen:'Now',seenLong:'Connected now',paired:'Mar 14, 2026',os:'Android 15 · Clue 2026.11',
+ {id:'tab',name:'Daniel\'s tablet',kind:'tablet',seen:'Now',seenLong:'Connected now',paired:'Mar 14, 2026',os:'Android 15 · Clue 2026.11',
   sessions:[['Cyberpunk 2077','Today, 21:04','1 h 42 min'],['Steam Big Picture','Yesterday, 22:10','38 min'],['Hades','Dec 1, 19:30','2 h 05 min']]},
- {id:'tv',name:'Tele del living',kind:'tv',seen:'1d',seenLong:'Last seen yesterday',paired:'Jun 2, 2026',os:'Android TV 12 · Clue 2026.11',
+ {id:'tv',name:'Living room TV',kind:'tv',seen:'1d',seenLong:'Last seen yesterday',paired:'Jun 2, 2026',os:'Android TV 12 · Clue 2026.11',
   sessions:[['Hades','Yesterday, 20:12','48 min'],['Desktop','Nov 28, 18:40','12 min']]},
- {id:'nb',name:'Notebook de la oficina con un nombre bastante largo',kind:'laptop',seen:'12d',seenLong:'Last seen 12 days ago',paired:'Sep 9, 2026',os:'Windows 11 · Moonlight 6.1',
+ {id:'nb',name:'Office notebook with a rather long name',kind:'laptop',seen:'12d',seenLong:'Last seen 12 days ago',paired:'Sep 9, 2026',os:'Windows 11 · Moonlight 6.1',
   sessions:[['Remote Input','Nov 22, 09:15','3 h 10 min']]}
 ];
 var pending={id:'req',name:'Galaxy Tab S9',kind:'tablet'};
@@ -700,7 +700,7 @@ function placePill(listSel,pillSel,rowSel){
 
 /* ---------------- Pair: detail ---------------- */
 function statBlock(k,v,cls){return '<div class="stat"><div class="k">'+k+'</div><div class="v '+(cls||'')+'">'+v+'</div></div>';}
-function streamLine(){return 'Streaming to <b>Tablet de Daniel</b> · 1920x1200 · 120 fps · HEVC Main10 · 40 Mbps';}
+function streamLine(){return 'Streaming to <b>Daniel\'s tablet</b> · 1920x1200 · 120 fps · HEVC Main10 · 40 Mbps';}
 function renderDetail(anim){
   var h='',p=S.preview,el=$('#devDetail');
   if(S.sel==='req'&&p!=='pending')S.sel='pc';
@@ -734,7 +734,7 @@ function renderDetail(anim){
       h+='<div class="notice">'+ic('warning')+'<div><b>The ClueHost service is not responding</b><p>Paired devices are kept. They will show up again once the service is back. Open Maintenance to restart the host or read the logs.</p></div><button class="btn" data-act="toast:Opening Maintenance" style="margin-left:auto">'+ic('build')+'Maintenance</button></div>';
     }
     if(p==='streaming'){
-      h+='<div><div class="sh">Live stream<span class="act chip good"><span class="dot"></span>Tablet de Daniel</span></div><div class="card graphcard"><div class="top"><div class="big" id="bigRate">39.8<small>Mbps</small></div>'+
+      h+='<div><div class="sh">Live stream<span class="act chip good"><span class="dot"></span>Daniel\'s tablet</span></div><div class="card graphcard"><div class="top"><div class="big" id="bigRate">39.8<small>Mbps</small></div>'+
          '<div class="metrics"><div class="metric"><div class="k">Resolution</div><div class="v">1920x1200</div></div><div class="metric"><div class="k">Frame rate</div><div class="v">120 fps</div></div><div class="metric"><div class="k">Codec</div><div class="v">HEVC Main10</div></div><div class="metric"><div class="k">App</div><div class="v">Cyberpunk 2077</div></div></div></div>'+
          '<svg class="graph" id="bigGraph" viewBox="0 0 600 90" preserveAspectRatio="none"><defs><linearGradient id="ga" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--accent)" stop-opacity=".35"/><stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></linearGradient></defs><path d="M0 22.5H600M0 45H600M0 67.5H600" stroke="var(--line)" stroke-width="1"/><path id="gArea" fill="url(#ga)"/><path id="gLine" fill="none" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg></div></div>';
     }
@@ -747,9 +747,9 @@ function renderDetail(anim){
     // activity
     var feed=[];
     if(p==='pending')feed.push(['tablet','warn','<b>Galaxy Tab S9</b> asked to pair','Just now']);
-    if(p==='streaming')feed.push(['play','good','<b>Tablet de Daniel</b> started streaming Cyberpunk 2077','21:04']);
-    feed.push(['link','','<b>Tablet de Daniel</b> connected','20:58']);
-    feed.push(['tv','','<b>Tele del living</b> ended a stream · Hades · 48 min','Yesterday']);
+    if(p==='streaming')feed.push(['play','good','<b>Daniel\'s tablet</b> started streaming Cyberpunk 2077','21:04']);
+    feed.push(['link','','<b>Daniel\'s tablet</b> connected','20:58']);
+    feed.push(['tv','','<b>Living room TV</b> ended a stream · Hades · 48 min','Yesterday']);
     feed.push(['refresh','','Host updated to <b>2026.12.1</b>','Dec 1']);
     h+='<div><div class="sh">Recent activity</div><div class="card feed">';
     feed.forEach(function(f){h+='<div class="drow"><span class="tile" style="'+(f[1]==='warn'?'background:var(--warning-soft);color:var(--warning)':f[1]==='good'?'background:var(--good-soft);color:var(--good)':'')+'">'+ic(f[0])+'</span><div class="txt"><div class="t1" style="font-weight:400;font-size:13px">'+f[2]+'</div></div><span class="when">'+f[3]+'</span></div>';});
@@ -790,7 +790,7 @@ function renderDetail(anim){
     if(S.renaming){h+='<input class="rename-in" id="renameIn" value="'+esc(d.name)+'" aria-label="Device name"><div class="rename-hint"><span class="kbd">Enter</span> save <span class="kbd">Esc</span> cancel</div>';}
     else h+='<h1 class="h-title '+(d.name.length>30?'long':'')+'">'+esc(d.name)+'</h1><p class="h-sub">'+(stream?'Playing <b>Cyberpunk 2077</b> · 1920x1200 · 120 fps · HEVC Main10 · 40 Mbps':esc(d.os))+'</p>';
     h+='</div></div>';
-    h+='<div class="playbar">'+(stream?'<button class="play" data-act="toast:Stream ended on Tablet de Daniel">'+ic('power')+'End stream</button><span style="width:10px"></span>':'')+
+    h+='<div class="playbar">'+(stream?'<button class="play" data-act="toast:Stream ended on Daniel\'s tablet">'+ic('power')+'End stream</button><span style="width:10px"></span>':'')+
        '<button class="btn lg" data-act="rename:'+d.id+'" data-tip="Rename" data-key="F2">'+ic('edit')+'Rename</button><span style="width:8px"></span>'+
        '<button class="btn lg danger" data-act="unpair:'+d.id+'" data-tip="Unpair" data-key="Del">'+ic('linkoff')+'Unpair</button>'+
        '<div class="stats">'+statBlock('Status',(on?'<span class="dot live"></span>':'')+esc(st.txt),on?'':'dim')+statBlock('Paired on',d.paired)+statBlock('Sessions',String(d.sessions.length))+'</div>'+
@@ -904,7 +904,7 @@ function renderStrip(){
   else h+='<div class="seg2"><span class="dot"></span><b>Connected</b></div>';
   h+='<div class="seg2">'+host.name+'</div><div class="seg2">'+host.version+'</div>';
   if(p==='streaming'){
-    h+='<div class="seg2 live"><span style="color:var(--good);font-weight:700;letter-spacing:1px;font-size:10.5px">LIVE</span><svg class="spark" viewBox="0 0 96 18" preserveAspectRatio="none"><path id="sArea" fill="var(--selected)"/><path id="sLine" fill="none" stroke="var(--accent)" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg><span class="txt">Tablet de Daniel · 1920x1200 · 120 fps · HEVC Main10 · 40 Mbps</span></div>';
+    h+='<div class="seg2 live"><span style="color:var(--good);font-weight:700;letter-spacing:1px;font-size:10.5px">LIVE</span><svg class="spark" viewBox="0 0 96 18" preserveAspectRatio="none"><path id="sArea" fill="var(--selected)"/><path id="sLine" fill="none" stroke="var(--accent)" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg><span class="txt">Daniel\'s tablet · 1920x1200 · 120 fps · HEVC Main10 · 40 Mbps</span></div>';
   } else h+='<div class="seg2 live"><span class="txt">'+(p==='offline'?'Check that the ClueHost service is running on this PC.':'Not streaming')+'</span></div>';
   h+='<div class="right">';
   if(p==='pending')h+='<button class="sbtn warn" data-goreq="1">'+ic('tablet')+'1 pairing request</button>';

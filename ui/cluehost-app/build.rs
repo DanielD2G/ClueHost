@@ -1,8 +1,8 @@
-// Embebe en el .exe el ícono de Clue y los metadatos de versión (VERSIONINFO) de ClueHost.
-// El manifiesto de Windows lo pone gpui (feature `windows-manifest` de gpui-pre).
+// Embeds Clue's icon and ClueHost's version metadata (VERSIONINFO) in the .exe.
+// The Windows manifest comes from gpui (gpui-pre's `windows-manifest` feature).
 //
-// La versión visible es la del build (CLUEHOST_VERSION, que CI pasa como 0.1.0-rc.1) o la del
-// crate; la numérica (FILEVERSION) es siempre X.Y.Z del crate, igual a VERSION.txt.
+// The visible version is the build's (CLUEHOST_VERSION, which CI passes as 0.1.0-rc.1) or the
+// crate's; the numeric one (FILEVERSION) is always the crate's X.Y.Z, same as VERSION.txt.
 use std::{env, fs, path::PathBuf};
 
 fn main() {

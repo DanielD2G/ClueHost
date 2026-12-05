@@ -1,10 +1,10 @@
-"""Genera los recursos de la app nativa que no se escriben a mano.
+"""Generates the native app's resources that aren't written by hand.
 
-- icons/*.svg: Material Symbols rellenos (Apache-2.0), con los trazos exactos que trae
-  inline el mockup `mockups/cluehost-app/option-2-momento.html`.
+- icons/*.svg: filled Material Symbols (Apache-2.0), with the exact paths inlined in
+  the mockup `mockups/cluehost-app/option-2-moment.html`.
 
-Uso (desde la raíz del repo):  python3 ui/cluehost-app/assets/make_assets.py
-Solo usa la biblioteca estándar.
+Usage (from the repo root):  python3 ui/cluehost-app/assets/make_assets.py
+Uses only the standard library.
 """
 
 import os
@@ -26,15 +26,15 @@ ICONS = {
     "edit": "M3 21v-4.25L16.2 3.575q.3-.275.663-.425t.762-.15t.775.15t.65.45L20.425 5q.3.275.438.65T21 6.4q0 .4-.137.763t-.438.662L7.25 21zM17.6 7.8L19 6.4L17.6 5l-1.4 1.4z",
     "linkoff": "m19.25 16.45l-1.5-1.55q1-.275 1.625-1.063T20 12q0-1.25-.875-2.125T17 9h-4V7h4q2.075 0 3.538 1.463T22 12q0 1.425-.737 2.625T19.25 16.45M15.85 13l-2-2H16v2zm3.95 9.6L1.4 4.2l1.4-1.4l18.4 18.4zM11 17H7q-2.075 0-3.537-1.463T2 12q0-1.725 1.050-3.075t2.7-1.775L7.6 9H7q-1.25 0-2.125.875T4 12t.875 2.125T7 15h4zm-3-4v-2h1.625l1.975 2z",
     "cloudoff": "M19.8 22.6L17.15 20H6.5q-2.3 0-3.9-1.6T1 14.5q0-1.925 1.188-3.425T5.25 9.15q.075-.2.15-.387t.15-.413L1.4 4.2l1.4-1.4l18.4 18.4zm1.8-3.850L8.05 5.225q.875-.6 1.863-.912T12 4q2.925 0 4.963 2.038T19 11q1.725.2 2.863 1.488T23 15.5q0 .975-.375 1.813T21.6 18.75",
-    # Botones de la ventana (título propio). "restore" no viene en Material Symbols con
-    # este trazo: son dos cuadrados de 2 px dibujados a mano en la misma grilla de 24.
+    # Window buttons (custom title bar). "restore" isn't in Material Symbols with
+    # this stroke: it is two 2 px squares drawn by hand on the same 24 grid.
     "minimize": "M5 13v-2h14v2z",
     "maximize": "M5 21q-.825 0-1.412-.587T3 19V5q0-.825.588-1.412T5 3h14q.825 0 1.413.588T21 5v14q0 .825-.587 1.413T19 21zm0-2h14V5H5z",
     "restore": "M7 5V3h14v14h-2V5zM3 21V7h14v14zm2-2h10V9H5z",
-    # Abre una lista (selector de los ajustes).
+    # Opens a list (the settings select).
     "expand": "M12 15.4l-6-6L7.4 8l4.6 4.6L16.6 8L18 9.4z",
     "close": "M6.4 19L5 17.6l5.6-5.6L5 6.4L6.4 5l5.6 5.6L17.6 5L19 6.4L13.4 12l5.6 5.6l-1.4 1.4l-5.6-5.6z",
-    # Página Apps: menú de fila (subir, bajar, borrar) y portada que falta.
+    # Apps page: row menu (move up, move down, delete) and missing cover.
     "arrowup": "M11 20V7.825l-5.6 5.6L4 12l8-8l8 8l-1.4 1.425l-5.6-5.6V20z",
     "arrowdown": "M11 4v12.175l-5.6-5.6L4 12l8 8l8-8l-1.4-1.425l-5.6 5.6V4z",
     "delete": "M7 21q-.825 0-1.412-.587T5 19V6H4V4h5V3h6v1h5v2h-1v13q0 .825-.587 1.413T17 21zm2-4h2V8H9zm4 0h2V8h-2z",

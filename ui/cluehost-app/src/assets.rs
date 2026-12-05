@@ -1,5 +1,5 @@
-//! Recursos embebidos en el binario: íconos Material Symbols rellenos.
-//! Los genera `assets/make_assets.py`. Lo demás lo resuelve el paquete de gpui-component.
+//! Resources embedded in the binary: filled Material Symbols icons.
+//! `assets/make_assets.py` generates them. The gpui-component package handles the rest.
 
 use gpui::{AssetSource, Result, SharedString};
 use std::borrow::Cow;
