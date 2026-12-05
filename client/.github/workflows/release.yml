@@ -804,8 +804,55 @@ jobs:
           cp "$zip" "../dist/nightjar-desktop-$VERSION-macos-$NJ_ARCH.zip"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: desktop-macos-${{ matrix.arch }}
+          name: macos-slice-${{ matrix.arch }}
           path: dist/*.zip
+          if-no-files-found: error
+
+  desktop-macos-universal:
+    # Combines the arm64 (with KosmicKrisp + PyroWave SDK) and x86_64 release Nightjar.app bundles
+    # into a single Universal macOS .dmg (lipo fat binary + shared dylibs, arm64-only KosmicKrisp
+    # runtime dylibs preserved cleanly, /Applications Finder symlink via hdiutil).
+    needs: [preflight, desktop-macos]
+    continue-on-error: true
+    runs-on: macos-15
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.preflight.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Fetch arm64 and x86_64 macOS slices
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: macos-slice-*
+          path: macos-slices
+          merge-multiple: true
+      - name: Merge Universal Nightjar.app and build the Universal .dmg
+        run: |
+          arm_zip="macos-slices/nightjar-desktop-${VERSION}-macos-arm64.zip"
+          intel_zip="macos-slices/nightjar-desktop-${VERSION}-macos-x86_64.zip"
+          test -s "$arm_zip" || { echo "::error::$arm_zip is missing"; exit 1; }
+          test -s "$intel_zip" || { echo "::error::$intel_zip is missing"; exit 1; }
+          ditto -x -k "$arm_zip" "$RUNNER_TEMP/arm64"
+          ditto -x -k "$intel_zip" "$RUNNER_TEMP/x86_64"
+          mkdir -p dist "$RUNNER_TEMP/universal"
+          python3 protocol/desktop/package-macos-universal.py \
+            --arm64 "$RUNNER_TEMP/arm64/Nightjar.app" \
+            --x86_64 "$RUNNER_TEMP/x86_64/Nightjar.app" \
+            --out-dir "$RUNNER_TEMP/universal" \
+            --keep-app
+          dmg="$RUNNER_TEMP/universal/Nightjar-${VERSION}-macos-universal.dmg"
+          test -s "$dmg" || { echo "::error::$dmg was not created"; exit 1; }
+          python3 protocol/desktop/tests/verify_macos_bundle.py --arch universal --kosmickrisp "$dmg"
+          protocol/desktop/tests/pyrowave_mac_smoke.sh "$RUNNER_TEMP/universal/Nightjar.app"
+          cp "$dmg" "dist/nightjar-desktop-${VERSION}-macos-universal.dmg"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: desktop-macos-universal
+          path: dist/nightjar-desktop-*-macos-universal.dmg
           if-no-files-found: error
 
   android:
@@ -1036,7 +1083,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [preflight, desktop-linux, desktop-windows, sign-windows, desktop-macos, android, webos]
+    needs: [preflight, desktop-linux, desktop-windows, sign-windows, desktop-macos-universal, android, webos]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -1090,10 +1137,8 @@ jobs:
           for file in "desktop/nightjar-desktop-$VERSION-linux-aarch64."{tar.gz,deb,rpm} "desktop/nightjar-desktop-$VERSION-aarch64."{AppImage,flatpak}; do
             test -s "$file" || echo "::warning::$file is missing: the aarch64 leg failed, this release goes out without it"
           done
-          for arch in arm64 x86_64; do
-            file="desktop/nightjar-desktop-$VERSION-macos-$arch.zip"
-            test -s "$file" || echo "::warning::$file is missing: the macOS $arch leg failed, this release goes out without it"
-          done
+          dmg="desktop/nightjar-desktop-$VERSION-macos-universal.dmg"
+          test -s "$dmg" || echo "::warning::$dmg is missing: the macOS universal leg failed, this release goes out without it"
           for file in "desktop/nightjar-desktop-$VERSION-linux-x86_64."{tar.gz,deb,rpm} "desktop/nightjar-desktop-$VERSION-x86_64."{AppImage,flatpak} \
               "desktop/nightjar-desktop-$VERSION-windows-"{x86_64,arm64}.zip "desktop/nightjar-desktop-$VERSION-windows-"{x86_64,arm64}-setup.exe; do
             test -s "$file" || { echo "::error::$file is missing from the desktop artifacts"; exit 1; }
@@ -1133,9 +1178,9 @@ jobs:
           set -euo pipefail
           mkdir out
           if [[ $WINDOWS_SIGNED == true ]]; then
-            DESKTOP_SIGNING="the Windows installers and nightjar.exe are signed by Ramazan Kara (Certum open-source code signing certificate); the other packages (Linux .deb, .rpm, AppImage, Flatpak and tar.gz; macOS zip with an ad-hoc signature, not notarized; LG webOS .ipk) are not signed."
+            DESKTOP_SIGNING="the Windows installers and nightjar.exe are signed by Ramazan Kara (Certum open-source code signing certificate); the other packages (Linux .deb, .rpm, AppImage, Flatpak and tar.gz; macOS universal .dmg with an ad-hoc signature, not notarized; LG webOS .ipk) are not signed."
           else
-            DESKTOP_SIGNING="the desktop and TV packages (Windows installer and zip; Linux .deb, .rpm, AppImage, Flatpak and tar.gz; macOS zip with an ad-hoc signature, not notarized; LG webOS .ipk) are not signed."
+            DESKTOP_SIGNING="the desktop and TV packages (Windows installer and zip; Linux .deb, .rpm, AppImage, Flatpak and tar.gz; macOS universal .dmg with an ad-hoc signature, not notarized; LG webOS .ipk) are not signed."
           fi
           SIGNING_NOTE="The APKs are signed by CI with the Nightjar release key; $DESKTOP_SIGNING SHA-256 hashes of everything are in SHA256SUMS-$VERSION.txt."
           VERSION_CODE=$(sed -n 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' app/build.gradle | head -n 1 || true)
@@ -1300,17 +1345,15 @@ jobs:
       - name: Generate the Homebrew Cask definition
         id: homebrew
         run: |
-          arm_zip="macos/nightjar-desktop-${VERSION}-macos-arm64.zip"
-          intel_zip="macos/nightjar-desktop-${VERSION}-macos-x86_64.zip"
-          if [ -s "$arm_zip" ] && [ -s "$intel_zip" ]; then
+          universal_dmg="macos/nightjar-desktop-${VERSION}-macos-universal.dmg"
+          if [ -s "$universal_dmg" ]; then
             python3 scripts/gen_homebrew_cask.py \
               --version "$VERSION" \
-              --arm64-zip "$arm_zip" \
-              --x86_64-zip "$intel_zip" \
+              --universal-dmg "$universal_dmg" \
               --out homebrew/Casks/nightjar.rb
             echo "generated=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::skipping Homebrew Cask generation because one or both macOS archives are missing"
+            echo "::warning::skipping Homebrew Cask generation because the macOS universal .dmg is missing"
             echo "generated=false" >> "$GITHUB_OUTPUT"
           fi
       - name: Upload Homebrew Cask artifact

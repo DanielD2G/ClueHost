@@ -15,9 +15,11 @@ mapped-plane fallback. The client probes HEVC and AV1 with fixtures before offer
 
 ### Install
 
-Each release has `nightjar-desktop-<version>-macos-arm64.zip` for Apple Silicon and
-`nightjar-desktop-<version>-macos-x86_64.zip` for Intel Macs, both for macOS 13 or later. Unpack the
-ZIP and move `Nightjar.app` to Applications.
+Each release ships a single universal disk image, `nightjar-desktop-<version>-macos-universal.dmg`,
+for both Apple Silicon and Intel Macs running macOS 13 or later. Open the `.dmg` and drag
+`Nightjar.app` into the `Applications` folder shortcut inside the disk image. Apple Silicon Macs
+also receive the bundled KosmicKrisp Vulkan runtime for optional PyroWave GPU decoding; Intel Macs
+ignore those Apple Silicon-only runtime libraries and run natively on x86_64.
 
 The app has an ad-hoc signature and is not notarized by Apple, so macOS asks once before the first
 start. On macOS 15 or later, open Nightjar, close the warning with **Done**, then choose **Open Anyway**
@@ -75,6 +77,18 @@ The packager writes `Nightjar-<version>-macos-x86_64.zip` under
 for the requested architecture and minimum OS. Copy the ZIP to the Intel Mac, double-click it and
 move `Nightjar.app` to Applications. The receiving Mac needs only the app. Pair it as a new device
 on the streaming host.
+
+To merge an Apple Silicon bundle and an Intel bundle into a single Universal `.dmg` (with an
+`Applications` Finder shortcut and `arm64`-only KosmicKrisp libraries preserved cleanly):
+
+```sh
+python3 protocol/desktop/package-macos-universal.py \
+  --arm64 protocol/target/aarch64-apple-darwin/release/Nightjar.app \
+  --x86_64 protocol/target/x86_64-apple-darwin/release/Nightjar.app \
+  --out-dir protocol/target/universal/release
+python3 protocol/desktop/tests/verify_macos_bundle.py --arch universal \
+  protocol/target/universal/release/Nightjar-<version>-macos-universal.dmg
+```
 
 ### Connect to a PC
 
@@ -163,7 +177,7 @@ Every release carries these files. The installer and the packages contain the sa
 | `nightjar-desktop-<version>-x86_64.flatpak` | `flatpak install --user nightjar-desktop-<version>-x86_64.flatpak` (the runtime comes from Flathub); to update, the same with `--reinstall`. For the Steam Deck, see [Steam Deck and Linux handhelds](../../docs/steam-deck.md). | `flatpak uninstall io.github.ramazankara.nightjar` |
 | `nightjar-desktop-<version>-x86_64.AppImage` | Make it executable (`chmod +x`) and run it; nothing is installed. Without FUSE, run it with `--appimage-extract-and-run`. | Delete the file. |
 | `nightjar-desktop-<version>-linux-x86_64.tar.gz` | Unpack it and run `./nightjar`. `share/` holds the desktop entry and icons, laid out as under `/usr/share`. | Delete the folder. |
-| `nightjar-desktop-<version>-macos-arm64.zip`, `…-macos-x86_64.zip` | Unpack it and move `Nightjar.app` to Applications; `arm64` is for Apple Silicon, `x86_64` for Intel Macs (macOS 13 and later). The app is not notarized: [allow it once](#install) on first start. | Move `Nightjar.app` to the Trash. |
+| `nightjar-desktop-<version>-macos-universal.dmg` | Open the `.dmg` and drag `Nightjar.app` to Applications; works natively on both Apple Silicon and Intel Macs (macOS 13 and later). The app is not notarized: [allow it once](#install) on first start. | Move `Nightjar.app` to the Trash. |
 
 The `.deb` and `.rpm` install the program in `/opt/nightjar`, `nightjar` in `/usr/bin`, and the desktop entry `io.github.ramazankara.nightjar.desktop`, the hicolor icons and the AppStream metadata in `/usr/share`. They require glibc 2.35 or newer, libopus, libva, libudev, and the ALSA, libX11 and libXext libraries without which SDL3 cannot start, and recommend the libraries SDL3 and PyroWave load at run time (Wayland, PulseAudio, PipeWire, Vulkan, a VA-API driver). The AppImage also carries libopus, plus libva, libva-drm and libdrm as fallbacks: its `AppRun` uses them only where the system has none, so an installed libva still finds the system's VA-API drivers (without one, decoding falls back to software, with a notice). ALSA and X11 come from the system.
 
@@ -258,7 +272,7 @@ Everything below works on Windows and Linux unless a platform is named; the [mac
 **Input**
 
 - Keyboard with system-key capture (optionally only in full screen), captured and desktop-pointer mouse modes with a locally drawn cursor, high-resolution scrolling, native touch and pen, touchpad gestures.
-- Controllers through SDL: rumble, trigger rumble, LEDs, motion, touchpad and battery; DualSense adaptive triggers, and USB DualSense audio and waveform haptics, which also play a Bluetooth DualSense's speaker and haptics, and speaker sound from hosts that send it in Nonary's format, such as Vibepollo ([DualSense audio and haptics](../../docs/dualsense-haptics.md#bluetooth-on-windows-and-linux)). **Settings → Controller** holds every controller setting in one place. Controller mouse mode, button mapping, stick dead zones, and saved keyboard shortcuts that import and export in the Android app's format. Stream hotkeys can be changed.
+- Controllers through SDL: rumble, trigger rumble, LEDs, motion, touchpad and battery; DualSense adaptive triggers, and USB DualSense audio and waveform haptics, which also play a Bluetooth DualSense's speaker and haptics, and speaker sound from hosts that send it in Nonary's format, such as Vibepollo ([DualSense audio and haptics](../../docs/dualsense-haptics.md#bluetooth-on-windows-linux-and-macos)). **Settings → Controller** holds every controller setting in one place. Controller mouse mode, button mapping, stick dead zones, and saved keyboard shortcuts that import and export in the Android app's format. Stream hotkeys can be changed.
 
 **Sharing**
 

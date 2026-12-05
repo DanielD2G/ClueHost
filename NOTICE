@@ -363,13 +363,17 @@ and docs/controller_speaker_pcm.md of Nonary/vibeshine (merge c90dadd2 of pull r
 both GPL-3.0-or-later: client/protocol/core/src/ps_speaker_pcm.rs,
 rust/core/input-policy/src/ps_speaker.rs and client/protocol/client/src/control/ps_speaker.rs
 are Rubylight's own Rust implementation of it.
-Nightjar desktop's DualSense speaker over Bluetooth
+Nightjar desktop's DualSense speaker and haptics over Bluetooth
 (client/protocol/desktop-media/src/dualsense_bt_audio.rs: report 0x36's layout, the
 512-to-480 frame resampling and the Opus settings) was ported on 2026-11-26 from Nonary's
 moonlight-qt fork (https://github.com/Nonary/moonlight-qt, GPL-3.0-or-later, Chase Payne),
 app/streaming/input/dualsensebtaudio.h at commit b72d0c205ac0ecf8ddcb126b36c9324f9e8f77c3,
 whose protocol research is mrFunkill's decky-dualsense-wired (research/FINDINGS.md). Its
-checksum is the standard CRC-32, written independently. Used here under GPL-3.0.
+checksum is the standard CRC-32, written independently. Its macOS Bluetooth HID transport
+(feature-report 0x05 warm-up, Bluetooth HID enumeration fallback and bounded input draining)
+and the Universal macOS .dmg packaging script (client/protocol/desktop/package-macos-universal.py)
+draw on Moonlight V+ PC (https://github.com/qiin2333/moonlight-qt, GPL-3.0, PRs #250, #316,
+#326 and #334). Used here under GPL-3.0.
 
 NVIDIA driver settings
 

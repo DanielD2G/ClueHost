@@ -8,12 +8,12 @@ From the `client/` root (or the `RamazanKara/nightjar` repository root):
 
 ```sh
 python3 scripts/gen_homebrew_cask.py \
-  --version 7.2.0 \
-  --sha256sums path/to/SHA256SUMS-7.2.0.txt \
+  --version 7.4.0 \
+  --sha256sums path/to/SHA256SUMS-7.4.0.txt \
   --out path/to/homebrew-tap/Casks/nightjar.rb
 ```
 
-You can also pass `--arm64-zip` / `--x86_64-zip` (hashes computed directly from the ZIP archives) or explicit `--sha256-arm64` / `--sha256-x86_64` digests. The release workflow (`release.yml`) automatically generates `Casks/nightjar.rb`, uploads it as a `homebrew-cask` workflow artifact whenever both macOS builds succeed, and pushes it to `RamazanKara/homebrew-tap` on stable releases when the `HOMEBREW_TAP_TOKEN` repository secret (a fine-grained PAT with `Contents: Read and write` on `RamazanKara/homebrew-tap`) is configured.
+You can also pass `--universal-dmg` (computes the SHA-256 directly from `nightjar-desktop-<version>-macos-universal.dmg`) or `--sha256-universal`. For older split-archive releases, `--arm64-zip` / `--x86_64-zip` and `--sha256-arm64` / `--sha256-x86_64` remain supported. The release workflow (`release.yml`) automatically generates `Casks/nightjar.rb` from the universal `.dmg`, uploads it as a `homebrew-cask` workflow artifact whenever the universal macOS build succeeds, and pushes it to `RamazanKara/homebrew-tap` on stable releases when the `HOMEBREW_TAP_TOKEN` repository secret (a fine-grained PAT with `Contents: Read and write` on `RamazanKara/homebrew-tap`) is configured.
 
 ## Installing from `RamazanKara/homebrew-tap`
 

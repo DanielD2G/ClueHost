@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'protocol/**'
+      - 'scripts/**'
+      - 'packaging/homebrew/**'
       - 'app/build.gradle'
       - 'app/src/main/assets/**'
       - 'app/src/main/res/**'
@@ -12,6 +14,8 @@ on:
     branches: [main]
     paths:
       - 'protocol/**'
+      - 'scripts/**'
+      - 'packaging/homebrew/**'
       - 'app/build.gradle'
       - 'app/src/main/assets/**'
       - 'app/src/main/res/**'
@@ -75,10 +79,17 @@ jobs:
           # macOS runners' scheduling misses its 3 ms (p90 5.9 ms, 2026-11-10); run it on a Mac by hand.
           cargo nextest run --locked --no-fail-fast -p nightjar-desktop -p nightjar-desktop-config -p nightjar-desktop-ui -p nightjar-desktop-media -p nightjar-core -p nightjar-policy -p rubylight-protocol -E 'not test(unbatched_mouse_motion_reaches_the_host_at_the_mouse_pace)'
           cargo test --doc --locked -p nightjar-desktop -p nightjar-desktop-config -p nightjar-desktop-ui -p nightjar-desktop-media -p nightjar-core -p nightjar-policy -p rubylight-protocol
-      - name: Cross-package and inspect the Intel archive on Apple Silicon
+      - name: Cross-package Intel and build/verify the Universal .dmg on Apple Silicon
         if: runner.arch == 'ARM64'
         run: |
           rustup target add x86_64-apple-darwin
           python3 desktop/package-macos.py --debug --arch x86_64 --zip
           ditto -x -k target/x86_64-apple-darwin/debug/Nightjar-*-macos-x86_64.zip "$RUNNER_TEMP/intel-archive"
           python3 desktop/tests/verify_macos_bundle.py --arch x86_64 --inspect-only "$RUNNER_TEMP/intel-archive/Nightjar.app"
+          python3 desktop/package-macos-universal.py \
+            --arm64 target/debug/Nightjar.app \
+            --x86_64 "$RUNNER_TEMP/intel-archive/Nightjar.app" \
+            --out-dir target/universal/debug
+          dmg=$(ls target/universal/debug/Nightjar-*-macos-universal.dmg)
+          python3 desktop/tests/verify_macos_bundle.py --arch universal "$dmg"
+          python3 -m unittest desktop/tests/test_package_macos_universal.py ../scripts/test_gen_homebrew_cask.py
