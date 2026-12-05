@@ -422,9 +422,10 @@ mod tests {
             events,
             ..Default::default()
         };
-        let _ = ctx.run_ui(raw, |ui| {
+        let mut out = ctx.run_ui(raw, |ui| {
             launcher.hdr_calibration_overlay(ui.ctx(), &mut commands);
         });
+        out.textures_delta.clear();
         commands
     }
 
