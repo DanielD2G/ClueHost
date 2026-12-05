@@ -1485,3 +1485,56 @@ fn follow_output_sends_the_next_state_both_ways() {
     assert!(cursor.note(None, "D1"));
     assert!(!cursor.follow_output("D2"));
 }
+
+/// While Windows has `CURSOR_SUPPRESSED` set (after touch/pen input from e.g. Void Link),
+/// `OsCursor::showing` is false even though `position` is on the streamed display and `hCursor`
+/// is non-null. With separated capture hiding the cursor too, `derive_state` and `take_state`
+/// must report hidden (`visible = false, composited = false`) and never falsely claim a
+/// DWM-composited cursor in the video.
+#[test]
+fn cursor_suppressed_does_not_report_composited_cursor() {
+    let last = (1200, 2400);
+    let suppressed_os = OsCursor {
+        showing: false,
+        position: Some((5000, 6000)),
+        clip: None,
+    };
+    let separated_hidden = frame(true, false, last);
+    let derived = derive_state(separated_hidden, Some(suppressed_os), last);
+    assert_eq!(derived, state(false, false, last));
+    assert!(!derived.composited);
+
+    // End-to-end through ClientCursor state session: suppressed OS cursor never tells the
+    // desktop client `composited = true`, and once cursor wake restores the separated hardware
+    // cursor, the client immediately receives `visible = true, composited = false`.
+    let cursor = ClientCursor::default();
+    cursor.on_request(&state_request(true), true, 1);
+    cursor.note_os(1, suppressed_os);
+    assert!(cursor.note_frame(None, "D1", None, (1920, 1080), true, Some(Instant::now())));
+    let (suppressed_state, reliable) = taken_state(&cursor, 1).unwrap();
+    assert!(reliable);
+    assert!(!suppressed_state.visible);
+    assert!(!suppressed_state.composited);
+
+    let arrow = solid(4, 4, [10, 20, 30, 255]);
+    cursor.note_os(
+        1,
+        OsCursor {
+            showing: true,
+            position: Some((5000, 6000)),
+            clip: None,
+        },
+    );
+    assert!(cursor.note_frame(
+        Some(pointer(&arrow, 4, 4)),
+        "D1",
+        Some([960, 540]),
+        (1920, 1080),
+        true,
+        Some(Instant::now()),
+    ));
+    let (woken, reliable) = taken_state(&cursor, 1).unwrap();
+    assert!(reliable);
+    assert!(woken.visible);
+    assert!(!woken.composited);
+}

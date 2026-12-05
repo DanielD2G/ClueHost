@@ -573,7 +573,7 @@ fn pointer_only_updates_on_animating_desktop_do_not_split_pictures() {
 }
 
 #[test]
-fn idd_hardware_cursor_respects_client_cursor_and_stream_gating() {
+fn idd_hardware_cursor_respects_client_cursor_and_keeps_separation_always_on() {
     let cfg = butterpollo_config::config::Config::default();
     assert!(idd_hardware_cursor(&cfg));
     let off = butterpollo_config::config::Config::parse("client_cursor = false\n").unwrap();
@@ -581,11 +581,19 @@ fn idd_hardware_cursor_respects_client_cursor_and_stream_gating() {
     let on = butterpollo_config::config::Config::parse("client_cursor = true\n").unwrap();
     assert!(idd_hardware_cursor(&on));
 
-    // Trackpad mode (neither client_cursor 0x5540 nor frame_warp 0x5543 active) must disarm
-    // hardware cursor separation so DWM renders the OS cursor in the stream.
-    assert!(!idd_hardware_cursor_for_stream(true, false, false));
-    assert!(!idd_hardware_cursor_for_stream(false, true, false));
-    assert!(idd_hardware_cursor_for_stream(true, true, false));
-    assert!(idd_hardware_cursor_for_stream(false, false, true));
-    assert!(idd_hardware_cursor_for_stream(true, false, true));
+    // `#222` / `nightjar#262` / `#216`: `idd-push` keeps hardware cursor separation armed
+    // unconditionally whenever the driver supports it (matching Desktop Duplication `ddx`);
+    // Trackpad/classic streams composite `image.cursor` in the encoder GPU instead of
+    // dynamically disarming IddCx mid-stream.
+    for config_client_cursor in [false, true] {
+        for client_cursor_active in [false, true] {
+            for frame_warp_active in [false, true] {
+                assert!(idd_hardware_cursor_for_stream(
+                    config_client_cursor,
+                    client_cursor_active,
+                    frame_warp_active,
+                ));
+            }
+        }
+    }
 }

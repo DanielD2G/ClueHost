@@ -65,9 +65,10 @@ pub struct Session {
     /// The compute conversion reads ring textures in place (`idd_push_zero_copy`).
     zero_copy: bool,
     frame: Arc<crate::timing::Signal>,
-    /// Opt-in hardware cursor channel (`CAP_HARDWARE_CURSOR`); `None` when the driver lacks
-    /// the capability, neither `client_cursor` nor `frame_warp` is enabled, or attachment
-    /// failed (in which case DWM keeps compositing the OS cursor into the swap chain).
+    /// Always-on hardware cursor channel (`CAP_HARDWARE_CURSOR`), attached in `Session::new`
+    /// whenever the driver advertises support (matching Desktop Duplication `ddx`); `None`
+    /// only when the driver lacks the capability or attachment failed (in which case DWM keeps
+    /// compositing the OS cursor into the swap chain).
     cursor: Option<CursorChannel>,
     /// Last published desktop frame, kept only while `cursor` is attached so cursor-only
     /// updates on a static desktop re-publish with the new pointer state.
@@ -218,16 +219,35 @@ impl Session {
             last_stream_rate_mhz: 0,
             _exclusive: exclusive,
         };
+        // Always arm hardware cursor separation before `session.deliver()` whenever the driver
+        // advertises `CAP_HARDWARE_CURSOR` (matching Desktop Duplication `ddx`). Waiting
+        // briefly for `rlvd-cursor`'s initial `sync_arm` ensures Frame 1 seeded by `deliver()`
+        // already sees `State::Active` and caches `last_desktop` on a static desktop. Streams
+        // that keep the cursor in video (`leave_pointer_out == false`) composite `image.cursor`
+        // directly in the GPU/CPU encoder with HDR white-level scaling instead of dynamically
+        // disarming the driver mid-stream (`#222`, `nightjar#262`, `nightjar#278`, `#216`).
+        if cursor::driver_supports_hardware_cursor(session.control.caps()) {
+            match CursorChannel::attach(
+                &*session.control,
+                &session.remote,
+                session.monitor.session_id,
+                session.frame.raw(),
+            ) {
+                Ok(channel) => {
+                    channel.wait_initial_arm(&session.frame, Duration::from_millis(50));
+                    let _ = session.frame.reset();
+                    session.cursor = Some(channel);
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        session = session.monitor.session_id,
+                        error = %format!("{error:#}"),
+                        "Rubylight virtual display hardware cursor unavailable; keeping the OS cursor in video"
+                    );
+                }
+            }
+        }
         session.deliver()?;
-        // Never arm hardware cursor separation during `Session::new`: Trackpad mode and
-        // classic clients rely on DWM's default software cursor composition (`nightjar#262`).
-        // Also clear any leftover hardware-cursor DDI state if a persistent virtual display
-        // survived a prior session; the driver treats this as a cheap no-op when already disarmed.
-        // `capture_worker::apply_cursor_policy` dynamically arms via `set_hardware_cursor(true)`
-        // only when a live consumer activates `client_cursor` (`0x5540`) or `frame_warp` (`0x5543`).
-        let _ = session
-            .control
-            .clear_hardware_cursor(session.monitor.session_id, 0);
         tracing::info!(
             output = %name,
             width,
@@ -596,45 +616,39 @@ impl Session {
         drop(channel);
     }
 
-    /// Arm or disarm driver hardware cursor separation dynamically based on active stream
-    /// cursor consumers (`client_cursor` `0x5540` or `frame_warp` `0x5543`). When `enabled`
-    /// is false, disarms immediately so DWM composites the OS cursor into frames (`#262` / `#216`).
+    /// Ensure hardware cursor separation stays armed when supported. Never dynamically disarms
+    /// mid-stream (`#222`, `nightjar#262`, `nightjar#278`, `#216`): streams that show the
+    /// cursor in video (`leave_pointer_out == false`) composite `image.cursor` directly on the
+    /// encoder GPU with HDR white-level scaling, avoiding IddCx's `0xc000000d` disarm failure.
+    /// Teardown disarms exclusively via [`Self::clear_cursor`] in [`Drop`].
     pub(super) fn set_hardware_cursor(&mut self, enabled: bool) {
-        if enabled {
-            if self.cursor.is_some()
-                || !cursor::driver_supports_hardware_cursor(self.control.caps())
-            {
-                return;
+        if !enabled
+            || self.cursor.is_some()
+            || !cursor::driver_supports_hardware_cursor(self.control.caps())
+        {
+            return;
+        }
+        match CursorChannel::attach(
+            &*self.control,
+            &self.remote,
+            self.monitor.session_id,
+            self.frame.raw(),
+        ) {
+            Ok(channel) => {
+                tracing::info!(
+                    session = self.monitor.session_id,
+                    generation = channel.generation,
+                    "armed Rubylight virtual display hardware cursor"
+                );
+                self.cursor = Some(channel);
             }
-            match CursorChannel::attach(
-                &*self.control,
-                &self.remote,
-                self.monitor.session_id,
-                self.frame.raw(),
-            ) {
-                Ok(channel) => {
-                    tracing::info!(
-                        session = self.monitor.session_id,
-                        generation = channel.generation,
-                        "armed Rubylight virtual display hardware cursor"
-                    );
-                    self.cursor = Some(channel);
-                }
-                Err(error) => {
-                    tracing::warn!(
-                        session = self.monitor.session_id,
-                        error = %format!("{error:#}"),
-                        "Rubylight virtual display hardware cursor unavailable; keeping the OS cursor in video"
-                    );
-                }
+            Err(error) => {
+                tracing::warn!(
+                    session = self.monitor.session_id,
+                    error = %format!("{error:#}"),
+                    "Rubylight virtual display hardware cursor unavailable; keeping the OS cursor in video"
+                );
             }
-        } else if self.cursor.is_some() {
-            tracing::info!(
-                session = self.monitor.session_id,
-                "disarming Rubylight virtual display hardware cursor; restoring OS cursor in video"
-            );
-            self.last_desktop = None;
-            self.clear_cursor();
         }
     }
 }

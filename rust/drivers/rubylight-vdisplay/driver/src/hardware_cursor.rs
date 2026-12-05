@@ -242,19 +242,24 @@ impl Drop for HardwareCursor {
 /// Tell IddCx to revert `monitor` to software cursor composition (no alpha, no XOR support)
 /// so DWM draws the OS cursor directly into the swap chain again. Never call with any monitor
 /// mutex held or during `EvtDeviceD0Exit`.
-pub fn disarm_ddi(monitor: &Monitor, iddcx_event: &OwnedHandle) {
+///
+/// Returns `true` only when the monitor is already torn down/unavailable or
+/// `IddCxMonitorSetupHardwareCursor` returned a success `NTSTATUS`. When the DDI rejects
+/// disarm (e.g. `STATUS_INVALID_PARAMETER = 0xc000000d`), keeps `cursor_ddi_armed = true`
+/// and returns `false`.
+pub fn disarm_ddi(monitor: &Monitor, iddcx_event: &OwnedHandle) -> bool {
     let Some(_ddi) = monitor.ddi() else {
         monitor.note_cursor_ddi_disarmed();
-        return;
+        return true;
     };
     let Some(object) = monitor.object() else {
         monitor.note_cursor_ddi_disarmed();
-        return;
+        return true;
     };
     // SAFETY: called after IddCx loaded the driver.
     if !unsafe { wdk_iddcx::setup_hardware_cursor_available() } {
         monitor.note_cursor_ddi_disarmed();
-        return;
+        return true;
     }
     let in_args = iddcx::IDARG_IN_SETUP_HWCURSOR {
         CursorInfo: iddcx::IDDCX_CURSOR_CAPS {
@@ -272,18 +277,19 @@ pub fn disarm_ddi(monitor: &Monitor, iddcx_event: &OwnedHandle) {
     // SAFETY: `object` arrived and `_ddi` prevents departure until this call returns;
     // `iddcx_event` lives on `Monitor` past departure.
     let st = unsafe { wdk_iddcx::IddCxMonitorSetupHardwareCursor(object, &in_args) };
-    if wdk_iddcx::nt_success(st) {
-        monitor.note_cursor_ddi_disarmed();
+    let disarmed = monitor.note_cursor_ddi_disarm_result(st);
+    if disarmed {
+        dbglog!(
+            "[rlvd] hardware cursor disarmed on target {} -> {st:#x}",
+            monitor.target_id()
+        );
     } else {
-        monitor
-            .stats
-            .hardware_cursor_active
-            .store(false, Ordering::Release);
+        dbglog!(
+            "[rlvd] hardware cursor disarm failed on target {} -> {st:#x}; keeping cursor_ddi_armed=true",
+            monitor.target_id()
+        );
     }
-    dbglog!(
-        "[rlvd] hardware cursor disarmed on target {} -> {st:#x}",
-        monitor.target_id()
-    );
+    disarmed
 }
 
 struct WorkerState {
@@ -566,7 +572,7 @@ fn sync_arm(
                 dbglog!(
                     "[rlvd] initial hardware cursor query failed ({st:#x}); reverting to software cursor"
                 );
-                disarm_ddi(monitor, iddcx_event);
+                let _ = disarm_ddi(monitor, iddcx_event);
                 header.set_state(cursor::State::Failed(st as u32));
             }
             handles.signal();
@@ -600,7 +606,7 @@ fn sync_arm(
                 // `mark_inactive` or teardown ran while arming was in flight: keep Inactive
                 // and disarm software cursor if the monitor is still alive.
                 if !monitor.is_gone() {
-                    disarm_ddi(monitor, iddcx_event);
+                    let _ = disarm_ddi(monitor, iddcx_event);
                 }
                 header.set_state(cursor::State::Inactive);
                 handles.signal();
@@ -693,7 +699,7 @@ fn run_worker(
                         dbglog!(
                             "[rlvd] hardware cursor query failed ({st:#x}); reverting to software cursor"
                         );
-                        disarm_ddi(&m, &iddcx_event);
+                        let _ = disarm_ddi(&m, &iddcx_event);
                         handles.header().set_state(cursor::State::Failed(st as u32));
                     }
                     handles.signal();
@@ -704,7 +710,7 @@ fn run_worker(
                 "[rlvd] hardware cursor wait failed ({:#x}); reverting to software cursor",
                 waited.0
             );
-            disarm_ddi(&m, &iddcx_event);
+            let _ = disarm_ddi(&m, &iddcx_event);
             handles.header().set_state(cursor::State::Failed(
                 crate::STATUS_INVALID_PARAMETER as u32,
             ));

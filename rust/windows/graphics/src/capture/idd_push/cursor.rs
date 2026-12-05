@@ -19,12 +19,14 @@ use rubylight_vdisplay_proto::control::{CAP_HARDWARE_CURSOR, SetHardwareCursorRe
 use rubylight_vdisplay_proto::cursor::{self, Header, ShapeMeta, ShapeType, State as DriverState};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::time::Duration;
 use windows::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
 use windows::Win32::Security::SECURITY_ATTRIBUTES;
 use windows::Win32::System::Memory::{
     CreateFileMappingW, FILE_MAP_ALL_ACCESS, MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile,
     PAGE_READWRITE, UnmapViewOfFile,
 };
+use windows::Win32::System::Threading::WaitForSingleObject;
 use windows::core::PCWSTR;
 
 /// Monotonic non-zero attachment generations shared across sessions in this process so a
@@ -45,9 +47,9 @@ pub(crate) fn next_generation() -> u32 {
 }
 
 /// Whether the installed `rubylight-vdisplay` driver advertises hardware cursor separation
-/// (`CAP_HARDWARE_CURSOR`). Consumer opt-in (`client_cursor` `0x5540` / `frame_warp` `0x5543`)
-/// is enforced dynamically via [`super::Session::set_hardware_cursor`] so Trackpad streams
-/// never arm hardware cursor separation at capture open (`nightjar#262`).
+/// (`CAP_HARDWARE_CURSOR`). When supported, `idd_push::Session::new` arms separation
+/// unconditionally (matching Desktop Duplication `ddx`), and streams that show the cursor in
+/// video composite `image.cursor` directly on the encoder GPU (`#222`, `nightjar#262`).
 pub(super) const fn driver_supports_hardware_cursor(caps: u32) -> bool {
     caps & CAP_HARDWARE_CURSOR != 0
 }
@@ -270,6 +272,17 @@ impl CursorChannel {
         })
     }
 
+    /// Wait briefly (bounded by `timeout`) for the driver's `rlvd-cursor` worker to finish its
+    /// initial `sync_arm` pass and signal `signal` before `Session::deliver()` seeds Frame 1.
+    pub(super) fn wait_initial_arm(&self, signal: &crate::timing::Signal, timeout: Duration) {
+        if self.section.header().state() != DriverState::Inactive {
+            return;
+        }
+        let ms = timeout.as_millis().min(u128::from(u32::MAX - 1)) as u32;
+        // SAFETY: `signal.raw()` is a live manual-reset event owned by `Session` for this wait.
+        let _ = unsafe { WaitForSingleObject(signal.raw(), ms) };
+    }
+
     /// Cheap lock-free check for [`super::Session::pending_frame`].
     pub(super) fn pending(&self) -> bool {
         let header = self.section.header();
@@ -414,19 +427,68 @@ mod tests {
     }
 
     #[test]
-    fn idd_push_session_new_does_not_eagerly_arm_hardware_cursor() {
-        // `#262`: `Session::new` must start with `cursor: None` and leave DWM software cursor
-        // composition untouched until `set_hardware_cursor(true)` is explicitly requested by a
-        // `client_cursor` (`0x5540`) or `frame_warp` (`0x5543`) consumer.
+    fn idd_push_session_new_arms_hardware_cursor_before_deliver_and_never_disarms_midstream() {
+        // `#222` / `nightjar#262` / `nightjar#278` / `#216`: `Session::new` must always attach
+        // `CursorChannel` before `session.deliver()` whenever the driver supports hardware
+        // cursor separation (matching Desktop Duplication `ddx`), and `set_hardware_cursor`
+        // must never dynamically disarm mid-stream (`clear_cursor()` belongs only in `Drop`).
         let src = include_str!("../idd_push.rs");
         let new_fn = &src[src.find("pub(super) fn new(").expect("Session::new")
             ..src
                 .find("pub(super) fn frame_signal(")
                 .expect("Session::frame_signal")];
+        let attach_pos = new_fn
+            .find("CursorChannel::attach")
+            .expect("Session::new must attach CursorChannel");
+        let deliver_pos = new_fn
+            .find("session.deliver()?")
+            .expect("Session::new must call session.deliver()");
         assert!(
-            !new_fn.contains("CursorChannel::attach"),
-            "Session::new must not attach CursorChannel before apply_cursor_policy runs"
+            attach_pos < deliver_pos,
+            "CursorChannel::attach must run before session.deliver()"
         );
+        assert!(
+            !new_fn.contains("clear_hardware_cursor"),
+            "Session::new must not disarm hardware cursor on startup"
+        );
+
+        let set_fn = &src[src
+            .find("pub(super) fn set_hardware_cursor(")
+            .expect("Session::set_hardware_cursor")
+            ..src.find("impl Drop for Session").expect("Drop for Session")];
+        assert!(
+            !set_fn.contains("clear_cursor"),
+            "set_hardware_cursor must never disarm mid-stream"
+        );
+    }
+
+    #[test]
+    fn wait_initial_arm_returns_immediately_when_active_or_signaled() -> Result<()> {
+        let section = CursorSection::new()?;
+        let header = section.header();
+        header.init_host(23);
+        let channel = CursorChannel {
+            section,
+            generation: 23,
+            last_state: DriverState::Inactive,
+            last_pos_seq: 0,
+            last_shape_seq: 0,
+            warned_failed: false,
+            scratch: Vec::new(),
+            state: host_cursor::State::default(),
+        };
+        let signal = crate::timing::Signal::new()?;
+        signal.set()?;
+        let started = std::time::Instant::now();
+        channel.wait_initial_arm(&signal, Duration::from_secs(2));
+        assert!(started.elapsed() < Duration::from_millis(500));
+
+        signal.reset()?;
+        channel.section.header().set_state(DriverState::Active);
+        let started = std::time::Instant::now();
+        channel.wait_initial_arm(&signal, Duration::from_secs(2));
+        assert!(started.elapsed() < Duration::from_millis(500));
+        Ok(())
     }
 
     #[test]

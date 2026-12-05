@@ -18,6 +18,9 @@ pub(super) enum EncodeStep {
         presented_captured: Instant,
         last_submitted: Option<Instant>,
     },
+    /// Cursor-only update on a static desktop whose pointer is drawn client-side: out-of-band
+    /// cursor state was already noted, so GPU encode and packet transmission were skipped (#195).
+    Skipped,
     /// Recoverable error handled (device loss, mode rollback, or rebuild scheduled).
     Continue,
 }
@@ -134,80 +137,16 @@ pub(super) fn encode_frame(
     sending: usize,
     encoding_limit: usize,
     rebuilt: bool,
+    repeat_due: bool,
     peer: SocketAddr,
     period: Duration,
 ) -> Result<EncodeStep> {
     let SessionThread { m, s, .. } = *thread;
-    // RTX HDR uses its own SDR white and scale; otherwise follow Windows' SDR brightness for HDR
-    // and an HDR desktop (FP16, or PQ that an SDR stream tone-maps). Keep whole-frame
-    // `sdrWhiteScale` steady on `image.gpu.sdr_white_nits()` rather than overriding it from a
-    // transient pointer snapshot, since `sdrWhiteScale` also scales SDR-of-FP16 desktops and
-    // the Couch Menu overlay and would flash when the cursor hides or shows.
-    let wanted_luminance = enhancer.luminance().or_else(|| {
-        (stream.hdr || image.pixel != butterpollo_win_graphics::capture::Pixel::Bgra8)
-            .then(|| (image.gpu.sdr_white_nits(), 1.0))
-    });
-    if let Some((white, scale)) = wanted_luminance
-        && (rebuilt || *applied_luminance != Some((white, scale)))
-    {
-        active.set_luminance(white, scale);
-        *applied_luminance = Some((white, scale));
-    }
-    if menu.dirty || (rebuilt && menu.has_overlay()) {
-        active.set_overlay(menu.for_encoder([stream.width, stream.height]));
-    }
-    // Frames of a stream that left slice delivery return whole.
-    inline_sender.delivery.sync(&s.stats);
-    if inline_sender.delivery.joins() {
-        active.join_slices();
-    }
-    if rebuilt {
-        active.set_next_frame(match inline_sender.video_sender.get() {
-            Some(sender) => sender.next_wire_frame()?,
-            None => inline_sender.next_wire_frame.get(),
-        });
-    }
     let begin = Instant::now();
+    let has_previous_frame = last_image.is_some();
     let fresh = last_image
         .as_ref()
         .is_none_or(|previous| !std::ptr::eq(previous.as_ptr(), Arc::as_ptr(raw_image)));
-    if let Some(admission) = admission_trace.as_mut() {
-        emit_claim_trace(
-            admission,
-            trace_attempt,
-            start,
-            first_seen,
-            raw_image,
-            image,
-            begin,
-            pacing.picture_interval,
-            latest,
-            recovery,
-            s,
-            fresh,
-            admission_recovering,
-            encoding,
-            sending,
-            encoding_limit,
-            rebuilt,
-        );
-    }
-    timings.record_claim_age(fresh, image, begin);
-    if rebuilt || Instant::now() >= *metadata_due {
-        let checks_started = Instant::now();
-        let mut display_metadata = image.gpu.hdr_metadata();
-        if let Some(peak) = enhancer.hdr_peak(runtime_config) {
-            // RTX HDR generated this picture at its own peak; the
-            // SDR monitor's peak does not describe it.
-            display_metadata = display_metadata.generated(peak);
-        }
-        frame_checks += checks_started.elapsed();
-        let metadata = m.set_display_hdr_metadata(s, display_metadata);
-        active.set_hdr_metadata(metadata);
-        // A receiver's report (0x5531) arrives after the stream starts.
-        active.set_hdr_target(s.hdr_target_nits());
-        *metadata_due = Instant::now() + Duration::from_secs(1);
-    }
     let invalidation = s.invalidation.lock().unwrap().take();
     if let Some((first, last)) = invalidation {
         if !active.invalidate_ref_frames(first, last) {
@@ -231,24 +170,6 @@ pub(super) fn encode_frame(
     // Taken either way: a recovery keyframe also serves Stream DVR.
     let dvr_keyframe = s.dvr.take_keyframe();
     let keyframe = idr || dvr_keyframe;
-    // A client-chosen FEC share moves the encoder's part of the
-    // budget at a fence (an IDR or a new encoder) or after a
-    // statistical FEC report; a new rate needs no keyframe.
-    let bitrate = s.encoder_bitrate(idr || rebuilt);
-    apply_frame_cap(
-        s,
-        c,
-        active,
-        peer,
-        period,
-        bitrate,
-        &inline_sender.link_watch,
-        recovery_packetizer,
-        fec_whole,
-        fec_whole_due,
-        &mut frame_checks,
-    );
-    checks.record(frame_checks);
     // The device draws the pointer: Desktop Duplication and cursor-separated `idd-push`
     // supply the pointer apart from the desktop; otherwise DWM already composited the OS
     // pointer into the video, so the pointer stays in the video and the device hides its own.
@@ -312,6 +233,104 @@ pub(super) fn encode_frame(
     let pointer_toggled = leave_pointer_out != *pointer_left_out;
     *pointer_left_out = leave_pointer_out;
     sync_cursor_policy(latest, capture_wake, s, runtime_config, last_cursor_policy);
+    if should_skip_cursor_only_encode(
+        fresh,
+        has_previous_frame,
+        raw_image.desktop_updated,
+        leave_pointer_out,
+        pointer_toggled,
+        menu.dirty,
+        keyframe,
+        recovering,
+        rebuilt,
+        repeat_due,
+    ) {
+        return Ok(EncodeStep::Skipped);
+    }
+    // RTX HDR uses its own SDR white and scale; otherwise follow Windows' SDR brightness for HDR
+    // and an HDR desktop (FP16, or PQ that an SDR stream tone-maps). Keep whole-frame
+    // `sdrWhiteScale` steady on `image.gpu.sdr_white_nits()` rather than overriding it from a
+    // transient pointer snapshot, since `sdrWhiteScale` also scales SDR-of-FP16 desktops and
+    // the Couch Menu overlay and would flash when the cursor hides or shows.
+    let wanted_luminance = enhancer.luminance().or_else(|| {
+        (stream.hdr || image.pixel != butterpollo_win_graphics::capture::Pixel::Bgra8)
+            .then(|| (image.gpu.sdr_white_nits(), 1.0))
+    });
+    if let Some((white, scale)) = wanted_luminance
+        && (rebuilt || *applied_luminance != Some((white, scale)))
+    {
+        active.set_luminance(white, scale);
+        *applied_luminance = Some((white, scale));
+    }
+    if menu.dirty || (rebuilt && menu.has_overlay()) {
+        active.set_overlay(menu.for_encoder([stream.width, stream.height]));
+    }
+    // Frames of a stream that left slice delivery return whole.
+    inline_sender.delivery.sync(&s.stats);
+    if inline_sender.delivery.joins() {
+        active.join_slices();
+    }
+    if rebuilt {
+        active.set_next_frame(match inline_sender.video_sender.get() {
+            Some(sender) => sender.next_wire_frame()?,
+            None => inline_sender.next_wire_frame.get(),
+        });
+    }
+    if let Some(admission) = admission_trace.as_mut() {
+        emit_claim_trace(
+            admission,
+            trace_attempt,
+            start,
+            first_seen,
+            raw_image,
+            image,
+            begin,
+            pacing.picture_interval,
+            latest,
+            recovery,
+            s,
+            fresh,
+            admission_recovering,
+            encoding,
+            sending,
+            encoding_limit,
+            rebuilt,
+        );
+    }
+    timings.record_claim_age(fresh, image, begin);
+    if rebuilt || Instant::now() >= *metadata_due {
+        let checks_started = Instant::now();
+        let mut display_metadata = image.gpu.hdr_metadata();
+        if let Some(peak) = enhancer.hdr_peak(runtime_config) {
+            // RTX HDR generated this picture at its own peak; the
+            // SDR monitor's peak does not describe it.
+            display_metadata = display_metadata.generated(peak);
+        }
+        frame_checks += checks_started.elapsed();
+        let metadata = m.set_display_hdr_metadata(s, display_metadata);
+        active.set_hdr_metadata(metadata);
+        // A receiver's report (0x5531) arrives after the stream starts.
+        active.set_hdr_target(s.hdr_target_nits());
+        *metadata_due = Instant::now() + Duration::from_secs(1);
+    }
+    // A client-chosen FEC share moves the encoder's part of the
+    // budget at a fence (an IDR or a new encoder) or after a
+    // statistical FEC report; a new rate needs no keyframe.
+    let bitrate = s.encoder_bitrate(idr || rebuilt);
+    apply_frame_cap(
+        s,
+        c,
+        active,
+        peer,
+        period,
+        bitrate,
+        &inline_sender.link_watch,
+        recovery_packetizer,
+        fec_whole,
+        fec_whole_due,
+        &mut frame_checks,
+    );
+    checks.record(frame_checks);
     // A repeat with a new panel, or with the pointer put in or left out, is a new picture;
     // conversely, a cursor-only static-desktop capture (`!desktop_updated`) whose pointer is
     // left out of the video is identical to the previous encoded picture.
@@ -435,6 +454,40 @@ fn can_leave_pointer_out(backend: &str, cursor_separated: bool) -> bool {
     backend == "ddx" || (backend == "idd-push" && cursor_separated)
 }
 
+/// Whether a fresh cursor-only update on a static desktop can skip GPU encoding and packet
+/// transmission after noting out-of-band client-cursor state (`#195`).
+///
+/// Never skips periodic static repeats (`!fresh`), due static repeats / fixed-grid non-VRR
+/// cadence ticks (`repeat_due`), the stream's first frame or post-recovery frame
+/// (`!has_previous_frame`), real desktop updates (`desktop_updated`), host-composited cursor
+/// streams (`!leave_pointer_out`), client-cursor toggles (`pointer_toggled`), Couch Menu
+/// overlay updates (`menu_dirty`), keyframes/recovery (`keyframe || recovering`), or freshly
+/// rebuilt encoders (`rebuilt`).
+#[allow(clippy::too_many_arguments)]
+const fn should_skip_cursor_only_encode(
+    fresh: bool,
+    has_previous_frame: bool,
+    desktop_updated: bool,
+    leave_pointer_out: bool,
+    pointer_toggled: bool,
+    menu_dirty: bool,
+    keyframe: bool,
+    recovering: bool,
+    rebuilt: bool,
+    repeat_due: bool,
+) -> bool {
+    fresh
+        && has_previous_frame
+        && !desktop_updated
+        && leave_pointer_out
+        && !pointer_toggled
+        && !menu_dirty
+        && !keyframe
+        && !recovering
+        && !rebuilt
+        && !repeat_due
+}
+
 /// Whether the picture going to the encoder carries the same pixels as the previous frame so
 /// the encoder's repeat cache can skip GPU colour conversion.
 const fn is_repeat_picture(
@@ -450,7 +503,7 @@ const fn is_repeat_picture(
 
 #[cfg(test)]
 mod tests {
-    use super::{can_leave_pointer_out, is_repeat_picture};
+    use super::{can_leave_pointer_out, is_repeat_picture, should_skip_cursor_only_encode};
 
     #[test]
     fn leave_pointer_out_requires_ddx_or_active_idd_push_separation() {
@@ -476,5 +529,55 @@ mod tests {
         // Toggling client cursor or updating Couch Menu always forces a fresh picture.
         assert!(!is_repeat_picture(true, false, true, true, false));
         assert!(!is_repeat_picture(true, false, true, false, true));
+    }
+
+    #[test]
+    fn cursor_only_encode_skip_fires_only_for_steady_client_drawn_cursor_moves() {
+        // Steady-state fresh cursor-only update with client-drawn cursor: skip GPU encode (#195).
+        assert!(should_skip_cursor_only_encode(
+            true, true, false, true, false, false, false, false, false, false
+        ));
+
+        // Periodic static repeat (`!fresh`): must still encode so static cadence keeps flowing.
+        assert!(!should_skip_cursor_only_encode(
+            false, true, false, true, false, false, false, false, false, false
+        ));
+        // Due static repeat / non-VRR fixed-grid cadence tick (`repeat_due`): must encode so
+        // continuous mouse motion never starves static repeats or fixed-grid cadence.
+        assert!(!should_skip_cursor_only_encode(
+            true, true, false, true, false, false, false, false, false, true
+        ));
+        // First frame of session / after capture release (`!has_previous_frame`): must encode.
+        assert!(!should_skip_cursor_only_encode(
+            true, false, false, true, false, false, false, false, false, false
+        ));
+        // Real desktop update (`desktop_updated`): must encode.
+        assert!(!should_skip_cursor_only_encode(
+            true, true, true, true, false, false, false, false, false, false
+        ));
+        // Host-drawn cursor (`!leave_pointer_out`, e.g. Trackpad / WebOS / Void Link): must encode!
+        assert!(!should_skip_cursor_only_encode(
+            true, true, false, false, false, false, false, false, false, false
+        ));
+        // Client cursor toggled on/off (`pointer_toggled`): must encode immediately.
+        assert!(!should_skip_cursor_only_encode(
+            true, true, false, true, true, false, false, false, false, false
+        ));
+        // Couch Menu overlay dirty (`menu_dirty`): must encode.
+        assert!(!should_skip_cursor_only_encode(
+            true, true, false, true, false, true, false, false, false, false
+        ));
+        // Keyframe (IDR or Stream DVR) requested: must encode.
+        assert!(!should_skip_cursor_only_encode(
+            true, true, false, true, false, false, true, false, false, false
+        ));
+        // Recovery (IDR or reference frame invalidation) requested: must encode.
+        assert!(!should_skip_cursor_only_encode(
+            true, true, false, true, false, false, false, true, false, false
+        ));
+        // Newly rebuilt encoder / mode switch (`rebuilt`): must encode.
+        assert!(!should_skip_cursor_only_encode(
+            true, true, false, true, false, false, false, false, true, false
+        ));
     }
 }

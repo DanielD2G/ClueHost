@@ -144,8 +144,8 @@ pub(super) fn confines(clip: RECT, screen: RECT) -> bool {
 /// mode, `butterpollo_input_policy::client_cursor::OsCursor`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OsCursorReading {
-    /// Windows shows a cursor: `CURSOR_SHOWING` or `CURSOR_SUPPRESSED` (touch or pen input
-    /// hides it for a moment), with an image.
+    /// Windows visibly shows a cursor: `CURSOR_SHOWING` without `CURSOR_SUPPRESSED`, with a
+    /// non-null cursor image.
     pub showing: bool,
     /// Its hotspot as fractions of the whole stream, bars included; None off the streamed
     /// display.
@@ -154,6 +154,14 @@ pub struct OsCursorReading {
     /// bottom-right points across the stream (`display_policy::clip_in_stream`); None while
     /// it is not confined.
     pub clip: Option<[(f64, f64); 2]>,
+}
+
+/// Whether Windows is visibly drawing a cursor (`CURSOR_SHOWING` without `CURSOR_SUPPRESSED`,
+/// with a non-null cursor handle). While `CURSOR_SUPPRESSED` is set (touch/pen suppression),
+/// Windows does not draw a cursor on screen, so automatic mouse mode must not report a
+/// DWM-composited cursor.
+pub(super) const fn os_cursor_showing(flags: u32, has_cursor: bool) -> bool {
+    has_cursor && (flags & CURSOR_SHOWING.0) != 0 && (flags & CURSOR_SUPPRESSED.0) == 0
 }
 
 impl Injector {
@@ -221,8 +229,7 @@ impl Injector {
         unsafe { GetClipCursor(&mut clip) }.ok()?;
         // Read again only after the display's rectangle was (`refresh`, `found`).
         let screen = *self.virtual_screen.get_or_insert_with(virtual_screen);
-        let showing = info.flags.0 & (CURSOR_SHOWING.0 | CURSOR_SUPPRESSED.0) != 0
-            && !info.hCursor.0.is_null();
+        let showing = os_cursor_showing(info.flags.0, !info.hCursor.0.is_null());
         let position = cursor_in_stream(info.ptScreenPos, rect, self.picture())
             .map(|(x, y)| (f64::from(x), f64::from(y)));
         let clip = if confines(clip, screen) {
@@ -351,5 +358,24 @@ impl Injector {
             );
         }
         self.rect
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cursor_suppressed_is_not_classified_as_showing() {
+        assert!(os_cursor_showing(CURSOR_SHOWING.0, true));
+        assert!(!os_cursor_showing(CURSOR_SHOWING.0, false));
+        assert!(!os_cursor_showing(0, true));
+        // `CURSOR_SUPPRESSED` (touch/pen suppression) hides the cursor in Windows: DWM is not
+        // drawing a software-composited cursor even when `hCursor` is non-null.
+        assert!(!os_cursor_showing(CURSOR_SUPPRESSED.0, true));
+        assert!(!os_cursor_showing(
+            CURSOR_SHOWING.0 | CURSOR_SUPPRESSED.0,
+            true
+        ));
     }
 }

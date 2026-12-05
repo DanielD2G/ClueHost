@@ -184,6 +184,27 @@ impl HidMouse {
         }
         !self.queue.is_empty()
     }
+    /// Queues two distinct, non-coalesced relative reports (`(+1, 0)` then `(-1, 0)`) so
+    /// Windows `mouhid`/`win32k` observes real hardware mouse motion (clearing
+    /// `CURSOR_SUPPRESSED`) with zero net cursor drift.
+    pub fn wake_cursor(&mut self) -> bool {
+        let buttons = self.buttons;
+        self.push(MouseReport::Relative {
+            buttons,
+            x: 1,
+            y: 0,
+            wheel: 0,
+            pan: 0,
+        });
+        self.push(MouseReport::Relative {
+            buttons,
+            x: -1,
+            y: 0,
+            wheel: 0,
+            pan: 0,
+        });
+        true
+    }
     /// A button pressed or released (a [`button`] bit). False when nothing changed.
     pub fn button(&mut self, bit: u8, down: bool) -> bool {
         let buttons = if down {

@@ -276,8 +276,8 @@ pub(super) struct CursorPolicyState {
 ///
 /// Aggregates across all live consumers:
 /// - `wgc_cursor_capture` is enabled if ANY live consumer requires OS cursor compositing in WGC.
-/// - `idd_hardware_cursor` is enabled only when ALL live consumers support separated/warp cursors
-///   so a Trackpad-mode consumer never receives frames with an invisible OS cursor (`#262`).
+/// - `idd_hardware_cursor` stays armed for `idd-push` (`true` across all consumers; streams
+///   showing the cursor in video composite `image.cursor` directly on the encoder GPU).
 #[derive(Default)]
 pub(super) struct CursorPolicyTracker {
     state: Mutex<CursorPolicyState>,
@@ -460,20 +460,20 @@ mod tests {
             })
         );
 
-        // Guest joins in Trackpad mode (`client_cursor == false`): host must disarm VDD
-        // hardware cursor separation AND enable WGC cursor compositing so the OS cursor is
-        // never missing in either backend (`#262`).
+        // Guest joins in Trackpad mode (`client_cursor == false`): host enables WGC cursor
+        // compositing while keeping `idd_hardware_cursor` always-on so Trackpad composites
+        // `image.cursor` on the GPU without disarming `idd-push` (`#222` / `#262`).
         tracker.update(
             &guest,
             CursorPolicy {
-                idd_hardware_cursor: false,
+                idd_hardware_cursor: true,
                 wgc_cursor_capture: true,
             },
         );
         assert_eq!(
             tracker.snapshot().1,
             Some(CursorPolicy {
-                idd_hardware_cursor: false,
+                idd_hardware_cursor: true,
                 wgc_cursor_capture: true,
             })
         );
@@ -515,20 +515,19 @@ mod tests {
         }
         assert_eq!(tracker.snapshot().0, rev_after_enable);
 
-        // A Trackpad guest joins (`client_cursor == false`): tracker disarms VDD hardware cursor
-        // separation and enables WGC cursor capture so Trackpad keeps the OS cursor (`#262`),
-        // while the Automatic owner cleanly falls back to COMPOSITED via `note_frame(..., false)`.
+        // A Trackpad guest joins (`client_cursor == false`): WGC enables cursor compositing
+        // while `idd-push` keeps hardware cursor separation armed for GPU compositing (`#222`).
         tracker.update(
             &trackpad_guest,
             CursorPolicy {
-                idd_hardware_cursor: false,
+                idd_hardware_cursor: true,
                 wgc_cursor_capture: true,
             },
         );
         assert_eq!(
             tracker.snapshot().1,
             Some(CursorPolicy {
-                idd_hardware_cursor: false,
+                idd_hardware_cursor: true,
                 wgc_cursor_capture: true,
             })
         );

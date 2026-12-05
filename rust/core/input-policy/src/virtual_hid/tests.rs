@@ -115,6 +115,36 @@ fn motion_merges_until_polled_and_splits_past_sixteen_bits() {
 }
 
 #[test]
+fn wake_cursor_queues_two_distinct_non_coalesced_relative_packets() {
+    let mut mouse = HidMouse::new("1");
+    assert!(mouse.wake_cursor());
+    assert!(mouse.interrupt_ready(ENDPOINT));
+    let first = relative(&mouse.interrupt(ENDPOINT).expect("first wake packet"));
+    let second = relative(&mouse.interrupt(ENDPOINT).expect("second wake packet"));
+    assert!(mouse.interrupt(ENDPOINT).is_none());
+    assert_eq!(first, (0, 1, 0, 0, 0));
+    assert_eq!(second, (0, -1, 0, 0, 0));
+    assert_eq!(first.1 + second.1, 0, "net X drift must be zero");
+    assert_eq!(first.2 + second.2, 0, "net Y drift must be zero");
+
+    // Must not coalesce with prior queued motion and must preserve held buttons.
+    mouse.button(button::RIGHT, true);
+    mouse.motion(5, -3);
+    assert!(mouse.wake_cursor());
+    let reports: Vec<_> = std::iter::from_fn(|| mouse.interrupt(ENDPOINT))
+        .map(|r| relative(&r))
+        .collect();
+    assert_eq!(
+        reports,
+        [
+            (button::RIGHT, 5, -3, 0, 0),
+            (button::RIGHT, 1, 0, 0, 0),
+            (button::RIGHT, -1, 0, 0, 0),
+        ]
+    );
+}
+
+#[test]
 fn a_click_shorter_than_a_poll_is_a_press_and_a_release() {
     let mut mouse = HidMouse::new("1");
     mouse.motion(1, 0);

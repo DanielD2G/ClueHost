@@ -55,6 +55,14 @@ pub const fn is_path_inactive_status(status: i32) -> bool {
 /// DWM software composition.
 pub const DISARM_CURSOR_MAX_DIM: u32 = 1;
 
+/// Whether `IddCxMonitorSetupHardwareCursor` disarm returned a non-success `NTSTATUS`
+/// (e.g. `STATUS_INVALID_PARAMETER = 0xC000000D`), meaning IddCx kept hardware cursor caps
+/// armed and the monitor must keep `cursor_ddi_armed = true`.
+#[must_use]
+pub const fn cursor_ddi_remains_armed_after_disarm(nt_status: i32) -> bool {
+    nt_status < 0
+}
+
 /// Whether an initial `IddCxMonitorQueryHardwareCursor*` result needs an explicit retry
 /// with a distinct `LastShapeId` because Windows reported the cursor visible without a
 /// shape payload before any shape has ever been published (`shape_seq == 0`).
@@ -273,5 +281,14 @@ mod tests {
         // `#262`: 0 triggers STATUS_INVALID_PARAMETER in IddCx; 1 satisfies validation while
         // forcing every standard OS cursor (>= 32x32) onto DWM software composition.
         assert_eq!(DISARM_CURSOR_MAX_DIM, 1);
+    }
+
+    #[test]
+    fn failed_disarm_status_keeps_cursor_ddi_armed() {
+        // Non-success NTSTATUS (e.g. STATUS_INVALID_PARAMETER 0xC000000D) means IddCx
+        // rejected disarm and hardware cursor caps remain armed on the monitor.
+        assert!(cursor_ddi_remains_armed_after_disarm(0xC000_000Du32 as i32));
+        assert!(cursor_ddi_remains_armed_after_disarm(STATUS_NOT_SUPPORTED));
+        assert!(!cursor_ddi_remains_armed_after_disarm(0));
     }
 }

@@ -282,6 +282,21 @@ impl Monitor {
         self.cursor_ddi_gen.store(0, Ordering::Release);
     }
 
+    /// Record the `NTSTATUS` returned by `IddCxMonitorSetupHardwareCursor` during disarm.
+    /// Clears `cursor_ddi_armed` only on success; on failure (e.g. `0xC000000D`), keeps
+    /// `cursor_ddi_armed = true` and `cursor_ddi_gen` intact while marking active `false`.
+    pub(crate) fn note_cursor_ddi_disarm_result(&self, status: NTSTATUS) -> bool {
+        if !crate::cursor_arm::cursor_ddi_remains_armed_after_disarm(status) {
+            self.note_cursor_ddi_disarmed();
+            true
+        } else {
+            self.stats
+                .hardware_cursor_active
+                .store(false, Ordering::Release);
+            false
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn is_cursor_ddi_armed(&self) -> bool {
         self.cursor_ddi_armed.load(Ordering::Acquire)
@@ -301,8 +316,12 @@ impl Monitor {
         if let Some(cursor) = removed {
             drop(cursor);
             if disarm && lock(&self.cursor).is_none() {
-                if let Some(ev) = self.cursor_event_existing() {
-                    crate::hardware_cursor::disarm_ddi(self, &ev);
+                if self.cursor_ddi_armed.load(Ordering::Acquire) {
+                    if let Some(ev) = self.cursor_event_existing() {
+                        let _ = crate::hardware_cursor::disarm_ddi(self, &ev);
+                    } else {
+                        self.note_cursor_ddi_disarmed();
+                    }
                 } else {
                     self.note_cursor_ddi_disarmed();
                 }
@@ -322,10 +341,9 @@ impl Monitor {
             && (generation == 0 || self.cursor_ddi_gen.load(Ordering::Acquire) == generation)
         {
             if let Some(ev) = self.cursor_event_existing() {
-                crate::hardware_cursor::disarm_ddi(self, &ev);
-            } else {
-                self.note_cursor_ddi_disarmed();
+                return crate::hardware_cursor::disarm_ddi(self, &ev);
             }
+            self.note_cursor_ddi_disarmed();
             return true;
         }
         false

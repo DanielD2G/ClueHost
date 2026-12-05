@@ -305,6 +305,11 @@ static STREAMS: std::sync::Mutex<Streams> = std::sync::Mutex::new(Streams {
     wlan: None,
     mouse_keys: None,
 });
+/// `uiParam` size required by `SystemParametersInfoW(SPI_GETMOUSEKEYS / SPI_SETMOUSEKEYS)`.
+const fn mouse_keys_spi_size() -> u32 {
+    size_of::<windows::Win32::UI::Accessibility::MOUSEKEYS>() as u32
+}
+
 /// Mouse Keys on, when Windows has no mouse and would hide the cursor;
 /// returns the previous settings to restore.
 fn force_cursor() -> Option<windows::Win32::UI::Accessibility::MOUSEKEYS> {
@@ -315,12 +320,13 @@ fn force_cursor() -> Option<windows::Win32::UI::Accessibility::MOUSEKEYS> {
         if GetSystemMetrics(SM_MOUSEPRESENT) != 0 {
             return None;
         }
+        let size = mouse_keys_spi_size();
         let mut previous = MOUSEKEYS {
-            cbSize: size_of::<MOUSEKEYS>() as u32,
+            cbSize: size,
             ..Default::default()
         };
         let mut enabled = MOUSEKEYS {
-            cbSize: size_of::<MOUSEKEYS>() as u32,
+            cbSize: size,
             dwFlags: MKF_MOUSEKEYSON | MKF_AVAILABLE,
             iMaxSpeed: 10,
             iTimeToMaxSpeed: 1000,
@@ -328,14 +334,14 @@ fn force_cursor() -> Option<windows::Win32::UI::Accessibility::MOUSEKEYS> {
         };
         let result = SystemParametersInfoW(
             SPI_GETMOUSEKEYS,
-            0,
+            size,
             Some((&mut previous as *mut MOUSEKEYS).cast()),
             SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
         )
         .and_then(|()| {
             SystemParametersInfoW(
                 SPI_SETMOUSEKEYS,
-                0,
+                size,
                 Some((&mut enabled as *mut MOUSEKEYS).cast()),
                 SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
             )
@@ -519,13 +525,16 @@ impl Drop for StreamingScope {
                 // outlives the call.
                 && unsafe {
                     windows::Win32::UI::WindowsAndMessaging::SystemParametersInfoW(
-                    windows::Win32::UI::WindowsAndMessaging::SPI_SETMOUSEKEYS,
-                    0,
-                    Some(
-                        (&mut previous as *mut windows::Win32::UI::Accessibility::MOUSEKEYS).cast(),
-                    ),
-                    windows::Win32::UI::WindowsAndMessaging::SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-                )
+                        windows::Win32::UI::WindowsAndMessaging::SPI_SETMOUSEKEYS,
+                        mouse_keys_spi_size(),
+                        Some(
+                            (&mut previous as *mut windows::Win32::UI::Accessibility::MOUSEKEYS)
+                                .cast(),
+                        ),
+                        windows::Win32::UI::WindowsAndMessaging::SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(
+                            0,
+                        ),
+                    )
                 }
                 .is_ok()
             {

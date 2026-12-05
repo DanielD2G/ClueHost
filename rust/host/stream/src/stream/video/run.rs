@@ -661,6 +661,23 @@ impl SessionThread<'_> {
                     RebuildOutcome::Continue => continue,
                 }
             }
+            let repeat_due = if !(vrr || rates.limit_static_rate || arrival_pacing) {
+                Instant::now() >= cadence.deadline()
+            } else {
+                let now = Instant::now();
+                let static_period = rates.static_period_for(raw_image.captured.elapsed());
+                let repeat_deadline = if arrival_pacing {
+                    let due = pacer.repeat_deadline(
+                        encoded_at + static_period,
+                        raw_image.captured,
+                        pacing.source_interval,
+                    );
+                    pacer.resend_at(due, now)
+                } else {
+                    encoded_at + static_period
+                };
+                now >= repeat_deadline
+            };
             let active = encoder
                 .as_mut()
                 .expect("a missing encoder is rebuilt above");
@@ -712,6 +729,7 @@ impl SessionThread<'_> {
                     sending,
                     encoding_limit,
                     rebuilt,
+                    repeat_due,
                     peer,
                     period,
                 )? {
@@ -730,6 +748,30 @@ impl SessionThread<'_> {
                         presented_captured,
                         last_submitted,
                     ),
+                    EncodeStep::Skipped => {
+                        // Record the cursor-only capture as seen so the next iteration enters
+                        // the static repeat wait cleanly without advancing `encoded_at` or
+                        // spending pacing credit (#195).
+                        last_image = Some(Arc::downgrade(&raw_image));
+                        first_seen = None;
+                        // Drain ready outputs from an async encoder so a real desktop frame still
+                        // in flight is never stranded during continuous mouse motion.
+                        if encoder.as_ref().is_some_and(|e| recovery.pending(e)) {
+                            let poll_tick = Instant::now();
+                            let output =
+                                recovery.collect(encoder, &s.launch.warnings, Instant::now)?;
+                            let send_context = send_ctx!(period, &runtime_config);
+                            inline_sender.send_frames(
+                                &send_context,
+                                output,
+                                peer,
+                                Duration::ZERO,
+                                latest,
+                                poll_tick,
+                            )?;
+                        }
+                        continue;
+                    }
                     EncodeStep::Continue => continue,
                 };
             if rebuilt && let Some((from, started)) = switching.take() {

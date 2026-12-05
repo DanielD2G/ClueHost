@@ -106,3 +106,23 @@ fn on_path_committed_resets_cursor_ddi_armed_state() {
     assert!(!monitor.is_cursor_ddi_armed());
     assert!(!monitor.clear_hardware_cursor_local(0, true));
 }
+
+#[test]
+fn failed_disarm_ddi_keeps_cursor_ddi_armed_and_clears_active() {
+    let monitor = Monitor::pending(1, 1, 104, Vec::new());
+    monitor.note_cursor_ddi_armed(9);
+    monitor
+        .stats
+        .hardware_cursor_active
+        .store(true, Ordering::Release);
+
+    // Non-success NTSTATUS (`STATUS_INVALID_PARAMETER = 0xC000000D`) must NOT clear
+    // `cursor_ddi_armed` or its generation.
+    assert!(!monitor.note_cursor_ddi_disarm_result(crate::STATUS_INVALID_PARAMETER));
+    assert!(monitor.is_cursor_ddi_armed());
+    assert!(!monitor.stats.hardware_cursor_active.load(Ordering::Acquire));
+
+    // Generation-scoped clear still matches generation 9 after the failed disarm.
+    assert!(monitor.note_cursor_ddi_disarm_result(crate::STATUS_SUCCESS));
+    assert!(!monitor.is_cursor_ddi_armed());
+}

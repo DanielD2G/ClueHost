@@ -68,7 +68,8 @@ pub struct Pointer<'a> {
 /// Windows' own cursor, as the control loop reads it for a state session.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OsCursor {
-    /// Windows shows a cursor (`GetCursorInfo`: showing or suppressed, with an image).
+    /// Windows visibly shows a cursor (`GetCursorInfo`: `CURSOR_SHOWING` without
+    /// `CURSOR_SUPPRESSED`, with an image).
     pub showing: bool,
     /// Its hotspot across the picture, normalized like [`CursorPosition`]; None off the
     /// streamed display.
