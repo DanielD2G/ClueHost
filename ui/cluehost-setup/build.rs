@@ -1,44 +1,32 @@
-//! Embeds the Clue icon, the version metadata (VERSIONINFO), and the payload when
-//! `CLUEHOST_SETUP_PAYLOAD` names a zip.
+//! Embeds the Clue icon and the version metadata (VERSIONINFO).
 //!
-//! Without it the binary has an empty payload: that build is the uninstaller that ships inside
-//! the payload (`uninstall.exe`), and a development build that can install from
-//! `--payload <dir|zip>`. `packaging/windows/clue-setup/build.ps1` makes both.
+//! The installer and the uninstaller are the same program. `CLUEHOST_SETUP_INSTALLER=1` gives
+//! it the installer's metadata (ClueHostSetup.exe); without it, the uninstaller's
+//! (`uninstall.exe`). The payload is not compiled in: `--embed` adds it to a copy of the
+//! installer build afterwards (src/payload.rs). `packaging/windows/clue-setup/build.ps1` makes
+//! both.
 
 use std::path::PathBuf;
 
 fn main() {
     println!("cargo:rerun-if-changed=setup.rc");
     println!("cargo:rerun-if-changed=../cluehost-app/assets/clue.ico");
-    println!("cargo:rerun-if-env-changed=CLUEHOST_SETUP_PAYLOAD");
+    println!("cargo:rerun-if-env-changed=CLUEHOST_SETUP_INSTALLER");
     println!("cargo:rerun-if-env-changed=CLUEHOST_VERSION");
 
     let manifest_dir =
         PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"));
-    let payload = std::env::var_os("CLUEHOST_SETUP_PAYLOAD").filter(|p| !p.is_empty());
+    let installer = std::env::var("CLUEHOST_SETUP_INSTALLER").is_ok_and(|v| v.trim() == "1");
 
     let rc = out.join("setup.rc");
-    std::fs::write(&rc, version_resource(&manifest_dir, payload.is_some()))
-        .expect("write setup.rc");
+    std::fs::write(&rc, version_resource(&manifest_dir, installer)).expect("write setup.rc");
     embed_resource::compile(&rc, embed_resource::NONE)
         .manifest_optional()
         .expect("compile setup.rc");
-
-    let target = out.join("payload.zip");
-    match payload {
-        Some(src) => {
-            let src = PathBuf::from(src);
-            println!("cargo:rerun-if-changed={}", src.display());
-            std::fs::copy(&src, &target)
-                .unwrap_or_else(|e| panic!("copy payload {}: {e}", src.display()));
-        }
-        None => std::fs::write(&target, []).expect("write empty payload"),
-    }
 }
 
-/// setup.rc with its blanks filled: the installer and the uninstaller are the same program, told
-/// apart by the payload.
+/// setup.rc with its blanks filled, for the installer or the uninstaller.
 fn version_resource(manifest_dir: &std::path::Path, installer: bool) -> String {
     let display = std::env::var("CLUEHOST_VERSION")
         .ok()

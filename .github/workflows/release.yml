@@ -146,6 +146,8 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.build == 'true'
     permissions:
+      # actions: read lets the host job follow the Rust job of the same run.
+      actions: read
       contents: read
     uses: ./.github/workflows/ci-windows.yml
     with:
