@@ -80,6 +80,7 @@ final class GameLifecycle {
                 game.performanceOverlayScroll.setVisibility(View.GONE);
                 game.notificationOverlayView.setVisibility(View.GONE);
                 game.overlays.dismissStreamMenuHint(false);
+                game.radialWheel.dismiss(false);
 
                 // Disable sensors while in PiP mode
                 game.controllerHandler.disableSensors();
@@ -181,6 +182,7 @@ final class GameLifecycle {
         game.desktopWindowFocused = hasFocus;
 
         if (!hasFocus) {
+            game.radialWheel.dismiss(true);
             game.touchInput.cancelTouchInput();
             game.keyboardInput.releaseKeyboardInput();
             game.touchInput.releaseMouseButtons();
@@ -255,6 +257,7 @@ final class GameLifecycle {
         }
         game.overlays.teardownExternalOverlay();
         game.overlays.detachPerformanceOverlay();
+        game.radialWheel.dismiss(false);
         if (game.externalPresentation != null) {
             game.externalPresentation.setOnDismissListener(null);
             game.externalPresentation.dismiss();
@@ -334,6 +337,7 @@ final class GameLifecycle {
     }
 
     void onPause() {
+        game.radialWheel.dismiss(false);
         game.stylusButtons.releaseAll();
         game.touchInput.releaseDesktopInput();
         if (game.trackpadPointer != null) game.trackpadPointer.stopMomentum();

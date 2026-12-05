@@ -1025,6 +1025,12 @@ type = "String"
 value = "checkbox_mouse_emulation"
 
 [[android_const]]
+name = "GAMEPAD_RADIAL_WHEEL_PREF_STRING"
+vis = "package"
+type = "String"
+value = "gamepad_radial_wheel"
+
+[[android_const]]
 name = "MOUSE_EMULATION_FIXED_STEP_STRING"
 vis = "package"
 type = "String"
@@ -2471,6 +2477,14 @@ desktop_key = "stick_outer_deadzone"
 advice = "Reaches full stick deflection before the physical edge. Raise it if a stick falls short of full speed at the rim; it reduces room for fine outer aim, so leave it at 0 otherwise."
 
 [[android_setting]]
+key = "controller_stick_calibration"
+category = "category_gamepad_settings"
+tier = "more"
+kind = "action"
+scope = "global"
+advice = "Samples analog stick rest center and full-circle outer range per connected controller to eliminate drift and restore full deflection before deadzone math runs. Saved per controller; reset anytime if you replace or recalibrate a pad."
+
+[[android_setting]]
 key = "seekbar_trigger_deadzone"
 category = "category_controller_main"
 tier = "main"
@@ -2546,6 +2560,15 @@ xml_default = "true"
 scope = "global"
 desktop_key = "controller_mouse"
 advice = "Leave on to toggle controller mouse mode by holding Start."
+
+[[android_setting]]
+key = "gamepad_radial_wheel"
+category = "category_gamepad_settings"
+tier = "more"
+kind = "bool"
+xml_default = "false"
+scope = "global"
+advice = "Hold Start for about 0.4 s during a stream to open an 8-sector quick wheel for Control Center, mouse mode, keyboard, HUD cycle, Windows shortcuts, mic/clip, and cancelable disconnect. Short-tapping Start still passes to the game, and leaving this off adds zero Start delay."
 
 [[android_setting]]
 key = "analog_scrolling"
@@ -3430,6 +3453,14 @@ xml_default = "false"
 scope = "global"
 desktop_key = "compact_overlay_device_info"
 advice = "Off by default, under Streaming's More rows. Adds this device's battery percentage and local clock time to the compact performance overlay."
+
+[[android_setting]]
+key = "performance_overlay_customize"
+category = "category_streaming"
+tier = "more"
+kind = "action"
+scope = "global"
+advice = "Choose Mini, Standard, Detailed or Classic HUD style, toggle individual metrics (FPS, decode time, capture latency, bitrate, RTT/loss, host CPU/GPU), enable HDR contrast boost, or reset a custom dragged overlay position. Also available live from the Control Center's Overlay and diagnostics page."
 
 [[android_setting]]
 key = "theme"

@@ -79,6 +79,7 @@ final class GameMenuActions {
         }
         game.keyboardInput.hidePcKeyboard();
         game.keyboardInput.hideKeyboardOverlay();
+        game.radialWheel.dismiss(true);
         if (game.streamMenu == null) {
             game.restoreInputAfterMenu = game.grabbedInput;
         }
@@ -144,6 +145,11 @@ final class GameMenuActions {
      */
     void showBitrate(int kbps, boolean usable) {
         if (streamMenuSheet != null) streamMenuSheet.showBitrate(kbps, usable);
+    }
+
+    /** Toggles host microphone mute when triggered from the radial quick wheel. */
+    void toggleMicrophoneMuteFromWheel() {
+        hostActions.toggleMicrophoneMute();
     }
 
     /** The controller quit combo: leaves the stream like the menu's Disconnect. */
@@ -253,6 +259,10 @@ final class GameMenuActions {
         options.overlayPosition = game.overlayCorner.key;
         options.overlayOpacity = game.prefConfig.overlayOpacity;
         options.overlayOpacityChange = game.overlays::setPerformanceOverlayOpacity;
+        options.overlayCustomize = () -> {
+            game.streamMenuAction = game.overlays::showCustomizeHudDialog;
+            if (streamMenuSheet != null) streamMenuSheet.sheet().dismiss();
+        };
         options.localOutput = game.externalPresentation == null;
         options.mouseConnected = game.touchInput.hasExternalMouse();
         options.controllerMouseAvailable = game.controllerHandler != null && game.controllerHandler.hasControllers();

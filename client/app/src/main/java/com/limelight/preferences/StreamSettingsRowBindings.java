@@ -589,6 +589,28 @@ final class StreamSettingsRowBindings {
             fragment.startActivity(new Intent(fragment.getActivity(), ControllerTestActivity.class));
             return true;
         });
+        Preference stickCal = fragment.findPreference("controller_stick_calibration");
+        if (stickCal != null) {
+            stickCal.setOnPreferenceClickListener(preference -> {
+                fragment.startActivity(new Intent(fragment.getActivity(), StickCalibrationActivity.class));
+                return true;
+            });
+        }
+        Preference hudCustomize = fragment.findPreference("performance_overlay_customize");
+        if (hudCustomize != null) {
+            hudCustomize.setOnPreferenceClickListener(preference -> {
+                SharedPreferences prefs = fragment.getPreferenceManager().getSharedPreferences();
+                com.limelight.binding.video.PerformanceHudConfig current =
+                        com.limelight.binding.video.PerformanceHudConfig.load(prefs);
+                UiHelper.showDialog(fragment.getActivity(),
+                        com.limelight.ui.PerformanceHudDialog.create(fragment.getActivity(), current, updated -> {
+                            SharedPreferences.Editor editor = prefs.edit();
+                            updated.save(editor);
+                            editor.apply();
+                        }));
+                return true;
+            });
+        }
         fragment.findPreference("gyro_mapping_profiles").setOnPreferenceClickListener(preference -> {
             GyroProfileEditor.open(fragment.getActivity());
             return true;

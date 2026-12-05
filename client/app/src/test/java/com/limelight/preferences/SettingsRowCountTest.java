@@ -43,8 +43,8 @@ public class SettingsRowCountTest {
         context().getSharedPreferences("SettingsScreenState", Context.MODE_PRIVATE).edit().clear().commit();
     }
 
-    /** Settings' rows at the defaults, every More row open, after Tier 2D simplification (+audio_output_device, +hdr_calibration). */
-    static final int ROWS_AT_DEFAULTS = 116;
+    /** Settings' rows at the defaults, every More row open (+audio_output_device, +hdr_calibration, +radial_wheel, +stick_calibration, +hud_customize). */
+    static final int ROWS_AT_DEFAULTS = 119;
 
     @Test
     public void rowCountsAtTheDefaults() {

@@ -232,6 +232,7 @@ final class GameStreamUiSetup {
         game.overlayCorner = OverlayPlacement.Corner.parse(game.prefConfig.overlayPosition);
         game.overlays.bindPerformanceOverlay();
         game.overlays.updatePerformanceOverlay();
+        game.radialWheel.bindView(game.findViewById(R.id.radialQuickWheel));
 
         game.inputCaptureProvider = InputCaptureManager.getInputCaptureProvider(game);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -468,6 +469,7 @@ final class GameStreamUiSetup {
         game.controllerHandler.setPresenceListener(game::setPhysicalControllerConnected);
         game.physicalControllerConnected = game.controllerHandler.hasExternalControllers();
         if (DualScreen.isSecond(game.getIntent())) game.controllerHandler.stop();
+        game.controllerHandler.setRadialWheelHost(game.radialWheel);
         game.conn.setControllerPreparation(game.controllerHandler::prepareControllersForLaunch);
         game.videoOutput.updateInputPollingRate();
         ((android.hardware.display.DisplayManager) game.getSystemService(Context.DISPLAY_SERVICE))

@@ -96,6 +96,11 @@ public class ControllerMappingActivity extends NightjarActivity {
         testButton.setOnClickListener(v -> startActivity(new android.content.Intent(this, ControllerTestActivity.class)));
         root.addView(testButton);
 
+        MaterialButton calibrateButton = new MaterialButton(this, null, R.attr.nightjarButtonTonalStyle);
+        calibrateButton.setText(R.string.stick_calibration_title);
+        calibrateButton.setOnClickListener(v -> startActivity(new android.content.Intent(this, StickCalibrationActivity.class)));
+        root.addView(calibrateButton);
+
         mappingList = new LinearLayout(this);
         mappingList.setOrientation(LinearLayout.VERTICAL);
         root.addView(mappingList);

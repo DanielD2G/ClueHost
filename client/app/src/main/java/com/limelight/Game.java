@@ -120,6 +120,7 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
     final GameVideoOutput videoOutput = new GameVideoOutput(this);
     final GameConnection streamConnection = new GameConnection(this);
     final GameStagedExit stagedExitController = new GameStagedExit(this);
+    final GameRadialWheel radialWheel = new GameRadialWheel(this);
     private final GameOnscreenControls onscreenControls = new GameOnscreenControls(this);
     private final GameStreamLoops streamLoops = new GameStreamLoops(this);
     private final GameLifecycle lifecycle = new GameLifecycle(this);
@@ -872,6 +873,11 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
     public void onPerfUpdate(final String video, final String network, final String decode, final CharSequence statisticsText,
                              final CharSequence compactText, final CharSequence microText) {
         overlays.onPerfUpdate(video, network, decode, statisticsText, compactText, microText);
+    }
+
+    @Override
+    public void onPerfSnapshot(final com.limelight.binding.video.PerformanceHudConfig.Snapshot snapshot) {
+        overlays.onPerfSnapshot(snapshot);
     }
 
     @Override

@@ -308,6 +308,13 @@
             android:enableOnBackInvokedCallback="true"
             android:configChanges="mcc|mnc|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|screenSize|smallestScreenSize|layoutDirection"
             android:label="@string/controller_test_title" />
+        <activity
+            android:name=".preferences.StickCalibrationActivity"
+            android:exported="false"
+            android:resizeableActivity="true"
+            android:enableOnBackInvokedCallback="true"
+            android:configChanges="mcc|mnc|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|screenSize|smallestScreenSize|layoutDirection"
+            android:label="@string/stick_calibration_title" />
         <!-- Recreated on rotation and resize, so the camera binds again for the new orientation. -->
         <activity
             android:name=".preferences.QrScanActivity"

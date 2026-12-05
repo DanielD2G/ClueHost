@@ -110,6 +110,8 @@ public final class StreamMenu {
         public int overlayOpacity = PerformanceOverlay.OPACITY_DEFAULT;
         /** Shows and saves an opacity the slider moved to, at once; null leaves the slider out. */
         public java.util.function.IntConsumer overlayOpacityChange;
+        /** Opens the 4-style / per-metric / HDR-contrast HUD customization dialog. */
+        public Runnable overlayCustomize;
         /** False while video plays on an external display and this device is the touchpad. */
         public boolean localOutput = true;
         public boolean mouseConnected, cursorVisible;
@@ -699,6 +701,11 @@ public final class StreamMenu {
                 shown.setText(OverlayOpacitySlider.text(percent));
                 o.overlayOpacityChange.accept(percent);
             });
+        }
+        if (o.overlayCustomize != null) {
+            MaterialButton customizeButton = view.addAction(R.drawable.ic_chart,
+                    activity.getString(R.string.hud_customize_title));
+            customizeButton.setOnClickListener(v -> o.overlayCustomize.run());
         }
         addRows(rest);
         view.setFirstAction(rows.get(firstFocus(list)));

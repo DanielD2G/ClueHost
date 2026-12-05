@@ -465,6 +465,8 @@ final class ControllerDeviceClassifier {
                 ControllerButtonMap.deviceKey(context.vendorId, context.productId, null));
         context.axisMap = ControllerAxisMap.load(handler.activityContext,
                 ControllerButtonMap.deviceKey(context.vendorId, context.productId, null));
+        context.stickCalibration = GamepadStickCalibration.load(handler.activityContext,
+                context.vendorId, context.productId, device.getDeviceName(), null);
         context.gyroMapping = GyroMappingPreferences.transformerForModel(handler.activityContext,
                 ControllerButtonMap.deviceKey(context.vendorId, context.productId, null));
 
@@ -496,6 +498,8 @@ final class ControllerDeviceClassifier {
                 ControllerButtonMap.deviceKey(context.vendorId, context.productId, devName));
         context.axisMap = ControllerAxisMap.load(handler.activityContext,
                 ControllerButtonMap.deviceKey(context.vendorId, context.productId, devName));
+        context.stickCalibration = GamepadStickCalibration.load(handler.activityContext,
+                context.vendorId, context.productId, devName, dev.getDescriptor());
 
         // These aren't always present in the Android key layout files, so they won't show up
         // in our normal InputDevice.hasKeys() probing.

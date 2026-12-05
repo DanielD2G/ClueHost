@@ -138,6 +138,27 @@ final class ControllerButtonRouter {
             }
         }
 
+        if (keyCode == KeyEvent.KEYCODE_BUTTON_START && !context.startTapping) {
+            ControllerHandler.RadialWheelHost wheel = handler.radialWheelHost;
+            if (wheel != null) {
+                StartRadialWheelState.StartUpAction action = wheel.onStartUp(context);
+                if (action == StartRadialWheelState.StartUpAction.TAP) {
+                    tapStart(context, event);
+                    return true;
+                }
+                if (action != StartRadialWheelState.StartUpAction.PASS) {
+                    context.startHeldDown = null;
+                    return true;
+                }
+            }
+        }
+        if (keyCode != KeyEvent.KEYCODE_BUTTON_START && !context.startTapping) {
+            ControllerHandler.RadialWheelHost wheel = handler.radialWheelHost;
+            if (wheel != null && wheel.isOverlayVisible()) {
+                return wheel.onButtonWhileOverlayVisible(keyCode, false);
+            }
+        }
+
         if (keyCode == KeyEvent.KEYCODE_BUTTON_MODE && !context.guideTapping) {
             GuideHold.Release release = releaseGuide(context);
             if (release == GuideHold.Release.TAP) {
@@ -267,6 +288,32 @@ final class ControllerButtonRouter {
             holdQuitCombo(context, context.quitButtons);
             if (handler.prefConfig.flipFaceButtons) {
                 keyCode = NightjarInputJni.flipFaceButtonKeyCode(keyCode);
+            }
+        }
+
+        if (keyCode == KeyEvent.KEYCODE_BUTTON_START && !context.startTapping) {
+            ControllerHandler.RadialWheelHost wheel = handler.radialWheelHost;
+            if (wheel != null) {
+                boolean repeat = event.getRepeatCount() > 0;
+                if (!repeat) {
+                    endStartTap(context);
+                }
+                StartRadialWheelState.StartDownAction action = wheel.onStartDown(context, repeat);
+                if (action == StartRadialWheelState.StartDownAction.HOLD_START) {
+                    context.startHeldDown = new KeyEvent(event);
+                    return true;
+                }
+                if (action == StartRadialWheelState.StartDownAction.SWALLOW) {
+                    return true;
+                }
+            }
+        } else if (keyCode != KeyEvent.KEYCODE_BUTTON_START && !context.startTapping) {
+            ControllerHandler.RadialWheelHost wheel = handler.radialWheelHost;
+            if (wheel != null) {
+                if (wheel.isOverlayVisible()) {
+                    return wheel.onButtonWhileOverlayVisible(keyCode, true);
+                }
+                sendHeldStart(context);
             }
         }
 
@@ -418,6 +465,49 @@ final class ControllerButtonRouter {
         if (end != null) {
             handler.mainThreadHandler.removeCallbacks(end);
             end.run();
+        }
+    }
+
+    private void tapStart(ControllerHandler.InputDeviceContext context, KeyEvent up) {
+        KeyEvent release = new KeyEvent(up);
+        replayStart(context, KeyEvent.changeAction(up, KeyEvent.ACTION_DOWN), true);
+        Runnable end = new Runnable() {
+            @Override
+            public void run() {
+                if (context.startTapEnd != this) return;
+                context.startTapEnd = null;
+                if (!handler.stopped) replayStart(context, release, false);
+            }
+        };
+        context.startTapEnd = end;
+        handler.mainThreadHandler.postDelayed(end, ControllerHandler.MINIMUM_BUTTON_DOWN_TIME_MS);
+    }
+
+    private void replayStart(ControllerHandler.InputDeviceContext context, KeyEvent event, boolean down) {
+        context.startTapping = true;
+        try {
+            if (down) handler.handleButtonDown(event);
+            else handler.handleButtonUp(event);
+        } finally {
+            context.startTapping = false;
+        }
+    }
+
+    private void endStartTap(ControllerHandler.GenericControllerContext context) {
+        Runnable end = context.startTapEnd;
+        if (end != null) {
+            handler.mainThreadHandler.removeCallbacks(end);
+            end.run();
+        }
+    }
+
+    private void sendHeldStart(ControllerHandler.InputDeviceContext context) {
+        ControllerHandler.RadialWheelHost wheel = handler.radialWheelHost;
+        if (wheel == null || !wheel.onChord(context)) return;
+        KeyEvent down = context.startHeldDown;
+        context.startHeldDown = null;
+        if (down != null) {
+            replayStart(context, down, true);
         }
     }
 

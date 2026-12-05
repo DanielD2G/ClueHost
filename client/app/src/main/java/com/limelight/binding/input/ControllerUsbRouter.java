@@ -295,6 +295,86 @@ final class ControllerUsbRouter {
             buttonFlags = guideHoldButtons(context, buttonFlags);
             chordQuitFlags = chordButtonMask(context, buttonFlags);
             int buttons = context.buttonMap.mapButtonFlags(buttonFlags, handler.prefConfig.flipFaceButtons);
+            ControllerHandler.RadialWheelHost wheel = handler.radialWheelHost;
+            if (wheel != null && handler.inputEnabled && handler.padCapture == null) {
+                boolean startPressed = (buttons & ControllerPacket.PLAY_FLAG) != 0;
+                boolean prevStart = context.usbStartDown;
+                context.usbStartDown = startPressed;
+                if (startPressed && !prevStart) {
+                    StartRadialWheelState.StartDownAction action = wheel.onStartDown(context, false);
+                    if (action != StartRadialWheelState.StartDownAction.PASS) {
+                        buttons &= ~ControllerPacket.PLAY_FLAG;
+                    }
+                } else if (startPressed) {
+                    StartRadialWheelState.StartDownAction action = wheel.onStartDown(context, true);
+                    if (action != StartRadialWheelState.StartDownAction.PASS) {
+                        buttons &= ~ControllerPacket.PLAY_FLAG;
+                    }
+                } else if (prevStart) {
+                    StartRadialWheelState.StartUpAction action = wheel.onStartUp(context);
+                    if (action == StartRadialWheelState.StartUpAction.TAP) {
+                        context.usbStartTapping = true;
+                        buttons |= ControllerPacket.PLAY_FLAG;
+                    }
+                }
+                if (startPressed && (chordButtonMask(context, buttons) & ~ControllerPacket.PLAY_FLAG) != 0) {
+                    if (wheel.onChord(context)) {
+                        buttons |= ControllerPacket.PLAY_FLAG;
+                    }
+                }
+                if (wheel.isOverlayVisible()) {
+                    if (wheel.isWheelOpen()) {
+                        float hx = ((buttons & ControllerPacket.RIGHT_FLAG) != 0 ? 1f : 0f)
+                                - ((buttons & ControllerPacket.LEFT_FLAG) != 0 ? 1f : 0f);
+                        float hy = ((buttons & ControllerPacket.DOWN_FLAG) != 0 ? 1f : 0f)
+                                - ((buttons & ControllerPacket.UP_FLAG) != 0 ? 1f : 0f);
+                        if (hx != 0f || hy != 0f) {
+                            wheel.onHatInput(hx, hy);
+                        } else {
+                            float lsXCal = context.stickCalibration.isCalibrated()
+                                    ? context.stickCalibration.normalizeLeftX(leftStickX) : leftStickX;
+                            float lsYCal = context.stickCalibration.isCalibrated()
+                                    ? context.stickCalibration.normalizeLeftY(leftStickY) : leftStickY;
+                            float rsXCal = context.stickCalibration.isCalibrated()
+                                    ? context.stickCalibration.normalizeRightX(rightStickX) : rightStickX;
+                            float rsYCal = context.stickCalibration.isCalibrated()
+                                    ? context.stickCalibration.normalizeRightY(rightStickY) : rightStickY;
+                            if (rsXCal * rsXCal + rsYCal * rsYCal > lsXCal * lsXCal + lsYCal * lsYCal) {
+                                wheel.onStickInput(rsXCal, rsYCal);
+                            } else {
+                                wheel.onStickInput(lsXCal, lsYCal);
+                            }
+                        }
+                        if ((buttons & ControllerPacket.B_FLAG) != 0) {
+                            wheel.onButtonWhileOverlayVisible(android.view.KeyEvent.KEYCODE_BUTTON_B, true);
+                        }
+                    } else if ((buttons & ControllerPacket.B_FLAG) != 0) {
+                        wheel.onButtonWhileOverlayVisible(android.view.KeyEvent.KEYCODE_BUTTON_B, true);
+                    }
+                    return;
+                }
+                if (context.usbStartTapping) {
+                    buttons |= ControllerPacket.PLAY_FLAG;
+                    if (context.usbStartTapEnd == null && !handler.stopped) {
+                        Runnable endTap = new Runnable() {
+                            @Override
+                            public void run() {
+                                synchronized (context) {
+                                    if (context.usbStartTapEnd != this) return;
+                                    context.usbStartTapEnd = null;
+                                    context.usbStartTapping = false;
+                                }
+                                reportUsbControllerState(controllerId, context.lastRawButtons,
+                                        context.lastRawLeftStickX, context.lastRawLeftStickY,
+                                        context.lastRawRightStickX, context.lastRawRightStickY,
+                                        context.lastRawLeftTrigger, context.lastRawRightTrigger);
+                            }
+                        };
+                        context.usbStartTapEnd = endTap;
+                        handler.mainThreadHandler.postDelayed(endTap, ControllerHandler.MINIMUM_BUTTON_DOWN_TIME_MS);
+                    }
+                }
+            }
             if (!handler.inputEnabled) {
                 steerMenuNow = true;
                 capturedButtons = buttons;
@@ -304,6 +384,12 @@ final class ControllerUsbRouter {
                     capturedButtons = buttons;
                 } else {
                     buttons = NightjarInputJni.usbFilterGameButtons(handler.usbInputStateHandle, controllerId, buttons);
+                    if (context.stickCalibration.isCalibrated()) {
+                        leftStickX = context.stickCalibration.normalizeLeftX(leftStickX);
+                        leftStickY = context.stickCalibration.normalizeLeftY(leftStickY);
+                        rightStickX = context.stickCalibration.normalizeRightX(rightStickX);
+                        rightStickY = context.stickCalibration.normalizeRightY(rightStickY);
+                    }
                     NightjarInputJni.normalizeUsbAxes(
                             leftStickX, leftStickY, rightStickX, rightStickY, leftTrigger, rightTrigger,
                             context.leftStickDeadzoneRadius, context.rightStickDeadzoneRadius,

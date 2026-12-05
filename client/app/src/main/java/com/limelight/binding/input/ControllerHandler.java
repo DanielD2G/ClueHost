@@ -167,6 +167,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     java.util.List<String[]> controllerModels = java.util.Collections.emptyList();
     Runnable controllerAddedListener;
     volatile PadCapture padCapture;
+    volatile RadialWheelHost radialWheelHost;
     final AtomicInteger captureGeneration = new AtomicInteger();
 
     final ControllerDeviceClassifier classifier = new ControllerDeviceClassifier(this);
@@ -251,6 +252,19 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         void stick(int controllerId, float x, float y);
     }
 
+    /** Host bridge for the "Hold Start" 8-sector radial quick wheel during a stream. */
+    public interface RadialWheelHost {
+        StartRadialWheelState.StartDownAction onStartDown(Object owner, boolean repeat);
+        boolean onChord(Object owner);
+        StartRadialWheelState.StartUpAction onStartUp(Object owner);
+        void onStickInput(float x, float y);
+        void onHatInput(float hatX, float hatY);
+        boolean onButtonWhileOverlayVisible(int keyCode, boolean down);
+        boolean isOverlayVisible();
+        boolean isWheelOpen();
+        void dismiss(boolean keepSwallowingIfHeld);
+    }
+
     /** What a controller's battery reported, in BatteryState's terms. */
     static final class BatteryReading {
         final int status;
@@ -293,6 +307,10 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     public void setPadCapture(PadCapture capture) {
         padCapture = capture;
         if (capture != null) gamepad.releaseInput(false);
+    }
+
+    public void setRadialWheelHost(RadialWheelHost host) {
+        radialWheelHost = host;
     }
 
     public void setInputEnabled(boolean enabled) {
@@ -542,6 +560,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         public short controllerNumber;
         public ControllerAxisMap axisMap = new ControllerAxisMap();
         public final ControllerAxisMap.Report mappedReport = new ControllerAxisMap.Report();
+        public GamepadStickCalibration stickCalibration = GamepadStickCalibration.IDENTITY;
         public int inputMap = 0;
         public byte leftTrigger = 0x00, rightTrigger = 0x00;
         public short rightStickX = 0x0000, rightStickY = 0x0000, leftStickX = 0x0000, leftStickY = 0x0000;
@@ -557,6 +576,12 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         };
         Runnable guideTapEnd;
         KeyEvent guideHeldDown;
+        boolean startTapping;
+        Runnable startTapEnd;
+        KeyEvent startHeldDown;
+        boolean usbStartDown;
+        boolean usbStartTapping;
+        Runnable usbStartTapEnd;
         public int mouseEmulationLastInputMap;
         public boolean mouseEmulationFixedStepHeld;
         public int mouseEmulationStep = FixedStepMouse.MIN_STEP;
@@ -598,6 +623,18 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
                 guideTapEnd = null;
             }
             guideTapping = false;
+            if (startTapEnd != null) {
+                mainThreadHandler.removeCallbacks(startTapEnd);
+                startTapEnd = null;
+            }
+            startTapping = false;
+            startHeldDown = null;
+            if (usbStartTapEnd != null) {
+                mainThreadHandler.removeCallbacks(usbStartTapEnd);
+                usbStartTapEnd = null;
+            }
+            usbStartDown = false;
+            usbStartTapping = false;
         }
 
         public void sendControllerArrival() {}

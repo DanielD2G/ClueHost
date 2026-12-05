@@ -130,6 +130,7 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     public boolean frameWarp;
     public boolean bindAllUsb;
     public boolean mouseEmulation;
+    public boolean gamepadRadialWheel;
     public boolean mouseEmulationFixedStep;
     public int mouseEmulationSensitivity = DEFAULT_MOUSE_EMULATION_SENSITIVITY;
     public boolean disableRumble;

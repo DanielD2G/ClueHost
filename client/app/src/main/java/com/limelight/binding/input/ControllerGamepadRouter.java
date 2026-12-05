@@ -108,6 +108,12 @@ final class ControllerGamepadRouter {
             context.guideTapEnd = null;
         }
         context.guideTapping = false;
+        if (context.startTapEnd != null) {
+            handler.mainThreadHandler.removeCallbacks(context.startTapEnd);
+            context.startTapEnd = null;
+        }
+        context.startTapping = false;
+        context.startHeldDown = null;
         if (context instanceof ControllerHandler.InputDeviceContext) {
             ControllerHandler.InputDeviceContext inputContext = (ControllerHandler.InputDeviceContext) context;
             inputContext.pressedButtons.clear();
@@ -501,6 +507,14 @@ final class ControllerGamepadRouter {
             rsY = event.getAxisValue(context.rightStickYAxis);
         }
 
+        // Apply per-controller hardware stick calibration before deadzone math (zero overhead when uncalibrated).
+        if (context.stickCalibration.isCalibrated()) {
+            lsX = context.stickCalibration.normalizeLeftX(lsX);
+            lsY = context.stickCalibration.normalizeLeftY(lsY);
+            rsX = context.stickCalibration.normalizeRightX(rsX);
+            rsY = context.stickCalibration.normalizeRightY(rsY);
+        }
+
         if (context.leftTriggerAxis != -1 && context.rightTriggerAxis != -1) {
             lt = event.getAxisValue(context.leftTriggerAxis);
             rt = event.getAxisValue(context.rightTriggerAxis);
@@ -509,6 +523,24 @@ final class ControllerGamepadRouter {
         if (context.hatXAxis != -1 && context.hatYAxis != -1) {
             hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X);
             hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
+        }
+
+        ControllerHandler.RadialWheelHost wheel = handler.radialWheelHost;
+        if (wheel != null && wheel.isOverlayVisible()) {
+            if (wheel.isWheelOpen()) {
+                if (hatX != 0f || hatY != 0f) {
+                    wheel.onHatInput(hatX, hatY);
+                } else {
+                    float leftMag = lsX * lsX + lsY * lsY;
+                    float rightMag = rsX * rsX + rsY * rsY;
+                    if (rightMag > leftMag) {
+                        wheel.onStickInput(rsX, rsY);
+                    } else {
+                        wheel.onStickInput(lsX, lsY);
+                    }
+                }
+            }
+            return true;
         }
 
         if (hatX != 0 || hatY != 0) {

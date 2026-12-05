@@ -636,6 +636,11 @@
             android:dialogMessage="@string/summary_seekbar_stick_outer_deadzone"
             android:text="@string/suffix_seekbar_deadzone"
             android:title="@string/title_seekbar_stick_outer_deadzone"/>
+        <Preference
+            android:key="controller_stick_calibration"
+            android:title="@string/stick_calibration_title"
+            android:summary="@string/stick_calibration_summary"
+            android:persistent="false" />
         <com.limelight.preferences.MaterialSwitchPreference
             android:key="checkbox_gamepad_motion_sensors"
             android:title="@string/title_checkbox_gamepad_motion_sensors"
@@ -681,6 +686,11 @@
             android:title="@string/title_checkbox_mouse_emulation"
             android:dialogMessage="@string/summary_checkbox_mouse_emulation"
             android:defaultValue="true" />
+        <com.limelight.preferences.MaterialSwitchPreference
+            android:key="gamepad_radial_wheel"
+            android:title="@string/title_gamepad_radial_wheel"
+            android:dialogMessage="@string/summary_gamepad_radial_wheel"
+            android:defaultValue="false" />
         <com.limelight.preferences.MaterialListPreference
             android:key="analog_scrolling"
             android:title="@string/title_analog_scrolling"
@@ -955,6 +965,11 @@
             android:defaultValue="false" />
     </PreferenceCategory>
     <PreferenceCategory android:key="category_streaming">
+        <Preference
+            android:key="performance_overlay_customize"
+            android:title="@string/hud_customize_title"
+            android:summary="@string/hud_customize_summary"
+            android:persistent="false" />
         <com.limelight.preferences.MaterialSwitchPreference
             android:key="checkbox_compact_overlay_device_info"
             android:title="@string/title_compact_overlay_device_info"
