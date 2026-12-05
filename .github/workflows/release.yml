@@ -8,6 +8,8 @@
 # X.Y.Z must match VERSION.txt. A final release needs release_notes/X.Y.Z.md. A rerun replaces
 # the existing draft; a published release is never touched. Signing runs only when SignPath is
 # configured (docs/clue/releasing.md); without it the installer ships unsigned and the notes say so.
+# The build reads the compiler and Rust caches that master's CI saved, so a release of a commit CI
+# already built takes minutes; the cold_build input builds everything from scratch instead.
 name: Release
 permissions: {}
 
@@ -21,6 +23,10 @@ on:
         description: Version to release, without the v (0.1.0 or 0.1.0-rc.1)
         required: true
         type: string
+      cold_build:
+        description: Build from scratch, without the compiler and Rust caches master saved.
+        type: boolean
+        default: false
 
 run-name: Release ${{ inputs.version || github.ref_name }}
 
@@ -109,6 +115,7 @@ jobs:
       build_tests: true
       retention_days: 30
       upload_for_signing: true
+      cold: ${{ github.event_name == 'workflow_dispatch' && inputs.cold_build }}
     secrets:
       CLUEHOST_GAMEPAD_PFX_BASE64: ${{ secrets.CLUEHOST_GAMEPAD_PFX_BASE64 }}
       CLUEHOST_GAMEPAD_PFX_PASSWORD: ${{ secrets.CLUEHOST_GAMEPAD_PFX_PASSWORD }}

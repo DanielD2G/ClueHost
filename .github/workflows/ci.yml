@@ -1,6 +1,7 @@
 ---
 # Checks every pull request and every push to master: fast checks and host regressions on
 # Linux, input checks with MSVC, and the full Windows build with its tests and the installer.
+# A change that touches only docs runs the fast checks and skips the builds.
 name: CI
 permissions: {}
 
@@ -10,12 +11,57 @@ on:
     branches:
       - master
   workflow_dispatch:
+    inputs:
+      cold:
+        description: Build from scratch, without restoring the compiler and Rust caches.
+        type: boolean
+        default: false
 
+# A newer push cancels a pull request's running build. On master a running build finishes, so it
+# can save the caches everyone else reads; GitHub keeps one pending run per group and replaces it
+# with the newest, so a chain of merges builds the first and the last.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: What changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - name: Decide whether anything besides docs changed
+        id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          # Docs-only: docs/, release_notes/, mockups/ and Markdown files at the root, except the two
+          # docs the host tests read. Anything else, an unknown base or a diff GitHub truncates
+          # (300 files) builds everything.
+          code=true
+          if [[ "${GITHUB_EVENT_NAME}" =~ ^(pull_request|push)$ && -n "${BASE}" && ! "${BASE}" =~ ^0+$ ]] \
+             && json="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BASE}...${HEAD}")"; then
+            files="$(jq -r '.files[].filename' <<<"${json}")"
+            count="$(jq '.files | length' <<<"${json}")"
+            if (( count > 0 && count < 300 )); then
+              other="$(grep -vE '^(docs/|release_notes/|mockups/)|^[^/]+[.]md$' <<<"${files}" || true)"
+              read_by_tests="$(grep -xE 'docs/(configuration|steam_controller)[.]md' <<<"${files}" || true)"
+              if [[ -z "${other}" && -z "${read_by_tests}" ]]; then code=false; fi
+            fi
+            echo "${count} changed file(s)."
+          fi
+          echo "code=${code}" >> "${GITHUB_OUTPUT}"
+          if [[ "${code}" == "false" ]]; then
+            echo "::notice::Only docs changed: the builds are skipped."
+          fi
+
   checks:
     name: Version and release checks
     runs-on: ubuntu-latest
@@ -64,6 +110,8 @@ jobs:
 
   host-regressions:
     name: Host regressions
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -106,6 +154,8 @@ jobs:
 
   windows-hid-regressions:
     name: Windows HID regressions
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: windows-2022
     timeout-minutes: 10
     permissions:
@@ -130,7 +180,8 @@ jobs:
 
   windows:
     name: Windows
-    needs: checks
+    needs: [changes, checks]
+    if: needs.changes.outputs.code == 'true'
     permissions:
       contents: read
     uses: ./.github/workflows/ci-windows.yml
@@ -138,6 +189,32 @@ jobs:
       version: ${{ needs.checks.outputs.version }}
       build_tests: true
       retention_days: 7
+      cold: ${{ github.event_name == 'workflow_dispatch' && inputs.cold }}
     secrets:
       CLUEHOST_GAMEPAD_PFX_BASE64: ${{ secrets.CLUEHOST_GAMEPAD_PFX_BASE64 }}
       CLUEHOST_GAMEPAD_PFX_PASSWORD: ${{ secrets.CLUEHOST_GAMEPAD_PFX_PASSWORD }}
+
+  # Each master build saves a new compiler cache and Rust cache; keep only the newest of each so
+  # the repository stays far below GitHub's 10 GB cache budget.
+  prune-caches:
+    name: Keep only the newest master caches
+    needs: windows
+    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request' && needs.windows.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Delete older compiler and Rust caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for prefix in ccache-Windows- rust-Windows-; do
+            gh cache list --repo "${GITHUB_REPOSITORY}" --ref refs/heads/master --key "${prefix}" \
+              --sort created_at --order desc --limit 100 --json id --jq '.[1:][].id' |
+              while read -r id; do
+                gh cache delete "${id}" --repo "${GITHUB_REPOSITORY}"
+              done
+          done
+          gh cache list --repo "${GITHUB_REPOSITORY}" --ref refs/heads/master

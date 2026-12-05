@@ -54,7 +54,9 @@ protocol.
    1. checks the version (shape, `VERSION.txt`, release notes for a final, no published release
       with that tag);
    2. builds the host, the desktop app and its tools, runs the tests, and builds the installer
-      ([`ci-windows.yml`](../../.github/workflows/ci-windows.yml), about an hour);
+      ([`ci-windows.yml`](../../.github/workflows/ci-windows.yml)). The build starts from the
+      compiler cache (ccache) and the Rust cache that `master`'s CI saved, so a commit CI already
+      built costs minutes, not an hour (see [Fast and cold release builds](#fast-and-cold-release-builds));
    3. signs the installer if SignPath is set up ([docs/signpath](../signpath/README.md));
    4. creates the **draft** release `vX.Y.Z` titled `ClueHost X.Y.Z` (a release candidate is
       marked as a prerelease) with the installer and `SHA256SUMS.txt`. A rerun replaces the draft.
@@ -63,6 +65,20 @@ protocol.
    which sees the release is published and stops without building.
 
 A published release is never replaced. To fix one, release the next version.
+
+### Fast and cold release builds
+
+By default a release build restores two caches before compiling: the ccache of the host's C++
+objects and `ui/target` for the Rust workspace. Only CI runs on `master` (and releases run from
+`master`) save them; pull requests, including ones from forks, can read them but never write them,
+so everything a release reuses was compiled by our own workflows from merged code. The release
+still compiles every file whose source, flags or compiler changed, stamps its own version, signs
+the gamepad package with ClueHost's certificate, runs the tests, and records the hashes in
+`SHA256SUMS.txt`, exactly as a cold build does.
+
+To build a release from scratch instead, with no cache at all, run **Actions → Release → Run
+workflow** with **cold_build** ticked. A tag push always uses the caches. `CI` has the same switch
+(**cold**) for a one-off cold build of `master` or a branch.
 
 ## The release page
 
