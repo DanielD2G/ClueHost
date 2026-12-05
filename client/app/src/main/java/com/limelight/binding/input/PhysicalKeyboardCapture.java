@@ -47,7 +47,7 @@ public final class PhysicalKeyboardCapture {
         }
         try {
             return Build.VERSION.SDK_INT_FULL;
-        } catch (NoSuchFieldError | LinkageError ignored) {
+        } catch (LinkageError ignored) {
             return Build.VERSION.SDK_INT * 100000;
         }
     }
@@ -94,7 +94,7 @@ public final class PhysicalKeyboardCapture {
         }
         try {
             return params.hasKeyboardCapture();
-        } catch (NoSuchMethodError | LinkageError ignored) {
+        } catch (LinkageError ignored) {
             return invokeBooleanGetter(params, "hasKeyboardCapture");
         } catch (RuntimeException e) {
             LimeLog.warning("PhysicalKeyboardCapture: hasKeyboardCapture failed: " + e.getMessage());
@@ -115,7 +115,7 @@ public final class PhysicalKeyboardCapture {
         try {
             params.setKeyboardCaptureEnabled(enabled);
             set = true;
-        } catch (NoSuchMethodError | LinkageError ignored) {
+        } catch (LinkageError ignored) {
             set = invokeBooleanSetter(params, "setKeyboardCaptureEnabled", enabled);
         } catch (RuntimeException e) {
             LimeLog.warning("PhysicalKeyboardCapture: setKeyboardCaptureEnabled failed: " + e.getMessage());
