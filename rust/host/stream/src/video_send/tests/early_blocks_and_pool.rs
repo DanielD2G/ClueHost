@@ -368,3 +368,42 @@ fn block_pool_hands_blocks_past_its_cap_to_the_caller() {
     assert_eq!(state.recycled.len(), RECYCLED_BLOCKS);
     assert_eq!(spill.len(), 4);
 }
+
+#[test]
+fn block_pool_trims_oversized_gf16_burst_blocks_and_clears_on_finish() {
+    use butterpollo_media_policy::packet::{RECYCLED_BLOCK_MAX_PACKETS, RECYCLED_POOL_MAX_PACKETS};
+
+    let mut state = empty_state();
+    let burst: PacketBlock = (0..RECYCLED_BLOCK_MAX_PACKETS + 200)
+        .map(|_| vec![0u8; 64])
+        .collect();
+    let mut spill = Vec::new();
+    state.recycle(vec![burst], &mut spill);
+    assert_eq!(state.recycled.len(), 1);
+    assert_eq!(state.recycled[0].len(), RECYCLED_BLOCK_MAX_PACKETS);
+    assert_eq!(spill.len(), 1);
+    assert_eq!(spill[0].len(), 200);
+
+    // Further full-sized blocks stop entering once RECYCLED_POOL_MAX_PACKETS is reached.
+    let max_full = RECYCLED_POOL_MAX_PACKETS / RECYCLED_BLOCK_MAX_PACKETS;
+    let mut spill_all = Vec::new();
+    for _ in 0..max_full + 2 {
+        let block: PacketBlock = (0..RECYCLED_BLOCK_MAX_PACKETS)
+            .map(|_| vec![0u8; 32])
+            .collect();
+        state.recycle(vec![block], &mut spill_all);
+    }
+    assert_eq!(state.recycled.len(), max_full);
+    assert_eq!(spill_all.len(), 3);
+
+    // Slot::finish drops all recycled blocks immediately on stream teardown.
+    let slot = Slot {
+        state: Mutex::new(state),
+        changed: Condvar::new(),
+        ready_changed: Condvar::new(),
+        stop: AtomicBool::new(false),
+        stream_id: "teardown".into(),
+    };
+    slot.finish(Ok(()));
+    assert!(slot.state.lock().unwrap().recycled.is_empty());
+}

@@ -102,6 +102,9 @@ impl ClipboardBlobs {
                 break;
             }
         }
+        if inner.blobs.is_empty() && inner.blobs.capacity() > 0 {
+            inner.blobs.shrink_to_fit();
+        }
         inner
             .offers
             .retain(|_, o| now.saturating_duration_since(o.created_at) < OFFER_TTL);
@@ -337,10 +340,41 @@ impl ClipboardBlobs {
         }
     }
 
+    /// Releases in-memory PNG/clipboard blobs and cancels pending chunk tickets for `device`
+    /// when its last active stream ends, while keeping non-expired host file-offer metadata
+    /// intact across quick reconnects. Also prunes expired entries across all devices and
+    /// shrinks the queue when empty so idle host RAM stays minimal.
+    pub fn release_device_blobs(&self, device: &str) {
+        let now = Instant::now();
+        let mut inner = self.inner.lock().unwrap();
+        Self::prune_locked(&mut inner, now);
+        let mut retained = VecDeque::new();
+        let mut total = 0usize;
+        for blob in inner.blobs.drain(..) {
+            if blob.device != device {
+                total += blob.data.len();
+                retained.push_back(blob);
+            }
+        }
+        inner.blobs = retained;
+        inner.total_blob_bytes = total;
+        let doomed: Vec<String> = inner
+            .tickets
+            .iter()
+            .filter(|(_, t)| t.device == device)
+            .map(|(k, _)| k.clone())
+            .collect();
+        for key in doomed {
+            if let Some(entry) = inner.tickets.remove(&key) {
+                let _ = entry.tx.try_send(Err("session closed".into()));
+            }
+        }
+    }
+
     /// Drops all blobs, offers, and pending chunk tickets belonging to `device`.
     pub fn release_device(&self, device: &str) {
         let mut inner = self.inner.lock().unwrap();
-        let mut retained = VecDeque::with_capacity(inner.blobs.len());
+        let mut retained = VecDeque::new();
         let mut total = 0usize;
         for blob in inner.blobs.drain(..) {
             if blob.device != device {
@@ -368,6 +402,7 @@ impl ClipboardBlobs {
     pub fn release_all(&self) {
         let mut inner = self.inner.lock().unwrap();
         inner.blobs.clear();
+        inner.blobs.shrink_to_fit();
         inner.total_blob_bytes = 0;
         inner.offers.clear();
         for (_, entry) in std::mem::take(&mut inner.tickets) {
@@ -617,6 +652,45 @@ mod tests {
                 .expect("waiter must wake immediately on cancel")
                 .is_err()
         );
+    }
+
+    #[test]
+    fn release_device_blobs_frees_only_target_device_blobs_and_keeps_offers() {
+        let tmp = TempDir::new("release-blobs");
+        let file = tmp.path().join("doc.txt");
+        fs::write(&file, b"hello").unwrap();
+
+        let store = ClipboardBlobs::new();
+        let a_blob = store
+            .insert_blob("dev-a", "image/png", vec![1u8; 256], 1024)
+            .unwrap();
+        let b_blob = store
+            .insert_blob("dev-b", "image/png", vec![2u8; 128], 1024)
+            .unwrap();
+        let offer = store
+            .register_host_offer("dev-a", std::slice::from_ref(&file))
+            .unwrap();
+        let (_ticket, rx) = store.register_chunk_ticket("dev-a", 1024);
+
+        store.release_device_blobs("dev-a");
+
+        assert!(store.get_blob("dev-a", &a_blob.id).is_none());
+        assert_eq!(store.get_blob("dev-b", &b_blob.id).unwrap().1.len(), 128);
+        assert_eq!(store.inner.lock().unwrap().total_blob_bytes, 128);
+        // Non-expired file-offer metadata stays available across quick reconnects.
+        assert!(store.host_offer_file("dev-a", &offer.id, 0).is_some());
+        assert!(
+            rx.recv_timeout(Duration::from_millis(50))
+                .expect("waiter must wake on stream teardown")
+                .is_err()
+        );
+
+        // Releasing the last remaining device shrinks the queue to zero capacity.
+        store.release_device_blobs("dev-b");
+        let inner = store.inner.lock().unwrap();
+        assert_eq!(inner.total_blob_bytes, 0);
+        assert!(inner.blobs.is_empty());
+        assert_eq!(inner.blobs.capacity(), 0);
     }
 
     struct TempDir(PathBuf);

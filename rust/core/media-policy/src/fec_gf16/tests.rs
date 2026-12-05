@@ -443,3 +443,66 @@ fn an_8_gbps_frame_fits_gf16_and_not_moonlight_framing() {
         FecScheme::Gf16.max_frame_bytes(1392)
     );
 }
+
+#[test]
+fn pooled_gf16_blocks_reuse_dirty_buffers_and_match_fresh_encoding_byte_for_byte() {
+    for key in [None, Some([0x5Au8; 16])] {
+        let mut fresh = packetizer(1392, key);
+        let mut pooled = fresh.clone();
+        let fec = Gf16Fec::of(&fresh);
+        let frame_bytes = picture(37_123);
+        let options = FrameOptions {
+            extra_flags: 0x01,
+            chacha_key: None,
+            capture_start_us: Some(123_456_789),
+        };
+        let expected = fresh
+            .encode_gf16_with_options(&frame_bytes, true, false, 9000, 350, fec, options)
+            .unwrap();
+
+        // Poison a pooled block with 0xAA bytes and more shards than needed so any
+        // unzeroed header/tail byte or accidental truncation would fail immediately.
+        let pool = BlockPool::default();
+        let envelope = if key.is_some() { 32 } else { 0 };
+        let packet_len = envelope + pooled.packet_size + 16;
+        let mut dirty: PacketBlock = (0..expected.len() + 8)
+            .map(|_| vec![0xAAu8; packet_len])
+            .collect();
+        let dirty_ptrs: Vec<*const u8> = dirty.iter().map(Vec::as_ptr).collect();
+        let outer_ptr = dirty.as_ptr();
+        pool.give(dirty);
+
+        let (count, blocks) = pooled
+            .gf16_blocks_pooled_with_options(
+                &frame_bytes,
+                true,
+                false,
+                9000,
+                350,
+                fec,
+                Some(&pool),
+                options,
+            )
+            .unwrap();
+        assert_eq!(count, expected.len());
+        let mut got = Vec::new();
+        let mut reused_blocks = Vec::new();
+        for item in blocks {
+            let (block, filled) = item.unwrap();
+            assert_eq!(block.as_ptr(), outer_ptr, "pooled outer Vec must be reused");
+            assert_eq!(block.len(), dirty_ptrs.len(), "trailing pooled shards preserved");
+            for (i, ptr) in dirty_ptrs.iter().enumerate().take(filled) {
+                assert_eq!(block[i].as_ptr(), *ptr, "shard {i} buffer must be reused in place");
+            }
+            got.extend_from_slice(&block[..filled]);
+            reused_blocks.push(block);
+        }
+        assert_eq!(got, expected, "key={:?}: wire packets must match byte-for-byte", key.is_some());
+        assert_eq!(pooled.sequence, fresh.sequence);
+        assert_eq!(pooled.iv_counter, fresh.iv_counter);
+        assert_eq!(pooled.frame, fresh.frame);
+        for block in reused_blocks {
+            pool.give(block);
+        }
+    }
+}

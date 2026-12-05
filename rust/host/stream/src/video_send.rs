@@ -208,45 +208,68 @@ impl Sender {
                     .with_capture_start(capture_start_us);
                 if s.config.fec_gf16 {
                     let fec = butterpollo_media_policy::fec_gf16::Gf16Fec::of(&packetizer);
-                    let built = packetizer.encode_gf16_with_options(
-                        &frame.bytes,
-                        frame.idr,
-                        frame.after_invalidation,
-                        timestamp,
-                        processing,
-                        fec,
-                        options,
-                    );
-                    let all_packets = match built {
-                        Ok(packets) => packets,
-                        Err(error) => {
-                            s.launch.warnings.event("network_frame", format!("Encoded video frame dropped ({error:#}); requesting a recovery frame. Lower bitrate or resolution to stay within the packet limit."), butterpollo_session::session::EVENT_PERIOD);
-                            s.request_host_keyframe();
-                            return Ok(packetizer.frame);
-                        }
-                    };
-                    let slice = butterpollo_media_policy::fec_gf16::slice_bytes(wire.packet_size)
-                        .unwrap_or(1);
-                    let total_shards = (frame.bytes.len() + header_bytes).div_ceil(slice);
-                    let gf_blocks = butterpollo_media_policy::fec_gf16::plan(total_shards, fec)?;
                     let mut blocks: InlineBlocks<PacketBlock> = InlineBlocks::new();
                     let mut counts: InlineBlocks<usize> = InlineBlocks::new();
                     let mut layout: InlineBlocks<(usize, usize)> = InlineBlocks::new();
-                    if gf_blocks.len() <= 4 {
-                        let mut iter = all_packets.into_iter();
-                        for block in gf_blocks {
-                            let n = block.data + block.parity;
-                            let chunk: PacketBlock = iter.by_ref().take(n).collect();
-                            counts.push(chunk.len());
-                            blocks.push(chunk);
-                            layout.push((block.data, block.parity));
+                    let prepared = (|| -> Result<()> {
+                        let (_, gf_blocks, mut next) = packetizer.gf16_blocks_with_options(
+                            &frame.bytes,
+                            frame.idr,
+                            frame.after_invalidation,
+                            timestamp,
+                            processing,
+                            fec,
+                            options,
+                        )?;
+                        if gf_blocks.len() <= 4 {
+                            {
+                                let mut state = shared.state.lock().unwrap();
+                                for _ in 0..gf_blocks.len() {
+                                    blocks.push(state.take_block());
+                                }
+                            }
+                            for (dst, block) in blocks.iter_mut().zip(&gf_blocks) {
+                                let count = next(dst)?;
+                                counts.push(count);
+                                layout.push((block.data, block.parity));
+                            }
+                        } else {
+                            let total_packets: usize =
+                                gf_blocks.iter().map(|b| b.data + b.parity).sum();
+                            let total_data = gf_blocks.iter().map(|b| b.data).sum();
+                            let total_parity = gf_blocks.iter().map(|b| b.parity).sum();
+                            let mut combined = Vec::with_capacity(total_packets);
+                            let mut scratch = shared.state.lock().unwrap().take_block();
+                            let fill_result = (|| -> Result<()> {
+                                for _ in 0..gf_blocks.len() {
+                                    let count = next(&mut scratch)?;
+                                    if count == 0 {
+                                        break;
+                                    }
+                                    combined.extend(scratch.drain(..count));
+                                }
+                                Ok(())
+                            })();
+                            let mut spill = Vec::new();
+                            shared
+                                .state
+                                .lock()
+                                .unwrap()
+                                .recycle(std::iter::once(scratch), &mut spill);
+                            drop(spill);
+                            fill_result?;
+                            counts.push(combined.len());
+                            blocks.push(combined);
+                            layout.push((total_data, total_parity));
                         }
-                    } else {
-                        let total_data = gf_blocks.iter().map(|b| b.data).sum();
-                        let total_parity = gf_blocks.iter().map(|b| b.parity).sum();
-                        counts.push(all_packets.len());
-                        blocks.push(all_packets);
-                        layout.push((total_data, total_parity));
+                        Ok(())
+                    })();
+                    if let Err(error) = prepared {
+                        s.launch.warnings.event("network_frame", format!("Encoded video frame dropped ({error:#}); requesting a recovery frame. Lower bitrate or resolution to stay within the packet limit."), butterpollo_session::session::EVENT_PERIOD);
+                        s.request_host_keyframe();
+                        let mut spill = Vec::new();
+                        shared.state.lock().unwrap().recycle(blocks, &mut spill);
+                        return Ok(packetizer.frame);
                     }
                     tracing::trace!(target: "pacing", stream_id = %s.launch.id,
                         frame = wire_frame, presentation = ?frame.presentation,

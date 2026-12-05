@@ -16,6 +16,7 @@ pub(super) struct TimingsWindow {
     stutter_totals: butterpollo_media_policy::stutter_report::Totals,
     claim_ages: Vec<(u64, u64)>,
     wgc_stamp_ages: Vec<f64>,
+    sort_scratch: Vec<u64>,
     timings_logged: bool,
 }
 
@@ -32,6 +33,11 @@ impl TimingsWindow {
             s.pipeline_counts(),
             Duration::from_secs(5),
         );
+        // The 5 s timing summary is an information log, kept on by
+        // default: a user's ordinary log must show where a stream
+        // lost time. With logging below information, skip collecting
+        // its samples and computing its percentiles.
+        let timings_logged = tracing::enabled!(tracing::Level::INFO);
         Self {
             session: s.clone(),
             gpu_adapter,
@@ -42,13 +48,18 @@ impl TimingsWindow {
             warned_virtual_display: false,
             display_refresh_mhz: None,
             stutter_totals: butterpollo_media_policy::stutter_report::Totals::default(),
-            claim_ages: Vec::with_capacity(1024),
-            wgc_stamp_ages: Vec::with_capacity(1024),
-            // The 5 s timing summary is an information log, kept on by
-            // default: a user's ordinary log must show where a stream
-            // lost time. With logging below information, skip collecting
-            // its samples and computing its percentiles.
-            timings_logged: tracing::enabled!(tracing::Level::INFO),
+            claim_ages: if timings_logged {
+                Vec::with_capacity(512)
+            } else {
+                Vec::new()
+            },
+            wgc_stamp_ages: if timings_logged {
+                Vec::with_capacity(512)
+            } else {
+                Vec::new()
+            },
+            sort_scratch: Vec::new(),
+            timings_logged,
         }
     }
 
@@ -283,12 +294,16 @@ impl TimingsWindow {
             |pick: fn(&butterpollo_media_policy::pipeline_rates::PipelineRates) -> Option<u32>| {
                 pipeline.and_then(pick).map(|mhz| f64::from(mhz) / 1000.)
             };
-        let split = |pick: fn(&(u64, u64)) -> u64| {
-            let mut values: Vec<u64> = self.claim_ages.iter().map(pick).collect();
-            values.sort_unstable();
-            let mean = values.iter().sum::<u64>() as f64 / values.len().max(1) as f64 / 1000.;
-            let p95 = values
-                .get(values.len().saturating_sub(1) * 95 / 100)
+        let mut split = |pick: fn(&(u64, u64)) -> u64| {
+            self.sort_scratch.clear();
+            self.sort_scratch.extend(self.claim_ages.iter().map(pick));
+            self.sort_scratch.sort_unstable();
+            let mean = self.sort_scratch.iter().sum::<u64>() as f64
+                / self.sort_scratch.len().max(1) as f64
+                / 1000.;
+            let p95 = self
+                .sort_scratch
+                .get(self.sort_scratch.len().saturating_sub(1) * 95 / 100)
                 .copied()
                 .unwrap_or(0) as f64
                 / 1000.;

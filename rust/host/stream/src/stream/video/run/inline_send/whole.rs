@@ -7,6 +7,54 @@ use super::{InlineSender, SendContext};
 /// most every five seconds.
 const SLOW_SEND: Duration = Duration::from_millis(100);
 
+/// Stack-dispatched block builder avoiding per-frame `Box<dyn FnMut>` allocation
+/// across GF(2^8) and pooled GF(2^16) whole-frame sends.
+enum WholeBlockIter<G8, G16> {
+    Gf8(G8),
+    Gf16 {
+        next: G16,
+        combine_all: bool,
+        done: bool,
+    },
+}
+
+impl<G8, G16> WholeBlockIter<G8, G16>
+where
+    G8: FnMut(&mut Vec<Vec<u8>>) -> Result<usize>,
+    G16: FnMut(&mut Vec<Vec<u8>>) -> Result<usize>,
+{
+    fn next_block(&mut self, out: &mut Vec<Vec<u8>>) -> Result<usize> {
+        match self {
+            Self::Gf8(next) => next(out),
+            Self::Gf16 {
+                next,
+                combine_all: false,
+                ..
+            } => next(out),
+            Self::Gf16 {
+                next,
+                combine_all: true,
+                done,
+            } => {
+                if *done {
+                    return Ok(0);
+                }
+                *done = true;
+                out.clear();
+                let mut scratch = Vec::new();
+                loop {
+                    let count = next(&mut scratch)?;
+                    if count == 0 {
+                        break;
+                    }
+                    out.extend(scratch.drain(..count));
+                }
+                Ok(out.len())
+            }
+        }
+    }
+}
+
 impl InlineSender {
     pub(super) fn send_whole_frame(
         &mut self,
@@ -56,9 +104,6 @@ impl InlineSender {
         let capture_start_us = ctx.s.config.capture_timing.then(|| {
             butterpollo_media_policy::clock_sync::capture_timestamp_us(Some(self.start), captured)
         });
-        let plan = self
-            .packetizer
-            .conventional_plan_for_header(frame.bytes.len(), header_bytes);
         let packet_bytes =
             self.packetizer.packet_size + 16 + if self.packetizer.key.is_some() { 32 } else { 0 };
         // A client that roamed takes another route.
@@ -115,13 +160,10 @@ impl InlineSender {
             .with_capture_start(capture_start_us);
         let fec_limited;
         let send_layout: butterpollo_media_policy::packet::InlineBlocks<(usize, usize)>;
-        let (packet_count, mut next_block): (
-            usize,
-            Box<dyn FnMut(&mut Vec<Vec<u8>>) -> Result<usize> + '_>,
-        ) = if ctx.s.config.fec_gf16 {
+        let (packet_count, mut next_block) = if ctx.s.config.fec_gf16 {
             fec_limited = false;
             let fec = butterpollo_media_policy::fec_gf16::Gf16Fec::of(&self.packetizer);
-            let built = self.packetizer.encode_gf16_with_options(
+            let built = self.packetizer.gf16_blocks_with_options(
                 &frame.bytes,
                 frame.idr,
                 frame.after_invalidation,
@@ -130,8 +172,8 @@ impl InlineSender {
                 fec,
                 options,
             );
-            let all_packets = match built {
-                Ok(packets) => packets,
+            let (total_packets, gf_blocks, next) = match built {
+                Ok(built) => built,
                 Err(error) => {
                     ctx.s.launch.warnings.event("network_frame", format!("Encoded video frame dropped ({error:#}); requesting a recovery frame. Lower bitrate or resolution to stay within the packet limit."), butterpollo_session::session::EVENT_PERIOD);
                     ctx.s.request_host_keyframe();
@@ -139,41 +181,30 @@ impl InlineSender {
                     return Ok(());
                 }
             };
-            let slice =
-                butterpollo_media_policy::fec_gf16::slice_bytes(self.packetizer.packet_size)
-                    .unwrap_or(1);
-            let total_shards = (frame.bytes.len() + header_bytes).div_ceil(slice);
-            let gf_blocks = butterpollo_media_policy::fec_gf16::plan(total_shards, fec)?;
             let mut layout = butterpollo_media_policy::packet::InlineBlocks::new();
-            let mut chunks: std::collections::VecDeque<Vec<Vec<u8>>> =
-                std::collections::VecDeque::new();
-            let total_packets = all_packets.len();
-            if gf_blocks.len() <= 4 {
-                let mut iter = all_packets.into_iter();
+            let combine_all = gf_blocks.len() > 4;
+            if !combine_all {
                 for block in gf_blocks {
-                    let n = block.data + block.parity;
-                    chunks.push_back(iter.by_ref().take(n).collect());
                     layout.push((block.data, block.parity));
                 }
             } else {
                 let total_data = gf_blocks.iter().map(|b| b.data).sum();
                 let total_parity = gf_blocks.iter().map(|b| b.parity).sum();
-                chunks.push_back(all_packets);
                 layout.push((total_data, total_parity));
             }
             send_layout = layout;
             (
                 total_packets,
-                Box::new(move |out: &mut Vec<Vec<u8>>| {
-                    let Some(chunk) = chunks.pop_front() else {
-                        return Ok(0);
-                    };
-                    let n = chunk.len();
-                    *out = chunk;
-                    Ok(n)
-                }),
+                WholeBlockIter::Gf16 {
+                    next,
+                    combine_all,
+                    done: false,
+                },
             )
         } else {
+            let plan = self
+                .packetizer
+                .conventional_plan_for_header(frame.bytes.len(), header_bytes);
             fec_limited = plan.limited(self.packetizer.fec_percent);
             send_layout = plan.layout;
             let prepared_blocks = self.packetizer.conventional_blocks_planned_with_options(
@@ -193,7 +224,7 @@ impl InlineSender {
                 return Ok(());
             }
             let (count, next) = prepared_blocks?;
-            (count, Box::new(next))
+            (count, WholeBlockIter::Gf8(next))
         };
         let mut packetize_time = packetize_started.elapsed();
         tracing::trace!(
@@ -233,7 +264,7 @@ impl InlineSender {
         );
         'blocks: loop {
             let block_started = Instant::now();
-            let block_count = match next_block(&mut self.packets) {
+            let block_count = match next_block.next_block(&mut self.packets) {
                 Ok(count) => count,
                 Err(error) => {
                     ctx.s.launch.warnings.event("network_frame", format!("Encoded video frame dropped ({error:#}); requesting a recovery frame. Lower bitrate or resolution to stay within Moonlight's packet limit."), butterpollo_session::session::EVENT_PERIOD);
@@ -364,6 +395,7 @@ impl InlineSender {
             }
         }
         drop(next_block);
+        butterpollo_media_policy::packet::trim_recycled_block(&mut self.packets);
         self.batch.end_frame();
         let frame_drops = self.batch.drops_since(drops_before);
         let (link_packets, link_bytes) = crate::video_send::reached_socket(

@@ -135,7 +135,22 @@ impl SessionThread<'_> {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&s.launch.id);
-        h.sessions.lock().unwrap_or_else(PoisonError::into_inner).teardown.remove(&s.launch.id);
+        let device_still_streaming = {
+            let mut sessions = h
+                .sessions
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            sessions.teardown.remove(&s.launch.id);
+            sessions.active.values().any(|other| {
+                other.launch.id != s.launch.id
+                    && !other.stopping()
+                    && other.launch.client.uuid == s.launch.client.uuid
+            })
+        };
+        if !device_still_streaming {
+            crate::stream::clipboard_blobs::CLIPBOARD_BLOBS
+                .release_device_blobs(&s.launch.client.uuid);
+        }
         tracing::info!(client=%s.launch.client.name,"CLIENT DISCONNECTED");
     }
 }

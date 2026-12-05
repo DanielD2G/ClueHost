@@ -110,6 +110,32 @@ fn pyrowave_blocks_pooled_preserves_shard_allocations_across_block_sizes() {
 }
 
 #[test]
+fn block_pool_trims_oversized_bursts_and_caps_total_retained_packets() {
+    let pool = BlockPool::default();
+    // Single oversized burst block is trimmed down to RECYCLED_BLOCK_MAX_PACKETS on return.
+    let burst: PacketBlock = (0..RECYCLED_BLOCK_MAX_PACKETS + 500)
+        .map(|_| vec![0u8; 64])
+        .collect();
+    pool.give(burst);
+    let reused = pool.take();
+    assert_eq!(reused.len(), RECYCLED_BLOCK_MAX_PACKETS);
+
+    // Total pooled packets across all retained blocks stays bounded at RECYCLED_POOL_MAX_PACKETS.
+    let max_full_blocks = RECYCLED_POOL_MAX_PACKETS / RECYCLED_BLOCK_MAX_PACKETS;
+    for _ in 0..max_full_blocks + 3 {
+        let block: PacketBlock = (0..RECYCLED_BLOCK_MAX_PACKETS)
+            .map(|_| vec![0u8; 32])
+            .collect();
+        pool.give(block);
+    }
+    assert_eq!(pool.len(), max_full_blocks);
+    // Empty zero-capacity blocks do not occupy pool slots.
+    let pool_empty = BlockPool::default();
+    pool_empty.give(Vec::new());
+    assert_eq!(pool_empty.len(), 0);
+}
+
+#[test]
 fn payload_cursor_matches_direct_reads_including_empty_pieces_and_rewind() {
     let pieces = vec![
         vec![0u8, 1, 2],

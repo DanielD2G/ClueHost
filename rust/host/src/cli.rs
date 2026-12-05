@@ -259,10 +259,25 @@ pub fn run() -> Result<()> {
         );
         return Ok(());
     }
+    let workers = tokio_worker_threads(
+        std::thread::available_parallelism()
+            .map(std::num::NonZeroUsize::get)
+            .unwrap_or(4),
+    );
     tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(workers)
+        .thread_keep_alive(Duration::from_secs(15))
         .enable_all()
         .build()?
         .block_on(crate::server::run(args, assets))
+}
+
+/// Cap the Tokio worker pool for HTTP/RTSP/WebSocket/control-plane work; all
+/// real-time capture, encode, audio, and packetization loops run on dedicated
+/// OS threads, so spawning 16-32 Tokio workers on high-core CPUs only wastes
+/// thread stacks and idle scheduler state.
+fn tokio_worker_threads(available: usize) -> usize {
+    available.clamp(2, 4)
 }
 
 fn reset_credentials(
@@ -337,5 +352,14 @@ mod tests {
         let aliases = reloaded.aliases.lock().unwrap();
         assert_eq!(aliases["root"]["session_tokens"], serde_json::json!([]));
         assert_eq!(aliases["root"]["api_tokens"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn tokio_worker_threads_stays_compact_on_high_core_hosts() {
+        assert_eq!(super::tokio_worker_threads(1), 2);
+        assert_eq!(super::tokio_worker_threads(2), 2);
+        assert_eq!(super::tokio_worker_threads(4), 4);
+        assert_eq!(super::tokio_worker_threads(16), 4);
+        assert_eq!(super::tokio_worker_threads(32), 4);
     }
 }

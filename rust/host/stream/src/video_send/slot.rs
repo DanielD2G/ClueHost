@@ -148,15 +148,31 @@ impl State {
         self.recycled.pop().unwrap_or_default()
     }
 
-    /// Returns blocks to the pool up to [`RECYCLED_BLOCKS`]; the rest go to
-    /// `spill`, so that nothing is freed while the state lock is held.
+    /// Returns blocks to the pool up to [`RECYCLED_BLOCKS`] and
+    /// [`butterpollo_media_policy::packet::RECYCLED_POOL_MAX_PACKETS`]; excess
+    /// blocks and oversized burst tails go to `spill`, so that nothing is freed
+    /// while the state lock is held.
     pub(super) fn recycle(
         &mut self,
         blocks: impl IntoIterator<Item = PacketBlock>,
         spill: &mut Vec<PacketBlock>,
     ) {
-        for block in blocks {
-            if self.recycled.len() < RECYCLED_BLOCKS {
+        let mut pooled_packets: usize = self.recycled.iter().map(Vec::len).sum();
+        for mut block in blocks {
+            if block.is_empty() && block.capacity() == 0 {
+                continue;
+            }
+            if block.len() > butterpollo_media_policy::packet::RECYCLED_BLOCK_MAX_PACKETS {
+                let tail =
+                    block.split_off(butterpollo_media_policy::packet::RECYCLED_BLOCK_MAX_PACKETS);
+                block.shrink_to(butterpollo_media_policy::packet::RECYCLED_BLOCK_MAX_PACKETS);
+                spill.push(tail);
+            }
+            if self.recycled.len() < RECYCLED_BLOCKS
+                && pooled_packets.saturating_add(block.len())
+                    <= butterpollo_media_policy::packet::RECYCLED_POOL_MAX_PACKETS
+            {
+                pooled_packets += block.len();
                 self.recycled.push(block);
             } else {
                 spill.push(block);
@@ -215,22 +231,27 @@ pub(super) struct Slot {
 
 impl Slot {
     pub(super) fn finish(&self, result: Result<()>) {
-        let mut state = self.state.lock().unwrap();
-        if let Err(error) = result {
-            state.error.get_or_insert_with(|| format!("{error:#}"));
-        }
-        self.stop.store(true, Ordering::Release);
-        state.pending = None;
-        state.ready = None;
-        state.sending = false;
-        state.sending_keyframe = false;
-        state.streaming = false;
-        state.whole_open = false;
-        state.transmitting = false;
-        state.transmitting_keyframe = false;
-        state.transmitting_remaining = None;
-        self.changed.notify_all();
-        self.ready_changed.notify_all();
+        let recycled = {
+            let mut state = self.state.lock().unwrap();
+            if let Err(error) = result {
+                state.error.get_or_insert_with(|| format!("{error:#}"));
+            }
+            self.stop.store(true, Ordering::Release);
+            state.pending = None;
+            state.ready = None;
+            state.sending = false;
+            state.sending_keyframe = false;
+            state.streaming = false;
+            state.whole_open = false;
+            state.transmitting = false;
+            state.transmitting_keyframe = false;
+            state.transmitting_remaining = None;
+            let recycled = std::mem::take(&mut state.recycled);
+            self.changed.notify_all();
+            self.ready_changed.notify_all();
+            recycled
+        };
+        drop(recycled);
     }
 
     pub(super) fn enqueue(&self, frame: Prepared) -> Result<()> {

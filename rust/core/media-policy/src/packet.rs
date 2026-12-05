@@ -104,6 +104,26 @@ pub type PacketBlock = Vec<Vec<u8>>;
 /// A pooled FEC block alongside its count of filled packets in `0..=block.len()`.
 pub type PooledBlock = (PacketBlock, usize);
 
+/// Maximum shard buffers retained per recycled [`PacketBlock`]. Covers all
+/// GF(2^8) blocks (<= 255 packets) and high-bitrate steady-state GF(2^16)
+/// blocks (~1.4 MiB/block) with zero per-frame reallocation while promptly
+/// releasing multi-thousand-packet IDR or PyroWave burst tails.
+pub const RECYCLED_BLOCK_MAX_PACKETS: usize = 1024;
+
+/// Maximum total shard buffers retained across a sender's block pool
+/// (~5.9 MiB at 1440-byte packets), matching 16 full GF(2^8) blocks (4080)
+/// or 4 full 1024-packet GF(2^16) blocks in flight.
+pub const RECYCLED_POOL_MAX_PACKETS: usize = 4096;
+
+/// Shrinks an oversized burst [`PacketBlock`] back to [`RECYCLED_BLOCK_MAX_PACKETS`]
+/// before returning it to a reuse pool.
+pub fn trim_recycled_block(block: &mut PacketBlock) {
+    if block.len() > RECYCLED_BLOCK_MAX_PACKETS {
+        block.truncate(RECYCLED_BLOCK_MAX_PACKETS);
+        block.shrink_to(RECYCLED_BLOCK_MAX_PACKETS);
+    }
+}
+
 /// Blocks the paced sender has sent, for the packetizer to fill again instead
 /// of allocating every packet of every frame. First in, first out: a frame's
 /// blocks come back in order, so the next frame's block takes the buffer of
@@ -119,9 +139,16 @@ impl BlockPool {
         self.0.lock().unwrap().pop_front().unwrap_or_default()
     }
 
-    pub fn give(&self, block: PacketBlock) {
+    pub fn give(&self, mut block: PacketBlock) {
+        if block.is_empty() && block.capacity() == 0 {
+            return;
+        }
+        trim_recycled_block(&mut block);
         let mut blocks = self.0.lock().unwrap();
-        if blocks.len() < Self::KEEP {
+        let pooled_packets: usize = blocks.iter().map(Vec::len).sum();
+        if blocks.len() < Self::KEEP
+            && pooled_packets.saturating_add(block.len()) <= RECYCLED_POOL_MAX_PACKETS
+        {
             blocks.push_back(block);
             return;
         }
@@ -130,8 +157,21 @@ impl BlockPool {
     }
 
     /// A block taken but not filled goes back first in line.
-    fn unused(&self, block: PacketBlock) {
-        self.0.lock().unwrap().push_front(block);
+    pub(crate) fn unused(&self, mut block: PacketBlock) {
+        if block.is_empty() && block.capacity() == 0 {
+            return;
+        }
+        trim_recycled_block(&mut block);
+        let mut blocks = self.0.lock().unwrap();
+        let pooled_packets: usize = blocks.iter().map(Vec::len).sum();
+        if blocks.len() < Self::KEEP
+            && pooled_packets.saturating_add(block.len()) <= RECYCLED_POOL_MAX_PACKETS
+        {
+            blocks.push_front(block);
+            return;
+        }
+        drop(blocks);
+        drop(block);
     }
 
     #[cfg(test)]

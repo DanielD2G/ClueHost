@@ -359,44 +359,37 @@ impl Sender {
                         minimum: current.config.min_fec,
                     };
                     let prepared = match frame.payload() {
-                        Ok(payload) => packetizer.encode_gf16_with_options(
+                        Ok(payload) => packetizer.gf16_blocks_pooled_with_options(
                             payload,
                             true,
                             false,
                             timestamp,
                             processing,
                             fec,
+                            Some(&shared.pool),
                             options,
                         ),
                         Err(error) => Err(error),
                     };
-                    let Some(all_packets) = dropped.prepared(prepared, wire_len, now, &current.launch.warnings) else { continue };
-                    let packets = all_packets.len();
-                    let slice = butterpollo_media_policy::fec_gf16::slice_bytes(current.config.packet_size)
-                        .unwrap_or(1);
-                    let header_bytes = butterpollo_media_policy::pyrowave::frame_header_bytes(
-                        current.config.capture_timing,
-                    );
-                    let total_shards = (wire_len + header_bytes).div_ceil(slice);
-                    let Some(gf_blocks) = dropped.prepared(
-                        butterpollo_media_policy::fec_gf16::plan(total_shards, fec),
-                        wire_len,
-                        now,
-                        &current.launch.warnings,
-                    ) else { continue };
-                    let mut iter = all_packets.into_iter();
-                    let ready: Vec<SentBlock> = gf_blocks
-                        .into_iter()
-                        .map(|b| {
-                            let chunk: PacketBlock = iter.by_ref().take(b.data + b.parity).collect();
-                            let count = chunk.len();
-                            SentBlock { packets: chunk, count }
-                        })
-                        .collect();
+                    let Some((packets, blocks)) = dropped.prepared(prepared, wire_len, now, &current.launch.warnings) else { continue };
+                    let blocks = blocks.map(|item| item.map(|(packets, count)| SentBlock { packets, count }));
                     let demand = demand_bps(packets, current.config.packet_size, current.config.encryption & 2 != 0, peer.ip().to_canonical().is_ipv6(), current.config.fps_millihz());
                     let details = |blocks, streamed| Prepared { blocks, peer, claimed, processing, latency: micros(latency),
                         age: micros(claimed.saturating_duration_since(captured)), wire_frame, demand, kbps,
                         claim, polled, packetized, prepared: Instant::now(), timestamp, streamed };
+                    if early_blocks && shared.ready.lock().unwrap().idle() {
+                        let blocks = blocks.map(|block| dropped.prepared(block, wire_len, Instant::now(), &current.launch.warnings));
+                        shared.hand_over(blocks, |block| details(vec![block], true));
+                        continue;
+                    }
+                    let mut ready: Vec<SentBlock> = Vec::new();
+                    for block in blocks {
+                        let Some(block) = dropped.prepared(block, wire_len, Instant::now(), &current.launch.warnings) else {
+                            for block in ready { shared.pool.give(block.packets); }
+                            continue 'frames;
+                        };
+                        ready.push(block);
+                    }
                     if shared.ready.lock().unwrap().replace(details(ready, false), &shared.pool) {
                         current.stats.frames_replaced.fetch_add(1, Ordering::Relaxed);
                     }

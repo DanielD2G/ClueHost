@@ -16,7 +16,7 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use reed_solomon_simd::ReedSolomonEncoder;
 use std::cell::RefCell;
 
-use crate::packet::{FrameOptions, VideoPacketizer};
+use crate::packet::{BlockPool, FrameOptions, PacketBlock, PooledBlock, VideoPacketizer};
 use crate::pyrowave::Payload;
 pub use rubylight_protocol::fec_gf16::{
     ANNOUNCE_ATTRIBUTE, BlockHeader, DESCRIBE_ATTRIBUTE, HEADER_OFFSET, MAX_BLOCK_DATA_SHARDS,
@@ -226,6 +226,47 @@ impl VideoPacketizer {
         fec: Gf16Fec,
         options: FrameOptions,
     ) -> Result<Vec<Vec<u8>>> {
+        let (packet_count, _, mut next) = self.gf16_blocks_with_options(
+            payload,
+            idr,
+            after_invalidation,
+            timestamp,
+            latency_us,
+            fec,
+            options,
+        )?;
+        let mut packets = Vec::with_capacity(packet_count);
+        loop {
+            let mut block = Vec::new();
+            let filled = next(&mut block)?;
+            if filled == 0 {
+                break;
+            }
+            block.truncate(filled);
+            packets.extend(block);
+        }
+        Ok(packets)
+    }
+
+    /// Build each GF(2^16) FEC block into reusable shard buffers (`shards[..filled]`),
+    /// returning `(total_packets, block_plan, next_block)`. Returning `0` means the frame
+    /// is finished. Existing shard buffers in `shards` are overwritten in place without
+    /// per-frame allocation, matching [`Self::conventional_blocks_planned_with_options`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn gf16_blocks_with_options<'a>(
+        &'a mut self,
+        payload: impl Into<Payload<'a>>,
+        idr: bool,
+        after_invalidation: bool,
+        timestamp: u32,
+        latency_us: u64,
+        fec: Gf16Fec,
+        options: FrameOptions,
+    ) -> Result<(
+        usize,
+        Vec<Gf16Block>,
+        impl FnMut(&mut PacketBlock) -> Result<usize> + 'a,
+    )> {
         let payload = payload.into();
         if !(256..=usize::from(rubylight_protocol::video_packet::MAX_VIDEO_PACKET))
             .contains(&self.packet_size)
@@ -249,6 +290,7 @@ impl VideoPacketizer {
         let total = payload_len + header_len;
         let total_shards = total.div_ceil(slice);
         let blocks = plan(total_shards, fec)?;
+        let packet_count: usize = blocks.iter().map(|b| b.data + b.parity).sum();
         let mut header_buf = [0u8; 16];
         header_buf[0] = 1;
         header_buf[1..3].copy_from_slice(&((latency_us / 100).min(65535) as u16).to_le_bytes());
@@ -265,20 +307,29 @@ impl VideoPacketizer {
         if let Some(ts) = options.capture_start_us {
             header_buf[8..16].copy_from_slice(&ts.to_le_bytes());
         }
-        let header = &header_buf[..header_len];
         let sealer = self.video_sealer(options.chacha_key.as_ref());
         let envelope = if sealer.is_some() { 32 } else { 0 };
         let frame = self.frame;
+        let block_count = blocks.len();
+        let blocks_out = blocks.clone();
+        let mut plan_iter = blocks.into_iter().enumerate();
         let mut cursor = payload.cursor();
-        let mut packets =
-            Vec::with_capacity(blocks.iter().map(|b| b.data + b.parity).sum::<usize>());
         let mut first_shard = 0;
-        for (index, block) in blocks.iter().enumerate() {
+        let next = move |shards: &mut PacketBlock| -> Result<usize> {
+            let Some((index, block)) = plan_iter.next() else {
+                return Ok(0);
+            };
             let count = block.data;
-            let mut shards: Vec<Vec<u8>> = (0..count + block.parity)
-                .map(|_| vec![0u8; envelope + block_size])
-                .collect();
-            for (i, shard) in shards.iter_mut().take(count).enumerate() {
+            let needed = count + block.parity;
+            if shards.len() < needed {
+                shards.resize_with(needed, Vec::new);
+            }
+            let active = &mut shards[..needed];
+            for shard in active.iter_mut() {
+                shard.resize(envelope + block_size, 0);
+            }
+            let header = &header_buf[..header_len];
+            for (i, shard) in active.iter_mut().take(count).enumerate() {
                 let s = &mut shard[envelope + PAYLOAD_OFFSET..];
                 let offset = (first_shard + i) * slice;
                 let h = header.len().saturating_sub(offset).min(slice);
@@ -290,14 +341,18 @@ impl VideoPacketizer {
                 if n > 0 {
                     cursor.copy_to(begin, &mut s[h..h + n]);
                 }
+                // Clear trailing bytes left over when reusing a pooled shard buffer.
+                s[h + n..].fill(0);
             }
-            encode_parity(&mut shards, count, envelope + PAYLOAD_OFFSET)?;
-            for (i, shard) in shards.iter_mut().enumerate() {
+            encode_parity(active, count, envelope + PAYLOAD_OFFSET)?;
+            for (i, shard) in active.iter_mut().enumerate() {
                 let s = &mut shard[envelope..];
                 let sequence = self.sequence.wrapping_add(i as u32);
                 s[0] = 0x90;
+                s[1] = 0;
                 s[2..4].copy_from_slice(&(sequence as u16).to_be_bytes());
                 s[4..8].copy_from_slice(&timestamp.to_be_bytes());
+                s[8..16].fill(0);
                 s[16..20].copy_from_slice(&(sequence << 8).to_le_bytes());
                 s[20..24].copy_from_slice(&frame.to_le_bytes());
                 // Picture data, the block's first and last data shard; parity carries none.
@@ -308,13 +363,14 @@ impl VideoPacketizer {
                 };
                 s[25] = options.extra_flags;
                 s[MULTI_FEC_FLAGS_OFFSET] = 0x10 | MULTI_FEC_FLAG_GF16;
+                s[27] = 0;
                 s[28..32].copy_from_slice(&((fec.percentage as u32) << 4).to_le_bytes());
                 let block_header = BlockHeader {
                     shard_index: i as u16,
                     data_shards: count as u16,
                     parity_shards: block.parity as u16,
                     block_index: index as u8,
-                    block_count: blocks.len() as u8,
+                    block_count: block_count as u8,
                 };
                 s[HEADER_OFFSET..PAYLOAD_OFFSET].copy_from_slice(&block_header.encode());
                 if let Some(sealer) = &sealer {
@@ -331,14 +387,58 @@ impl VideoPacketizer {
                     shard[16..32].copy_from_slice(&tag);
                 }
             }
-            self.sequence = self.sequence.wrapping_add((count + block.parity) as u32);
+            self.sequence = self.sequence.wrapping_add(needed as u32);
             if index == 0 {
                 self.frame = self.frame.wrapping_add(1);
             }
             first_shard += count;
-            packets.extend(shards);
-        }
-        Ok(packets)
+            Ok(needed)
+        };
+        Ok((packet_count, blocks_out, next))
+    }
+
+    /// Pooled iterator over GF(2^16) FEC blocks drawing reusable [`PacketBlock`]s from `pool`,
+    /// mirroring [`Self::pyrowave_blocks_pooled_with_options`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn gf16_blocks_pooled_with_options<'a>(
+        &'a mut self,
+        payload: impl Into<Payload<'a>>,
+        idr: bool,
+        after_invalidation: bool,
+        timestamp: u32,
+        latency_us: u64,
+        fec: Gf16Fec,
+        pool: Option<&'a BlockPool>,
+        options: FrameOptions,
+    ) -> Result<(usize, impl Iterator<Item = Result<PooledBlock>> + 'a)> {
+        let (packet_count, _, mut next) = self.gf16_blocks_with_options(
+            payload,
+            idr,
+            after_invalidation,
+            timestamp,
+            latency_us,
+            fec,
+            options,
+        )?;
+        let blocks = std::iter::from_fn(move || {
+            let mut packets = pool.map(BlockPool::take).unwrap_or_default();
+            match next(&mut packets) {
+                Ok(0) => {
+                    if let Some(pool) = pool {
+                        pool.unused(packets);
+                    }
+                    None
+                }
+                Ok(filled) => Some(Ok((packets, filled))),
+                Err(error) => {
+                    if let Some(pool) = pool {
+                        pool.give(packets);
+                    }
+                    Some(Err(error))
+                }
+            }
+        });
+        Ok((packet_count, blocks))
     }
 }
 
