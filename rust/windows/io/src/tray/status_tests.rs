@@ -235,7 +235,10 @@ fn tray_bitrate_formatting_bounds_presets_and_active_checkmark() {
     assert_eq!(clamp_bitrate_kbps(500, 100_000), MIN_BITRATE_KBPS);
     assert_eq!(clamp_bitrate_kbps(250_000, 100_000), 100_000);
     assert_eq!(adjust_bitrate_kbps(20_000, 5_000, 100_000), 25_000);
-    assert_eq!(adjust_bitrate_kbps(5_000, -10_000, 100_000), MIN_BITRATE_KBPS);
+    assert_eq!(
+        adjust_bitrate_kbps(5_000, -10_000, 100_000),
+        MIN_BITRATE_KBPS
+    );
     assert_eq!(adjust_bitrate_kbps(95_000, 10_000, 100_000), 100_000);
 
     // Custom ceiling appends itself when not a standard preset.
@@ -264,7 +267,11 @@ fn tray_bitrate_formatting_bounds_presets_and_active_checkmark() {
             ceiling_kbps: 100_000,
         }),
     );
-    assert!(!hidden.iter().any(|item| matches!(item, Item::Submenu { .. })));
+    assert!(
+        !hidden
+            .iter()
+            .any(|item| matches!(item, Item::Submenu { .. }))
+    );
 
     // Streaming with a matching preset shows checkmark on 50 Mbps.
     let streaming = menu_with_bitrate(
@@ -311,7 +318,11 @@ fn tray_bitrate_formatting_bounds_presets_and_active_checkmark() {
     };
     assert_eq!(label, "Live bitrate (42 Mbps)");
     assert_eq!(items[0], Item::Header("Current: 42 Mbps".into()));
-    assert!(!items.iter().any(|i| matches!(i, Item::Entry { checked: true, .. })));
+    assert!(
+        !items
+            .iter()
+            .any(|i| matches!(i, Item::Entry { checked: true, .. }))
+    );
 }
 
 /// Each status at 16/24/32/48 px through the real GDI path, on a light and a dark

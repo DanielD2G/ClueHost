@@ -365,7 +365,11 @@ mod tests {
                 sender: tx,
             },
         );
-        apply_popup_outcome(&f.host, "req-approve", PopupOutcome::Approved("7391".into()));
+        apply_popup_outcome(
+            &f.host,
+            "req-approve",
+            PopupOutcome::Approved("7391".into()),
+        );
         let (pin, name, perm, approver) = rx.blocking_recv().unwrap();
         assert_eq!(pin, "7391");
         assert_eq!(name, "Shield TV");

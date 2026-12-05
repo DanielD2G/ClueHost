@@ -798,7 +798,9 @@ const COVER_STYLES: &[&str] = &[
     "geometric",
 ];
 
-fn validate_cover_style(extra: &mut std::collections::BTreeMap<String, Value>) -> anyhow::Result<()> {
+fn validate_cover_style(
+    extra: &mut std::collections::BTreeMap<String, Value>,
+) -> anyhow::Result<()> {
     let Some(value) = extra.get("cover-style") else {
         return Ok(());
     };

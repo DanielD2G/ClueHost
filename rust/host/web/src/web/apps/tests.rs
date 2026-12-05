@@ -782,15 +782,35 @@ fn cover_style_accepts_known_templates_clears_auto_and_refuses_unknown() {
             &json!({"name": "Cover Test", "uuid": "cover-style-app", "cover-style": style}),
         )
     };
-    for style in ["gradient", "monogram", "emblem", "editorial", "glass", "geometric"] {
+    for style in [
+        "gradient",
+        "monogram",
+        "emblem",
+        "editorial",
+        "glass",
+        "geometric",
+    ] {
         save(json!(style)).unwrap();
-        assert_eq!(stored(&f, "cover-style-app").unwrap()["cover-style"], json!(style));
+        assert_eq!(
+            stored(&f, "cover-style-app").unwrap()["cover-style"],
+            json!(style)
+        );
     }
     // Empty or "auto" removes the override cleanly.
     save(json!("")).unwrap();
-    assert!(stored(&f, "cover-style-app").unwrap().get("cover-style").is_none());
+    assert!(
+        stored(&f, "cover-style-app")
+            .unwrap()
+            .get("cover-style")
+            .is_none()
+    );
     save(json!("auto")).unwrap();
-    assert!(stored(&f, "cover-style-app").unwrap().get("cover-style").is_none());
+    assert!(
+        stored(&f, "cover-style-app")
+            .unwrap()
+            .get("cover-style")
+            .is_none()
+    );
     // Unknown template is refused.
     assert!(save(json!("neon-glitter")).is_err());
 }

@@ -95,10 +95,10 @@ impl Rect {
         }
         let shared_y = (self.y + self.height).min(other.y + other.height) - self.y.max(other.y);
         let shared_x = (self.x + self.width).min(other.x + other.width) - self.x.max(other.x);
-        let touch_x = (self.x + self.width == other.x || other.x + other.width == self.x)
-            && shared_y > 0;
-        let touch_y = (self.y + self.height == other.y || other.y + other.height == self.y)
-            && shared_x > 0;
+        let touch_x =
+            (self.x + self.width == other.x || other.x + other.width == self.x) && shared_y > 0;
+        let touch_y =
+            (self.y + self.height == other.y || other.y + other.height == self.y) && shared_x > 0;
         touch_x || touch_y
     }
 }
@@ -658,7 +658,11 @@ mod tests {
         )
         .expect("contiguous non-overlapping layout must pass");
         assert_eq!(
-            valid.iter().find(|n| n.device_id == "mon2").unwrap().desired_position,
+            valid
+                .iter()
+                .find(|n| n.device_id == "mon2")
+                .unwrap()
+                .desired_position,
             Position { x: -1920, y: 180 }
         );
 
@@ -681,8 +685,20 @@ mod tests {
             ],
         )
         .expect("swapped primary at (0,0) must pass");
-        assert!(swapped.iter().find(|n| n.device_id == "mon2").unwrap().primary);
-        assert!(!swapped.iter().find(|n| n.device_id == "mon1").unwrap().primary);
+        assert!(
+            swapped
+                .iter()
+                .find(|n| n.device_id == "mon2")
+                .unwrap()
+                .primary
+        );
+        assert!(
+            !swapped
+                .iter()
+                .find(|n| n.device_id == "mon1")
+                .unwrap()
+                .primary
+        );
 
         // Primary not at (0,0) fails
         let err = validate_arrangement(

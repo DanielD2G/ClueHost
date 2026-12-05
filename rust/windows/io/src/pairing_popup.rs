@@ -14,9 +14,7 @@ use std::{
 };
 use windows::{
     Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        System::LibraryLoader::GetModuleHandleW,
+        Foundation::*, Graphics::Gdi::*, System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::*,
     },
     core::w,
@@ -86,8 +84,14 @@ pub struct PromptLayout {
 
 impl PromptLayout {
     pub fn compute(screen_w: i32, screen_h: i32) -> Self {
-        let card_w = (screen_w * 42 / 100).clamp(440, 620).min(screen_w - 32).max(320);
-        let card_h = (screen_h * 76 / 100).clamp(540, 680).min(screen_h - 32).max(460);
+        let card_w = (screen_w * 42 / 100)
+            .clamp(440, 620)
+            .min(screen_w - 32)
+            .max(320);
+        let card_h = (screen_h * 76 / 100)
+            .clamp(540, 680)
+            .min(screen_h - 32)
+            .max(460);
         let cx = (screen_w - card_w) / 2;
         let cy = (screen_h - card_h) / 2;
         let pad = 32;
@@ -131,10 +135,26 @@ impl PromptLayout {
         let btn_h = ((card_h - (grid_top - cy) - 72 - gap * 4) / 5).clamp(48, 66);
 
         let rows: [[PopupFocus; 3]; 4] = [
-            [PopupFocus::Keypad(1), PopupFocus::Keypad(2), PopupFocus::Keypad(3)],
-            [PopupFocus::Keypad(4), PopupFocus::Keypad(5), PopupFocus::Keypad(6)],
-            [PopupFocus::Keypad(7), PopupFocus::Keypad(8), PopupFocus::Keypad(9)],
-            [PopupFocus::Clear, PopupFocus::Keypad(0), PopupFocus::Backspace],
+            [
+                PopupFocus::Keypad(1),
+                PopupFocus::Keypad(2),
+                PopupFocus::Keypad(3),
+            ],
+            [
+                PopupFocus::Keypad(4),
+                PopupFocus::Keypad(5),
+                PopupFocus::Keypad(6),
+            ],
+            [
+                PopupFocus::Keypad(7),
+                PopupFocus::Keypad(8),
+                PopupFocus::Keypad(9),
+            ],
+            [
+                PopupFocus::Clear,
+                PopupFocus::Keypad(0),
+                PopupFocus::Backspace,
+            ],
         ];
         let mut controls = Vec::with_capacity(14);
         for (r, row) in rows.iter().enumerate() {
@@ -262,7 +282,8 @@ impl GamepadPoller {
             })?;
         // SAFETY: `XInputGetState` has the exact C ABI signature `(u32, *mut XInputState) -> u32`.
         let get_state: XInputGetStateFn = unsafe {
-            let sym: libloading::Symbol<'_, XInputGetStateFn> = lib.get(b"XInputGetState\0").ok()?;
+            let sym: libloading::Symbol<'_, XInputGetStateFn> =
+                lib.get(b"XInputGetState\0").ok()?;
             *sym
         };
         let mut poller = Self {
@@ -418,7 +439,13 @@ fn run_popup_window(
         let screen_h = GetSystemMetrics(SM_CYSCREEN).max(480);
         let layout = PromptLayout::compute(screen_w, screen_h);
         let mut state = Box::new(WindowState {
-            model: PinPopupState::new(request_id.clone(), device_name, source, Instant::now(), timeout),
+            model: PinPopupState::new(
+                request_id.clone(),
+                device_name,
+                source,
+                Instant::now(),
+                timeout,
+            ),
             layout,
             gamepad: GamepadPoller::try_load(),
             on_done: Some(on_done),
@@ -521,11 +548,15 @@ unsafe extern "system" fn wnd_proc(
                     0x08 => Some(PopupInput::Backspace), // VK_BACK
                     0x2E => Some(PopupInput::Clear),     // VK_DELETE
                     0x1B => Some(PopupInput::Cancel),    // VK_ESCAPE
-                    0x0D => Some(if state.model.pin_string().is_some() && state.model.focus != PopupFocus::Deny {
-                        PopupInput::Submit
-                    } else {
-                        PopupInput::Activate
-                    }), // VK_RETURN
+                    0x0D => Some(
+                        if state.model.pin_string().is_some()
+                            && state.model.focus != PopupFocus::Deny
+                        {
+                            PopupInput::Submit
+                        } else {
+                            PopupInput::Activate
+                        },
+                    ), // VK_RETURN
                     0x20 => Some(PopupInput::Activate),  // VK_SPACE
                     0x25 => Some(PopupInput::Move(Direction::Left)),
                     0x26 => Some(PopupInput::Move(Direction::Up)),
@@ -740,8 +771,10 @@ mod tests {
                 for j in (i + 1)..layout.controls.len() {
                     let a = layout.controls[i];
                     let b = layout.controls[j];
-                    let overlap =
-                        a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+                    let overlap = a.left < b.right
+                        && a.right > b.left
+                        && a.top < b.bottom
+                        && a.bottom > b.top;
                     assert!(!overlap, "{w}x{h}: {:?} overlaps {:?}", a.focus, b.focus);
                 }
             }

@@ -249,7 +249,9 @@ pub fn bitrate_submenu(live: LiveBitrate) -> Item {
     let ceiling = live.ceiling_kbps.max(1);
     let floor = MIN_BITRATE_KBPS.min(ceiling);
     let presets = bitrate_presets(ceiling);
-    let matched_preset = presets.iter().any(|&p| is_active_bitrate(live.current_kbps, p));
+    let matched_preset = presets
+        .iter()
+        .any(|&p| is_active_bitrate(live.current_kbps, p));
 
     let mut sub = Vec::new();
     if !matched_preset {

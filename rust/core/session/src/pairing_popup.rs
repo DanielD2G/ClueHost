@@ -474,7 +474,13 @@ mod tests {
     #[test]
     fn keyboard_touch_and_gamepad_entry_approve_deny_and_timeout() {
         let t0 = Instant::now();
-        let mut s = PinPopupState::new("req-1", "Living Room TV", "192.168.1.50", t0, Duration::from_secs(60));
+        let mut s = PinPopupState::new(
+            "req-1",
+            "Living Room TV",
+            "192.168.1.50",
+            t0,
+            Duration::from_secs(60),
+        );
         assert_eq!(s.focus, PopupFocus::Keypad(1));
         assert!(s.pin_string().is_none());
 
@@ -499,20 +505,39 @@ mod tests {
         );
 
         // Deny works cleanly.
-        let mut s2 = PinPopupState::new("req-2", "Phone", "192.168.1.60", t0, Duration::from_secs(60));
-        assert_eq!(s2.handle(PopupInput::Tap(PopupFocus::Deny)), Some(PopupOutcome::Denied));
+        let mut s2 = PinPopupState::new(
+            "req-2",
+            "Phone",
+            "192.168.1.60",
+            t0,
+            Duration::from_secs(60),
+        );
+        assert_eq!(
+            s2.handle(PopupInput::Tap(PopupFocus::Deny)),
+            Some(PopupOutcome::Denied)
+        );
 
         // Timeout auto-dismisses cleanly.
-        let mut s3 = PinPopupState::new("req-3", "Tablet", "192.168.1.61", t0, Duration::from_secs(30));
+        let mut s3 = PinPopupState::new(
+            "req-3",
+            "Tablet",
+            "192.168.1.61",
+            t0,
+            Duration::from_secs(30),
+        );
         assert_eq!(s3.remaining_seconds(t0 + Duration::from_secs(10)), 20);
-        assert_eq!(s3.handle(PopupInput::Tick(t0 + Duration::from_secs(29))), None);
+        assert_eq!(
+            s3.handle(PopupInput::Tick(t0 + Duration::from_secs(29))),
+            None
+        );
         assert_eq!(
             s3.handle(PopupInput::Tick(t0 + Duration::from_secs(30))),
             Some(PopupOutcome::TimedOut)
         );
 
         // External cancel (e.g. answered in web console or stream started) dismisses cleanly.
-        let mut s4 = PinPopupState::new("req-4", "Deck", "192.168.1.62", t0, Duration::from_secs(60));
+        let mut s4 =
+            PinPopupState::new("req-4", "Deck", "192.168.1.62", t0, Duration::from_secs(60));
         assert_eq!(
             s4.handle(PopupInput::ExternalCancel),
             Some(PopupOutcome::Cancelled)

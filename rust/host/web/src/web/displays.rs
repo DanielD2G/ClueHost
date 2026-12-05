@@ -219,7 +219,9 @@ fn arrange_displays_with(
     remember_clients: impl FnOnce(&[butterpollo_media_policy::topology::Node]) -> anyhow::Result<usize>,
 ) -> anyhow::Result<Value> {
     let Ok(_gate) = h.launch_transition.try_lock() else {
-        anyhow::bail!("a stream launch or display change is already in progress; try again shortly");
+        anyhow::bail!(
+            "a stream launch or display change is already in progress; try again shortly"
+        );
     };
     if butterpollo_stream::display_session::displays_settling() {
         anyhow::bail!(
@@ -227,8 +229,7 @@ fn arrange_displays_with(
         );
     }
     let current = query_nodes()?;
-    let validated =
-        butterpollo_media_policy::topology::validate_arrangement(&current, proposed)?;
+    let validated = butterpollo_media_policy::topology::validate_arrangement(&current, proposed)?;
     let displays = apply_positions(&validated)?;
     let saved_client_placements = if save_client_layout {
         remember_clients(&validated).unwrap_or_else(|error| {

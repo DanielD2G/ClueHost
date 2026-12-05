@@ -403,12 +403,8 @@ unsafe fn populate_menu(menu: HMENU, items: &[Item], actions: &mut Vec<Action>) 
                             .encode_utf16()
                             .chain(Some(0))
                             .collect();
-                        let _ = AppendMenuW(
-                            menu,
-                            MF_POPUP,
-                            submenu.0 as usize,
-                            PCWSTR(label.as_ptr()),
-                        );
+                        let _ =
+                            AppendMenuW(menu, MF_POPUP, submenu.0 as usize, PCWSTR(label.as_ptr()));
                     }
                 }
             }
