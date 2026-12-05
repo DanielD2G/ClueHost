@@ -316,6 +316,7 @@ mod tests {
     use super::*;
     use crate::config::{Profiles, Settings};
     use crate::stream_types::Display;
+    use nightjar_policy::hdr_calibration::HdrCalibrationVolume;
 
     #[test]
     fn summary_formats_saved_and_uncalibrated_displays() {
