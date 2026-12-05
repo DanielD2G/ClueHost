@@ -337,7 +337,25 @@ impl Media {
             Some(_) => Codec::Opus,
             None => Codec::from_announce(s.config.audio_codec, s.config.audio_channels)?,
         };
+        let pcm_format = (codec == Codec::Pcm)
+            .then(|| s.config.audio_pcm_format())
+            .flatten();
         let packet_ms = codec.packet_ms(s.config.audio_channels, s.config.audio_packet_ms)?;
+        let (frames, timestamp_step, interval) = if let Some(fmt) = pcm_format {
+            let pack = butterpollo_media_policy::audio_passthrough::pcm_packeting(
+                Some(fmt),
+                s.config.audio_channels,
+            )?;
+            let interval =
+                Duration::from_secs_f64(pack.frames as f64 / f64::from(fmt.rate_hz));
+            (pack.frames, pack.timestamp_step, interval)
+        } else {
+            (
+                48 * usize::from(packet_ms),
+                u32::from(packet_ms),
+                Duration::from_millis(u64::from(packet_ms)),
+            )
+        };
         let mut encoder = match codec {
             Codec::Opus => AudioEncoder::Opus(
                 open_audio_encoder(
@@ -354,30 +372,42 @@ impl Media {
                     codec = codec.name(),
                     channels = s.config.audio_channels,
                     packet_ms,
+                    pcm_format = ?pcm_format,
                     "audio passthrough"
                 );
-                AudioEncoder::passthrough(&directory, codec, s.config.audio_channels)?
+                AudioEncoder::passthrough(&directory, codec, s.config.audio_channels, pcm_format)?
             }
         };
         let mut output: Box<dyn AudioSink + '_> = match webrtc {
             Some(sender) => Box::new(WebRtcAudio(sender)),
-            None => Box::new(GameStreamAudio::new(
-                &self.audio,
-                &self.peers,
-                &s.launch.id,
-                AudioPacketizer::new(
-                    s.launch.key,
-                    s.launch.key_id,
-                    s.config.encryption & 4 != 0,
-                    u32::from(packet_ms),
-                ),
-                s.config.audio_qos,
-            )),
+            None => {
+                let mut packetizer = if s.config.audio_aead && s.config.encryption & 4 != 0 {
+                    let suite = if s.config.uses_chacha20() {
+                        butterpollo_crypto::aead_media::MediaSuite::ChaCha20Poly1305
+                    } else {
+                        butterpollo_crypto::aead_media::MediaSuite::Aes128Gcm
+                    };
+                    AudioPacketizer::with_aead(s.launch.key, s.launch.key_id, suite, timestamp_step)
+                } else {
+                    AudioPacketizer::new(
+                        s.launch.key,
+                        s.launch.key_id,
+                        s.config.encryption & 4 != 0,
+                        timestamp_step,
+                    )
+                };
+                packetizer.set_redundant(s.audio_redundancy_active.load(Ordering::Relaxed));
+                Box::new(GameStreamAudio::new(
+                    &self.audio,
+                    &self.peers,
+                    &s.launch.id,
+                    packetizer,
+                    s.config.audio_qos,
+                ))
+            }
         };
-        let frames = 48 * usize::from(packet_ms);
         let client_channels = usize::from(s.config.audio_channels);
         let start = Instant::now();
-        let interval = Duration::from_millis(u64::from(packet_ms));
         let mut loss = butterpollo_media_policy::audio::HostLoss::default();
         // Packet deadlines, silence for a quiet endpoint, and where each packet sits in the
         // stream in 48 kHz samples; the WebRTC RTP clock follows that, not wall time.
@@ -644,6 +674,7 @@ impl Media {
             }
             let now = Instant::now();
             if ready {
+                output.set_redundant(s.audio_redundancy_active.load(Ordering::Relaxed));
                 output.begin_pass();
                 for (index, (samples, &at)) in packets
                     .samples

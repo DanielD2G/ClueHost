@@ -177,7 +177,10 @@ fn dolby_ready(directory: &Path, codec: Codec, channels: u8) -> Result<()> {
 
 pub(super) enum AudioEncoder {
     Opus(Opus),
-    Pcm(Vec<u8>),
+    Pcm {
+        buf: Vec<u8>,
+        format: Option<audio_passthrough::PcmFormat>,
+    },
     Dolby {
         encoder: Box<Ac3Encoder>,
         /// The next frame's [`rubylight_protocol::audio_ext::ChunkHeader`] index.
@@ -191,10 +194,18 @@ pub(super) enum AudioEncoder {
 
 impl AudioEncoder {
     /// The passthrough encoder for `codec`; Opus is opened by `open_audio_encoder`.
-    pub(super) fn passthrough(directory: &Path, codec: Codec, channels: u8) -> Result<Self> {
+    pub(super) fn passthrough(
+        directory: &Path,
+        codec: Codec,
+        channels: u8,
+        pcm_format: Option<audio_passthrough::PcmFormat>,
+    ) -> Result<Self> {
         Ok(match codec {
             Codec::Opus => bail!("Opus is not a passthrough codec"),
-            Codec::Pcm => Self::Pcm(Vec::new()),
+            Codec::Pcm => Self::Pcm {
+                buf: Vec::new(),
+                format: pcm_format,
+            },
             Codec::Ac3 | Codec::Eac3 => Self::Dolby {
                 encoder: Box::new(dolby(directory, codec, channels)?),
                 frame: 0,
@@ -221,8 +232,11 @@ impl AudioEncoder {
                 dvr.audio(packet, captured, position, samples.len());
                 output.send(packet, captured, position)
             }
-            Self::Pcm(buf) => {
-                audio_passthrough::pcm_s16le_into(samples, buf);
+            Self::Pcm { buf, format } => {
+                match format {
+                    Some(fmt) => audio_passthrough::pcm_into(samples, *fmt, buf),
+                    None => audio_passthrough::pcm_s16le_into(samples, buf),
+                }
                 output.send(buf, captured, position)
             }
             Self::Dolby {

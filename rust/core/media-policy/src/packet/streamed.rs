@@ -1,12 +1,13 @@
 //! Streamed P-frame packetization: emitting FEC blocks as encoder slices arrive.
 
 use anyhow::{Result, bail};
-use butterpollo_crypto::crypto;
-use std::sync::Arc;
 
 use crate::pyrowave::PayloadCursor;
 
-use super::{BlockFill, PacketBlock, VideoPacketizer, block_parity, conventional_fec};
+use super::{
+    BlockFill, FrameOptions, PacketBlock, VideoPacketizer, VideoSealer, block_parity,
+    conventional_fec,
+};
 
 /// A streamed frame's encoder output passed the cap its block plan relied on.
 /// The frame cannot be finished in the block count already announced.
@@ -82,12 +83,34 @@ impl VideoPacketizer {
     /// so a stream allocates it once.
     pub fn streamed_in(
         &self,
+        buffer: Vec<Vec<u8>>,
+        timestamp: u32,
+        latency_us: u64,
+        blocks: usize,
+        slices: usize,
+        cap: usize,
+    ) -> Result<StreamedFrame> {
+        self.streamed_in_with_options(
+            buffer,
+            timestamp,
+            latency_us,
+            blocks,
+            slices,
+            cap,
+            FrameOptions::default(),
+        )
+    }
+    /// [`Self::streamed_in`] with [`FrameOptions`] (LTR `extra_flags` and optional ChaCha20 key).
+    #[allow(clippy::too_many_arguments)]
+    pub fn streamed_in_with_options(
+        &self,
         mut buffer: Vec<Vec<u8>>,
         timestamp: u32,
         latency_us: u64,
         blocks: usize,
         slices: usize,
         cap: usize,
+        options: FrameOptions,
     ) -> Result<StreamedFrame> {
         buffer.clear();
         if !self.streamable(blocks, cap) {
@@ -112,7 +135,8 @@ impl VideoPacketizer {
                 .unwrap_or(0)
         };
         Ok(StreamedFrame {
-            sealer: self.sealer(),
+            sealer: self.video_sealer(options.chacha_key.as_ref()),
+            extra_flags: options.extra_flags,
             header,
             pieces: buffer,
             len: 0,
@@ -177,7 +201,8 @@ fn tail_split(
 /// remaining blocks like a whole frame. If the cap was too small, the frame
 /// fails with [`SliceOverflow`], the caller's cue to ask for a recovery frame.
 pub struct StreamedFrame {
-    sealer: Option<Arc<crypto::PacketSealer>>,
+    sealer: Option<VideoSealer>,
+    extra_flags: u8,
     header: [u8; 8],
     /// The encoder's units, moved in as they arrive and read in order, so the
     /// packetizer copies each byte straight from its unit into a shard.
@@ -401,7 +426,8 @@ impl StreamedFrame {
                 minimum: self.minimum,
                 header: &self.header,
                 layout: None,
-                sealer: self.sealer.as_deref(),
+                sealer: self.sealer.as_ref(),
+                extra_flags: self.extra_flags,
                 timestamp: self.timestamp,
                 frame: self.frame,
             },

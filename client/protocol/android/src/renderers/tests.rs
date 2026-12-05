@@ -332,6 +332,7 @@ fn audio_stream_stats_tracks_codec_format_and_resets_cleanly() {
         codec: CODEC_OPUS,
         packet_duration_ms: 5,
         samples_per_frame: 240,
+        pcm_format: None,
     };
     record_audio_setup(&opus_setup);
     AUDIO_BYTES.fetch_add(160, Ordering::Relaxed);
@@ -343,6 +344,7 @@ fn audio_stream_stats_tracks_codec_format_and_resets_cleanly() {
         codec: CODEC_PCM,
         packet_duration_ms: 5,
         samples_per_frame: 240,
+        pcm_format: None,
     };
     record_audio_setup(&pcm_setup);
     assert_eq!(audio_stream_stats(), [i64::from(CODEC_PCM), 6, 48_000, 16, 0]);
@@ -353,6 +355,7 @@ fn audio_stream_stats_tracks_codec_format_and_resets_cleanly() {
         codec: CODEC_EAC3,
         packet_duration_ms: 32,
         samples_per_frame: 1536,
+        pcm_format: None,
     };
     record_audio_setup(&eac3_setup);
     assert_eq!(audio_stream_stats(), [i64::from(CODEC_EAC3), 6, 48_000, 0, 0]);

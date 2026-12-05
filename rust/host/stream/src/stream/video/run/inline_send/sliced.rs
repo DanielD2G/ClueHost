@@ -66,13 +66,14 @@ impl InlineSender {
             // Ask before the buffer moves: `streamed_in` drops it,
             // capacity and all, when it refuses the frame.
             let streamed = if self.packetizer.streamable(blocks, cap) {
-                self.packetizer.streamed_in(
+                self.packetizer.streamed_in_with_options(
                     std::mem::take(&mut self.slice_spare),
                     timestamp,
                     processing,
                     blocks,
                     blocks.max(ctx.s.config.slices as usize),
                     cap,
+                    ctx.s.frame_options(false, packetize_started),
                 )
             } else {
                 Err(anyhow::anyhow!(

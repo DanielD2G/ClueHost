@@ -6,6 +6,7 @@
 use crate::state::{Session, Shared};
 use anyhow::{Context, Result};
 use butterpollo_config::config::Config;
+use butterpollo_crypto::aead_media::{MIC_FLAG_AEAD, MediaSuite, MicAeadOpener};
 use butterpollo_media_policy::packet::{CbcKey, mic_open_into, mic_open_single_into};
 use butterpollo_session::mic::{self, Arrival, Playout, Sequencer};
 use butterpollo_win_graphics::capture::{ComGuard, Priority};
@@ -129,6 +130,8 @@ struct Receiver {
     speaker: Option<Speaker>,
     /// The session the last packet resolved to, and its pre-expanded key.
     cached: Option<Cached>,
+    /// Per-session AEAD openers with sliding replay windows for `x-rl-audio.aead:1` sessions.
+    aead_openers: std::collections::HashMap<String, (Weak<Session>, MicAeadOpener)>,
     /// Shared with the render thread, which conceals dry spells with it.
     /// Lock order: the decoder before the playout, on both threads.
     decoder: Arc<Mutex<Option<OpusDecoder>>>,
@@ -151,6 +154,7 @@ impl Receiver {
             directory,
             speaker: None,
             cached: None,
+            aead_openers: std::collections::HashMap::new(),
             decoder: Default::default(),
             playout: Default::default(),
             output: Output::default(),
@@ -211,6 +215,7 @@ impl Receiver {
         if let Some(cached) = self.cached.as_ref()
             && let Some(session) = cached.session.upgrade()
             && session.config.mic
+            && !session.config.audio_aead
             && !session.stopping()
             && session.client_ip() == peer
             && cached.single_pkcs7 == session.config.mic_single_pkcs7
@@ -232,7 +237,9 @@ impl Receiver {
             .unwrap()
             .active
             .values()
-            .filter(|s| s.config.mic && s.client_ip() == peer && !s.stopping())
+            .filter(|s| {
+                s.config.mic && !s.config.audio_aead && s.client_ip() == peer && !s.stopping()
+            })
             .cloned()
             .collect();
         let (session, cbc) = candidates.into_iter().find_map(|s| {
@@ -256,13 +263,63 @@ impl Receiver {
         Some(session)
     }
 
+    fn resolve_aead(
+        &mut self,
+        datagram: &[u8],
+        peer: std::net::IpAddr,
+    ) -> Option<(Arc<Session>, u16)> {
+        self.aead_openers
+            .retain(|_, (weak, _)| weak.upgrade().is_some_and(|s| !s.stopping()));
+        let candidates: Vec<_> = self
+            .h
+            .sessions
+            .lock()
+            .unwrap()
+            .active
+            .values()
+            .filter(|s| {
+                s.config.mic && s.config.audio_aead && s.client_ip() == peer && !s.stopping()
+            })
+            .cloned()
+            .collect();
+        for session in candidates {
+            let entry = self
+                .aead_openers
+                .entry(session.launch.id.clone())
+                .or_insert_with(|| {
+                    let suite = if session.config.uses_chacha20() {
+                        MediaSuite::ChaCha20Poly1305
+                    } else {
+                        MediaSuite::Aes128Gcm
+                    };
+                    (
+                        Arc::downgrade(&session),
+                        MicAeadOpener::new(suite, &session.launch.key, session.launch.key_id),
+                    )
+                });
+            if let Ok((seq64, _ts, _plain)) = entry.1.open_opus(datagram, &mut self.opus) {
+                return Some((session, seq64 as u16));
+            }
+        }
+        None
+    }
+
     fn receive(&mut self, datagram: &[u8], peer: std::net::IpAddr) {
-        let Some(packet) = mic::parse(datagram) else {
-            return;
-        };
-        let Some(session) = self.resolve(&packet, peer) else {
-            self.counters.refused.fetch_add(1, Ordering::Relaxed);
-            return;
+        let (session, sequence) = if datagram.first().is_some_and(|&f| f & MIC_FLAG_AEAD != 0) {
+            let Some((session, seq)) = self.resolve_aead(datagram, peer) else {
+                self.counters.refused.fetch_add(1, Ordering::Relaxed);
+                return;
+            };
+            (session, seq)
+        } else {
+            let Some(packet) = mic::parse(datagram) else {
+                return;
+            };
+            let Some(session) = self.resolve(&packet, peer) else {
+                self.counters.refused.fetch_add(1, Ordering::Relaxed);
+                return;
+            };
+            (session, packet.sequence)
         };
         // Feed every authenticated party participant's voice into its lock-free slot ring
         // before single-speaker Windows virtual-mic handover refusal.
@@ -271,7 +328,7 @@ impl Receiver {
             &self.directory,
             self.native,
             &session,
-            packet.sequence,
+            sequence,
             &self.opus,
         );
         // A guest's microphone plays on the PC only with its keyboard-and-mouse permission.
@@ -329,7 +386,7 @@ impl Receiver {
                 "microphone arrivals"
             );
         }
-        let arrival = speaker.sequencer.arrive(packet.sequence);
+        let arrival = speaker.sequencer.arrive(sequence);
         if arrival == Arrival::Late {
             speaker.stats.late += 1;
             return;

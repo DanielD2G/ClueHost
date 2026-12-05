@@ -279,6 +279,29 @@ pub(super) fn start(
         encryption_key: video_encrypted.then_some(stream.remote_input_aes_key),
         early_chunks: video_decoder.wants_early_chunks(),
     });
+    if outcome.fec_gf16 {
+        receiver.enable_gf16();
+        parts
+            .shared
+            .log("GF(2^16) Leopard-RS video FEC is on for this stream");
+    }
+    let key_id = u32::from_be_bytes(stream.remote_input_aes_iv[..4].try_into().expect("4 bytes"));
+    let chacha_session_key = (outcome.cipher_choice
+        == rubylight_protocol::session_cipher::MASK_CHACHA20_POLY1305)
+        .then(|| {
+            *rubylight_wire::aead_media::derive_chacha20_session_key(
+                &stream.remote_input_aes_key,
+                key_id,
+            )
+        });
+    if video_encrypted
+        && let Some(key) = chacha_session_key
+    {
+        receiver.enable_chacha20(key);
+        parts
+            .shared
+            .log("ChaCha20-Poly1305 video encryption is on for this stream");
+    }
     // The host runs congestion control on per-packet arrivals (0x5547).
     if caps.supports_control_message(
         rubylight_protocol::transport_feedback::TRANSPORT_FEEDBACK_MESSAGE_TYPE,
@@ -308,6 +331,7 @@ pub(super) fn start(
     let options = SessionOptions {
         reference_frame_invalidation: outcome.reference_frame_invalidation_enabled(),
         fec_summaries: outcome.fec_summaries,
+        chacha20_key: chacha_session_key,
     };
     let (client, control) =
         driver::connect(driver_config, caps, &stream.remote_input_aes_key, options).map_err(
@@ -483,18 +507,32 @@ pub(super) fn start(
             (true, Some(high)) => high,
             _ => outcome.opus.normal,
         };
+        let pcm_format = (codec == rubylight_protocol::audio_ext::CODEC_PCM)
+            .then_some(outcome.audio_pcm_format)
+            .flatten();
+        let samples_per_frame = pcm_format
+            .and_then(|fmt| fmt.frames_per_packet(stream.audio.channel_count as u8))
+            .map_or(48 * duration, |n| n as u32);
         let setup = AudioSetup {
             configuration: stream.audio,
             opus,
             codec,
             packet_duration_ms: duration,
-            samples_per_frame: 48 * duration,
+            samples_per_frame,
+            pcm_format,
         };
         let audio_fail = |code: i32, message: String| fail(Stage::AudioStreamStart, code, message);
         if let Err(code) = renderer.init(&setup) {
             return Err(audio_fail(code, "the audio renderer init failed".into()));
         }
         renderer.start();
+        let media_suite = if outcome.cipher_choice
+            == rubylight_protocol::session_cipher::MASK_CHACHA20_POLY1305
+        {
+            rubylight_wire::aead_media::MediaSuite::ChaCha20Poly1305
+        } else {
+            rubylight_wire::aead_media::MediaSuite::Aes128Gcm
+        };
         let mut receiver = AudioReceiver::new(AudioConfig {
             packet_duration_ms: duration,
             encryption: outcome.audio_encryption_enabled.then_some(AudioEncryption {
@@ -502,6 +540,12 @@ pub(super) fn start(
                 iv: stream.remote_input_aes_iv,
             }),
         });
+        if outcome.audio_aead && outcome.audio_encryption_enabled {
+            receiver.enable_aead(media_suite, stream.remote_input_aes_key, key_id);
+            parts
+                .shared
+                .log("Authenticated AEAD audio encryption is on for this stream");
+        }
         if matches!(
             codec,
             rubylight_protocol::audio_ext::CODEC_AC3 | rubylight_protocol::audio_ext::CODEC_EAC3
@@ -545,15 +589,28 @@ pub(super) fn start(
         Err(why) => listener.log(why),
         Ok(true) => {
             if let Some(socket) = open_microphone_socket(local, config.network_priority, listener) {
+                let mic_suite = if outcome.cipher_choice
+                    == rubylight_protocol::session_cipher::MASK_CHACHA20_POLY1305
+                {
+                    rubylight_wire::aead_media::MediaSuite::ChaCha20Poly1305
+                } else {
+                    rubylight_wire::aead_media::MediaSuite::Aes128Gcm
+                };
                 *parts.microphone.lock().unwrap_or_else(|p| p.into_inner()) = Some(Microphone {
                     socket,
                     target: net::with_port(remote, outcome.mic_port),
                     cipher: aes::Aes128::new(&stream.remote_input_aes_key.into()),
-                    key_id: u32::from_be_bytes(
-                        stream.remote_input_aes_iv[..4].try_into().expect("4 bytes"),
-                    ),
+                    key_id,
                     sequence: 0,
                     single_pkcs7: outcome.mic_single_pkcs7,
+                    aead: outcome.audio_aead.then(|| {
+                        Box::new(rubylight_wire::aead_media::MicAeadSealer::new(
+                            mic_suite,
+                            &stream.remote_input_aes_key,
+                            key_id,
+                        ))
+                    }),
+                    aead_buf: Vec::new(),
                     started: Instant::now(),
                     packet: [0u8; microphone::MAX_PACKET_BYTES],
                 });

@@ -17,6 +17,7 @@ fn silent_audio_starts_on_every_codec() {
             codec,
             packet_duration_ms: 5,
             samples_per_frame: 240,
+            pcm_format: None,
         };
         let mut silent = SilentAudio;
         assert_eq!(silent.init(&setup), Ok(()), "codec {codec}");

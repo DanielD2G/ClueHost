@@ -56,13 +56,18 @@ fn record_audio_setup(setup: &AudioSetup) {
     } else {
         u32::from(setup.configuration.channel_count)
     };
-    let sample_rate = if setup.opus.sample_rate > 0 {
+    let sample_rate = if setup.codec == CODEC_PCM
+        && let Some(fmt) = setup.pcm_format
+    {
+        fmt.rate_hz
+    } else if setup.opus.sample_rate > 0 {
         setup.opus.sample_rate
     } else {
         48_000
     };
     let bit_depth = match setup.codec {
-        CODEC_OPUS | CODEC_PCM => 16,
+        CODEC_PCM => setup.pcm_format.map_or(16, |fmt| u32::from(fmt.bits)),
+        CODEC_OPUS => 16,
         _ => 0,
     };
     AUDIO_BYTES.store(0, Ordering::Relaxed);

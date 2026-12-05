@@ -248,15 +248,21 @@ pub(super) fn warmup_budget(
         return WARMUP_MIN_BUDGET;
     }
     let period = butterpollo_media_policy::framegen::Rate(config.fps_millihz()).period();
-    let budget = pyrowave::budget_with_minimum(
+    let budget = pyrowave::budget_with_minimum_for(
         config.bitrate_kbps,
         period,
         config.packet_size,
         config.pyrowave_records,
         critical_fec_percentage,
         config.min_fec,
+        config.fec_scheme(),
     );
-    let limit = pyrowave::max_frame_bytes(config.packet_size, critical_fec).max(WARMUP_MIN_BUDGET);
+    let limit = pyrowave::max_frame_bytes_for(
+        config.packet_size,
+        critical_fec,
+        config.fec_scheme(),
+    )
+    .max(WARMUP_MIN_BUDGET);
     budget.clamp(WARMUP_MIN_BUDGET, limit) & !3
 }
 

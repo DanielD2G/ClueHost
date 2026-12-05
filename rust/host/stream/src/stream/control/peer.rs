@@ -241,8 +241,9 @@ impl ControlPeer {
             state.sequence = seq.checked_add(1).context("control nonce exhausted")?;
             seq
         };
+        let chacha = s.chacha20_session_key();
         self.ciphers
-            .get(&s.launch.key, s.config.encryption & 1 != 0)
+            .get_with_chacha(&s.launch.key, s.config.encryption & 1 != 0, chacha.as_ref())
             .seal(seq, kind, payload)
     }
 }

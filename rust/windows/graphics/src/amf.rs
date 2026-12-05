@@ -140,6 +140,7 @@ struct Submitted {
     presentation: Instant,
     idr: bool,
     after_invalidation: bool,
+    ltr_marked: bool,
     frame_cap_bytes: Option<u64>,
     frame_cap_target: Option<u64>,
     reencoded: bool,
@@ -153,6 +154,7 @@ struct Submission {
     presentation: Instant,
     idr: bool,
     after_invalidation: bool,
+    ltr_marked: bool,
     frame_cap_bytes: Option<u64>,
     /// The last [`Encoder::set_frame_cap`] request when it was submitted.
     frame_cap_target: Option<u64>,

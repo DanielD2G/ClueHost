@@ -179,13 +179,42 @@ pub fn budget_with_minimum(
     critical_fec_percentage: u32,
     minimum: usize,
 ) -> usize {
+    budget_with_minimum_for(
+        kbps,
+        interval,
+        packet_size,
+        records,
+        critical_fec_percentage,
+        minimum,
+        FecScheme::Gf8,
+    )
+}
+/// [`budget_with_minimum`] bounded by `scheme`'s frame limit so GF(2^16) PyroWave
+/// streams can use bitrates beyond Moonlight's four-block GF(2^8) ceiling.
+pub fn budget_with_minimum_for(
+    kbps: u32,
+    interval: Duration,
+    packet_size: usize,
+    records: bool,
+    critical_fec_percentage: u32,
+    minimum: usize,
+    scheme: FecScheme,
+) -> usize {
     let minimum = minimum.clamp(MIN_PARITY_SHARDS, 255);
-    let limit = max_frame_bytes(packet_size, records && critical_fec_percentage > 0);
+    let limit = max_frame_bytes_for(packet_size, records && critical_fec_percentage > 0, scheme);
     let allowance = (f64::from(kbps) * 125. * interval.as_secs_f64()) as usize;
     if records {
         image_bytes_with_minimum(allowance, packet_size, critical_fec_percentage, minimum)
             .min(limit * 95 / 100)
             & !3
+    } else if scheme == FecScheme::Gf16 {
+        let raw = allowance.min(limit.saturating_sub(4) / 12 * 8) & !3;
+        let pct = (critical_fec_percentage as usize).min(100);
+        if pct == 0 {
+            raw
+        } else {
+            (raw * 100 / (100 + pct)) & !3
+        }
     } else {
         legacy_budget(
             kbps,

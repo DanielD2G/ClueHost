@@ -129,6 +129,9 @@ pub struct FrameBuffer {
 pub struct Frame {
     pub number: u32,
     pub frame_type: FrameType,
+    /// True when the frame header marked type `5` (first frame after reference invalidation /
+    /// acked LTR repair anchor).
+    pub after_invalidation: bool,
     /// Host processing latency in 1/10 ms; zero when the host does not report it.
     pub host_processing_latency: u16,
     /// Receive time of the frame's first FEC block, in the caller's microsecond clock.
@@ -497,12 +500,23 @@ struct Io<'a, S: VideoSink> {
     now_us: u64,
 }
 
+/// Per-stream GF(2^16) reassembly state when `x-rl-video.fecGf16:1` was negotiated.
+#[derive(Default)]
+struct Gf16Receive {
+    assembler: crate::fec_gf16::Gf16FrameAssembler,
+    current_frame: Option<u32>,
+    first_receive_us: u64,
+    rtp_timestamp: u32,
+    extra_flags: u8,
+}
+
 /// The video receive path of one stream.
 pub struct VideoReceiver {
     config: VideoConfig,
     queue: RtpQueue,
     depacketizer: Depacketizer,
     decryptor: Option<decrypt::Decryptor>,
+    gf16: Option<Gf16Receive>,
     pools: Pools,
     stats: VideoStats,
     /// Arrival feedback (0x5547) while the host takes it.
@@ -515,6 +529,7 @@ impl VideoReceiver {
             queue: RtpQueue::new(&config),
             depacketizer: Depacketizer::new(&config),
             decryptor: config.encryption_key.as_ref().map(decrypt::Decryptor::new),
+            gf16: None,
             pools: Pools {
                 packet_size: config.packet_size,
                 packets: Vec::new(),
@@ -523,6 +538,19 @@ impl VideoReceiver {
             stats: VideoStats::default(),
             feedback: None,
             config,
+        }
+    }
+
+    /// Enables GF(2^16) Leopard-RS reassembly for a stream that negotiated `x-rl-video.fecGf16:1`.
+    pub fn enable_gf16(&mut self) {
+        self.gf16.get_or_insert_with(Gf16Receive::default);
+    }
+
+    /// Switches encrypted video decryption from AES-128-GCM to ChaCha20-Poly1305 using the
+    /// HKDF-derived 32-byte key negotiated via `x-rl-cipher.choice:2`.
+    pub fn enable_chacha20(&mut self, key: [u8; 32]) {
+        if self.config.encryption_key.is_some() {
+            self.decryptor = Some(decrypt::Decryptor::new_chacha20(&key));
         }
     }
 
@@ -573,14 +601,16 @@ impl VideoReceiver {
         // A datagram the queue would reject (its frame or block is finished) is dropped before a
         // packet buffer is taken for it. Encrypted ones drop stale frames from the clear header
         // first, and check the rest after decryption.
-        if self.decryptor.is_none() {
-            if self.queue.rejects_datagram(datagram) {
-                return;
-            }
-        } else {
-            let frame = le32(datagram, 12);
-            if frame != 0 && is_before32(frame, self.queue.current_frame_number()) {
-                return;
+        if self.gf16.is_none() {
+            if self.decryptor.is_none() {
+                if self.queue.rejects_datagram(datagram) {
+                    return;
+                }
+            } else {
+                let frame = le32(datagram, 12);
+                if frame != 0 && is_before32(frame, self.queue.current_frame_number()) {
+                    return;
+                }
             }
         }
         let mut buf = self.pools.packet();
@@ -605,6 +635,52 @@ impl VideoReceiver {
             buf[..datagram.len()].copy_from_slice(datagram);
             datagram.len()
         };
+        if let Some(gf16) = self.gf16.as_mut()
+            && len > rubylight_protocol::fec_gf16::MULTI_FEC_FLAGS_OFFSET
+            && buf[rubylight_protocol::fec_gf16::MULTI_FEC_FLAGS_OFFSET]
+                & rubylight_protocol::fec_gf16::MULTI_FEC_FLAG_GF16
+                != 0
+        {
+            let pkt = &buf[..len];
+            let frame_index = le32(pkt, 20);
+            let prev_frame = gf16.current_frame;
+            let prev_dropped = gf16.assembler.frames_dropped;
+            if prev_frame.is_none_or(|cur| is_before32(cur, frame_index)) {
+                gf16.current_frame = Some(frame_index);
+                gf16.first_receive_us = now_us;
+                gf16.rtp_timestamp = u32::from_be_bytes([pkt[4], pkt[5], pkt[6], pkt[7]]);
+                gf16.extra_flags = 0;
+                sink.signal(VideoSignal::FrameSeen { frame: frame_index });
+            }
+            if gf16.current_frame == Some(frame_index) && pkt[24] & FLAG_CONTAINS_PIC_DATA != 0 {
+                gf16.extra_flags |= pkt[25];
+            }
+            let pushed = gf16.assembler.push(pkt);
+            let mut io = Io {
+                sink,
+                pools: &mut self.pools,
+                stats: &mut self.stats,
+                now_us,
+            };
+            if gf16.assembler.frames_dropped > prev_dropped
+                && let Some(dropped_frame) = prev_frame
+            {
+                self.depacketizer
+                    .notify_frame_lost(dropped_frame, false, &mut io);
+            }
+            if let Ok(Some(gf_frame)) = pushed {
+                io.stats.packets_recovered += gf_frame.recovered as u64;
+                self.depacketizer.process_gf16_frame(
+                    gf_frame,
+                    gf16.extra_flags,
+                    gf16.first_receive_us,
+                    gf16.rtp_timestamp,
+                    &mut io,
+                );
+            }
+            io.pools.recycle_packet(buf);
+            return;
+        }
         let packet = Packet {
             seq: u16::from_be_bytes([buf[2], buf[3]]),
             timestamp: u32::from_be_bytes([buf[4], buf[5], buf[6], buf[7]]),

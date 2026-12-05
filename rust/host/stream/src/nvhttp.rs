@@ -45,6 +45,7 @@ pub use test_support::clipboard;
 mod clipboard_route;
 pub(crate) mod launch;
 mod launch_steps;
+pub(crate) mod pake;
 #[cfg(any(test, feature = "test-support"))]
 pub mod pairing;
 #[cfg(not(any(test, feature = "test-support")))]
@@ -395,6 +396,14 @@ pub fn router_with(h: Shared, https: bool, extra: Option<Router<Shared>>) -> Rou
             .route(
                 "/power-actions/v1/sleep",
                 axum::routing::any(crate::power_action::sleep),
+            )
+            .route(
+                rubylight_protocol::session_cipher::PAKE_START_PATH,
+                axum::routing::post(pake::pake_start),
+            )
+            .route(
+                rubylight_protocol::session_cipher::PAKE_FINISH_PATH,
+                axum::routing::post(pake::pake_finish),
             );
         if let Some(extra) = extra {
             r.merge(extra)

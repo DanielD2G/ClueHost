@@ -65,6 +65,8 @@ pub struct SessionOptions {
     /// Send Foundation Sunshine's once-a-second 0x5510 FEC summary
     /// (`RtspOutcome::fec_summaries`).
     pub fec_summaries: bool,
+    /// Derived 32-byte ChaCha20-Poly1305 session key when `x-rl-cipher.choice:2` was negotiated.
+    pub chacha20_key: Option<[u8; 32]>,
 }
 
 /// Wrap-safe 32-bit sequence ordering: whether `a` precedes `b` modulo 2^32.
@@ -129,11 +131,15 @@ impl ControlSession {
     /// host). Older GFE generations are not supported.
     pub fn new(caps: HostCapabilities, key: &Key, options: SessionOptions) -> Self {
         let v2 = caps.control_v2();
+        let (sealer, opener) = match options.chacha20_key.filter(|_| v2) {
+            Some(chacha) => (Sealer::new_chacha20(&chacha), Opener::new_chacha20(&chacha)),
+            None => (Sealer::new(key, v2), Opener::new(key, v2)),
+        };
         Self {
             caps,
             options,
-            sealer: Sealer::new(key, v2),
-            opener: Opener::new(key, v2),
+            sealer,
+            opener,
             payload_buf: Vec::new(),
             started: false,
             stopped: false,

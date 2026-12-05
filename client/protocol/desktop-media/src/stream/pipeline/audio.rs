@@ -14,15 +14,15 @@ use super::{lock, Notice, Shared};
 /// What the stream's packets are.
 pub(in crate::stream) enum AudioDecoder {
     Opus(media::OpusDecoder),
-    /// s16le samples, `channels` interleaved.
-    Pcm { channels: usize },
+    /// Signed little-endian PCM samples (16-bit or 24-bit), `channels` interleaved.
+    Pcm { channels: usize, bits: u8 },
 }
 
 impl AudioDecoder {
     pub(in crate::stream) fn channels(&self) -> usize {
         match self {
             Self::Opus(decoder) => decoder.channels,
-            Self::Pcm { channels } => *channels,
+            Self::Pcm { channels, .. } => *channels,
         }
     }
 
@@ -31,7 +31,26 @@ impl AudioDecoder {
     pub(in crate::stream) fn decode(&mut self, packet: Option<&[u8]>, pcm: &mut [f32]) -> i32 {
         match self {
             Self::Opus(decoder) => decoder.decode(packet, pcm),
-            Self::Pcm { channels } => {
+            Self::Pcm { channels, bits: 24 } => {
+                let ch = (*channels).max(1);
+                let max_frames = pcm.len() / ch;
+                let Some(bytes) = packet else {
+                    pcm[..max_frames * ch].fill(0.0);
+                    return max_frames as i32;
+                };
+                let frame_bytes = ch * 3;
+                let frames = (bytes.len() / frame_bytes).min(max_frames);
+                for (i, chunk) in bytes[..frames * frame_bytes].chunks_exact(3).enumerate() {
+                    let raw = (i32::from(chunk[0])
+                        | (i32::from(chunk[1]) << 8)
+                        | (i32::from(chunk[2]) << 16))
+                        << 8
+                        >> 8;
+                    pcm[i] = (raw as f32) / 8_388_608.0;
+                }
+                frames as i32
+            }
+            Self::Pcm { channels, .. } => {
                 media::pcm_s16le(packet, *channels, pcm.len() / (*channels).max(1), pcm) as i32
             }
         }
@@ -413,8 +432,12 @@ impl AudioRenderer for Audio {
         let opus = &setup.opus;
         let channels = setup.configuration.channel_count;
         let name = nightjar_core::audio::passthrough::codec_name(setup.codec);
+        let pcm_bits = setup.pcm_format.map_or(16, |fmt| fmt.bits);
         let decoder = match setup.codec {
-            CODEC_PCM => AudioDecoder::Pcm { channels: usize::from(channels) },
+            CODEC_PCM => AudioDecoder::Pcm {
+                channels: usize::from(channels),
+                bits: pcm_bits,
+            },
             CODEC_OPUS => AudioDecoder::Opus(media::OpusDecoder::new(
                 opus.channel_count,
                 opus.streams,
@@ -428,14 +451,26 @@ impl AudioRenderer for Audio {
             }
         };
         if setup.codec == CODEC_PCM {
-            eprintln!("nightjar: audio: PCM passthrough, {channels} channels, {} ms packets", setup.packet_duration_ms);
+            eprintln!("nightjar: audio: PCM passthrough, {channels} channels, {pcm_bits}-bit, {} ms packets", setup.packet_duration_ms);
         } else if self.passthrough != 0 {
             eprintln!("nightjar: audio: the PC did not offer PCM audio for {channels} channels; playing Opus");
             self.shared.notify(Notice::PassthroughOpus);
         }
         let channels = decoder.channels();
-        let sample_rate = if setup.opus.sample_rate > 0 { setup.opus.sample_rate } else { 48_000 };
-        let bit_depth = if setup.codec == CODEC_PCM { 16 } else { 32 };
+        let sample_rate = if setup.codec == CODEC_PCM
+            && let Some(fmt) = setup.pcm_format
+        {
+            fmt.rate_hz
+        } else if setup.opus.sample_rate > 0 {
+            setup.opus.sample_rate
+        } else {
+            48_000
+        };
+        let bit_depth = if setup.codec == CODEC_PCM {
+            u32::from(pcm_bits)
+        } else {
+            32
+        };
         self.shared.counters.audio_codec.store(setup.codec, Ordering::Relaxed);
         self.shared.counters.audio_sample_rate.store(sample_rate, Ordering::Relaxed);
         self.shared.counters.audio_bit_depth.store(bit_depth, Ordering::Relaxed);

@@ -215,6 +215,7 @@ mod tests {
             unit: crate::encoder::Unit::Whole,
             idr: false,
             after_invalidation: false,
+            ltr_marked: false,
             frame_cap_bytes: None,
             reencoded: false,
             frame_cap_target: None,

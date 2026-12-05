@@ -51,11 +51,19 @@ pub(super) fn may_notify(notices: &mut Notices, peer: std::net::IpAddr, now: Ins
     true
 }
 
+pub(super) fn may_notify_peer(peer: std::net::IpAddr, now: Instant) -> bool {
+    may_notify(&mut NOTICES.lock().unwrap(), peer, now)
+}
+
 /// Whether two peers count as one for the pairing limits: the same IPv4 address, or the same IPv6
 /// /64, whose privacy addresses one device rotates through.
 fn same_peer(a: std::net::IpAddr, b: std::net::IpAddr) -> bool {
     let group = |ip: std::net::IpAddr| crate::network::peer_group(ip.to_canonical());
     group(a) == group(b)
+}
+
+pub(super) fn is_same_peer(a: std::net::IpAddr, b: std::net::IpAddr) -> bool {
+    same_peer(a, b)
 }
 
 pub fn pairing_id(id: &str, peer: std::net::IpAddr) -> String {
@@ -407,8 +415,19 @@ fn finish_invite(
     peer: std::net::IpAddr,
 ) -> Result<Vec<(String, String)>> {
     let invite = p.invite.context("not an invite's pairing")?;
+    complete_invite_pairing(h, invite, &p.name, &p.certificate, peer)?;
+    Ok(vec![("paired".into(), "1".into())])
+}
+
+pub(super) fn complete_invite_pairing(
+    h: &Shared,
+    invite: u32,
+    name: &str,
+    certificate: &str,
+    peer: std::net::IpAddr,
+) -> Result<()> {
     let mut state = h.paired.write().unwrap();
-    let same = |c: &&Client| c.cert.trim() == p.certificate.trim();
+    let same = |c: &&Client| c.cert.trim() == certificate.trim();
     let existing = state.clients.iter().find(same).map(|c| c.uuid.clone());
     let uuid = existing
         .clone()
@@ -424,8 +443,8 @@ fn finish_invite(
         .add(
             &h.paired_path,
             Client {
-                name: p.name.clone(),
-                cert: p.certificate.clone(),
+                name: name.to_owned(),
+                cert: certificate.to_owned(),
                 uuid: uuid.clone(),
                 perm,
                 enabled: true,
@@ -451,17 +470,17 @@ fn finish_invite(
         // An already-paired full client keeps its own pairing without burning a single-use invite.
         drop(state);
         tracing::info!(
-            client = %p.name,
+            client = %name,
             invite,
             %peer,
             "already-paired device redeemed an invite; keeping existing pairing and leaving invite unspent"
         );
-        return Ok(vec![("paired".into(), "1".into())]);
+        return Ok(());
     }
     // Spent only now: a device that could not be saved leaves the link usable. `paired` is still
     // held, so no other pairing took it meanwhile; one taken back or ended in between pairs
     // nothing.
-    if let Err(error) = crate::invites::spend(h, invite, &uuid, &p.name) {
+    if let Err(error) = crate::invites::spend(h, invite, &uuid, name) {
         // In memory whatever the disk says: a save that fails here must not leave the device
         // paired for a link that was taken back.
         let saved = before.save(&h.paired_path);
@@ -472,17 +491,17 @@ fn finish_invite(
         return Err(error);
     }
     drop(state);
-    tracing::info!(client=%p.name, invite, %peer, until = guest.until, "device paired from an invite");
+    tracing::info!(client=%name, invite, %peer, until = guest.until, "device paired from an invite");
     crate::internet_play::refresh(h);
     h.webhook(
         "pairing.paired",
-        serde_json::json!({"device": crate::webhooks::device(&uuid, &p.name), "transport": "invite"}),
+        serde_json::json!({"device": crate::webhooks::device(&uuid, name), "transport": "invite"}),
     );
     butterpollo_win_io::tray::notify(
         "Your invite was used",
-        &format!("{} can join the game you play when you let it in.", p.name),
+        &format!("{name} can join the game you play when you let it in."),
     );
-    Ok(vec![("paired".into(), "1".into())])
+    Ok(())
 }
 
 pub(super) async fn unpair(

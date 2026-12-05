@@ -16,7 +16,7 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use reed_solomon_simd::ReedSolomonEncoder;
 use std::cell::RefCell;
 
-use crate::packet::VideoPacketizer;
+use crate::packet::{FrameOptions, VideoPacketizer};
 use crate::pyrowave::Payload;
 pub use rubylight_protocol::fec_gf16::{
     ANNOUNCE_ATTRIBUTE, BlockHeader, DESCRIBE_ATTRIBUTE, HEADER_OFFSET, MAX_BLOCK_DATA_SHARDS,
@@ -197,6 +197,29 @@ impl VideoPacketizer {
         latency_us: u64,
         fec: Gf16Fec,
     ) -> Result<Vec<Vec<u8>>> {
+        self.encode_gf16_with_options(
+            payload,
+            idr,
+            after_invalidation,
+            timestamp,
+            latency_us,
+            fec,
+            FrameOptions::default(),
+        )
+    }
+
+    /// [`Self::encode_gf16`] with [`FrameOptions`] (LTR `extra_flags` and optional ChaCha20 key).
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_gf16_with_options<'a>(
+        &mut self,
+        payload: impl Into<Payload<'a>>,
+        idr: bool,
+        after_invalidation: bool,
+        timestamp: u32,
+        latency_us: u64,
+        fec: Gf16Fec,
+        options: FrameOptions,
+    ) -> Result<Vec<Vec<u8>>> {
         let payload = payload.into();
         if !(256..=usize::from(rubylight_protocol::video_packet::MAX_VIDEO_PACKET))
             .contains(&self.packet_size)
@@ -232,10 +255,7 @@ impl VideoPacketizer {
         let last = total % slice;
         header[4..6]
             .copy_from_slice(&((if last == 0 { slice } else { last }) as u16).to_le_bytes());
-        let sealer = self
-            .key
-            .as_ref()
-            .map(butterpollo_crypto::crypto::PacketSealer::new);
+        let sealer = self.video_sealer(options.chacha_key.as_ref());
         let envelope = if sealer.is_some() { 32 } else { 0 };
         let frame = self.frame;
         let mut cursor = payload.cursor();
@@ -275,6 +295,7 @@ impl VideoPacketizer {
                 } else {
                     0
                 };
+                s[25] = if i < count { options.extra_flags } else { 0 };
                 s[MULTI_FEC_FLAGS_OFFSET] = 0x10 | MULTI_FEC_FLAG_GF16;
                 s[28..32].copy_from_slice(&((fec.percentage as u32) << 4).to_le_bytes());
                 let block_header = BlockHeader {

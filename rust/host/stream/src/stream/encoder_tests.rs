@@ -26,6 +26,7 @@ pub(super) fn frame(idr: bool) -> Encoded {
         unit: butterpollo_win_graphics::encoder::Unit::Whole,
         idr,
         after_invalidation: false,
+        ltr_marked: false,
         frame_cap_bytes: None,
         reencoded: false,
         frame_cap_target: None,

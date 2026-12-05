@@ -196,19 +196,24 @@ impl Encoder {
         self.source = Some(source);
         let repeat = std::mem::take(&mut self.repeat);
         let interval = self.interval.next(begin, repeat);
-        let budget = pyrowave::budget_with_minimum(
+        let budget = pyrowave::budget_with_minimum_for(
             kbps,
             interval,
             self.config.packet_size,
             self.config.pyrowave_records,
             self.critical_fec_percentage,
             self.config.min_fec,
+            self.config.fec_scheme(),
         );
         if budget < 16 {
             frames.extend(self.collect(false)?);
             return Ok(frames);
         }
-        let limit = pyrowave::max_frame_bytes(self.config.packet_size, self.critical_fec);
+        let limit = pyrowave::max_frame_bytes_for(
+            self.config.packet_size,
+            self.critical_fec,
+            self.config.fec_scheme(),
+        );
         let cache_repeat = if !repeat {
             self.repeat_cache.clear();
             None
@@ -233,6 +238,7 @@ impl Encoder {
                     unit: crate::encoder::Unit::Whole,
                     idr: true,
                     after_invalidation: false,
+                    ltr_marked: false,
                     frame_cap_bytes: None,
                     reencoded: false,
                     frame_cap_target: None,
@@ -491,7 +497,11 @@ impl Encoder {
             }
             (bytes, written)
         };
-        let limit = pyrowave::max_frame_bytes(self.config.packet_size, self.critical_fec);
+        let limit = pyrowave::max_frame_bytes_for(
+            self.config.packet_size,
+            self.critical_fec,
+            self.config.fec_scheme(),
+        );
         let framing = if self.config.pyrowave_records {
             if written != 1 {
                 bail!("record frame must be one codec packet");
@@ -565,6 +575,7 @@ impl Encoder {
             unit: crate::encoder::Unit::Whole,
             idr: true,
             after_invalidation: false,
+            ltr_marked: false,
             frame_cap_bytes: None,
             reencoded: false,
             frame_cap_target: None,

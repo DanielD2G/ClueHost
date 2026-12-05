@@ -193,14 +193,72 @@ impl Sender {
                 packetizer.fec_percent = s.video_fec_percent(frame.idr || frame.after_invalidation, frame.bytes.len());
                 let wire_frame = packetizer.frame;
                 s.frame_warp.tag(wire_frame, claim.as_ref().map(|claim| claim.presented));
-                let plan = packetizer.conventional_plan(frame.bytes.len());
-                let fec_limited = plan.limited(packetizer.fec_percent);
                 let wire = packetizer.clone();
                 // Punktfunk's GameStream boundary: this loop's capture/encode
                 // tick through entry to packetization, before the paced sender.
                 // A backlog at this packetizer remains part of the measurement.
                 let packetized = Instant::now();
                 let processing = micros(packetized.saturating_duration_since(processing_started));
+                let options = s.frame_options(frame.ltr_marked, packetized);
+                if s.config.fec_gf16 {
+                    let fec = butterpollo_media_policy::fec_gf16::Gf16Fec::of(&packetizer);
+                    let built = packetizer.encode_gf16_with_options(
+                        &frame.bytes,
+                        frame.idr,
+                        frame.after_invalidation,
+                        timestamp,
+                        processing,
+                        fec,
+                        options,
+                    );
+                    let all_packets = match built {
+                        Ok(packets) => packets,
+                        Err(error) => {
+                            s.launch.warnings.event("network_frame", format!("Encoded video frame dropped ({error:#}); requesting a recovery frame. Lower bitrate or resolution to stay within the packet limit."), butterpollo_session::session::EVENT_PERIOD);
+                            s.request_host_keyframe();
+                            return Ok(packetizer.frame);
+                        }
+                    };
+                    let slice = butterpollo_media_policy::fec_gf16::slice_bytes(wire.packet_size)
+                        .unwrap_or(1);
+                    let total_shards = (frame.bytes.len() + 8).div_ceil(slice);
+                    let gf_blocks = butterpollo_media_policy::fec_gf16::plan(total_shards, fec)?;
+                    let mut blocks: InlineBlocks<PacketBlock> = InlineBlocks::new();
+                    let mut counts: InlineBlocks<usize> = InlineBlocks::new();
+                    let mut layout: InlineBlocks<(usize, usize)> = InlineBlocks::new();
+                    if gf_blocks.len() <= 4 {
+                        let mut iter = all_packets.into_iter();
+                        for block in gf_blocks {
+                            let n = block.data + block.parity;
+                            let chunk: PacketBlock = iter.by_ref().take(n).collect();
+                            counts.push(chunk.len());
+                            blocks.push(chunk);
+                            layout.push((block.data, block.parity));
+                        }
+                    } else {
+                        let total_data = gf_blocks.iter().map(|b| b.data).sum();
+                        let total_parity = gf_blocks.iter().map(|b| b.parity).sum();
+                        counts.push(all_packets.len());
+                        blocks.push(all_packets);
+                        layout.push((total_data, total_parity));
+                    }
+                    tracing::trace!(target: "pacing", stream_id = %s.launch.id,
+                        frame = wire_frame, presentation = ?frame.presentation,
+                        "packetized picture with GF(2^16) FEC");
+                    shared.enqueue(Prepared {
+                        blocks, counts, layout, packetizer: wire, wire_frame, idr: frame.idr,
+                        after_invalidation: frame.after_invalidation, frame_cap_bytes: frame.frame_cap_bytes,
+                        cap_target_bytes: frame.frame_cap_target, reencoded: frame.reencoded,
+                        fec_limited: false, payload_bytes: frame.bytes.len(), peer, claimed, polled,
+                        last_polled: polled, early_blocks: 0, packetized,
+                        prepared: Instant::now(), latency: micros(encode), processing,
+                        age: micros(claimed.saturating_duration_since(captured)), claim, timestamp,
+                        stream: None, whole: true, frame_wire_bytes: None,
+                    })?;
+                    return Ok(packetizer.frame);
+                }
+                let plan = packetizer.conventional_plan(frame.bytes.len());
+                let fec_limited = plan.limited(packetizer.fec_percent);
                 let details = |blocks, counts, layout, stream, frame_wire_bytes| Prepared {
                     blocks, counts, layout, packetizer: wire.clone(), wire_frame, idr: frame.idr,
                     after_invalidation: frame.after_invalidation, frame_cap_bytes: frame.frame_cap_bytes,
@@ -220,7 +278,7 @@ impl Sender {
                     state.whole_open
                 };
                 if early {
-                    let dropped = early::send(shared, &mut packetizer, &frame, timestamp, processing, &plan.layout, &plan, peer, |blocks, counts, block, part, frame_wire_bytes| {
+                    let dropped = early::send(shared, &mut packetizer, &frame, timestamp, processing, &plan.layout, &plan, options, peer, |blocks, counts, block, part, frame_wire_bytes| {
                         details(blocks, counts, InlineBlocks::one(block), Some(part), frame_wire_bytes)
                     });
                     if let Some(error) = dropped? {
@@ -246,9 +304,9 @@ impl Sender {
                 };
                 let mut counts = InlineBlocks::new();
                 let prepared = (|| -> Result<()> {
-                    let (_, mut next) = packetizer.conventional_blocks_planned(
+                    let (_, mut next) = packetizer.conventional_blocks_planned_with_options(
                         &frame.bytes, frame.idr, frame.after_invalidation, timestamp, processing,
-                        &plan,
+                        &plan, options,
                     )?;
                     for block in blocks.iter_mut() {
                         let count = next(block)?;

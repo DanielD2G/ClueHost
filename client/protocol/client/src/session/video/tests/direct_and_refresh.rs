@@ -406,3 +406,26 @@ fn each_datagram_of_a_batch_reports_its_own_arrival_to_the_feedback() {
     // 4 µs ticks: the second datagram arrived 400 µs after the first.
     assert_eq!(report.entries[..2], [0, 100], "{report:?}");
 }
+
+#[test]
+fn reanchor_gate_holds_concealed_p_frames_until_idr_or_ltr_recovery_anchor() {
+    let shared = VideoShared::new(records(false));
+    // Clean stream takes the lock-free path and presents P frames.
+    assert!(shared.reanchor_admit(&numbered(1, FrameType::P)));
+    // A network frame drop arms the gate without duplicating the depacketizer's own request.
+    assert!(!shared.reanchor_poll(1, false));
+    assert!(shared.reanchor_active.load(Ordering::Acquire));
+    // Concealed P frames without an anchor are held back.
+    assert!(!shared.reanchor_admit(&numbered(2, FrameType::P)));
+    assert!(shared.reanchor_active.load(Ordering::Acquire));
+    // A type-5 LTR repair anchor (`after_invalidation = true`) lifts the gate cleanly.
+    let mut anchor = numbered(3, FrameType::P);
+    anchor.after_invalidation = true;
+    assert!(shared.reanchor_admit(&anchor));
+    assert!(!shared.reanchor_active.load(Ordering::Acquire));
+    // A second loss lifts on a real IDR too.
+    assert!(!shared.reanchor_poll(2, false));
+    assert!(!shared.reanchor_admit(&numbered(4, FrameType::P)));
+    assert!(shared.reanchor_admit(&numbered(5, FrameType::Idr)));
+    assert!(!shared.reanchor_active.load(Ordering::Acquire));
+}

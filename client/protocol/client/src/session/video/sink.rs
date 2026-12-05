@@ -36,6 +36,11 @@ impl Direct {
     /// for an input buffer.
     pub(super) fn submit(&mut self, shared: &VideoShared) {
         for frame in self.ready.drain(..) {
+            if !self.decoder.intra_only() && !shared.reanchor_admit(&frame) {
+                shared.counters.reanchor_held.fetch_add(1, Ordering::Relaxed);
+                self.done.push(frame);
+                continue;
+            }
             shared.counters.submitted.fetch_add(1, Ordering::Relaxed);
             let need_idr = match self.decoder.submit(&frame) {
                 DecodeStatus::Ok => {

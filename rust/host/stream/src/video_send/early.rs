@@ -23,6 +23,7 @@ pub(super) fn send(
     processing: u64,
     layout: &[(usize, usize)],
     plan: &ConventionalPlan,
+    options: butterpollo_media_policy::packet::FrameOptions,
     peer: SocketAddr,
     part: impl Fn(
         InlineBlocks<PacketBlock>,
@@ -35,13 +36,14 @@ pub(super) fn send(
     let packets: usize = layout.iter().map(|(data, parity)| data + parity).sum();
     let frame_wire = packets
         * (datagram(packetizer) + network_pacing::overhead(peer.ip().to_canonical().is_ipv6()));
-    let mut next = match packetizer.conventional_blocks_planned(
+    let mut next = match packetizer.conventional_blocks_planned_with_options(
         &frame.bytes,
         frame.idr,
         frame.after_invalidation,
         timestamp,
         processing,
         plan,
+        options,
     ) {
         Ok((_, next)) => next,
         Err(error) => return Ok(Some(error)),

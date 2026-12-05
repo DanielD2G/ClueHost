@@ -343,15 +343,63 @@ impl Sender {
                 // prepared frame's queue nor packet pacing can change it.
                 let packetized = Instant::now();
                 let processing = micros(packetized.saturating_duration_since(processing_started));
+                let options = current.frame_options(frame.ltr_marked, packetized);
+                let wire_len = frame.wire_len();
+                if current.config.fec_gf16 {
+                    let fec = butterpollo_media_policy::fec_gf16::Gf16Fec {
+                        percentage: critical_percentage.min(100),
+                        minimum: current.config.min_fec,
+                    };
+                    let prepared = match frame.payload() {
+                        Ok(payload) => packetizer.encode_gf16_with_options(
+                            payload,
+                            true,
+                            false,
+                            timestamp,
+                            processing,
+                            fec,
+                            options,
+                        ),
+                        Err(error) => Err(error),
+                    };
+                    let Some(all_packets) = dropped.prepared(prepared, wire_len, now, &current.launch.warnings) else { continue };
+                    let packets = all_packets.len();
+                    let slice = butterpollo_media_policy::fec_gf16::slice_bytes(current.config.packet_size)
+                        .unwrap_or(1);
+                    let total_shards = (wire_len + 8).div_ceil(slice);
+                    let Some(gf_blocks) = dropped.prepared(
+                        butterpollo_media_policy::fec_gf16::plan(total_shards, fec),
+                        wire_len,
+                        now,
+                        &current.launch.warnings,
+                    ) else { continue };
+                    let mut iter = all_packets.into_iter();
+                    let ready: Vec<SentBlock> = gf_blocks
+                        .into_iter()
+                        .map(|b| {
+                            let chunk: PacketBlock = iter.by_ref().take(b.data + b.parity).collect();
+                            let count = chunk.len();
+                            SentBlock { packets: chunk, count }
+                        })
+                        .collect();
+                    let demand = demand_bps(packets, current.config.packet_size, current.config.encryption & 2 != 0, peer.ip().to_canonical().is_ipv6(), current.config.fps_millihz());
+                    let details = |blocks, streamed| Prepared { blocks, peer, claimed, processing, latency: micros(latency),
+                        age: micros(claimed.saturating_duration_since(captured)), wire_frame, demand, kbps,
+                        claim, polled, packetized, prepared: Instant::now(), timestamp, streamed };
+                    if shared.ready.lock().unwrap().replace(details(ready, false), &shared.pool) {
+                        current.stats.frames_replaced.fetch_add(1, Ordering::Relaxed);
+                    }
+                    shared.ready_changed.notify_one();
+                    continue;
+                }
                 // The framed picture is copied from the codec's output straight into the packets.
                 let prepared = match frame.payload() {
-                    Ok(payload) => packetizer.pyrowave_blocks_pooled(payload, timestamp, processing, PyrowaveFec {
+                    Ok(payload) => packetizer.pyrowave_blocks_pooled_with_options(payload, timestamp, processing, PyrowaveFec {
                         records: current.config.pyrowave_records, critical_percentage, detail_percentage,
                         wire_budget, ipv6: peer.ip().to_canonical().is_ipv6(),
-                    }, Some(&shared.pool)),
+                    }, Some(&shared.pool), options),
                     Err(error) => Err(error),
                 };
-                let wire_len = frame.wire_len();
                 let Some((packets, limited, blocks)) = dropped.prepared(prepared, wire_len, now, &current.launch.warnings) else { continue };
                 let blocks = blocks.map(|item| item.map(|(packets, count)| SentBlock { packets, count }));
                 if limited && fec_reported.is_none_or(|at| at.elapsed() >= Duration::from_secs(1)) {

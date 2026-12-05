@@ -754,8 +754,9 @@ fn handle_control_packet(
         return;
     }
     let (kind, payload) = match if encrypted {
+        let chacha = s.chacha20_session_key();
         p.ciphers
-            .get(&s.launch.key, s.config.encryption & 1 != 0)
+            .get_with_chacha(&s.launch.key, s.config.encryption & 1 != 0, chacha.as_ref())
             .open_into(b, &mut scratch.1)
             .and_then(|(seq, kind, payload)| {
                 anyhow::ensure!(

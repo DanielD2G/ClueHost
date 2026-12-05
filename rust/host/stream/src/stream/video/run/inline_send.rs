@@ -95,11 +95,13 @@ impl InlineSender {
         // sender thread. Off for the rest of the session after a
         // frame passes its byte cap. The block count follows the
         // encoder, which `auto` builds from the picture size.
-        let delivery = slices::Delivery::new(
+        let delivery = slices::Delivery::new(if s.config.fec_gf16 {
+            0
+        } else {
             encoder
                 .as_ref()
-                .map_or(0, |e| usize::from(e.slice_delivery())),
-        );
+                .map_or(0, |e| usize::from(e.slice_delivery()))
+        });
         tracing::info!(
             client = %s.launch.client.name,
             slice_blocks = delivery.blocks(),

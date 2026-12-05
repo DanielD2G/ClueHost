@@ -2,7 +2,10 @@
 //! optional repeat of each data packet that loss-gated audio redundancy turns on
 //! ([`AudioPacketizer::set_redundant`], `crate::audio_passthrough::AudioRedundancy`).
 use anyhow::Result;
-use butterpollo_crypto::crypto;
+use butterpollo_crypto::{
+    aead_media::{AudioAeadSealer, MediaSuite},
+    crypto,
+};
 use rubylight_wire::crypto::CbcKey;
 
 pub struct AudioPacketizer {
@@ -16,9 +19,13 @@ pub struct AudioPacketizer {
     pub packet_ms: u32,
     /// Pre-expanded AES-128 key schedule, refreshed only if `self.key` changes.
     cbc: Option<([u8; 16], CbcKey)>,
+    /// Optional AEAD sealer when `x-rl-audio.aead:1` was negotiated; `None` keeps legacy CBC.
+    aead: Option<Box<AudioAeadSealer>>,
     pending: Vec<Vec<u8>>,
     /// The RTP timestamp of the FEC block's first packet.
     block_timestamp: u32,
+    /// The AEAD rollover counter (`ssrc` field) of the FEC block's packets; 0 for legacy CBC.
+    block_roc: u32,
     /// The buffers earlier packets came in, reused for the next: a stream sends
     /// one packet after another, and none of them allocates its own buffer.
     spare: Vec<Vec<u8>>,
@@ -38,8 +45,32 @@ impl AudioPacketizer {
             encrypted,
             packet_ms,
             cbc: encrypted.then(|| (key, CbcKey::new(&key))),
+            aead: None,
             pending: vec![],
             block_timestamp: 0,
+            block_roc: 0,
+            spare: vec![],
+            redundant: false,
+            previous: Vec::new(),
+        }
+    }
+
+    /// Authenticated AEAD audio packetizer (`x-rl-audio.aead:1`), using `suite` (AES-128-GCM
+    /// or ChaCha20-Poly1305) with the 12-byte RTP header (carrying the 32-bit ROC in SSRC) bound
+    /// as AAD while keeping Moonlight's 4+2 FEC and optional packet repeats intact.
+    pub fn with_aead(key: [u8; 16], key_id: u32, suite: MediaSuite, packet_ms: u32) -> Self {
+        Self {
+            sequence: 0,
+            timestamp: 0,
+            key,
+            key_id,
+            encrypted: true,
+            packet_ms,
+            cbc: None,
+            aead: Some(Box::new(AudioAeadSealer::new(suite, &key, key_id))),
+            pending: vec![],
+            block_timestamp: 0,
+            block_roc: 0,
             spare: vec![],
             redundant: false,
             previous: Vec::new(),
@@ -124,23 +155,33 @@ impl AudioPacketizer {
         self.spare.append(output);
         if self.pending.is_empty() {
             self.block_timestamp = self.timestamp;
+            self.block_roc = self
+                .aead
+                .as_deref()
+                .map_or(0, |sealer| (sealer.next_seq() >> 16) as u32);
         }
         let seq = self.sequence;
         let mut iv = [0; 16];
         iv[..4].copy_from_slice(&self.key_id.wrapping_add(u32::from(seq)).to_be_bytes());
         let mut p = self.room(12);
-        p[0] = 0x80;
-        p[1] = 97;
-        p[2..4].copy_from_slice(&seq.to_be_bytes());
-        p[4..8].copy_from_slice(&self.timestamp.to_be_bytes());
+        if let Some(sealer) = self.aead.as_deref_mut() {
+            sealer.seal_rtp(97, self.timestamp, opus, &mut p)?;
+        } else {
+            p[0] = 0x80;
+            p[1] = 97;
+            p[2..4].copy_from_slice(&seq.to_be_bytes());
+            p[4..8].copy_from_slice(&self.timestamp.to_be_bytes());
+        }
         if self.pending.len() == 3 {
             // 4th packet of the FEC block: write encrypted/plain bytes straight
             // into `p[12..]` and read them directly for the two FEC rows instead
             // of copying into a spare buffer that would drain right afterwards.
-            if self.encrypted {
-                self.cbc_key().seal_append(&iv, opus, &mut p);
-            } else {
-                p.extend_from_slice(opus);
+            if self.aead.is_none() {
+                if self.encrypted {
+                    self.cbc_key().seal_append(&iv, opus, &mut p);
+                } else {
+                    p.extend_from_slice(opus);
+                }
             }
             self.sequence = self.sequence.wrapping_add(1);
             if last {
@@ -164,6 +205,7 @@ impl AudioPacketizer {
                 f[13] = 97;
                 f[14..16].copy_from_slice(&seq.wrapping_sub(3).to_be_bytes());
                 f[16..20].copy_from_slice(&self.block_timestamp.to_be_bytes());
+                f[20..24].copy_from_slice(&self.block_roc.to_be_bytes());
                 for (j, b) in self.pending.iter().enumerate() {
                     super::axpy(&mut f[24..24 + b.len()], b, row[j]);
                 }
@@ -178,13 +220,18 @@ impl AudioPacketizer {
             self.spare.append(&mut self.pending);
         } else {
             let mut data = self.spare.pop().unwrap_or_default();
-            if self.encrypted {
-                self.cbc_key().seal_into(&iv, opus, &mut data);
-            } else {
+            if self.aead.is_some() {
                 data.clear();
-                data.extend_from_slice(opus);
+                data.extend_from_slice(&p[12..]);
+            } else {
+                if self.encrypted {
+                    self.cbc_key().seal_into(&iv, opus, &mut data);
+                } else {
+                    data.clear();
+                    data.extend_from_slice(opus);
+                }
+                p.extend_from_slice(&data);
             }
-            p.extend_from_slice(&data);
             let repeat = self.repeat_previous(&p);
             output.push(p);
             output.extend(repeat);

@@ -28,6 +28,9 @@ thread_local! {
     /// Cached per-thread video packet sealer keyed by the 128-bit session key.
     static VIDEO_SEALER: RefCell<Option<([u8; 16], Arc<crypto::PacketSealer>)>> =
         const { RefCell::new(None) };
+    /// Cached per-thread ChaCha20-Poly1305 video packet sealer keyed by the 256-bit derived key.
+    static CHACHA_VIDEO_SEALER: RefCell<Option<([u8; 32], Arc<butterpollo_crypto::aead_media::ChaChaKey>)>> =
+        const { RefCell::new(None) };
 }
 
 fn cached_sealer(key: &[u8; 16]) -> Arc<crypto::PacketSealer> {
@@ -42,6 +45,46 @@ fn cached_sealer(key: &[u8; 16]) -> Arc<crypto::PacketSealer> {
         *cache = Some((*key, Arc::clone(&sealer)));
         sealer
     })
+}
+
+fn cached_chacha_sealer(key: &[u8; 32]) -> Arc<butterpollo_crypto::aead_media::ChaChaKey> {
+    CHACHA_VIDEO_SEALER.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if let Some((k, s)) = cache.as_ref()
+            && crypto::equal(k, key)
+        {
+            return Arc::clone(s);
+        }
+        let sealer = Arc::new(butterpollo_crypto::aead_media::ChaChaKey::new(key));
+        *cache = Some((*key, Arc::clone(&sealer)));
+        sealer
+    })
+}
+
+/// Video packet sealer for a frame: legacy AES-128-GCM or negotiated ChaCha20-Poly1305.
+#[derive(Clone)]
+pub(crate) enum VideoSealer {
+    Aes(Arc<crypto::PacketSealer>),
+    ChaCha(Arc<butterpollo_crypto::aead_media::ChaChaKey>),
+}
+
+impl VideoSealer {
+    pub(crate) fn seal(&self, iv: &[u8; 12], payload: &mut [u8]) -> Result<[u8; 16]> {
+        match self {
+            Self::Aes(s) => s.seal(iv, payload),
+            Self::ChaCha(k) => k.seal_in_place(iv, &[], payload),
+        }
+    }
+}
+
+/// Optional per-frame wire extensions passed to [`VideoPacketizer`] without changing stock defaults.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FrameOptions {
+    /// Byte 25 (`NV_VIDEO_PACKET.extra_flags`): `EXTRA_FLAG_LTR_FRAME` (`0x01`) for acked LTR.
+    pub extra_flags: u8,
+    /// Derived 32-byte ChaCha20-Poly1305 key when `x-rl-cipher.choice:2` was negotiated alongside
+    /// video encryption (`VideoPacketizer::key` is `Some`).
+    pub chacha_key: Option<[u8; 32]>,
 }
 
 /// Datagram storage for one video FEC block.
@@ -163,6 +206,16 @@ impl ConventionalPlan {
 impl VideoPacketizer {
     fn sealer(&self) -> Option<Arc<crypto::PacketSealer>> {
         self.key.as_ref().map(cached_sealer)
+    }
+    pub(crate) fn video_sealer(&self, chacha_key: Option<&[u8; 32]>) -> Option<VideoSealer> {
+        if self.key.is_none() {
+            return None;
+        }
+        if let Some(chacha) = chacha_key {
+            Some(VideoSealer::ChaCha(cached_chacha_sealer(chacha)))
+        } else {
+            self.sealer().map(VideoSealer::Aes)
+        }
     }
     /// Data and parity shards of each FEC block of an H.264, HEVC or AV1
     /// frame of `payload_bytes`, in send order, as `encode` frames it. A block
@@ -306,18 +359,52 @@ impl VideoPacketizer {
             }),
         ))
     }
-    /// [`Self::pyrowave_blocks_in`] returning `(PacketBlock, valid_count)`
-    /// without truncating `packets`, so pooled shard buffers are preserved
-    /// across alternating critical and detail block sizes.
-    pub fn pyrowave_blocks_pooled<'a>(
+    /// One frame framed with the stream's negotiated [`FecScheme`] and [`FrameOptions`].
+    pub fn encode_scheme_with_options(
+        &mut self,
+        scheme: FecScheme,
+        payload: &[u8],
+        idr: bool,
+        after_invalidation: bool,
+        timestamp: u32,
+        latency_us: u64,
+        options: FrameOptions,
+    ) -> Result<Vec<Vec<u8>>> {
+        match scheme {
+            FecScheme::Gf8 => self.encode_frame_with_options(
+                payload.into(),
+                idr,
+                after_invalidation,
+                timestamp,
+                latency_us,
+                None,
+                options,
+            ),
+            FecScheme::Gf16 => {
+                let fec = crate::fec_gf16::Gf16Fec::of(self);
+                self.encode_gf16_with_options(
+                    payload,
+                    idr,
+                    after_invalidation,
+                    timestamp,
+                    latency_us,
+                    fec,
+                    options,
+                )
+            }
+        }
+    }
+    /// [`Self::pyrowave_blocks_pooled`] with [`FrameOptions`] (e.g. negotiated ChaCha20 key).
+    pub fn pyrowave_blocks_pooled_with_options<'a>(
         &'a mut self,
         payload: impl Into<Payload<'a>>,
         timestamp: u32,
         latency_us: u64,
         fec: PyrowaveFec,
         pool: Option<&'a BlockPool>,
+        options: FrameOptions,
     ) -> Result<(usize, bool, impl Iterator<Item = Result<PooledBlock>> + 'a)> {
-        let (count, limited, mut next) = self.frame_blocks(
+        let (count, limited, mut next) = self.frame_blocks_with_options(
             payload.into(),
             true,
             false,
@@ -325,6 +412,7 @@ impl VideoPacketizer {
             latency_us,
             Some(fec),
             None,
+            options,
         )?;
         let blocks = std::iter::from_fn(move || {
             let mut packets = pool.map(BlockPool::take).unwrap_or_default();
@@ -345,6 +433,26 @@ impl VideoPacketizer {
             }
         });
         Ok((count, limited, blocks))
+    }
+    /// [`Self::pyrowave_blocks_in`] returning `(PacketBlock, valid_count)`
+    /// without truncating `packets`, so pooled shard buffers are preserved
+    /// across alternating critical and detail block sizes.
+    pub fn pyrowave_blocks_pooled<'a>(
+        &'a mut self,
+        payload: impl Into<Payload<'a>>,
+        timestamp: u32,
+        latency_us: u64,
+        fec: PyrowaveFec,
+        pool: Option<&'a BlockPool>,
+    ) -> Result<(usize, bool, impl Iterator<Item = Result<PooledBlock>> + 'a)> {
+        self.pyrowave_blocks_pooled_with_options(
+            payload,
+            timestamp,
+            latency_us,
+            fec,
+            pool,
+            FrameOptions::default(),
+        )
     }
     /// Build the next conventional FEC block in reusable shard buffers. The
     /// returned count selects its packets; zero means the frame is finished.
@@ -380,7 +488,30 @@ impl VideoPacketizer {
         latency_us: u64,
         plan: &ConventionalPlan,
     ) -> Result<(usize, impl FnMut(&mut PacketBlock) -> Result<usize> + 'a)> {
-        let (count, _, next) = self.frame_blocks(
+        self.conventional_blocks_planned_with_options(
+            payload,
+            idr,
+            after_invalidation,
+            timestamp,
+            latency_us,
+            plan,
+            FrameOptions::default(),
+        )
+    }
+    /// [`Self::conventional_blocks_planned`] with [`FrameOptions`] (LTR `extra_flags` and
+    /// optional ChaCha20-Poly1305 video cipher).
+    #[allow(clippy::too_many_arguments)]
+    pub fn conventional_blocks_planned_with_options<'a>(
+        &'a mut self,
+        payload: &'a [u8],
+        idr: bool,
+        after_invalidation: bool,
+        timestamp: u32,
+        latency_us: u64,
+        plan: &ConventionalPlan,
+        options: FrameOptions,
+    ) -> Result<(usize, impl FnMut(&mut PacketBlock) -> Result<usize> + 'a)> {
+        let (count, _, next) = self.frame_blocks_with_options(
             payload.into(),
             idr,
             after_invalidation,
@@ -388,6 +519,7 @@ impl VideoPacketizer {
             latency_us,
             None,
             Some(plan),
+            options,
         )?;
         Ok((count, next))
     }
@@ -400,7 +532,28 @@ impl VideoPacketizer {
         latency_us: u64,
         pyrowave: Option<PyrowaveFec>,
     ) -> Result<Vec<Vec<u8>>> {
-        let (count, _, mut next) = self.frame_blocks(
+        self.encode_frame_with_options(
+            payload,
+            idr,
+            after_invalidation,
+            timestamp,
+            latency_us,
+            pyrowave,
+            FrameOptions::default(),
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn encode_frame_with_options(
+        &mut self,
+        payload: Payload,
+        idr: bool,
+        after_invalidation: bool,
+        timestamp: u32,
+        latency_us: u64,
+        pyrowave: Option<PyrowaveFec>,
+        options: FrameOptions,
+    ) -> Result<Vec<Vec<u8>>> {
+        let (count, _, mut next) = self.frame_blocks_with_options(
             payload,
             idr,
             after_invalidation,
@@ -408,6 +561,7 @@ impl VideoPacketizer {
             latency_us,
             pyrowave,
             None,
+            options,
         )?;
         let mut packets = Vec::with_capacity(count);
         loop {
@@ -429,6 +583,33 @@ impl VideoPacketizer {
         latency_us: u64,
         pyrowave: Option<PyrowaveFec>,
         conventional: Option<&ConventionalPlan>,
+    ) -> Result<(
+        usize,
+        bool,
+        impl FnMut(&mut PacketBlock) -> Result<usize> + 'a,
+    )> {
+        self.frame_blocks_with_options(
+            payload,
+            idr,
+            after_invalidation,
+            timestamp,
+            latency_us,
+            pyrowave,
+            conventional,
+            FrameOptions::default(),
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn frame_blocks_with_options<'a>(
+        &'a mut self,
+        payload: Payload<'a>,
+        idr: bool,
+        after_invalidation: bool,
+        timestamp: u32,
+        latency_us: u64,
+        pyrowave: Option<PyrowaveFec>,
+        conventional: Option<&ConventionalPlan>,
+        options: FrameOptions,
     ) -> Result<(
         usize,
         bool,
@@ -561,7 +742,8 @@ impl VideoPacketizer {
                 }
         });
         let blocks = plan.len();
-        let sealer = self.sealer();
+        let sealer = self.video_sealer(options.chacha_key.as_ref());
+        let extra_flags = options.extra_flags;
         let packet_count = plan
             .iter()
             .map(|b| b.data + crate::pyrowave::parity(b.data, b.percentage, minimum))
@@ -588,7 +770,8 @@ impl VideoPacketizer {
                     minimum,
                     header: &header,
                     layout: layout.as_deref(),
-                    sealer: sealer.as_deref(),
+                    sealer: sealer.as_ref(),
+                    extra_flags,
                     timestamp,
                     frame,
                 },
@@ -620,6 +803,7 @@ impl VideoPacketizer {
             header,
             layout,
             sealer,
+            extra_flags,
             timestamp,
             frame,
         } = *spec;
@@ -648,10 +832,10 @@ impl VideoPacketizer {
         for (i, shard) in shards.iter_mut().take(count).enumerate() {
             let s = &mut shard[envelope..];
             // The header bytes the loops below never write: the RTP payload
-            // type, the SSRC and the reserved byte stay zero.
+            // type and SSRC stay zero; byte 25 carries NV_VIDEO_PACKET.extra_flags.
             s[1] = 0;
             s[8..16].fill(0);
-            s[25] = 0;
+            s[25] = extra_flags;
             // Place the short header and source payload directly into their
             // final shards instead of allocating/copying a full packed frame.
             let offset = (first_shard + i) * slice;
@@ -723,7 +907,8 @@ struct BlockFill<'a> {
     minimum: usize,
     header: &'a [u8; 8],
     layout: Option<&'a crate::pyrowave::Layout>,
-    sealer: Option<&'a crypto::PacketSealer>,
+    sealer: Option<&'a VideoSealer>,
+    extra_flags: u8,
     timestamp: u32,
     frame: u32,
 }

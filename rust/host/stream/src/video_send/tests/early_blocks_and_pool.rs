@@ -292,6 +292,7 @@ fn a_whole_frame_given_up_part_way_queues_no_more_blocks() {
                 0,
                 &layout,
                 &plan,
+                Default::default(),
                 peer(),
                 make,
             )
